@@ -641,6 +641,14 @@ impl OxvFile {
         rows.chunks_exact(len).filter(|r| r[2 * k + 9] == ROLE_ALIAS).map(|r| self.key_at_row(r, k + 8)).collect()
     }
 
+    /// reader.rs `occurrences()`: every occurrence row as stored, (key, is alias, anchor).
+    pub(crate) fn occurrence_rows_iter(&self) -> impl Iterator<Item = (Key, bool, Key)> + '_ {
+        let rows = self.occurrence_rows();
+        let k = self.key_len;
+        let len = 2 * k + 12;
+        rows.chunks_exact(len).map(move |r| (self.key_at_row(r, 0), r[2 * k + 9] == ROLE_ALIAS, self.key_at_row(r, k + 8)))
+    }
+
     pub(crate) fn has_occurrences(&self) -> bool {
         !self.occurrence_rows().is_empty()
     }
@@ -950,6 +958,13 @@ pub struct TestSegment {
 /// records, tombstones, the three codecs).
 #[doc(hidden)]
 pub fn write_segment(path: &Path, seg: &TestSegment) -> Result<()> {
+    write_segment_anchored(path, seg, &std::collections::HashMap::new())
+}
+
+/// [`write_segment`], an occurrence row `(key, book index, hint)` of `anchors`
+/// taking that anchor (a window's parent key) instead of its own key.
+#[doc(hidden)]
+pub fn write_segment_anchored(path: &Path, seg: &TestSegment, anchors: &std::collections::HashMap<(u64, u32, u32), u64>) -> Result<()> {
     let key_len = 8usize;
     let key8 = |k: u64| k.to_be_bytes().to_vec();
     let mut names = Vec::new();
@@ -983,8 +998,9 @@ pub fn write_segment(path: &Path, seg: &TestSegment) -> Result<()> {
     by_slot.sort_by_key(|&i| (extras[i as usize].0, i));
     let extra_bytes: Vec<u8> = extras.iter().flat_map(|(s, h)| [s.to_le_bytes(), h.to_le_bytes()].concat()).collect();
     let by_slot_bytes: Vec<u8> = by_slot.iter().flat_map(|i| i.to_le_bytes()).collect();
-    let mut occ: Vec<(Vec<u8>, u32, u32, u8, bool)> = seg.occurrences.iter().map(|&(k, b, h, w, a)| (key8(k), b, h, w, a)).collect();
-    let occ_bytes = occurrence_bytes(&mut occ);
+    let mut occ: Vec<(Vec<u8>, u32, u32, u8, bool, Vec<u8>)> =
+        seg.occurrences.iter().map(|&(k, b, h, w, a)| (key8(k), b, h, w, a, key8(anchors.get(&(k, b, h)).copied().unwrap_or(k)))).collect();
+    let occ_bytes = occurrence_bytes_anchored(&mut occ);
     let mut tomb = seg.tombstones.clone();
     tomb.sort_unstable();
     let tomb_bytes: Vec<u8> = tomb.iter().flat_map(|k| key8(*k)).collect();
@@ -1044,6 +1060,19 @@ fn book_bytes(rows: &[BookRow]) -> Vec<u8> {
             out.extend_from_slice(&v.to_le_bytes());
         }
         out.extend_from_slice(&[0u8; 8]);
+    }
+    out
+}
+
+fn occurrence_bytes_anchored(occ: &mut [(Vec<u8>, u32, u32, u8, bool, Vec<u8>)]) -> Vec<u8> {
+    occ.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    let mut out = Vec::new();
+    for (key, book, hint, window, alias, anchor) in occ.iter() {
+        out.extend_from_slice(key);
+        out.extend_from_slice(&book.to_le_bytes());
+        out.extend_from_slice(&hint.to_le_bytes());
+        out.extend_from_slice(anchor);
+        out.extend_from_slice(&if *alias { [0, ROLE_ALIAS, 0, 0] } else { [*window, 0, 0, 0] });
     }
     out
 }

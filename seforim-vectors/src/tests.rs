@@ -216,7 +216,7 @@ impl set::CandidateResolver for HintMap {
                     _ => hit.window_penalty,
                 };
                 let score = hit.score + hit.applied_penalty - penalty;
-                let line = set::LineHit { line_id, book_id: *book_id, score, chunk: oxv::chunk_of_window(r.window) };
+                let line = set::LineHit { line_id, book_id: *book_id, score, chunk: oxv::chunk_of_window(r.window), stale: false };
                 match at.get(&line_id) {
                     Some(&i) if lines[i].score >= score => {}
                     Some(&i) => lines[i] = line,
@@ -228,7 +228,7 @@ impl set::CandidateResolver for HintMap {
             }
         }
         lines.sort_by(|a, b| b.score.total_cmp(&a.score));
-        Ok(set::Resolution::Lines { lines, unresolved })
+        Ok(set::Resolution::Lines { lines, unresolved, unverified: 0, stale: 0 })
     }
 }
 

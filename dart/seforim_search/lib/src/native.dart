@@ -32,7 +32,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (engine-ffi `SE_ABI_VERSION`;
 /// `tools/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 34;
+const int seforimAbiVersion = 35;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -216,6 +216,8 @@ final class SeforimNative {
         vectorsOpen = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, Size),
             Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int)>('se_vectors_open'),
         vectorsClose = lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_vectors_close'),
+        vectorsLibraryChanged =
+            lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_vectors_library_changed'),
         vectorsAddRows = lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Uint64>, Size, Pointer<Uint8>, Size, Pointer<Uint64>, Pointer<Uint8>, Size),
             int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int)>('se_vectors_add_rows'),
         writerBookChunkKeys = lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Uint64>, Size, Pointer<Uint8>, Size, Pointer<Uint64>, Pointer<Uint8>, Size),
@@ -395,6 +397,9 @@ final class SeforimNative {
   final int Function(Pointer<Void>, int, int) searchStreamPull;
   final Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int) vectorsOpen;
   final int Function(Pointer<Void>) vectorsClose;
+
+  /// `se_vectors_library_changed`.
+  final int Function(Pointer<Void>) vectorsLibraryChanged;
   /// `se_vectors_add_rows` (host rows for the semantic resolver, `need_rows`).
   final int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int) vectorsAddRows;
 

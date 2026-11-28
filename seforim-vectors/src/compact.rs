@@ -138,7 +138,7 @@ fn cancelled(cancel: Option<&AtomicBool>) -> bool {
 }
 
 /// segment_set/mod.rs `book_source_hash`: the newest segment holding the book decides.
-fn book_source_hash(segments: &[OxvFile], name: &str) -> Option<u64> {
+pub(crate) fn book_source_hash(segments: &[OxvFile], name: &str) -> Option<u64> {
     segments
         .iter()
         .rev()
@@ -148,7 +148,7 @@ fn book_source_hash(segments: &[OxvFile], name: &str) -> Option<u64> {
 
 /// segment_set/mod.rs `book_occurrences`: effective complete occurrences in a book;
 /// newest per-key snapshots replace every older location.
-fn book_occurrences(set: &SegmentSet, name: &str, out: &mut Vec<(Key, RecordRef)>) {
+pub(crate) fn book_occurrences(set: &SegmentSet, name: &str, out: &mut Vec<(Key, RecordRef)>) {
     out.clear();
     let (segments, _, links) = set.parts();
     let mut records: HashMap<Key, RecordRef> = HashMap::new();

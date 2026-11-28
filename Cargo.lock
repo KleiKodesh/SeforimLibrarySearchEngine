@@ -820,6 +820,7 @@ version = "0.1.0"
 dependencies = [
  "crc32fast",
  "memmap2",
+ "rayon",
  "regex",
  "serde",
  "serde_json",

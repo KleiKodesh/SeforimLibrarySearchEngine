@@ -146,6 +146,10 @@ final class SearchWorker {
   /// [SemanticIndex.addSemanticRows] on the worker.
   Future<void> addSemanticRows(List<SemanticRow> rows) => _call('addSemanticRows', rows);
 
+  /// [SemanticIndex.semanticLibraryChanged] on the worker: the host wrote to
+  /// its library database (call after every write).
+  Future<void> semanticLibraryChanged() => _call('semanticLibraryChanged');
+
   /// [SemanticIndex.openVectors] on the worker.
   Future<VectorSetInfo> openVectors(String path) => _call('openVectors', path);
 
@@ -757,6 +761,8 @@ void _workerMain((SendPort, String, String?) args) {
           value = index.semanticSearchStep(query, options, null, c as int?);
         case 'addSemanticRows':
           index.addSemanticRows((a as List).cast<SemanticRow>());
+        case 'semanticLibraryChanged':
+          index.semanticLibraryChanged();
         case 'openVectors':
           value = index.openVectors(a as String);
         case 'closeVectors':

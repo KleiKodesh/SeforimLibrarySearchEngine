@@ -29,6 +29,7 @@ pub use seforim_vectors::oxv::OxvInfo;
 pub use seforim_vectors::chunker::BookNote;
 pub use seforim_vectors::set::{LineSearch as SemanticOptions, SetInfo as VectorInfo, DEFAULT_WINDOW_PENALTY};
 pub use crate::semantic_resolver::HostRow;
+use crate::semantic_moves::SetView;
 use crate::semantic_resolver::{LiveResolver, ResolverCache};
 pub use seforim_vectors::CHUNK_BORROWED;
 
@@ -48,6 +49,9 @@ struct VectorState {
     path: Option<PathBuf>,
     set: Option<Arc<SegmentSet>>,
     resolver: Arc<Mutex<ResolverCache>>,
+    /// Otzaria-compat: the view plans are made with, of `set` (Otzaria's
+    /// session `SetView`, opened once per set generation).
+    view: Option<Arc<SetView>>,
 }
 
 impl VectorCache {
@@ -57,13 +61,28 @@ impl VectorCache {
     pub(crate) fn release(&self) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.set = None;
+        state.view = None;
         state.resolver = Default::default();
+    }
+
+    /// The host's library database changed (it wrote to it): every text the
+    /// resolver read from it is let go (Otzaria keys those per state of the
+    /// library database). The host calls it after every write.
+    pub(crate) fn library_changed(&self) {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.resolver.lock().unwrap_or_else(|e| e.into_inner()).library_changed();
     }
 
     /// TEST ONLY: passes over the whole column in the current generation.
     #[cfg(test)]
     pub(crate) fn resolver_passes(&self) -> u64 {
         self.state.lock().unwrap().resolver.lock().unwrap().passes
+    }
+
+    /// TEST ONLY: books whose postings plans walked in the current generation.
+    #[cfg(test)]
+    pub(crate) fn resolver_walks(&self) -> u64 {
+        self.state.lock().unwrap().resolver.lock().unwrap().walks
     }
 }
 
@@ -78,6 +97,10 @@ pub struct SemanticHit {
     /// 31 = found through a neighbour's vector, Otzaria's alias).
     #[serde(default)]
     pub chunk: u32,
+    /// Otzaria-compat: the line's current text is not the text it was
+    /// indexed from (Otzaria's `TextStatus::Stale`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
 }
 
 /// A semantic search's hits and counts.
@@ -96,6 +119,13 @@ pub struct SemanticResult {
     pub threads: usize,
     /// The set generation searched (0: a single `.oxv`).
     pub generation: u64,
+    /// Otzaria-compat: lines dropped because their column held a hit's key
+    /// and their current text does not (Otzaria's `unverified`).
+    #[serde(default)]
+    pub unverified: u64,
+    /// Otzaria-compat: hits marked `stale`.
+    #[serde(default)]
+    pub stale: u64,
     /// Not empty: no hits yet; the host rows (line ids) the resolver needs
     /// first ([`LineIndex::add_semantic_rows`], then search again).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -129,6 +159,10 @@ pub struct FusedHit {
     /// section, its SameSection grouping key with the book).
     #[serde(default)]
     pub section_id: u64,
+    /// Otzaria-compat: the semantic line's current text is not the text it
+    /// was indexed from (Otzaria's `TextStatus::Stale`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
 }
 
 fn map_err(e: seforim_vectors::Error) -> Error {
@@ -156,6 +190,8 @@ impl LineIndex {
         let mut state = self.vectors.state.lock().unwrap();
         state.path = Some(path.to_path_buf());
         state.set = Some(set);
+        state.view = None;
+        state.resolver.lock().unwrap_or_else(|e| e.into_inner()).forget_plans();
         Ok(info)
     }
 
@@ -164,6 +200,14 @@ impl LineIndex {
         let mut state = self.vectors.state.lock().unwrap();
         state.path = None;
         state.set = None;
+        state.view = None;
+        state.resolver.lock().unwrap_or_else(|e| e.into_inner()).forget_plans();
+    }
+
+    /// The host's library database changed (call after every write to it):
+    /// the resolver's texts read from it are let go.
+    pub fn semantic_library_changed(&self) {
+        self.vectors.library_changed();
     }
 
     /// The recipe the index's `chunk_key` column was written under (None:
@@ -178,6 +222,22 @@ impl LineIndex {
     /// the production recipe).
     fn live_resolver<'a>(&self, set: &SegmentSet, cache: &'a Mutex<ResolverCache>) -> Result<LiveResolver<'a>> {
         LiveResolver::new(self.reader.searcher(), chunking_of(set)?, self.chunk_key_identity(), cache).map_err(map_err)
+    }
+
+    /// The view of the open set plans are made with (Otzaria-compat), opened
+    /// once per open set.
+    fn set_view(&self, set: &Arc<SegmentSet>) -> Arc<SetView> {
+        let mut state = self.vectors.state.lock().unwrap_or_else(|e| e.into_inner());
+        match &state.view {
+            Some(view) if state.set.as_ref().is_some_and(|s| Arc::ptr_eq(s, set)) => view.clone(),
+            _ => {
+                let view = Arc::new(SetView::new(set.clone()));
+                if state.set.as_ref().is_some_and(|s| Arc::ptr_eq(s, set)) {
+                    state.view = Some(view.clone());
+                }
+                view
+            }
+        }
     }
 
     /// Host rows a semantic resolution asked for (`need_rows`): kept for the
@@ -225,13 +285,21 @@ impl LineIndex {
             query
         };
         let flag = cancel.map(|c| c.flag());
-        let resolver = self.live_resolver(&set, &cache)?;
+        let mut resolver = self.live_resolver(&set, &cache)?;
+        if options.otzaria_compat {
+            // Otzaria-compat (user's note: slows search down; staleness belongs to the
+            // update logic): the search is planned first
+            resolver = resolver.with_compat(Some(self.set_view(&set)));
+            if let Some(need_rows) = resolver.plan(options.books.as_deref(), flag.as_deref()).map_err(map_err)? {
+                return Ok(SemanticResult { need_rows, generation: set.generation(), ..Default::default() });
+            }
+        }
         let r = match set.search_lines(query, &resolver, options, flag.as_deref()).map_err(map_err)? {
             Resolved::Done(r) => r,
             Resolved::NeedRows(need_rows) => return Ok(SemanticResult { need_rows, generation: set.generation(), ..Default::default() }),
         };
         Ok(SemanticResult {
-            hits: r.hits.into_iter().map(|h| SemanticHit { line_id: h.line_id, book_id: h.book_id, score: h.score, chunk: h.chunk }).collect(),
+            hits: r.hits.into_iter().map(|h| SemanticHit { line_id: h.line_id, book_id: h.book_id, score: h.score, chunk: h.chunk, stale: h.stale }).collect(),
             vectors: r.vectors,
             records: r.records,
             unmapped: r.unmapped,
@@ -239,6 +307,8 @@ impl LineIndex {
             threads: r.threads,
             generation: set.generation(),
             need_rows: Vec::new(),
+            unverified: r.unverified,
+            stale: r.stale,
         })
     }
 }
@@ -311,6 +381,11 @@ pub struct HybridOptions {
     pub match_nikud: bool,
     /// Otzaria's `match_taamim`: the same for te'amim.
     pub match_teamim: bool,
+    /// The Otzaria-compat option of the semantic side (see
+    /// [`SemanticOptions::otzaria_compat`]; default off). User's note: it slows
+    /// search down and solves staleness that belongs to the update logic, not
+    /// the search engine.
+    pub otzaria_compat: bool,
 }
 
 impl Default for HybridOptions {
@@ -325,6 +400,7 @@ impl Default for HybridOptions {
             fuzzy_max_distance: 1,
             match_nikud: false,
             match_teamim: false,
+            otzaria_compat: false,
         }
     }
 }
@@ -359,6 +435,10 @@ pub struct HybridMeta {
     /// Semantic results dropped because their line is not in the index
     /// (Otzaria's `stale_primaries_dropped`).
     pub stale_dropped: u32,
+    /// Otzaria-compat: semantic matches not shown as such because their line
+    /// no longer holds the text the vector was embedded from.
+    #[serde(default)]
+    pub unverified: u32,
 }
 
 /// One page of a hybrid session.
@@ -454,6 +534,8 @@ pub struct HybridSession {
     book_field: tantivy::schema::Field,
     position_field: tantivy::schema::Field,
     set: Option<(Arc<SegmentSet>, Arc<Mutex<ResolverCache>>)>,
+    /// Otzaria-compat: the view plans are made with.
+    view: Option<Arc<SetView>>,
     /// The resolver's inputs: the snapshot the session searches, the recipe
     /// and the column's recipe.
     searcher: tantivy::Searcher,
@@ -563,6 +645,10 @@ impl LineIndex {
         let features = fusion::analyze_query(&fusion::normalize_query(&canonical_query(query)));
         let alpha = fusion::requested_alpha(&features, &options.ranking);
         let meta = HybridMeta { requested_mode: options.retrieval, ..Default::default() };
+        let view = match &set {
+            Some((s, _)) if options.otzaria_compat => Some(self.set_view(s)),
+            _ => None,
+        };
         Ok(HybridSession {
             features,
             alpha,
@@ -572,6 +658,7 @@ impl LineIndex {
             book_field: self.fields.book_id,
             position_field: self.fields.position,
             set,
+            view,
             searcher: self.reader.searcher(),
             chunking,
             column_identity: self.chunk_key_identity(),
@@ -698,8 +785,15 @@ impl HybridSession {
     /// The semantic side's lines for `opts` (the scan kept until it resolves).
     fn semantic_lines(&mut self, opts: &SemanticOptions, cancel: Option<&CancelToken>) -> std::result::Result<std::result::Result<seforim_vectors::set::LineResult, Vec<u64>>, seforim_vectors::Error> {
         let (set, cache) = self.set.clone().expect("a set");
-        let resolver = LiveResolver::new(self.searcher.clone(), self.chunking.clone(), self.column_identity, &cache)?;
+        let mut resolver = LiveResolver::new(self.searcher.clone(), self.chunking.clone(), self.column_identity, &cache)?;
         let flag = cancel.map(|c| c.flag());
+        if opts.otzaria_compat {
+            // Otzaria-compat: planned first (from the cache once made)
+            resolver = resolver.with_compat(self.view.clone());
+            if let Some(rows) = resolver.plan(opts.books.as_deref(), flag.as_deref())? {
+                return Ok(Err(rows));
+            }
+        }
         let key = (opts.k, opts.books.clone());
         let scanned = match self.scans.remove(&key) {
             Some(s) => s,
@@ -841,6 +935,12 @@ impl HybridSession {
         if stale > 0 {
             note(format!(
                 "dropped {stale} stale semantic result(s) missing from Tantivy; candidate counts may still include stale records; rebuild or reconcile the semantic index"
+            ));
+        }
+        if self.meta.unverified > 0 {
+            note(format!(
+                "{} semantic match(es) were not shown as such: their line no longer holds the text the vector was embedded from",
+                self.meta.unverified
             ));
         }
         if let Some(requested) = self.capped_request {
@@ -986,6 +1086,7 @@ impl HybridSession {
             fallback_kind: Some("not_configured"),
             candidate_window_truncated: false,
             stale_dropped: 0,
+            unverified: 0,
         }
     }
 
@@ -1053,6 +1154,7 @@ impl HybridSession {
                         threads: self.options.threads,
                         window_penalty: profile.window_penalty,
                         alias_penalty: profile.alias_penalty,
+                        otzaria_compat: self.options.otzaria_compat,
                     };
                     match self.semantic_lines(&opts, cancel) {
                         Err(seforim_vectors::Error::Cancelled) => return Err(Error::Cancelled),
@@ -1061,7 +1163,8 @@ impl HybridSession {
                         Ok(Err(rows)) => return Ok(Err(Need::Rows(rows))),
                         Ok(Ok(r)) => {
                             semantic_hits = r.vectors as usize;
-                            semantic = r.hits.into_iter().map(|h| SemanticHit { line_id: h.line_id, book_id: h.book_id, score: h.score, chunk: h.chunk }).collect();
+                            self.meta.unverified = self.meta.unverified.saturating_add(r.unverified.min(u64::from(u32::MAX)) as u32);
+                            semantic = r.hits.into_iter().map(|h| SemanticHit { line_id: h.line_id, book_id: h.book_id, score: h.score, chunk: h.chunk, stale: h.stale }).collect();
                             healthy = true;
                             // append_foundational: a share of top_k over the foundational books, the lines main lacks
                             let share = profile.foundational_candidate_share;
@@ -1080,7 +1183,7 @@ impl HybridSession {
                                 let mut seen: std::collections::HashSet<u64> = semantic.iter().map(|h| h.line_id).collect();
                                 for h in extras.hits {
                                     if seen.insert(h.line_id) {
-                                        semantic.push(SemanticHit { line_id: h.line_id, book_id: h.book_id, score: h.score, chunk: h.chunk });
+                                        semantic.push(SemanticHit { line_id: h.line_id, book_id: h.book_id, score: h.score, chunk: h.chunk, stale: h.stale });
                                     }
                                 }
                             }
@@ -1163,6 +1266,7 @@ impl HybridSession {
         let places: std::collections::HashMap<u64, (u64, u64)> =
             candidates.iter().map(|c| (c.line_id, (c.position, c.section_id))).collect();
         let chunks: std::collections::HashMap<u64, u32> = semantic.iter().rev().map(|h| (h.line_id, h.chunk)).collect();
+        let text_stale: std::collections::HashSet<u64> = semantic.iter().filter(|h| h.stale).map(|h| h.line_id).collect();
         let mut stale = std::collections::HashSet::new();
         let hits = fused
             .into_iter()
@@ -1185,6 +1289,7 @@ impl HybridSession {
                     },
                     matched_window: chunks.get(&f.line_id).copied().unwrap_or(0),
                     section_id: lexical_place.map(|p| p.1).or_else(|| sections.get(&f.line_id).copied()).unwrap_or(0),
+                    stale: text_stale.contains(&f.line_id),
                 }
             })
             .collect();
@@ -1215,6 +1320,7 @@ fn fallback_hit(c: &crate::relevance::LexicalCandidate, rank: usize) -> FusedHit
         source: "lexical",
         matched_window: 0,
         section_id: c.section_id,
+        stale: false,
     }
 }
 

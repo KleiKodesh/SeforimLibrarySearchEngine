@@ -2427,6 +2427,26 @@ user's decision):** one index entry per seforim.db line (footnotes stay their ow
 line holding a newline is several Otzaria lines, so its entry carries one key per piece (the
 values equal Otzaria's). An index built before the column (or by a host that sets no keys)
 resolves nothing: rebuild it.
+**Otzaria-compat option** (`otzaria_compat` of the semantic / hybrid options, Dart
+`otzariaCompat`; OFF by default, the Otzaria host turns it on so Otzaria's behaviour is
+unchanged): Otzaria 7.2.0's handling of a library that changed since the index or the vector
+set was built, ported from `semantic_resolver.rs` / `semantic_moves.rs`: a column hit is held to
+the key recomputed from its current text (`verified`, dropped lines counted as `unverified`,
+hybrid notes them in `fallback_reason`); searches are planned (filtered: the admitted books'
+arrivals, the `unreached` vectors weighed beside the scan, `SegmentSet::scan_with` = Otzaria's
+`scan_with`; unfiltered: every book's arrivals, at most 200,000; plans kept per view and filter,
+16 filters; decision a: a filter is the sorted book id list; b: a book's postings are (segment,
+deletes) from the `book_id` runs; c: user-index documents (PDFs included) are never planned);
+without the column a book's other lines of a text come by `line_hash`, pruned by the key's span
+(`KeySpan`); a window whose parent moved to another book is found by one pass
+(`moved_places`); a hit whose current text is not the text it was indexed from is marked
+`stale` (`line_check` then `line_hash`, Otzaria's `TextStatus::Stale`; counted as `stale`).
+Every book it reads comes from the host (`need_rows`). The texts read are kept until the index
+generation changes or the host calls `se_vectors_library_changed` / Dart
+`semanticLibraryChanged` (after every write to its database; decision d). User's note: these
+slow search down and solve staleness that belongs to the update logic, not the search engine.
+Open: Otzaria also marks a stale LEXICAL hit (its text status per hydrated row); with the
+option the engine marks semantic hits only.
 **Line and text hashes** (Otzaria's `lineHash` / `textHash`): the same call stores each
 Otzaria line's `line_hash` (search_engine.rs `line_dedup_hash`, `chunker::line_dedup_hash`:
 Hebrew letters + alphanumerics, 0 under 12 Hebrew letters), its `line_check` (Otzaria's

@@ -22,6 +22,7 @@ pub mod coverage;
 pub mod fusion;
 pub mod install;
 pub mod kernel;
+pub mod moves;
 pub mod oxv;
 pub mod scan;
 pub mod set;

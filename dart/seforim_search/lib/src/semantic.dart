@@ -80,7 +80,8 @@ final class VectorSetInfo {
 
 /// A semantic search request (Otzaria's exact scan).
 final class SemanticOptions {
-  const SemanticOptions({this.k = 10, this.books, this.threads = 0, this.windowPenalty = 0.04, this.aliasPenalty = 0.04});
+  const SemanticOptions(
+      {this.k = 10, this.books, this.threads = 0, this.windowPenalty = 0.04, this.aliasPenalty = 0.04, this.otzariaCompat = false});
 
   /// How many lines.
   final int k;
@@ -97,21 +98,33 @@ final class SemanticOptions {
   /// Taken off an occurrence found through a neighbour's vector (Otzaria's alias penalty).
   final double aliasPenalty;
 
+  /// Otzaria-compat (default off): resolve as Otzaria 7.2.0 does when the
+  /// library may have changed since the index or the vector set was built
+  /// (column hits re-checked against their current text, search plans, line
+  /// hash uses, moved windows). User's note: it slows search down and solves
+  /// staleness that belongs to the update logic, not the search engine.
+  final bool otzariaCompat;
+
   Map<String, Object?> toJson() => {
         'k': k,
         'threads': threads,
         'window_penalty': windowPenalty,
         'alias_penalty': aliasPenalty,
+        'otzaria_compat': otzariaCompat,
         if (books != null) 'books': books
       };
 }
 
 /// One semantic hit: one per line (its best occurrence), best first.
 final class SemanticHit {
-  const SemanticHit(this.lineId, this.bookId, this.score, {this.chunk = 0});
+  const SemanticHit(this.lineId, this.bookId, this.score, {this.chunk = 0, this.stale = false});
   final int lineId;
   final int bookId;
   final double score;
+
+  /// Otzaria-compat: the line's current text is not the text it was indexed
+  /// from (Otzaria's `TextStatus.stale`).
+  final bool stale;
 
   /// 0 = the line's first window, n its n-th; may carry [borrowed].
   final int chunk;
@@ -250,7 +263,12 @@ OxvInfo readOxvInfo(String path) {
 /// A semantic search's hits and what the scan did.
 final class SemanticResult {
   SemanticResult._(this.hits, this.vectors, this.records, this.unmapped, this.scanned, this.threads, this.generation,
-      this.json, this.needRows);
+      this.json, this.needRows,
+      [this.unverified = 0, this.stale = 0]);
+
+  /// Otzaria-compat: lines not shown because their column held a hit's key
+  /// and their current text does not; hits marked [SemanticHit.stale].
+  final int unverified, stale;
   final List<SemanticHit> hits;
 
   /// Vectors scored; records = line occurrences of the best vectors read.
@@ -272,11 +290,12 @@ final class SemanticResult {
     final hits = (j['hits'] as List)
         .map((e) => e as Map<String, dynamic>)
         .map((h) => SemanticHit(h['line_id'] as int, h['book_id'] as int, (h['score'] as num).toDouble(),
-            chunk: h['chunk'] as int? ?? 0))
+            chunk: h['chunk'] as int? ?? 0, stale: h['stale'] as bool? ?? false))
         .toList();
     return SemanticResult._(hits, j['vectors'] as int, j['records'] as int, j['unmapped'] as int,
         j['scanned'] as int, j['threads'] as int, j['generation'] as int, text,
-        [for (final e in (j['need_rows'] as List?) ?? const []) e as int]);
+        [for (final e in (j['need_rows'] as List?) ?? const []) e as int],
+        j['unverified'] as int? ?? 0, j['stale'] as int? ?? 0);
   }
 }
 
@@ -306,7 +325,8 @@ final class HybridOptions {
       this.lexicalMode = HybridLexicalMode.exact,
       this.fuzzyMaxDistance = 1,
       this.matchNikud = false,
-      this.matchTeamim = false});
+      this.matchTeamim = false,
+      this.otzariaCompat = false});
 
   /// Otzaria's retrieval mode: semantic only discards the lexical candidates
   /// (counted once), lexical only runs no vector scan.
@@ -323,6 +343,11 @@ final class HybridOptions {
   /// count (needs a keep_marks index).
   final bool matchNikud;
   final bool matchTeamim;
+
+  /// The semantic side's Otzaria-compat option ([SemanticOptions.otzariaCompat];
+  /// default off). User's note: it slows search down and solves staleness
+  /// that belongs to the update logic, not the search engine.
+  final bool otzariaCompat;
 
   /// Only these books (both sides); null = all.
   final List<int>? books;
@@ -359,6 +384,7 @@ final class HybridOptions {
         'fuzzy_max_distance': fuzzyMaxDistance,
         'match_nikud': matchNikud,
         'match_teamim': matchTeamim,
+        'otzaria_compat': otzariaCompat,
       };
 }
 
@@ -375,7 +401,8 @@ final class HybridMeta {
       this.fallbackReason,
       this.fallbackKind,
       this.candidateWindowTruncated,
-      this.staleDropped);
+      this.staleDropped,
+      [this.unverified = 0]);
 
   /// Lines the lexical query matches.
   final int lexicalTotal;
@@ -403,6 +430,10 @@ final class HybridMeta {
   /// Semantic results dropped: their line is not in the index.
   final int staleDropped;
 
+  /// Otzaria-compat: semantic matches not shown as such (their line no longer
+  /// holds the text the vector was embedded from).
+  final int unverified;
+
   factory HybridMeta.fromJson(Map<String, dynamic> j) => HybridMeta(
       j['lexical_total'] as int,
       j['lexical_truncated'] as bool,
@@ -414,7 +445,8 @@ final class HybridMeta {
       j['fallback_reason'] as String?,
       j['fallback_kind'] as String?,
       j['candidate_window_truncated'] as bool,
-      j['stale_dropped'] as int);
+      j['stale_dropped'] as int,
+      j['unverified'] as int? ?? 0);
 }
 
 /// One fused window ([HybridSession.window]): every result of the window in
@@ -573,7 +605,11 @@ HybridWindow hybridWindowFromJson(Map<String, dynamic> j) => HybridWindow(
 /// One hybrid result.
 final class FusedHit {
   const FusedHit(this.lineId, this.bookId, this.position, this.fused, this.lexical, this.semantic, this.source,
-      [this.matchedWindow = 0, this.sectionId = 0]);
+      [this.matchedWindow = 0, this.sectionId = 0, this.stale = false]);
+
+  /// Otzaria-compat: the semantic line's current text is not the text it was
+  /// indexed from (Otzaria's `TextStatus.stale`).
+  final bool stale;
   final int lineId;
   final int bookId;
 
@@ -603,7 +639,8 @@ final class FusedHit {
       (j['semantic'] as num?)?.toDouble(),
       j['source'] as String,
       j['matched_window'] as int? ?? 0,
-      j['section_id'] as int? ?? 0);
+      j['section_id'] as int? ?? 0,
+      j['stale'] as bool? ?? false);
 }
 
 /// Semantic search on an index (issue #18), like Otzaria: the index opens
@@ -629,6 +666,13 @@ extension SemanticIndex on SeforimIndex {
   void closeVectors() {
     final n = SeforimNative.instance;
     if (n.vectorsClose(handle) != 0) throw n.error();
+  }
+
+  /// The host's library database changed (call after every write to it): the
+  /// semantic resolver lets go of the texts it read from it.
+  void semanticLibraryChanged() {
+    final n = SeforimNative.instance;
+    if (n.vectorsLibraryChanged(handle) != 0) throw n.error();
   }
 
   /// Gives the semantic resolver the host rows it asked for (`need_rows`).

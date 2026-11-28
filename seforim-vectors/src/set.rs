@@ -142,8 +142,11 @@ pub trait CandidateResolver {
 /// What a resolver returns.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Resolution {
-    /// The lines, and how many admitted records resolved to none.
-    Lines { lines: Vec<LineHit>, unresolved: u64 },
+    /// The lines, and how many admitted records resolved to no line; under
+    /// the Otzaria-compat option also how many lines were dropped because
+    /// their column held a hit's key their text did not (`unverified`) and
+    /// how many because their text changed since they were indexed (`stale`).
+    Lines { lines: Vec<LineHit>, unresolved: u64, unverified: u64, stale: u64 },
     /// The host line ids whose rows the resolver needs before it can answer.
     NeedRows(Vec<u64>),
 }
@@ -171,11 +174,13 @@ impl ScannedLines {
         }
         match resolver.resolve(&self.hits, self.books.as_ref(), options, cancel)? {
             Resolution::NeedRows(rows) => Ok(Resolved::NeedRows(rows)),
-            Resolution::Lines { mut lines, unresolved } => {
+            Resolution::Lines { mut lines, unresolved, unverified, stale } => {
                 if cut {
                     lines.truncate(options.k);
                 }
                 result.unmapped = unresolved;
+                result.unverified = unverified;
+                result.stale = stale;
                 result.hits = lines;
                 Ok(Resolved::Done(result))
             }
@@ -205,11 +210,23 @@ pub struct LineSearch {
     pub window_penalty: f32,
     /// Taken off a short line found through a neighbour's vector (Otzaria 0.04).
     pub alias_penalty: f32,
+    /// Otzaria-compat (default off): resolve as Otzaria 7.2.0 does when the
+    /// library may have changed since the index or the vector set was built:
+    /// column hits re-checked against the key recomputed from the current
+    /// text, filtered and unfiltered search plans (texts that moved into a
+    /// book), the line hash's stale check / repeats / pruning, and a moved
+    /// window's place. Needs the host's rows for every book it reads.
+    ///
+    /// User's note (2026-11-23): these slow search down and solve staleness
+    /// that belongs to the update logic, not the search engine (a stale line
+    /// means a bad update path; search may block during updating or show
+    /// stale results instead). Kept so the Otzaria host behaves as Otzaria.
+    pub otzaria_compat: bool,
 }
 
 impl Default for LineSearch {
     fn default() -> Self {
-        LineSearch { k: 10, books: None, threads: 0, window_penalty: DEFAULT_WINDOW_PENALTY, alias_penalty: DEFAULT_WINDOW_PENALTY }
+        LineSearch { k: 10, books: None, threads: 0, window_penalty: DEFAULT_WINDOW_PENALTY, alias_penalty: DEFAULT_WINDOW_PENALTY, otzaria_compat: false }
     }
 }
 
@@ -223,6 +240,10 @@ pub struct LineHit {
     /// The occurrence's window: 0 the line's first, n its n-th, bit 31 an
     /// alias (a short line sharing a neighbour's vector).
     pub chunk: u32,
+    /// Otzaria-compat: the line's current text is not the text it was
+    /// indexed from (Otzaria's `TextStatus::Stale`); always false otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
 }
 
 /// A line search's hits and counts.
@@ -239,6 +260,12 @@ pub struct LineResult {
     pub scanned: u64,
     /// Scan threads used.
     pub threads: usize,
+    /// Otzaria-compat: lines dropped because their column held a hit's key
+    /// and their current text does not (Otzaria's `unverified`).
+    pub unverified: u64,
+    /// Otzaria-compat: lines whose current text is not the text they were
+    /// indexed from (marked `stale`, Otzaria's stale text status).
+    pub stale: u64,
 }
 
 /// An open set (segments mapped read-only).

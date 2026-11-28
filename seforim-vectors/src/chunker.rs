@@ -757,6 +757,52 @@ pub fn line_dedup_hash(normalized_text: &str) -> u64 {
     }
 }
 
+/// search_engine.rs `line_dedup_hashes`: [`line_dedup_hash`] of each prefix
+/// of `parts` joined with spaces, fed in turn (the hash reads no separator).
+pub fn line_dedup_hashes(parts: &[&str]) -> Vec<u64> {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0100_0000_01b3;
+    let mut hash = OFFSET;
+    let mut letters = 0usize;
+    let mut out = Vec::with_capacity(parts.len());
+    let mut buf = [0u8; 4];
+    for part in parts {
+        let mut feed = |bytes: &[u8]| {
+            for &b in bytes {
+                hash ^= u64::from(b);
+                hash = hash.wrapping_mul(PRIME);
+            }
+        };
+        for c in part.chars() {
+            if ('\u{05D0}'..='\u{05EA}').contains(&c) {
+                letters += 1;
+                feed(c.encode_utf8(&mut buf).as_bytes());
+                continue;
+            }
+            if c.is_ascii() {
+                if c.is_ascii_alphanumeric() {
+                    feed(&[c.to_ascii_lowercase() as u8]);
+                }
+                continue;
+            }
+            if !c.is_alphanumeric() {
+                continue;
+            }
+            for lower in c.to_lowercase() {
+                feed(lower.encode_utf8(&mut buf).as_bytes());
+            }
+        }
+        out.push(if letters < LINE_DEDUP_MIN_LETTERS {
+            0
+        } else if hash == 0 {
+            1
+        } else {
+            hash
+        });
+    }
+    out
+}
+
 /// line_source.rs `line_check`: CRC-32 of the exact text the indexing path
 /// normalized, so a change to anything in it (spacing, punctuation, nikud,
 /// markup) is seen.

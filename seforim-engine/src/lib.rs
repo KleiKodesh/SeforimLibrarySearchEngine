@@ -32,6 +32,7 @@ pub(crate) mod positioned;
 pub(crate) mod stream;
 pub mod search;
 pub mod semantic;
+pub(crate) mod semantic_moves;
 pub mod semantic_resolver;
 pub mod user_docs;
 

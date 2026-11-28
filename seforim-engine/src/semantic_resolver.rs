@@ -2281,4 +2281,62 @@ mod tests {
             assert_eq!(r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), vec![40], "{opts:?}");
         }
     }
+
+    /// Measurement (ignored; run with --release -- --ignored --nocapture): open and
+    /// first semantic search on a fixture of 200 books x 200 lines, option off and on.
+    #[test]
+    #[ignore]
+    fn measure_open_and_first_search_compat_off_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let texts: Vec<String> = (0..200 * 200).map(|i| format!("line {i} of the fixture with enough words to stand alone here")).collect();
+        let books: Vec<(u64, Vec<(u64, &str)>)> =
+            (0..200u64).map(|b| (b + 1, (0..200u64).map(|l| (b * 1000 + l + 1, texts[(b * 200 + l) as usize].as_str())).collect())).collect();
+        let index = index(tmp.path(), &books);
+        let rows = rows_of(&books);
+        let set_books: Vec<(String, Vec<(u64, u32, u8, usize)>)> = books
+            .iter()
+            .map(|(b, lines)| {
+                let raw: Vec<&str> = lines.iter().map(|l| l.1).collect();
+                let raw_b: Vec<&[u8]> = raw.iter().map(|r| r.as_bytes()).collect();
+                let values = seforim_vectors::chunker::book_column_values(&raw_b, &[]);
+                (format!("id:{b}"), (0..lines.len()).map(|i| (values[i][0], i as u32, 0u8, (i + *b as usize) % 8)).collect())
+            })
+            .collect();
+        let mut set_books = set_books;
+        set_books.sort_by(|a, b| a.0.cmp(&b.0));
+        let path = set_of(tmp.path(), set_books.iter().map(|(n, s)| (n.as_str(), s.clone())).collect(), vec![], HashMap::new());
+        // a throwaway open first: both measured opens read a warm set file
+        index.open_vectors(&path).unwrap();
+        for compat_on in [false, true] {
+            index.close_vectors();
+            index.semantic_library_changed();
+            let t = std::time::Instant::now();
+            index.open_vectors(&path).unwrap();
+            let open = t.elapsed();
+            let opts = SemanticOptions { k: 50, otzaria_compat: compat_on, ..Default::default() };
+            let t = std::time::Instant::now();
+            let mut rounds = 0;
+            let r = loop {
+                let r = index.semantic_search(&axis(3), &opts, None).unwrap();
+                if r.need_rows.is_empty() {
+                    break r;
+                }
+                rounds += 1;
+                let given = r.need_rows.iter().map(|id| HostRow { line_id: *id, raw: rows[id].as_bytes().to_vec(), notes: vec![] }).collect();
+                index.add_semantic_rows(given).unwrap();
+            };
+            let first = t.elapsed();
+            let t = std::time::Instant::now();
+            let again = index.semantic_search(&axis(3), &opts, None).unwrap();
+            let second = t.elapsed();
+            println!(
+                "MEASURE compat={compat_on}: open {:.1} ms, first search {:.1} ms ({rounds} host rounds, {} hits), second {:.1} ms ({} hits)",
+                open.as_secs_f64() * 1e3,
+                first.as_secs_f64() * 1e3,
+                r.hits.len(),
+                second.as_secs_f64() * 1e3,
+                again.hits.len()
+            );
+        }
+    }
 }

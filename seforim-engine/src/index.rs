@@ -24,7 +24,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use tantivy::directory::MmapDirectory;
 use tantivy::indexer::IndexWriterOptions;
 use tantivy::schema::{
     Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, FAST, INDEXED,
@@ -304,7 +303,7 @@ impl LineIndex {
         let sort_by_field = (!crate::experiments::no_sort())
             .then(|| IndexSortByField { field: "position".to_string(), order: Order::Asc });
         let settings = IndexSettings { sort_by_field, ..Default::default() };
-        let index = Index::create(MmapDirectory::open(dir)?, schema, settings)?;
+        let index = Index::create(crate::exp_dir::open(dir)?, schema, settings)?;
         hebrew_fts::register_hebrew_tokenizer(index.tokenizers());
         fs::write(
             dir.join(OPTIONS_FILE),
@@ -346,7 +345,7 @@ impl LineIndex {
     /// Opens an existing index.
     pub fn open(dir: &Path) -> Result<LineIndex> {
         let options = read_options(dir)?;
-        let index = Index::open(MmapDirectory::open(dir)?)?;
+        let index = Index::open(crate::exp_dir::open(dir)?)?;
         // a sidecar build stopped mid-way (the process ended) left its temp file
         crate::fm_sidecar::remove_leftover_temps(dir);
         hebrew_fts::register_hebrew_tokenizer(index.tokenizers());
@@ -542,6 +541,8 @@ impl LineIndex {
         // one build at a time (a background rebuild may be running)
         let _build = self.fm_repair.build_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.fm.clear();
+        // build experiment only (off by default): crate::experiments::release_heap
+        crate::experiments::release_heap();
         let built = crate::fm_sidecar::build(&self.reader.searcher(), self.fields.text, &self.dir);
         // a search during the build may have cached the file being replaced
         self.fm.clear();
@@ -1615,6 +1616,11 @@ impl LineWriter {
         self.commit(payload.as_deref())?;
         self.writer
             .set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
+        // build experiment only (off by default): the indexing arenas are freed
+        // by the commit; hand that memory back to the OS before the merge
+        if crate::experiments::release_heap() && self.timing.is_some() {
+            eprintln!("engine timing: heap released before the final merge");
+        }
         let merge_started = self.timing.as_ref().map(|t| {
             t.report();
             std::time::Instant::now()

@@ -11,6 +11,7 @@ tantivy = { path = "../tantivy" }
 hebrew-fts = { path = "../hebrew-fts" }
 serde = { version = "1", features = ["derive"] }
 memmap2 = "0.9"
+stable_deref_trait = "1.2"
 serde_json = "1"
 rayon = "1.12"
 fs4 = "0.13.1"
@@ -22,7 +23,7 @@ unicode-general-category = "1.0"
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
-winapi = { version = "0.3.9", features = ["handleapi", "memoryapi", "minwindef", "synchapi", "sysinfoapi", "winbase", "winerror", "winnt", "winuser"] }
+winapi = { version = "0.3.9", features = ["handleapi", "heapapi", "memoryapi", "minwindef", "synchapi", "sysinfoapi", "winbase", "winerror", "winnt", "winuser"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 libc = "0.2"

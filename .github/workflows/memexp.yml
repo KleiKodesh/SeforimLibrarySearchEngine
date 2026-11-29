@@ -1,0 +1,140 @@
+# Index-build RAM EXPERIMENTS (manual, testing only; every engine default unchanged).
+# One job per variant and OS, all in parallel. Each job builds its baseline (default disjoint-a)
+# and then baseline+variant on the same runner, both under tools/bench/memsample.py, then the
+# buildexp search timing and hit dump (hit-set parity vs the baseline: the index must not change).
+# The summary prints per variant: build / merge time, peak anon (Linux) or private WS (Windows),
+# peak file-backed / shared WS, their sum, and the deltas against the job's own baseline.
+# Variant parts (tools/bench/buildexp_variant.sh): mseq (MADV_SEQUENTIAL, unix only) | mtrim
+# (mapped pages dropped every 500 ms) | mbuf (positional reads, no mmap) | heap (malloc_trim /
+# HeapCompact before merge and FM) | b256 (256 MB indexing budget) | sqlsmall (2 MB SQLite cache,
+# no SQLite mmap); join with + for a combination. Everything is printed into the job logs.
+name: memexp
+
+on:
+  workflow_dispatch:
+    inputs:
+      db_tag:
+        description: Otzaria/SeforimLibrary release tag of seforim.db
+        default: v37-20261105163520
+      base:
+        description: baseline variant (each variant runs as base+variant)
+        default: disjoint-a
+      windows_variants:
+        description: windows variants (one parallel job each; empty = none)
+        default: mtrim mbuf heap b256 sqlsmall mtrim+heap+b256+sqlsmall mbuf+heap+b256+sqlsmall
+      linux_variants:
+        description: linux variants (one parallel job each; empty = none)
+        default: mseq mtrim mbuf heap b256 sqlsmall mtrim+heap+b256+sqlsmall mbuf+heap+b256+sqlsmall
+
+env:
+  PYTHONUTF8: "1"
+  SEFORIM_ENGINE_TIMING: "1"
+
+jobs:
+  db: # as fullrun.yml's: the seforim.db archive cached for this tag
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: C:/bench/data/seforim-schema7.db.zst
+          key: seforim-db-${{ inputs.db_tag }}
+      - name: download seforim.db
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > tools/bench/bench.local.env
+          tools/bench/run-all.sh --steps db
+          rm -f /c/bench/data/seforim.db
+
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      windows: "${{ steps.v.outputs.windows }}"
+      linux: "${{ steps.v.outputs.linux }}"
+    steps:
+      - id: v
+        run: |
+          echo "windows=$(for v in ${{ inputs.windows_variants }}; do echo "$v"; done | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+          echo "linux=$(for v in ${{ inputs.linux_variants }}; do echo "$v"; done | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: [db, plan]
+    if: needs.plan.outputs.windows != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.plan.outputs.windows) }}
+    name: windows ${{ matrix.variant }}
+    runs-on: windows-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: ./.github/actions/fullrun-setup
+        with: { db_tag: "${{ inputs.db_tag }}" }
+      - name: tools + DB
+        shell: bash
+        run: |
+          printf 'TOOLS="engine demo"\n' >> tools/bench/bench.local.env
+          tools/bench/run-all.sh --steps detect,db,build-tools
+      - name: baseline and variant under the sampler
+        shell: bash
+        run: |
+          set -u +e +o pipefail
+          DEMO=csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo.exe
+          mkdir -p C:/bench/logs
+          export BUILD_WRAP="python -I -u tools/bench/memsample.py --"
+          for v in "${{ inputs.base }}" "${{ inputs.base }}+${{ matrix.variant }}"; do
+            bash tools/bench/buildexp_variant.sh "$v" "$DEMO" C:/bench/data/seforim.db C:/bench/indexes/x C:/bench/logs
+          done
+      - name: summary
+        if: always()
+        shell: bash
+        run: python -I tools/bench/buildexp_summary.py C:/bench/logs --base "${{ inputs.base }}"
+
+  linux:
+    needs: plan
+    if: needs.plan.outputs.linux != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.plan.outputs.linux) }}
+    name: linux ${{ matrix.variant }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "10.0.x" }
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+      - name: disk
+        run: |
+          sudo mkdir -p /mnt/bench && sudo chown "$USER" /mnt/bench
+          df -h / /mnt; nproc; free -m; grep -m1 'model name' /proc/cpuinfo
+      - name: tools + DB
+        run: |
+          printf 'OUT_DIR=/mnt/bench\nDB_TAG=%s\nTOOLS="engine demo"\n' "${{ inputs.db_tag }}" > tools/bench/bench.local.env
+          tools/bench/run-all.sh --steps detect,db,build-tools
+      - name: baseline and variant under the sampler
+        run: |
+          set -u +e +o pipefail
+          DEMO=csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo
+          mkdir -p /mnt/bench/logs
+          export BUILD_WRAP="python -I -u tools/bench/memsample.py --"
+          for v in "${{ inputs.base }}" "${{ inputs.base }}+${{ matrix.variant }}"; do
+            bash tools/bench/buildexp_variant.sh "$v" "$DEMO" /mnt/bench/data/seforim.db /mnt/bench/indexes/x /mnt/bench/logs
+          done
+      - name: summary
+        if: always()
+        run: python -I tools/bench/buildexp_summary.py /mnt/bench/logs --base "${{ inputs.base }}"

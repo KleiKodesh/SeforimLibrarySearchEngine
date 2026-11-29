@@ -101,8 +101,11 @@ pub fn auto_threads() -> usize {
 /// threads, within [15 MB, 512 MB].
 pub fn idle_budget_per_thread(threads: usize) -> usize {
     match available_memory() {
-        Some(free) => ((free / 4) as usize / threads.max(1))
-            .clamp(MIN_BUDGET_PER_THREAD, MAX_BUDGET_PER_THREAD),
+        // (build experiment only, off by default: crate::experiments::budget_cap)
+        Some(free) => ((free / 4) as usize / threads.max(1)).clamp(
+            MIN_BUDGET_PER_THREAD,
+            crate::experiments::budget_cap().map_or(MAX_BUDGET_PER_THREAD, |c| c.clamp(MIN_BUDGET_PER_THREAD, MAX_BUDGET_PER_THREAD)),
+        ),
         None => UNKNOWN_RAM_BUDGET_PER_THREAD,
     }
 }

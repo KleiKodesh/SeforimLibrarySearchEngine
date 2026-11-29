@@ -4,7 +4,9 @@
 # usage: buildexp_variant.sh <variant> <demo exe> <seforim.db> <index dir> <log dir>
 # variant: base | a | b200k | b1m | bend | c | d | e8 | alloff | ab1m | a1 | dmerge | nob
 #   | disjoint (a1 + b1m + dmerge) | disjoint-nob (+ nob) | disjoint-nod (a1 + b1m) | disjoint-a (+ a)
-#   | parts joined with +
+#   | RAM: mseq mtrim mbuf (index read mode) heap (release the heap) b256 (256 MB budget)
+#     sqlsmall (2 MB SQLite cache, no mmap)
+#   | parts joined with + (a named composite may be one part, e.g. disjoint-a+heap)
 # Writes <log dir>/build-<variant>.log and <log dir>/search-<variant>/ (search_report.py);
 # prints the build log live and the search report (non-ASCII replaced) at the end.
 # Optional env (memprof workflow): BUILD_WRAP = a command prefix for the build (e.g. the memory
@@ -12,16 +14,21 @@
 set -u +e +o pipefail
 v=$1 demo=$2 db=$3 ix=$4 logs=$5
 here=$(cd "$(dirname "$0")" && pwd)
-case $v in
-  alloff) parts="a bend c d e8" ;;
-  ab1m) parts="a b1m" ;;
-  disjoint) parts="a1 b1m dmerge" ;;
-  disjoint-nob) parts="a1 b1m dmerge nob" ;;
-  disjoint-nod) parts="a1 b1m" ;;
-  disjoint-a) parts="a1 b1m dmerge a" ;;
-  *) parts=${v//+/ } ;;
-esac
-envs=() args=()
+# a named composite expands to its parts; the name may also be one part of a + list
+expand() {
+  case $1 in
+    alloff) echo "a bend c d e8" ;;
+    ab1m) echo "a b1m" ;;
+    disjoint) echo "a1 b1m dmerge" ;;
+    disjoint-nob) echo "a1 b1m dmerge nob" ;;
+    disjoint-nod) echo "a1 b1m" ;;
+    disjoint-a) echo "a1 b1m dmerge a" ;;
+    *) echo "$1" ;;
+  esac
+}
+parts=$(for p in ${v//+/ }; do expand "$p"; done)
+# envs: build and search; benvs: build only (RAM experiments: the search reads the index as usual)
+envs=() benvs=() args=()
 for p in $parts; do
   case $p in
     base) ;;
@@ -35,14 +42,20 @@ for p in $parts; do
     a1) envs+=(SEFORIM_EXP_ONE_THREAD=1) ;;
     dmerge) envs+=(SEFORIM_EXP_MERGE_AS_YOU_GO=1) ;;
     nob) envs+=(SEFORIM_EXP_NO_IDENTITY_SHORTCUT=1) ;;
+    mseq) benvs+=(SEFORIM_EXP_READ_MODE=seq) ;;
+    mtrim) benvs+=(SEFORIM_EXP_READ_MODE=trim) ;;
+    mbuf) benvs+=(SEFORIM_EXP_READ_MODE=buffered) ;;
+    heap) benvs+=(SEFORIM_EXP_RELEASE_HEAP=1) ;;
+    b256) benvs+=(SEFORIM_EXP_BUDGET_MB=256) ;;
+    sqlsmall) benvs+=(SEFORIM_EXP_SMALL_SQLITE=1) ;;
     *) echo "unknown variant part $p"; exit 2 ;;
   esac
 done
 rm -rf "$ix"; mkdir -p "$(dirname "$ix")" "$logs"
 log=$logs/build-$v.log
-echo "== variant $v: env ${envs[*]:-} args ${args[*]:-} $(date +%T)" | tee "$log"
+echo "== variant $v: env ${envs[*]:-} build env ${benvs[*]:-} args ${args[*]:-} $(date +%T)" | tee "$log"
 t0=$SECONDS
-env "${envs[@]}" ${BUILD_WRAP:-} "$demo" build --db "$db" --index "$ix" "${args[@]}" 2>&1 | sed -u 's/[^ -~]/?/g' | tee -a "$log"
+env "${envs[@]}" "${benvs[@]}" ${BUILD_WRAP:-} "$demo" build --db "$db" --index "$ix" "${args[@]}" 2>&1 | sed -u 's/[^ -~]/?/g' | tee -a "$log"
 rc=${PIPESTATUS[0]}
 echo "EXIT $rc wall $(( SECONDS - t0 )) s" | tee -a "$log"
 du -sm "$ix" 2>/dev/null | tee -a "$log"

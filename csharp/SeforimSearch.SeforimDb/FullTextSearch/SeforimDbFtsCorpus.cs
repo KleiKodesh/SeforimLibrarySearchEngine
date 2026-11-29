@@ -180,6 +180,10 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
             command.CommandText =
                 "PRAGMA cache_size=-65536;" +   // up to 64 MB page cache
                 "PRAGMA temp_store=MEMORY;";
+            // Build experiment only (buildexp workflow, off by default): a 2 MB page cache and
+            // no memory-mapped I/O, to measure their share of the build's resident memory.
+            if (Environment.GetEnvironmentVariable("SEFORIM_EXP_SMALL_SQLITE") == "1")
+                command.CommandText += "PRAGMA cache_size=-2048;PRAGMA mmap_size=0;";
             command.ExecuteNonQuery();
             _dataVersion = ReadDataVersion();
         }

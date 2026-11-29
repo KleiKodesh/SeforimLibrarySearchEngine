@@ -2,7 +2,10 @@
 <log dir>/build-<variant>.log and <log dir>/search-<variant>/search-report.json.
 Times: ms below one second, minutes otherwise. Prints ASCII only (query text left out:
 q0 = common word, q1 = leading-* (FM), q2 = fuzzy (FM); see buildexp-queries.txt).
-usage: python -I buildexp_summary.py <log dir>
+With the memory sampler (memsample.py, memexp workflow) it adds the build's peaks: anon / private
+WS, file / shared WS and their sum (MB, the max over the sampler's windows) and the window of the
+total peak, with the deltas against the baseline (--base, default base).
+usage: python -I buildexp_summary.py <log dir> [--base VARIANT]
 """
 import json
 import re
@@ -22,7 +25,19 @@ def ms(v):
     return f"{v:.0f} ms" if v < 1000 else f"{v / 60000:.2f} min"
 
 
-def main(d):
+def mem_peaks(s):
+    """(peak kind0, peak kind1, total peak, window of the total peak) from the MEM summary rows."""
+    best = None
+    k0 = k1 = 0
+    for m in re.finditer(r"^MEM \| (.+?) \| [\d.]+ \| \d+ \| (\d+) \| (\d+) \| \d+ \| \d+ \+ \d+ \| (\d+) \|$", s, re.M):
+        name, p0, p1, tot = m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))
+        k0, k1 = max(k0, p0), max(k1, p1)
+        if best is None or tot > best[1]:
+            best = (name, tot)
+    return (k0, k1, best[1], best[0][:40]) if best else None
+
+
+def main(d, base_name="base"):
     d = Path(d)
     rows = []
     for log in sorted((p for p in d.glob("build-*.log") if not p.stem.startswith(("build-cargo", "build-dotnet"))), key=lambda p: p.stat().st_mtime):
@@ -62,11 +77,12 @@ def main(d):
             peak=num(r"process peak working set: ([\d.]+) MB"), size=num(r"index size: ([\d.]+) MB"),
             private=peak_private, overlaps=overlaps, early=early_merges, parity=parity,
             fmbuilt="no" if "sidecar not built" in s else ("yes" if "FM sidecar:" in s and "FM sidecar: none" not in s else "?"),
-            search=search))
-    base = next((r["wall"] for r in rows if r["v"] == "base"), None)
-    base_parity = next((dict((f, (n, h)) for f, n, h in r["parity"]) for r in rows if r["v"] == "base"), None)
+            search=search, mem=mem_peaks(s)))
+    base = next((r["wall"] for r in rows if r["v"] == base_name), None)
+    base_parity = next((dict((f, (n, h)) for f, n, h in r["parity"]) for r in rows if r["v"] == base_name), None)
+    base_mem = next((r["mem"] for r in rows if r["v"] == base_name), None)
     print("BUILDEXP SUMMARY (q0 common word, q1 leading-* FM, q2 fuzzy FM: median of 3: total, first batch, walks+collect, hits, exit)")
-    print("variant | exit | total | vs base | indexing | merge | FM sidecar | segs into merge | overlapping ranges | early merges | segs after | commits | feed prep | peak MB | peak private MB | index MB | FM built | parity vs base | q0 | q1 | q2")
+    print("variant | exit | total | vs base | indexing | merge | FM sidecar | segs into merge | overlapping ranges | early merges | segs after | commits | feed prep | peak MB | peak private MB | index MB | FM built | parity vs base | q0 | q1 | q2 | peak anon/priv MB | peak file/shared MB | peak total MB | total peak in | vs base anon/priv | vs base file/shared | vs base total")
     for r in sorted(rows, key=lambda r: r["wall"] or 1e18):
         delta = (("-" if base >= r["wall"] else "+") + t(abs(base - r["wall"])) + f" ({(r['wall'] - base) / base * 100:+.1f}%)") if base and r["wall"] else "-"
         q = []
@@ -81,11 +97,18 @@ def main(d):
             mine = dict((f, (n, h)) for f, n, h in r["parity"])
             diff = sorted(f for f in set(mine) | set(base_parity) if mine.get(f) != base_parity.get(f))
             par = f"identical ({len(mine)} queries)" if not diff else f"DIFFERS in {', '.join(diff)}"
+        mem = r["mem"]
+        if mem:
+            memc = [mem[0], mem[1], mem[2], mem[3]]
+            memc += [f"{mem[i] - base_mem[i]:+d}" for i in range(3)] if base_mem else ["-"] * 3
+        else:
+            memc = ["-"] * 7
         print(" | ".join(str(c) for c in [r["v"], r["rc"], t(r["wall"]), delta, t(r["idx"]), t(r["merge"]), t(r["fm"]),
                                           r["segs"] or "-", r["overlaps"] or "-", r["early"], r["after"] or "-",
                                           r["commits"] or "-", t(r["prep"]), r["peak"] or "-", r["private"] or "-",
-                                          r["size"] or "-", r["fmbuilt"], par, *q]))
+                                          r["size"] or "-", r["fmbuilt"], par, *q, *memc]))
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    a = sys.argv[1:]
+    main(a[0], a[a.index("--base") + 1] if "--base" in a else "base")

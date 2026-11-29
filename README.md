@@ -223,6 +223,13 @@ k-way merging), `SEFORIM_EXP_DISJOINT` (both), `SEFORIM_EXP_NO_IDENTITY_SHORTCUT
 tantivy's `skip_identity_remap`: a sorted segment whose documents arrived in order skips the remap).
 Each variant's hits on the buildexp + diff10 queries are hashed and compared with base's, and the
 demo prints the peak private bytes (Windows).
+RAM experiments (also test only, build process only; `.github/workflows/memexp.yml` runs each on top
+of a baseline under `tools/bench/memsample.py` on Linux and Windows): `SEFORIM_EXP_READ_MODE=seq|trim|buffered`
+(`seforim-engine/src/exp_dir.rs`: mmap with `MADV_SEQUENTIAL`, mmap with the mapped pages dropped
+from the working set every 500 ms, or positional reads with no mmap), `SEFORIM_EXP_RELEASE_HEAP`
+(`malloc_trim` / `HeapCompact` before the final merge and the FM sidecar), `SEFORIM_EXP_BUDGET_MB=N`
+(caps the auto writer's budget per thread) and, in the demo's data source, `SEFORIM_EXP_SMALL_SQLITE`
+(2 MB page cache, no SQLite mmap).
 
 Build report (issue #20): both demos print each stage's time AND its peak process memory
 (`stage memory: <stage>: peak X MB (+Y MB over the stage start)`). The OS keeps only a lifetime

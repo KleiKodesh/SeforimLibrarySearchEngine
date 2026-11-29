@@ -7,6 +7,8 @@
 #   | parts joined with +
 # Writes <log dir>/build-<variant>.log and <log dir>/search-<variant>/ (search_report.py);
 # prints the build log live and the search report (non-ASCII replaced) at the end.
+# Optional env (memprof workflow): BUILD_WRAP = a command prefix for the build (e.g. the memory
+# sampler); BUILD_ONLY=1 = no search timing and no hit dump.
 set -u +e +o pipefail
 v=$1 demo=$2 db=$3 ix=$4 logs=$5
 here=$(cd "$(dirname "$0")" && pwd)
@@ -40,11 +42,11 @@ rm -rf "$ix"; mkdir -p "$(dirname "$ix")" "$logs"
 log=$logs/build-$v.log
 echo "== variant $v: env ${envs[*]:-} args ${args[*]:-} $(date +%T)" | tee "$log"
 t0=$SECONDS
-env "${envs[@]}" "$demo" build --db "$db" --index "$ix" "${args[@]}" 2>&1 | sed -u 's/[^ -~]/?/g' | tee -a "$log"
+env "${envs[@]}" ${BUILD_WRAP:-} "$demo" build --db "$db" --index "$ix" "${args[@]}" 2>&1 | sed -u 's/[^ -~]/?/g' | tee -a "$log"
 rc=${PIPESTATUS[0]}
 echo "EXIT $rc wall $(( SECONDS - t0 )) s" | tee -a "$log"
 du -sm "$ix" 2>/dev/null | tee -a "$log"
-if [ "$rc" = 0 ]; then
+if [ "$rc" = 0 ] && [ "${BUILD_ONLY:-0}" != 1 ]; then
   # search timing: the search side reads the index only (no experiment env needed, set anyway)
   out=$logs/search-$v
   env "${envs[@]}" python -I -X utf8 "$here/../report/search_report.py" "$demo" "$ix" "$here/buildexp-queries.txt" "$out" --db "$db" --runs 3 2>&1 | sed 's/[^ -~]/?/g' | tail -n 5

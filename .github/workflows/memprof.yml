@@ -1,0 +1,141 @@
+# Index-build MEMORY PROFILE (manual, measurement only; every engine default unchanged).
+# Runs build variants (tools/bench/buildexp_variant.sh, build only) under tools/bench/memsample.py,
+# which samples the process every 200 ms split by kind (Linux: anon / file-backed / shmem RSS plus
+# smaps groups at each window's peak; Windows: private WS / shareable WS / commit) and prints the
+# peak per stage window. Linux also runs Otzaria's build under the same sampler and, optionally,
+# our build under heaptrack (top allocation sites at the heap peak; symbols kept for that job).
+# Everything is printed into the job logs (artifact downloads may be blocked).
+name: memprof
+
+on:
+  workflow_dispatch:
+    inputs:
+      db_tag:
+        description: Otzaria/SeforimLibrary release tag of seforim.db
+        default: v37-20261105163520
+      windows_variants:
+        description: windows variants (empty = no windows job)
+        default: disjoint-a
+      linux_variants:
+        description: linux variants (empty = no linux job)
+        default: disjoint-a
+      otzaria:
+        description: linux also profiles Otzaria's build
+        type: boolean
+        default: true
+      heaptrack_variant:
+        description: linux heaptrack run of this variant (empty = none)
+        default: disjoint-a
+
+env:
+  PYTHONUTF8: "1"
+  SEFORIM_ENGINE_TIMING: "1"
+
+jobs:
+  db: # as fullrun.yml's: the seforim.db archive cached for this tag
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: C:/bench/data/seforim-schema7.db.zst
+          key: seforim-db-${{ inputs.db_tag }}
+      - name: download seforim.db
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > tools/bench/bench.local.env
+          tools/bench/run-all.sh --steps db
+          rm -f /c/bench/data/seforim.db
+
+  windows:
+    needs: db
+    if: inputs.windows_variants != ''
+    runs-on: windows-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: ./.github/actions/fullrun-setup
+        with: { db_tag: "${{ inputs.db_tag }}" }
+      - name: tools + DB
+        shell: bash
+        run: |
+          printf 'TOOLS="engine demo"\n' >> tools/bench/bench.local.env
+          tools/bench/run-all.sh --steps detect,db,build-tools
+      - name: variants under the sampler
+        shell: bash
+        run: |
+          set -u +e +o pipefail
+          DEMO=csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo.exe
+          mkdir -p C:/bench/logs
+          export BUILD_ONLY=1 BUILD_WRAP="python -I -u tools/bench/memsample.py --"
+          for v in ${{ inputs.windows_variants }}; do
+            bash tools/bench/buildexp_variant.sh "$v" "$DEMO" C:/bench/data/seforim.db C:/bench/indexes/x C:/bench/logs
+          done
+
+  linux:
+    if: inputs.linux_variants != '' || inputs.otzaria || inputs.heaptrack_variant != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      # symbols for heaptrack's backtraces (release otherwise strips them); same code otherwise
+      CARGO_PROFILE_RELEASE_STRIP: none
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "10.0.x" }
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            tools/bench/otzaria-driver -> target
+      - name: disk
+        run: |
+          sudo mkdir -p /mnt/bench && sudo chown "$USER" /mnt/bench
+          df -h / /mnt; nproc; free -m; grep -m1 'model name' /proc/cpuinfo
+          [ -z "${{ inputs.heaptrack_variant }}" ] || { sudo apt-get update -q > /dev/null; sudo apt-get install -y -q heaptrack > /dev/null; }
+      - name: tools + DB
+        run: |
+          printf 'OUT_DIR=/mnt/bench\nDB_TAG=%s\nTOOLS="engine demo otzaria"\n' "${{ inputs.db_tag }}" > tools/bench/bench.local.env
+          tools/bench/run-all.sh --steps detect,db,build-tools
+      - name: variants under the sampler
+        if: inputs.linux_variants != ''
+        run: |
+          set -u +e +o pipefail
+          DEMO=csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo
+          mkdir -p /mnt/bench/logs
+          export BUILD_ONLY=1 BUILD_WRAP="python -I -u tools/bench/memsample.py --"
+          for v in ${{ inputs.linux_variants }}; do
+            bash tools/bench/buildexp_variant.sh "$v" "$DEMO" /mnt/bench/data/seforim.db /mnt/bench/indexes/x /mnt/bench/logs
+          done
+      - name: otzaria under the sampler
+        if: inputs.otzaria
+        run: |
+          set -u +e +o pipefail
+          rm -rf /mnt/bench/indexes/otz; mkdir -p /mnt/bench/logs
+          python -I -u tools/bench/memsample.py -- tools/bench/otzaria-driver/target/release/otzaria-driver build /mnt/bench/data/seforim.db /mnt/bench/indexes/otz 2>&1 | sed -u 's/[^ -~]/?/g' | tee /mnt/bench/logs/build-otzaria.log
+          echo "EXIT ${PIPESTATUS[0]}"
+          du -sm /mnt/bench/indexes/otz; rm -rf /mnt/bench/indexes/otz
+      - name: heaptrack
+        if: inputs.heaptrack_variant != ''
+        run: |
+          set -u +e +o pipefail
+          DEMO=csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo
+          mkdir -p /mnt/bench/logs /mnt/bench/ht
+          export BUILD_ONLY=1 BUILD_WRAP="heaptrack -o /mnt/bench/ht/ours"
+          bash tools/bench/buildexp_variant.sh "${{ inputs.heaptrack_variant }}" "$DEMO" /mnt/bench/data/seforim.db /mnt/bench/indexes/x /mnt/bench/logs
+          f=$(ls /mnt/bench/ht/ours*.zst /mnt/bench/ht/ours*.gz 2>/dev/null | head -1)
+          echo "heaptrack file: $f"
+          heaptrack_print -f "$f" --print-peaks 1 --peak-limit 25 --print-allocators 0 --print-temporary 0 --print-leaks 0 > /mnt/bench/ht/peaks.txt 2>&1
+          echo "EXIT heaptrack_print $?"
+          sed 's/[^ -~]/?/g' /mnt/bench/ht/peaks.txt | head -c 400000
+          echo "== heaptrack totals"; sed 's/[^ -~]/?/g' /mnt/bench/ht/peaks.txt | tail -n 30

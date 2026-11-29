@@ -824,6 +824,7 @@ impl WriterParts {
             docs: None,
             chunk_keys: Default::default(),
             chunk_keys_set: false,
+            timing: BuildTiming::from_env(threads, heap / threads, low_priority),
         };
         // files a previous merge could not delete (still mapped then)
         writer.collect_garbage();
@@ -840,6 +841,7 @@ impl WriterParts {
             .build();
         let writer = self.index.writer_with_options(options)?;
         let watcher = resources::Watcher::start(writer.memory_budget(), threads);
+        let timing = BuildTiming::from_env(threads, writer.memory_budget().per_thread(), true);
         let mut writer = LineWriter {
             writer,
             fields: self.fields,
@@ -852,6 +854,7 @@ impl WriterParts {
             docs: None,
             chunk_keys: Default::default(),
             chunk_keys_set: false,
+            timing,
         };
         writer.collect_garbage();
         Ok(writer)
@@ -881,6 +884,69 @@ pub struct LineWriter {
     chunk_keys: std::collections::HashMap<u64, (Vec<seforim_vectors::chunker::LineColumns>, Option<u64>)>,
     /// Keys were set: the commit records the recipe ([`CHUNK_KEYS_FILE`]).
     chunk_keys_set: bool,
+    /// Build profiling counters, only with `SEFORIM_ENGINE_TIMING` set
+    /// (printed to stderr at the final merge); `None` costs nothing.
+    timing: Option<Box<BuildTiming>>,
+}
+
+/// Build profiling counters of a [`LineWriter`] (`SEFORIM_ENGINE_TIMING`):
+/// the feeding thread's own work per line (line edges, line hashes, the
+/// marks check) apart from the time `add_document` blocks on the indexing
+/// threads, the commits, the segments the final merge finds, and the merge.
+struct BuildTiming {
+    opened: std::time::Instant,
+    lines: u64,
+    text_bytes: u64,
+    prep: std::time::Duration,
+    send: std::time::Duration,
+    commits: u64,
+    commit: std::time::Duration,
+    commit_max: std::time::Duration,
+    max_segments: usize,
+    budget_min: usize,
+    budget_max: usize,
+}
+
+impl BuildTiming {
+    fn from_env(threads: usize, budget: usize, low_priority: bool) -> Option<Box<BuildTiming>> {
+        std::env::var_os("SEFORIM_ENGINE_TIMING")?;
+        eprintln!(
+            "engine timing: writer open: {threads} indexing threads, {:.1} MB budget per thread, low priority {low_priority}, cores {}",
+            budget as f64 / 1e6,
+            std::thread::available_parallelism().map_or(0, |n| n.get())
+        );
+        Some(Box::new(BuildTiming {
+            opened: std::time::Instant::now(),
+            lines: 0,
+            text_bytes: 0,
+            prep: Default::default(),
+            send: Default::default(),
+            commits: 0,
+            commit: Default::default(),
+            commit_max: Default::default(),
+            max_segments: 0,
+            budget_min: budget,
+            budget_max: budget,
+        }))
+    }
+
+    fn report(&self) {
+        let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
+        eprintln!(
+            "engine timing: writer: {} lines, {:.1} MB text, open {:.0} ms; feeding thread prep (line edges + hashes + marks) {:.0} ms, add_document (blocked on the indexing threads) {:.0} ms; {} commits {:.0} ms (max {:.0} ms); most segments seen after a commit {}; budget per thread {:.1}..{:.1} MB",
+            self.lines,
+            self.text_bytes as f64 / 1e6,
+            ms(self.opened.elapsed()),
+            ms(self.prep),
+            ms(self.send),
+            self.commits,
+            ms(self.commit),
+            ms(self.commit_max),
+            self.max_segments,
+            self.budget_min as f64 / 1e6,
+            self.budget_max as f64 / 1e6
+        );
+    }
 }
 
 /// Where the recipe of the `chunk_key` column is recorded (Otzaria's index
@@ -960,6 +1026,7 @@ impl LineWriter {
     }
 
     fn add_doc(&mut self, line: &LineDoc, stored: Option<&str>) -> Result<()> {
+        let started = self.timing.as_ref().map(|_| std::time::Instant::now());
         let f = self.fields;
         let mut document = doc!(
             f.line_id => line.line_id,
@@ -1023,7 +1090,18 @@ impl LineWriter {
         if let (Some(field), Some(text)) = (f.doc_text, stored) {
             document.add_text(field, text);
         }
+        let Some(started) = started else {
+            self.writer.add_document(document)?;
+            return Ok(());
+        };
+        let prepared = std::time::Instant::now();
         self.writer.add_document(document)?;
+        if let Some(t) = self.timing.as_mut() {
+            t.lines += 1;
+            t.text_bytes += line.text.len() as u64;
+            t.prep += prepared - started;
+            t.send += prepared.elapsed();
+        }
         Ok(())
     }
 
@@ -1146,6 +1224,7 @@ impl LineWriter {
         // a commit is waited for (readers reload after it): normal priority
         // even when the calling thread opted into background mode
         let _normal = tantivy::indexer::NormalPrioritySection::enter();
+        let started = self.timing.as_ref().map(|_| std::time::Instant::now());
         let docs = match self.docs.clone() {
             Some(d) => Some(d),
             None => crate::user_docs::split_payload(self.writer.index().load_metas()?.payload)?.1,
@@ -1166,6 +1245,19 @@ impl LineWriter {
         self.docs = None;
         self.reader.after_write();
         self.collect_garbage();
+        if let Some(started) = started {
+            let took = started.elapsed();
+            let segments = self.writer.index().searchable_segment_ids().map_or(0, |ids| ids.len());
+            let budget = self.writer.memory_budget().per_thread();
+            if let Some(t) = self.timing.as_mut() {
+                t.commits += 1;
+                t.commit += took;
+                t.commit_max = t.commit_max.max(took);
+                t.max_segments = t.max_segments.max(segments);
+                t.budget_min = t.budget_min.min(budget);
+                t.budget_max = t.budget_max.max(budget);
+            }
+        }
         Ok(())
     }
 
@@ -1376,6 +1468,13 @@ impl LineWriter {
         self.commit(payload.as_deref())?;
         self.writer
             .set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
+        let merge_started = self.timing.as_ref().map(|t| {
+            t.report();
+            std::time::Instant::now()
+        });
+        if merge_started.is_some() {
+            self.report_segments("before the final merge");
+        }
         let mut attempt = 0;
         loop {
             let ids = self.writer.index().searchable_segment_ids()?;
@@ -1403,7 +1502,35 @@ impl LineWriter {
         // reload anyway; its leftovers go at the next writer open
         reader.after_write();
         waited?;
+        if let Some(started) = merge_started {
+            eprintln!("engine timing: final merge (wait included) {:.0} ms", started.elapsed().as_secs_f64() * 1e3);
+            self.report_segments("after the final merge");
+        }
         Ok(())
+    }
+
+    /// `SEFORIM_ENGINE_TIMING`: the committed segments (count, docs, deleted
+    /// docs, the largest ones) and the index files by kind.
+    fn report_segments(&self, when: &str) {
+        let Ok(metas) = self.writer.index().searchable_segment_metas() else { return };
+        let docs: u64 = metas.iter().map(|m| u64::from(m.max_doc())).sum();
+        let deleted: u64 = metas.iter().map(|m| u64::from(m.num_deleted_docs())).sum();
+        let mut sizes: Vec<u32> = metas.iter().map(|m| m.max_doc()).collect();
+        sizes.sort_unstable_by(|a, b| b.cmp(a));
+        sizes.truncate(8);
+        let mut by_ext: std::collections::BTreeMap<String, u64> = Default::default();
+        if let Ok(entries) = fs::read_dir(&self.dir) {
+            for e in entries.flatten() {
+                let ext = e.path().extension().map_or(String::new(), |x| x.to_string_lossy().into_owned());
+                *by_ext.entry(ext).or_default() += e.metadata().map_or(0, |m| m.len());
+            }
+        }
+        let files: Vec<String> = by_ext.iter().map(|(k, v)| format!(".{k} {:.1} MB", *v as f64 / 1e6)).collect();
+        eprintln!(
+            "engine timing: segments {when}: {} segments, {docs} docs, {deleted} deleted, largest {sizes:?}; files {}",
+            metas.len(),
+            files.join(", ")
+        );
     }
 }
 

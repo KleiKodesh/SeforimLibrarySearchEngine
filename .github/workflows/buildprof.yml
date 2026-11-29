@@ -1,0 +1,148 @@
+# Full-DB index build profiling (manual). Explains where our build's time goes next to Otzaria's.
+# windows: on the fullrun runner type, with SEFORIM_ENGINE_TIMING (engine counters: feeding thread
+#   prep vs add_document waits, commits, segments, merge) and a CPU / thread sampler: ours with
+#   positions (auto writer, the apps' default), the same with a fixed normal-priority writer
+#   (--heap-mb), keep marks + positions (Otzaria app's flavour), and Otzaria 5babbce.
+# linux: the same builds under `perf record` (sampling, no call graphs): time per thread kind and
+#   the top functions overall and per thread kind, printed into the log.
+# Everything key is printed into the job logs (artifact downloads may be blocked).
+name: buildprof
+
+on:
+  workflow_dispatch:
+    inputs:
+      db_tag:
+        description: Otzaria/SeforimLibrary release tag of seforim.db
+        default: v37-20261105163520
+      windows_builds:
+        description: "windows builds (pos posfixed marks otzaria)"
+        default: pos posfixed marks otzaria
+      linux_builds:
+        description: "linux perf builds (any of: pos marks otzaria)"
+        default: pos otzaria
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 300
+    env: { OUT: C:/bench }
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: ./.github/actions/fullrun-setup
+        with: { db_tag: "${{ inputs.db_tag }}" }
+      - name: tools + DB
+        shell: bash
+        run: |
+          printf 'TOOLS="engine demo otzaria"\n' >> tools/bench/bench.local.env
+          tools/bench/run-all.sh --steps detect,db,build-tools
+      - name: builds (timing + CPU sampler)
+        shell: bash
+        run: |
+          set -u +e +o pipefail
+          export SEFORIM_ENGINE_TIMING=1
+          DB=C:/bench/data/seforim.db
+          DEMO=csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo.exe
+          OTZ=tools/bench/otzaria-driver/target/release/otzaria-driver.exe
+          mkdir -p C:/bench/logs C:/bench/indexes
+          nproc; wmic cpu get Name,NumberOfCores,NumberOfLogicalProcessors 2>/dev/null | tr -d '\r' || true
+          for b in ${{ inputs.windows_builds }}; do
+            rm -rf C:/bench/indexes/*; rm -f C:/bench/sampler.stop
+            pwsh -NoProfile -File tools/bench/cpu_sampler.ps1 -Every 15 > C:/bench/logs/sampler-$b.log 2>&1 &
+            sp=$!
+            echo "== build $b $(date +%T)"; t0=$SECONDS
+            case $b in
+              pos) cmd=("$DEMO" build --db "$DB" --index C:/bench/indexes/x) ;;
+              posfixed) cmd=("$DEMO" build --db "$DB" --index C:/bench/indexes/x --heap-mb 2000) ;;
+              marks) cmd=("$DEMO" build --db "$DB" --index C:/bench/indexes/x --keep-marks) ;;
+              otzaria) cmd=("$OTZ" build "$DB" C:/bench/indexes/x) ;;
+            esac
+            "${cmd[@]}" 2>&1 | tee C:/bench/logs/build-$b.log
+            rc=${PIPESTATUS[0]}
+            echo "EXIT $rc wall $(( (SECONDS - t0) / 60 )) min" | tee -a C:/bench/logs/build-$b.log
+            touch C:/bench/sampler.stop; wait $sp || true
+          done
+      - name: print key results into the log
+        if: always()
+        shell: bash
+        run: |
+          for f in C:/bench/logs/build-*.log; do
+            echo "===== $f"; grep -vE '^  indexed ' "$f" | sed 's/[^ -~]/?/g' | tail -n 60
+          done
+          for f in C:/bench/logs/sampler-*.log; do
+            echo "===== $f"; sed 's/[^ -~]/?/g' "$f"
+            # CPU totals per process: sum of cores x 15 s
+            awk '{split($4,c,"="); split($1,k,":"); s[k[1]]+=c[2]*15; n[k[1]]++} END {for (p in s) printf "TOTAL %s: %.1f CPU-min over %.1f min sampled, avg %.2f cores\n", p, s[p]/60, n[p]*15/60, s[p]/(n[p]*15)}' "$f"
+          done
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "10.0.x" }
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: buildprof-symbols
+          workspaces: |
+            . -> target
+            tools/bench/otzaria-driver -> target
+      - name: perf
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q linux-tools-common "linux-tools-$(uname -r)" || sudo apt-get install -y -q linux-tools-azure linux-tools-generic
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          sudo mkdir -p /mnt/bench && sudo chown "$USER" /mnt/bench
+          df -h / /mnt; nproc; free -g; grep -m1 'model name' /proc/cpuinfo
+      - name: tools + DB (symbols kept for perf)
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: none
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+        run: |
+          printf 'OUT_DIR=/mnt/bench\nDB_TAG=%s\nTOOLS="engine demo otzaria"\n' "${{ inputs.db_tag }}" > tools/bench/bench.local.env
+          tools/bench/run-all.sh --steps detect,db,build-tools
+      - name: builds under perf
+        run: |
+          set -u +e +o pipefail
+          export SEFORIM_ENGINE_TIMING=1 DOTNET_PerfMapEnabled=1
+          DB=/mnt/bench/data/seforim.db
+          DEMO=csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo
+          OTZ=tools/bench/otzaria-driver/target/release/otzaria-driver
+          PERF=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -n1); [ -x "$PERF" ] || PERF=perf
+          echo "PERF=$PERF" >> "$GITHUB_ENV"
+          mkdir -p /mnt/bench/logs /mnt/bench/perf
+          for b in ${{ inputs.linux_builds }}; do
+            rm -rf /mnt/bench/indexes; mkdir -p /mnt/bench/indexes
+            case $b in
+              pos) cmd=("$DEMO" build --db "$DB" --index /mnt/bench/indexes/x) ;;
+              marks) cmd=("$DEMO" build --db "$DB" --index /mnt/bench/indexes/x --keep-marks) ;;
+              otzaria) cmd=("$OTZ" build "$DB" /mnt/bench/indexes/x) ;;
+            esac
+            echo "== build $b $(date +%T)"; t0=$SECONDS
+            "$PERF" record -F 99 -o /mnt/bench/perf/$b.data -- /usr/bin/time -v "${cmd[@]}" 2>&1 | tee /mnt/bench/logs/build-$b.log
+            rc=${PIPESTATUS[0]}
+            echo "EXIT $rc wall $(( (SECONDS - t0) / 60 )) min" | tee -a /mnt/bench/logs/build-$b.log
+          done
+      - name: print key results into the log
+        if: always()
+        run: |
+          for b in ${{ inputs.linux_builds }}; do
+            f=/mnt/bench/logs/build-$b.log
+            echo "===== $f"; grep -vE '^  indexed ' "$f" | sed 's/[^ -~]/?/g' | tail -n 70
+            d=/mnt/bench/perf/$b.data; [ -f "$d" ] || continue
+            echo "===== perf $b: samples by thread name"
+            "$PERF" report -i "$d" --stdio --no-children --sort comm 2>/dev/null | grep -v '^#' | grep -v '^$' | head -n 30 | sed 's/[^ -~]/?/g'
+            echo "===== perf $b: by thread name + library"
+            "$PERF" report -i "$d" --stdio --no-children --sort comm,dso 2>/dev/null | grep -v '^#' | grep -v '^$' | head -n 40 | sed 's/[^ -~]/?/g'
+            echo "===== perf $b: top functions overall"
+            "$PERF" report -i "$d" --stdio --no-children --sort symbol 2>/dev/null | grep -v '^#' | grep -v '^$' | head -n 60 | cut -c1-200 | sed 's/[^ -~]/?/g'
+            echo "===== perf $b: top functions per thread name"
+            "$PERF" report -i "$d" --stdio --no-children --sort comm,symbol 2>/dev/null | grep -v '^#' | grep -v '^$' | head -n 120 | cut -c1-220 | sed 's/[^ -~]/?/g'
+          done

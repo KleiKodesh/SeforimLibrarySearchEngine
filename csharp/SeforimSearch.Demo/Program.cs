@@ -10,7 +10,7 @@ namespace SeforimSearch.Demo
 {
     /// <summary>
     /// Demo console:
-    ///   build  [--db path] [--index dir] [--max-lines N] [--no-positions] [--keep-marks]
+    ///   build  [--db path] [--index dir] [--max-lines N] [--no-positions] [--keep-marks] [--heap-mb N]
     ///   search [--db path] [--index dir] [--prefixes] [--suffixes] [--distance N] [--page-size N] [--pages N] query...
     ///   selftest [--dir path] [--keep]   (C# corpus-pool and end-to-end tests on a small fixture)
     ///   count  [--db path] [--index dir] [--prefixes] [--suffixes] [--distance N] [--ordered] [--cancel-after MS] query...
@@ -84,6 +84,8 @@ namespace SeforimSearch.Demo
         private static int Build(SeforimDbFtsEngine engine, string[] args)
         {
             long maxLines = long.TryParse(Option(args, "--max-lines"), out var m) ? m : 0;
+            // --heap-mb N: a fixed writer (N MB total, normal priority) instead of the auto mode; for profiling
+            long heapBytes = long.TryParse(Option(args, "--heap-mb"), out var h) ? h * 1_000_000L : 0;
             var options = new IndexOptions { Positions = !args.Contains("--no-positions"), KeepMarks = args.Contains("--keep-marks") };
             var sw = Stopwatch.StartNew();
             long lastShown = 0;
@@ -95,7 +97,7 @@ namespace SeforimSearch.Demo
                     Console.Error.WriteLine($"  indexed {done:N0} / {total:N0}  ({sw.Elapsed.TotalSeconds:F1}s)");
                     lastShown = done;
                 }
-            }, indexOptions: options, maxLines: maxLines, onStage: (name, t) =>
+            }, indexOptions: options, heapBytes: heapBytes, maxLines: maxLines, onStage: (name, t) =>
             {
                 stages.Add((name, t));
                 Console.Error.WriteLine($"  stage: {name}: {t.TotalSeconds:F1}s");

@@ -55,8 +55,7 @@ jobs:
     steps:
       - id: v
         run: |
-          echo "variants=$(printf '%s
-' ${{ inputs.windows_variants }} | grep -vx base | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+          echo "variants=$(for v in ${{ inputs.windows_variants }}; do [ "$v" = base ] || echo "$v"; done | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
 
   windows:
     needs: [db, plan]

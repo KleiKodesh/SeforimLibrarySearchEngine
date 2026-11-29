@@ -1526,6 +1526,10 @@ impl LineWriter {
     /// lost when the writer closes.
     pub fn merge_all(mut self) -> Result<()> {
         let payload = crate::user_docs::split_payload(self.writer.index().load_metas()?.payload)?.0;
+        if crate::experiments::merge_segments() > 1 {
+            // build experiment only: the default policy would merge the segments at this commit
+            self.writer.set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
+        }
         self.commit(payload.as_deref())?;
         self.writer
             .set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));

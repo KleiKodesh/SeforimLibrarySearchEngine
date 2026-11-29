@@ -25,7 +25,7 @@ def ms(v):
 def main(d):
     d = Path(d)
     rows = []
-    for log in sorted(d.glob("build-*.log"), key=lambda p: p.stat().st_mtime):
+    for log in sorted((p for p in d.glob("build-*.log") if not p.stem.startswith(("build-cargo", "build-dotnet"))), key=lambda p: p.stat().st_mtime):
         v = log.stem[len("build-"):]
         s = log.read_text(encoding="utf-8", errors="replace")
 
@@ -48,7 +48,7 @@ def main(d):
         j = d / f"search-{v}" / "search-report.json"
         if j.exists():
             for r in json.loads(j.read_text(encoding="utf-8"))["rows"]:
-                search[r["n"]] = (r["total_ms"], r["engine_hits"], r["exit"])
+                search[r["n"]] = (r["total_ms"], r["first_ms"], r["walks_collect_ms"], r["hits"], r["exit"])
         rows.append(dict(
             v=v, rc=rc, wall=float(wall) if wall else None, idx=stage("indexing"), merge=stage("merge"),
             fm=stage("FM-index sidecar"), segs=segs, after=after, commits=commits,
@@ -57,14 +57,14 @@ def main(d):
             fmbuilt="no" if "sidecar not built" in s else ("yes" if "FM sidecar:" in s and "FM sidecar: none" not in s else "?"),
             search=search))
     base = next((r["wall"] for r in rows if r["v"] == "base"), None)
-    print("BUILDEXP SUMMARY (q0 common word, q1 leading-* FM, q2 fuzzy FM: total ms median of 3 / engine hits / exit)")
+    print("BUILDEXP SUMMARY (q0 common word, q1 leading-* FM, q2 fuzzy FM: median of 3: total, first batch, walks+collect, hits, exit)")
     print("variant | exit | total | vs base | indexing | merge | FM sidecar | segs into merge | segs after | commits | feed prep | peak MB | index MB | FM built | q0 | q1 | q2")
     for r in sorted(rows, key=lambda r: r["wall"] or 1e18):
         delta = (("-" if base >= r["wall"] else "+") + t(abs(base - r["wall"]))) if base and r["wall"] else "-"
         q = []
         for n in range(3):
             x = r["search"].get(n)
-            q.append("-" if not x else f"{ms(x[0])} / {x[1]:.0f} / {x[2]}" if x[1] is not None else f"{ms(x[0])} / - / {x[2]}")
+            q.append("-" if not x else f"total {ms(x[0])} first {ms(x[1])} collect {ms(x[2])} hits {x[3]} exit {x[4]}")
         print(" | ".join(str(c) for c in [r["v"], r["rc"], t(r["wall"]), delta, t(r["idx"]), t(r["merge"]), t(r["fm"]),
                                           r["segs"] or "-", r["after"] or "-", r["commits"] or "-", t(r["prep"]),
                                           r["peak"] or "-", r["size"] or "-", r["fmbuilt"], *q]))

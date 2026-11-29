@@ -906,10 +906,10 @@ pub struct LineWriter {
     /// Build experiment only (`crate::experiments::merge_as_you_go`, off by
     /// default): the merges this writer started and their segments. Always
     /// empty otherwise.
-    exp_merges: Vec<(Vec<tantivy::SegmentId>, tantivy::FutureResult<Option<tantivy::SegmentMeta>>)>,
+    exp_merges: Vec<(Vec<tantivy::index::SegmentId>, tantivy::FutureResult<Option<tantivy::SegmentMeta>>)>,
     /// Build experiment only: each committed segment's position range and
     /// docs, cached by segment id for [`Self::exp_merge_adjacent`].
-    exp_ranges: std::collections::HashMap<tantivy::SegmentId, (u64, u64, u32)>,
+    exp_ranges: std::collections::HashMap<tantivy::index::SegmentId, (u64, u64, u32)>,
 }
 
 /// A line's chunk keys + line hashes and its book's text hash (see `LineWriter::chunk_keys`).
@@ -1355,12 +1355,12 @@ impl LineWriter {
     /// ranges and no merge of ours running. Adjacent and disjoint, so the
     /// merged segment is too and tantivy stacks the segments (no k-way merge).
     fn exp_merge_adjacent(&mut self) -> Result<()> {
-        let committed: std::collections::HashSet<tantivy::SegmentId> =
+        let committed: std::collections::HashSet<tantivy::index::SegmentId> =
             self.writer.index().searchable_segment_ids()?.into_iter().collect();
         // merges that landed (one that failed keeps its segments: still busy)
         self.exp_merges.retain(|(ids, _)| ids.iter().any(|id| committed.contains(id)));
         self.exp_ranges.retain(|id, _| committed.contains(id));
-        let busy: std::collections::HashSet<tantivy::SegmentId> =
+        let busy: std::collections::HashSet<tantivy::index::SegmentId> =
             self.exp_merges.iter().flat_map(|(ids, _)| ids.iter().copied()).collect();
         let mut segments = Vec::new();
         for segment in self.writer.index().searchable_segments()? {

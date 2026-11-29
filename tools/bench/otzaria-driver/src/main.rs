@@ -41,7 +41,7 @@ fn main() -> ExitCode {
 }
 
 fn usage() -> String {
-    "usage:\n  otzaria-driver build <seforim.db> <index dir>\n  otzaria-driver search <seforim.db> <index dir> --mode exact|advanced|fuzzy [--distance N] [--options k1,k2] [--exclude \"words\"] [--match all|any|most|atleast] [--match-count N] [--limit N] <query...>".into()
+    "usage:\n  otzaria-driver build <seforim.db> <index dir>\n  otzaria-driver search <seforim.db> <index dir> --mode exact|advanced|fuzzy [--distance N] [--options k1,k2] [--exclude \"words\"] [--match all|any|most|atleast] [--match-count N] [--limit N] [--repeat N] [--clear-cache] [--scope word|paragraph|section] [--any-order] [--nikud] [--books id,id] <query...>".into()
 }
 
 fn run(args: &[String]) -> Res<()> {
@@ -389,6 +389,11 @@ fn search(db_path: &str, index_dir: &str, rest: &[String]) -> Res<()> {
     let mut match_count = None;
     let mut limit: u32 = 2000;
     let mut repeat: u32 = 1;
+    let mut scope_s = String::from("word");
+    let mut any_order: Option<bool> = None;
+    let mut match_nikud = false;
+    let mut clear_cache = false;
+    let mut books: Vec<i64> = Vec::new();
     let mut words = Vec::new();
     let mut i = 0;
     let val = |i: usize| rest.get(i + 1).cloned().ok_or_else(|| format!("missing value for {}", rest[i]));
@@ -415,6 +420,21 @@ fn search(db_path: &str, index_dir: &str, rest: &[String]) -> Res<()> {
             "--match-count" => { match_count = Some(val(i)?.parse::<u32>().map_err(e("--match-count"))?); i += 2; }
             "--repeat" => { repeat = val(i)?.parse().map_err(e("--repeat"))?; i += 2; }
             "--limit" => { limit = val(i)?.parse().map_err(e("--limit"))?; i += 2; }
+            "--scope" => {
+                scope_s = val(i)?;
+                if !matches!(scope_s.as_str(), "word" | "paragraph" | "section") {
+                    return Err(format!("bad --scope {scope_s}"));
+                }
+                i += 2;
+            }
+            "--any-order" => { any_order = Some(true); i += 1; }
+            "--nikud" => { match_nikud = true; i += 1; }
+            "--clear-cache" => { clear_cache = true; i += 1; }
+            "--books" => {
+                books = val(i)?.split(',').filter(|s| !s.trim().is_empty())
+                    .map(|s| s.trim().parse::<i64>().map_err(e("--books"))).collect::<Res<Vec<_>>>()?;
+                i += 2;
+            }
             _ => { words.push(rest[i].clone()); i += 1; }
         }
     }
@@ -426,8 +446,31 @@ fn search(db_path: &str, index_dir: &str, rest: &[String]) -> Res<()> {
 
     configure_line_source(db_path.to_string()).map_err(e("configure_line_source"))?;
     let t = Instant::now();
-    let engine = SearchEngine::new(index_dir);
+    let mut engine = SearchEngine::new(index_dir);
     eprintln!("open: {} ms", t.elapsed().as_millis());
+    let scope = || match scope_s.as_str() {
+        "paragraph" => SearchScope::SameParagraph,
+        "section" => SearchScope::SameSection,
+        _ => SearchScope::WordDistance,
+    };
+    // --books: the books' `topics` facets exactly as `build` wrote them (TermSetQuery on topics).
+    let facets: Vec<String> = if books.is_empty() {
+        Vec::new()
+    } else {
+        let db = Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(e("open db"))?;
+        let cats = load_categories(&db)?;
+        let rows = load_books(&db)?;
+        let by_id: HashMap<i64, &Cat> = cats.iter().map(|c| (c.id, c)).collect();
+        let mut out = Vec::new();
+        for id in &books {
+            let b = rows.iter().find(|b| b.id == *id).ok_or_else(|| format!("--books: no book {id}"))?;
+            let cat_path = b.category.map(|c| category_path(c, &by_id)).unwrap_or_default();
+            let key = format!("id:{}", b.id);
+            out.push(if cat_path.is_empty() { format!("/{key}") } else { format!("{cat_path}/{key}") });
+        }
+        out
+    };
 
     // SearchQueryBuilder.expandGlobalOptionsToWords: the same options for every word,
     // keyed "{word}_{index}", over the engine's own split_query_words.
@@ -445,20 +488,25 @@ fn search(db_path: &str, index_dir: &str, rest: &[String]) -> Res<()> {
 
     let mut last: Option<SearchPageResult> = None;
     for _run in 0..repeat.max(1) {
+    if clear_cache {
+        // Drops the page / highlight caches (a missing path: no dictionary, as before), so a
+        // repeated query is searched again instead of served from the page cache.
+        engine.set_magic_dictionary_path(String::from("<none>"));
+    }
     let t = Instant::now();
     let page: SearchPageResult = match mode.as_str() {
         "exact" => engine.search_and_count_exact(
-            query.clone(), vec![], limit, 0, ResultsOrder::Catalogue, false, false, None, None,
+            query.clone(), facets.clone(), limit, 0, ResultsOrder::Catalogue, match_nikud, false, None, None,
         ),
         "fuzzy" => engine.search_and_count_fuzzy(
-            query.clone(), vec![], limit, 0,
+            query.clone(), facets.clone(), limit, 0,
             if distance_set { distance as u8 } else { 1 },
-            ResultsOrder::Catalogue, false, false, None, None,
+            ResultsOrder::Catalogue, match_nikud, false, None, None,
         ),
         "advanced" => engine.search_and_count_advanced(
             query.clone(),
             exclude.clone(),
-            vec![],
+            facets.clone(),
             limit,
             0,
             distance,
@@ -470,9 +518,9 @@ fn search(db_path: &str, index_dir: &str, rest: &[String]) -> Res<()> {
             expand(&query),
             expand(&exclude),
             ResultsOrder::Catalogue,
+            match_nikud,
             false,
-            false,
-            SearchScope::WordDistance,
+            scope(),
             SearchScope::WordDistance,
             None,
             match match_mode_s.as_deref() {
@@ -483,7 +531,7 @@ fn search(db_path: &str, index_dir: &str, rest: &[String]) -> Res<()> {
                 _ => None,
             },
             match_count,
-            None, // any_order
+            any_order,
             None, // cancel_request_id
         ),
         o => return Err(format!("bad --mode {o}")),

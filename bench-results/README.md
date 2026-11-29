@@ -11,6 +11,7 @@ parity dumps) stay in the bench `OUT_DIR`.
 | `logs/parity-<set>-{pos,nopos}-compare.log` | run-all `report` step (compare.py's "queries identical", "identical hits" and positions-rule lines) | Parity |
 | `sb-<set>-{pos,nopos,fts,otz}/search-report.json` (+ `.md`) | search_report.py / otz_report.py, copied by the `report` step | Search speed |
 | `otz-hitcount.json` | hitcount.py, copied by the `report` step | Hit-count comparison |
+| `typespeed/typespeed.json`, `typespeed-report.md`, `machine.txt`, `logs/` | typespeed.yml (`tools/bench/typespeed.py`), decoded from the run log | Speed per search type, ours vs Otzaria |
 | `machine.txt` | run-all `detect`, copied by the `report` step | Machine line |
 
 `tools/bench/run-all.sh --steps report` publishes the files a run produced into this folder

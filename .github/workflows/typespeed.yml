@@ -1,0 +1,98 @@
+# Search speed per search type, ours vs Otzaria, on ONE runner in ONE job (comparable with each
+# other; absolute times are a shared runner's). Builds ours with the app's options (positions +
+# keep marks) and Otzaria's index (search_engine 5babbce, tools/bench/otzaria-driver), then runs
+# tools/bench/typespeed.py over tools/bench/typespeed-queries.json (every search type, common /
+# medium / rare queries): first page and total, cold and warm (median), hit counts, ours' stages.
+# Results are printed into the log (artifact downloads may be blocked): the report, and the
+# result folder as base64 tar.gz between TYPESPEED-B64-BEGIN / -END (strip the timestamps,
+# `base64 -d | tar xz`); publish it as bench-results/typespeed/.
+name: typespeed
+
+on:
+  workflow_dispatch:
+    inputs:
+      db_tag:
+        description: Otzaria/SeforimLibrary release tag of seforim.db
+        default: v37-20261105163520
+      warm_runs:
+        description: warm runs per query (after one cold run)
+        default: "5"
+
+env:
+  OUT: C:/bench
+  PYTHONUTF8: "1"
+
+jobs:
+  db:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: C:/bench/data/seforim-schema7.db.zst
+          key: seforim-db-${{ inputs.db_tag }}
+      - name: download seforim.db
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > tools/bench/bench.local.env
+          tools/bench/run-all.sh --steps db
+          rm -f /c/bench/data/seforim.db
+
+  speed:
+    needs: db
+    runs-on: windows-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: ./.github/actions/fullrun-setup
+        with: { db_tag: "${{ inputs.db_tag }}" }
+      - name: tools and indexes (ours positions + keep marks, Otzaria)
+        shell: bash
+        run: |
+          cat >> tools/bench/bench.local.env <<EOF
+          TOOLS="engine demo otzaria"
+          INDEXES="marks otzaria"
+          EOF
+          mkdir -p /c/bench
+          tools/bench/run-all.sh --steps detect,db,build-tools,build-indexes 2>&1 | tee /c/bench/machine-and-builds.log
+          rc=${PIPESTATUS[0]}
+          tools/bench/run-all.sh --steps detect > /c/bench/machine.txt 2>&1 || true
+          exit $rc
+      - name: build summaries (stages, sizes)
+        if: always()
+        shell: bash
+        run: |
+          for f in /c/bench/logs/build-*.log; do echo "===== $f"; grep -E 'stage: |index size: |build: |EXIT |^ +\.[a-z]+ +[0-9.]+ MB' "$f" | sed 's/[^ -~]/?/g' || true; done
+      - name: search speed per type (ours vs Otzaria, same runner)
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p /c/bench/typespeed
+          export TYPESPEED_MACHINE="$(grep -E '^(OS|CPU):' /c/bench/machine.txt | tr '\n' ';' | sed 's/[^ -~]/?/g')"
+          python -I -X utf8 tools/bench/typespeed.py target/release/seforim_search_native.dll C:/bench/indexes/ours-marks \
+            tools/bench/otzaria-driver/target/release/otzaria-driver.exe C:/bench/indexes/otzaria \
+            "$(python -I tools/bench/get_db.py C:/bench/data --find-only | tail -n1)" tools/bench/typespeed-queries.json \
+            C:/bench/typespeed "${{ inputs.warm_runs }}" 2>&1 | tee /c/bench/typespeed/typespeed.log
+      - name: print results into the log
+        if: always()
+        shell: bash
+        run: |
+          cp /c/bench/machine.txt /c/bench/typespeed/ 2>/dev/null || true
+          mkdir -p /c/bench/typespeed/logs
+          for f in /c/bench/logs/build-marks.log /c/bench/logs/build-otzaria.log; do
+            [ -f "$f" ] && grep -E 'stage: |index size: |build: |EXIT |^ +\.[a-z]+ +[0-9.]+ MB' "$f" > /c/bench/typespeed/logs/$(basename "$f") || true
+          done
+          echo "TYPESPEED-B64-BEGIN"
+          tar czf - -C /c/bench typespeed/typespeed.json typespeed/typespeed-report.md typespeed/machine.txt typespeed/logs 2>/dev/null | base64 -w 0 | fold -w 4000 || true
+          echo; echo "TYPESPEED-B64-END"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: typespeed
+          path: C:/bench/typespeed

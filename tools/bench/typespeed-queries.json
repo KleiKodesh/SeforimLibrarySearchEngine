@@ -1,0 +1,1079 @@
+{
+ "_note": "Search-speed queries per type (tools/bench/typespeed.py). Generated; words: common / medium / rare.",
+ "types": [
+  {
+   "id": "single",
+   "name": "Single word",
+   "queries": [
+    {
+     "id": "single-common",
+     "tier": "common",
+     "ours": {
+      "query": "אמר"
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "אמר"
+     ]
+    },
+    {
+     "id": "single-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "יצחק"
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "יצחק"
+     ]
+    },
+    {
+     "id": "single-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "זרזיר"
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "זרזיר"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "and",
+   "name": "Several words, AND (same line, any order and distance)",
+   "note": "Otzaria: advanced, scope SameParagraph (all words in one line, any order / distance).",
+   "queries": [
+    {
+     "id": "and-common",
+     "tier": "common",
+     "ours": {
+      "query": "אמר רבי"
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--scope",
+      "paragraph",
+      "אמר",
+      "רבי"
+     ]
+    },
+    {
+     "id": "and-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "אברהם יצחק"
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--scope",
+      "paragraph",
+      "אברהם",
+      "יצחק"
+     ]
+    },
+    {
+     "id": "and-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "זרזיר עורב"
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--scope",
+      "paragraph",
+      "זרזיר",
+      "עורב"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "phrase",
+   "name": "Exact phrase",
+   "note": "Otzaria: exact mode with several words (adjacent, in order; may continue onto the next line), ours: quoted phrase + cross_line.",
+   "queries": [
+    {
+     "id": "phrase-common",
+     "tier": "common",
+     "ours": {
+      "query": "\"אמר רבי\"",
+      "cross_line": true
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "אמר",
+      "רבי"
+     ]
+    },
+    {
+     "id": "phrase-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "\"אברהם יצחק\"",
+      "cross_line": true
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "אברהם",
+      "יצחק"
+     ]
+    },
+    {
+     "id": "phrase-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "\"זרזיר מתנים\"",
+      "cross_line": true
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "זרזיר",
+      "מתנים"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "dist-ordered",
+   "name": "Word distance 3, in order",
+   "queries": [
+    {
+     "id": "dist-ordered-common",
+     "tier": "common",
+     "ours": {
+      "query": "אמר רבי",
+      "proximity": {
+       "mode": "ordered",
+       "gaps": [
+        3
+       ]
+      },
+      "cross_line": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--distance",
+      "3",
+      "אמר",
+      "רבי"
+     ]
+    },
+    {
+     "id": "dist-ordered-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "אברהם יצחק",
+      "proximity": {
+       "mode": "ordered",
+       "gaps": [
+        3
+       ]
+      },
+      "cross_line": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--distance",
+      "3",
+      "אברהם",
+      "יצחק"
+     ]
+    },
+    {
+     "id": "dist-ordered-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "זרזיר מתנים",
+      "proximity": {
+       "mode": "ordered",
+       "gaps": [
+        3
+       ]
+      },
+      "cross_line": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--distance",
+      "3",
+      "זרזיר",
+      "מתנים"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "dist-any",
+   "name": "Word distance 3, any order",
+   "queries": [
+    {
+     "id": "dist-any-common",
+     "tier": "common",
+     "ours": {
+      "query": "אמר רבי",
+      "proximity": {
+       "mode": "any_order",
+       "distance": 3
+      },
+      "cross_line": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--distance",
+      "3",
+      "--any-order",
+      "אמר",
+      "רבי"
+     ]
+    },
+    {
+     "id": "dist-any-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "אברהם יצחק",
+      "proximity": {
+       "mode": "any_order",
+       "distance": 3
+      },
+      "cross_line": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--distance",
+      "3",
+      "--any-order",
+      "אברהם",
+      "יצחק"
+     ]
+    },
+    {
+     "id": "dist-any-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "זרזיר מתנים",
+      "proximity": {
+       "mode": "any_order",
+       "distance": 3
+      },
+      "cross_line": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--distance",
+      "3",
+      "--any-order",
+      "זרזיר",
+      "מתנים"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "prefix",
+   "name": "Prefix wildcard (word + any letters after)",
+   "note": "Both engines: the Otzaria option (ours `advanced_suffixes`).",
+   "queries": [
+    {
+     "id": "prefix-common",
+     "tier": "common",
+     "ours": {
+      "query": "אמר",
+      "advanced_suffixes": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "סיומות",
+      "אמר"
+     ]
+    },
+    {
+     "id": "prefix-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "יצחק",
+      "advanced_suffixes": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "סיומות",
+      "יצחק"
+     ]
+    },
+    {
+     "id": "prefix-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "זרזיר",
+      "advanced_suffixes": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "סיומות",
+      "זרזיר"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "prefix-syntax",
+   "name": "Prefix wildcard (word + any letters after), FtsLib syntax (ours only)",
+   "note": "Ours only: FtsLib wildcard syntax (budgets, cap 2000); Otzaria has no wildcard syntax.",
+   "queries": [
+    {
+     "id": "prefix-syntax-common",
+     "tier": "common",
+     "ours": {
+      "query": "אמר*"
+     },
+     "otz": null
+    },
+    {
+     "id": "prefix-syntax-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "יצחק*"
+     },
+     "otz": null
+    },
+    {
+     "id": "prefix-syntax-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "זרזיר*"
+     },
+     "otz": null
+    }
+   ]
+  },
+  {
+   "id": "suffix",
+   "name": "Suffix / leading-* (any letters before + word)",
+   "note": "Both engines: the Otzaria option (ours `advanced_prefixes`).",
+   "queries": [
+    {
+     "id": "suffix-common",
+     "tier": "common",
+     "ours": {
+      "query": "אמר",
+      "advanced_prefixes": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "קידומות",
+      "אמר"
+     ]
+    },
+    {
+     "id": "suffix-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "יצחק",
+      "advanced_prefixes": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "קידומות",
+      "יצחק"
+     ]
+    },
+    {
+     "id": "suffix-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "זרזיר",
+      "advanced_prefixes": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "קידומות",
+      "זרזיר"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "suffix-syntax",
+   "name": "Suffix / leading-* (any letters before + word), FtsLib syntax (ours only)",
+   "note": "Ours only: FtsLib wildcard syntax (budgets, cap 2000); Otzaria has no wildcard syntax.",
+   "queries": [
+    {
+     "id": "suffix-syntax-common",
+     "tier": "common",
+     "ours": {
+      "query": "*אמר"
+     },
+     "otz": null
+    },
+    {
+     "id": "suffix-syntax-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "*יצחק"
+     },
+     "otz": null
+    },
+    {
+     "id": "suffix-syntax-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "*זרזיר"
+     },
+     "otz": null
+    }
+   ]
+  },
+  {
+   "id": "infix",
+   "name": "Infix (part of a word)",
+   "note": "Both engines: the Otzaria option (ours `part_of_word`).",
+   "queries": [
+    {
+     "id": "infix-common",
+     "tier": "common",
+     "ours": {
+      "query": "אמר",
+      "part_of_word": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "חלק ממילה",
+      "אמר"
+     ]
+    },
+    {
+     "id": "infix-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "יצחק",
+      "part_of_word": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "חלק ממילה",
+      "יצחק"
+     ]
+    },
+    {
+     "id": "infix-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "זרזיר",
+      "part_of_word": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "חלק ממילה",
+      "זרזיר"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "infix-syntax",
+   "name": "Infix (part of a word), FtsLib syntax (ours only)",
+   "note": "Ours only: FtsLib wildcard syntax (budgets, cap 2000); Otzaria has no wildcard syntax.",
+   "queries": [
+    {
+     "id": "infix-syntax-common",
+     "tier": "common",
+     "ours": {
+      "query": "*אמר*"
+     },
+     "otz": null
+    },
+    {
+     "id": "infix-syntax-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "*יצחק*"
+     },
+     "otz": null
+    },
+    {
+     "id": "infix-syntax-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "*זרזיר*"
+     },
+     "otz": null
+    }
+   ]
+  },
+  {
+   "id": "fuzzy1",
+   "name": "Fuzzy, distance 1",
+   "queries": [
+    {
+     "id": "fuzzy1-common",
+     "tier": "common",
+     "ours": {
+      "query": "תורה~1"
+     },
+     "otz": [
+      "--mode",
+      "fuzzy",
+      "--distance",
+      "1",
+      "תורה"
+     ]
+    },
+    {
+     "id": "fuzzy1-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "יצחק~1"
+     },
+     "otz": [
+      "--mode",
+      "fuzzy",
+      "--distance",
+      "1",
+      "יצחק"
+     ]
+    },
+    {
+     "id": "fuzzy1-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "זרזיר~1"
+     },
+     "otz": [
+      "--mode",
+      "fuzzy",
+      "--distance",
+      "1",
+      "זרזיר"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fuzzy2",
+   "name": "Fuzzy, distance 2",
+   "queries": [
+    {
+     "id": "fuzzy2-common",
+     "tier": "common",
+     "ours": {
+      "query": "תורה~2"
+     },
+     "otz": [
+      "--mode",
+      "fuzzy",
+      "--distance",
+      "2",
+      "תורה"
+     ]
+    },
+    {
+     "id": "fuzzy2-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "יצחק~2"
+     },
+     "otz": [
+      "--mode",
+      "fuzzy",
+      "--distance",
+      "2",
+      "יצחק"
+     ]
+    },
+    {
+     "id": "fuzzy2-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "זרזיר~2"
+     },
+     "otz": [
+      "--mode",
+      "fuzzy",
+      "--distance",
+      "2",
+      "זרזיר"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "nikud-free",
+   "name": "Vocalized query, nikud ignored",
+   "queries": [
+    {
+     "id": "nikud-free-common",
+     "tier": "common",
+     "ours": {
+      "query": "אָמַר"
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "אָמַר"
+     ]
+    },
+    {
+     "id": "nikud-free-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "יִצְחָק"
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "יִצְחָק"
+     ]
+    },
+    {
+     "id": "nikud-free-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "זַרְזִיר"
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "זַרְזִיר"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "nikud-req",
+   "name": "Vocalized query, nikud required",
+   "queries": [
+    {
+     "id": "nikud-req-common",
+     "tier": "common",
+     "ours": {
+      "query": "אָמַר",
+      "match_nikud": true
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "--nikud",
+      "אָמַר"
+     ]
+    },
+    {
+     "id": "nikud-req-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "יִצְחָק",
+      "match_nikud": true
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "--nikud",
+      "יִצְחָק"
+     ]
+    },
+    {
+     "id": "nikud-req-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "זַרְזִיר",
+      "match_nikud": true
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "--nikud",
+      "זַרְזִיר"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "grammar",
+   "name": "Grammatical prefixes + suffixes",
+   "queries": [
+    {
+     "id": "grammar-common",
+     "tier": "common",
+     "ours": {
+      "query": "תורה",
+      "grammar_prefixes": true,
+      "grammar_suffixes": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "קידומות דקדוקיות,סיומות דקדוקיות",
+      "תורה"
+     ]
+    },
+    {
+     "id": "grammar-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "יצחק",
+      "grammar_prefixes": true,
+      "grammar_suffixes": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "קידומות דקדוקיות,סיומות דקדוקיות",
+      "יצחק"
+     ]
+    },
+    {
+     "id": "grammar-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "זרזיר",
+      "grammar_prefixes": true,
+      "grammar_suffixes": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "קידומות דקדוקיות,סיומות דקדוקיות",
+      "זרזיר"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ktiv",
+   "name": "Full / defective spelling",
+   "queries": [
+    {
+     "id": "ktiv-common",
+     "tier": "common",
+     "ours": {
+      "query": "תורה",
+      "ktiv_male_haser": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "כתיב מלא/חסר",
+      "תורה"
+     ]
+    },
+    {
+     "id": "ktiv-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "יצחק",
+      "ktiv_male_haser": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "כתיב מלא/חסר",
+      "יצחק"
+     ]
+    },
+    {
+     "id": "ktiv-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "זרזיר",
+      "ktiv_male_haser": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "כתיב מלא/חסר",
+      "זרזיר"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "negative",
+   "name": "Negative word",
+   "note": "Otzaria: advanced, distance 0 for the negative word (the driver passes the distance to both); ours: exclude, default rule.",
+   "queries": [
+    {
+     "id": "negative-common",
+     "tier": "common",
+     "ours": {
+      "query": "אמר",
+      "exclude": {
+       "query": "רבי"
+      }
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--exclude",
+      "רבי",
+      "אמר"
+     ]
+    },
+    {
+     "id": "negative-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "יצחק",
+      "exclude": {
+       "query": "אברהם"
+      }
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--exclude",
+      "אברהם",
+      "יצחק"
+     ]
+    },
+    {
+     "id": "negative-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "זרזיר",
+      "exclude": {
+       "query": "עורב"
+      }
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--exclude",
+      "עורב",
+      "זרזיר"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "cross-line",
+   "name": "Cross-line (adjacent words, may continue onto the next line)",
+   "queries": [
+    {
+     "id": "cross-line-common",
+     "tier": "common",
+     "ours": {
+      "query": "אמר רבי",
+      "proximity": {
+       "mode": "ordered",
+       "gaps": [
+        0
+       ]
+      },
+      "cross_line": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--distance",
+      "0",
+      "אמר",
+      "רבי"
+     ]
+    },
+    {
+     "id": "cross-line-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "אברהם יצחק",
+      "proximity": {
+       "mode": "ordered",
+       "gaps": [
+        0
+       ]
+      },
+      "cross_line": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--distance",
+      "0",
+      "אברהם",
+      "יצחק"
+     ]
+    },
+    {
+     "id": "cross-line-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "זרזיר מתנים",
+      "proximity": {
+       "mode": "ordered",
+       "gaps": [
+        0
+       ]
+      },
+      "cross_line": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--distance",
+      "0",
+      "זרזיר",
+      "מתנים"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "same-section",
+   "name": "Same section",
+   "queries": [
+    {
+     "id": "same-section-common",
+     "tier": "common",
+     "ours": {
+      "query": "אמר רבי",
+      "same_section": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--scope",
+      "section",
+      "אמר",
+      "רבי"
+     ]
+    },
+    {
+     "id": "same-section-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "אברהם יצחק",
+      "same_section": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--scope",
+      "section",
+      "אברהם",
+      "יצחק"
+     ]
+    },
+    {
+     "id": "same-section-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "זרזיר עורב",
+      "same_section": true
+     },
+     "otz": [
+      "--mode",
+      "advanced",
+      "--scope",
+      "section",
+      "זרזיר",
+      "עורב"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "books",
+   "name": "Book filter (the 50 books with most lines; one book)",
+   "queries": [
+    {
+     "id": "books50-common",
+     "tier": "common",
+     "ours": {
+      "query": "אמר",
+      "books": "top:50"
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "--books",
+      "top:50",
+      "אמר"
+     ]
+    },
+    {
+     "id": "books50-medium",
+     "tier": "medium",
+     "ours": {
+      "query": "יצחק",
+      "books": "top:50"
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "--books",
+      "top:50",
+      "יצחק"
+     ]
+    },
+    {
+     "id": "books50-rare",
+     "tier": "rare",
+     "ours": {
+      "query": "זרזיר",
+      "books": "top:50"
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "--books",
+      "top:50",
+      "זרזיר"
+     ]
+    },
+    {
+     "id": "books1-common",
+     "tier": "common",
+     "ours": {
+      "query": "אמר",
+      "books": "top:1"
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "--books",
+      "top:1",
+      "אמר"
+     ]
+    }
+   ]
+  }
+ ]
+}

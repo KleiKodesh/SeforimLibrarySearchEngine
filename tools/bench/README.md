@@ -57,6 +57,16 @@ minutes otherwise.
 distance, or 1000 (anywhere in the line); `w~k` = fuzzy k; wildcards, `%`, `|` and quoted
 phrases have no Otzaria equivalent and are `n/a`.
 
+**Speed per search type** (`typespeed.py`, workflow [typespeed](../../.github/workflows/typespeed.yml)):
+ours (C ABI, positions + keep-marks index) vs Otzaria on `typespeed-queries.json`: every search type
+(single word, AND, phrase, distance in order / any order, prefix / suffix / infix by option and
+FtsLib syntax, fuzzy 1 and 2, nikud ignored / required, grammar, ktiv, negative, cross-line,
+same section, book filter), common / medium / rare queries, each with ours' request and the
+Otzaria driver's arguments. Per query and engine: first page (256 hits with snippets) and total,
+cold (first search in a fresh process) and warm (median), hit counts, ours' stages
+(engine-first / text / locate / rest); Otzaria's page cache is cleared before each run
+(`--clear-cache`), its cached repeat is reported apart. Results: `bench-results/typespeed/`.
+
 ## 3. What you need
 
 - Disk: ~10 GB outputs (indexes: ours pos ~2.5 GB, nopos, marks, FtsLib ~0.75 GB, Otzaria ~1.9 GB) + seforim.db 3.9 GB (+1.9 GB for the compressed download).

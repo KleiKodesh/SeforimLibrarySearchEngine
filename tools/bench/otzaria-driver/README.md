@@ -21,8 +21,15 @@ Features: `default-features = false, features = ["sqlite-bundled"]` (no semantic
 target/release/otzaria-driver build  <seforim.db> <index dir>
 target/release/otzaria-driver search <seforim.db> <index dir> --mode exact <query...>
   [--mode exact|advanced|fuzzy] [--distance N] [--options k1,k2] [--exclude "words"]
-  [--match all|any|most|atleast] [--match-count N] [--limit N]
+  [--match all|any|most|atleast] [--match-count N] [--limit N] [--repeat N] [--clear-cache]
+  [--scope word|paragraph|section] [--any-order] [--nikud] [--books id,id]
 ```
+`--repeat N` runs the search N times in one process (run 1 = cold); `--clear-cache` clears the
+engine's page / highlight caches before each run (through `set_magic_dictionary_path` with a
+missing path: no dictionary, as without it); `--scope` = the positive `SearchScope`
+(WordDistance / SameParagraph / SameSection); `--any-order` = `any_order: Some(true)`;
+`--nikud` = `match_nikud` (exact, fuzzy, advanced); `--books` = facets of those books' `topics`
+exactly as `build` wrote them.
 
 build prints `indexed books N / M (T s)` per batch of 200, `  stage: <name>: <s>s`
 (catalogue, open, add books, commit, optimize, book order), `build: <lines> lines, ... in <s>s`,
@@ -63,8 +70,8 @@ stderr (one engine call, so both numbers are the same call), then one JSONL line
   (library.dart:33, stops at 'ספריית אוצריא') and `BookFacet._normalizeCategoryPath`.
   Assumed: `externalLibraryId` null for official books (key `id:N`); `extra_facets` None
   (the app's BookFacetMetadataCache facets are not reproduced); `source_hash` None.
-- **Search**: no facets (whole library), `ResultsOrder::Catalogue`, offset 0, limit 2000,
-  no grouping, match_nikud/taamim false. Options = the app's `expandGlobalOptionsToWords`
+- **Search**: no facets (whole library) unless `--books`, `ResultsOrder::Catalogue`, offset 0, limit 2000,
+  no grouping, match_nikud false unless `--nikud`, match_taamim false. Options = the app's `expandGlobalOptionsToWords`
   (same map for every word, key `{word}_{index}`) for the query and, separately, the exclude
   words. Advanced: `distance` used for both positive and negative distance, scope WordDistance,
   no custom spacing / alternative words, any_order None. Default `--distance` 0 (app default);

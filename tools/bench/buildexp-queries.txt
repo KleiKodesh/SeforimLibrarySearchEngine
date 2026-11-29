@@ -1,0 +1,4 @@
+# buildexp (build experiments): one common word, one leading-* (FM), one fuzzy (FM)
+אמר
+*יצח*
+יצחק~1

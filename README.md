@@ -212,6 +212,10 @@ prints `engine timing:` lines to stderr: the writer's threads and budget, the fe
 work per line apart from the time `add_document` waits on the indexing threads, the commits, the
 segments before and after the final merge, and the merge time. `.github/workflows/buildprof.yml`
 runs these builds on GitHub Actions (Windows timings + CPU sampling, Linux `perf` top functions).
+`.github/workflows/buildexp.yml` (TEST ONLY) turns one build cost off at a time and times each variant's
+build and a short search on its index: `SEFORIM_EXP_NORMAL_PRIORITY`, `SEFORIM_EXP_PAR_PREP`,
+`SEFORIM_EXP_NO_SORT`, `SEFORIM_EXP_MERGE_SEGMENTS=N` (`seforim-engine/src/experiments.rs`) and the
+demo's `--lines-per-commit N`; all off by default, engine defaults unchanged.
 
 Build report (issue #20): both demos print each stage's time AND its peak process memory
 (`stage memory: <stage>: peak X MB (+Y MB over the stage start)`). The OS keeps only a lifetime

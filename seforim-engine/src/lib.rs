@@ -12,6 +12,7 @@
 //!   fetches, applying the word-distance / order filters.
 
 pub mod background_merge;
+pub mod experiments;
 pub mod fm_expand;
 pub mod fm_index;
 pub mod fm_sidecar;

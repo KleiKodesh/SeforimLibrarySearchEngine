@@ -300,10 +300,10 @@ impl LineIndex {
         // when it is written and the merge keeps that order, so the merged
         // single segment needs no sort at search time (see
         // [`LineIndex::catalog_ordered`]). Recorded in meta.json's settings.
-        let settings = IndexSettings {
-            sort_by_field: Some(IndexSortByField { field: "position".to_string(), order: Order::Asc }),
-            ..Default::default()
-        };
+        // (build experiment only, off by default: crate::experiments::no_sort)
+        let sort_by_field = (!crate::experiments::no_sort())
+            .then(|| IndexSortByField { field: "position".to_string(), order: Order::Asc });
+        let settings = IndexSettings { sort_by_field, ..Default::default() };
         let index = Index::create(MmapDirectory::open(dir)?, schema, settings)?;
         hebrew_fts::register_hebrew_tokenizer(index.tokenizers());
         fs::write(
@@ -825,6 +825,7 @@ impl WriterParts {
             chunk_keys: Default::default(),
             chunk_keys_set: false,
             timing: BuildTiming::from_env(threads, heap / threads, low_priority),
+            par_buffer: Vec::new(),
         };
         // files a previous merge could not delete (still mapped then)
         writer.collect_garbage();
@@ -834,14 +835,16 @@ impl WriterParts {
     fn writer_auto(&self) -> Result<LineWriter> {
         use crate::resources;
         let threads = resources::auto_threads();
+        // (build experiment only, off by default: crate::experiments::normal_priority)
+        let low_priority = !crate::experiments::normal_priority();
         let options = IndexWriterOptions::builder()
             .num_worker_threads(threads)
             .memory_budget_per_thread(resources::idle_budget_per_thread(threads))
-            .low_priority_threads(true)
+            .low_priority_threads(low_priority)
             .build();
         let writer = self.index.writer_with_options(options)?;
         let watcher = resources::Watcher::start(writer.memory_budget(), threads);
-        let timing = BuildTiming::from_env(threads, writer.memory_budget().per_thread(), true);
+        let timing = BuildTiming::from_env(threads, writer.memory_budget().per_thread(), low_priority);
         let mut writer = LineWriter {
             writer,
             fields: self.fields,
@@ -855,6 +858,7 @@ impl WriterParts {
             chunk_keys: Default::default(),
             chunk_keys_set: false,
             timing,
+            par_buffer: Vec::new(),
         };
         writer.collect_garbage();
         Ok(writer)
@@ -887,7 +891,15 @@ pub struct LineWriter {
     /// Build profiling counters, only with `SEFORIM_ENGINE_TIMING` set
     /// (printed to stderr at the final merge); `None` costs nothing.
     timing: Option<Box<BuildTiming>>,
+    /// Build experiment only (`crate::experiments::par_prep`, off by default):
+    /// lines waiting for a parallel document build. Always empty otherwise.
+    par_buffer: Vec<(LineDoc, Option<ChunkKeys>)>,
 }
+
+/// A line's chunk keys + line hashes and its book's text hash (see `LineWriter::chunk_keys`).
+type ChunkKeys = (Vec<seforim_vectors::chunker::LineColumns>, Option<u64>);
+/// Lines per parallel document build (`crate::experiments::par_prep`).
+const PAR_PREP_BATCH: usize = 8192;
 
 /// Build profiling counters of a [`LineWriter`] (`SEFORIM_ENGINE_TIMING`):
 /// the feeding thread's own work per line (line edges, line hashes, the
@@ -1025,9 +1037,9 @@ impl LineWriter {
         self.add_doc(line, None)
     }
 
-    fn add_doc(&mut self, line: &LineDoc, stored: Option<&str>) -> Result<()> {
-        let started = self.timing.as_ref().map(|_| std::time::Instant::now());
-        let f = self.fields;
+    /// The tantivy document of a line (pure: `given` = its chunk keys taken
+    /// from `LineWriter::chunk_keys`).
+    fn build_document(f: LineFields, line: &LineDoc, given: Option<ChunkKeys>, stored: Option<&str>) -> tantivy::TantivyDocument {
         let mut document = doc!(
             f.line_id => line.line_id,
             f.position => line.position,
@@ -1060,7 +1072,6 @@ impl LineWriter {
         if let (Some(field), Some(section)) = (f.section_id, line.section_id) {
             document.add_u64(field, section);
         }
-        let given = self.chunk_keys.remove(&line.line_id);
         if given.is_none() {
             // no book rows given (a user document, a host without chunk keys): the
             // line's own pieces, as Otzaria hashes a document's text
@@ -1090,6 +1101,22 @@ impl LineWriter {
         if let (Some(field), Some(text)) = (f.doc_text, stored) {
             document.add_text(field, text);
         }
+        document
+    }
+
+    fn add_doc(&mut self, line: &LineDoc, stored: Option<&str>) -> Result<()> {
+        let given = self.chunk_keys.remove(&line.line_id);
+        if stored.is_none() && crate::experiments::par_prep() {
+            // build experiment only (off by default)
+            self.par_buffer.push((line.clone(), given));
+            if self.par_buffer.len() >= PAR_PREP_BATCH {
+                self.flush_par_buffer()?;
+            }
+            return Ok(());
+        }
+        self.flush_par_buffer()?; // build experiment only (empty otherwise)
+        let started = self.timing.as_ref().map(|_| std::time::Instant::now());
+        let document = Self::build_document(self.fields, line, given, stored);
         let Some(started) = started else {
             self.writer.add_document(document)?;
             return Ok(());
@@ -1099,6 +1126,33 @@ impl LineWriter {
         if let Some(t) = self.timing.as_mut() {
             t.lines += 1;
             t.text_bytes += line.text.len() as u64;
+            t.prep += prepared - started;
+            t.send += prepared.elapsed();
+        }
+        Ok(())
+    }
+
+    /// Build experiment only (`crate::experiments::par_prep`): builds the
+    /// buffered lines' documents on all cores, then adds them in order.
+    fn flush_par_buffer(&mut self) -> Result<()> {
+        if self.par_buffer.is_empty() {
+            return Ok(());
+        }
+        use rayon::prelude::*;
+        let started = std::time::Instant::now();
+        let f = self.fields;
+        let batch = std::mem::take(&mut self.par_buffer);
+        let bytes: u64 = batch.iter().map(|(l, _)| l.text.len() as u64).sum();
+        let lines = batch.len() as u64;
+        let docs: Vec<tantivy::TantivyDocument> =
+            batch.into_par_iter().map(|(line, given)| Self::build_document(f, &line, given, None)).collect();
+        let prepared = std::time::Instant::now();
+        for d in docs {
+            self.writer.add_document(d)?;
+        }
+        if let Some(t) = self.timing.as_mut() {
+            t.lines += lines;
+            t.text_bytes += bytes;
             t.prep += prepared - started;
             t.send += prepared.elapsed();
         }
@@ -1196,6 +1250,10 @@ impl LineWriter {
     /// Queues the deletion of every doc with this line id. An update is a
     /// delete followed by an add of the new version.
     pub fn delete(&mut self, line_id: u64) {
+        // build experiment only: buffered adds go in before the delete
+        if let Err(e) = self.flush_par_buffer() {
+            eprintln!("experiment par_prep: flush before delete failed: {e}");
+        }
         self.writer
             .delete_term(Term::from_field_u64(self.fields.line_id, line_id));
     }
@@ -1206,6 +1264,7 @@ impl LineWriter {
     /// extra index field). Lines added after this call in the same batch
     /// are kept (a delete applies to the lines added before it).
     pub fn delete_book(&mut self, book_id: u64) -> Result<()> {
+        self.flush_par_buffer()?; // build experiment only (empty otherwise)
         use std::ops::Bound;
         let term = Term::from_field_u64(self.fields.book_id, book_id);
         let query = tantivy::query::RangeQuery::new(Bound::Included(term.clone()), Bound::Included(term));
@@ -1224,6 +1283,7 @@ impl LineWriter {
         // a commit is waited for (readers reload after it): normal priority
         // even when the calling thread opted into background mode
         let _normal = tantivy::indexer::NormalPrioritySection::enter();
+        self.flush_par_buffer()?;
         let started = self.timing.as_ref().map(|_| std::time::Instant::now());
         let docs = match self.docs.clone() {
             Some(d) => Some(d),
@@ -1284,6 +1344,7 @@ impl LineWriter {
     /// reloaded as after [`Self::commit`], same failure rule).
     pub fn rollback(&mut self) -> Result<()> {
         self.docs = None;
+        self.par_buffer.clear();
         self.writer.rollback()?;
         self.reader.after_write();
         self.collect_garbage();
@@ -1476,13 +1537,22 @@ impl LineWriter {
             Self::report_segments(self.writer.index(), &self.dir, "before the final merge");
         }
         let mut attempt = 0;
+        // build experiment only (off by default = 1): crate::experiments::merge_segments
+        let target = crate::experiments::merge_segments();
         loop {
             let ids = self.writer.index().searchable_segment_ids()?;
-            if ids.len() <= 1 {
+            if ids.len() <= target {
                 break;
             }
-            match self.writer.merge(&ids).wait() {
-                Ok(_) => break,
+            let merged = if target == 1 {
+                self.writer.merge(&ids).wait().map(|_| ())
+            } else {
+                let per = ids.len().div_ceil(target);
+                let running: Vec<_> = ids.chunks(per).filter(|c| c.len() > 1).map(|c| self.writer.merge(c)).collect();
+                running.into_iter().try_for_each(|m| m.wait().map(|_| ()))
+            };
+            match merged {
+                Ok(()) => break,
                 Err(e) if attempt < 20 => {
                     // a background merge finished first: let it land, retry
                     attempt += 1;

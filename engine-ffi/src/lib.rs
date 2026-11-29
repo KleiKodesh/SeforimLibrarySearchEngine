@@ -681,7 +681,10 @@ pub unsafe extern "C" fn se_writer_memory_budget(writer: *const LineWriter) -> u
 #[no_mangle]
 pub extern "C" fn se_thread_background_begin() {
     guard((), || {
-        seforim_engine::resources::begin_background();
+        // build experiment only (off by default): seforim_engine::experiments::normal_priority
+        if !seforim_engine::experiments::normal_priority() {
+            seforim_engine::resources::begin_background();
+        }
         Ok(())
     })
 }
@@ -690,7 +693,10 @@ pub extern "C" fn se_thread_background_begin() {
 #[no_mangle]
 pub extern "C" fn se_thread_background_end() {
     guard((), || {
-        seforim_engine::resources::end_background();
+        // build experiment only (off by default): seforim_engine::experiments::normal_priority
+        if !seforim_engine::experiments::normal_priority() {
+            seforim_engine::resources::end_background();
+        }
         Ok(())
     })
 }

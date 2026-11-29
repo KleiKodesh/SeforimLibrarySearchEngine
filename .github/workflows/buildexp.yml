@@ -1,0 +1,117 @@
+# Index-build EXPERIMENTS (manual, testing only). Turns one build cost off at a time to measure
+# its share of the full-DB positions build, all variants in ONE job on one runner (comparable).
+# The switches are test-only (seforim-engine/src/experiments.rs env vars + the demo's
+# --lines-per-commit); every engine default stays as it is. Per variant: the build report
+# (stages, segments before the final merge, peak working set, index size) and a short search
+# timing on the resulting index (common word, leading-* via FM, fuzzy via FM; median of 3).
+# Everything key is printed into the job logs (artifact downloads may be blocked).
+#
+# Variants: base (defaults) | a normal priority | b200k b1m bend commit every 200k / 1M lines /
+# once at the end | c parallel per-line prep | d no sort_by_field | e8 final merge stops at 8
+# segments | alloff (a + bend + c + d + e8) | ab1m (a + b1m) | anything joined with + (e.g. a+c)
+name: buildexp
+
+on:
+  workflow_dispatch:
+    inputs:
+      db_tag:
+        description: Otzaria/SeforimLibrary release tag of seforim.db
+        default: v37-20261105163520
+      windows_variants:
+        description: windows variants, in run order
+        default: base a b200k b1m bend c d e8 alloff ab1m
+      linux_variants:
+        description: linux variants (empty = no linux job)
+        default: base a alloff
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  db: # as fullrun.yml's: the seforim.db archive cached for this tag
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: C:/bench/data/seforim-schema7.db.zst
+          key: seforim-db-${{ inputs.db_tag }}
+      - name: download seforim.db
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > tools/bench/bench.local.env
+          tools/bench/run-all.sh --steps db
+          rm -f /c/bench/data/seforim.db
+
+  windows:
+    needs: db
+    runs-on: windows-latest
+    timeout-minutes: 360
+    env: { OUT: C:/bench }
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: ./.github/actions/fullrun-setup
+        with: { db_tag: "${{ inputs.db_tag }}" }
+      - name: tools + DB
+        shell: bash
+        run: |
+          printf 'TOOLS="engine demo"\n' >> tools/bench/bench.local.env
+          tools/bench/run-all.sh --steps detect,db,build-tools
+      - name: variants
+        shell: bash
+        run: |
+          set -u +e +o pipefail
+          export SEFORIM_ENGINE_TIMING=1
+          DB=C:/bench/data/seforim.db
+          DEMO=csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo.exe
+          mkdir -p C:/bench/logs
+          nproc
+          for v in ${{ inputs.windows_variants }}; do
+            bash tools/bench/buildexp_variant.sh "$v" "$DEMO" "$DB" C:/bench/indexes/x C:/bench/logs
+          done
+      - name: summary
+        if: always()
+        shell: bash
+        run: python -I tools/bench/buildexp_summary.py C:/bench/logs
+
+  linux:
+    if: inputs.linux_variants != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "10.0.x" }
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+      - name: disk
+        run: |
+          sudo mkdir -p /mnt/bench && sudo chown "$USER" /mnt/bench
+          df -h / /mnt; nproc; free -g; grep -m1 'model name' /proc/cpuinfo
+      - name: tools + DB
+        run: |
+          printf 'OUT_DIR=/mnt/bench\nDB_TAG=%s\nTOOLS="engine demo"\n' "${{ inputs.db_tag }}" > tools/bench/bench.local.env
+          tools/bench/run-all.sh --steps detect,db,build-tools
+      - name: variants
+        run: |
+          set -u +e +o pipefail
+          export SEFORIM_ENGINE_TIMING=1
+          DEMO=csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo
+          mkdir -p /mnt/bench/logs
+          for v in ${{ inputs.linux_variants }}; do
+            bash tools/bench/buildexp_variant.sh "$v" "$DEMO" /mnt/bench/data/seforim.db /mnt/bench/indexes/x /mnt/bench/logs
+          done
+      - name: summary
+        if: always()
+        run: python -I tools/bench/buildexp_summary.py /mnt/bench/logs

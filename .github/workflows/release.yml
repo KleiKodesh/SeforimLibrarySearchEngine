@@ -8,6 +8,9 @@ name: release
 on:
   push:
     tags: ['v*']
+  # Dry run: builds every target and uploads them as workflow artifacts only
+  # (no check against a tag, no release, no pin pull request).
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -18,7 +21,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -I -X utf8 tools/release/check_sync.py --tag "${GITHUB_REF_NAME}"
+      - if: github.ref_type == 'tag'
+        run: python3 -I -X utf8 tools/release/check_sync.py --tag "${GITHUB_REF_NAME}"
+      - if: github.ref_type != 'tag'
+        run: python3 -I -X utf8 tools/release/check_sync.py
 
   desktop:
     needs: check
@@ -94,7 +100,7 @@ jobs:
 
   release:
     needs: [desktop, mobile]
-    if: ${{ always() && needs.desktop.result == 'success' }}
+    if: ${{ always() && needs.desktop.result == 'success' && github.ref_type == 'tag' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

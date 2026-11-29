@@ -12,6 +12,11 @@ import '../../seforim_search.dart';
 import 'book_updates.dart';
 import 'note_ids.dart';
 import 'data_source.dart';
+import 'seforim_sql_db.dart' show SeforimSqlDb;
+
+/// Lines per commit of [buildIndexFromDb]: the disjoint full build merges 4
+/// adjacent segments as it goes after each commit (buildexp run 46266702608).
+const fullBuildLinesPerCommit = 1000000;
 
 /// The stage of an index build.
 enum IndexBuildStage { indexing, merging, fmSidecar, updating, done }
@@ -63,46 +68,63 @@ void buildIndexFromDb(SeforimDataSource db, String dir,
   if (d.existsSync()) d.deleteSync(recursive: true);
   final index = SeforimIndex.create(dir, options);
   try {
+    // The engine's full-build writer (auto mode): one indexing thread over this
+    // catalog-ordered feed, so its segments are disjoint and merged as it goes
+    // after each commit (4 adjacent at a time). Normal priority: the OS
+    // background mode starved the build on Windows (buildprof run 46244427221).
     final w = index.openWriter();
     var position = 0;
+    var sinceCommit = 0;
     final batch = <LineDocument>[];
     var batchBytes = 0;
-    runInBackgroundPriority(() {
-      try {
-        report(IndexBuildStage.indexing, 0, total);
-        for (final bookId in books) {
-          if (cancelled?.call() ?? false) throw const IndexBuildCancelled();
-          setChunkKeys(w, db, bookId);
-          for (final line in db.bookLines(bookId)) {
-            batch.add(LineDocument(
-                lineId: line.id,
-                position: position++,
-                bookId: line.bookId,
-                text: line.text,
-                sectionId: line.tocEntryId == 0 ? null : line.tocEntryId,
-                noCross: line.text.startsWith('<h') || isVirtualId(line.id)));
-            batchBytes += 2 * line.text.length + 64;
-            if (batch.length == 1000 || batchBytes >= 16000000) {
-              w.addAll(batch);
-              batch.clear();
-              batchBytes = 0;
-              report(IndexBuildStage.indexing, position, total);
+    // The scan reads every line once: no big SQLite page cache or mmap for it
+    // (memexp run 46315698852: lower build peak, same time).
+    if (db is SeforimSqlDb) db.leanScan(true);
+    try {
+      report(IndexBuildStage.indexing, 0, total);
+      for (final bookId in books) {
+        if (cancelled?.call() ?? false) throw const IndexBuildCancelled();
+        setChunkKeys(w, db, bookId);
+        for (final line in db.bookLines(bookId)) {
+          batch.add(LineDocument(
+              lineId: line.id,
+              position: position++,
+              bookId: line.bookId,
+              text: line.text,
+              sectionId: line.tocEntryId == 0 ? null : line.tocEntryId,
+              noCross: line.text.startsWith('<h') || isVirtualId(line.id)));
+          batchBytes += 2 * line.text.length + 64;
+          if (batch.length == 1000 || batchBytes >= 16000000) {
+            w.addAll(batch);
+            sinceCommit += batch.length;
+            batch.clear();
+            batchBytes = 0;
+            report(IndexBuildStage.indexing, position, total);
+            // no payload yet: a build killed here still reads as not built
+            if (sinceCommit >= fullBuildLinesPerCommit) {
+              w.commit();
+              sinceCommit = 0;
             }
           }
         }
-        w.addAll(batch);
-        w.commit('{"lines":$position,"db":"${db.fingerprint()}","notes":${db.hasNotes ? 1 : 0},"chunk_keys":3}');
-      } catch (_) {
-        w.rollback();
-        rethrow;
-      } finally {
-        w.close();
       }
-    });
+      w.addAll(batch);
+      w.commit('{"lines":$position,"db":"${db.fingerprint()}","notes":${db.hasNotes ? 1 : 0},"chunk_keys":3}');
+    } catch (_) {
+      w.rollback();
+      w.close();
+      rethrow;
+    } finally {
+      if (db is SeforimSqlDb) db.leanScan(false);
+    }
     report(IndexBuildStage.indexing, position, total);
-    if (cancelled?.call() ?? false) throw const IndexBuildCancelled();
+    if (cancelled?.call() ?? false) {
+      w.close();
+      throw const IndexBuildCancelled();
+    }
     report(IndexBuildStage.merging, 0, 0);
-    index.openWriter().mergeAndClose();
+    // the same writer: the merges it started as it went land first
+    w.mergeAndClose();
     report(IndexBuildStage.fmSidecar, 0, 0);
     index.buildFmSidecar();
     report(IndexBuildStage.done, position, total);

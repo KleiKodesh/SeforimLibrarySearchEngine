@@ -486,10 +486,14 @@ namespace FtsLib.Fts5
         /// catalog order; every <paramref name="linesPerCommit"/> lines are committed
         /// together with the watermark, so a kill loses at most one batch and never
         /// corrupts. A resume whose corpus no longer matches rebuilds from scratch.
+        /// The default, 1,000,000 lines, is the disjoint full build's (the engine's auto
+        /// writer merges 4 adjacent segments as it goes after each commit; 20,000 made
+        /// 398 commits that cost 4.8 min on the feeding thread, buildprof run 46244427221).
+        /// Progress is reported every <see cref="ProgressEveryLines"/> lines either way.
         /// </summary>
         /// <param name="indexOptions">Applies to a from-scratch build only.</param>
         public void BuildLines(Action<long, long>? onProgress = null, CancellationToken ct = default,
-                               IndexOptions? indexOptions = null, int linesPerCommit = 20000,
+                               IndexOptions? indexOptions = null, int linesPerCommit = DefaultLinesPerCommit,
                                long heapBytes = 0, long maxLines = 0, Action<string, TimeSpan>? onStage = null,
                                Action<string, StageMemory>? onStageMemory = null)
         {
@@ -541,6 +545,11 @@ namespace FtsLib.Fts5
             }
         }
 
+        /// <summary>Lines per commit of a full build (see <see cref="BuildLines"/>).</summary>
+        public const int DefaultLinesPerCommit = 1_000_000;
+        /// <summary>A build's progress callback fires every this many lines (and at each commit).</summary>
+        public const int ProgressEveryLines = 20_000;
+
         /// <summary>Build stage reporter (stage name, duration); null = silent.</summary>
         private Action<string, TimeSpan>? _onStage;
         /// <summary>Build stage memory reporter (issue #20); null = not sampled.</summary>
@@ -565,12 +574,16 @@ namespace FtsLib.Fts5
         private void RunBuild(BuildState state, bool resume, Action<long, long>? onProgress, CancellationToken ct,
                               int linesPerCommit, long heapBytes, long maxLines, System.Diagnostics.Stopwatch stage)
         {
-            // heapBytes 0 = the engine's auto mode (issue #19): threads per core in the OS
-            // background mode, memory budget following the machine's load
+            // heapBytes 0 = the engine's full-build writer (auto mode): one indexing thread
+            // over the catalog-ordered feed (disjoint segments, merged as it goes) at normal
+            // priority, memory budget following the machine's load
             using var writer = heapBytes > 0 ? Engine().OpenWriter(heapBytes) : Engine().OpenWriter();
-            // this feeding thread (corpus reads) runs in the OS background mode too; the
-            // engine leaves it for commits, the final merge and the FM sidecar by itself
-            using var background = BackgroundPriority.Enter();
+            // The feeding and reading threads stay at normal priority: the OS background mode
+            // starved the build on Windows (buildprof run 46244427221). Build A/B only:
+            // SEFORIM_EXP_LEGACY_BUILD=1 brings back the background mode.
+            string? lv = Environment.GetEnvironmentVariable("SEFORIM_EXP_LEGACY_BUILD");
+            bool legacy = !string.IsNullOrEmpty(lv) && lv != "0";
+            using var background = legacy ? BackgroundPriority.Enter() : null;
 
             // Resume re-reads the feed from LinesDone-1: its first line must be the last
             // committed one, or the corpus changed under the index.
@@ -585,7 +598,7 @@ namespace FtsLib.Fts5
             {
                 try
                 {
-                    using var readerBackground = BackgroundPriority.Enter();
+                    using var readerBackground = legacy ? BackgroundPriority.Enter() : null;
                     using var corpus = _openCorpus();
                     foreach (var d in corpus.ReadDocumentsWithSectionInResultOrder(skip, stop.Token))
                         if (!queue.Add(d, 2L * (d.Text?.Length ?? 0) + 64)) break;
@@ -638,6 +651,8 @@ namespace FtsLib.Fts5
                     sinceCommit = 0;
                     onProgress?.Invoke(state.LinesDone, state.TotalLines);
                 }
+                else if (state.LinesDone % ProgressEveryLines == 0)
+                    onProgress?.Invoke(state.LinesDone, state.TotalLines);
             }
             ct.ThrowIfCancellationRequested();
             if (resume && !sawFirst)

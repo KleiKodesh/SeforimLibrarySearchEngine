@@ -12,7 +12,8 @@ import 'session.dart';
 
 /// Runs [body] with the CALLING OS thread in the OS background mode (low CPU,
 /// and where the OS supports it disk and memory priority), set natively by
-/// the engine: for the code that reads the corpus and feeds an [IndexWriter].
+/// the engine: for code that feeds an [IndexWriter] in the background (the
+/// full build, [buildIndexFromDb], runs at normal priority).
 /// [body] must be synchronous (an `await` may resume on another thread).
 /// Nesting-safe; commits and the FM sidecar build leave the mode for their
 /// duration by themselves.

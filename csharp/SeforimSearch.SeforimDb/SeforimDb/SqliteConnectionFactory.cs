@@ -43,6 +43,9 @@ namespace SeforimSearch.Demo.Common
         /// connections, so this is cheap to repeat per connection.</summary>
         private const long CorpusMmapSizeBytes = 268435456;
 
+        /// <summary>The corpus connection's mmap setting as a PRAGMA (restored after a full scan).</summary>
+        internal static readonly string CorpusMmapPragma = "PRAGMA mmap_size=" + CorpusMmapSizeBytes + ";";
+
         /// <summary>How long a writer waits for a competing writer before giving up.
         /// WAL allows many readers and ONE writer; without this, a second writer fails
         /// instantly with SQLITE_BUSY instead of waiting the moment out.</summary>

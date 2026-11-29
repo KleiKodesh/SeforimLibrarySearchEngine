@@ -15,17 +15,17 @@ on:
         default: v37-20261105163520
       windows_variants:
         description: windows variants (empty = no windows job)
-        default: disjoint-a
+        default: base
       linux_variants:
         description: linux variants (empty = no linux job)
-        default: disjoint-a
+        default: base
       otzaria:
         description: linux also profiles Otzaria's build
         type: boolean
         default: true
       heaptrack_variant:
         description: linux heaptrack run of this variant (empty = none)
-        default: disjoint-a
+        default: base
 
 env:
   PYTHONUTF8: "1"

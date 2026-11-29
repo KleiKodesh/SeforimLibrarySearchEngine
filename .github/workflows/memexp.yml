@@ -1,13 +1,10 @@
-# Index-build RAM EXPERIMENTS (manual, testing only; every engine default unchanged).
-# One job per variant and OS, all in parallel. Each job builds its baseline (default disjoint-a)
-# and then baseline+variant on the same runner, both under tools/bench/memsample.py, then the
-# buildexp search timing and hit dump (hit-set parity vs the baseline: the index must not change).
-# The summary prints per variant: build / merge time, peak anon (Linux) or private WS (Windows),
-# peak file-backed / shared WS, their sum, and the deltas against the job's own baseline.
-# Variant parts (tools/bench/buildexp_variant.sh): mseq (MADV_SEQUENTIAL, unix only) | mtrim
-# (mapped pages dropped every 500 ms) | mbuf (positional reads, no mmap) | heap (malloc_trim /
-# HeapCompact before merge and FM) | b256 (256 MB indexing budget) | sqlsmall (2 MB SQLite cache,
-# no SQLite mmap); join with + for a combination. Everything is printed into the job logs.
+# Index-build RAM A/B (manual, testing only). One job per variant and OS, all in parallel. Each
+# job builds its baseline (default base = the engine's defaults) and then baseline+variant on the
+# same runner, both under tools/bench/memsample.py, then the buildexp search timing and hit dump
+# (hit-set parity vs the baseline: the index must not change). The summary prints per variant:
+# build / merge time, peak anon (Linux) or private WS (Windows), peak file-backed / shared WS,
+# their sum, and the deltas against the job's own baseline. Variants: tools/bench/buildexp_variant.sh
+# (legacy = the full build before the disjoint default). Everything is printed into the job logs.
 name: memexp
 
 on:
@@ -18,13 +15,13 @@ on:
         default: v37-20261105163520
       base:
         description: baseline variant (each variant runs as base+variant)
-        default: disjoint-a
+        default: base
       windows_variants:
         description: windows variants (one parallel job each; empty = none)
-        default: mtrim mbuf heap b256 sqlsmall mtrim+heap+b256+sqlsmall mbuf+heap+b256+sqlsmall
+        default: legacy
       linux_variants:
         description: linux variants (one parallel job each; empty = none)
-        default: mseq mtrim mbuf heap b256 sqlsmall mtrim+heap+b256+sqlsmall mbuf+heap+b256+sqlsmall
+        default: legacy
 
 env:
   PYTHONUTF8: "1"

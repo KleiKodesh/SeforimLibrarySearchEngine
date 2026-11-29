@@ -1,20 +1,14 @@
-# Index-build EXPERIMENTS (manual, testing only). Turns one build cost off at a time to measure
-# its share of the full-DB positions build. Windows: one job per variant, all in parallel; each job
-# builds the baseline too on its own runner and reports the variant as a delta against it.
-# The switches are test-only (seforim-engine/src/experiments.rs env vars + the demo's
-# --lines-per-commit); every engine default stays as it is. Per variant: the build report
-# (stages, segments before the final merge, peak working set, index size) and a short search
-# timing on the resulting index (common word, leading-* via FM, fuzzy via FM; median of 3).
-# Everything key is printed into the job logs (artifact downloads may be blocked).
-#
-# Variants: base (defaults) | a normal priority | b200k b1m bend commit every 200k / 1M lines /
-# once at the end | c parallel per-line prep | d no sort_by_field | e8 final merge stops at 8
-# segments | alloff (a + bend + c + d + e8) | ab1m (a + b1m) | anything joined with + (e.g. a+c)
-# Disjoint build: a1 one indexing thread (contiguous, disjoint segments) | dmerge merge as you go
-# (4 adjacent same-level segments, stacked) | nob tantivy's identity-remap shortcut off |
-# disjoint (a1 + b1m + dmerge) | disjoint-nob | disjoint-nod (no dmerge) | disjoint-a (+ a).
-# Each variant also dumps the hits of the buildexp + diff10 queries; the summary compares their
-# hashes with base's (hit-set parity) and reports peak private bytes and overlapping segment ranges.
+# Index-build A/B (manual, testing only): the engine's full build (base = the defaults, the
+# disjoint build since 2026-11-30) against other variants on the full-DB positions build. Windows:
+# one job per variant, all in parallel; each job builds the baseline too on its own runner and
+# reports the variant as a delta against it. Linux: the variants in one job, in order.
+# Variants (tools/bench/buildexp_variant.sh): base | legacy (the full build before the disjoint
+# default: SEFORIM_EXP_LEGACY_BUILD=1 + --lines-per-commit 20000) | lpcN (commit every N lines)
+# | parts joined with +. Per variant: the build report (stages, segments before the final merge,
+# peak working set, index size), a short search timing on the resulting index (common word,
+# leading-* via FM, fuzzy via FM; median of 3) and the hits of the buildexp + diff10 queries,
+# whose hashes the summary compares with base's (hit-set parity). Everything key is printed into
+# the job logs (artifact downloads may be blocked).
 name: buildexp
 
 on:
@@ -25,10 +19,10 @@ on:
         default: v37-20261105163520
       windows_variants:
         description: windows variants (one parallel job each, each with its own baseline)
-        default: a b200k b1m bend c d e8 alloff ab1m
+        default: legacy
       linux_variants:
         description: linux variants (empty = no linux job)
-        default: base a alloff
+        default: base legacy
 
 env:
   PYTHONUTF8: "1"

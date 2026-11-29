@@ -86,8 +86,8 @@ namespace SeforimSearch.Demo
             long maxLines = long.TryParse(Option(args, "--max-lines"), out var m) ? m : 0;
             // --heap-mb N: a fixed writer (N MB total, normal priority) instead of the auto mode; for profiling
             long heapBytes = long.TryParse(Option(args, "--heap-mb"), out var h) ? h * 1_000_000L : 0;
-            // --lines-per-commit N: BUILD EXPERIMENT only (buildexp), default 20000 unchanged; 0 = one commit at the end
-            int linesPerCommit = int.TryParse(Option(args, "--lines-per-commit"), out var lpc) ? (lpc > 0 ? lpc : int.MaxValue) : 20000;
+            // --lines-per-commit N: lines per commit (default: the facade's, 1,000,000); 0 = one commit at the end
+            int linesPerCommit = int.TryParse(Option(args, "--lines-per-commit"), out var lpc) ? (lpc > 0 ? lpc : int.MaxValue) : global::FtsLib.Fts5.TantivySeforimIndex.DefaultLinesPerCommit;
             var options = new IndexOptions { Positions = !args.Contains("--no-positions"), KeepMarks = args.Contains("--keep-marks") };
             var sw = Stopwatch.StartNew();
             long lastShown = 0;

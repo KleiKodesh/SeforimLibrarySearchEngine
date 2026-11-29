@@ -299,11 +299,9 @@ impl LineIndex {
         // when it is written and the merge keeps that order, so the merged
         // single segment needs no sort at search time (see
         // [`LineIndex::catalog_ordered`]). Recorded in meta.json's settings.
-        // (build experiment only, off by default: crate::experiments::no_sort)
-        let sort_by_field = (!crate::experiments::no_sort())
-            .then(|| IndexSortByField { field: "position".to_string(), order: Order::Asc });
+        let sort_by_field = Some(IndexSortByField { field: "position".to_string(), order: Order::Asc });
         let settings = IndexSettings { sort_by_field, ..Default::default() };
-        let index = Index::create(crate::exp_dir::open(dir)?, schema, settings)?;
+        let index = Index::create(crate::build_memory::open(dir)?, schema, settings)?;
         hebrew_fts::register_hebrew_tokenizer(index.tokenizers());
         fs::write(
             dir.join(OPTIONS_FILE),
@@ -345,7 +343,7 @@ impl LineIndex {
     /// Opens an existing index.
     pub fn open(dir: &Path) -> Result<LineIndex> {
         let options = read_options(dir)?;
-        let index = Index::open(crate::exp_dir::open(dir)?)?;
+        let index = Index::open(crate::build_memory::open(dir)?)?;
         // a sidecar build stopped mid-way (the process ended) left its temp file
         crate::fm_sidecar::remove_leftover_temps(dir);
         hebrew_fts::register_hebrew_tokenizer(index.tokenizers());
@@ -541,8 +539,11 @@ impl LineIndex {
         // one build at a time (a background rebuild may be running)
         let _build = self.fm_repair.build_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.fm.clear();
-        // build experiment only (off by default): crate::experiments::release_heap
-        crate::experiments::release_heap();
+        // the build's merge buffers are freed: hand them back to the OS before
+        // the sidecar's own peak (crate::build_memory; legacy A/B: not done)
+        if !crate::experiments::legacy_build() {
+            crate::build_memory::release_heap();
+        }
         let built = crate::fm_sidecar::build(&self.reader.searcher(), self.fields.text, &self.dir);
         // a search during the build may have cached the file being replaced
         self.fm.clear();
@@ -812,7 +813,6 @@ impl WriterParts {
             .num_worker_threads(threads)
             .memory_budget_per_thread(heap / threads)
             .low_priority_threads(low_priority)
-            .skip_identity_remap(!crate::experiments::no_identity_shortcut())
             .build();
         let mut writer = LineWriter {
             writer: self.index.writer_with_options(options)?,
@@ -827,27 +827,37 @@ impl WriterParts {
             chunk_keys: Default::default(),
             chunk_keys_set: false,
             timing: BuildTiming::from_env(threads, heap / threads, low_priority),
-            par_buffer: Vec::new(),
-            exp_merges: Vec::new(),
-            exp_ranges: Default::default(),
+            full_build: None,
         };
         // files a previous merge could not delete (still mapped then)
         writer.collect_garbage();
-        writer.exp_no_merge_policy();
         Ok(writer)
     }
 
+    /// The full-build writer (see [`LineIndex::writer_auto`]).
     fn writer_auto(&self) -> Result<LineWriter> {
         use crate::resources;
-        // (build experiment only, off by default: crate::experiments::one_thread)
-        let threads = if crate::experiments::one_thread() { 1 } else { resources::auto_threads() };
-        // (build experiment only, off by default: crate::experiments::normal_priority)
-        let low_priority = !crate::experiments::normal_priority();
+        // a user index takes edits, not one catalog-ordered feed: its auto
+        // writer keeps the earlier behaviour (threads per core, background
+        // mode, tantivy's merge policy)
+        let user_index = self.fields.doc_text.is_some();
+        let legacy = crate::experiments::legacy_build() || user_index;
+        // ONE indexing thread: the host feeds lines in catalog (position)
+        // order, so each segment holds a contiguous run of positions and the
+        // segments are disjoint, like FtsLib's FTS5 segments. Several threads
+        // interleave the positions over all their segments, and every merge
+        // of those is a k-way doc-id remap (buildexp run 46266702608: 762
+        // segments, 519 overlapping, an 8.58 min final merge on Windows).
+        let threads = if legacy { resources::auto_threads() } else { 1 };
+        // Normal priority: the build is the work the user waits for. The OS
+        // background mode starved tantivy's merges on Windows (buildprof run
+        // 46244427221: a 9.75 min final merge at ~0.3 cores). Per-book
+        // updates and the background merge keep low priority (writer_with).
+        let low_priority = legacy;
         let options = IndexWriterOptions::builder()
             .num_worker_threads(threads)
             .memory_budget_per_thread(resources::idle_budget_per_thread(threads))
             .low_priority_threads(low_priority)
-            .skip_identity_remap(!crate::experiments::no_identity_shortcut())
             .build();
         let writer = self.index.writer_with_options(options)?;
         let watcher = resources::Watcher::start(writer.memory_budget(), threads);
@@ -865,12 +875,17 @@ impl WriterParts {
             chunk_keys: Default::default(),
             chunk_keys_set: false,
             timing,
-            par_buffer: Vec::new(),
-            exp_merges: Vec::new(),
-            exp_ranges: Default::default(),
+            full_build: None,
         };
         writer.collect_garbage();
-        writer.exp_no_merge_policy();
+        if !legacy {
+            writer.writer.set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
+            writer.full_build = Some(FullBuild {
+                merges: Vec::new(),
+                ranges: Default::default(),
+                _trim: crate::build_memory::BuildTrim::start(),
+            });
+        }
         Ok(writer)
     }
 }
@@ -901,22 +916,24 @@ pub struct LineWriter {
     /// Build profiling counters, only with `SEFORIM_ENGINE_TIMING` set
     /// (printed to stderr at the final merge); `None` costs nothing.
     timing: Option<Box<BuildTiming>>,
-    /// Build experiment only (`crate::experiments::par_prep`, off by default):
-    /// lines waiting for a parallel document build. Always empty otherwise.
-    par_buffer: Vec<(LineDoc, Option<ChunkKeys>)>,
-    /// Build experiment only (`crate::experiments::merge_as_you_go`, off by
-    /// default): the merges this writer started and their segments. Always
-    /// empty otherwise.
-    exp_merges: Vec<(Vec<tantivy::index::SegmentId>, tantivy::FutureResult<Option<tantivy::SegmentMeta>>)>,
-    /// Build experiment only: each committed segment's position range and
-    /// docs, cached by segment id for [`Self::exp_merge_adjacent`].
-    exp_ranges: std::collections::HashMap<tantivy::index::SegmentId, (u64, u64, u32)>,
+    /// The full-build state of an auto writer on a library index (merge as
+    /// you go, trimmed mappings, heap release); `None` for every other writer.
+    full_build: Option<FullBuild>,
+}
+
+/// A full build ([`LineIndex::writer_auto`]): the writer runs no merge policy
+/// and merges as it goes itself ([`LineWriter::merge_adjacent`]).
+struct FullBuild {
+    /// The merges this writer started, with their segments.
+    merges: Vec<(Vec<tantivy::index::SegmentId>, tantivy::FutureResult<Option<tantivy::SegmentMeta>>)>,
+    /// Each committed segment's position range and docs, by segment id.
+    ranges: std::collections::HashMap<tantivy::index::SegmentId, (u64, u64, u32)>,
+    /// Keeps the mapping trimmer running while the build writer is open.
+    _trim: crate::build_memory::BuildTrim,
 }
 
 /// A line's chunk keys + line hashes and its book's text hash (see `LineWriter::chunk_keys`).
 type ChunkKeys = (Vec<seforim_vectors::chunker::LineColumns>, Option<u64>);
-/// Lines per parallel document build (`crate::experiments::par_prep`).
-const PAR_PREP_BATCH: usize = 8192;
 
 /// Build profiling counters of a [`LineWriter`] (`SEFORIM_ENGINE_TIMING`):
 /// the feeding thread's own work per line (line edges, line hashes, the
@@ -1123,15 +1140,6 @@ impl LineWriter {
 
     fn add_doc(&mut self, line: &LineDoc, stored: Option<&str>) -> Result<()> {
         let given = self.chunk_keys.remove(&line.line_id);
-        if stored.is_none() && crate::experiments::par_prep() {
-            // build experiment only (off by default)
-            self.par_buffer.push((line.clone(), given));
-            if self.par_buffer.len() >= PAR_PREP_BATCH {
-                self.flush_par_buffer()?;
-            }
-            return Ok(());
-        }
-        self.flush_par_buffer()?; // build experiment only (empty otherwise)
         let started = self.timing.as_ref().map(|_| std::time::Instant::now());
         let document = Self::build_document(self.fields, line, given, stored);
         let Some(started) = started else {
@@ -1143,33 +1151,6 @@ impl LineWriter {
         if let Some(t) = self.timing.as_mut() {
             t.lines += 1;
             t.text_bytes += line.text.len() as u64;
-            t.prep += prepared - started;
-            t.send += prepared.elapsed();
-        }
-        Ok(())
-    }
-
-    /// Build experiment only (`crate::experiments::par_prep`): builds the
-    /// buffered lines' documents on all cores, then adds them in order.
-    fn flush_par_buffer(&mut self) -> Result<()> {
-        if self.par_buffer.is_empty() {
-            return Ok(());
-        }
-        use rayon::prelude::*;
-        let started = std::time::Instant::now();
-        let f = self.fields;
-        let batch = std::mem::take(&mut self.par_buffer);
-        let bytes: u64 = batch.iter().map(|(l, _)| l.text.len() as u64).sum();
-        let lines = batch.len() as u64;
-        let docs: Vec<tantivy::TantivyDocument> =
-            batch.into_par_iter().map(|(line, given)| Self::build_document(f, &line, given, None)).collect();
-        let prepared = std::time::Instant::now();
-        for d in docs {
-            self.writer.add_document(d)?;
-        }
-        if let Some(t) = self.timing.as_mut() {
-            t.lines += lines;
-            t.text_bytes += bytes;
             t.prep += prepared - started;
             t.send += prepared.elapsed();
         }
@@ -1267,10 +1248,6 @@ impl LineWriter {
     /// Queues the deletion of every doc with this line id. An update is a
     /// delete followed by an add of the new version.
     pub fn delete(&mut self, line_id: u64) {
-        // build experiment only: buffered adds go in before the delete
-        if let Err(e) = self.flush_par_buffer() {
-            eprintln!("experiment par_prep: flush before delete failed: {e}");
-        }
         self.writer
             .delete_term(Term::from_field_u64(self.fields.line_id, line_id));
     }
@@ -1281,7 +1258,6 @@ impl LineWriter {
     /// extra index field). Lines added after this call in the same batch
     /// are kept (a delete applies to the lines added before it).
     pub fn delete_book(&mut self, book_id: u64) -> Result<()> {
-        self.flush_par_buffer()?; // build experiment only (empty otherwise)
         use std::ops::Bound;
         let term = Term::from_field_u64(self.fields.book_id, book_id);
         let query = tantivy::query::RangeQuery::new(Bound::Included(term.clone()), Bound::Included(term));
@@ -1300,7 +1276,6 @@ impl LineWriter {
         // a commit is waited for (readers reload after it): normal priority
         // even when the calling thread opted into background mode
         let _normal = tantivy::indexer::NormalPrioritySection::enter();
-        self.flush_par_buffer()?;
         let started = self.timing.as_ref().map(|_| std::time::Instant::now());
         let docs = match self.docs.clone() {
             Some(d) => Some(d),
@@ -1335,44 +1310,44 @@ impl LineWriter {
                 t.budget_max = t.budget_max.max(budget);
             }
         }
-        if crate::experiments::merge_as_you_go() {
-            self.exp_merge_adjacent()?;
+        if self.full_build.is_some() {
+            self.merge_adjacent()?;
         }
         Ok(())
     }
 
-    /// Build experiment only (`crate::experiments::merge_as_you_go`): the
-    /// writer starts its merges itself (no merge policy).
-    fn exp_no_merge_policy(&mut self) {
-        if crate::experiments::merge_as_you_go() {
-            self.writer.set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
-        }
-    }
-
-    /// Build experiment only (`crate::experiments::merge_as_you_go`): starts
-    /// a background merge (normal priority, not waited for) of every run of 4
+    /// Merge as you go (full build only, see [`FullBuild`]): starts a
+    /// background merge (normal priority, not waited for) of every run of 4
     /// adjacent committed segments, ordered by first position, that have the
     /// same size level (floor of log base 4 of the docs), disjoint position
     /// ranges and no merge of ours running. Adjacent and disjoint, so the
-    /// merged segment is too and tantivy stacks the segments (no k-way merge).
-    fn exp_merge_adjacent(&mut self) -> Result<()> {
+    /// merged segment is too, and tantivy's sorted merge stacks the segments
+    /// instead of a k-way doc-id merge: FtsLib's (FTS5's) incremental merge
+    /// of disjoint segments. Each new segment itself arrives in position
+    /// order, so tantivy skips its doc-id remap too (`skip_identity_remap`,
+    /// on by default in our tantivy). The
+    /// final merge then joins the few that remain (buildexp run 46266702608,
+    /// Windows: 8 segments into it, 0.98 min, vs 762 and 8.58 min before).
+    fn merge_adjacent(&mut self) -> Result<()> {
         let committed: std::collections::HashSet<tantivy::index::SegmentId> =
             self.writer.index().searchable_segment_ids()?.into_iter().collect();
+        let index = self.writer.index().clone();
+        let Some(fb) = self.full_build.as_mut() else { return Ok(()) };
         // merges that landed (one that failed keeps its segments: still busy)
-        self.exp_merges.retain(|(ids, _)| ids.iter().any(|id| committed.contains(id)));
-        self.exp_ranges.retain(|id, _| committed.contains(id));
+        fb.merges.retain(|(ids, _)| ids.iter().any(|id| committed.contains(id)));
+        fb.ranges.retain(|id, _| committed.contains(id));
         let busy: std::collections::HashSet<tantivy::index::SegmentId> =
-            self.exp_merges.iter().flat_map(|(ids, _)| ids.iter().copied()).collect();
+            fb.merges.iter().flat_map(|(ids, _)| ids.iter().copied()).collect();
         let mut segments = Vec::new();
-        for segment in self.writer.index().searchable_segments()? {
+        for segment in index.searchable_segments()? {
             let id = segment.id();
-            let range = match self.exp_ranges.get(&id) {
+            let range = match fb.ranges.get(&id) {
                 Some(r) => *r,
                 None => {
                     let reader = tantivy::SegmentReader::open(&segment)?;
                     let col = reader.fast_fields().u64("position")?;
                     let r = (col.min_value(), col.max_value(), reader.num_docs());
-                    self.exp_ranges.insert(id, r);
+                    fb.ranges.insert(id, r);
                     r
                 }
             };
@@ -1395,7 +1370,9 @@ impl LineWriter {
                     );
                 }
                 let merge = self.writer.merge(&ids);
-                self.exp_merges.push((ids, merge));
+                if let Some(fb) = self.full_build.as_mut() {
+                    fb.merges.push((ids, merge));
+                }
                 i += 4;
             } else {
                 i += 1;
@@ -1427,7 +1404,6 @@ impl LineWriter {
     /// reloaded as after [`Self::commit`], same failure rule).
     pub fn rollback(&mut self) -> Result<()> {
         self.docs = None;
-        self.par_buffer.clear();
         self.writer.rollback()?;
         self.reader.after_write();
         self.collect_garbage();
@@ -1609,17 +1585,16 @@ impl LineWriter {
     /// lost when the writer closes.
     pub fn merge_all(mut self) -> Result<()> {
         let payload = crate::user_docs::split_payload(self.writer.index().load_metas()?.payload)?.0;
-        if crate::experiments::merge_segments() > 1 {
-            // build experiment only: the default policy would merge the segments at this commit
-            self.writer.set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
-        }
         self.commit(payload.as_deref())?;
         self.writer
             .set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
-        // build experiment only (off by default): the indexing arenas are freed
-        // by the commit; hand that memory back to the OS before the merge
-        if crate::experiments::release_heap() && self.timing.is_some() {
-            eprintln!("engine timing: heap released before the final merge");
+        // a full build: the indexing arenas are freed by the commit; hand
+        // that memory back to the OS before the final merge's own peak
+        if self.full_build.is_some() {
+            crate::build_memory::release_heap();
+            if self.timing.is_some() {
+                eprintln!("engine timing: heap released before the final merge");
+            }
         }
         let merge_started = self.timing.as_ref().map(|t| {
             t.report();
@@ -1628,38 +1603,31 @@ impl LineWriter {
         if merge_started.is_some() {
             Self::report_segments(self.writer.index(), &self.dir, "before the final merge");
         }
-        // build experiment only (merge_as_you_go): the merges this writer started land first
-        let exp_waited = std::time::Instant::now();
-        let exp_running = !self.exp_merges.is_empty();
-        for (_, merge) in self.exp_merges.drain(..) {
-            let _ = merge.wait();
-        }
-        if merge_started.is_some() && crate::experiments::merge_as_you_go() {
-            if exp_running {
-                eprintln!(
-                    "engine timing: merge as you go: waited {:.0} ms for running merges",
-                    exp_waited.elapsed().as_secs_f64() * 1e3
-                );
+        // a full build: the merges it started as it went land first
+        if let Some(fb) = self.full_build.as_mut() {
+            let waited = std::time::Instant::now();
+            let running = !fb.merges.is_empty();
+            for (_, merge) in fb.merges.drain(..) {
+                let _ = merge.wait();
             }
-            Self::report_segments(self.writer.index(), &self.dir, "into the final merge");
+            if merge_started.is_some() {
+                if running {
+                    eprintln!(
+                        "engine timing: merge as you go: waited {:.0} ms for running merges",
+                        waited.elapsed().as_secs_f64() * 1e3
+                    );
+                }
+                Self::report_segments(self.writer.index(), &self.dir, "into the final merge");
+            }
         }
         let mut attempt = 0;
-        // build experiment only (off by default = 1): crate::experiments::merge_segments
-        let target = crate::experiments::merge_segments();
         loop {
             let ids = self.writer.index().searchable_segment_ids()?;
-            if ids.len() <= target {
+            if ids.len() <= 1 {
                 break;
             }
-            let merged = if target == 1 {
-                self.writer.merge(&ids).wait().map(|_| ())
-            } else {
-                let per = ids.len().div_ceil(target);
-                let running: Vec<_> = ids.chunks(per).filter(|c| c.len() > 1).map(|c| self.writer.merge(c)).collect();
-                running.into_iter().try_for_each(|m| m.wait().map(|_| ()))
-            };
-            match merged {
-                Ok(()) => break,
+            match self.writer.merge(&ids).wait() {
+                Ok(_) => break,
                 Err(e) if attempt < 20 => {
                     // a background merge finished first: let it land, retry
                     attempt += 1;
@@ -2068,5 +2036,27 @@ mod tests {
         w.commit(None).unwrap();
         w.merge_all().unwrap();
         assert_eq!(index.num_lines().unwrap(), 2);
+    }
+
+    /// The disjoint full build: one indexing thread, every commit a segment
+    /// of contiguous positions, 4 adjacent ones merged as it goes, then one
+    /// segment in catalog order with every line.
+    #[test]
+    fn full_build_merges_disjoint_segments_as_it_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let mut w = index.writer_auto().unwrap();
+        assert_eq!(w.num_threads(), 1);
+        for batch in 0..9u64 {
+            for i in 0..3u64 {
+                let id = batch * 3 + i + 1;
+                w.add(&doc(id, "alpha beta")).unwrap();
+            }
+            w.commit(Some("p")).unwrap();
+        }
+        w.merge_all().unwrap();
+        assert_eq!(index.num_lines().unwrap(), 27);
+        assert_eq!(index.parts().num_segments().unwrap(), 1);
+        assert_eq!(index.committed_payload().unwrap().as_deref(), Some("p"));
     }
 }

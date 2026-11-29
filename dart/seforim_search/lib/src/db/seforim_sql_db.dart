@@ -172,6 +172,15 @@ class SeforimSqlDb implements SeforimDataSource {
     hasNotes = o.notes;
   }
 
+  /// A full index build's scan ([buildIndexFromDb]) reads every line once,
+  /// in order: [on] drops the connection to a 2 MB page cache and no mmap for
+  /// its duration (memexp run 46315698852: a lower build peak at no time
+  /// cost); off restores the ready-made connection's settings
+  /// ([SqliteSeforimConnection]: 64 MB cache, 256 MB mmap).
+  void leanScan(bool on) => connection.execute(on
+      ? 'PRAGMA cache_size=-2048; PRAGMA mmap_size=0;'
+      : 'PRAGMA cache_size=-65536; PRAGMA mmap_size=268435456;');
+
   /// The current connection (reopened first if the database changed).
   SeforimSqlConnection get connection {
     _ensureCurrent();

@@ -8,8 +8,9 @@ namespace SeforimSearch.Engine
     /// supports it disk and memory priority) for the scope's lifetime, set natively by the
     /// engine (Windows THREAD_MODE_BACKGROUND_BEGIN, Linux SCHED_IDLE + idle I/O class,
     /// Apple background QoS, Android background nice), unlike Thread.Priority, which only
-    /// touches the CPU on Windows and does nothing on Linux. For the host thread that reads
-    /// the corpus and feeds the writer:
+    /// touches the CPU on Windows and does nothing on Linux. For a host thread that feeds a
+    /// writer in the background (the full build no longer does: it runs at normal priority,
+    /// see TantivySeforimIndex.BuildLines):
     /// <code>using (BackgroundPriority.Enter()) { ... writer.Add(...) ... }</code>
     /// Nesting-safe. MUST be disposed on the thread that entered it (no await inside the
     /// scope). Commits and the FM sidecar build leave the mode for their duration by

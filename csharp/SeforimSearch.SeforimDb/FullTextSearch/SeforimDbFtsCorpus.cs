@@ -176,14 +176,12 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
             // build reads every line of a multi-gigabyte file in one pass, which earns a bigger
             // page cache than the request/response reads get, and temp_store=MEMORY keeps the
             // neighbour self-join's transient structures off disk. Matches the built-in reader.
+            // (The full build's scan itself drops to a 2 MB cache and no mmap for its duration:
+            // see ReadDocumentsWithSectionInResultOrder.)
             using var command = _connection.CreateCommand();
             command.CommandText =
                 "PRAGMA cache_size=-65536;" +   // up to 64 MB page cache
                 "PRAGMA temp_store=MEMORY;";
-            // Build experiment only (buildexp workflow, off by default): a 2 MB page cache and
-            // no memory-mapped I/O, to measure their share of the build's resident memory.
-            if (Environment.GetEnvironmentVariable("SEFORIM_EXP_SMALL_SQLITE") == "1")
-                command.CommandText += "PRAGMA cache_size=-2048;PRAGMA mmap_size=0;";
             command.ExecuteNonQuery();
             _dataVersion = ReadDataVersion();
         }
@@ -290,46 +288,71 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
             if (_hasNotes) SeforimDbNoteIds.EnsureRepresentable(_connection);
             var (bookOrder, lineCounts) = BooksInResultOrder();
 
-            using var command = _connection.CreateCommand();
-            command.CommandText = SeforimDbSqlStrings.FtsReadBookLinesWithSection(_schema);
-            var pBook = command.Parameters.Add("@b", SqliteType.Integer);
-            var pSkip = command.Parameters.Add("@skip", SqliteType.Integer);
-            using var notes = _connection.CreateCommand();
-            notes.CommandText = SeforimDbSqlStrings.FtsReadBookNotes;
-            var pNotesBook = notes.Parameters.Add("@b", SqliteType.Integer);
-            var pNotesSkip = notes.Parameters.Add("@skip", SqliteType.Integer);
-            foreach (long bookId in bookOrder)
+            // The full scan reads every line once, in order: a page cache and a mapped
+            // window only add resident memory (each page is read once). A 2 MB cache and no
+            // mmap for the scan's duration cut the index build's peak with no time cost
+            // (memexp run 46315698852); the connection's own settings come back after it.
+            // Build A/B only: SEFORIM_EXP_LEGACY_BUILD=1 keeps them.
+            string? lv = Environment.GetEnvironmentVariable("SEFORIM_EXP_LEGACY_BUILD");
+            bool lean = string.IsNullOrEmpty(lv) || lv == "0";
+            if (lean) Pragma("PRAGMA cache_size=-2048;PRAGMA mmap_size=0;");
+            try
             {
-                long lines = lineCounts[bookId];
-                if (skip >= lines) { skip -= lines; continue; }
-                if (SeforimDbNoteIds.TryDecodeBook(bookId, out long sourceBookId))
+                using var command = _connection.CreateCommand();
+                command.CommandText = SeforimDbSqlStrings.FtsReadBookLinesWithSection(_schema);
+                var pBook = command.Parameters.Add("@b", SqliteType.Integer);
+                var pSkip = command.Parameters.Add("@skip", SqliteType.Integer);
+                using var notes = _connection.CreateCommand();
+                notes.CommandText = SeforimDbSqlStrings.FtsReadBookNotes;
+                var pNotesBook = notes.Parameters.Add("@b", SqliteType.Integer);
+                var pNotesSkip = notes.Parameters.Add("@skip", SqliteType.Integer);
+                foreach (long bookId in bookOrder)
                 {
-                    // A notes book: the source book's notes in source order, the body alone,
-                    // no section (a note is a plain content line of its notes book).
-                    pNotesBook.Value = sourceBookId;
-                    pNotesSkip.Value = skip;
+                    long lines = lineCounts[bookId];
+                    if (skip >= lines) { skip -= lines; continue; }
+                    if (SeforimDbNoteIds.TryDecodeBook(bookId, out long sourceBookId))
+                    {
+                        // A notes book: the source book's notes in source order, the body alone,
+                        // no section (a note is a plain content line of its notes book).
+                        pNotesBook.Value = sourceBookId;
+                        pNotesSkip.Value = skip;
+                        skip = 0;
+                        using var noteReader = notes.ExecuteReader();
+                        while (noteReader.Read())
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            long id = SeforimDbNoteIds.EncodeLine(noteReader.GetInt64(0), noteReader.GetInt64(1));
+                            yield return (id, DecodeNoteForSearch(noteReader.IsDBNull(2) ? null : noteReader.GetValue(2), id), bookId, null);
+                        }
+                        continue;
+                    }
+                    pBook.Value = bookId;
+                    pSkip.Value = skip;
                     skip = 0;
-                    using var noteReader = notes.ExecuteReader();
-                    while (noteReader.Read())
+                    using var reader = command.ExecuteReader();
+                    while (reader.Read())
                     {
                         ct.ThrowIfCancellationRequested();
-                        long id = SeforimDbNoteIds.EncodeLine(noteReader.GetInt64(0), noteReader.GetInt64(1));
-                        yield return (id, DecodeNoteForSearch(noteReader.IsDBNull(2) ? null : noteReader.GetValue(2), id), bookId, null);
+                        long lineId = reader.GetInt64(0);
+                        yield return (lineId, DecodeForSearch(reader, 1, lineId), bookId,
+                                      reader.IsDBNull(2) ? null : (long?)reader.GetInt64(2));
                     }
-                    continue;
-                }
-                pBook.Value = bookId;
-                pSkip.Value = skip;
-                skip = 0;
-                using var reader = command.ExecuteReader();
-                while (reader.Read())
-                {
-                    ct.ThrowIfCancellationRequested();
-                    long lineId = reader.GetInt64(0);
-                    yield return (lineId, DecodeForSearch(reader, 1, lineId), bookId,
-                                  reader.IsDBNull(2) ? null : (long?)reader.GetInt64(2));
                 }
             }
+            finally
+            {
+                if (lean) Pragma(ScanCacheRestore + SqliteConnectionFactory.CorpusMmapPragma);
+            }
+        }
+
+        /// <summary>The scan cache of <see cref="SeforimDbCorpusConnection(string)"/>, restored after a full scan.</summary>
+        private const string ScanCacheRestore = "PRAGMA cache_size=-65536;";
+
+        private void Pragma(string sql)
+        {
+            using var c = _connection.CreateCommand();
+            c.CommandText = sql;
+            c.ExecuteNonQuery();
         }
 
         /// <summary>One book's documents as <see cref="ReadDocumentsWithSectionInResultOrder"/> reads

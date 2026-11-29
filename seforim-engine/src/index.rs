@@ -1473,7 +1473,7 @@ impl LineWriter {
             std::time::Instant::now()
         });
         if merge_started.is_some() {
-            self.report_segments("before the final merge");
+            Self::report_segments(self.writer.index(), &self.dir, "before the final merge");
         }
         let mut attempt = 0;
         loop {
@@ -1497,6 +1497,7 @@ impl LineWriter {
         self.reader.after_write();
         self.collect_garbage();
         let reader = self.reader.clone();
+        let index = self.writer.index().clone();
         let waited = self.writer.wait_merging_threads();
         // a background merge that was still running may land while waiting:
         // reload anyway; its leftovers go at the next writer open
@@ -1504,22 +1505,22 @@ impl LineWriter {
         waited?;
         if let Some(started) = merge_started {
             eprintln!("engine timing: final merge (wait included) {:.0} ms", started.elapsed().as_secs_f64() * 1e3);
-            self.report_segments("after the final merge");
+            Self::report_segments(&index, &self.dir, "after the final merge");
         }
         Ok(())
     }
 
     /// `SEFORIM_ENGINE_TIMING`: the committed segments (count, docs, deleted
     /// docs, the largest ones) and the index files by kind.
-    fn report_segments(&self, when: &str) {
-        let Ok(metas) = self.writer.index().searchable_segment_metas() else { return };
+    fn report_segments(index: &Index, dir: &Path, when: &str) {
+        let Ok(metas) = index.searchable_segment_metas() else { return };
         let docs: u64 = metas.iter().map(|m| u64::from(m.max_doc())).sum();
         let deleted: u64 = metas.iter().map(|m| u64::from(m.num_deleted_docs())).sum();
         let mut sizes: Vec<u32> = metas.iter().map(|m| m.max_doc()).collect();
         sizes.sort_unstable_by(|a, b| b.cmp(a));
         sizes.truncate(8);
         let mut by_ext: std::collections::BTreeMap<String, u64> = Default::default();
-        if let Ok(entries) = fs::read_dir(&self.dir) {
+        if let Ok(entries) = fs::read_dir(dir) {
             for e in entries.flatten() {
                 let ext = e.path().extension().map_or(String::new(), |x| x.to_string_lossy().into_owned());
                 *by_ext.entry(ext).or_default() += e.metadata().map_or(0, |m| m.len());

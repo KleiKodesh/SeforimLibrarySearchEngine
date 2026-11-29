@@ -60,7 +60,7 @@ def main(d):
     print("BUILDEXP SUMMARY (q0 common word, q1 leading-* FM, q2 fuzzy FM: median of 3: total, first batch, walks+collect, hits, exit)")
     print("variant | exit | total | vs base | indexing | merge | FM sidecar | segs into merge | segs after | commits | feed prep | peak MB | index MB | FM built | q0 | q1 | q2")
     for r in sorted(rows, key=lambda r: r["wall"] or 1e18):
-        delta = (("-" if base >= r["wall"] else "+") + t(abs(base - r["wall"]))) if base and r["wall"] else "-"
+        delta = (("-" if base >= r["wall"] else "+") + t(abs(base - r["wall"])) + f" ({(r['wall'] - base) / base * 100:+.1f}%)") if base and r["wall"] else "-"
         q = []
         for n in range(3):
             x = r["search"].get(n)

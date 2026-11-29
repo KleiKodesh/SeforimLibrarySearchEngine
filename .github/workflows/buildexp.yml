@@ -1,5 +1,6 @@
 # Index-build EXPERIMENTS (manual, testing only). Turns one build cost off at a time to measure
-# its share of the full-DB positions build, all variants in ONE job on one runner (comparable).
+# its share of the full-DB positions build. Windows: one job per variant, all in parallel; each job
+# builds the baseline too on its own runner and reports the variant as a delta against it.
 # The switches are test-only (seforim-engine/src/experiments.rs env vars + the demo's
 # --lines-per-commit); every engine default stays as it is. Per variant: the build report
 # (stages, segments before the final merge, peak working set, index size) and a short search
@@ -18,8 +19,8 @@ on:
         description: Otzaria/SeforimLibrary release tag of seforim.db
         default: v37-20261105163520
       windows_variants:
-        description: windows variants, in run order
-        default: base a b200k b1m bend c d e8 alloff ab1m
+        description: windows variants (one parallel job each, each with its own baseline)
+        default: a b200k b1m bend c d e8 alloff ab1m
       linux_variants:
         description: linux variants (empty = no linux job)
         default: base a alloff
@@ -48,8 +49,23 @@ jobs:
           tools/bench/run-all.sh --steps db
           rm -f /c/bench/data/seforim.db
 
+  plan:
+    runs-on: ubuntu-latest
+    outputs: { variants: "${{ steps.v.outputs.variants }}" }
+    steps:
+      - id: v
+        run: |
+          echo "variants=$(printf '%s
+' ${{ inputs.windows_variants }} | grep -vx base | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+
   windows:
-    needs: db
+    needs: [db, plan]
+    if: needs.plan.outputs.variants != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.plan.outputs.variants) }}
+    name: windows ${{ matrix.variant }}
     runs-on: windows-latest
     timeout-minutes: 360
     env: { OUT: C:/bench }
@@ -72,7 +88,7 @@ jobs:
           DEMO=csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo.exe
           mkdir -p C:/bench/logs
           nproc
-          for v in ${{ inputs.windows_variants }}; do
+          for v in base ${{ matrix.variant }}; do
             bash tools/bench/buildexp_variant.sh "$v" "$DEMO" "$DB" C:/bench/indexes/x C:/bench/logs
           done
       - name: summary

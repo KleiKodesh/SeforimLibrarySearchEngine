@@ -332,6 +332,23 @@ for set_, title in SETS:
                       f"{t(r.get('first_ms'))} | {t(r.get('total_ms'))} |")
     md.append("\n</details>\n")
 
+_ts = os.path.join(SP, "typespeed", "typespeed.json")
+if os.path.exists(_ts):
+    _d = json.load(open(_ts, encoding="utf-8"))
+    md.append("## Search speed per search type, ours vs Otzaria\n")
+    md.append(_d["meta"] + " Full tables, ours' stages and charts: `bench-results/typespeed/typespeed-report.md` "
+              "(workflow typespeed.yml). Warm medians; first = first page of 256 hits with snippets, total = every "
+              "hit known (Otzaria: one call, first = total, page cache cleared before each run).\n")
+    md.append("| type | query | ours hits | Otzaria hits | ours first | ours total | Otzaria |")
+    md.append("|---|---|---|---|---|---|---|")
+    for _ty in _d["types"]:
+        for _q in _ty["queries"]:
+            _r = _d["rows"].get(_q) or {}; _o = _r.get("ours") or {}; _z = _r.get("otz") or {}
+            _h = lambda x: f"{x['hits']:,}" if x.get("exit") == 0 else "n/a"
+            md.append(f"| {_ty['name']} | {_q} | {_h(_o)} | {_h(_z)} | {t(_o.get('warm', {}).get('first_ms'))} | "
+                      f"{t(_o.get('warm', {}).get('total_ms'))} | {t(_z.get('warm', {}).get('total_ms'))} |")
+    md.append("")
+
 md.append("## Snippets from positions\n")
 md.append("Snippet location from the index positions (`locate_lines`) against the text path, on an index with "
           "positions: median of 15 runs, first 4000 hits, 8 cores. The per-batch cost rule keeps the text path "

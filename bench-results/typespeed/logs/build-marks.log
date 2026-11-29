@@ -1,0 +1,15 @@
+  stage: indexing (read DB + tokenize + write segments + commits): 648.1s
+  stage: merge into one segment: 784.0s
+  stage: FM-index sidecar: 3.8s
+build: 7,920,835 lines, complete=True in 1436.8s
+index size: 1871.7 MB in 12 files
+  .idx           826.2 MB
+  .pos           765.0 MB
+  .fast          102.7 MB
+  .fmi            63.8 MB
+  .term           58.3 MB
+  .store          31.9 MB
+  .fieldnorm      23.8 MB
+  .json            0.0 MB
+  .lock            0.0 MB
+EXIT 0 (23 min)

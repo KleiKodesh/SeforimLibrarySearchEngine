@@ -1,5 +1,5 @@
 # Every push / PR: package versions, C ABI version and pinned native hashes in
-# sync, third-party notices current, and the native library builds.
+# sync, third-party notices current, the native library builds and the engine unit tests pass.
 name: ci
 
 on:
@@ -16,3 +16,16 @@ jobs:
       - run: python3 -I -X utf8 tools/release/check_sync.py
       - run: python3 -I -X utf8 tools/release/third_party.py --check
       - run: cargo build --release --locked -p engine-ffi
+
+  # the engine's unit tests (index build / per-book update / search), Linux + Windows
+  engine-tests:
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, windows-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init tantivy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked -p seforim-engine --lib

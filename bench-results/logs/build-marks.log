@@ -1,12 +1,29 @@
-# Reconstructed from FTS-SPECS-AND-COMPARISONS.md at commit cae7954 (raw output lost with a temporary scratchpad); times rounded as printed there.
-stage: indexing: 392.400s
-stage: merge: 111.600s
-stage: FM sidecar: 3.600s
-index size: 1696.9 MB
-  .idx 767.1 MB
-  .pos 720.9 MB
-  .fmi 61.5 MB
-  .term 52.5 MB
-  .fast 45.1 MB
-  .store 28.5 MB
-  .fieldnorm 21.2 MB
+db: C:/bench/data/seforim.db
+index: C:/bench/indexes/x
+engine: 0.1.0  runtime: .NET 10.0.15
+engine timing: writer open: 4 indexing threads, 512.0 MB budget per thread, low priority true, cores 4
+  stage: indexing (read DB + tokenize + write segments + commits): 670.1s
+  stage memory: indexing: peak 451.9 MB (+328.5 MB over the stage start)
+engine timing: writer: 7920835 lines, 5678.3 MB text, open 670206 ms; feeding thread prep (line edges + hashes + marks) 186546 ms, add_document (blocked on the indexing threads) 103206 ms; 398 commits 290415 ms (max 2427 ms); most segments seen after a commit 776; budget per thread 512.0..512.0 MB
+engine timing: segments before the final merge: 776 segments, 7920835 docs, 0 deleted, largest [320000, 320000, 320000, 320000, 320000, 320000, 40000, 40000]; files .fast 113.2 MB, .fieldnorm 24.3 MB, .idx 875.3 MB, .json 0.3 MB, .lock 0.0 MB, .pos 788.7 MB, .store 32.0 MB, .term 482.3 MB
+engine timing: final merge (wait included) 536293 ms
+engine timing: segments after the final merge: 1 segments, 7920835 docs, 0 deleted, largest [7920835]; files .fast 102.7 MB, .fieldnorm 23.8 MB, .idx 826.2 MB, .json 0.0 MB, .lock 0.0 MB, .pos 765.0 MB, .store 31.9 MB, .term 58.3 MB
+  stage: merge into one segment: 536.4s
+  stage memory: merge into one segment: peak 4116.3 MB (+3852.9 MB over the stage start)
+  stage: FM-index sidecar: 5.3s
+  stage memory: FM-index sidecar: peak 347.3 MB (+203.5 MB over the stage start)
+  read queue (cap 4,096 lines / 64 MB): peak 4,096 lines / 22.4 MB; waits: reader 593199 ms (queue full), indexer 696 ms (queue empty)
+process peak working set: 4116.3 MB
+build: 7,920,835 lines, complete=True in 1212.7s
+index size: 1871.7 MB in 12 files
+  .idx           826.2 MB
+  .pos           765.0 MB
+  .fast          102.7 MB
+  .fmi            63.8 MB
+  .term           58.3 MB
+  .store          31.9 MB
+  .fieldnorm      23.8 MB
+  .json            0.0 MB
+  .lock            0.0 MB
+FM sidecar: 63.8 MB
+EXIT 0 wall 20 min

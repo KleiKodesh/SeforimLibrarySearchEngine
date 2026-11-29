@@ -23,8 +23,9 @@ FTSLIB_FORMAT = "fts14"       # KitveiHakodesh SeforimDbFtsIndexer.IndexFormatVe
 MEASURED_FTSLIB = "fts14"     # FtsLib format of the runs in the results dir (= FTSLIB_FORMAT once rerun)
 # Results measured on an older index format, to rerun on the full DB (set to [] once rerun).
 STALE = [
-    "The keep-marks build was not rebuilt (its row is the old dev-machine `tantivy9` number); every other "
-    "result is from fullrun run 43815271560 (2026-11-16, `tantivy17` / `fts14`, one GitHub windows runner per job).",
+    "The keep-marks build row is from buildprof run 46244427221 (2026-11-29, `tantivy20`, a windows-latest "
+    "runner of its own); every other result is from fullrun run 43815271560 (2026-11-16, `tantivy17` / `fts14`, "
+    "one GitHub windows runner per job). On that buildprof runner the positions build took 20.7 min (fullrun: 17.76 min).",
     "Otzaria hit counts, fuzzy rows: fuzzy words now take Otzaria's quote rule by default (the word as typed "
     "against a term as written or quote-free, the closer distance; off with `exact_quotes`); the rows need a "
     "rerun on the fullrun workflow (FtsLib parity unchanged: the FtsLib facade sets `ignore_quotes`).",

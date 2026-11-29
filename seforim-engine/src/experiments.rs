@@ -13,6 +13,18 @@
 //! - `SEFORIM_EXP_PAR_PREP=1`: lines are buffered and their documents built
 //!   on all cores (rayon) before `add_document`, not one by one on the
 //!   feeding thread.
+//! - `SEFORIM_EXP_ONE_THREAD=1`: the auto writer uses ONE indexing thread
+//!   (its budget is the auto rule's for one thread, at most 512 MB), so each
+//!   segment holds a contiguous run of catalog positions (the host feeds in
+//!   position order) and the segments are disjoint.
+//! - `SEFORIM_EXP_MERGE_AS_YOU_GO=1`: no merge policy; after every commit the
+//!   writer itself merges runs of 4 ADJACENT segments (by position range) of
+//!   the same size level (log base 4 of the docs), in the background at
+//!   normal priority, so with disjoint segments every merge takes tantivy's
+//!   stacked path; the final merge joins the few that remain.
+//! - `SEFORIM_EXP_DISJOINT=1`: both of the above.
+//! - `SEFORIM_EXP_NO_IDENTITY_SHORTCUT=1`: tantivy's identity-remap shortcut
+//!   (`IndexWriterOptions::skip_identity_remap`, on by default) is turned off.
 
 use std::sync::OnceLock;
 
@@ -41,4 +53,19 @@ pub fn merge_segments() -> usize {
     *V.get_or_init(|| {
         std::env::var("SEFORIM_EXP_MERGE_SEGMENTS").ok().and_then(|v| v.parse().ok()).unwrap_or(1).max(1)
     })
+}
+
+pub fn one_thread() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| flag("SEFORIM_EXP_ONE_THREAD") || flag("SEFORIM_EXP_DISJOINT"))
+}
+
+pub fn merge_as_you_go() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| flag("SEFORIM_EXP_MERGE_AS_YOU_GO") || flag("SEFORIM_EXP_DISJOINT"))
+}
+
+pub fn no_identity_shortcut() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| flag("SEFORIM_EXP_NO_IDENTITY_SHORTCUT"))
 }

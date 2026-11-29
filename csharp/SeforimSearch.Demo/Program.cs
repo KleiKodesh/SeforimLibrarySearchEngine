@@ -110,7 +110,12 @@ namespace SeforimSearch.Demo
             if (engine.Index.LastReadQueueReport != null)
                 Console.Error.WriteLine("  " + engine.Index.LastReadQueueReport);
             using (var self = Process.GetCurrentProcess())
+            {
                 Console.Error.WriteLine($"process peak working set: {self.PeakWorkingSet64 / 1e6:F1} MB");
+                // Windows: the peak commit charge of the process (peak private bytes); not given elsewhere
+                long peakPrivate = Environment.OSVersion.Platform == PlatformID.Win32NT ? self.PeakPagedMemorySize64 : 0;
+                Console.Error.WriteLine(peakPrivate > 0 ? $"process peak private bytes: {peakPrivate / 1e6:F1} MB" : "process peak private bytes: n/a");
+            }
             var state = engine.Index.ReadBuildState();
             Console.Error.WriteLine($"build: {state?.LinesDone:N0} lines, complete={state?.Complete} in {sw.Elapsed.TotalSeconds:F1}s");
             string? dir = Option(args, "--index");

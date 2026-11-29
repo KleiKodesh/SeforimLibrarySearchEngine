@@ -811,6 +811,7 @@ impl WriterParts {
             .num_worker_threads(threads)
             .memory_budget_per_thread(heap / threads)
             .low_priority_threads(low_priority)
+            .skip_identity_remap(!crate::experiments::no_identity_shortcut())
             .build();
         let mut writer = LineWriter {
             writer: self.index.writer_with_options(options)?,
@@ -826,21 +827,26 @@ impl WriterParts {
             chunk_keys_set: false,
             timing: BuildTiming::from_env(threads, heap / threads, low_priority),
             par_buffer: Vec::new(),
+            exp_merges: Vec::new(),
+            exp_ranges: Default::default(),
         };
         // files a previous merge could not delete (still mapped then)
         writer.collect_garbage();
+        writer.exp_no_merge_policy();
         Ok(writer)
     }
 
     fn writer_auto(&self) -> Result<LineWriter> {
         use crate::resources;
-        let threads = resources::auto_threads();
+        // (build experiment only, off by default: crate::experiments::one_thread)
+        let threads = if crate::experiments::one_thread() { 1 } else { resources::auto_threads() };
         // (build experiment only, off by default: crate::experiments::normal_priority)
         let low_priority = !crate::experiments::normal_priority();
         let options = IndexWriterOptions::builder()
             .num_worker_threads(threads)
             .memory_budget_per_thread(resources::idle_budget_per_thread(threads))
             .low_priority_threads(low_priority)
+            .skip_identity_remap(!crate::experiments::no_identity_shortcut())
             .build();
         let writer = self.index.writer_with_options(options)?;
         let watcher = resources::Watcher::start(writer.memory_budget(), threads);
@@ -859,8 +865,11 @@ impl WriterParts {
             chunk_keys_set: false,
             timing,
             par_buffer: Vec::new(),
+            exp_merges: Vec::new(),
+            exp_ranges: Default::default(),
         };
         writer.collect_garbage();
+        writer.exp_no_merge_policy();
         Ok(writer)
     }
 }
@@ -894,6 +903,13 @@ pub struct LineWriter {
     /// Build experiment only (`crate::experiments::par_prep`, off by default):
     /// lines waiting for a parallel document build. Always empty otherwise.
     par_buffer: Vec<(LineDoc, Option<ChunkKeys>)>,
+    /// Build experiment only (`crate::experiments::merge_as_you_go`, off by
+    /// default): the merges this writer started and their segments. Always
+    /// empty otherwise.
+    exp_merges: Vec<(Vec<tantivy::SegmentId>, tantivy::FutureResult<Option<tantivy::SegmentMeta>>)>,
+    /// Build experiment only: each committed segment's position range and
+    /// docs, cached by segment id for [`Self::exp_merge_adjacent`].
+    exp_ranges: std::collections::HashMap<tantivy::SegmentId, (u64, u64, u32)>,
 }
 
 /// A line's chunk keys + line hashes and its book's text hash (see `LineWriter::chunk_keys`).
@@ -1318,6 +1334,72 @@ impl LineWriter {
                 t.budget_max = t.budget_max.max(budget);
             }
         }
+        if crate::experiments::merge_as_you_go() {
+            self.exp_merge_adjacent()?;
+        }
+        Ok(())
+    }
+
+    /// Build experiment only (`crate::experiments::merge_as_you_go`): the
+    /// writer starts its merges itself (no merge policy).
+    fn exp_no_merge_policy(&mut self) {
+        if crate::experiments::merge_as_you_go() {
+            self.writer.set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
+        }
+    }
+
+    /// Build experiment only (`crate::experiments::merge_as_you_go`): starts
+    /// a background merge (normal priority, not waited for) of every run of 4
+    /// adjacent committed segments, ordered by first position, that have the
+    /// same size level (floor of log base 4 of the docs), disjoint position
+    /// ranges and no merge of ours running. Adjacent and disjoint, so the
+    /// merged segment is too and tantivy stacks the segments (no k-way merge).
+    fn exp_merge_adjacent(&mut self) -> Result<()> {
+        let committed: std::collections::HashSet<tantivy::SegmentId> =
+            self.writer.index().searchable_segment_ids()?.into_iter().collect();
+        // merges that landed (one that failed keeps its segments: still busy)
+        self.exp_merges.retain(|(ids, _)| ids.iter().any(|id| committed.contains(id)));
+        self.exp_ranges.retain(|id, _| committed.contains(id));
+        let busy: std::collections::HashSet<tantivy::SegmentId> =
+            self.exp_merges.iter().flat_map(|(ids, _)| ids.iter().copied()).collect();
+        let mut segments = Vec::new();
+        for segment in self.writer.index().searchable_segments()? {
+            let id = segment.id();
+            let range = match self.exp_ranges.get(&id) {
+                Some(r) => *r,
+                None => {
+                    let reader = tantivy::SegmentReader::open(&segment)?;
+                    let col = reader.fast_fields().u64("position")?;
+                    let r = (col.min_value(), col.max_value(), reader.num_docs());
+                    self.exp_ranges.insert(id, r);
+                    r
+                }
+            };
+            segments.push((range.0, range.1, range.2, id));
+        }
+        segments.sort_unstable_by_key(|s| (s.0, s.1));
+        let level = |docs: u32| (31 - docs.max(1).leading_zeros()) / 2;
+        let mut i = 0;
+        while i + 4 <= segments.len() {
+            let run = &segments[i..i + 4];
+            let mergeable = run.iter().all(|s| !busy.contains(&s.3) && level(s.2) == level(run[0].2))
+                && run.windows(2).all(|w| w[0].1 < w[1].0);
+            if mergeable {
+                let ids: Vec<_> = run.iter().map(|s| s.3).collect();
+                if self.timing.is_some() {
+                    let docs: Vec<u32> = run.iter().map(|s| s.2).collect();
+                    eprintln!(
+                        "engine timing: merge as you go: 4 segments, docs {docs:?}, positions {}..{}",
+                        run[0].0, run[3].1
+                    );
+                }
+                let merge = self.writer.merge(&ids);
+                self.exp_merges.push((ids, merge));
+                i += 4;
+            } else {
+                i += 1;
+            }
+        }
         Ok(())
     }
 
@@ -1540,6 +1622,21 @@ impl LineWriter {
         if merge_started.is_some() {
             Self::report_segments(self.writer.index(), &self.dir, "before the final merge");
         }
+        // build experiment only (merge_as_you_go): the merges this writer started land first
+        let exp_waited = std::time::Instant::now();
+        let exp_running = !self.exp_merges.is_empty();
+        for (_, merge) in self.exp_merges.drain(..) {
+            let _ = merge.wait();
+        }
+        if merge_started.is_some() && crate::experiments::merge_as_you_go() {
+            if exp_running {
+                eprintln!(
+                    "engine timing: merge as you go: waited {:.0} ms for running merges",
+                    exp_waited.elapsed().as_secs_f64() * 1e3
+                );
+            }
+            Self::report_segments(self.writer.index(), &self.dir, "into the final merge");
+        }
         let mut attempt = 0;
         // build experiment only (off by default = 1): crate::experiments::merge_segments
         let target = crate::experiments::merge_segments();
@@ -1601,8 +1698,22 @@ impl LineWriter {
             }
         }
         let files: Vec<String> = by_ext.iter().map(|(k, v)| format!(".{k} {:.1} MB", *v as f64 / 1e6)).collect();
+        // segments whose position range overlaps the next one's (0 = disjoint: stacked merges)
+        let mut ranges: Vec<(u64, u64)> = index
+            .searchable_segments()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|segment| {
+                let reader = tantivy::SegmentReader::open(segment).ok()?;
+                let col = reader.fast_fields().u64("position").ok()?;
+                Some((col.min_value(), col.max_value()))
+            })
+            .collect();
+        ranges.sort_unstable();
+        let overlaps = ranges.windows(2).filter(|w| w[0].1 >= w[1].0).count();
         eprintln!(
-            "engine timing: segments {when}: {} segments, {docs} docs, {deleted} deleted, largest {sizes:?}; files {}",
+            "engine timing: segments {when}: {} segments, {docs} docs, {deleted} deleted, largest {sizes:?}; \
+             overlapping ranges {overlaps}; files {}",
             metas.len(),
             files.join(", ")
         );

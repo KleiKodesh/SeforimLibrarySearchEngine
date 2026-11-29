@@ -10,6 +10,11 @@
 # Variants: base (defaults) | a normal priority | b200k b1m bend commit every 200k / 1M lines /
 # once at the end | c parallel per-line prep | d no sort_by_field | e8 final merge stops at 8
 # segments | alloff (a + bend + c + d + e8) | ab1m (a + b1m) | anything joined with + (e.g. a+c)
+# Disjoint build: a1 one indexing thread (contiguous, disjoint segments) | dmerge merge as you go
+# (4 adjacent same-level segments, stacked) | nob tantivy's identity-remap shortcut off |
+# disjoint (a1 + b1m + dmerge) | disjoint-nob | disjoint-nod (no dmerge) | disjoint-a (+ a).
+# Each variant also dumps the hits of the buildexp + diff10 queries; the summary compares their
+# hashes with base's (hit-set parity) and reports peak private bytes and overlapping segment ranges.
 name: buildexp
 
 on:

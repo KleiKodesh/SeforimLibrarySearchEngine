@@ -215,7 +215,14 @@ runs these builds on GitHub Actions (Windows timings + CPU sampling, Linux `perf
 `.github/workflows/buildexp.yml` (TEST ONLY) turns one build cost off at a time and times each variant's
 build and a short search on its index: `SEFORIM_EXP_NORMAL_PRIORITY`, `SEFORIM_EXP_PAR_PREP`,
 `SEFORIM_EXP_NO_SORT`, `SEFORIM_EXP_MERGE_SEGMENTS=N` (`seforim-engine/src/experiments.rs`) and the
-demo's `--lines-per-commit N`; all off by default, engine defaults unchanged.
+demo's `--lines-per-commit N`; all off by default, engine defaults unchanged. The disjoint build
+(also test only): `SEFORIM_EXP_ONE_THREAD` (one indexing thread, so each segment is a contiguous
+position run and the segments are disjoint), `SEFORIM_EXP_MERGE_AS_YOU_GO` (no merge policy; after
+each commit the writer merges 4 adjacent segments of one size level, which tantivy stacks instead of
+k-way merging), `SEFORIM_EXP_DISJOINT` (both), `SEFORIM_EXP_NO_IDENTITY_SHORTCUT` (turns off
+tantivy's `skip_identity_remap`: a sorted segment whose documents arrived in order skips the remap).
+Each variant's hits on the buildexp + diff10 queries are hashed and compared with base's, and the
+demo prints the peak private bytes (Windows).
 
 Build report (issue #20): both demos print each stage's time AND its peak process memory
 (`stage memory: <stage>: peak X MB (+Y MB over the stage start)`). The OS keeps only a lifetime

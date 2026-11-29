@@ -31,6 +31,11 @@ STALE = [
     "rerun on the fullrun workflow (FtsLib parity unchanged: the FtsLib facade sets `ignore_quotes`).",
     "Index format `tantivy20` (per-line `chunk_key` / `line_hash` / `line_check`, per-book `text_hash` columns, issue #18): every build row and parity / speed "
     "result is from `tantivy17`; the builds need a rerun (search output unchanged).",
+    "Full builds are the disjoint build since 2026-11-30 (one indexing thread, merge as you go, 1M-line commits, "
+    "mapping trim, heap release, 256 MB budget, lean SQLite scan); every build row is from the old build. "
+    "memexp run 46321427091 (same index, identical hits, same search speed), new vs old: Windows 4.03 vs 18.77 min, "
+    "peak private + shared 479 vs 4,133 MB; Linux 4.58 vs 6.58 min, peak anon + file 562 vs 3,455 MB. "
+    "The build rows need a fullrun rerun.",
 ]
 # Snippets from index positions vs the text path (median of 15, first 4000 hits, 8 cores).
 SNIPPETS = [

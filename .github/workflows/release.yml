@@ -84,6 +84,9 @@ jobs:
           cargo ndk -t ${{ matrix.abi }} --platform 24 build --release --locked -p engine-ffi
       - name: build (ios)
         if: startsWith(matrix.name, 'ios')
+        # One deployment target for rustc and the C code (zstd-sys): without it cc
+        # builds for the runner's SDK and the device link misses ___chkstk_darwin.
+        env: { IPHONEOS_DEPLOYMENT_TARGET: '13.0' }
         run: cargo build --release --locked -p engine-ffi --target ${{ matrix.triple }}
       - name: collect
         run: |

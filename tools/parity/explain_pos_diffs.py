@@ -77,6 +77,45 @@ class Texts:
         return None
 
 
+    @staticmethod
+    def frame_dict_id(v):
+        # zstd frame header: magic (4), descriptor; dictionary id field after the window byte
+        if len(v) < 5 or v[:4] != bytes.fromhex("28b52ffd"):
+            return None
+        fhd = v[4]
+        size = (0, 1, 2, 4)[fhd & 3]
+        if not size:
+            return 0
+        off = 5 + (0 if fhd & 0x20 else 1)
+        return int.from_bytes(v[off:off + size], "little")
+
+    def decode(self, v):
+        if v is None:
+            return None
+        if isinstance(v, str):
+            if not v.startswith("KLUv"):
+                return v
+            import base64
+            v = base64.b64decode(v)
+        did = self.frame_dict_id(v)
+        zd = self.dicts.get(did) if did else None
+        try:
+            return (self.z.decompress(v, zstd_dict=zd) if zd else self.z.decompress(v)).decode("utf-8")
+        except Exception:
+            return None
+
+    def get_many(self, lids):
+        """Texts of many lines in ONE query (as the hosts fetch a page); None for virtual / missing."""
+        real = [l for l in lids if l < R]
+        got = {}
+        if real:
+            table = "line" if self.inline else "line_content"
+            qs = ",".join("?" * len(real))
+            for i, v in self.db.execute(f"select id, content from {table} where id in ({qs})", real):
+                got[i] = v if self.inline else self.decode(v)
+        return [got.get(l) for l in lids]
+
+
 WORD = re.compile(r"[\w'\"׳״]+")
 
 

@@ -18,7 +18,7 @@ warm, reported as their median.
   total   time until every hit is known (exact total)
 Ours (streamed search, se_search_stream): stages engine-first (the stream's first 256 hits),
   text (host: the page's line texts; virtual footnote lines are skipped, not fetched
-  or located; from seforim.db, Python sqlite + zstd), locate (engine snippets
+  or located; from seforim.db in ONE query as the hosts do, Python sqlite + zstd), locate (engine snippets
   of the page), rest (the stream until complete). first = engine-first + text + locate,
   total = first + rest.
 Otzaria: one engine call `search_and_count_*` with limit 256 returns the page (with snippets) and
@@ -102,7 +102,7 @@ def ours_one(lib, index, db, req_file, runs):
         arr = (C.c_uint64 * (3 * max(k, 1)))()
         k = d.se_search_copy_hits(s, 0, k, arr)
         b = time.perf_counter()
-        page = [texts.get(arr[3 * i + 1]) for i in range(k)]
+        page = texts.get_many([arr[3 * i + 1] for i in range(k)])  # one query, as the hosts
         page = [p.encode("utf-8") for p in page if p]
         c = time.perf_counter()
         located = 0

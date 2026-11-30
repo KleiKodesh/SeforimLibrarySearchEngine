@@ -38,8 +38,9 @@
 //!    texts are checked by the locator over the joined text (like the
 //!    in-line rule).
 //!
-//! That is the legacy pass (`SEFORIM_CROSS_LINE=legacy`, kept for A/B speed
-//! runs). The default chained pass reads each way of matching's postings
+//! That is the default (bitmap) pass. The chained pass
+//! (`SEFORIM_CROSS_LINE=chained`, opt-in: slower in typespeed run
+//! 46339044079, e.g. a common phrase's total 281 ms vs 200 ms) reads each way of matching's postings
 //! once, in doc order like a phrase scorer, but lets a match continue from
 //! line L into line L + 1: every line's slots and positions are kept until
 //! the next line is read, and steps 2-5 run on the pair right there (no
@@ -121,16 +122,16 @@ pub(crate) struct CrossIndex {
     pub positions: bool,
     /// Every pair decided on the positions (see `find`).
     pub decide: bool,
-    /// The legacy pass (bitmaps, then the pairs' positions read again):
-    /// `SEFORIM_CROSS_LINE=legacy`, for A/B speed runs. Default: the
-    /// chained pass (one walk over the slots' postings, see `chained_pairs`).
+    /// The bitmap pass (bitmaps, then the pairs' positions read again), the
+    /// default; false only with `SEFORIM_CROSS_LINE=chained` (one walk over
+    /// the slots' postings, see `chained_pairs`; slower, kept for A/B).
     pub legacy: bool,
 }
 
-/// Whether `SEFORIM_CROSS_LINE=legacy` selects the legacy cross-line pass.
+/// The bitmap ("legacy") pass unless `SEFORIM_CROSS_LINE=chained`.
 fn legacy_selected() -> bool {
     static LEGACY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *LEGACY.get_or_init(|| std::env::var("SEFORIM_CROSS_LINE").as_deref() == Ok("legacy"))
+    *LEGACY.get_or_init(|| std::env::var("SEFORIM_CROSS_LINE").as_deref() != Ok("chained"))
 }
 
 impl CrossIndex {
@@ -155,8 +156,8 @@ impl CrossIndex {
         #[allow(unused_mut)]
         let mut legacy = legacy_selected();
         #[cfg(test)]
-        if index.test_only_legacy_cross.load(std::sync::atomic::Ordering::Relaxed) {
-            legacy = true;
+        if index.test_only_chained_cross.load(std::sync::atomic::Ordering::Relaxed) {
+            legacy = false;
         }
         Ok(CrossIndex {
             text: index.fields.text,
@@ -376,18 +377,13 @@ pub(crate) fn find(
     };
     let inline: HashSet<u64> = input.inline.iter().map(|h| h.position).collect();
     let pass = Pass { ix, searcher, columns, base, end, inline: &inline, input };
-    let found = if ix.legacy {
-        legacy_found(&pass, None)?
-    } else {
-        let found = chained_found(&pass)?;
-        // every test search that crosses lines proves the two passes equal
-        #[cfg(test)]
-        {
-            let legacy = legacy_found(&pass, None)?;
-            assert_eq!(snapshot(&found), snapshot(&legacy), "the chained cross-line pass differs from the legacy pass");
-        }
-        found
-    };
+    let found = if ix.legacy { legacy_found(&pass, None)? } else { chained_found(&pass)? };
+    // every test search that crosses lines proves the two passes equal
+    #[cfg(test)]
+    {
+        let other = if ix.legacy { chained_found(&pass)? } else { legacy_found(&pass, None)? };
+        assert_eq!(snapshot(&found), snapshot(&other), "the chained cross-line pass differs from the bitmap pass");
+    }
 
     let mut out = CrossOutput::default();
     for (position, (exact, pair)) in found {
@@ -468,7 +464,7 @@ fn apply_rule(
     Ok(())
 }
 
-/// The legacy pass (`SEFORIM_CROSS_LINE=legacy`): each slot's lines as
+/// The bitmap pass (the default): each slot's lines as
 /// bitmaps, candidates by shift-and-AND, then the pairs' positions read
 /// again. `only`: just this way of matching (None: every one).
 fn legacy_found(pass: &Pass<'_, '_>, only: Option<usize>) -> Result<Found> {
@@ -498,7 +494,7 @@ fn legacy_found(pass: &Pass<'_, '_>, only: Option<usize>) -> Result<Found> {
     Ok(found)
 }
 
-/// The chained pass (default): tantivy's postings of a way of matching
+/// The chained pass (opt-in, `SEFORIM_CROSS_LINE=chained`): tantivy's postings of a way of matching
 /// walked once in doc order, like a phrase scorer's, except that a match
 /// may continue from the last content word of line L into line L + 1: each
 /// line's slots and positions are kept until the next line is read, and the

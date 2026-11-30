@@ -263,8 +263,8 @@ def report(spec, rows, meta):
 # A/B rows (ours only): the same queries with one engine path forced by an environment variable.
 AB = [
     (("fuzzy1", "fuzzy2"), "SEFORIM_FUZZY_PATH", ("fm", "walk"), "Fuzzy expansion: FM sidecar vs DFA walk"),
-    (("phrase", "dist-ordered", "dist-any", "cross-line"), "SEFORIM_CROSS_LINE", ("legacy", "phrase"),
-     "Cross-line: old pair pass (legacy) vs matching inside the phrase scorer"),
+    (("phrase", "dist-ordered", "dist-any", "cross-line"), "SEFORIM_CROSS_LINE", ("legacy", "chained"),
+     "Cross-line: bitmap pass (default) vs chained pass"),
 ]
 
 

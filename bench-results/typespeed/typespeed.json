@@ -1,5 +1,5 @@
 {
- "meta": "Ours: ours-marks (positions + keep marks); Otzaria: search_engine 5babbce; 5 warm runs after one cold run; machine: OS: windows (MINGW64_NT-10.0-26100 3.6.10-5a1665c8.x86_64), arch: x86_64;CPU: AMD EPYC 9V45 96-Core Processor                , cores 4, RAM 16 GB;; commit fca3b1bc1b, run 46318369033.",
+ "meta": "Ours: ours-marks (positions + keep marks); Otzaria: search_engine 5babbce; 5 warm runs after one cold run; machine: OS: windows (MINGW64_NT-10.0-26100 3.6.10-5a1665c8.x86_64), arch: x86_64;CPU: AMD EPYC 9V45 96-Core Processor                , cores 4, RAM 16 GB;; commit f712ba6f21, run 46339044079.",
  "runs": 5,
  "page": 256,
  "types": [
@@ -192,6 +192,66 @@
     "books50-rare",
     "books1-common"
    ]
+  },
+  {
+   "id": "ab-seforim_fuzzy_path-fm",
+   "name": "A/B Fuzzy expansion: FM sidecar vs DFA walk: SEFORIM_FUZZY_PATH=fm (ours only)",
+   "queries": [
+    "fuzzy1-common-fm",
+    "fuzzy1-medium-fm",
+    "fuzzy1-rare-fm",
+    "fuzzy2-common-fm",
+    "fuzzy2-medium-fm",
+    "fuzzy2-rare-fm"
+   ]
+  },
+  {
+   "id": "ab-seforim_fuzzy_path-walk",
+   "name": "A/B Fuzzy expansion: FM sidecar vs DFA walk: SEFORIM_FUZZY_PATH=walk (ours only)",
+   "queries": [
+    "fuzzy1-common-walk",
+    "fuzzy1-medium-walk",
+    "fuzzy1-rare-walk",
+    "fuzzy2-common-walk",
+    "fuzzy2-medium-walk",
+    "fuzzy2-rare-walk"
+   ]
+  },
+  {
+   "id": "ab-seforim_cross_line-legacy",
+   "name": "A/B Cross-line: old pair pass (legacy) vs matching inside the phrase scorer: SEFORIM_CROSS_LINE=legacy (ours only)",
+   "queries": [
+    "phrase-common-legacy",
+    "phrase-medium-legacy",
+    "phrase-rare-legacy",
+    "dist-ordered-common-legacy",
+    "dist-ordered-medium-legacy",
+    "dist-ordered-rare-legacy",
+    "dist-any-common-legacy",
+    "dist-any-medium-legacy",
+    "dist-any-rare-legacy",
+    "cross-line-common-legacy",
+    "cross-line-medium-legacy",
+    "cross-line-rare-legacy"
+   ]
+  },
+  {
+   "id": "ab-seforim_cross_line-phrase",
+   "name": "A/B Cross-line: old pair pass (legacy) vs matching inside the phrase scorer: SEFORIM_CROSS_LINE=phrase (ours only)",
+   "queries": [
+    "phrase-common-phrase",
+    "phrase-medium-phrase",
+    "phrase-rare-phrase",
+    "dist-ordered-common-phrase",
+    "dist-ordered-medium-phrase",
+    "dist-ordered-rare-phrase",
+    "dist-any-common-phrase",
+    "dist-any-medium-phrase",
+    "dist-any-rare-phrase",
+    "cross-line-common-phrase",
+    "cross-line-medium-phrase",
+    "cross-line-rare-phrase"
+   ]
   }
  ],
  "rows": {
@@ -199,22 +259,22 @@
    "ours": {
     "exit": 0,
     "hits": 826951,
-    "open_ms": 99.57219999978406,
+    "open_ms": 83.8722000000871,
     "cold": {
-     "engine_first_ms": 14.84359999994922,
-     "text_ms": 7.478300000002491,
-     "locate_ms": 1.6424999998889689,
-     "first_ms": 23.96439999984068,
-     "rest_ms": 28.517299999748502,
-     "total_ms": 52.48169999958918
+     "engine_first_ms": 8.390200000008008,
+     "text_ms": 2.9494999999997162,
+     "locate_ms": 1.0995999999749984,
+     "first_ms": 12.439299999982723,
+     "rest_ms": 25.642500000003565,
+     "total_ms": 38.08179999998629
     },
     "warm": {
-     "engine_first_ms": 5.800399999770889,
-     "text_ms": 5.938599999808503,
-     "locate_ms": 0.580800000079762,
-     "first_ms": 12.553199999729259,
-     "rest_ms": 21.76529999997001,
-     "total_ms": 34.207299999707175
+     "engine_first_ms": 5.760900000041147,
+     "text_ms": 1.6775999999936175,
+     "locate_ms": 0.5165000000033615,
+     "first_ms": 8.007399999996778,
+     "rest_ms": 22.519699999975273,
+     "total_ms": 30.46289999997498
     }
    },
    "otz": {
@@ -222,36 +282,36 @@
     "hits": 823190,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 25.4,
-     "total_ms": 25.4
+     "first_ms": 26.3,
+     "total_ms": 26.3
     },
     "warm": {
-     "first_ms": 8.0,
-     "total_ms": 8.0
+     "first_ms": 8.2,
+     "total_ms": 8.2
     },
-    "cached_ms": 2.8
+    "cached_ms": 3.0
    }
   },
   "single-medium": {
    "ours": {
     "exit": 0,
     "hits": 121449,
-    "open_ms": 5.190500000026077,
+    "open_ms": 5.7451999999784675,
     "cold": {
-     "engine_first_ms": 5.806199999824457,
-     "text_ms": 6.222699999852921,
-     "locate_ms": 0.7462000003215508,
-     "first_ms": 12.775099999998929,
-     "rest_ms": 5.676399999629211,
-     "total_ms": 18.45149999962814
+     "engine_first_ms": 6.412099999920429,
+     "text_ms": 3.4235000000535365,
+     "locate_ms": 1.115799999979572,
+     "first_ms": 10.951399999953537,
+     "rest_ms": 7.826199999954042,
+     "total_ms": 18.77759999990758
     },
     "warm": {
-     "engine_first_ms": 4.537499999969441,
-     "text_ms": 7.399199999781558,
-     "locate_ms": 0.5504999999175197,
-     "first_ms": 12.306500000249798,
-     "rest_ms": 2.3479999999835854,
-     "total_ms": 14.63850000027378
+     "engine_first_ms": 4.880099999923004,
+     "text_ms": 2.3509000000103697,
+     "locate_ms": 0.6381000000601489,
+     "first_ms": 7.8604999999924985,
+     "rest_ms": 4.854200000067976,
+     "total_ms": 12.64990000004218
     }
    },
    "otz": {
@@ -259,36 +319,36 @@
     "hits": 120855,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 23.4,
-     "total_ms": 23.4
+     "first_ms": 22.7,
+     "total_ms": 22.7
     },
     "warm": {
-     "first_ms": 4.2,
-     "total_ms": 4.2
+     "first_ms": 4.5,
+     "total_ms": 4.5
     },
-    "cached_ms": 2.9
+    "cached_ms": 3.0
    }
   },
   "single-rare": {
    "ours": {
     "exit": 0,
     "hits": 284,
-    "open_ms": 5.113100000016857,
+    "open_ms": 5.491399999982605,
     "cold": {
-     "engine_first_ms": 6.3860999998723855,
-     "text_ms": 10.859700000310113,
-     "locate_ms": 1.646100000016304,
-     "first_ms": 18.891900000198802,
-     "rest_ms": 0.0007999997251317836,
-     "total_ms": 18.892699999923934
+     "engine_first_ms": 6.136399999945752,
+     "text_ms": 7.087000000069565,
+     "locate_ms": 1.8100999999433043,
+     "first_ms": 15.033499999958622,
+     "rest_ms": 0.0010999999631167157,
+     "total_ms": 15.034599999921738
     },
     "warm": {
-     "engine_first_ms": 4.034900000078778,
-     "text_ms": 9.189299999889045,
-     "locate_ms": 1.5369000002465327,
-     "first_ms": 14.690299999983836,
-     "rest_ms": 0.0004000003173132427,
-     "total_ms": 14.69100000031176
+     "engine_first_ms": 4.057699999975739,
+     "text_ms": 5.8912000000646,
+     "locate_ms": 1.6744999999218635,
+     "first_ms": 11.686199999985547,
+     "rest_ms": 0.009100000056605495,
+     "total_ms": 11.697799999978997
     }
    },
    "otz": {
@@ -296,36 +356,36 @@
     "hits": 284,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 39.9,
-     "total_ms": 39.9
+     "first_ms": 40.9,
+     "total_ms": 40.9
     },
     "warm": {
-     "first_ms": 15.9,
-     "total_ms": 15.9
+     "first_ms": 17.7,
+     "total_ms": 17.7
     },
-    "cached_ms": 17.1
+    "cached_ms": 17.7
    }
   },
   "and-common": {
    "ours": {
     "exit": 0,
     "hits": 155393,
-    "open_ms": 5.0435000002835295,
+    "open_ms": 5.631400000083886,
     "cold": {
-     "engine_first_ms": 9.225700000115467,
-     "text_ms": 10.732199999893055,
-     "locate_ms": 1.6565999999329506,
-     "first_ms": 21.614499999941472,
-     "rest_ms": 7.34550000015588,
-     "total_ms": 28.960000000097352
+     "engine_first_ms": 9.241699999961384,
+     "text_ms": 4.464999999981956,
+     "locate_ms": 1.8284000000221567,
+     "first_ms": 15.535099999965496,
+     "rest_ms": 9.512699999959295,
+     "total_ms": 25.04779999992479
     },
     "warm": {
-     "engine_first_ms": 6.541299999753392,
-     "text_ms": 7.702000000335829,
-     "locate_ms": 1.3601999999082182,
-     "first_ms": 15.474799999992683,
-     "rest_ms": 5.066700000043056,
-     "total_ms": 20.59819999976753
+     "engine_first_ms": 6.618600000024344,
+     "text_ms": 3.8045000000010987,
+     "locate_ms": 1.679099999932987,
+     "first_ms": 12.10219999995843,
+     "rest_ms": 6.148899999971036,
+     "total_ms": 18.28889999990224
     }
    },
    "otz": {
@@ -333,36 +393,36 @@
     "hits": 156173,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 32.1,
-     "total_ms": 32.1
+     "first_ms": 34.5,
+     "total_ms": 34.5
     },
     "warm": {
-     "first_ms": 13.5,
-     "total_ms": 13.5
+     "first_ms": 13.9,
+     "total_ms": 13.9
     },
-    "cached_ms": 8.2
+    "cached_ms": 8.8
    }
   },
   "and-medium": {
    "ours": {
     "exit": 0,
     "hits": 24732,
-    "open_ms": 5.408600000009756,
+    "open_ms": 5.6650000000217915,
     "cold": {
-     "engine_first_ms": 7.03109999994922,
-     "text_ms": 8.797500000127911,
-     "locate_ms": 1.266499999928783,
-     "first_ms": 17.095100000005914,
-     "rest_ms": 0.40300000000570435,
-     "total_ms": 17.49810000001162
+     "engine_first_ms": 7.357200000001285,
+     "text_ms": 4.305400000021109,
+     "locate_ms": 1.9206000000622225,
+     "first_ms": 13.583200000084616,
+     "rest_ms": 0.521800000001349,
+     "total_ms": 14.105000000085965
     },
     "warm": {
-     "engine_first_ms": 4.764399999658053,
-     "text_ms": 7.325300000047719,
-     "locate_ms": 0.965499999892927,
-     "first_ms": 13.036499999998341,
-     "rest_ms": 0.450999999884516,
-     "total_ms": 13.487499999882857
+     "engine_first_ms": 4.7240000000101645,
+     "text_ms": 3.71800000004896,
+     "locate_ms": 1.1155999999346022,
+     "first_ms": 9.61599999993723,
+     "rest_ms": 0.46570000006340706,
+     "total_ms": 10.051199999907112
     }
    },
    "otz": {
@@ -370,36 +430,36 @@
     "hits": 24747,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 31.0,
-     "total_ms": 31.0
+     "first_ms": 29.6,
+     "total_ms": 29.6
     },
     "warm": {
-     "first_ms": 9.9,
-     "total_ms": 9.9
+     "first_ms": 10.8,
+     "total_ms": 10.8
     },
-    "cached_ms": 7.5
+    "cached_ms": 8.3
    }
   },
   "and-rare": {
    "ours": {
     "exit": 0,
     "hits": 162,
-    "open_ms": 5.382700000154728,
+    "open_ms": 5.608699999925193,
     "cold": {
-     "engine_first_ms": 6.436699999994744,
-     "text_ms": 7.259999999860156,
-     "locate_ms": 1.3769000001957465,
-     "first_ms": 15.073600000050646,
-     "rest_ms": 0.0006999998731771484,
-     "total_ms": 15.074299999923824
+     "engine_first_ms": 6.7781999999851905,
+     "text_ms": 5.040200000053119,
+     "locate_ms": 1.4801999999463078,
+     "first_ms": 13.298599999984617,
+     "rest_ms": 0.0006000000212225132,
+     "total_ms": 13.29920000000584
     },
     "warm": {
-     "engine_first_ms": 4.4238999998924555,
-     "text_ms": 6.170699999984208,
-     "locate_ms": 1.09359999987646,
-     "first_ms": 11.46279999966282,
-     "rest_ms": 0.0003000000106112566,
-     "total_ms": 11.463199999980134
+     "engine_first_ms": 4.729300000008152,
+     "text_ms": 4.132499999968786,
+     "locate_ms": 1.226000000087879,
+     "first_ms": 10.139700000081575,
+     "rest_ms": 0.00039999997625272954,
+     "total_ms": 10.140100000057828
     }
    },
    "otz": {
@@ -407,36 +467,36 @@
     "hits": 162,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 35.5,
-     "total_ms": 35.5
+     "first_ms": 36.7,
+     "total_ms": 36.7
     },
     "warm": {
-     "first_ms": 12.7,
-     "total_ms": 12.7
+     "first_ms": 14.2,
+     "total_ms": 14.2
     },
-    "cached_ms": 11.9
+    "cached_ms": 12.9
    }
   },
   "phrase-common": {
    "ours": {
     "exit": 0,
     "hits": 67751,
-    "open_ms": 5.292300000292016,
+    "open_ms": 5.641499999910593,
     "cold": {
-     "engine_first_ms": 25.26159999979427,
-     "text_ms": 8.511900000030437,
-     "locate_ms": 1.8922000003840367,
-     "first_ms": 35.665700000208744,
-     "rest_ms": 175.83269999977347,
-     "total_ms": 211.4983999999822
+     "engine_first_ms": 25.73070000005373,
+     "text_ms": 5.974300000048061,
+     "locate_ms": 2.2299999999404463,
+     "first_ms": 33.93500000004224,
+     "rest_ms": 267.1288999999888,
+     "total_ms": 301.063900000031
     },
     "warm": {
-     "engine_first_ms": 19.22919999969963,
-     "text_ms": 8.135500000207685,
-     "locate_ms": 1.910299999963172,
-     "first_ms": 29.043799999726616,
-     "rest_ms": 167.89999999991778,
-     "total_ms": 196.9437999996444
+     "engine_first_ms": 22.45510000000195,
+     "text_ms": 4.13010000011127,
+     "locate_ms": 1.4796000000387721,
+     "first_ms": 28.809499999965738,
+     "rest_ms": 260.1472000000058,
+     "total_ms": 287.91790000002493
     }
    },
    "otz": {
@@ -444,36 +504,36 @@
     "hits": 67613,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 59.1,
-     "total_ms": 59.1
+     "first_ms": 57.9,
+     "total_ms": 57.9
     },
     "warm": {
-     "first_ms": 38.2,
-     "total_ms": 38.2
+     "first_ms": 39.1,
+     "total_ms": 39.1
     },
-    "cached_ms": 14.9
+    "cached_ms": 15.9
    }
   },
   "phrase-medium": {
    "ours": {
     "exit": 0,
     "hits": 5083,
-    "open_ms": 5.219599999691127,
+    "open_ms": 5.885599999942315,
     "cold": {
-     "engine_first_ms": 19.133899999815185,
-     "text_ms": 10.338400000364345,
-     "locate_ms": 1.8896999999924446,
-     "first_ms": 31.362000000171975,
-     "rest_ms": 11.847699999634642,
-     "total_ms": 43.20969999980662
+     "engine_first_ms": 22.47809999994388,
+     "text_ms": 7.391500000039741,
+     "locate_ms": 2.4630999999999403,
+     "first_ms": 32.33269999998356,
+     "rest_ms": 38.44630000003235,
+     "total_ms": 70.77900000001591
     },
     "warm": {
-     "engine_first_ms": 15.223900000364665,
-     "text_ms": 10.553800000252522,
-     "locate_ms": 2.229700000043522,
-     "first_ms": 27.807400000256166,
-     "rest_ms": 9.4902999999249,
-     "total_ms": 37.24499999998443
+     "engine_first_ms": 19.50890000000527,
+     "text_ms": 6.610399999999572,
+     "locate_ms": 1.7586999999821273,
+     "first_ms": 27.99840000000131,
+     "rest_ms": 37.4911000000111,
+     "total_ms": 66.11689999999726
     }
    },
    "otz": {
@@ -481,36 +541,36 @@
     "hits": 5069,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 60.2,
-     "total_ms": 60.2
+     "first_ms": 63.4,
+     "total_ms": 63.4
     },
     "warm": {
-     "first_ms": 39.3,
-     "total_ms": 39.3
+     "first_ms": 41.4,
+     "total_ms": 41.4
     },
-    "cached_ms": 32.5
+    "cached_ms": 34.3
    }
   },
   "phrase-rare": {
    "ours": {
     "exit": 0,
     "hits": 65,
-    "open_ms": 5.133300000125018,
+    "open_ms": 5.510899999990215,
     "cold": {
-     "engine_first_ms": 16.783400000349502,
-     "text_ms": 3.408199999739736,
-     "locate_ms": 0.5958000001555774,
-     "first_ms": 20.787400000244816,
-     "rest_ms": 0.0006999998731771484,
-     "total_ms": 20.788100000117993
+     "engine_first_ms": 15.883400000006986,
+     "text_ms": 2.593000000047141,
+     "locate_ms": 0.8715999999822088,
+     "first_ms": 19.348000000036336,
+     "rest_ms": 0.0006999999868639861,
+     "total_ms": 19.3487000000232
     },
     "warm": {
-     "engine_first_ms": 12.63390000030995,
-     "text_ms": 2.3408000001836626,
-     "locate_ms": 0.57280000009996,
-     "first_ms": 15.709300000253279,
-     "rest_ms": 0.0003000000106112566,
-     "total_ms": 15.709499999957188
+     "engine_first_ms": 12.228300000060699,
+     "text_ms": 1.5333000000055108,
+     "locate_ms": 0.5928000000494649,
+     "first_ms": 14.422599999988961,
+     "rest_ms": 0.0006000000212225132,
+     "total_ms": 14.423299999975825
     }
    },
    "otz": {
@@ -518,36 +578,36 @@
     "hits": 65,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 30.8,
-     "total_ms": 30.8
+     "first_ms": 30.1,
+     "total_ms": 30.1
     },
     "warm": {
-     "first_ms": 11.4,
-     "total_ms": 11.4
+     "first_ms": 11.6,
+     "total_ms": 11.6
     },
-    "cached_ms": 9.0
+    "cached_ms": 9.9
    }
   },
   "dist-ordered-common": {
    "ours": {
     "exit": 0,
     "hits": 80651,
-    "open_ms": 5.203700000038225,
+    "open_ms": 5.6551000000126805,
     "cold": {
-     "engine_first_ms": 26.276599999619066,
-     "text_ms": 8.33020000027318,
-     "locate_ms": 1.596499999777734,
-     "first_ms": 36.20329999966998,
-     "rest_ms": 179.39520000027187,
-     "total_ms": 215.59849999994185
+     "engine_first_ms": 24.17179999997643,
+     "text_ms": 5.9784999999692445,
+     "locate_ms": 2.7083999999604202,
+     "first_ms": 32.858699999906094,
+     "rest_ms": 261.8482000000313,
+     "total_ms": 294.7068999999374
     },
     "warm": {
-     "engine_first_ms": 21.779899999728514,
-     "text_ms": 7.776500000090891,
-     "locate_ms": 1.5545999999631022,
-     "first_ms": 31.06210000032661,
-     "rest_ms": 164.98139999976047,
-     "total_ms": 196.73010000042268
+     "engine_first_ms": 21.237000000041917,
+     "text_ms": 3.8017000000536427,
+     "locate_ms": 1.3024999999515785,
+     "first_ms": 26.855699999941862,
+     "rest_ms": 257.81640000002426,
+     "total_ms": 284.6720999999661
     }
    },
    "otz": {
@@ -555,36 +615,36 @@
     "hits": 80472,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 91.1,
-     "total_ms": 91.1
+     "first_ms": 93.2,
+     "total_ms": 93.2
     },
     "warm": {
-     "first_ms": 67.9,
-     "total_ms": 67.9
+     "first_ms": 69.4,
+     "total_ms": 69.4
     },
-    "cached_ms": 13.4
+    "cached_ms": 14.5
    }
   },
   "dist-ordered-medium": {
    "ours": {
     "exit": 0,
     "hits": 10874,
-    "open_ms": 5.91630000008081,
+    "open_ms": 5.403099999966798,
     "cold": {
-     "engine_first_ms": 16.89810000016223,
-     "text_ms": 9.030499999880703,
-     "locate_ms": 1.5674000001126842,
-     "first_ms": 27.496000000155618,
-     "rest_ms": 16.938199999913195,
-     "total_ms": 44.43420000006881
+     "engine_first_ms": 16.872700000021723,
+     "text_ms": 4.85860000003413,
+     "locate_ms": 1.8027999999503663,
+     "first_ms": 23.53410000000622,
+     "rest_ms": 38.074000000051456,
+     "total_ms": 61.608100000057675
     },
     "warm": {
-     "engine_first_ms": 12.849099999584723,
-     "text_ms": 8.697100000063074,
-     "locate_ms": 1.6744000004109694,
-     "first_ms": 23.152099999606435,
-     "rest_ms": 12.585899999976391,
-     "total_ms": 35.87040000002162
+     "engine_first_ms": 14.214900000069974,
+     "text_ms": 4.433700000049612,
+     "locate_ms": 1.3264000000390297,
+     "first_ms": 19.806000000016866,
+     "rest_ms": 38.479900000083944,
+     "total_ms": 58.321400000068024
     }
    },
    "otz": {
@@ -592,36 +652,36 @@
     "hits": 10836,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 52.8,
-     "total_ms": 52.8
+     "first_ms": 52.5,
+     "total_ms": 52.5
     },
     "warm": {
-     "first_ms": 31.9,
-     "total_ms": 31.9
+     "first_ms": 33.5,
+     "total_ms": 33.5
     },
-    "cached_ms": 17.9
+    "cached_ms": 18.4
    }
   },
   "dist-ordered-rare": {
    "ours": {
     "exit": 0,
     "hits": 66,
-    "open_ms": 5.259300000034273,
+    "open_ms": 5.891500000075212,
     "cold": {
-     "engine_first_ms": 16.706300000350893,
-     "text_ms": 3.5046999996666273,
-     "locate_ms": 0.6173000001581386,
-     "first_ms": 20.82830000017566,
-     "rest_ms": 0.0006000000212225132,
-     "total_ms": 20.82890000019688
+     "engine_first_ms": 15.447800000060852,
+     "text_ms": 2.6116999999885593,
+     "locate_ms": 0.8632000000261542,
+     "first_ms": 18.922700000075565,
+     "rest_ms": 0.0006999999868639861,
+     "total_ms": 18.92340000006243
     },
     "warm": {
-     "engine_first_ms": 12.508599999819126,
-     "text_ms": 2.332300000034593,
-     "locate_ms": 0.5315999997037579,
-     "first_ms": 15.33900000003996,
-     "rest_ms": 0.0003000000106112566,
-     "total_ms": 15.339399999902525
+     "engine_first_ms": 12.40149999989626,
+     "text_ms": 1.5569999999343054,
+     "locate_ms": 0.6700000000137152,
+     "first_ms": 14.671099999986836,
+     "rest_ms": 0.0006000000212225132,
+     "total_ms": 14.671700000008059
     }
    },
    "otz": {
@@ -629,36 +689,36 @@
     "hits": 66,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 34.4,
-     "total_ms": 34.4
+     "first_ms": 36.7,
+     "total_ms": 36.7
     },
     "warm": {
-     "first_ms": 13.6,
-     "total_ms": 13.6
+     "first_ms": 14.1,
+     "total_ms": 14.1
     },
-    "cached_ms": 9.7
+    "cached_ms": 10.7
    }
   },
   "dist-any-common": {
    "ours": {
     "exit": 0,
     "hits": 95498,
-    "open_ms": 5.6268999996973434,
+    "open_ms": 5.407999999988533,
     "cold": {
-     "engine_first_ms": 22.015900000042166,
-     "text_ms": 7.619299999987561,
-     "locate_ms": 1.4057999997021398,
-     "first_ms": 31.040999999731866,
-     "rest_ms": 222.71660000023985,
-     "total_ms": 253.75759999997172
+     "engine_first_ms": 22.496700000033343,
+     "text_ms": 4.194199999915327,
+     "locate_ms": 1.7878000001019245,
+     "first_ms": 28.478700000050594,
+     "rest_ms": 300.83429999990585,
+     "total_ms": 329.31299999995645
     },
     "warm": {
-     "engine_first_ms": 17.627899999752117,
-     "text_ms": 7.196300000032352,
-     "locate_ms": 1.3183000000935863,
-     "first_ms": 26.17389999977604,
-     "rest_ms": 205.41480000019874,
-     "total_ms": 230.58160000027783
+     "engine_first_ms": 19.624399999997877,
+     "text_ms": 3.3637999999882595,
+     "locate_ms": 1.2298000000328102,
+     "first_ms": 24.588900000026115,
+     "rest_ms": 294.8097000000871,
+     "total_ms": 319.3494000000783
     }
    },
    "otz": {
@@ -666,36 +726,36 @@
     "hits": 94338,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 48.4,
-     "total_ms": 48.4
+     "first_ms": 48.2,
+     "total_ms": 48.2
     },
     "warm": {
-     "first_ms": 30.9,
-     "total_ms": 30.9
+     "first_ms": 31.0,
+     "total_ms": 31.0
     },
-    "cached_ms": 8.4
+    "cached_ms": 9.2
    }
   },
   "dist-any-medium": {
    "ours": {
     "exit": 0,
     "hits": 13229,
-    "open_ms": 5.229599999893253,
+    "open_ms": 5.655200000092009,
     "cold": {
-     "engine_first_ms": 16.76739999993515,
-     "text_ms": 8.798399999704998,
-     "locate_ms": 1.657199999954173,
-     "first_ms": 27.22299999959432,
-     "rest_ms": 22.72210000000996,
-     "total_ms": 49.94509999960428
+     "engine_first_ms": 17.472200000042903,
+     "text_ms": 4.9041999999417385,
+     "locate_ms": 1.928000000020802,
+     "first_ms": 24.304400000005444,
+     "rest_ms": 49.513300000057825,
+     "total_ms": 73.81770000006327
     },
     "warm": {
-     "engine_first_ms": 13.18879999962519,
-     "text_ms": 8.532000000286644,
-     "locate_ms": 1.596999999947002,
-     "first_ms": 23.19949999991877,
-     "rest_ms": 17.85840000002281,
-     "total_ms": 41.30190000023504
+     "engine_first_ms": 14.568499999995765,
+     "text_ms": 4.071999999951004,
+     "locate_ms": 1.400999999987107,
+     "first_ms": 19.979899999952977,
+     "rest_ms": 45.31690000010258,
+     "total_ms": 64.89920000001348
     }
    },
    "otz": {
@@ -703,36 +763,36 @@
     "hits": 12996,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 36.4,
-     "total_ms": 36.4
+     "first_ms": 36.0,
+     "total_ms": 36.0
     },
     "warm": {
-     "first_ms": 16.2,
-     "total_ms": 16.2
+     "first_ms": 16.7,
+     "total_ms": 16.7
     },
-    "cached_ms": 11.0
+    "cached_ms": 12.6
    }
   },
   "dist-any-rare": {
    "ours": {
     "exit": 0,
     "hits": 67,
-    "open_ms": 5.390199999965262,
+    "open_ms": 5.451500000049236,
     "cold": {
-     "engine_first_ms": 16.799700000319717,
-     "text_ms": 3.5251999997854,
-     "locate_ms": 0.6825000000389991,
-     "first_ms": 21.007400000144116,
-     "rest_ms": 0.0003999998625658918,
-     "total_ms": 21.007800000006682
+     "engine_first_ms": 14.867600000002312,
+     "text_ms": 2.575800000045092,
+     "locate_ms": 0.854900000035741,
+     "first_ms": 18.298300000083145,
+     "rest_ms": 0.0006000000212225132,
+     "total_ms": 18.298900000104368
     },
     "warm": {
-     "engine_first_ms": 13.369199999942794,
-     "text_ms": 2.507100000002538,
-     "locate_ms": 0.5667000000357802,
-     "first_ms": 16.52539999986402,
-     "rest_ms": 0.0005000001692678779,
-     "total_ms": 16.52590000003329
+     "engine_first_ms": 11.946399999942514,
+     "text_ms": 1.5887000000702756,
+     "locate_ms": 0.6792000000359621,
+     "first_ms": 14.242699999954311,
+     "rest_ms": 0.0005000000555810402,
+     "total_ms": 14.243200000009892
     }
    },
    "otz": {
@@ -740,36 +800,36 @@
     "hits": 66,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 26.4,
-     "total_ms": 26.4
+     "first_ms": 27.6,
+     "total_ms": 27.6
     },
     "warm": {
-     "first_ms": 7.3,
-     "total_ms": 7.3
+     "first_ms": 8.7,
+     "total_ms": 8.7
     },
-    "cached_ms": 6.1
+    "cached_ms": 6.4
    }
   },
   "prefix-common": {
    "ours": {
     "exit": 0,
     "hits": 1269664,
-    "open_ms": 5.313399999977264,
+    "open_ms": 5.762499999946158,
     "cold": {
-     "engine_first_ms": 11.49570000006861,
-     "text_ms": 6.493100000170671,
-     "locate_ms": 0.8428999999523512,
-     "first_ms": 18.83170000019163,
-     "rest_ms": 43.61049999988609,
-     "total_ms": 62.44220000007772
+     "engine_first_ms": 30.266399999959503,
+     "text_ms": 2.6089000000411033,
+     "locate_ms": 0.9192999999640961,
+     "first_ms": 33.7945999999647,
+     "rest_ms": 44.03809999996611,
+     "total_ms": 77.83269999993081
     },
     "warm": {
-     "engine_first_ms": 9.15420000001177,
-     "text_ms": 5.920900000091933,
-     "locate_ms": 0.5614000001514796,
-     "first_ms": 15.713000000232569,
-     "rest_ms": 36.531299999751354,
-     "total_ms": 52.620399999796064
+     "engine_first_ms": 23.881100000039623,
+     "text_ms": 1.7627999999376698,
+     "locate_ms": 0.5354999999553911,
+     "first_ms": 26.20409999997264,
+     "rest_ms": 36.505499999975655,
+     "total_ms": 62.17340000000604
     }
    },
    "otz": {
@@ -777,36 +837,36 @@
     "hits": 1262012,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 31.4,
-     "total_ms": 31.4
+     "first_ms": 30.5,
+     "total_ms": 30.5
     },
     "warm": {
-     "first_ms": 11.5,
-     "total_ms": 11.5
+     "first_ms": 11.3,
+     "total_ms": 11.3
     },
-    "cached_ms": 3.7
+    "cached_ms": 4.1
    }
   },
   "prefix-medium": {
    "ours": {
     "exit": 0,
     "hits": 121908,
-    "open_ms": 5.2273999999670195,
+    "open_ms": 5.556999999953405,
     "cold": {
-     "engine_first_ms": 6.340400000226509,
-     "text_ms": 6.31599999996979,
-     "locate_ms": 0.8179999999811116,
-     "first_ms": 13.474400000177411,
-     "rest_ms": 5.211199999848759,
-     "total_ms": 18.68560000002617
+     "engine_first_ms": 6.959300000062285,
+     "text_ms": 2.4803000000019892,
+     "locate_ms": 0.793999999928019,
+     "first_ms": 10.233599999992293,
+     "rest_ms": 7.120100000065577,
+     "total_ms": 17.35370000005787
     },
     "warm": {
-     "engine_first_ms": 4.587500000070577,
-     "text_ms": 5.460699999730423,
-     "locate_ms": 0.488499999846681,
-     "first_ms": 10.811300000113988,
-     "rest_ms": 2.4835999997776526,
-     "total_ms": 13.153500000044005
+     "engine_first_ms": 4.658500000005006,
+     "text_ms": 1.628200000027391,
+     "locate_ms": 0.5063999999492808,
+     "first_ms": 6.760100000064995,
+     "rest_ms": 4.454399999985981,
+     "total_ms": 11.214500000050975
     }
    },
    "otz": {
@@ -814,12 +874,12 @@
     "hits": 121311,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 22.9,
-     "total_ms": 22.9
+     "first_ms": 22.8,
+     "total_ms": 22.8
     },
     "warm": {
-     "first_ms": 4.7,
-     "total_ms": 4.7
+     "first_ms": 5.0,
+     "total_ms": 5.0
     },
     "cached_ms": 2.7
    }
@@ -828,59 +888,59 @@
    "ours": {
     "exit": 0,
     "hits": 293,
-    "open_ms": 5.276400000184367,
+    "open_ms": 5.490599999916412,
     "cold": {
-     "engine_first_ms": 6.006500000239612,
-     "text_ms": 11.121199999706732,
-     "locate_ms": 1.8321000002288201,
-     "first_ms": 18.959800000175164,
-     "rest_ms": 0.0006999998731771484,
-     "total_ms": 18.96050000004834
+     "engine_first_ms": 6.594799999902534,
+     "text_ms": 6.894299999999021,
+     "locate_ms": 1.8782000000783228,
+     "first_ms": 15.367299999979878,
+     "rest_ms": 0.0009999999974752427,
+     "total_ms": 15.368299999977353
     },
     "warm": {
-     "engine_first_ms": 4.002300000138348,
-     "text_ms": 9.625700000015058,
-     "locate_ms": 1.687200000105804,
-     "first_ms": 15.592499999911524,
-     "rest_ms": 0.0007000003279244993,
-     "total_ms": 15.593399999943358
+     "engine_first_ms": 4.104400000073838,
+     "text_ms": 5.857800000057978,
+     "locate_ms": 1.6888999999764565,
+     "first_ms": 11.6113999999925,
+     "rest_ms": 0.008399999956054671,
+     "total_ms": 11.621999999988475
     }
    },
    "otz": {
     "exit": 0,
     "hits": 293,
-    "open_ms": 4.0,
+    "open_ms": 5.0,
     "cold": {
-     "first_ms": 41.9,
-     "total_ms": 41.9
+     "first_ms": 42.3,
+     "total_ms": 42.3
     },
     "warm": {
-     "first_ms": 17.2,
-     "total_ms": 17.2
+     "first_ms": 17.6,
+     "total_ms": 17.6
     },
-    "cached_ms": 17.4
+    "cached_ms": 17.2
    }
   },
   "prefix-syntax-common": {
    "ours": {
     "exit": 0,
     "hits": 1269123,
-    "open_ms": 5.27639999972962,
+    "open_ms": 5.544600000007449,
     "cold": {
-     "engine_first_ms": 12.26730000007592,
-     "text_ms": 6.481800000074145,
-     "locate_ms": 0.8573000000069442,
-     "first_ms": 19.60640000015701,
-     "rest_ms": 41.034899999885965,
-     "total_ms": 60.641300000042975
+     "engine_first_ms": 11.575900000025285,
+     "text_ms": 2.602000000024418,
+     "locate_ms": 0.8960999999771957,
+     "first_ms": 15.0740000000269,
+     "rest_ms": 44.28999999993266,
+     "total_ms": 59.36399999995956
     },
     "warm": {
-     "engine_first_ms": 8.903300000383751,
-     "text_ms": 5.871899999874586,
-     "locate_ms": 0.5212000000938133,
-     "first_ms": 15.791200000421668,
-     "rest_ms": 37.08600000027218,
-     "total_ms": 53.02220000021407
+     "engine_first_ms": 9.054499999933796,
+     "text_ms": 1.8351999999595137,
+     "locate_ms": 0.6106000000727363,
+     "first_ms": 11.472700000012992,
+     "rest_ms": 37.72160000005442,
+     "total_ms": 49.13329999999405
     }
    }
   },
@@ -888,22 +948,22 @@
    "ours": {
     "exit": 0,
     "hits": 121739,
-    "open_ms": 5.1846999999725085,
+    "open_ms": 5.647599999974773,
     "cold": {
-     "engine_first_ms": 6.103799999891635,
-     "text_ms": 6.400599999778933,
-     "locate_ms": 0.7898000003478955,
-     "first_ms": 13.294200000018463,
-     "rest_ms": 5.274899999676563,
-     "total_ms": 18.569099999695027
+     "engine_first_ms": 6.3688999999840235,
+     "text_ms": 2.5282999999944877,
+     "locate_ms": 0.8579000000281667,
+     "first_ms": 9.755100000006678,
+     "rest_ms": 7.500800000002528,
+     "total_ms": 17.255900000009206
     },
     "warm": {
-     "engine_first_ms": 4.3631999997160165,
-     "text_ms": 5.401600000368489,
-     "locate_ms": 0.4571999998006504,
-     "first_ms": 10.208099999999831,
-     "rest_ms": 2.2991999999248947,
-     "total_ms": 12.36590000007709
+     "engine_first_ms": 4.609599999980674,
+     "text_ms": 1.7241000000467466,
+     "locate_ms": 0.5376000000296699,
+     "first_ms": 6.941200000028402,
+     "rest_ms": 4.509199999915836,
+     "total_ms": 11.359099999936006
     }
    }
   },
@@ -911,22 +971,22 @@
    "ours": {
     "exit": 0,
     "hits": 291,
-    "open_ms": 5.048400000305264,
+    "open_ms": 5.775500000027023,
     "cold": {
-     "engine_first_ms": 6.193299999722512,
-     "text_ms": 10.56349999998929,
-     "locate_ms": 1.7867000001388078,
-     "first_ms": 18.54349999985061,
-     "rest_ms": 0.0005000001692678779,
-     "total_ms": 18.544000000019878
+     "engine_first_ms": 6.309399999963716,
+     "text_ms": 6.879600000047503,
+     "locate_ms": 2.0273999999744774,
+     "first_ms": 15.216399999985697,
+     "rest_ms": 0.0008000000661922968,
+     "total_ms": 15.21720000005189
     },
     "warm": {
-     "engine_first_ms": 3.943099999560218,
-     "text_ms": 9.320700000444049,
-     "locate_ms": 1.5979999998307903,
-     "first_ms": 14.88629999994373,
-     "rest_ms": 0.0005000001692678779,
-     "total_ms": 14.886800000112999
+     "engine_first_ms": 4.130300000042553,
+     "text_ms": 6.165899999928115,
+     "locate_ms": 1.9720000000233995,
+     "first_ms": 12.422899999933179,
+     "rest_ms": 0.009499999919171387,
+     "total_ms": 12.424000000009983
     }
    }
   },
@@ -934,22 +994,22 @@
    "ours": {
     "exit": 0,
     "hits": 1710553,
-    "open_ms": 5.1201000001128705,
+    "open_ms": 8.132399999908557,
     "cold": {
-     "engine_first_ms": 1195.3275999999278,
-     "text_ms": 6.240100000013626,
-     "locate_ms": 0.8326000001943612,
-     "first_ms": 1202.4003000001358,
-     "rest_ms": 55.2850999997645,
-     "total_ms": 1257.6853999999003
+     "engine_first_ms": 57.53550000008545,
+     "text_ms": 2.29669999998805,
+     "locate_ms": 1.0000999999419946,
+     "first_ms": 60.83230000001549,
+     "rest_ms": 51.95900000001075,
+     "total_ms": 112.79130000002624
     },
     "warm": {
-     "engine_first_ms": 1217.6786999998512,
-     "text_ms": 6.089500000143744,
-     "locate_ms": 0.5406000000220956,
-     "first_ms": 1223.946199999773,
-     "rest_ms": 50.62790000010864,
-     "total_ms": 1272.327800000312
+     "engine_first_ms": 39.265100000079656,
+     "text_ms": 1.717799999937597,
+     "locate_ms": 0.571100000001934,
+     "first_ms": 41.50500000002921,
+     "rest_ms": 43.610700000044744,
+     "total_ms": 85.29379999993125
     }
    },
    "otz": {
@@ -957,36 +1017,36 @@
     "hits": 1694123,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 63.2,
-     "total_ms": 63.2
+     "first_ms": 69.7,
+     "total_ms": 69.7
     },
     "warm": {
-     "first_ms": 21.7,
-     "total_ms": 21.7
+     "first_ms": 24.9,
+     "total_ms": 24.9
     },
-    "cached_ms": 5.9
+    "cached_ms": 6.4
    }
   },
   "suffix-medium": {
    "ours": {
     "exit": 0,
     "hits": 130057,
-    "open_ms": 5.293299999721057,
+    "open_ms": 6.035399999973379,
     "cold": {
-     "engine_first_ms": 300.3198000001248,
-     "text_ms": 6.2735999999858905,
-     "locate_ms": 0.8020000000215077,
-     "first_ms": 307.3954000001322,
-     "rest_ms": 6.881099999645812,
-     "total_ms": 314.276499999778
+     "engine_first_ms": 10.674700000095072,
+     "text_ms": 2.35049999992043,
+     "locate_ms": 0.8039000000508167,
+     "first_ms": 13.829100000066319,
+     "rest_ms": 8.628599999951803,
+     "total_ms": 22.45770000001812
     },
     "warm": {
-     "engine_first_ms": 296.5563999996448,
-     "text_ms": 5.841200000304525,
-     "locate_ms": 0.4934999997203704,
-     "first_ms": 302.9812999998285,
-     "rest_ms": 3.8021000000298955,
-     "total_ms": 306.70729999974355
+     "engine_first_ms": 6.439300000010917,
+     "text_ms": 1.4464000000771193,
+     "locate_ms": 0.48870000000533764,
+     "first_ms": 8.456300000034389,
+     "rest_ms": 5.7105999999294,
+     "total_ms": 14.166899999963789
     }
    },
    "otz": {
@@ -994,73 +1054,73 @@
     "hits": 129360,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 51.0,
-     "total_ms": 51.0
+     "first_ms": 52.6,
+     "total_ms": 52.6
     },
     "warm": {
-     "first_ms": 4.9,
-     "total_ms": 4.9
+     "first_ms": 7.0,
+     "total_ms": 7.0
     },
-    "cached_ms": 2.4
+    "cached_ms": 3.0
    }
   },
   "suffix-rare": {
    "ours": {
     "exit": 0,
     "hits": 439,
-    "open_ms": 5.398100000093109,
+    "open_ms": 5.608300000062627,
     "cold": {
-     "engine_first_ms": 255.94870000031733,
-     "text_ms": 10.516399999687565,
-     "locate_ms": 1.894800000172836,
-     "first_ms": 268.35990000017773,
-     "rest_ms": 0.0006000000212225132,
-     "total_ms": 268.36050000019895
+     "engine_first_ms": 7.247600000027887,
+     "text_ms": 7.045000000061918,
+     "locate_ms": 1.9870999999511696,
+     "first_ms": 16.279700000040975,
+     "rest_ms": 0.0009000000318337698,
+     "total_ms": 16.28060000007281
     },
     "warm": {
-     "engine_first_ms": 253.87170000021797,
-     "text_ms": 10.098400000060792,
-     "locate_ms": 2.1123999999872467,
-     "first_ms": 266.18379999990793,
-     "rest_ms": 0.0006000000212225132,
-     "total_ms": 266.18439999992916
+     "engine_first_ms": 4.602499999919019,
+     "text_ms": 5.831400000033682,
+     "locate_ms": 1.7846999999164836,
+     "first_ms": 12.271599999962746,
+     "rest_ms": 0.0006999999868639861,
+     "total_ms": 12.272199999983968
     }
    },
    "otz": {
     "exit": 0,
     "hits": 439,
-    "open_ms": 5.0,
+    "open_ms": 4.0,
     "cold": {
-     "first_ms": 67.5,
-     "total_ms": 67.5
+     "first_ms": 65.3,
+     "total_ms": 65.3
     },
     "warm": {
-     "first_ms": 18.4,
-     "total_ms": 18.4
+     "first_ms": 18.7,
+     "total_ms": 18.7
     },
-    "cached_ms": 15.7
+    "cached_ms": 21.3
    }
   },
   "suffix-syntax-common": {
    "ours": {
     "exit": 0,
     "hits": 1705120,
-    "open_ms": 5.212000000028638,
+    "open_ms": 5.618400000003021,
     "cold": {
-     "engine_first_ms": 29.96209999992061,
-     "text_ms": 6.10850000020946,
-     "locate_ms": 0.7240999998430198,
-     "first_ms": 36.79469999997309,
-     "rest_ms": 55.452600000080565,
-     "total_ms": 92.24730000005366
+     "engine_first_ms": 29.8005000000785,
+     "text_ms": 2.110299999912968,
+     "locate_ms": 0.8702000000084809,
+     "first_ms": 32.78099999999995,
+     "rest_ms": 52.131200000076205,
+     "total_ms": 84.91220000007615
     },
     "warm": {
-     "engine_first_ms": 20.913299999847368,
-     "text_ms": 6.402699999853212,
-     "locate_ms": 0.575600000047416,
-     "first_ms": 29.003799999827606,
-     "rest_ms": 50.77510000000984,
-     "total_ms": 78.01079999990179
+     "engine_first_ms": 21.260899999901994,
+     "text_ms": 1.6444000000319647,
+     "locate_ms": 0.5095999999866763,
+     "first_ms": 23.421299999995426,
+     "rest_ms": 45.5047000000377,
+     "total_ms": 68.62760000001344
     }
    }
   },
@@ -1068,22 +1128,22 @@
    "ours": {
     "exit": 0,
     "hits": 129847,
-    "open_ms": 5.0019000000247615,
+    "open_ms": 5.713799999966795,
     "cold": {
-     "engine_first_ms": 9.881299999960902,
-     "text_ms": 5.939699999998993,
-     "locate_ms": 0.6999000001997047,
-     "first_ms": 16.5209000001596,
-     "rest_ms": 6.013400000028923,
-     "total_ms": 22.534300000188523
+     "engine_first_ms": 9.93170000003829,
+     "text_ms": 2.367199999980585,
+     "locate_ms": 0.7871000000250206,
+     "first_ms": 13.086000000043896,
+     "rest_ms": 8.036100000026636,
+     "total_ms": 21.12210000007053
     },
     "warm": {
-     "engine_first_ms": 5.593700000190438,
-     "text_ms": 5.332799999905546,
-     "locate_ms": 0.4239999998389976,
-     "first_ms": 11.48960000000443,
-     "rest_ms": 2.16180000006716,
-     "total_ms": 13.622700000269106
+     "engine_first_ms": 5.961800000022777,
+     "text_ms": 1.5291999999362815,
+     "locate_ms": 0.4794999999830907,
+     "first_ms": 7.9984999999851425,
+     "rest_ms": 4.844199999979537,
+     "total_ms": 13.16980000001422
     }
    }
   },
@@ -1091,22 +1151,22 @@
    "ours": {
     "exit": 0,
     "hits": 437,
-    "open_ms": 5.135300000347343,
+    "open_ms": 5.539999999996326,
     "cold": {
-     "engine_first_ms": 7.301600000118924,
-     "text_ms": 10.355100000197126,
-     "locate_ms": 2.3330999997597246,
-     "first_ms": 19.989800000075775,
-     "rest_ms": 0.0005000001692678779,
-     "total_ms": 19.990300000245043
+     "engine_first_ms": 7.2545000000445725,
+     "text_ms": 6.750799999963419,
+     "locate_ms": 1.9937000000709304,
+     "first_ms": 15.999000000078922,
+     "rest_ms": 0.0009999999974752427,
+     "total_ms": 16.000000000076398
     },
     "warm": {
-     "engine_first_ms": 4.301800000121148,
-     "text_ms": 9.320799999841256,
-     "locate_ms": 1.6832999999678577,
-     "first_ms": 15.383299999939481,
-     "rest_ms": 0.0005000001692678779,
-     "total_ms": 15.383699999802047
+     "engine_first_ms": 4.4394999999894935,
+     "text_ms": 5.830500000001848,
+     "locate_ms": 1.8178000000261818,
+     "first_ms": 12.08489999999074,
+     "rest_ms": 0.0007000001005508238,
+     "total_ms": 12.085700000056931
     }
    }
   },
@@ -1114,22 +1174,22 @@
    "ours": {
     "exit": 0,
     "hits": 2207335,
-    "open_ms": 5.36389999979292,
+    "open_ms": 5.584300000009534,
     "cold": {
-     "engine_first_ms": 293.1352999999035,
-     "text_ms": 6.433000000015454,
-     "locate_ms": 0.816700000086712,
-     "first_ms": 300.3850000000057,
-     "rest_ms": 76.35720000007495,
-     "total_ms": 376.74220000008063
+     "engine_first_ms": 61.47839999994176,
+     "text_ms": 2.1762999999737076,
+     "locate_ms": 0.842400000010457,
+     "first_ms": 64.49709999992592,
+     "rest_ms": 76.13450000008015,
+     "total_ms": 140.63160000000607
     },
     "warm": {
-     "engine_first_ms": 282.2652999998354,
-     "text_ms": 5.704100000002654,
-     "locate_ms": 0.5046999999649415,
-     "first_ms": 289.223100000072,
-     "rest_ms": 71.29149999991569,
-     "total_ms": 359.0942000000723
+     "engine_first_ms": 49.17840000007345,
+     "text_ms": 1.6628000000764587,
+     "locate_ms": 0.5954000000656379,
+     "first_ms": 51.55709999996816,
+     "rest_ms": 68.64839999991545,
+     "total_ms": 120.2118999999584
     }
    },
    "otz": {
@@ -1137,73 +1197,73 @@
     "hits": 2200094,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 77.4,
-     "total_ms": 77.4
+     "first_ms": 82.1,
+     "total_ms": 82.1
     },
     "warm": {
-     "first_ms": 35.6,
-     "total_ms": 35.6
+     "first_ms": 39.0,
+     "total_ms": 39.0
     },
-    "cached_ms": 12.2
+    "cached_ms": 14.7
    }
   },
   "infix-medium": {
    "ours": {
     "exit": 0,
     "hits": 130554,
-    "open_ms": 5.370099999709055,
+    "open_ms": 5.5178000000069005,
     "cold": {
-     "engine_first_ms": 78.49840000017139,
-     "text_ms": 6.469299999935174,
-     "locate_ms": 0.776299999870389,
-     "first_ms": 85.74399999997695,
-     "rest_ms": 7.212200000140001,
-     "total_ms": 92.95620000011695
+     "engine_first_ms": 10.446000000001732,
+     "text_ms": 2.241000000026361,
+     "locate_ms": 0.7653000000118482,
+     "first_ms": 13.45230000003994,
+     "rest_ms": 8.718599999951948,
+     "total_ms": 22.17089999999189
     },
     "warm": {
-     "engine_first_ms": 71.03139999981067,
-     "text_ms": 5.618400000003021,
-     "locate_ms": 0.49910000007002964,
-     "first_ms": 77.13830000011512,
-     "rest_ms": 3.8165000000844884,
-     "total_ms": 80.93299999973169
+     "engine_first_ms": 6.76829999997608,
+     "text_ms": 1.5168999999559674,
+     "locate_ms": 0.48279999998612766,
+     "first_ms": 8.884099999932005,
+     "rest_ms": 5.616999999915606,
+     "total_ms": 14.806199999952696
     }
    },
    "otz": {
     "exit": 0,
     "hits": 129855,
-    "open_ms": 5.0,
+    "open_ms": 4.0,
     "cold": {
-     "first_ms": 36.7,
-     "total_ms": 36.7
+     "first_ms": 33.7,
+     "total_ms": 33.7
     },
     "warm": {
-     "first_ms": 5.0,
-     "total_ms": 5.0
+     "first_ms": 6.8,
+     "total_ms": 6.8
     },
-    "cached_ms": 2.4
+    "cached_ms": 5.9
    }
   },
   "infix-rare": {
    "ours": {
     "exit": 0,
     "hits": 452,
-    "open_ms": 5.247399999916524,
+    "open_ms": 6.129099999952814,
     "cold": {
-     "engine_first_ms": 66.08810000034282,
-     "text_ms": 10.247499999877618,
-     "locate_ms": 1.6805000000204018,
-     "first_ms": 78.01610000024084,
-     "rest_ms": 0.0006999998731771484,
-     "total_ms": 78.01680000011402
+     "engine_first_ms": 7.929900000021917,
+     "text_ms": 6.635100000039529,
+     "locate_ms": 1.745400000004338,
+     "first_ms": 16.310400000065783,
+     "rest_ms": 0.0007999999525054591,
+     "total_ms": 16.31120000001829
     },
     "warm": {
-     "engine_first_ms": 61.7591000000175,
-     "text_ms": 9.084100000109174,
-     "locate_ms": 1.5582000000904372,
-     "first_ms": 72.27389999980005,
-     "rest_ms": 0.0007999997251317836,
-     "total_ms": 72.27449999982127
+     "engine_first_ms": 4.593499999941741,
+     "text_ms": 5.073499999980413,
+     "locate_ms": 1.488999999992302,
+     "first_ms": 11.306799999942996,
+     "rest_ms": 0.0006999999868639861,
+     "total_ms": 11.30749999992986
     }
    },
    "otz": {
@@ -1211,36 +1271,36 @@
     "hits": 452,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 45.7,
-     "total_ms": 45.7
+     "first_ms": 46.4,
+     "total_ms": 46.4
     },
     "warm": {
-     "first_ms": 14.6,
-     "total_ms": 14.6
+     "first_ms": 16.0,
+     "total_ms": 16.0
     },
-    "cached_ms": 13.8
+    "cached_ms": 15.4
    }
   },
   "infix-syntax-common": {
    "ours": {
     "exit": 0,
     "hits": 2207578,
-    "open_ms": 5.236799999693176,
+    "open_ms": 5.755299999918861,
     "cold": {
-     "engine_first_ms": 65.30220000013287,
-     "text_ms": 6.8504000000757514,
-     "locate_ms": 0.7842999998501909,
-     "first_ms": 72.93690000005881,
-     "rest_ms": 80.00339999989592,
-     "total_ms": 152.94029999995473
+     "engine_first_ms": 60.470799999961855,
+     "text_ms": 2.028699999982564,
+     "locate_ms": 0.8033999999952357,
+     "first_ms": 63.302899999939655,
+     "rest_ms": 78.95120000000588,
+     "total_ms": 142.25409999994554
     },
     "warm": {
-     "engine_first_ms": 49.597799999901326,
-     "text_ms": 6.170900000142865,
-     "locate_ms": 0.5495000000337313,
-     "first_ms": 56.235000000015134,
-     "rest_ms": 72.93669999990016,
-     "total_ms": 128.76779999987775
+     "engine_first_ms": 47.678399999995236,
+     "text_ms": 1.6391000000339773,
+     "locate_ms": 0.5692999999382664,
+     "first_ms": 49.93890000002921,
+     "rest_ms": 68.500800000038,
+     "total_ms": 117.9796000000124
     }
    }
   },
@@ -1248,22 +1308,22 @@
    "ours": {
     "exit": 0,
     "hits": 130409,
-    "open_ms": 5.305099999986851,
+    "open_ms": 6.02979999996478,
     "cold": {
-     "engine_first_ms": 11.205700000118668,
-     "text_ms": 6.071999999676336,
-     "locate_ms": 0.7659000002604444,
-     "first_ms": 18.04360000005545,
-     "rest_ms": 7.177699999829201,
-     "total_ms": 25.22129999988465
+     "engine_first_ms": 10.688200000004144,
+     "text_ms": 2.3037000000840635,
+     "locate_ms": 0.7857999999032472,
+     "first_ms": 13.777699999991455,
+     "rest_ms": 8.657900000002883,
+     "total_ms": 22.435599999994338
     },
     "warm": {
-     "engine_first_ms": 5.670099999861122,
-     "text_ms": 5.338399999800458,
-     "locate_ms": 0.46840000004522153,
-     "first_ms": 11.587699999836332,
-     "rest_ms": 3.4608000000844186,
-     "total_ms": 15.04849999992075
+     "engine_first_ms": 6.694200000083583,
+     "text_ms": 1.4941999999109612,
+     "locate_ms": 0.49159999991843506,
+     "first_ms": 8.676400000013018,
+     "rest_ms": 5.545499999925596,
+     "total_ms": 14.072600000076818
     }
    }
   },
@@ -1271,22 +1331,22 @@
    "ours": {
     "exit": 0,
     "hits": 450,
-    "open_ms": 5.167199999959848,
+    "open_ms": 5.311399999982314,
     "cold": {
-     "engine_first_ms": 7.129999999961001,
-     "text_ms": 9.778199999800563,
-     "locate_ms": 1.6181999999389518,
-     "first_ms": 18.526399999700516,
-     "rest_ms": 0.0007000003279244993,
-     "total_ms": 18.52710000002844
+     "engine_first_ms": 7.205099999964659,
+     "text_ms": 5.96270000005461,
+     "locate_ms": 1.6933999999082516,
+     "first_ms": 14.861199999927521,
+     "rest_ms": 0.0012000000424450263,
+     "total_ms": 14.862399999969966
     },
     "warm": {
-     "engine_first_ms": 4.291700000067067,
-     "text_ms": 8.645199999591568,
-     "locate_ms": 1.4375000000654836,
-     "first_ms": 14.40020000018194,
-     "rest_ms": 0.000499999714520527,
-     "total_ms": 14.400600000044506
+     "engine_first_ms": 4.667199999971672,
+     "text_ms": 4.998999999997977,
+     "locate_ms": 1.558100000011109,
+     "first_ms": 11.421999999924992,
+     "rest_ms": 0.0006000000212225132,
+     "total_ms": 11.422599999946215
     }
    }
   },
@@ -1294,22 +1354,22 @@
    "ours": {
     "exit": 0,
     "hits": 719928,
-    "open_ms": 5.256899999949383,
+    "open_ms": 5.6007999999110325,
     "cold": {
-     "engine_first_ms": 19.395000000258733,
-     "text_ms": 6.832399999893823,
-     "locate_ms": 0.903199999811477,
-     "first_ms": 27.130599999964033,
-     "rest_ms": 25.120700000115903,
-     "total_ms": 52.25130000007994
+     "engine_first_ms": 18.66199999994933,
+     "text_ms": 3.065300000002935,
+     "locate_ms": 0.9026000000176282,
+     "first_ms": 22.629899999969894,
+     "rest_ms": 24.28179999992608,
+     "total_ms": 46.91169999989597
     },
     "warm": {
-     "engine_first_ms": 12.287699999887991,
-     "text_ms": 5.871399999705318,
-     "locate_ms": 0.5149000003257242,
-     "first_ms": 18.46800000021176,
-     "rest_ms": 18.94410000022617,
-     "total_ms": 37.42000000011103
+     "engine_first_ms": 11.99250000001939,
+     "text_ms": 1.6726000000062413,
+     "locate_ms": 0.5258999999568914,
+     "first_ms": 14.230500000053325,
+     "rest_ms": 20.44130000001587,
+     "total_ms": 34.85150000005888
     }
    },
    "otz": {
@@ -1317,36 +1377,36 @@
     "hits": 713128,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 37.2,
-     "total_ms": 37.2
+     "first_ms": 36.3,
+     "total_ms": 36.3
     },
     "warm": {
-     "first_ms": 12.7,
-     "total_ms": 12.7
+     "first_ms": 14.3,
+     "total_ms": 14.3
     },
-    "cached_ms": 7.2
+    "cached_ms": 8.7
    }
   },
   "fuzzy1-medium": {
    "ours": {
     "exit": 0,
     "hits": 140823,
-    "open_ms": 5.259900000055495,
+    "open_ms": 5.372999999963213,
     "cold": {
-     "engine_first_ms": 12.859500000104163,
-     "text_ms": 6.051500000012311,
-     "locate_ms": 0.7648999999219086,
-     "first_ms": 19.675900000038382,
-     "rest_ms": 7.038199999897188,
-     "total_ms": 26.71409999993557
+     "engine_first_ms": 11.737799999991694,
+     "text_ms": 2.3814999999558495,
+     "locate_ms": 0.7468000000017128,
+     "first_ms": 14.866099999949256,
+     "rest_ms": 8.647800000062489,
+     "total_ms": 23.513900000011745
     },
     "warm": {
-     "engine_first_ms": 7.457000000158587,
-     "text_ms": 5.350899999939429,
-     "locate_ms": 0.46320000001287553,
-     "first_ms": 13.150400000085938,
-     "rest_ms": 3.6955000000489235,
-     "total_ms": 16.84590000013486
+     "engine_first_ms": 7.121500000039305,
+     "text_ms": 1.469900000074631,
+     "locate_ms": 0.46759999997902923,
+     "first_ms": 9.102500000039981,
+     "rest_ms": 5.580300000019633,
+     "total_ms": 14.526199999977507
     }
    },
    "otz": {
@@ -1354,36 +1414,36 @@
     "hits": 140101,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 31.8,
-     "total_ms": 31.8
+     "first_ms": 30.0,
+     "total_ms": 30.0
     },
     "warm": {
-     "first_ms": 9.5,
-     "total_ms": 9.5
+     "first_ms": 10.2,
+     "total_ms": 10.2
     },
-    "cached_ms": 6.6
+    "cached_ms": 6.9
    }
   },
   "fuzzy1-rare": {
    "ours": {
     "exit": 0,
     "hits": 561,
-    "open_ms": 5.360699999982899,
+    "open_ms": 5.124600000044666,
     "cold": {
-     "engine_first_ms": 10.718200000155775,
-     "text_ms": 9.918399999605754,
-     "locate_ms": 1.6375000000152795,
-     "first_ms": 22.27409999977681,
-     "rest_ms": 0.0007000003279244993,
-     "total_ms": 22.274800000104733
+     "engine_first_ms": 9.64699999997265,
+     "text_ms": 5.643800000029842,
+     "locate_ms": 1.5904000000546148,
+     "first_ms": 16.881200000057106,
+     "rest_ms": 0.0006000000212225132,
+     "total_ms": 16.88180000007833
     },
     "warm": {
-     "engine_first_ms": 5.561200000101962,
-     "text_ms": 8.699599999999919,
-     "locate_ms": 1.4289999999164138,
-     "first_ms": 15.607599999839294,
-     "rest_ms": 0.0004000003173132427,
-     "total_ms": 15.607899999849906
+     "engine_first_ms": 5.581699999993361,
+     "text_ms": 4.886700000042765,
+     "locate_ms": 1.4155000000073414,
+     "first_ms": 11.89149999993333,
+     "rest_ms": 0.00040000008993956726,
+     "total_ms": 11.891899999909583
     }
    },
    "otz": {
@@ -1391,36 +1451,36 @@
     "hits": 561,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 44.5,
-     "total_ms": 44.5
+     "first_ms": 42.0,
+     "total_ms": 42.0
     },
     "warm": {
-     "first_ms": 17.8,
-     "total_ms": 17.8
+     "first_ms": 19.0,
+     "total_ms": 19.0
     },
-    "cached_ms": 21.0
+    "cached_ms": 18.4
    }
   },
   "fuzzy2-common": {
    "ours": {
     "exit": 0,
     "hits": 3137149,
-    "open_ms": 5.7031999999708205,
+    "open_ms": 5.562499999996362,
     "cold": {
-     "engine_first_ms": 165.21110000030603,
-     "text_ms": 7.170699999733188,
-     "locate_ms": 1.0341000001972134,
-     "first_ms": 173.41590000023643,
-     "rest_ms": 88.94740000005186,
-     "total_ms": 262.3633000002883
+     "engine_first_ms": 159.8868000000948,
+     "text_ms": 2.1722999999838066,
+     "locate_ms": 0.932499999976244,
+     "first_ms": 162.99160000005486,
+     "rest_ms": 81.35029999994003,
+     "total_ms": 244.3418999999949
     },
     "warm": {
-     "engine_first_ms": 140.35169999988284,
-     "text_ms": 6.507800000235875,
-     "locate_ms": 0.7104999999683059,
-     "first_ms": 147.67570000003616,
-     "rest_ms": 87.18950000002224,
-     "total_ms": 235.7151999999587
+     "engine_first_ms": 136.5054999999984,
+     "text_ms": 1.7156000000113636,
+     "locate_ms": 0.6199999999125794,
+     "first_ms": 138.76170000003185,
+     "rest_ms": 79.97330000000602,
+     "total_ms": 221.3004999999839
     }
    },
    "otz": {
@@ -1428,36 +1488,36 @@
     "hits": 3278289,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 97.4,
-     "total_ms": 97.4
+     "first_ms": 94.2,
+     "total_ms": 94.2
     },
     "warm": {
-     "first_ms": 59.9,
-     "total_ms": 59.9
+     "first_ms": 57.8,
+     "total_ms": 57.8
     },
-    "cached_ms": 16.6
+    "cached_ms": 15.6
    }
   },
   "fuzzy2-medium": {
    "ours": {
     "exit": 0,
     "hits": 811626,
-    "open_ms": 5.986900000152673,
+    "open_ms": 6.303699999989476,
     "cold": {
-     "engine_first_ms": 54.91440000014336,
-     "text_ms": 6.442899999910878,
-     "locate_ms": 0.9218999998665822,
-     "first_ms": 62.27919999992082,
-     "rest_ms": 27.147799999966082,
-     "total_ms": 89.4269999998869
+     "engine_first_ms": 55.94840000003387,
+     "text_ms": 2.233199999977842,
+     "locate_ms": 0.8825999999544365,
+     "first_ms": 59.06419999996615,
+     "rest_ms": 27.606900000023415,
+     "total_ms": 86.67109999998956
     },
     "warm": {
-     "engine_first_ms": 42.799100000138424,
-     "text_ms": 6.422999999813328,
-     "locate_ms": 0.6204000001162058,
-     "first_ms": 49.89690000002156,
-     "rest_ms": 21.283999999923253,
-     "total_ms": 70.69860000001427
+     "engine_first_ms": 40.591000000063104,
+     "text_ms": 1.6960000000381115,
+     "locate_ms": 0.6258000000798347,
+     "first_ms": 42.94430000004468,
+     "rest_ms": 22.026399999958812,
+     "total_ms": 65.04740000002585
     }
    },
    "otz": {
@@ -1465,36 +1525,36 @@
     "hits": 806013,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 91.8,
-     "total_ms": 91.8
+     "first_ms": 83.1,
+     "total_ms": 83.1
     },
     "warm": {
-     "first_ms": 66.0,
-     "total_ms": 66.0
+     "first_ms": 61.5,
+     "total_ms": 61.5
     },
-    "cached_ms": 35.2
+    "cached_ms": 37.5
    }
   },
   "fuzzy2-rare": {
    "ours": {
     "exit": 0,
     "hits": 163637,
-    "open_ms": 5.450099999961822,
+    "open_ms": 5.252199999972618,
     "cold": {
-     "engine_first_ms": 33.83160000021235,
-     "text_ms": 6.174900000132766,
-     "locate_ms": 0.7628999996995844,
-     "first_ms": 40.7694000000447,
-     "rest_ms": 8.409300000039366,
-     "total_ms": 49.17870000008406
+     "engine_first_ms": 32.857199999966724,
+     "text_ms": 2.6238000000375905,
+     "locate_ms": 0.7687999999461681,
+     "first_ms": 36.24979999995048,
+     "rest_ms": 8.904000000029555,
+     "total_ms": 45.15379999998004
     },
     "warm": {
-     "engine_first_ms": 23.652800000036223,
-     "text_ms": 5.553699999836681,
-     "locate_ms": 0.47110000014072284,
-     "first_ms": 29.642999999850872,
-     "rest_ms": 5.0824999998440035,
-     "total_ms": 35.020799999983865
+     "engine_first_ms": 25.297799999975723,
+     "text_ms": 1.5263000000231841,
+     "locate_ms": 0.48219999996490515,
+     "first_ms": 27.333699999985583,
+     "rest_ms": 6.159099999990758,
+     "total_ms": 33.493800000087504
     }
    },
    "otz": {
@@ -1506,32 +1566,32 @@
      "total_ms": 76.4
     },
     "warm": {
-     "first_ms": 47.5,
-     "total_ms": 47.5
+     "first_ms": 51.2,
+     "total_ms": 51.2
     },
-    "cached_ms": 34.1
+    "cached_ms": 33.9
    }
   },
   "nikud-free-common": {
    "ours": {
     "exit": 0,
     "hits": 826951,
-    "open_ms": 5.648000000292086,
+    "open_ms": 5.280299999981253,
     "cold": {
-     "engine_first_ms": 7.9451999999946565,
-     "text_ms": 6.4744000001155655,
-     "locate_ms": 0.8996000001388893,
-     "first_ms": 15.319200000249111,
-     "rest_ms": 29.735899999650428,
-     "total_ms": 45.05509999989954
+     "engine_first_ms": 7.556300000032934,
+     "text_ms": 2.461599999946884,
+     "locate_ms": 0.8364000000256056,
+     "first_ms": 10.854300000005423,
+     "rest_ms": 26.826099999993858,
+     "total_ms": 37.68039999999928
     },
     "warm": {
-     "engine_first_ms": 6.129199999577395,
-     "text_ms": 6.032199999935983,
-     "locate_ms": 0.5433000001175969,
-     "first_ms": 12.566599999900063,
-     "rest_ms": 25.270000000091386,
-     "total_ms": 37.7862999998797
+     "engine_first_ms": 5.624099999977261,
+     "text_ms": 1.7383000000563698,
+     "locate_ms": 0.5369000000428059,
+     "first_ms": 7.7678000000105385,
+     "rest_ms": 22.03980000001593,
+     "total_ms": 30.469199999970442
     }
    },
    "otz": {
@@ -1539,36 +1599,36 @@
     "hits": 823190,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 25.3,
-     "total_ms": 25.3
+     "first_ms": 25.9,
+     "total_ms": 25.9
     },
     "warm": {
-     "first_ms": 10.3,
-     "total_ms": 10.3
+     "first_ms": 8.3,
+     "total_ms": 8.3
     },
-    "cached_ms": 2.6
+    "cached_ms": 2.7
    }
   },
   "nikud-free-medium": {
    "ours": {
     "exit": 0,
     "hits": 121449,
-    "open_ms": 5.371799999920768,
+    "open_ms": 5.499100000065482,
     "cold": {
-     "engine_first_ms": 6.344699999772274,
-     "text_ms": 6.612800000311836,
-     "locate_ms": 0.8393999996769708,
-     "first_ms": 13.79689999976108,
-     "rest_ms": 5.180900000141264,
-     "total_ms": 18.977799999902345
+     "engine_first_ms": 6.259600000021237,
+     "text_ms": 2.810299999964627,
+     "locate_ms": 0.827299999969,
+     "first_ms": 9.897199999954864,
+     "rest_ms": 7.030500000041684,
+     "total_ms": 16.92769999999655
     },
     "warm": {
-     "engine_first_ms": 4.331900000124733,
-     "text_ms": 5.476199999975506,
-     "locate_ms": 0.5001999998057727,
-     "first_ms": 10.319399999843881,
-     "rest_ms": 2.416900000298483,
-     "total_ms": 12.630100000023958
+     "engine_first_ms": 4.620000000045366,
+     "text_ms": 1.5422000000171465,
+     "locate_ms": 0.48409999999421416,
+     "first_ms": 6.640599999968799,
+     "rest_ms": 4.557400000066991,
+     "total_ms": 11.14380000001347
     }
    },
    "otz": {
@@ -1576,36 +1636,36 @@
     "hits": 120855,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 23.1,
-     "total_ms": 23.1
+     "first_ms": 22.6,
+     "total_ms": 22.6
     },
     "warm": {
-     "first_ms": 4.6,
-     "total_ms": 4.6
+     "first_ms": 5.1,
+     "total_ms": 5.1
     },
-    "cached_ms": 2.8
+    "cached_ms": 2.9
    }
   },
   "nikud-free-rare": {
    "ours": {
     "exit": 0,
     "hits": 284,
-    "open_ms": 5.280200000015611,
+    "open_ms": 6.854800000041905,
     "cold": {
-     "engine_first_ms": 6.229000000075757,
-     "text_ms": 10.757500000181608,
-     "locate_ms": 1.7248999997718784,
-     "first_ms": 18.711400000029244,
-     "rest_ms": 0.0006000000212225132,
-     "total_ms": 18.712000000050466
+     "engine_first_ms": 12.361800000007861,
+     "text_ms": 7.154399999990346,
+     "locate_ms": 1.8267000000378175,
+     "first_ms": 21.342900000036025,
+     "rest_ms": 0.0007999999525054591,
+     "total_ms": 21.34369999998853
     },
     "warm": {
-     "engine_first_ms": 4.051500000059605,
-     "text_ms": 9.404599999925267,
-     "locate_ms": 1.5844999998080311,
-     "first_ms": 15.140399999836518,
-     "rest_ms": 0.0005000001692678779,
-     "total_ms": 15.140799999699084
+     "engine_first_ms": 3.9360999999189517,
+     "text_ms": 5.665900000053625,
+     "locate_ms": 1.5385000000378568,
+     "first_ms": 11.246199999959572,
+     "rest_ms": 0.006100000064179767,
+     "total_ms": 11.252700000000004
     }
    },
    "otz": {
@@ -1613,36 +1673,36 @@
     "hits": 284,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 41.5,
-     "total_ms": 41.5
+     "first_ms": 40.1,
+     "total_ms": 40.1
     },
     "warm": {
-     "first_ms": 17.9,
-     "total_ms": 17.9
+     "first_ms": 16.8,
+     "total_ms": 16.8
     },
-    "cached_ms": 16.7
+    "cached_ms": 19.9
    }
   },
   "nikud-req-common": {
    "ours": {
     "exit": 0,
     "hits": 76168,
-    "open_ms": 5.5816000003687805,
+    "open_ms": 5.379199999993034,
     "cold": {
-     "engine_first_ms": 6.358100000397826,
-     "text_ms": 6.6714999998112035,
-     "locate_ms": 0.7326999998440442,
-     "first_ms": 13.762300000053074,
-     "rest_ms": 1.7549000003782567,
-     "total_ms": 15.51720000043133
+     "engine_first_ms": 5.730000000085056,
+     "text_ms": 2.2118999999065636,
+     "locate_ms": 0.7759000000078231,
+     "first_ms": 8.717799999999443,
+     "rest_ms": 2.1141000000852728,
+     "total_ms": 10.831900000084715
     },
     "warm": {
-     "engine_first_ms": 4.516299999977491,
-     "text_ms": 5.5357000001095,
-     "locate_ms": 0.47889999996186816,
-     "first_ms": 10.505900000225665,
-     "rest_ms": 1.8717999996624712,
-     "total_ms": 12.337799999841081
+     "engine_first_ms": 3.7743000000318716,
+     "text_ms": 1.3928000000760221,
+     "locate_ms": 0.4595999999992273,
+     "first_ms": 5.645100000037928,
+     "rest_ms": 2.3880999999619235,
+     "total_ms": 8.04969999990135
     }
    },
    "otz": {
@@ -1650,36 +1710,36 @@
     "hits": 76090,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 22.3,
-     "total_ms": 22.3
+     "first_ms": 21.8,
+     "total_ms": 21.8
     },
     "warm": {
-     "first_ms": 4.2,
-     "total_ms": 4.2
+     "first_ms": 4.4,
+     "total_ms": 4.4
     },
-    "cached_ms": 3.1
+    "cached_ms": 3.3
    }
   },
   "nikud-req-medium": {
    "ours": {
     "exit": 0,
     "hits": 10262,
-    "open_ms": 5.051600000115286,
+    "open_ms": 5.535300000019561,
     "cold": {
-     "engine_first_ms": 5.925599999955011,
-     "text_ms": 6.573600000137958,
-     "locate_ms": 1.068099999883998,
-     "first_ms": 13.567299999976967,
-     "rest_ms": 0.17400000024281326,
-     "total_ms": 13.74130000021978
+     "engine_first_ms": 5.593399999952453,
+     "text_ms": 2.754800000047908,
+     "locate_ms": 0.7884999999987485,
+     "first_ms": 9.13669999999911,
+     "rest_ms": 0.15910000001895241,
+     "total_ms": 9.295800000018062
     },
     "warm": {
-     "engine_first_ms": 3.781200000048557,
-     "text_ms": 5.6192000001829,
-     "locate_ms": 0.5151999998815882,
-     "first_ms": 9.915600000113045,
-     "rest_ms": 0.1502000000073167,
-     "total_ms": 10.118600000168954
+     "engine_first_ms": 4.245699999955832,
+     "text_ms": 1.8378000000893735,
+     "locate_ms": 0.5235999999513297,
+     "first_ms": 6.593899999984387,
+     "rest_ms": 0.13650000005327456,
+     "total_ms": 6.732499999998254
     }
    },
    "otz": {
@@ -1687,36 +1747,36 @@
     "hits": 10253,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 24.0,
-     "total_ms": 24.0
+     "first_ms": 23.2,
+     "total_ms": 23.2
     },
     "warm": {
-     "first_ms": 6.0,
-     "total_ms": 6.0
+     "first_ms": 5.0,
+     "total_ms": 5.0
     },
-    "cached_ms": 4.3
+    "cached_ms": 4.1
    }
   },
   "nikud-req-rare": {
    "ours": {
     "exit": 0,
     "hits": 32,
-    "open_ms": 5.565300000398565,
+    "open_ms": 5.341700000030869,
     "cold": {
-     "engine_first_ms": 6.3485999999102205,
-     "text_ms": 1.823199999762437,
-     "locate_ms": 0.5236000001787033,
-     "first_ms": 8.695399999851361,
-     "rest_ms": 0.0006999998731771484,
-     "total_ms": 8.696099999724538
+     "engine_first_ms": 5.787299999951756,
+     "text_ms": 1.373900000089634,
+     "locate_ms": 0.4920999999740161,
+     "first_ms": 7.653300000015406,
+     "rest_ms": 0.0006999999868639861,
+     "total_ms": 7.65400000000227
     },
     "warm": {
-     "engine_first_ms": 4.1102000000137195,
-     "text_ms": 1.1521999999786203,
-     "locate_ms": 0.2789999998640269,
-     "first_ms": 5.541399999856367,
-     "rest_ms": 0.000499999714520527,
-     "total_ms": 5.541900000025635
+     "engine_first_ms": 3.831199999922319,
+     "text_ms": 0.6257999999661479,
+     "locate_ms": 0.27280000006157934,
+     "first_ms": 4.744200000004639,
+     "rest_ms": 0.00039999997625272954,
+     "total_ms": 4.744699999946533
     }
    },
    "otz": {
@@ -1724,36 +1784,36 @@
     "hits": 32,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 22.3,
-     "total_ms": 22.3
+     "first_ms": 20.7,
+     "total_ms": 20.7
     },
     "warm": {
-     "first_ms": 3.5,
-     "total_ms": 3.5
+     "first_ms": 3.2,
+     "total_ms": 3.2
     },
-    "cached_ms": 3.0
+    "cached_ms": 2.7
    }
   },
   "grammar-common": {
    "ours": {
     "exit": 0,
     "hits": 648523,
-    "open_ms": 5.528200000298966,
+    "open_ms": 5.467699999940123,
     "cold": {
-     "engine_first_ms": 30.43000000025131,
-     "text_ms": 7.329499999741529,
-     "locate_ms": 1.0996999999406398,
-     "first_ms": 38.85919999993348,
-     "rest_ms": 22.18750000020009,
-     "total_ms": 61.04670000013357
+     "engine_first_ms": 29.07110000001012,
+     "text_ms": 3.2172999999602325,
+     "locate_ms": 1.161099999990256,
+     "first_ms": 33.44949999996061,
+     "rest_ms": 22.624900000096204,
+     "total_ms": 56.07440000005681
     },
     "warm": {
-     "engine_first_ms": 25.581399999737187,
-     "text_ms": 6.3572999997632,
-     "locate_ms": 0.8363000001736509,
-     "first_ms": 32.81139999990046,
-     "rest_ms": 19.16510000000926,
-     "total_ms": 52.04060000005484
+     "engine_first_ms": 25.29220000008081,
+     "text_ms": 2.0610999999917112,
+     "locate_ms": 0.838400000020556,
+     "first_ms": 28.374100000064573,
+     "rest_ms": 19.848700000011377,
+     "total_ms": 47.918700000082026
     }
    },
    "otz": {
@@ -1761,36 +1821,36 @@
     "hits": 642323,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 37.4,
-     "total_ms": 37.4
+     "first_ms": 36.4,
+     "total_ms": 36.4
     },
     "warm": {
-     "first_ms": 12.9,
-     "total_ms": 12.9
+     "first_ms": 13.4,
+     "total_ms": 13.4
     },
-    "cached_ms": 5.7
+    "cached_ms": 6.0
    }
   },
   "grammar-medium": {
    "ours": {
     "exit": 0,
     "hits": 130492,
-    "open_ms": 5.22789999968154,
+    "open_ms": 5.974900000069283,
     "cold": {
-     "engine_first_ms": 27.044499999647087,
-     "text_ms": 6.2477000001308625,
-     "locate_ms": 0.867000000198459,
-     "first_ms": 34.15919999997641,
-     "rest_ms": 7.267799999681301,
-     "total_ms": 41.42699999965771
+     "engine_first_ms": 28.172499999982392,
+     "text_ms": 2.4045999999771084,
+     "locate_ms": 0.9250000000520231,
+     "first_ms": 31.502100000011524,
+     "rest_ms": 8.789499999920736,
+     "total_ms": 40.29159999993226
     },
     "warm": {
-     "engine_first_ms": 22.951500000090164,
-     "text_ms": 5.974100000003091,
-     "locate_ms": 0.5126000000927888,
-     "first_ms": 30.096299999968323,
-     "rest_ms": 3.757599999971717,
-     "total_ms": 33.85389999994004
+     "engine_first_ms": 24.104300000090007,
+     "text_ms": 1.6369999999596985,
+     "locate_ms": 0.5270999999993364,
+     "first_ms": 26.28170000002683,
+     "rest_ms": 5.913100000043414,
+     "total_ms": 32.16340000005857
     }
    },
    "otz": {
@@ -1798,36 +1858,36 @@
     "hits": 129795,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 26.9,
-     "total_ms": 26.9
+     "first_ms": 28.9,
+     "total_ms": 28.9
     },
     "warm": {
-     "first_ms": 5.1,
-     "total_ms": 5.1
+     "first_ms": 6.5,
+     "total_ms": 6.5
     },
-    "cached_ms": 2.3
+    "cached_ms": 3.2
    }
   },
   "grammar-rare": {
    "ours": {
     "exit": 0,
     "hits": 446,
-    "open_ms": 5.207000000154949,
+    "open_ms": 5.868999999961488,
     "cold": {
-     "engine_first_ms": 22.616600000219478,
-     "text_ms": 10.188899999775458,
-     "locate_ms": 1.7124999999396096,
-     "first_ms": 34.517999999934545,
-     "rest_ms": 0.0006000000212225132,
-     "total_ms": 34.51859999995577
+     "engine_first_ms": 24.32459999999992,
+     "text_ms": 6.595500000003085,
+     "locate_ms": 2.0997999999963213,
+     "first_ms": 33.019899999999325,
+     "rest_ms": 0.0009000000318337698,
+     "total_ms": 33.02080000003116
     },
     "warm": {
-     "engine_first_ms": 19.410399999742367,
-     "text_ms": 9.757300000273972,
-     "locate_ms": 1.6583999999966181,
-     "first_ms": 30.958999999711523,
-     "rest_ms": 0.0006999998731771484,
-     "total_ms": 30.959899999743357
+     "engine_first_ms": 19.60359999998218,
+     "text_ms": 5.5223000000523825,
+     "locate_ms": 1.9024000000626984,
+     "first_ms": 27.015200000050754,
+     "rest_ms": 0.0009999999974752427,
+     "total_ms": 27.01620000004823
     }
    },
    "otz": {
@@ -1835,36 +1895,36 @@
     "hits": 446,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 45.1,
-     "total_ms": 45.1
+     "first_ms": 43.7,
+     "total_ms": 43.7
     },
     "warm": {
      "first_ms": 17.4,
      "total_ms": 17.4
     },
-    "cached_ms": 16.3
+    "cached_ms": 16.2
    }
   },
   "ktiv-common": {
    "ours": {
     "exit": 0,
     "hits": 258382,
-    "open_ms": 5.736500000239175,
+    "open_ms": 5.871400000046378,
     "cold": {
-     "engine_first_ms": 7.5112999998054875,
-     "text_ms": 8.02170000042679,
-     "locate_ms": 1.3049999997747364,
-     "first_ms": 16.838000000007014,
-     "rest_ms": 8.739400000195019,
-     "total_ms": 25.577400000202033
+     "engine_first_ms": 7.2539999999889915,
+     "text_ms": 5.220600000029663,
+     "locate_ms": 1.4690999998947518,
+     "first_ms": 13.943699999913406,
+     "rest_ms": 10.445800000070449,
+     "total_ms": 24.389499999983855
     },
     "warm": {
-     "engine_first_ms": 5.070199999863689,
-     "text_ms": 7.34439999996539,
-     "locate_ms": 0.9846000002653454,
-     "first_ms": 13.274299999920913,
-     "rest_ms": 5.199700000048324,
-     "total_ms": 18.417600000248058
+     "engine_first_ms": 4.729699999984405,
+     "text_ms": 3.1577000000879707,
+     "locate_ms": 0.8914000000004307,
+     "first_ms": 8.764600000063183,
+     "rest_ms": 6.720900000004804,
+     "total_ms": 15.369299999974828
     }
    },
    "otz": {
@@ -1872,36 +1932,36 @@
     "hits": 256771,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 28.4,
-     "total_ms": 28.4
+     "first_ms": 28.7,
+     "total_ms": 28.7
     },
     "warm": {
-     "first_ms": 9.5,
-     "total_ms": 9.5
+     "first_ms": 9.4,
+     "total_ms": 9.4
     },
-    "cached_ms": 6.0
+    "cached_ms": 6.2
    }
   },
   "ktiv-medium": {
    "ours": {
     "exit": 0,
     "hits": 121485,
-    "open_ms": 5.956800000149087,
+    "open_ms": 5.532799999969029,
     "cold": {
-     "engine_first_ms": 6.9887999998172745,
-     "text_ms": 6.679900000108319,
-     "locate_ms": 0.8984999999483989,
-     "first_ms": 14.567199999873992,
-     "rest_ms": 5.841299999701732,
-     "total_ms": 20.408499999575724
+     "engine_first_ms": 6.219499999929212,
+     "text_ms": 2.548199999978351,
+     "locate_ms": 0.8819000000812593,
+     "first_ms": 9.649599999988823,
+     "rest_ms": 7.42969999998877,
+     "total_ms": 17.079299999977593
     },
     "warm": {
-     "engine_first_ms": 4.756600000291655,
-     "text_ms": 6.089500000143744,
-     "locate_ms": 0.5863999999746738,
-     "first_ms": 11.678500000016356,
-     "rest_ms": 2.813200000218785,
-     "total_ms": 14.267699999891192
+     "engine_first_ms": 4.816300000015872,
+     "text_ms": 1.6950000000406362,
+     "locate_ms": 0.5364999999528663,
+     "first_ms": 7.082100000047831,
+     "rest_ms": 4.611699999941266,
+     "total_ms": 11.484900000027665
     }
    },
    "otz": {
@@ -1909,36 +1969,36 @@
     "hits": 120891,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 24.5,
-     "total_ms": 24.5
+     "first_ms": 23.5,
+     "total_ms": 23.5
     },
     "warm": {
-     "first_ms": 5.0,
-     "total_ms": 5.0
+     "first_ms": 4.8,
+     "total_ms": 4.8
     },
-    "cached_ms": 2.8
+    "cached_ms": 3.0
    }
   },
   "ktiv-rare": {
    "ours": {
     "exit": 0,
     "hits": 293,
-    "open_ms": 5.642600000101083,
+    "open_ms": 5.741100000022925,
     "cold": {
-     "engine_first_ms": 6.83370000024297,
-     "text_ms": 11.354399999618181,
-     "locate_ms": 1.9119000003229303,
-     "first_ms": 20.10000000018408,
-     "rest_ms": 0.0006000000212225132,
-     "total_ms": 20.100600000205304
+     "engine_first_ms": 6.444900000019516,
+     "text_ms": 7.0916999999326435,
+     "locate_ms": 2.0975000001044464,
+     "first_ms": 15.634100000056605,
+     "rest_ms": 0.0012999998943996616,
+     "total_ms": 15.635399999951005
     },
     "warm": {
-     "engine_first_ms": 4.541799999969953,
-     "text_ms": 10.075500000311877,
-     "locate_ms": 1.703200000065408,
-     "first_ms": 16.239400000358728,
-     "rest_ms": 0.0006000000212225132,
-     "total_ms": 16.240299999935814
+     "engine_first_ms": 4.379499999913605,
+     "text_ms": 6.157300000040777,
+     "locate_ms": 1.9105000000081418,
+     "first_ms": 12.573300000099152,
+     "rest_ms": 0.009400000067216752,
+     "total_ms": 12.583400000039546
     }
    },
    "otz": {
@@ -1946,36 +2006,36 @@
     "hits": 293,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 44.1,
-     "total_ms": 44.1
+     "first_ms": 46.0,
+     "total_ms": 46.0
     },
     "warm": {
-     "first_ms": 18.7,
-     "total_ms": 18.7
+     "first_ms": 18.5,
+     "total_ms": 18.5
     },
-    "cached_ms": 18.1
+    "cached_ms": 18.2
    }
   },
   "negative-common": {
    "ours": {
     "exit": 0,
     "hits": 671558,
-    "open_ms": 5.436899999949674,
+    "open_ms": 5.733000000077482,
     "cold": {
-     "engine_first_ms": 9.384799999679672,
-     "text_ms": 6.520899999941321,
-     "locate_ms": 0.8897000002434652,
-     "first_ms": 16.795399999864458,
-     "rest_ms": 27.47049999970841,
-     "total_ms": 44.265899999572866
+     "engine_first_ms": 9.581300000036208,
+     "text_ms": 2.6956999998901665,
+     "locate_ms": 0.9834000001092136,
+     "first_ms": 13.260400000035588,
+     "rest_ms": 27.1296999999322,
+     "total_ms": 40.39009999996779
     },
     "warm": {
-     "engine_first_ms": 6.479800000306568,
-     "text_ms": 5.894799999623501,
-     "locate_ms": 0.5526999998437532,
-     "first_ms": 13.014399999974557,
-     "rest_ms": 22.628400000030524,
-     "total_ms": 36.370499999975436
+     "engine_first_ms": 6.798100000082741,
+     "text_ms": 1.7185000000381478,
+     "locate_ms": 0.7210999999642809,
+     "first_ms": 9.41180000006625,
+     "rest_ms": 26.09899999993104,
+     "total_ms": 35.38109999999506
     }
    },
    "otz": {
@@ -1983,36 +2043,36 @@
     "hits": 667017,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 29.2,
-     "total_ms": 29.2
+     "first_ms": 28.7,
+     "total_ms": 28.7
     },
     "warm": {
-     "first_ms": 14.1,
-     "total_ms": 14.1
+     "first_ms": 10.7,
+     "total_ms": 10.7
     },
-    "cached_ms": 2.4
+    "cached_ms": 2.2
    }
   },
   "negative-medium": {
    "ours": {
     "exit": 0,
     "hits": 96717,
-    "open_ms": 5.463399999825924,
+    "open_ms": 5.355200000053628,
     "cold": {
-     "engine_first_ms": 6.823799999892799,
-     "text_ms": 6.617300000016257,
-     "locate_ms": 0.7635000001755543,
-     "first_ms": 14.20460000008461,
-     "rest_ms": 5.135500000051252,
-     "total_ms": 19.340100000135863
+     "engine_first_ms": 7.037699999955294,
+     "text_ms": 2.37060000006295,
+     "locate_ms": 0.7621999999400941,
+     "first_ms": 10.170499999958338,
+     "rest_ms": 6.9313000000192915,
+     "total_ms": 17.10179999997763
     },
     "warm": {
-     "engine_first_ms": 4.842400000143243,
-     "text_ms": 5.877399999917543,
-     "locate_ms": 0.47580000000380096,
-     "first_ms": 11.249399999996967,
-     "rest_ms": 2.278999999816733,
-     "total_ms": 13.775800000075833
+     "engine_first_ms": 4.931299999952898,
+     "text_ms": 1.6719999999850188,
+     "locate_ms": 0.49619999992955854,
+     "first_ms": 7.179400000040914,
+     "rest_ms": 4.368200000044453,
+     "total_ms": 11.573699999985365
     }
    },
    "otz": {
@@ -2020,12 +2080,12 @@
     "hits": 96107,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 23.7,
-     "total_ms": 23.7
+     "first_ms": 22.0,
+     "total_ms": 22.0
     },
     "warm": {
-     "first_ms": 5.3,
-     "total_ms": 5.3
+     "first_ms": 5.7,
+     "total_ms": 5.7
     },
     "cached_ms": 2.7
    }
@@ -2034,22 +2094,22 @@
    "ours": {
     "exit": 0,
     "hits": 122,
-    "open_ms": 5.37430000031236,
+    "open_ms": 5.14259999999922,
     "cold": {
-     "engine_first_ms": 6.715999999869382,
-     "text_ms": 5.201100000249426,
-     "locate_ms": 0.8699999998498242,
-     "first_ms": 12.787099999968632,
-     "rest_ms": 0.0006999998731771484,
-     "total_ms": 12.787799999841809
+     "engine_first_ms": 6.388000000015381,
+     "text_ms": 3.267899999968904,
+     "locate_ms": 0.9030000001075678,
+     "first_ms": 10.558900000091853,
+     "rest_ms": 0.00039999997625272954,
+     "total_ms": 10.559300000068106
     },
     "warm": {
-     "engine_first_ms": 4.423600000336592,
-     "text_ms": 4.22500000013315,
-     "locate_ms": 0.7640000003448222,
-     "first_ms": 9.582099999988714,
-     "rest_ms": 0.000499999714520527,
-     "total_ms": 9.582700000009936
+     "engine_first_ms": 4.3079000000716405,
+     "text_ms": 2.52100000000155,
+     "locate_ms": 0.749199999972916,
+     "first_ms": 7.637500000100772,
+     "rest_ms": 0.00039999997625272954,
+     "total_ms": 7.637900000077025
     }
    },
    "otz": {
@@ -2057,36 +2117,36 @@
     "hits": 122,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 29.7,
-     "total_ms": 29.7
+     "first_ms": 33.4,
+     "total_ms": 33.4
     },
     "warm": {
      "first_ms": 9.1,
      "total_ms": 9.1
     },
-    "cached_ms": 8.1
+    "cached_ms": 8.3
    }
   },
   "cross-line-common": {
    "ours": {
     "exit": 0,
     "hits": 67751,
-    "open_ms": 5.571499999859952,
+    "open_ms": 5.26789999992161,
     "cold": {
-     "engine_first_ms": 24.55920000011247,
-     "text_ms": 9.039499999744294,
-     "locate_ms": 1.9937000001846172,
-     "first_ms": 35.59240000004138,
-     "rest_ms": 184.8086999998486,
-     "total_ms": 220.40109999989
+     "engine_first_ms": 25.150699999926474,
+     "text_ms": 5.277500000033797,
+     "locate_ms": 2.161999999998443,
+     "first_ms": 32.59019999995871,
+     "rest_ms": 260.52679999997963,
+     "total_ms": 293.11699999993834
     },
     "warm": {
-     "engine_first_ms": 19.695899999987887,
-     "text_ms": 8.500300000378047,
-     "locate_ms": 1.9950999999309715,
-     "first_ms": 30.355599999893457,
-     "rest_ms": 173.5689000001912,
-     "total_ms": 205.40600000003906
+     "engine_first_ms": 22.590400000012778,
+     "text_ms": 4.163899999980458,
+     "locate_ms": 1.576300000010633,
+     "first_ms": 28.396799999995892,
+     "rest_ms": 261.90410000003794,
+     "total_ms": 290.30090000003383
     }
    },
    "otz": {
@@ -2094,36 +2154,36 @@
     "hits": 67613,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 60.9,
-     "total_ms": 60.9
+     "first_ms": 66.2,
+     "total_ms": 66.2
     },
     "warm": {
-     "first_ms": 39.2,
-     "total_ms": 39.2
+     "first_ms": 39.4,
+     "total_ms": 39.4
     },
-    "cached_ms": 16.0
+    "cached_ms": 16.2
    }
   },
   "cross-line-medium": {
    "ours": {
     "exit": 0,
     "hits": 5083,
-    "open_ms": 5.572900000061054,
+    "open_ms": 5.570399999896836,
     "cold": {
-     "engine_first_ms": 22.30779999990773,
-     "text_ms": 13.183200000185025,
-     "locate_ms": 3.10540000009496,
-     "first_ms": 38.596400000187714,
-     "rest_ms": 12.061199999607197,
-     "total_ms": 50.65759999979491
+     "engine_first_ms": 21.320699999932913,
+     "text_ms": 7.301500000039596,
+     "locate_ms": 2.5829999999587017,
+     "first_ms": 31.20519999993121,
+     "rest_ms": 37.4335000000201,
+     "total_ms": 68.63869999995131
     },
     "warm": {
-     "engine_first_ms": 16.169300000001385,
-     "text_ms": 11.07289999981731,
-     "locate_ms": 2.4632999998175364,
-     "first_ms": 30.053100000259292,
-     "rest_ms": 9.578099999998813,
-     "total_ms": 39.54389999989871
+     "engine_first_ms": 18.254999999953725,
+     "text_ms": 6.403100000056838,
+     "locate_ms": 1.7914999999675274,
+     "first_ms": 27.454199999965567,
+     "rest_ms": 35.61910000007629,
+     "total_ms": 62.90850000004866
     }
    },
    "otz": {
@@ -2131,73 +2191,73 @@
     "hits": 5069,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 59.5,
-     "total_ms": 59.5
+     "first_ms": 63.2,
+     "total_ms": 63.2
     },
     "warm": {
-     "first_ms": 38.5,
-     "total_ms": 38.5
+     "first_ms": 40.3,
+     "total_ms": 40.3
     },
-    "cached_ms": 32.9
+    "cached_ms": 32.2
    }
   },
   "cross-line-rare": {
    "ours": {
     "exit": 0,
     "hits": 65,
-    "open_ms": 5.185800000162999,
+    "open_ms": 5.555200000003424,
     "cold": {
-     "engine_first_ms": 16.235900000083348,
-     "text_ms": 3.349600000092323,
-     "locate_ms": 0.6171999998514366,
-     "first_ms": 20.202700000027107,
-     "rest_ms": 0.0005000001692678779,
-     "total_ms": 20.203200000196375
+     "engine_first_ms": 15.31929999998738,
+     "text_ms": 2.536599999984901,
+     "locate_ms": 0.8510999999771229,
+     "first_ms": 18.706999999949403,
+     "rest_ms": 0.0007999999525054591,
+     "total_ms": 18.70779999990191
     },
     "warm": {
-     "engine_first_ms": 12.822900000173831,
-     "text_ms": 2.422900000055961,
-     "locate_ms": 0.5655999998452899,
-     "first_ms": 15.827100000024075,
-     "rest_ms": 0.0004000003173132427,
-     "total_ms": 15.827500000341388
+     "engine_first_ms": 11.985099999947124,
+     "text_ms": 1.5467000000626285,
+     "locate_ms": 0.6230000000186919,
+     "first_ms": 14.171299999929943,
+     "rest_ms": 0.0006000000212225132,
+     "total_ms": 14.171899999951165
     }
    },
    "otz": {
     "exit": 0,
     "hits": 65,
-    "open_ms": 4.0,
+    "open_ms": 5.0,
     "cold": {
-     "first_ms": 33.7,
-     "total_ms": 33.7
+     "first_ms": 35.6,
+     "total_ms": 35.6
     },
     "warm": {
-     "first_ms": 12.5,
-     "total_ms": 12.5
+     "first_ms": 13.9,
+     "total_ms": 13.9
     },
-    "cached_ms": 8.8
+    "cached_ms": 10.5
    }
   },
   "same-section-common": {
    "ours": {
     "exit": 0,
-    "hits": 466392,
-    "open_ms": 5.529500000193366,
+    "hits": 482400,
+    "open_ms": 5.787499999996726,
     "cold": {
-     "engine_first_ms": 174.67720000013287,
-     "text_ms": 8.24030000012499,
-     "locate_ms": 1.9674999998642306,
-     "first_ms": 184.8850000001221,
-     "rest_ms": 11.055500000111351,
-     "total_ms": 195.94050000023344
+     "engine_first_ms": 95.59820000004038,
+     "text_ms": 3.966399999967507,
+     "locate_ms": 1.5260999999782143,
+     "first_ms": 101.0906999999861,
+     "rest_ms": 56.04679999999007,
+     "total_ms": 157.13749999997617
     },
     "warm": {
-     "engine_first_ms": 142.31969999991634,
-     "text_ms": 8.108600000014121,
-     "locate_ms": 1.5662000000702392,
-     "first_ms": 152.66419999989012,
-     "rest_ms": 9.019699999953446,
-     "total_ms": 161.33459999991828
+     "engine_first_ms": 91.25719999997273,
+     "text_ms": 3.359000000045853,
+     "locate_ms": 2.0998999999619627,
+     "first_ms": 96.72769999997399,
+     "rest_ms": 46.98319999999967,
+     "total_ms": 146.25499999999647
     }
    },
    "otz": {
@@ -2205,36 +2265,36 @@
     "hits": 474958,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 112.0,
-     "total_ms": 112.0
+     "first_ms": 124.3,
+     "total_ms": 124.3
     },
     "warm": {
-     "first_ms": 97.4,
-     "total_ms": 97.4
+     "first_ms": 108.3,
+     "total_ms": 108.3
     },
-    "cached_ms": 79.9
+    "cached_ms": 80.0
    }
   },
   "same-section-medium": {
    "ours": {
     "exit": 0,
-    "hits": 76500,
-    "open_ms": 5.260000000362197,
+    "hits": 79387,
+    "open_ms": 5.750699999907738,
     "cold": {
-     "engine_first_ms": 45.650300000033894,
-     "text_ms": 7.8548999999839,
-     "locate_ms": 0.7062999998197483,
-     "first_ms": 54.21149999983754,
-     "rest_ms": 1.76019999980781,
-     "total_ms": 55.97169999964535
+     "engine_first_ms": 27.747699999963515,
+     "text_ms": 2.011000000038621,
+     "locate_ms": 0.604099999918617,
+     "first_ms": 30.362799999920753,
+     "rest_ms": 10.939099999973223,
+     "total_ms": 41.301899999893976
     },
     "warm": {
-     "engine_first_ms": 38.289699999950244,
-     "text_ms": 5.771000000095228,
-     "locate_ms": 0.43790000017907005,
-     "first_ms": 44.57510000020193,
-     "rest_ms": 1.7748999998730142,
-     "total_ms": 46.35000000007494
+     "engine_first_ms": 22.29570000008607,
+     "text_ms": 1.3554000000794986,
+     "locate_ms": 0.5170000000589425,
+     "first_ms": 24.15489999998499,
+     "rest_ms": 8.514900000022863,
+     "total_ms": 33.03330000005644
     }
    },
    "otz": {
@@ -2242,73 +2302,73 @@
     "hits": 78586,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 47.3,
-     "total_ms": 47.3
+     "first_ms": 45.3,
+     "total_ms": 45.3
     },
     "warm": {
-     "first_ms": 29.1,
-     "total_ms": 29.1
+     "first_ms": 29.0,
+     "total_ms": 29.0
     },
-    "cached_ms": 22.3
+    "cached_ms": 20.2
    }
   },
   "same-section-rare": {
    "ours": {
     "exit": 0,
-    "hits": 267,
-    "open_ms": 5.333499999778724,
+    "hits": 273,
+    "open_ms": 5.549100000052931,
     "cold": {
-     "engine_first_ms": 12.255199999799515,
-     "text_ms": 9.929600000305072,
-     "locate_ms": 1.6308999997818319,
-     "first_ms": 23.81569999988642,
-     "rest_ms": 0.0007000003279244993,
-     "total_ms": 23.816400000214344
+     "engine_first_ms": 10.301400000003014,
+     "text_ms": 5.9265999999524865,
+     "locate_ms": 1.6170000000101936,
+     "first_ms": 17.844999999965694,
+     "rest_ms": 0.00039999997625272954,
+     "total_ms": 17.845399999941947
     },
     "warm": {
-     "engine_first_ms": 8.115399999951478,
-     "text_ms": 8.82129999990866,
-     "locate_ms": 1.4321999997264356,
-     "first_ms": 18.46289999957662,
-     "rest_ms": 0.0006000000212225132,
-     "total_ms": 18.463799999608455
+     "engine_first_ms": 7.702200000039738,
+     "text_ms": 5.059399999936431,
+     "locate_ms": 1.5788999999131192,
+     "first_ms": 14.395300000046518,
+     "rest_ms": 0.007699999969190685,
+     "total_ms": 14.406399999984387
     }
    },
    "otz": {
     "exit": 0,
     "hits": 272,
-    "open_ms": 4.0,
+    "open_ms": 5.0,
     "cold": {
-     "first_ms": 43.0,
-     "total_ms": 43.0
+     "first_ms": 41.8,
+     "total_ms": 41.8
     },
     "warm": {
-     "first_ms": 18.6,
-     "total_ms": 18.6
+     "first_ms": 17.7,
+     "total_ms": 17.7
     },
-    "cached_ms": 17.6
+    "cached_ms": 16.3
    }
   },
   "books50-common": {
    "ours": {
     "exit": 0,
     "hits": 143004,
-    "open_ms": 5.365999999867199,
+    "open_ms": 5.375200000003133,
     "cold": {
-     "engine_first_ms": 11.752899999919464,
-     "text_ms": 6.552600000304665,
-     "locate_ms": 0.8600999999544001,
-     "first_ms": 19.16560000017853,
-     "rest_ms": 13.578799999777402,
-     "total_ms": 32.74439999995593
+     "engine_first_ms": 10.996900000009191,
+     "text_ms": 2.5001999999858526,
+     "locate_ms": 0.8719000001065069,
+     "first_ms": 14.36900000010155,
+     "rest_ms": 14.922899999987749,
+     "total_ms": 29.2919000000893
     },
     "warm": {
-     "engine_first_ms": 9.66210000024148,
-     "text_ms": 6.098000000292814,
-     "locate_ms": 0.5345999998098705,
-     "first_ms": 16.282800000226416,
-     "rest_ms": 13.025200000356563,
-     "total_ms": 29.880900000080146
+     "engine_first_ms": 8.954099999982645,
+     "text_ms": 1.9777999999632812,
+     "locate_ms": 0.5091000000447821,
+     "first_ms": 11.443200000030629,
+     "rest_ms": 14.650000000074215,
+     "total_ms": 25.911300000075244
     }
    },
    "otz": {
@@ -2316,36 +2376,36 @@
     "hits": 143150,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 30.5,
-     "total_ms": 30.5
+     "first_ms": 25.7,
+     "total_ms": 25.7
     },
     "warm": {
-     "first_ms": 8.7,
-     "total_ms": 8.7
+     "first_ms": 8.6,
+     "total_ms": 8.6
     },
-    "cached_ms": 4.4
+    "cached_ms": 4.1
    }
   },
   "books50-medium": {
    "ours": {
     "exit": 0,
     "hits": 30994,
-    "open_ms": 5.284200000005512,
+    "open_ms": 5.521400000020549,
     "cold": {
-     "engine_first_ms": 7.038500000362546,
-     "text_ms": 8.863499999733904,
-     "locate_ms": 1.137499999913416,
-     "first_ms": 17.039500000009866,
-     "rest_ms": 0.6101000003582158,
-     "total_ms": 17.649600000368082
+     "engine_first_ms": 6.911800000011681,
+     "text_ms": 4.443199999968783,
+     "locate_ms": 1.6303999999536245,
+     "first_ms": 12.985399999934089,
+     "rest_ms": 0.5532999999786625,
+     "total_ms": 13.538699999912751
     },
     "warm": {
-     "engine_first_ms": 4.905600000256527,
-     "text_ms": 7.770599999730621,
-     "locate_ms": 1.0322000002815912,
-     "first_ms": 13.604000000214,
-     "rest_ms": 0.6154999996397237,
-     "total_ms": 14.175600000271515
+     "engine_first_ms": 4.580000000032669,
+     "text_ms": 3.27330000004622,
+     "locate_ms": 1.3517999999521635,
+     "first_ms": 9.345599999960541,
+     "rest_ms": 0.5762000000686385,
+     "total_ms": 9.911699999975099
     }
    },
    "otz": {
@@ -2353,36 +2413,36 @@
     "hits": 31099,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 30.6,
-     "total_ms": 30.6
+     "first_ms": 30.5,
+     "total_ms": 30.5
     },
     "warm": {
-     "first_ms": 12.1,
-     "total_ms": 12.1
+     "first_ms": 12.0,
+     "total_ms": 12.0
     },
-    "cached_ms": 9.7
+    "cached_ms": 10.4
    }
   },
   "books50-rare": {
    "ours": {
     "exit": 0,
     "hits": 42,
-    "open_ms": 5.480899999838584,
+    "open_ms": 5.3857000000334665,
     "cold": {
-     "engine_first_ms": 5.874899999980698,
-     "text_ms": 2.5496000002931396,
-     "locate_ms": 0.6363999996210623,
-     "first_ms": 9.0608999998949,
-     "rest_ms": 0.0009000000318337698,
-     "total_ms": 9.061799999926734
+     "engine_first_ms": 5.7906999999204345,
+     "text_ms": 1.7631000000619679,
+     "locate_ms": 0.5760999999893102,
+     "first_ms": 8.129899999971713,
+     "rest_ms": 0.0006999999868639861,
+     "total_ms": 8.130599999958577
     },
     "warm": {
-     "engine_first_ms": 4.678100000091945,
-     "text_ms": 1.5279999997801497,
-     "locate_ms": 0.3689999998641724,
-     "first_ms": 6.609699999899021,
-     "rest_ms": 0.0006000000212225132,
-     "total_ms": 6.610199999613542
+     "engine_first_ms": 4.029299999956493,
+     "text_ms": 0.840499999981148,
+     "locate_ms": 0.3582000000506014,
+     "first_ms": 5.252100000006976,
+     "rest_ms": 0.0004999999418942025,
+     "total_ms": 5.252499999983229
     }
    },
    "otz": {
@@ -2390,36 +2450,36 @@
     "hits": 42,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 22.8,
-     "total_ms": 22.8
+     "first_ms": 22.9,
+     "total_ms": 22.9
     },
     "warm": {
-     "first_ms": 5.3,
-     "total_ms": 5.3
+     "first_ms": 5.1,
+     "total_ms": 5.1
     },
-    "cached_ms": 3.4
+    "cached_ms": 3.5
    }
   },
   "books1-common": {
    "ours": {
     "exit": 0,
     "hits": 3428,
-    "open_ms": 5.447900000035588,
+    "open_ms": 5.3391999999803375,
     "cold": {
-     "engine_first_ms": 20.63479999969786,
-     "text_ms": 7.595900000069378,
-     "locate_ms": 0.8759000002100947,
-     "first_ms": 29.106599999977334,
-     "rest_ms": 0.07069999992381781,
-     "total_ms": 29.17729999990115
+     "engine_first_ms": 17.98709999991388,
+     "text_ms": 3.0095000000756045,
+     "locate_ms": 0.9797999999818785,
+     "first_ms": 21.976399999971363,
+     "rest_ms": 1.06319999997595,
+     "total_ms": 23.039599999947313
     },
     "warm": {
-     "engine_first_ms": 17.593999999917287,
-     "text_ms": 6.92460000027495,
-     "locate_ms": 0.653000000056636,
-     "first_ms": 25.134499999694526,
-     "rest_ms": 0.07380000033663237,
-     "total_ms": 25.20830000003116
+     "engine_first_ms": 15.588300000104027,
+     "text_ms": 2.3079000000052474,
+     "locate_ms": 0.6683999999950174,
+     "first_ms": 18.63099999991391,
+     "rest_ms": 2.2565000000440705,
+     "total_ms": 20.76440000007551
     }
    },
    "otz": {
@@ -2427,14 +2487,842 @@
     "hits": 3428,
     "open_ms": 4.0,
     "cold": {
-     "first_ms": 24.8,
-     "total_ms": 24.8
+     "first_ms": 25.8,
+     "total_ms": 25.8
     },
     "warm": {
-     "first_ms": 6.1,
-     "total_ms": 6.1
+     "first_ms": 6.7,
+     "total_ms": 6.7
     },
-    "cached_ms": 5.5
+    "cached_ms": 5.7
+   }
+  },
+  "fuzzy1-common-fm": {
+   "ours": {
+    "exit": 0,
+    "hits": 719928,
+    "open_ms": 5.4350000000340515,
+    "cold": {
+     "engine_first_ms": 19.05249999992975,
+     "text_ms": 2.973100000076556,
+     "locate_ms": 0.8508999999321532,
+     "first_ms": 22.87649999993846,
+     "rest_ms": 23.580100000003767,
+     "total_ms": 46.45659999994223
+    },
+    "warm": {
+     "engine_first_ms": 12.434500000040316,
+     "text_ms": 1.6781000000491986,
+     "locate_ms": 0.5189999999402062,
+     "first_ms": 14.576199999964956,
+     "rest_ms": 20.74649999997291,
+     "total_ms": 35.28299999993578
+    }
+   }
+  },
+  "fuzzy1-medium-fm": {
+   "ours": {
+    "exit": 0,
+    "hits": 140823,
+    "open_ms": 5.293499999993401,
+    "cold": {
+     "engine_first_ms": 12.627500000007785,
+     "text_ms": 2.496299999961593,
+     "locate_ms": 0.797600000055354,
+     "first_ms": 15.921400000024732,
+     "rest_ms": 8.446699999922203,
+     "total_ms": 24.368099999946935
+    },
+    "warm": {
+     "engine_first_ms": 7.436800000050425,
+     "text_ms": 1.5045000000100117,
+     "locate_ms": 0.4889000000503074,
+     "first_ms": 9.441700000024866,
+     "rest_ms": 5.707600000050661,
+     "total_ms": 14.992300000017167
+    }
+   }
+  },
+  "fuzzy1-rare-fm": {
+   "ours": {
+    "exit": 0,
+    "hits": 561,
+    "open_ms": 5.370400000060727,
+    "cold": {
+     "engine_first_ms": 9.749700000043049,
+     "text_ms": 6.0777999999572785,
+     "locate_ms": 1.7684000000599553,
+     "first_ms": 17.595900000060283,
+     "rest_ms": 0.0007999999525054591,
+     "total_ms": 17.596700000012788
+    },
+    "warm": {
+     "engine_first_ms": 5.966800000010153,
+     "text_ms": 5.1024000000552405,
+     "locate_ms": 1.5230000000201471,
+     "first_ms": 12.70759999999882,
+     "rest_ms": 0.0006999999868639861,
+     "total_ms": 12.708299999985684
+    }
+   }
+  },
+  "fuzzy2-common-fm": {
+   "ours": {
+    "exit": 0,
+    "hits": 3137149,
+    "open_ms": 5.2831000000423955,
+    "cold": {
+     "engine_first_ms": 156.4515999999685,
+     "text_ms": 2.104899999949339,
+     "locate_ms": 0.9673000000702814,
+     "first_ms": 159.5237999999881,
+     "rest_ms": 90.2358999999251,
+     "total_ms": 249.7596999999132
+    },
+    "warm": {
+     "engine_first_ms": 144.2726999999877,
+     "text_ms": 1.7010000000254877,
+     "locate_ms": 0.6581999999752952,
+     "first_ms": 146.651899999938,
+     "rest_ms": 80.08010000003196,
+     "total_ms": 226.7667999999503
+    }
+   }
+  },
+  "fuzzy2-medium-fm": {
+   "ours": {
+    "exit": 0,
+    "hits": 811626,
+    "open_ms": 5.226599999900827,
+    "cold": {
+     "engine_first_ms": 51.533199999994395,
+     "text_ms": 2.1557999999686217,
+     "locate_ms": 0.8139000000255692,
+     "first_ms": 54.502899999988585,
+     "rest_ms": 25.655599999936385,
+     "total_ms": 80.15849999992497
+    },
+    "warm": {
+     "engine_first_ms": 40.581200000019635,
+     "text_ms": 1.634299999977884,
+     "locate_ms": 0.5432000000382686,
+     "first_ms": 42.76279999999133,
+     "rest_ms": 20.890300000019124,
+     "total_ms": 64.05559999996058
+    }
+   }
+  },
+  "fuzzy2-rare-fm": {
+   "ours": {
+    "exit": 0,
+    "hits": 163637,
+    "open_ms": 5.209700000023076,
+    "cold": {
+     "engine_first_ms": 35.218099999951846,
+     "text_ms": 2.6988000000756074,
+     "locate_ms": 0.8047000000033222,
+     "first_ms": 38.721600000030776,
+     "rest_ms": 8.657900000002883,
+     "total_ms": 47.37950000003366
+    },
+    "warm": {
+     "engine_first_ms": 24.73710000003848,
+     "text_ms": 1.5529000000924498,
+     "locate_ms": 0.4781000000093627,
+     "first_ms": 26.68190000008508,
+     "rest_ms": 6.106499999987136,
+     "total_ms": 32.94499999992695
+    }
+   }
+  },
+  "fuzzy1-common-walk": {
+   "ours": {
+    "exit": 0,
+    "hits": 719928,
+    "open_ms": 5.276500000036322,
+    "cold": {
+     "engine_first_ms": 17.869899999936933,
+     "text_ms": 2.903199999991557,
+     "locate_ms": 0.853000000006432,
+     "first_ms": 21.626099999934922,
+     "rest_ms": 24.030300000049465,
+     "total_ms": 45.65639999998439
+    },
+    "warm": {
+     "engine_first_ms": 12.988899999982095,
+     "text_ms": 1.7689000000018495,
+     "locate_ms": 0.5050000000892396,
+     "first_ms": 15.159600000060891,
+     "rest_ms": 19.789899999977933,
+     "total_ms": 35.0240999999869
+    }
+   }
+  },
+  "fuzzy1-medium-walk": {
+   "ours": {
+    "exit": 0,
+    "hits": 140823,
+    "open_ms": 5.166400000007343,
+    "cold": {
+     "engine_first_ms": 14.555500000028587,
+     "text_ms": 2.5756999999657637,
+     "locate_ms": 0.7808000000295579,
+     "first_ms": 17.91200000002391,
+     "rest_ms": 8.572799999910785,
+     "total_ms": 26.484799999934694
+    },
+    "warm": {
+     "engine_first_ms": 13.195799999948576,
+     "text_ms": 1.5601000000060594,
+     "locate_ms": 0.4953999999770531,
+     "first_ms": 15.23259999999027,
+     "rest_ms": 6.367899999986548,
+     "total_ms": 28.519100000039543
+    }
+   }
+  },
+  "fuzzy1-rare-walk": {
+   "ours": {
+    "exit": 0,
+    "hits": 561,
+    "open_ms": 5.842499999971551,
+    "cold": {
+     "engine_first_ms": 14.272399999981644,
+     "text_ms": 6.224399999950947,
+     "locate_ms": 1.782000000048356,
+     "first_ms": 22.278799999980947,
+     "rest_ms": 0.0011999999287581886,
+     "total_ms": 22.279999999909705
+    },
+    "warm": {
+     "engine_first_ms": 9.624700000017583,
+     "text_ms": 5.370899999888934,
+     "locate_ms": 1.4984000000595188,
+     "first_ms": 16.642299999944044,
+     "rest_ms": 0.0006999999868639861,
+     "total_ms": 16.64329999994152
+    }
+   }
+  },
+  "fuzzy2-common-walk": {
+   "ours": {
+    "exit": 0,
+    "hits": 3137149,
+    "open_ms": 5.32080000004953,
+    "cold": {
+     "engine_first_ms": 193.23659999997744,
+     "text_ms": 2.1629000000302767,
+     "locate_ms": 0.9044999999332504,
+     "first_ms": 196.30399999994097,
+     "rest_ms": 86.62100000003647,
+     "total_ms": 282.92499999997744
+    },
+    "warm": {
+     "engine_first_ms": 168.41329999999743,
+     "text_ms": 1.6693999999688458,
+     "locate_ms": 0.5969000000050073,
+     "first_ms": 170.82679999998618,
+     "rest_ms": 78.3797000000277,
+     "total_ms": 250.49569999998766
+    }
+   }
+  },
+  "fuzzy2-medium-walk": {
+   "ours": {
+    "exit": 0,
+    "hits": 811626,
+    "open_ms": 5.18699999997807,
+    "cold": {
+     "engine_first_ms": 87.17960000001312,
+     "text_ms": 2.2099000000253,
+     "locate_ms": 0.7902999999487292,
+     "first_ms": 90.17979999998715,
+     "rest_ms": 26.113799999961884,
+     "total_ms": 116.29359999994904
+    },
+    "warm": {
+     "engine_first_ms": 74.30160000001251,
+     "text_ms": 1.422000000047774,
+     "locate_ms": 0.7088999999496082,
+     "first_ms": 76.54379999996763,
+     "rest_ms": 21.069499999953223,
+     "total_ms": 97.57539999998244
+    }
+   }
+  },
+  "fuzzy2-rare-walk": {
+   "ours": {
+    "exit": 0,
+    "hits": 163637,
+    "open_ms": 5.211400000007416,
+    "cold": {
+     "engine_first_ms": 65.7495000000381,
+     "text_ms": 2.674599999977545,
+     "locate_ms": 0.7934999999861247,
+     "first_ms": 69.21760000000177,
+     "rest_ms": 9.373900000014146,
+     "total_ms": 78.59150000001591
+    },
+    "warm": {
+     "engine_first_ms": 58.18859999999404,
+     "text_ms": 1.5981000000238055,
+     "locate_ms": 0.47580000000380096,
+     "first_ms": 60.262400000056005,
+     "rest_ms": 6.135500000027605,
+     "total_ms": 66.21500000005653
+    }
+   }
+  },
+  "phrase-common-legacy": {
+   "ours": {
+    "exit": 0,
+    "hits": 67751,
+    "open_ms": 5.934600000045975,
+    "cold": {
+     "engine_first_ms": 23.110099999939848,
+     "text_ms": 4.550900000026559,
+     "locate_ms": 1.9757000000026892,
+     "first_ms": 29.636699999969096,
+     "rest_ms": 181.21159999998326,
+     "total_ms": 210.84829999995236
+    },
+    "warm": {
+     "engine_first_ms": 18.8125999999329,
+     "text_ms": 3.7692999999308086,
+     "locate_ms": 1.822299999957977,
+     "first_ms": 24.87359999997807,
+     "rest_ms": 174.67790000000605,
+     "total_ms": 199.70969999997124
+    }
+   }
+  },
+  "phrase-medium-legacy": {
+   "ours": {
+    "exit": 0,
+    "hits": 5083,
+    "open_ms": 5.199199999992743,
+    "cold": {
+     "engine_first_ms": 18.760000000042965,
+     "text_ms": 8.191199999942,
+     "locate_ms": 1.9947000000684056,
+     "first_ms": 28.94590000005337,
+     "rest_ms": 15.11649999997644,
+     "total_ms": 44.06240000002981
+    },
+    "warm": {
+     "engine_first_ms": 15.192700000056902,
+     "text_ms": 5.930499999976746,
+     "locate_ms": 2.596100000005208,
+     "first_ms": 23.831000000086533,
+     "rest_ms": 12.633700000037607,
+     "total_ms": 36.10439999999926
+    }
+   }
+  },
+  "phrase-rare-legacy": {
+   "ours": {
+    "exit": 0,
+    "hits": 65,
+    "open_ms": 5.399300000021867,
+    "cold": {
+     "engine_first_ms": 16.208300000016607,
+     "text_ms": 2.582200000006196,
+     "locate_ms": 0.694699999939985,
+     "first_ms": 19.485199999962788,
+     "rest_ms": 0.0005000000555810402,
+     "total_ms": 19.48570000001837
+    },
+    "warm": {
+     "engine_first_ms": 12.902199999984987,
+     "text_ms": 1.5131000000110362,
+     "locate_ms": 0.6127999999989697,
+     "first_ms": 15.197999999941203,
+     "rest_ms": 0.0006000000212225132,
+     "total_ms": 15.198599999962425
+    }
+   }
+  },
+  "dist-ordered-common-legacy": {
+   "ours": {
+    "exit": 0,
+    "hits": 80651,
+    "open_ms": 5.232200000023113,
+    "cold": {
+     "engine_first_ms": 23.48210000002382,
+     "text_ms": 4.6261999999615,
+     "locate_ms": 1.6808999999966545,
+     "first_ms": 29.789199999981975,
+     "rest_ms": 181.74010000007002,
+     "total_ms": 211.529300000052
+    },
+    "warm": {
+     "engine_first_ms": 18.96360000000641,
+     "text_ms": 3.6066000000118947,
+     "locate_ms": 1.5997000000425032,
+     "first_ms": 24.196200000005774,
+     "rest_ms": 176.17599999994127,
+     "total_ms": 199.78279999997994
+    }
+   }
+  },
+  "dist-ordered-medium-legacy": {
+   "ours": {
+    "exit": 0,
+    "hits": 10874,
+    "open_ms": 5.474700000036137,
+    "cold": {
+     "engine_first_ms": 16.812299999969582,
+     "text_ms": 4.81969999998455,
+     "locate_ms": 1.377200000092671,
+     "first_ms": 23.009200000046803,
+     "rest_ms": 21.43609999995988,
+     "total_ms": 44.44530000000668
+    },
+    "warm": {
+     "engine_first_ms": 13.517799999931412,
+     "text_ms": 4.22040000000834,
+     "locate_ms": 1.8218999999817242,
+     "first_ms": 19.64799999996103,
+     "rest_ms": 17.358000000058382,
+     "total_ms": 36.267899999984365
+    }
+   }
+  },
+  "dist-ordered-rare-legacy": {
+   "ours": {
+    "exit": 0,
+    "hits": 66,
+    "open_ms": 5.3219999999782885,
+    "cold": {
+     "engine_first_ms": 16.706900000031055,
+     "text_ms": 2.5544000000081724,
+     "locate_ms": 0.6733000000167522,
+     "first_ms": 19.93460000005598,
+     "rest_ms": 0.0006999999868639861,
+     "total_ms": 19.935300000042844
+    },
+    "warm": {
+     "engine_first_ms": 13.797599999975318,
+     "text_ms": 1.572499999952015,
+     "locate_ms": 0.6223999999974694,
+     "first_ms": 16.026600000031976,
+     "rest_ms": 0.0006999999868639861,
+     "total_ms": 16.02730000001884
+    }
+   }
+  },
+  "dist-any-common-legacy": {
+   "ours": {
+    "exit": 0,
+    "hits": 95498,
+    "open_ms": 5.355800000074851,
+    "cold": {
+     "engine_first_ms": 21.83510000008937,
+     "text_ms": 4.125100000010207,
+     "locate_ms": 1.49629999998524,
+     "first_ms": 27.456500000084816,
+     "rest_ms": 228.05089999997108,
+     "total_ms": 255.5074000000559
+    },
+    "warm": {
+     "engine_first_ms": 17.729400000007445,
+     "text_ms": 3.2426000000214117,
+     "locate_ms": 1.3971000000765343,
+     "first_ms": 22.7605999999696,
+     "rest_ms": 219.53240000004826,
+     "total_ms": 241.9900999999527
+    }
+   }
+  },
+  "dist-any-medium-legacy": {
+   "ours": {
+    "exit": 0,
+    "hits": 13229,
+    "open_ms": 5.5684999999812135,
+    "cold": {
+     "engine_first_ms": 17.088000000057946,
+     "text_ms": 4.810000000020409,
+     "locate_ms": 1.964299999940522,
+     "first_ms": 23.862300000018877,
+     "rest_ms": 29.091800000060175,
+     "total_ms": 52.95410000007905
+    },
+    "warm": {
+     "engine_first_ms": 13.449199999968187,
+     "text_ms": 4.20140000005631,
+     "locate_ms": 1.8883999999843581,
+     "first_ms": 19.469400000048154,
+     "rest_ms": 21.64530000004561,
+     "total_ms": 40.97269999999753
+    }
+   }
+  },
+  "dist-any-rare-legacy": {
+   "ours": {
+    "exit": 0,
+    "hits": 67,
+    "open_ms": 5.547900000010486,
+    "cold": {
+     "engine_first_ms": 17.598399999997127,
+     "text_ms": 2.60409999998501,
+     "locate_ms": 0.6948999999849548,
+     "first_ms": 20.897399999967092,
+     "rest_ms": 0.0007000001005508238,
+     "total_ms": 20.898100000067643
+    },
+    "warm": {
+     "engine_first_ms": 13.785500000039974,
+     "text_ms": 1.5849000000116575,
+     "locate_ms": 0.6541000000197528,
+     "first_ms": 16.01909999999407,
+     "rest_ms": 0.0005999999075356754,
+     "total_ms": 16.01970000001529
+    }
+   }
+  },
+  "cross-line-common-legacy": {
+   "ours": {
+    "exit": 0,
+    "hits": 67751,
+    "open_ms": 5.355599999916194,
+    "cold": {
+     "engine_first_ms": 23.583099999996193,
+     "text_ms": 4.712300000051073,
+     "locate_ms": 1.8605000000206928,
+     "first_ms": 30.15590000006796,
+     "rest_ms": 185.95570000002226,
+     "total_ms": 216.11160000009022
+    },
+    "warm": {
+     "engine_first_ms": 19.67530000001716,
+     "text_ms": 3.904200000079072,
+     "locate_ms": 1.8351999999595137,
+     "first_ms": 25.462500000003274,
+     "rest_ms": 178.58730000000378,
+     "total_ms": 204.00440000003073
+    }
+   }
+  },
+  "cross-line-medium-legacy": {
+   "ours": {
+    "exit": 0,
+    "hits": 5083,
+    "open_ms": 5.573200000071665,
+    "cold": {
+     "engine_first_ms": 20.334000000048036,
+     "text_ms": 7.099399999901834,
+     "locate_ms": 2.2107000000914923,
+     "first_ms": 29.644100000041362,
+     "rest_ms": 16.068499999960295,
+     "total_ms": 45.71260000000166
+    },
+    "warm": {
+     "engine_first_ms": 16.044999999962783,
+     "text_ms": 6.342300000028445,
+     "locate_ms": 2.549299999941468,
+     "first_ms": 24.978899999950954,
+     "rest_ms": 13.174300000059702,
+     "total_ms": 38.153200000010656
+    }
+   }
+  },
+  "cross-line-rare-legacy": {
+   "ours": {
+    "exit": 0,
+    "hits": 65,
+    "open_ms": 5.642899999998008,
+    "cold": {
+     "engine_first_ms": 16.872599999942395,
+     "text_ms": 2.58880000001227,
+     "locate_ms": 0.7281000000602944,
+     "first_ms": 20.18950000001496,
+     "rest_ms": 0.0006999999868639861,
+     "total_ms": 20.190200000001823
+    },
+    "warm": {
+     "engine_first_ms": 13.812400000006164,
+     "text_ms": 1.608799999985422,
+     "locate_ms": 0.6154999999807842,
+     "first_ms": 16.04500000007647,
+     "rest_ms": 0.0006000000212225132,
+     "total_ms": 16.045700000063334
+    }
+   }
+  },
+  "phrase-common-phrase": {
+   "ours": {
+    "exit": 0,
+    "hits": 67751,
+    "open_ms": 5.810999999994237,
+    "cold": {
+     "engine_first_ms": 26.77440000002207,
+     "text_ms": 5.988600000023325,
+     "locate_ms": 2.1050999999943087,
+     "first_ms": 34.8681000000397,
+     "rest_ms": 262.004999999931,
+     "total_ms": 296.8730999999707
+    },
+    "warm": {
+     "engine_first_ms": 22.17479999990246,
+     "text_ms": 5.304099999989376,
+     "locate_ms": 1.4671999999791296,
+     "first_ms": 28.259000000048218,
+     "rest_ms": 253.68330000003425,
+     "total_ms": 281.0082999999395
+    }
+   }
+  },
+  "phrase-medium-phrase": {
+   "ours": {
+    "exit": 0,
+    "hits": 5083,
+    "open_ms": 5.195200000002842,
+    "cold": {
+     "engine_first_ms": 20.946699999967677,
+     "text_ms": 6.966500000089582,
+     "locate_ms": 2.333999999905245,
+     "first_ms": 30.247199999962504,
+     "rest_ms": 34.56950000008874,
+     "total_ms": 64.81670000005124
+    },
+    "warm": {
+     "engine_first_ms": 18.129199999975754,
+     "text_ms": 6.842799999958515,
+     "locate_ms": 2.1973000000343745,
+     "first_ms": 26.564699999994446,
+     "rest_ms": 33.17630000003646,
+     "total_ms": 61.435899999992216
+    }
+   }
+  },
+  "phrase-rare-phrase": {
+   "ours": {
+    "exit": 0,
+    "hits": 65,
+    "open_ms": 5.171800000084659,
+    "cold": {
+     "engine_first_ms": 14.753000000041538,
+     "text_ms": 2.3433000000068205,
+     "locate_ms": 0.7987999999841122,
+     "first_ms": 17.89510000003247,
+     "rest_ms": 0.0006999999868639861,
+     "total_ms": 17.895800000019335
+    },
+    "warm": {
+     "engine_first_ms": 12.089400000036221,
+     "text_ms": 1.4310000000250511,
+     "locate_ms": 0.62680000007731,
+     "first_ms": 14.129700000012235,
+     "rest_ms": 0.0004999999418942025,
+     "total_ms": 14.130300000033458
+    }
+   }
+  },
+  "dist-ordered-common-phrase": {
+   "ours": {
+    "exit": 0,
+    "hits": 80651,
+    "open_ms": 5.230399999959445,
+    "cold": {
+     "engine_first_ms": 24.43879999998444,
+     "text_ms": 4.3922999999495005,
+     "locate_ms": 1.9350000000031287,
+     "first_ms": 30.76609999993707,
+     "rest_ms": 284.27940000005947,
+     "total_ms": 315.04549999999654
+    },
+    "warm": {
+     "engine_first_ms": 22.34170000008362,
+     "text_ms": 4.902199999946788,
+     "locate_ms": 1.6693999999688458,
+     "first_ms": 28.939300000047297,
+     "rest_ms": 280.4054000000633,
+     "total_ms": 329.73549999996976
+    }
+   }
+  },
+  "dist-ordered-medium-phrase": {
+   "ours": {
+    "exit": 0,
+    "hits": 10874,
+    "open_ms": 5.183699999975033,
+    "cold": {
+     "engine_first_ms": 19.847299999923962,
+     "text_ms": 6.546300000081828,
+     "locate_ms": 1.9941999998991378,
+     "first_ms": 28.387799999904928,
+     "rest_ms": 41.585200000099576,
+     "total_ms": 69.9730000000045
+    },
+    "warm": {
+     "engine_first_ms": 14.736699999957636,
+     "text_ms": 4.5898000000761385,
+     "locate_ms": 1.3244000000440792,
+     "first_ms": 20.752199999947152,
+     "rest_ms": 41.03069999996478,
+     "total_ms": 61.178799999993316
+    }
+   }
+  },
+  "dist-ordered-rare-phrase": {
+   "ours": {
+    "exit": 0,
+    "hits": 66,
+    "open_ms": 5.187000000091757,
+    "cold": {
+     "engine_first_ms": 14.79699999993045,
+     "text_ms": 2.450500000009015,
+     "locate_ms": 0.7684000000836022,
+     "first_ms": 18.015900000023066,
+     "rest_ms": 0.0006999999868639861,
+     "total_ms": 18.01660000000993
+    },
+    "warm": {
+     "engine_first_ms": 11.625600000002123,
+     "text_ms": 1.427899999953297,
+     "locate_ms": 0.6266999999979816,
+     "first_ms": 13.711699999930715,
+     "rest_ms": 0.0004999999418942025,
+     "total_ms": 13.712199999986296
+    }
+   }
+  },
+  "dist-any-common-phrase": {
+   "ours": {
+    "exit": 0,
+    "hits": 95498,
+    "open_ms": 5.106099999920843,
+    "cold": {
+     "engine_first_ms": 22.008000000028005,
+     "text_ms": 4.106200000023819,
+     "locate_ms": 1.6170000000101936,
+     "first_ms": 27.731200000062017,
+     "rest_ms": 283.0966999999873,
+     "total_ms": 310.82790000004934
+    },
+    "warm": {
+     "engine_first_ms": 19.468300000085037,
+     "text_ms": 3.3870999999408014,
+     "locate_ms": 1.2487000000191983,
+     "first_ms": 24.245000000064465,
+     "rest_ms": 289.6372999999812,
+     "total_ms": 313.8823000000457
+    }
+   }
+  },
+  "dist-any-medium-phrase": {
+   "ours": {
+    "exit": 0,
+    "hits": 13229,
+    "open_ms": 5.43840000000273,
+    "cold": {
+     "engine_first_ms": 17.546400000014728,
+     "text_ms": 4.816500000060842,
+     "locate_ms": 1.8747999999959575,
+     "first_ms": 24.237700000071527,
+     "rest_ms": 46.2332999999262,
+     "total_ms": 70.47099999999773
+    },
+    "warm": {
+     "engine_first_ms": 14.45139999998446,
+     "text_ms": 4.203899999993155,
+     "locate_ms": 1.3342000000875487,
+     "first_ms": 20.04060000001573,
+     "rest_ms": 43.378599999982725,
+     "total_ms": 62.89379999998346
+    }
+   }
+  },
+  "dist-any-rare-phrase": {
+   "ours": {
+    "exit": 0,
+    "hits": 67,
+    "open_ms": 5.292100000019673,
+    "cold": {
+     "engine_first_ms": 15.264499999943837,
+     "text_ms": 2.525300000002062,
+     "locate_ms": 0.8774000000357773,
+     "first_ms": 18.667199999981676,
+     "rest_ms": 0.0006000000212225132,
+     "total_ms": 18.6678000000029
+    },
+    "warm": {
+     "engine_first_ms": 12.352700000064942,
+     "text_ms": 1.5331999999261825,
+     "locate_ms": 0.6472000000030675,
+     "first_ms": 14.551600000004328,
+     "rest_ms": 0.0004999999418942025,
+     "total_ms": 14.552000000094267
+    }
+   }
+  },
+  "cross-line-common-phrase": {
+   "ours": {
+    "exit": 0,
+    "hits": 67751,
+    "open_ms": 5.221600000027138,
+    "cold": {
+     "engine_first_ms": 24.996699999974226,
+     "text_ms": 4.770099999973354,
+     "locate_ms": 2.021700000000237,
+     "first_ms": 31.788499999947817,
+     "rest_ms": 260.16740000000027,
+     "total_ms": 291.9558999999481
+    },
+    "warm": {
+     "engine_first_ms": 21.85670000005757,
+     "text_ms": 4.073000000062166,
+     "locate_ms": 1.4540000000806685,
+     "first_ms": 27.36769999989974,
+     "rest_ms": 249.45150000007743,
+     "total_ms": 276.8191999999772
+    }
+   }
+  },
+  "cross-line-medium-phrase": {
+   "ours": {
+    "exit": 0,
+    "hits": 5083,
+    "open_ms": 5.093699999974888,
+    "cold": {
+     "engine_first_ms": 21.039599999994607,
+     "text_ms": 6.8832000000611515,
+     "locate_ms": 2.220999999963169,
+     "first_ms": 30.143800000018928,
+     "rest_ms": 35.159799999973984,
+     "total_ms": 65.30359999999291
+    },
+    "warm": {
+     "engine_first_ms": 18.297899999993206,
+     "text_ms": 7.515699999999015,
+     "locate_ms": 1.6773999999486477,
+     "first_ms": 27.164200000015626,
+     "rest_ms": 33.1876000000193,
+     "total_ms": 60.42150000007496
+    }
+   }
+  },
+  "cross-line-rare-phrase": {
+   "ours": {
+    "exit": 0,
+    "hits": 65,
+    "open_ms": 5.204599999956372,
+    "cold": {
+     "engine_first_ms": 14.803300000039599,
+     "text_ms": 2.450499999895328,
+     "locate_ms": 0.7822000000032858,
+     "first_ms": 18.035999999938213,
+     "rest_ms": 0.0007000001005508238,
+     "total_ms": 18.036700000038763
+    },
+    "warm": {
+     "engine_first_ms": 11.94199999997636,
+     "text_ms": 1.4869999999973516,
+     "locate_ms": 0.6448999999975058,
+     "first_ms": 14.103999999974803,
+     "rest_ms": 0.0004999999418942025,
+     "total_ms": 14.104400000064743
+    }
    }
   }
  }

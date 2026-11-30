@@ -2188,8 +2188,8 @@ mod tests {
         assert_eq!(passing(&index, &o, &texts), vec![(2, false)]);
     }
 
-    /// The chained cross-line pass (default) equals the legacy pass
-    /// (`SEFORIM_CROSS_LINE=legacy`): hits, next line ids, windows and counts,
+    /// The chained cross-line pass (`SEFORIM_CROSS_LINE=chained`) equals the
+    /// default bitmap pass: hits, next line ids, windows and counts,
     /// over an enumerated fixture (phrases, ordered / any-order distances,
     /// proximity, words anywhere, partial matching, a negative, a book filter,
     /// resume, no-cross lines, edge enumerators, a deleted line) on both
@@ -2262,7 +2262,7 @@ mod tests {
                 w.commit(None).unwrap();
                 for (n, o) in requests.iter().enumerate() {
                     let run = |legacy: bool| {
-                        index.test_only_legacy_cross.store(legacy, std::sync::atomic::Ordering::Relaxed);
+                        index.test_only_chained_cross.store(!legacy, std::sync::atomic::Ordering::Relaxed);
                         let mut r = index.search_options(o).unwrap();
                         let hits = r.hits.clone();
                         let windows: Vec<String> = hits
@@ -2280,7 +2280,7 @@ mod tests {
                     };
                     let legacy = run(true);
                     let chained = run(false);
-                    index.test_only_legacy_cross.store(false, std::sync::atomic::Ordering::Relaxed);
+                    index.test_only_chained_cross.store(false, std::sync::atomic::Ordering::Relaxed);
                     assert_eq!(chained, legacy, "positions={positions} segments={parts} request {n}");
                 }
             }

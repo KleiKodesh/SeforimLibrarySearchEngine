@@ -1921,7 +1921,9 @@ fn fuzzy_through_fm(distance: u8) -> bool {
         Ok("walk") => Some(false),
         _ => None,
     });
-    let _ = distance; // the default per distance follows the A/B run
+    // FM by default for every distance: typespeed run 46339044079 measured it faster than
+    // the walk on fuzzy 1 and 2, common / medium / rare (e.g. distance 2 medium 43 vs 77 ms)
+    let _ = distance;
     forced.unwrap_or(true)
 }
 

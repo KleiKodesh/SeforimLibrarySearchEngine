@@ -58,7 +58,9 @@ pub struct DocLine {
     /// The host's locator of the line (e.g. a 1-based PDF page).
     #[serde(default)]
     pub locator: u64,
-    /// Same-section scope, as [`crate::LineDoc::section_id`].
+    /// The host's section of the line (a PDF page, Otzaria's page sections):
+    /// a new section starts wherever it changes, besides Otzaria's heading
+    /// rule (see `index::SectionTracker`).
     #[serde(default)]
     pub section_id: Option<u64>,
     /// As [`crate::LineDoc::no_cross`].
@@ -227,7 +229,7 @@ mod tests {
         let mut w = index.writer(50_000_000, 1).unwrap();
         for (i, t) in ["alpha beta", "gamma alpha", "delta"].iter().enumerate() {
             let i = i as u64;
-            w.add(&LineDoc { line_id: 10 + i, position: i, book_id: 1, text: (*t).into(), section_id: None, no_cross: false }).unwrap();
+            w.add(&LineDoc { line_id: 10 + i, position: i, book_id: 1, text: (*t).into(), section_of: None, no_cross: false }).unwrap();
         }
         w.commit(Some("lib")).unwrap();
         index
@@ -244,7 +246,7 @@ mod tests {
         let user = Arc::new(LineIndex::create_user(d2.path(), IndexOptions::default()).unwrap());
         {
             let mut w = user.writer(50_000_000, 1).unwrap();
-            assert!(w.add(&LineDoc { line_id: USER_ID_BASE, position: 0, book_id: 1, text: "x".into(), section_id: None, no_cross: false }).is_err());
+            assert!(w.add(&LineDoc { line_id: USER_ID_BASE, position: 0, book_id: 1, text: "x".into(), section_of: None, no_cross: false }).is_err());
             let a = w.put_document("c:/a.pdf", "s1", &lines(&[("alpha one", 1), ("two", 1), ("alpha three", 2)])).unwrap();
             let b = w.put_document("c:/b.txt", "s2", &lines(&[("beta alpha", 0)])).unwrap();
             assert_eq!((a, b), (USER_ID_BASE, USER_ID_BASE + 1));

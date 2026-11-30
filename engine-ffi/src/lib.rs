@@ -15,7 +15,7 @@
 //!   `ptr + out_len`, freed with `se_bytes_free`: an embedded NUL survives.
 //!   JSON results cannot hold a raw NUL (JSON escapes it), so they stay
 //!   null-terminated; an error message's NUL reads as a space.
-//! - Ids (`line_id`, `position`, `book_id`, `section_id`) are u64 in the ABI
+//! - Ids (`line_id`, `position`, `book_id`, `section_of`) are u64 in the ABI
 //!   but their domain is 0..=i64::MAX (SQLite rowids; C# `long`, Dart
 //!   `int`): a larger value is rejected with an error at ingest. u64::MAX
 //!   is reserved as "none" in outputs (`se_search_copy_next_lines`).
@@ -94,7 +94,7 @@ pub extern "C" fn se_version() -> *const c_char {
 /// value they were built for (`NativeAbi.Expected` / `seforimAbiVersion`) and
 /// refuse to load a library with another value. `tools/release/check_sync.py`
 /// fails CI when the three disagree.
-pub const SE_ABI_VERSION: u32 = 35; // 35: Otzaria-compat option `otzaria_compat` of se_semantic_search / se_hybrid_open options (default off; re-check of column hits, search plans, line hash uses, moved windows), result fields `unverified` / `stale`, hit field `stale`, hybrid meta `unverified`, se_vectors_library_changed; 34: host rows' notes (se_vectors_add_rows / se_hybrid_add_rows) carry `row` (index in the call) and `line_index` = the database lineIndex; the resolver reads a line from its whole book's rows (Otzaria's whole-book read); 33: se_index_line_hashes (index columns `line_hash` per line and `text_hash` per book, Otzaria's lineHash / textHash; identical-text grouping from the index); 32: lazy semantic resolver like Otzaria (issue #18): index column `chunk_key` (se_writer_book_chunk_keys at build and per-book update), se_vectors_add_rows / se_hybrid_add_rows (`need_rows` of se_semantic_search / se_hybrid_page / se_hybrid_window), se_vectors_map_book / se_vectors_map_book_rows / se_vectors_set_mapping removed, info `books_mapped` = set books the index holds; 31: se_vectors_coverage_add_book_rows (a coverage book from its raw rows + notes, Otzaria semantic_coverage), se_passage_window_texts (a semantic hit's embedded window text, Otzaria embedded_window_texts), se_vectors_book_lines (a book's lines and heading-count sections as Otzaria indexes them), live keys for compaction (se_live_keys_open / _add_book_rows / _free, se_vectors_compact takes `live`: Otzaria's live_library_version re-anchoring), issue #18; 30: search word option `fuzzy_distance` (0..=2, 0 = Otzaria's distance-0 fuzzy word), hybrid `fuzzy_max_distance` 0 accepted (Otzaria's smart search; several words on an index without positions: the adjacency boost from the line texts); 29: hybrid session options `retrieval`, `lexical_mode`, `fuzzy_max_distance`, `match_nikud`, `match_teamim`; page fields `lexical_truncated`, `total_count`, `counts_are_exact`, `requested_mode`, `executed_mode`, `semantic_available`, `fallback_reason`, `fallback_kind`, `candidate_window_truncated`, `stale_dropped`; hit fields `matched_window`, `section_id`; no vector set = Otzaria's lexical fallback; se_hybrid_window (otzaria_search_engine 7.2.0 search_semantic port, issue #18); 28: se_vectors_coverage_add_book requires one section per line, a passage target's missing section means no context window (Otzaria context_window); 27: semantic passage highlights (se_passage_plan, se_passage_mark), vector set directory info and coverage (se_vectors_dir_info, se_vectors_coverage_open / _add_book / _result / _free; vector install error kind `missing`), otzaria_search_engine 7.2.0 port (issue #18); 26: search request fuzzy group field `exact_quotes` (default off: Otzaria's quote-transparent fuzzy rule); 25: se_search_group_terms, index highlight matchers (se_matcher_open kinds index_highlight / index_fuzzy / index_smart, se_text_helper ops fuzzy_index_highlight_tokens / smart_index_highlight_words); 24: Otzaria's text / query helpers (se_text_helper, se_matcher_open / _find / _free, se_book_content_fingerprint, otzaria_search_engine 7.2.0 port); 23: se_vectors_compact (vector set compaction, Otzaria sidecar port, issue #18); 22: se_hybrid_open options `ranking` (Otzaria's RankingProfile) and `foundational_books` replace `fusion` / the penalties (issue #18); 21: Otzaria's hybrid search session (se_hybrid_open, se_hybrid_page, se_hybrid_add_texts, se_hybrid_close; se_search_fuse_semantic removed, issue #18); 20: se_vectors_install report `needs_compaction` (Otzaria sidecar compaction policy, issue #18); 19: user index (se_user_index_create / _open / _handle / _close, se_index_attach_user, se_writer_put_document, se_writer_delete_documents, se_index_documents, se_index_line_sources, se_index_line_texts, se_user_id_base), search option `sources`, info `user_index` (issue #44); 18: se_oxv_verify and se_vectors_install take a cancel token, se_vectors_install the query model's model.json (issue #18); 17: se_oxv_verify, se_vectors_install (vector set install, Otzaria sidecar port, issue #18); 16: se_vectors_map_book_rows (Otzaria's text check + newline-row split, issue #18); 15: semantic search like Otzaria over its own vector set (se_vectors_open, se_vectors_close, se_vectors_map_book, se_vectors_set_mapping; se_vectors_info / se_semantic_search JSON changed; se_vectors_update and se_vectors_import_oxv removed, issue #18); 14: search options `position_ranges`, `decline_over_cap`, `substring`, info `declined` (issue G-K1); 13: Otzaria vector import (se_oxv_expand, se_oxv_info, se_vectors_import_oxv), several vectors (chunks) per line (se_vectors_update `chunks`, hit `chunk`, info `vectors`, option `chunk_penalty`, issue #18); 12: se_index_release_memory (issue #40); 11: semantic search (se_vectors_update, se_vectors_info, se_semantic_search, se_search_fuse_semantic)
+pub const SE_ABI_VERSION: u32 = 36; // 36: se_writer_add_line / SeLineRecord field `section_id` becomes `section_of` (flag 2 `SE_LINE_HAS_SECTION_OF`: the line whose section a footnote line takes); the engine computes each line's section by Otzaria's rule (a new section at each heading line), hosts no longer feed TOC entries; 35: Otzaria-compat option `otzaria_compat` of se_semantic_search / se_hybrid_open options (default off; re-check of column hits, search plans, line hash uses, moved windows), result fields `unverified` / `stale`, hit field `stale`, hybrid meta `unverified`, se_vectors_library_changed; 34: host rows' notes (se_vectors_add_rows / se_hybrid_add_rows) carry `row` (index in the call) and `line_index` = the database lineIndex; the resolver reads a line from its whole book's rows (Otzaria's whole-book read); 33: se_index_line_hashes (index columns `line_hash` per line and `text_hash` per book, Otzaria's lineHash / textHash; identical-text grouping from the index); 32: lazy semantic resolver like Otzaria (issue #18): index column `chunk_key` (se_writer_book_chunk_keys at build and per-book update), se_vectors_add_rows / se_hybrid_add_rows (`need_rows` of se_semantic_search / se_hybrid_page / se_hybrid_window), se_vectors_map_book / se_vectors_map_book_rows / se_vectors_set_mapping removed, info `books_mapped` = set books the index holds; 31: se_vectors_coverage_add_book_rows (a coverage book from its raw rows + notes, Otzaria semantic_coverage), se_passage_window_texts (a semantic hit's embedded window text, Otzaria embedded_window_texts), se_vectors_book_lines (a book's lines and heading-count sections as Otzaria indexes them), live keys for compaction (se_live_keys_open / _add_book_rows / _free, se_vectors_compact takes `live`: Otzaria's live_library_version re-anchoring), issue #18; 30: search word option `fuzzy_distance` (0..=2, 0 = Otzaria's distance-0 fuzzy word), hybrid `fuzzy_max_distance` 0 accepted (Otzaria's smart search; several words on an index without positions: the adjacency boost from the line texts); 29: hybrid session options `retrieval`, `lexical_mode`, `fuzzy_max_distance`, `match_nikud`, `match_teamim`; page fields `lexical_truncated`, `total_count`, `counts_are_exact`, `requested_mode`, `executed_mode`, `semantic_available`, `fallback_reason`, `fallback_kind`, `candidate_window_truncated`, `stale_dropped`; hit fields `matched_window`, `section_id`; no vector set = Otzaria's lexical fallback; se_hybrid_window (otzaria_search_engine 7.2.0 search_semantic port, issue #18); 28: se_vectors_coverage_add_book requires one section per line, a passage target's missing section means no context window (Otzaria context_window); 27: semantic passage highlights (se_passage_plan, se_passage_mark), vector set directory info and coverage (se_vectors_dir_info, se_vectors_coverage_open / _add_book / _result / _free; vector install error kind `missing`), otzaria_search_engine 7.2.0 port (issue #18); 26: search request fuzzy group field `exact_quotes` (default off: Otzaria's quote-transparent fuzzy rule); 25: se_search_group_terms, index highlight matchers (se_matcher_open kinds index_highlight / index_fuzzy / index_smart, se_text_helper ops fuzzy_index_highlight_tokens / smart_index_highlight_words); 24: Otzaria's text / query helpers (se_text_helper, se_matcher_open / _find / _free, se_book_content_fingerprint, otzaria_search_engine 7.2.0 port); 23: se_vectors_compact (vector set compaction, Otzaria sidecar port, issue #18); 22: se_hybrid_open options `ranking` (Otzaria's RankingProfile) and `foundational_books` replace `fusion` / the penalties (issue #18); 21: Otzaria's hybrid search session (se_hybrid_open, se_hybrid_page, se_hybrid_add_texts, se_hybrid_close; se_search_fuse_semantic removed, issue #18); 20: se_vectors_install report `needs_compaction` (Otzaria sidecar compaction policy, issue #18); 19: user index (se_user_index_create / _open / _handle / _close, se_index_attach_user, se_writer_put_document, se_writer_delete_documents, se_index_documents, se_index_line_sources, se_index_line_texts, se_user_id_base), search option `sources`, info `user_index` (issue #44); 18: se_oxv_verify and se_vectors_install take a cancel token, se_vectors_install the query model's model.json (issue #18); 17: se_oxv_verify, se_vectors_install (vector set install, Otzaria sidecar port, issue #18); 16: se_vectors_map_book_rows (Otzaria's text check + newline-row split, issue #18); 15: semantic search like Otzaria over its own vector set (se_vectors_open, se_vectors_close, se_vectors_map_book, se_vectors_set_mapping; se_vectors_info / se_semantic_search JSON changed; se_vectors_update and se_vectors_import_oxv removed, issue #18); 14: search options `position_ranges`, `decline_over_cap`, `substring`, info `declined` (issue G-K1); 13: Otzaria vector import (se_oxv_expand, se_oxv_info, se_vectors_import_oxv), several vectors (chunks) per line (se_vectors_update `chunks`, hit `chunk`, info `vectors`, option `chunk_penalty`, issue #18); 12: se_index_release_memory (issue #40); 11: semantic search (se_vectors_update, se_vectors_info, se_semantic_search, se_search_fuse_semantic)
 
 /// The C ABI version of this library (see [`SE_ABI_VERSION`]).
 #[no_mangle]
@@ -374,7 +374,7 @@ pub unsafe extern "C" fn se_index_close(index: *mut LineIndex) {
 }
 
 /// JSON: `{"num_lines":N,"positions":bool,"keep_marks":bool,"line_data":bool,"user_index":bool,"payload":string|null}`
-/// (`line_data`: the per-line content edges, flags and section id exist, for
+/// (`line_data`: the per-line content edges, flags and section key exist, for
 /// cross-line matching and the same-section scope).
 /// The payload is what the host committed with its last commit.
 ///
@@ -715,7 +715,7 @@ pub unsafe extern "C" fn se_writer_add(
             position: check_id("position", position)?,
             book_id: check_id("book_id", book_id)?,
             text: str_arg(text, text_len)?.to_string(),
-            section_id: None,
+            section_of: None,
             no_cross: false,
         };
         writer.add(&doc).map_err(err)?;
@@ -726,14 +726,16 @@ pub unsafe extern "C" fn se_writer_add(
 /// Line flag for `se_writer_add_line`: no phrase continues into or out of
 /// the line (a heading).
 pub const SE_LINE_NO_CROSS: u32 = 1;
-/// Line flag for `se_writer_add_line`: `section_id` is set.
-pub const SE_LINE_HAS_SECTION: u32 = 2;
+/// Line flag for `se_writer_add_line`: `section_of` is set.
+pub const SE_LINE_HAS_SECTION_OF: u32 = 2;
 
 /// `se_writer_add` with the host's per-line data: `flags` =
 /// `SE_LINE_NO_CROSS` (1) for a line no phrase may continue into or out of
-/// (a heading), `SE_LINE_HAS_SECTION` (2) when `section_id` is the line's
-/// section (same-section scope; without it the line is a section of its
-/// own). The line's content edges (cross-line) are computed by the engine.
+/// (a heading), `SE_LINE_HAS_SECTION_OF` (2) when `section_of` is the line
+/// whose section this line belongs to (a footnote line: its anchor line,
+/// added before it; same-section scope). Without it the engine applies
+/// Otzaria's section rule (a new section at each heading line). The line's
+/// content edges (cross-line) and its section are computed by the engine.
 ///
 /// # Safety
 /// As `se_writer_add`.
@@ -743,7 +745,7 @@ pub unsafe extern "C" fn se_writer_add_line(
     line_id: u64,
     position: u64,
     book_id: u64,
-    section_id: u64,
+    section_of: u64,
     flags: u32,
     text: *const u8,
     text_len: usize,
@@ -755,8 +757,8 @@ pub unsafe extern "C" fn se_writer_add_line(
             position: check_id("position", position)?,
             book_id: check_id("book_id", book_id)?,
             text: str_arg(text, text_len)?.to_string(),
-            section_id: if flags & SE_LINE_HAS_SECTION != 0 {
-                Some(check_id("section_id", section_id)?)
+            section_of: if flags & SE_LINE_HAS_SECTION_OF != 0 {
+                Some(check_id("section_of", section_of)?)
             } else {
                 None
             },
@@ -776,7 +778,7 @@ pub struct SeLineRecord {
     pub line_id: u64,
     pub position: u64,
     pub book_id: u64,
-    pub section_id: u64,
+    pub section_of: u64,
     pub text_len: u64,
     pub flags: u32,
     pub reserved: u32,
@@ -841,8 +843,8 @@ pub unsafe extern "C" fn se_writer_add_lines(
                 position: check_id("position", r.position).map_err(fail)?,
                 book_id: check_id("book_id", r.book_id).map_err(fail)?,
                 text: text.to_string(),
-                section_id: if r.flags & SE_LINE_HAS_SECTION != 0 {
-                    Some(check_id("section_id", r.section_id).map_err(fail)?)
+                section_of: if r.flags & SE_LINE_HAS_SECTION_OF != 0 {
+                    Some(check_id("section_of", r.section_of).map_err(fail)?)
                 } else {
                     None
                 },
@@ -2790,8 +2792,8 @@ mod tests {
                 let e = CStr::from_ptr(se_last_error()).to_str().unwrap().to_string();
                 assert!(e.contains("out of range"), "{e}");
             }
-            assert_eq!(se_writer_add_line(writer, 1, 0, 0, big, SE_LINE_HAS_SECTION, text.as_ptr(), text.len()), -1);
-            // without the flag the section id is not read
+            assert_eq!(se_writer_add_line(writer, 1, 0, 0, big, SE_LINE_HAS_SECTION_OF, text.as_ptr(), text.len()), -1);
+            // without the flag `section_of` is not read
             assert_eq!(se_writer_add_line(writer, 1, 0, 0, big, 0, text.as_ptr(), text.len()), 0);
             assert_eq!(se_writer_delete(writer, big), -1);
             let max = i64::MAX as u64;
@@ -2801,13 +2803,13 @@ mod tests {
                 line_id: id,
                 position: id,
                 book_id: 1,
-                section_id: 9,
+                section_of: 9,
                 text_len: len,
                 flags,
                 reserved: 0,
             };
             let texts = "abcde";
-            let recs = [rec(10, 2, SE_LINE_HAS_SECTION), rec(11, 0, SE_LINE_NO_CROSS), rec(12, 3, 0)];
+            let recs = [rec(10, 2, SE_LINE_HAS_SECTION_OF), rec(11, 0, SE_LINE_NO_CROSS), rec(12, 3, 0)];
             assert_eq!(se_writer_add_lines(writer, recs.as_ptr(), 3, texts.as_ptr(), texts.len()), 3);
             assert_eq!(se_writer_add_lines(writer, ptr::null(), 0, ptr::null(), 0), 0);
             // a text past the buffer, a leftover byte, an id out of range: -1 naming the record

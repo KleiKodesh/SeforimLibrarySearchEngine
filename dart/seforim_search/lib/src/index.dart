@@ -487,9 +487,9 @@ final class IndexWriter implements Finalizable {
   void add(LineDocument line) {
     using((a) {
       final (t, tl) = utf8Native(line.text, a);
-      final flags = (line.noCross ? 1 : 0) | (line.sectionId != null ? 2 : 0);
+      final flags = (line.noCross ? 1 : 0) | (line.sectionOf != null ? 2 : 0);
       _n.checkStatus(
-          _n.writerAddLine(_h, line.lineId, line.position, line.bookId, line.sectionId ?? 0, flags, t, tl));
+          _n.writerAddLine(_h, line.lineId, line.position, line.bookId, line.sectionOf ?? 0, flags, t, tl));
     });
   }
 
@@ -518,10 +518,10 @@ final class IndexWriter implements Finalizable {
         words[w] = l.lineId;
         words[w + 1] = l.position;
         words[w + 2] = l.bookId;
-        words[w + 3] = l.sectionId ?? 0;
+        words[w + 3] = l.sectionOf ?? 0;
         words[w + 4] = t.length;
         // flags in the low half (little-endian), reserved = 0
-        words[w + 5] = (l.noCross ? 1 : 0) | (l.sectionId != null ? 2 : 0);
+        words[w + 5] = (l.noCross ? 1 : 0) | (l.sectionOf != null ? 2 : 0);
       }
       if (_n.writerAddLines(_h, recs, lines.length, p, total) < 0) _n.checkStatus(-1);
     });

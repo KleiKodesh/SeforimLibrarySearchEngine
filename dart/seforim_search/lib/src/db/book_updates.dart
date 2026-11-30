@@ -202,7 +202,7 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
                 position: position++,
                 bookId: id,
                 text: line.text,
-                sectionId: line.tocEntryId == 0 ? null : line.tocEntryId,
+                sectionOf: noteSourceOf(line.id)?.sourceLineId,
                 noCross: line.text.startsWith('<h') || isVirtualId(line.id)));
             if (batch.length == 1000) {
               w.addAll(batch);

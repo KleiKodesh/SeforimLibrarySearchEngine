@@ -122,7 +122,7 @@ mod tests {
             position,
             book_id: book,
             text: text.into(),
-            section_id: None,
+            section_of: None,
             no_cross: false,
         }
     }
@@ -1856,8 +1856,8 @@ mod tests {
     const XC: &str = "\u{05d6}\u{05d7}\u{05d8}";
     const XF: &str = "\u{05d9}\u{05db}\u{05dc}";
 
-    fn xline(id: u64, book: u64, text: &str, section: Option<u64>, no_cross: bool) -> LineDoc {
-        LineDoc { line_id: id, position: id, book_id: book, text: text.into(), section_id: section, no_cross }
+    fn xline(id: u64, book: u64, text: &str, section_of: Option<u64>, no_cross: bool) -> LineDoc {
+        LineDoc { line_id: id, position: id, book_id: book, text: text.into(), section_of, no_cross }
     }
 
     /// The hits that pass (texts located, with the next line's text for a
@@ -2212,43 +2212,188 @@ mod tests {
         }
     }
 
-    #[test]
-    fn same_section_all_and_at_least_n_and_negative_scope() {
-        // section 1: lines 0..2 (A | B | F); section 2: lines 3..4 (A | C);
-        // section 3 (book 2): line 5 (A B C); line 6 no section (A B)
+    /// Otzaria's section rule: a heading line (`<h...`) opens a new section
+    /// and belongs to it; the lines before a book's first heading are one
+    /// section; a footnote line (`section_of`) takes its anchor's section.
+    fn section_fixture() -> (Vec<String>, Vec<LineDoc>) {
+        // book 1: S0 = lines 0..2 (A | B | F), S3 = lines 3..5 (heading F | A | C);
+        // book 2: line 6 (A B C); book 3: line 7 (A B);
+        // notes book 9: line 8 (B), a footnote of line 4 (in S3)
         let texts: Vec<String> = vec![
             XA.to_string(),
             XB.to_string(),
             XF.to_string(),
+            format!("<h2>{XF}</h2>"),
             XA.to_string(),
             XC.to_string(),
             format!("{XA} {XB} {XC}"),
             format!("{XA} {XB}"),
+            XB.to_string(),
         ];
-        let sections = [Some(1), Some(1), Some(1), Some(2), Some(2), Some(1), None];
-        let docs: Vec<LineDoc> = texts
+        let book = |i: usize| match i {
+            6 => 2,
+            7 => 3,
+            8 => 9,
+            _ => 1,
+        };
+        let docs = texts
             .iter()
             .enumerate()
-            .map(|(i, t)| xline(i as u64, if i == 5 { 2 } else { 1 }, t, sections[i], false))
+            .map(|(i, t)| xline(i as u64, book(i), t, (i == 8).then_some(4), false))
             .collect();
+        (texts, docs)
+    }
+
+    #[test]
+    fn same_section_follows_the_heading_rule() {
+        let (texts, docs) = section_fixture();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
             let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
             let ids = |o: &SearchOptions| -> Vec<u64> { passing(&index, o, &texts).into_iter().map(|h| h.0).collect() };
-            let all = SearchOptions { query: format!("{XA} {XB}"), same_section: true, ..Default::default() };
-            assert_eq!(ids(&all), vec![0, 1, 5, 6], "positions={positions}");
-            let three = SearchOptions { query: format!("{XA} {XB} {XC}"), same_section: true, ..Default::default() };
-            assert_eq!(ids(&three), vec![5]);
-            let two = SearchOptions { word_match: Some(WordMatchSpec::AtLeast { count: 2 }), ..three.clone() };
-            assert_eq!(ids(&two), vec![0, 1, 3, 4, 5, 6]);
+            let same = |q: String| SearchOptions { query: q, same_section: true, ..Default::default() };
+            assert_eq!(ids(&same(format!("{XA} {XB}"))), vec![0, 1, 4, 6, 7, 8], "positions={positions}");
+            // the heading belongs to the section it opens, not to the one before
+            assert_eq!(ids(&same(format!("{XF} {XA}"))), vec![0, 2, 3, 4]);
+            assert_eq!(ids(&same(format!("{XA} {XB} {XC}"))), vec![4, 5, 6, 8]);
+            let two = SearchOptions { word_match: Some(WordMatchSpec::AtLeast { count: 2 }), ..same(format!("{XA} {XB} {XC}")) };
+            assert_eq!(ids(&two), vec![0, 1, 4, 5, 6, 7, 8]);
             // negative scope: sections holding the negative word are dropped whole
             let neg = SearchOptions {
                 query: XA.to_string(),
-                exclude: Some(ExcludeOptions { query: XB.to_string(), same_section: true, ..Default::default() }),
+                exclude: Some(ExcludeOptions { query: XC.to_string(), same_section: true, ..Default::default() }),
                 ..Default::default()
             };
-            assert_eq!(ids(&neg), vec![3]);
+            assert_eq!(ids(&neg), vec![0, 7]);
             assert!(!index.search_options(&neg).unwrap().count_needs_text());
+        }
+    }
+
+    /// The section keys a reference computes from the texts by Otzaria's rule
+    /// (`reference_of_line`): per line, the line id of its section's opener.
+    fn reference_sections(docs: &[LineDoc]) -> std::collections::HashMap<u64, u64> {
+        let mut out = std::collections::HashMap::new();
+        let mut last: Option<(u64, u64)> = None;
+        for d in docs {
+            let key = match d.section_of {
+                Some(anchor) => out[&anchor],
+                None if d.text.starts_with("<h") => d.line_id,
+                None => match last {
+                    Some((book, k)) if book == d.book_id => k,
+                    _ => d.line_id,
+                },
+            };
+            if d.section_of.is_none() {
+                last = Some((d.book_id, key));
+            }
+            out.insert(d.line_id, key);
+        }
+        out
+    }
+
+    /// A brute-force same-section search over the texts: the lines holding a
+    /// word (whole-word, on the plain text) inside a section that holds at
+    /// least `min` of the words; minus the sections holding every `exclude`
+    /// word.
+    fn reference_same_section(docs: &[LineDoc], words: &[&str], min: usize, exclude: &[&str]) -> Vec<u64> {
+        let sections = reference_sections(docs);
+        let has = |d: &LineDoc, w: &str| {
+            let plain = d.text.replace("<h2>", " ").replace("</h2>", " ");
+            plain.split_whitespace().any(|t| t == w)
+        };
+        let mut words_in: std::collections::HashMap<u64, std::collections::HashSet<&str>> = Default::default();
+        let mut excl_in: std::collections::HashMap<u64, std::collections::HashSet<&str>> = Default::default();
+        for d in docs {
+            for &w in words {
+                if has(d, w) {
+                    words_in.entry(sections[&d.line_id]).or_default().insert(w);
+                }
+            }
+            for &w in exclude {
+                if has(d, w) {
+                    excl_in.entry(sections[&d.line_id]).or_default().insert(w);
+                }
+            }
+        }
+        let mut out: Vec<u64> = docs
+            .iter()
+            .filter(|d| {
+                let s = sections[&d.line_id];
+                words.iter().any(|w| has(d, w))
+                    && words_in.get(&s).map_or(0, |set| set.len()) >= min
+                    && (exclude.is_empty() || excl_in.get(&s).map_or(0, |set| set.len()) < exclude.len())
+            })
+            .map(|d| d.position)
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// Lines over four words and headings, several books and footnotes, fed
+    /// by several writers (a commit and a new writer every few lines: the
+    /// resumed book continues its section) and searched against the
+    /// brute-force reference.
+    #[test]
+    fn same_section_equals_a_brute_force_reference() {
+        let words = [XA, XB, XC, XF];
+        let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut docs: Vec<LineDoc> = Vec::new();
+        let mut id = 0u64;
+        for book in 1..=4u64 {
+            let first_line = id;
+            for _ in 0..25 {
+                let r = next();
+                let text = if r % 6 == 0 {
+                    format!("<h2>{}</h2>", words[(r >> 8) as usize % 4])
+                } else {
+                    let n = 1 + (r >> 4) as usize % 2;
+                    (0..n).map(|k| words[(r >> (12 + 4 * k)) as usize % 4]).collect::<Vec<_>>().join(" ")
+                };
+                docs.push(xline(id, book, &text, None, false));
+                id += 1;
+            }
+            // the book's notes book: footnotes of some of its lines
+            for k in 0..4u64 {
+                let r = next();
+                let anchor = first_line + (r % 25);
+                docs.push(xline(id, 100 + book, words[(r >> 8) as usize % 4], Some(anchor), false));
+                let _ = k;
+                id += 1;
+            }
+        }
+        let texts: Vec<String> = docs.iter().map(|d| d.text.clone()).collect();
+        for positions in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let index = LineIndex::create(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+            for chunk in docs.chunks(11) {
+                let mut w = index.writer(50_000_000, 1).unwrap();
+                for l in chunk {
+                    w.add(l).unwrap();
+                }
+                w.commit(None).unwrap();
+            }
+            let ids = |o: &SearchOptions| -> Vec<u64> { passing(&index, o, &texts).into_iter().map(|h| h.0).collect() };
+            for (q, min) in [(vec![XA, XB], 2), (vec![XA, XC, XF], 3), (vec![XB, XC, XF], 2), (vec![XA, XB, XC, XF], 3)] {
+                let o = SearchOptions {
+                    query: q.join(" "),
+                    same_section: true,
+                    word_match: (min < q.len()).then_some(WordMatchSpec::AtLeast { count: min }),
+                    ..Default::default()
+                };
+                assert_eq!(ids(&o), reference_same_section(&docs, &q, min, &[]), "query {q:?} min {min} positions={positions}");
+            }
+            let neg = SearchOptions {
+                query: XA.to_string(),
+                exclude: Some(ExcludeOptions { query: format!("{XB} {XC}"), same_section: true, ..Default::default() }),
+                ..Default::default()
+            };
+            assert_eq!(ids(&neg), reference_same_section(&docs, &[XA], 1, &[XB, XC]), "negative positions={positions}");
         }
     }
 
@@ -2256,7 +2401,7 @@ mod tests {
     fn partial_modes_ignore_order_and_count_distinct_words() {
         // 0: B A (reverse order) | 1: A alone | 2: A C
         let texts: Vec<String> = vec![format!("{XB} {XA}"), XA.to_string(), format!("{XA} {XC}")];
-        let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, Some(1), false)).collect();
+        let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, None, false)).collect();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
             let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
@@ -2274,5 +2419,117 @@ mod tests {
             assert_eq!(ids(&ordered(format!("{XA} {XA} {XB}"), WordMatchSpec::AtLeast { count: 2 })), vec![0]);
             assert_eq!(ids(&ordered(format!("{XA} {XA} {XB}"), WordMatchSpec::AnyWord)), vec![0, 1, 2]);
         }
+    }
+
+    // Otzaria's `scope_engine` fixture (otzaria_search_engine 5babbce,
+    // search_engine_tests.rs): one book, its lines in order. Otzaria's line id
+    // id_base + k is our line k - 1 (line id = position = ordinal), book 7.
+    // 0: h1 heading | 1: h2 heading (section A) | 2: S_EINO S_MITKAVEN S_BESHABAT
+    // 3: S_MITASEK S_BACHALAVIM | 4: h2 heading (section B) | 5: S_NADON ...
+    // 6: S_MITASEK ... S_EINO S_MITKAVEN ...
+    const S_MITKAVEN: &str = "\u{05de}\u{05ea}\u{05db}\u{05d5}\u{05d9}\u{05df}";
+    const S_MITASEK: &str = "\u{05de}\u{05ea}\u{05e2}\u{05e1}\u{05e7}";
+    const S_BACHALAVIM: &str = "\u{05d1}\u{05d7}\u{05dc}\u{05d1}\u{05d9}\u{05dd}";
+    const S_NADON: &str = "\u{05e0}\u{05d3}\u{05d5}\u{05df}";
+    const S_BESHABAT: &str = "\u{05d1}\u{05e9}\u{05d1}\u{05ea}";
+
+    fn otzaria_scope_fixture() -> (Vec<String>, Vec<LineDoc>) {
+        let texts: Vec<String> = vec![
+            "<h1>\u{05e1}\u{05e4}\u{05e8} \u{05d4}\u{05d1}\u{05d3}\u{05d9}\u{05e7}\u{05d4}</h1>".into(),
+            "<h2>\u{05e1}\u{05d9}\u{05de}\u{05df} \u{05d0}</h2>".into(),
+            "\u{05d3}\u{05d9}\u{05df} \u{05d0}\u{05d9}\u{05e0}\u{05d5} \u{05de}\u{05ea}\u{05db}\u{05d5}\u{05d9}\u{05df} \u{05d1}\u{05e9}\u{05d1}\u{05ea}".into(),
+            "\u{05d5}\u{05d3}\u{05d9}\u{05df} \u{05de}\u{05ea}\u{05e2}\u{05e1}\u{05e7} \u{05d1}\u{05d7}\u{05dc}\u{05d1}\u{05d9}\u{05dd} \u{05d5}\u{05e2}\u{05e8}\u{05d9}\u{05d5}\u{05ea}".into(),
+            "<h2>\u{05e1}\u{05d9}\u{05de}\u{05df} \u{05d1}</h2>".into(),
+            "\u{05db}\u{05d0}\u{05df} \u{05e0}\u{05d3}\u{05d5}\u{05df} \u{05e8}\u{05e7} \u{05d1}\u{05de}\u{05dc}\u{05d0}\u{05db}\u{05ea} \u{05e9}\u{05d1}\u{05ea}".into(),
+            "\u{05de}\u{05ea}\u{05e2}\u{05e1}\u{05e7} \u{05d5}\u{05d2}\u{05dd} \u{05d0}\u{05d9}\u{05e0}\u{05d5} \u{05de}\u{05ea}\u{05db}\u{05d5}\u{05d9}\u{05df} \u{05d1}\u{05d0}\u{05d5}\u{05ea}\u{05d4} \u{05e9}\u{05d5}\u{05e8}\u{05d4}".into(),
+        ];
+        let docs = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 7, t, None, false)).collect();
+        (texts, docs)
+    }
+
+    /// Runs `check` on the Otzaria scope fixture in both index flavours.
+    fn with_otzaria_scope(check: impl Fn(&LineIndex, &[String], bool)) {
+        let (texts, docs) = otzaria_scope_fixture();
+        for positions in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
+            check(&index, &texts, positions);
+        }
+    }
+
+    fn scope_ids(index: &LineIndex, o: &SearchOptions, texts: &[String]) -> Vec<u64> {
+        passing(index, o, texts).into_iter().map(|h| h.0).collect()
+    }
+
+    // Otzaria same_section_scope_matches_across_lines_under_one_heading (5babbce)
+    #[test]
+    fn otzaria_same_section_scope_matches_across_lines_under_one_heading() {
+        with_otzaria_scope(|index, texts, positions| {
+            let same = |q: String| SearchOptions { query: q, same_section: true, ..Default::default() };
+            assert_eq!(scope_ids(index, &same(format!("{S_MITKAVEN} {S_MITASEK}")), texts), vec![2, 3, 6], "positions={positions}");
+            // the two words sit in different sections: no hit
+            assert_eq!(scope_ids(index, &same(format!("{S_BESHABAT} {S_NADON}")), texts), Vec::<u64>::new(), "positions={positions}");
+        });
+    }
+
+    // Otzaria same_section_negative_scope_excludes_whole_section (5babbce)
+    #[test]
+    fn otzaria_same_section_negative_scope_excludes_whole_section() {
+        with_otzaria_scope(|index, texts, positions| {
+            let neg = |ex: String| SearchOptions {
+                query: S_MITKAVEN.to_string(),
+                same_section: true,
+                exclude: Some(ExcludeOptions { query: ex, same_section: true, ..Default::default() }),
+                ..Default::default()
+            };
+            // section A holds both negative words (on line 3, not a hit line): dropped whole
+            assert_eq!(scope_ids(index, &neg(format!("{S_MITASEK} {S_BACHALAVIM}")), texts), vec![6], "positions={positions}");
+            // no section holds both negative words: nothing dropped
+            assert_eq!(scope_ids(index, &neg(format!("{S_BACHALAVIM} {S_NADON}")), texts), vec![2, 6], "positions={positions}");
+        });
+    }
+
+    // Otzaria same_section_scope_count_matches_search (5babbce)
+    #[test]
+    fn otzaria_same_section_scope_count_matches_search() {
+        with_otzaria_scope(|index, texts, positions| {
+            let o = SearchOptions { query: format!("{S_MITKAVEN} {S_MITASEK}"), same_section: true, ..Default::default() };
+            let mut r = index.search_options(&o).unwrap();
+            let hit_texts: Vec<&str> = r.hits.iter().map(|h| texts[h.line_id as usize].as_str()).collect();
+            if r.count_needs_text() {
+                r.count_batch(&hit_texts).unwrap();
+            }
+            let c = r.counts();
+            assert!(c.exact, "positions={positions}");
+            assert_eq!(c.total, 3, "positions={positions}");
+            assert_eq!(c.books, vec![(7, 3)], "positions={positions}");
+        });
+    }
+
+    // Otzaria word_match_same_section_counts_distinct_words_per_section (5babbce)
+    #[test]
+    fn otzaria_word_match_same_section_counts_distinct_words_per_section() {
+        with_otzaria_scope(|index, texts, positions| {
+            let q = format!("{S_MITKAVEN} {S_BACHALAVIM} {S_NADON}");
+            let mode = |m: WordMatchSpec| SearchOptions { query: q.clone(), same_section: true, word_match: Some(m), ..Default::default() };
+            // most of 3 = 2: section A has two words, section B has two
+            assert_eq!(scope_ids(index, &mode(WordMatchSpec::MostWords), texts), vec![2, 3, 5, 6], "positions={positions}");
+            // all three: no section holds them all
+            assert_eq!(scope_ids(index, &mode(WordMatchSpec::AtLeast { count: 3 }), texts), Vec::<u64>::new(), "positions={positions}");
+        });
+    }
+
+    // Otzaria any_word_in_section_scope_matches_lines_with_any_word (5babbce)
+    #[test]
+    fn otzaria_any_word_in_section_scope_matches_lines_with_any_word() {
+        with_otzaria_scope(|index, texts, positions| {
+            let o = SearchOptions {
+                query: format!("{S_MITKAVEN} {S_BACHALAVIM}"),
+                same_section: true,
+                word_match: Some(WordMatchSpec::AnyWord),
+                ..Default::default()
+            };
+            assert_eq!(scope_ids(index, &o, texts), vec![2, 3, 6], "positions={positions}");
+        });
     }
 }

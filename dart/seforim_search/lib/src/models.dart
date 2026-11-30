@@ -100,14 +100,16 @@ class LineDocument {
     required this.position,
     required this.bookId,
     required this.text,
-    this.sectionId,
+    this.sectionOf,
     this.noCross = false,
   });
   final int lineId;
 
-  /// The host's section of the line (same-section scope; seforim.db: its TOC
-  /// entry). Ids may repeat across books. Null: a section of its own.
-  final int? sectionId;
+  /// The line whose section this line belongs to (same-section scope): a
+  /// footnote line's anchor line, added before it (Otzaria indexes a note
+  /// inside its line). Null (every other line): the engine applies Otzaria's
+  /// rule, a new section at each heading line (text starting with `<h`).
+  final int? sectionOf;
 
   /// No phrase continues into or out of this line (cross-line matching): set
   /// for headings (Otzaria's rule). The word count is computed by the engine.

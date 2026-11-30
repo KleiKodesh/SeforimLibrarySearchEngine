@@ -183,9 +183,10 @@ void _build(SeforimDb db, String dir, Map<String, String?> o) {
               position: position++,
               bookId: line.bookId,
               text: line.text,
-              // the section (TOC entry; 0 = none: a section of its own) and
-              // Otzaria's rule: a heading interrupts the text (no cross-line phrase)
-              sectionId: line.tocEntryId == 0 ? null : line.tocEntryId,
+              // sections: the engine applies Otzaria's rule (a new section at each
+              // heading); a footnote takes its anchor line's. Otzaria's rule too: a
+              // heading interrupts the text (no cross-line phrase)
+              sectionOf: noteSourceOf(line.id)?.sourceLineId,
               noCross: line.text.startsWith('<h') || isVirtualId(line.id))); // a footnote stands alone (issue #13)
           batchBytes += 2 * line.text.length + 64;
           if (batch.length == 1000 || batchBytes >= 16000000) flush();

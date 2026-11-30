@@ -55,7 +55,6 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
         /// <summary>Every line in catalog order (= index position order), from position <paramref name="skip"/>.</summary>
         IEnumerable<(long Id, string Text)> ReadDocumentsInResultOrder(long skip, CancellationToken ct = default);
         IEnumerable<(long Id, string Text, long BookId)> ReadDocumentsWithBookInResultOrder(long skip, CancellationToken ct = default);
-        IEnumerable<(long Id, string Text, long BookId, long? SectionId)> ReadDocumentsWithSectionInResultOrder(long skip, CancellationToken ct = default);
         IEnumerable<(long Id, string Text)> ReadDocumentsAfter(long afterId, int limit = 0, CancellationToken ct = default);
         IEnumerable<(long Id, string Text, string Title)> FetchDocuments(IEnumerable<long> ids);
         IEnumerable<(long Id, string Text, FtsDocumentPlacement Placement)> FetchPlacedDocuments(IEnumerable<long> ids);
@@ -66,7 +65,8 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
         List<long> CatalogBookOrder();
         /// <summary>Per-book content hash (the per-book update), or null when the database has none.</summary>
         Dictionary<long, long>? BookContentHashes();
-        IEnumerable<(long Id, string Text, long? SectionId)> ReadBookDocumentsWithSection(long bookId, CancellationToken ct = default);
+        /// <summary>One book's lines in reading order (a notes book id: its source book's notes).</summary>
+        IEnumerable<(long Id, string Text)> ReadBookDocuments(long bookId, CancellationToken ct = default);
         long? PositionOfLine(long lineId, Dictionary<long, (long First, long Count)> books);
         /// <summary>Hit texts in one read; a line in <paramref name="shortLineIds"/> also gets
         /// its same-book neighbours (<see cref="SeforimDbFtsSnippets.NeighbourLineRadius"/>).</summary>

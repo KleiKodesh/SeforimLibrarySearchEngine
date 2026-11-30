@@ -156,9 +156,9 @@ namespace FtsLib.Fts5
                             if (!ranges.TryGetValue(id, out var range) || range.Count == 0) continue;
                             // the book's run in the current numbering (FtsLib's from 1, the engine's from 0)
                             long position = range.First - 1;
-                            foreach (var (lineId, text, sectionId) in corpus.ReadBookDocumentsWithSection(id, ct))
+                            foreach (var (lineId, text) in corpus.ReadBookDocuments(id, ct))
                             {
-                                writer.Add(ToLineDocument(lineId, position++, id, text, sectionId));
+                                writer.Add(ToLineDocument(lineId, position++, id, text));
                                 sinceCommit++;
                                 report.LinesWritten++;
                             }

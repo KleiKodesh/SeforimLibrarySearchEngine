@@ -32,7 +32,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (engine-ffi `SE_ABI_VERSION`;
 /// `tools/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 35;
+const int seforimAbiVersion = 36;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -365,7 +365,7 @@ final class SeforimNative {
   final int Function(Pointer<Void>, int, int, int, int, int, Pointer<Uint8>, int) writerAddLine;
 
   /// `se_writer_add_lines`: records of 6 u64 words (line, position, book,
-  /// section, text length, flags | reserved << 32), texts concatenated.
+  /// section_of, text length, flags | reserved << 32), texts concatenated.
   final int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Uint8>, int) writerAddLines;
   final int Function(Pointer<Void>, int, int, Pointer<Uint64>) searchCopyNextLines;
   final int Function(Pointer<Void>, int, int, Pointer<Uint32>) searchCopyWindows;

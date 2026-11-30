@@ -52,7 +52,7 @@ fn build(texts: &[String]) -> (tempfile::TempDir, LineIndex) {
     let index = LineIndex::create(dir.path(), IndexOptions { positions: false, keep_marks: false }).unwrap();
     let mut w = index.writer(100_000_000, 1).unwrap();
     for (i, t) in texts.iter().enumerate() {
-        w.add(&LineDoc { line_id: i as u64, position: i as u64, book_id: 1, text: t.clone(), section_id: None, no_cross: false })
+        w.add(&LineDoc { line_id: i as u64, position: i as u64, book_id: 1, text: t.clone(), section_of: None, no_cross: false })
             .unwrap();
     }
     w.commit(None).unwrap();

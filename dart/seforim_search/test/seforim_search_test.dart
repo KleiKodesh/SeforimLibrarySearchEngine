@@ -399,7 +399,7 @@ void main() {
   test('addAll: a batch indexes as add per line', () {
     const alpha = '\u05d0\u05dc\u05e4\u05d4\u05d0', beta = '\u05d1\u05d9\u05ea\u05d0';
     final docs = [
-      const LineDocument(lineId: 1, position: 0, bookId: 1, text: '$alpha $beta', sectionId: 5),
+      const LineDocument(lineId: 1, position: 0, bookId: 1, text: '$alpha $beta', sectionOf: 5),
       const LineDocument(lineId: 2, position: 1, bookId: 1, text: '', noCross: true),
       const LineDocument(lineId: 3, position: 2, bookId: 2, text: '<b>$beta</b> $alpha'),
     ];

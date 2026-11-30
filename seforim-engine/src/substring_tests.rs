@@ -11,7 +11,7 @@ use crate::index::{IndexOptions, LineDoc, LineIndex};
 use crate::options::SearchOptions;
 
 fn line(id: u64, position: u64, book: u64, text: &str) -> LineDoc {
-    LineDoc { line_id: id, position, book_id: book, text: text.into(), section_id: None, no_cross: false }
+    LineDoc { line_id: id, position, book_id: book, text: text.into(), section_of: None, no_cross: false }
 }
 
 fn corpus() -> Vec<LineDoc> {

@@ -1410,7 +1410,7 @@ mod tests {
                 let raw: Vec<&[u8]> = lines.iter().map(|l| l.1.as_bytes()).collect();
                 w.set_book_chunk_keys(&ids, &raw, &[]).unwrap();
                 for (id, text) in lines {
-                    w.add(&LineDoc { line_id: *id, position, book_id: book, text: text.clone(), section_id: None, no_cross: false }).unwrap();
+                    w.add(&LineDoc { line_id: *id, position, book_id: book, text: text.clone(), section_of: None, no_cross: false }).unwrap();
                     position += 1;
                 }
             }
@@ -1479,7 +1479,7 @@ mod tests {
             w.set_book_chunk_keys(&ids, rows, notes).unwrap();
             for (i, raw) in rows.iter().enumerate() {
                 let text = String::from_utf8_lossy(raw).into_owned();
-                w.add(&LineDoc { line_id: ids[i], position: i as u64, book_id: 30, text, section_id: None, no_cross: false }).unwrap();
+                w.add(&LineDoc { line_id: ids[i], position: i as u64, book_id: 30, text, section_of: None, no_cross: false }).unwrap();
             }
             w.commit(None).unwrap();
         }
@@ -1682,7 +1682,7 @@ mod tests {
                 if id == 6 {
                     w.test_chunk_keys(6, vec![1]);
                 }
-                let doc = LineDoc { line_id: id, position: i as u64, book_id: book, text: text.into(), section_id: None, no_cross: false };
+                let doc = LineDoc { line_id: id, position: i as u64, book_id: book, text: text.into(), section_of: None, no_cross: false };
                 w.add(&doc).unwrap();
             }
             w.commit(None).unwrap();
@@ -2000,7 +2000,7 @@ mod tests {
             let mut w = index.writer(50_000_000, 1).unwrap();
             w.test_chunk_keys(1, vec![1]);
             for (i, &(id, text)) in lines.iter().enumerate() {
-                let doc = LineDoc { line_id: id, position: i as u64, book_id: 1, text: text.into(), section_id: None, no_cross: false };
+                let doc = LineDoc { line_id: id, position: i as u64, book_id: 1, text: text.into(), section_of: None, no_cross: false };
                 w.add(&doc).unwrap();
             }
             w.commit(None).unwrap();
@@ -2079,7 +2079,7 @@ mod tests {
             let mut w = index.writer(50_000_000, 1).unwrap();
             w.test_chunk_keys(1, vec![1]);
             for (i, (id, text)) in lines.iter().enumerate() {
-                w.add(&LineDoc { line_id: *id, position: i as u64, book_id: 1, text: text.clone(), section_id: None, no_cross: false })
+                w.add(&LineDoc { line_id: *id, position: i as u64, book_id: 1, text: text.clone(), section_of: None, no_cross: false })
                     .unwrap();
             }
             w.commit(None).unwrap();
@@ -2119,7 +2119,7 @@ mod tests {
                     w.test_chunk_keys(i + 1, vec![i / 4 + 1]);
                 }
                 let text = format!("alpha{} beta gamma{}", i % 7, i % 5);
-                w.add(&LineDoc { line_id: i + 1, position: i, book_id: 1 + i % 4, text, section_id: None, no_cross: false })
+                w.add(&LineDoc { line_id: i + 1, position: i, book_id: 1 + i % 4, text, section_of: None, no_cross: false })
                     .unwrap();
             }
             w.commit(None).unwrap();

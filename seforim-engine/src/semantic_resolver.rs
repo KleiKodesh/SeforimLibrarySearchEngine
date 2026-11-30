@@ -1806,7 +1806,7 @@ mod tests {
             let raw: Vec<&[u8]> = rows.iter().map(|r| r.1.as_bytes()).collect();
             w.set_book_chunk_keys(&ids, &raw, &[]).unwrap();
             for &(id, text) in rows {
-                w.add(&LineDoc { line_id: id, position, book_id: *book, text: text.into(), section_id: None, no_cross: false }).unwrap();
+                w.add(&LineDoc { line_id: id, position, book_id: *book, text: text.into(), section_of: None, no_cross: false }).unwrap();
                 position += 1;
             }
         }
@@ -1920,7 +1920,7 @@ mod tests {
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
             for (i, (id, text)) in book3([100, 101, 102, 103]).into_iter().enumerate() {
-                w.add(&LineDoc { line_id: id, position: i as u64, book_id: 3, text: text.into(), section_id: None, no_cross: false }).unwrap();
+                w.add(&LineDoc { line_id: id, position: i as u64, book_id: 3, text: text.into(), section_of: None, no_cross: false }).unwrap();
             }
             w.commit(None).unwrap();
         }
@@ -2213,7 +2213,7 @@ mod tests {
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
             for (i, t) in rows_list.iter().enumerate() {
-                w.add(&LineDoc { line_id: 50 + i as u64, position: i as u64, book_id: 5, text: (*t).into(), section_id: None, no_cross: false }).unwrap();
+                w.add(&LineDoc { line_id: 50 + i as u64, position: i as u64, book_id: 5, text: (*t).into(), section_of: None, no_cross: false }).unwrap();
             }
             w.commit(None).unwrap();
         }

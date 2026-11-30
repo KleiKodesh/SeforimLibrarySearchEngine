@@ -118,7 +118,7 @@ fn cap_like_the_walk(
         }
         slot.2 = Reverse(doc_freq);
     }
-    slots[lo..].sort_unstable_by(|a, b| (a.2, &a.3).cmp(&(b.2, &b.3)));
+    slots[lo..].sort_unstable_by(|a, b| (a.0, a.1, a.2, &a.3).cmp(&(b.0, b.1, b.2, &b.3)));
     slots.truncate(cap);
     // Pinned terms: a pin matches when it is a verified candidate (= the
     // walk's automaton accepts it and the dictionary has it).

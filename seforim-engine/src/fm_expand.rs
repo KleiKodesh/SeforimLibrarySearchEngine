@@ -94,17 +94,31 @@ fn cap_like_the_walk(
         ranked.sort_unstable_by(|a, b| a.1.cmp(&b.1));
         return Ok((ranked.into_iter().map(|(_, t)| t).collect(), false));
     }
-    let mut slots: Vec<(u32, usize, Reverse<u64>, Vec<u8>, Vec<Vec<u8>>)> = Vec::with_capacity(forms.len());
-    for (form, (rank, chars, _, terms)) in forms {
+    let mut slots: Vec<(u32, usize, Reverse<u64>, Vec<u8>, Vec<Vec<u8>>)> =
+        forms.into_iter().map(|(form, (rank, chars, _, terms))| (rank, chars, Reverse(0), form, terms)).collect();
+    // Doc counts only break ties at the cut: the slots ranked (rank,
+    // length) like the last kept one are the only ones read (one dictionary
+    // lookup per form there, none elsewhere).
+    slots.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    if cap == 0 {
+        return Ok((Vec::new(), true));
+    }
+    // a pinned slot pushes out the worst kept ones: the tie-break covers them too
+    let first = cap.saturating_sub(pinned.len() + 1);
+    let (low, cut) = ((slots[first].0, slots[first].1), (slots[cap - 1].0, slots[cap - 1].1));
+    let lo = slots.partition_point(|s| (s.0, s.1) < low);
+    let hi = slots.partition_point(|s| (s.0, s.1) <= cut);
+    slots.truncate(hi);
+    for slot in &mut slots[lo..] {
         let mut doc_freq = 0u64;
-        for t in &terms {
+        for t in &slot.4 {
             for (_, dict) in parts {
                 doc_freq += u64::from(dict.get(t)?.map(|i| i.doc_freq).unwrap_or(0));
             }
         }
-        slots.push((rank, chars, Reverse(doc_freq), form, terms));
+        slot.2 = Reverse(doc_freq);
     }
-    slots.sort_unstable_by(|a, b| (a.0, a.1, a.2, &a.3).cmp(&(b.0, b.1, b.2, &b.3)));
+    slots[lo..].sort_unstable_by(|a, b| (a.2, &a.3).cmp(&(b.2, &b.3)));
     slots.truncate(cap);
     // Pinned terms: a pin matches when it is a verified candidate (= the
     // walk's automaton accepts it and the dictionary has it).

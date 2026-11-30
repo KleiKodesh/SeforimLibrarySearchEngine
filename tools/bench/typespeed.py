@@ -149,7 +149,8 @@ def run_ours(lib, index, db, q, runs, out):
     rf = out / f"q-{q['id']}-ours.json"
     rf.write_text(json.dumps(req, ensure_ascii=False), encoding="utf-8")
     a = [sys.executable, "-I", "-X", "utf8", str(Path(__file__).resolve()), "ours-one", lib, index, db, str(rf), str(runs)]
-    p = subprocess.run(a, capture_output=True)
+    env = dict(os.environ, **q.get("ours_env", {}))
+    p = subprocess.run(a, capture_output=True, env=env)
     log = p.stdout.decode("utf-8", "replace") + "\n--- stderr ---\n" + p.stderr.decode("utf-8", "replace")
     (out / f"q-{q['id']}-ours.log").write_text(f"exit {p.returncode}\n{log}", encoding="utf-8")
     recs = [json.loads(l) for l in p.stdout.decode("utf-8", "replace").splitlines() if l.startswith("{")]
@@ -259,10 +260,36 @@ def report(spec, rows, meta):
     return "\n".join(md) + "\n"
 
 
+# A/B rows (ours only): the same queries with one engine path forced by an environment variable.
+AB = [
+    (("fuzzy1", "fuzzy2"), "SEFORIM_FUZZY_PATH", ("fm", "walk"), "Fuzzy expansion: FM sidecar vs DFA walk"),
+    (("phrase", "dist-ordered", "dist-any", "cross-line"), "SEFORIM_CROSS_LINE", ("legacy", "phrase"),
+     "Cross-line: old pair pass (legacy) vs matching inside the phrase scorer"),
+]
+
+
+def ab_types(spec):
+    by_id = {ty["id"]: ty for ty in spec["types"]}
+    out = []
+    for ids, var, values, name in AB:
+        for value in values:
+            qs = []
+            for tid in ids:
+                for q in by_id.get(tid, {}).get("queries", []):
+                    if q.get("ours") is None:
+                        continue
+                    qs.append(dict(q, id=f"{q['id']}-{value}", otz=None, ours_env={var: value}))
+            if qs:
+                out.append({"id": f"ab-{var.lower()}-{value}", "name": f"A/B {name}: {var}={value} (ours only)",
+                            "queries": qs})
+    return out
+
+
 def main(lib, index, otz, otz_index, db, queries, out, runs="5"):
     runs = int(runs)
     out = Path(out); out.mkdir(parents=True, exist_ok=True)
     spec = json.loads(Path(queries).read_text(encoding="utf-8"))
+    spec["types"] += ab_types(spec)
     rows, bad = {}, []
     total_q = sum(len(ty["queries"]) for ty in spec["types"])
     n = 0

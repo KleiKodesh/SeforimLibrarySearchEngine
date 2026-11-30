@@ -1909,6 +1909,22 @@ impl HitScope {
     }
 }
 
+/// Whether a fuzzy word of `distance` expands through the FM sidecar
+/// (`true`) or the DFA walk over the term dictionary (shortest first,
+/// capped inside the walk; the same terms either way, the
+/// `fm_sidecar_equals_the_walk` tests prove it). The environment variable
+/// `SEFORIM_FUZZY_PATH` (`fm` / `walk`) forces one path, for A/B speed runs.
+fn fuzzy_through_fm(distance: u8) -> bool {
+    static FORCED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let forced = *FORCED.get_or_init(|| match std::env::var("SEFORIM_FUZZY_PATH").as_deref() {
+        Ok("fm") => Some(true),
+        Ok("walk") => Some(false),
+        _ => None,
+    });
+    let _ = distance; // the default per distance follows the A/B run
+    forced.unwrap_or(true)
+}
+
 // ── Collector: every matching doc with its placement, from fast fields ───
 
 pub(crate) struct PlacedCollector {
@@ -2546,7 +2562,7 @@ impl LineIndex {
                 Ok(Some(terms))
             }
             GroupSpec::Fuzzy { word, distance, ignore_quotes, exact_quotes } => {
-                if word.is_empty() {
+                if word.is_empty() || !fuzzy_through_fm(*distance) {
                     return Ok(None);
                 }
                 let mut q = HebrewFuzzyQuery::new(field, word.clone(), *distance);

@@ -2562,6 +2562,26 @@ impl LineIndex {
                     walk.cancel,
                 )?))
             }
+            GroupSpec::Word { word, options } => {
+                if word.is_empty() {
+                    return Ok(None);
+                }
+                let q = HebrewWalkQuery::new(field, word.clone(), self.walk_options(options));
+                let Some(cores) = q.substring_cores() else { return Ok(None) };
+                let Some(sidecars) = sidecars()? else { return Ok(None) };
+                let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, inv.terms())).collect();
+                let pinned = hebrew_fts::marks::exact_forms(word);
+                let accepts = q.acceptor();
+                fm_expand::expand_cores(
+                    &parts,
+                    &*accepts,
+                    &cores,
+                    cap,
+                    self.options.keep_marks,
+                    &pinned,
+                    walk.cancel,
+                )
+            }
             _ => Ok(None),
         }
     }

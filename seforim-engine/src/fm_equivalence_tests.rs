@@ -753,3 +753,105 @@ fn an_unusable_sidecar_met_by_an_exclude_word_still_gives_the_notice() {
     let r = index.search_options(&o).unwrap();
     assert_eq!(r.notices(), [NOTICE_FM_SIDECAR_UNUSABLE.to_string()]);
 }
+
+/// Otzaria's open-letter word options (advanced prefixes / suffixes, part
+/// of word, with their letter limits, grammatical affixes, ktiv, the
+/// Aramaic swap, nikud / te'amim on a keep_marks index) go through the
+/// sidecar: the same hits, terms and truncated flag as the walk, capped and
+/// uncapped.
+#[test]
+fn open_letter_options_fm_equals_walk() {
+    const HE: char = '\u{05D4}';
+    const VAV: char = '\u{05D5}';
+    const MEM: char = '\u{05DE}';
+    const FINAL_MEM: char = '\u{05DD}';
+    const TAV: char = '\u{05EA}';
+    const YOD: char = '\u{05D9}';
+    let mut lines = corpus();
+    let mut n = lines.len() as u64;
+    for w in [
+        s(&[SHIN, LAMED, FINAL_MEM]),
+        s(&[SHIN, LAMED, MEM, VAV, TAV]),
+        s(&[BET, SHIN, LAMED, MEM, YOD, FINAL_MEM]),
+        s(&[BET, SHIN, LAMED, HE]),
+        s(&[BET, SHIN, LAMED, TAV, VAV]),
+        s(&[HE, BET, SHIN, LAMED, VAV, TAV]),
+        s(&[SHIN, VAV, LAMED, ALEF]),
+        s(&[SHIN, NIK, LAMED, ALEF, NIK2]),
+        s(&[SHIN, LAMED, '"', ALEF]),
+    ] {
+        lines.push(line(n, &w));
+        n += 1;
+    }
+    let words: Vec<String> = vec![
+        s(&[SHIN, LAMED]),
+        s(&[SHIN, LAMED, ALEF]),
+        s(&[SHIN, NIK, LAMED, ALEF]),
+        s(&[SHIN, TAAM, LAMED]),
+        s(&[BET, SHIN, LAMED, HE]),
+        s(&[SHIN, LAMED, FINAL_MEM]),
+    ];
+    type Set = fn(&mut SearchOptions);
+    let option_sets: Vec<(&str, Set)> = vec![
+        ("advanced_suffixes", |o| o.advanced_suffixes = true),
+        ("suffixes max 1", |o| {
+            o.advanced_suffixes = true;
+            o.suffix_max_letters = Some(1);
+        }),
+        ("part_of_word", |o| o.part_of_word = true),
+        ("part_of_word max 1", |o| {
+            o.part_of_word = true;
+            o.part_of_word_max_letters = Some(1);
+        }),
+        ("advanced_prefixes", |o| o.advanced_prefixes = true),
+        ("prefixes + grammar suffixes", |o| {
+            o.advanced_prefixes = true;
+            o.grammar_suffixes = true;
+        }),
+        ("suffixes + grammar prefixes", |o| {
+            o.advanced_suffixes = true;
+            o.grammar_prefixes = true;
+        }),
+        ("part_of_word + ktiv", |o| {
+            o.part_of_word = true;
+            o.ktiv_male_haser = true;
+        }),
+        ("suffixes + aramaic", |o| {
+            o.advanced_suffixes = true;
+            o.aramaic_suffixes = true;
+            o.aramaic_prefixes = true;
+        }),
+    ];
+    let (mut cases, mut with_hits, mut capped) = (0, 0, 0);
+    for keep_marks in [true, false] {
+        let (_dir, index) = index_over(&lines, keep_marks);
+        assert!(index.build_fm_sidecar().unwrap());
+        for (wi, word) in words.iter().enumerate() {
+            for (name, set) in &option_sets {
+                for mask in 0..8u8 {
+                    let mut o = SearchOptions {
+                        query: word.clone(),
+                        match_nikud: mask & 1 != 0,
+                        match_teamim: mask & 2 != 0,
+                        ignore_quotes: mask & 4 != 0,
+                        ..Default::default()
+                    };
+                    set(&mut o);
+                    let fm = run(&index, &lines, &o, false);
+                    let walk = run(&index, &lines, &o, true);
+                    assert_eq!(fm, walk, "keep_marks={keep_marks} word #{wi} {name} mask={mask}");
+                    cases += 1;
+                    with_hits += usize::from(!fm.0.is_empty());
+                    o.max_expanded_terms = 3;
+                    let fm = run(&index, &lines, &o, false);
+                    let walk = run(&index, &lines, &o, true);
+                    assert_eq!(fm, walk, "capped: keep_marks={keep_marks} word #{wi} {name} mask={mask}");
+                    capped += usize::from(fm.2);
+                }
+            }
+        }
+    }
+    assert_eq!(cases, 2 * 6 * 9 * 8);
+    assert!(with_hits > cases / 2, "too few cases found anything: {with_hits}");
+    assert!(capped > 0, "the cap was never hit");
+}

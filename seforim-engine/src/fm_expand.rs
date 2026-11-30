@@ -170,6 +170,48 @@ pub fn expand_wildcard(
     cap_like_the_walk(parts, kept, cap, marked_terms, &[])
 }
 
+/// An Otzaria open-letter word walk (advanced prefixes / suffixes, part of
+/// word, with any other option but typo) through the sidecar: every term
+/// holding one of `cores` (the walk's
+/// [`substring_cores`](hebrew_fts::HebrewWalkQuery::substring_cores)) in
+/// its quote- and mark-free form is a candidate, verified with the walk's
+/// own automaton (`accepts`) and capped like the walk (`pinned`: the walk's
+/// pinned exact forms). None when a core is shorter than the anchor
+/// minimum (the walk runs then).
+pub fn expand_cores(
+    parts: &[(&FmIndex, &TermDictionary)],
+    accepts: &dyn Fn(&[u8]) -> bool,
+    cores: &[String],
+    cap: usize,
+    marked_terms: bool,
+    pinned: &[Vec<u8>],
+    cancel: Option<&CancelToken>,
+) -> Result<Option<(Vec<Vec<u8>>, bool)>> {
+    let mut anchors: Vec<String> = cores.iter().map(|c| text_form(c)).collect();
+    if anchors.is_empty() || anchors.iter().any(|a| a.chars().count() < hebrew_fts::wildcard::MIN_ANCHOR_LENGTH) {
+        return Ok(None);
+    }
+    anchors.sort_unstable();
+    anchors.dedup();
+    let mut buf = Vec::new();
+    let mut kept = Vec::new();
+    for &(fm, dict) in parts {
+        let mut rows: Vec<u32> = anchors.iter().flat_map(|a| fm.find_row_ids(a, false)).collect();
+        rows.sort_unstable();
+        rows.dedup();
+        for (i, rowid) in rows.into_iter().enumerate() {
+            check_cancel(i, cancel)?;
+            if !term_of(dict, rowid, &mut buf)? {
+                continue;
+            }
+            if accepts(&buf) {
+                kept.push((0u32, buf.clone()));
+            }
+        }
+    }
+    Ok(Some(cap_like_the_walk(parts, kept, cap, marked_terms, pinned)?))
+}
+
 /// FtsLib `ExpandFuzzy`, verified: the terms within `max_distance` edits of
 /// `word` by the walk's DFA, closest first, capped like the walk.
 ///

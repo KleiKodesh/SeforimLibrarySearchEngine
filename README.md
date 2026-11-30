@@ -1010,6 +1010,17 @@ way: every query, collector and statistic sees one index with more segments.
     neither line flagged, the book filter, the negative query and the
     negative section scope on L (Otzaria applies its filters to the
     attributed line).
+  - The pass that finds them (default, the chained pass): each way of
+    matching's postings are read once in doc order, like a phrase scorer,
+    except that a match may continue from L into L+1: every line's slots
+    and positions are kept until the next line is read and the pair is
+    decided there by the rules above and below (no bitmaps, no second read
+    of the positions; lines of several segments merged by position). The
+    legacy pass (bitmaps, then the pairs' positions read again) stays for
+    A/B speed runs: `SEFORIM_CROSS_LINE=legacy` (`tools/bench/typespeed.py`
+    rows); every test search crossing lines runs both and asserts equal
+    pairs (`cross_line_chained_pass_equals_legacy` compares hits, next line
+    ids, windows and counts end to end).
   - In-line wins: a line found in-line is not a cross-line hit (removed
     from the candidates when the in-line hits are exact; otherwise the
     text check tries the line alone first).

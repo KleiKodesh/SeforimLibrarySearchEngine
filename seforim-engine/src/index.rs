@@ -234,6 +234,10 @@ pub struct LineIndex {
     /// the scorer, one cross-line pass over every line).
     #[cfg(test)]
     pub(crate) test_only_no_scan: std::sync::atomic::AtomicBool,
+    /// TEST ONLY: the legacy cross-line pass (what `SEFORIM_CROSS_LINE=legacy`
+    /// selects), so a test can compare it with the chained pass.
+    #[cfg(test)]
+    pub(crate) test_only_legacy_cross: std::sync::atomic::AtomicBool,
     /// The background full merge after an update (issue #29, see
     /// [`crate::background_merge`]).
     pub(crate) bg: std::sync::Arc<crate::background_merge::Scheduler>,
@@ -333,6 +337,8 @@ impl LineIndex {
             test_only_text_decision: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             test_only_no_scan: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            test_only_legacy_cross: std::sync::atomic::AtomicBool::new(false),
             bg: crate::background_merge::scheduler_for(dir),
             vectors: Default::default(),
             user: Default::default(),

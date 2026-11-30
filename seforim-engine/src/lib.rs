@@ -2188,6 +2188,105 @@ mod tests {
         assert_eq!(passing(&index, &o, &texts), vec![(2, false)]);
     }
 
+    /// The chained cross-line pass (default) equals the legacy pass
+    /// (`SEFORIM_CROSS_LINE=legacy`): hits, next line ids, windows and counts,
+    /// over an enumerated fixture (phrases, ordered / any-order distances,
+    /// proximity, words anywhere, partial matching, a negative, a book filter,
+    /// resume, no-cross lines, edge enumerators, a deleted line) on both
+    /// flavours and on layouts of one to five segments built deterministically
+    /// (one indexing thread, a commit per segment: pairs across a segment
+    /// boundary). Every search crossing lines in a test also asserts the two
+    /// passes' pairs equal inside `cross_line::find`.
+    #[test]
+    fn cross_line_chained_pass_equals_legacy() {
+        const Q: &str = "\u{05e7}";
+        let words = [XA, XB, XC, XF];
+        // an enumerated corpus: every line 1-3 words, some edge enumerators
+        let mut texts: Vec<String> = Vec::new();
+        for i in 0..40usize {
+            let n = 1 + i % 3;
+            let mut line: Vec<String> = (0..n).map(|j| words[(i * 7 + j * 3 + i / 5) % 4].to_string()).collect();
+            if i % 9 == 4 {
+                line.insert(0, format!("({Q})"));
+            }
+            if i % 11 == 6 {
+                line.push(format!("{{{Q}}}"));
+            }
+            texts.push(line.join(" "));
+        }
+        let docs: Vec<LineDoc> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| xline(i as u64, 1 + (i / 13) as u64, t, None, i % 10 == 7))
+            .collect();
+        let requests: Vec<SearchOptions> = {
+            let base = |q: String| SearchOptions { query: q, cross_line: true, ..Default::default() };
+            vec![
+                SearchOptions { proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }), ..base(format!("{XA} {XB}")) },
+                SearchOptions {
+                    proximity: Some(ProximitySpec::Ordered { gaps: vec![0, 0] }),
+                    ..base(format!("{XA} {XB} {XC}"))
+                },
+                SearchOptions { proximity: Some(ProximitySpec::Ordered { gaps: vec![2] }), ..base(format!("{XC} {XA}")) },
+                SearchOptions { proximity: Some(ProximitySpec::AnyOrder { distance: 1 }), ..base(format!("{XB} {XF}")) },
+                SearchOptions { max_word_distance: Some(2), require_ordered: true, ..base(format!("{XA} {XC}")) },
+                SearchOptions { max_word_distance: Some(1), ..base(format!("{XF} {XB}")) },
+                base(format!("{XA} {XB} {XC}")),
+                base(format!("{XA} {Q}")),
+                SearchOptions { word_match: Some(crate::options::WordMatchSpec::AtLeast { count: 2 }), ..base(format!("{XA} {XB} {XC}")) },
+                SearchOptions {
+                    exclude: Some(crate::options::ExcludeOptions { query: XF.into(), ..Default::default() }),
+                    ..base(format!("{XA} {XB}"))
+                },
+                SearchOptions { books: Some(vec![2]), ..base(format!("{XB} {XC}")) },
+                SearchOptions {
+                    after_position: Some(15),
+                    proximity: Some(ProximitySpec::Ordered { gaps: vec![1] }),
+                    ..base(format!("{XC} {XB}"))
+                },
+            ]
+        };
+        for positions in [true, false] {
+            // 1..=5 segments: the docs split in order into `parts` commits
+            for parts in 1..=5usize {
+                let dir = tempfile::tempdir().unwrap();
+                let index = LineIndex::create(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+                let mut w = index.writer(50_000_000, 1).unwrap();
+                for chunk in docs.chunks(docs.len().div_ceil(parts)) {
+                    for d in chunk {
+                        w.add(d).unwrap();
+                    }
+                    w.commit(None).unwrap();
+                }
+                w.delete(21);
+                w.commit(None).unwrap();
+                for (n, o) in requests.iter().enumerate() {
+                    let run = |legacy: bool| {
+                        index.test_only_legacy_cross.store(legacy, std::sync::atomic::Ordering::Relaxed);
+                        let mut r = index.search_options(o).unwrap();
+                        let hits = r.hits.clone();
+                        let windows: Vec<String> = hits
+                            .iter()
+                            .map(|h| {
+                                let next = h.next_line_id.map(|x| texts[x as usize].as_str());
+                                format!("{:?}", r.session.locate_pair(&texts[h.line_id as usize], next))
+                            })
+                            .collect();
+                        let hit_texts: Vec<&str> = hits.iter().map(|h| texts[h.line_id as usize].as_str()).collect();
+                        if r.count_needs_text() {
+                            r.count_batch(&hit_texts).unwrap();
+                        }
+                        (hits, windows, r.counts())
+                    };
+                    let legacy = run(true);
+                    let chained = run(false);
+                    index.test_only_legacy_cross.store(false, std::sync::atomic::Ordering::Relaxed);
+                    assert_eq!(chained, legacy, "positions={positions} segments={parts} request {n}");
+                }
+            }
+        }
+    }
+
     /// Resume after a position (FtsLib's `afterPosition`): cross-line hits
     /// are bounded by their first line, like the in-line ones.
     #[test]

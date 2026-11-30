@@ -356,7 +356,7 @@ mod tests {
                     position: i as u64,
                     book_id: 1 + (i / 50) as u64,
                     text: text.join(if r.next(5) == 0 { "  " } else { " " }),
-                    section_id: None,
+                    section_of: None,
                     no_cross: false,
                 }
             })
@@ -639,7 +639,7 @@ mod tests {
             position: 0,
             book_id: 1,
             text: text.clone(),
-            section_id: None,
+            section_of: None,
             no_cross: false,
         }];
         let json = format!(

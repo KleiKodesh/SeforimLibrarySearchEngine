@@ -1301,6 +1301,45 @@ impl HebrewWalkQuery {
         }))
     }
 
+    /// The core forms every term this walk matches is built around, for an
+    /// index that finds candidate terms by substring (the FM sidecar):
+    /// every accepted term holds one of these forms, its last letter
+    /// (the trie's tagged forms: a final letter's base form, a final ה's
+    /// stems, the Aramaic ending swap, the ktiv variants), contiguous once
+    /// quotes and marks are dropped. Some only
+    /// for the open-letter options (advanced prefixes / suffixes, part of
+    /// word), whose walk visits wide dictionary branches; None for a typo
+    /// word (its edit states are no core form) and for every other option
+    /// set (the walk is cheap there).
+    pub fn substring_cores(&self) -> Option<Vec<String>> {
+        let o = &self.options;
+        if o.spelling_errors || !(o.part_of_word || o.advanced_prefixes || o.advanced_suffixes) {
+            return None;
+        }
+        let typed = required_marks_form(&self.word, o.match_nikud, o.match_teamim);
+        // window = true: a superset of the trie's forms whatever the sides
+        let mut tagged = Vec::new();
+        for form in core_variants(&typed, o, false) {
+            tagged_forms(&form, o, true, &mut tagged);
+        }
+        let mut forms: Vec<String> = tagged.into_iter().map(|(f, _)| f).collect();
+        forms.sort_unstable();
+        forms.dedup();
+        Some(forms)
+    }
+
+    /// [`Self::accepts`] with the automaton built once, for checking many
+    /// terms (candidates found by substring).
+    pub fn acceptor(&self) -> Box<dyn Fn(&[u8]) -> bool> {
+        let (automaton, mark_free) = self.automaton();
+        if mark_free {
+            let automaton = crate::marks::MarkFree::new(automaton);
+            Box::new(move |term| run(&automaton, term))
+        } else {
+            Box::new(move |term| run(&automaton, term))
+        }
+    }
+
     /// Whether the walk matches the dictionary term `term` (tests, checks).
     pub fn accepts(&self, term: &[u8]) -> bool {
         let (automaton, mark_free) = self.automaton();

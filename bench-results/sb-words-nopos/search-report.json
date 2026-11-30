@@ -1,7 +1,7 @@
 {
  "engine": "tantivy engine (SeforimSearch.Demo)",
  "index": "C:/bench/indexes/ours-nopos",
- "index_bytes": 807598951,
+ "index_bytes": 872072161,
  "runs": 3,
  "rows": [
   {
@@ -12,11 +12,11 @@
    "engine_hits": 45667.0,
    "hits": 45667.0,
    "weight_ms": 0.0,
-   "walks_collect_ms": 17.7,
-   "host_ms": 3470.1,
-   "first_ms": 207.0,
-   "total_ms": 3488.0,
-   "process_ms": 3628.845100000035
+   "walks_collect_ms": 17.1,
+   "host_ms": 3504.2000000000003,
+   "first_ms": 202.0,
+   "total_ms": 3524.0,
+   "process_ms": 3680.4456999998365
   },
   {
    "n": 1,
@@ -26,11 +26,11 @@
    "engine_hits": 15752.0,
    "hits": 10753.0,
    "weight_ms": 0.0,
-   "walks_collect_ms": 11.2,
-   "host_ms": 1719.8,
-   "first_ms": 207.0,
-   "total_ms": 1731.0,
-   "process_ms": 1866.7664000004152
+   "walks_collect_ms": 10.4,
+   "host_ms": 1737.6,
+   "first_ms": 192.0,
+   "total_ms": 1748.0,
+   "process_ms": 1893.029500000921
   },
   {
    "n": 2,
@@ -40,11 +40,11 @@
    "engine_hits": 139168.0,
    "hits": 40438.0,
    "weight_ms": 0.0,
-   "walks_collect_ms": 28.4,
-   "host_ms": 8290.6,
-   "first_ms": 214.0,
-   "total_ms": 8319.0,
-   "process_ms": 8472.90200000134
+   "walks_collect_ms": 24.7,
+   "host_ms": 8927.5,
+   "first_ms": 201.0,
+   "total_ms": 8952.0,
+   "process_ms": 9114.024900000004
   },
   {
    "n": 3,
@@ -54,11 +54,11 @@
    "engine_hits": 135669.0,
    "hits": 135669.0,
    "weight_ms": 0.0,
-   "walks_collect_ms": 32.1,
-   "host_ms": 8327.9,
-   "first_ms": 215.0,
-   "total_ms": 8360.0,
-   "process_ms": 8531.290400000216
+   "walks_collect_ms": 28.4,
+   "host_ms": 8842.5,
+   "first_ms": 197.0,
+   "total_ms": 8871.0,
+   "process_ms": 9044.489100000646
   },
   {
    "n": 4,
@@ -68,11 +68,11 @@
    "engine_hits": 15574.0,
    "hits": 3739.0,
    "weight_ms": 0.0,
-   "walks_collect_ms": 10.4,
-   "host_ms": 1625.4,
-   "first_ms": 183.0,
-   "total_ms": 1636.0,
-   "process_ms": 1764.5938000005117
+   "walks_collect_ms": 10.8,
+   "host_ms": 1488.2,
+   "first_ms": 169.0,
+   "total_ms": 1499.0,
+   "process_ms": 1633.6313000010705
   },
   {
    "n": 5,
@@ -82,11 +82,11 @@
    "engine_hits": 2057.0,
    "hits": 1.0,
    "weight_ms": 0.0,
-   "walks_collect_ms": 8.4,
-   "host_ms": 532.6,
-   "first_ms": 427.0,
-   "total_ms": 541.0,
-   "process_ms": 656.9298000013077
+   "walks_collect_ms": 8.6,
+   "host_ms": 518.4,
+   "first_ms": 415.0,
+   "total_ms": 527.0,
+   "process_ms": 641.0381000005145
   },
   {
    "n": 6,
@@ -97,10 +97,10 @@
    "hits": 6390.0,
    "weight_ms": 0.0,
    "walks_collect_ms": 7.0,
-   "host_ms": 477.1,
-   "first_ms": 199.0,
-   "total_ms": 484.0,
-   "process_ms": 600.6145999999717
+   "host_ms": 437.0,
+   "first_ms": 185.0,
+   "total_ms": 444.0,
+   "process_ms": 564.1251999986707
   },
   {
    "n": 7,
@@ -110,11 +110,11 @@
    "engine_hits": 124.0,
    "hits": 124.0,
    "weight_ms": 0.0,
-   "walks_collect_ms": 5.7,
-   "host_ms": 206.2,
-   "first_ms": 201.0,
-   "total_ms": 212.0,
-   "process_ms": 319.16979999914474
+   "walks_collect_ms": 5.9,
+   "host_ms": 190.6,
+   "first_ms": 184.0,
+   "total_ms": 197.0,
+   "process_ms": 300.85800000051677
   },
   {
    "n": 8,
@@ -124,11 +124,11 @@
    "engine_hits": 23.0,
    "hits": 0.0,
    "weight_ms": 0.0,
-   "walks_collect_ms": 6.9,
-   "host_ms": 168.1,
+   "walks_collect_ms": 6.4,
+   "host_ms": 148.6,
    "first_ms": null,
-   "total_ms": 175.0,
-   "process_ms": 281.2335999988136
+   "total_ms": 155.0,
+   "process_ms": 256.50099999984377
   },
   {
    "n": 9,
@@ -138,11 +138,11 @@
    "engine_hits": 8.0,
    "hits": 8.0,
    "weight_ms": 0.0,
-   "walks_collect_ms": 3.9,
-   "host_ms": 185.7,
-   "first_ms": 174.0,
-   "total_ms": 190.0,
-   "process_ms": 303.0892999995558
+   "walks_collect_ms": 4.1,
+   "host_ms": 170.6,
+   "first_ms": 160.0,
+   "total_ms": 175.0,
+   "process_ms": 275.67719999933615
   },
   {
    "n": 10,
@@ -152,11 +152,11 @@
    "engine_hits": 13307.0,
    "hits": 13307.0,
    "weight_ms": 0.0,
-   "walks_collect_ms": 8.4,
-   "host_ms": 937.3,
-   "first_ms": 191.0,
-   "total_ms": 946.0,
-   "process_ms": 1072.20419999976
+   "walks_collect_ms": 7.9,
+   "host_ms": 942.1,
+   "first_ms": 177.0,
+   "total_ms": 950.0,
+   "process_ms": 1078.3949999986362
   },
   {
    "n": 11,
@@ -166,11 +166,11 @@
    "engine_hits": 5475472.0,
    "hits": 5475472.0,
    "weight_ms": 0.1,
-   "walks_collect_ms": 366.3,
-   "host_ms": 126250.5,
-   "first_ms": 910.0,
-   "total_ms": 126614.0,
-   "process_ms": 126906.84039999906
+   "walks_collect_ms": 330.2,
+   "host_ms": 130126.7,
+   "first_ms": 753.0,
+   "total_ms": 130457.0,
+   "process_ms": 130804.98579999949
   },
   {
    "n": 12,
@@ -180,11 +180,11 @@
    "engine_hits": 156718.0,
    "hits": 24428.0,
    "weight_ms": 0.0,
-   "walks_collect_ms": 33.3,
-   "host_ms": 8576.7,
-   "first_ms": 211.0,
-   "total_ms": 8610.0,
-   "process_ms": 8762.147200000982
+   "walks_collect_ms": 28.8,
+   "host_ms": 9447.3,
+   "first_ms": 194.0,
+   "total_ms": 9478.0,
+   "process_ms": 9632.483800000045
   },
   {
    "n": 13,
@@ -194,11 +194,11 @@
    "engine_hits": 4367.0,
    "hits": 1.0,
    "weight_ms": 0.0,
-   "walks_collect_ms": 6.3,
-   "host_ms": 292.7,
-   "first_ms": 290.0,
-   "total_ms": 299.0,
-   "process_ms": 408.0197999992379
+   "walks_collect_ms": 5.8,
+   "host_ms": 272.2,
+   "first_ms": 270.0,
+   "total_ms": 278.0,
+   "process_ms": 385.8647999986715
   }
  ]
 }

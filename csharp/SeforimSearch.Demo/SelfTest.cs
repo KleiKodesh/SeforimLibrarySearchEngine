@@ -772,11 +772,11 @@ INSERT INTO book (id, categoryId, title, orderIndex) VALUES (1, 1, 'book one', 2
             long notesBook = SeforimDb.SeforimDbNoteIds.EncodeBook(1);
             using (var corpus = new SeforimDbFtsCorpus(db))
             {
-                var order = corpus.ReadDocumentsWithSectionInResultOrder(0).ToList();
+                var order = corpus.ReadDocumentsWithBookInResultOrder(0).ToList();
                 Check(string.Join(",", order.Select(d => d.Id)) == string.Join(",", new long[] { 10, 11, 12, n10, n110, n111, 20 }),
                       "order: book lines, its notes book in source order, next book: " + string.Join(",", order.Select(d => d.Id)));
-                Check(order.Where(d => SeforimDb.SeforimDbNoteIds.IsVirtual(d.Id)).All(d => d.BookId == notesBook && d.SectionId == null),
-                      "notes carry the virtual book id and no section");
+                Check(order.Where(d => SeforimDb.SeforimDbNoteIds.IsVirtual(d.Id)).All(d => d.BookId == notesBook),
+                      "notes carry the virtual book id");
                 Check(order.First(d => d.Id == n111).Text == "zetanote kappa", "BOM stripped from a note body");
                 Check(corpus.CountDocuments() == 7, "count includes notes");
                 var resumed = corpus.ReadDocumentsInResultOrder(4).Select(d => d.Id).ToList();
@@ -873,7 +873,7 @@ INSERT INTO book (id, categoryId, title, orderIndex) VALUES (1, 1, 'book one', 2
             using (var corpus = new SeforimDbFtsCorpus(strict))
             {
                 string? message = null;
-                try { corpus.ReadDocumentsWithSectionInResultOrder(0).ToList(); }
+                try { corpus.ReadDocumentsWithBookInResultOrder(0).ToList(); }
                 catch (SeforimDb.SeforimDbContentCodecException e) { message = e.Message; }
                 Check(message?.Contains("line 10") == true, "indexing an unreadable note throws naming its line: " + message);
             }
@@ -885,7 +885,7 @@ INSERT INTO book (id, categoryId, title, orderIndex) VALUES (1, 1, 'book one', 2
             using (var corpus = new SeforimDbFtsCorpus(guard))
             {
                 string? message = null;
-                try { corpus.ReadDocumentsWithSectionInResultOrder(0).ToList(); }
+                try { corpus.ReadDocumentsWithBookInResultOrder(0).ToList(); }
                 catch (SeforimDb.SeforimDbNoteIdRangeException e) { message = e.Message; }
                 Check(message?.Contains("4503599627370496") == true, "guard fails the build naming the id");
             }

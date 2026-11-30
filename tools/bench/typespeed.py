@@ -18,7 +18,7 @@ warm, reported as their median.
   total   time until every hit is known (exact total)
 Ours (streamed search, se_search_stream): stages engine-first (the stream's first 256 hits),
   text (host: the page's line texts; virtual footnote lines are skipped, not fetched
-  or located; from seforim.db, Python sqlite + zstd), locate (engine snippets
+  or located; from seforim.db in ONE query as the hosts do, Python sqlite + zstd), locate (engine snippets
   of the page), rest (the stream until complete). first = engine-first + text + locate,
   total = first + rest.
 Otzaria: one engine call `search_and_count_*` with limit 256 returns the page (with snippets) and
@@ -102,7 +102,7 @@ def ours_one(lib, index, db, req_file, runs):
         arr = (C.c_uint64 * (3 * max(k, 1)))()
         k = d.se_search_copy_hits(s, 0, k, arr)
         b = time.perf_counter()
-        page = [texts.get(arr[3 * i + 1]) for i in range(k)]
+        page = texts.get_many([arr[3 * i + 1] for i in range(k)])  # one query, as the hosts
         page = [p.encode("utf-8") for p in page if p]
         c = time.perf_counter()
         located = 0
@@ -149,7 +149,8 @@ def run_ours(lib, index, db, q, runs, out):
     rf = out / f"q-{q['id']}-ours.json"
     rf.write_text(json.dumps(req, ensure_ascii=False), encoding="utf-8")
     a = [sys.executable, "-I", "-X", "utf8", str(Path(__file__).resolve()), "ours-one", lib, index, db, str(rf), str(runs)]
-    p = subprocess.run(a, capture_output=True)
+    env = dict(os.environ, **q.get("ours_env", {}))
+    p = subprocess.run(a, capture_output=True, env=env)
     log = p.stdout.decode("utf-8", "replace") + "\n--- stderr ---\n" + p.stderr.decode("utf-8", "replace")
     (out / f"q-{q['id']}-ours.log").write_text(f"exit {p.returncode}\n{log}", encoding="utf-8")
     recs = [json.loads(l) for l in p.stdout.decode("utf-8", "replace").splitlines() if l.startswith("{")]
@@ -259,10 +260,36 @@ def report(spec, rows, meta):
     return "\n".join(md) + "\n"
 
 
+# A/B rows (ours only): the same queries with one engine path forced by an environment variable.
+AB = [
+    (("fuzzy1", "fuzzy2"), "SEFORIM_FUZZY_PATH", ("fm", "walk"), "Fuzzy expansion: FM sidecar vs DFA walk"),
+    (("phrase", "dist-ordered", "dist-any", "cross-line"), "SEFORIM_CROSS_LINE", ("legacy", "chained"),
+     "Cross-line: bitmap pass (default) vs chained pass"),
+]
+
+
+def ab_types(spec):
+    by_id = {ty["id"]: ty for ty in spec["types"]}
+    out = []
+    for ids, var, values, name in AB:
+        for value in values:
+            qs = []
+            for tid in ids:
+                for q in by_id.get(tid, {}).get("queries", []):
+                    if q.get("ours") is None:
+                        continue
+                    qs.append(dict(q, id=f"{q['id']}-{value}", otz=None, ours_env={var: value}))
+            if qs:
+                out.append({"id": f"ab-{var.lower()}-{value}", "name": f"A/B {name}: {var}={value} (ours only)",
+                            "queries": qs})
+    return out
+
+
 def main(lib, index, otz, otz_index, db, queries, out, runs="5"):
     runs = int(runs)
     out = Path(out); out.mkdir(parents=True, exist_ok=True)
     spec = json.loads(Path(queries).read_text(encoding="utf-8"))
+    spec["types"] += ab_types(spec)
     rows, bad = {}, []
     total_q = sum(len(ty["queries"]) for ty in spec["types"])
     n = 0

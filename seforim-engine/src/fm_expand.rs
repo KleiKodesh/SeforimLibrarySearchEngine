@@ -94,17 +94,31 @@ fn cap_like_the_walk(
         ranked.sort_unstable_by(|a, b| a.1.cmp(&b.1));
         return Ok((ranked.into_iter().map(|(_, t)| t).collect(), false));
     }
-    let mut slots: Vec<(u32, usize, Reverse<u64>, Vec<u8>, Vec<Vec<u8>>)> = Vec::with_capacity(forms.len());
-    for (form, (rank, chars, _, terms)) in forms {
+    let mut slots: Vec<(u32, usize, Reverse<u64>, Vec<u8>, Vec<Vec<u8>>)> =
+        forms.into_iter().map(|(form, (rank, chars, _, terms))| (rank, chars, Reverse(0), form, terms)).collect();
+    // Doc counts only break ties at the cut: the slots ranked (rank,
+    // length) like the last kept one are the only ones read (one dictionary
+    // lookup per form there, none elsewhere).
+    slots.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    if cap == 0 {
+        return Ok((Vec::new(), true));
+    }
+    // a pinned slot pushes out the worst kept ones: the tie-break covers them too
+    let first = cap.saturating_sub(pinned.len() + 1);
+    let (low, cut) = ((slots[first].0, slots[first].1), (slots[cap - 1].0, slots[cap - 1].1));
+    let lo = slots.partition_point(|s| (s.0, s.1) < low);
+    let hi = slots.partition_point(|s| (s.0, s.1) <= cut);
+    slots.truncate(hi);
+    for slot in &mut slots[lo..] {
         let mut doc_freq = 0u64;
-        for t in &terms {
+        for t in &slot.4 {
             for (_, dict) in parts {
                 doc_freq += u64::from(dict.get(t)?.map(|i| i.doc_freq).unwrap_or(0));
             }
         }
-        slots.push((rank, chars, Reverse(doc_freq), form, terms));
+        slot.2 = Reverse(doc_freq);
     }
-    slots.sort_unstable_by(|a, b| (a.0, a.1, a.2, &a.3).cmp(&(b.0, b.1, b.2, &b.3)));
+    slots[lo..].sort_unstable_by(|a, b| (a.0, a.1, a.2, &a.3).cmp(&(b.0, b.1, b.2, &b.3)));
     slots.truncate(cap);
     // Pinned terms: a pin matches when it is a verified candidate (= the
     // walk's automaton accepts it and the dictionary has it).
@@ -168,6 +182,48 @@ pub fn expand_wildcard(
         }
     }
     cap_like_the_walk(parts, kept, cap, marked_terms, &[])
+}
+
+/// An Otzaria open-letter word walk (advanced prefixes / suffixes, part of
+/// word, with any other option but typo) through the sidecar: every term
+/// holding one of `cores` (the walk's
+/// [`substring_cores`](hebrew_fts::HebrewWalkQuery::substring_cores)) in
+/// its quote- and mark-free form is a candidate, verified with the walk's
+/// own automaton (`accepts`) and capped like the walk (`pinned`: the walk's
+/// pinned exact forms). None when a core is shorter than the anchor
+/// minimum (the walk runs then).
+pub fn expand_cores(
+    parts: &[(&FmIndex, &TermDictionary)],
+    accepts: &dyn Fn(&[u8]) -> bool,
+    cores: &[String],
+    cap: usize,
+    marked_terms: bool,
+    pinned: &[Vec<u8>],
+    cancel: Option<&CancelToken>,
+) -> Result<Option<(Vec<Vec<u8>>, bool)>> {
+    let mut anchors: Vec<String> = cores.iter().map(|c| text_form(c)).collect();
+    if anchors.is_empty() || anchors.iter().any(|a| a.chars().count() < hebrew_fts::wildcard::MIN_ANCHOR_LENGTH) {
+        return Ok(None);
+    }
+    anchors.sort_unstable();
+    anchors.dedup();
+    let mut buf = Vec::new();
+    let mut kept = Vec::new();
+    for &(fm, dict) in parts {
+        let mut rows: Vec<u32> = anchors.iter().flat_map(|a| fm.find_row_ids(a, false)).collect();
+        rows.sort_unstable();
+        rows.dedup();
+        for (i, rowid) in rows.into_iter().enumerate() {
+            check_cancel(i, cancel)?;
+            if !term_of(dict, rowid, &mut buf)? {
+                continue;
+            }
+            if accepts(&buf) {
+                kept.push((0u32, buf.clone()));
+            }
+        }
+    }
+    Ok(Some(cap_like_the_walk(parts, kept, cap, marked_terms, pinned)?))
 }
 
 /// FtsLib `ExpandFuzzy`, verified: the terms within `max_distance` edits of

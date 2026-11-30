@@ -138,7 +138,7 @@ namespace FtsLib.Fts5
         public const int DefaultContextWords = 8;
 
         /// <summary>Bumped when the indexing pipeline changes; part of the provenance stamp.</summary>
-        public const string IndexFormatVersion = "tantivy20"; // 20: per-line `line_check` column (Otzaria lineCheck, CRC-32 of the prepared line, written with the book rows; this facade gives none); 19: per-line `line_hash` and per-book `text_hash` columns (Otzaria lineHash / textHash; this facade gives no book rows: line hashes from the line text); 18: per-line `chunk_key` column (semantic resolver, issue #18; this facade sets no keys); 17: a one-letter <sup> / <sub> between letters is transparent without a mark (presentation forms count; bidi / CGJ / inline tags skipped); a footnote-marker tag always splits, issue #37; 16: 64-bit notes ids (R = 2^52), issue #13; 15: a line flag for a word too long to be a term (a line regex always reads the line), issue #15; 14: footnotes (line_note) indexed as virtual notes books, issue #13; 13: catalog order (= position) counts a base text by the isBaseBook flag only (no title-equals-folder rule; issue #6); 12: a <sup> holding a vocalized Hebrew letter mid-word is transparent (the word continues through it); a keep_marks term drops U+034F (combining grapheme joiner); 11: doc order = catalog order (index sorted by position; search skips its sort on the merged segment); 10: an unterminated '<' is a plain separator (the rest of the line is indexed, as Otzaria); per-line content edges (line_first / line_last, edge-enumerator flags) replace the word count, so cross-line matching skips enumerators like (x) {x} (49); 9: per-line word count, line flags (headings: no cross-line phrase) and section id (TOC entry); 2: trailing quotes dropped from terms; 3: bare-minimum schema (no line_index/toc_entry_id); 5: one-letter (and 30+ letter) words indexed with positions; 6: FtsLib word model = Otzaria's (digit runs are words, ב5 one word); 7: Otzaria's remaining tokenizer rules (. [ ] bidi chars join, no script split, geresh kept as ', trailing geresh, quote and presentation-form folding, paired readings share a position, a term of 128 bytes or more not indexed); 8: a keep_marks index keeps marks in canonical order, flags the lines carrying a mark, measures the 128-byte limit without marks
+        public const string IndexFormatVersion = "tantivy21"; // 21: the `section_id` column holds Otzaria's section (a new section at each heading line, keyed by the opening line's id; a footnote takes its anchor line's), computed by the engine, no TOC entry; 20: per-line `line_check` column (Otzaria lineCheck, CRC-32 of the prepared line, written with the book rows; this facade gives none); 19: per-line `line_hash` and per-book `text_hash` columns (Otzaria lineHash / textHash; this facade gives no book rows: line hashes from the line text); 18: per-line `chunk_key` column (semantic resolver, issue #18; this facade sets no keys); 17: a one-letter <sup> / <sub> between letters is transparent without a mark (presentation forms count; bidi / CGJ / inline tags skipped); a footnote-marker tag always splits, issue #37; 16: 64-bit notes ids (R = 2^52), issue #13; 15: a line flag for a word too long to be a term (a line regex always reads the line), issue #15; 14: footnotes (line_note) indexed as virtual notes books, issue #13; 13: catalog order (= position) counts a base text by the isBaseBook flag only (no title-equals-folder rule; issue #6); 12: a <sup> holding a vocalized Hebrew letter mid-word is transparent (the word continues through it); a keep_marks term drops U+034F (combining grapheme joiner); 11: doc order = catalog order (index sorted by position; search skips its sort on the merged segment); 10: an unterminated '<' is a plain separator (the rest of the line is indexed, as Otzaria); per-line content edges (line_first / line_last, edge-enumerator flags) replace the word count, so cross-line matching skips enumerators like (x) {x} (49); 9: per-line word count, line flags (headings: no cross-line phrase) and section id (TOC entry); 2: trailing quotes dropped from terms; 3: bare-minimum schema (no line_index/toc_entry_id); 5: one-letter (and 30+ letter) words indexed with positions; 6: FtsLib word model = Otzaria's (digit runs are words, ב5 one word); 7: Otzaria's remaining tokenizer rules (. [ ] bidi chars join, no script split, geresh kept as ', trailing geresh, quote and presentation-form folding, paired readings share a position, a term of 128 bytes or more not indexed); 8: a keep_marks index keeps marks in canonical order, flags the lines carrying a mark, measures the 128-byte limit without marks
 
         private readonly string _indexPath;
         private readonly Func<ISeforimDbFtsCorpus> _openCorpus;
@@ -592,7 +592,7 @@ namespace FtsLib.Fts5
             // Issue #20: a reader thread reads seforim.db into a queue bounded by lines AND bytes,
             // this thread feeds the writer from it (DB read + decode overlap tokenizing). The
             // queue's peaks and both sides' waits go into the build report.
-            var queue = new BoundedLineQueue<(long Id, string Text, long BookId, long? SectionId)>(ReadQueueMaxLines, ReadQueueMaxBytes);
+            var queue = new BoundedLineQueue<(long Id, string Text, long BookId)>(ReadQueueMaxLines, ReadQueueMaxBytes);
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var reader = new Thread(() =>
             {
@@ -600,7 +600,7 @@ namespace FtsLib.Fts5
                 {
                     using var readerBackground = legacy ? BackgroundPriority.Enter() : null;
                     using var corpus = _openCorpus();
-                    foreach (var d in corpus.ReadDocumentsWithSectionInResultOrder(skip, stop.Token))
+                    foreach (var d in corpus.ReadDocumentsWithBookInResultOrder(skip, stop.Token))
                         if (!queue.Add(d, 2L * (d.Text?.Length ?? 0) + 64)) break;
                     queue.Complete();
                 }
@@ -621,7 +621,7 @@ namespace FtsLib.Fts5
             }
         }
 
-        private void FeedFromQueue(BoundedLineQueue<(long Id, string Text, long BookId, long? SectionId)> queue,
+        private void FeedFromQueue(BoundedLineQueue<(long Id, string Text, long BookId)> queue,
                                    SeforimIndexWriter writer, BuildState state, bool resume,
                                    Action<long, long>? onProgress, CancellationToken ct, int linesPerCommit,
                                    long maxLines, System.Diagnostics.Stopwatch stage)
@@ -631,7 +631,7 @@ namespace FtsLib.Fts5
             while (queue.TryTake(out var doc))
             {
                 ct.ThrowIfCancellationRequested();
-                var (id, text, bookId, sectionId) = doc;
+                var (id, text, bookId) = doc;
                 if (verifyFirst)
                 {
                     verifyFirst = false;
@@ -642,7 +642,7 @@ namespace FtsLib.Fts5
                 }
                 if (maxLines > 0 && state.LinesDone >= maxLines) { capped = true; break; }
 
-                writer.Add(ToLineDocument(id, state.LinesDone, bookId, text, sectionId));
+                writer.Add(ToLineDocument(id, state.LinesDone, bookId, text));
                 state.LinesDone++;
                 state.LastLineId = id;
                 if (++sinceCommit >= linesPerCommit)
@@ -677,13 +677,17 @@ namespace FtsLib.Fts5
 
         /// <summary>The document the build writes for one corpus line at catalog
         /// <paramref name="position"/>.</summary>
-        private static LineDocument ToLineDocument(long id, long position, long bookId, string text, long? sectionId) =>
+        private static LineDocument ToLineDocument(long id, long position, long bookId, string text) =>
             new LineDocument
             {
                 // Otzaria's rule: a heading interrupts the text, no phrase continues into or out of it.
                 // A footnote (virtual notes-book line, issue #13) is a text of its own: never joined.
+                // Sections: the engine applies Otzaria's rule (a new section at each heading line);
+                // a footnote takes its anchor line's section, as Otzaria indexes a note in its line.
                 LineId = id, Position = position, BookId = bookId, Text = text,
-                SectionId = sectionId, NoCross = text.StartsWith("<h", StringComparison.Ordinal) || global::SeforimSearch.Demo.SeforimDb.SeforimDbNoteIds.IsVirtual(id),
+                SectionOf = global::SeforimSearch.Demo.SeforimDb.SeforimDbNoteIds.IsVirtual(id)
+                    ? global::SeforimSearch.Demo.SeforimDb.SeforimDbNoteIds.SourceLineOf(id) : (long?)null,
+                NoCross = text.StartsWith("<h", StringComparison.Ordinal) || global::SeforimSearch.Demo.SeforimDb.SeforimDbNoteIds.IsVirtual(id),
             };
 
         /// <summary>Reads the documents of the lines at catalog positions
@@ -697,9 +701,9 @@ namespace FtsLib.Fts5
             if (count <= 0) return docs;
             using var corpus = _openCorpus();
             long position = first;
-            foreach (var (id, text, bookId, sectionId) in corpus.ReadDocumentsWithSectionInResultOrder(first, ct))
+            foreach (var (id, text, bookId) in corpus.ReadDocumentsWithBookInResultOrder(first, ct))
             {
-                docs.Add(ToLineDocument(id, position++, bookId, text, sectionId));
+                docs.Add(ToLineDocument(id, position++, bookId, text));
                 if (docs.Count >= count) break;
             }
             return docs;

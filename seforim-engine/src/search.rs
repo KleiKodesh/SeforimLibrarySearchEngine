@@ -1884,6 +1884,16 @@ impl HitScope {
         Some(Arc::new(HitScope { books: books.map(|b| b.iter().copied().collect()), ranges }))
     }
 
+    /// The check reads the hit's book id (a book filter).
+    fn reads_book(&self) -> bool {
+        self.books.is_some()
+    }
+
+    /// The check reads the hit's position (position ranges).
+    fn reads_position(&self) -> bool {
+        self.ranges.is_some()
+    }
+
     /// True when a line of `book_id` at `position` is in scope.
     pub(crate) fn admits(&self, book_id: u64, position: u64) -> bool {
         if self.books.as_ref().is_some_and(|b| !b.contains(&book_id)) {
@@ -1897,6 +1907,24 @@ impl HitScope {
             }
         }
     }
+}
+
+/// Whether a fuzzy word of `distance` expands through the FM sidecar
+/// (`true`) or the DFA walk over the term dictionary (shortest first,
+/// capped inside the walk; the same terms either way, the
+/// `fm_sidecar_equals_the_walk` tests prove it). The environment variable
+/// `SEFORIM_FUZZY_PATH` (`fm` / `walk`) forces one path, for A/B speed runs.
+fn fuzzy_through_fm(distance: u8) -> bool {
+    static FORCED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let forced = *FORCED.get_or_init(|| match std::env::var("SEFORIM_FUZZY_PATH").as_deref() {
+        Ok("fm") => Some(true),
+        Ok("walk") => Some(false),
+        _ => None,
+    });
+    // FM by default for every distance: typespeed run 46339044079 measured it faster than
+    // the walk on fuzzy 1 and 2, common / medium / rare (e.g. distance 2 medium 43 vs 77 ms)
+    let _ = distance;
+    forced.unwrap_or(true)
 }
 
 // ── Collector: every matching doc with its placement, from fast fields ───
@@ -1916,9 +1944,11 @@ pub(crate) struct PlacedSegmentCollector {
     columns: [Column<u64>; 3],
     scope: Option<Arc<HitScope>>,
     drop_sections: Option<(Arc<std::collections::HashSet<SectionKey>>, SectionColumns)>,
-    out: Vec<PlacedHit>,
-    /// Relevance order only: each kept hit's doc id (aligned with `out`).
-    docs: Option<Vec<DocId>>,
+    /// The kept hits as doc numbers: `collect` reads only what its filters
+    /// need; the hits' columns are read in bulk when they are taken.
+    kept: Vec<DocId>,
+    /// Relevance order only: keep each hit's doc id.
+    keep_docs: bool,
     after: Option<u64>,
 }
 
@@ -1946,8 +1976,8 @@ impl Collector for PlacedCollector {
                 })?)),
                 None => None,
             },
-            out: Vec::new(),
-            docs: self.keep_docs.then(Vec::new),
+            kept: Vec::new(),
+            keep_docs: self.keep_docs,
             after: self.after,
         })
     }
@@ -1965,33 +1995,33 @@ impl SegmentCollector for PlacedSegmentCollector {
     type Fruit = Vec<PlacedHit>;
 
     fn collect(&mut self, doc: DocId, _score: Score) {
+        // only the columns a filter reads; the rest in bulk on take
         let get = |c: &Column<u64>| c.first(doc).unwrap_or(0);
-        let position = get(&self.columns[0]);
+        let scope = self.scope.as_deref();
+        let position = if self.after.is_some() || scope.is_some_and(HitScope::reads_position) {
+            get(&self.columns[0])
+        } else {
+            0
+        };
         if self.after.is_some_and(|a| position <= a) {
             return;
         }
-        let book_id = get(&self.columns[2]);
-        if self.scope.as_ref().is_some_and(|s| !s.admits(book_id, position)) {
-            return;
+        if let Some(scope) = scope {
+            let book_id = if scope.reads_book() { get(&self.columns[2]) } else { 0 };
+            if !scope.admits(book_id, position) {
+                return;
+            }
         }
         if let Some((drop, sections)) = &self.drop_sections {
             if drop.contains(&sections.key(doc)) {
                 return;
             }
         }
-        self.out.push(PlacedHit {
-            position,
-            line_id: get(&self.columns[1]),
-            book_id,
-            next_line_id: None,
-        });
-        if let Some(docs) = &mut self.docs {
-            docs.push(doc);
-        }
+        self.kept.push(doc);
     }
 
-    fn harvest(self) -> Vec<PlacedHit> {
-        self.out
+    fn harvest(mut self) -> Vec<PlacedHit> {
+        self.take().0
     }
 }
 
@@ -2003,19 +2033,35 @@ impl PlacedSegmentCollector {
 
     /// Hits collected and not yet drained.
     pub(crate) fn collected(&self) -> usize {
-        self.out.len()
+        self.kept.len()
+    }
+
+    /// The kept hits with their columns, read in bulk (one block read per
+    /// column instead of a lookup per hit and column), and their doc ids
+    /// (relevance order only, else empty); the collector is left empty.
+    fn take(&mut self) -> (Vec<PlacedHit>, Vec<DocId>) {
+        let docs = std::mem::take(&mut self.kept);
+        let read = |c: &Column<u64>| {
+            let mut v = vec![None; docs.len()];
+            c.first_vals(&docs, &mut v);
+            v
+        };
+        let (positions, lines, books) = (read(&self.columns[0]), read(&self.columns[1]), read(&self.columns[2]));
+        let hits = (0..docs.len())
+            .map(|i| PlacedHit {
+                position: positions[i].unwrap_or(0),
+                line_id: lines[i].unwrap_or(0),
+                book_id: books[i].unwrap_or(0),
+                next_line_id: None,
+            })
+            .collect();
+        (hits, if self.keep_docs { docs } else { Vec::new() })
     }
 
     /// The hits collected so far and their doc ids (aligned), leaving the
     /// collector empty for the next chunk (`crate::stream`).
     pub(crate) fn drain(&mut self) -> (Vec<PlacedHit>, Vec<DocId>) {
-        let docs = self.docs.as_mut().map(std::mem::take).unwrap_or_default();
-        (std::mem::take(&mut self.out), docs)
-    }
-
-    /// The doc ids kept (relevance order), aligned with the hits.
-    fn take_docs(&mut self) -> Vec<DocId> {
-        self.docs.take().unwrap_or_default()
+        self.take()
     }
 }
 
@@ -2518,7 +2564,7 @@ impl LineIndex {
                 Ok(Some(terms))
             }
             GroupSpec::Fuzzy { word, distance, ignore_quotes, exact_quotes } => {
-                if word.is_empty() {
+                if word.is_empty() || !fuzzy_through_fm(*distance) {
                     return Ok(None);
                 }
                 let mut q = HebrewFuzzyQuery::new(field, word.clone(), *distance);
@@ -2561,6 +2607,26 @@ impl LineIndex {
                     walk.decline,
                     walk.cancel,
                 )?))
+            }
+            GroupSpec::Word { word, options } => {
+                if word.is_empty() {
+                    return Ok(None);
+                }
+                let q = HebrewWalkQuery::new(field, word.clone(), self.walk_options(options));
+                let Some(cores) = q.substring_cores() else { return Ok(None) };
+                let Some(sidecars) = sidecars()? else { return Ok(None) };
+                let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, inv.terms())).collect();
+                let pinned = hebrew_fts::marks::exact_forms(word);
+                let accepts = q.acceptor();
+                fm_expand::expand_cores(
+                    &parts,
+                    &*accepts,
+                    &cores,
+                    cap,
+                    self.options.keep_marks,
+                    &pinned,
+                    walk.cancel,
+                )
             }
             _ => Ok(None),
         }
@@ -2836,35 +2902,35 @@ impl LineIndex {
             // fills its sink); sections holding all (or `min`) of the words
             // survive; the hits are their lines holding a word.
             section_scope::require(self)?;
-            let mut per_word = Vec::new();
+            let mut weights = Vec::new();
             let mut searched = Vec::new();
             for (gi, group) in request.groups.iter().enumerate() {
                 let sink = MatchedTermsSink::new();
                 if let Some(q) = self.group_query(group, &sink, &searcher, walk)? {
                     // a vocalized search: a word counts only on a marked line
                     let q = if request.vocalized { self.marked_lines_only(q)? } else { q };
-                    let w = q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?;
-                    per_word.push(section_scope::docs_of(w.as_ref(), &searcher, cancel.as_ref())?);
+                    weights.push(q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?);
                     sinks.push(sink);
                     searched.push(gi);
                 }
             }
             main_slot_ids = Some(searched);
-            if per_word.is_empty() {
+            if weights.is_empty() {
                 None
             } else {
-                let columns: Vec<SectionColumns> =
-                    searcher.segment_readers().iter().map(SectionColumns::open).collect::<Result<_>>()?;
+                // pass 1: each word's lines and sections, (word, segment) in parallel
+                let per_word = section_scope::collect(&weights, &searcher, true, cancel.as_ref())?;
                 let n = per_word.len();
                 let min = partial_min.map_or(n, |m| m.min(n));
-                let allowed = (min > 1).then(|| {
-                    section_scope::surviving(
-                        per_word.iter().map(|d| section_scope::sections_of(d, &columns)).collect(),
-                        min,
-                    )
-                });
-                let lines = section_scope::lines_in(&per_word, &columns, allowed.as_ref(), columns.len());
-                Some(Box::new(DocSetQuery::new(&searcher, lines)) as Box<dyn Query>)
+                let union = section_scope::union_docs(&per_word, searcher.segment_readers().len());
+                let union: Box<dyn Query> = Box::new(DocSetQuery::new(&searcher, union));
+                if min > 1 {
+                    // pass 2: the words' lines, gated to the surviving sections
+                    let allowed = section_scope::surviving(per_word.into_iter().map(|w| w.sections).collect(), min);
+                    Some(Box::new(section_scope::SectionFilteredQuery::new(union, Arc::new(allowed))) as Box<dyn Query>)
+                } else {
+                    Some(union)
+                }
             }
         } else if let Some(prox) = &proximity {
             if self.options.positions && request.groups.len() > 1 {
@@ -3051,23 +3117,21 @@ impl LineIndex {
             // holding every negative word (or a phrase alternative's words)
             // is dropped.
             section_scope::require(self)?;
-            let columns: Vec<SectionColumns> =
-                searcher.segment_readers().iter().map(SectionColumns::open).collect::<Result<_>>()?;
             let section_sinks = std::cell::RefCell::new(Vec::new());
             let sections_all = |groups: &[GroupSpec]| -> Result<std::collections::HashSet<SectionKey>> {
-                let mut per_word = Vec::new();
+                let mut weights = Vec::new();
                 for group in groups {
                     let sink = MatchedTermsSink::new();
                     if let Some(q) = self.group_query(group, &sink, &searcher, walk)? {
                         section_sinks.borrow_mut().push(sink.clone());
                         let q = if ex.vocalized { self.marked_lines_only(q)? } else { q };
-                        let w = q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?;
-                        let docs = section_scope::docs_of(w.as_ref(), &searcher, cancel.as_ref())?;
-                        per_word.push(section_scope::sections_of(&docs, &columns));
+                        weights.push(q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?);
                     }
                 }
+                // Otzaria's SectionIdsCollector per word, (word, segment) in parallel
+                let per_word = section_scope::collect(&weights, &searcher, false, cancel.as_ref())?;
                 let n = per_word.len();
-                Ok(section_scope::surviving(per_word, n))
+                Ok(section_scope::surviving(per_word.into_iter().map(|w| w.sections).collect(), n))
             };
             let mut blocked = sections_all(&ex.groups)?;
             for phrase in &ex.phrase_alternatives {
@@ -3333,8 +3397,9 @@ impl LineIndex {
                     }
                     std::ops::ControlFlow::Continue(())
                 })?;
-                keys.extend(child.take_docs().into_iter().map(|doc| (ord as u32, doc)));
-                hits.extend(child.harvest());
+                let (got, docs) = child.drain();
+                keys.extend(docs.into_iter().map(|doc| (ord as u32, doc)));
+                hits.extend(got);
                 continue;
             }
             // `for_each_no_score` does NOT skip deleted docs (tantivy's own
@@ -3355,8 +3420,9 @@ impl LineIndex {
                     }
                 })?,
             }
-            keys.extend(child.take_docs().into_iter().map(|doc| (ord as u32, doc)));
-            hits.extend(child.harvest());
+            let (got, docs) = child.drain();
+            keys.extend(docs.into_iter().map(|doc| (ord as u32, doc)));
+            hits.extend(got);
         }
         if timing {
             eprintln!("  [timing] collect {} hits: {:.1} ms", hits.len(), t.elapsed().as_secs_f64() * 1000.0);

@@ -1,4 +1,4 @@
-== inventory (Sun Nov 29 23:10:13 CUT 2026)
+== inventory (Mon Nov 30 02:23:59 CUT 2026)
 OS: windows (MINGW64_NT-10.0-26100 3.6.10-5a1665c8.x86_64), arch: x86_64
 CPU: AMD EPYC 9V45 96-Core Processor                , cores 4, RAM 16 GB
 disk free at out dir: 17G
@@ -16,7 +16,7 @@ binary: missing /d/a/SeforimLibrarySearchEngine/SeforimLibrarySearchEngine/tools
 binary: built   /d/a/SeforimLibrarySearchEngine/SeforimLibrarySearchEngine/tools/bench/otzaria-driver/target/release/otzaria-driver.exe
 index pos: missing
 index nopos: missing
-index marks: built (format tantivy20, current tantivy20)
+index marks: built (format tantivy21, current tantivy21)
 index ftslib: missing
 index otzaria: built (format otzaria-5babbce, current otzaria-5babbce)
 results: 

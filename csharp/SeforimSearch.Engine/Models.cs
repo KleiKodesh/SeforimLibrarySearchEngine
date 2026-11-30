@@ -58,9 +58,11 @@ namespace SeforimSearch.Engine
         public long BookId;
         /// <summary>The raw line text (HTML allowed).</summary>
         public string Text;
-        /// <summary>The host's section of the line (same-section scope; seforim.db: its TOC
-        /// entry). Ids may repeat across books. Null: the line is a section of its own.</summary>
-        public long? SectionId;
+        /// <summary>The line whose section this line belongs to (same-section scope): a footnote
+        /// line's anchor line, added before it (Otzaria indexes a note inside its line). Null
+        /// (every other line): the engine applies Otzaria's rule, a new section at each heading
+        /// line (text starting with &lt;h).</summary>
+        public long? SectionOf;
         /// <summary>No phrase continues into or out of this line (cross-line matching): set
         /// for headings (Otzaria's rule). The line's word count is computed by the engine.</summary>
         public bool NoCross;

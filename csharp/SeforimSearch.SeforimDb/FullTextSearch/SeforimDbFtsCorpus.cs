@@ -87,9 +87,6 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
         public IEnumerable<(long Id, string Text, long BookId)> ReadDocumentsWithBookInResultOrder(long skip,
                                                                                                CancellationToken ct = default) =>
             Guard(C.ReadDocumentsWithBookInResultOrder(skip, ct));
-        public IEnumerable<(long Id, string Text, long BookId, long? SectionId)> ReadDocumentsWithSectionInResultOrder(long skip,
-                                                                                               CancellationToken ct = default) =>
-            Guard(C.ReadDocumentsWithSectionInResultOrder(skip, ct));
         public IEnumerable<(long Id, string Text)> ReadDocumentsAfter(long afterId, int limit = 0, CancellationToken ct = default) =>
             Guard(C.ReadDocumentsAfter(afterId, limit, ct));
         public IEnumerable<(long Id, string Text, string Title)> FetchDocuments(IEnumerable<long> ids) =>
@@ -103,8 +100,8 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
         /// book): the order a re-sort (<c>resort</c>) brings an existing index to.</summary>
         public List<long> CatalogBookOrder() => C.CatalogBookOrder();
         public Dictionary<long, long>? BookContentHashes() => C.BookContentHashes();
-        public IEnumerable<(long Id, string Text, long? SectionId)> ReadBookDocumentsWithSection(long bookId, CancellationToken ct = default) =>
-            Guard(C.ReadBookDocumentsWithSection(bookId, ct));
+        public IEnumerable<(long Id, string Text)> ReadBookDocuments(long bookId, CancellationToken ct = default) =>
+            Guard(C.ReadBookDocuments(bookId, ct));
         public long? PositionOfLine(long lineId, Dictionary<long, (long First, long Count)> books) =>
             C.PositionOfLine(lineId, books);
         public List<FtsSnippetText> FetchSnippetTexts(IReadOnlyList<long> lineIds, IReadOnlyCollection<long> shortLineIds) =>
@@ -177,7 +174,7 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
             // page cache than the request/response reads get, and temp_store=MEMORY keeps the
             // neighbour self-join's transient structures off disk. Matches the built-in reader.
             // (The full build's scan itself drops to a 2 MB cache and no mmap for its duration:
-            // see ReadDocumentsWithSectionInResultOrder.)
+            // see ReadDocumentsWithBookInResultOrder.)
             using var command = _connection.CreateCommand();
             command.CommandText =
                 "PRAGMA cache_size=-65536;" +   // up to 64 MB page cache
@@ -273,16 +270,6 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
         public IEnumerable<(long Id, string Text, long BookId)> ReadDocumentsWithBookInResultOrder(long skip,
                                                                                                CancellationToken ct = default)
         {
-            foreach (var d in ReadDocumentsWithSectionInResultOrder(skip, ct))
-                yield return (d.Id, d.Text, d.BookId);
-        }
-
-        /// <summary><see cref="ReadDocumentsWithBookInResultOrder"/> plus each line's section
-        /// (its TOC entry; null when it has none), which the engine keeps for the same-section
-        /// scope. Not in Core.</summary>
-        public IEnumerable<(long Id, string Text, long BookId, long? SectionId)> ReadDocumentsWithSectionInResultOrder(long skip,
-                                                                                               CancellationToken ct = default)
-        {
             // The guard, once per build: an id the notes encoding cannot hold fails the build
             // here, naming it, instead of colliding silently.
             if (_hasNotes) SeforimDbNoteIds.EnsureRepresentable(_connection);
@@ -299,7 +286,7 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
             try
             {
                 using var command = _connection.CreateCommand();
-                command.CommandText = SeforimDbSqlStrings.FtsReadBookLinesWithSection(_schema);
+                command.CommandText = SeforimDbSqlStrings.FtsReadBookLines(_schema);
                 var pBook = command.Parameters.Add("@b", SqliteType.Integer);
                 var pSkip = command.Parameters.Add("@skip", SqliteType.Integer);
                 using var notes = _connection.CreateCommand();
@@ -312,8 +299,8 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
                     if (skip >= lines) { skip -= lines; continue; }
                     if (SeforimDbNoteIds.TryDecodeBook(bookId, out long sourceBookId))
                     {
-                        // A notes book: the source book's notes in source order, the body alone,
-                        // no section (a note is a plain content line of its notes book).
+                        // A notes book: the source book's notes in source order, the body alone
+                        // (the engine gives a note its anchor line's section, from the id).
                         pNotesBook.Value = sourceBookId;
                         pNotesSkip.Value = skip;
                         skip = 0;
@@ -322,7 +309,7 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
                         {
                             ct.ThrowIfCancellationRequested();
                             long id = SeforimDbNoteIds.EncodeLine(noteReader.GetInt64(0), noteReader.GetInt64(1));
-                            yield return (id, DecodeNoteForSearch(noteReader.IsDBNull(2) ? null : noteReader.GetValue(2), id), bookId, null);
+                            yield return (id, DecodeNoteForSearch(noteReader.IsDBNull(2) ? null : noteReader.GetValue(2), id), bookId);
                         }
                         continue;
                     }
@@ -334,8 +321,7 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
                     {
                         ct.ThrowIfCancellationRequested();
                         long lineId = reader.GetInt64(0);
-                        yield return (lineId, DecodeForSearch(reader, 1, lineId), bookId,
-                                      reader.IsDBNull(2) ? null : (long?)reader.GetInt64(2));
+                        yield return (lineId, DecodeForSearch(reader, 1, lineId), bookId);
                     }
                 }
             }
@@ -355,10 +341,10 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
             c.ExecuteNonQuery();
         }
 
-        /// <summary>One book's documents as <see cref="ReadDocumentsWithSectionInResultOrder"/> reads
+        /// <summary>One book's documents as <see cref="ReadDocumentsWithBookInResultOrder"/> reads
         /// them (a notes book id reads its source book's notes), for the per-book index update
         /// (issue #29): the book's lines in reading order, no catalog pass. Not in Core.</summary>
-        public IEnumerable<(long Id, string Text, long? SectionId)> ReadBookDocumentsWithSection(long bookId, CancellationToken ct = default)
+        public IEnumerable<(long Id, string Text)> ReadBookDocuments(long bookId, CancellationToken ct = default)
         {
             if (SeforimDbNoteIds.TryDecodeBook(bookId, out long sourceBookId))
             {
@@ -372,12 +358,12 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
                 {
                     ct.ThrowIfCancellationRequested();
                     long id = SeforimDbNoteIds.EncodeLine(noteReader.GetInt64(0), noteReader.GetInt64(1));
-                    yield return (id, DecodeNoteForSearch(noteReader.IsDBNull(2) ? null : noteReader.GetValue(2), id), null);
+                    yield return (id, DecodeNoteForSearch(noteReader.IsDBNull(2) ? null : noteReader.GetValue(2), id));
                 }
                 yield break;
             }
             using var command = _connection.CreateCommand();
-            command.CommandText = SeforimDbSqlStrings.FtsReadBookLinesWithSection(_schema);
+            command.CommandText = SeforimDbSqlStrings.FtsReadBookLines(_schema);
             command.Parameters.AddWithValue("@b", bookId);
             command.Parameters.AddWithValue("@skip", 0L);
             using var reader = command.ExecuteReader();
@@ -385,7 +371,7 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
             {
                 ct.ThrowIfCancellationRequested();
                 long lineId = reader.GetInt64(0);
-                yield return (lineId, DecodeForSearch(reader, 1, lineId), reader.IsDBNull(2) ? null : (long?)reader.GetInt64(2));
+                yield return (lineId, DecodeForSearch(reader, 1, lineId));
             }
         }
 
@@ -454,7 +440,7 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
 
         /// <summary>
         /// The books in result order with their line counts: the one definition of the index
-        /// order, read by the build (<see cref="ReadDocumentsWithSectionInResultOrder"/>) and by
+        /// order, read by the build (<see cref="ReadDocumentsWithBookInResultOrder"/>) and by
         /// <see cref="BookPositionRanges"/>, so the two can never disagree. (Core 277de7a9.)
         /// </summary>
         private (List<long> BookOrder, Dictionary<long, long> LineCounts) BooksInResultOrder()

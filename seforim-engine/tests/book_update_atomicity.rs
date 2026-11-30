@@ -11,7 +11,7 @@ fn line(id: u64, text: &str) -> LineDoc {
         position: id,
         book_id: 7,
         text: text.into(),
-        section_id: None,
+        section_of: None,
         no_cross: false,
     }
 }

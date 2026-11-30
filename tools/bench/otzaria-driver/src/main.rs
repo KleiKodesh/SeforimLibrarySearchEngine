@@ -766,6 +766,6 @@ struct AQ(tantivy::schema::Field, std::sync::Arc<qt::QuoteTransparent<tantivy::q
 impl std::fmt::Debug for AQ { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("AQ") } }
 impl tantivy::query::Query for AQ {
     fn weight(&self, _: tantivy::query::EnableScoring<'_>) -> tantivy::Result<Box<dyn tantivy::query::Weight>> {
-        Ok(Box::new(tantivy::query::AutomatonWeight::new(self.0, std::sync::Arc::clone(&self.1))))
+        Ok(Box::new(tantivy::query::AutomatonWeight::<qt::QuoteTransparent<tantivy::query::DfaWrapper>>::new(self.0, std::sync::Arc::clone(&self.1))))
     }
 }

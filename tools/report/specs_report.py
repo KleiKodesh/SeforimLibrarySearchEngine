@@ -39,7 +39,7 @@ STALE = [
     "Index format `tantivy21` (same-section scope = Otzaria's sections: a new section at each heading line, computed "
     "by the engine, no TOC entry; two passes with SectionFilteredQuery): the same-section rows of the Otzaria hit-count "
     "comparison and the speed rows need a fullrun rerun (other search output unchanged); the full-DB sameSection "
-    "verification (verify_xl_ss.py) still recounts with TOC sections and must be ported to the heading rule first.",
+    "verification (verify_xl_ss.py) now recounts with the heading rule too; a fullrun rerun is pending.",
 ]
 # Snippets from index positions vs the text path (median of 15, first 4000 hits, 8 cores).
 SNIPPETS = [

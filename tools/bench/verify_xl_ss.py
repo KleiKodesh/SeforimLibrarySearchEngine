@@ -3,8 +3,10 @@ usage: python -I -X utf8 tools/bench/verify_xl_ss.py <native lib> <pos index> <s
 Run by tools/bench/run-all.sh (step verify-xl). Exit 1 when sameSection differs from the
 recount (missing / extra lines, every id listed in the json), a cross-line search loses an
 in-line hit, or a cross-line pair joins two books.
-sameSection: recomputed independently from per-word hits + line_toc sections (host's rule:
-section = (book, line_toc.tocEntryId), no entry = the line alone); sets must be equal.
+sameSection: recomputed independently from per-word hits + Otzaria's sections (5babbce
+reference_of_line: within a book in line order, each heading line (raw text starting with `<h`)
+opens a section and belongs to it, the lines before the first heading are one section; a footnote
+line takes its anchor line's section); sets must be equal.
 cross-line: count with/without, cross-only hits checked: next line same book, next by lineIndex
 (skipping no line that holds words is not checked here; reported as gap in lineIndex)."""
 import ctypes as C, json, sqlite3, sys, time
@@ -47,6 +49,40 @@ def search(d, ix, req, nexts=False):
     return hits, nx, (time.perf_counter() - t0) * 1000
 
 
+class Sections:
+    """Otzaria's section of a line, books read whole on first use (texts decoded as the hosts)."""
+
+    def __init__(self, dbp):
+        sys.path.insert(0, str(ROOT / "tools/parity"))
+        from explain_pos_diffs import Texts
+        self.texts = Texts(dbp)
+        self.db = self.texts.db
+        self.of, self.books = {}, set()
+
+    def _book(self, book):
+        rows = self.db.execute("SELECT id FROM line WHERE bookId=? ORDER BY lineIndex, id", (book,)).fetchall()
+        ids = [r[0] for r in rows]
+        cur = ("pre", book)
+        for k in range(0, len(ids), 900):
+            ch = ids[k:k + 900]
+            for lid, text in zip(ch, self.texts.get_many(ch)):
+                if text is not None and text.startswith("<h"):
+                    cur = ("h", lid)
+                self.of[lid] = cur
+        self.books.add(book)
+
+    def section(self, line):
+        if line >= R:
+            line = (line - R) >> 16  # a footnote line: its anchor line's section
+        if line not in self.of:
+            r = self.db.execute("SELECT bookId FROM line WHERE id=?", (line,)).fetchone()
+            if r is None:
+                return ("line", line)
+            if r[0] not in self.books:
+                self._book(r[0])
+        return self.of.get(line, ("line", line))
+
+
 def line_info(db, ids):
     out = {}
     ids = [i for i in ids if i < R]
@@ -65,6 +101,7 @@ def main(lib, index, dbp, outp):
     if not ix:
         raise SystemExit("index open failed")
     db = sqlite3.connect(f"file:{dbp}?mode=ro", uri=True)
+    sections = Sections(dbp)
     qs = []
     for st in ("large", "words", "rules"):
         for n, l in enumerate((ROOT / f"tools/parity/queries-{st}.txt").read_text(encoding="utf-8").splitlines()):
@@ -86,12 +123,7 @@ def main(lib, index, dbp, outp):
         per = [set(h[1] for h in search(d, ix, {"query": x})[0]) for x in kept]
         inline = set(h[1] for h in search(d, ix, {"query": q})[0])
         union = set().union(*per)
-        info = line_info(db, list(union))
-        def sec(l):
-            if l >= R or l not in info:
-                return ("line", l)
-            b, _, toc = info[l]
-            return ("line", l) if toc is None else (b, toc)
+        sec = sections.section
         secs_per = [set(sec(l) for l in p) for p in per]
         full = set.intersection(*secs_per)
         expected = set(l for l in union if sec(l) in full)

@@ -72,7 +72,7 @@ KITVEI_DIR="${KITVEI_DIR:-$ROOT/../KleiKodeshProject/KitveiHakodesh}"
 
 NATIVE="$ROOT/target/release/$LIB"
 DEMO="$ROOT/csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo$EXE_SUF"
-if [ "$PLAT" = windows ]; then FTS_TFM=net10.0-windows; else FTS_TFM=net10.0; fi
+if [ "$PLAT" = windows ]; then FTS_TFM=net10.0-windows10.0.19041; else FTS_TFM=net10.0; fi
 FTS="$ROOT/tools/parity/FtsLibDump/bin/Release/$FTS_TFM/FtsLibDump$EXE_SUF"
 OTZ="$HERE/otzaria-driver/target/release/otzaria-driver$EXE_SUF"
 

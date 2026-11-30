@@ -109,7 +109,7 @@ def run(cmd, env=None, log=None):
 
 def main(lib, index, drv, oix, db, qfile, qid, out):
     out = Path(out); out.mkdir(parents=True, exist_ok=True)
-    q = next(x for t in json.load(open(qfile, encoding="utf-8")) for x in t["queries"] if x["id"] == qid)
+    q = next(x for t in json.load(open(qfile, encoding="utf-8"))["types"] for x in t["queries"] if x["id"] == qid)
     word = q["otz"][-1]
     me = str(Path(__file__).resolve())
     res = {}

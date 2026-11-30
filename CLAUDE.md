@@ -367,6 +367,9 @@ results; never redo work. KitveiHakodesh is the sibling checkout `../KleiKodeshP
   H58, issue #37 = Otzaria 5babbce; `html_tags::is_transparent_sup` = FtsLib `IsTransparentSup`).
 - An unterminated `<` (no `>` later in the line) is a plain separator in both scanners
   (Otzaria keeps it); it used to swallow the rest of the line.
+- Cross-line hits come from the CHAINED pass (each way of matching's postings read once in doc
+  order, a pair decided when L + 1 is read); the old bitmap pass stays for A/B
+  (`SEFORIM_CROSS_LINE=legacy`). In tests `cross_line::find` runs both and asserts equal pairs.
 - Cross-line joins CONTENT words (Otzaria `content_range`): line-edge enumerators are
   skipped via the `line_first` / `line_last` fields (`hebrew-fts/src/line_edges.rs`).
 - `%` is FtsLib's GrammarExpander (its own 34/32 tables), NOT the Otzaria walk options.

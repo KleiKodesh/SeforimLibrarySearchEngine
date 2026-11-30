@@ -244,8 +244,14 @@ pub fn expand_fuzzy(
 ) -> Result<(Vec<Vec<u8>>, bool)> {
     let mut buf = Vec::new();
     let mut kept = Vec::new();
+    let (mut probe_cand, mut probe_find, mut probe_verify) = (0usize, 0f64, 0f64);
     for &(fm, dict) in parts {
-        for (i, (rowid, _)) in fm.find_fuzzy(&text_form(word), max_distance as usize).into_iter().enumerate() {
+        let pt = std::time::Instant::now();
+        let found = fm.find_fuzzy(&text_form(word), max_distance as usize);
+        probe_find += pt.elapsed().as_secs_f64() * 1000.0;
+        probe_cand += found.len();
+        let pt = std::time::Instant::now();
+        for (i, (rowid, _)) in found.into_iter().enumerate() {
             check_cancel(i, cancel)?;
             if !term_of(dict, rowid, &mut buf)? {
                 continue;
@@ -257,9 +263,16 @@ pub fn expand_fuzzy(
                 }
             }
         }
+        probe_verify += pt.elapsed().as_secs_f64() * 1000.0;
     }
+    let probe_verified = kept.len();
+    let pt = std::time::Instant::now();
     let pinned = hebrew_fts::marks::exact_forms(&strip_term_marks(word));
-    cap_like_the_walk(parts, kept, cap, marked_terms, &pinned)
+    let r = cap_like_the_walk(parts, kept, cap, marked_terms, &pinned)?;
+    if std::env::var_os("SEFORIM_ENGINE_TIMING").is_some() {
+        eprintln!("  [probe] fm fuzzy: {probe_cand} candidates ({probe_find:.2} ms find), {probe_verified} verified ({probe_verify:.2} ms), {} kept, truncated {} ({:.2} ms cap)", r.0.len(), r.1, pt.elapsed().as_secs_f64() * 1000.0);
+    }
+    Ok(r)
 }
 
 /// Edit distance over chars (insert, delete, substitute, and a swap of two

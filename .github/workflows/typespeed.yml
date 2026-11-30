@@ -69,16 +69,14 @@ jobs:
         shell: bash
         run: |
           for f in /c/bench/logs/build-*.log; do echo "===== $f"; grep -E 'stage: |index size: |build: |EXIT |^ +\.[a-z]+ +[0-9.]+ MB' "$f" | sed 's/[^ -~]/?/g' || true; done
-      - name: search speed per type (ours vs Otzaria, same runner)
+      - name: fuzzy probe (THROWAWAY)
         shell: bash
         run: |
-          set -o pipefail
-          mkdir -p /c/bench/typespeed
-          export TYPESPEED_MACHINE="$(grep -E '^(OS|CPU):' /c/bench/machine.txt | tr '\n' ';' | sed 's/[^ -~]/?/g')"
-          python -I -X utf8 tools/bench/typespeed.py target/release/seforim_search_native.dll C:/bench/indexes/ours-marks \
-            tools/bench/otzaria-driver/target/release/otzaria-driver.exe C:/bench/indexes/otzaria \
-            "$(python -I tools/bench/get_db.py C:/bench/data --find-only | tail -n1)" tools/bench/typespeed-queries.json \
-            C:/bench/typespeed "${{ inputs.warm_runs }}" 2>&1 | tee /c/bench/typespeed/typespeed.log
+          mkdir -p /c/bench/probe
+          python -I -X utf8 tools/bench/fuzzy_probe.py target/release/seforim_search_native.dll C:/bench/indexes/ours-marks             tools/bench/otzaria-driver/target/release/otzaria-driver.exe C:/bench/indexes/otzaria             "$(python -I tools/bench/get_db.py C:/bench/data --find-only | tail -n1)" tools/bench/typespeed-queries.json             fuzzy2-common C:/bench/probe 2>&1 | tee /c/bench/probe/probe.log
+          echo "exit ${PIPESTATUS[0]}"
+          for f in /c/bench/probe/*.log; do echo "===== $f"; sed 's/[^ -~]/?/g' "$f" | cut -c1-3000 | head -80; done
+          nproc || true
       - name: print results into the log
         if: always()
         shell: bash

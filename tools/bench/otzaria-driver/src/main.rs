@@ -48,6 +48,7 @@ fn run(args: &[String]) -> Res<()> {
     match args.first().map(String::as_str) {
         Some("build") if args.len() == 3 => build(&args[1], &args[2]),
         Some("search") if args.len() >= 3 => search(&args[1], &args[2], &args[3..]),
+        Some("fuzzyterms") if args.len() == 5 => fuzzyterms(&args[1], &args[2], &args[3], &args[4]),
         _ => Err(usage()),
     }
 }
@@ -564,4 +565,207 @@ fn search(db_path: &str, index_dir: &str, rest: &[String]) -> Res<()> {
         writeln!(out, "{line}").map_err(e("stdout"))?;
     }
     Ok(())
+}
+
+
+// THROWAWAY PROBE (fuzzy-probe branch): Otzaria's fuzzy expansion and stage costs.
+mod qt {
+use std::sync::Arc;
+use tantivy_fst::Automaton;
+#[inline]
+fn is_quote(byte: u8) -> bool {
+    byte == b'\'' || byte == b'"'
+}
+
+/// Accepts a term when `A` accepts it, or accepts it with its quotes removed.
+#[derive(Debug)]
+pub struct QuoteTransparent<A> {
+    inner: Arc<A>,
+}
+
+impl<A> QuoteTransparent<A> {
+    pub fn new(inner: A) -> Self {
+        Self {
+            inner: Arc::new(inner),
+        }
+    }
+
+    #[allow(dead_code)] pub fn from_arc(inner: Arc<A>) -> Self {
+        Self { inner }
+    }
+}
+
+impl<A> Clone for QuoteTransparent<A> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+}
+
+/// The literal run and the quote-free run of the inner automaton; one run until the
+/// first quote byte, which is the common case.
+#[derive(Clone, Debug)]
+pub enum QuoteState<S> {
+    /// No quote yet; `letters`: a byte was consumed.
+    Same { state: S, letters: bool },
+    Split {
+        literal: Option<S>,
+        bare: Option<S>,
+        /// The quote-free run consumed a letter: an all-quote term has no spelling.
+        bare_letters: bool,
+    },
+}
+
+impl<A: Automaton> Automaton for QuoteTransparent<A>
+where
+    A::State: Clone,
+{
+    type State = QuoteState<A::State>;
+
+    fn start(&self) -> Self::State {
+        QuoteState::Same {
+            state: self.inner.start(),
+            letters: false,
+        }
+    }
+
+    fn is_match(&self, state: &Self::State) -> bool {
+        match state {
+            QuoteState::Same { state, .. } => self.inner.is_match(state),
+            QuoteState::Split {
+                literal,
+                bare,
+                bare_letters,
+            } => {
+                literal.as_ref().is_some_and(|s| self.inner.is_match(s))
+                    || (*bare_letters && bare.as_ref().is_some_and(|s| self.inner.is_match(s)))
+            }
+        }
+    }
+
+    fn can_match(&self, state: &Self::State) -> bool {
+        match state {
+            QuoteState::Same { state, .. } => self.inner.can_match(state),
+            QuoteState::Split { literal, bare, .. } => {
+                literal.as_ref().is_some_and(|s| self.inner.can_match(s))
+                    || bare.as_ref().is_some_and(|s| self.inner.can_match(s))
+            }
+        }
+    }
+
+    fn accept(&self, state: &Self::State, byte: u8) -> Self::State {
+        let alive = |s: A::State| self.inner.can_match(&s).then_some(s);
+        match state {
+            QuoteState::Same { state, .. } if !is_quote(byte) => QuoteState::Same {
+                state: self.inner.accept(state, byte),
+                letters: true,
+            },
+            QuoteState::Same { state, letters } => QuoteState::Split {
+                literal: alive(self.inner.accept(state, byte)),
+                bare: alive(state.clone()),
+                bare_letters: *letters,
+            },
+            QuoteState::Split {
+                literal,
+                bare,
+                bare_letters,
+            } => QuoteState::Split {
+                literal: literal
+                    .as_ref()
+                    .and_then(|s| alive(self.inner.accept(s, byte))),
+                bare: if is_quote(byte) {
+                    bare.clone()
+                } else {
+                    bare.as_ref()
+                        .and_then(|s| alive(self.inner.accept(s, byte)))
+                },
+                bare_letters: *bare_letters || !is_quote(byte),
+            },
+        }
+    }
+}
+
+}
+
+fn fuzzyterms(index_dir: &str, word: &str, dist: &str, out: &str) -> Res<()> {
+    use tantivy::collector::Count;
+    use tantivy::query::{FuzzyTermQuery, Query};
+    use tantivy::schema::Term;
+    use tantivy::DocSet;
+    let dist: u8 = dist.parse().map_err(e("dist"))?;
+    let threads = (std::thread::available_parallelism().map_or(1, |n| n.get()) / 2).clamp(1, 8);
+    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+    for multi in [false, false, true, true] {
+        let mut index = tantivy::Index::open_in_dir(index_dir).map_err(e("open"))?;
+        if multi && threads > 1 { index.set_multithread_executor(threads).map_err(e("exec"))?; }
+        let reader = index.reader().map_err(e("reader"))?;
+        let searcher = reader.searcher();
+        let field = index.schema().get_field("text").map_err(e("field"))?;
+        let segs = searcher.segment_readers();
+        let t = Instant::now();
+        let fq = FuzzyTermQuery::new(Term::from_field_text(field, word), dist, true);
+        let qa = qt::QuoteTransparent::new(fq.automaton().map_err(e("dfa"))?);
+        let t_dfa = ms(t);
+        let mut terms: std::collections::BTreeMap<String, u64> = Default::default();
+        let mut per_seg = Vec::new();
+        let t = Instant::now();
+        for seg in segs {
+            let ts = Instant::now();
+            let inv = seg.inverted_index(field).map_err(e("inv"))?;
+            let mut st = inv.terms().search(qa.clone()).into_stream().map_err(e("stream"))?;
+            let mut n = 0u64;
+            while st.advance() {
+                n += 1;
+                *terms.entry(String::from_utf8_lossy(st.key()).into_owned()).or_default() += st.value().doc_freq as u64;
+            }
+            per_seg.push(format!("{{\"docs\":{},\"terms\":{},\"walk_ms\":{:.2}}}", seg.max_doc(), n, ms(ts)));
+        }
+        let t_walk = ms(t);
+        let t = Instant::now();
+        let aq = tantivy::query::BooleanQuery::new(vec![(tantivy::query::Occur::Must, Box::new(AQ(field, std::sync::Arc::new(qa.clone()))) as Box<dyn Query>)]);
+        let count = searcher.search(&aq, &Count).map_err(e("count"))?;
+        let t_count = ms(t);
+        let t = Instant::now();
+        let w = aq.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher)).map_err(e("w"))?;
+        let mut scorer_ms = 0.0; let mut drained = 0u64;
+        for seg in segs {
+            let ts = Instant::now();
+            let mut sc = w.scorer(seg, 1.0).map_err(e("sc"))?;
+            scorer_ms += ms(ts);
+            let mut d = sc.doc();
+            while d != tantivy::TERMINATED { drained += 1; d = sc.advance(); }
+        }
+        let t_union = ms(t);
+        eprintln!("PROBE {{\"multithread\":{},\"threads\":{},\"segments\":{},\"distinct_terms\":{},\"dfa_ms\":{:.2},\"walk_all_segments_ms\":{:.2},\"count\":{},\"count_ms\":{:.2},\"union_single_thread_ms\":{:.2},\"union_scorer_build_ms\":{:.2},\"union_docs\":{},\"per_segment\":[{}]}}",
+            multi, threads, segs.len(), terms.len(), t_dfa, t_walk, count, t_count, t_union, scorer_ms, drained, per_seg.join(","));
+        if !multi {
+            let mut ids = String::new();
+            for seg in segs {
+                let col = seg.fast_fields().u64("id").map_err(e("idcol"))?;
+                let alive = seg.alive_bitset();
+                let mut sc = w.scorer(seg, 1.0).map_err(e("sc"))?;
+                let mut d = sc.doc();
+                while d != tantivy::TERMINATED {
+                    if alive.map_or(true, |a| a.is_alive(d)) {
+                        if let Some(v) = col.first(d) { ids.push_str(&v.to_string()); ids.push(char::from(10)); }
+                    }
+                    d = sc.advance();
+                }
+            }
+            std::fs::write(format!("{out}.ids"), ids).map_err(e("ids"))?;
+        }
+        let js = serde_json::to_string(&terms).map_err(e("json"))?;
+        std::fs::write(out, js).map_err(e("write"))?;
+    }
+    Ok(())
+}
+
+#[derive(Clone)]
+struct AQ(tantivy::schema::Field, std::sync::Arc<qt::QuoteTransparent<tantivy::query::DfaWrapper>>);
+impl std::fmt::Debug for AQ { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("AQ") } }
+impl tantivy::query::Query for AQ {
+    fn weight(&self, _: tantivy::query::EnableScoring<'_>) -> tantivy::Result<Box<dyn tantivy::query::Weight>> {
+        Ok(Box::new(tantivy::query::AutomatonWeight::new(self.0, std::sync::Arc::clone(&self.1))))
+    }
 }

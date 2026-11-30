@@ -15,6 +15,8 @@ search_engine = { git = "https://github.com/Otzaria/otzaria_search_engine", rev 
 # bundled SQLite comes through its `sqlite-bundled` feature (rusqlite/bundled).
 rusqlite = { version = "0.32", default-features = false }
 serde_json = "1.0.150"
+tantivy-fst = "=0.5.0"
+tantivy = { version = "=0.26.2", default-features = false, features = ["mmap", "lz4-compression", "columnar-zstd-compression", "zstd-compression"] }
 
 # [patch] only applies at the root of a build, so the Otzaria crate's own patches are
 # repeated here, or the driver would build a different tantivy / tantivy-fst than the

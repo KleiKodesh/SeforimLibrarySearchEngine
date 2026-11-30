@@ -3370,7 +3370,12 @@ impl LineIndex {
                 None => 0,
             };
             let child = collector.for_segment(0, segment)?;
-            scan = Some(crate::stream::Source::scan(child, weight.scorer(segment, 1.0)?, segment, start));
+            let pt = std::time::Instant::now();
+            let scorer = weight.scorer(segment, 1.0)?;
+            if timing {
+                eprintln!("  [probe] scorer (walks + caps + posting union setup): {:.2} ms", pt.elapsed().as_secs_f64() * 1000.0);
+            }
+            scan = Some(crate::stream::Source::scan(child, scorer, segment, start));
         }
         for (ord, segment) in searcher.segment_readers().iter().enumerate().filter(|_| scan.is_none()) {
             CancelToken::check(cancel.as_ref())?;

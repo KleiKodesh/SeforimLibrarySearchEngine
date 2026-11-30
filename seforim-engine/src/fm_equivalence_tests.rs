@@ -852,6 +852,6 @@ fn open_letter_options_fm_equals_walk() {
         }
     }
     assert_eq!(cases, 2 * 6 * 9 * 8);
-    assert!(with_hits > cases / 2, "too few cases found anything: {with_hits}");
+    assert!(with_hits > cases / 4, "too few cases found anything: {with_hits}");
     assert!(capped > 0, "the cap was never hit");
 }

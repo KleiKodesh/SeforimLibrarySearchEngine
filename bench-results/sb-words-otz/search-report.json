@@ -13,9 +13,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 118.3,
-   "total_ms": 8905.8,
-   "process_ms": 9505.04120000005,
+   "first_ms": 126.5,
+   "total_ms": 9779.3,
+   "process_ms": 10457.073300000047,
    "single_run": false
   },
   {
@@ -29,9 +29,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 82.2,
-   "total_ms": 2530.2,
-   "process_ms": 2659.217999998873,
+   "first_ms": 90.5,
+   "total_ms": 2711.3,
+   "process_ms": 2858.4687000002305,
    "single_run": false
   },
   {
@@ -45,9 +45,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 106.5,
-   "total_ms": 10151.0,
-   "process_ms": 10666.48179999902,
+   "first_ms": 108.3,
+   "total_ms": 10532.4,
+   "process_ms": 11016.618999999992,
    "single_run": false
   },
   {
@@ -61,9 +61,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 228.9,
-   "total_ms": 46774.9,
-   "process_ms": 50002.45720000021,
+   "first_ms": 269.8,
+   "total_ms": 48914.3,
+   "process_ms": 52060.22600000142,
    "single_run": true
   },
   {
@@ -77,9 +77,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 59.0,
-   "total_ms": 612.1,
-   "process_ms": 665.7074999984616,
+   "first_ms": 63.6,
+   "total_ms": 666.3,
+   "process_ms": 727.1431999997731,
    "single_run": false
   },
   {
@@ -93,9 +93,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 31.2,
-   "total_ms": 31.3,
-   "process_ms": 52.82609999994747,
+   "first_ms": 34.4,
+   "total_ms": 35.5,
+   "process_ms": 59.98360000012326,
    "single_run": false
   },
   {
@@ -109,9 +109,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 124.0,
-   "total_ms": 592.7,
-   "process_ms": 643.0526000003738,
+   "first_ms": 140.9,
+   "total_ms": 653.8,
+   "process_ms": 708.5594000000128,
    "single_run": false
   },
   {
@@ -125,9 +125,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 132.2,
-   "total_ms": 132.7,
-   "process_ms": 159.66090000074473,
+   "first_ms": 145.9,
+   "total_ms": 149.4,
+   "process_ms": 180.4229999997915,
    "single_run": false
   },
   {
@@ -141,9 +141,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 27.3,
-   "total_ms": 28.5,
-   "process_ms": 50.09059999974852,
+   "first_ms": 31.4,
+   "total_ms": 31.7,
+   "process_ms": 54.248599999482394,
    "single_run": false
   },
   {
@@ -157,9 +157,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 20.7,
-   "total_ms": 21.5,
-   "process_ms": 40.004500000577536,
+   "first_ms": 24.4,
+   "total_ms": 25.1,
+   "process_ms": 45.09879999932309,
    "single_run": false
   },
   {
@@ -188,9 +188,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 95.3,
-   "total_ms": 227454.0,
-   "process_ms": 507615.1415000004,
+   "first_ms": 81.9,
+   "total_ms": 250597.4,
+   "process_ms": 413375.44439999876,
    "single_run": true
   },
   {
@@ -204,9 +204,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 147.4,
-   "total_ms": 3399.8,
-   "process_ms": 3582.5787000012497,
+   "first_ms": 155.2,
+   "total_ms": 3732.4,
+   "process_ms": 3940.0404000007256,
    "single_run": false
   },
   {
@@ -220,9 +220,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 25.3,
-   "total_ms": 25.6,
-   "process_ms": 45.27000000052794,
+   "first_ms": 28.7,
+   "total_ms": 28.4,
+   "process_ms": 48.90500000146858,
    "single_run": false
   }
  ]

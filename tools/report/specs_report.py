@@ -23,23 +23,9 @@ FTSLIB_FORMAT = "fts14"       # KitveiHakodesh SeforimDbFtsIndexer.IndexFormatVe
 MEASURED_FTSLIB = "fts14"     # FtsLib format of the runs in the results dir (= FTSLIB_FORMAT once rerun)
 # Results measured on an older index format, to rerun on the full DB (set to [] once rerun).
 STALE = [
-    "The keep-marks build row is from buildprof run 46244427221 (2026-11-29, `tantivy20`, a windows-latest "
-    "runner of its own); every other result is from fullrun run 43815271560 (2026-11-16, `tantivy17` / `fts14`, "
-    "one GitHub windows runner per job). On that buildprof runner the positions build took 20.7 min (fullrun: 17.76 min).",
-    "Otzaria hit counts, fuzzy rows: fuzzy words now take Otzaria's quote rule by default (the word as typed "
-    "against a term as written or quote-free, the closer distance; off with `exact_quotes`); the rows need a "
-    "rerun on the fullrun workflow (FtsLib parity unchanged: the FtsLib facade sets `ignore_quotes`).",
-    "Index format `tantivy20` (per-line `chunk_key` / `line_hash` / `line_check`, per-book `text_hash` columns, issue #18): every build row and parity / speed "
-    "result is from `tantivy17`; the builds need a rerun (search output unchanged).",
-    "Full builds are the disjoint build since 2026-11-30 (one indexing thread, merge as you go, 1M-line commits, "
-    "mapping trim, heap release, 256 MB budget, lean SQLite scan); every build row is from the old build. "
-    "memexp run 46321427091 (same index, identical hits, same search speed), new vs old: Windows 4.03 vs 18.77 min, "
-    "peak private + shared 479 vs 4,133 MB; Linux 4.58 vs 6.58 min, peak anon + file 562 vs 3,455 MB. "
-    "The build rows need a fullrun rerun.",
-    "Index format `tantivy21` (same-section scope = Otzaria's sections: a new section at each heading line, computed "
-    "by the engine, no TOC entry; two passes with SectionFilteredQuery): the same-section rows of the Otzaria hit-count "
-    "comparison and the speed rows need a fullrun rerun (other search output unchanged); the full-DB sameSection "
-    "verification (verify_xl_ss.py) now recounts with the heading rule too; a fullrun rerun is pending.",
+    "The keep-marks build row is from buildprof run 46244427221 (2026-11-29, `tantivy20`, the old full build, a "
+    "windows-latest runner of its own); every other result is from fullrun run 46353395212 (2026-11-30, "
+    "`tantivy21` / `fts14`, disjoint full build, one GitHub windows runner per job).",
 ]
 # Snippets from index positions vs the text path (median of 15, first 4000 hits, 8 cores).
 SNIPPETS = [

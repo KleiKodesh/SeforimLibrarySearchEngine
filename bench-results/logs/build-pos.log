@@ -1,20 +1,21 @@
-  stage: indexing (read DB + tokenize + write segments + commits): 542.5s
-  stage memory: indexing: peak 414.8 MB (+290.7 MB over the stage start)
-  stage: merge into one segment: 519.5s
-  stage memory: merge into one segment: peak 3939.5 MB (+3616.8 MB over the stage start)
-  stage: FM-index sidecar: 3.6s
-  stage memory: FM-index sidecar: peak 231.6 MB (+147.5 MB over the stage start)
-  read queue (cap 4,096 lines / 64 MB): peak 4,096 lines / 22.2 MB; waits: reader 471802 ms (queue full), indexer 798 ms (queue empty)
-process peak working set: 3939.5 MB
-build: 7,920,835 lines, complete=True in 1066.4s
-index size: 1757.9 MB in 12 files
+  stage: indexing (read DB + tokenize + write segments + commits): 276.1s
+  stage memory: indexing: peak 466.2 MB (+341.7 MB over the stage start)
+  stage: merge into one segment: 60.0s
+  stage memory: merge into one segment: peak 283.8 MB (+181.2 MB over the stage start)
+  stage: FM-index sidecar: 3.9s
+  stage memory: FM-index sidecar: peak 226.4 MB (+147.8 MB over the stage start)
+  read queue (cap 4,096 lines / 64 MB): peak 4,096 lines / 22.3 MB; waits: reader 204208 ms (queue full), indexer 711 ms (queue empty)
+process peak working set: 466.2 MB
+process peak private bytes: 454.2 MB
+build: 7,920,835 lines, complete=True in 341.1s
+index size: 1822.4 MB in 12 files
   .idx           812.6 MB
   .pos           765.2 MB
+  .fast          103.8 MB
   .term           47.2 MB
   .fmi            45.9 MB
-  .fast           39.3 MB
   .store          31.9 MB
   .fieldnorm      15.8 MB
   .json            0.0 MB
   .lock            0.0 MB
-EXIT 0 (17 min)
+EXIT 0 (5 min)

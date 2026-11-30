@@ -13,9 +13,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 51.1,
-   "total_ms": 22724.2,
-   "process_ms": 26118.59849999928,
+   "first_ms": 55.5,
+   "total_ms": 27607.1,
+   "process_ms": 30985.2006000001,
    "single_run": true
   },
   {
@@ -29,9 +29,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 50.5,
-   "total_ms": 22155.4,
-   "process_ms": 25534.257799999978,
+   "first_ms": 56.4,
+   "total_ms": 25877.1,
+   "process_ms": 29282.042700000602,
    "single_run": true
   },
   {
@@ -45,9 +45,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 39.0,
-   "total_ms": 5492.2,
-   "process_ms": 6062.904899999921,
+   "first_ms": 43.0,
+   "total_ms": 6422.3,
+   "process_ms": 7091.444399999091,
    "single_run": false
   },
   {
@@ -61,9 +61,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 20.4,
-   "total_ms": 5916.9,
-   "process_ms": 6603.68440000093,
+   "first_ms": 21.6,
+   "total_ms": 6885.5,
+   "process_ms": 7622.944200000347,
    "single_run": false
   },
   {
@@ -77,9 +77,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 76.4,
-   "total_ms": 611.5,
-   "process_ms": 667.645999999877,
+   "first_ms": 83.0,
+   "total_ms": 660.1,
+   "process_ms": 720.9053000005952,
    "single_run": false
   },
   {
@@ -93,9 +93,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 33.4,
-   "total_ms": 83.4,
-   "process_ms": 120.25210000138031,
+   "first_ms": 33.2,
+   "total_ms": 91.5,
+   "process_ms": 132.76959999893734,
    "single_run": false
   },
   {
@@ -109,9 +109,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 23.4,
-   "total_ms": 23.5,
-   "process_ms": 42.424500001288834,
+   "first_ms": 25.5,
+   "total_ms": 26.5,
+   "process_ms": 47.19440000008035,
    "single_run": false
   },
   {
@@ -125,9 +125,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 25.7,
-   "total_ms": 26.2,
-   "process_ms": 45.598999999128864,
+   "first_ms": 29.2,
+   "total_ms": 30.2,
+   "process_ms": 51.80169999948703,
    "single_run": false
   },
   {
@@ -141,9 +141,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 14.0,
-   "total_ms": 14.6,
-   "process_ms": 32.83199999896169,
+   "first_ms": 15.5,
+   "total_ms": 15.2,
+   "process_ms": 33.81410000110918,
    "single_run": false
   },
   {
@@ -157,9 +157,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 13.7,
-   "total_ms": 14.1,
-   "process_ms": 32.218899999861605,
+   "first_ms": 14.9,
+   "total_ms": 15.5,
+   "process_ms": 34.6322000004875,
    "single_run": false
   },
   {
@@ -173,9 +173,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 41.2,
-   "total_ms": 11869.7,
-   "process_ms": 13633.013599999686,
+   "first_ms": 46.1,
+   "total_ms": 13657.4,
+   "process_ms": 15573.507300001438,
    "single_run": false
   },
   {
@@ -189,9 +189,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 165.4,
-   "total_ms": 5437.8,
-   "process_ms": 5900.039100000868,
+   "first_ms": 177.6,
+   "total_ms": 5974.9,
+   "process_ms": 6480.609000000186,
    "single_run": false
   },
   {
@@ -205,9 +205,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 85.2,
-   "total_ms": 10254.3,
-   "process_ms": 10710.726100000102,
+   "first_ms": 92.5,
+   "total_ms": 11195.7,
+   "process_ms": 11706.20450000024,
    "single_run": false
   },
   {
@@ -221,9 +221,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 35.8,
-   "total_ms": 26285.7,
-   "process_ms": 30312.073700000838,
+   "first_ms": 39.6,
+   "total_ms": 30803.4,
+   "process_ms": 34755.47650000044,
    "single_run": true
   },
   {
@@ -237,9 +237,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 32.4,
-   "total_ms": 33.4,
-   "process_ms": 54.48190000061004,
+   "first_ms": 36.5,
+   "total_ms": 36.9,
+   "process_ms": 59.07350000052247,
    "single_run": false
   },
   {
@@ -253,9 +253,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 83.8,
-   "total_ms": 249.7,
-   "process_ms": 286.804100000154,
+   "first_ms": 90.8,
+   "total_ms": 273.5,
+   "process_ms": 311.57660000098986,
    "single_run": false
   },
   {
@@ -269,9 +269,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 36.0,
-   "total_ms": 4529.4,
-   "process_ms": 5062.182899999243,
+   "first_ms": 36.3,
+   "total_ms": 5324.9,
+   "process_ms": 5945.255999999063,
    "single_run": false
   },
   {
@@ -285,9 +285,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 49.4,
-   "total_ms": 50.3,
-   "process_ms": 74.04510000014852,
+   "first_ms": 55.6,
+   "total_ms": 56.6,
+   "process_ms": 82.52809999976307,
    "single_run": false
   },
   {
@@ -301,9 +301,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 24.2,
-   "total_ms": 23.5,
-   "process_ms": 42.96549999889976,
+   "first_ms": 27.1,
+   "total_ms": 27.5,
+   "process_ms": 48.69529999996303,
    "single_run": false
   },
   {
@@ -317,9 +317,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 21.4,
-   "total_ms": 22.3,
-   "process_ms": 41.679399999338784,
+   "first_ms": 23.6,
+   "total_ms": 24.3,
+   "process_ms": 45.27339999913238,
    "single_run": false
   },
   {
@@ -333,9 +333,9 @@
    "weight_ms": null,
    "walks_collect_ms": null,
    "host_ms": null,
-   "first_ms": 78.5,
-   "total_ms": 374.9,
-   "process_ms": 419.23769999993965,
+   "first_ms": 87.4,
+   "total_ms": 403.9,
+   "process_ms": 448.36839999879885,
    "single_run": false
   }
  ]

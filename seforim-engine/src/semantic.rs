@@ -1898,7 +1898,7 @@ mod tests {
         let HybridWindowStep::Window(w) = s.window(5, None).unwrap() else { panic!("texts") };
         assert!(w.hits.len() <= 5 && w.semantic_done);
         assert_eq!(w.meta.stale_dropped, 0);
-        assert_eq!(w.hits.iter().find(|h| h.line_id == 1).map(|h| h.section_id), Some(0));
+        assert_eq!(w.hits.iter().find(|h| h.line_id == 1).map(|h| h.section_id), Some(1)); // the section key: its opening line's id
     }
 
     /// Otzaria's fuzzy lexical side (`semantic_fuzzy_lexical_candidates`):

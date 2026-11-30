@@ -2217,8 +2217,8 @@ mod tests {
     /// section; a footnote line (`section_of`) takes its anchor's section.
     fn section_fixture() -> (Vec<String>, Vec<LineDoc>) {
         // book 1: S0 = lines 0..2 (A | B | F), S3 = lines 3..5 (heading F | A | C);
-        // book 2: line 6 (A B C); book 3: line 7 (A B);
-        // notes book 9: line 8 (B), a footnote of line 4 (in S3)
+        // notes book 9 (fed right after its book, as the hosts do): line 6 (B),
+        // a footnote of line 4 (in S3); book 2: line 7 (A B C); book 3: line 8 (A B)
         let texts: Vec<String> = vec![
             XA.to_string(),
             XB.to_string(),
@@ -2226,20 +2226,20 @@ mod tests {
             format!("<h2>{XF}</h2>"),
             XA.to_string(),
             XC.to_string(),
+            XB.to_string(),
             format!("{XA} {XB} {XC}"),
             format!("{XA} {XB}"),
-            XB.to_string(),
         ];
         let book = |i: usize| match i {
-            6 => 2,
-            7 => 3,
-            8 => 9,
+            6 => 9,
+            7 => 2,
+            8 => 3,
             _ => 1,
         };
         let docs = texts
             .iter()
             .enumerate()
-            .map(|(i, t)| xline(i as u64, book(i), t, (i == 8).then_some(4), false))
+            .map(|(i, t)| xline(i as u64, book(i), t, (i == 6).then_some(4), false))
             .collect();
         (texts, docs)
     }
@@ -2255,7 +2255,7 @@ mod tests {
             assert_eq!(ids(&same(format!("{XA} {XB}"))), vec![0, 1, 4, 6, 7, 8], "positions={positions}");
             // the heading belongs to the section it opens, not to the one before
             assert_eq!(ids(&same(format!("{XF} {XA}"))), vec![0, 2, 3, 4]);
-            assert_eq!(ids(&same(format!("{XA} {XB} {XC}"))), vec![4, 5, 6, 8]);
+            assert_eq!(ids(&same(format!("{XA} {XB} {XC}"))), vec![4, 5, 6, 7]);
             let two = SearchOptions { word_match: Some(WordMatchSpec::AtLeast { count: 2 }), ..same(format!("{XA} {XB} {XC}")) };
             assert_eq!(ids(&two), vec![0, 1, 4, 5, 6, 7, 8]);
             // negative scope: sections holding the negative word are dropped whole
@@ -2264,7 +2264,7 @@ mod tests {
                 exclude: Some(ExcludeOptions { query: XC.to_string(), same_section: true, ..Default::default() }),
                 ..Default::default()
             };
-            assert_eq!(ids(&neg), vec![0, 7]);
+            assert_eq!(ids(&neg), vec![0, 8]);
             assert!(!index.search_options(&neg).unwrap().count_needs_text());
         }
     }

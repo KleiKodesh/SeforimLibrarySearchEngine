@@ -110,7 +110,7 @@ namespace SeforimSearch.Engine.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern int se_writer_add_line(WriterHandle writer, ulong lineId, ulong position, ulong bookId,
-                                                    ulong sectionId, uint flags, byte* text, UIntPtr textLen);
+                                                    ulong sectionOf, uint flags, byte* text, UIntPtr textLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern int se_writer_delete(WriterHandle writer, ulong lineId);

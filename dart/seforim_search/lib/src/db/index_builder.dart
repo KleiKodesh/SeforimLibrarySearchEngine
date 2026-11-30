@@ -91,7 +91,7 @@ void buildIndexFromDb(SeforimDataSource db, String dir,
               position: position++,
               bookId: line.bookId,
               text: line.text,
-              sectionId: line.tocEntryId == 0 ? null : line.tocEntryId,
+              sectionOf: noteSourceOf(line.id)?.sourceLineId,
               noCross: line.text.startsWith('<h') || isVirtualId(line.id)));
           batchBytes += 2 * line.text.length + 64;
           if (batch.length == 1000 || batchBytes >= 16000000) {

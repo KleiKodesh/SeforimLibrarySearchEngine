@@ -2900,35 +2900,35 @@ impl LineIndex {
             // fills its sink); sections holding all (or `min`) of the words
             // survive; the hits are their lines holding a word.
             section_scope::require(self)?;
-            let mut per_word = Vec::new();
+            let mut weights = Vec::new();
             let mut searched = Vec::new();
             for (gi, group) in request.groups.iter().enumerate() {
                 let sink = MatchedTermsSink::new();
                 if let Some(q) = self.group_query(group, &sink, &searcher, walk)? {
                     // a vocalized search: a word counts only on a marked line
                     let q = if request.vocalized { self.marked_lines_only(q)? } else { q };
-                    let w = q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?;
-                    per_word.push(section_scope::docs_of(w.as_ref(), &searcher, cancel.as_ref())?);
+                    weights.push(q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?);
                     sinks.push(sink);
                     searched.push(gi);
                 }
             }
             main_slot_ids = Some(searched);
-            if per_word.is_empty() {
+            if weights.is_empty() {
                 None
             } else {
-                let columns: Vec<SectionColumns> =
-                    searcher.segment_readers().iter().map(SectionColumns::open).collect::<Result<_>>()?;
+                // pass 1: each word's lines and sections, (word, segment) in parallel
+                let per_word = section_scope::collect(&weights, &searcher, true, cancel.as_ref())?;
                 let n = per_word.len();
                 let min = partial_min.map_or(n, |m| m.min(n));
-                let allowed = (min > 1).then(|| {
-                    section_scope::surviving(
-                        per_word.iter().map(|d| section_scope::sections_of(d, &columns)).collect(),
-                        min,
-                    )
-                });
-                let lines = section_scope::lines_in(&per_word, &columns, allowed.as_ref(), columns.len());
-                Some(Box::new(DocSetQuery::new(&searcher, lines)) as Box<dyn Query>)
+                let union = section_scope::union_docs(&per_word, searcher.segment_readers().len());
+                let union: Box<dyn Query> = Box::new(DocSetQuery::new(&searcher, union));
+                if min > 1 {
+                    // pass 2: the words' lines, gated to the surviving sections
+                    let allowed = section_scope::surviving(per_word.into_iter().map(|w| w.sections).collect(), min);
+                    Some(Box::new(section_scope::SectionFilteredQuery::new(union, Arc::new(allowed))) as Box<dyn Query>)
+                } else {
+                    Some(union)
+                }
             }
         } else if let Some(prox) = &proximity {
             if self.options.positions && request.groups.len() > 1 {
@@ -3115,23 +3115,21 @@ impl LineIndex {
             // holding every negative word (or a phrase alternative's words)
             // is dropped.
             section_scope::require(self)?;
-            let columns: Vec<SectionColumns> =
-                searcher.segment_readers().iter().map(SectionColumns::open).collect::<Result<_>>()?;
             let section_sinks = std::cell::RefCell::new(Vec::new());
             let sections_all = |groups: &[GroupSpec]| -> Result<std::collections::HashSet<SectionKey>> {
-                let mut per_word = Vec::new();
+                let mut weights = Vec::new();
                 for group in groups {
                     let sink = MatchedTermsSink::new();
                     if let Some(q) = self.group_query(group, &sink, &searcher, walk)? {
                         section_sinks.borrow_mut().push(sink.clone());
                         let q = if ex.vocalized { self.marked_lines_only(q)? } else { q };
-                        let w = q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?;
-                        let docs = section_scope::docs_of(w.as_ref(), &searcher, cancel.as_ref())?;
-                        per_word.push(section_scope::sections_of(&docs, &columns));
+                        weights.push(q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?);
                     }
                 }
+                // Otzaria's SectionIdsCollector per word, (word, segment) in parallel
+                let per_word = section_scope::collect(&weights, &searcher, false, cancel.as_ref())?;
                 let n = per_word.len();
-                Ok(section_scope::surviving(per_word, n))
+                Ok(section_scope::surviving(per_word.into_iter().map(|w| w.sections).collect(), n))
             };
             let mut blocked = sections_all(&ex.groups)?;
             for phrase in &ex.phrase_alternatives {

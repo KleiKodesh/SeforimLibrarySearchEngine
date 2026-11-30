@@ -17,8 +17,9 @@
 //! same-section scope, read only when those options are used: the line's
 //! word count (computed here, from the same scanner that numbers the
 //! positions), its line flags (bit 0: no phrase continues into or out of
-//! the line; the host sets it for headings) and its section id (the host's,
-//! from seforim.db; absent = the line is a section of its own).
+//! the line; the host sets it for headings) and its section key (Otzaria's
+//! section rule, computed here by [`SectionTracker`]: a new section at each
+//! heading line; see `section_scope`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -83,8 +84,8 @@ pub struct LineFields {
     pub line_last: Option<Field>,
     /// [`LINE_FLAG_NO_CROSS`] and future per-line bits.
     pub line_flags: Option<Field>,
-    /// The host's section id (same-section scope); absent on a line = a
-    /// section of its own.
+    /// The line's section key (same-section scope, Otzaria's rule, see
+    /// [`SectionTracker`]): the line id of the section's opening line.
     pub section_id: Option<Field>,
     /// Each line's semantic chunk keys (Otzaria's `chunkKey` column, issue
     /// #18): one value per Otzaria line of the row (a row holding a newline
@@ -190,12 +191,14 @@ pub struct LineDoc {
     pub book_id: u64,
     /// Raw line text (HTML allowed).
     pub text: String,
-    /// The host's section of the line (same-section scope): one id per
-    /// heading block (seforim.db: its TOC entry). Ids may repeat across
-    /// books (the engine keys sections by book). None: the line is a
-    /// section of its own.
+    /// The line whose section this line belongs to (same-section scope):
+    /// set by the host for a footnote line (a virtual notes book) to its
+    /// anchor line, added before it, as Otzaria indexes a note inside its
+    /// line. None (every other line): the engine's rule (Otzaria's
+    /// `reference_of_line`, see [`SectionTracker`]): a new section at each
+    /// heading line (raw text starting with `<h`).
     #[serde(default)]
-    pub section_id: Option<u64>,
+    pub section_of: Option<u64>,
     /// No phrase continues into or out of this line (cross-line matching):
     /// set by the host for headings (Otzaria's rule). Empty lines need no
     /// flag: they have no words.
@@ -832,6 +835,7 @@ impl WriterParts {
             docs: None,
             chunk_keys: Default::default(),
             chunk_keys_set: false,
+            sections: SectionTracker::default(),
             timing: BuildTiming::from_env(threads, heap / threads, low_priority),
             full_build: None,
         };
@@ -880,6 +884,7 @@ impl WriterParts {
             docs: None,
             chunk_keys: Default::default(),
             chunk_keys_set: false,
+            sections: SectionTracker::default(),
             timing,
             full_build: None,
         };
@@ -919,12 +924,88 @@ pub struct LineWriter {
     chunk_keys: std::collections::HashMap<u64, (Vec<seforim_vectors::chunker::LineColumns>, Option<u64>)>,
     /// Keys were set: the commit records the recipe ([`CHUNK_KEYS_FILE`]).
     chunk_keys_set: bool,
+    /// Otzaria's section rule over the lines added so far.
+    sections: SectionTracker,
     /// Build profiling counters, only with `SEFORIM_ENGINE_TIMING` set
     /// (printed to stderr at the final merge); `None` costs nothing.
     timing: Option<Box<BuildTiming>>,
     /// The full-build state of an auto writer on a library index (merge as
     /// you go, trimmed mappings, heap release); `None` for every other writer.
     full_build: Option<FullBuild>,
+}
+
+/// Otzaria's section rule (otzaria_search_engine 5babbce `add_text_book`,
+/// `reference_of_line`), computed while the host feeds a book's lines in
+/// order: within a book a new section starts at each heading line (raw text
+/// starting with `<h`, Otzaria's test); the heading belongs to the section it
+/// opens; the lines before the first heading form the book's first section.
+/// A section's key is the line id of its opening line (the heading, or the
+/// book's first line): unique across books with no book id, stable when the
+/// catalog is re-sorted. A line with `section_of` (a footnote) takes its
+/// anchor line's key and leaves the running section as it was.
+#[derive(Default)]
+pub(crate) struct SectionTracker {
+    /// The book and section key of the last line added.
+    last: Option<(u64, u64)>,
+    /// Section keys of the current book's lines, and of the book before it
+    /// (a notes book follows its book), by line id.
+    current: std::collections::HashMap<u64, u64>,
+    previous: std::collections::HashMap<u64, u64>,
+    /// A line was added by this writer.
+    started: bool,
+    /// Books this writer deleted (a per-book update feeds them anew).
+    deleted: std::collections::HashSet<u64>,
+}
+
+/// Otzaria's heading test (`raw_line.starts_with("<h")`).
+pub(crate) fn is_heading(text: &str) -> bool {
+    text.starts_with("<h")
+}
+
+/// The committed section key of line `line_id`, if the index holds it.
+fn committed_section_of(searcher: &Searcher, f: LineFields, line_id: u64) -> Result<Option<u64>> {
+    use tantivy::DocSet;
+    let Some(field) = f.section_id else { return Ok(None) };
+    let name = searcher.schema().get_field_name(field).to_string();
+    for segment in searcher.segment_readers() {
+        let ids = segment.inverted_index(f.line_id)?;
+        let Some(sections) = segment.fast_fields().column_opt::<u64>(&name)? else { continue };
+        if let Some(mut p) = ids.read_postings(&Term::from_field_u64(f.line_id, line_id), IndexRecordOption::Basic)? {
+            let mut doc = p.doc();
+            while doc != tantivy::TERMINATED {
+                if !segment.is_deleted(doc) {
+                    return Ok(sections.first(doc));
+                }
+                doc = p.advance();
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The committed section key of the line of `book` right before `position`
+/// (the last one an earlier writer fed of a book this writer resumes).
+fn committed_section_before(searcher: &Searcher, f: LineFields, book: u64, position: u64) -> Result<Option<u64>> {
+    let Some(field) = f.section_id else { return Ok(None) };
+    let name = searcher.schema().get_field_name(field).to_string();
+    let mut best: Option<(u64, u64)> = None;
+    for segment in searcher.segment_readers() {
+        let ff = segment.fast_fields();
+        let (books, positions) = (ff.u64("book_id")?, ff.u64("position")?);
+        let Some(sections) = ff.column_opt::<u64>(&name)? else { continue };
+        for doc in 0..segment.max_doc() {
+            if books.first(doc) != Some(book) || segment.is_deleted(doc) {
+                continue;
+            }
+            let Some(p) = positions.first(doc).filter(|&p| p < position) else { continue };
+            if best.is_none_or(|(bp, _)| p > bp) {
+                if let Some(k) = sections.first(doc) {
+                    best = Some((p, k));
+                }
+            }
+        }
+    }
+    Ok(best.map(|(_, k)| k))
 }
 
 /// A full build ([`LineIndex::writer_auto`]): the writer runs no merge policy
@@ -1074,12 +1155,54 @@ impl LineWriter {
                 line.line_id, line.book_id
             )));
         }
-        self.add_doc(line, None)
+        let section = self.section_key(line)?;
+        self.add_doc(line, section, None)
+    }
+
+    /// The section key of `line` (Otzaria's rule, see [`SectionTracker`]),
+    /// recorded for the lines after it.
+    fn section_key(&mut self, line: &LineDoc) -> Result<u64> {
+        let t = &mut self.sections;
+        if t.last.is_none_or(|(book, _)| book != line.book_id) {
+            t.previous = std::mem::take(&mut t.current);
+        }
+        let key = if let Some(anchor) = line.section_of {
+            // a footnote line: its anchor line's section
+            match t.current.get(&anchor).or_else(|| t.previous.get(&anchor)) {
+                Some(&k) => k,
+                None => committed_section_of(&self.reader.searcher(), self.fields, anchor)?.unwrap_or(line.line_id),
+            }
+        } else if is_heading(&line.text) {
+            line.line_id
+        } else {
+            match t.last {
+                Some((book, k)) if book == line.book_id => k,
+                // a book's first line in this writer: it opens the book's first
+                // section, unless this writer resumes a book an earlier writer
+                // left half fed (then: the committed line before it in the book)
+                _ if !t.started && !t.deleted.contains(&line.book_id) => {
+                    committed_section_before(&self.reader.searcher(), self.fields, line.book_id, line.position)?
+                        .unwrap_or(line.line_id)
+                }
+                _ => line.line_id,
+            }
+        };
+        let t = &mut self.sections;
+        t.started = true;
+        t.current.insert(line.line_id, key);
+        if line.section_of.is_none() {
+            t.last = Some((line.book_id, key));
+        } else if t.last.is_none_or(|(book, _)| book != line.book_id) {
+            // a notes book's first line: its later plain lines (if any) open
+            // their own section, as a book's first line does
+            t.last = Some((line.book_id, line.line_id));
+        }
+        Ok(key)
     }
 
     /// The tantivy document of a line (pure: `given` = its chunk keys taken
     /// from `LineWriter::chunk_keys`).
-    fn build_document(f: LineFields, line: &LineDoc, given: Option<ChunkKeys>, stored: Option<&str>) -> tantivy::TantivyDocument {
+    fn build_document(f: LineFields, line: &LineDoc, section: u64, given: Option<ChunkKeys>, stored: Option<&str>) -> tantivy::TantivyDocument {
         let mut document = doc!(
             f.line_id => line.line_id,
             f.position => line.position,
@@ -1109,7 +1232,7 @@ impl LineWriter {
             }
             document.add_u64(flags, bits);
         }
-        if let (Some(field), Some(section)) = (f.section_id, line.section_id) {
+        if let Some(field) = f.section_id {
             document.add_u64(field, section);
         }
         if given.is_none() {
@@ -1144,10 +1267,10 @@ impl LineWriter {
         document
     }
 
-    fn add_doc(&mut self, line: &LineDoc, stored: Option<&str>) -> Result<()> {
+    fn add_doc(&mut self, line: &LineDoc, section: u64, stored: Option<&str>) -> Result<()> {
         let given = self.chunk_keys.remove(&line.line_id);
         let started = self.timing.as_ref().map(|_| std::time::Instant::now());
-        let document = Self::build_document(self.fields, line, given, stored);
+        let document = Self::build_document(self.fields, line, section, given, stored);
         let Some(started) = started else {
             self.writer.add_document(document)?;
             return Ok(());
@@ -1189,17 +1312,24 @@ impl LineWriter {
         if replaced {
             self.delete_book(book)?;
         }
+        // sections: Otzaria's rule (a new section at each heading line), and a
+        // new one wherever the host's section value changes (a PDF page, as
+        // Otzaria's page sections)
+        let mut section = (0u64, None);
         for (i, l) in lines.iter().enumerate() {
             let id = line_id(no, i as u64);
+            if i == 0 || is_heading(&l.text) || l.section_id != section.1 {
+                section = (id, l.section_id);
+            }
             let doc = LineDoc {
                 line_id: id,
                 position: id,
                 book_id: book,
                 text: l.text.clone(),
-                section_id: l.section_id,
+                section_of: None,
                 no_cross: l.no_cross,
             };
-            self.add_doc(&doc, Some(&l.text))?;
+            self.add_doc(&doc, section.0, Some(&l.text))?;
         }
         Ok(book)
     }
@@ -1265,6 +1395,7 @@ impl LineWriter {
     /// are kept (a delete applies to the lines added before it).
     pub fn delete_book(&mut self, book_id: u64) -> Result<()> {
         use std::ops::Bound;
+        self.sections.deleted.insert(book_id);
         let term = Term::from_field_u64(self.fields.book_id, book_id);
         let query = tantivy::query::RangeQuery::new(Bound::Included(term.clone()), Bound::Included(term));
         self.writer.delete_query(Box::new(query))?;
@@ -1410,6 +1541,7 @@ impl LineWriter {
     /// reloaded as after [`Self::commit`], same failure rule).
     pub fn rollback(&mut self) -> Result<()> {
         self.docs = None;
+        self.sections = SectionTracker::default();
         self.writer.rollback()?;
         self.reader.after_write();
         self.collect_garbage();
@@ -1778,7 +1910,7 @@ mod tests {
             position: id,
             book_id: 1,
             text: text.into(),
-            section_id: None,
+            section_of: None,
             no_cross: false,
         }
     }

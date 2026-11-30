@@ -18,7 +18,7 @@ _args = [a for i, a in enumerate(sys.argv[1:], 1) if a != "--prefix" and sys.arg
 SP = _args[0] if _args else os.path.join(ROOT, "bench-results")
 P = sys.argv[sys.argv.index("--prefix") + 1] if "--prefix" in sys.argv else ""
 OUT = os.path.join(ROOT, "FTS-SPECS-AND-COMPARISONS.md")
-INDEX_FORMAT = "tantivy20"   # C# TantivySeforimIndex.IndexFormatVersion
+INDEX_FORMAT = "tantivy21"   # C# TantivySeforimIndex.IndexFormatVersion
 FTSLIB_FORMAT = "fts14"       # KitveiHakodesh SeforimDbFtsIndexer.IndexFormatVersion
 MEASURED_FTSLIB = "fts14"     # FtsLib format of the runs in the results dir (= FTSLIB_FORMAT once rerun)
 # Results measured on an older index format, to rerun on the full DB (set to [] once rerun).
@@ -36,6 +36,10 @@ STALE = [
     "memexp run 46321427091 (same index, identical hits, same search speed), new vs old: Windows 4.03 vs 18.77 min, "
     "peak private + shared 479 vs 4,133 MB; Linux 4.58 vs 6.58 min, peak anon + file 562 vs 3,455 MB. "
     "The build rows need a fullrun rerun.",
+    "Index format `tantivy21` (same-section scope = Otzaria's sections: a new section at each heading line, computed "
+    "by the engine, no TOC entry; two passes with SectionFilteredQuery): the same-section rows of the Otzaria hit-count "
+    "comparison and the speed rows need a fullrun rerun (other search output unchanged); the full-DB sameSection "
+    "verification (verify_xl_ss.py) still recounts with TOC sections and must be ported to the heading rule first.",
 ]
 # Snippets from index positions vs the text path (median of 15, first 4000 hits, 8 cores).
 SNIPPETS = [

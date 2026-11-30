@@ -277,7 +277,7 @@ mod tests {
             position,
             book_id: book,
             text: text.into(),
-            section_id: None,
+            section_of: None,
             no_cross: false,
         }
     }

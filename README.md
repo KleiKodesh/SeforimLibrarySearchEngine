@@ -312,7 +312,11 @@ License: MIT (`LICENSE`, as every crate's `Cargo.toml` declares).
 (windows-x64) and attaches it to the prerelease `native-<full commit sha>`. A host
 that holds this repo as a git submodule (KitveiHakodesh) downloads the DLL of its
 pinned commit into `target/release/`, where `SeforimSearch.Engine.csproj` picks
-it up, with no Rust toolchain. Release assets, not workflow artifacts: some
+it up, with no Rust toolchain: the csproj's `SeforimFetchPrebuiltNative` target does this
+on build when no DLL is there or the one there was fetched for another commit (a
+`.sha` stamp beside it; a cargo-built DLL has none and is never replaced, so delete the stamp
+when cargo builds over a fetched DLL; needs MSBuild 16.8+; opt out with
+`-p:SeforimFetchPrebuiltNative=false`). Release assets, not workflow artifacts: some
 networks block artifact downloads. These prereleases are not versioned releases.
 
 **Releasing** (the maintainer decides when; no versioned release publishes without a tag).

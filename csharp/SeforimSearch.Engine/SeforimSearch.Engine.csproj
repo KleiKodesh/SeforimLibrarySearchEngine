@@ -71,4 +71,48 @@
     <None Include="$(NativeArtifactsDir)osx-arm64\libseforim_search_native.dylib" Pack="true" PackagePath="runtimes/osx-arm64/native/" />
   </ItemGroup>
 
+  <!-- Prebuilt Windows library for submodule hosts (KitveiHakodesh): when no library is in
+       $(NativeLibDir), or the one there was fetched for another commit, download the DLL that
+       .github/workflows/native-windows.yml attached to the prerelease native-<this checkout's
+       commit>, so a host builds without a Rust toolchain. A DLL with no .sha stamp beside it
+       (cargo-built) is never replaced; a cargo build over a fetched DLL must delete the stamp.
+       Opt out: SeforimFetchPrebuiltNative=false. Needs MSBuild 16.8+ (DownloadFile). Runs before
+       AssignTargetPaths, so the DLL is copied to the consumer's output on the first build too. -->
+  <Target Name="SeforimFetchPrebuiltNative" BeforeTargets="AssignTargetPaths"
+          Condition="'$(SeforimFetchPrebuiltNative)' != 'false' and '$(OS)' == 'Windows_NT'">
+    <PropertyGroup>
+      <_SeNativeDll>$(NativeLibDir)seforim_search_native.dll</_SeNativeDll>
+      <_SeNativeStamp>$(NativeLibDir)seforim_search_native.sha</_SeNativeStamp>
+      <_SeNativeTemp>$(NativeLibDir)seforim_search_native.dll.$([System.Guid]::NewGuid().ToString('N')).tmp</_SeNativeTemp>
+    </PropertyGroup>
+    <Exec Command="git rev-parse HEAD" WorkingDirectory="$(MSBuildThisFileDirectory)" ConsoleToMSBuild="true"
+          StandardOutputImportance="low" ContinueOnError="true" IgnoreExitCode="true"
+          Condition="!Exists('$(_SeNativeDll)') or Exists('$(_SeNativeStamp)')">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_SeCommit" />
+    </Exec>
+    <ReadLinesFromFile File="$(_SeNativeStamp)" Condition="Exists('$(_SeNativeStamp)')">
+      <Output TaskParameter="Lines" PropertyName="_SeFetchedCommit" />
+    </ReadLinesFromFile>
+    <PropertyGroup>
+      <_SeNeedFetch>false</_SeNeedFetch>
+      <_SeNeedFetch Condition="'$(_SeCommit)' != '' and ('$(_SeCommit)' != '$(_SeFetchedCommit)' or !Exists('$(_SeNativeDll)'))">true</_SeNeedFetch>
+    </PropertyGroup>
+    <Error Condition="'$(_SeCommit)' == '' and !Exists('$(_SeNativeDll)')"
+           Text="SeforimSearch.Engine: no native library in $(NativeLibDir) and no git commit to fetch one for. Build engine-ffi with cargo, or build from a git checkout." />
+    <Message Importance="high" Text="SeforimSearch.Engine: fetching the native library of $(_SeCommit)" Condition="'$(_SeNeedFetch)' == 'true'" />
+    <DownloadFile Condition="'$(_SeNeedFetch)' == 'true'" ContinueOnError="true" SkipUnchangedFiles="false" Retries="3" RetryDelayMilliseconds="3000"
+                  DestinationFolder="$(NativeLibDir)" DestinationFileName="$([System.IO.Path]::GetFileName('$(_SeNativeTemp)'))"
+                  SourceUrl="https://github.com/KleiKodesh/SeforimLibrarySearchEngine/releases/download/native-$(_SeCommit)/seforim_search_native.dll" />
+    <Error Condition="'$(_SeNeedFetch)' == 'true' and !Exists('$(_SeNativeTemp)')"
+           Text="SeforimSearch.Engine: no prebuilt native library for commit $(_SeCommit) (release native-$(_SeCommit)). Wait for the native-windows workflow of that commit, build engine-ffi with cargo, or pass -p:SeforimFetchPrebuiltNative=false." />
+    <Copy Condition="'$(_SeNeedFetch)' == 'true'" SourceFiles="$(_SeNativeTemp)" DestinationFiles="$(_SeNativeDll)" Retries="5" RetryDelayMilliseconds="200" />
+    <Delete Condition="'$(_SeNeedFetch)' == 'true'" Files="$(_SeNativeTemp)" />
+    <WriteLinesToFile Condition="'$(_SeNeedFetch)' == 'true'" File="$(_SeNativeStamp)" Lines="$(_SeCommit)" Overwrite="true" />
+    <ItemGroup Condition="Exists('$(_SeNativeDll)')">
+      <Content Remove="$(_SeNativeDll)" />
+      <Content Include="$(_SeNativeDll)" Link="seforim_search_native.dll" CopyToOutputDirectory="PreserveNewest"
+               PackagePath="runtimes/win-x64/native/" Pack="$(PackDevNative)" />
+    </ItemGroup>
+  </Target>
+
 </Project>

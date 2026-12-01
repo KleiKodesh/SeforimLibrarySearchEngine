@@ -1,0 +1,45 @@
+# Native Windows library per master commit, for hosts that hold this repo as a git submodule
+# (KitveiHakodesh): builds seforim_search_native.dll (windows-x64) and attaches it to the
+# prerelease `native-<full sha>`, so a host fetches the DLL of its pinned commit without a Rust
+# toolchain (release assets, not workflow artifacts: some networks block artifact downloads).
+# A host puts it at target/release/seforim_search_native.dll, where
+# csharp/SeforimSearch.Engine picks it up.
+name: native-windows
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: native-windows-${{ github.sha }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init tantivy
+      - name: Skip when this commit's release exists
+        id: have
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          if gh release view "native-${{ github.sha }}" >/dev/null 2>&1; then echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+      - name: Build
+        if: steps.have.outputs.skip != '1'
+        run: |
+          set -o pipefail
+          cargo build --release --locked -p engine-ffi 2>&1 | tee build.log
+          ls -l target/release/seforim_search_native.dll
+      - name: Release
+        if: steps.have.outputs.skip != '1'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release create "native-${{ github.sha }}" target/release/seforim_search_native.dll \
+            --target "${{ github.sha }}" --prerelease \
+            --title "Native Windows x64 ${GITHUB_SHA::8}" \
+            --notes "seforim_search_native.dll (windows-x64) built from ${{ github.sha }} by native-windows.yml."

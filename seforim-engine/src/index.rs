@@ -252,6 +252,8 @@ pub struct LineIndex {
     pub(crate) vectors: crate::semantic::VectorCache,
     /// The attached user indexes (issue #44), searched with this one.
     pub(crate) user: std::sync::RwLock<Vec<std::sync::Arc<LineIndex>>>,
+    /// This instance's id in the process-wide pool of user document numbers.
+    pub(crate) uid: u64,
     /// The parsed documents registry and the commit opstamp it was read at.
     pub(crate) docs_cache: std::sync::Mutex<Option<(u64, std::sync::Arc<crate::user_docs::Registry>)>>,
 }
@@ -260,6 +262,9 @@ impl Drop for LineIndex {
     /// Stops a running background sidecar build at its next check (never
     /// waits for it).
     fn drop(&mut self) {
+        if self.fields.doc_text.is_some() {
+            crate::user_docs::pool::drop_owner(self.uid);
+        }
         self.fm_repair.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         // a background merge stops at its next check (a plain merge already
         // running finishes; it publishes atomically)
@@ -350,6 +355,7 @@ impl LineIndex {
             bg: crate::background_merge::scheduler_for(dir),
             vectors: Default::default(),
             user: Default::default(),
+            uid: crate::user_docs::pool::new_uid(),
             docs_cache: Default::default(),
         })
     }
@@ -381,6 +387,9 @@ impl LineIndex {
             return Err(crate::Error::Unsupported("the user index has no path field (built by an older engine): rebuild it".into()));
         }
         let index = Self::wrap(index, fields, options, dir)?;
+        if index.is_user_index() {
+            crate::user_docs::pool::sync(index.uid, &*index.registry()?);
+        }
         // issue #29: an update's merge that did not finish (the process
         // ended) restarts in the background (unit tests start it explicitly)
         // (best effort: a read-only or locked index still opens for search)
@@ -533,7 +542,7 @@ impl LineIndex {
                     return Err(crate::Error::Unsupported(if other == *path {
                         format!("the document {path} is in two of the attached user indexes")
                     } else {
-                        format!("the documents {other} and {path} share one document number: re-put one of them")
+                        format!("the documents {other} and {path} share one document number (written while the other index was closed): re-put one of them, the engine then picks a free number")
                     }));
                 }
             }
@@ -798,6 +807,7 @@ impl LineIndex {
             fm_repair: self.fm_repair.clone(),
             fm: self.fm.clone(),
             dir: self.dir.clone(),
+            uid: self.uid,
         }
     }
 
@@ -822,6 +832,7 @@ pub(crate) struct WriterParts {
     fm_repair: std::sync::Arc<crate::fm_sidecar::Repair>,
     fm: std::sync::Arc<crate::fm_sidecar::FmCache>,
     dir: PathBuf,
+    uid: u64,
 }
 
 impl WriterParts {
@@ -869,6 +880,7 @@ impl WriterParts {
             fm: self.fm.clone(),
             dir: self.dir.clone(),
             docs: None,
+            uid: self.uid,
             chunk_keys: Default::default(),
             chunk_keys_set: false,
             sections: SectionTracker::default(),
@@ -918,6 +930,7 @@ impl WriterParts {
             fm: self.fm.clone(),
             dir: self.dir.clone(),
             docs: None,
+            uid: self.uid,
             chunk_keys: Default::default(),
             chunk_keys_set: false,
             sections: SectionTracker::default(),
@@ -955,6 +968,8 @@ pub struct LineWriter {
     /// The documents registry with this writer's queued changes (a user
     /// index; loaded on the first document call, written by the commit).
     docs: Option<crate::user_docs::Registry>,
+    /// The index's id in the pool of user document numbers.
+    uid: u64,
     /// Chunk keys + line hashes (per piece) and the book's text hash set for
     /// lines not added yet, by line id ([`Self::set_book_chunk_keys`]).
     chunk_keys: std::collections::HashMap<u64, (Vec<seforim_vectors::chunker::LineColumns>, Option<u64>)>,
@@ -1356,11 +1371,13 @@ impl LineWriter {
     pub fn put_document_opts(&mut self, key: &str, stamp: &str, lines: &[crate::user_docs::DocLine], store_text: bool) -> Result<u64> {
         use crate::user_docs::{line_id, normalize_path, path_facet, USER_ID_BASE};
         let path = normalize_path(key);
-        let (no, replaced) = self.docs_mut()?.put(&path, stamp, lines, store_text)?;
+        let uid = self.uid;
+        let (no, old) = self.docs_mut()?.put(&path, stamp, lines, store_text, &crate::user_docs::pool::taken)?;
         let book = USER_ID_BASE + no;
-        if replaced {
-            self.delete_book(book)?;
+        if let Some(old) = old {
+            self.delete_book(USER_ID_BASE + old)?;
         }
+        crate::user_docs::pool::add(uid, no, &path);
         let facet = path_facet(&path);
         // sections: Otzaria's rule (a new section at each heading line), and a
         // new one wherever the host's section value changes (a PDF page, as
@@ -1474,6 +1491,10 @@ impl LineWriter {
             prepared.set_payload(p);
         }
         prepared.commit()?;
+        // the pool follows the committed registry (frees numbers of deleted / renumbered documents)
+        if let Some(d) = docs.as_ref() {
+            crate::user_docs::pool::sync(self.uid, d);
+        }
         // keys of lines never added are not carried past the commit
         self.chunk_keys.clear();
         if self.chunk_keys_set {
@@ -1590,7 +1611,12 @@ impl LineWriter {
     /// Drops everything queued since the last commit (the shared reader is
     /// reloaded as after [`Self::commit`], same failure rule).
     pub fn rollback(&mut self) -> Result<()> {
-        self.docs = None;
+        if self.docs.take().is_some() {
+            // the pool follows the committed registry again
+            if let Ok(meta) = self.writer.index().load_metas() {
+                crate::user_docs::pool::sync(self.uid, &crate::user_docs::split_payload(meta.payload)?.1.unwrap_or_default());
+            }
+        }
         self.sections = SectionTracker::default();
         self.writer.rollback()?;
         self.reader.after_write();

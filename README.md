@@ -2416,7 +2416,7 @@ or file formats is in the engine: the host extracts the text and feeds lines.
   (each ancestor folder is a term of the line, so a folder is one term query;
   schema = the library's + `doc_text` + `path`, in that order). The folder
   filter `path_prefixes` (search option / request) matches WHOLE path segments
-  (`D:/Torah` is not `D:/Tor`; a file path matches the file), works inside ONE
+  (`D:/Torah` is not `D:/Tor`; a file path matches the file), CASE-SENSITIVELY against the stored path (the host passes paths as stored; the engine folds nothing), works inside ONE
   index as well as across indexes, takes `\` or `/`, and several prefixes are
   OR-ed. It is resolved from the set's registries to book ids, then runs as the
   existing book filter on every path (search, counts, stream, cross-line,
@@ -2429,10 +2429,18 @@ or file formats is in the engine: the host extracts the text and feeds lines.
   of a hit). It is derived from the path, so no host or central authority
   chooses it: book `2^62 + n`, line id and position
   `2^62 + (n << 22) + line` (4M lines per document), `n` = 40 bits of a fixed
-  hash of the normalized path (re-hashed with a salt on a collision inside one
-  index). The same path gets the same number in any index, so attaching
-  indexes holding one file twice (overlapping folders) or two paths with one
-  number is REFUSED at attach with the paths named (the 40-bit numbers collide with odds ~n^2/2^41; a later `put_document` checks its own index only, so re-attaching the set re-checks it). `line_sources(ids)` maps a
+  hash of the normalized path. A put picks a number free in its own index AND
+  in every user index open in the process (a process-wide pool of document
+  numbers; it re-hashes with a salt until free), and a re-put of a replaced
+  document whose number another path has taken since gets a fresh one, so
+  indexes searched together never collide as long as they are open when
+  written (the host opens its set before writing). The same path in two
+  attached indexes (overlapping folders) is refused at attach. The one
+  remaining case, two indexes written while the other was closed, is found at
+  attach (the error names both paths) and healed by a re-put of either
+  document (the engine picks a free number; it cannot renumber on its own, a
+  not-stored document has no text to re-index). Collision odds without the
+  pool would be ~n^2/2^41. `line_sources(ids)` maps a
   hit's id back to path, locator, line number and whether its text is stored;
   library ids must stay below `2^62` (`USER_ID_BASE`).
 - **Text per document:** `store_text` true keeps the line texts in the index

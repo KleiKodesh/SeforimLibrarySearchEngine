@@ -61,7 +61,73 @@ pub(crate) fn doc_number(path: &str, salt: u64) -> u64 {
     h ^= h >> 33;
     h = h.wrapping_mul(0xff51afd7ed558ccd);
     h ^= h >> 33;
+    #[cfg(test)]
+    let h = h & TEST_MASK.with(|m| m.get());
     h & ((1 << USER_DOC_BITS) - 1)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// TEST ONLY: narrows [`doc_number`] (e.g. to 2 bits) so numbers collide on purpose.
+    pub(crate) static TEST_MASK: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
+}
+
+/// The document numbers of every user index open in this process, so a put
+/// picks a number free across ALL of them (not only its own index): a
+/// collision between indexes searched together never reaches the host.
+/// (An index written while the others were closed can still collide; a
+/// re-put of the document then picks a free number, see `Registry::put`.)
+pub(crate) mod pool {
+    use std::collections::HashMap;
+    use std::sync::{atomic::AtomicU64, Mutex};
+
+    static NEXT_UID: AtomicU64 = AtomicU64::new(1);
+    static POOL: Mutex<Option<HashMap<u64, Vec<(u64, String)>>>> = Mutex::new(None);
+
+    pub(crate) fn new_uid() -> u64 {
+        NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn with<R>(f: impl FnOnce(&mut HashMap<u64, Vec<(u64, String)>>) -> R) -> R {
+        let mut g = POOL.lock().unwrap_or_else(|e| e.into_inner());
+        f(g.get_or_insert_with(HashMap::new))
+    }
+
+    /// True when another document (a different path) of any open index has `no`.
+    pub(crate) fn taken(no: u64, path: &str) -> bool {
+        with(|p| p.get(&no).is_some_and(|v| v.iter().any(|(_, k)| k != path)))
+    }
+
+    pub(crate) fn add(uid: u64, no: u64, path: &str) {
+        with(|p| {
+            let v = p.entry(no).or_default();
+            if !v.iter().any(|(u, k)| *u == uid && k == path) {
+                v.push((uid, path.to_string()));
+            }
+        })
+    }
+
+    /// Replaces everything `uid` holds with the registry's documents.
+    pub(crate) fn sync(uid: u64, reg: &super::Registry) {
+        with(|p| {
+            for v in p.values_mut() {
+                v.retain(|(u, _)| *u != uid);
+            }
+            p.retain(|_, v| !v.is_empty());
+            for (path, e) in &reg.docs {
+                p.entry(e.no).or_default().push((uid, path.clone()));
+            }
+        })
+    }
+
+    pub(crate) fn drop_owner(uid: u64) {
+        with(|p| {
+            for v in p.values_mut() {
+                v.retain(|(u, _)| *u != uid);
+            }
+            p.retain(|_, v| !v.is_empty());
+        })
+    }
 }
 
 /// Which indexes a search reads.
@@ -182,27 +248,45 @@ impl Registry {
     }
 
     /// Records the document at `path` (normalized by the caller) with its
-    /// lines; returns its number and whether it replaces an indexed document.
-    pub(crate) fn put(&mut self, path: &str, stamp: &str, lines: &[DocLine], stored: bool) -> crate::Result<(u64, bool)> {
+    /// lines; returns its number and the number it had when it replaces an
+    /// indexed document (None for a new one). A new number is salted until
+    /// it is free in this index and, through `taken`, in every other open
+    /// user index; a replaced document whose number is now taken by another
+    /// path gets a fresh one (its old lines go with the old number).
+    pub(crate) fn put(
+        &mut self,
+        path: &str,
+        stamp: &str,
+        lines: &[DocLine],
+        stored: bool,
+        taken: &dyn Fn(u64, &str) -> bool,
+    ) -> crate::Result<(u64, Option<u64>)> {
         if lines.len() as u64 >= 1 << USER_LINE_BITS {
             return Err(crate::Error::Unsupported(format!("a document has at most {} lines", (1u64 << USER_LINE_BITS) - 1)));
         }
         if path.is_empty() {
             return Err(crate::Error::Unsupported("a document needs a path".into()));
         }
-        let (no, replaced) = match self.docs.get(path) {
-            Some(e) => (e.no, true),
-            None => {
+        let old = self.docs.get(path).map(|e| e.no);
+        let no = match old {
+            Some(n) if !taken(n, path) => n,
+            _ => {
                 let mut salt = 0;
                 loop {
                     let no = doc_number(path, salt);
-                    if !self.by_no.contains_key(&no) {
-                        break (no, false);
+                    if self.by_no.get(&no).is_none_or(|k| k == path) && !taken(no, path) {
+                        break no;
                     }
                     salt += 1;
+                    if salt > 100_000 {
+                        return Err(crate::Error::Unsupported("no free document number for this path".into()));
+                    }
                 }
             }
         };
+        if let Some(o) = old.filter(|o| *o != no) {
+            self.by_no.remove(&o);
+        }
         let mut loc: Vec<(u64, u64)> = Vec::new();
         for (i, l) in lines.iter().enumerate() {
             if loc.last().is_none_or(|r| r.1 != l.locator) {
@@ -211,7 +295,7 @@ impl Registry {
         }
         self.docs.insert(path.to_string(), Entry { stored, no, stamp: stamp.to_string(), lines: lines.len() as u64, loc });
         self.by_no.insert(no, path.to_string());
-        Ok((no, replaced))
+        Ok((no, old))
     }
 
     /// The book ids of the documents under `prefix` (a folder or a file
@@ -654,5 +738,68 @@ mod tests {
         let (_d2, b) = user_index(&[("same\\x.txt", &[("alpha", 1)])], POS);
         let e = a.attach_user_indexes(vec![b]).unwrap_err().to_string();
         assert!(e.contains("two of the attached"), "{e}");
+    }
+
+    /// Numbers that collide on purpose (3-bit numbers): puts into two open
+    /// indexes never share one, so attach and search work; a collision written
+    /// while the other index was closed is refused at attach and healed by a re-put.
+    #[test]
+    fn colliding_document_numbers_never_reach_the_host() {
+        TEST_MASK.with(|m| m.set(0b111));
+        let docs_a: [(&str, &[(&str, u64)]); 2] = [("a/1", &[("alpha one", 1)]), ("a/2", &[("alpha two", 1)])];
+        let docs_b: [(&str, &[(&str, u64)]); 2] = [("b/1", &[("alpha three", 1)]), ("b/2", &[("alpha four", 1)])];
+        let (_d1, a) = user_index(&docs_a, POS);
+        let (_d2, b) = user_index(&docs_b, POS);
+        a.attach_user_indexes(vec![b.clone()]).unwrap();
+        assert_eq!(a.documents().unwrap().len(), 4);
+        let books: std::collections::BTreeSet<u64> = a.documents().unwrap().iter().map(|d| d.book_id).collect();
+        assert_eq!(books.len(), 4, "four documents, four numbers");
+        let o = SearchOptions { query: "alpha".into(), ..Default::default() };
+        let ids: std::collections::BTreeSet<u64> = a.search_options(&o).unwrap().hits.iter().map(|h| h.line_id).collect();
+        assert_eq!(ids.len(), 4);
+        // replacing a document keeps its number
+        let before = a.documents().unwrap();
+        {
+            let mut w = a.writer(50_000_000, 1).unwrap();
+            w.put_document("a/1", "s2", &lines(&[("alpha uno", 1)])).unwrap();
+            w.commit(None).unwrap();
+        }
+        let after = a.documents().unwrap();
+        assert_eq!(before.iter().find(|d| d.key == "a/1").unwrap().book_id, after.iter().find(|d| d.key == "a/1").unwrap().book_id);
+
+        // written while the other index was closed: the collision is found at attach
+        let (dc, c) = user_index(&[("c/1", &[("alpha five", 1)])], POS);
+        let c_no = c.documents().unwrap()[0].book_id;
+        drop(c);
+        // take the number c/1 had in a fresh index d while c is closed (the pool no longer holds it)
+        let dir_d = tempfile::tempdir().unwrap();
+        let d = Arc::new(LineIndex::create_user(dir_d.path(), IndexOptions { positions: true, keep_marks: false }).unwrap());
+        TEST_MASK.with(|m| m.set(0b111));
+        let mut found = None;
+        for i in 0..64 {
+            let path = format!("d/{i}");
+            if USER_ID_BASE + doc_number(&path, 0) == c_no {
+                found = Some(path);
+                break;
+            }
+        }
+        let path = found.expect("some path hashes to the same number in 3 bits");
+        {
+            let mut w = d.writer(50_000_000, 1).unwrap();
+            w.put_document(&path, "s", &lines(&[("alpha six", 1)])).unwrap();
+            w.commit(None).unwrap();
+        }
+        let c = Arc::new(LineIndex::open(dc.path()).unwrap());
+        let e = d.attach_user_indexes(vec![c.clone()]).unwrap_err().to_string();
+        assert!(e.contains("share one document number"), "{e}");
+        // the re-put the message asks for picks a free number (c is open now, so the pool knows it)
+        {
+            let mut w = d.writer(50_000_000, 1).unwrap();
+            w.put_document(&path, "s", &lines(&[("alpha six", 1)])).unwrap();
+            w.commit(None).unwrap();
+        }
+        d.attach_user_indexes(vec![c]).unwrap();
+        assert_eq!(d.search_options(&o).unwrap().hits.len(), 2);
+        TEST_MASK.with(|m| m.set(u64::MAX));
     }
 }

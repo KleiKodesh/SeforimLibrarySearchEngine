@@ -1162,6 +1162,68 @@ impl MainWeights {
     }
 }
 
+/// The BM25 score of each of `keys` (`(segment ordinal, doc)`, segments
+/// ascending, docs ascending within one), the opt-in per-hit score of
+/// `SearchRequest::with_scores`. `slot_terms` holds, per query word, the
+/// terms its walk matched. The score is the sum over the words of tantivy's
+/// BM25 (idf from `searcher`'s statistics, so over the union of every index
+/// searched: identical to one combined index; field norm of the line; term
+/// frequency from the postings). A word that expands (wildcard, fuzzy,
+/// grammar forms) scores as ONE synonym term, as Otzaria's spellings do
+/// (`SharedStatistics`): its terms' doc frequencies are summed (at most every
+/// doc) and their frequencies in the line added; tantivy gives expansions
+/// no BM25 of their own (a constant), and per-term scores would let a word
+/// with many expansions outweigh one with few. A word with no matched term
+/// adds 0. An index without positions has no frequencies: 1.
+pub(crate) fn bm25_scores(
+    searcher: &Searcher,
+    field: Field,
+    slot_terms: &[Vec<String>],
+    keys: &[(u32, DocId)],
+    cancel: Option<&CancelToken>,
+) -> Result<Vec<Score>> {
+    let slots: Vec<(&[String], Bm25Weight)> = slot_terms
+        .iter()
+        .filter(|t| !t.is_empty())
+        .map(|t| -> Result<_> {
+            let terms: Vec<Term> = t.iter().map(|s| Term::from_field_text(field, s)).collect();
+            let stats = SharedStatistics { inner: searcher, group: &terms };
+            let bm25 = Bm25Weight::for_terms(&stats, &terms[..1])?;
+            Ok((t.as_slice(), bm25))
+        })
+        .collect::<Result<_>>()?;
+    let mut out = vec![0.0; keys.len()];
+    if slots.is_empty() {
+        return Ok(out);
+    }
+    let mut i = 0;
+    while i < keys.len() {
+        let ord = keys[i].0;
+        let end = i + keys[i..].iter().take_while(|k| k.0 == ord).count();
+        CancelToken::check(cancel)?;
+        let segment = searcher.segment_reader(ord);
+        let inverted = segment.inverted_index(field)?;
+        let fieldnorms = segment.get_fieldnorms_reader(field)?;
+        let mut parts: Vec<(Option<TermUnion>, &Bm25Weight)> = Vec::with_capacity(slots.len());
+        for (names, bm25) in &slots {
+            parts.push((open_union(&inverted, field, names, IndexRecordOption::WithFreqs)?, bm25));
+        }
+        for (k, &(_, doc)) in keys[i..end].iter().enumerate() {
+            let mut sum: Score = 0.0;
+            for (union, bm25) in parts.iter_mut() {
+                if let Some(u) = union {
+                    if holds(u, doc) {
+                        sum += bm25.score(fieldnorms.fieldnorm_id(doc), u.term_freq().max(1));
+                    }
+                }
+            }
+            out[i + k] = sum;
+        }
+        i = end;
+    }
+    Ok(out)
+}
+
 /// Orders `hits` (aligned with `scores`) by relevance: the tier (higher
 /// first), then a base book (`base_books`, the host's `isBaseBook`) before
 /// any other within that tier, then the rest (BM25 / span bonus, higher

@@ -1950,9 +1950,10 @@ stay available):
   vector sets (open, map, install, verify, download) and the Meivin query model are NOT on
   the C# side (the user index set is: user's request for KitveiHakodesh's folder indexes, issue #44); the C ABI keeps them for Dart (`NativeAbi.Expected` still
   equals `SE_ABI_VERSION`). Nor are user regex `/.../` (incl. the line kind), the engine's
-  relevance / generation order and the all-matches snippet mode / find in an open text: no
+  relevance / generation ORDER and the all-matches snippet mode / find in an open text: no
   KitveiHakodesh caller uses them (its 'relevance' sort runs in its frontend on each hit's
-  word distance, which the C# hits keep).
+  word distance, which the C# hits keep). The opt-in per-hit BM25 score (`WithScores`, user
+  index sets) IS on the C# side: KitveiHakodesh's folder search sorts by it.
 - **Core's coordinator, drop-in** (`SeforimDbFtsIndexCoordinator`): Core's
   constructor shape `(dataSource, indexPath, indexIsExternal, log,
   relatedFormExpander = null)` (Core's `databasePath` becomes the host's data source) and every member the KitveiHakodesh service
@@ -2486,7 +2487,21 @@ or file formats is in the engine: the host extracts the text and feeds lines.
   library. Every index of a set needs the library's options and a schema that
   extends its fields. Everything the engine writes stays in the index
   directories the host gives it.
-- **C ABI** (version 37): `se_user_index_create` / `_open` / `_handle` /
+- **Per-hit score (opt-in):** the search option `with_scores` (default off, free when off) gives
+  every hit its BM25 score over the statistics of the WHOLE union searched (`Searcher`'s summed
+  document counts, document frequencies and token counts, so a set of user indexes scores as one
+  combined index: tested hit by hit), `SearchResult::scores()` / `se_search_copy_scores` /
+  C# `PlacedHit.Score`. The order stays the requested one (catalog / generation); the hits are all
+  collected first (no scan fast path), so the first hit arrives after the collection. Per query
+  word: tantivy's BM25 (idf from the union, the line's field norm, the term frequency from the
+  postings; 1 on an index without positions), summed over the words. A word that expands
+  (wildcard, fuzzy, grammar, forms) scores as ONE synonym term (`SharedStatistics`: the matched
+  terms' document frequencies summed, at most every document, and their frequencies in the line
+  added), because tantivy gives expansions no BM25 of their own and per-term scores would let a
+  word with many expansions outweigh one with few. A cross-line hit is scored on its first line;
+  phrase alternatives (acronyms) are not scored. Not combined with `order: relevance` (Otzaria's
+  own scores, which sort). `relevance::bm25_scores`.
+- **C ABI** (version 38; 37 was): `se_user_index_create` / `_open` / `_handle` /
   `_close`, `se_index_attach_users`, `se_writer_put_document` (JSON `path`,
   `stamp`, `store_text`, `lines`; `key` is still read as `path`),
   `se_writer_delete_documents`, `se_index_documents`, `se_index_line_sources`,

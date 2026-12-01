@@ -175,6 +175,9 @@ pub struct SearchOptions {
     /// Only documents under these paths (a folder or a file, whole segments,
     /// `\\` or `/`) of the user indexes; none = no filter. Library lines never match.
     pub path_prefixes: Option<Vec<String>>,
+    /// Each hit carries its BM25 score over the union's global statistics (see
+    /// `SearchRequest::with_scores`); the order stays the requested one.
+    pub with_scores: bool,
 }
 
 impl Default for SearchOptions {
@@ -227,6 +230,7 @@ impl Default for SearchOptions {
             substring: false,
             sources: Default::default(),
             path_prefixes: None,
+            with_scores: false,
         }
     }
 }
@@ -380,6 +384,7 @@ impl SearchOptions {
         let mut request = self.to_request_inner(keep_marks)?;
         request.sources = self.sources;
         request.path_prefixes = self.path_prefixes.clone();
+        request.with_scores = self.with_scores;
         Ok(request)
     }
 
@@ -664,6 +669,7 @@ impl SearchOptions {
             fuzzy_phrase_from_texts: false,
             sources: self.sources,
             path_prefixes: self.path_prefixes.clone(),
+            with_scores: self.with_scores,
         })
     }
 }

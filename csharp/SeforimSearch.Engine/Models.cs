@@ -579,6 +579,13 @@ namespace SeforimSearch.Engine
         /// lines never match a path filter.</summary>
         public IReadOnlyList<string>? PathPrefixes { get; set; }
 
+        /// <summary>Opt-in per-hit score (<see cref="PlacedHit.Score"/>): BM25 over the statistics of every
+        /// index searched together, summed over the query's words (a wildcard / fuzzy / grammar word scores as one
+        /// synonym term: summed document frequencies and term frequencies). The order stays the requested one; the
+        /// hits are all collected before the first arrives. Off by default and free when off. Not
+        /// with Otzaria's relevance order.</summary>
+        public bool WithScores { get; set; }
+
         // word options (every word)
         /// <summary>grammar prefixes (קידומות דקדוקיות).</summary>
         public bool GrammarPrefixes { get; set; }
@@ -733,6 +740,7 @@ namespace SeforimSearch.Engine
                 }
                 sb.Append(']');
             }
+            if (WithScores) sb.Append(",\"with_scores\":true");
             if (CrossLine) sb.Append(",\"cross_line\":true");
             if (WordWindows) sb.Append(",\"word_windows\":true");
             if (SameSection) sb.Append(",\"same_section\":true");
@@ -1056,10 +1064,16 @@ namespace SeforimSearch.Engine
     public readonly struct PlacedHit
     {
         public PlacedHit(long position, long lineId, long bookId) : this(position, lineId, bookId, null) { }
-        public PlacedHit(long position, long lineId, long bookId, long? nextLineId)
+        public PlacedHit(long position, long lineId, long bookId, long? nextLineId) : this(position, lineId, bookId, nextLineId, null) { }
+        public PlacedHit(long position, long lineId, long bookId, long? nextLineId, float? score)
         {
-            Position = position; LineId = lineId; BookId = bookId; NextLineId = nextLineId;
+            Position = position; LineId = lineId; BookId = bookId; NextLineId = nextLineId; Score = score;
         }
+
+        /// <summary>The hit's BM25 score over the global statistics of the whole index set searched (identical
+        /// to one combined index) when the search ran with <see cref="SearchOptions.WithScores"/>; null
+        /// otherwise. A cross-line hit is scored on its first line.</summary>
+        public float? Score { get; }
         public long Position { get; }
         public long LineId { get; }
         public long BookId { get; }

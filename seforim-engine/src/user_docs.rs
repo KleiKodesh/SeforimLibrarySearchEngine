@@ -802,4 +802,46 @@ mod tests {
         assert_eq!(d.search_options(&o).unwrap().hits.len(), 2);
         TEST_MASK.with(|m| m.set(u64::MAX));
     }
+
+    /// The opt-in per-hit score: BM25 over the union's global statistics, so a
+    /// set of user indexes scores every hit as one combined index does; off,
+    /// the search is what it was (same hits, same order, no scores).
+    #[test]
+    fn per_hit_scores_over_a_set_equal_one_combined_index() {
+        let (a, b) = corpus();
+        let all: Vec<_> = a.iter().chain(&b).cloned().collect();
+        let (_d1, ia) = user_index(&refs(&a), POS);
+        let (_d2, ib) = user_index(&refs(&b), POS);
+        let (_d3, combined) = user_index(&refs(&all), POS);
+        ia.attach_user_indexes(vec![ib]).unwrap();
+        for query in ["alpha", "alpha beta", "beta alpha delta", "*lpha", "gam*", "\"alpha beta\""] {
+            let o = SearchOptions { query: query.into(), ..Default::default() };
+            let scored = SearchOptions { with_scores: true, ..o.clone() };
+            let (set, one) = (ia.search_options(&scored).unwrap(), combined.search_options(&scored).unwrap());
+            let plain = ia.search_options(&o).unwrap();
+            // the order is unchanged by the flag, and off there are no scores
+            let ids = |r: &crate::SearchResult| r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>();
+            assert_eq!(ids(&set), ids(&plain), "{query}: order unchanged");
+            assert!(plain.scores().is_none(), "{query}: no scores when off");
+            assert_eq!(ids(&set), ids(&one), "{query}");
+            let (s1, s2) = (set.scores().unwrap(), one.scores().unwrap());
+            assert_eq!(s1.len(), set.hits.len(), "{query}");
+            assert_eq!(s1, s2, "{query}: scores equal one combined index");
+            assert!(s1.iter().all(|&x| x > 0.0), "{query}: {s1:?}");
+        }
+        // the scores really depend on the length and frequency of the line
+        let r = ia.search_options(&SearchOptions { query: "alpha".into(), with_scores: true, ..Default::default() }).unwrap();
+        let s = r.scores().unwrap();
+        assert!(s.iter().any(|&x| x != s[0]), "{s:?}");
+        // scoring one index alone (its own statistics) differs from the union's
+        let alone = ia.search_options(&SearchOptions { query: "alpha".into(), with_scores: true, sources: Sources::Library, ..Default::default() }).unwrap();
+        assert_ne!(alone.scores().unwrap()[0], s[0]);
+        // not combined with Otzaria's relevance order
+        let both = SearchOptions { query: "alpha".into(), with_scores: true, order: crate::ResultsOrder::Relevance, ..Default::default() };
+        assert!(ia.search_options(&both).is_err());
+        // streaming: the batches carry their scores
+        let mut st = ia.search_streaming(&SearchOptions { query: "alpha".into(), with_scores: true, ..Default::default() }.to_request(false).unwrap(), None).unwrap();
+        st.pull(usize::MAX, None).unwrap();
+        assert_eq!(st.scores().unwrap(), s);
+    }
 }

@@ -58,6 +58,23 @@ namespace SeforimSearch.Demo
             // counts per document through the set
             Check(Hits(set.Index, new SearchOptions("alpha")).Count == 8, "8 lines hold alpha");
 
+            // opt-in per-hit score: the set scores every hit as one combined index does; off, none
+            foreach (var q in new[] { "alpha", "alpha beta", "*lpha" })
+            {
+                List<PlacedHit> Scored(SeforimIndex index, bool on)
+                {
+                    using var s = index.Search(new SearchOptions(q) { WithScores = on });
+                    return s.AllHits().ToList();
+                }
+                var set1 = Scored(set.Index, true);
+                var one1 = Scored(all.Index, true);
+                Check(set1.Count > 0 && set1.All(h => h.Score.HasValue && h.Score.Value > 0), "scores present for " + q);
+                Check(set1.Select(h => (h.LineId, h.Score)).SequenceEqual(one1.Select(h => (h.LineId, h.Score))),
+                    "set scores == combined index scores for " + q);
+                Check(Scored(set.Index, false).All(h => !h.Score.HasValue), "no scores when off");
+                Check(Scored(set.Index, false).Select(h => h.LineId).SequenceEqual(set1.Select(h => h.LineId)), "order unchanged by the flag");
+            }
+
             // path-prefix filter: across both indexes, inside one, whole segments, a file
             int N(params string[] prefixes) => Hits(set.Index, new SearchOptions("alpha") { PathPrefixes = prefixes }).Count;
             Check(N(@"D:\Torah") == 4, "folder, backslashes");

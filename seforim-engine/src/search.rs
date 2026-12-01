@@ -528,6 +528,14 @@ pub struct SearchRequest {
     /// from the indexes' document registries to book ids, intersected with
     /// `books`; library lines never match. None = no filter.
     pub path_prefixes: Option<Vec<String>>,
+    /// Opt-in per-hit score (default off, free when off): every hit carries
+    /// its BM25 score (`SearchResult::scores`), computed over the statistics
+    /// of the whole union searched (the library and every attached user
+    /// index: identical to one combined index), the order staying the
+    /// requested one (the hits are all collected first, so the first hit
+    /// arrives after the collection). See `relevance::bm25_scores`.
+    /// Not combined with `order: Relevance` (whose scores are Otzaria's).
+    pub with_scores: bool,
 }
 
 impl Default for SearchRequest {
@@ -562,6 +570,7 @@ impl Default for SearchRequest {
             fuzzy_phrase_from_texts: false,
             sources: Default::default(),
             path_prefixes: None,
+            with_scores: false,
         }
     }
 }
@@ -2938,6 +2947,10 @@ impl LineIndex {
         }
         let mut sinks = Vec::new();
         let mut relevance = request.order == ResultsOrder::Relevance;
+        if request.with_scores && relevance {
+            return Err(Error::Unsupported("with_scores is BM25; order \"relevance\" has its own scores: use one".into()));
+        }
+        let bm25_scoring = request.with_scores;
         // The request groups the main sinks belong to, when not all of them
         // (the plain AND skips the slots that cannot search).
         let mut main_slot_ids: Option<Vec<usize>> = None;
@@ -3387,7 +3400,7 @@ impl LineIndex {
             scope: books.clone(),
             drop_sections: drop_sections.clone(),
             // relevance scores the docs; positions locate the snippets from them
-            keep_docs: relevance || self.options.positions,
+            keep_docs: relevance || bm25_scoring || self.options.positions,
             after: request.after_position,
         };
         // An index with positions decides every hit from its positions and
@@ -3408,7 +3421,7 @@ impl LineIndex {
         if self.test_only_no_scan.load(std::sync::atomic::Ordering::Relaxed) {
             may_scan = false;
         }
-        if may_scan && !relevance && request.order != ResultsOrder::Generation && self.catalog_ordered(&searcher) {
+        if may_scan && !relevance && !bm25_scoring && request.order != ResultsOrder::Generation && self.catalog_ordered(&searcher) {
             let segment = &searcher.segment_readers()[0];
             let start = match request.after_position {
                 Some(after) => self.first_doc_after(segment, after)?,
@@ -3541,7 +3554,7 @@ impl LineIndex {
         // The main query's matcher, if it can match at all.
         let mut group_terms: Vec<Vec<String>> = sinks.iter().map(|s| s.take_strings()).collect();
         // every slot's terms, empty ones included (aligned with `main_slots`)
-        let main_terms = relevance.then(|| group_terms.clone());
+        let main_terms = (relevance || bm25_scoring).then(|| group_terms.clone());
         session.group_terms = vec![Vec::new(); request.groups.len()];
         for (k, terms) in group_terms.iter().enumerate() {
             let at = main_slot_ids.as_ref().map_or(k, |ids| ids[k]);
@@ -3749,6 +3762,51 @@ impl LineIndex {
             if timing {
                 eprintln!("  [timing] cross-line: {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
             }
+        }
+        // Scores without a reorder: the hits are scored in the collection
+        // order (aligned with `keys`), then sorted with their scores.
+        if bm25_scoring {
+            // only the main query's words are scored (not phrase alternatives)
+            let terms = main_terms.as_deref().filter(|t| main_ok && t.len() == main_slots.len()).unwrap_or(&[]);
+            let all_keys: Vec<(u32, DocId)> = keys.iter().chain(&cross_keys).copied().collect();
+            // a cross-line hit (a pair of lines) is scored on its first line; the
+            // keys must be asked in ascending order, then go back to hit order
+            let mut by_key: Vec<usize> = (0..all_keys.len()).collect();
+            by_key.sort_unstable_by_key(|&i| all_keys[i]);
+            let sorted: Vec<(u32, DocId)> = by_key.iter().map(|&i| all_keys[i]).collect();
+            let got = relevance::bm25_scores(&searcher, self.fields.text, terms, &sorted, cancel.as_ref())?;
+            let aligned = all_keys.len() == hits.len();
+            debug_assert!(aligned, "every collected hit keeps its doc");
+            let mut scores = vec![0.0; hits.len()];
+            for (&i, g) in by_key.iter().zip(got).filter(|_| aligned) {
+                if let Some(slot) = scores.get_mut(i) {
+                    *slot = g;
+                }
+            }
+            let mut scored: Vec<(PlacedHit, Option<(u32, DocId)>, Score)> = hits
+                .into_iter()
+                .enumerate()
+                .map(|(i, h)| (h, aligned.then(|| all_keys[i]), scores[i]))
+                .collect();
+            relevance::sort_hits(&mut scored, |t| &t.0, request.order, &request.book_generations);
+            let mut hits = Vec::with_capacity(scored.len());
+            let mut docs = Vec::new();
+            let mut scores = Vec::with_capacity(scored.len());
+            for (h, d, s) in scored {
+                hits.push(h);
+                docs.extend(d);
+                scores.push(s);
+            }
+            if self.options.positions && docs.len() == hits.len() {
+                session.set_hit_docs(&hits, docs);
+            }
+            if stream {
+                let source = self.sorted_source(&mut session, hits, Some(scores));
+                return Ok(self.stream_result(session, source, true)?.with_notices(with_fm_notice(notices)).with_truncated(truncated));
+            }
+            let mut result = SearchResult::new(hits, session).with_notices(with_fm_notice(notices)).with_truncated(truncated);
+            result.scores = Some(scores);
+            return Ok(result);
         }
         // Relevance keeps the collection order (aligned with `keys`) until
         // the hits are scored, below.

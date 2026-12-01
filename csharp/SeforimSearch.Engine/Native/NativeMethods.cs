@@ -207,6 +207,9 @@ namespace SeforimSearch.Engine.Native
                                                              UIntPtr hitCount, ulong* lineIds, IntPtr* texts, UIntPtr* lens);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern ulong se_search_copy_scores(SearchHandle search, ulong offset, ulong count, float* output);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern ulong se_search_copy_next_lines(SearchHandle search, ulong offset, ulong count, ulong* output);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

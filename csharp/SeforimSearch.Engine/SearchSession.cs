@@ -83,12 +83,18 @@ namespace SeforimSearch.Engine
                 copied = NativeMethods.se_search_copy_hits(_handle, (ulong)offset, (ulong)count, r);
             fixed (ulong* n = next)
                 NativeMethods.se_search_copy_next_lines(_handle, (ulong)offset, (ulong)count, n);
+            // the opt-in score (SearchOptions.WithScores): copied only when the search has scores
+            var scores = new float[count];
+            ulong scored;
+            fixed (float* s = scores)
+                scored = NativeMethods.se_search_copy_scores(_handle, (ulong)offset, (ulong)count, s);
             var hits = new PlacedHit[(int)copied];
             for (int i = 0; i < hits.Length; i++)
             {
                 int b = i * 3;
                 long? nextLine = next[i] == ulong.MaxValue ? null : (long?)next[i];
-                hits[i] = new PlacedHit((long)raw[b], (long)raw[b + 1], (long)raw[b + 2], nextLine);
+                hits[i] = new PlacedHit((long)raw[b], (long)raw[b + 1], (long)raw[b + 2], nextLine,
+                    (ulong)i < scored ? (float?)scores[i] : null);
             }
             return hits;
         }

@@ -1935,8 +1935,8 @@ stay available):
 - **Scope: what KitveiHakodesh's UI uses, nothing more** (user's rule, 2026-11-16): the C#
   package, facade and demo carry Core's FTS operations only (search, stream, snippet texts,
   status, progress, reset, lines / in-book search, index build / update). Semantic search,
-  vector sets (open, map, install, verify, download), the Meivin query model and the user
-  index are NOT on the C# side; the C ABI keeps them for Dart (`NativeAbi.Expected` still
+  vector sets (open, map, install, verify, download) and the Meivin query model are NOT on
+  the C# side (the user index set is: user's request for KitveiHakodesh's folder indexes, issue #44); the C ABI keeps them for Dart (`NativeAbi.Expected` still
   equals `SE_ABI_VERSION`). Nor are user regex `/.../` (incl. the line kind), the engine's
   relevance / generation order and the all-matches snippet mode / find in an open text: no
   KitveiHakodesh caller uses them (its 'relevance' sort runs in its frontend on each hit's
@@ -2399,43 +2399,86 @@ aside.
 
 ## User index: documents outside the library (issue #44)
 
-A host can index documents that are not in seforim.db (a user's text files,
-PDFs, attached libraries) in a SEPARATE user index with its own directory.
-The library index stays prebuilt and keeps its own updates (per-book updates
-by `contentHash` + background merge); user documents never write it. Nothing
-about PDFs or file formats is in the engine: the host extracts the text and
-feeds lines.
+A host can index documents that are not in seforim.db (a user's folders of
+Word files and PDFs, attached libraries) in SEPARATE user indexes, each with
+its own directory (one per picked folder). The library index stays prebuilt
+and keeps its own updates; user documents never write it. Nothing about PDFs
+or file formats is in the engine: the host extracts the text and feeds lines.
 
-- **Create / open:** `LineIndex::create_user(dir, options)` / `open` (C ABI
-  `se_user_index_create` / `se_user_index_open`, `se_user_index_handle` for
-  every other index call; Dart
-  `SeforimIndex.createUser` / `openUser`). The options must equal the library's.
-  Its schema is the library's plus a stored `doc_text` field: the user index
-  keeps its line texts (no database holds them; `line_texts`).
-- **Documents:** `LineWriter::put_document(key, stamp, lines)` adds or replaces
-  a document by its host key (e.g. a file path) with a host stamp (e.g. a
-  metadata hash) and per-line locators (e.g. a PDF page);
-  `delete_documents(keys)`; `LineIndex::documents()` lists key, stamp, book id,
-  line count. The registry is stored in the user index's commit payload, so it
-  lands atomically with the lines (the host payload is kept beside it).
-- **Ids:** book `2^51 + n`, line id and position `2^51 + (n << 24) + line`
-  (16M lines per document); library ids must stay below 2^51 (adding one in the
-  range is an error), so a hit's id says where it comes from and user documents
-  sort after the library. `line_sources(ids)` gives key, locator and line number.
-- **Search:** `attach_user_index` on the library; the search option `sources`
-  (`all` default, `library`, `user`) picks the indexes. "all" is ONE search over
-  the union of both indexes' segments (tantivy `Searcher::union`): every option,
-  filter, per-book count and order works as on one index, one expansion cap.
-  Leading-`*`, fuzzy and substring expand through each index's own FM sidecar
-  over its own dictionary, and ONE cap ranks the candidates of both as the walk
-  does (FM rank, zero-width length, doc count summed over both, pinned typed
-  word); hybrid BM25 scores over the union too. A user index is never re-sorted
-  (its positions are its ids). Semantic search: the vector scan reads the
-  library's set only (Otzaria embeds no user document), the hybrid session's
-  lexical side reads the union (Otzaria's one index holds the user documents).
-  Cross-line matching covers user documents too (a line continues only onto
-  the next line of its own document); its per-line bits switch to sparse words
-  for a range reaching the user ids (2^51 + ...), dense for the library.
+- **A document is its PATH.** `put_document(path, stamp, lines, store_text)`
+  adds or replaces the document at a file path (normalized: `\` becomes `/`,
+  empty segments dropped, case kept), with a host stamp (size + mtime, a USN)
+  and per-line locators (a PDF page, a FastDocView paragraph number).
+  `delete_documents(paths)`, `LineIndex::documents()` (path, stamp, lines,
+  stored). The registry (path -> number, stamp, locators, stored flag) is in
+  the user index's commit payload, so it lands atomically with the lines.
+- **Path field:** every line carries its path as an indexed `path` FACET
+  (each ancestor folder is a term of the line, so a folder is one term query;
+  schema = the library's + `doc_text` + `path`, in that order). The folder
+  filter `path_prefixes` (search option / request) matches WHOLE path segments
+  (`D:/Torah` is not `D:/Tor`; a file path matches the file), works inside ONE
+  index as well as across indexes, takes `\` or `/`, and several prefixes are
+  OR-ed. It is resolved from the set's registries to book ids, then runs as the
+  existing book filter on every path (search, counts, stream, cross-line,
+  regex), intersected with `books`; library lines never match it. (The facet
+  is verified equal to the registry in a test; the filter does not scan it:
+  a prefix costs one pass over the documents, not over the lines.)
+- **Internal ids (automatic, not in the API).** The engine still needs one
+  unique `u64` per line across every user index (the `position` order of the
+  union, cross-line `position + 1`, per-line bitmaps, per-book counts, dedup
+  of a hit). It is derived from the path, so no host or central authority
+  chooses it: book `2^62 + n`, line id and position
+  `2^62 + (n << 22) + line` (4M lines per document), `n` = 40 bits of a fixed
+  hash of the normalized path (re-hashed with a salt on a collision inside one
+  index). The same path gets the same number in any index, so attaching
+  indexes holding one file twice (overlapping folders) or two paths with one
+  number is REFUSED at attach with the paths named (the 40-bit numbers collide with odds ~n^2/2^41; a later `put_document` checks its own index only, so re-attaching the set re-checks it). `line_sources(ids)` maps a
+  hit's id back to path, locator, line number and whether its text is stored;
+  library ids must stay below `2^62` (`USER_ID_BASE`).
+- **Text per document:** `store_text` true keeps the line texts in the index
+  (`doc_text`, read by `line_texts`: PDF pages); false indexes them without
+  keeping them (Word-type files: the locator is the FastDocView paragraph
+  number and the host reads the text from the file). The engine never reads
+  `doc_text` itself: every check that needs a line's text (snippet locator,
+  regex / cross-line checks without positions, hybrid lexical texts) takes
+  it from the HOST per line id, as for a library line. `line_texts` gives
+  `None` for a not-stored line, and `line_sources(...).stored` says which
+  lines the host must supply, so a check is never skipped for a missing text.
+- **Sets:** `LineIndex::attach_user_indexes(vec)` attaches any number of user
+  indexes (`attach_user_index` = a set of one; C ABI `se_index_attach_users`;
+  C# `SeforimUserIndexSet`). The search option `sources` picks them: `all`
+  (default) = the index plus every attached one, `library` = the index alone,
+  `user` = the user indexes of the set. "all" is ONE search over the union of
+  every index's segments (tantivy `Searcher::union`): every option, cap,
+  filter, count and BM25 statistic is global, exactly as on one combined index
+  (a test compares hits, order, scores and counts with one combined index).
+  **No library is needed:** a user index leads the set (it is a
+  `LineIndex`) and the others are attached to it. Leading-`*`, fuzzy and
+  substring expand through each index's own FM sidecar over its own
+  dictionary, and ONE cap ranks the candidates of all as the walk does (FM
+  rank, zero-width length, doc count summed over all, pinned typed word);
+  hybrid BM25 scores over the union too. A user index is never re-sorted (its
+  positions are its ids). Semantic search: the vector scan reads the library's
+  set only (Otzaria embeds no user document), the hybrid session's lexical
+  side reads the union. Cross-line matching covers user documents (a line
+  continues only onto the next line of its own document); its per-line bits
+  switch to sparse words for a range reaching the user ids, dense for the
+  library. Every index of a set needs the library's options and a schema that
+  extends its fields. Everything the engine writes stays in the index
+  directories the host gives it.
+- **C ABI** (version 37): `se_user_index_create` / `_open` / `_handle` /
+  `_close`, `se_index_attach_users`, `se_writer_put_document` (JSON `path`,
+  `stamp`, `store_text`, `lines`; `key` is still read as `path`),
+  `se_writer_delete_documents`, `se_index_documents`, `se_index_line_sources`,
+  `se_index_line_texts`; search options `sources`, `path_prefixes`. Dart:
+  `createUser` / `openUser` / `attachUserIndex` as before (JSON keys follow).
+- **C#** (`SeforimSearch.Engine`, netstandard2.0; plain P/Invoke, own JSON,
+  no reflection): `SeforimUserIndex.Create/Open` (+ `.Index` for writers, FM
+  sidecar, search alone), `SeforimIndexWriter.PutDocument(path, stamp, lines,
+  storeText)` / `DeleteDocuments(paths)`, `SeforimUserIndexSet(indexes)` with
+  `Index` (search with `SearchOptions.PathPrefixes` / `Sources`),
+  `Documents()`, `LineSources(ids)`, `LineTexts(ids)`; self-test
+  `user index set` in the demo.
 
 ## Semantic search (issue #18)
 

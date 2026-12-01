@@ -51,14 +51,20 @@ class UserDocumentLine {
 
 /// A user document of the user index.
 class UserDocumentInfo {
-  const UserDocumentInfo({required this.key, required this.stamp, required this.bookId, required this.lines});
+  const UserDocumentInfo({required this.key, required this.stamp, required this.bookId, required this.lines, this.stored = true});
+
+  /// The document's (normalized) path.
   final String key;
+
+  /// False: the index holds no line text, the host reads it by locator.
+  final bool stored;
   final String stamp;
   final int bookId;
   final int lines;
 
   factory UserDocumentInfo.fromJson(Map<String, dynamic> j) => UserDocumentInfo(
-      key: j['key'] as String,
+      key: j['path'] as String,
+      stored: (j['stored'] as bool?) ?? true,
       stamp: j['stamp'] as String,
       bookId: (j['book_id'] as num).toInt(),
       lines: (j['lines'] as num).toInt());
@@ -66,8 +72,11 @@ class UserDocumentInfo {
 
 /// Where a user line comes from.
 class UserLineSource {
-  const UserLineSource({required this.key, required this.locator, required this.line});
+  const UserLineSource({required this.key, required this.locator, required this.line, this.stored = true});
+
+  /// The document's (normalized) path.
   final String key;
+  final bool stored;
   final int locator;
 
   /// The line's number in its document (0-based).

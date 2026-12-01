@@ -30,9 +30,10 @@ void main() {
     expect(user.isUserIndex, isTrue);
     final base = SeforimIndex.userIdBase;
     w = user.openWriter(heapBytes: 30000000, threads: 1);
-    expect(w.putDocument('c:/a.pdf', 'h1', const [UserDocumentLine('gamma', locator: 1), UserDocumentLine('alpha', locator: 2)]),
-        base);
-    w.putDocument('c:/b.txt', 'h2', const [UserDocumentLine('alpha delta')]);
+    final bookA =
+        w.putDocument('c:/a.pdf', 'h1', const [UserDocumentLine('gamma', locator: 1), UserDocumentLine('alpha', locator: 2)]);
+    final bookB = w.putDocument('c:/b.txt', 'h2', const [UserDocumentLine('alpha delta')]);
+    expect(bookA, greaterThanOrEqualTo(base));
     w.commit();
     w.close();
     lib.attachUserIndex(user);
@@ -44,7 +45,7 @@ void main() {
       return hits;
     }
 
-    final a1 = base + 1, b0 = base + (1 << 24);
+    final a1 = base + ((bookA - base) << 22) + 1, b0 = base + ((bookB - base) << 22);
     expect(ids(SearchSources.all), [5, a1, b0]);
     expect(ids(SearchSources.library), [5]);
     expect(ids(SearchSources.user), [a1, b0]);

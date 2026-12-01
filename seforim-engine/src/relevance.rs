@@ -1232,17 +1232,29 @@ pub(crate) struct HybridSource {
     pub reader: crate::index::SharedReader,
     /// The user index searched with the library (issue #44): its lines are
     /// scored over the union, as the search read them.
-    pub user: Option<crate::index::SharedReader>,
+    pub user: Vec<crate::index::SharedReader>,
     pub field: Field,
     pub marked_terms: bool,
     pub positions: bool,
 }
 
+impl HybridSource {
+    /// The snapshot the lexical side reads: the index's, or the union with
+    /// every user index searched with it.
+    pub(crate) fn searcher(&self) -> Result<tantivy::Searcher> {
+        if self.user.is_empty() {
+            return Ok(self.reader.searcher());
+        }
+        let all: Vec<_> = std::iter::once(&self.reader).chain(&self.user).map(|r| r.searcher()).collect();
+        Ok(tantivy::Searcher::union(&all)?)
+    }
+}
+
 impl crate::LineIndex {
-    pub(crate) fn hybrid_source(&self, user: Option<&crate::LineIndex>) -> HybridSource {
+    pub(crate) fn hybrid_source(&self, user: &[std::sync::Arc<crate::LineIndex>]) -> HybridSource {
         HybridSource {
             reader: self.reader.clone(),
-            user: user.map(|u| u.reader.clone()),
+            user: user.iter().map(|u| u.reader.clone()).collect(),
             field: self.fields.text,
             marked_terms: self.options.keep_marks,
             positions: self.options.positions,
@@ -1412,10 +1424,7 @@ pub(crate) fn hybrid_lexical_window(
     texts: &HashMap<u64, String>,
     vocalized: Option<Vocalized>,
 ) -> Result<std::result::Result<(Vec<LexicalCandidate>, u64), NeedTexts>> {
-    let searcher = &match &source.user {
-        Some(u) => tantivy::Searcher::union(&[source.reader.searcher(), u.searcher()])?,
-        None => source.reader.searcher(),
-    };
+    let searcher = &source.searcher()?;
     let (field, marked_terms, positions) = (source.field, source.marked_terms, source.positions);
     let mut words: Vec<String> = Vec::new();
     hebrew_fts::scanner::scan_with(query, vocalized.is_some(), |w, span| {
@@ -1623,10 +1632,7 @@ pub(crate) fn hybrid_lexical_window(
 /// The section of each of `lines` (the `section_id` fast field, found by
 /// line id; a line not in the index is left out).
 pub(crate) fn sections_of(source: &HybridSource, lines: &[u64]) -> Result<HashMap<u64, u64>> {
-    let searcher = &match &source.user {
-        Some(u) => tantivy::Searcher::union(&[source.reader.searcher(), u.searcher()])?,
-        None => source.reader.searcher(),
-    };
+    let searcher = &source.searcher()?;
     let line_field = searcher.schema().get_field("line_id").map_err(|e| Error::Unsupported(e.to_string()))?;
     let mut out = HashMap::with_capacity(lines.len());
     for segment in searcher.segment_readers() {

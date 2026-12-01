@@ -172,6 +172,9 @@ pub struct SearchOptions {
     /// attached user index, or both (default; the library alone when no
     /// user index is attached).
     pub sources: crate::user_docs::Sources,
+    /// Only documents under these paths (a folder or a file, whole segments,
+    /// `\\` or `/`) of the user indexes; none = no filter. Library lines never match.
+    pub path_prefixes: Option<Vec<String>>,
 }
 
 impl Default for SearchOptions {
@@ -223,6 +226,7 @@ impl Default for SearchOptions {
             decline_over_cap: false,
             substring: false,
             sources: Default::default(),
+            path_prefixes: None,
         }
     }
 }
@@ -375,6 +379,7 @@ impl SearchOptions {
         }
         let mut request = self.to_request_inner(keep_marks)?;
         request.sources = self.sources;
+        request.path_prefixes = self.path_prefixes.clone();
         Ok(request)
     }
 
@@ -658,6 +663,7 @@ impl SearchOptions {
             lexical_fuzzy: self.lexical_fuzzy,
             fuzzy_phrase_from_texts: false,
             sources: self.sources,
+            path_prefixes: self.path_prefixes.clone(),
         })
     }
 }

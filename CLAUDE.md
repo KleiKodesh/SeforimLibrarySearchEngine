@@ -130,7 +130,7 @@ in one or two lines. Remove entries that turn out to be wrong.
   netstandard2.0; demo = `net10.0;net48`, x64.
 - **The C# demo mirrors FtsLib's API** (same class / member names) for easy switching.
 - **C# supports ONLY what KitveiHakodesh's UI uses** (user, 2026-11-16; verify in KHS's
-  CSharpBackend + vue-frontend before adding/removing): no semantic / vectors / Meivin, no user
+  CSharpBackend + vue-frontend before adding/removing): no semantic / vectors / Meivin (the user index set IS in C#, user's request 2026-12-01), no user
   regex, no engine relevance / generation order (KHS sorts by word distance in Vue), no
   all-matches mode / TextMatcher. The C ABI and Dart keep them.
 - **Commit as you go**, one commit per finished step, without waiting to be asked;
@@ -150,7 +150,7 @@ in one or two lines. Remove entries that turn out to be wrong.
   KitveiHakodesh Core implements on its own DB code. Only the demo uses `SeforimSearch.SeforimDb`.
 - **C# = only what KitveiHakodesh's UI uses** (user, 2026-11-16): Core's FTS ops (search, stream,
   snippet texts, status, progress, reset, lines / in-book search, index build / update). No
-  semantic search, vectors, downloader or user index in C# (deleted, not hidden); the C ABI keeps
+  semantic search, vectors or downloader in C# (deleted, not hidden; the user index SET is back in C by the user's request 2026-12-01: folders = user indexes, issue #44); the C ABI keeps
   them for Dart, `NativeAbi.Expected` stays in sync.
 - **C ABI version (issue #17):** every C ABI change (function added / removed / renamed,
   signature, struct layout, JSON shape, enum / flag value) bumps engine-ffi `SE_ABI_VERSION`,

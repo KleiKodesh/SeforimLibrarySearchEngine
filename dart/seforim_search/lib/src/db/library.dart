@@ -269,16 +269,18 @@ final class SeforimLibrary {
 
   // the user id range (SeforimIndex.userIdBase, README "User index"): a
   // constant here, so an id check needs no native call on this isolate
-  static const _userBase = 1 << 51;
-  static bool _isUser(int id) => id >= _userBase && id < 2 * _userBase;
+  static const _userBase = 1 << 62;
+  // (2 * _userBase would overflow Dart's signed 64-bit int)
+  static bool _isUser(int id) => id >= _userBase;
 
-  // user ids: book 2^51 + n, line 2^51 + (n << 24) + line (README "User index")
-  static int _userBookOf(int lineId) => _userBase + ((lineId - _userBase) >> 24);
+  // user ids: book 2^62 + n, line 2^62 + (n << 22) + line, n = a hash of the
+  // document's path (README "User index")
+  static int _userBookOf(int lineId) => _userBase + ((lineId - _userBase) >> 22);
 
   /// The sameSection key of a user line: its document + locator (e.g. one
   /// PDF page). Negative, so it never meets a library TOC entry id.
   static int _userSectionKey(int lineId, int locator) =>
-      -1 - ((((lineId - _userBase) >> 24) << 32) | (locator & 0xffffffff));
+      -1 - (((((lineId - _userBase) >> 22) & 0x7fffff) << 32) | (locator & 0xffffffff));
 
   static const _neighbourRadius = 2;
 

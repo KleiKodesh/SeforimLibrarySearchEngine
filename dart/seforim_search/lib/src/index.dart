@@ -120,7 +120,7 @@ final class SeforimIndex implements Finalizable {
   /// A user index's own handle (nullptr for a library index).
   Pointer<Void> _user;
 
-  /// The first id of the user range (2^51): a line id from here to 2^52 is
+  /// The first id of the user range (2^62): a line id from here is
   /// a user document's line (issue #44).
   static int get userIdBase => _n.userIdBase();
 
@@ -181,7 +181,7 @@ final class SeforimIndex implements Finalizable {
         o == null
             ? null
             : UserLineSource(
-                key: o['key'] as String, locator: (o['locator'] as num).toInt(), line: (o['line'] as num).toInt())
+                key: o['path'] as String, stored: (o['stored'] as bool?) ?? true, locator: (o['locator'] as num).toInt(), line: (o['line'] as num).toInt())
     ];
   }
 
@@ -552,7 +552,7 @@ final class IndexWriter implements Finalizable {
   /// replace).
   int putDocument(String key, String stamp, List<UserDocumentLine> lines) {
     final json = jsonEncode({
-      'key': key,
+      'path': key,
       'stamp': stamp,
       'lines': [for (final l in lines) l.toJson()],
     });

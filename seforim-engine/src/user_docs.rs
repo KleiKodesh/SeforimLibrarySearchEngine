@@ -1,41 +1,67 @@
-//! The user index: host documents that are not in the library (a user's
-//! text files, PDFs, attached libraries), kept in a SEPARATE line index
-//! with its own directory (issue #44). The library index stays prebuilt and
-//! is never written by them.
+//! The user indexes: host documents that are not in the library (a user's
+//! folders of Word files and PDFs, attached libraries), kept in SEPARATE line
+//! indexes with their own directories (issue #44). The library index stays
+//! prebuilt and is never written by them. Any number of user indexes are
+//! searched as ONE (a set, see `LineIndex::attach_user_indexes`), with or
+//! without a library.
 //!
-//! A document is a key chosen by the host (e.g. a file path), a host stamp
-//! (e.g. a metadata hash, to tell whether the file changed) and its lines,
-//! each with a host locator (e.g. a PDF page). The engine assigns the ids:
-//! book id `USER_ID_BASE + n`, line id and position
-//! `USER_ID_BASE + (n << USER_LINE_BITS) + line`, where `n` is the
-//! document's number in the user index. The library's own ids must stay
-//! below [`USER_ID_BASE`] (adding such a line is an error), so a hit's id
-//! says where it comes from, and the user documents sort after the library.
+//! A document is identified by its PATH (normalized, see [`normalize_path`]),
+//! with a host stamp (to tell whether the file changed), its lines each with
+//! a host locator (a PDF page, a paragraph number) and a flag telling whether
+//! the line texts are stored in the index. Every line carries its path as an
+//! indexed facet (`path`).
 //!
-//! The registry (key -> number, stamp, line count, locators) is stored in
+//! The engine derives the ids, which must be unique across every index of a
+//! set (the union's `position` order, cross-line `position + 1`, bitmaps,
+//! per-book counts): book id `USER_ID_BASE + n`, line id and position
+//! `USER_ID_BASE + (n << USER_LINE_BITS) + line`, `n` = 40 bits of a hash of
+//! the path ([`doc_number`]). The library's ids stay below [`USER_ID_BASE`].
+//!
+//! The registry (path -> number, stamp, stored flag, locators) is stored in
 //! the user index's commit payload, so it lands atomically with the lines.
-//! The line texts are stored in the user index (field `doc_text`): no
-//! database holds them.
-//!
-//! A search runs over the library, the user index or both
-//! ([`Sources`]): "both" is one search over the union of the two indexes'
-//! segments (`tantivy::Searcher::union`), so every option, cap, filter and
-//! count works as on one index.
+//! A search runs over the set ([`Sources`]) as one search over the union of
+//! the indexes' segments (`tantivy::Searcher::union`).
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// The first id of the user index (2^51). Library line and book ids stay below.
-pub const USER_ID_BASE: u64 = 1 << 51;
-/// Bits of the line number inside a document's ids (16M lines per document).
-pub const USER_LINE_BITS: u32 = 24;
-/// The most documents the user index numbers (2^27).
-pub const USER_MAX_DOCS: u64 = 1 << (51 - USER_LINE_BITS);
+/// The first id of the user ids (2^62). Library line and book ids stay below.
+pub const USER_ID_BASE: u64 = 1 << 62;
+/// Bits of the line number inside a document's ids (4M lines per document).
+pub const USER_LINE_BITS: u32 = 22;
+/// Bits of the document number (a hash of its path, see [`doc_number`]).
+pub const USER_DOC_BITS: u32 = 40;
 
-/// True for an id of the user index range.
+/// True for an id of the user range.
 pub fn is_user_id(id: u64) -> bool {
     (USER_ID_BASE..USER_ID_BASE << 1).contains(&id)
+}
+
+/// A document path in its one stored form: `\` becomes `/`, empty segments
+/// (doubled or trailing separators) are dropped. Case is kept.
+pub fn normalize_path(path: &str) -> String {
+    path.split(['/', '\\']).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("/")
+}
+
+/// The path's segments as a facet (every ancestor folder is an indexed term).
+pub(crate) fn path_facet(normalized: &str) -> tantivy::schema::Facet {
+    tantivy::schema::Facet::from_path(normalized.split('/'))
+}
+
+/// The document number of `path` (normalized): 40 bits of a fixed 64-bit
+/// hash (FNV-1a + a finalizer), so the same path gets the same number in
+/// any user index and no host or central authority chooses it. `salt`
+/// re-hashes when the number is taken by another path in the same index.
+pub(crate) fn doc_number(path: &str, salt: u64) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325 ^ salt.wrapping_mul(0x9e3779b97f4a7c15);
+    for b in path.bytes() {
+        h = (h ^ u64::from(b)).wrapping_mul(0x100000001b3);
+    }
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xff51afd7ed558ccd);
+    h ^= h >> 33;
+    h & ((1 << USER_DOC_BITS) - 1)
 }
 
 /// Which indexes a search reads.
@@ -71,23 +97,39 @@ pub struct DocLine {
 /// A document of the user index.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocInfo {
+    /// The document's normalized path.
+    #[serde(rename = "path")]
     pub key: String,
     pub stamp: String,
     pub book_id: u64,
     pub lines: u64,
+    /// Whether the index stores the line texts (`line_texts`); when not, the
+    /// host reads them from the file by locator.
+    pub stored: bool,
 }
 
 /// Where a user line comes from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LineSource {
+    /// The document's normalized path.
+    #[serde(rename = "path")]
     pub key: String,
     pub locator: u64,
     /// The line's number in its document (0-based).
     pub line: u64,
+    /// As [`DocInfo::stored`]: false = the host supplies this line's text.
+    pub stored: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Entry {
+    /// Whether `doc_text` holds the line texts.
+    #[serde(default = "yes")]
+    pub stored: bool,
     pub no: u64,
     pub stamp: String,
     pub lines: u64,
@@ -106,7 +148,6 @@ impl Entry {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Registry {
-    pub next: u64,
     pub docs: BTreeMap<String, Entry>,
     /// Document number -> key (rebuilt on load).
     #[serde(skip)]
@@ -123,7 +164,7 @@ impl Registry {
         let mut out: Vec<DocInfo> = self
             .docs
             .iter()
-            .map(|(k, e)| DocInfo { key: k.clone(), stamp: e.stamp.clone(), book_id: USER_ID_BASE + e.no, lines: e.lines })
+            .map(|(k, e)| DocInfo { key: k.clone(), stamp: e.stamp.clone(), book_id: USER_ID_BASE + e.no, lines: e.lines, stored: e.stored })
             .collect();
         out.sort_by_key(|d| d.book_id);
         out
@@ -137,23 +178,29 @@ impl Registry {
         let (no, line) = (rel >> USER_LINE_BITS, rel & ((1 << USER_LINE_BITS) - 1));
         let key = self.by_no.get(&no)?;
         let e = &self.docs[key];
-        (line < e.lines).then(|| LineSource { key: key.clone(), locator: e.locator(line), line })
+        (line < e.lines).then(|| LineSource { key: key.clone(), locator: e.locator(line), line, stored: e.stored })
     }
 
-    /// Records `key` with its lines; returns its number and whether it
-    /// replaces an indexed document.
-    pub(crate) fn put(&mut self, key: &str, stamp: &str, lines: &[DocLine]) -> crate::Result<(u64, bool)> {
+    /// Records the document at `path` (normalized by the caller) with its
+    /// lines; returns its number and whether it replaces an indexed document.
+    pub(crate) fn put(&mut self, path: &str, stamp: &str, lines: &[DocLine], stored: bool) -> crate::Result<(u64, bool)> {
         if lines.len() as u64 >= 1 << USER_LINE_BITS {
             return Err(crate::Error::Unsupported(format!("a document has at most {} lines", (1u64 << USER_LINE_BITS) - 1)));
         }
-        let (no, replaced) = match self.docs.get(key) {
+        if path.is_empty() {
+            return Err(crate::Error::Unsupported("a document needs a path".into()));
+        }
+        let (no, replaced) = match self.docs.get(path) {
             Some(e) => (e.no, true),
             None => {
-                if self.next >= USER_MAX_DOCS {
-                    return Err(crate::Error::Unsupported("the user index is full (document numbers used up)".into()));
+                let mut salt = 0;
+                loop {
+                    let no = doc_number(path, salt);
+                    if !self.by_no.contains_key(&no) {
+                        break (no, false);
+                    }
+                    salt += 1;
                 }
-                self.next += 1;
-                (self.next - 1, false)
             }
         };
         let mut loc: Vec<(u64, u64)> = Vec::new();
@@ -162,9 +209,20 @@ impl Registry {
                 loc.push((i as u64, l.locator));
             }
         }
-        self.docs.insert(key.to_string(), Entry { no, stamp: stamp.to_string(), lines: lines.len() as u64, loc });
-        self.by_no.insert(no, key.to_string());
+        self.docs.insert(path.to_string(), Entry { stored, no, stamp: stamp.to_string(), lines: lines.len() as u64, loc });
+        self.by_no.insert(no, path.to_string());
         Ok((no, replaced))
+    }
+
+    /// The book ids of the documents under `prefix` (a folder or a file
+    /// path, matched on whole segments; empty = every document).
+    pub(crate) fn books_under(&self, prefix: &str) -> Vec<u64> {
+        let p = normalize_path(prefix);
+        self.docs
+            .iter()
+            .filter(|(k, _)| p.is_empty() || **k == p || (k.starts_with(&p) && k.as_bytes()[p.len()] == b'/'))
+            .map(|(_, e)| USER_ID_BASE + e.no)
+            .collect()
     }
 
     pub(crate) fn remove(&mut self, key: &str) -> Option<u64> {
@@ -174,6 +232,8 @@ impl Registry {
     }
 }
 
+/// The line id of line `line` of document number `no`: unique across every
+/// user index (see the module docs).
 pub(crate) fn line_id(no: u64, line: u64) -> u64 {
     USER_ID_BASE + (no << USER_LINE_BITS) + line
 }
@@ -235,6 +295,15 @@ mod tests {
         index
     }
 
+    /// A document's line id (its number is a hash of its path).
+    fn lid(path: &str, line: u64) -> u64 {
+        line_id(doc_number(&normalize_path(path), 0), line)
+    }
+
+    fn book(path: &str) -> u64 {
+        USER_ID_BASE + doc_number(&normalize_path(path), 0)
+    }
+
     fn ids(index: &LineIndex, request: SearchRequest) -> Vec<u64> {
         index.search(&request).unwrap().hits.iter().map(|h| h.line_id).collect()
     }
@@ -249,7 +318,7 @@ mod tests {
             assert!(w.add(&LineDoc { line_id: USER_ID_BASE, position: 0, book_id: 1, text: "x".into(), section_of: None, no_cross: false }).is_err());
             let a = w.put_document("c:/a.pdf", "s1", &lines(&[("alpha one", 1), ("two", 1), ("alpha three", 2)])).unwrap();
             let b = w.put_document("c:/b.txt", "s2", &lines(&[("beta alpha", 0)])).unwrap();
-            assert_eq!((a, b), (USER_ID_BASE, USER_ID_BASE + 1));
+            assert_eq!((a, b), (book("c:/a.pdf"), book("c:/b.txt")));
             w.commit(Some("host")).unwrap();
         }
         assert_eq!(user.committed_payload().unwrap().as_deref(), Some("host"));
@@ -260,35 +329,35 @@ mod tests {
         assert_eq!(ids(&lib, q(Sources::All)), vec![10, 11]); // nothing attached
         lib.attach_user_index(Some(user.clone())).unwrap();
         let all = ids(&lib, q(Sources::All));
-        assert_eq!(all, vec![10, 11, line_id(0, 0), line_id(0, 2), line_id(1, 0)]);
+        assert_eq!(all, vec![10, 11, lid("c:/a.pdf", 0), lid("c:/a.pdf", 2), lid("c:/b.txt", 0)]);
         assert_eq!(ids(&lib, q(Sources::Library)), vec![10, 11]);
-        assert_eq!(ids(&lib, q(Sources::User)), vec![line_id(0, 0), line_id(0, 2), line_id(1, 0)]);
+        assert_eq!(ids(&lib, q(Sources::User)), vec![lid("c:/a.pdf", 0), lid("c:/a.pdf", 2), lid("c:/b.txt", 0)]);
         // per-book counts and a book filter work across both
-        let r = lib.search(&SearchRequest { books: Some(vec![USER_ID_BASE + 1, 1]), ..q(Sources::All) }).unwrap();
-        assert_eq!(r.counts().books, vec![(1, 2), (USER_ID_BASE + 1, 1)]);
+        let r = lib.search(&SearchRequest { books: Some(vec![book("c:/b.txt"), 1]), ..q(Sources::All) }).unwrap();
+        assert_eq!(r.counts().books, vec![(1, 2), (book("c:/b.txt"), 1)]);
         // options go through SearchOptions too
         let o = SearchOptions { query: "alpha".into(), sources: Sources::User, ..Default::default() };
         assert_eq!(lib.search_options(&o).unwrap().hits.len(), 3);
 
-        let src = lib.line_sources(&[line_id(0, 2), line_id(0, 1), 10, line_id(1, 0)]).unwrap();
-        assert_eq!(src[0], Some(LineSource { key: "c:/a.pdf".into(), locator: 2, line: 2 }));
+        let src = lib.line_sources(&[lid("c:/a.pdf", 2), lid("c:/a.pdf", 1), 10, lid("c:/b.txt", 0)]).unwrap();
+        assert_eq!(src[0], Some(LineSource { key: "c:/a.pdf".into(), locator: 2, line: 2, stored: true }));
         assert_eq!(src[1].as_ref().unwrap().locator, 1);
         assert_eq!(src[2], None);
         assert_eq!(src[3].as_ref().unwrap().key, "c:/b.txt");
-        assert_eq!(lib.line_texts(&[line_id(0, 2), 10]).unwrap(), vec![Some("alpha three".into()), None]);
+        assert_eq!(lib.line_texts(&[lid("c:/a.pdf", 2), 10]).unwrap(), vec![Some("alpha three".into()), None]);
 
         // replace keeps the book id, delete drops it, the list follows
         {
             let mut w = user.writer(50_000_000, 1).unwrap();
-            assert_eq!(w.put_document("c:/a.pdf", "s3", &lines(&[("gamma", 5)])).unwrap(), USER_ID_BASE);
+            assert_eq!(w.put_document("c:/a.pdf", "s3", &lines(&[("gamma", 5)])).unwrap(), book("c:/a.pdf"));
             assert_eq!(w.delete_documents(&["c:/b.txt".into(), "nope".into()]).unwrap(), 1);
             w.commit(None).unwrap();
         }
         let docs = lib.documents().unwrap();
-        assert_eq!(docs, vec![DocInfo { key: "c:/a.pdf".into(), stamp: "s3".into(), book_id: USER_ID_BASE, lines: 1 }]);
+        assert_eq!(docs, vec![DocInfo { key: "c:/a.pdf".into(), stamp: "s3".into(), book_id: book("c:/a.pdf"), lines: 1, stored: true }]);
         assert_eq!(ids(&lib, q(Sources::All)), vec![10, 11]);
         let g = SearchRequest { groups: vec![word("gamma")], ..Default::default() };
-        assert_eq!(ids(&lib, g), vec![11, line_id(0, 0)]);
+        assert_eq!(ids(&lib, g), vec![11, lid("c:/a.pdf", 0)]);
         // a merge keeps the registry (and the host payload)
         user.writer(50_000_000, 1).unwrap().merge_all().unwrap();
         assert_eq!(user.documents().unwrap().len(), 1);
@@ -306,7 +375,7 @@ mod tests {
     }
 
     /// Cross-line over the library and a user index: the user positions sit
-    /// at 2^51 + (document << 24) + line, so the cross-line bits over a range
+    /// at 2^62 + (document << 22) + line, so the cross-line bits over a range
     /// reaching them must not be dense (it aborted on a 2^48-byte allocation).
     #[test]
     fn cross_line_reaches_user_documents() {
@@ -326,7 +395,7 @@ mod tests {
         };
         // library lines 11 + 12 pair; its last line "delta" never continues
         // into a user document, nor one document into the next
-        let user = (line_id(0, 0), Some(line_id(0, 1)));
+        let user = (lid("c:/a.txt", 0), Some(lid("c:/a.txt", 1)));
         assert_eq!(hits(Sources::All), vec![(11, Some(12)), user]);
         assert_eq!(hits(Sources::User), vec![user]);
         assert_eq!(hits(Sources::Library), vec![(11, Some(12))]);
@@ -378,7 +447,7 @@ mod tests {
         lib.attach_user_index(Some(user.clone())).unwrap();
         let req = SearchRequest { groups: vec![GroupSpec::Wildcard { pattern: "*lpha".into(), ignore_quotes: false }], ..Default::default() };
         let with_fm = ids(&lib, req.clone());
-        assert_eq!(with_fm, vec![10, 11, line_id(0, 0)]);
+        assert_eq!(with_fm, vec![10, 11, lid("k", 0)]);
         lib.test_only_disable_fm.store(true, std::sync::atomic::Ordering::Relaxed);
         user.test_only_disable_fm.store(true, std::sync::atomic::Ordering::Relaxed);
         assert_eq!(ids(&lib, req.clone()), with_fm);
@@ -389,5 +458,201 @@ mod tests {
         user.test_only_disable_fm.store(false, std::sync::atomic::Ordering::Relaxed);
         assert_eq!(ids(&lib, capped), walked);
         assert!(walked.len() < with_fm.len());
+    }
+
+    fn user_index(docs: &[(&str, &[(&str, u64)])], options: IndexOptions) -> (tempfile::TempDir, Arc<LineIndex>) {
+        let dir = tempfile::tempdir().unwrap();
+        let ix = Arc::new(LineIndex::create_user(dir.path(), options).unwrap());
+        let mut w = ix.writer(50_000_000, 1).unwrap();
+        for (path, texts) in docs {
+            w.put_document(path, "s", &lines(texts)).unwrap();
+        }
+        w.commit(None).unwrap();
+        (dir, ix)
+    }
+
+    const POS: IndexOptions = IndexOptions { positions: true, keep_marks: false };
+
+    /// Documents spread over folders and indexes: unequal lengths and
+    /// frequencies, so a BM25 score depends on the global statistics.
+    #[allow(clippy::type_complexity)]
+    fn corpus() -> (Vec<(&'static str, Vec<(&'static str, u64)>)>, Vec<(&'static str, Vec<(&'static str, u64)>)>) {
+        let a = vec![
+            ("D:\\Torah\\a.docx", vec![("alpha beta gamma delta", 1), ("alpha alpha beta", 2), ("gamma only", 3)]),
+            ("D:\\Torah\\sub\\b.pdf", vec![("beta alpha", 1), ("delta epsilon zeta eta theta alpha", 2)]),
+        ];
+        let b = vec![
+            ("E:\\Books\\c.txt", vec![("alpha", 1), ("beta beta beta alpha", 2), ("x y z", 3), ("alpha beta", 4)]),
+            ("E:\\Books\\d.txt", vec![("gamma alpha beta delta delta", 1)]),
+        ];
+        (a, b)
+    }
+
+    fn refs<'a>(v: &'a [(&'static str, Vec<(&'static str, u64)>)]) -> Vec<(&'static str, &'a [(&'static str, u64)])> {
+        v.iter().map(|(p, l)| (*p, l.as_slice())).collect()
+    }
+
+    /// Any number of user indexes, no library: one search over the union
+    /// equals one combined index (hits, order, BM25 scores, counts).
+    #[test]
+    fn several_user_indexes_search_as_one_combined_index() {
+        let (a, b) = corpus();
+        let all: Vec<_> = a.iter().chain(&b).cloned().collect();
+        let (_d1, ia) = user_index(&refs(&a), POS);
+        let (_d2, ib) = user_index(&refs(&b), POS);
+        let (_d3, combined) = user_index(&refs(&all), POS);
+        ia.attach_user_indexes(vec![ib.clone()]).unwrap();
+        for query in ["alpha", "alpha beta", "beta alpha delta", "*lpha", "gam*", "\"alpha beta\" delta"] {
+            let o = SearchOptions { query: query.into(), order: crate::ResultsOrder::Relevance, ..Default::default() };
+            let (r1, r2) = (ia.search_options(&o).unwrap(), combined.search_options(&o).unwrap());
+            let h1: Vec<u64> = r1.hits.iter().map(|h| h.line_id).collect();
+            let h2: Vec<u64> = r2.hits.iter().map(|h| h.line_id).collect();
+            assert!(!h1.is_empty(), "{query}");
+            assert_eq!(h1, h2, "{query}");
+            assert_eq!(r1.scores(), r2.scores(), "{query}: global BM25 scores");
+            assert_eq!(r1.counts().books, r2.counts().books, "{query}");
+        }
+        // the set's documents, sources and library-only / user-only reads
+        assert_eq!(ia.documents().unwrap().len(), 4);
+        let q = |sources| SearchOptions { query: "alpha".into(), sources, ..Default::default() };
+        assert_eq!(ia.search_options(&q(Sources::Library)).unwrap().hits.len(), 4);
+        assert_eq!(ia.search_options(&q(Sources::User)).unwrap().hits.len(), 8);
+        assert_eq!(ia.search_options(&q(Sources::All)).unwrap().hits.len(), 8);
+        // the same set behind a library: the library's hits first, user alone skips it
+        let d4 = tempfile::tempdir().unwrap();
+        let lib = library(d4.path());
+        let (_d5, ic) = user_index(&refs(&a), POS);
+        lib.attach_user_indexes(vec![ic, ib.clone()]).unwrap();
+        assert_eq!(lib.search_options(&q(Sources::All)).unwrap().hits.len(), 10);
+        assert_eq!(lib.search_options(&q(Sources::User)).unwrap().hits.len(), 8);
+        assert_eq!(lib.search_options(&q(Sources::Library)).unwrap().hits.len(), 2);
+        assert_eq!(lib.documents().unwrap().len(), 4);
+        // detaching
+        lib.attach_user_indexes(vec![]).unwrap();
+        assert!(lib.search_options(&q(Sources::User)).is_err());
+    }
+
+    #[test]
+    fn path_prefix_filters_inside_one_index_and_across_indexes() {
+        let (a, b) = corpus();
+        let (_d1, ia) = user_index(&refs(&a), POS);
+        let (_d2, ib) = user_index(&refs(&b), POS);
+        ia.attach_user_indexes(vec![ib]).unwrap();
+        let n = |prefixes: &[&str]| -> usize {
+            let o = SearchOptions {
+                query: "alpha".into(),
+                path_prefixes: Some(prefixes.iter().map(|s| s.to_string()).collect()),
+                ..Default::default()
+            };
+            ia.search_options(&o).unwrap().hits.len()
+        };
+        assert_eq!(n(&["D:\\Torah"]), 4); // both separators, a folder
+        assert_eq!(n(&["D:/Torah/sub"]), 2); // a nested folder inside one index
+        assert_eq!(n(&["D:/Torah/sub/b.pdf"]), 2); // one file
+        assert_eq!(n(&["D:/Tor"]), 0); // whole segments only
+        assert_eq!(n(&["E:/Books", "D:/Torah/sub"]), 6); // several folders, two indexes
+        assert_eq!(n(&["F:/none"]), 0);
+        // the filter composes with a book filter and with the library
+        let o = SearchOptions { query: "alpha".into(), path_prefixes: Some(vec!["D:/".into()]), ..Default::default() };
+        let docs = ia.documents().unwrap();
+        let b_pdf = docs.iter().find(|d| d.key == "D:/Torah/sub/b.pdf").unwrap().book_id;
+        let mut req = o.to_request(false).unwrap();
+        req.books = Some(vec![b_pdf]);
+        assert_eq!(ia.search(&req).unwrap().hits.len(), 2);
+        // hits come back with their path and locator
+        let o = SearchOptions { query: "alpha".into(), path_prefixes: Some(vec!["E:/Books/d.txt".into()]), ..Default::default() };
+        let r = ia.search_options(&o).unwrap();
+        let src = ia.line_sources(&r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>()).unwrap();
+        assert_eq!(src, vec![Some(LineSource { key: "E:/Books/d.txt".into(), locator: 1, line: 0, stored: true })]);
+    }
+
+    #[test]
+    fn the_path_is_an_indexed_facet_of_every_line() {
+        use tantivy::query::TermQuery;
+        use tantivy::schema::{Facet, IndexRecordOption};
+        use tantivy::collector::Count;
+        let (a, _) = corpus();
+        let (_d1, ia) = user_index(&refs(&a), POS);
+        let field = ia.fields.doc_path.unwrap();
+        let count = |facet: &str| {
+            let q = TermQuery::new(tantivy::Term::from_facet(field, &Facet::from_text(facet).unwrap()), IndexRecordOption::Basic);
+            ia.reader.searcher().search(&q, &Count).unwrap()
+        };
+        assert_eq!(count("/D:/Torah"), 5);
+        assert_eq!(count("/D:/Torah/sub"), 2);
+        assert_eq!(count("/D:/Torah/a.docx"), 3);
+    }
+
+    #[test]
+    fn fm_expansions_merge_several_user_indexes() {
+        let build = |docs: &[(&str, &[(&str, u64)])]| {
+            let (d, ix) = user_index(docs, POS);
+            ix.writer(50_000_000, 1).unwrap().merge_all().unwrap();
+            assert!(ix.build_fm_sidecar().unwrap());
+            (d, ix)
+        };
+        let (_d1, a) = build(&[("a/1", &[("malpha", 1), ("alpha", 1)])]);
+        let (_d2, b) = build(&[("b/1", &[("xalpha ralpha", 1)])]);
+        let (_d3, all) = build(&[("a/1", &[("malpha", 1), ("alpha", 1)]), ("b/1", &[("xalpha ralpha", 1)])]);
+        a.attach_user_indexes(vec![b]).unwrap();
+        let req = SearchRequest { groups: vec![GroupSpec::Wildcard { pattern: "*lpha".into(), ignore_quotes: false }], ..Default::default() };
+        let n = |ix: &LineIndex, r: &SearchRequest| ix.search(r).unwrap().hits.len();
+        assert_eq!(n(&a, &req), 3);
+        assert_eq!(n(&a, &req), n(&all, &req));
+        // ONE cap over the set, as over one index; the walk agrees with the sidecars
+        for cap in [1, 2, 3] {
+            let capped = SearchRequest { max_expanded_terms: cap, ..req.clone() };
+            let fm = (n(&a, &capped), n(&all, &capped));
+            assert_eq!(fm.0, fm.1, "cap {cap}");
+            for ix in a.user_indexes().iter().chain([&all]) {
+                ix.test_only_disable_fm.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            a.test_only_disable_fm.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(n(&a, &capped), fm.0, "cap {cap}: walk");
+            for ix in a.user_indexes().iter().chain([&all]) {
+                ix.test_only_disable_fm.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+            a.test_only_disable_fm.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn a_document_without_stored_text_takes_its_text_from_the_host() {
+        for positions in [true, false] {
+            let options = IndexOptions { positions, keep_marks: false };
+            let dir = tempfile::tempdir().unwrap();
+            let ix = LineIndex::create_user(dir.path(), options).unwrap();
+            let mut w = ix.writer(50_000_000, 1).unwrap();
+            w.put_document("w/word.docx", "s", &lines(&[("one alpha", 7), ("beta gamma alpha", 8)])).unwrap();
+            w.put_document_opts("w/word2.docx", "s", &lines(&[("two alpha beta", 7)]), false).unwrap();
+            w.commit(None).unwrap();
+            let docs = ix.documents().unwrap();
+            assert_eq!(docs.iter().filter(|d| d.stored).count(), 1);
+            let mut r = ix.search_options(&SearchOptions { query: "alpha beta".into(), ..Default::default() }).unwrap();
+            let ids: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
+            assert_eq!(ids.len(), 2, "positions={positions}");
+            let src = ix.line_sources(&ids).unwrap();
+            let texts = ix.line_texts(&ids).unwrap();
+            for ((s, t), id) in src.iter().zip(&texts).zip(&ids) {
+                let s = s.as_ref().unwrap();
+                // stored: the engine has the text; not stored: None, the host reads it by locator
+                assert_eq!(t.is_some(), s.stored, "{id}");
+            }
+            // the host feeds the missing text exactly as for a library line: the snippet is located from it
+            let host_text = "two alpha beta";
+            let i = src.iter().position(|s| !s.as_ref().unwrap().stored).unwrap();
+            assert_eq!(src[i].as_ref().unwrap().locator, 7);
+            assert_eq!(texts[i], None);
+            let snippet = r.session.locate(host_text).unwrap();
+            assert!(!snippet.marks.is_empty(), "positions={positions}");
+        }
+    }
+
+    #[test]
+    fn a_document_cannot_be_in_two_attached_indexes() {
+        let (_d1, a) = user_index(&[("same/x.txt", &[("alpha", 1)])], POS);
+        let (_d2, b) = user_index(&[("same\\x.txt", &[("alpha", 1)])], POS);
+        let e = a.attach_user_indexes(vec![b]).unwrap_err().to_string();
+        assert!(e.contains("two of the attached"), "{e}");
     }
 }

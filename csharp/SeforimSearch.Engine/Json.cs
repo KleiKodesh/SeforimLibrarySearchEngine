@@ -12,6 +12,9 @@ namespace SeforimSearch.Engine
     /// </summary>
     internal static class Json
     {
+        /// <summary>A parsed number as a long (a double, or a long from an exact parse).</summary>
+        public static long ToLong(object? number) => number is long l ? l : (long)(double)number!;
+
         public static void WriteString(StringBuilder sb, string value)
         {
             sb.Append('"');
@@ -35,10 +38,14 @@ namespace SeforimSearch.Engine
 
         /// <summary>Parses a JSON value into string / double / bool / null /
         /// List&lt;object?&gt; / Dictionary&lt;string, object?&gt;.</summary>
-        public static object? Parse(string json)
+        public static object? Parse(string json) => Parse(json, false);
+
+        /// <summary>As <see cref="Parse(string)"/>; with <paramref name="exactIntegers"/> an integer too
+        /// large for a double to hold exactly (2^53 and up: user line / book ids) comes back as a long.</summary>
+        public static object? Parse(string json, bool exactIntegers)
         {
             int i = 0;
-            object? value = ParseValue(json, ref i);
+            object? value = ParseValue(json, ref i, exactIntegers);
             SkipWs(json, ref i);
             if (i != json.Length) throw new FormatException("trailing JSON");
             return value;
@@ -49,7 +56,7 @@ namespace SeforimSearch.Engine
             while (i < s.Length && char.IsWhiteSpace(s[i])) i++;
         }
 
-        private static object? ParseValue(string s, ref int i)
+        private static object? ParseValue(string s, ref int i, bool exact)
         {
             SkipWs(s, ref i);
             if (i >= s.Length) throw new FormatException("unexpected end of JSON");
@@ -68,7 +75,7 @@ namespace SeforimSearch.Engine
                     SkipWs(s, ref i);
                     if (s[i] != ':') throw new FormatException("expected ':'");
                     i++;
-                    obj[key] = ParseValue(s, ref i);
+                    obj[key] = ParseValue(s, ref i, exact);
                     SkipWs(s, ref i);
                     if (s[i] == ',') { i++; continue; }
                     if (s[i] == '}') { i++; return obj; }
@@ -83,7 +90,7 @@ namespace SeforimSearch.Engine
                 if (s[i] == ']') { i++; return list; }
                 while (true)
                 {
-                    list.Add(ParseValue(s, ref i));
+                    list.Add(ParseValue(s, ref i, exact));
                     SkipWs(s, ref i);
                     if (s[i] == ',') { i++; continue; }
                     if (s[i] == ']') { i++; return list; }
@@ -95,7 +102,11 @@ namespace SeforimSearch.Engine
             if (s.Length - i >= 4 && string.CompareOrdinal(s, i, "null", 0, 4) == 0) { i += 4; return null; }
             int start = i;
             while (i < s.Length && "+-0123456789.eE".IndexOf(s[i]) >= 0) i++;
-            return double.Parse(s.Substring(start, i - start), CultureInfo.InvariantCulture);
+            string number = s.Substring(start, i - start);
+            if (exact && long.TryParse(number, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long whole)
+                && (whole >= (1L << 53) || whole <= -(1L << 53)))
+                return whole;
+            return double.Parse(number, CultureInfo.InvariantCulture);
         }
 
         private static string ParseString(string s, ref int i)

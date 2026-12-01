@@ -110,6 +110,9 @@ pub struct LineFields {
     /// of its documents (no database holds them). Added after every other
     /// field, so a user index's segments search together with a library's.
     pub doc_text: Option<Field>,
+    /// A user index only: the document's path as a facet on every line (each
+    /// ancestor folder is an indexed term, so a folder is one term query).
+    pub doc_path: Option<Field>,
 }
 
 /// Line flag: no phrase continues into or out of this line (Otzaria: a
@@ -178,6 +181,7 @@ fn line_schema(options: IndexOptions) -> (Schema, LineFields) {
             text_hash: Some(text_hash),
             line_check: Some(line_check),
             doc_text: None,
+            doc_path: None,
         },
     )
 }
@@ -246,8 +250,8 @@ pub struct LineIndex {
     pub(crate) bg: std::sync::Arc<crate::background_merge::Scheduler>,
     /// The vector sidecar (semantic search, issue #18), opened on first use.
     pub(crate) vectors: crate::semantic::VectorCache,
-    /// The attached user index (issue #44), searched with this one.
-    pub(crate) user: std::sync::RwLock<Option<std::sync::Arc<LineIndex>>>,
+    /// The attached user indexes (issue #44), searched with this one.
+    pub(crate) user: std::sync::RwLock<Vec<std::sync::Arc<LineIndex>>>,
     /// The parsed documents registry and the commit opstamp it was read at.
     pub(crate) docs_cache: std::sync::Mutex<Option<(u64, std::sync::Arc<crate::user_docs::Registry>)>>,
 }
@@ -298,6 +302,7 @@ impl LineIndex {
                 b.add_field(entry.clone());
             }
             fields.doc_text = Some(b.add_text_field("doc_text", tantivy::schema::STORED));
+            fields.doc_path = Some(b.add_facet_field("path", tantivy::schema::FacetOptions::default()));
             b.build()
         } else {
             schema
@@ -371,6 +376,10 @@ impl LineIndex {
         fields.text_hash = schema.get_field("text_hash").ok();
         fields.line_check = schema.get_field("line_check").ok();
         fields.doc_text = schema.get_field("doc_text").ok();
+        fields.doc_path = schema.get_field("path").ok();
+        if fields.doc_text.is_some() && fields.doc_path.is_none() {
+            return Err(crate::Error::Unsupported("the user index has no path field (built by an older engine): rebuild it".into()));
+        }
         let index = Self::wrap(index, fields, options, dir)?;
         // issue #29: an update's merge that did not finish (the process
         // ended) restarts in the background (unit tests start it explicitly)
@@ -391,10 +400,7 @@ impl LineIndex {
     /// It is kept only so the Otzaria host behaves as Otzaria does.
     pub fn line_hashes(&self, line_ids: &[u64]) -> Result<Vec<u64>> {
         use tantivy::DocSet;
-        let searcher = match self.user_index() {
-            Some(u) => tantivy::Searcher::union(&[self.reader.searcher(), u.reader.searcher()])?,
-            None => self.reader.searcher(),
-        };
+        let searcher = self.request_searcher(&self.user_indexes())?;
         let mut out = vec![0u64; line_ids.len()];
         for segment in searcher.segment_readers() {
             let ids = segment.inverted_index(self.fields.line_id)?;
@@ -435,45 +441,49 @@ impl LineIndex {
         self.fields.doc_text.is_some()
     }
 
-    /// The user index holding the documents: this one, or the attached one.
-    fn docs_holder(&self) -> Option<DocsHolder<'_>> {
-        if self.is_user_index() {
-            Some(DocsHolder::Own(self))
-        } else {
-            self.user_index().map(DocsHolder::Attached)
-        }
+    /// The user indexes holding documents: this one when it is a user index,
+    /// then the attached ones.
+    fn docs_holders(&self) -> Vec<DocsHolder<'_>> {
+        let own = self.is_user_index().then_some(DocsHolder::Own(self));
+        own.into_iter().chain(self.user_indexes().into_iter().map(DocsHolder::Attached)).collect()
     }
 
-    /// The user documents (issue #44), by book id: of this index when it is
-    /// a user index, else of the attached one (none attached: empty).
+    /// The user documents (issue #44) of every user index of the set (this
+    /// one when it is a user index, the attached ones), by book id.
     pub fn documents(&self) -> Result<Vec<crate::user_docs::DocInfo>> {
-        match self.docs_holder() {
-            Some(h) => Ok(h.get().registry()?.infos()),
-            None => Ok(Vec::new()),
+        let mut out = Vec::new();
+        for h in self.docs_holders() {
+            out.extend(h.get().registry()?.infos());
         }
+        out.sort_by_key(|d| d.book_id);
+        Ok(out)
     }
 
-    /// Where each line comes from: the user document key and locator for an
-    /// id of the user range, None for a library line or an unknown id.
+    /// Where each line comes from: the document path, locator and whether
+    /// its text is stored, for an id of the user range of any index of the
+    /// set; None for a library line or an unknown id.
     pub fn line_sources(&self, line_ids: &[u64]) -> Result<Vec<Option<crate::user_docs::LineSource>>> {
-        let reg = match self.docs_holder() {
-            Some(h) => Some(h.get().registry()?),
-            None => None,
-        };
-        Ok(line_ids.iter().map(|&id| reg.as_ref().and_then(|r| r.resolve(id))).collect())
+        let regs = self.docs_holders().iter().map(|h| h.get().registry()).collect::<Result<Vec<_>>>()?;
+        Ok(line_ids.iter().map(|&id| regs.iter().find_map(|r| r.resolve(id))).collect())
     }
 
-    /// The stored texts of user lines, None for a line the user index does
-    /// not hold (e.g. a library line: the host reads those itself).
+    /// The stored texts of user lines, None for a line without one: a library
+    /// line, an unknown id, or a line of a document indexed without its text
+    /// (`line_sources` says `stored: false`; the host reads those from the
+    /// file by locator, as it reads the library's from seforim.db).
     pub fn line_texts(&self, line_ids: &[u64]) -> Result<Vec<Option<String>>> {
-        let Some(holder) = self.docs_holder() else { return Ok(vec![None; line_ids.len()]) };
-        let ix = holder.get();
-        let field = ix.fields.doc_text.expect("user index");
-        let searcher = ix.reader.searcher();
+        use tantivy::schema::Value;
+        let holders = self.docs_holders();
+        let regs = holders.iter().map(|h| h.get().registry()).collect::<Result<Vec<_>>>()?;
+        let searchers: Vec<_> = holders.iter().map(|h| h.get().reader.searcher()).collect();
         let mut out = Vec::with_capacity(line_ids.len());
         for &id in line_ids {
             let mut text = None;
-            if crate::user_docs::is_user_id(id) {
+            let owner = regs.iter().position(|r| r.resolve(id).is_some_and(|s| s.stored));
+            if let Some(i) = owner {
+                let ix = holders[i].get();
+                let field = ix.fields.doc_text.expect("user index");
+                let searcher = &searchers[i];
                 let term = Term::from_field_u64(ix.fields.line_id, id);
                 'segments: for (ord, segment) in searcher.segment_readers().iter().enumerate() {
                     let inverted = segment.inverted_index(ix.fields.line_id)?;
@@ -482,7 +492,6 @@ impl LineIndex {
                     let mut doc = tantivy::DocSet::doc(&postings);
                     while doc != tantivy::TERMINATED {
                         if alive.is_none_or(|a| a.is_alive(doc)) {
-                            use tantivy::schema::Value;
                             let d: tantivy::TantivyDocument = searcher.doc(tantivy::DocAddress::new(ord as u32, doc))?;
                             text = d.get_first(field).and_then(|v| v.as_str()).map(str::to_string);
                             break 'segments;
@@ -496,23 +505,49 @@ impl LineIndex {
         Ok(out)
     }
 
-    /// The attached user index (never set on a user index).
-    pub fn user_index(&self) -> Option<std::sync::Arc<LineIndex>> {
+    /// The attached user indexes (see [`Self::attach_user_indexes`]).
+    pub fn user_indexes(&self) -> Vec<std::sync::Arc<LineIndex>> {
         self.user.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// Attaches a user index (issue #44; None detaches): searches with
-    /// [`crate::user_docs::Sources::All`] (the default) then read both,
-    /// library hits first, and [`crate::user_docs::Sources::User`] reads it
-    /// alone. It must have this index's options, and its fields must extend
-    /// this index's.
+    /// [`Self::attach_user_indexes`] with at most one index (None detaches).
     pub fn attach_user_index(&self, user: Option<std::sync::Arc<LineIndex>>) -> Result<()> {
+        self.attach_user_indexes(user.into_iter().collect())
+    }
+
+    /// Attaches a SET of user indexes (issue #44; replaces the earlier set,
+    /// empty detaches). A search with [`crate::user_docs::Sources::All`] (the
+    /// default) reads this index and every attached one as ONE index (the
+    /// union of their segments); [`crate::user_docs::Sources::User`] reads the
+    /// user indexes of the set alone. The host needs no library: a user index
+    /// can lead the set (it holds its own documents) with the others
+    /// attached to it. Every index must have this one's options, its fields
+    /// must extend the library's (a user index's are the library's plus its
+    /// document fields), and no document may be in two indexes (the same
+    /// path, or a path-number collision: re-put the document in one).
+    pub fn attach_user_indexes(&self, users: Vec<std::sync::Arc<LineIndex>>) -> Result<()> {
+        let mut seen: std::collections::BTreeMap<u64, String> = Default::default();
+        let mut tally = |ix: &LineIndex| -> Result<()> {
+            for (path, e) in &ix.registry()?.docs {
+                if let Some(other) = seen.insert(e.no, path.clone()) {
+                    return Err(crate::Error::Unsupported(if other == *path {
+                        format!("the document {path} is in two of the attached user indexes")
+                    } else {
+                        format!("the documents {other} and {path} share one document number: re-put one of them")
+                    }));
+                }
+            }
+            Ok(())
+        };
         if self.is_user_index() {
-            return Err(crate::Error::Unsupported("a user index cannot hold another user index".into()));
+            tally(self)?;
         }
-        if let Some(u) = &user {
+        for u in &users {
             if !u.is_user_index() {
-                return Err(crate::Error::Unsupported("the attached index is not a user index (create_user)".into()));
+                return Err(crate::Error::Unsupported("an attached index is not a user index (create_user)".into()));
+            }
+            if std::ptr::eq(std::sync::Arc::as_ptr(u), self) {
+                return Err(crate::Error::Unsupported("an index cannot be attached to itself".into()));
             }
             if u.options != self.options {
                 return Err(crate::Error::Unsupported(format!(
@@ -527,8 +562,9 @@ impl LineIndex {
                     "the library index was built by an older engine (its fields differ from the user index's): rebuild it".into(),
                 ));
             }
+            tally(u)?;
         }
-        *self.user.write().unwrap_or_else(|e| e.into_inner()) = user;
+        *self.user.write().unwrap_or_else(|e| e.into_inner()) = users;
         Ok(())
     }
 
@@ -1151,12 +1187,12 @@ impl LineWriter {
     pub fn add(&mut self, line: &LineDoc) -> Result<()> {
         if crate::user_docs::is_user_id(line.line_id) || crate::user_docs::is_user_id(line.book_id) {
             return Err(crate::Error::Unsupported(format!(
-                "line {} / book {}: ids from 2^51 to 2^52 are the user index's (put_document)",
+                "line {} / book {}: ids from 2^62 to 2^63 are the user indexes' (put_document)",
                 line.line_id, line.book_id
             )));
         }
         let section = self.section_key(line)?;
-        self.add_doc(line, section, None)
+        self.add_doc(line, section, None, None)
     }
 
     /// The section key of `line` (Otzaria's rule, see [`SectionTracker`]),
@@ -1202,7 +1238,7 @@ impl LineWriter {
 
     /// The tantivy document of a line (pure: `given` = its chunk keys taken
     /// from `LineWriter::chunk_keys`).
-    fn build_document(f: LineFields, line: &LineDoc, section: u64, given: Option<ChunkKeys>, stored: Option<&str>) -> tantivy::TantivyDocument {
+    fn build_document(f: LineFields, line: &LineDoc, section: u64, given: Option<ChunkKeys>, stored: Option<&str>, path: Option<&tantivy::schema::Facet>) -> tantivy::TantivyDocument {
         let mut document = doc!(
             f.line_id => line.line_id,
             f.position => line.position,
@@ -1264,13 +1300,16 @@ impl LineWriter {
         if let (Some(field), Some(text)) = (f.doc_text, stored) {
             document.add_text(field, text);
         }
+        if let (Some(field), Some(path)) = (f.doc_path, path) {
+            document.add_facet(field, path.clone());
+        }
         document
     }
 
-    fn add_doc(&mut self, line: &LineDoc, section: u64, stored: Option<&str>) -> Result<()> {
+    fn add_doc(&mut self, line: &LineDoc, section: u64, stored: Option<&str>, path: Option<&tantivy::schema::Facet>) -> Result<()> {
         let given = self.chunk_keys.remove(&line.line_id);
         let started = self.timing.as_ref().map(|_| std::time::Instant::now());
-        let document = Self::build_document(self.fields, line, section, given, stored);
+        let document = Self::build_document(self.fields, line, section, given, stored, path);
         let Some(started) = started else {
             self.writer.add_document(document)?;
             return Ok(());
@@ -1300,18 +1339,29 @@ impl LineWriter {
         Ok(self.docs.as_mut().expect("loaded"))
     }
 
-    /// Adds or replaces the user document `key` (issue #44, see
-    /// [`crate::user_docs`]): its old lines are deleted and `lines` added,
-    /// with `stamp` recorded for [`LineIndex::documents`]. Returns the
-    /// document's book id (kept when it replaces). Visible after `commit`,
-    /// which writes the registry atomically with the lines. User index only.
+    /// [`Self::put_document_opts`] with the line texts stored.
     pub fn put_document(&mut self, key: &str, stamp: &str, lines: &[crate::user_docs::DocLine]) -> Result<u64> {
-        use crate::user_docs::{line_id, USER_ID_BASE};
-        let (no, replaced) = self.docs_mut()?.put(key, stamp, lines)?;
+        self.put_document_opts(key, stamp, lines, true)
+    }
+
+    /// Adds or replaces the user document at path `key` (issue #44, see
+    /// [`crate::user_docs`]; the path is normalized with
+    /// [`crate::user_docs::normalize_path`]): its old lines are deleted and
+    /// `lines` added, with `stamp` recorded for [`LineIndex::documents`].
+    /// `store_text` false indexes the text without keeping it (the host
+    /// reads it from the file by locator, as the library's lines come from
+    /// seforim.db). Returns the document's book id (kept when it replaces).
+    /// Visible after `commit`, which writes the registry atomically with
+    /// the lines. User index only.
+    pub fn put_document_opts(&mut self, key: &str, stamp: &str, lines: &[crate::user_docs::DocLine], store_text: bool) -> Result<u64> {
+        use crate::user_docs::{line_id, normalize_path, path_facet, USER_ID_BASE};
+        let path = normalize_path(key);
+        let (no, replaced) = self.docs_mut()?.put(&path, stamp, lines, store_text)?;
         let book = USER_ID_BASE + no;
         if replaced {
             self.delete_book(book)?;
         }
+        let facet = path_facet(&path);
         // sections: Otzaria's rule (a new section at each heading line), and a
         // new one wherever the host's section value changes (a PDF page, as
         // Otzaria's page sections)
@@ -1329,18 +1379,18 @@ impl LineWriter {
                 section_of: None,
                 no_cross: l.no_cross,
             };
-            self.add_doc(&doc, section.0, Some(&l.text))?;
+            self.add_doc(&doc, section.0, store_text.then_some(l.text.as_str()), Some(&facet))?;
         }
         Ok(book)
     }
 
-    /// Deletes the user documents with these keys (unknown keys are
+    /// Deletes the user documents at these paths (unknown paths are
     /// skipped); returns how many were indexed. Visible after `commit`.
     pub fn delete_documents(&mut self, keys: &[String]) -> Result<usize> {
         let mut gone = Vec::new();
         let docs = self.docs_mut()?;
         for k in keys {
-            if let Some(no) = docs.remove(k) {
+            if let Some(no) = docs.remove(&crate::user_docs::normalize_path(k)) {
                 gone.push(no);
             }
         }

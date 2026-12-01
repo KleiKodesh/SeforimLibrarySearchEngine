@@ -27,7 +27,7 @@ class SnippetText {
 }
 
 /// Every seforim.db read the package's host helpers make. Ids follow the
-/// package's scheme: real line / book ids below 2^51; footnotes (schema 7
+/// package's scheme: real line / book ids below 2^53 (the user range starts at 2^62); footnotes (schema 7
 /// `line_note`) as virtual notes lines / books (note_ids.dart, issue #13)
 /// when [hasNotes].
 ///

@@ -371,12 +371,12 @@ namespace SeforimSearch.Engine
         /// every hit is counted.</summary>
         public HitCounts GetCounts()
         {
-            var o = (Dictionary<string, object?>)Json.Parse(Interop.TakeString(NativeMethods.se_search_counts(_handle)))!;
+            var o = (Dictionary<string, object?>)Json.Parse(Interop.TakeString(NativeMethods.se_search_counts(_handle)), true)!;
             var books = new Dictionary<long, long>();
             foreach (var e in (List<object?>)o["books"]!)
             {
                 var pair = (List<object?>)e!;
-                books[(long)(double)pair[0]!] = (long)(double)pair[1]!;
+                books[Json.ToLong(pair[0])] = Json.ToLong(pair[1]);
             }
             return new HitCounts((long)(double)o["total"]!, books, (long)(double)o["validated"]!, (bool)o["exact"]!);
         }

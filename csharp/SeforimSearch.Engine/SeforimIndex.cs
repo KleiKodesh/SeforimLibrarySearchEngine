@@ -13,10 +13,11 @@ namespace SeforimSearch.Engine
     /// <see cref="SeforimEngineException"/> with the engine's LockBusy error). See README
     /// "Threading and writers".
     /// </summary>
-    public sealed unsafe class SeforimIndex : IDisposable
+    public sealed unsafe partial class SeforimIndex : IDisposable
     {
         private readonly IndexHandle _handle;
         private SeforimIndex(IndexHandle handle) { _handle = handle; }
+        internal static SeforimIndex Wrap(IndexHandle handle) => new SeforimIndex(handle);
 
         internal IndexHandle Handle => _handle;
 
@@ -387,7 +388,7 @@ namespace SeforimSearch.Engine
     }
 
     /// <summary>Adds, deletes and commits lines. Not thread-safe.</summary>
-    public sealed unsafe class SeforimIndexWriter : IDisposable
+    public sealed unsafe partial class SeforimIndexWriter : IDisposable
     {
         private readonly WriterHandle _handle;
 

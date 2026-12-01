@@ -523,6 +523,11 @@ pub struct SearchRequest {
     pub fuzzy_phrase_from_texts: bool,
     /// Which indexes the search reads (issue #44, see [`crate::user_docs`]).
     pub sources: crate::user_docs::Sources,
+    /// Only documents under these paths of the user indexes (a folder or a
+    /// file, matched on whole path segments; `\\` and `/` alike). Resolved
+    /// from the indexes' document registries to book ids, intersected with
+    /// `books`; library lines never match. None = no filter.
+    pub path_prefixes: Option<Vec<String>>,
 }
 
 impl Default for SearchRequest {
@@ -556,6 +561,7 @@ impl Default for SearchRequest {
             lexical_fuzzy: false,
             fuzzy_phrase_from_texts: false,
             sources: Default::default(),
+            path_prefixes: None,
         }
     }
 }
@@ -2092,6 +2098,15 @@ struct Walk<'a> {
     decline: bool,
 }
 
+/// What a search reads (see [`LineIndex::plan`]).
+struct Plan {
+    /// The index that runs the search when it is not this one.
+    lead: Option<Arc<LineIndex>>,
+    /// The other indexes of the union.
+    peers: Vec<Arc<LineIndex>>,
+    request: SearchRequest,
+}
+
 /// The search's FM sidecar, looked up on first use (issue #30): a search
 /// with no leading-`*` or fuzzy word never touches the sidecar, so it never
 /// waits for another search's open of it.
@@ -2112,9 +2127,9 @@ struct FmPart<'a> {
 }
 
 impl<'a> FmSlot<'a> {
-    fn new(index: &'a LineIndex, user: Option<&'a LineIndex>, cancel: Option<&'a CancelToken>) -> Self {
+    fn new(index: &'a LineIndex, peers: &'a [Arc<LineIndex>], cancel: Option<&'a CancelToken>) -> Self {
         let part = |index: &'a LineIndex| FmPart { index, searcher: index.reader.searcher(), found: Default::default() };
-        FmSlot { parts: std::iter::once(index).chain(user).map(part).collect(), cancel }
+        FmSlot { parts: std::iter::once(index).chain(peers.iter().map(|p| p.as_ref())).map(part).collect(), cancel }
     }
 
     /// The search's searcher: the one index's, or the union of the parts'.
@@ -2687,17 +2702,22 @@ impl LineIndex {
     /// [`search`](Self::search) with a cancel token (see
     /// [`search_options_cancellable`](Self::search_options_cancellable)).
     pub fn search_cancellable(&self, request: &SearchRequest, cancel: Option<CancelToken>) -> Result<SearchResult> {
-        if let Some((user, request)) = self.user_only(request)? {
-            return user.search_cancellable(&request, cancel);
+        let plan = self.plan(request)?;
+        if let Some(lead) = &plan.lead {
+            return lead.search_in(&plan.request, &plan.peers, cancel);
         }
+        self.search_in(&plan.request, &plan.peers, cancel)
+    }
+
+    fn search_in(&self, request: &SearchRequest, peers: &[Arc<LineIndex>], cancel: Option<CancelToken>) -> Result<SearchResult> {
         // Resume guard (issue #12): positions are only comparable within
         // one order identity. (A commit landing between this stamp and the
         // search's own snapshot is caught by the next page's check.)
-        let stamp = self.order_stamp_for(request)?;
+        let stamp = self.order_stamp_for(peers)?;
         if request.after_position.is_some() && request.resume_stamp.as_ref().is_some_and(|s| *s != stamp) {
             return Err(Error::StaleResume);
         }
-        let mut result = self.search_unstamped(request, cancel)?;
+        let mut result = self.search_unstamped(request, peers, cancel)?;
         result.order_stamp = stamp;
         // a streamed search (an index with positions) is complete on return
         result.pull(usize::MAX, None)?;
@@ -2714,14 +2734,19 @@ impl LineIndex {
     /// index without positions (and with cross-line matching) the result is
     /// complete at once, as from [`search`](Self::search).
     pub fn search_streaming(&self, request: &SearchRequest, cancel: Option<CancelToken>) -> Result<SearchResult> {
-        if let Some((user, request)) = self.user_only(request)? {
-            return user.search_streaming(&request, cancel);
+        let plan = self.plan(request)?;
+        if let Some(lead) = &plan.lead {
+            return lead.stream_in(&plan.request, &plan.peers, cancel);
         }
-        let stamp = self.order_stamp_for(request)?;
+        self.stream_in(&plan.request, &plan.peers, cancel)
+    }
+
+    fn stream_in(&self, request: &SearchRequest, peers: &[Arc<LineIndex>], cancel: Option<CancelToken>) -> Result<SearchResult> {
+        let stamp = self.order_stamp_for(peers)?;
         if request.after_position.is_some() && request.resume_stamp.as_ref().is_some_and(|s| *s != stamp) {
             return Err(Error::StaleResume);
         }
-        let mut result = self.search_unstamped(request, cancel)?;
+        let mut result = self.search_unstamped(request, peers, cancel)?;
         result.order_stamp = stamp;
         result.pull(1, None)?;
         Ok(result)
@@ -2754,51 +2779,72 @@ impl LineIndex {
         Ok(format!("{h:016x}"))
     }
 
-    /// For [`Sources::User`](crate::user_docs::Sources::User): the attached
-    /// user index and the request it runs alone (an error when none is
-    /// attached). None: the search runs here.
-    fn user_only(&self, request: &SearchRequest) -> Result<Option<(Arc<LineIndex>, SearchRequest)>> {
-        if request.sources != crate::user_docs::Sources::User || self.is_user_index() {
-            return Ok(None);
+    /// The indexes a request reads and the request to run on them
+    /// (issue #44): the set is this index plus its attached user indexes,
+    /// one union. `Library` reads this index alone, `User` the user indexes
+    /// of the set (this one when it is one, the attached): when this index
+    /// is the library the first user index leads and the rest are its peers.
+    /// `path_prefixes` become book ids from the registries of the user
+    /// indexes read, intersected with `books`.
+    fn plan(&self, request: &SearchRequest) -> Result<Plan> {
+        use crate::user_docs::Sources;
+        let attached = self.user_indexes();
+        let (lead, peers) = match request.sources {
+            Sources::Library => (None, Vec::new()),
+            Sources::All => (None, attached),
+            Sources::User if self.is_user_index() => (None, attached),
+            Sources::User => {
+                let mut it = attached.into_iter();
+                let first = it.next().ok_or_else(|| Error::Unsupported("no user index is attached".into()))?;
+                (Some(first), it.collect())
+            }
+        };
+        let mut request = request.clone();
+        request.sources = Sources::Library;
+        if let Some(prefixes) = request.path_prefixes.take() {
+            let mut books: Vec<u64> = Vec::new();
+            let first: &LineIndex = lead.as_deref().unwrap_or(self);
+            let members = std::iter::once(first).chain(peers.iter().map(|p| p.as_ref()));
+            for ix in members.filter(|m| m.is_user_index()) {
+                let reg = ix.registry()?;
+                for p in &prefixes {
+                    books.extend(reg.books_under(p));
+                }
+            }
+            books.sort_unstable();
+            books.dedup();
+            if let Some(given) = &request.books {
+                books.retain(|b| given.contains(b));
+            }
+            request.books = Some(books);
         }
-        let user = self.user_index().ok_or_else(|| Error::Unsupported("no user index is attached".into()))?;
-        let mut alone = request.clone();
-        alone.sources = crate::user_docs::Sources::Library;
-        Ok(Some((user, alone)))
+        Ok(Plan { lead, peers, request })
     }
 
-    /// The user index a search over both reads with this one (None: this
-    /// index alone).
-    pub(crate) fn union_user(&self, request: &SearchRequest) -> Option<Arc<LineIndex>> {
-        match request.sources {
-            crate::user_docs::Sources::All => self.user_index(),
-            _ => None,
-        }
-    }
-
-    /// The searcher of `request`: this index's, or the union of this
-    /// index's and the attached user index's segments.
-    pub(crate) fn request_searcher(&self, user: Option<&LineIndex>) -> Result<tantivy::Searcher> {
+    /// The searcher of a search over this index and `peers`: one index's,
+    /// or the union of their segments.
+    pub(crate) fn request_searcher(&self, peers: &[Arc<LineIndex>]) -> Result<tantivy::Searcher> {
         let own = self.reader.searcher();
-        match user {
-            Some(u) => Ok(tantivy::Searcher::union(&[own, u.reader.searcher()])?),
-            None => Ok(own),
+        if peers.is_empty() {
+            return Ok(own);
         }
+        let all: Vec<_> = std::iter::once(own).chain(peers.iter().map(|p| p.reader.searcher())).collect();
+        Ok(tantivy::Searcher::union(&all)?)
     }
 
-    /// [`Self::order_stamp`] of the indexes `request` reads.
-    fn order_stamp_for(&self, request: &SearchRequest) -> Result<String> {
-        let own = self.order_stamp()?;
-        match self.union_user(request) {
-            Some(u) => Ok(format!("{own}+{}", u.order_stamp()?)),
-            None => Ok(own),
+    /// [`Self::order_stamp`] of this index and `peers`.
+    fn order_stamp_for(&self, peers: &[Arc<LineIndex>]) -> Result<String> {
+        let mut stamp = self.order_stamp()?;
+        for p in peers {
+            stamp = format!("{stamp}+{}", p.order_stamp()?);
         }
+        Ok(stamp)
     }
 
-    fn search_unstamped(&self, request: &SearchRequest, cancel: Option<CancelToken>) -> Result<SearchResult> {
+    fn search_unstamped(&self, request: &SearchRequest, peers: &[Arc<LineIndex>], cancel: Option<CancelToken>) -> Result<SearchResult> {
         CancelToken::check(cancel.as_ref())?;
         if let Some(pattern) = &request.line_regex {
-            return self.line_regex_search(pattern, request, cancel);
+            return self.line_regex_search(pattern, request, peers, cancel);
         }
         self.check_vocalized(request)?;
         // Otzaria's word options know whether the word stands alone (its
@@ -2879,8 +2925,7 @@ impl LineIndex {
             session.max_word_distance = usize::MAX;
         }
 
-        let user = self.union_user(request);
-        let fm = FmSlot::new(self, user.as_deref(), cancel.as_ref());
+        let fm = FmSlot::new(self, peers, cancel.as_ref());
         let searcher = fm.searcher()?;
         let walk = Walk { fm: &fm, cap: request.max_expanded_terms, cancel: cancel.as_ref(), decline: request.decline_over_cap };
         if self.substring_declined(request, &fm)? {

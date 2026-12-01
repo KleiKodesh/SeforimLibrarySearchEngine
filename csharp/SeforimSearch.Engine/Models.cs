@@ -569,6 +569,16 @@ namespace SeforimSearch.Engine
 
         public string Query { get; set; } = "";
 
+        /// <summary>Which indexes of a user index set the search reads (issue #44): the whole set
+        /// (default; a library first when the index leading the set is one), the library alone
+        /// or the user indexes alone.</summary>
+        public UserSources Sources { get; set; } = UserSources.All;
+
+        /// <summary>Only documents under these paths of the user indexes (a folder or a file, whole
+        /// path segments, <c>\</c> or <c>/</c>; also inside ONE index). Null = no filter. Library
+        /// lines never match a path filter.</summary>
+        public IReadOnlyList<string>? PathPrefixes { get; set; }
+
         // word options (every word)
         /// <summary>grammar prefixes (קידומות דקדוקיות).</summary>
         public bool GrammarPrefixes { get; set; }
@@ -711,6 +721,17 @@ namespace SeforimSearch.Engine
                 if (ProximityBaseDistance.Value < 0) throw new ArgumentOutOfRangeException(nameof(ProximityBaseDistance));
                 sb.Append(",\"proximity_base\":{\"distance\":").Append(ProximityBaseDistance.Value.ToString(inv))
                     .Append(",\"any_order\":").Append(ProximityBaseAnyOrder ? "true" : "false").Append('}');
+            }
+            if (Sources != UserSources.All) sb.Append(",\"sources\":\"").Append(Sources == UserSources.Library ? "library" : "user").Append('"');
+            if (PathPrefixes != null)
+            {
+                sb.Append(",\"path_prefixes\":[");
+                for (int i = 0; i < PathPrefixes.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    Json.WriteString(sb, PathPrefixes[i] ?? "");
+                }
+                sb.Append(']');
             }
             if (CrossLine) sb.Append(",\"cross_line\":true");
             if (WordWindows) sb.Append(",\"word_windows\":true");

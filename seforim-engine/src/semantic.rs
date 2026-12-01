@@ -654,7 +654,7 @@ impl LineIndex {
             alpha,
             // the lexical side reads the attached user index too (Otzaria's one
             // index holds the user documents)
-            source: self.hybrid_source(self.user_index().as_deref()),
+            source: self.hybrid_source(&self.user_indexes()),
             book_field: self.fields.book_id,
             position_field: self.fields.position,
             set,
@@ -1818,7 +1818,7 @@ mod tests {
     /// with the library, and a book filter reaches user documents too.
     #[test]
     fn hybrid_covers_user_documents() {
-        use crate::user_docs::{DocLine, USER_ID_BASE};
+        use crate::user_docs::DocLine;
         let (tmp, tmp2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let index = index_with_vectors(tmp.path());
         index.close_vectors();
@@ -1829,6 +1829,7 @@ mod tests {
             w.put_document("c:/u.pdf", "s1", &[line]).unwrap();
             w.commit(None).unwrap();
         }
+        let book = user.documents().unwrap()[0].book_id;
         index.attach_user_index(Some(user)).unwrap();
         let ids = |options: HybridOptions| -> Vec<u64> {
             let mut s = index.hybrid_session("alpha", &axis(3), options).unwrap();
@@ -1836,9 +1837,9 @@ mod tests {
         };
         let all = ids(HybridOptions::default());
         assert!(all.contains(&4) && all.contains(&1), "{all:?}");
-        assert!(all.contains(&USER_ID_BASE), "{all:?}");
-        let only_user = ids(HybridOptions { books: Some(vec![USER_ID_BASE]), ..Default::default() });
-        assert_eq!(only_user, vec![USER_ID_BASE]);
+        let only_user = ids(HybridOptions { books: Some(vec![book]), ..Default::default() });
+        assert_eq!(only_user.len(), 1, "{only_user:?}");
+        assert!(crate::user_docs::is_user_id(only_user[0]) && all.contains(&only_user[0]), "{all:?}");
     }
 
     /// The retrieval modes (Otzaria's coordinator `fuse`): semantic only

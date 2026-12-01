@@ -1,0 +1,113 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using SeforimSearch.Engine;
+
+namespace SeforimSearch.Demo
+{
+    internal static partial class SelfTest
+    {
+        /// <summary>User indexes (issue #44): two indexes searched as one set with no library, a
+        /// path-prefix filter inside one index and across both, stored (PDF pages) vs not stored
+        /// (Word paragraphs) text, FM sidecars over both, and equality with one combined index.</summary>
+        private static void UserIndexSet(string unusedDb, string dir)
+        {
+            string root = Path.Combine(dir, "user-indexes-" + Guid.NewGuid().ToString("N"));
+            UserDocumentLine[] L(params string[] texts) =>
+                texts.Select((t, i) => new UserDocumentLine(t, locator: i + 1)).ToArray();
+            using var a = SeforimUserIndex.Create(Path.Combine(root, "a"));
+            using var b = SeforimUserIndex.Create(Path.Combine(root, "b"));
+            using var all = SeforimUserIndex.Create(Path.Combine(root, "all"));
+            void Put(SeforimUserIndex[] targets, string path, bool store, params string[] texts)
+            {
+                foreach (var t in targets)
+                {
+                    var w = t.Index.OpenWriter(50_000_000, 1);
+                    w.PutDocument(path, "s1", L(texts), store);
+                    w.Commit();
+                    w.Dispose();
+                }
+            }
+            Put(new[] { a, all }, @"D:\Torah\a.docx", false, "alpha beta gamma delta", "alpha alpha beta", "gamma only");
+            Put(new[] { a, all }, @"D:\Torah\sub\b.pdf", true, "beta alpha", "delta epsilon zeta eta theta alpha");
+            Put(new[] { b, all }, @"E:\Books\c.txt", true, "alpha", "beta beta beta alpha", "x y z", "alpha beta");
+            Put(new[] { b, all }, @"E:\Books\d.txt", true, "gamma alpha beta delta delta");
+
+            var set = new SeforimUserIndexSet(new[] { a, b });
+            Check(set.Documents().Count == 4, "the set lists the documents of both indexes");
+            Check(set.Documents().Any(d => d.Path == "D:/Torah/a.docx" && !d.Stored && d.Lines == 3), "path normalized, not stored");
+            Check(SeforimUserIndex.NormalizePath(@"D:\Torah\a.docx") == "D:/Torah/a.docx", "NormalizePath");
+            long idBase = SeforimUserIndex.IdBase;
+
+            List<long> Hits(SeforimIndex index, SearchOptions o)
+            {
+                using var s = index.Search(o);
+                return s.AllHits().Select(h => h.LineId).ToList();
+            }
+
+            // one search over the union equals one combined index: same lines
+            foreach (var q in new[] { "alpha", "alpha beta", "*lpha", "gam*" })
+            {
+                var union = Hits(set.Index, new SearchOptions(q));
+                var one = Hits(all.Index, new SearchOptions(q));
+                Check(union.Count > 0, "union finds " + q);
+                Check(union.OrderBy(x => x).SequenceEqual(one.OrderBy(x => x)), "union == combined index for " + q);
+                Check(union.All(id => id >= idBase), "user line ids are in the user range");
+            }
+            // counts per document through the set
+            Check(Hits(set.Index, new SearchOptions("alpha")).Count == 8, "8 lines hold alpha");
+
+            // path-prefix filter: across both indexes, inside one, whole segments, a file
+            int N(params string[] prefixes) => Hits(set.Index, new SearchOptions("alpha") { PathPrefixes = prefixes }).Count;
+            Check(N(@"D:\Torah") == 4, "folder, backslashes");
+            Check(N("D:/Torah/sub") == 2, "nested folder inside one index");
+            Check(N("D:/Torah/sub/b.pdf") == 2, "one file");
+            Check(N("D:/Tor") == 0, "whole segments only");
+            Check(N("E:/Books", "D:/Torah/sub") == 6, "two folders over two indexes");
+
+            // hits -> path + locator + line; stored text from the index, the rest from the host
+            var hits = Hits(set.Index, new SearchOptions("alpha") { PathPrefixes = new[] { "D:/Torah/a.docx" } });
+            var src = set.LineSources(hits);
+            Check(src.Count == 2 && src.All(s => s != null && s.Path == "D:/Torah/a.docx" && !s.Stored), "sources of a not-stored document");
+            Check(src.Select(s => s!.Locator).OrderBy(x => x).SequenceEqual(new long[] { 1, 2 }), "locator = paragraph number");
+            Check(set.LineTexts(hits).All(t => t == null), "a not-stored line has no engine text: the host reads it");
+            var pdf = Hits(set.Index, new SearchOptions("epsilon"));
+            Check(set.LineTexts(pdf)[0] == "delta epsilon zeta eta theta alpha", "stored text");
+            using (var session = set.Index.Search(new SearchOptions("alpha beta") { PathPrefixes = new[] { "D:/Torah/a.docx" } }))
+            {
+                var h = session.AllHits().First();
+                // the host's text (from FastDocView by locator) is located as a library line's would be
+                var snippet = session.Locate(h.LineId == hits[0] ? "alpha beta gamma delta" : "alpha alpha beta");
+                Check(snippet != null && snippet.Marks.Length > 0, "snippet located from the host's text");
+            }
+
+            // sources: the whole set, the lead alone
+            Check(Hits(set.Index, new SearchOptions("alpha") { Sources = UserSources.User }).Count == 8, "user sources");
+            Check(Hits(set.Index, new SearchOptions("alpha") { Sources = UserSources.Library }).Count == 4, "lead alone");
+
+            // FM sidecars over both indexes: leading-* through each sidecar equals the walk
+            foreach (var u in new[] { a, b })
+            {
+                var w = u.Index.OpenWriter(50_000_000, 1);
+                w.MergeAndClose();
+                Check(u.Index.BuildFmSidecar(), "FM sidecar built");
+            }
+            var set2 = new SeforimUserIndexSet(new[] { b, a });
+            Check(Hits(set2.Index, new SearchOptions("*lpha")).Count == Hits(all.Index, new SearchOptions("*lpha")).Count,
+                "FM expansion across indexes");
+
+            // delete a document; the path filter follows
+            var wd = a.Index.OpenWriter(50_000_000, 1);
+            Check(wd.DeleteDocuments(new[] { @"D:\Torah\sub\b.pdf", "none" }) == 1, "delete by path");
+            wd.Commit();
+            wd.Dispose();
+            Check(set2.Documents().Count == 3, "documents after delete");
+
+            // the same file in two indexes of a set is refused
+            using var dup = SeforimUserIndex.Create(Path.Combine(root, "dup"));
+            Put(new[] { dup }, "E:/Books/c.txt", true, "alpha");
+            Check(Throws<SeforimEngineException>(() => new SeforimUserIndexSet(new[] { b, dup })), "a document in two indexes");
+        }
+    }
+}

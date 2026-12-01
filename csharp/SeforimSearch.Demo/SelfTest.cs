@@ -49,6 +49,7 @@ namespace SeforimSearch.Demo
                 ("substring find (issue G-K1): FtsLib FindSubstringCandidates order, ranges, decline", SubstringFind),
                 ("coordinator (Core drop-in): build, progress, status, search, lines, reset, DB change", CoordinatorLifecycle),
                 ("related forms (Core's '+' / '=' rewrite): artifact lookup, markers", RelatedForms),
+                ("user index set (issue #44): union of user indexes, path prefix, stored / not stored text, FM", UserIndexSet),
             };
             int failed = 0;
             foreach (var (name, body) in tests)

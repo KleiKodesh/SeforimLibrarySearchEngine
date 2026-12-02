@@ -942,7 +942,14 @@ way: every query, collector and statistic sees one index with more segments.
   position lies in a range come back (an empty list = no hits). Same check
   as the book filter (one `HitScope` per doc on the fast columns, both must
   admit the line), so it covers every way of matching, cross-line pairs (by
-  their first line), the line regex and the counts.
+  their first line), the line regex and the counts. A catalog-ordered scan
+  jumps between the scope's doc ranges instead of checking every candidate.
+- **Skip held positions** (FtsLib's `skipPositions`, C ABI 40):
+  `skip_positions` (base64 bitmap, bit `p & 7` of byte `p >> 3` = position
+  `p`, 0-based; C# `SkipPositions` byte[], Dart `skipPositions` Uint8List): a
+  line at a set position is no hit, so a search whose settings were loosened
+  returns only the lines that did not pass before. Same `HitScope` check as
+  the book filter.
 - **Substring query** (issue G-K1, FtsLib's `FindSubstringCandidates`, the
   in-book and commentary find): option `substring` (C# `Substring`, Dart
   `substring`): every whitespace word is cut into the indexer's terms, and

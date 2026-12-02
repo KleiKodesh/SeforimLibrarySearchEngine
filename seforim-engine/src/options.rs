@@ -157,6 +157,10 @@ pub struct SearchOptions {
     /// Filtered search by catalog position: inclusive `[first, last]`
     /// ranges (see `SearchRequest::position_ranges`). None = every position.
     pub position_ranges: Option<Vec<(u64, u64)>>,
+    /// Catalog positions the caller already holds (see
+    /// `SearchRequest::skip_positions`). None = none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skip_positions: Option<crate::search::PositionSet>,
     /// Decline instead of truncating (see `SearchRequest::decline_over_cap`).
     pub decline_over_cap: bool,
     /// FtsLib's substring query (`FindSubstringCandidates`, issue G-K1):
@@ -226,6 +230,7 @@ impl Default for SearchOptions {
             lexical_fuzzy: false,
             proximity_base: None,
             position_ranges: None,
+            skip_positions: None,
             decline_over_cap: false,
             substring: false,
             sources: Default::default(),
@@ -414,6 +419,7 @@ impl SearchOptions {
                 context_words: self.context_words,
                 books: self.books.clone(),
                 position_ranges: self.position_ranges.clone(),
+                skip_positions: self.skip_positions.clone(),
                 decline_over_cap: self.decline_over_cap,
                 word_windows: self.word_windows,
                 after_position: self.after_position,
@@ -436,6 +442,7 @@ impl SearchOptions {
                         proximity: (n > 1).then(|| ProximitySpec::Ordered { gaps: vec![0; n - 1] }),
                         books: self.books.clone(),
                         position_ranges: self.position_ranges.clone(),
+                        skip_positions: self.skip_positions.clone(),
                         decline_over_cap: self.decline_over_cap,
                         order: self.order,
                         book_generations: self.book_generations.clone(),
@@ -458,6 +465,7 @@ impl SearchOptions {
                             context_words: self.context_words,
                             books: self.books.clone(),
                             position_ranges: self.position_ranges.clone(),
+                            skip_positions: self.skip_positions.clone(),
                             after_position: self.after_position,
                             resume_stamp: self.resume_stamp.clone(),
                         max_expanded_terms: self.max_expanded_terms,
@@ -653,6 +661,7 @@ impl SearchOptions {
             proximity: None,
             books: self.books.clone(),
             position_ranges: self.position_ranges.clone(),
+            skip_positions: self.skip_positions.clone(),
             decline_over_cap: self.decline_over_cap,
             order: self.order,
             book_generations: self.book_generations.clone(),

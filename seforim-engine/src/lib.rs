@@ -12,6 +12,7 @@
 //!   fetches, applying the word-distance / order filters.
 
 pub mod background_merge;
+pub mod base64;
 pub mod build_memory;
 pub mod experiments;
 pub mod fm_expand;
@@ -1080,6 +1081,51 @@ mod tests {
                 index.test_only_no_scan.store(false, std::sync::atomic::Ordering::Relaxed);
                 let scanned = ids(&index.search(&req).unwrap());
                 assert_eq!(scanned, plain, "{books:?} {ranges:?} {after:?} {word_}");
+            }
+        }
+    }
+
+    /// `skip_positions` (FtsLib's `skipPositions`): a line at a set position
+    /// is no hit, on the scan, the collected path and both index flavours,
+    /// with a book filter too; the bitmap comes as base64 in the options.
+    #[test]
+    fn skip_positions_drop_held_lines() {
+        let docs: Vec<LineDoc> = (0..120u64).map(|i| line(i + 1, i, 1 + i / 10, "alpha beta")).collect();
+        let mut bits = vec![0u8; 16];
+        for p in (0..120u64).filter(|p| p % 3 == 0) {
+            bits[(p >> 3) as usize] |= 1 << (p & 7);
+        }
+        let skip = crate::search::PositionSet(std::sync::Arc::new(bits));
+        let parsed: crate::options::SearchOptions = serde_json::from_value(serde_json::json!({
+            "query": "alpha",
+            "skip_positions": crate::base64::encode(&skip.0),
+        }))
+        .unwrap();
+        assert_eq!(parsed.skip_positions.as_ref(), Some(&skip));
+        for positions in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
+            index.writer(50_000_000, 1).unwrap().merge_all().unwrap();
+            index.reload().unwrap();
+            let ids = |r: &SearchResult| r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>();
+            for books in [None, Some(vec![2u64, 5])] {
+                let want: Vec<u64> = docs
+                    .iter()
+                    .filter(|d| d.position % 3 != 0 && books.as_ref().is_none_or(|b| b.contains(&d.book_id)))
+                    .map(|d| d.line_id)
+                    .collect();
+                for no_scan in [false, true] {
+                    index.test_only_no_scan.store(no_scan, std::sync::atomic::Ordering::Relaxed);
+                    let r = index
+                        .search(&SearchRequest {
+                            groups: vec![word("alpha", false)],
+                            books: books.clone(),
+                            skip_positions: Some(skip.clone()),
+                            ..Default::default()
+                        })
+                        .unwrap();
+                    assert_eq!(ids(&r), want, "positions={positions} books={books:?} no_scan={no_scan}");
+                }
             }
         }
     }

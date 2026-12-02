@@ -431,6 +431,14 @@ pub struct SearchRequest {
     /// come in any order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position_ranges: Option<Vec<(u64, u64)>>,
+    /// Catalog positions the caller already holds (FtsLib's `skipPositions`,
+    /// `FtsPositionSet`): a line at a set position is no hit, checked with
+    /// the book filter and the ranges. A search whose settings were loosened
+    /// then returns only the lines that did not pass before. On the wire a
+    /// base64 bitmap: bit `p & 7` of byte `p >> 3` = position `p` (0-based,
+    /// the engine's positions). None = none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skip_positions: Option<PositionSet>,
     /// Decline instead of truncating (issue G-K1, FtsLib's
     /// `FindSubstringCandidates` null): when any word's expansion exceeds
     /// its cap, the search returns no hit and [`SearchResult::declined`]
@@ -554,6 +562,7 @@ impl Default for SearchRequest {
             required_phrase_gaps: Vec::new(),
             books: None,
             position_ranges: None,
+            skip_positions: None,
             decline_over_cap: false,
             order: ResultsOrder::Catalog,
             book_generations: Vec::new(),
@@ -1870,8 +1879,36 @@ impl SearchResult {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct HitScope {
     books: Option<std::collections::HashSet<u64>>,
+    /// Positions the caller already holds (`SearchRequest::skip_positions`).
+    skip: Option<PositionSet>,
     /// Sorted by start, overlapping ranges merged.
     ranges: Option<Vec<(u64, u64)>>,
+}
+
+/// A set of catalog positions as a bitmap (FtsLib's `FtsPositionSet`):
+/// bit `p & 7` of byte `p >> 3` is position `p`. Base64 on the wire.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PositionSet(pub Arc<Vec<u8>>);
+
+impl PositionSet {
+    /// Whether `position` is in the set.
+    pub fn contains(&self, position: u64) -> bool {
+        let at = (position >> 3) as usize;
+        self.0.get(at).is_some_and(|b| b & (1 << (position & 7)) != 0)
+    }
+}
+
+impl Serialize for PositionSet {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.serialize_str(&crate::base64::encode(&self.0))
+    }
+}
+
+impl<'de> Deserialize<'de> for PositionSet {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let text = String::deserialize(d)?;
+        crate::base64::decode(&text).map(|b| PositionSet(Arc::new(b))).map_err(serde::de::Error::custom)
+    }
 }
 
 /// Each book's (first, last) doc in one segment.
@@ -1880,7 +1917,13 @@ pub(crate) type BookDocs = Arc<std::collections::HashMap<u64, (DocId, DocId)>>;
 impl HitScope {
     /// The scope of `request`; None when it restricts nothing.
     pub(crate) fn of(request: &SearchRequest) -> Option<Arc<HitScope>> {
-        Self::new(request.books.as_deref(), request.position_ranges.as_deref())
+        let mut scope = Self::new(request.books.as_deref(), request.position_ranges.as_deref());
+        if let Some(skip) = &request.skip_positions {
+            let mut s = scope.map(|s| Arc::try_unwrap(s).unwrap_or_else(|a| (*a).clone())).unwrap_or_default();
+            s.skip = Some(skip.clone());
+            scope = Some(Arc::new(s));
+        }
+        scope
     }
 
     pub(crate) fn new(books: Option<&[u64]>, ranges: Option<&[(u64, u64)]>) -> Option<Arc<HitScope>> {
@@ -1899,7 +1942,7 @@ impl HitScope {
             }
             merged
         });
-        Some(Arc::new(HitScope { books: books.map(|b| b.iter().copied().collect()), ranges }))
+        Some(Arc::new(HitScope { books: books.map(|b| b.iter().copied().collect()), skip: None, ranges }))
     }
 
     /// The check reads the hit's book id (a book filter).
@@ -1909,12 +1952,15 @@ impl HitScope {
 
     /// The check reads the hit's position (position ranges).
     fn reads_position(&self) -> bool {
-        self.ranges.is_some()
+        self.ranges.is_some() || self.skip.is_some()
     }
 
     /// True when a line of `book_id` at `position` is in scope.
     pub(crate) fn admits(&self, book_id: u64, position: u64) -> bool {
         if self.books.as_ref().is_some_and(|b| !b.contains(&book_id)) {
+            return false;
+        }
+        if self.skip.as_ref().is_some_and(|s| s.contains(position)) {
             return false;
         }
         match &self.ranges {

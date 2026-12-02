@@ -579,6 +579,10 @@ namespace SeforimSearch.Engine
         /// overlaps allowed; an empty list = no hits. Null = every position. Combined with
         /// <see cref="Books"/>.</summary>
         public List<(long First, long Last)>? PositionRanges { get; set; }
+        /// <summary>Catalog positions the caller already holds (FtsLib's <c>skipPositions</c>):
+        /// a bitmap, bit <c>p &amp; 7</c> of byte <c>p &gt;&gt; 3</c> = engine position <c>p</c>
+        /// (0-based). A line at a set position is no hit. Null = none.</summary>
+        public byte[]? SkipPositions { get; set; }
         /// <summary>Decline instead of truncating: a word over its expansion cap gives no hit
         /// and <see cref="SearchInfo.Declined"/> (FtsLib's null), so the host scans itself.</summary>
         public bool DeclineOverCap { get; set; }
@@ -689,6 +693,7 @@ namespace SeforimSearch.Engine
                 }
                 w.End();
             }
+            if (SkipPositions != null) w.Field("skip_positions", Convert.ToBase64String(SkipPositions));
             if (DeclineOverCap) w.Field("decline_over_cap", true);
             if (Substring) w.Field("substring", true);
             if (PhraseAlternatives.Count > 0)

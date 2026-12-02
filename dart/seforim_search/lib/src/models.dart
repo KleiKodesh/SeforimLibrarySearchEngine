@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 /// How an index is built. Fixed at creation.
@@ -688,6 +689,7 @@ class SearchOptions {
     this.lexicalFuzzy = false,
     this.proximityBase,
     this.positionRanges,
+    this.skipPositions,
     this.declineOverCap = false,
     this.substring = false,
     this.sources = SearchSources.all,
@@ -801,6 +803,11 @@ class SearchOptions {
   /// hits. Null = every position. Combined with [books].
   List<(int, int)>? positionRanges;
 
+  /// Catalog positions the caller already holds (FtsLib's skipPositions): a
+  /// bitmap, bit `p & 7` of byte `p >> 3` = engine position `p` (0-based). A
+  /// line at a set position is no hit. Null = none.
+  Uint8List? skipPositions;
+
   /// Decline instead of truncating: a word over its expansion cap gives no
   /// hit and [SearchInfo.declined] (FtsLib's null), so the host scans.
   bool declineOverCap;
@@ -858,6 +865,7 @@ class SearchOptions {
         if (books != null) 'books': books,
         if (sources != SearchSources.all) 'sources': sources.name,
         if (positionRanges != null) 'position_ranges': [for (final r in positionRanges!) [r.$1, r.$2]],
+        if (skipPositions != null) 'skip_positions': base64Encode(skipPositions!),
         if (declineOverCap) 'decline_over_cap': true,
         if (substring) 'substring': true,
         if (phraseAlternatives.isNotEmpty) 'phrase_alternatives': [for (final p in phraseAlternatives) p.toJson()],

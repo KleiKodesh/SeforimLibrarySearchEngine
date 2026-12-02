@@ -3105,6 +3105,159 @@ mod tests {
         unsafe { CStr::from_ptr(se_last_error()).to_str().unwrap().to_string() }
     }
 
+    /// The lazy semantic resolver through the C ABI (issue #18, ABI 32): lines
+    /// indexed with their chunk keys (se_writer_book_chunk_keys), an Otzaria set
+    /// opened (se_vectors_open); a search first asks for the books' rows
+    /// (`need_rows`), the host gives them (se_vectors_add_rows), and the same
+    /// search then returns the hits. Also: a wrong query size is an error, the
+    /// `books` filter, and a closed set reads as "null".
+    #[test]
+    fn semantic_rows_on_demand_through_the_c_abi() {
+        use seforim_vectors::oxv::{TestBook, TestCodec, TestSegment, TestSlot};
+        let dir = std::env::temp_dir().join(format!("se_ffi_sem_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let idx = dir.join("index").to_string_lossy().into_owned();
+        // line 4 is long: its second window (a record past window 0) needs the row's text
+        let long: String = format!("alpha{}", (0..120).map(|i| format!(" w{i:03}")).collect::<String>());
+        let rows: Vec<(u64, u64, &str)> =
+            vec![(1, 10, "alpha beta"), (2, 10, "beta gamma"), (3, 20, "gamma delta"), (4, 20, long.as_str())];
+        let axis = |a: usize| {
+            let mut v = vec![0.0f32; 4];
+            v[a] = 1.0;
+            v
+        };
+        let take = |p: *mut c_char| {
+            assert!(!p.is_null(), "{}", se_last_error_message());
+            let s = unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string();
+            unsafe { se_string_free(p) };
+            s
+        };
+        unsafe {
+            let index = se_index_create(idx.as_ptr(), idx.len(), ptr::null(), 0);
+            assert!(!index.is_null(), "{}", se_last_error_message());
+            let writer = se_writer_open(index, 30_000_000, 1);
+            let mut position = 0u64;
+            for book in [10u64, 20] {
+                let lines: Vec<&(u64, u64, &str)> = rows.iter().filter(|r| r.1 == book).collect();
+                let ids: Vec<u64> = lines.iter().map(|r| r.0).collect();
+                let content: Vec<u8> = lines.iter().flat_map(|r| r.2.bytes()).collect();
+                let mut offsets = vec![0u64];
+                for r in &lines {
+                    offsets.push(offsets.last().unwrap() + r.2.len() as u64);
+                }
+                let rc = se_writer_book_chunk_keys(
+                    writer, ids.as_ptr(), ids.len(), content.as_ptr(), content.len(), offsets.as_ptr(), ptr::null(), 0,
+                );
+                assert_eq!(rc, 0, "{}", se_last_error_message());
+                for r in &lines {
+                    assert_eq!(se_writer_add(writer, r.0, position, book, r.2.as_ptr(), r.2.len()), 0);
+                    position += 1;
+                }
+            }
+            assert_eq!(se_writer_commit(writer, ptr::null(), 0), 0);
+            se_writer_close(writer);
+
+            // the set: book id:10 (lines 0, 1 on axes 1, 2), id:20 (line 0 on axis 3), real keys
+            let keys = |book: u64| {
+                let raw: Vec<&[u8]> = rows.iter().filter(|r| r.1 == book).map(|r| r.2.as_bytes()).collect();
+                seforim_vectors::chunker::book_column_values(&raw, &[]).concat()
+            };
+            // (line 4 has no window-0 record: k20[1] stays unused)
+            let (k10, k20) = (keys(10), keys(20));
+            let slot = |key: u64, hint: u32, a: usize| TestSlot { key, hint, window: 0, vector: axis(a) };
+            let second_window = {
+                use seforim_vectors::chunker::{row_lines, Chunker, LineRef};
+                let lines = row_lines(long.as_bytes(), &[]);
+                let refs = [LineRef { text: &lines[0].0, section: 0 }];
+                Chunker::production().window_keys(&refs, 0).into_iter().find(|&(w, _)| w == 1).unwrap().1.column_value()
+            };
+            let seg = TestSegment {
+                dims: 4,
+                codec: TestCodec::F32,
+                delta: false,
+                from: 0,
+                to: 1,
+                tag: "v1".into(),
+                books: vec![
+                    TestBook { name: "id:10".into(), slots: vec![slot(k10[0], 0, 1), slot(k10[1], 1, 2)], ..Default::default() },
+                    TestBook {
+                        name: "id:20".into(),
+                        slots: vec![
+                            slot(k20[0], 0, 3),
+                            TestSlot { key: second_window, hint: 1, window: 1, vector: axis(0) },
+                        ],
+                        ..Default::default()
+                    },
+                ],
+                occurrences: vec![],
+                tombstones: vec![],
+            };
+            let oxv = dir.join("lib.oxv");
+            seforim_vectors::oxv::write_segment(&oxv, &seg).unwrap();
+            let o = oxv.to_string_lossy().into_owned();
+            take(se_vectors_open(index, o.as_ptr(), o.len()));
+
+            // one round: the resolver asks for the rows, the host gives them, the search answers
+            let search = |q: &[f32], opts: &str| {
+                let (optp, optl) = if opts.is_empty() { (ptr::null(), 0) } else { (opts.as_ptr(), opts.len()) };
+                for _ in 0..3 {
+                    let j: serde_json::Value =
+                        serde_json::from_str(&take(se_semantic_search(index, q.as_ptr(), q.len(), optp, optl, ptr::null())))
+                            .unwrap();
+                    let need: Vec<u64> = j["need_rows"].as_array().map_or(Vec::new(), |a| {
+                        a.iter().map(|v| v.as_u64().unwrap()).collect()
+                    });
+                    if need.is_empty() {
+                        return j;
+                    }
+                    let given: Vec<&(u64, u64, &str)> = rows.iter().filter(|r| need.contains(&r.0)).collect();
+                    assert_eq!(given.len(), need.len(), "rows asked for unknown lines {need:?}");
+                    let ids: Vec<u64> = given.iter().map(|r| r.0).collect();
+                    let content: Vec<u8> = given.iter().flat_map(|r| r.2.bytes()).collect();
+                    let mut offsets = vec![0u64];
+                    for r in &given {
+                        offsets.push(offsets.last().unwrap() + r.2.len() as u64);
+                    }
+                    let rc = se_vectors_add_rows(
+                        index, ids.as_ptr(), ids.len(), content.as_ptr(), content.len(), offsets.as_ptr(), ptr::null(), 0,
+                    );
+                    assert_eq!(rc, 0, "{}", se_last_error_message());
+                }
+                panic!("the resolver kept asking for rows");
+            };
+            // the long line's second window: before any row is given the resolver asks for book 20's rows
+            let q0 = axis(0);
+            let first: serde_json::Value =
+                serde_json::from_str(&take(se_semantic_search(index, q0.as_ptr(), 4, ptr::null(), 0, ptr::null()))).unwrap();
+            assert!(first["need_rows"].as_array().is_some_and(|a| !a.is_empty()), "{first}");
+            let j = search(&axis(0), r#"{"k":1}"#);
+            assert_eq!(j["hits"][0]["line_id"], 4, "{j}");
+            // the line on the query's axis is among the best-scored hits (lines may tie on a score)
+            let top_has = |j: &serde_json::Value, line: u64| {
+                let hits = j["hits"].as_array().cloned().unwrap_or_default();
+                let best = hits.iter().filter_map(|h| h["score"].as_f64()).fold(f64::MIN, f64::max);
+                hits.iter().any(|h| h["line_id"] == line && h["score"].as_f64() == Some(best))
+            };
+            let j = search(&axis(2), r#"{"k":3}"#);
+            assert!(top_has(&j, 2), "{j}");
+            let j = search(&axis(3), r#"{"k":3}"#);
+            assert!(top_has(&j, 3), "{j}");
+            // the books filter: only book 10's lines, though axis 3's line is in book 20
+            let j = search(&axis(3), r#"{"k":3,"books":[10]}"#);
+            let hits = j["hits"].as_array().cloned().unwrap_or_default();
+            assert!(!hits.is_empty() && hits.iter().all(|h| h["book_id"] == 10), "{j}");
+            // a query of the wrong size is an error, with its message
+            let short = [1.0f32, 0.0];
+            assert!(se_semantic_search(index, short.as_ptr(), 2, ptr::null(), 0, ptr::null()).is_null());
+            assert!(!se_last_error_message().is_empty());
+            // closed: no set
+            assert_eq!(se_vectors_close(index), 0);
+            assert_eq!(take(se_vectors_info(index)), "null");
+            se_index_close(index);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// se_oxv_verify + se_vectors_install on the seforim-vectors fixtures: a base and
     /// two deltas installed through the C ABI open as a set; a corrupted block and a
     /// delta without a base are refused; a null manifest of length 0 is "none".

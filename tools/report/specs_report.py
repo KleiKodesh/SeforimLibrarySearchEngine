@@ -26,6 +26,9 @@ STALE = [
     "The keep-marks build row is from buildprof run 46244427221 (2026-11-29, `tantivy20`, the old full build, a "
     "windows-latest runner of its own); every other result is from fullrun run 46353395212 (2026-11-30, "
     "`tantivy21` / `fts14`, disjoint full build, one GitHub windows runner per job).",
+    "Since 2026-12-02 (engine cfcd9b5) an expansion cap's cut ranks a slot of several forms by the lines "
+    "holding any of them (not the sum), and an index without positions streams its candidates: capped "
+    "expansion hit counts and no-positions first-page times above predate it.",
 ]
 # Snippets from index positions vs the text path (median of 15, first 4000 hits, 8 cores).
 SNIPPETS = [

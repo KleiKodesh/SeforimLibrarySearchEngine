@@ -38,7 +38,7 @@ namespace SeforimSearch.Engine
     /// <summary>A document of a user index.</summary>
     public sealed class UserDocumentInfo
     {
-        /// <summary>The document's path as stored: separators are <c>/</c>, case kept (see <see cref="SeforimUserIndex.NormalizePath"/>).</summary>
+        /// <summary>The document's path as stored: separators are <c>/</c>, case kept (see <see cref="UserSpaceIndex.NormalizePath"/>).</summary>
         public string Path { get; internal set; } = "";
         /// <summary>The host's stamp of the file when it was put (size + mtime, a USN...).</summary>
         public string Stamp { get; internal set; } = "";
@@ -65,12 +65,12 @@ namespace SeforimSearch.Engine
     /// A user index (issue #44): documents that are not in the library, identified by FILE PATH.
     /// Typically one per folder the user picked. Writers, FM sidecar, info and a search of this
     /// index alone go through <see cref="Index"/>; several are searched together through a
-    /// <see cref="SeforimUserIndexSet"/>. Dispose after the sets and writers using it.
+    /// <see cref="UserSpaceIndexSet"/>. Dispose after the sets and writers using it.
     /// </summary>
-    public sealed unsafe class SeforimUserIndex : IDisposable
+    public sealed unsafe class UserSpaceIndex : IDisposable
     {
         private readonly UserIndexHandle _handle;
-        private SeforimUserIndex(UserIndexHandle handle)
+        private UserSpaceIndex(UserIndexHandle handle)
         {
             _handle = handle;
             Index = SeforimIndex.Wrap(new IndexHandle(NativeMethods.se_user_index_handle(handle)));
@@ -83,24 +83,24 @@ namespace SeforimSearch.Engine
         /// <summary>Creates a fresh user index in <paramref name="directory"/>, WIPING it. Everything
         /// the engine writes stays inside that directory. <paramref name="options"/> must equal the
         /// library's and every other user index's it is searched with.</summary>
-        public static SeforimUserIndex Create(string directory, IndexOptions? options = null)
+        public static UserSpaceIndex Create(string directory, IndexOptions? options = null)
         {
             NativeAbi.EnsureLoaded();
             byte[] dir = Interop.ToUtf8(directory);
             byte[] opts = (options ?? new IndexOptions()).ToWire();
             fixed (byte* d = dir)
             fixed (byte* o = opts)
-                return new SeforimUserIndex(Interop.Check(
+                return new UserSpaceIndex(Interop.Check(
                     NativeMethods.se_user_index_create(d, (UIntPtr)dir.Length, o, (UIntPtr)opts.Length)));
         }
 
         /// <summary>Opens an existing user index (an error for a library index).</summary>
-        public static SeforimUserIndex Open(string directory)
+        public static UserSpaceIndex Open(string directory)
         {
             NativeAbi.EnsureLoaded();
             byte[] dir = Interop.ToUtf8(directory);
             fixed (byte* d = dir)
-                return new SeforimUserIndex(Interop.Check(NativeMethods.se_user_index_open(d, (UIntPtr)dir.Length)));
+                return new UserSpaceIndex(Interop.Check(NativeMethods.se_user_index_open(d, (UIntPtr)dir.Length)));
         }
 
         /// <summary>The path in its stored form: <c>\</c> becomes <c>/</c>, empty segments are dropped, case is kept.
@@ -123,20 +123,20 @@ namespace SeforimSearch.Engine
     /// it); a set is fixed, build a new one when a folder is added or removed. The set does not own
     /// its indexes. A document may be in only one index of a set.
     /// </summary>
-    public sealed class SeforimUserIndexSet
+    public sealed class UserSpaceIndexSet
     {
         private readonly SeforimIndex _lead;
 
         /// <summary>The user indexes searched together.</summary>
-        public IReadOnlyList<SeforimUserIndex> Indexes { get; }
+        public IReadOnlyList<UserSpaceIndex> Indexes { get; }
 
-        public SeforimUserIndexSet(IReadOnlyList<SeforimUserIndex> indexes)
+        public UserSpaceIndexSet(IReadOnlyList<UserSpaceIndex> indexes)
         {
             if (indexes == null) throw new ArgumentNullException(nameof(indexes));
             if (indexes.Count == 0) throw new ArgumentException("a set needs at least one user index", nameof(indexes));
             Indexes = indexes;
             _lead = indexes[0].Index;
-            var rest = new List<SeforimUserIndex>();
+            var rest = new List<UserSpaceIndex>();
             for (int i = 1; i < indexes.Count; i++) rest.Add(indexes[i]);
             _lead.AttachUserIndexes(rest);
         }
@@ -159,9 +159,9 @@ namespace SeforimSearch.Engine
     public sealed unsafe partial class SeforimIndex
     {
         /// <summary>Attaches a SET of user indexes, replacing the earlier set (empty detaches). Prefer
-        /// <see cref="SeforimUserIndexSet"/>. A search then reads this index and every attached one as one
+        /// <see cref="UserSpaceIndexSet"/>. A search then reads this index and every attached one as one
         /// index (<see cref="UserSources"/>).</summary>
-        public void AttachUserIndexes(IReadOnlyList<SeforimUserIndex> users)
+        public void AttachUserIndexes(IReadOnlyList<UserSpaceIndex> users)
         {
             var raw = new IntPtr[Math.Max(1, users.Count)];
             for (int i = 0; i < users.Count; i++) raw[i] = users[i].RawHandle;

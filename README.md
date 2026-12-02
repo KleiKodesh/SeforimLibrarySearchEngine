@@ -2479,7 +2479,7 @@ or file formats is in the engine: the host extracts the text and feeds lines.
   lines the host must supply, so a check is never skipped for a missing text.
 - **Sets:** `LineIndex::attach_user_indexes(vec)` attaches any number of user
   indexes (`attach_user_index` = a set of one; C ABI `se_index_attach_users`;
-  C# `SeforimUserIndexSet`). The search option `sources` picks them: `all`
+  C# `UserSpaceIndexSet`). The search option `sources` picks them: `all`
   (default) = the index plus every attached one, `library` = the index alone,
   `user` = the user indexes of the set. "all" is ONE search over the union of
   every index's segments (tantivy `Searcher::union`): every option, cap,
@@ -2520,9 +2520,9 @@ or file formats is in the engine: the host extracts the text and feeds lines.
   `se_index_line_texts`; search options `sources`, `path_prefixes`. Dart:
   `createUser` / `openUser` / `attachUserIndex` as before (JSON keys follow).
 - **C#** (`SeforimSearch.Engine`, netstandard2.0; plain P/Invoke, own JSON,
-  no reflection): `SeforimUserIndex.Create/Open` (+ `.Index` for writers, FM
+  no reflection): `UserSpaceIndex.Create/Open` (+ `.Index` for writers, FM
   sidecar, search alone), `SeforimIndexWriter.PutDocument(path, stamp, lines,
-  storeText)` / `DeleteDocuments(paths)`, `SeforimUserIndexSet(indexes)` with
+  storeText)` / `DeleteDocuments(paths)`, `UserSpaceIndexSet(indexes)` with
   `Index` (search with `SearchOptions.PathPrefixes` / `Sources`),
   `Documents()`, `LineSources(ids)`, `LineTexts(ids)`; self-test
   `user index set` in the demo.

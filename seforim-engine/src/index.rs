@@ -432,16 +432,19 @@ impl LineIndex {
     }
 
     /// The committed documents registry (empty on an index with none).
+    /// Cached per reader generation: `load_metas` parses the whole meta.json (the registry rides in its
+    /// payload, megabytes on a big folder), so it runs only when the reader moved to another commit.
     pub(crate) fn registry(&self) -> Result<std::sync::Arc<crate::user_docs::Registry>> {
-        let metas = self.index.load_metas()?;
+        let generation = self.reader.searcher().generation().generation_id();
         let mut cache = self.docs_cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((stamp, r)) = cache.as_ref() {
-            if *stamp == metas.opstamp {
+            if *stamp == generation {
                 return Ok(r.clone());
             }
         }
+        let metas = self.index.load_metas()?;
         let r = std::sync::Arc::new(crate::user_docs::split_payload(metas.payload)?.1.unwrap_or_default());
-        *cache = Some((metas.opstamp, r.clone()));
+        *cache = Some((generation, r.clone()));
         Ok(r)
     }
 

@@ -11,15 +11,15 @@ namespace SeforimSearch.Demo
         /// <summary>User indexes (issue #44): two indexes searched as one set with no library, a
         /// path-prefix filter inside one index and across both, stored (PDF pages) vs not stored
         /// (Word paragraphs) text, FM sidecars over both, and equality with one combined index.</summary>
-        private static void UserIndexSet(string unusedDb, string dir)
+        private static void UserSpaceIndexSetTest(string unusedDb, string dir)
         {
             string root = Path.Combine(dir, "user-indexes-" + Guid.NewGuid().ToString("N"));
             UserDocumentLine[] L(params string[] texts) =>
                 texts.Select((t, i) => new UserDocumentLine(t, locator: i + 1)).ToArray();
-            using var a = SeforimUserIndex.Create(Path.Combine(root, "a"));
-            using var b = SeforimUserIndex.Create(Path.Combine(root, "b"));
-            using var all = SeforimUserIndex.Create(Path.Combine(root, "all"));
-            void Put(SeforimUserIndex[] targets, string path, bool store, params string[] texts)
+            using var a = UserSpaceIndex.Create(Path.Combine(root, "a"));
+            using var b = UserSpaceIndex.Create(Path.Combine(root, "b"));
+            using var all = UserSpaceIndex.Create(Path.Combine(root, "all"));
+            void Put(UserSpaceIndex[] targets, string path, bool store, params string[] texts)
             {
                 foreach (var t in targets)
                 {
@@ -34,11 +34,11 @@ namespace SeforimSearch.Demo
             Put(new[] { b, all }, @"E:\Books\c.txt", true, "alpha", "beta beta beta alpha", "x y z", "alpha beta");
             Put(new[] { b, all }, @"E:\Books\d.txt", true, "gamma alpha beta delta delta");
 
-            var set = new SeforimUserIndexSet(new[] { a, b });
+            var set = new UserSpaceIndexSet(new[] { a, b });
             Check(set.Documents().Count == 4, "the set lists the documents of both indexes");
             Check(set.Documents().Any(d => d.Path == "D:/Torah/a.docx" && !d.Stored && d.Lines == 3), "path normalized, not stored");
-            Check(SeforimUserIndex.NormalizePath(@"D:\Torah\a.docx") == "D:/Torah/a.docx", "NormalizePath");
-            long idBase = SeforimUserIndex.IdBase;
+            Check(UserSpaceIndex.NormalizePath(@"D:\Torah\a.docx") == "D:/Torah/a.docx", "NormalizePath");
+            long idBase = UserSpaceIndex.IdBase;
 
             List<long> Hits(SeforimIndex index, SearchOptions o)
             {
@@ -110,7 +110,7 @@ namespace SeforimSearch.Demo
                 w.MergeAndClose();
                 Check(u.Index.BuildFmSidecar(), "FM sidecar built");
             }
-            var set2 = new SeforimUserIndexSet(new[] { b, a });
+            var set2 = new UserSpaceIndexSet(new[] { b, a });
             Check(Hits(set2.Index, new SearchOptions("*lpha")).Count == Hits(all.Index, new SearchOptions("*lpha")).Count,
                 "FM expansion across indexes");
 
@@ -122,9 +122,9 @@ namespace SeforimSearch.Demo
             Check(set2.Documents().Count == 3, "documents after delete");
 
             // the same file in two indexes of a set is refused
-            using var dup = SeforimUserIndex.Create(Path.Combine(root, "dup"));
+            using var dup = UserSpaceIndex.Create(Path.Combine(root, "dup"));
             Put(new[] { dup }, "E:/Books/c.txt", true, "alpha");
-            Check(Throws<SeforimEngineException>(() => new SeforimUserIndexSet(new[] { b, dup })), "a document in two indexes");
+            Check(Throws<SeforimEngineException>(() => new UserSpaceIndexSet(new[] { b, dup })), "a document in two indexes");
         }
     }
 }

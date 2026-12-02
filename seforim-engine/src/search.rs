@@ -2242,9 +2242,40 @@ impl LineIndex {
         }
         let column = segment.fast_fields().u64("book_id")?;
         let mut map: std::collections::HashMap<u64, (DocId, DocId)> = std::collections::HashMap::new();
-        for doc in 0..segment.max_doc() {
-            let book = column.first(doc).unwrap_or(0);
-            map.entry(book).and_modify(|r| r.1 = doc).or_insert((doc, doc));
+        // a book's docs are one run in catalog order: the map is touched
+        // once per run, and a full column is read in blocks (one doc = one row)
+        let mut run: Option<(u64, DocId)> = None;
+        let close = |map: &mut std::collections::HashMap<u64, (DocId, DocId)>, book: u64, first: DocId, last: DocId| {
+            map.entry(book).and_modify(|r| { r.0 = r.0.min(first); r.1 = r.1.max(last) }).or_insert((first, last));
+        };
+        let max_doc = segment.max_doc();
+        let full = matches!(column.index, tantivy::columnar::ColumnIndex::Full);
+        let mut block = vec![0u64; (max_doc as usize).min(65_536)];
+        let mut doc: DocId = 0;
+        while doc < max_doc {
+            let n = (max_doc - doc).min(block.len() as u32) as usize;
+            if full {
+                column.values.get_range(doc as u64, &mut block[..n]);
+            } else {
+                for (i, v) in block[..n].iter_mut().enumerate() {
+                    *v = column.first(doc + i as u32).unwrap_or(0);
+                }
+            }
+            for (i, &book) in block[..n].iter().enumerate() {
+                let d = doc + i as u32;
+                match run {
+                    Some((b, _)) if b == book => {}
+                    Some((b, first)) => {
+                        close(&mut map, b, first, d - 1);
+                        run = Some((book, d));
+                    }
+                    None => run = Some((book, d)),
+                }
+            }
+            doc += n as u32;
+        }
+        if let Some((b, first)) = run {
+            close(&mut map, b, first, max_doc - 1);
         }
         let map = Arc::new(map);
         *cache = Some((id, map.clone()));

@@ -403,6 +403,23 @@ namespace SeforimSearch.Engine
         /// <summary>Locates one matched line's snippet (see <see cref="LocateBatch"/>).</summary>
         public Snippet? Locate(string text) => LocateBatch(new[] { text })[0];
 
+        /// <summary>Each of the request's word groups' matched index terms (the walks' terms),
+        /// aligned with the query's groups (one per query word); a group that matched nothing
+        /// or was not searched is empty.</summary>
+        public List<List<string>> GetGroupTerms()
+        {
+            var groups = (List<object?>)Wire.Take(NativeMethods.se_search_group_terms(_handle))!;
+            var result = new List<List<string>>(groups.Count);
+            foreach (var g in groups)
+            {
+                var terms = (List<object?>)g!;
+                var list = new List<string>(terms.Count);
+                foreach (var t in terms) list.Add((string)t!);
+                result.Add(list);
+            }
+            return result;
+        }
+
         /// <summary>Terms added to the term table since the previous call, in id
         /// order (ids continue from the previous call). A mark's termId indexes
         /// the concatenation of every call's result.</summary>

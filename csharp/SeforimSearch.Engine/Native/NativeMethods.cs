@@ -240,6 +240,9 @@ namespace SeforimSearch.Engine.Native
         public static extern IntPtr se_search_take_new_terms(SearchHandle search);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_search_group_terms(SearchHandle search);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern SearchHandle se_search_cancellable(IndexHandle index, byte* request, UIntPtr requestLen, CancelTokenHandle token);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

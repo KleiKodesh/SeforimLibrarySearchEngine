@@ -2348,7 +2348,7 @@ the old package. Results are byte-identical to the old engine's (golden tests be
   and `generateIndexSmartHighlightPattern` (an opened book painted with exactly the index
   terms the search matched). The old engine scanned its own dictionary for each word's
   terms; here the terms come from this engine's search, which hands its walks' matched
-  terms back per query word (`SearchSession.groupTerms`, C ABI `se_search_group_terms`:
+  terms back per query word (Dart `SearchSession.groupTerms`, C# `SearchSession.GetGroupTerms`, C ABI `se_search_group_terms`:
   the `MatchedTermsSink` sets, aligned with the request's groups), and the pattern is
   built from them by Otzaria's own code (`build_display_highlight_from_terms`,
   `smart_query::display_pattern`). The host gives: advanced = each word's group terms;

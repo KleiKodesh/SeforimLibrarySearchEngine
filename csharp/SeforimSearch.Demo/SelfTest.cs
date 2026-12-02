@@ -25,6 +25,9 @@ namespace SeforimSearch.Demo
             string dir = Program.OptionOf(args, "--dir")
                          ?? Path.Combine(Path.GetTempPath(), "seforim-selftest-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);
+            // --msgpack: the engine's MessagePack wire format (ABI 39) for the whole run
+            if (args.Contains("--msgpack")) NativeAbi.UseMessagePack();
+            Console.WriteLine("selftest: wire format " + (NativeAbi.MessagePackEnabled ? "MessagePack" : "JSON"));
             string db = Path.Combine(dir, "seforim.db");
             CreateFixture(db);
             var tests = new (string Name, Action<string, string> Body)[]

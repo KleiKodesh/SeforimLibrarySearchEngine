@@ -11,7 +11,7 @@ namespace SeforimSearch.Engine
     public static class NativeAbi
     {
         /// <summary>The C ABI version this package was built for.</summary>
-        public const int Expected = 38;
+        public const int Expected = 39;
 
         private static readonly object Gate = new object();
         private static volatile bool _checked;
@@ -48,6 +48,26 @@ namespace SeforimSearch.Engine
                 _checked = true;
             }
         }
+
+        /// <summary>Switches the engine's structured data to MessagePack (ABI 39,
+        /// <c>se_set_wire_format(1)</c>): every request this package builds is written as
+        /// MessagePack and every result is read from MessagePack, with no JSON text anywhere
+        /// between the engine and the caller. Process-wide; call it once at startup, before
+        /// opening any index. Public types and behaviour are unchanged. Without it the engine
+        /// speaks JSON (the default, as for the Dart package and tools).</summary>
+        public static void UseMessagePack()
+        {
+            EnsureLoaded();
+            lock (Gate)
+            {
+                if (Wire.MessagePack) return;
+                Interop.Check(NativeMethods.se_set_wire_format(1));
+                Wire.SetMessagePack();
+            }
+        }
+
+        /// <summary>True after <see cref="UseMessagePack"/>.</summary>
+        public static bool MessagePackEnabled => Wire.MessagePack;
 
         /// <summary>Throws unless <paramref name="loaded"/> == <paramref name="expected"/>.</summary>
         public static void Verify(int loaded, string path, int expected = Expected)

@@ -1810,7 +1810,19 @@ way: every query, collector and statistic sees one index with more segments.
   another thread); hot paths are binary (no JSON). Text the engine hands
   back that may hold any character (`se_reduce_paired_readings`) is
   pointer + `out_len`, freed with `se_bytes_free`, so an embedded NUL
-  survives; JSON results stay null-terminated (JSON escapes a NUL). Ids
+  survives; JSON results stay null-terminated (JSON escapes a NUL).
+  **Wire format (ABI 39):** structured data is JSON by default; a host may opt
+  in to MessagePack with `se_set_wire_format(1)` (process-wide, once at startup;
+  `se_wire_format()` reads it). Then every result documented as JSON is a blob:
+  8-byte little-endian length, then rmp-serde MessagePack with the same map keys
+  (free with `se_msgpack_free`), and every JSON request (search options /
+  request, index options, documents, keys, notes, helper requests) is read as
+  MessagePack (map keys of `words` as integers). Values go straight between the
+  Rust types and MessagePack: no JSON text is built or parsed on that path.
+  Plain-text results (`se_version`, `se_last_error`,
+  `se_index_fm_sidecar_problem`) stay strings. C#: `NativeAbi.UseMessagePack()`
+  (dependency-free MessagePack reader / writer, AOT safe); Dart keeps JSON. The
+  stored user-documents registry inside `meta.json` is unchanged. Ids
   (`line_id`, `position`, `book_id`, `section_of`) are u64 in the ABI with
   the domain 0..=i64::MAX (SQLite rowids, C# `long`, Dart `int`): a larger
   value (a negative C# / Dart id) is rejected at ingest; u64::MAX means

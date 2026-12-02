@@ -94,7 +94,7 @@ pub extern "C" fn se_version() -> *const c_char {
 /// value they were built for (`NativeAbi.Expected` / `seforimAbiVersion`) and
 /// refuse to load a library with another value. `tools/release/check_sync.py`
 /// fails CI when the three disagree.
-pub const SE_ABI_VERSION: u32 = 38; // 38: opt-in per-hit BM25 score over the union's global statistics (search option `with_scores`, se_search_copy_scores; not with order "relevance"); 37: user indexes as a SET (issue #44): se_index_attach_users (any number, one search over their union, a user index may lead the set so no library is needed), documents carry their PATH (JSON `key` is now `path`; `key` still read by se_writer_put_document), path-prefix filter `path_prefixes` in the search options, se_writer_put_document `store_text` (false = the host supplies the text), `stored` in documents / line sources, se_user_id_base is 2^62 and ids are 2^62 + (hash of the path << 22) + line (unique across every user index), se_index_attach_user replaces the whole set; 36: se_writer_add_line / SeLineRecord field `section_id` becomes `section_of` (flag 2 `SE_LINE_HAS_SECTION_OF`: the line whose section a footnote line takes); the engine computes each line's section by Otzaria's rule (a new section at each heading line), hosts no longer feed TOC entries; 35: Otzaria-compat option `otzaria_compat` of se_semantic_search / se_hybrid_open options (default off; re-check of column hits, search plans, line hash uses, moved windows), result fields `unverified` / `stale`, hit field `stale`, hybrid meta `unverified`, se_vectors_library_changed; 34: host rows' notes (se_vectors_add_rows / se_hybrid_add_rows) carry `row` (index in the call) and `line_index` = the database lineIndex; the resolver reads a line from its whole book's rows (Otzaria's whole-book read); 33: se_index_line_hashes (index columns `line_hash` per line and `text_hash` per book, Otzaria's lineHash / textHash; identical-text grouping from the index); 32: lazy semantic resolver like Otzaria (issue #18): index column `chunk_key` (se_writer_book_chunk_keys at build and per-book update), se_vectors_add_rows / se_hybrid_add_rows (`need_rows` of se_semantic_search / se_hybrid_page / se_hybrid_window), se_vectors_map_book / se_vectors_map_book_rows / se_vectors_set_mapping removed, info `books_mapped` = set books the index holds; 31: se_vectors_coverage_add_book_rows (a coverage book from its raw rows + notes, Otzaria semantic_coverage), se_passage_window_texts (a semantic hit's embedded window text, Otzaria embedded_window_texts), se_vectors_book_lines (a book's lines and heading-count sections as Otzaria indexes them), live keys for compaction (se_live_keys_open / _add_book_rows / _free, se_vectors_compact takes `live`: Otzaria's live_library_version re-anchoring), issue #18; 30: search word option `fuzzy_distance` (0..=2, 0 = Otzaria's distance-0 fuzzy word), hybrid `fuzzy_max_distance` 0 accepted (Otzaria's smart search; several words on an index without positions: the adjacency boost from the line texts); 29: hybrid session options `retrieval`, `lexical_mode`, `fuzzy_max_distance`, `match_nikud`, `match_teamim`; page fields `lexical_truncated`, `total_count`, `counts_are_exact`, `requested_mode`, `executed_mode`, `semantic_available`, `fallback_reason`, `fallback_kind`, `candidate_window_truncated`, `stale_dropped`; hit fields `matched_window`, `section_id`; no vector set = Otzaria's lexical fallback; se_hybrid_window (otzaria_search_engine 7.2.0 search_semantic port, issue #18); 28: se_vectors_coverage_add_book requires one section per line, a passage target's missing section means no context window (Otzaria context_window); 27: semantic passage highlights (se_passage_plan, se_passage_mark), vector set directory info and coverage (se_vectors_dir_info, se_vectors_coverage_open / _add_book / _result / _free; vector install error kind `missing`), otzaria_search_engine 7.2.0 port (issue #18); 26: search request fuzzy group field `exact_quotes` (default off: Otzaria's quote-transparent fuzzy rule); 25: se_search_group_terms, index highlight matchers (se_matcher_open kinds index_highlight / index_fuzzy / index_smart, se_text_helper ops fuzzy_index_highlight_tokens / smart_index_highlight_words); 24: Otzaria's text / query helpers (se_text_helper, se_matcher_open / _find / _free, se_book_content_fingerprint, otzaria_search_engine 7.2.0 port); 23: se_vectors_compact (vector set compaction, Otzaria sidecar port, issue #18); 22: se_hybrid_open options `ranking` (Otzaria's RankingProfile) and `foundational_books` replace `fusion` / the penalties (issue #18); 21: Otzaria's hybrid search session (se_hybrid_open, se_hybrid_page, se_hybrid_add_texts, se_hybrid_close; se_search_fuse_semantic removed, issue #18); 20: se_vectors_install report `needs_compaction` (Otzaria sidecar compaction policy, issue #18); 19: user index (se_user_index_create / _open / _handle / _close, se_index_attach_user, se_writer_put_document, se_writer_delete_documents, se_index_documents, se_index_line_sources, se_index_line_texts, se_user_id_base), search option `sources`, info `user_index` (issue #44); 18: se_oxv_verify and se_vectors_install take a cancel token, se_vectors_install the query model's model.json (issue #18); 17: se_oxv_verify, se_vectors_install (vector set install, Otzaria sidecar port, issue #18); 16: se_vectors_map_book_rows (Otzaria's text check + newline-row split, issue #18); 15: semantic search like Otzaria over its own vector set (se_vectors_open, se_vectors_close, se_vectors_map_book, se_vectors_set_mapping; se_vectors_info / se_semantic_search JSON changed; se_vectors_update and se_vectors_import_oxv removed, issue #18); 14: search options `position_ranges`, `decline_over_cap`, `substring`, info `declined` (issue G-K1); 13: Otzaria vector import (se_oxv_expand, se_oxv_info, se_vectors_import_oxv), several vectors (chunks) per line (se_vectors_update `chunks`, hit `chunk`, info `vectors`, option `chunk_penalty`, issue #18); 12: se_index_release_memory (issue #40); 11: semantic search (se_vectors_update, se_vectors_info, se_semantic_search, se_search_fuse_semantic)
+pub const SE_ABI_VERSION: u32 = 39; // 39: optional MessagePack wire format (se_set_wire_format / se_wire_format, SE_WIRE_JSON 0 default, SE_WIRE_MSGPACK 1, process-wide): every JSON result becomes a length-prefixed MessagePack blob (8-byte LE length, then rmp-serde named maps with the JSON keys) freed with se_msgpack_free, and every JSON request is read as MessagePack; nothing goes through JSON on that path; 38: opt-in per-hit BM25 score over the union's global statistics (search option `with_scores`, se_search_copy_scores; not with order "relevance"); 37: user indexes as a SET (issue #44): se_index_attach_users (any number, one search over their union, a user index may lead the set so no library is needed), documents carry their PATH (JSON `key` is now `path`; `key` still read by se_writer_put_document), path-prefix filter `path_prefixes` in the search options, se_writer_put_document `store_text` (false = the host supplies the text), `stored` in documents / line sources, se_user_id_base is 2^62 and ids are 2^62 + (hash of the path << 22) + line (unique across every user index), se_index_attach_user replaces the whole set; 36: se_writer_add_line / SeLineRecord field `section_id` becomes `section_of` (flag 2 `SE_LINE_HAS_SECTION_OF`: the line whose section a footnote line takes); the engine computes each line's section by Otzaria's rule (a new section at each heading line), hosts no longer feed TOC entries; 35: Otzaria-compat option `otzaria_compat` of se_semantic_search / se_hybrid_open options (default off; re-check of column hits, search plans, line hash uses, moved windows), result fields `unverified` / `stale`, hit field `stale`, hybrid meta `unverified`, se_vectors_library_changed; 34: host rows' notes (se_vectors_add_rows / se_hybrid_add_rows) carry `row` (index in the call) and `line_index` = the database lineIndex; the resolver reads a line from its whole book's rows (Otzaria's whole-book read); 33: se_index_line_hashes (index columns `line_hash` per line and `text_hash` per book, Otzaria's lineHash / textHash; identical-text grouping from the index); 32: lazy semantic resolver like Otzaria (issue #18): index column `chunk_key` (se_writer_book_chunk_keys at build and per-book update), se_vectors_add_rows / se_hybrid_add_rows (`need_rows` of se_semantic_search / se_hybrid_page / se_hybrid_window), se_vectors_map_book / se_vectors_map_book_rows / se_vectors_set_mapping removed, info `books_mapped` = set books the index holds; 31: se_vectors_coverage_add_book_rows (a coverage book from its raw rows + notes, Otzaria semantic_coverage), se_passage_window_texts (a semantic hit's embedded window text, Otzaria embedded_window_texts), se_vectors_book_lines (a book's lines and heading-count sections as Otzaria indexes them), live keys for compaction (se_live_keys_open / _add_book_rows / _free, se_vectors_compact takes `live`: Otzaria's live_library_version re-anchoring), issue #18; 30: search word option `fuzzy_distance` (0..=2, 0 = Otzaria's distance-0 fuzzy word), hybrid `fuzzy_max_distance` 0 accepted (Otzaria's smart search; several words on an index without positions: the adjacency boost from the line texts); 29: hybrid session options `retrieval`, `lexical_mode`, `fuzzy_max_distance`, `match_nikud`, `match_teamim`; page fields `lexical_truncated`, `total_count`, `counts_are_exact`, `requested_mode`, `executed_mode`, `semantic_available`, `fallback_reason`, `fallback_kind`, `candidate_window_truncated`, `stale_dropped`; hit fields `matched_window`, `section_id`; no vector set = Otzaria's lexical fallback; se_hybrid_window (otzaria_search_engine 7.2.0 search_semantic port, issue #18); 28: se_vectors_coverage_add_book requires one section per line, a passage target's missing section means no context window (Otzaria context_window); 27: semantic passage highlights (se_passage_plan, se_passage_mark), vector set directory info and coverage (se_vectors_dir_info, se_vectors_coverage_open / _add_book / _result / _free; vector install error kind `missing`), otzaria_search_engine 7.2.0 port (issue #18); 26: search request fuzzy group field `exact_quotes` (default off: Otzaria's quote-transparent fuzzy rule); 25: se_search_group_terms, index highlight matchers (se_matcher_open kinds index_highlight / index_fuzzy / index_smart, se_text_helper ops fuzzy_index_highlight_tokens / smart_index_highlight_words); 24: Otzaria's text / query helpers (se_text_helper, se_matcher_open / _find / _free, se_book_content_fingerprint, otzaria_search_engine 7.2.0 port); 23: se_vectors_compact (vector set compaction, Otzaria sidecar port, issue #18); 22: se_hybrid_open options `ranking` (Otzaria's RankingProfile) and `foundational_books` replace `fusion` / the penalties (issue #18); 21: Otzaria's hybrid search session (se_hybrid_open, se_hybrid_page, se_hybrid_add_texts, se_hybrid_close; se_search_fuse_semantic removed, issue #18); 20: se_vectors_install report `needs_compaction` (Otzaria sidecar compaction policy, issue #18); 19: user index (se_user_index_create / _open / _handle / _close, se_index_attach_user, se_writer_put_document, se_writer_delete_documents, se_index_documents, se_index_line_sources, se_index_line_texts, se_user_id_base), search option `sources`, info `user_index` (issue #44); 18: se_oxv_verify and se_vectors_install take a cancel token, se_vectors_install the query model's model.json (issue #18); 17: se_oxv_verify, se_vectors_install (vector set install, Otzaria sidecar port, issue #18); 16: se_vectors_map_book_rows (Otzaria's text check + newline-row split, issue #18); 15: semantic search like Otzaria over its own vector set (se_vectors_open, se_vectors_close, se_vectors_map_book, se_vectors_set_mapping; se_vectors_info / se_semantic_search JSON changed; se_vectors_update and se_vectors_import_oxv removed, issue #18); 14: search options `position_ranges`, `decline_over_cap`, `substring`, info `declined` (issue G-K1); 13: Otzaria vector import (se_oxv_expand, se_oxv_info, se_vectors_import_oxv), several vectors (chunks) per line (se_vectors_update `chunks`, hit `chunk`, info `vectors`, option `chunk_penalty`, issue #18); 12: se_index_release_memory (issue #40); 11: semantic search (se_vectors_update, se_vectors_info, se_semantic_search, se_search_fuse_semantic)
 
 /// The C ABI version of this library (see [`SE_ABI_VERSION`]).
 #[no_mangle]
@@ -229,7 +229,7 @@ fn check_id(name: &str, value: u64) -> Result<u64, String> {
 pub unsafe extern "C" fn se_user_regex_kind(query: *const u8, len: usize) -> *mut c_char {
     guard(ptr::null_mut(), || {
         let q = str_arg(query, len)?;
-        Ok(out_string(serde_json::to_string(seforim_engine::user_regex_kind(q)).map_err(err)?))
+        Ok(out_value(seforim_engine::user_regex_kind(q))?)
     })
 }
 
@@ -245,6 +245,135 @@ fn out_string(s: String) -> *mut c_char {
     CString::new(s.replace('\0', " "))
         .map(CString::into_raw)
         .unwrap_or(ptr::null_mut())
+}
+
+// ── Wire format (ABI 39) ────────────────────────────────────────────────
+
+/// Wire format 0: JSON text (the default). Every structured result is a
+/// NUL-terminated UTF-8 JSON string (free with `se_string_free`) and every
+/// structured request is UTF-8 JSON.
+pub const SE_WIRE_JSON: u32 = 0;
+/// Wire format 1: MessagePack. Every structured result (every function whose
+/// docs say "JSON", with the same map keys and shapes) is a MessagePack blob
+/// instead: the pointer returned points at an 8-byte little-endian length N,
+/// then N bytes of MessagePack (maps with string keys; free with
+/// `se_msgpack_free`, never `se_string_free`). Every structured request (search
+/// options / request, index options, documents, keys, notes, helper requests)
+/// is read as MessagePack bytes of the same shape (empty = the default where
+/// the JSON form allows empty). Plain-text results (`se_last_error`,
+/// `se_version`, `se_index_fm_sidecar_problem`) stay NUL-terminated strings.
+/// Values are serialized straight to MessagePack (rmp-serde): no JSON text is
+/// built or parsed on this path.
+pub const SE_WIRE_MSGPACK: u32 = 1;
+
+static WIRE_FORMAT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(SE_WIRE_JSON);
+
+/// Sets the process-wide wire format (`SE_WIRE_JSON` = 0, the default, or
+/// `SE_WIRE_MSGPACK` = 1). Call it once at startup, before any other call that
+/// returns or takes structured data, and do not change it while results are
+/// alive: the host frees each result by the format it was made in. 0 on success,
+/// -1 on an unknown format.
+#[no_mangle]
+pub extern "C" fn se_set_wire_format(format: u32) -> i32 {
+    guard(-1, || match format {
+        SE_WIRE_JSON | SE_WIRE_MSGPACK => {
+            WIRE_FORMAT.store(format, std::sync::atomic::Ordering::SeqCst);
+            Ok(0)
+        }
+        other => Err(format!("unknown wire format {other}")),
+    })
+}
+
+/// The process-wide wire format (see `se_set_wire_format`).
+#[no_mangle]
+pub extern "C" fn se_wire_format() -> u32 {
+    WIRE_FORMAT.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+fn msgpack() -> bool {
+    se_wire_format() == SE_WIRE_MSGPACK
+}
+
+/// A structured result in the wire format: JSON text, or a length-prefixed
+/// MessagePack blob (named map keys = the JSON keys).
+pub(crate) fn out_value<T: serde::Serialize + ?Sized>(v: &T) -> Result<*mut c_char, String> {
+    if msgpack() {
+        let mut blob = vec![0u8; 8];
+        rmp_serde::encode::write_named(&mut blob, v).map_err(err)?;
+        let n = (blob.len() - 8) as u64;
+        blob[..8].copy_from_slice(&n.to_le_bytes());
+        Ok(Box::into_raw(blob.into_boxed_slice()) as *mut u8 as *mut c_char)
+    } else {
+        Ok(out_string(serde_json::to_string(v).map_err(err)?))
+    }
+}
+
+/// Frees a MessagePack result (wire format 1; see `SE_WIRE_MSGPACK`).
+///
+/// # Safety
+/// `blob` must come from this library in wire format 1 and not be freed twice.
+#[no_mangle]
+pub unsafe extern "C" fn se_msgpack_free(blob: *mut c_char) {
+    if !blob.is_null() {
+        let p = blob as *mut u8;
+        let mut n = [0u8; 8];
+        ptr::copy_nonoverlapping(p, n.as_mut_ptr(), 8);
+        let total = u64::from_le_bytes(n) as usize + 8;
+        drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(p, total)));
+    }
+}
+
+/// A structured request in the wire format.
+///
+/// # Safety
+/// `ptr` valid for `len` bytes (null with 0).
+pub(crate) unsafe fn in_value<T: serde::de::DeserializeOwned>(ptr: *const u8, len: usize) -> Result<T, String> {
+    if msgpack() {
+        let bytes: &[u8] = if ptr.is_null() || len == 0 { &[] } else { std::slice::from_raw_parts(ptr, len) };
+        rmp_serde::from_slice(bytes).map_err(err)
+    } else {
+        serde_json::from_str(str_arg(ptr, len)?).map_err(err)
+    }
+}
+
+/// As [`in_value`], an empty request (no bytes, or blank JSON) = the default.
+///
+/// # Safety
+/// As [`in_value`].
+pub(crate) unsafe fn in_value_or_default<T: serde::de::DeserializeOwned + Default>(ptr: *const u8, len: usize) -> Result<T, String> {
+    let empty = if msgpack() { ptr.is_null() || len == 0 } else { str_arg(ptr, len)?.trim().is_empty() };
+    if empty {
+        Ok(T::default())
+    } else {
+        in_value(ptr, len)
+    }
+}
+
+/// Whether a search request carries `"query"` (the [`SearchOptions`] form) or
+/// not (the low-level [`SearchRequest`]); read in the wire format, no value tree built.
+fn has_query_key<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    <serde::de::IgnoredAny as serde::Deserialize>::deserialize(d)?;
+    Ok(true)
+}
+
+#[derive(serde::Deserialize)]
+struct QueryProbe {
+    #[serde(default, deserialize_with = "has_query_key")]
+    query: bool,
+}
+
+/// A search request read in the wire format (`se_search*`): the
+/// [`SearchOptions`] form (with `"query"`) or the low-level [`SearchRequest`].
+enum SearchInput {
+    Options(SearchOptions),
+    Request(SearchRequest),
+}
+
+/// # Safety
+/// `ptr` valid for `len` bytes.
+unsafe fn search_input(ptr: *const u8, len: usize) -> Result<SearchInput, String> {
+    let probe: QueryProbe = in_value(ptr, len)?;
+    Ok(if probe.query { SearchInput::Options(in_value(ptr, len)?) } else { SearchInput::Request(in_value(ptr, len)?) })
 }
 
 /// Runs `f`, catching panics and recording errors. Returns `fallback` on error.
@@ -308,29 +437,33 @@ pub unsafe extern "C" fn se_index_create(
 ) -> *mut LineIndex {
     guard(ptr::null_mut(), || {
         let dir = PathBuf::from(str_arg(dir, dir_len)?);
-        let options = se_index_options(str_arg(options_json, options_len)?)?;
+        let options = se_index_options(options_json, options_len)?;
         let index = LineIndex::create(&dir, options).map_err(err)?;
         Ok(Box::into_raw(Box::new(index)))
     })
 }
 
 /// The index options of `se_index_create` / `se_user_index_create`.
-fn se_index_options(json: &str) -> Result<IndexOptions, String> {
+unsafe fn se_index_options(ptr: *const u8, len: usize) -> Result<IndexOptions, String> {
         #[derive(serde::Deserialize, Default)]
         #[serde(default, deny_unknown_fields)]
         struct Opts {
             positions: Option<bool>,
             keep_marks: Option<bool>,
         }
-        let o: Opts = if json.trim().is_empty() {
-            Opts::default()
+        let o: Opts = if msgpack() {
+            in_value_or_default(ptr, len).map_err(|e| format!("invalid index options: {e}"))?
         } else {
-            let value: serde_json::Value =
-                serde_json::from_str(json).map_err(|e| format!("invalid index options: {e}"))?;
-            if !value.is_object() {
-                return Err("invalid index options: expected a JSON object".into());
+            let json = str_arg(ptr, len)?;
+            if json.trim().is_empty() {
+                Opts::default()
+            } else {
+                // a JSON object only (serde would also take an array for a struct)
+                if !json.trim_start().starts_with('{') {
+                    return Err("invalid index options: expected a JSON object".into());
+                }
+                serde_json::from_str(json).map_err(|e| format!("invalid index options: {e}"))?
             }
-            serde_json::from_value(value).map_err(|e| format!("invalid index options: {e}"))?
         };
         let defaults = IndexOptions::default();
         let options = IndexOptions {
@@ -385,15 +518,24 @@ pub unsafe extern "C" fn se_index_info(index: *const LineIndex) -> *mut c_char {
     guard(ptr::null_mut(), || {
         let index = index.as_ref().ok_or("null index")?;
         let options = index.options();
-        let info = serde_json::json!({
-            "num_lines": index.num_lines().map_err(err)?,
-            "positions": options.positions,
-            "keep_marks": options.keep_marks,
-            "line_data": index.has_line_data(),
-            "user_index": index.is_user_index(),
-            "payload": index.committed_payload().map_err(err)?,
-        });
-        Ok(out_string(info.to_string()))
+        #[derive(serde::Serialize)]
+        struct Info {
+            num_lines: u64,
+            positions: bool,
+            keep_marks: bool,
+            line_data: bool,
+            user_index: bool,
+            payload: Option<String>,
+        }
+        let info = Info {
+            num_lines: index.num_lines().map_err(err)? as u64,
+            positions: options.positions,
+            keep_marks: options.keep_marks,
+            line_data: index.has_line_data(),
+            user_index: index.is_user_index(),
+            payload: index.committed_payload().map_err(err)?,
+        };
+        out_value(&info)
     })
 }
 
@@ -1143,14 +1285,9 @@ pub unsafe extern "C" fn se_search(
 ) -> *mut SearchResult {
     guard(ptr::null_mut(), || {
         let index = index.as_ref().ok_or("null index")?;
-        let json: serde_json::Value =
-            serde_json::from_str(str_arg(request_json, request_len)?).map_err(err)?;
-        let result = if json.get("query").is_some() {
-            let options: SearchOptions = serde_json::from_value(json).map_err(err)?;
-            index.search_options(&options).map_err(err)?
-        } else {
-            let request: SearchRequest = serde_json::from_value(json).map_err(err)?;
-            index.search(&request).map_err(err)?
+        let result = match search_input(request_json, request_len)? {
+            SearchInput::Options(options) => index.search_options(&options).map_err(err)?,
+            SearchInput::Request(request) => index.search(&request).map_err(err)?,
         };
         Ok(Box::into_raw(Box::new(result)))
     })
@@ -1210,14 +1347,9 @@ pub unsafe extern "C" fn se_search_cancellable(
     guard(ptr::null_mut(), || {
         let index = index.as_ref().ok_or("null index")?;
         let cancel = token.as_ref().cloned();
-        let json: serde_json::Value =
-            serde_json::from_str(str_arg(request_json, request_len)?).map_err(err)?;
-        let result = if json.get("query").is_some() {
-            let options: SearchOptions = serde_json::from_value(json).map_err(err)?;
-            index.search_options_cancellable(&options, cancel).map_err(err)?
-        } else {
-            let request: SearchRequest = serde_json::from_value(json).map_err(err)?;
-            index.search_cancellable(&request, cancel).map_err(err)?
+        let result = match search_input(request_json, request_len)? {
+            SearchInput::Options(options) => index.search_options_cancellable(&options, cancel).map_err(err)?,
+            SearchInput::Request(request) => index.search_cancellable(&request, cancel).map_err(err)?,
         };
         Ok(Box::into_raw(Box::new(result)))
     })
@@ -1244,14 +1376,9 @@ pub unsafe extern "C" fn se_search_stream(
     guard(ptr::null_mut(), || {
         let index = index.as_ref().ok_or("null index")?;
         let cancel = token.as_ref().cloned();
-        let json: serde_json::Value =
-            serde_json::from_str(str_arg(request_json, request_len)?).map_err(err)?;
-        let result = if json.get("query").is_some() {
-            let options: SearchOptions = serde_json::from_value(json).map_err(err)?;
-            index.search_options_streaming(&options, cancel).map_err(err)?
-        } else {
-            let request: SearchRequest = serde_json::from_value(json).map_err(err)?;
-            index.search_streaming(&request, cancel).map_err(err)?
+        let result = match search_input(request_json, request_len)? {
+            SearchInput::Options(options) => index.search_options_streaming(&options, cancel).map_err(err)?,
+            SearchInput::Request(request) => index.search_streaming(&request, cancel).map_err(err)?,
         };
         Ok(Box::into_raw(Box::new(result)))
     })
@@ -1883,7 +2010,7 @@ pub unsafe extern "C" fn se_search_count_batch(
 pub unsafe extern "C" fn se_search_counts(search: *const SearchResult) -> *mut c_char {
     guard(ptr::null_mut(), || {
         let search = search.as_ref().ok_or("null search")?;
-        Ok(out_string(serde_json::to_string(&search.counts()).map_err(err)?))
+        Ok(out_value(&search.counts())?)
     })
 }
 
@@ -1906,7 +2033,7 @@ pub unsafe extern "C" fn se_search_counts(search: *const SearchResult) -> *mut c
 pub unsafe extern "C" fn se_search_info(search: *const SearchResult) -> *mut c_char {
     guard(ptr::null_mut(), || {
         let search = search.as_ref().ok_or("null search")?;
-        Ok(out_string(serde_json::to_string(&search.info()).map_err(err)?))
+        Ok(out_value(&search.info())?)
     })
 }
 
@@ -1925,7 +2052,7 @@ pub unsafe extern "C" fn se_search_info(search: *const SearchResult) -> *mut c_c
 pub unsafe extern "C" fn se_search_line_status(search: *const SearchResult) -> *mut c_char {
     guard(ptr::null_mut(), || {
         let search = search.as_ref().ok_or("null search")?;
-        Ok(out_string(serde_json::to_string(&search.line_regex()).map_err(err)?))
+        Ok(out_value(&search.line_regex())?)
     })
 }
 
@@ -2034,7 +2161,7 @@ pub unsafe extern "C" fn se_search_take_new_terms(search: *mut SearchResult) -> 
     guard(ptr::null_mut(), || {
         let search = search.as_mut().ok_or("null search")?;
         let terms = search.session.take_new_terms();
-        Ok(out_string(serde_json::to_string(&terms).map_err(err)?))
+        Ok(out_value(&terms)?)
     })
 }
 
@@ -2048,7 +2175,7 @@ pub unsafe extern "C" fn se_search_take_new_terms(search: *mut SearchResult) -> 
 pub unsafe extern "C" fn se_search_group_terms(search: *const SearchResult) -> *mut c_char {
     guard(ptr::null_mut(), || {
         let search = search.as_ref().ok_or("null search")?;
-        Ok(out_string(serde_json::to_string(search.session.group_terms()).map_err(err)?))
+        Ok(out_value(search.session.group_terms())?)
     })
 }
 
@@ -2092,7 +2219,7 @@ pub unsafe extern "C" fn se_vectors_open(index: *const LineIndex, path: *const u
         let index = index.as_ref().ok_or("null index")?;
         let path = str_arg(path, path_len)?;
         let info = index.open_vectors(std::path::Path::new(path)).map_err(err)?;
-        Ok(out_string(serde_json::to_string(&info).map_err(err)?))
+        Ok(out_value(&info)?)
     })
 }
 
@@ -2175,8 +2302,7 @@ unsafe fn host_rows_arg(
     struct Row {
         row: i64,
     }
-    let text = str_arg(notes_json, notes_len)?;
-    let owners: Vec<Row> = if text.trim().is_empty() { Vec::new() } else { serde_json::from_str(text).map_err(err)? };
+    let owners: Vec<Row> = in_value_or_default(notes_json, notes_len)?;
     let notes = book_notes_arg(notes_json, notes_len)?;
     let mut rows: Vec<seforim_engine::semantic::HostRow> =
         ids.iter().zip(raw).map(|(&line_id, r)| seforim_engine::semantic::HostRow { line_id, raw: r.to_vec(), notes: Vec::new() }).collect();
@@ -2224,8 +2350,7 @@ pub(crate) unsafe fn book_notes_arg(notes_json: *const u8, notes_len: usize) -> 
     fn minus_one() -> i64 {
         -1
     }
-    let text = str_arg(notes_json, notes_len)?;
-    let notes: Vec<Note> = if text.trim().is_empty() { Vec::new() } else { serde_json::from_str(text).map_err(err)? };
+    let notes: Vec<Note> = in_value_or_default(notes_json, notes_len)?;
     Ok(notes
         .into_iter()
         .map(|n| seforim_engine::semantic::BookNote { line_index: n.line_index, char_pos: n.char_pos, has_marker: n.has_marker, body: n.body })
@@ -2247,7 +2372,7 @@ pub(crate) unsafe fn book_notes_arg(notes_json: *const u8, notes_len: usize) -> 
 pub unsafe extern "C" fn se_vectors_info(index: *const LineIndex) -> *mut c_char {
     guard(ptr::null_mut(), || {
         let index = index.as_ref().ok_or("null index")?;
-        Ok(out_string(serde_json::to_string(&index.vector_info().map_err(err)?).map_err(err)?))
+        Ok(out_value(&index.vector_info().map_err(err)?)?)
     })
 }
 
@@ -2281,11 +2406,9 @@ pub unsafe extern "C" fn se_semantic_search(
     guard(ptr::null_mut(), || {
         let index = index.as_ref().ok_or("null index")?;
         let query = slice_arg(query, dims, "query")?;
-        let text = str_arg(options_json, options_len)?;
-        let options: seforim_engine::semantic::SemanticOptions =
-            if text.trim().is_empty() { Default::default() } else { serde_json::from_str(text).map_err(err)? };
+        let options: seforim_engine::semantic::SemanticOptions = in_value_or_default(options_json, options_len)?;
         let result = index.semantic_search(query, &options, token.as_ref()).map_err(err)?;
-        Ok(out_string(serde_json::to_string(&result).map_err(err)?))
+        Ok(out_value(&result)?)
     })
 }
 
@@ -2327,9 +2450,7 @@ pub unsafe extern "C" fn se_hybrid_open(
         let index = index.as_ref().ok_or("null index")?;
         let query = str_arg(query, query_len)?;
         let vector = slice_arg(vector, dims, "vector")?;
-        let text = str_arg(options_json, options_len)?;
-        let options: seforim_engine::semantic::HybridOptions =
-            if text.trim().is_empty() { Default::default() } else { serde_json::from_str(text).map_err(err)? };
+        let options: seforim_engine::semantic::HybridOptions = in_value_or_default(options_json, options_len)?;
         let session = index.hybrid_session(query, vector, options).map_err(err)?;
         Ok(Box::into_raw(Box::new(session)))
     })
@@ -2360,13 +2481,22 @@ pub unsafe extern "C" fn se_hybrid_open(
 pub unsafe extern "C" fn se_hybrid_page(session: *mut HybridSession, offset: u32, limit: u32, token: *const CancelToken) -> *mut c_char {
     guard(ptr::null_mut(), || {
         let session = session.as_mut().ok_or("null session")?;
-        let json = match session.page(offset, limit, token.as_ref()).map_err(err)? {
-            HybridStep::Page(p) => serde_json::to_string(&p).map_err(err)?,
-            HybridStep::NeedTexts(ids) => serde_json::json!({ "need_texts": ids }).to_string(),
-            HybridStep::NeedRows(ids) => serde_json::json!({ "need_rows": ids }).to_string(),
-        };
-        Ok(out_string(json))
+        match session.page(offset, limit, token.as_ref()).map_err(err)? {
+            HybridStep::Page(p) => out_value(&p),
+            HybridStep::NeedTexts(ids) => out_value(&NeedTexts { need_texts: ids }),
+            HybridStep::NeedRows(ids) => out_value(&NeedRows { need_rows: ids }),
+        }
     })
+}
+
+#[derive(serde::Serialize)]
+struct NeedTexts {
+    need_texts: Vec<u64>,
+}
+
+#[derive(serde::Serialize)]
+struct NeedRows {
+    need_rows: Vec<u64>,
 }
 
 /// One fused window of a hybrid session (`window` candidates, at most
@@ -2384,12 +2514,11 @@ pub unsafe extern "C" fn se_hybrid_page(session: *mut HybridSession, offset: u32
 pub unsafe extern "C" fn se_hybrid_window(session: *mut HybridSession, window: u32, token: *const CancelToken) -> *mut c_char {
     guard(ptr::null_mut(), || {
         let session = session.as_mut().ok_or("null session")?;
-        let json = match session.window(window, token.as_ref()).map_err(err)? {
-            HybridWindowStep::Window(w) => serde_json::to_string(&w).map_err(err)?,
-            HybridWindowStep::NeedTexts(ids) => serde_json::json!({ "need_texts": ids }).to_string(),
-            HybridWindowStep::NeedRows(ids) => serde_json::json!({ "need_rows": ids }).to_string(),
-        };
-        Ok(out_string(json))
+        match session.window(window, token.as_ref()).map_err(err)? {
+            HybridWindowStep::Window(w) => out_value(&w),
+            HybridWindowStep::NeedTexts(ids) => out_value(&NeedTexts { need_texts: ids }),
+            HybridWindowStep::NeedRows(ids) => out_value(&NeedRows { need_rows: ids }),
+        }
     })
 }
 
@@ -2492,7 +2621,7 @@ pub unsafe extern "C" fn se_oxv_info(path: *const u8, path_len: usize) -> *mut c
     guard(ptr::null_mut(), || {
         let path = str_arg(path, path_len)?;
         let file = seforim_vectors::oxv::OxvFile::open(std::path::Path::new(path)).map_err(err)?;
-        Ok(out_string(serde_json::to_string(&file.info()).map_err(err)?))
+        Ok(out_value(&file.info())?)
     })
 }
 
@@ -2519,7 +2648,7 @@ pub unsafe extern "C" fn se_oxv_verify(
         let flag = token.as_ref().map(|t| t.flag());
         let r = seforim_vectors::install::verify_segment_cancellable(std::path::Path::new(path), manifest, flag.as_deref())
             .map_err(install_err)?;
-        Ok(out_string(serde_json::to_string(&r).map_err(err)?))
+        Ok(out_value(&r)?)
     })
 }
 
@@ -2564,7 +2693,7 @@ pub unsafe extern "C" fn se_vectors_install(
         let opts = seforim_vectors::install::InstallOptions { published_sha256: published, expected_model_json: model, cancel: flag.as_deref() };
         let r = seforim_vectors::install::install_with(std::path::Path::new(dir), std::path::Path::new(segment), manifest, &opts)
             .map_err(install_err)?;
-        Ok(out_string(serde_json::to_string(&r).map_err(err)?))
+        Ok(out_value(&r)?)
     })
 }
 
@@ -2601,11 +2730,11 @@ pub unsafe extern "C" fn se_vectors_compact(
         let policy: seforim_vectors::install::compact::CompactionPolicy = if policy_json_len == 0 {
             Default::default()
         } else {
-            serde_json::from_str(str_arg(policy_json, policy_json_len)?).map_err(err)?
+            in_value(policy_json, policy_json_len)?
         };
         let flag = token.as_ref().map(|t| t.flag());
         let r = seforim_vectors::install::compact::compact(std::path::Path::new(dir), &policy, live.as_ref().map(|l| l as &dyn seforim_vectors::install::compact::LiveKeySource), flag.as_deref()).map_err(install_err)?;
-        Ok(out_string(serde_json::to_string(&r).map_err(err)?))
+        Ok(out_value(&r)?)
     })
 }
 
@@ -3246,7 +3375,7 @@ pub unsafe extern "C" fn se_user_index_create(
 ) -> *mut UserIndex {
     guard(ptr::null_mut(), || {
         // the options are parsed (and checked) exactly as se_index_create does
-        let probe = se_index_options(str_arg(options_json, options_len)?)?;
+        let probe = se_index_options(options_json, options_len)?;
         let dir = PathBuf::from(str_arg(dir, dir_len)?);
         let index = LineIndex::create_user(&dir, probe).map_err(err)?;
         Ok(Box::into_raw(Box::new(UserIndex(std::sync::Arc::new(index)))))
@@ -3361,7 +3490,7 @@ pub unsafe extern "C" fn se_writer_put_document(writer: *mut LineWriter, json: *
         fn store_by_default() -> bool {
             true
         }
-        let d: Doc = serde_json::from_str(str_arg(json, json_len)?).map_err(|e| format!("invalid document: {e}"))?;
+        let d: Doc = in_value(json, json_len).map_err(|e| format!("invalid document: {e}"))?;
         let w = writer.as_mut().ok_or("null writer")?;
         Ok(w.put_document_opts(&d.path, &d.stamp, &d.lines, d.store_text).map_err(err)? as i64)
     })
@@ -3375,7 +3504,7 @@ pub unsafe extern "C" fn se_writer_put_document(writer: *mut LineWriter, json: *
 #[no_mangle]
 pub unsafe extern "C" fn se_writer_delete_documents(writer: *mut LineWriter, keys_json: *const u8, keys_len: usize) -> i64 {
     guard(-1, || {
-        let keys: Vec<String> = serde_json::from_str(str_arg(keys_json, keys_len)?).map_err(|e| format!("invalid keys: {e}"))?;
+        let keys: Vec<String> = in_value(keys_json, keys_len).map_err(|e| format!("invalid keys: {e}"))?;
         let w = writer.as_mut().ok_or("null writer")?;
         Ok(w.delete_documents(&keys).map_err(err)? as i64)
     })
@@ -3391,7 +3520,7 @@ pub unsafe extern "C" fn se_writer_delete_documents(writer: *mut LineWriter, key
 pub unsafe extern "C" fn se_index_documents(index: *const LineIndex) -> *mut c_char {
     guard(ptr::null_mut(), || {
         let index = index.as_ref().ok_or("null index")?;
-        Ok(out_string(serde_json::to_string(&index.documents().map_err(err)?).map_err(err)?))
+        Ok(out_value(&index.documents().map_err(err)?)?)
     })
 }
 
@@ -3406,7 +3535,7 @@ pub unsafe extern "C" fn se_index_line_sources(index: *const LineIndex, ids: *co
     guard(ptr::null_mut(), || {
         let index = index.as_ref().ok_or("null index")?;
         let ids = if count == 0 { &[][..] } else { std::slice::from_raw_parts(ids, count) };
-        Ok(out_string(serde_json::to_string(&index.line_sources(ids).map_err(err)?).map_err(err)?))
+        Ok(out_value(&index.line_sources(ids).map_err(err)?)?)
     })
 }
 
@@ -3424,7 +3553,7 @@ pub unsafe extern "C" fn se_index_line_hashes(index: *const LineIndex, ids: *con
         let ids = if count == 0 { &[][..] } else { std::slice::from_raw_parts(ids, count) };
         // i64 bit-cast: a JSON number past 2^63 does not decode as an integer in Dart
         let hashes: Vec<i64> = index.line_hashes(ids).map_err(err)?.into_iter().map(|h| h as i64).collect();
-        Ok(out_string(serde_json::to_string(&hashes).map_err(err)?))
+        Ok(out_value(&hashes)?)
     })
 }
 
@@ -3441,6 +3570,6 @@ pub unsafe extern "C" fn se_index_line_texts(index: *const LineIndex, ids: *cons
     guard(ptr::null_mut(), || {
         let index = index.as_ref().ok_or("null index")?;
         let ids = if count == 0 { &[][..] } else { std::slice::from_raw_parts(ids, count) };
-        Ok(out_string(serde_json::to_string(&index.line_texts(ids).map_err(err)?).map_err(err)?))
+        Ok(out_value(&index.line_texts(ids).map_err(err)?)?)
     })
 }

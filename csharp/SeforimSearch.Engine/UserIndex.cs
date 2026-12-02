@@ -87,7 +87,7 @@ namespace SeforimSearch.Engine
         {
             NativeAbi.EnsureLoaded();
             byte[] dir = Interop.ToUtf8(directory);
-            byte[] opts = Interop.ToUtf8((options ?? new IndexOptions()).ToJson());
+            byte[] opts = (options ?? new IndexOptions()).ToWire();
             fixed (byte* d = dir)
             fixed (byte* o = opts)
                 return new SeforimUserIndex(Interop.Check(
@@ -172,7 +172,7 @@ namespace SeforimSearch.Engine
         /// <summary>The documents of this user index and of the user indexes attached to it, by book id.</summary>
         public IReadOnlyList<UserDocumentInfo> Documents()
         {
-            var list = (List<object?>)Json.Parse(Interop.TakeString(NativeMethods.se_index_documents(_handle)), true)!;
+            var list = (List<object?>)Wire.Take(NativeMethods.se_index_documents(_handle), true)!;
             var result = new List<UserDocumentInfo>(list.Count);
             foreach (var o in list)
             {
@@ -194,9 +194,9 @@ namespace SeforimSearch.Engine
         public IReadOnlyList<UserLineSource?> LineSources(IReadOnlyList<long> lineIds)
         {
             var ids = ToIds(lineIds);
-            string json;
-            fixed (ulong* p = ids) json = Interop.TakeString(NativeMethods.se_index_line_sources(_handle, p, (UIntPtr)lineIds.Count));
-            var list = (List<object?>)Json.Parse(json)!;
+            IntPtr raw;
+            fixed (ulong* p = ids) raw = NativeMethods.se_index_line_sources(_handle, p, (UIntPtr)lineIds.Count);
+            var list = (List<object?>)Wire.Take(raw)!;
             var result = new List<UserLineSource?>(list.Count);
             foreach (var o in list)
             {
@@ -219,9 +219,9 @@ namespace SeforimSearch.Engine
         public IReadOnlyList<string?> LineTexts(IReadOnlyList<long> lineIds)
         {
             var ids = ToIds(lineIds);
-            string json;
-            fixed (ulong* p = ids) json = Interop.TakeString(NativeMethods.se_index_line_texts(_handle, p, (UIntPtr)lineIds.Count));
-            var list = (List<object?>)Json.Parse(json)!;
+            IntPtr raw;
+            fixed (ulong* p = ids) raw = NativeMethods.se_index_line_texts(_handle, p, (UIntPtr)lineIds.Count);
+            var list = (List<object?>)Wire.Take(raw)!;
             var result = new List<string?>(list.Count);
             foreach (var o in list) result.Add(o as string);
             return result;
@@ -245,25 +245,17 @@ namespace SeforimSearch.Engine
         /// the file by locator when the search needs it). Returns the internal book id.</summary>
         public long PutDocument(string path, string stamp, IReadOnlyList<UserDocumentLine> lines, bool storeText = true)
         {
-            var inv = CultureInfo.InvariantCulture;
-            var sb = new StringBuilder("{\"path\":");
-            Json.WriteString(sb, path);
-            sb.Append(",\"stamp\":");
-            Json.WriteString(sb, stamp ?? "");
-            sb.Append(",\"store_text\":").Append(storeText ? "true" : "false").Append(",\"lines\":[");
+            var w = new WireWriter();
+            w.BeginObject().Field("path", path).Field("stamp", stamp ?? "").Field("store_text", storeText).Name("lines").BeginArray();
             for (int i = 0; i < lines.Count; i++)
             {
-                if (i > 0) sb.Append(',');
                 var l = lines[i];
-                sb.Append("{\"text\":");
-                Json.WriteString(sb, l.Text ?? "");
-                sb.Append(",\"locator\":").Append(l.Locator.ToString(inv));
-                if (l.SectionId.HasValue) sb.Append(",\"section_id\":").Append(l.SectionId.Value.ToString(inv));
-                if (l.NoCross) sb.Append(",\"no_cross\":true");
-                sb.Append('}');
+                w.BeginObject().Field("text", l.Text ?? "").Field("locator", l.Locator);
+                if (l.SectionId.HasValue) w.Field("section_id", l.SectionId.Value);
+                if (l.NoCross) w.Field("no_cross", true);
+                w.End();
             }
-            sb.Append("]}");
-            byte[] json = Interop.ToUtf8(sb.ToString());
+            byte[] json = w.End().End().ToBytes();
             fixed (byte* j = json)
             {
                 long r = NativeMethods.se_writer_put_document(_handle, j, (UIntPtr)json.Length);
@@ -276,16 +268,9 @@ namespace SeforimSearch.Engine
         /// indexed. Visible after <see cref="Commit"/>.</summary>
         public int DeleteDocuments(IEnumerable<string> paths)
         {
-            var sb = new StringBuilder("[");
-            bool first = true;
-            foreach (var p in paths)
-            {
-                if (!first) sb.Append(',');
-                first = false;
-                Json.WriteString(sb, p);
-            }
-            sb.Append(']');
-            byte[] json = Interop.ToUtf8(sb.ToString());
+            var w = new WireWriter().BeginArray();
+            foreach (var p in paths) w.String(p);
+            byte[] json = w.End().ToBytes();
             fixed (byte* j = json)
             {
                 long r = NativeMethods.se_writer_delete_documents(_handle, j, (UIntPtr)json.Length);

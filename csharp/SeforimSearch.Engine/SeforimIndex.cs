@@ -46,7 +46,7 @@ namespace SeforimSearch.Engine
         {
             NativeAbi.EnsureLoaded();
             byte[] dir = Interop.ToUtf8(directory);
-            byte[] opts = Interop.ToUtf8((options ?? new IndexOptions()).ToJson());
+            byte[] opts = (options ?? new IndexOptions()).ToWire();
             fixed (byte* d = dir)
             fixed (byte* o = opts)
                 return new SeforimIndex(Interop.Check(
@@ -93,7 +93,7 @@ namespace SeforimSearch.Engine
         /// <summary>Line count, build options and the last committed payload.</summary>
         public IndexInfo GetInfo()
         {
-            var obj = (Dictionary<string, object?>)Json.Parse(Interop.TakeString(NativeMethods.se_index_info(_handle)))!;
+            var obj = (Dictionary<string, object?>)Wire.Take(NativeMethods.se_index_info(_handle))!;
             return new IndexInfo
             {
                 NumLines = (long)(double)obj["num_lines"]!,
@@ -260,7 +260,7 @@ namespace SeforimSearch.Engine
         /// snippet session for locating their snippets.</summary>
         public SearchSession Search(SearchRequest request)
         {
-            byte[] json = Interop.ToUtf8(request.ToJson());
+            byte[] json = request.ToWire();
             fixed (byte* j = json)
                 return new SearchSession(Interop.Check(NativeMethods.se_search(_handle, j, (UIntPtr)json.Length)),
                                          request.ContextWords);
@@ -271,7 +271,7 @@ namespace SeforimSearch.Engine
         /// with its options.</summary>
         public SearchSession Search(SearchOptions options)
         {
-            byte[] json = Interop.ToUtf8(options.ToJson());
+            byte[] json = options.ToWire();
             fixed (byte* j = json)
                 return new SearchSession(Interop.Check(NativeMethods.se_search(_handle, j, (UIntPtr)json.Length)),
                                          options.ContextWords);
@@ -293,7 +293,7 @@ namespace SeforimSearch.Engine
             var registration = ct.Register(s => NativeMethods.se_cancel_token_cancel(((CancelTokenHandle)s!).DangerousGetHandle()), token);
             try
             {
-                byte[] json = Interop.ToUtf8(options.ToJson());
+                byte[] json = options.ToWire();
                 fixed (byte* j = json)
                     return new SearchSession(
                         Interop.Check(NativeMethods.se_search_cancellable(_handle, j, (UIntPtr)json.Length, token)),
@@ -328,7 +328,7 @@ namespace SeforimSearch.Engine
             SearchSession? session = null;
             try
             {
-                byte[] json = Interop.ToUtf8(options.ToJson());
+                byte[] json = options.ToWire();
                 fixed (byte* j = json)
                     session = new SearchSession(
                         Interop.Check(NativeMethods.se_search_stream(_handle, j, (UIntPtr)json.Length, token)),

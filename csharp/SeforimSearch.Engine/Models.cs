@@ -29,9 +29,8 @@ namespace SeforimSearch.Engine
         /// mark-stripped index's.</summary>
         public bool KeepMarks { get; set; }
 
-        internal string ToJson() =>
-            "{\"positions\":" + (Positions ? "true" : "false") +
-            ",\"keep_marks\":" + (KeepMarks ? "true" : "false") + "}";
+        internal byte[] ToWire() =>
+            new WireWriter().BeginObject().Field("positions", Positions).Field("keep_marks", KeepMarks).End().ToBytes();
     }
 
     /// <summary>The state of an open index.</summary>
@@ -144,24 +143,16 @@ namespace SeforimSearch.Engine
         /// Null = no cap (Otzaria's full set).</summary>
         public int? GrammarPrefixMaxLetters { get; set; }
 
-        internal void WriteJson(StringBuilder sb)
+        internal void Write(WireWriter w)
         {
-            sb.Append('{');
-            bool first = true;
+            w.BeginObject();
             void Flag(string name, bool value)
             {
-                if (!value) return;
-                if (!first) sb.Append(',');
-                first = false;
-                sb.Append('"').Append(name).Append("\":true");
+                if (value) w.Field(name, true);
             }
             void Limit(string name, int? value)
             {
-                if (!value.HasValue) return;
-                if (!first) sb.Append(',');
-                first = false;
-                sb.Append('"').Append(name).Append("\":")
-                  .Append(Math.Max(0, value.Value).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                if (value.HasValue) w.Field(name, Math.Max(0, value.Value));
             }
             Limit("prefix_max_letters", PrefixMaxLetters);
             Limit("suffix_max_letters", SuffixMaxLetters);
@@ -178,28 +169,18 @@ namespace SeforimSearch.Engine
             Flag("ignore_quotes", IgnoreQuotes);
             Flag("exact_quotes", ExactQuotes);
             Flag("spelling_errors", SpellingErrors);
-            if (TypoMode == TypoMode.FullEdit1)
-            {
-                if (!first) sb.Append(',');
-                first = false;
-                sb.Append("\"typo_mode\":\"full_edit1\"");
-            }
-            if (KtivRules == KtivRules.FtsLib)
-            {
-                if (!first) sb.Append(',');
-                first = false;
-                sb.Append("\"ktiv_rules\":\"ftslib\"");
-            }
+            if (TypoMode == TypoMode.FullEdit1) w.Field("typo_mode", "full_edit1");
+            if (KtivRules == KtivRules.FtsLib) w.Field("ktiv_rules", "ftslib");
             Flag("match_nikud", MatchNikud);
             Flag("match_teamim", MatchTeamim);
-            sb.Append('}');
+            w.End();
         }
     }
 
     /// <summary>One AND slot of a query.</summary>
     public abstract class QueryGroup
     {
-        internal abstract void WriteJson(StringBuilder sb);
+        internal abstract void Write(WireWriter w);
 
         /// <summary>A word with walk options.</summary>
         public static QueryGroup Word(string word, WalkOptions? options = null) => new WordGroup(word, options ?? new WalkOptions());
@@ -222,13 +203,10 @@ namespace SeforimSearch.Engine
             {
                 _word = word; _prefixes = prefixes; _suffixes = suffixes; _ignoreQuotes = ignoreQuotes;
             }
-            internal override void WriteJson(StringBuilder sb)
+            internal override void Write(WireWriter w)
             {
-                sb.Append("{\"kind\":\"grammar\",\"word\":");
-                Json.WriteString(sb, _word);
-                sb.Append(",\"prefixes\":").Append(_prefixes ? "true" : "false")
-                  .Append(",\"suffixes\":").Append(_suffixes ? "true" : "false")
-                  .Append(",\"ignore_quotes\":").Append(_ignoreQuotes ? "true" : "false").Append('}');
+                w.BeginObject().Field("kind", "grammar").Field("word", _word)
+                    .Field("prefixes", _prefixes).Field("suffixes", _suffixes).Field("ignore_quotes", _ignoreQuotes).End();
             }
         }
 
@@ -252,13 +230,10 @@ namespace SeforimSearch.Engine
             {
                 _word = word; _distance = distance; _ignoreQuotes = ignoreQuotes;
             }
-            internal override void WriteJson(StringBuilder sb)
+            internal override void Write(WireWriter w)
             {
-                sb.Append("{\"kind\":\"fuzzy\",\"word\":");
-                Json.WriteString(sb, _word);
-                sb.Append(",\"distance\":").Append(Math.Max(1, Math.Min(3, _distance)).ToString(System.Globalization.CultureInfo.InvariantCulture));
-                sb.Append(",\"ignore_quotes\":").Append(_ignoreQuotes ? "true" : "false");
-                sb.Append('}');
+                w.BeginObject().Field("kind", "fuzzy").Field("word", _word)
+                    .Field("distance", Math.Max(1, Math.Min(3, _distance))).Field("ignore_quotes", _ignoreQuotes).End();
             }
         }
 
@@ -267,13 +242,11 @@ namespace SeforimSearch.Engine
             private readonly string _word;
             private readonly WalkOptions _options;
             public WordGroup(string word, WalkOptions options) { _word = word; _options = options; }
-            internal override void WriteJson(StringBuilder sb)
+            internal override void Write(WireWriter w)
             {
-                sb.Append("{\"kind\":\"word\",\"word\":");
-                Json.WriteString(sb, _word);
-                sb.Append(",\"options\":");
-                _options.WriteJson(sb);
-                sb.Append('}');
+                w.BeginObject().Field("kind", "word").Field("word", _word).Name("options");
+                _options.Write(w);
+                w.End();
             }
         }
 
@@ -282,11 +255,9 @@ namespace SeforimSearch.Engine
             private readonly string _pattern;
             private readonly bool _ignoreQuotes;
             public WildcardGroup(string pattern, bool ignoreQuotes) { _pattern = pattern; _ignoreQuotes = ignoreQuotes; }
-            internal override void WriteJson(StringBuilder sb)
+            internal override void Write(WireWriter w)
             {
-                sb.Append("{\"kind\":\"wildcard\",\"pattern\":");
-                Json.WriteString(sb, _pattern);
-                sb.Append(",\"ignore_quotes\":").Append(_ignoreQuotes ? "true" : "false").Append('}');
+                w.BeginObject().Field("kind", "wildcard").Field("pattern", _pattern).Field("ignore_quotes", _ignoreQuotes).End();
             }
         }
 
@@ -294,15 +265,11 @@ namespace SeforimSearch.Engine
         {
             private readonly QueryGroup[] _alternatives;
             public AnyGroup(QueryGroup[] alternatives) { _alternatives = alternatives; }
-            internal override void WriteJson(StringBuilder sb)
+            internal override void Write(WireWriter w)
             {
-                sb.Append("{\"kind\":\"any\",\"alternatives\":[");
-                for (int i = 0; i < _alternatives.Length; i++)
-                {
-                    if (i > 0) sb.Append(',');
-                    _alternatives[i].WriteJson(sb);
-                }
-                sb.Append("]}");
+                w.BeginObject().Field("kind", "any").Name("alternatives").BeginArray();
+                foreach (var a in _alternatives) a.Write(w);
+                w.End().End();
             }
         }
     }
@@ -327,12 +294,11 @@ namespace SeforimSearch.Engine
         public static WordMatch MostWords() => new WordMatch("most_words", 0);
         public static WordMatch AtLeast(int count) => new WordMatch("at_least", count < 0 ? 0 : count);
 
-        internal void WriteJson(StringBuilder sb)
+        internal void Write(WireWriter w)
         {
-            sb.Append("{\"mode\":\"").Append(_mode).Append('"');
-            if (_mode == "at_least")
-                sb.Append(",\"count\":").Append(_count.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            sb.Append('}');
+            w.BeginObject().Field("mode", _mode);
+            if (_mode == "at_least") w.Field("count", _count);
+            w.End();
         }
     }
 
@@ -358,21 +324,16 @@ namespace SeforimSearch.Engine
         /// (k - 1) * (distance + 1) positions for k groups.</summary>
         public static Proximity AnyOrder(int distance) => new Proximity(null, distance);
 
-        internal void WriteJson(StringBuilder sb)
+        internal void Write(WireWriter w)
         {
-            var inv = System.Globalization.CultureInfo.InvariantCulture;
             if (_gaps == null)
             {
-                sb.Append("{\"mode\":\"any_order\",\"distance\":").Append(Math.Max(0, _distance).ToString(inv)).Append('}');
+                w.BeginObject().Field("mode", "any_order").Field("distance", Math.Max(0, _distance)).End();
                 return;
             }
-            sb.Append("{\"mode\":\"ordered\",\"gaps\":[");
-            for (int i = 0; i < _gaps.Count; i++)
-            {
-                if (i > 0) sb.Append(',');
-                sb.Append(Math.Max(0, _gaps[i]).ToString(inv));
-            }
-            sb.Append("]}");
+            w.BeginObject().Field("mode", "ordered").Name("gaps").BeginArray();
+            foreach (int g in _gaps) w.Long(Math.Max(0, g));
+            w.End().End();
         }
     }
 
@@ -422,73 +383,46 @@ namespace SeforimSearch.Engine
         /// back (empty list = no hits). Null = every book.</summary>
         public List<long>? Books { get; set; }
 
-        internal string ToJson()
+        internal byte[] ToWire()
         {
-            var sb = new StringBuilder();
-            sb.Append("{\"groups\":[");
-            for (int i = 0; i < Groups.Count; i++)
-            {
-                if (i > 0) sb.Append(',');
-                Groups[i].WriteJson(sb);
-            }
-            sb.Append("],\"max_word_distance\":");
-            sb.Append(MaxWordDistance.HasValue ? MaxWordDistance.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) : "null");
-            sb.Append(",\"require_ordered\":").Append(RequireOrdered ? "true" : "false");
-            sb.Append(",\"context_words\":").Append(ContextWords.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            var w = new WireWriter();
+            w.BeginObject().Name("groups").BeginArray();
+            foreach (var g in Groups) g.Write(w);
+            w.End().Name("max_word_distance");
+            if (MaxWordDistance.HasValue) w.Long(MaxWordDistance.Value); else w.Null();
+            w.Field("require_ordered", RequireOrdered);
+            w.Field("context_words", ContextWords);
             if (Gaps != null)
             {
-                sb.Append(",\"gaps\":[");
-                for (int i = 0; i < Gaps.Count; i++)
-                {
-                    if (i > 0) sb.Append(',');
-                    sb.Append(Math.Max(0, Gaps[i]).ToString(System.Globalization.CultureInfo.InvariantCulture));
-                }
-                sb.Append(']');
+                w.Name("gaps").BeginArray();
+                foreach (int g in Gaps) w.Long(Math.Max(0, g));
+                w.End();
             }
-            if (MinGroups.HasValue)
-                sb.Append(",\"min_groups\":").Append(MinGroups.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            if (Proximity != null)
-            {
-                sb.Append(",\"proximity\":");
-                Proximity.WriteJson(sb);
-            }
-            WritePhrases(sb, PhraseAlternatives);
+            if (MinGroups.HasValue) w.Field("min_groups", MinGroups.Value);
+            if (Proximity != null) { w.Name("proximity"); Proximity.Write(w); }
+            WritePhrases(w, PhraseAlternatives);
             if (Books != null)
             {
-                sb.Append(",\"books\":[");
-                for (int i = 0; i < Books.Count; i++)
-                {
-                    if (i > 0) sb.Append(',');
-                    sb.Append(Books[i].ToString(System.Globalization.CultureInfo.InvariantCulture));
-                }
-                sb.Append(']');
+                w.Name("books").BeginArray();
+                foreach (long b in Books) w.Long(b);
+                w.End();
             }
-            if (Exclude != null)
-            {
-                sb.Append(",\"exclude\":");
-                Exclude.WriteJson(sb);
-            }
-            sb.Append('}');
-            return sb.ToString();
+            if (Exclude != null) { w.Name("exclude"); Exclude.Write(w); }
+            return w.End().ToBytes();
         }
 
-        /// <summary>Writes ",\"phrase_alternatives\":[[group, ...], ...]" when there are any.</summary>
-        internal static void WritePhrases(StringBuilder sb, List<List<QueryGroup>> phrases)
+        /// <summary>Writes the field phrase_alternatives: [[group, ...], ...] when there are any.</summary>
+        internal static void WritePhrases(WireWriter w, List<List<QueryGroup>> phrases)
         {
             if (phrases.Count == 0) return;
-            sb.Append(",\"phrase_alternatives\":[");
-            for (int p = 0; p < phrases.Count; p++)
+            w.Name("phrase_alternatives").BeginArray();
+            foreach (var phrase in phrases)
             {
-                if (p > 0) sb.Append(',');
-                sb.Append('[');
-                for (int i = 0; i < phrases[p].Count; i++)
-                {
-                    if (i > 0) sb.Append(',');
-                    phrases[p][i].WriteJson(sb);
-                }
-                sb.Append(']');
+                w.BeginArray();
+                foreach (var g in phrase) g.Write(w);
+                w.End();
             }
-            sb.Append(']');
+            w.End();
         }
     }
 
@@ -523,34 +457,22 @@ namespace SeforimSearch.Engine
         /// words. A line carrying one is dropped.</summary>
         public List<List<QueryGroup>> PhraseAlternatives { get; } = new List<List<QueryGroup>>();
 
-        internal void WriteJson(StringBuilder sb)
+        internal void Write(WireWriter w)
         {
-            sb.Append("{\"groups\":[");
-            for (int i = 0; i < Groups.Count; i++)
-            {
-                if (i > 0) sb.Append(',');
-                Groups[i].WriteJson(sb);
-            }
-            sb.Append("],\"max_word_distance\":");
-            sb.Append(MaxWordDistance.HasValue ? MaxWordDistance.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) : "null");
-            sb.Append(",\"require_ordered\":").Append(RequireOrdered ? "true" : "false");
+            w.BeginObject().Name("groups").BeginArray();
+            foreach (var g in Groups) g.Write(w);
+            w.End().Name("max_word_distance");
+            if (MaxWordDistance.HasValue) w.Long(MaxWordDistance.Value); else w.Null();
+            w.Field("require_ordered", RequireOrdered);
             if (Gaps != null)
             {
-                sb.Append(",\"gaps\":[");
-                for (int i = 0; i < Gaps.Count; i++)
-                {
-                    if (i > 0) sb.Append(',');
-                    sb.Append(Math.Max(0, Gaps[i]).ToString(System.Globalization.CultureInfo.InvariantCulture));
-                }
-                sb.Append(']');
+                w.Name("gaps").BeginArray();
+                foreach (int g in Gaps) w.Long(Math.Max(0, g));
+                w.End();
             }
-            if (Proximity != null)
-            {
-                sb.Append(",\"proximity\":");
-                Proximity.WriteJson(sb);
-            }
-            SearchRequest.WritePhrases(sb, PhraseAlternatives);
-            sb.Append('}');
+            if (Proximity != null) { w.Name("proximity"); Proximity.Write(w); }
+            SearchRequest.WritePhrases(w, PhraseAlternatives);
+            w.End();
         }
     }
 
@@ -710,124 +632,102 @@ namespace SeforimSearch.Engine
         /// <summary>With <see cref="ProximityBaseDistance"/>: Otzaria's any order.</summary>
         public bool ProximityBaseAnyOrder { get; set; }
 
-        internal string ToJson()
+        internal byte[] ToWire()
         {
-            var inv = System.Globalization.CultureInfo.InvariantCulture;
-            var sb = new StringBuilder("{\"query\":");
-            Json.WriteString(sb, Query ?? "");
-            if (AfterPosition.HasValue) sb.Append(",\"after_position\":").Append(AfterPosition.Value.ToString(inv));
-            if (ResumeStamp != null) { sb.Append(",\"resume_stamp\":"); Json.WriteString(sb, ResumeStamp); }
+            var w = new WireWriter();
+            w.BeginObject().Field("query", Query ?? "");
+            if (AfterPosition.HasValue) w.Field("after_position", AfterPosition.Value);
+            if (ResumeStamp != null) w.Field("resume_stamp", ResumeStamp);
             if (MaxExpandedTerms.HasValue)
             {
                 if (MaxExpandedTerms.Value < 0) throw new ArgumentOutOfRangeException(nameof(MaxExpandedTerms));
-                sb.Append(",\"max_expanded_terms\":").Append(MaxExpandedTerms.Value.ToString(inv));
+                w.Field("max_expanded_terms", MaxExpandedTerms.Value);
             }
-            if (LexicalFuzzy) sb.Append(",\"lexical_fuzzy\":true");
+            if (LexicalFuzzy) w.Field("lexical_fuzzy", true);
             if (ProximityBaseDistance.HasValue)
             {
                 if (ProximityBaseDistance.Value < 0) throw new ArgumentOutOfRangeException(nameof(ProximityBaseDistance));
-                sb.Append(",\"proximity_base\":{\"distance\":").Append(ProximityBaseDistance.Value.ToString(inv))
-                    .Append(",\"any_order\":").Append(ProximityBaseAnyOrder ? "true" : "false").Append('}');
+                w.Name("proximity_base").BeginObject().Field("distance", ProximityBaseDistance.Value)
+                    .Field("any_order", ProximityBaseAnyOrder).End();
             }
-            if (Sources != UserSources.All) sb.Append(",\"sources\":\"").Append(Sources == UserSources.Library ? "library" : "user").Append('"');
+            if (Sources != UserSources.All) w.Field("sources", Sources == UserSources.Library ? "library" : "user");
             if (PathPrefixes != null)
             {
-                sb.Append(",\"path_prefixes\":[");
-                for (int i = 0; i < PathPrefixes.Count; i++)
-                {
-                    if (i > 0) sb.Append(',');
-                    Json.WriteString(sb, PathPrefixes[i] ?? "");
-                }
-                sb.Append(']');
+                w.Name("path_prefixes").BeginArray();
+                foreach (var prefix in PathPrefixes) w.String(prefix ?? "");
+                w.End();
             }
-            if (WithScores) sb.Append(",\"with_scores\":true");
-            if (CrossLine) sb.Append(",\"cross_line\":true");
-            if (WordWindows) sb.Append(",\"word_windows\":true");
-            if (SameSection) sb.Append(",\"same_section\":true");
-            WordFields(sb, GrammarPrefixes, GrammarSuffixes, AramaicPrefixes, AramaicSuffixes, KtivMaleHaser,
+            if (WithScores) w.Field("with_scores", true);
+            if (CrossLine) w.Field("cross_line", true);
+            if (WordWindows) w.Field("word_windows", true);
+            if (SameSection) w.Field("same_section", true);
+            WordFields(w, GrammarPrefixes, GrammarSuffixes, AramaicPrefixes, AramaicSuffixes, KtivMaleHaser,
                 PartOfWord, AdvancedPrefixes, AdvancedSuffixes, IgnoreQuotes, ExactQuotes, SpellingErrors,
                 MatchNikud, MatchTeamim, TypoMode, PrefixMaxLetters, SuffixMaxLetters, PartOfWordMaxLetters,
                 GrammarPrefixMaxLetters, KtivRules);
-            WriteWords(sb, Words);
-            if (MaxWordDistance.HasValue) sb.Append(",\"max_word_distance\":").Append(MaxWordDistance.Value.ToString(inv));
-            if (RequireOrdered) sb.Append(",\"require_ordered\":true");
-            if (MinGroups.HasValue) sb.Append(",\"min_groups\":").Append(MinGroups.Value.ToString(inv));
-            if (WordMatch != null) { sb.Append(",\"word_match\":"); WordMatch.WriteJson(sb); }
-            sb.Append(",\"context_words\":").Append(ContextWords.ToString(inv));
-            if (Proximity != null) { sb.Append(",\"proximity\":"); Proximity.WriteJson(sb); }
-            if (Exclude != null) { sb.Append(",\"exclude\":"); Exclude.WriteJson(sb); }
+            WriteWords(w, Words);
+            if (MaxWordDistance.HasValue) w.Field("max_word_distance", MaxWordDistance.Value);
+            if (RequireOrdered) w.Field("require_ordered", true);
+            if (MinGroups.HasValue) w.Field("min_groups", MinGroups.Value);
+            if (WordMatch != null) { w.Name("word_match"); WordMatch.Write(w); }
+            w.Field("context_words", ContextWords);
+            if (Proximity != null) { w.Name("proximity"); Proximity.Write(w); }
+            if (Exclude != null) { w.Name("exclude"); Exclude.Write(w); }
             if (Books != null)
             {
-                sb.Append(",\"books\":[");
-                for (int i = 0; i < Books.Count; i++)
-                {
-                    if (i > 0) sb.Append(',');
-                    sb.Append(Books[i].ToString(inv));
-                }
-                sb.Append(']');
+                w.Name("books").BeginArray();
+                foreach (long b in Books) w.Long(b);
+                w.End();
             }
             if (PositionRanges != null)
             {
-                sb.Append(",\"position_ranges\":[");
-                for (int i = 0; i < PositionRanges.Count; i++)
+                w.Name("position_ranges").BeginArray();
+                foreach (var r in PositionRanges)
                 {
-                    if (i > 0) sb.Append(',');
-                    if (PositionRanges[i].First < 0 || PositionRanges[i].Last < 0)
-                        throw new ArgumentOutOfRangeException(nameof(PositionRanges));
-                    sb.Append('[').Append(PositionRanges[i].First.ToString(inv)).Append(',')
-                      .Append(PositionRanges[i].Last.ToString(inv)).Append(']');
+                    if (r.First < 0 || r.Last < 0) throw new ArgumentOutOfRangeException(nameof(PositionRanges));
+                    w.BeginArray().Long(r.First).Long(r.Last).End();
                 }
-                sb.Append(']');
+                w.End();
             }
-            if (DeclineOverCap) sb.Append(",\"decline_over_cap\":true");
-            if (Substring) sb.Append(",\"substring\":true");
+            if (DeclineOverCap) w.Field("decline_over_cap", true);
+            if (Substring) w.Field("substring", true);
             if (PhraseAlternatives.Count > 0)
             {
-                sb.Append(",\"phrase_alternatives\":[");
-                for (int i = 0; i < PhraseAlternatives.Count; i++)
-                {
-                    if (i > 0) sb.Append(',');
-                    PhraseAlternatives[i].WriteJson(sb);
-                }
-                sb.Append(']');
+                w.Name("phrase_alternatives").BeginArray();
+                foreach (var phrase in PhraseAlternatives) phrase.Write(w);
+                w.End();
             }
-            sb.Append('}');
-            return sb.ToString();
+            return w.End().ToBytes();
         }
 
-        /// <summary>Writes ",\"words\":{\"i\":{...}, ...}" when there are any.</summary>
-        internal static void WriteWords(StringBuilder sb, Dictionary<int, WordOptions> words)
+        /// <summary>Writes the field words: {i: {...}, ...} when there are any (integer keys).</summary>
+        internal static void WriteWords(WireWriter w, Dictionary<int, WordOptions> words)
         {
             if (words.Count == 0) return;
-            var inv = System.Globalization.CultureInfo.InvariantCulture;
-            sb.Append(",\"words\":{");
-            bool first = true;
+            w.Name("words").BeginObject();
             foreach (var kv in words)
             {
-                if (!first) sb.Append(',');
-                first = false;
-                sb.Append('"').Append(kv.Key.ToString(inv)).Append("\":");
-                kv.Value.WriteJson(sb);
+                w.IntName(kv.Key);
+                kv.Value.Write(w);
             }
-            sb.Append('}');
+            w.End();
         }
 
         /// <summary>Writes the word-option fields (",name":value), skipping nulls.</summary>
-        internal static void WordFields(StringBuilder sb, bool? grammarPrefixes, bool? grammarSuffixes,
+        internal static void WordFields(WireWriter w, bool? grammarPrefixes, bool? grammarSuffixes,
             bool? aramaicPrefixes, bool? aramaicSuffixes, bool? ktivMaleHaser, bool? partOfWord,
             bool? advancedPrefixes, bool? advancedSuffixes, bool? ignoreQuotes, bool? exactQuotes,
             bool? spellingErrors, bool? matchNikud, bool? matchTeamim, TypoMode? typoMode,
             int? prefixMaxLetters, int? suffixMaxLetters, int? partOfWordMaxLetters, int? grammarPrefixMaxLetters,
             KtivRules? ktivRules = null)
         {
-            var inv = System.Globalization.CultureInfo.InvariantCulture;
             void Flag(string name, bool? v)
             {
-                if (v.HasValue) sb.Append(",\"").Append(name).Append("\":").Append(v.Value ? "true" : "false");
+                if (v.HasValue) w.Field(name, v.Value);
             }
             void Limit(string name, int? v)
             {
-                if (v.HasValue) sb.Append(",\"").Append(name).Append("\":").Append(Math.Max(0, v.Value).ToString(inv));
+                if (v.HasValue) w.Field(name, Math.Max(0, v.Value));
             }
             Flag("grammar_prefixes", grammarPrefixes);
             Flag("grammar_suffixes", grammarSuffixes);
@@ -843,13 +743,13 @@ namespace SeforimSearch.Engine
             Flag("match_nikud", matchNikud);
             Flag("match_teamim", matchTeamim);
             if (typoMode.HasValue)
-                sb.Append(",\"typo_mode\":").Append(typoMode.Value == TypoMode.FullEdit1 ? "\"full_edit1\"" : "\"otzaria\"");
+                w.Field("typo_mode", typoMode.Value == TypoMode.FullEdit1 ? "full_edit1" : "otzaria");
             Limit("prefix_max_letters", prefixMaxLetters);
             Limit("suffix_max_letters", suffixMaxLetters);
             Limit("part_of_word_max_letters", partOfWordMaxLetters);
             Limit("grammar_prefix_max_letters", grammarPrefixMaxLetters);
             if (ktivRules.HasValue)
-                sb.Append(",\"ktiv_rules\":").Append(ktivRules.Value == KtivRules.FtsLib ? "\"ftslib\"" : "\"otzaria\"");
+                w.Field("ktiv_rules", ktivRules.Value == KtivRules.FtsLib ? "ftslib" : "otzaria");
         }
     }
 
@@ -898,60 +798,36 @@ namespace SeforimSearch.Engine
         /// form). Null: the word as typed.</summary>
         public int? FuzzyDistance { get; set; }
 
-        internal void WriteJson(StringBuilder sb)
+        internal void Write(WireWriter w)
         {
-            sb.Append("{\"alternatives\":[");
-            for (int i = 0; i < Alternatives.Count; i++)
+            w.BeginObject().Name("alternatives").BeginArray();
+            foreach (var a in Alternatives) w.String(a);
+            w.End();
+            void Strings(string name, List<string> list)
             {
-                if (i > 0) sb.Append(',');
-                Json.WriteString(sb, Alternatives[i]);
+                if (list.Count == 0) return;
+                w.Name(name).BeginArray();
+                foreach (var x in list) w.String(x);
+                w.End();
             }
-            sb.Append(']');
-            if (UnmarkedAlternatives.Count > 0)
-            {
-                sb.Append(",\"unmarked_alternatives\":[");
-                for (int i = 0; i < UnmarkedAlternatives.Count; i++)
-                {
-                    if (i > 0) sb.Append(',');
-                    Json.WriteString(sb, UnmarkedAlternatives[i]);
-                }
-                sb.Append(']');
-            }
-            if (LexicalForms.Count > 0)
-            {
-                sb.Append(",\"lexical_forms\":[");
-                for (int i = 0; i < LexicalForms.Count; i++)
-                {
-                    if (i > 0) sb.Append(',');
-                    Json.WriteString(sb, LexicalForms[i]);
-                }
-                sb.Append(']');
-            }
-            if (UnmarkedLexicalForms.Count > 0)
-            {
-                sb.Append(",\"unmarked_lexical_forms\":[");
-                for (int i = 0; i < UnmarkedLexicalForms.Count; i++)
-                {
-                    if (i > 0) sb.Append(',');
-                    Json.WriteString(sb, UnmarkedLexicalForms[i]);
-                }
-                sb.Append(']');
-            }
+            Strings("unmarked_alternatives", UnmarkedAlternatives);
+            Strings("lexical_forms", LexicalForms);
+            Strings("unmarked_lexical_forms", UnmarkedLexicalForms);
             if (MaxExpandedTerms.HasValue)
             {
                 if (MaxExpandedTerms.Value < 0) throw new ArgumentOutOfRangeException(nameof(MaxExpandedTerms));
-                sb.Append(",\"max_expanded_terms\":").Append(MaxExpandedTerms.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                w.Field("max_expanded_terms", MaxExpandedTerms.Value);
             }
             if (FuzzyDistance.HasValue)
             {
                 if (FuzzyDistance.Value < 0 || FuzzyDistance.Value > 2) throw new ArgumentOutOfRangeException(nameof(FuzzyDistance));
-                sb.Append(",\"fuzzy_distance\":").Append(FuzzyDistance.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                w.Field("fuzzy_distance", FuzzyDistance.Value);
             }
-            SearchOptions.WordFields(sb, GrammarPrefixes, GrammarSuffixes, AramaicPrefixes, AramaicSuffixes,
+            SearchOptions.WordFields(w, GrammarPrefixes, GrammarSuffixes, AramaicPrefixes, AramaicSuffixes,
                 KtivMaleHaser, PartOfWord, AdvancedPrefixes, AdvancedSuffixes, IgnoreQuotes, ExactQuotes,
                 SpellingErrors, MatchNikud, MatchTeamim, TypoMode, PrefixMaxLetters, SuffixMaxLetters,
                 PartOfWordMaxLetters, GrammarPrefixMaxLetters, KtivRules);
-            sb.Append('}');
+            w.End();
         }
     }
 
@@ -985,27 +861,21 @@ namespace SeforimSearch.Engine
         /// word is dropped whole.</summary>
         public bool SameSection { get; set; }
 
-        internal void WriteJson(StringBuilder sb)
+        internal void Write(WireWriter w)
         {
-            sb.Append("{\"query\":");
-            if (SameSection) { Json.WriteString(sb, Query ?? ""); sb.Append(",\"same_section\":true"); }
-            else Json.WriteString(sb, Query ?? "");
-            SearchOptions.WriteWords(sb, Words);
+            w.BeginObject().Field("query", Query ?? "");
+            if (SameSection) w.Field("same_section", true);
+            SearchOptions.WriteWords(w, Words);
             if (PhraseAlternatives.Count > 0)
             {
-                sb.Append(",\"phrase_alternatives\":[");
-                for (int i = 0; i < PhraseAlternatives.Count; i++)
-                {
-                    if (i > 0) sb.Append(',');
-                    PhraseAlternatives[i].WriteJson(sb);
-                }
-                sb.Append(']');
+                w.Name("phrase_alternatives").BeginArray();
+                foreach (var phrase in PhraseAlternatives) phrase.Write(w);
+                w.End();
             }
-            if (MaxWordDistance.HasValue)
-                sb.Append(",\"max_word_distance\":").Append(MaxWordDistance.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            if (RequireOrdered) sb.Append(",\"require_ordered\":true");
-            if (Proximity != null) { sb.Append(",\"proximity\":"); Proximity.WriteJson(sb); }
-            sb.Append('}');
+            if (MaxWordDistance.HasValue) w.Field("max_word_distance", MaxWordDistance.Value);
+            if (RequireOrdered) w.Field("require_ordered", true);
+            if (Proximity != null) { w.Name("proximity"); Proximity.Write(w); }
+            w.End();
         }
     }
 
@@ -1016,11 +886,9 @@ namespace SeforimSearch.Engine
         public string Query { get; set; } = "";
         public bool IgnoreQuotes { get; set; }
 
-        internal void WriteJson(StringBuilder sb)
+        internal void Write(WireWriter w)
         {
-            sb.Append("{\"query\":");
-            Json.WriteString(sb, Query ?? "");
-            sb.Append(",\"ignore_quotes\":").Append(IgnoreQuotes ? "true" : "false").Append('}');
+            w.BeginObject().Field("query", Query ?? "").Field("ignore_quotes", IgnoreQuotes).End();
         }
     }
 

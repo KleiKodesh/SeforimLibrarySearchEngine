@@ -28,6 +28,15 @@ namespace SeforimSearch.Engine.Native
         public static extern void se_string_free(IntPtr s);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_set_wire_format(uint format);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint se_wire_format();
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void se_msgpack_free(IntPtr blob);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern IntPtr se_version();
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

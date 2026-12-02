@@ -12,7 +12,7 @@ namespace SeforimSearch.Demo
     /// Demo console:
     ///   build  [--db path] [--index dir] [--max-lines N] [--no-positions] [--keep-marks] [--heap-mb N] [--lines-per-commit N]
     ///   search [--db path] [--index dir] [--prefixes] [--suffixes] [--distance N] [--page-size N] [--pages N] query...
-    ///   selftest [--dir path] [--keep]   (C# corpus-pool and end-to-end tests on a small fixture)
+    ///   selftest [--dir path] [--keep] [--msgpack]   (C# corpus-pool and end-to-end tests on a small fixture)
     ///   count  [--db path] [--index dir] [--prefixes] [--suffixes] [--distance N] [--ordered] [--cancel-after MS] query...
     ///   load   [--db path] [--index dir] --queries file [--searchers N] [--rounds R] [--commit-every MS] [--update-lines K] [--update-from P]
     ///          (issue #31: N concurrent searches while a writer commits K re-indexed lines every MS ms; see LoadCommand)

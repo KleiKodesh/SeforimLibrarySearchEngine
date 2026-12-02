@@ -10,9 +10,8 @@ use std::ptr;
 use hebrew_fts::otzaria::semantic_highlight::{self, PASSAGE_SNIPPET_BYTES};
 use seforim_vectors::chunker::{Chunker, ChunkerConfig, LineRef};
 use seforim_vectors::coverage::{CoverageCounter, HostLiveKeys};
-use serde_json::json;
 
-use crate::{book_notes_arg, book_rows_arg, err, guard, install_err, out_string, str_arg, CancelToken};
+use crate::{book_notes_arg, book_rows_arg, guard, in_value, install_err, out_value, str_arg, CancelToken};
 
 /// A short line's context: its book's lines around it, with their sections.
 #[derive(serde::Deserialize)]
@@ -86,7 +85,7 @@ fn chunker_of(identity: u64) -> Result<Chunker, String> {
 #[no_mangle]
 pub unsafe extern "C" fn se_passage_plan(request: *const u8, len: usize) -> *mut c_char {
     guard(ptr::null_mut(), || {
-        let r: PlanRequest = serde_json::from_str(str_arg(request, len)?).map_err(err)?;
+        let r: PlanRequest = in_value(request, len)?;
         let chunker = chunker_of(r.chunking_identity)?;
         let texts: Vec<String> = r.targets.iter().map(|t| display_text(&chunker, t)).collect();
         let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
@@ -95,9 +94,9 @@ pub unsafe extern "C" fn se_passage_plan(request: *const u8, len: usize) -> *mut
             .lines
             .iter()
             .zip(&texts)
-            .map(|(l, text)| json!({"text": text, "chosen": l.chosen, "clauses": l.clauses, "out_of_budget": l.out_of_budget}))
+            .map(|(l, text)| PlanLine { text, chosen: &l.chosen, clauses: &l.clauses, out_of_budget: l.out_of_budget })
             .collect();
-        Ok(out_string(json!({"query_text": plan.query_text, "needs_query_vector": plan.needs_query_vector, "lines": lines}).to_string()))
+        out_value(&PlanOut { query_text: &plan.query_text, needs_query_vector: plan.needs_query_vector, lines })
     })
 }
 
@@ -119,10 +118,10 @@ struct WindowTextsRequest {
 #[no_mangle]
 pub unsafe extern "C" fn se_passage_window_texts(request: *const u8, len: usize) -> *mut c_char {
     guard(ptr::null_mut(), || {
-        let r: WindowTextsRequest = serde_json::from_str(str_arg(request, len)?).map_err(err)?;
+        let r: WindowTextsRequest = in_value(request, len)?;
         let chunker = chunker_of(r.chunking_identity)?;
         let texts: Vec<Option<String>> = r.targets.iter().map(|t| window_text(&chunker, t)).collect();
-        Ok(out_string(serde_json::to_string(&texts).map_err(err)?))
+        Ok(out_value(&texts)?)
     })
 }
 
@@ -156,7 +155,7 @@ struct MarkRequest {
 #[no_mangle]
 pub unsafe extern "C" fn se_passage_mark(request: *const u8, len: usize) -> *mut c_char {
     guard(ptr::null_mut(), || {
-        let r: MarkRequest = serde_json::from_str(str_arg(request, len)?).map_err(err)?;
+        let r: MarkRequest = in_value(request, len)?;
         let budget = r.max_chars.unwrap_or(PASSAGE_SNIPPET_BYTES);
         let out: Vec<_> = r
             .lines
@@ -167,10 +166,10 @@ pub unsafe extern "C" fn se_passage_mark(request: *const u8, len: usize) -> *mut
                 } else {
                     semantic_highlight::passage_mark(&r.query, &l.text, &l.chosen, &l.vectors, &r.query_vector, budget)
                 };
-                json!({"snippet_html": h.snippet_html, "is_highlighted": !h.snippet_html.is_empty(), "span_score": h.span_score})
+                MarkOut { is_highlighted: !h.snippet_html.is_empty(), snippet_html: h.snippet_html, span_score: h.span_score }
             })
             .collect();
-        Ok(out_string(serde_json::Value::Array(out).to_string()))
+        out_value(&out)
     })
 }
 
@@ -189,7 +188,7 @@ pub unsafe extern "C" fn se_vectors_dir_info(dir: *const u8, dir_len: usize) -> 
     guard(ptr::null_mut(), || {
         let dir = str_arg(dir, dir_len)?;
         let info = seforim_vectors::coverage::dir_info(Path::new(dir)).map_err(install_err)?;
-        Ok(out_string(serde_json::to_string(&info).map_err(err)?))
+        Ok(out_value(&info)?)
     })
 }
 
@@ -226,7 +225,7 @@ struct CoverageBook {
 pub unsafe extern "C" fn se_vectors_coverage_add_book(counter: *mut CoverageCounter, book_json: *const u8, len: usize) -> i32 {
     guard(-1, || {
         let counter = counter.as_mut().ok_or_else(|| "null coverage counter".to_string())?;
-        let book: CoverageBook = serde_json::from_str(str_arg(book_json, len)?).map_err(err)?;
+        let book: CoverageBook = in_value(book_json, len)?;
         // Every line has its section, as every Otzaria document has its sectionId (its key
         // recomputation fails on one without).
         if book.sections.len() != book.lines.len() {
@@ -290,9 +289,9 @@ pub unsafe extern "C" fn se_vectors_book_lines(
         let notes = book_notes_arg(notes_json, notes_len)?;
         let lines: Vec<_> = seforim_vectors::chunker::book_lines(&rows, &notes)
             .into_iter()
-            .map(|l| json!({"row": l.row, "sub": l.sub, "text": l.text, "section": l.section}))
+            .map(|l| BookLineOut { row: l.row, sub: l.sub, text: l.text, section: l.section })
             .collect();
-        Ok(out_string(serde_json::to_string(&lines).map_err(err)?))
+        Ok(out_value(&lines)?)
     })
 }
 
@@ -305,7 +304,7 @@ pub unsafe extern "C" fn se_vectors_book_lines(
 pub unsafe extern "C" fn se_vectors_coverage_result(counter: *const CoverageCounter) -> *mut c_char {
     guard(ptr::null_mut(), || {
         let counter = counter.as_ref().ok_or_else(|| "null coverage counter".to_string())?;
-        Ok(out_string(serde_json::to_string(&counter.result()).map_err(err)?))
+        Ok(out_value(&counter.result())?)
     })
 }
 
@@ -375,4 +374,34 @@ pub unsafe extern "C" fn se_live_keys_free(live: *mut HostLiveKeys) {
     if !live.is_null() {
         drop(Box::from_raw(live));
     }
+}
+
+#[derive(serde::Serialize)]
+struct PlanLine<'a> {
+    text: &'a String,
+    chosen: &'a Vec<usize>,
+    clauses: &'a Vec<String>,
+    out_of_budget: bool,
+}
+
+#[derive(serde::Serialize)]
+struct PlanOut<'a> {
+    query_text: &'a String,
+    needs_query_vector: bool,
+    lines: Vec<PlanLine<'a>>,
+}
+
+#[derive(serde::Serialize)]
+struct MarkOut {
+    snippet_html: String,
+    is_highlighted: bool,
+    span_score: Option<f32>,
+}
+
+#[derive(serde::Serialize)]
+struct BookLineOut {
+    row: usize,
+    sub: usize,
+    text: String,
+    section: u64,
 }

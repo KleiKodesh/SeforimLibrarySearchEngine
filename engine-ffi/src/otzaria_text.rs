@@ -8,9 +8,8 @@ use std::ptr;
 
 use hebrew_fts::otzaria::{self, BookNoteRow, HighlightMatch, HighlightPattern, UserRegexMatcher};
 use hebrew_fts::user_regex::{self, UserRegexKind};
-use serde_json::{json, Value};
 
-use crate::{err, guard, out_string, str_arg};
+use crate::{guard, in_value, in_value_or_default, out_value, str_arg};
 
 #[derive(serde::Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -43,15 +42,12 @@ enum TextRequest {
 #[no_mangle]
 pub unsafe extern "C" fn se_text_helper(request: *const u8, len: usize) -> *mut c_char {
     guard(ptr::null_mut(), || {
-        let request: TextRequest = serde_json::from_str(str_arg(request, len)?).map_err(err)?;
-        let out = match request {
-            TextRequest::SanitizeQuery { query } => json!(otzaria::sanitize_query(&query)),
-            TextRequest::SplitQueryWords { query } => json!(otzaria::split_query_words(&query)),
-            TextRequest::QueryWordSpans { query } => json!(otzaria::query_word_spans(&query)
-                .into_iter()
-                .map(|(w, s, e)| json!([w, s, e]))
-                .collect::<Vec<_>>()),
-            TextRequest::LiteralHighlightPattern { query } => json!(otzaria::literal_highlight_pattern(&query)),
+        let request: TextRequest = in_value(request, len)?;
+        match request {
+            TextRequest::SanitizeQuery { query } => out_value(&otzaria::sanitize_query(&query)),
+            TextRequest::SplitQueryWords { query } => out_value(&otzaria::split_query_words(&query)),
+            TextRequest::QueryWordSpans { query } => out_value(&otzaria::query_word_spans(&query)),
+            TextRequest::LiteralHighlightPattern { query } => out_value(&otzaria::literal_highlight_pattern(&query)),
             TextRequest::UserRegexPlan { raw } => {
                 let plan = user_regex::plan(&raw);
                 let kind = match plan.kind {
@@ -60,12 +56,18 @@ pub unsafe extern "C" fn se_text_helper(request: *const u8, len: usize) -> *mut 
                     UserRegexKind::WordSequence => "word_sequence",
                     UserRegexKind::CrossSpace => "cross_space",
                 };
-                json!({"kind": kind, "pattern": plan.pattern, "words": plan.words, "reason": plan.reason})
+                #[derive(serde::Serialize)]
+                struct Plan {
+                    kind: &'static str,
+                    pattern: String,
+                    words: Vec<String>,
+                    reason: Option<String>,
+                }
+                out_value(&Plan { kind, pattern: plan.pattern, words: plan.words, reason: plan.reason })
             }
-            TextRequest::FuzzyIndexHighlightTokens { query } => json!(otzaria::fuzzy_index_highlight_tokens(&query)),
-            TextRequest::SmartIndexHighlightWords { query, exact } => json!(otzaria::smart_index_highlight_words(&query, exact)),
-        };
-        Ok(out_string(out.to_string()))
+            TextRequest::FuzzyIndexHighlightTokens { query } => out_value(&otzaria::fuzzy_index_highlight_tokens(&query)),
+            TextRequest::SmartIndexHighlightWords { query, exact } => out_value(&otzaria::smart_index_highlight_words(&query, exact)),
+        }
     })
 }
 
@@ -136,12 +138,9 @@ pub enum DisplayMatcher {
     UserRegex(UserRegexMatcher),
 }
 
-fn matches_json(ms: Vec<HighlightMatch>) -> Value {
-    Value::Array(
-        ms.into_iter()
-            .map(|m| json!([m.start, m.end, m.word_ranges.iter().map(|r| json!([r.start, r.end])).collect::<Vec<_>>()]))
-            .collect(),
-    )
+/// `[[start, end, [[word_start, word_end], ...]], ...]`.
+fn matches_out(ms: Vec<HighlightMatch>) -> impl serde::Serialize {
+    ms.into_iter().map(|m| (m.start, m.end, m.word_ranges.iter().map(|r| (r.start, r.end)).collect::<Vec<_>>())).collect::<Vec<_>>()
 }
 
 /// Prepares a display matcher. `request` is JSON with `kind`:
@@ -168,7 +167,7 @@ pub unsafe extern "C" fn se_matcher_open(request: *const u8, len: usize, out_inf
         if out_info.is_null() {
             return Err("null out_info".into());
         }
-        let request: MatcherRequest = serde_json::from_str(str_arg(request, len)?).map_err(err)?;
+        let request: MatcherRequest = in_value(request, len)?;
         let matcher = match request {
             MatcherRequest::Highlight { query, distance, custom_spacing, alternative_words, search_options, any_order } => {
                 let alternative_words = word_index_keys(alternative_words)?;
@@ -205,17 +204,25 @@ pub unsafe extern "C" fn se_matcher_open(request: *const u8, len: usize, out_inf
                 otzaria::smart_index_highlight_pattern(&query, exact, &terms).map(DisplayMatcher::Pattern)
             }
         };
-        let info = match &matcher {
-            None => Value::Null,
-            Some(DisplayMatcher::Pattern(p)) => json!({
-                "combined_pattern": p.combined_pattern,
-                "word_patterns": p.word_patterns,
-                "word_boundary_eligible": p.word_boundary_eligible,
-                "allows_cross_line": p.matcher.allows_cross_line(),
-            }),
-            Some(DisplayMatcher::UserRegex(_)) => json!({}),
+        #[derive(serde::Serialize)]
+        struct PatternInfo<'a, P: serde::Serialize, W: serde::Serialize, B: serde::Serialize> {
+            combined_pattern: &'a P,
+            word_patterns: &'a W,
+            word_boundary_eligible: &'a B,
+            allows_cross_line: bool,
+        }
+        #[derive(serde::Serialize)]
+        struct NoInfo {}
+        *out_info = match &matcher {
+            None => out_value(&())?,
+            Some(DisplayMatcher::Pattern(p)) => out_value(&PatternInfo {
+                combined_pattern: &p.combined_pattern,
+                word_patterns: &p.word_patterns,
+                word_boundary_eligible: &p.word_boundary_eligible,
+                allows_cross_line: p.matcher.allows_cross_line(),
+            })?,
+            Some(DisplayMatcher::UserRegex(_)) => out_value(&NoInfo {})?,
         };
-        *out_info = out_string(info.to_string());
         Ok(matcher.map_or(ptr::null_mut(), |m| Box::into_raw(Box::new(m))))
     })
 }
@@ -250,7 +257,7 @@ pub unsafe extern "C" fn se_matcher_find(
             DisplayMatcher::Pattern(p) => p.matcher.find_matches(data, &bounds),
             DisplayMatcher::UserRegex(m) => m.find_matches(data),
         };
-        Ok(out_string(matches_json(found).to_string()))
+        out_value(&matches_out(found))
     })
 }
 
@@ -294,8 +301,7 @@ pub unsafe extern "C" fn se_book_content_fingerprint(
         let lens: &[u64] = if n_rows == 0 { &[] } else { std::slice::from_raw_parts(row_lens, n_rows) };
         let total: u64 = lens.iter().sum();
         let data: &[u8] = if total == 0 { &[] } else { std::slice::from_raw_parts(rows, total as usize) };
-        let notes_text = str_arg(notes, notes_len)?;
-        let notes: Vec<NoteArg> = if notes_text.is_empty() { Vec::new() } else { serde_json::from_str(notes_text).map_err(err)? };
+        let notes: Vec<NoteArg> = in_value_or_default(notes, notes_len)?;
         let notes: Vec<BookNoteRow> = notes
             .into_iter()
             .map(|NoteArg(line_index, char_pos, has_marker, body)| BookNoteRow { line_index, char_pos, has_marker, body })

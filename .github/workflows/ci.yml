@@ -29,3 +29,22 @@ jobs:
       - run: git submodule update --init tantivy
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked -p seforim-engine --lib
+      # the C ABI round trip in both wire formats (JSON default, MessagePack opt-in; ABI 39)
+      - run: cargo test --locked -p engine-ffi --test json_wire --test msgpack_wire
+
+  # the C# selftest (small fixture) in both wire formats
+  csharp-selftest:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init tantivy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - run: cargo build --release --locked -p engine-ffi
+      - run: dotnet build csharp/SeforimSearch.Demo -c Release -f net10.0 -p:SeforimFetchPrebuiltNative=false
+      - name: selftest (JSON)
+        run: dotnet run --no-build --project csharp/SeforimSearch.Demo -c Release -f net10.0 -- selftest
+      - name: selftest (MessagePack)
+        run: dotnet run --no-build --project csharp/SeforimSearch.Demo -c Release -f net10.0 -- selftest --msgpack

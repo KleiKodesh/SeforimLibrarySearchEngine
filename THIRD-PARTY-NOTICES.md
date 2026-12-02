@@ -19,7 +19,7 @@ The modified tantivy copy (`tantivy/`, MIT) is part of this repository's workspa
 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | 4 |
 | BSD-2-Clause OR Apache-2.0 OR MIT | 2 |
 | BSD-3-Clause | 4 |
-| MIT | 27 |
+| MIT | 29 |
 | MIT OR Apache-2.0 | 97 |
 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | 2 |
 | MIT/Apache-2.0 | 6 |
@@ -122,6 +122,8 @@ The modified tantivy copy (`tantivy/`, MIT) is part of this repository's workspa
 | regex | 1.13.1 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
 | regex-automata | 0.4.18 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
 | regex-syntax | 0.8.11 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
+| rmp | 0.8.15 | MIT | https://github.com/3Hren/msgpack-rust |
+| rmp-serde | 1.3.1 | MIT | https://github.com/3Hren/msgpack-rust |
 | rustc-hash | 2.1.3 | Apache-2.0 OR MIT | https://github.com/rust-lang/rustc-hash |
 | rustix | 1.1.5 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/bytecodealliance/rustix |
 | rustversion | 1.0.23 | MIT OR Apache-2.0 | https://github.com/dtolnay/rustversion |

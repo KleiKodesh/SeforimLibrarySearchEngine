@@ -377,7 +377,7 @@ namespace SeforimSearch.Engine
         /// every hit is counted.</summary>
         public HitCounts GetCounts()
         {
-            var o = (Dictionary<string, object?>)Json.Parse(Interop.TakeString(NativeMethods.se_search_counts(_handle)), true)!;
+            var o = (Dictionary<string, object?>)Wire.Take(NativeMethods.se_search_counts(_handle), true)!;
             var books = new Dictionary<long, long>();
             foreach (var e in (List<object?>)o["books"]!)
             {
@@ -392,7 +392,7 @@ namespace SeforimSearch.Engine
         /// whether a walk hit its cap (<see cref="SearchInfo.Truncated"/>).</summary>
         public SearchInfo GetInfo()
         {
-            var o = (Dictionary<string, object?>)Json.Parse(Interop.TakeString(NativeMethods.se_search_info(_handle)))!;
+            var o = (Dictionary<string, object?>)Wire.Take(NativeMethods.se_search_info(_handle))!;
             var notices = new List<string>();
             foreach (var n in (List<object?>)o["notices"]!) notices.Add((string)n!);
             return new SearchInfo(notices, (bool)o["truncated"]!,
@@ -408,7 +408,7 @@ namespace SeforimSearch.Engine
         /// the concatenation of every call's result.</summary>
         public List<string> TakeNewTerms()
         {
-            var list = (List<object?>)Json.Parse(Interop.TakeString(NativeMethods.se_search_take_new_terms(_handle)))!;
+            var list = (List<object?>)Wire.Take(NativeMethods.se_search_take_new_terms(_handle))!;
             var terms = new List<string>(list.Count);
             foreach (var o in list) terms.Add((string)o!);
             return terms;

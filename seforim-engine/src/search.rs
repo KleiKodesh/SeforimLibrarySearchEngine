@@ -3428,7 +3428,14 @@ impl LineIndex {
                 None => 0,
             };
             let child = collector.for_segment(0, segment)?;
-            scan = Some(crate::stream::Source::scan(child, weight.scorer(segment, 1.0)?, segment, start));
+            let t_scorer = std::time::Instant::now();
+            let scorer = weight.scorer(segment, 1.0)?;
+            if timing {
+                // the walks' scorers read every matching posting here (a walk
+                // fills its whole-segment doc bitmap), before the scan starts
+                eprintln!("  [timing] scorer (postings read): {:.1} ms", t_scorer.elapsed().as_secs_f64() * 1000.0);
+            }
+            scan = Some(crate::stream::Source::scan(child, scorer, segment, start));
         }
         for (ord, segment) in searcher.segment_readers().iter().enumerate().filter(|_| scan.is_none()) {
             CancelToken::check(cancel.as_ref())?;

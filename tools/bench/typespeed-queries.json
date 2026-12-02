@@ -1074,6 +1074,81 @@
      ]
     }
    ]
+  },
+  {
+   "id": "filterprofile",
+   "name": "Book filter profile (common word: whole library, 500 / 50 / 1 books; engine stage timing)",
+   "queries": [
+    {
+     "id": "fp-all",
+     "tier": "common",
+     "ours": {
+      "query": "אמר"
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "אמר"
+     ],
+     "ours_env": {
+      "SEFORIM_ENGINE_TIMING": "1"
+     }
+    },
+    {
+     "id": "fp-books500",
+     "tier": "common",
+     "ours": {
+      "query": "אמר",
+      "books": "top:500"
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "--books",
+      "top:500",
+      "אמר"
+     ],
+     "ours_env": {
+      "SEFORIM_ENGINE_TIMING": "1"
+     }
+    },
+    {
+     "id": "fp-books50",
+     "tier": "common",
+     "ours": {
+      "query": "אמר",
+      "books": "top:50"
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "--books",
+      "top:50",
+      "אמר"
+     ],
+     "ours_env": {
+      "SEFORIM_ENGINE_TIMING": "1"
+     }
+    },
+    {
+     "id": "fp-books1",
+     "tier": "common",
+     "ours": {
+      "query": "אמר",
+      "books": "top:1"
+     },
+     "otz": [
+      "--mode",
+      "exact",
+      "--books",
+      "top:1",
+      "אמר"
+     ],
+     "ours_env": {
+      "SEFORIM_ENGINE_TIMING": "1"
+     }
+    }
+   ]
   }
  ]
 }

@@ -88,6 +88,10 @@ jobs:
           for f in /c/bench/logs/build-marks.log /c/bench/logs/build-otzaria.log; do
             [ -f "$f" ] && grep -E 'stage: |index size: |build: |EXIT |^ +\.[a-z]+ +[0-9.]+ MB' "$f" > /c/bench/typespeed/logs/$(basename "$f") || true
           done
+          # engine stage timings of the queries that ask for them (ours_env SEFORIM_ENGINE_TIMING)
+          for f in /c/bench/typespeed/q-*-ours.log; do
+            grep -q '\[timing\]' "$f" 2>/dev/null && { echo "===== $(basename "$f")"; grep -E '\[timing\]|^\{' "$f" | sed 's/[^ -~]/?/g'; }  || true
+          done
           echo "TYPESPEED-B64-BEGIN"
           tar czf - -C /c/bench typespeed/typespeed.json typespeed/typespeed-report.md typespeed/machine.txt typespeed/logs 2>/dev/null | base64 -w 0 | fold -w 4000 || true
           echo; echo "TYPESPEED-B64-END"

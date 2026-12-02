@@ -5,12 +5,12 @@ using SeforimSearch.Demo.SeforimDb;
 namespace SeforimSearch.Demo.SeforimDbFullTextSearch
 {
     /// <summary>
-    /// The default <see cref="ISeforimDbFtsDataSource"/>: seforim.db through this project's
-    /// SQLite code (a <see cref="SeforimDbFtsCorpusPool"/> keeps it open across searches; the
-    /// provenance stamp is <see cref="SeforimDbContentFingerprint"/>). Used by the demo CLI and
-    /// the selftest; a host with its own seforim.db layer implements the interface on that instead.
+    /// seforim.db as the demo's host layer reads it: a <see cref="SeforimDbFtsCorpusPool"/>
+    /// keeps the database open across searches (<see cref="OpenCorpus"/> leases a corpus), and
+    /// <see cref="SeforimDbContentFingerprint"/> is the provenance stamp the index records.
+    /// Every method may be called from any thread; each lease is used by one caller at a time.
     /// </summary>
-    public sealed class SeforimDbSqliteDataSource : ISeforimDbFtsDataSource, IDisposable
+    public sealed class SeforimDbSqliteDataSource : IDisposable
     {
         private readonly SeforimDbFtsCorpusPool _pool;
 
@@ -24,7 +24,7 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
 
         public bool IsAvailable => !string.IsNullOrWhiteSpace(DatabasePath) && File.Exists(DatabasePath);
 
-        public ISeforimDbFtsCorpus OpenCorpus() => _pool.Rent();
+        public SeforimDbFtsCorpus OpenCorpus() => _pool.Rent();
 
         public string ContentFingerprint(string prefix) => SeforimDbContentFingerprint.Compute(DatabasePath, prefix);
 

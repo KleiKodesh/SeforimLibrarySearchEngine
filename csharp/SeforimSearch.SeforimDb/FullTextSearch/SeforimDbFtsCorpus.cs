@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using System.Threading;
-using FtsLib;
 using Microsoft.Data.Sqlite;
 using SeforimSearch.Demo.Common;
 using SeforimSearch.Demo.SeforimDb;
@@ -33,7 +32,7 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
     /// queries and wrong for an indexing scan that streams millions of rows over one handle.
     /// Different lifetime, different class.
     /// </summary>
-    public sealed class SeforimDbFtsCorpus : ISeforimDbFtsCorpus
+    public sealed class SeforimDbFtsCorpus : IDisposable
     {
         private readonly SeforimDbCorpusConnection _c;
         private readonly SeforimDbFtsCorpusPool? _pool;

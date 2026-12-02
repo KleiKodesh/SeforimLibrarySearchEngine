@@ -7,12 +7,12 @@ using SeforimSearch.Demo.SeforimDb;
 namespace SeforimSearch.Demo.SeforimDbFullTextSearch
 {
     /// <summary>
-    /// The default <see cref="ISeforimDbRelatedFormLexicon"/>: the related-forms artifact
-    /// (expansion-routed.db) read with SQLite. Schema: fold(surface, lemma, weight, source),
+    /// The related-forms artifact (Core's expansion-routed.db), read with SQLite for the
+    /// demo's expander. Schema: fold(surface, lemma, weight, source),
     /// exp(lemma, rank, form, channel, source); older artifacts have no fold.weight (one reading
     /// per surface at weight 1, detected once per lexicon).
     /// </summary>
-    public sealed class SeforimDbSqliteRelatedFormLexicon : ISeforimDbRelatedFormLexicon
+    public sealed class SeforimDbSqliteRelatedFormLexicon
     {
         // Two one-line statements — consts here, not a SQL file (rule 9 threshold).
         private const string LookupLemmasSql =
@@ -42,7 +42,7 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
 
         public bool IsAvailable => !string.IsNullOrWhiteSpace(_databasePath) && File.Exists(_databasePath);
 
-        public ISeforimDbRelatedFormLookup Open()
+        public SeforimDbSqliteRelatedFormLexicon.Lookup Open()
         {
             var connection = Common.SqliteConnectionFactory.OpenCorpusRead(_databasePath!);
             try
@@ -64,13 +64,14 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
             return command.ExecuteScalar() != null;
         }
 
-        private sealed class Lookup : ISeforimDbRelatedFormLookup
+        /// <summary>One query's reads of the artifact (one open connection); Dispose closes it.</summary>
+        public sealed class Lookup : IDisposable
         {
             private readonly SqliteConnection _connection;
             private readonly SqliteCommand _lemmas, _forms;
             private readonly SqliteParameter _surface, _lemma;
 
-            public Lookup(SqliteConnection connection, bool foldHasWeight)
+            internal Lookup(SqliteConnection connection, bool foldHasWeight)
             {
                 _connection = connection;
                 _lemmas = connection.CreateCommand();
@@ -81,6 +82,8 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
                 _lemma = _forms.Parameters.Add("@l", SqliteType.Text);
             }
 
+            /// <summary>The fold rows of <paramref name="surface"/>, heaviest first (weight DESC,
+            /// lemma): lemma null = the surface itself, weight null = 1 (an artifact without weights).</summary>
             public List<(string? Lemma, double? Weight)> Lemmas(string surface)
             {
                 _surface.Value = surface;
@@ -91,6 +94,8 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
                 return rows;
             }
 
+            /// <summary>The exp rows of <paramref name="lemma"/> in rank order, read lazily (the
+            /// expander stops when its budget is full).</summary>
             public IEnumerable<(string Form, string Channel, string Source)> Forms(string lemma)
             {
                 _lemma.Value = lemma;

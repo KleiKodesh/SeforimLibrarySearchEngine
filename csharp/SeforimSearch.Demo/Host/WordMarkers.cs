@@ -1,4 +1,5 @@
-namespace FtsLib.Search
+using SeforimSearch.Demo.SeforimDbFullTextSearch;
+namespace SeforimSearch.Demo.Host
 {
     /// <summary>
     /// FtsLib's WordMarkers, copied as is (the related-forms rewrite reads tokens with it).

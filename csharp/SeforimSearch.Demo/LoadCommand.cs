@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using SeforimSearch.Demo.Host;
 using SeforimSearch.Demo.SeforimDbFullTextSearch;
 
 namespace SeforimSearch.Demo

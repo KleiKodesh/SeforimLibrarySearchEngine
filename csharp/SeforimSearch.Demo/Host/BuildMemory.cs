@@ -2,8 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
+using SeforimSearch.Demo.SeforimDbFullTextSearch;
 
-namespace FtsLib.Fts5
+namespace SeforimSearch.Demo.Host
 {
     /// <summary>
     /// Peak process memory of one build stage (issue #20). The OS keeps only a LIFETIME peak

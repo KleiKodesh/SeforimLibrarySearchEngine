@@ -1,11 +1,11 @@
-using FtsLib.Search;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using SeforimSearch.Demo.Common;
+using SeforimSearch.Demo.SeforimDbFullTextSearch;
 
-namespace SeforimSearch.Demo.SeforimDbFullTextSearch
+namespace SeforimSearch.Demo.Host
 {
     /// <summary>
     /// Ported from KitveiHakodesh Core as is (only the artifact probe differs: next to the
@@ -55,13 +55,13 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
         /// the surface's ONLY reading, which is always kept.</summary>
         private const double MinReadingWeight = 0.15;
 
-        private readonly ISeforimDbRelatedFormLexicon? _lexicon;
+        private readonly SeforimDbSqliteRelatedFormLexicon? _lexicon;
 
-        /// <param name="lexicon">The artifact as the host reads it (the facade holds no SQLite;
+        /// <param name="lexicon">The artifact as the host reads it (the host layer holds no SQL of its own;
         /// default: SeforimSearch.SeforimDb's SeforimDbSqliteRelatedFormLexicon, which also finds
         /// it next to the app), or null for "not installed": the expander is then inert rather
         /// than broken.</param>
-        public SeforimDbFtsRelatedFormExpander(ISeforimDbRelatedFormLexicon? lexicon)
+        public SeforimDbFtsRelatedFormExpander(SeforimDbSqliteRelatedFormLexicon? lexicon)
         {
             _lexicon = lexicon;
         }
@@ -210,7 +210,7 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
         /// <see cref="MinReadingWeight"/>) unless that would leave none. No fold row means the
         /// word is its own lemma, a single reading at weight 1.
         /// </summary>
-        private static List<(string Lemma, double Weight)> ReadLemmas(ISeforimDbRelatedFormLookup lookup, string bare)
+        private static List<(string Lemma, double Weight)> ReadLemmas(SeforimDbSqliteRelatedFormLexicon.Lookup lookup, string bare)
         {
             var all = new List<(string Lemma, double Weight)>(2);
             foreach (var (lemma, weight) in lookup.Lemmas(bare))

@@ -103,7 +103,7 @@ namespace SeforimSearch.Engine
         /// <summary>כתיב מלא/חסר.</summary>
         public bool KtivMaleHaser { get; set; }
         /// <summary>Which rules <see cref="KtivMaleHaser"/> uses. Default
-        /// <see cref="KtivRules.Otzaria"/>; the FtsLib facade sets <see cref="KtivRules.FtsLib"/>.</summary>
+        /// <see cref="KtivRules.Otzaria"/>; the C# demo (FtsLib rules) sets <see cref="KtivRules.FtsLib"/>.</summary>
         public KtivRules KtivRules { get; set; }
         /// <summary>חלק ממילה.</summary>
         public bool PartOfWord { get; set; }
@@ -520,7 +520,7 @@ namespace SeforimSearch.Engine
         /// <summary>כתיב מלא/חסר.</summary>
         public bool KtivMaleHaser { get; set; }
         /// <summary>Which rules <see cref="KtivMaleHaser"/> uses. Default
-        /// <see cref="KtivRules.Otzaria"/>; the FtsLib facade sets <see cref="KtivRules.FtsLib"/>.</summary>
+        /// <see cref="KtivRules.Otzaria"/>; the C# demo (FtsLib rules) sets <see cref="KtivRules.FtsLib"/>.</summary>
         public KtivRules KtivRules { get; set; }
         /// <summary>חלק ממילה.</summary>
         public bool PartOfWord { get; set; }

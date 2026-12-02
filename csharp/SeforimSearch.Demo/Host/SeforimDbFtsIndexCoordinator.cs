@@ -4,11 +4,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using FtsLib.Fts5;
 using SeforimSearch.Demo.Common;
 using SeforimSearch.Demo.SeforimDb;
+using SeforimSearch.Demo.SeforimDbFullTextSearch;
 
-namespace SeforimSearch.Demo.SeforimDbFullTextSearch
+namespace SeforimSearch.Demo.Host
 {
     /// <summary>
     /// KitveiHakodesh Core's <c>SeforimDbFtsIndexCoordinator</c> over the tantivy engine: the same
@@ -24,7 +24,7 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
     /// </summary>
     public sealed class SeforimDbFtsIndexCoordinator
     {
-        private readonly ISeforimDbFtsDataSource? _source;
+        private readonly SeforimDbSqliteDataSource? _source;
         private readonly string _indexPath;
         private readonly bool _external;
         private readonly Action<FtsIndexLogLevel, string, Exception?> _log;
@@ -49,7 +49,7 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
         private volatile IndexBuildReason? _lastBuildReason;
 
         /// <param name="dataSource">The seforim DB to index and search, through the host's own
-        /// database layer (the facade holds no SQLite); null when none was found.</param>
+        /// database layer (the host layer holds no SQL of its own); null when none was found.</param>
         /// <param name="indexPath">Where the index lives.</param>
         /// <param name="indexIsExternal">True when the host was handed an index to use as-is:
         /// never built into, never wiped.</param>
@@ -57,7 +57,7 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
         /// <param name="relatedFormExpander">Rewrites a query with related forms when a word asks
         /// for '+' or '='; null leaves queries unexpanded.</param>
         public SeforimDbFtsIndexCoordinator(
-            ISeforimDbFtsDataSource? dataSource, string indexPath, bool indexIsExternal,
+            SeforimDbSqliteDataSource? dataSource, string indexPath, bool indexIsExternal,
             Action<FtsIndexLogLevel, string, Exception?> log,
             SeforimDbFtsRelatedFormExpander? relatedFormExpander = null)
         {

@@ -1,7 +1,7 @@
 using System.Collections.Generic;
-using FtsLib.Fts5;
+using SeforimSearch.Demo.SeforimDbFullTextSearch;
 
-namespace SeforimSearch.Demo.SeforimDbFullTextSearch
+namespace SeforimSearch.Demo.Host
 {
     /// <summary>
     /// One full-text hit (KitveiHakodesh Core's FtsHit, same fields): the line,
@@ -55,22 +55,6 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
         public int NoteIndex => SeforimDb.SeforimDbNoteIds.TryDecodeLine(LineId, out _, out int n) ? n : -1;
         /// <summary>The book to open: the notes book's source book, else <see cref="BookId"/>.</summary>
         public long SourceBookId => SeforimDb.SeforimDbNoteIds.SourceBookOf(BookId);
-    }
-
-    /// <summary>
-    /// A snippet's TEXT (Core's FtsSnippetText): the matched line's own text and, for a short
-    /// window only, the plain context around it - the same book's non-empty lines up to
-    /// <see cref="SeforimDbFtsSnippets.NeighbourLineRadius"/> before and after, each side
-    /// joined by single spaces in document order. Empty sides for a line that is not short.
-    /// </summary>
-    public sealed class FtsSnippetText
-    {
-        public long LineId { get; set; }
-        public string Text { get; set; } = "";
-        public string Before { get; set; } = "";
-        public string After { get; set; } = "";
-        /// <summary>The line's row could not be decoded: <see cref="Text"/> is empty (issue #13).</summary>
-        public bool Unreadable { get; set; }
     }
 
     /// <summary>One pushed frame of a streaming search (Core's FtsStreamChunk, same fields).
@@ -147,24 +131,24 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
     /// </summary>
     public sealed class SeforimDbFtsEngine : System.IDisposable
     {
-        /// <summary>seforim.db as the host reads it (the facade holds no SQLite).</summary>
-        private readonly ISeforimDbFtsDataSource _source;
+        /// <summary>seforim.db as the host reads it (the host layer holds no SQL of its own).</summary>
+        private readonly SeforimDbSqliteDataSource _source;
 
         /// <param name="source">The host's seforim.db layer (default: SeforimSearch.SeforimDb's
         /// SeforimDbSqliteDataSource). Not owned: Dispose only releases its idle connections.</param>
-        public SeforimDbFtsEngine(string indexPath, ISeforimDbFtsDataSource source)
+        public SeforimDbFtsEngine(string indexPath, SeforimDbSqliteDataSource source)
         {
             _source = source ?? throw new System.ArgumentNullException(nameof(source));
             Index = new TantivySeforimIndex(indexPath, source);
         }
 
         /// <summary>The data source this engine reads.</summary>
-        public ISeforimDbFtsDataSource Source => _source;
+        public SeforimDbSqliteDataSource Source => _source;
 
         public TantivySeforimIndex Index { get; }
 
         /// <summary>A lease on the database; Dispose ends it (a pooling source keeps the database open).</summary>
-        public ISeforimDbFtsCorpus OpenCorpus() => _source.OpenCorpus();
+        public SeforimDbFtsCorpus OpenCorpus() => _source.OpenCorpus();
 
         private readonly object _lock = new object();
         private System.Collections.Generic.Dictionary<long, (long First, long Count)>? _bookPositions;
@@ -177,7 +161,7 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
         }
 
         /// <summary>
-        /// The index position of a line (<see cref="ISeforimDbFtsCorpus.PositionOfLine"/>), to
+        /// The index position of a line (<see cref="SeforimDbFtsCorpus.PositionOfLine"/>), to
         /// resume a search after it. Null when the line cannot be placed (gone from the library,
         /// or a book this index does not hold): the caller then starts over. (Core 277de7a9.)
         /// </summary>

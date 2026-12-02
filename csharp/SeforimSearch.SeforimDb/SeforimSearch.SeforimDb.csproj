@@ -1,11 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    The DEFAULT seforim.db data source for the facade (SeforimSearch.FtsFacade): schema probe,
-    zstd line content, catalog order, footnotes, provenance fingerprint, the pooled corpus and
-    the related-forms lexicon reader, all on Microsoft.Data.Sqlite. Used by the demo CLI and
-    the selftest. A host with its own seforim.db code (KitveiHakodesh Core) does NOT take this
-    project: it implements the facade's interfaces on its own layer, so the app ships one SQLite.
+    seforim.db reading for the demo CLI and the selftest: schema probe, zstd line content,
+    catalog order, footnote ids, provenance fingerprint, the pooled corpus (line feed,
+    placements, snippet texts with neighbour context) and the related-forms lexicon reader,
+    all on Microsoft.Data.Sqlite. The engine package (SeforimSearch.Engine) holds no SQLite;
+    a host feeds it lines from its own database code (this project is one example).
 
     Builds on both .NET 10 and .NET Framework 4.8.
   -->
@@ -15,18 +15,16 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>SeforimSearch.Demo</RootNamespace>
-    <!-- CS0436: the net48 polyfills are linked into each project and visible through
-         InternalsVisibleTo; the local copy wins, as intended. -->
+    <!-- CS0436: the net48 polyfills are compiled here and linked into the demo, which sees
+         them through InternalsVisibleTo; the local copy wins, as intended. -->
     <NoWarn>$(NoWarn);CS0436;CS1591;CS8600;CS8601;CS8602;CS8603;CS8604;CS8618;CS8625</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\SeforimSearch.FtsFacade\SeforimSearch.FtsFacade.csproj" />
     <InternalsVisibleTo Include="SeforimSearch.Demo" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
-    <Compile Include="..\SeforimSearch.FtsFacade\Compat\NetFrameworkPolyfills.cs" Link="Compat\NetFrameworkPolyfills.cs" />
     <Using Include="SeforimSearch.Demo.Compat" />
   </ItemGroup>
 

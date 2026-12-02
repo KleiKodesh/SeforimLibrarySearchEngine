@@ -1,6 +1,7 @@
 using System.Collections.Generic;
+using SeforimSearch.Demo.SeforimDbFullTextSearch;
 
-namespace SeforimSearch.Demo.SeforimDbFullTextSearch
+namespace SeforimSearch.Demo.Host
 {
     /// <summary>
     /// One finished batch out of <see cref="SeforimDbFtsSearcher.SearchInBatches"/>: the hits,

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using SeforimSearch.Demo.Host;
 using SeforimSearch.Demo.SeforimDbFullTextSearch;
 using SeforimSearch.Engine;
 

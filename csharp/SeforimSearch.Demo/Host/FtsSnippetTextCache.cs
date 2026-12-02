@@ -2,8 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using SeforimSearch.Demo.SeforimDbFullTextSearch;
 
-namespace SeforimSearch.Demo.SeforimDbFullTextSearch
+namespace SeforimSearch.Demo.Host
 {
     /// <summary>
     /// The page side of KitveiHakodesh's snippet model (vue-frontend fullTextSearchSnippets.ts

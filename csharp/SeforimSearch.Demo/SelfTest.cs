@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
+using SeforimSearch.Demo.Host;
 using SeforimSearch.Demo.SeforimDbFullTextSearch;
 using SeforimSearch.Engine;
 
@@ -14,7 +15,7 @@ namespace SeforimSearch.Demo
     /// <c>selftest [--dir path]</c>: quick C# tests on a small seforim.db-shaped SQLite fixture
     /// (Zayit shape: <c>line.content</c> TEXT, ASCII words): the corpus pool (double Dispose,
     /// abandoned enumerator, concurrent rent, reopen on file change) and an end-to-end build +
-    /// search through the FtsLib facade. Exit code 0 = all passed.
+    /// search through the demo's FtsLib-rules host layer (Host/). Exit code 0 = all passed.
     /// </summary>
     internal static partial class SelfTest
     {
@@ -546,7 +547,7 @@ INSERT INTO book (id, categoryId, title, orderIndex) VALUES (1, 1, 'book one', 2
             Check(engine.Index.IsBuilt, "built");
             string meta = File.ReadAllText(Path.Combine(index, "meta.json"));
             Check(meta.Contains("sort_by_field") && meta.Contains("\"position\""), "index not sorted by position");
-            Check(FtsLib.Fts5.TantivySeforimIndex.IndexFormatVersion == "tantivy21", "format version");
+            Check(TantivySeforimIndex.IndexFormatVersion == "tantivy21", "format version");
 
             // ABI edges: a helper's text output is pointer + length (an embedded NUL
             // survives); ids live in 0..=long.MaxValue, a negative id is rejected
@@ -843,13 +844,13 @@ INSERT INTO book (id, categoryId, title, orderIndex) VALUES (1, 1, 'book one', 2
                 }, CancellationToken.None).GetAwaiter().GetResult();
                 Check(doneCount == 1 && frameIds == 1, $"stream: unreadable total {doneCount}, frame ids {frameIds}");
 
-                // The facade's exact count and line regex follow the same rule: lenient, counted.
+                // The host layer's exact count and line regex follow the same rule: lenient, counted.
                 var countRows = new SeforimDbFtsUnreadableRows();
                 bool countThrew = false;
                 HitCounts? counts = null;
                 try
                 {
-                    counts = engine.Index.CountByBook("gamma delta", new FtsLib.Fts5.TantivySearchOptions { MaxWordDistance = 5 },
+                    counts = engine.Index.CountByBook("gamma delta", new TantivySearchOptions { MaxWordDistance = 5 },
                                                       CancellationToken.None, 4096, out _, countRows);
                 }
                 catch (SeforimDb.SeforimDbContentCodecException) { countThrew = true; }
@@ -859,7 +860,7 @@ INSERT INTO book (id, categoryId, title, orderIndex) VALUES (1, 1, 'book one', 2
                 Check(!countThrew && counts!.Exact && counts.Total == 1 && countRows.Count == 0,
                       $"CountByBook: unreadable row counted, not thrown (threw {countThrew}, rows {countRows.Count})");
                 Check(!Throws<SeforimDb.SeforimDbContentCodecException>(() =>
-                          engine.Index.CountByBook("gamma delta", new FtsLib.Fts5.TantivySearchOptions { MaxWordDistance = 5 })),
+                          engine.Index.CountByBook("gamma delta", new TantivySearchOptions { MaxWordDistance = 5 })),
                       "CountByBook without a rows object is lenient too");
             }
             using (var corpus = new SeforimDbFtsCorpus(db))

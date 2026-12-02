@@ -2,8 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using SeforimSearch.Engine;
+using SeforimSearch.Demo.SeforimDbFullTextSearch;
 
-namespace FtsLib.Fts5
+namespace SeforimSearch.Demo.Host
 {
     public sealed partial class TantivySeforimIndex
     {

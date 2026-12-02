@@ -6,13 +6,13 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
     /// <summary>
     /// The rows a SEARCH could not decode (issue #13): one bad row must not abort the search,
     /// and must not vanish silently either ("0 hits" that are really "0 readable hits"). While a
-    /// search runs its reads inside <see cref="Enter"/>, <see cref="ISeforimDbFtsCorpus"/> reads
+    /// search runs its reads inside <see cref="Enter"/>, <see cref="SeforimDbFtsCorpus"/> reads
     /// an undecodable line or note as empty and records it here with its id; the search result
     /// carries the count and ids. Outside a scope (the index build) every read stays strict and
     /// throws the error naming the line (issue #8).
     ///
     /// The scope is per THREAD: the engine's fetch runs synchronously on the thread that pulls
-    /// the search's results, and <see cref="SeforimDbFtsSearcher"/> enters the scope around
+    /// the search's results, and the demo's SeforimDbFtsSearcher enters the scope around
     /// each pull only, so it never leaks into other work on that thread.
     /// </summary>
     public sealed class SeforimDbFtsUnreadableRows

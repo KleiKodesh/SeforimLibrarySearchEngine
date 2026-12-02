@@ -1,8 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    The demo CLI and selftest: the FtsLib-shaped facade (SeforimSearch.FtsFacade, no SQLite)
-    over its default seforim.db data source (SeforimSearch.SeforimDb).
+    The demo CLI and selftest: the engine package (SeforimSearch.Engine) fed from seforim.db
+    (SeforimSearch.SeforimDb). Host/ holds the demo's host logic ported from KitveiHakodesh
+    Core / FtsLib: index build and per-book updates, FtsLib's batch plan, snippet texts.
 
     Builds and runs on both .NET 10 and .NET Framework 4.8.
   -->
@@ -25,12 +26,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\SeforimSearch.Engine\SeforimSearch.Engine.csproj" />
-    <ProjectReference Include="..\SeforimSearch.FtsFacade\SeforimSearch.FtsFacade.csproj" />
     <ProjectReference Include="..\SeforimSearch.SeforimDb\SeforimSearch.SeforimDb.csproj" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
-    <Compile Include="..\SeforimSearch.FtsFacade\Compat\NetFrameworkPolyfills.cs" Link="Compat\NetFrameworkPolyfills.cs" />
+    <Compile Include="..\SeforimSearch.SeforimDb\Compat\NetFrameworkPolyfills.cs" Link="Compat\NetFrameworkPolyfills.cs" />
     <Using Include="SeforimSearch.Demo.Compat" />
   </ItemGroup>
 

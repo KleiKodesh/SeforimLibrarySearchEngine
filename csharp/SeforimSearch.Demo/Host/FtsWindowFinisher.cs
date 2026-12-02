@@ -1,9 +1,8 @@
 using System;
 using System.Collections.Generic;
-using FtsLib.Fts5;
-using FtsLib.Snippets;
+using SeforimSearch.Demo.SeforimDbFullTextSearch;
 
-namespace SeforimSearch.Demo.SeforimDbFullTextSearch
+namespace SeforimSearch.Demo.Host
 {
     /// <summary>
     /// Index with positions: turns hits' word-level descriptors (<see cref="FtsHit.Window"/>, the

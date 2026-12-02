@@ -3,13 +3,14 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using SeforimSearch.Demo.Host;
 using SeforimSearch.Demo.SeforimDbFullTextSearch;
 
 namespace SeforimSearch.Demo
 {
     /// <summary>
     /// <c>update [--wait] [--watch]</c> (issue #29): the per-book index update a host runs on app
-    /// start and whenever seforim.db changes (<see cref="FtsLib.Fts5.TantivySeforimIndex.UpdateChangedBooks"/>):
+    /// start and whenever seforim.db changes (<see cref="TantivySeforimIndex.UpdateChangedBooks"/>):
     /// books whose <c>book.contentHash</c> changed, new and removed books are re-indexed, then the
     /// engine's background full merge starts. <c>--wait</c> waits for that merge and prints its
     /// time. <c>--watch</c> stays running and updates again whenever the DB file stamp (size and

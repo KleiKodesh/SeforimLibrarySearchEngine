@@ -1,36 +1,20 @@
 using System;
 using System.Collections.Generic;
 using SeforimSearch.Engine;
+using SeforimSearch.Demo.SeforimDbFullTextSearch;
 
-// FtsLib's public surface, recreated with the SAME names and members over the
-// tantivy engine, so code written against FtsLib (KitveiHakodesh Core) moves
-// over by swapping the namespace import.
-namespace FtsLib
-{
-    /// <summary>Where a line sits: book and reading position (FtsLib dropped the TOC entry).</summary>
-    public readonly struct FtsDocumentPlacement
-    {
-        public FtsDocumentPlacement(long bookId, int lineIndex)
-        {
-            BookId = bookId;
-            LineIndex = lineIndex;
-        }
-
-        public long BookId { get; }
-        public int LineIndex { get; }
-    }
-}
-
-namespace FtsLib.SeforimDb
+// The demo's host types, named after FtsLib's (KitveiHakodesh Core) so the ported
+// host logic reads step for step like the C# it came from.
+namespace SeforimSearch.Demo.Host
 {
     /// <summary>
-    /// One row returned by <see cref="FtsLib.Fts5.TantivySeforimIndex.Search"/>
+    /// One row returned by <see cref="TantivySeforimIndex.Search"/>
     /// (FtsLib's SearchResult): the matched line's id, content and placement.
     /// The snippet state lives in the search's session, which the result carries.
     /// </summary>
     public sealed class SearchResult
     {
-        internal SearchResult(long lineId, string content, FtsDocumentPlacement placement, Fts5.SearchSessionRef session,
+        internal SearchResult(long lineId, string content, FtsDocumentPlacement placement, SearchSessionRef session,
                               long hitIndex = -1)
         {
             HitIndex = hitIndex;
@@ -52,7 +36,7 @@ namespace FtsLib.SeforimDb
         /// <summary>Where the line sits (book, position, TOC entry).</summary>
         public FtsDocumentPlacement Placement { get; }
 
-        internal Fts5.SearchSessionRef Session { get; }
+        internal SearchSessionRef Session { get; }
 
         /// <summary>The word-level descriptor decided from the index positions during the
         /// search (index with positions): the line passed, its window is known, and no text
@@ -75,7 +59,7 @@ namespace FtsLib.SeforimDb
     }
 }
 
-namespace FtsLib.Snippets
+namespace SeforimSearch.Demo.Host
 {
     /// <summary>
     /// WHERE a snippet is in its source text (FtsLib's SnippetDescriptor). Offsets

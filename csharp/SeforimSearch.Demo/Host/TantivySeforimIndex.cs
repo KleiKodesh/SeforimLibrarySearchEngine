@@ -3,12 +3,10 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Threading;
-using FtsLib.SeforimDb;
-using FtsLib.Snippets;
 using SeforimSearch.Demo.SeforimDbFullTextSearch;
 using SeforimSearch.Engine;
 
-namespace FtsLib.Fts5
+namespace SeforimSearch.Demo.Host
 {
     /// <summary>
     /// The engine handle a search's results share: the native session (snippet
@@ -138,16 +136,16 @@ namespace FtsLib.Fts5
         public const int DefaultContextWords = 8;
 
         /// <summary>Bumped when the indexing pipeline changes; part of the provenance stamp.</summary>
-        public const string IndexFormatVersion = "tantivy21"; // 21: the `section_id` column holds Otzaria's section (a new section at each heading line, keyed by the opening line's id; a footnote takes its anchor line's), computed by the engine, no TOC entry; 20: per-line `line_check` column (Otzaria lineCheck, CRC-32 of the prepared line, written with the book rows; this facade gives none); 19: per-line `line_hash` and per-book `text_hash` columns (Otzaria lineHash / textHash; this facade gives no book rows: line hashes from the line text); 18: per-line `chunk_key` column (semantic resolver, issue #18; this facade sets no keys); 17: a one-letter <sup> / <sub> between letters is transparent without a mark (presentation forms count; bidi / CGJ / inline tags skipped); a footnote-marker tag always splits, issue #37; 16: 64-bit notes ids (R = 2^52), issue #13; 15: a line flag for a word too long to be a term (a line regex always reads the line), issue #15; 14: footnotes (line_note) indexed as virtual notes books, issue #13; 13: catalog order (= position) counts a base text by the isBaseBook flag only (no title-equals-folder rule; issue #6); 12: a <sup> holding a vocalized Hebrew letter mid-word is transparent (the word continues through it); a keep_marks term drops U+034F (combining grapheme joiner); 11: doc order = catalog order (index sorted by position; search skips its sort on the merged segment); 10: an unterminated '<' is a plain separator (the rest of the line is indexed, as Otzaria); per-line content edges (line_first / line_last, edge-enumerator flags) replace the word count, so cross-line matching skips enumerators like (x) {x} (49); 9: per-line word count, line flags (headings: no cross-line phrase) and section id (TOC entry); 2: trailing quotes dropped from terms; 3: bare-minimum schema (no line_index/toc_entry_id); 5: one-letter (and 30+ letter) words indexed with positions; 6: FtsLib word model = Otzaria's (digit runs are words, ב5 one word); 7: Otzaria's remaining tokenizer rules (. [ ] bidi chars join, no script split, geresh kept as ', trailing geresh, quote and presentation-form folding, paired readings share a position, a term of 128 bytes or more not indexed); 8: a keep_marks index keeps marks in canonical order, flags the lines carrying a mark, measures the 128-byte limit without marks
+        public const string IndexFormatVersion = "tantivy21"; // 21: the `section_id` column holds Otzaria's section (a new section at each heading line, keyed by the opening line's id; a footnote takes its anchor line's), computed by the engine, no TOC entry; 20: per-line `line_check` column (Otzaria lineCheck, CRC-32 of the prepared line, written with the book rows; this host gives none); 19: per-line `line_hash` and per-book `text_hash` columns (Otzaria lineHash / textHash; this host gives no book rows: line hashes from the line text); 18: per-line `chunk_key` column (semantic resolver, issue #18; this host sets no keys); 17: a one-letter <sup> / <sub> between letters is transparent without a mark (presentation forms count; bidi / CGJ / inline tags skipped); a footnote-marker tag always splits, issue #37; 16: 64-bit notes ids (R = 2^52), issue #13; 15: a line flag for a word too long to be a term (a line regex always reads the line), issue #15; 14: footnotes (line_note) indexed as virtual notes books, issue #13; 13: catalog order (= position) counts a base text by the isBaseBook flag only (no title-equals-folder rule; issue #6); 12: a <sup> holding a vocalized Hebrew letter mid-word is transparent (the word continues through it); a keep_marks term drops U+034F (combining grapheme joiner); 11: doc order = catalog order (index sorted by position; search skips its sort on the merged segment); 10: an unterminated '<' is a plain separator (the rest of the line is indexed, as Otzaria); per-line content edges (line_first / line_last, edge-enumerator flags) replace the word count, so cross-line matching skips enumerators like (x) {x} (49); 9: per-line word count, line flags (headings: no cross-line phrase) and section id (TOC entry); 2: trailing quotes dropped from terms; 3: bare-minimum schema (no line_index/toc_entry_id); 5: one-letter (and 30+ letter) words indexed with positions; 6: FtsLib word model = Otzaria's (digit runs are words, ב5 one word); 7: Otzaria's remaining tokenizer rules (. [ ] bidi chars join, no script split, geresh kept as ', trailing geresh, quote and presentation-form folding, paired readings share a position, a term of 128 bytes or more not indexed); 8: a keep_marks index keeps marks in canonical order, flags the lines carrying a mark, measures the 128-byte limit without marks
 
         private readonly string _indexPath;
-        private readonly Func<ISeforimDbFtsCorpus> _openCorpus;
-        private readonly ISeforimDbFtsDataSource _source;
+        private readonly Func<SeforimDbFtsCorpus> _openCorpus;
+        private readonly SeforimDbSqliteDataSource _source;
         private SeforimIndex? _index;
         private readonly object _openLock = new object();
 
-        /// <param name="source">seforim.db as the host reads it (the facade holds no SQLite).</param>
-        public TantivySeforimIndex(string indexPath, ISeforimDbFtsDataSource source)
+        /// <param name="source">seforim.db as the host reads it (the host layer holds no SQL of its own).</param>
+        public TantivySeforimIndex(string indexPath, SeforimDbSqliteDataSource source)
         {
             _indexPath = indexPath ?? throw new ArgumentNullException(nameof(indexPath));
             _source = source ?? throw new ArgumentNullException(nameof(source));
@@ -220,7 +218,7 @@ namespace FtsLib.Fts5
                 if (windows.Length == hits.Length)
                 {
                     // decided with their windows: no text read (a cross-line pair, which has
-                    // no descriptor, does not occur in this facade: it never asks cross-line)
+                    // no descriptor, does not occur here: this host never asks cross-line)
                     for (int i = 0; i < hits.Length; i++)
                         yield return new SearchResult(hits[i].LineId, string.Empty,
                             new FtsDocumentPlacement(hits[i].BookId, 0), session, first + i) { Window = windows[i] };
@@ -252,7 +250,7 @@ namespace FtsLib.Fts5
             }
         }
 
-        /// <summary>The engine request for a query and this facade's options.</summary>
+        /// <summary>The engine request for a query and this host layer's options.</summary>
         private static SearchOptions ToRequest(string query, TantivySearchOptions options)
         {
             var w = options.WordOptions ?? new WalkOptions();
@@ -297,7 +295,7 @@ namespace FtsLib.Fts5
             foreach (string token in query.Replace("|", " | ").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
             {
                 if (token == "|") continue;
-                global::FtsLib.Search.WordMarkers.Split(token, out bool ketiv, out _, out _, out _);
+                WordMarkers.Split(token, out bool ketiv, out _, out _, out _);
                 if (ketiv)
                 {
                     if (!request.Words.TryGetValue(index, out var w)) request.Words[index] = w = new WordOptions();

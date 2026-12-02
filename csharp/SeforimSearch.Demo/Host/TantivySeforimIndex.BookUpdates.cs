@@ -6,8 +6,9 @@ using System.Text;
 using System.Threading;
 using SeforimSearch.Demo.SeforimDb;
 using SeforimSearch.Engine;
+using SeforimSearch.Demo.SeforimDbFullTextSearch;
 
-namespace FtsLib.Fts5
+namespace SeforimSearch.Demo.Host
 {
     /// <summary>What <see cref="TantivySeforimIndex.UpdateChangedBooks"/> did.</summary>
     public sealed class BookUpdateReport

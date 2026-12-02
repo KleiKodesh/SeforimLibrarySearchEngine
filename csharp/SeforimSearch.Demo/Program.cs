@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using SeforimSearch.Demo.Host;
 using SeforimSearch.Demo.SeforimDbFullTextSearch;
 using SeforimSearch.Engine;
 
@@ -86,8 +87,8 @@ namespace SeforimSearch.Demo
             long maxLines = long.TryParse(Option(args, "--max-lines"), out var m) ? m : 0;
             // --heap-mb N: a fixed writer (N MB total, normal priority) instead of the auto mode; for profiling
             long heapBytes = long.TryParse(Option(args, "--heap-mb"), out var h) ? h * 1_000_000L : 0;
-            // --lines-per-commit N: lines per commit (default: the facade's, 1,000,000); 0 = one commit at the end
-            int linesPerCommit = int.TryParse(Option(args, "--lines-per-commit"), out var lpc) ? (lpc > 0 ? lpc : int.MaxValue) : global::FtsLib.Fts5.TantivySeforimIndex.DefaultLinesPerCommit;
+            // --lines-per-commit N: lines per commit (default: TantivySeforimIndex's, 1,000,000); 0 = one commit at the end
+            int linesPerCommit = int.TryParse(Option(args, "--lines-per-commit"), out var lpc) ? (lpc > 0 ? lpc : int.MaxValue) : TantivySeforimIndex.DefaultLinesPerCommit;
             var options = new IndexOptions { Positions = !args.Contains("--no-positions"), KeepMarks = args.Contains("--keep-marks") };
             var sw = Stopwatch.StartNew();
             long lastShown = 0;
@@ -199,7 +200,7 @@ namespace SeforimSearch.Demo
             while (printedPages < pages && printedPages * pageSize < all.Count) PrintPage(all, cache, printedPages++, pageSize);
             if (run == 1)
                 Console.Error.WriteLine($"snippet texts: {cache.Requests} on-demand requests (at most {FtsSnippetTextCache.FetchBatch} ids each)");
-            if (FtsLib.Fts5.HostTiming.Enabled) Console.Error.WriteLine(FtsLib.Fts5.HostTiming.Report());
+            if (HostTiming.Enabled) Console.Error.WriteLine(HostTiming.Report());
             Console.Error.WriteLine($"search: {total:N0} hits in {sw.Elapsed.TotalMilliseconds:F0} ms " +
                                     $"(first batch {first?.TotalMilliseconds:F0} ms); terms: {string.Join(", ", terms)}");
             if (unreadableRows > 0)
@@ -215,7 +216,7 @@ namespace SeforimSearch.Demo
                 && (i == 0 || !new[] { "--db", "--index", "--distance", "--cancel-after" }.Contains(args[i]))).ToArray();
             string query = string.Join(" ", words);
             int distance = int.TryParse(Option(args, "--distance"), out var d) ? d : int.MaxValue;
-            var options = new FtsLib.Fts5.TantivySearchOptions
+            var options = new TantivySearchOptions
             {
                 WordOptions = new WalkOptions
                 {
@@ -261,7 +262,7 @@ namespace SeforimSearch.Demo
             string queries = Option(args, "--queries") ?? throw new ArgumentException("--queries");
             string outDir = Option(args, "--out") ?? throw new ArgumentException("--out");
             int maxHits = int.TryParse(Option(args, "--max-hits"), out var mh) ? mh : 2000;
-            // --ketiv: FtsLib's expandKetiv through the facade (ktiv with FtsLib's rules).
+            // --ketiv: FtsLib's expandKetiv through the demo's host layer (ktiv with FtsLib's rules).
             var dumpWordOptions = args.Contains("--ketiv")
                 ? new WalkOptions { IgnoreQuotes = true, KtivMaleHaser = true, KtivRules = KtivRules.FtsLib }
                 : null;

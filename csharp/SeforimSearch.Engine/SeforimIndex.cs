@@ -315,7 +315,9 @@ namespace SeforimSearch.Engine
         /// <see cref="SearchSession.AllHits"/> / <c>HitBatchesAsync</c>, which wait for
         /// each page). Every session call works on the hits taken in so far; the counts
         /// are exact once <see cref="SearchSession.IsComplete"/>. Cancelling
-        /// <paramref name="ct"/> stops the stream. On an index without positions the
+        /// <paramref name="ct"/> stops the stream. On an index without positions a catalog-order
+        /// search streams its candidates the same way (each fetched line's text decides it, as
+        /// FtsLib's FTS5 stream); with cross-line matching, relevance or generation order the
         /// session is complete at once.
         /// </summary>
         public SearchSession SearchStreaming(SearchOptions options, CancellationToken ct = default)

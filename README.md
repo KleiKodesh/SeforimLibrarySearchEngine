@@ -1259,7 +1259,11 @@ way: every query, collector and statistic sees one index with more segments.
     each chunk's cross-line pairs (lines `L` from the previous chunk's end to
     the chunk's last in-line hit; `L + 1` may be the next chunk's line, read
     from the index) are decided with the chunk and merged into it in catalog
-    order. An index without positions is complete at once (not streamed).
+    order. An index without positions streams a catalog-order search too: the
+    scan hands out its candidates as it reads them, undecided (the host checks
+    each fetched line's text, as FtsLib's FTS5 stream), so the first page does
+    not wait for the last candidate; cross-line pairs without positions,
+    relevance and generation order are complete at once.
 - **Search:** every matching line in catalog order (or by relevance /
   generation, see the result order item), plus a snippet session.
   - The session locates snippets for a whole batch across all cores.

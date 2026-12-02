@@ -1621,8 +1621,12 @@ impl SearchResult {
         filter: Option<crate::stream::HitFilter>,
         relevance: bool,
     ) -> Result<SearchResult> {
-        // the hits are exact as they arrive: no text decides them
-        session.count_needs_text = false;
+        // decided from positions, the hits are exact as they arrive: no text decides
+        // them (without a filter the flag already says what the hits need: an index
+        // without positions streams candidates the text still decides)
+        if filter.is_some() {
+            session.count_needs_text = false;
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         let cancel = session.cancel.clone();
         std::thread::Builder::new()
@@ -1866,7 +1870,7 @@ impl SearchResult {
             total: self.tally.total,
             books: self.tally.books.iter().map(|(&b, &n)| (b, n)).collect(),
             validated: self.tally.validated as u64,
-            exact: self.tally.validated == self.hits.len(),
+            exact: self.stream.is_none() && self.tally.validated == self.hits.len(),
         }
     }
 }
@@ -2891,8 +2895,11 @@ impl LineIndex {
     /// and the snippet session work on the hits taken in so far; the counts
     /// are exact once [`SearchResult::is_complete`]). Cancelling `cancel`
     /// stops the stream (the next pull returns [`Error::Cancelled`]). On an
-    /// index without positions (and with cross-line matching) the result is
-    /// complete at once, as from [`search`](Self::search).
+    /// index without positions a catalog-order search streams its candidates
+    /// the same way, as the scan reads them (the host checks each fetched
+    /// line's text, as FtsLib's FTS5 stream); with cross-line matching (no
+    /// positions), relevance or generation order the result is complete at
+    /// once, as from [`search`](Self::search).
     pub fn search_streaming(&self, request: &SearchRequest, cancel: Option<CancelToken>) -> Result<SearchResult> {
         let plan = self.plan(request)?;
         if let Some(lead) = &plan.lead {
@@ -3567,7 +3574,11 @@ impl LineIndex {
         let mut scan: Option<crate::stream::Source> = None;
         // (a cross-line search decides its pairs chunk by chunk, see below)
         #[allow(unused_mut)]
-        let mut may_scan = stream;
+        // An index without positions streams the same way (FtsLib's FTS5 stream): the
+        // scan hands out the candidates in catalog order as they are read, with no
+        // decision step (the host checks each fetched line's text). Cross-line pairs
+        // without positions keep the collected path.
+        let mut may_scan = stream || !request.cross_line;
         #[cfg(test)]
         if self.test_only_no_scan.load(std::sync::atomic::Ordering::Relaxed) {
             may_scan = false;
@@ -4050,7 +4061,7 @@ impl LineIndex {
             result.text_phrase = text_phrase;
             return Ok(result);
         }
-        if stream {
+        if stream || scan.is_some() {
             let source = match scan {
                 Some(source) => source,
                 None => self.sorted_source(&mut session, hits, None),

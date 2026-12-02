@@ -159,6 +159,12 @@ in one or two lines. Remove entries that turn out to be wrong.
   only the user pushes a version tag.
 - **Multi-platform**: any native OS through one C ABI; web goes through a server.
   The index is shipped prebuilt AND must be buildable/updatable on the user's machine.
+- **Correct windows over speed, under one second** (user, 2026-12-02): on an index with
+  positions every hit keeps its tightest window (issue #21), found during the search (all occurrences read),
+  never an early exit at the first matching occurrence (Otzaria counts hits that way: 5-8x faster
+  totals on common phrase / distance queries, typespeed 46839494137: 256 vs 46 ms). The window
+  is the hit's correct descriptor (snippet + KitveiHakodesh's sort by word distance); a total
+  under one second is fast enough. Don't propose the early-exit shortcut.
 - **Replies: full information, few words** (user, 2026-11-30: "I can't read a megillah for
   each response"). First line = the answer. Then only the facts that matter, as short bullets
   or a small table; numbers, file:line and caveats kept, said once. No restating the question,

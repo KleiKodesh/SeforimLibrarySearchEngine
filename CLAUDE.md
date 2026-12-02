@@ -432,6 +432,18 @@ results; never redo work. KitveiHakodesh is the sibling checkout `../KleiKodeshP
   dumps; do Hebrew-heavy work (reading Otzaria/FtsLib sources, test data) inside subagents
   told the same, and have them report without Hebrew.
 
+- **KHS runs on this engine via FtsLib.Tantivy** (KHS `FtsLib-Csharp/FtsLib.Tantivy`): FtsLib's
+  sources unchanged, FTS5 replaced by `Fts5SeforimIndex` over a no-positions index (engine gives
+  candidate lines + `GetGroupTerms`); parity: KHS `ftslib-tantivy-parity.yml` (116 searches identical).
+  Traps: expansion terms go to FtsLib's locator quote-free; a quoted phrase goes as FtsLib parsed it;
+  scope keys are stored at build (`block_keys.txt`).
+- **An index without positions streams too** (catalog order only; cross-line, relevance and
+  generation order complete at once): the host checks each candidate's text, as FtsLib's FTS5 stream.
+- **At an expansion cap's cut a slot of several forms counts each doc once** (tantivy
+  `union_doc_freq`, FM `slot_doc_freq`), as FtsLib's quote-free dictionary does.
+- **The real seforim.db for sessions:** KHS prerelease `seforim-db-mirror` (workflow
+  `seforim-db-mirror.yml`); download with `gh api` (REST; `gh release` uses blocked GraphQL).
+
 ## Open decisions / next
 
 - **User's goal: every search feature Otzaria's current engine has that we lack gets

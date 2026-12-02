@@ -259,6 +259,11 @@ refuse a mismatch with an error naming both versions and the library's path
 (`se_native_library_path()`): Dart `NativeAbiMismatchException`, C#
 `SeforimEngineException` from the first `SeforimIndex` call.
 
+**Index format for prebuilt indexes.** Dart exports `indexFormat` (`seforim_search`) and
+`indexSchemaVersion` (the indexing-output version, the same value as the C# host's
+`IndexFormatVersion`, today `tantivy21`; `check_sync.py` keeps them equal), so a host that
+ships a prebuilt library index can tell whether this engine opens it as is or a rebuild is due.
+
 **Dart package: Native Assets build hook** (`dart/seforim_search/hook/build.dart`,
 `hooks` 2.2 / `code_assets` 2.1, Dart >= 3.10; the pattern of `package:sqlite3`
 v3). The app picks the source in ITS root `pubspec.yaml`:

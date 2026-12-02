@@ -401,7 +401,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   slot (= Otzaria), so its two readings never form an ordered pair in any flavour.
 - Positions: FtsLib / Core count from 1 (FTS rowid), the engine from 0 (same order). The C#
   demo converts a resume bound (`afterPosition - 1`); never mix the two.
-- Bump `TantivySeforimIndex.IndexFormatVersion` whenever indexing output changes, or
+- Bump `TantivySeforimIndex.IndexFormatVersion` AND Dart `indexSchemaVersion` (check_sync.py) whenever indexing output changes, or
   BuildLines keeps the stale index.
 - The same-section scope's section is OTZARIA'S (user, 2026-11-30, ported from 5babbce
   `reference_of_line`): a new section at each heading line (`<h`), computed by the engine's

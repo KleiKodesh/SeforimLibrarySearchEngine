@@ -8,6 +8,7 @@ native hashes are out of sync.
 Checks:
 - engine-ffi Cargo.toml, dart pubspec.yaml and the C# csproj carry ONE version;
 - engine-ffi SE_ABI_VERSION == Dart seforimAbiVersion == C# NativeAbi.Expected;
+- Dart indexSchemaVersion == the C# host's IndexFormatVersion;
 - the pinned hashes file names a release tag no newer than the version, lists
   only known targets with 64-hex hashes, and (when it is this version's tag)
   every required target.
@@ -59,6 +60,13 @@ def main():
     }
     if len(set(abis.values())) != 1:
         errors.append("ABI versions differ: " + ", ".join(f"{k}={v}" for k, v in abis.items()))
+
+    formats = {
+        "Dart indexSchemaVersion": grab("dart/seforim_search/lib/src/index_format.dart", r"const String indexSchemaVersion = '([^']+)';"),
+        "C# IndexFormatVersion": grab("csharp/SeforimSearch.Demo/Host/TantivySeforimIndex.cs", r'public const string IndexFormatVersion = "([^"]+)";'),
+    }
+    if len(set(formats.values())) != 1:
+        errors.append("index format versions differ: " + ", ".join(f"{k}={v}" for k, v in formats.items()))
 
     hashes_src = read("dart/seforim_search/lib/src/hook/asset_hashes.g.dart")
     m = re.search(r"const String\? releaseTag = (null|'([^']*)');", hashes_src)

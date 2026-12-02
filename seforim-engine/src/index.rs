@@ -256,10 +256,6 @@ pub struct LineIndex {
     pub(crate) uid: u64,
     /// The parsed documents registry and the commit opstamp it was read at.
     pub(crate) docs_cache: std::sync::Mutex<Option<(u64, std::sync::Arc<crate::user_docs::Registry>)>>,
-    /// The committed metas, parsed once per commit: a user index keeps its documents registry in meta.json, which grows to
-    /// megabytes, and a search reads the metas several times (path filter, order stamp, documents). Keyed by meta.json's
-    /// length and write time (a commit replaces the file).
-    metas_cache: std::sync::Mutex<Option<(u64, std::time::SystemTime, std::sync::Arc<tantivy::IndexMeta>)>>,
 }
 
 impl Drop for LineIndex {
@@ -361,7 +357,6 @@ impl LineIndex {
             user: Default::default(),
             uid: crate::user_docs::pool::new_uid(),
             docs_cache: Default::default(),
-            metas_cache: Default::default(),
         })
     }
 
@@ -436,30 +431,16 @@ impl LineIndex {
         Ok(out)
     }
 
-    /// The committed metas (see `metas_cache`); read from disk again only when meta.json changed.
-    pub(crate) fn metas(&self) -> Result<std::sync::Arc<tantivy::IndexMeta>> {
-        let key = std::fs::metadata(self.dir.join("meta.json")).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
-        let mut cache = self.metas_cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let (Some((len, time)), Some((l, t, metas))) = (key, cache.as_ref()) {
-            if *l == len && *t == time {
-                return Ok(metas.clone());
-            }
-        }
-        let metas = std::sync::Arc::new(self.index.load_metas()?);
-        *cache = key.map(|(len, time)| (len, time, metas.clone()));
-        Ok(metas)
-    }
-
     /// The committed documents registry (empty on an index with none).
     pub(crate) fn registry(&self) -> Result<std::sync::Arc<crate::user_docs::Registry>> {
-        let metas = self.metas()?;
+        let metas = self.index.load_metas()?;
         let mut cache = self.docs_cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((stamp, r)) = cache.as_ref() {
             if *stamp == metas.opstamp {
                 return Ok(r.clone());
             }
         }
-        let r = std::sync::Arc::new(crate::user_docs::split_payload(metas.payload.clone())?.1.unwrap_or_default());
+        let r = std::sync::Arc::new(crate::user_docs::split_payload(metas.payload)?.1.unwrap_or_default());
         *cache = Some((metas.opstamp, r.clone()));
         Ok(r)
     }
@@ -734,7 +715,7 @@ impl LineIndex {
     /// and provenance stamp). Committed atomically with the documents, so it
     /// always describes exactly what the index holds.
     pub fn committed_payload(&self) -> Result<Option<String>> {
-        Ok(crate::user_docs::split_payload(self.metas()?.payload.clone())?.0)
+        Ok(crate::user_docs::split_payload(self.index.load_metas()?.payload)?.0)
     }
 
     /// The index's shared reader (for tools and statistics; see the

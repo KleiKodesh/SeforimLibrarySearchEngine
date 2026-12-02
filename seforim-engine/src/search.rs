@@ -2781,7 +2781,7 @@ impl LineIndex {
                 h = h.wrapping_mul(0x0100_0000_01b3);
             }
         };
-        for segment in self.index.searchable_segment_metas()? {
+        for segment in self.metas()?.segments.iter() {
             eat(segment.id().uuid_string().as_bytes());
             eat(&segment.delete_opstamp().map_or(u64::MAX, |o| o).to_le_bytes());
         }

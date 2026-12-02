@@ -129,10 +129,13 @@ in one or two lines. Remove entries that turn out to be wrong.
 - **C# must build and run on .NET 10 AND .NET Framework 4.8.** Package =
   netstandard2.0; demo = `net10.0;net48`, x64.
 - **The C# demo's host layer (`Host/`) keeps FtsLib / Core class and member names** (step-for-step port).
-- **C# supports ONLY what KitveiHakodesh's UI uses** (user, 2026-11-16; verify in KHS's
-  CSharpBackend + vue-frontend before adding/removing): no semantic / vectors / Meivin (the user index set IS in C#, user's request 2026-12-01), no user
-  regex, no engine relevance / generation ORDER (KHS sorts by word distance in Vue; it DOES use the opt-in per-hit BM25 score `with_scores` for folder search, user's request 2026-12-01), no
-  all-matches mode / TextMatcher. The C ABI and Dart keep them.
+- **The C# package (`SeforimSearch.Engine`) supports ONLY what KitveiHakodesh uses** (user,
+  2026-11-16; KHS reaches it through FtsLib.Tantivy and its folder indexes; verify in KHS's
+  CSharpBackend + vue-frontend before adding/removing), e.g. full-text search (search, stream, group
+  terms, locate, counts, index build / update), the user index set (issue #44, user 2026-12-01)
+  and the opt-in per-hit BM25 score `with_scores` (folder search, user 2026-12-01). Not in C#
+  (deleted, not hidden): semantic / vectors / Meivin, downloader, user regex, relevance / generation ORDER (KHS sorts by word distance in Vue), all-matches
+  mode / TextMatcher. The C ABI and Dart keep them; `NativeAbi.Expected` stays in sync.
 - **Commit as you go**, one commit per finished step, without waiting to be asked;
   tests green first.
 - **Commit only this session's own work.** Other sessions may be editing the tree:
@@ -150,10 +153,6 @@ in one or two lines. Remove entries that turn out to be wrong.
   drop-in; the demo through `SeforimSearch.SeforimDb`). The FtsLib-shaped facade project
   (`SeforimSearch.FtsFacade`) was deleted 2026-12-02 (user): obsolete once KHS had its drop-in;
   its host logic lives on in the demo's `Host/` folder.
-- **C# = only what KitveiHakodesh's UI uses** (user, 2026-11-16): Core's FTS ops (search, stream,
-  snippet texts, status, progress, reset, lines / in-book search, index build / update). No
-  semantic search, vectors or downloader in C# (deleted, not hidden; the user index SET is back in C by the user's request 2026-12-01: folders = user indexes, issue #44); the C ABI keeps
-  them for Dart, `NativeAbi.Expected` stays in sync.
 - **C ABI version (issue #17):** every C ABI change (function added / removed / renamed,
   signature, struct layout, JSON shape, enum / flag value) bumps engine-ffi `SE_ABI_VERSION`,
   Dart `seforimAbiVersion` and C# `NativeAbi.Expected` together, in the same commit;

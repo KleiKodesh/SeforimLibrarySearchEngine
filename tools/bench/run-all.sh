@@ -69,6 +69,22 @@ IDX_MARKS="${IDX_MARKS:-$OUT_DIR/indexes/ours-marks}"
 IDX_FTSLIB="${IDX_FTSLIB:-$OUT_DIR/indexes/ftslib}"
 IDX_OTZARIA="${IDX_OTZARIA:-$OUT_DIR/indexes/otzaria}"
 KITVEI_DIR="${KITVEI_DIR:-$ROOT/../KleiKodeshProject/KitveiHakodesh}"
+# FtsLib baseline = KITVEI_REF (bench.env: the last KitveiHakodesh commit on SQLite FTS5).
+if [ -n "${KITVEI_REF:-}" ] && [ -d "$KITVEI_DIR" ]; then
+  kfail() { echo "KITVEI_REF: $1 failed (KitveiHakodesh at $KITVEI_REF)" >&2; exit 1; }
+  KHS_REPO="$(git -C "$KITVEI_DIR" rev-parse --show-toplevel 2>/dev/null)" || kfail "finding the KitveiHakodesh git repo"
+  git -C "$KHS_REPO" cat-file -e "$KITVEI_REF^{commit}" 2>/dev/null || git -C "$KHS_REPO" fetch -q origin "$KITVEI_REF" || kfail "fetch"
+  KITVEI_REF="$(git -C "$KHS_REPO" rev-parse "$KITVEI_REF^{commit}")" || kfail "resolving the commit"
+  if [ "$(git -C "$KHS_REPO" rev-parse HEAD)" != "$KITVEI_REF" ]; then
+    KHS_WT="$OUT_DIR/kitvei-fts5"
+    if [ "$(git -C "$KHS_WT" rev-parse HEAD 2>/dev/null)" != "$KITVEI_REF" ]; then
+      rm -rf "$KHS_WT" || kfail "removing the old worktree"; git -C "$KHS_REPO" worktree prune
+      git -C "$KHS_REPO" worktree add -q --detach "$KHS_WT" "$KITVEI_REF" || kfail "worktree add"
+      git -C "$KHS_WT" submodule update -q --init --recursive KitveiHakodesh/FastDocView || kfail "submodule update"
+    fi
+    KITVEI_DIR="$KHS_WT/KitveiHakodesh"
+  fi
+fi
 
 NATIVE="$ROOT/target/release/$LIB"
 DEMO="$ROOT/csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo$EXE_SUF"

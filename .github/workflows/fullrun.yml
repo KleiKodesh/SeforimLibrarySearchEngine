@@ -53,6 +53,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: KleiKodesh/KleiKodeshProject
+          # FtsLib baseline: the last commit on SQLite FTS5 (= tools/bench/bench.env KITVEI_REF)
+          ref: 952146ddc143c0f949eb192e40eae7ba53985e98
           path: kkp
           sparse-checkout: KitveiHakodesh
       - name: KitveiHakodesh submodules Core needs (FastDocView + its SeekableDeflate, TextEncodingDetection)

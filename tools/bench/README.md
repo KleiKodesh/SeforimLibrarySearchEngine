@@ -22,7 +22,7 @@ An AI agent follows [AGENT-RUNBOOK.md](AGENT-RUNBOOK.md).
 | ours, positions | this repo: modified tantivy (`tantivy/` submodule) + hebrew-fts walks; index with positions (span queries for distance) | `TantivySeforimIndex.IndexFormatVersion` (tantivy12 at the time of writing) |
 | ours, no positions | same engine; distance/order checked on the line text by the locator | same |
 | ours, keep marks | positions index that keeps nikud/te'amim (vocalized walks); build only | same |
-| FtsLib | KitveiHakodesh's FtsLib (SQLite FTS5, `detail=none`) through Core's own searcher (`tools/parity/FtsLibDump`) | sibling checkout `../KleiKodeshProject` (current code), `SeforimDbFtsIndexer.IndexFormatVersion` (fts10) |
+| FtsLib | KitveiHakodesh's FtsLib (SQLite FTS5, `detail=none`) through Core's own searcher (`tools/parity/FtsLibDump`) | sibling checkout `../KleiKodeshProject` at `KITVEI_REF` (the last commit on FTS5; run-all makes a worktree of it), `SeforimDbFtsIndexer.IndexFormatVersion` |
 | Otzaria | `otzaria_search_engine` commit 5babbce (7.0.1 + 38, the Otzaria app pin), unmodified, through `tools/bench/otzaria-driver` (cargo git dependency, `rev`) | Otzaria's own tantivy index |
 
 Feature specs and the latest numbers: [FTS-SPECS-AND-COMPARISONS.md](../../FTS-SPECS-AND-COMPARISONS.md).
@@ -109,7 +109,7 @@ throttles on battery).
 ## 4. Running
 
 Configuration: `tools/bench/bench.env` (copy to `bench.local.env` for local overrides):
-`DB_PATH`, `OUT_DIR` (default `~/seforim-bench`), `RESULTS_DIR` (default `bench-results/`), `KITVEI_DIR`, index dirs, `STEPS`, `RUNS`,
+`DB_PATH`, `OUT_DIR` (default `~/seforim-bench`), `RESULTS_DIR` (default `bench-results/`), `KITVEI_DIR`, `KITVEI_REF`, index dirs, `STEPS`, `RUNS`,
 sets. Flags: `--steps a,b`, `--db PATH`, `--out DIR`, `--force`, `--dry-run`.
 
 Outputs in `OUT_DIR`: `logs/` (full log of every unit with `EXIT <code> (<min>)`),

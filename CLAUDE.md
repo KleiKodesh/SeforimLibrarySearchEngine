@@ -281,7 +281,8 @@ report); config `tools/bench/bench.env`. A request like "run the benchmarks" mea
 `tools/bench/AGENT-RUNBOOK.md` end to end. The inventory step (`--steps detect`) comes first:
 reuse the existing environment, DB, binaries, indexes of the current format and finished
 results; never redo work. KitveiHakodesh is the sibling checkout `../KleiKodeshProject`
-(current code, no pin: when FtsLib changes, mind it in parity results). Open items: the runbook's TODO list.
+pinned to `KITVEI_REF` (bench.env: KHS 952146d, the last FtsLib on SQLite FTS5; run-all makes a
+worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12-02: parity is with FTS5). Open items: the runbook's TODO list.
 
 ## Lessons learned (traps already hit)
 

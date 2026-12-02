@@ -2139,7 +2139,7 @@ The snippet locator (`SnippetWindowLocator`, FtsLib's too) has a match mode
   positions, overlapping runs included; `SE_FIND_IGNORE_QUOTES` = 2;
   `SE_FIND_MATCH_MARKS` = 4: nikud / te'amim as typed, else both sides drop
   them), Dart `findAllMatches` (not in C#), FtsLib
-  `Fts5SeforimIndex.FindAllMatches` (same options; FtsLib's terms are
+  `FtsSeforimIndex.FindAllMatches` (same options; FtsLib's terms are
   quote- and mark-free, so it checks a candidate's surface form, quotes and
   canonical marks, read off its raw span). Output: (start, length, term ordinal) triples,
   UTF-16, document order; a mark ends at the next visible char (a closing

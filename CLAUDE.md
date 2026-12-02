@@ -432,9 +432,9 @@ results; never redo work. KitveiHakodesh is the sibling checkout `../KleiKodeshP
   dumps; do Hebrew-heavy work (reading Otzaria/FtsLib sources, test data) inside subagents
   told the same, and have them report without Hebrew.
 
-- **KHS runs on this engine via FtsLib.Tantivy** (KHS `FtsLib-Csharp/FtsLib.Tantivy`): FtsLib's
-  sources unchanged, FTS5 replaced by `Fts5SeforimIndex` over a no-positions index (engine gives
-  candidate lines + `GetGroupTerms`); parity: KHS `ftslib-tantivy-parity.yml` (116 searches identical).
+- **KHS's FtsLib runs on this engine** (KHS `FtsLib/Index/FtsSeforimIndex.cs`, 2026-12-02): FtsLib's
+  own code over a no-positions index (engine gives candidate lines + `GetGroupTerms`); parity was
+  116 searches identical, then KHS deleted its SQLite FTS5 code (last FTS5 commit: before KHS ba5b6f7).
   Traps: expansion terms go to FtsLib's locator quote-free; a quoted phrase goes as FtsLib parsed it;
   scope keys are stored at build (`block_keys.txt`).
 - **An index without positions streams too** (catalog order only; cross-line, relevance and

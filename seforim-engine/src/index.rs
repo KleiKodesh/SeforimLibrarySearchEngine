@@ -256,6 +256,10 @@ pub struct LineIndex {
     pub(crate) uid: u64,
     /// The parsed documents registry and the commit opstamp it was read at.
     pub(crate) docs_cache: std::sync::Mutex<Option<(u64, std::sync::Arc<crate::user_docs::Registry>)>>,
+    /// Each book's first and last doc in the catalog-ordered segment, built
+    /// on the first book-filtered scan and kept for that segment (see
+    /// `LineIndex::scope_doc_ranges`).
+    pub(crate) book_docs: std::sync::Mutex<Option<(tantivy::index::SegmentId, crate::search::BookDocs)>>,
 }
 
 impl Drop for LineIndex {
@@ -357,6 +361,7 @@ impl LineIndex {
             user: Default::default(),
             uid: crate::user_docs::pool::new_uid(),
             docs_cache: Default::default(),
+            book_docs: Default::default(),
         })
     }
 

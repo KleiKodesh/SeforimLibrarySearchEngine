@@ -1043,6 +1043,47 @@ mod tests {
         }
     }
 
+    /// A book filter / position ranges on the catalog-ordered segment jump
+    /// between the scope's doc ranges (`scope_doc_ranges`); the hits must be
+    /// those of the plain per-hit check (the scan off).
+    #[test]
+    fn scoped_scan_equals_the_per_hit_check() {
+        let docs: Vec<LineDoc> = (0..400u64)
+            .map(|i| line(i + 1, i, 1 + i / 7, if i % 3 == 0 { "alpha beta" } else { "alpha gamma" }))
+            .collect();
+        let dir = tempfile::tempdir().unwrap();
+        let index = build(dir.path(), IndexOptions { positions: true, keep_marks: false }, &docs);
+        index.writer(50_000_000, 1).unwrap().merge_all().unwrap();
+        index.reload().unwrap();
+        assert!(index.catalog_ordered(&index.reader.searcher()));
+        let ids = |r: &SearchResult| r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>();
+        let cases: Vec<(Option<Vec<u64>>, Option<Vec<(u64, u64)>>, Option<u64>)> = vec![
+            (Some(vec![1]), None, None),
+            (Some(vec![57, 3, 30, 31, 999]), None, None),
+            (Some(vec![10, 40]), None, Some(100)),
+            (None, Some(vec![(5, 9), (200, 260), (250, 300)]), None),
+            (Some(vec![2, 20, 40]), Some(vec![(0, 150), (270, 280)]), None),
+            (Some(vec![]), None, None),
+            (Some(vec![58]), None, None),
+        ];
+        for (books, ranges, after) in cases {
+            for word_ in ["alpha", "beta"] {
+                let req = SearchRequest {
+                    groups: vec![word(word_, false)],
+                    books: books.clone(),
+                    position_ranges: ranges.clone(),
+                    after_position: after,
+                    ..Default::default()
+                };
+                index.test_only_no_scan.store(true, std::sync::atomic::Ordering::Relaxed);
+                let plain = ids(&index.search(&req).unwrap());
+                index.test_only_no_scan.store(false, std::sync::atomic::Ordering::Relaxed);
+                let scanned = ids(&index.search(&req).unwrap());
+                assert_eq!(scanned, plain, "{books:?} {ranges:?} {after:?} {word_}");
+            }
+        }
+    }
+
     /// An updated line (delete + add) must come back only in its new
     /// version, also when its segment keeps other live docs. Search used to
     /// collect through `for_each_no_score`, which does not skip deleted

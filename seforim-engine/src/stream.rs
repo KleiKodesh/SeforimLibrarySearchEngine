@@ -75,16 +75,91 @@ pub(crate) enum Source {
     },
 }
 
+/// A scorer limited to doc ranges (inclusive, sorted, disjoint): it seeks
+/// over the gaps, so docs outside every range are never visited.
+struct Ranged {
+    inner: Box<dyn Scorer>,
+    ranges: Vec<(DocId, DocId)>,
+    at: usize,
+    doc: DocId,
+}
+
+impl Ranged {
+    fn new(inner: Box<dyn Scorer>, ranges: Vec<(DocId, DocId)>) -> Ranged {
+        let mut r = Ranged { inner, ranges, at: 0, doc: TERMINATED };
+        let d = r.inner.doc();
+        r.doc = r.settle(d);
+        r
+    }
+
+    /// The first doc at or after `doc` (the inner scorer's) inside a range.
+    fn settle(&mut self, mut doc: DocId) -> DocId {
+        loop {
+            if doc == TERMINATED {
+                return TERMINATED;
+            }
+            while self.at < self.ranges.len() && self.ranges[self.at].1 < doc {
+                self.at += 1;
+            }
+            let Some(&(first, _)) = self.ranges.get(self.at) else {
+                return TERMINATED;
+            };
+            if doc >= first {
+                return doc;
+            }
+            doc = self.inner.seek(first);
+        }
+    }
+}
+
+impl tantivy::DocSet for Ranged {
+    fn advance(&mut self) -> DocId {
+        if self.doc == TERMINATED {
+            return TERMINATED;
+        }
+        let d = self.inner.advance();
+        self.doc = self.settle(d);
+        self.doc
+    }
+
+    fn seek(&mut self, target: DocId) -> DocId {
+        if self.doc == TERMINATED || self.doc >= target {
+            return self.doc;
+        }
+        let d = self.inner.seek(target);
+        self.doc = self.settle(d);
+        self.doc
+    }
+
+    fn doc(&self) -> DocId {
+        self.doc
+    }
+
+    fn size_hint(&self) -> u32 {
+        self.inner.size_hint()
+    }
+}
+
+impl Scorer for Ranged {
+    fn score(&mut self) -> tantivy::Score {
+        self.inner.score()
+    }
+}
+
 impl Source {
     pub(crate) fn scan(
         child: PlacedSegmentCollector,
         mut scorer: Box<dyn Scorer>,
         segment: &SegmentReader,
         start: DocId,
+        ranges: Option<Vec<(DocId, DocId)>>,
     ) -> Source {
         let max_doc = segment.max_doc();
         if scorer.doc() < start && start < max_doc {
             scorer.seek(start);
+        }
+        if let Some(ranges) = ranges {
+            scorer = Box::new(Ranged::new(scorer, ranges));
         }
         let alive = segment.alive_bitset().cloned();
         Source::Scorer {

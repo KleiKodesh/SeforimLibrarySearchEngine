@@ -1874,6 +1874,9 @@ pub(crate) struct HitScope {
     ranges: Option<Vec<(u64, u64)>>,
 }
 
+/// Each book's (first, last) doc in one segment.
+pub(crate) type BookDocs = Arc<std::collections::HashMap<u64, (DocId, DocId)>>;
+
 impl HitScope {
     /// The scope of `request`; None when it restricts nothing.
     pub(crate) fn of(request: &SearchRequest) -> Option<Arc<HitScope>> {
@@ -1922,6 +1925,23 @@ impl HitScope {
             }
         }
     }
+}
+
+/// The parts of `a` inside `b` (both sorted by start after this sorts them).
+fn intersect_ranges(mut a: Vec<(DocId, DocId)>, mut b: Vec<(DocId, DocId)>) -> Vec<(DocId, DocId)> {
+    a.sort_unstable();
+    b.sort_unstable();
+    let mut out = Vec::new();
+    for &(x0, x1) in &a {
+        let from = b.partition_point(|&(_, y1)| y1 < x0);
+        for &(y0, y1) in &b[from..] {
+            if y0 > x1 {
+                break;
+            }
+            out.push((x0.max(y0), x1.min(y1)));
+        }
+    }
+    out
 }
 
 /// Whether a fuzzy word of `distance` expands through the FM sidecar
@@ -2177,6 +2197,60 @@ impl FmPart<'_> {
 }
 
 impl LineIndex {
+    /// The doc ranges (inclusive, sorted, merged) that can hold a hit of
+    /// `scope` in the catalog-ordered `segment`. Every in-scope doc is
+    /// inside them; the collector still checks each hit.
+    pub(crate) fn scope_doc_ranges(&self, segment: &SegmentReader, scope: &HitScope) -> Result<Vec<(DocId, DocId)>> {
+        let max_doc = segment.max_doc();
+        let mut out: Vec<(DocId, DocId)> = Vec::new();
+        if let Some(books) = &scope.books {
+            let map = self.book_docs(segment)?;
+            out.extend(books.iter().filter_map(|b| map.get(b).copied()));
+        } else {
+            out.push((0, max_doc.saturating_sub(1)));
+        }
+        if let Some(ranges) = &scope.ranges {
+            let mut by_position = Vec::with_capacity(ranges.len());
+            for &(first, last) in ranges {
+                let a = if first == 0 { 0 } else { self.first_doc_after(segment, first - 1)? };
+                let b = self.first_doc_after(segment, last)?;
+                if a < b {
+                    by_position.push((a, b - 1));
+                }
+            }
+            out = intersect_ranges(out, by_position);
+        }
+        out.sort_unstable();
+        let mut merged: Vec<(DocId, DocId)> = Vec::with_capacity(out.len());
+        for (a, b) in out {
+            match merged.last_mut() {
+                Some(last) if a <= last.1.saturating_add(1) => last.1 = last.1.max(b),
+                _ => merged.push((a, b)),
+            }
+        }
+        Ok(merged)
+    }
+
+    /// Each book's first and last doc in `segment`, read once per segment.
+    fn book_docs(&self, segment: &SegmentReader) -> Result<BookDocs> {
+        let id = segment.segment_id();
+        let mut cache = self.book_docs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((cached, map)) = cache.as_ref() {
+            if *cached == id {
+                return Ok(map.clone());
+            }
+        }
+        let column = segment.fast_fields().u64("book_id")?;
+        let mut map: std::collections::HashMap<u64, (DocId, DocId)> = std::collections::HashMap::new();
+        for doc in 0..segment.max_doc() {
+            let book = column.first(doc).unwrap_or(0);
+            map.entry(book).and_modify(|r| r.1 = doc).or_insert((doc, doc));
+        }
+        let map = Arc::new(map);
+        *cache = Some((id, map.clone()));
+        Ok(map)
+    }
+
     /// The span slot for one group, reporting into `sink`. None when the
     /// group cannot search.
     fn group_slot(
@@ -3435,7 +3509,13 @@ impl LineIndex {
                 // fills its whole-segment doc bitmap), before the scan starts
                 eprintln!("  [timing] scorer (postings read): {:.1} ms", t_scorer.elapsed().as_secs_f64() * 1000.0);
             }
-            scan = Some(crate::stream::Source::scan(child, scorer, segment, start));
+            // a scoped scan jumps between the scope's doc ranges instead of
+            // checking every candidate of the whole library
+            let ranges = match books.as_deref() {
+                Some(scope) => Some(self.scope_doc_ranges(segment, scope)?),
+                None => None,
+            };
+            scan = Some(crate::stream::Source::scan(child, scorer, segment, start, ranges));
         }
         for (ord, segment) in searcher.segment_readers().iter().enumerate().filter(|_| scan.is_none()) {
             CancelToken::check(cancel.as_ref())?;

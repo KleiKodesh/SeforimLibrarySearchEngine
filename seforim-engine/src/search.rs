@@ -2730,7 +2730,7 @@ impl LineIndex {
                 // A rejected pattern is rejected on both paths (the slot is skipped).
                 let Ok(q) = parsed else { return Ok(None) };
                 let Some(sidecars) = sidecars()? else { return Ok(None) };
-                let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, inv.terms())).collect();
+                let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, &**inv)).collect();
                 let terms = fm_expand::expand_wildcard(
                     &parts,
                     &q.automaton(),
@@ -2751,7 +2751,7 @@ impl LineIndex {
                 q.set_quote_free_terms(!*exact_quotes);
                 q.set_marked_terms(self.options.keep_marks);
                 let Some(sidecars) = sidecars()? else { return Ok(None) };
-                let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, inv.terms())).collect();
+                let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, &**inv)).collect();
                 let terms = if *ignore_quotes {
                     fm_expand::expand_fuzzy_quote_free(
                         &parts,
@@ -2777,7 +2777,7 @@ impl LineIndex {
             GroupSpec::Substring { fragment } => {
                 // checked by `substring_declined` before any slot is built
                 let Some(sidecars) = sidecars()? else { return Ok(Some((Vec::new(), true))) };
-                let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, inv.terms())).collect();
+                let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, &**inv)).collect();
                 Ok(Some(fm_expand::expand_substring(
                     &parts,
                     fragment,
@@ -2794,7 +2794,7 @@ impl LineIndex {
                 let q = HebrewWalkQuery::new(field, word.clone(), self.walk_options(options));
                 let Some(cores) = q.substring_cores() else { return Ok(None) };
                 let Some(sidecars) = sidecars()? else { return Ok(None) };
-                let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, inv.terms())).collect();
+                let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, &**inv)).collect();
                 let pinned = hebrew_fts::marks::exact_forms(word);
                 let accepts = q.acceptor();
                 fm_expand::expand_cores(

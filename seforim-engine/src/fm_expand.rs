@@ -16,6 +16,7 @@ use hebrew_fts::fuzzy::{Distance, LevenshteinDfa};
 use hebrew_fts::wildcard::WildcardAutomaton;
 use hebrew_fts::marks::{strip_mark_bytes, zero_width_chars};
 use tantivy::termdict::TermDictionary;
+use tantivy::InvertedIndexReader;
 
 use crate::fm_index::FmIndex;
 use crate::fm_sidecar::text_form;
@@ -68,7 +69,7 @@ fn term_of(dict: &TermDictionary, rowid: u32, buf: &mut Vec<u8>) -> Result<bool>
 /// `capped_terms`. Also returns whether the cap left out a matching term
 /// (the walk's truncation flag).
 fn cap_like_the_walk(
-    parts: &[(&FmIndex, &TermDictionary)],
+    parts: &[(&FmIndex, &InvertedIndexReader)],
     mut ranked: Vec<(u32, Vec<u8>)>,
     cap: usize,
     marked_terms: bool,
@@ -110,13 +111,7 @@ fn cap_like_the_walk(
     let hi = slots.partition_point(|s| (s.0, s.1) <= cut);
     slots.truncate(hi);
     for slot in &mut slots[lo..] {
-        let mut doc_freq = 0u64;
-        for t in &slot.4 {
-            for (_, dict) in parts {
-                doc_freq += u64::from(dict.get(t)?.map(|i| i.doc_freq).unwrap_or(0));
-            }
-        }
-        slot.2 = Reverse(doc_freq);
+        slot.2 = Reverse(slot_doc_freq(parts, &slot.4)?);
     }
     slots[lo..].sort_unstable_by(|a, b| (a.0, a.1, a.2, &a.3).cmp(&(b.0, b.1, b.2, &b.3)));
     slots.truncate(cap);
@@ -140,6 +135,36 @@ fn cap_like_the_walk(
     Ok((terms, true))
 }
 
+/// The lines holding any of a slot's terms (a term and its quoted or
+/// vocalized variants): FtsLib's count of the one quote- and mark-free term
+/// its dictionary held, so a line with two of the forms counts once. One
+/// term: its doc count; several: their postings read and the docs counted
+/// once each (only the slots tied at the cap's cut get here).
+fn slot_doc_freq(parts: &[(&FmIndex, &InvertedIndexReader)], terms: &[Vec<u8>]) -> Result<u64> {
+    let mut total = 0u64;
+    for (_, inverted) in parts {
+        let dict = inverted.terms();
+        let infos: Vec<_> = terms.iter().filter_map(|t| dict.get(t).transpose()).collect::<std::io::Result<_>>()?;
+        if infos.len() <= 1 {
+            total += infos.first().map_or(0, |i| u64::from(i.doc_freq));
+            continue;
+        }
+        let mut docs = Vec::new();
+        for info in &infos {
+            let mut postings = inverted.read_postings_from_terminfo(info, tantivy::schema::IndexRecordOption::Basic)?;
+            let mut doc = tantivy::DocSet::doc(&postings);
+            while doc != tantivy::TERMINATED {
+                docs.push(doc);
+                doc = tantivy::DocSet::advance(&mut postings);
+            }
+        }
+        docs.sort_unstable();
+        docs.dedup();
+        total += docs.len() as u64;
+    }
+    Ok(total)
+}
+
 /// Every 1024 candidates (the first included), stops a cancelled search.
 fn check_cancel(i: usize, cancel: Option<&CancelToken>) -> Result<()> {
     if i % 1024 == 0 {
@@ -155,7 +180,7 @@ fn check_cancel(i: usize, cancel: Option<&CancelToken>) -> Result<()> {
 /// the walk reads it through `MarkFree`; a vocalized pattern's automaton
 /// reads the marks itself, so it verifies the marked term).
 pub fn expand_wildcard(
-    parts: &[(&FmIndex, &TermDictionary)],
+    parts: &[(&FmIndex, &InvertedIndexReader)],
     automaton: &WildcardAutomaton,
     core: &str,
     suffix_only: bool,
@@ -165,7 +190,8 @@ pub fn expand_wildcard(
 ) -> Result<(Vec<Vec<u8>>, bool)> {
     let mut buf = Vec::new();
     let mut kept = Vec::new();
-    for &(fm, dict) in parts {
+    for &(fm, inverted) in parts {
+        let dict = inverted.terms();
         for (i, rowid) in fm.find_row_ids(core, suffix_only).into_iter().enumerate() {
             check_cancel(i, cancel)?;
             if !term_of(dict, rowid, &mut buf)? {
@@ -193,7 +219,7 @@ pub fn expand_wildcard(
 /// pinned exact forms). None when a core is shorter than the anchor
 /// minimum (the walk runs then).
 pub fn expand_cores(
-    parts: &[(&FmIndex, &TermDictionary)],
+    parts: &[(&FmIndex, &InvertedIndexReader)],
     accepts: &dyn Fn(&[u8]) -> bool,
     cores: &[String],
     cap: usize,
@@ -209,7 +235,8 @@ pub fn expand_cores(
     anchors.dedup();
     let mut buf = Vec::new();
     let mut kept = Vec::new();
-    for &(fm, dict) in parts {
+    for &(fm, inverted) in parts {
+        let dict = inverted.terms();
         let mut rows: Vec<u32> = anchors.iter().flat_map(|a| fm.find_row_ids(a, false)).collect();
         rows.sort_unstable();
         rows.dedup();
@@ -234,7 +261,7 @@ pub fn expand_cores(
 /// are a superset of the walk's; the DFA then gives each its real distance
 /// (on the mark-free form when the DFA was built for a marks-keeping index).
 pub fn expand_fuzzy(
-    parts: &[(&FmIndex, &TermDictionary)],
+    parts: &[(&FmIndex, &InvertedIndexReader)],
     dfa: &LevenshteinDfa,
     word: &str,
     max_distance: u8,
@@ -244,7 +271,8 @@ pub fn expand_fuzzy(
 ) -> Result<(Vec<Vec<u8>>, bool)> {
     let mut buf = Vec::new();
     let mut kept = Vec::new();
-    for &(fm, dict) in parts {
+    for &(fm, inverted) in parts {
+        let dict = inverted.terms();
         for (i, (rowid, _)) in fm.find_fuzzy(&text_form(word), max_distance as usize).into_iter().enumerate() {
             check_cancel(i, cancel)?;
             if !term_of(dict, rowid, &mut buf)? {
@@ -299,7 +327,7 @@ pub fn levenshtein_within(a: &[char], b: &[char], max: usize) -> Option<usize> {
 /// the quote-free forms, exactly FtsLib's `Levenshtein.Distance` on its
 /// quote-free terms; distance up to 3 as FtsLib. Capped like the walk.
 pub fn expand_fuzzy_quote_free(
-    parts: &[(&FmIndex, &TermDictionary)],
+    parts: &[(&FmIndex, &InvertedIndexReader)],
     word: &str,
     max_distance: u8,
     cap: usize,
@@ -311,7 +339,8 @@ pub fn expand_fuzzy_quote_free(
     let min_distance = usize::from(word.chars().any(hebrew_fts::chars::is_term_mark));
     let mut buf = Vec::new();
     let mut kept = Vec::new();
-    for &(fm, dict) in parts {
+    for &(fm, inverted) in parts {
+        let dict = inverted.terms();
         for (i, (rowid, _)) in fm.find_fuzzy(&text_form(word), max_distance as usize).into_iter().enumerate() {
             check_cancel(i, cancel)?;
             if !term_of(dict, rowid, &mut buf)? {
@@ -376,7 +405,7 @@ mod tests {
 /// keeps and `true` (the caller declines or flags truncation); with
 /// `decline` no term is returned once the count is over.
 pub fn expand_substring(
-    parts: &[(&FmIndex, &TermDictionary)],
+    parts: &[(&FmIndex, &InvertedIndexReader)],
     fragment: &str,
     cap: usize,
     marked_terms: bool,
@@ -396,7 +425,8 @@ pub fn expand_substring(
     let mut kept: Vec<(u32, Vec<u8>)> = Vec::new();
     let mut counted: std::collections::HashSet<Vec<u8>> = std::collections::HashSet::new();
     let mut over = false;
-    for &(fm, dict) in parts {
+    for &(fm, inverted) in parts {
+        let dict = inverted.terms();
         for (i, rowid) in fm.find_row_ids(&core, false).into_iter().enumerate() {
             check_cancel(i, cancel)?;
             if !term_of(dict, rowid, &mut buf)? {

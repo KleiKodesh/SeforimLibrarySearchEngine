@@ -27,17 +27,16 @@ use std::sync::{Arc, Mutex, Once, Weak};
 use tantivy::directory::error::{
     DeleteError, LockError, OpenDirectoryError, OpenReadError, OpenWriteError,
 };
-use tantivy::directory::{
-    Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, WatchCallback, WatchHandle, WritePtr,
-};
 use tantivy::HasLen;
+use tantivy::directory::{
+    Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, WatchCallback, WatchHandle,
+    WritePtr,
+};
 
 /// The index directory for `dir`: [`MmapDirectory`] plus the mapping
 /// registry the build trimmer reads.
 pub fn open(dir: &Path) -> Result<Box<dyn Directory>, OpenDirectoryError> {
-    Ok(Box::new(TrimDirectory {
-        inner: MmapDirectory::open(dir)?,
-    }))
+    Ok(Box::new(TrimDirectory { inner: MmapDirectory::open(dir)? }))
 }
 
 /// [`MmapDirectory`] that records its mappings for the build trimmer.
@@ -113,26 +112,22 @@ impl BuildTrim {
     pub fn start() -> BuildTrim {
         BUILDS.fetch_add(1, Ordering::SeqCst);
         TRIMMER.call_once(|| {
-            let _ = std::thread::Builder::new()
-                .name("index build trimmer".into())
-                .spawn(|| loop {
-                    std::thread::sleep(std::time::Duration::from_millis(500));
-                    if BUILDS.load(Ordering::SeqCst) == 0 {
-                        continue;
-                    }
-                    // upgraded handles keep their mappings alive while we advise them
-                    let live: Vec<(Arc<dyn FileHandle>, usize, usize)> = {
-                        let mut maps = MAPS.lock().unwrap_or_else(|e| e.into_inner());
-                        let Some(maps) = maps.as_mut() else { continue };
-                        maps.retain(|_, (w, _)| w.strong_count() > 0);
-                        maps.iter()
-                            .filter_map(|(&start, (w, len))| Some((w.upgrade()?, start, *len)))
-                            .collect()
-                    };
-                    for (_handle, start, len) in &live {
-                        drop_resident(*start, *len);
-                    }
-                });
+            let _ = std::thread::Builder::new().name("index build trimmer".into()).spawn(|| loop {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                if BUILDS.load(Ordering::SeqCst) == 0 {
+                    continue;
+                }
+                // upgraded handles keep their mappings alive while we advise them
+                let live: Vec<(Arc<dyn FileHandle>, usize, usize)> = {
+                    let mut maps = MAPS.lock().unwrap_or_else(|e| e.into_inner());
+                    let Some(maps) = maps.as_mut() else { continue };
+                    maps.retain(|_, (w, _)| w.strong_count() > 0);
+                    maps.iter().filter_map(|(&start, (w, len))| Some((w.upgrade()?, start, *len))).collect()
+                };
+                for (_handle, start, len) in &live {
+                    drop_resident(*start, *len);
+                }
+            });
         });
         BuildTrim(())
     }

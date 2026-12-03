@@ -35,10 +35,7 @@ fn finished_segments(dir: &std::path::Path) -> usize {
 }
 
 fn hits(index: &LineIndex, q: &str) -> usize {
-    let o = SearchOptions {
-        query: q.into(),
-        ..Default::default()
-    };
+    let o = SearchOptions { query: q.into(), ..Default::default() };
     index.search_options(&o).unwrap().hits.len()
 }
 
@@ -73,10 +70,7 @@ fn uncommitted_book_update_leaves_the_old_book_whole() {
     assert_eq!(hits(&index, "oldword"), 3, "old book must be intact");
     assert_eq!(hits(&index, "newword"), 0);
     assert_eq!(index.num_lines().unwrap(), 3);
-    assert_eq!(
-        index.committed_payload().unwrap().as_deref(),
-        Some("book7:v1")
-    );
+    assert_eq!(index.committed_payload().unwrap().as_deref(), Some("book7:v1"));
     // resume: redo the book from the payload and commit once
     let mut w = update(&index);
     w.commit(Some("book7:v2")).unwrap();
@@ -85,10 +79,7 @@ fn uncommitted_book_update_leaves_the_old_book_whole() {
     assert_eq!(hits(&index, "newword"), 2);
     assert_eq!(index.num_lines().unwrap(), 2);
     let reopened = LineIndex::open(dir.path()).unwrap();
-    assert_eq!(
-        reopened.committed_payload().unwrap().as_deref(),
-        Some("book7:v2")
-    );
+    assert_eq!(reopened.committed_payload().unwrap().as_deref(), Some("book7:v2"));
     assert_eq!(hits(&reopened, "newword"), 2);
 }
 
@@ -130,18 +121,12 @@ fn flushed_but_uncommitted_book_update_leaves_the_old_book_whole() {
         while finished_segments(dir.path()) <= before && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        assert!(
-            finished_segments(dir.path()) > before,
-            "no segment was flushed"
-        );
+        assert!(finished_segments(dir.path()) > before, "no segment was flushed");
         drop(w); // simulated crash: no commit
     }
     let index = LineIndex::open(dir.path()).unwrap();
     assert_eq!(hits(&index, "oldword"), 3, "old book must be intact");
     assert_eq!(hits(&index, "newword"), 0);
     assert_eq!(index.num_lines().unwrap(), 3);
-    assert_eq!(
-        index.committed_payload().unwrap().as_deref(),
-        Some("book7:v1")
-    );
+    assert_eq!(index.committed_payload().unwrap().as_deref(), Some("book7:v1"));
 }

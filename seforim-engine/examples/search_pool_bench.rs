@@ -49,25 +49,11 @@ fn corpus(lines: usize, words: usize) -> Vec<String> {
 
 fn build(texts: &[String]) -> (tempfile::TempDir, LineIndex) {
     let dir = tempfile::tempdir().unwrap();
-    let index = LineIndex::create(
-        dir.path(),
-        IndexOptions {
-            positions: false,
-            keep_marks: false,
-        },
-    )
-    .unwrap();
+    let index = LineIndex::create(dir.path(), IndexOptions { positions: false, keep_marks: false }).unwrap();
     let mut w = index.writer(100_000_000, 1).unwrap();
     for (i, t) in texts.iter().enumerate() {
-        w.add(&LineDoc {
-            line_id: i as u64,
-            position: i as u64,
-            book_id: 1,
-            text: t.clone(),
-            section_of: None,
-            no_cross: false,
-        })
-        .unwrap();
+        w.add(&LineDoc { line_id: i as u64, position: i as u64, book_id: 1, text: t.clone(), section_of: None, no_cross: false })
+            .unwrap();
     }
     w.commit(None).unwrap();
     (dir, index)
@@ -80,33 +66,17 @@ struct Case {
     best: f64,
 }
 
-fn cases(
-    label: &str,
-    texts: &'static [String],
-    index: &'static LineIndex,
-    sizes: &[usize],
-) -> Vec<Case> {
+fn cases(label: &str, texts: &'static [String], index: &'static LineIndex, sizes: &[usize]) -> Vec<Case> {
     let mut out = Vec::new();
     let bytes = |n: usize| texts[..n].iter().map(String::len).sum::<usize>();
-    let cand = SearchOptions {
-        query: format!("/{} .* {}/", W[0], W[1]),
-        user_regex: true,
-        ..Default::default()
-    };
-    let scan = SearchOptions {
-        query: "/\\w[ ]\\w/".into(),
-        user_regex: true,
-        ..Default::default()
-    };
+    let cand = SearchOptions { query: format!("/{} .* {}/", W[0], W[1]), user_regex: true, ..Default::default() };
+    let scan = SearchOptions { query: "/\\w[ ]\\w/".into(), user_regex: true, ..Default::default() };
     let near = SearchOptions {
         query: format!("{} {}", W[0], W[1]),
         proximity: Some(ProximitySpec::AnyOrder { distance: 2 }),
         ..Default::default()
     };
-    let pairs = SearchOptions {
-        cross_line: true,
-        ..near.clone()
-    };
+    let pairs = SearchOptions { cross_line: true, ..near.clone() };
     for &n in sizes {
         let o = cand.clone();
         out.push(Case {
@@ -115,10 +85,7 @@ fn cases(
             run: Box::new(move || {
                 let mut r = index.search_options(&o).unwrap();
                 assert!(!r.line_regex().unwrap().full_scan && r.hits.len() >= n);
-                let t: Vec<&str> = r.hits[..n]
-                    .iter()
-                    .map(|h| texts[h.line_id as usize].as_str())
-                    .collect();
+                let t: Vec<&str> = r.hits[..n].iter().map(|h| texts[h.line_id as usize].as_str()).collect();
                 let t0 = Instant::now();
                 std::hint::black_box(r.line_match_batch(&t).unwrap());
                 t0.elapsed().as_secs_f64() * 1e3
@@ -133,12 +100,7 @@ fn cases(
                 let mut r = index.search_options(&o).unwrap();
                 assert!(r.line_regex().unwrap().full_scan);
                 let lines: Vec<PlacedHit> = (0..n as u64)
-                    .map(|i| PlacedHit {
-                        position: i,
-                        line_id: i,
-                        book_id: 1,
-                        next_line_id: None,
-                    })
+                    .map(|i| PlacedHit { position: i, line_id: i, book_id: 1, next_line_id: None })
                     .collect();
                 let t: Vec<&str> = texts[..n].iter().map(String::as_str).collect();
                 let t0 = Instant::now();
@@ -154,10 +116,7 @@ fn cases(
             run: Box::new(move || {
                 let mut r = index.search_options(&o).unwrap();
                 assert!(r.count_needs_text() && r.hits.len() >= n);
-                let t: Vec<&str> = r.hits[..n]
-                    .iter()
-                    .map(|h| texts[h.line_id as usize].as_str())
-                    .collect();
+                let t: Vec<&str> = r.hits[..n].iter().map(|h| texts[h.line_id as usize].as_str()).collect();
                 let t0 = Instant::now();
                 std::hint::black_box(r.count_batch(&t).unwrap());
                 t0.elapsed().as_secs_f64() * 1e3
@@ -174,14 +133,8 @@ fn cases(
                 let t: Vec<(&str, Option<&str>)> = r.hits[..n]
                     .iter()
                     .map(|h| {
-                        let next = h
-                            .next_line_id
-                            .or(Some(h.line_id + 1))
-                            .filter(|&i| (i as usize) < texts.len());
-                        (
-                            texts[h.line_id as usize].as_str(),
-                            next.map(|i| texts[i as usize].as_str()),
-                        )
+                        let next = h.next_line_id.or(Some(h.line_id + 1)).filter(|&i| (i as usize) < texts.len());
+                        (texts[h.line_id as usize].as_str(), next.map(|i| texts[i as usize].as_str()))
                     })
                     .collect();
                 let t0 = Instant::now();
@@ -200,10 +153,7 @@ fn cases(
 }
 
 fn main() {
-    let rounds: usize = std::env::args()
-        .nth(1)
-        .and_then(|a| a.parse().ok())
-        .unwrap_or(15);
+    let rounds: usize = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(15);
     let sizes = [16, 32, 64, 128, 256, 512, 1024, 2048, 4096];
     let short: &'static [String] = Box::leak(corpus(12_000, 10).into_boxed_slice());
     let long: &'static [String] = Box::leak(corpus(5_000, 120).into_boxed_slice());

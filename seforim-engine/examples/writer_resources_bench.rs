@@ -38,9 +38,7 @@ fn corpus(lines: usize) -> Vec<String> {
             (0..words)
                 .map(|_| {
                     let len = 2 + (next() % 7) as usize;
-                    (0..len)
-                        .map(|_| (b'a' + (next() % 26) as u8) as char)
-                        .collect::<String>()
+                    (0..len).map(|_| (b'a' + (next() % 26) as u8) as char).collect::<String>()
                 })
                 .collect::<Vec<_>>()
                 .join(" ")
@@ -75,23 +73,15 @@ fn run(mode: &str, texts: &[String]) -> Run {
     let threads = resources::auto_threads();
     let mut w = match mode {
         "fixed-200MB" => {
-            let t = std::thread::available_parallelism()
-                .map_or(1, |n| n.get())
-                .min(4);
+            let t = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4);
             index.writer(200_000_000, t).unwrap()
         }
         "fixed-auto-config" => index
-            .writer_with(
-                resources::idle_budget_per_thread(threads) * threads,
-                threads,
-                true,
-            )
+            .writer_with(resources::idle_budget_per_thread(threads) * threads, threads, true)
             .unwrap(),
         m if m.starts_with("active-") => {
             let mb: usize = m["active-".len()..m.len() - 2].parse().unwrap();
-            index
-                .writer_with(mb * 1_000_000 * threads, threads, true)
-                .unwrap()
+            index.writer_with(mb * 1_000_000 * threads, threads, true).unwrap()
         }
         _ => index.writer_auto().unwrap(),
     };
@@ -112,11 +102,7 @@ fn run(mode: &str, texts: &[String]) -> Run {
     let ms = start.elapsed().as_secs_f64() * 1000.0;
     drop(w);
     let segments = index.reader().unwrap().searcher().segment_readers().len();
-    Run {
-        ms,
-        segments,
-        budget_end,
-    }
+    Run { ms, segments, budget_end }
 }
 
 fn main() {

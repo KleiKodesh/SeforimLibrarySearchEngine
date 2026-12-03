@@ -51,16 +51,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hebrew_fts::{PreparedQueryGroups, Proximity, SnippetWindowLocator};
-use std::ops::ControlFlow;
 use tantivy::columnar::Column;
-use tantivy::postings::Postings;
+use std::ops::ControlFlow;
 use tantivy::query::{SimpleUnion, Weight};
+use tantivy::postings::Postings;
 use tantivy::schema::IndexRecordOption;
 use tantivy::{DocId, DocSet, Searcher, Term, TERMINATED};
 
-use crate::index::{
-    LineIndex, LINE_FLAG_LEADING_MARKER, LINE_FLAG_NO_CROSS, LINE_FLAG_TRAILING_MARKER,
-};
+use crate::index::{LineIndex, LINE_FLAG_LEADING_MARKER, LINE_FLAG_NO_CROSS, LINE_FLAG_TRAILING_MARKER};
 use crate::positioned::{marked_postings, DocKey, PositionSource, NONE};
 use crate::search::{CancelToken, PlacedHit};
 use crate::section_scope::{SectionColumns, SectionKey};
@@ -138,11 +136,9 @@ fn legacy_selected() -> bool {
 
 impl CrossIndex {
     pub(crate) fn of(index: &LineIndex) -> Result<CrossIndex> {
-        let (Some(first), Some(last), Some(flags)) = (
-            index.fields.line_first,
-            index.fields.line_last,
-            index.fields.line_flags,
-        ) else {
+        let (Some(first), Some(last), Some(flags)) =
+            (index.fields.line_first, index.fields.line_last, index.fields.line_flags)
+        else {
             return Err(Error::Unsupported(
                 "cross-line matching needs an index built with per-line data (content edges, line flags): rebuild the index"
                     .into(),
@@ -154,19 +150,13 @@ impl CrossIndex {
         #[allow(unused_mut)]
         let mut decide = index.options.positions;
         #[cfg(test)]
-        if index
-            .test_only_text_decision
-            .load(std::sync::atomic::Ordering::Relaxed)
-        {
+        if index.test_only_text_decision.load(std::sync::atomic::Ordering::Relaxed) {
             decide = false;
         }
         #[allow(unused_mut)]
         let mut legacy = legacy_selected();
         #[cfg(test)]
-        if index
-            .test_only_chained_cross
-            .load(std::sync::atomic::Ordering::Relaxed)
-        {
+        if index.test_only_chained_cross.load(std::sync::atomic::Ordering::Relaxed) {
             legacy = false;
         }
         Ok(CrossIndex {
@@ -236,10 +226,7 @@ impl Bits {
     }
     fn and(&mut self, o: &Bits) {
         match self {
-            Bits::Dense(w) => w
-                .iter_mut()
-                .enumerate()
-                .for_each(|(k, a)| *a &= o.word(k as u64)),
+            Bits::Dense(w) => w.iter_mut().enumerate().for_each(|(k, a)| *a &= o.word(k as u64)),
             Bits::Sparse(m) => m.retain(|&k, a| {
                 *a &= o.word(k);
                 *a != 0
@@ -262,11 +249,9 @@ impl Bits {
     /// Bit `i` of the result = bit `i + 1` of self (the next line's bit on `L`).
     fn shifted_down(&self) -> Bits {
         match self {
-            Bits::Dense(w) => Bits::Dense(
-                (0..w.len())
-                    .map(|i| (w[i] >> 1) | w.get(i + 1).map_or(0, |n| n << 63))
-                    .collect(),
-            ),
+            Bits::Dense(w) => {
+                Bits::Dense((0..w.len()).map(|i| (w[i] >> 1) | w.get(i + 1).map_or(0, |n| n << 63)).collect())
+            }
             Bits::Sparse(m) => {
                 let mut out = BTreeMap::new();
                 for (&k, &w) in m {
@@ -284,12 +269,7 @@ impl Bits {
     /// The non-zero words in order: (word index, word).
     fn words(&self) -> Box<dyn Iterator<Item = (u64, u64)> + '_> {
         match self {
-            Bits::Dense(w) => Box::new(
-                w.iter()
-                    .enumerate()
-                    .filter(|(_, &w)| w != 0)
-                    .map(|(k, &w)| (k as u64, w)),
-            ),
+            Bits::Dense(w) => Box::new(w.iter().enumerate().filter(|(_, &w)| w != 0).map(|(k, &w)| (k as u64, w))),
             Bits::Sparse(m) => Box::new(m.iter().map(|(&k, &w)| (k, w))),
         }
     }
@@ -344,17 +324,9 @@ pub(crate) struct CrossColumns {
 
 impl CrossColumns {
     /// `sections`: the negative query's section scope needs them.
-    pub(crate) fn open(
-        ix: &CrossIndex,
-        searcher: &Searcher,
-        sections: bool,
-    ) -> Result<CrossColumns> {
+    pub(crate) fn open(ix: &CrossIndex, searcher: &Searcher, sections: bool) -> Result<CrossColumns> {
         let field_name = |f| searcher.schema().get_field_name(f).to_string();
-        let (first_name, last_name, flags_name) = (
-            field_name(ix.first),
-            field_name(ix.last),
-            field_name(ix.flags),
-        );
+        let (first_name, last_name, flags_name) = (field_name(ix.first), field_name(ix.last), field_name(ix.flags));
         let segments = searcher.segment_readers();
         let mut columns = Vec::with_capacity(segments.len());
         let mut max_position = 0u64;
@@ -369,17 +341,10 @@ impl CrossColumns {
                 first: ff.u64(&first_name)?,
                 last: ff.u64(&last_name)?,
                 flags: ff.u64(&flags_name)?,
-                sections: if sections {
-                    Some(SectionColumns::open(segment)?)
-                } else {
-                    None
-                },
+                sections: if sections { Some(SectionColumns::open(segment)?) } else { None },
             });
         }
-        Ok(CrossColumns {
-            columns,
-            max_position,
-        })
+        Ok(CrossColumns { columns, max_position })
     }
 
     /// The last position of the index.
@@ -411,42 +376,19 @@ pub(crate) fn find(
         None => (0, max_position + 1),
     };
     let inline: HashSet<u64> = input.inline.iter().map(|h| h.position).collect();
-    let pass = Pass {
-        ix,
-        searcher,
-        columns,
-        base,
-        end,
-        inline: &inline,
-        input,
-    };
-    let found = if ix.legacy {
-        legacy_found(&pass, None)?
-    } else {
-        chained_found(&pass)?
-    };
+    let pass = Pass { ix, searcher, columns, base, end, inline: &inline, input };
+    let found = if ix.legacy { legacy_found(&pass, None)? } else { chained_found(&pass)? };
     // every test search that crosses lines proves the two passes equal
     #[cfg(test)]
     {
-        let other = if ix.legacy {
-            chained_found(&pass)?
-        } else {
-            legacy_found(&pass, None)?
-        };
-        assert_eq!(
-            snapshot(&found),
-            snapshot(&other),
-            "the chained cross-line pass differs from the bitmap pass"
-        );
+        let other = if ix.legacy { chained_found(&pass)? } else { legacy_found(&pass, None)? };
+        assert_eq!(snapshot(&found), snapshot(&other), "the chained cross-line pass differs from the bitmap pass");
     }
 
     let mut out = CrossOutput::default();
     for (position, (exact, pair)) in found {
         let left = &columns[pair.left.0 as usize];
-        let next_line = columns[pair.right.0 as usize]
-            .line_id
-            .first(pair.right.1)
-            .unwrap_or(0);
+        let next_line = columns[pair.right.0 as usize].line_id.first(pair.right.1).unwrap_or(0);
         if inline.contains(&position) {
             // the text check tries the line alone first (in-line wins)
             out.inline_next.insert(position, next_line);
@@ -484,10 +426,7 @@ type Found = HashMap<u64, (bool, Pair)>;
 /// What the two passes are compared on (tests).
 #[cfg(test)]
 fn snapshot(found: &Found) -> Vec<(u64, bool, (u32, DocId), (u32, DocId))> {
-    let mut v: Vec<_> = found
-        .iter()
-        .map(|(&p, &(e, pair))| (p, e, pair.left, pair.right))
-        .collect();
+    let mut v: Vec<_> = found.iter().map(|(&p, &(e, pair))| (p, e, pair.left, pair.right)).collect();
     v.sort_unstable();
     v
 }
@@ -506,16 +445,12 @@ fn apply_rule(
         // exact from the slots' lines unless an edge enumerator sits at the
         // break: its word may be the slot's only occurrence there
         CrossRule::Cover { .. } if ix.decide => {
-            let (plain, edged): (Vec<Pair>, Vec<Pair>) =
-                pairs.into_iter().partition(|p| plain_break(columns, p));
+            let (plain, edged): (Vec<Pair>, Vec<Pair>) = pairs.into_iter().partition(|p| plain_break(columns, p));
             mark(found, plain.into_iter().map(|p| (p, true)));
             let passed = verify(&edged)?;
             mark(found, passed.into_iter().map(|p| (p, true)));
         }
-        CrossRule::Cover { .. } => mark(
-            found,
-            pairs.into_iter().map(|p| (p, plain_break(columns, &p))),
-        ),
+        CrossRule::Cover { .. } => mark(found, pairs.into_iter().map(|p| (p, plain_break(columns, &p)))),
         CrossRule::Proximity(_) if ix.positions => {
             let passed = verify(&pairs)?;
             mark(found, passed.into_iter().map(|p| (p, true)));
@@ -544,11 +479,8 @@ fn legacy_found(pass: &Pass<'_, '_>, only: Option<usize>) -> Result<Found> {
             continue; // one slot never crosses a line
         }
         check(input.cancel)?;
-        let slots: Vec<SlotLines> = m
-            .terms
-            .iter()
-            .map(|t| slot_lines(ix, searcher, columns, t, (base, end), input))
-            .collect::<Result<_>>()?;
+        let slots: Vec<SlotLines> =
+            m.terms.iter().map(|t| slot_lines(ix, searcher, columns, t, (base, end), input)).collect::<Result<_>>()?;
         let Some(candidates) = candidates(&slots, &m.rule, nbits) else {
             continue;
         };
@@ -580,20 +512,13 @@ fn chained_found(pass: &Pass<'_, '_>) -> Result<Found> {
         }
         check(input.cancel)?;
         if m.terms.len() > 64 {
-            mark(
-                &mut found,
-                legacy_found(pass, Some(i))?
-                    .into_values()
-                    .map(|(e, pair)| (pair, e)),
-            );
+            mark(&mut found, legacy_found(pass, Some(i))?.into_values().map(|(e, pair)| (pair, e)));
             continue;
         }
         let (pairs, occurrences) = chained_pairs(pass, m)?;
         let pairs = drop_negative(pairs, pass.searcher, input)?;
         check(input.cancel)?;
-        apply_rule(&mut found, m, pairs, ix, columns, |p| {
-            Ok(joined_pass(columns, m, p, &occurrences, &mut locator))
-        })?;
+        apply_rule(&mut found, m, pairs, ix, columns, |p| Ok(joined_pass(columns, m, p, &occurrences, &mut locator)))?;
     }
     Ok(found)
 }
@@ -619,10 +544,7 @@ fn chained_pairs(
     let k = m.terms.len();
     let mut pairs = Vec::new();
     let mut occurrences = HashMap::new();
-    let ordered = matches!(
-        m.rule,
-        CrossRule::Proximity(Proximity::Ordered { .. }) | CrossRule::Text { ordered: true }
-    );
+    let ordered = matches!(m.rule, CrossRule::Proximity(Proximity::Ordered { .. }) | CrossRule::Text { ordered: true });
     let min = match &m.rule {
         CrossRule::Cover { min } => (*min).min(k),
         _ => k,
@@ -643,11 +565,7 @@ fn chained_pairs(
             table.entry(m.prepared.term_at(o)).or_insert((0, NONE)).1 = o as u32;
         }
     }
-    let option = if ix.positions {
-        IndexRecordOption::WithFreqsAndPositions
-    } else {
-        IndexRecordOption::Basic
-    };
+    let option = if ix.positions { IndexRecordOption::WithFreqsAndPositions } else { IndexRecordOption::Basic };
     let mut lines: Vec<ChainLine> = Vec::new();
     let mut buf: Vec<u32> = Vec::new();
     for (ord, segment) in searcher.segment_readers().iter().enumerate() {
@@ -658,10 +576,7 @@ fn chained_pairs(
         let (doc_lo, doc_hi) = match input.range {
             Some(_) => {
                 let pos = |d: DocId| columns[ord].position.first(d).unwrap_or(0);
-                (
-                    partition(max_doc, |d| pos(d) < base),
-                    partition(max_doc, |d| pos(d) <= end),
-                )
+                (partition(max_doc, |d| pos(d) < base), partition(max_doc, |d| pos(d) <= end))
             }
             None => (0, max_doc),
         };
@@ -680,9 +595,7 @@ fn chained_pairs(
         let mut postings = Vec::new();
         let mut heap = std::collections::BinaryHeap::new();
         for (&t, &(slots, ordinal)) in &table {
-            if let Some(mut p) =
-                inverted.read_postings(&Term::from_field_text(ix.text, t), option)?
-            {
+            if let Some(mut p) = inverted.read_postings(&Term::from_field_text(ix.text, t), option)? {
                 if p.doc() < doc_lo {
                     p.seek(doc_lo);
                 }
@@ -702,12 +615,7 @@ fn chained_pairs(
             if seen % 4096 == 0 {
                 check(input.cancel)?;
             }
-            let mut line = ChainLine {
-                position: 0,
-                doc: (ord as u32, doc),
-                slots: 0,
-                occurrences: Vec::new(),
-            };
+            let mut line = ChainLine { position: 0, doc: (ord as u32, doc), slots: 0, occurrences: Vec::new() };
             while let Some(&std::cmp::Reverse((d, i))) = heap.peek() {
                 if d != doc {
                     break;
@@ -717,8 +625,7 @@ fn chained_pairs(
                 line.slots |= *slots;
                 if ix.positions && *ordinal != NONE {
                     p.positions(&mut buf);
-                    line.occurrences
-                        .extend(buf.iter().map(|&q| (q as usize, *ordinal)));
+                    line.occurrences.extend(buf.iter().map(|&q| (q as usize, *ordinal)));
                 }
                 if p.advance() != TERMINATED {
                     heap.push(std::cmp::Reverse((p.doc(), i)));
@@ -728,20 +635,12 @@ fn chained_pairs(
                 continue;
             }
             if let Some(mk) = marked.as_mut() {
-                let at = if mk.doc() < doc {
-                    mk.seek(doc)
-                } else {
-                    mk.doc()
-                };
+                let at = if mk.doc() < doc { mk.seek(doc) } else { mk.doc() };
                 if at != doc {
                     continue;
                 }
             }
-            let Some(position) = columns[ord]
-                .position
-                .first(doc)
-                .filter(|p| (base..=end).contains(p))
-            else {
+            let Some(position) = columns[ord].position.first(doc).filter(|p| (base..=end).contains(p)) else {
                 continue;
             };
             line.position = position;
@@ -775,11 +674,7 @@ fn chained_pairs(
         if !candidate {
             continue;
         }
-        let pair = Pair {
-            position: a.position,
-            left: a.doc,
-            right: b.doc,
-        };
+        let pair = Pair { position: a.position, left: a.doc, right: b.doc };
         if !line_checks(&pair, columns, pass.inline, input) {
             continue;
         }
@@ -858,9 +753,7 @@ fn slot_lines(
         // the union of the slot's terms (tantivy's own), from `doc_lo`
         let mut postings = Vec::new();
         for t in terms {
-            if let Some(p) = inverted
-                .read_postings(&Term::from_field_text(field, t), IndexRecordOption::Basic)?
-            {
+            if let Some(p) = inverted.read_postings(&Term::from_field_text(field, t), IndexRecordOption::Basic)? {
                 postings.push(p);
             }
         }
@@ -876,32 +769,19 @@ fn slot_lines(
             },
             None => None,
         };
-        crate::search::drain_alive(
-            &mut union,
-            segment.alive_bitset(),
-            input.cancel,
-            |doc, alive| {
-                if doc >= doc_hi {
-                    return ControlFlow::Break(());
-                }
-                if !alive
-                    || marked
-                        .as_mut()
-                        .is_some_and(|m| (if m.doc() < doc { m.seek(doc) } else { m.doc() }) != doc)
-                {
-                    return ControlFlow::Continue(());
-                }
-                if let Some(position) = columns[ord]
-                    .position
-                    .first(doc)
-                    .filter(|p| (base..=end).contains(p))
-                {
-                    bits.set(position - base);
-                    docs.push((position, ord as u32, doc));
-                }
-                ControlFlow::Continue(())
-            },
-        )?;
+        crate::search::drain_alive(&mut union, segment.alive_bitset(), input.cancel, |doc, alive| {
+            if doc >= doc_hi {
+                return ControlFlow::Break(());
+            }
+            if !alive || marked.as_mut().is_some_and(|m| (if m.doc() < doc { m.seek(doc) } else { m.doc() }) != doc) {
+                return ControlFlow::Continue(());
+            }
+            if let Some(position) = columns[ord].position.first(doc).filter(|p| (base..=end).contains(p)) {
+                bits.set(position - base);
+                docs.push((position, ord as u32, doc));
+            }
+            ControlFlow::Continue(())
+        })?;
     }
     Ok(SlotLines { bits, docs })
 }
@@ -910,10 +790,7 @@ fn slot_lines(
 /// it can never cross: fewer than two slots required).
 fn candidates(slots: &[SlotLines], rule: &CrossRule, nbits: usize) -> Option<Bits> {
     let k = slots.len();
-    let ordered = matches!(
-        rule,
-        CrossRule::Proximity(Proximity::Ordered { .. }) | CrossRule::Text { ordered: true }
-    );
+    let ordered = matches!(rule, CrossRule::Proximity(Proximity::Ordered { .. }) | CrossRule::Text { ordered: true });
     if ordered {
         // split s: slots 0..s end L, slots s.. start L + 1
         let mut out = Bits::new(nbits);
@@ -991,14 +868,8 @@ fn pairs(
         if input.range.is_some_and(|r| position >= r.1) {
             continue; // L + 1 only: the next chunk's line
         }
-        let (Some(&left), Some(&right)) = (docs.get(&position), docs.get(&(position + 1))) else {
-            continue;
-        };
-        let pair = Pair {
-            position,
-            left,
-            right,
-        };
+        let (Some(&left), Some(&right)) = (docs.get(&position), docs.get(&(position + 1))) else { continue };
+        let pair = Pair { position, left, right };
         if line_checks(&pair, columns, inline, input) {
             out.push(pair);
         }
@@ -1009,17 +880,8 @@ fn pairs(
 /// The line checks of a candidate pair: `L` not an exact in-line hit,
 /// `L + 1` in the same book, neither line flagged, a content word on each
 /// side of the break, `L`'s book in the filter and its section not dropped.
-fn line_checks(
-    pair: &Pair,
-    columns: &[LineColumns],
-    inline: &HashSet<u64>,
-    input: &CrossInput<'_>,
-) -> bool {
-    let Pair {
-        position,
-        left,
-        right,
-    } = *pair;
+fn line_checks(pair: &Pair, columns: &[LineColumns], inline: &HashSet<u64>, input: &CrossInput<'_>) -> bool {
+    let Pair { position, left, right } = *pair;
     if input.inline_exact && inline.contains(&position) {
         return false;
     }
@@ -1028,8 +890,7 @@ fn line_checks(
     if rc.book_id.first(right.1) != Some(book) {
         return false;
     }
-    let flagged =
-        |c: &LineColumns, d: DocId| c.flags.first(d).unwrap_or(0) & LINE_FLAG_NO_CROSS != 0;
+    let flagged = |c: &LineColumns, d: DocId| c.flags.first(d).unwrap_or(0) & LINE_FLAG_NO_CROSS != 0;
     // both lines need a content word at the break (Otzaria: no lineLast /
     // lineFirst, no crossing)
     if flagged(lc, left.1)
@@ -1054,26 +915,15 @@ fn line_checks(
 /// starts with a content word).
 fn plain_break(columns: &[LineColumns], pair: &Pair) -> bool {
     let flags = |(seg, doc): (u32, DocId)| columns[seg as usize].flags.first(doc).unwrap_or(0);
-    flags(pair.left) & LINE_FLAG_TRAILING_MARKER == 0
-        && flags(pair.right) & LINE_FLAG_LEADING_MARKER == 0
+    flags(pair.left) & LINE_FLAG_TRAILING_MARKER == 0 && flags(pair.right) & LINE_FLAG_LEADING_MARKER == 0
 }
 
 /// Drops the pairs whose line `L` the negative query finds.
-fn drop_negative(
-    pairs: Vec<Pair>,
-    searcher: &Searcher,
-    input: &CrossInput<'_>,
-) -> Result<Vec<Pair>> {
-    let Some(negative) = input.negative else {
-        return Ok(pairs);
-    };
+fn drop_negative(pairs: Vec<Pair>, searcher: &Searcher, input: &CrossInput<'_>) -> Result<Vec<Pair>> {
+    let Some(negative) = input.negative else { return Ok(pairs) };
     let mut excluded: HashSet<(u32, DocId)> = HashSet::new();
     for (ord, segment) in searcher.segment_readers().iter().enumerate() {
-        let mut docs: Vec<DocId> = pairs
-            .iter()
-            .filter(|p| p.left.0 == ord as u32)
-            .map(|p| p.left.1)
-            .collect();
+        let mut docs: Vec<DocId> = pairs.iter().filter(|p| p.left.0 == ord as u32).map(|p| p.left.1).collect();
         if docs.is_empty() {
             continue;
         }
@@ -1081,11 +931,7 @@ fn drop_negative(
         docs.dedup();
         let mut scorer = negative.scorer(segment, 1.0)?;
         for doc in docs {
-            let at = if scorer.doc() < doc {
-                scorer.seek(doc)
-            } else {
-                scorer.doc()
-            };
+            let at = if scorer.doc() < doc { scorer.seek(doc) } else { scorer.doc() };
             if at == TERMINATED {
                 break;
             }
@@ -1094,10 +940,7 @@ fn drop_negative(
             }
         }
     }
-    Ok(pairs
-        .into_iter()
-        .filter(|p| !excluded.contains(&p.left))
-        .collect())
+    Ok(pairs.into_iter().filter(|p| !excluded.contains(&p.left)).collect())
 }
 
 /// The pairs whose joined positions pass the way of matching's own matcher
@@ -1114,21 +957,11 @@ fn verify_positions(
 ) -> Result<Vec<Pair>> {
     // the pairs' docs, read through the in-line decision's own position
     // reader (issue #21): its term ids map to this matcher's ordinals
-    let mut keys: Vec<DocKey> = pairs
-        .iter()
-        .flat_map(|p| [p.left, p.right])
-        .map(|d| (d.0, d.1))
-        .collect();
+    let mut keys: Vec<DocKey> = pairs.iter().flat_map(|p| [p.left, p.right]).map(|d| (d.0, d.1)).collect();
     keys.sort_unstable();
     keys.dedup();
     check(cancel)?;
-    let mut source = PositionSource::new(
-        searcher.clone(),
-        ix.text,
-        ix.line_id,
-        std::iter::once(m.prepared),
-        std::iter::empty(),
-    );
+    let mut source = PositionSource::new(searcher.clone(), ix.text, ix.line_id, std::iter::once(m.prepared), std::iter::empty());
     let wanted: Vec<Option<DocKey>> = keys.iter().copied().map(Some).collect();
     let read = source.occurrences(&wanted)?;
     check(cancel)?;
@@ -1139,11 +972,7 @@ fn verify_positions(
         .map(|(k, occ)| {
             let occ = occ
                 .into_iter()
-                .filter_map(|(p, id)| {
-                    Some(to_ordinal[id as usize])
-                        .filter(|&o| o != NONE)
-                        .map(|o| (p as usize, o))
-                })
+                .filter_map(|(p, id)| Some(to_ordinal[id as usize]).filter(|&o| o != NONE).map(|o| (p as usize, o)))
                 .collect();
             (k, occ)
         })
@@ -1169,26 +998,14 @@ fn joined_pass(
     for pair in pairs {
         // content words only, joined at the break (Otzaria's content_range):
         // L up to its last content word, L + 1 from its first, right after it
-        let words = columns[pair.left.0 as usize]
-            .last
-            .first(pair.left.1)
-            .unwrap_or(0) as usize;
-        let skip = (columns[pair.right.0 as usize]
-            .first
-            .first(pair.right.1)
-            .unwrap_or(1) as usize)
-            .saturating_sub(1);
+        let words = columns[pair.left.0 as usize].last.first(pair.left.1).unwrap_or(0) as usize;
+        let skip = (columns[pair.right.0 as usize].first.first(pair.right.1).unwrap_or(1) as usize).saturating_sub(1);
         joined.clear();
         if let Some(left) = occurrences.get(&pair.left) {
             joined.extend(left.iter().filter(|&&(p, _)| p < words));
         }
         if let Some(right) = occurrences.get(&pair.right) {
-            joined.extend(
-                right
-                    .iter()
-                    .filter(|&&(p, _)| p >= skip)
-                    .map(|&(p, o)| (p - skip + words, o)),
-            );
+            joined.extend(right.iter().filter(|&&(p, _)| p >= skip).map(|&(p, o)| (p - skip + words, o)));
         }
         joined.sort_unstable();
         joined.dedup();

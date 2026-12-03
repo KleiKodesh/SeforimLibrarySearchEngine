@@ -37,10 +37,10 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use tantivy::indexer::MemoryBudget;
 /// Background mode for the calling thread (a host's feeding thread):
 /// nesting-safe begin / end pairs, see `tantivy::indexer::thread_priority`.
 pub use tantivy::indexer::thread_priority::{begin_background, end_background};
-use tantivy::indexer::MemoryBudget;
 
 /// tantivy's minimum buffer per indexing thread.
 pub const MIN_BUDGET_PER_THREAD: usize = 15_000_000;
@@ -108,11 +108,7 @@ pub fn idle_budget_per_thread(threads: usize) -> usize {
     match available_memory() {
         Some(free) => ((free / 4) as usize / threads.max(1)).clamp(
             MIN_BUDGET_PER_THREAD,
-            if crate::experiments::legacy_build() {
-                LEGACY_MAX_BUDGET_PER_THREAD
-            } else {
-                MAX_BUDGET_PER_THREAD
-            },
+            if crate::experiments::legacy_build() { LEGACY_MAX_BUDGET_PER_THREAD } else { MAX_BUDGET_PER_THREAD },
         ),
         None => UNKNOWN_RAM_BUDGET_PER_THREAD,
     }
@@ -352,11 +348,7 @@ mod imp {
                 std::thread::sleep(Duration::from_secs(1));
                 return false;
             };
-            let mut fds = libc::pollfd {
-                fd: psi.as_raw_fd(),
-                events: libc::POLLPRI,
-                revents: 0,
-            };
+            let mut fds = libc::pollfd { fd: psi.as_raw_fd(), events: libc::POLLPRI, revents: 0 };
             // SAFETY: one valid pollfd.
             let n = unsafe { libc::poll(&mut fds, 1, 1000) };
             if n > 0 && fds.revents & libc::POLLERR != 0 {

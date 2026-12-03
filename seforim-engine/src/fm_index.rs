@@ -60,10 +60,10 @@ const HEADER_BYTES: usize = 40;
 const NODE_BYTES: usize = 24;
 const RANK_BLOCK_BYTES: usize = 64;
 const RANK_BLOCK_DATA_BITS: usize = (RANK_BLOCK_BYTES - 4) * 8; // 480
-                                                                // Sort keys pack as many codes as fit in 64 bits at the width the alphabet
-                                                                // needs (FtsLib `FmIndex`): 7 bits x 9 codes up to 128 symbols, 9 bits x 7
-                                                                // codes up to 512. The key only speeds up the build sort; the order is the
-                                                                // same at any key width.
+// Sort keys pack as many codes as fit in 64 bits at the width the alphabet
+// needs (FtsLib `FmIndex`): 7 bits x 9 codes up to 128 symbols, 9 bits x 7
+// codes up to 512. The key only speeds up the build sort; the order is the
+// same at any key width.
 fn sort_key_bits(sigma: usize) -> usize {
     (usize::BITS - (sigma.max(2) - 1).leading_zeros()) as usize
 }
@@ -123,9 +123,7 @@ where
     S: AsRef<str>,
 {
     let check = || match cancel {
-        Some(c) if c.load(std::sync::atomic::Ordering::Relaxed) => {
-            Err(FmBuildError(BUILD_CANCELLED.into()))
-        }
+        Some(c) if c.load(std::sync::atomic::Ordering::Relaxed) => Err(FmBuildError(BUILD_CANCELLED.into())),
         _ => Ok(()),
     };
 
@@ -175,10 +173,7 @@ where
     let first_astral_code = char_of.len();
     char_of.extend_from_slice(&astral);
     if char_of.len() > Code::MAX as usize + 1 {
-        return Err(FmBuildError(format!(
-            "{} distinct chars (at most 65534)",
-            char_of.len() - 2
-        )));
+        return Err(FmBuildError(format!("{} distinct chars (at most 65534)", char_of.len() - 2)));
     }
     let wide = !astral.is_empty();
     let sigma = char_of.len();
@@ -258,8 +253,7 @@ where
 
     // Huffman-shaped wavelet tree over the BWT (read off the suffix array, never stored).
     let tree = HuffmanTree::build(&symbol_count);
-    let mut node_bits: Vec<BitWriter> =
-        (0..tree.left.len()).map(|_| BitWriter::default()).collect();
+    let mut node_bits: Vec<BitWriter> = (0..tree.left.len()).map(|_| BitWriter::default()).collect();
     for &p in &suffix_array {
         let p = p as usize;
         let sym = text[if p == 0 { n - 1 } else { p - 1 }];
@@ -283,15 +277,8 @@ where
     }
 
     let char_bytes = if wide { 4 } else { 2 };
-    let mut out = Vec::with_capacity(
-        HEADER_BYTES
-            + sigma * char_bytes
-            + (sigma + 1) * 4
-            + node_bits.len() * NODE_BYTES
-            + bitvector_bytes as usize
-            + (n * rowid_bits + 7) / 8
-            + 8,
-    );
+    let mut out = Vec::with_capacity(HEADER_BYTES + sigma * char_bytes + (sigma + 1) * 4 + node_bits.len() * NODE_BYTES
+        + bitvector_bytes as usize + (n * rowid_bits + 7) / 8 + 8);
     out.extend_from_slice(&MAGIC.to_le_bytes());
     out.extend_from_slice(&(n as u32).to_le_bytes());
     out.extend_from_slice(&(sigma as u32).to_le_bytes());
@@ -382,8 +369,7 @@ impl BitWriter {
     fn ensure(&mut self, bit_index: u64) {
         let need = (bit_index >> 6) as usize + 2;
         if self.words.len() < need {
-            self.words
-                .resize(need.max(self.words.len() * 2).max(1024), 0);
+            self.words.resize(need.max(self.words.len() * 2).max(1024), 0);
         }
     }
 
@@ -474,11 +460,7 @@ impl HuffmanTree {
 
     fn walk(&mut self, node: usize, nodes: &mut Vec<usize>, bits: &mut Vec<bool>) {
         for side in 0..2 {
-            let child = if side == 0 {
-                self.left[node]
-            } else {
-                self.right[node]
-            };
+            let child = if side == 0 { self.left[node] } else { self.right[node] };
             nodes.push(node);
             bits.push(side == 1);
             if child < 0 {
@@ -582,8 +564,7 @@ fn build_suffix_array(
                 run_end += 1;
             }
             if run_end - run_start > 1 {
-                let stop_inside_key =
-                    distance_to_stop(bucket_sa[run_start] as usize) <= codes_per_key;
+                let stop_inside_key = distance_to_stop(bucket_sa[run_start] as usize) <= codes_per_key;
                 let run = &mut bucket_sa[run_start..run_end];
                 if stop_inside_key {
                     run.sort_unstable();
@@ -606,7 +587,7 @@ pub struct FmIndex {
     term_count: u32,
     rowid_bits: usize,
     c: Vec<u32>,
-    code_of: Vec<Code>,       // 65536 entries; 0 = char not in alphabet
+    code_of: Vec<Code>, // 65536 entries; 0 = char not in alphabet
     astral: Vec<(u32, Code)>, // the alphabet's chars outside the BMP, sorted
     left: Vec<i32>,
     right: Vec<i32>,
@@ -731,9 +712,7 @@ impl FmIndex {
         if u < 65536 {
             self.code_of[u as usize]
         } else {
-            self.astral
-                .binary_search_by_key(&u, |&(c, _)| c)
-                .map_or(0, |i| self.astral[i].1)
+            self.astral.binary_search_by_key(&u, |&(c, _)| c).map_or(0, |i| self.astral[i].1)
         }
     }
 
@@ -781,8 +760,7 @@ impl FmIndex {
         }
         let rest = within & 63;
         if rest != 0 {
-            ones += (self.u64_at(words + (full_words * 8) as u64) & ((1u64 << rest) - 1))
-                .count_ones() as usize;
+            ones += (self.u64_at(words + (full_words * 8) as u64) & ((1u64 << rest) - 1)).count_ones() as usize;
         }
         ones
     }
@@ -881,14 +859,7 @@ impl FmIndex {
         };
         let first_row: Vec<usize> = (0..=m).collect();
         let sep = SEPARATOR_CODE as usize;
-        search.visit(
-            self.c[sep] as usize,
-            self.c[sep + 1] as usize,
-            &first_row,
-            0,
-            None,
-            0,
-        );
+        search.visit(self.c[sep] as usize, self.c[sep + 1] as usize, &first_row, 0, None, 0);
         let mut results = search.results;
         results.sort_unstable();
         results
@@ -911,15 +882,7 @@ struct FuzzySearch<'a> {
 impl FuzzySearch<'_> {
     /// `parent`: the row one level up (None at the root); an adjacent swap
     /// of `last` (the symbol that made `row`) and a child's symbol reads it.
-    fn visit(
-        &mut self,
-        lo: usize,
-        hi: usize,
-        row: &[usize],
-        depth: usize,
-        parent: Option<&[usize]>,
-        last: Code,
-    ) {
+    fn visit(&mut self, lo: usize, hi: usize, row: &[usize], depth: usize, parent: Option<&[usize]>, last: Code) {
         let mut children = std::mem::take(&mut self.children[depth]);
         children.clear();
         self.enumerate_symbols(self.fm.root, lo, hi, &mut children);
@@ -940,8 +903,7 @@ impl FuzzySearch<'_> {
                         }
                     } else {
                         for r in lo..hi {
-                            if self.fm.occ(SEPARATOR_CODE, r + 1) != self.fm.occ(SEPARATOR_CODE, r)
-                            {
+                            if self.fm.occ(SEPARATOR_CODE, r + 1) != self.fm.occ(SEPARATOR_CODE, r) {
                                 self.results.push((self.fm.rowid_at_row(r), distance));
                             }
                         }
@@ -967,11 +929,7 @@ impl FuzzySearch<'_> {
                 }
                 // adjacent swap (the reversed strings: still an adjacent swap)
                 if let Some(parent) = parent {
-                    if j > 1
-                        && self.query[j - 1] == u32::from(last)
-                        && self.query[j - 2] == u32::from(code)
-                        && parent[j - 2] + 1 < v
-                    {
+                    if j > 1 && self.query[j - 1] == u32::from(last) && self.query[j - 2] == u32::from(code) && parent[j - 2] + 1 < v {
                         v = parent[j - 2] + 1;
                     }
                 }
@@ -989,14 +947,7 @@ impl FuzzySearch<'_> {
             // The child's own children overwrite rows[depth + 2], never this
             // row, and siblings are processed after the child returns.
             let next_copy = next.clone();
-            self.visit(
-                c + occ_lo,
-                c + occ_hi,
-                &next_copy,
-                depth + 1,
-                Some(row),
-                code,
-            );
+            self.visit(c + occ_lo, c + occ_hi, &next_copy, depth + 1, Some(row), code);
         }
 
         self.rows[depth + 1] = next;
@@ -1004,13 +955,7 @@ impl FuzzySearch<'_> {
     }
 
     /// Distinct symbols in BWT[lo, hi) with their Occ at lo and hi.
-    fn enumerate_symbols(
-        &self,
-        node: usize,
-        lo: usize,
-        hi: usize,
-        into: &mut Vec<(Code, usize, usize)>,
-    ) {
+    fn enumerate_symbols(&self, node: usize, lo: usize, hi: usize, into: &mut Vec<(Code, usize, usize)>) {
         let ones_lo = self.fm.rank1(node, lo);
         let ones_hi = self.fm.rank1(node, hi);
         let zeros_lo = lo - ones_lo;
@@ -1071,24 +1016,17 @@ mod tests {
     #[test]
     fn fuzzy_swap_is_one_edit() {
         // rowid = index + 1
-        let terms = [
-            "abcd", "bacd", "abdc", "badc", "dcba", "acbd", "abcdx", "zabcd",
-        ];
+        let terms = ["abcd", "bacd", "abdc", "badc", "dcba", "acbd", "abcdx", "zabcd"];
         let fm = open(&terms);
-        assert_eq!(
-            fm.find_fuzzy("abcd", 1),
-            vec![(1, 0), (2, 1), (3, 1), (6, 1), (7, 1), (8, 1)]
-        );
+        assert_eq!(fm.find_fuzzy("abcd", 1), vec![(1, 0), (2, 1), (3, 1), (6, 1), (7, 1), (8, 1)]);
         // the FM walk equals the plain distance on every term, every limit
         for max in 0..=3 {
             let want: Vec<(u32, u32)> = terms
                 .iter()
                 .enumerate()
                 .filter_map(|(i, t)| {
-                    let (a, b): (Vec<char>, Vec<char>) =
-                        ("abcd".chars().collect(), t.chars().collect());
-                    crate::fm_expand::levenshtein_within(&a, &b, max)
-                        .map(|d| (i as u32 + 1, d as u32))
+                    let (a, b): (Vec<char>, Vec<char>) = ("abcd".chars().collect(), t.chars().collect());
+                    crate::fm_expand::levenshtein_within(&a, &b, max).map(|d| (i as u32 + 1, d as u32))
                 })
                 .collect();
             assert_eq!(fm.find_fuzzy("abcd", max), want, "max {max}");
@@ -1108,18 +1046,7 @@ mod tests {
     fn long_terms_and_many_terms() {
         // beyond the 10-code sort key, and enough terms for multi-block rank
         let terms: Vec<String> = (0..3000)
-            .map(|i| {
-                format!(
-                    "{}{}",
-                    "אבגדהוזחטיכלמנסעפצקרשת"
-                        .chars()
-                        .cycle()
-                        .skip(i % 22)
-                        .take(12)
-                        .collect::<String>(),
-                    i % 7
-                )
-            })
+            .map(|i| format!("{}{}", "אבגדהוזחטיכלמנסעפצקרשת".chars().cycle().skip(i % 22).take(12).collect::<String>(), i % 7))
             .collect();
         let refs: Vec<&str> = terms.iter().map(|s| s.as_str()).collect();
         let bytes = build(refs.iter().copied()).unwrap();
@@ -1150,12 +1077,7 @@ mod tests {
             let ids = fm.find_row_ids(t, true);
             assert_eq!(ids, vec![i as u32 + 1], "term {i}");
             let infix: String = t.chars().skip(1).take(2).collect();
-            let want: Vec<u32> = refs
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| r.contains(infix.as_str()))
-                .map(|(k, _)| k as u32 + 1)
-                .collect();
+            let want: Vec<u32> = refs.iter().enumerate().filter(|(_, r)| r.contains(infix.as_str())).map(|(k, _)| k as u32 + 1).collect();
             let mut got = fm.find_row_ids(&infix, false);
             got.sort();
             assert_eq!(got, want, "infix of {i}");
@@ -1176,10 +1098,7 @@ mod tests {
         let refs: Vec<&str> = terms.iter().map(|s| s.as_str()).collect();
         let bytes = build(refs.iter().copied()).unwrap();
         // the wide chars table is flagged; sigma = END, SEP, x y z, two astral
-        assert_eq!(
-            u32::from_le_bytes(bytes[32..36].try_into().unwrap()),
-            FLAG_ROWID_IS_RANK_PLUS_ONE | FLAG_WIDE_CHARS
-        );
+        assert_eq!(u32::from_le_bytes(bytes[32..36].try_into().unwrap()), FLAG_ROWID_IS_RANK_PLUS_ONE | FLAG_WIDE_CHARS);
         assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), 7);
         let fm = FmIndex::open(Box::new(bytes)).unwrap();
         for (i, t) in refs.iter().enumerate() {
@@ -1190,26 +1109,18 @@ mod tests {
         assert_eq!(fm.find_row_ids(&b.to_string(), true), vec![4]);
         assert_eq!(fm.find_fuzzy(&format!("{b}{b}"), 1), vec![(2, 1), (4, 1)]);
         assert_eq!(fm.find_fuzzy(&format!("x{b}y"), 1), vec![(1, 1)]);
-        assert_eq!(
-            fm.find_fuzzy(&format!("x{b}y"), 2),
-            vec![(1, 1), (2, 2), (3, 2), (4, 2)]
-        );
+        assert_eq!(fm.find_fuzzy(&format!("x{b}y"), 2), vec![(1, 1), (2, 2), (3, 2), (4, 2)]);
         assert_eq!(fm.find_fuzzy(&format!("{a}x{a}"), 1), vec![(5, 1)]); // a swap
-                                                                         // an astral char not in the alphabet matches nothing
+        // an astral char not in the alphabet matches nothing
         assert!(fm.find_row_ids("\u{1F601}", false).is_empty());
     }
 
     #[test]
     fn bmp_only_bytes_stay_ftslibs() {
         let bytes = build(["ab", "ba", "c"]).unwrap();
-        assert_eq!(
-            u32::from_le_bytes(bytes[32..36].try_into().unwrap()),
-            FLAG_ROWID_IS_RANK_PLUS_ONE
-        );
+        assert_eq!(u32::from_le_bytes(bytes[32..36].try_into().unwrap()), FLAG_ROWID_IS_RANK_PLUS_ONE);
         // u16 chars table: END, SEP, a, b, c
-        let chars: Vec<u16> = (0..5)
-            .map(|i| u16::from_le_bytes(bytes[40 + 2 * i..42 + 2 * i].try_into().unwrap()))
-            .collect();
+        let chars: Vec<u16> = (0..5).map(|i| u16::from_le_bytes(bytes[40 + 2 * i..42 + 2 * i].try_into().unwrap())).collect();
         assert_eq!(chars, [0, 0, 'a' as u16, 'b' as u16, 'c' as u16]);
         // an unknown flag is rejected
         let mut bad = bytes.clone();
@@ -1221,21 +1132,12 @@ mod tests {
     fn fuzzy_query_char_outside_the_alphabet_matches_no_symbol() {
         // over 255 symbols: every u16 code can be a real symbol, so a query
         // char missing from the alphabet must not alias one (it used to be 255)
-        let terms: Vec<String> = (0..300u32)
-            .map(|i| char::from_u32(0x0400 + i).unwrap().to_string() + "q")
-            .collect();
+        let terms: Vec<String> = (0..300u32).map(|i| char::from_u32(0x0400 + i).unwrap().to_string() + "q").collect();
         let refs: Vec<&str> = terms.iter().map(|s| s.as_str()).collect();
         let fm = FmIndex::open(Box::new(build(refs.iter().copied()).unwrap())).unwrap();
         for i in 0..300u32 {
-            assert!(
-                fm.find_fuzzy(&format!("{}q", char::from_u32(0x4E00 + i).unwrap()), 0)
-                    .is_empty(),
-                "{i}"
-            );
-            assert_eq!(
-                fm.find_fuzzy(&format!("{}q", char::from_u32(0x0400 + i).unwrap()), 0),
-                vec![(i + 1, 0)]
-            );
+            assert!(fm.find_fuzzy(&format!("{}q", char::from_u32(0x4E00 + i).unwrap()), 0).is_empty(), "{i}");
+            assert_eq!(fm.find_fuzzy(&format!("{}q", char::from_u32(0x0400 + i).unwrap()), 0), vec![(i + 1, 0)]);
         }
     }
 }

@@ -50,9 +50,7 @@ pub(crate) struct SectionColumns {
 
 impl SectionColumns {
     pub(crate) fn open(reader: &SegmentReader) -> Result<SectionColumns> {
-        Ok(SectionColumns {
-            section: reader.fast_fields().u64("section_id")?,
-        })
+        Ok(SectionColumns { section: reader.fast_fields().u64("section_id")? })
     }
 
     pub(crate) fn key(&self, doc: DocId) -> SectionKey {
@@ -64,8 +62,7 @@ impl SectionColumns {
 pub(crate) fn require(index: &LineIndex) -> Result<()> {
     if index.fields.section_id.is_none() {
         return Err(Error::Unsupported(
-            "the same-section scope needs an index built with section ids: rebuild the index"
-                .into(),
+            "the same-section scope needs an index built with section ids: rebuild the index".into(),
         ));
     }
     Ok(())
@@ -89,51 +86,36 @@ pub(crate) fn collect(
     cancel: Option<&CancelToken>,
 ) -> Result<Vec<WordSections>> {
     let segments = searcher.segment_readers();
-    let tasks: Vec<(usize, usize)> = (0..weights.len())
-        .flat_map(|w| (0..segments.len()).map(move |s| (w, s)))
-        .collect();
+    let tasks: Vec<(usize, usize)> =
+        (0..weights.len()).flat_map(|w| (0..segments.len()).map(move |s| (w, s))).collect();
     let tasks_len = tasks.len();
     let run = || -> Result<Vec<(usize, usize, Vec<DocId>, HashSet<SectionKey>)>> {
         tasks
             .into_par_iter()
-            .map(
-                |(w, s)| -> Result<(usize, usize, Vec<DocId>, HashSet<SectionKey>)> {
-                    check(cancel)?;
-                    let segment = &segments[s];
-                    let columns = SectionColumns::open(segment)?;
-                    let mut scorer = weights[w].scorer(segment, 1.0)?;
-                    let mut docs = Vec::new();
-                    let mut sections = HashSet::new();
-                    crate::search::drain_alive(
-                        scorer.as_mut(),
-                        segment.alive_bitset(),
-                        cancel,
-                        |doc, alive| {
-                            if alive {
-                                sections.insert(columns.key(doc));
-                                if keep_docs {
-                                    docs.push(doc);
-                                }
-                            }
-                            std::ops::ControlFlow::Continue(())
-                        },
-                    )?;
-                    Ok((w, s, docs, sections))
-                },
-            )
+            .map(|(w, s)| -> Result<(usize, usize, Vec<DocId>, HashSet<SectionKey>)> {
+                check(cancel)?;
+                let segment = &segments[s];
+                let columns = SectionColumns::open(segment)?;
+                let mut scorer = weights[w].scorer(segment, 1.0)?;
+                let mut docs = Vec::new();
+                let mut sections = HashSet::new();
+                crate::search::drain_alive(scorer.as_mut(), segment.alive_bitset(), cancel, |doc, alive| {
+                    if alive {
+                        sections.insert(columns.key(doc));
+                        if keep_docs {
+                            docs.push(doc);
+                        }
+                    }
+                    std::ops::ControlFlow::Continue(())
+                })?;
+                Ok((w, s, docs, sections))
+            })
             .collect::<Result<Vec<_>>>()
     };
     // the engine's search pool, as the other parallel search steps
-    let parts = if tasks_len > 1 {
-        crate::pools::search_pool().install(run)?
-    } else {
-        run()?
-    };
+    let parts = if tasks_len > 1 { crate::pools::search_pool().install(run)? } else { run()? };
     let mut out: Vec<WordSections> = (0..weights.len())
-        .map(|_| WordSections {
-            docs: vec![Vec::new(); segments.len()],
-            sections: HashSet::new(),
-        })
+        .map(|_| WordSections { docs: vec![Vec::new(); segments.len()], sections: HashSet::new() })
         .collect();
     for (w, s, docs, sections) in parts {
         out[w].docs[s] = docs;
@@ -173,11 +155,7 @@ pub(crate) fn surviving(per_word: Vec<HashSet<SectionKey>>, min: usize) -> HashS
             *counts.entry(key).or_default() += 1;
         }
     }
-    counts
-        .into_iter()
-        .filter(|&(_, c)| c >= min)
-        .map(|(k, _)| k)
-        .collect()
+    counts.into_iter().filter(|&(_, c)| c >= min).map(|(k, _)| k).collect()
 }
 
 /// The union of the words' docs, per segment ordinal, ascending and distinct.
@@ -209,19 +187,13 @@ impl std::fmt::Debug for SectionFilteredQuery {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut allowed: Vec<&u64> = self.allowed.iter().collect();
         allowed.sort_unstable();
-        f.debug_struct("SectionFilteredQuery")
-            .field("inner", &self.inner)
-            .field("allowed", &allowed)
-            .finish()
+        f.debug_struct("SectionFilteredQuery").field("inner", &self.inner).field("allowed", &allowed).finish()
     }
 }
 
 impl Clone for SectionFilteredQuery {
     fn clone(&self) -> Self {
-        Self {
-            inner: self.inner.box_clone(),
-            allowed: self.allowed.clone(),
-        }
+        Self { inner: self.inner.box_clone(), allowed: self.allowed.clone() }
     }
 }
 
@@ -233,10 +205,7 @@ impl SectionFilteredQuery {
 
 impl Query for SectionFilteredQuery {
     fn weight(&self, enable_scoring: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
-        Ok(Box::new(SectionFilteredWeight {
-            inner: self.inner.weight(enable_scoring)?,
-            allowed: self.allowed.clone(),
-        }))
+        Ok(Box::new(SectionFilteredWeight { inner: self.inner.weight(enable_scoring)?, allowed: self.allowed.clone() }))
     }
 }
 
@@ -259,11 +228,7 @@ impl Weight for SectionFilteredWeight {
         }
         let inner = self.inner.scorer(reader, boost)?;
         let columns = SectionColumns::open(reader).map_err(to_tantivy)?;
-        Ok(Box::new(SectionFilteredScorer::new(
-            inner,
-            columns,
-            self.allowed.clone(),
-        )))
+        Ok(Box::new(SectionFilteredScorer::new(inner, columns, self.allowed.clone())))
     }
 
     fn explain(&self, reader: &SegmentReader, doc: DocId) -> tantivy::Result<Explanation> {
@@ -278,16 +243,8 @@ struct SectionFilteredScorer {
 }
 
 impl SectionFilteredScorer {
-    fn new(
-        inner: Box<dyn Scorer>,
-        columns: SectionColumns,
-        allowed: Arc<HashSet<SectionKey>>,
-    ) -> Self {
-        let mut scorer = Self {
-            inner,
-            columns,
-            allowed,
-        };
+    fn new(inner: Box<dyn Scorer>, columns: SectionColumns, allowed: Arc<HashSet<SectionKey>>) -> Self {
+        let mut scorer = Self { inner, columns, allowed };
         // a fresh doc set already sits on its first matching doc
         let mut doc = scorer.inner.doc();
         while doc != TERMINATED && !scorer.admitted(doc) {
@@ -356,23 +313,14 @@ impl std::fmt::Debug for DocSetQuery {
 impl DocSetQuery {
     /// `docs` per segment ordinal of `searcher`, ascending and distinct.
     pub(crate) fn new(searcher: &Searcher, docs: Vec<Vec<DocId>>) -> DocSetQuery {
-        let map = searcher
-            .segment_readers()
-            .iter()
-            .map(|r| r.segment_id())
-            .zip(docs)
-            .collect();
-        DocSetQuery {
-            docs: std::sync::Arc::new(map),
-        }
+        let map = searcher.segment_readers().iter().map(|r| r.segment_id()).zip(docs).collect();
+        DocSetQuery { docs: std::sync::Arc::new(map) }
     }
 }
 
 impl Query for DocSetQuery {
     fn weight(&self, _enable_scoring: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
-        Ok(Box::new(DocSetWeight {
-            docs: self.docs.clone(),
-        }))
+        Ok(Box::new(DocSetWeight { docs: self.docs.clone() }))
     }
 }
 
@@ -382,26 +330,14 @@ struct DocSetWeight {
 
 impl Weight for DocSetWeight {
     fn scorer(&self, reader: &SegmentReader, boost: Score) -> tantivy::Result<Box<dyn Scorer>> {
-        let docs = self
-            .docs
-            .get(&reader.segment_id())
-            .cloned()
-            .unwrap_or_default();
-        Ok(Box::new(ConstScorer::new(
-            SortedDocs { docs, cursor: 0 },
-            boost,
-        )))
+        let docs = self.docs.get(&reader.segment_id()).cloned().unwrap_or_default();
+        Ok(Box::new(ConstScorer::new(SortedDocs { docs, cursor: 0 }, boost)))
     }
 
     fn explain(&self, reader: &SegmentReader, doc: DocId) -> tantivy::Result<Explanation> {
-        let found = self
-            .docs
-            .get(&reader.segment_id())
-            .is_some_and(|d| d.binary_search(&doc).is_ok());
+        let found = self.docs.get(&reader.segment_id()).is_some_and(|d| d.binary_search(&doc).is_ok());
         if !found {
-            return Err(tantivy::TantivyError::InvalidArgument(format!(
-                "doc {doc} is not in the section scope"
-            )));
+            return Err(tantivy::TantivyError::InvalidArgument(format!("doc {doc} is not in the section scope")));
         }
         Ok(Explanation::new("DocSetQuery", 1.0))
     }
@@ -446,12 +382,7 @@ mod tests {
     fn equal_filters_print_the_same() {
         let forward: HashSet<u64> = (0..64).collect();
         let backward: HashSet<u64> = (0..64).rev().collect();
-        let print = |allowed| {
-            format!(
-                "{:?}",
-                SectionFilteredQuery::new(Box::new(AllQuery), Arc::new(allowed))
-            )
-        };
+        let print = |allowed| format!("{:?}", SectionFilteredQuery::new(Box::new(AllQuery), Arc::new(allowed)));
         assert_eq!(print(forward), print(backward));
     }
 
@@ -460,10 +391,7 @@ mod tests {
         let a: HashSet<u64> = [1, 2, 3].into();
         let b: HashSet<u64> = [2, 3, 4].into();
         let c: HashSet<u64> = [3, 4, 5].into();
-        assert_eq!(
-            surviving(vec![a.clone(), b.clone(), c.clone()], 3),
-            HashSet::from([3])
-        );
+        assert_eq!(surviving(vec![a.clone(), b.clone(), c.clone()], 3), HashSet::from([3]));
         let mut two: Vec<u64> = surviving(vec![a, b, c], 2).into_iter().collect();
         two.sort_unstable();
         assert_eq!(two, vec![2, 3, 4]);

@@ -17,33 +17,23 @@
 //! without, the snippet locator validates it on the text.
 
 use seforim_engine::{
-    ExcludeOptions, ExcludeSpec, GroupSpec, IndexOptions, LineDoc, LineIndex, PhraseOptions,
-    ProximitySpec, SearchOptions, SearchRequest, SearchResult, TypoModeSpec, WalkOptionsSpec,
-    WordOptions,
+    ExcludeOptions, ExcludeSpec, GroupSpec, IndexOptions, LineDoc, LineIndex, PhraseOptions, ProximitySpec,
+    SearchOptions, SearchRequest, SearchResult, TypoModeSpec, WalkOptionsSpec, WordOptions,
 };
 
 fn w(word: &str) -> GroupSpec {
-    GroupSpec::Word {
-        word: word.into(),
-        options: WalkOptionsSpec::default(),
-    }
+    GroupSpec::Word { word: word.into(), options: WalkOptionsSpec::default() }
 }
 
 fn wo(word: &str, f: impl FnOnce(&mut WalkOptionsSpec)) -> GroupSpec {
     let mut o = WalkOptionsSpec::default();
     f(&mut o);
-    GroupSpec::Word {
-        word: word.into(),
-        options: o,
-    }
+    GroupSpec::Word { word: word.into(), options: o }
 }
 
 /// Matching line numbers (1-based, in the case's line order) for `req`.
 fn matches(lines: &[&str], positions: bool, req: &SearchRequest) -> Vec<usize> {
-    located(lines, positions, req)
-        .into_iter()
-        .map(|(line, _)| line)
-        .collect()
+    located(lines, positions, req).into_iter().map(|(line, _)| line).collect()
 }
 
 /// Matching lines with their located window `(start, end)`.
@@ -53,12 +43,10 @@ fn located(lines: &[&str], positions: bool, req: &SearchRequest) -> Vec<(usize, 
 
 /// Matching lines for the public [`SearchOptions`] API.
 fn matches_options(lines: &[&str], positions: bool, options: &SearchOptions) -> Vec<usize> {
-    located_with(lines, positions, |index| {
-        index.search_options(options).unwrap()
-    })
-    .into_iter()
-    .map(|(line, _)| line)
-    .collect()
+    located_with(lines, positions, |index| index.search_options(options).unwrap())
+        .into_iter()
+        .map(|(line, _)| line)
+        .collect()
 }
 
 fn located_with(
@@ -67,25 +55,11 @@ fn located_with(
     search: impl Fn(&LineIndex) -> SearchResult,
 ) -> Vec<(usize, (usize, usize))> {
     let dir = tempfile::tempdir().unwrap();
-    let index = LineIndex::create(
-        dir.path(),
-        IndexOptions {
-            positions,
-            keep_marks: false,
-        },
-    )
-    .unwrap();
+    let index = LineIndex::create(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
     let mut wr = index.writer(30_000_000, 1).unwrap();
     for (i, t) in lines.iter().enumerate() {
-        wr.add(&LineDoc {
-            line_id: i as u64 + 1,
-            position: i as u64,
-            book_id: 1,
-            text: (*t).into(),
-            section_of: None,
-            no_cross: false,
-        })
-        .unwrap();
+        wr.add(&LineDoc { line_id: i as u64 + 1, position: i as u64, book_id: 1, text: (*t).into(), section_of: None, no_cross: false })
+            .unwrap();
     }
     wr.commit(None).unwrap();
     let mut r = search(&index);
@@ -108,20 +82,12 @@ fn ordered(groups: Vec<GroupSpec>, d: u32) -> SearchRequest {
 
 /// Otzaria's customSpacing: one limit per consecutive pair, in order.
 fn spacing(groups: Vec<GroupSpec>, gaps: Vec<u32>) -> SearchRequest {
-    SearchRequest {
-        groups,
-        proximity: Some(ProximitySpec::Ordered { gaps }),
-        ..Default::default()
-    }
+    SearchRequest { groups, proximity: Some(ProximitySpec::Ordered { gaps }), ..Default::default() }
 }
 
 /// Otzaria "any order, distance d".
 fn any_order(groups: Vec<GroupSpec>, d: u32) -> SearchRequest {
-    SearchRequest {
-        groups,
-        proximity: Some(ProximitySpec::AnyOrder { distance: d }),
-        ..Default::default()
-    }
+    SearchRequest { groups, proximity: Some(ProximitySpec::AnyOrder { distance: d }), ..Default::default() }
 }
 
 enum Expect {
@@ -189,702 +155,203 @@ fn typo_gram(o: &mut WalkOptionsSpec) {
 fn cases() -> Vec<Case> {
     use Expect::*;
     vec![
-        Case {
-            name: "grammatical prefix ספר",
-            lines: &["ספר", "הספר", "מטבע"],
-            req: || SearchRequest {
-                groups: vec![wo("ספר", |o| o.grammar_prefixes = true)],
-                ..Default::default()
-            },
-            expect: Exactly(&[1, 2]),
-            positions_only: false,
-        },
-        Case {
-            name: "no options ספר",
-            lines: &["ספר", "הספר", "מטבע"],
-            req: || SearchRequest {
-                groups: vec![w("ספר")],
-                ..Default::default()
-            },
-            expect: Exactly(&[1]),
-            positions_only: false,
-        },
-        Case {
-            name: "alternative words שר|מלך",
-            lines: &["מלך", "שר", "עיר"],
-            req: || SearchRequest {
-                groups: vec![GroupSpec::Any {
-                    alternatives: vec![w("שר"), w("מלך")],
-                }],
-                ..Default::default()
-            },
-            expect: Exactly(&[1, 2]),
-            positions_only: false,
-        },
-        Case {
-            name: "aramaic prefixes+suffixes מלכה",
-            lines: ARAMAIC,
-            req: || SearchRequest {
-                groups: vec![wo("מלכה", |o| {
-                    o.aramaic_prefixes = true;
-                    o.aramaic_suffixes = true;
-                })],
-                ..Default::default()
-            },
-            expect: Contains(&[1, 2, 3, 4, 5], &[7]),
-            positions_only: false,
-        },
-        Case {
-            name: "aramaic suffixes only מלכה",
-            lines: ARAMAIC,
-            req: || SearchRequest {
-                groups: vec![wo("מלכה", |o| o.aramaic_suffixes = true)],
-                ..Default::default()
-            },
-            expect: Contains(&[1], &[2, 3, 4, 5]),
-            positions_only: false,
-        },
-        Case {
-            name: "aramaic suffixes חכמים",
-            lines: ARAMAIC,
-            req: || SearchRequest {
-                groups: vec![wo("חכמים", |o| o.aramaic_suffixes = true)],
-                ..Default::default()
-            },
-            expect: Contains(&[6], &[]),
-            positions_only: false,
-        },
-        Case {
-            name: "רמבם plain (Otzaria: quote-free twin token)",
-            lines: RAMBAM,
-            req: || SearchRequest {
-                groups: vec![w("רמבם")],
-                ..Default::default()
-            },
-            expect: Exactly(&[1, 2]),
-            positions_only: false,
-        },
-        Case {
-            name: "רמב\"ם plain",
-            lines: RAMBAM,
-            req: || SearchRequest {
-                groups: vec![w("רמב\"ם")],
-                ..Default::default()
-            },
-            expect: Exactly(&[1]),
-            positions_only: false,
-        },
-        Case {
-            name: "רמב\"ם ignore gershayim",
-            lines: RAMBAM,
-            req: || SearchRequest {
-                groups: vec![wo("רמב\"ם", |o| o.ignore_quotes = true)],
-                ..Default::default()
-            },
-            expect: Exactly(&[1, 2]),
-            positions_only: false,
-        },
-        Case {
-            name: "רמב\"ם typos",
-            lines: RAMBAM2,
-            req: || SearchRequest {
-                groups: vec![wo("רמב\"ם", |o| o.spelling_errors = true)],
-                ..Default::default()
-            },
-            expect: Contains(&[1], &[]),
-            positions_only: false,
-        },
-        Case {
-            name: "רמב\"ם grammatical prefixes",
-            lines: RAMBAM2,
-            req: || SearchRequest {
-                groups: vec![wo("רמב\"ם", |o| o.grammar_prefixes = true)],
-                ..Default::default()
-            },
-            expect: Contains(&[2], &[]),
-            positions_only: false,
-        },
+        Case { name: "grammatical prefix ספר", lines: &["ספר", "הספר", "מטבע"],
+            req: || SearchRequest { groups: vec![wo("ספר", |o| o.grammar_prefixes = true)], ..Default::default() },
+            expect: Exactly(&[1, 2]), positions_only: false },
+        Case { name: "no options ספר", lines: &["ספר", "הספר", "מטבע"],
+            req: || SearchRequest { groups: vec![w("ספר")], ..Default::default() },
+            expect: Exactly(&[1]), positions_only: false },
+        Case { name: "alternative words שר|מלך", lines: &["מלך", "שר", "עיר"],
+            req: || SearchRequest { groups: vec![GroupSpec::Any { alternatives: vec![w("שר"), w("מלך")] }], ..Default::default() },
+            expect: Exactly(&[1, 2]), positions_only: false },
+        Case { name: "aramaic prefixes+suffixes מלכה", lines: ARAMAIC,
+            req: || SearchRequest { groups: vec![wo("מלכה", |o| { o.aramaic_prefixes = true; o.aramaic_suffixes = true; })], ..Default::default() },
+            expect: Contains(&[1, 2, 3, 4, 5], &[7]), positions_only: false },
+        Case { name: "aramaic suffixes only מלכה", lines: ARAMAIC,
+            req: || SearchRequest { groups: vec![wo("מלכה", |o| o.aramaic_suffixes = true)], ..Default::default() },
+            expect: Contains(&[1], &[2, 3, 4, 5]), positions_only: false },
+        Case { name: "aramaic suffixes חכמים", lines: ARAMAIC,
+            req: || SearchRequest { groups: vec![wo("חכמים", |o| o.aramaic_suffixes = true)], ..Default::default() },
+            expect: Contains(&[6], &[]), positions_only: false },
+        Case { name: "רמבם plain (Otzaria: quote-free twin token)", lines: RAMBAM,
+            req: || SearchRequest { groups: vec![w("רמבם")], ..Default::default() },
+            expect: Exactly(&[1, 2]), positions_only: false },
+        Case { name: "רמב\"ם plain", lines: RAMBAM,
+            req: || SearchRequest { groups: vec![w("רמב\"ם")], ..Default::default() },
+            expect: Exactly(&[1]), positions_only: false },
+        Case { name: "רמב\"ם ignore gershayim", lines: RAMBAM,
+            req: || SearchRequest { groups: vec![wo("רמב\"ם", |o| o.ignore_quotes = true)], ..Default::default() },
+            expect: Exactly(&[1, 2]), positions_only: false },
+        Case { name: "רמב\"ם typos", lines: RAMBAM2,
+            req: || SearchRequest { groups: vec![wo("רמב\"ם", |o| o.spelling_errors = true)], ..Default::default() },
+            expect: Contains(&[1], &[]), positions_only: false },
+        Case { name: "רמב\"ם grammatical prefixes", lines: RAMBAM2,
+            req: || SearchRequest { groups: vec![wo("רמב\"ם", |o| o.grammar_prefixes = true)], ..Default::default() },
+            expect: Contains(&[2], &[]), positions_only: false },
         // Otzaria advanced_typo_only_single_word_covers_full_edit_distance.
-        Case {
-            name: "typo ברכה: full edit distance 1",
-            lines: &["ברכה בראשית", "ברכגה אחר", "תורה צוה"],
-            req: || SearchRequest {
-                groups: vec![wo("ברכה", |o| o.spelling_errors = true)],
-                ..Default::default()
-            },
-            expect: Exactly(&[1, 2]),
-            positions_only: false,
-        },
+        Case { name: "typo ברכה: full edit distance 1", lines: &["ברכה בראשית", "ברכגה אחר", "תורה צוה"],
+            req: || SearchRequest { groups: vec![wo("ברכה", |o| o.spelling_errors = true)], ..Default::default() },
+            expect: Exactly(&[1, 2]), positions_only: false },
         // TypoMode::Otzaria (engine 7.0.1): with another option, the sampled
         // list plus every single-letter edit of the typed form (the ג
         // insertion); FullEdit1: the full edit distance 1.
-        Case {
-            name: "typo + grammatical prefixes ברכה (Otzaria 7.0.1)",
-            lines: &["ברכה", "ברכגה", "והברקה", "תורה"],
-            req: || SearchRequest {
-                groups: vec![wo("ברכה", |o| {
-                    o.spelling_errors = true;
-                    o.grammar_prefixes = true;
-                })],
-                ..Default::default()
-            },
-            expect: Exactly(&[1, 2, 3]),
-            positions_only: false,
-        },
-        Case {
-            name: "typo + grammatical prefixes ברכה (FullEdit1)",
-            lines: &["ברכה", "ברכגה", "והברקה", "תורה"],
-            req: || SearchRequest {
-                groups: vec![wo("ברכה", |o| {
-                    o.spelling_errors = true;
-                    o.grammar_prefixes = true;
-                    o.typo_mode = TypoModeSpec::FullEdit1;
-                })],
-                ..Default::default()
-            },
-            expect: Exactly(&[1, 2, 3]),
-            positions_only: false,
-        },
+        Case { name: "typo + grammatical prefixes ברכה (Otzaria 7.0.1)", lines: &["ברכה", "ברכגה", "והברקה", "תורה"],
+            req: || SearchRequest { groups: vec![wo("ברכה", |o| { o.spelling_errors = true; o.grammar_prefixes = true; })], ..Default::default() },
+            expect: Exactly(&[1, 2, 3]), positions_only: false },
+        Case { name: "typo + grammatical prefixes ברכה (FullEdit1)", lines: &["ברכה", "ברכגה", "והברקה", "תורה"],
+            req: || SearchRequest { groups: vec![wo("ברכה", |o| { o.spelling_errors = true; o.grammar_prefixes = true; o.typo_mode = TypoModeSpec::FullEdit1; })], ..Default::default() },
+            expect: Exactly(&[1, 2, 3]), positions_only: false },
         // Otzaria 7.0.1: a phrase word takes the sampled list plus the letter edits.
-        Case {
-            name: "typo in a phrase ברכה בראשית (Otzaria 7.0.1)",
-            lines: &["ברכגה בראשית", "ברקה בראשית"],
-            req: || SearchRequest {
-                groups: vec![wo("ברכה", |o| o.spelling_errors = true), w("בראשית")],
-                ..Default::default()
-            },
-            expect: Exactly(&[1, 2]),
-            positions_only: false,
-        },
+        Case { name: "typo in a phrase ברכה בראשית (Otzaria 7.0.1)", lines: &["ברכגה בראשית", "ברקה בראשית"],
+            req: || SearchRequest { groups: vec![wo("ברכה", |o| o.spelling_errors = true), w("בראשית")], ..Default::default() },
+            expect: Exactly(&[1, 2]), positions_only: false },
         // Otzaria advanced_typo_partial_single_word_finds_document.
-        Case {
-            name: "typo + part of word משה",
-            lines: &["ויאמר משה אל העם", "ספר בראשית"],
-            req: || SearchRequest {
-                groups: vec![wo("משה", |o| {
-                    o.spelling_errors = true;
-                    o.part_of_word = true;
-                })],
-                ..Default::default()
-            },
-            expect: Exactly(&[1]),
-            positions_only: false,
-        },
+        Case { name: "typo + part of word משה", lines: &["ויאמר משה אל העם", "ספר בראשית"],
+            req: || SearchRequest { groups: vec![wo("משה", |o| { o.spelling_errors = true; o.part_of_word = true; })], ..Default::default() },
+            expect: Exactly(&[1]), positions_only: false },
         // Otzaria typo_tolerance_scales_with_word_length (3 letters / 2 letters).
-        Case {
-            name: "typo שבת: confusions only",
-            lines: &["שבת", "שבט", "סבת", "שבתי", "בשת", "שב"],
-            req: || SearchRequest {
-                groups: vec![wo("שבת", |o| o.spelling_errors = true)],
-                ..Default::default()
-            },
-            expect: Exactly(&[1, 2, 3]),
-            positions_only: false,
-        },
-        Case {
-            name: "typo אב: none",
-            lines: &["אב", "עב", "אם", "אבג"],
-            req: || SearchRequest {
-                groups: vec![wo("אב", |o| o.spelling_errors = true)],
-                ..Default::default()
-            },
-            expect: Exactly(&[1]),
-            positions_only: false,
-        },
+        Case { name: "typo שבת: confusions only", lines: &["שבת", "שבט", "סבת", "שבתי", "בשת", "שב"],
+            req: || SearchRequest { groups: vec![wo("שבת", |o| o.spelling_errors = true)], ..Default::default() },
+            expect: Exactly(&[1, 2, 3]), positions_only: false },
+        Case { name: "typo אב: none", lines: &["אב", "עב", "אם", "אבג"],
+            req: || SearchRequest { groups: vec![wo("אב", |o| o.spelling_errors = true)], ..Default::default() },
+            expect: Exactly(&[1]), positions_only: false },
         // Otzaria grammatical_morphology_covers_verbs_and_stacked_prefixes and
         // grammatical_prefixes_need_a_root_and_skip_bare_alef.
-        Case {
-            name: "grammatical prefix slots אמר",
-            lines: &["וכשאמר", "ושכשאמר", "אאמר", "דאמר", "דאכשהאמר"],
-            req: || SearchRequest {
-                groups: vec![wo("אמר", |o| o.grammar_prefixes = true)],
-                ..Default::default()
-            },
-            expect: Exactly(&[1, 4, 5]),
-            positions_only: false,
-        },
-        Case {
-            name: "grammatical prefix needs a root ית",
-            lines: &["ית", "בית"],
-            req: || SearchRequest {
-                groups: vec![wo("ית", |o| o.grammar_prefixes = true)],
-                ..Default::default()
-            },
-            expect: Exactly(&[1]),
-            positions_only: false,
-        },
-        Case {
-            name: "custom spacing 0-1:2 1-2:0",
-            lines: &["ויאמר ה' צבאות אל משה", "ויאמר אל העם ואל משה"],
+        Case { name: "grammatical prefix slots אמר", lines: &["וכשאמר", "ושכשאמר", "אאמר", "דאמר", "דאכשהאמר"],
+            req: || SearchRequest { groups: vec![wo("אמר", |o| o.grammar_prefixes = true)], ..Default::default() },
+            expect: Exactly(&[1, 4, 5]), positions_only: false },
+        Case { name: "grammatical prefix needs a root ית", lines: &["ית", "בית"],
+            req: || SearchRequest { groups: vec![wo("ית", |o| o.grammar_prefixes = true)], ..Default::default() },
+            expect: Exactly(&[1]), positions_only: false },
+        Case { name: "custom spacing 0-1:2 1-2:0", lines: &["ויאמר ה' צבאות אל משה", "ויאמר אל העם ואל משה"],
             req: || spacing(vec![w("ויאמר"), w("אל"), w("משה")], vec![2, 0]),
-            expect: Exactly(&[1]),
-            positions_only: false,
-        },
-        Case {
-            name: "ordered ויאמר משה d2",
-            lines: &["ויאמר להם משה", "אמר משה ויאמר"],
+            expect: Exactly(&[1]), positions_only: false },
+        Case { name: "ordered ויאמר משה d2", lines: &["ויאמר להם משה", "אמר משה ויאמר"],
             req: || ordered(vec![w("ויאמר"), w("משה")], 2),
-            expect: Exactly(&[1]),
-            positions_only: false,
-        },
-        Case {
-            name: "any order אמר אמר d0 / repeated words",
-            lines: ANY_ORDER,
-            req: || any_order(vec![w("אמר"), w("אמר")], 0),
-            expect: Exactly(&[]),
-            positions_only: false,
-        },
-        Case {
-            name: "any order אמר אמר d1",
-            lines: ANY_ORDER,
-            req: || any_order(vec![w("אמר"), w("אמר")], 1),
-            expect: Exactly(&[7]),
-            positions_only: false,
-        },
-        Case {
-            name: "any order אמר רבי אמר d0",
-            lines: ANY_ORDER,
-            req: || any_order(vec![w("אמר"), w("רבי"), w("אמר")], 0),
-            expect: Exactly(&[7]),
-            positions_only: false,
-        },
-        Case {
-            name: "any order רבי אמר אמר d0",
-            lines: ANY_ORDER,
-            req: || any_order(vec![w("רבי"), w("אמר"), w("אמר")], 0),
-            expect: Exactly(&[7]),
-            positions_only: false,
-        },
-        Case {
-            name: "any order רבי אמר רבי d5",
-            lines: ANY_ORDER,
-            req: || any_order(vec![w("רבי"), w("אמר"), w("רבי")], 5),
-            expect: Exactly(&[]),
-            positions_only: false,
-        },
-        Case {
-            name: "any order להחזיר חייב d2 (query reversed)",
-            lines: ANY_ORDER,
-            req: || any_order(vec![w("להחזיר"), w("חייב")], 2),
-            expect: Exactly(&[1, 2, 3, 5]),
-            positions_only: false,
-        },
-        Case {
-            name: "any order חייב להחזיר d0",
-            lines: ANY_ORDER,
-            req: || any_order(vec![w("חייב"), w("להחזיר")], 0),
-            expect: Exactly(&[1, 2]),
-            positions_only: false,
-        },
-        Case {
-            name: "any order חייב להחזיר d2",
-            lines: ANY_ORDER,
-            req: || any_order(vec![w("חייב"), w("להחזיר")], 2),
-            expect: Exactly(&[1, 2, 3, 5]),
-            positions_only: false,
-        },
-        Case {
-            name: "any order חייב להחזיר d3",
-            lines: ANY_ORDER,
-            req: || any_order(vec![w("חייב"), w("להחזיר")], 3),
-            expect: Exactly(&[1, 2, 3, 4, 5]),
-            positions_only: false,
-        },
-        Case {
-            name: "ordered חייב להחזיר d0",
-            lines: ANY_ORDER,
-            req: || ordered(vec![w("חייב"), w("להחזיר")], 0),
-            expect: Exactly(&[1]),
-            positions_only: false,
-        },
-        Case {
-            name: "ordered חייב להחזיר d3",
-            lines: ANY_ORDER,
-            req: || ordered(vec![w("חייב"), w("להחזיר")], 3),
-            expect: Exactly(&[1, 5]),
-            positions_only: false,
-        },
-        Case {
-            name: "ordered להחזיר החפץ חייב d1",
-            lines: ANY_ORDER,
-            req: || ordered(vec![w("להחזיר"), w("החפץ"), w("חייב")], 1),
-            expect: Exactly(&[3, 4]),
-            positions_only: false,
-        },
-        Case {
-            name: "any order להחזיר החפץ חייב d1",
-            lines: ANY_ORDER,
-            req: || any_order(vec![w("להחזיר"), w("החפץ"), w("חייב")], 1),
-            expect: Exactly(&[3, 4]),
-            positions_only: false,
-        },
-        Case {
-            name: "any order חייב החפץ להחזיר d0",
-            lines: ANY_ORDER,
-            req: || any_order(vec![w("חייב"), w("החפץ"), w("להחזיר")], 0),
-            expect: Exactly(&[]),
-            positions_only: false,
-        },
-        Case {
-            name: "negative proximity: not חייב להחזיר adjacent in order",
-            lines: ANY_ORDER,
-            req: || SearchRequest {
-                groups: vec![w("להחזיר")],
-                exclude: Some(ExcludeSpec {
-                    groups: vec![w("חייב"), w("להחזיר")],
-                    proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            expect: Exactly(&[2, 3, 4, 5]),
-            positions_only: false,
-        },
-        Case {
-            name: "negative proximity: not חייב להחזיר any order d1",
-            lines: ANY_ORDER,
-            req: || SearchRequest {
-                groups: vec![w("להחזיר")],
-                exclude: Some(ExcludeSpec {
-                    groups: vec![w("חייב"), w("להחזיר")],
-                    proximity: Some(ProximitySpec::AnyOrder { distance: 1 }),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            expect: Exactly(&[3, 4, 5]),
-            positions_only: false,
-        },
-        Case {
-            name: "all words מתכוין בחלבים",
-            lines: SCOPE,
-            req: || SearchRequest {
-                groups: vec![w("מתכוין"), w("בחלבים")],
-                ..Default::default()
-            },
-            expect: Exactly(&[]),
-            positions_only: false,
-        },
-        Case {
-            name: "anyWord מתכוין בחלבים",
-            lines: SCOPE,
-            req: || SearchRequest {
-                groups: vec![w("מתכוין"), w("בחלבים")],
-                min_groups: Some(1),
-                ..Default::default()
-            },
-            expect: Exactly(&[1, 2, 4]),
-            positions_only: false,
-        },
-        Case {
-            name: "mostWords מתכוין מתעסק בחלבים",
-            lines: SCOPE,
-            req: || SearchRequest {
-                groups: vec![w("מתכוין"), w("מתעסק"), w("בחלבים")],
-                min_groups: Some(2),
-                ..Default::default()
-            },
-            expect: Exactly(&[2, 4]),
-            positions_only: false,
-        },
-        Case {
-            name: "anyWord + negative בשבת",
-            lines: SCOPE,
-            req: || SearchRequest {
-                groups: vec![w("מתכוין"), w("בחלבים")],
-                min_groups: Some(1),
-                exclude: Some(ExcludeSpec {
-                    groups: vec![w("בשבת")],
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            expect: Exactly(&[2, 4]),
-            positions_only: false,
-        },
-        Case {
-            name: "exact הלך does not find הלכתי",
-            lines: &["הלכתי", "מזרח"],
-            req: || SearchRequest {
-                groups: vec![w("הלך")],
-                ..Default::default()
-            },
-            expect: Exactly(&[]),
-            positions_only: false,
-        },
+            expect: Exactly(&[1]), positions_only: false },
+        Case { name: "any order אמר אמר d0 / repeated words", lines: ANY_ORDER,
+            req: || any_order(vec![w("אמר"), w("אמר")], 0), expect: Exactly(&[]), positions_only: false },
+        Case { name: "any order אמר אמר d1", lines: ANY_ORDER,
+            req: || any_order(vec![w("אמר"), w("אמר")], 1), expect: Exactly(&[7]), positions_only: false },
+        Case { name: "any order אמר רבי אמר d0", lines: ANY_ORDER,
+            req: || any_order(vec![w("אמר"), w("רבי"), w("אמר")], 0), expect: Exactly(&[7]), positions_only: false },
+        Case { name: "any order רבי אמר אמר d0", lines: ANY_ORDER,
+            req: || any_order(vec![w("רבי"), w("אמר"), w("אמר")], 0), expect: Exactly(&[7]), positions_only: false },
+        Case { name: "any order רבי אמר רבי d5", lines: ANY_ORDER,
+            req: || any_order(vec![w("רבי"), w("אמר"), w("רבי")], 5), expect: Exactly(&[]), positions_only: false },
+        Case { name: "any order להחזיר חייב d2 (query reversed)", lines: ANY_ORDER,
+            req: || any_order(vec![w("להחזיר"), w("חייב")], 2), expect: Exactly(&[1, 2, 3, 5]), positions_only: false },
+        Case { name: "any order חייב להחזיר d0", lines: ANY_ORDER,
+            req: || any_order(vec![w("חייב"), w("להחזיר")], 0), expect: Exactly(&[1, 2]), positions_only: false },
+        Case { name: "any order חייב להחזיר d2", lines: ANY_ORDER,
+            req: || any_order(vec![w("חייב"), w("להחזיר")], 2), expect: Exactly(&[1, 2, 3, 5]), positions_only: false },
+        Case { name: "any order חייב להחזיר d3", lines: ANY_ORDER,
+            req: || any_order(vec![w("חייב"), w("להחזיר")], 3), expect: Exactly(&[1, 2, 3, 4, 5]), positions_only: false },
+        Case { name: "ordered חייב להחזיר d0", lines: ANY_ORDER,
+            req: || ordered(vec![w("חייב"), w("להחזיר")], 0), expect: Exactly(&[1]), positions_only: false },
+        Case { name: "ordered חייב להחזיר d3", lines: ANY_ORDER,
+            req: || ordered(vec![w("חייב"), w("להחזיר")], 3), expect: Exactly(&[1, 5]), positions_only: false },
+        Case { name: "ordered להחזיר החפץ חייב d1", lines: ANY_ORDER,
+            req: || ordered(vec![w("להחזיר"), w("החפץ"), w("חייב")], 1), expect: Exactly(&[3, 4]), positions_only: false },
+        Case { name: "any order להחזיר החפץ חייב d1", lines: ANY_ORDER,
+            req: || any_order(vec![w("להחזיר"), w("החפץ"), w("חייב")], 1), expect: Exactly(&[3, 4]), positions_only: false },
+        Case { name: "any order חייב החפץ להחזיר d0", lines: ANY_ORDER,
+            req: || any_order(vec![w("חייב"), w("החפץ"), w("להחזיר")], 0), expect: Exactly(&[]), positions_only: false },
+        Case { name: "negative proximity: not חייב להחזיר adjacent in order", lines: ANY_ORDER,
+            req: || SearchRequest { groups: vec![w("להחזיר")],
+                exclude: Some(ExcludeSpec { groups: vec![w("חייב"), w("להחזיר")],
+                    proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }), ..Default::default() }), ..Default::default() },
+            expect: Exactly(&[2, 3, 4, 5]), positions_only: false },
+        Case { name: "negative proximity: not חייב להחזיר any order d1", lines: ANY_ORDER,
+            req: || SearchRequest { groups: vec![w("להחזיר")],
+                exclude: Some(ExcludeSpec { groups: vec![w("חייב"), w("להחזיר")],
+                    proximity: Some(ProximitySpec::AnyOrder { distance: 1 }), ..Default::default() }), ..Default::default() },
+            expect: Exactly(&[3, 4, 5]), positions_only: false },
+        Case { name: "all words מתכוין בחלבים", lines: SCOPE,
+            req: || SearchRequest { groups: vec![w("מתכוין"), w("בחלבים")], ..Default::default() },
+            expect: Exactly(&[]), positions_only: false },
+        Case { name: "anyWord מתכוין בחלבים", lines: SCOPE,
+            req: || SearchRequest { groups: vec![w("מתכוין"), w("בחלבים")], min_groups: Some(1), ..Default::default() },
+            expect: Exactly(&[1, 2, 4]), positions_only: false },
+        Case { name: "mostWords מתכוין מתעסק בחלבים", lines: SCOPE,
+            req: || SearchRequest { groups: vec![w("מתכוין"), w("מתעסק"), w("בחלבים")], min_groups: Some(2), ..Default::default() },
+            expect: Exactly(&[2, 4]), positions_only: false },
+        Case { name: "anyWord + negative בשבת", lines: SCOPE,
+            req: || SearchRequest { groups: vec![w("מתכוין"), w("בחלבים")], min_groups: Some(1),
+                exclude: Some(ExcludeSpec { groups: vec![w("בשבת")], ..Default::default() }), ..Default::default() },
+            expect: Exactly(&[2, 4]), positions_only: false },
+        Case { name: "exact הלך does not find הלכתי", lines: &["הלכתי", "מזרח"],
+            req: || SearchRequest { groups: vec![w("הלך")], ..Default::default() },
+            expect: Exactly(&[]), positions_only: false },
         // Otzaria's own test (hebrew_query.rs ~3704) asserts only מצוות ↛ מצת. מצות → מצת
         // IS generated by Otzaria's rule (the ו is an internal letter, 3 letters remain),
         // so the earlier "מצות never finds מצת" expectation was ours, not Otzaria's.
-        Case {
-            name: "ktiv מצות finds מצוות and itself",
-            lines: &["מצוות", "מצות", "מצת"],
-            req: || SearchRequest {
-                groups: vec![wo("מצות", |o| o.ktiv_male_haser = true)],
-                ..Default::default()
-            },
-            expect: Contains(&[1, 2], &[]),
-            positions_only: false,
-        },
-        Case {
-            name: "ktiv מצוות does not find מצת",
-            lines: &["מצוות", "מצות", "מצת"],
-            req: || SearchRequest {
-                groups: vec![wo("מצוות", |o| o.ktiv_male_haser = true)],
-                ..Default::default()
-            },
-            expect: Contains(&[1], &[3]),
-            positions_only: false,
-        },
-        Case {
-            name: "ktiv אותו does not find אות",
-            lines: &["אות", "אותו"],
-            req: || SearchRequest {
-                groups: vec![wo("אותו", |o| o.ktiv_male_haser = true)],
-                ..Default::default()
-            },
-            expect: Contains(&[2], &[1]),
-            positions_only: false,
-        },
-        Case {
-            name: "grammatical suffixes תורה → תורתו",
-            lines: &["תורתו", "מות", "אבות"],
-            req: || SearchRequest {
-                groups: vec![wo("תורה", |o| o.grammar_suffixes = true)],
-                ..Default::default()
-            },
-            expect: Contains(&[1], &[]),
-            positions_only: false,
-        },
-        Case {
-            name: "grammatical suffixes need 3 letters: מה ∌ מות",
-            lines: &["תורתו", "מות", "אבות"],
-            req: || SearchRequest {
-                groups: vec![wo("מה", |o| o.grammar_suffixes = true)],
-                ..Default::default()
-            },
-            expect: Contains(&[], &[2]),
-            positions_only: false,
-        },
-        Case {
-            name: "grammatical suffixes need 3 letters: אב ∌ אבות",
-            lines: &["תורתו", "מות", "אבות"],
-            req: || SearchRequest {
-                groups: vec![wo("אב", |o| o.grammar_suffixes = true)],
-                ..Default::default()
-            },
-            expect: Contains(&[], &[3]),
-            positions_only: false,
-        },
-        Case {
-            name: "acronym phrase alternative רמב\"ם ↔ רבי משה בן מיימון",
-            lines: &[
-                "אמר רמב\"ם בהלכות",
-                "כתב רבי משה בן מיימון בספרו",
-                "דבר אחר לגמרי",
-            ],
-            req: || SearchRequest {
-                groups: vec![w("רמב\"ם")],
-                phrase_alternatives: vec![vec![w("רבי"), w("משה"), w("בן"), w("מיימון")]],
-                ..Default::default()
-            },
-            expect: Exactly(&[1, 2]),
-            positions_only: false,
-        },
+        Case { name: "ktiv מצות finds מצוות and itself", lines: &["מצוות", "מצות", "מצת"],
+            req: || SearchRequest { groups: vec![wo("מצות", |o| o.ktiv_male_haser = true)], ..Default::default() },
+            expect: Contains(&[1, 2], &[]), positions_only: false },
+        Case { name: "ktiv מצוות does not find מצת", lines: &["מצוות", "מצות", "מצת"],
+            req: || SearchRequest { groups: vec![wo("מצוות", |o| o.ktiv_male_haser = true)], ..Default::default() },
+            expect: Contains(&[1], &[3]), positions_only: false },
+        Case { name: "ktiv אותו does not find אות", lines: &["אות", "אותו"],
+            req: || SearchRequest { groups: vec![wo("אותו", |o| o.ktiv_male_haser = true)], ..Default::default() },
+            expect: Contains(&[2], &[1]), positions_only: false },
+        Case { name: "grammatical suffixes תורה → תורתו", lines: &["תורתו", "מות", "אבות"],
+            req: || SearchRequest { groups: vec![wo("תורה", |o| o.grammar_suffixes = true)], ..Default::default() },
+            expect: Contains(&[1], &[]), positions_only: false },
+        Case { name: "grammatical suffixes need 3 letters: מה ∌ מות", lines: &["תורתו", "מות", "אבות"],
+            req: || SearchRequest { groups: vec![wo("מה", |o| o.grammar_suffixes = true)], ..Default::default() },
+            expect: Contains(&[], &[2]), positions_only: false },
+        Case { name: "grammatical suffixes need 3 letters: אב ∌ אבות", lines: &["תורתו", "מות", "אבות"],
+            req: || SearchRequest { groups: vec![wo("אב", |o| o.grammar_suffixes = true)], ..Default::default() },
+            expect: Contains(&[], &[3]), positions_only: false },
+        Case { name: "acronym phrase alternative רמב\"ם ↔ רבי משה בן מיימון",
+            lines: &["אמר רמב\"ם בהלכות", "כתב רבי משה בן מיימון בספרו", "דבר אחר לגמרי"],
+            req: || SearchRequest { groups: vec![w("רמב\"ם")],
+                phrase_alternatives: vec![vec![w("רבי"), w("משה"), w("בן"), w("מיימון")]], ..Default::default() },
+            expect: Exactly(&[1, 2]), positions_only: false },
         // ---- Otzaria 7.0.1 (otzaria_search_engine 5babbce, issue #36),
         // search_quality_tests.rs; an Otzaria phrase = ordered, distance 0.
         // phrase_typo_takes_any_single_letter_edit
-        Case {
-            name: "7.0.1 phrase typo: substitution, first word",
-            lines: PALM,
-            req: || ordered(vec![wo(LLBVT, typo), w(DQL)], 0),
-            expect: Contains(&[1], &[]),
-            positions_only: false,
-        },
-        Case {
-            name: "7.0.1 phrase typo: substitution, second word",
-            lines: PALM,
-            req: || ordered(vec![w(PALMITO), wo(LLBVT, typo)], 0),
-            expect: Exactly(&[1]),
-            positions_only: false,
-        },
-        Case {
-            name: "7.0.1 phrase typo: insertion",
-            lines: PALM,
-            req: || {
-                ordered(
-                    vec![
-                        wo("\u{05DC}\u{05D1}\u{05D1}\u{05D1}\u{05D5}\u{05EA}", typo),
-                        w(DQL),
-                    ],
-                    0,
-                )
-            },
-            expect: Contains(&[1], &[]),
-            positions_only: false,
-        },
-        Case {
-            name: "7.0.1 phrase typo: deletion",
-            lines: PALM,
-            req: || {
-                ordered(
-                    vec![wo("\u{05DC}\u{05D1}\u{05D5}\u{05EA}", typo), w(DQL)],
-                    0,
-                )
-            },
-            expect: Contains(&[1], &[]),
-            positions_only: false,
-        },
-        Case {
-            name: "7.0.1 phrase typo: transposition",
-            lines: PALM,
-            req: || {
-                ordered(
-                    vec![wo("\u{05DC}\u{05D1}\u{05D1}\u{05EA}\u{05D5}", typo), w(DQL)],
-                    0,
-                )
-            },
-            expect: Contains(&[1], &[]),
-            positions_only: false,
-        },
-        Case {
-            name: "7.0.1 phrase typo + grammatical prefixes",
-            lines: PALM,
-            req: || ordered(vec![wo(LLBVT, typo_gram), wo(DQL, typo_gram)], 0),
-            expect: Contains(&[1], &[]),
-            positions_only: false,
-        },
-        Case {
-            name: "7.0.1 phrase typo: 3 letters confusions only",
-            lines: PALM,
-            req: || {
-                ordered(
-                    vec![
-                        wo("\u{05DC}\u{05D1}\u{05D1}\u{05D5}\u{05EA}", typo),
-                        wo("\u{05D3}\u{05E7}\u{05E8}", typo),
-                    ],
-                    0,
-                )
-            },
-            expect: Exactly(&[]),
-            positions_only: false,
-        },
+        Case { name: "7.0.1 phrase typo: substitution, first word", lines: PALM,
+            req: || ordered(vec![wo(LLBVT, typo), w(DQL)], 0), expect: Contains(&[1], &[]), positions_only: false },
+        Case { name: "7.0.1 phrase typo: substitution, second word", lines: PALM,
+            req: || ordered(vec![w(PALMITO), wo(LLBVT, typo)], 0), expect: Exactly(&[1]), positions_only: false },
+        Case { name: "7.0.1 phrase typo: insertion", lines: PALM,
+            req: || ordered(vec![wo("\u{05DC}\u{05D1}\u{05D1}\u{05D1}\u{05D5}\u{05EA}", typo), w(DQL)], 0), expect: Contains(&[1], &[]), positions_only: false },
+        Case { name: "7.0.1 phrase typo: deletion", lines: PALM,
+            req: || ordered(vec![wo("\u{05DC}\u{05D1}\u{05D5}\u{05EA}", typo), w(DQL)], 0), expect: Contains(&[1], &[]), positions_only: false },
+        Case { name: "7.0.1 phrase typo: transposition", lines: PALM,
+            req: || ordered(vec![wo("\u{05DC}\u{05D1}\u{05D1}\u{05EA}\u{05D5}", typo), w(DQL)], 0), expect: Contains(&[1], &[]), positions_only: false },
+        Case { name: "7.0.1 phrase typo + grammatical prefixes", lines: PALM,
+            req: || ordered(vec![wo(LLBVT, typo_gram), wo(DQL, typo_gram)], 0), expect: Contains(&[1], &[]), positions_only: false },
+        Case { name: "7.0.1 phrase typo: 3 letters confusions only", lines: PALM,
+            req: || ordered(vec![wo("\u{05DC}\u{05D1}\u{05D1}\u{05D5}\u{05EA}", typo), wo("\u{05D3}\u{05E7}\u{05E8}", typo)], 0), expect: Exactly(&[]), positions_only: false },
         // phrase_typo_edits_keep_every_sampled_variant
-        Case {
-            name: "7.0.1 phrase typo edits keep the sampled variants",
-            lines: &["\u{05E1}\u{05E4}\u{05E8}\u{05DD} \u{05E9}\u{05DC}\u{05D5}\u{05DD}"],
-            req: || {
-                ordered(
-                    vec![
-                        wo("\u{05E1}\u{05E4}\u{05E8}\u{05D9}\u{05DD}", |o| {
-                            o.spelling_errors = true;
-                            o.grammar_prefixes = true;
-                            o.grammar_suffixes = true;
-                            o.aramaic_prefixes = true;
-                            o.aramaic_suffixes = true;
-                        }),
-                        w(SHALOM),
-                    ],
-                    0,
-                )
-            },
-            expect: Exactly(&[1]),
-            positions_only: false,
-        },
+        Case { name: "7.0.1 phrase typo edits keep the sampled variants", lines: &["\u{05E1}\u{05E4}\u{05E8}\u{05DD} \u{05E9}\u{05DC}\u{05D5}\u{05DD}"],
+            req: || ordered(vec![wo("\u{05E1}\u{05E4}\u{05E8}\u{05D9}\u{05DD}", |o| {
+                o.spelling_errors = true; o.grammar_prefixes = true; o.grammar_suffixes = true; o.aramaic_prefixes = true; o.aramaic_suffixes = true;
+            }), w(SHALOM)], 0), expect: Exactly(&[1]), positions_only: false },
         // phrase_typo_composes_with_spelling
-        Case {
-            name: "7.0.1 phrase typo composes with ktiv",
-            lines: &[
-                "\u{05D1}\u{05D9}\u{05E8}\u{05E7}\u{05D4} \u{05E9}\u{05DC}\u{05D5}\u{05DD}",
-                "\u{05D1}\u{05E8}\u{05D9}\u{05E7}\u{05D4} \u{05E9}\u{05DC}\u{05D5}\u{05DD}",
-                "\u{05D1}\u{05D5}\u{05E8}\u{05E7}\u{05D4} \u{05E9}\u{05DC}\u{05D5}\u{05DD}",
-            ],
-            req: || {
-                ordered(
-                    vec![
-                        wo("\u{05D1}\u{05E8}\u{05DB}\u{05D4}", |o| {
-                            o.spelling_errors = true;
-                            o.ktiv_male_haser = true;
-                        }),
-                        w(SHALOM),
-                    ],
-                    0,
-                )
-            },
-            expect: Exactly(&[1, 2, 3]),
-            positions_only: false,
-        },
+        Case { name: "7.0.1 phrase typo composes with ktiv", lines: &["\u{05D1}\u{05D9}\u{05E8}\u{05E7}\u{05D4} \u{05E9}\u{05DC}\u{05D5}\u{05DD}", "\u{05D1}\u{05E8}\u{05D9}\u{05E7}\u{05D4} \u{05E9}\u{05DC}\u{05D5}\u{05DD}", "\u{05D1}\u{05D5}\u{05E8}\u{05E7}\u{05D4} \u{05E9}\u{05DC}\u{05D5}\u{05DD}"],
+            req: || ordered(vec![wo("\u{05D1}\u{05E8}\u{05DB}\u{05D4}", |o| { o.spelling_errors = true; o.ktiv_male_haser = true; }), w(SHALOM)], 0),
+            expect: Exactly(&[1, 2, 3]), positions_only: false },
         // final_letter_suffix_windows_keep_phrase_typo_results (ccefc81)
-        Case {
-            name: "7.0.1 final letter + suffix window keeps phrase typos",
-            lines: &[
-                "\u{05D0}\u{05D1}\u{05E8}\u{05E2}\u{05DD} \u{05E9}\u{05DC}\u{05D5}\u{05DD}",
-                "\u{05D5}\u{05D0}\u{05D1}\u{05E8}\u{05E2}\u{05DD} \u{05E9}\u{05DC}\u{05D5}\u{05DD}",
-                "\u{05D0}\u{05D1}\u{05E8}\u{05D4}\u{05DD} \u{05E9}\u{05DC}\u{05D5}\u{05DD}",
-            ],
-            req: || {
-                ordered(
-                    vec![
-                        wo("\u{05D0}\u{05D1}\u{05E8}\u{05D4}\u{05DD}", |o| {
-                            o.spelling_errors = true;
-                            o.ktiv_male_haser = true;
-                            o.advanced_suffixes = true;
-                            o.aramaic_prefixes = true;
-                        }),
-                        w(SHALOM),
-                    ],
-                    0,
-                )
-            },
-            expect: Exactly(&[1, 2, 3]),
-            positions_only: false,
-        },
+        Case { name: "7.0.1 final letter + suffix window keeps phrase typos", lines: &["\u{05D0}\u{05D1}\u{05E8}\u{05E2}\u{05DD} \u{05E9}\u{05DC}\u{05D5}\u{05DD}", "\u{05D5}\u{05D0}\u{05D1}\u{05E8}\u{05E2}\u{05DD} \u{05E9}\u{05DC}\u{05D5}\u{05DD}", "\u{05D0}\u{05D1}\u{05E8}\u{05D4}\u{05DD} \u{05E9}\u{05DC}\u{05D5}\u{05DD}"],
+            req: || ordered(vec![wo("\u{05D0}\u{05D1}\u{05E8}\u{05D4}\u{05DD}", |o| {
+                o.spelling_errors = true; o.ktiv_male_haser = true; o.advanced_suffixes = true; o.aramaic_prefixes = true;
+            }), w(SHALOM)], 0), expect: Exactly(&[1, 2, 3]), positions_only: false },
         // hebrew_query.rs aramaic_prefix_composes_with_the_other_options (bf684bc)
-        Case {
-            name: "7.0.1 Aramaic prefixes compose with part of word + grammatical suffixes",
-            lines: &[
-                "\u{05D0}\u{05E9}\u{05D1}\u{05EA}\u{05D0}",
-                "\u{05D3}\u{05E9}\u{05D1}\u{05EA}\u{05D5}\u{05EA}",
-                "\u{05D3}\u{05E9}\u{05D1}\u{05EA}\u{05D0}\u{05D9}",
-                "\u{05E9}\u{05D1}\u{05EA}\u{05D5}\u{05EA}\u{05D9}\u{05D4}\u{05DD}",
-            ],
-            req: || SearchRequest {
-                groups: vec![wo("\u{05E9}\u{05D1}\u{05EA}", |o| {
-                    o.aramaic_prefixes = true;
-                    o.part_of_word = true;
-                    o.grammar_suffixes = true;
-                })],
-                ..Default::default()
-            },
-            expect: Exactly(&[1, 2, 3, 4]),
-            positions_only: false,
-        },
-        Case {
-            name: "7.0.1 Aramaic + grammatical prefixes: no root floor",
-            lines: &["\u{05D3}\u{05D0}\u{05D1}"],
-            req: || SearchRequest {
-                groups: vec![wo("\u{05D0}\u{05D1}", |o| {
-                    o.aramaic_prefixes = true;
-                    o.grammar_prefixes = true;
-                })],
-                ..Default::default()
-            },
-            expect: Exactly(&[1]),
-            positions_only: false,
-        },
-        Case {
-            name: "7.0.1 Aramaic prefixes + suffix window on a short root",
-            lines: &["\u{05D5}\u{05D0}\u{05D1}\u{05D5}\u{05EA}"],
-            req: || SearchRequest {
-                groups: vec![wo("\u{05D0}\u{05D1}", |o| {
-                    o.aramaic_prefixes = true;
-                    o.grammar_prefixes = true;
-                    o.advanced_suffixes = true;
-                })],
-                ..Default::default()
-            },
-            expect: Exactly(&[1]),
-            positions_only: false,
-        },
+        Case { name: "7.0.1 Aramaic prefixes compose with part of word + grammatical suffixes",
+            lines: &["\u{05D0}\u{05E9}\u{05D1}\u{05EA}\u{05D0}", "\u{05D3}\u{05E9}\u{05D1}\u{05EA}\u{05D5}\u{05EA}", "\u{05D3}\u{05E9}\u{05D1}\u{05EA}\u{05D0}\u{05D9}", "\u{05E9}\u{05D1}\u{05EA}\u{05D5}\u{05EA}\u{05D9}\u{05D4}\u{05DD}"],
+            req: || SearchRequest { groups: vec![wo("\u{05E9}\u{05D1}\u{05EA}", |o| { o.aramaic_prefixes = true; o.part_of_word = true; o.grammar_suffixes = true; })], ..Default::default() },
+            expect: Exactly(&[1, 2, 3, 4]), positions_only: false },
+        Case { name: "7.0.1 Aramaic + grammatical prefixes: no root floor", lines: &["\u{05D3}\u{05D0}\u{05D1}"],
+            req: || SearchRequest { groups: vec![wo("\u{05D0}\u{05D1}", |o| { o.aramaic_prefixes = true; o.grammar_prefixes = true; })], ..Default::default() },
+            expect: Exactly(&[1]), positions_only: false },
+        Case { name: "7.0.1 Aramaic prefixes + suffix window on a short root", lines: &["\u{05D5}\u{05D0}\u{05D1}\u{05D5}\u{05EA}"],
+            req: || SearchRequest { groups: vec![wo("\u{05D0}\u{05D1}", |o| { o.aramaic_prefixes = true; o.grammar_prefixes = true; o.advanced_suffixes = true; })], ..Default::default() },
+            expect: Exactly(&[1]), positions_only: false },
     ]
 }
 
@@ -910,10 +377,7 @@ fn otzaria_cases() {
                     Expect::Exactly(e) => format!("exactly {e:?}"),
                     Expect::Contains(m, n) => format!("contains {m:?}, never {n:?}"),
                 };
-                failures.push(format!(
-                    "{} [positions={positions}]: got {got:?}, Otzaria expects {want}",
-                    c.name
-                ));
+                failures.push(format!("{} [positions={positions}]: got {got:?}, Otzaria expects {want}", c.name));
             }
         }
     }
@@ -921,11 +385,7 @@ fn otzaria_cases() {
         eprintln!("FAIL {f}");
     }
     eprintln!("{} of {ran} case runs pass", ran - failures.len());
-    assert!(
-        failures.is_empty(),
-        "{} Otzaria case runs fail (see FAIL lines)",
-        failures.len()
-    );
+    assert!(failures.is_empty(), "{} Otzaria case runs fail (see FAIL lines)", failures.len());
 }
 
 /// Otzaria's per-word options (`wordOptions` / `alternativeWords`) through
@@ -959,36 +419,16 @@ fn per_word_overrides_through_search_options() {
         ..Default::default()
     };
     // alternatives: word 1 of "ספר שר" may also be מלך (its slot ORs them)
-    let mut alts = SearchOptions {
-        query: "מטבע שר".into(),
-        ..Default::default()
-    };
-    alts.words.insert(
-        1,
-        WordOptions {
-            alternatives: vec!["מלך".into()],
-            ..Default::default()
-        },
-    );
+    let mut alts = SearchOptions { query: "מטבע שר".into(), ..Default::default() };
+    alts.words.insert(1, WordOptions { alternatives: vec!["מלך".into()], ..Default::default() });
     for positions in [true, false] {
         let got = matches_options(lines, positions, &options);
         assert_eq!(got, vec![1, 2, 3], "positions={positions}");
-        assert_eq!(
-            got,
-            matches(lines, positions, &by_hand),
-            "positions={positions}"
-        );
-        assert_eq!(
-            matches_options(lines, positions, &alts),
-            vec![5],
-            "positions={positions}"
-        );
+        assert_eq!(got, matches(lines, positions, &by_hand), "positions={positions}");
+        assert_eq!(matches_options(lines, positions, &alts), vec![5], "positions={positions}");
         // without the override, word 1 has only grammar prefixes: no Aramaic forms
         options.words.clear();
-        assert!(
-            matches_options(lines, positions, &options).is_empty(),
-            "positions={positions}"
-        );
+        assert!(matches_options(lines, positions, &options).is_empty(), "positions={positions}");
         options.words.insert(
             1,
             WordOptions {
@@ -1018,60 +458,24 @@ fn negative_word_has_its_own_options() {
         "\u{05E8}\u{05D1}\u{05D9} \u{05DE}\u{05D0}\u{05D9}\u{05E8}",
     ];
     let search = |global_prefixes: bool, word: Option<WordOptions>| {
-        let mut ex = ExcludeOptions {
-            query: amar.into(),
-            ..Default::default()
-        };
+        let mut ex = ExcludeOptions { query: amar.into(), ..Default::default() };
         if let Some(w) = word {
             ex.words.insert(0, w);
         }
-        SearchOptions {
-            query: rabbi.into(),
-            grammar_prefixes: global_prefixes,
-            exclude: Some(ex),
-            ..Default::default()
-        }
+        SearchOptions { query: rabbi.into(), grammar_prefixes: global_prefixes, exclude: Some(ex), ..Default::default() }
     };
-    let prefixes = |on: bool| {
-        Some(WordOptions {
-            grammar_prefixes: Some(on),
-            ..Default::default()
-        })
-    };
+    let prefixes = |on: bool| Some(WordOptions { grammar_prefixes: Some(on), ..Default::default() });
     for positions in [true, false] {
         // the negative word as typed
-        assert_eq!(
-            matches_options(lines, positions, &search(false, None)),
-            vec![2, 3, 4],
-            "positions={positions}"
-        );
+        assert_eq!(matches_options(lines, positions, &search(false, None)), vec![2, 3, 4], "positions={positions}");
         // its own grammatical prefixes: also the prefixed forms
-        assert_eq!(
-            matches_options(lines, positions, &search(false, prefixes(true))),
-            vec![4],
-            "positions={positions}"
-        );
+        assert_eq!(matches_options(lines, positions, &search(false, prefixes(true))), vec![4], "positions={positions}");
         // the global options are only its default: off for it alone
-        assert_eq!(
-            matches_options(lines, positions, &search(true, None)),
-            vec![4],
-            "positions={positions}"
-        );
-        assert_eq!(
-            matches_options(lines, positions, &search(true, prefixes(false))),
-            vec![2, 3, 4],
-            "positions={positions}"
-        );
+        assert_eq!(matches_options(lines, positions, &search(true, None)), vec![4], "positions={positions}");
+        assert_eq!(matches_options(lines, positions, &search(true, prefixes(false))), vec![2, 3, 4], "positions={positions}");
         // its own alternative word joins its slot
-        let alt = Some(WordOptions {
-            alternatives: vec![meir.into()],
-            ..Default::default()
-        });
-        assert_eq!(
-            matches_options(lines, positions, &search(false, alt)),
-            vec![2],
-            "positions={positions}"
-        );
+        let alt = Some(WordOptions { alternatives: vec![meir.into()], ..Default::default() });
+        assert_eq!(matches_options(lines, positions, &search(false, alt)), vec![2], "positions={positions}");
     }
     // the negative query's acronym phrase (Otzaria ORs it into the negative)
     let lines: &[&str] = &[
@@ -1093,11 +497,7 @@ fn negative_word_has_its_own_options() {
         ..Default::default()
     };
     for positions in [true, false] {
-        assert_eq!(
-            matches_options(lines, positions, &o),
-            vec![3, 4],
-            "positions={positions}"
-        );
+        assert_eq!(matches_options(lines, positions, &o), vec![3, 4], "positions={positions}");
     }
 }
 
@@ -1128,9 +528,7 @@ fn proximity_positions_equal_text_validation() {
     ];
     let ab = || vec![w("אב"), w("גד")];
     let abh = || vec![w("אב"), w("גד"), w("הו")];
-    let either = || GroupSpec::Any {
-        alternatives: vec![w("אב"), w("גד")],
-    };
+    let either = || GroupSpec::Any { alternatives: vec![w("אב"), w("גד")] };
     let mut requests = Vec::new();
     for d in 0..4 {
         requests.push(ordered(ab(), d));
@@ -1154,14 +552,8 @@ fn proximity_positions_equal_text_validation() {
     }
     assert!(nonempty > requests.len() / 2);
     // spot checks against the rule itself
-    assert_eq!(
-        matches(LINES, true, &ordered(ab(), 2)),
-        [1, 3, 4, 7, 8, 9, 10, 12]
-    );
-    assert_eq!(
-        matches(LINES, false, &any_order(ab(), 2)),
-        [1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13]
-    );
+    assert_eq!(matches(LINES, true, &ordered(ab(), 2)), [1, 3, 4, 7, 8, 9, 10, 12]);
+    assert_eq!(matches(LINES, false, &any_order(ab(), 2)), [1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13]);
 }
 
 /// One-letter words are words (Otzaria): `a x b` checks `x` at its own
@@ -1177,30 +569,15 @@ fn one_letter_word_is_matched_at_its_position() {
         "משה ה תורה", // wrong one-letter word
         "משה תורה",   // no one-letter word
     ];
-    let mut o = SearchOptions {
-        query: "משה ו תורה".into(),
-        ..Default::default()
-    };
+    let mut o = SearchOptions { query: "משה ו תורה".into(), ..Default::default() };
     for positions in [true, false] {
         o.proximity = Some(ProximitySpec::Ordered { gaps: vec![1, 1] });
-        assert_eq!(
-            matches_options(lines, positions, &o),
-            vec![1, 2],
-            "ordered positions={positions}"
-        );
+        assert_eq!(matches_options(lines, positions, &o), vec![1, 2], "ordered positions={positions}");
         o.proximity = Some(ProximitySpec::AnyOrder { distance: 0 });
-        assert_eq!(
-            matches_options(lines, positions, &o),
-            vec![1, 4],
-            "any order positions={positions}"
-        );
+        assert_eq!(matches_options(lines, positions, &o), vec![1, 4], "any order positions={positions}");
         // no distance rule: still every word, ו included
         o.proximity = None;
-        assert_eq!(
-            matches_options(lines, positions, &o),
-            vec![1, 2, 3, 4],
-            "AND positions={positions}"
-        );
+        assert_eq!(matches_options(lines, positions, &o), vec![1, 2, 3, 4], "AND positions={positions}");
     }
 }
 
@@ -1215,11 +592,7 @@ fn no_letter_word_merges_its_gaps() {
         ..Default::default()
     };
     for positions in [true, false] {
-        assert_eq!(
-            matches_options(lines, positions, &o),
-            vec![1, 2],
-            "positions={positions}"
-        );
+        assert_eq!(matches_options(lines, positions, &o), vec![1, 2], "positions={positions}");
     }
 }
 
@@ -1228,25 +601,11 @@ fn no_letter_word_merges_its_gaps() {
 #[test]
 fn one_letter_words_count_and_expand() {
     let lines: &[&str] = &["משה ו תורה", "א ג", "משה אמר תורה"];
-    let near = SearchOptions {
-        query: "משה תורה".into(),
-        max_word_distance: Some(0),
-        ..Default::default()
-    };
-    let fuzzy = SearchOptions {
-        query: "אב~1".into(),
-        ..Default::default()
-    };
+    let near = SearchOptions { query: "משה תורה".into(), max_word_distance: Some(0), ..Default::default() };
+    let fuzzy = SearchOptions { query: "אב~1".into(), ..Default::default() };
     for positions in [true, false] {
-        assert!(
-            matches_options(lines, positions, &near).is_empty(),
-            "positions={positions}"
-        );
-        assert_eq!(
-            matches_options(lines, positions, &fuzzy),
-            vec![2],
-            "positions={positions}"
-        );
+        assert!(matches_options(lines, positions, &near).is_empty(), "positions={positions}");
+        assert_eq!(matches_options(lines, positions, &fuzzy), vec![2], "positions={positions}");
     }
 }
 
@@ -1266,36 +625,16 @@ fn digit_runs_are_words() {
         ..Default::default()
     };
     for positions in [true, false] {
-        assert_eq!(
-            matches_options(lines, positions, &q("12", None)),
-            vec![1],
-            "positions={positions}"
-        );
-        assert_eq!(
-            matches_options(lines, positions, &q("ב5", None)),
-            vec![2],
-            "positions={positions}"
-        );
-        assert_eq!(
-            matches_options(lines, positions, &q("סימן סעיף", Some(0))),
-            vec![3],
-            "positions={positions}"
-        );
-        assert_eq!(
-            matches_options(lines, positions, &q("סימן סעיף", Some(1))),
-            vec![1, 2, 3],
-            "positions={positions}"
-        );
+        assert_eq!(matches_options(lines, positions, &q("12", None)), vec![1], "positions={positions}");
+        assert_eq!(matches_options(lines, positions, &q("ב5", None)), vec![2], "positions={positions}");
+        assert_eq!(matches_options(lines, positions, &q("סימן סעיף", Some(0))), vec![3], "positions={positions}");
+        assert_eq!(matches_options(lines, positions, &q("סימן סעיף", Some(1))), vec![1, 2, 3], "positions={positions}");
         let ordered = SearchOptions {
             query: "סימן 12 סעיף".into(),
             proximity: Some(ProximitySpec::Ordered { gaps: vec![0, 0] }),
             ..Default::default()
         };
-        assert_eq!(
-            matches_options(lines, positions, &ordered),
-            vec![1],
-            "ordered positions={positions}"
-        );
+        assert_eq!(matches_options(lines, positions, &ordered), vec![1], "ordered positions={positions}");
     }
 }
 

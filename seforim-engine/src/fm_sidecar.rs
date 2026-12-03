@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
-use tantivy::index::SegmentId;
 use tantivy::schema::Field;
+use tantivy::index::SegmentId;
 
 use crate::fm_index::{self, FmIndex};
 use crate::{Error, Result};
@@ -24,13 +24,8 @@ pub fn sidecar_path(dir: &Path, segment: SegmentId) -> PathBuf {
 /// still mapped by a running search cannot be deleted on Windows and is
 /// retried at the next write's garbage collection.
 pub(crate) fn remove_dead_sidecars(dir: &Path, live: &[SegmentId]) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let live: Vec<String> = live
-        .iter()
-        .map(|id| format!("{}.fmi", id.uuid_string()))
-        .collect();
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let live: Vec<String> = live.iter().map(|id| format!("{}.fmi", id.uuid_string())).collect();
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
@@ -52,13 +47,9 @@ pub fn text_form(term: &str) -> String {
 
 /// True when `path` holds a sidecar built over `num_terms` terms.
 fn sidecar_matches(path: &Path, num_terms: usize) -> bool {
-    let Ok(file) = std::fs::File::open(path) else {
-        return false;
-    };
+    let Ok(file) = std::fs::File::open(path) else { return false };
     // SAFETY: see `FmCache::get`.
-    let Ok(map) = (unsafe { memmap2::Mmap::map(&file) }) else {
-        return false;
-    };
+    let Ok(map) = (unsafe { memmap2::Mmap::map(&file) }) else { return false };
     FmIndex::open(Box::new(map)).is_ok_and(|fm| fm.term_count() as usize == num_terms)
 }
 
@@ -79,15 +70,10 @@ pub fn build(searcher: &tantivy::Searcher, text: Field, dir: &Path) -> Result<bo
 /// another process) and is left alone. Best effort.
 pub(crate) fn remove_leftover_temps(dir: &Path) {
     use fs4::fs_std::FileExt;
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
-        let temp = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(is_temp_name);
+        let temp = path.file_name().and_then(|n| n.to_str()).is_some_and(is_temp_name);
         if !temp || !path.is_file() {
             continue;
         }
@@ -99,13 +85,7 @@ pub(crate) fn remove_leftover_temps(dir: &Path) {
         if young {
             continue;
         }
-        let Ok(file) = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)
-        else {
-            continue;
-        };
+        let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).open(&path) else { continue };
         // a live build holds the lock: skip its file
         if !matches!(FileExt::try_lock_exclusive(&file), Ok(true)) {
             continue;
@@ -141,10 +121,7 @@ fn publish(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let tmp = temp_path(path);
     let result = (|| {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)?;
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         FileExt::lock_exclusive(&file)?;
         file.write_all(bytes)?;
         file.sync_data()?;
@@ -182,17 +159,12 @@ pub(crate) fn build_cancellable(
         return Ok(true);
     }
     if cancelled() {
-        return Err(Error::Unsupported(format!(
-            "FM sidecar not built: {}",
-            fm_index::BUILD_CANCELLED
-        )));
+        return Err(Error::Unsupported(format!("FM sidecar not built: {}", fm_index::BUILD_CANCELLED)));
     }
     // Issue #20: the dictionary is streamed twice (alphabet pass, text pass) instead of
     // holding every term form at once, so the build's peak stays near a plain merge's.
     let forms = || -> std::result::Result<_, fm_index::FmBuildError> {
-        let mut stream = dict
-            .stream()
-            .map_err(|e| fm_index::FmBuildError(e.to_string()))?;
+        let mut stream = dict.stream().map_err(|e| fm_index::FmBuildError(e.to_string()))?;
         Ok(std::iter::from_fn(move || {
             if !stream.advance() {
                 return None;
@@ -234,10 +206,7 @@ fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
         loop {
             match std::fs::rename(from, to) {
                 Ok(()) => return Ok(()),
-                Err(err)
-                    if matches!(err.raw_os_error(), Some(5) | Some(32))
-                        && attempt < DELAYS_MS.len() =>
-                {
+                Err(err) if matches!(err.raw_os_error(), Some(5) | Some(32)) && attempt < DELAYS_MS.len() => {
                     std::thread::sleep(std::time::Duration::from_millis(DELAYS_MS[attempt]));
                     attempt += 1;
                 }
@@ -362,20 +331,12 @@ impl Repair {
             return;
         }
         let segment = segments[0].segment_id();
-        if !segments[0]
-            .inverted_index(text)
-            .is_ok_and(|i| i.terms().num_terms() > 0)
-        {
+        if !segments[0].inverted_index(text).is_ok_and(|i| i.terms().num_terms() > 0) {
             return;
         }
         {
             let mut state = self.state();
-            if state.running
-                || state
-                    .attempted
-                    .as_ref()
-                    .is_some_and(|(id, _)| *id == segment)
-            {
+            if state.running || state.attempted.as_ref().is_some_and(|(id, _)| *id == segment) {
                 return;
             }
             state.running = true;
@@ -401,10 +362,7 @@ impl Repair {
         if let Err(e) = spawned {
             let mut state = self.state();
             state.running = false;
-            state.attempted = Some((
-                segment,
-                Some(format!("FM sidecar rebuild could not start: {e}")),
-            ));
+            state.attempted = Some((segment, Some(format!("FM sidecar rebuild could not start: {e}"))));
         }
     }
 
@@ -486,10 +444,7 @@ enum Cached {
     Ready(Arc<FmIndex>),
     /// Found unusable; valid while the file keeps this identity (size,
     /// modification time), so a broken file is not re-opened on every search.
-    Unusable {
-        identity: (u64, Option<std::time::SystemTime>),
-        reason: String,
-    },
+    Unusable { identity: (u64, Option<std::time::SystemTime>), reason: String },
 }
 
 /// The identity of a file for the unusable cache: its size and mtime.
@@ -528,12 +483,7 @@ pub struct FmCache {
 impl FmCache {
     /// The sidecar for the index's current single segment, if the index has
     /// one segment, the file exists, and it was built over this dictionary.
-    pub fn get(
-        &self,
-        dir: &Path,
-        searcher: &tantivy::Searcher,
-        text: Field,
-    ) -> Option<Arc<FmIndex>> {
+    pub fn get(&self, dir: &Path, searcher: &tantivy::Searcher, text: Field) -> Option<Arc<FmIndex>> {
         match self.lookup(dir, searcher, text) {
             FmLookup::Ready(fm) => Some(fm),
             FmLookup::Missing | FmLookup::Unusable(_) => None,
@@ -545,11 +495,7 @@ impl FmCache {
     /// file can be deleted (Windows cannot delete a mapped file, issue #29).
     pub fn forget_unless(&self, live: &[SegmentId]) {
         let mut state = self.state();
-        if state
-            .entry
-            .as_ref()
-            .is_some_and(|(id, _)| !live.contains(id))
-        {
+        if state.entry.as_ref().is_some_and(|(id, _)| !live.contains(id)) {
             state.entry = None;
             state.generation += 1;
         }
@@ -632,12 +578,9 @@ impl FmCache {
         let result = self.open(&path, segment, text);
         let cached = match &result {
             FmLookup::Ready(fm) => Some(Cached::Ready(fm.clone())),
-            FmLookup::Unusable(reason) => {
-                file_identity(&path).ok().map(|identity| Cached::Unusable {
-                    identity,
-                    reason: reason.clone(),
-                })
-            }
+            FmLookup::Unusable(reason) => file_identity(&path)
+                .ok()
+                .map(|identity| Cached::Unusable { identity, reason: reason.clone() }),
             FmLookup::Missing => None,
         };
         let mut state = self.state();
@@ -660,8 +603,7 @@ impl FmCache {
     /// Opens and checks the sidecar file of `segment`.
     fn open(&self, path: &Path, segment: &tantivy::SegmentReader, text: Field) -> FmLookup {
         #[cfg(test)]
-        self.test_only_opens
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.test_only_opens.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let file = match std::fs::File::open(path) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return FmLookup::Missing,

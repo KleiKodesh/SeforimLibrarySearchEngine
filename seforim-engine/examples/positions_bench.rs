@@ -33,12 +33,7 @@ fn main() {
         "ids" => {
             let n: usize = args[3].parse().unwrap();
             let result = index.search(&request).expect("search");
-            let ids: Vec<String> = result
-                .hits
-                .iter()
-                .take(n)
-                .map(|h| h.line_id.to_string())
-                .collect();
+            let ids: Vec<String> = result.hits.iter().take(n).map(|h| h.line_id.to_string()).collect();
             std::fs::write(&args[4], ids.join("\n")).unwrap();
             println!("{} hits, wrote {}", result.hits.len(), ids.len());
         }
@@ -59,26 +54,18 @@ fn main() {
             let mut digest = 0u64;
             for _ in 0..15 {
                 let mut result = index.search(&request).expect("search");
-                let hit_index: Vec<usize> = (0..result.hits.len())
-                    .filter(|&i| texts.contains_key(&result.hits[i].line_id))
-                    .collect();
+                let hit_index: Vec<usize> =
+                    (0..result.hits.len()).filter(|&i| texts.contains_key(&result.hits[i].line_id)).collect();
                 let hits: Vec<_> = hit_index.iter().map(|&i| result.hits[i]).collect();
                 let refs: Vec<&str> = hits.iter().map(|h| texts[&h.line_id].as_str()).collect();
                 let t = Instant::now();
                 let located = result.session.locate_many(&refs);
                 runs.push(ms(t));
-                let lines: Vec<[(u64, &str); 1]> = hits
-                    .iter()
-                    .zip(&refs)
-                    .map(|(h, r)| [(h.line_id, *r)])
-                    .collect();
+                let lines: Vec<[(u64, &str); 1]> = hits.iter().zip(&refs).map(|(h, r)| [(h.line_id, *r)]).collect();
                 let items: Vec<seforim_engine::HitLines<'_>> = lines
                     .iter()
                     .zip(&hit_index)
-                    .map(|(l, &i)| seforim_engine::HitLines {
-                        hit: Some(i),
-                        lines: &l[..],
-                    })
+                    .map(|(l, &i)| seforim_engine::HitLines { hit: Some(i), lines: &l[..] })
                     .collect();
                 let mut fresh = index.search(&request).expect("search");
                 fresh.session.force_positions(force);
@@ -106,8 +93,7 @@ fn main() {
                 }
                 found = located.iter().filter(|s| s.is_some()).count();
                 digest = located.iter().flatten().fold(0u64, |a, s| {
-                    a.wrapping_mul(31)
-                        .wrapping_add((s.start * 7 + s.end * 13 + s.score + s.marks.len()) as u64)
+                    a.wrapping_mul(31).wrapping_add((s.start * 7 + s.end * 13 + s.score + s.marks.len()) as u64)
                 });
                 let t = Instant::now();
                 let mut words = 0;
@@ -129,10 +115,7 @@ fn main() {
                 tok_runs.push(ms(t));
             }
             let min = |v: &[f64]| v.iter().cloned().fold(f64::MAX, f64::min);
-            println!(
-                "FIRST old {:.2} positioned {:.2} (first round: the .pos pages first touched)",
-                runs[0], new_runs[0]
-            );
+            println!("FIRST old {:.2} positioned {:.2} (first round: the .pos pages first touched)", runs[0], new_runs[0]);
             println!(
                 "RESULT old median {:.2} min {:.2} | positioned median {:.2} min {:.2}",
                 median(runs.clone()),

@@ -108,11 +108,7 @@ pub(crate) struct Scheduler {
 impl Scheduler {
     /// Cancels a running merge and waits for its thread.
     pub(crate) fn stop(&self) {
-        let running = self
-            .running
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(r) = running {
             r.cancel.cancel();
             let _ = r.handle.join();
@@ -121,12 +117,7 @@ impl Scheduler {
 
     /// Cancels without waiting (the index is being dropped).
     pub(crate) fn cancel_detached(&self) {
-        if let Some(r) = self
-            .running
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-        {
+        if let Some(r) = self.running.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             r.cancel.cancel();
         }
     }
@@ -140,18 +131,11 @@ impl Scheduler {
     }
 
     fn wait(&self) -> Option<String> {
-        let running = self
-            .running
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(r) = running {
             let _ = r.handle.join();
         }
-        self.last_error
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        self.last_error.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn spawn(self: &Arc<Self>, parts: WriterParts, order: Option<Vec<u64>>) -> Result<()> {
@@ -169,19 +153,13 @@ impl Scheduler {
                     Ok(()) => remove_pending(parts.dir()),
                     // cancelled: the record stays, the next open or request restarts it
                     Err(Error::Cancelled) => {}
-                    Err(e) => {
-                        *last_error.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.to_string())
-                    }
+                    Err(e) => *last_error.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.to_string()),
                 }
                 d.store(true, Ordering::Release);
                 // keeps the scheduler (and so the per-directory entry) alive while it runs
                 drop(keep);
             })?;
-        *self.running.lock().unwrap_or_else(|e| e.into_inner()) = Some(Running {
-            cancel,
-            done,
-            handle,
-        });
+        *self.running.lock().unwrap_or_else(|e| e.into_inner()) = Some(Running { cancel, done, handle });
         Ok(())
     }
 }
@@ -234,12 +212,7 @@ impl LineIndex {
             remove_pending(&self.dir);
             return Ok(false);
         }
-        write_pending(
-            &self.dir,
-            &Pending {
-                book_order: order.clone(),
-            },
-        )?;
+        write_pending(&self.dir, &Pending { book_order: order.clone() })?;
         self.bg.spawn(self.parts(), order)?;
         Ok(true)
     }
@@ -317,11 +290,7 @@ mod tests {
             let pos = segment.fast_fields().u64("position").unwrap();
             let books = segment.fast_fields().u64("book_id").unwrap();
             for doc in segment.doc_ids_alive() {
-                out.push((
-                    pos.first(doc).unwrap(),
-                    books.first(doc).unwrap(),
-                    ids.first(doc).unwrap(),
-                ));
+                out.push((pos.first(doc).unwrap(), books.first(doc).unwrap(), ids.first(doc).unwrap()));
             }
         }
         out.sort_unstable();
@@ -330,20 +299,12 @@ mod tests {
 
     /// Three books of 3 lines each, one merged segment.
     fn three_books(dir: &std::path::Path) -> LineIndex {
-        let index = LineIndex::create(
-            dir,
-            IndexOptions {
-                positions: true,
-                keep_marks: false,
-            },
-        )
-        .unwrap();
+        let index = LineIndex::create(dir, IndexOptions { positions: true, keep_marks: false }).unwrap();
         let mut w = index.writer(30_000_000, 1).unwrap();
         let mut pos = 0;
         for book in 1..=3u64 {
             for i in 0..3u64 {
-                w.add(&line(book * 100 + i, pos, book, "alpha beta"))
-                    .unwrap();
+                w.add(&line(book * 100 + i, pos, book, "alpha beta")).unwrap();
                 pos += 1;
             }
         }
@@ -386,10 +347,7 @@ mod tests {
         assert!(index.catalog_ordered(&searcher));
         assert!(index.has_fm_sidecar());
         assert_eq!(positions(&index), after);
-        assert_eq!(
-            index.committed_payload().unwrap().as_deref(),
-            Some("book 2 done")
-        );
+        assert_eq!(index.committed_payload().unwrap().as_deref(), Some("book 2 done"));
     }
 
     /// Book 1 grows from 3 to 5 lines and a new book 4 arrives between books
@@ -412,9 +370,7 @@ mod tests {
         }
         w.commit(Some("book 4")).unwrap();
         drop(w);
-        assert!(index
-            .start_background_merge(Some(vec![1, 2, 4, 3]))
-            .unwrap());
+        assert!(index.start_background_merge(Some(vec![1, 2, 4, 3])).unwrap());
         index.wait_background_merge().unwrap();
         let got: Vec<(u64, u64)> = positions(&index).iter().map(|&(p, b, _)| (p, b)).collect();
         let want: Vec<(u64, u64)> = [(1, 5), (2, 3), (4, 2), (3, 3)]
@@ -428,10 +384,7 @@ mod tests {
         assert_eq!(searcher.segment_readers().len(), 1);
         assert!(index.catalog_ordered(&searcher));
         assert!(index.has_fm_sidecar());
-        assert_eq!(
-            index.committed_payload().unwrap().as_deref(),
-            Some("book 4")
-        );
+        assert_eq!(index.committed_payload().unwrap().as_deref(), Some("book 4"));
     }
 
     /// A removed book: deletes alone keep one segment, a repack still runs.
@@ -527,18 +480,6 @@ mod tests {
         index.wait_background_merge().unwrap();
         assert!(!index.background_merge_pending());
         let got: Vec<(u64, u64)> = positions(&index).iter().map(|&(p, b, _)| (p, b)).collect();
-        assert_eq!(
-            got,
-            vec![
-                (0, 1),
-                (1, 1),
-                (2, 2),
-                (3, 2),
-                (4, 2),
-                (5, 3),
-                (6, 3),
-                (7, 3)
-            ]
-        );
+        assert_eq!(got, vec![(0, 1), (1, 1), (2, 2), (3, 2), (4, 2), (5, 3), (6, 3), (7, 3)]);
     }
 }

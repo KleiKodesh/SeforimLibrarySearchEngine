@@ -33,11 +33,8 @@ use std::sync::Arc;
 
 use crate::cross_line::{CrossIndex, CrossInput, CrossMatcher, CrossRule};
 use crate::positioned::{DocKey, PositionSource};
-use crate::search::{
-    decide_tokenized, CancelToken, Matcher, NegativeFilter, PlacedHit, PlacedSegmentCollector,
-    TermMaps, WordWindow,
-};
 use crate::section_scope::SectionKey;
+use crate::search::{decide_tokenized, CancelToken, Matcher, NegativeFilter, PlacedHit, PlacedSegmentCollector, TermMaps, WordWindow};
 use crate::{Error, Result};
 
 /// Candidate hits in the first chunk (a first page arrives fast), doubling
@@ -89,12 +86,7 @@ struct Ranged {
 
 impl Ranged {
     fn new(inner: Box<dyn Scorer>, ranges: Vec<(DocId, DocId)>) -> Ranged {
-        let mut r = Ranged {
-            inner,
-            ranges,
-            at: 0,
-            doc: TERMINATED,
-        };
+        let mut r = Ranged { inner, ranges, at: 0, doc: TERMINATED };
         let d = r.inner.doc();
         r.doc = r.settle(d);
         r
@@ -174,11 +166,7 @@ impl Source {
             child,
             scorer,
             alive,
-            max_doc: if start >= max_doc && start > 0 {
-                0
-            } else {
-                max_doc
-            },
+            max_doc: if start >= max_doc && start > 0 { 0 } else { max_doc },
             cross: None,
         }
     }
@@ -186,30 +174,19 @@ impl Source {
     /// Up to `chunk` candidates (whole), and whether the source is spent.
     fn next(&mut self, chunk: usize, cancel: Option<&CancelToken>) -> Result<(Batch, bool)> {
         match self {
-            Source::Scorer {
-                child,
-                scorer,
-                alive,
-                max_doc,
-                cross,
-            } => {
+            Source::Scorer { child, scorer, alive, max_doc, cross } => {
                 let doc = if *max_doc == 0 {
                     TERMINATED
                 } else {
-                    crate::search::drain_alive(
-                        scorer.as_mut(),
-                        alive.as_ref(),
-                        cancel,
-                        |doc, alive| {
-                            if child.collected() >= chunk {
-                                return std::ops::ControlFlow::Break(());
-                            }
-                            if alive {
-                                child.collect_doc(doc);
-                            }
-                            std::ops::ControlFlow::Continue(())
-                        },
-                    )?
+                    crate::search::drain_alive(scorer.as_mut(), alive.as_ref(), cancel, |doc, alive| {
+                        if child.collected() >= chunk {
+                            return std::ops::ControlFlow::Break(());
+                        }
+                        if alive {
+                            child.collect_doc(doc);
+                        }
+                        std::ops::ControlFlow::Continue(())
+                    })?
                 };
                 if doc == TERMINATED {
                     *max_doc = 0;
@@ -217,29 +194,15 @@ impl Source {
                 let (hits, docs) = child.drain();
                 // segment 0: a scan runs only on the one position-sorted
                 // segment (`LineIndex::catalog_ordered`)
-                let docs: Vec<(u64, u32, DocId)> = hits
-                    .iter()
-                    .zip(docs)
-                    .map(|(h, d)| (h.line_id, 0, d))
-                    .collect();
+                let docs: Vec<(u64, u32, DocId)> = hits.iter().zip(docs).map(|(h, d)| (h.line_id, 0, d)).collect();
                 let done = doc == TERMINATED;
-                let batch = Batch {
-                    hits,
-                    docs,
-                    scores: None,
-                    windows: None,
-                };
+                let batch = Batch { hits, docs, scores: None, windows: None };
                 match cross {
                     Some(run) => Ok((run.chunk(batch, done, cancel)?, done)),
                     None => Ok((batch, done)),
                 }
             }
-            Source::Hits {
-                hits,
-                docs,
-                scores,
-                at,
-            } => {
+            Source::Hits { hits, docs, scores, at } => {
                 let end = (*at + chunk).min(hits.len());
                 let batch = Batch {
                     hits: hits[*at..end].to_vec(),
@@ -276,12 +239,7 @@ pub(crate) struct CrossRun {
 impl CrossRun {
     /// The chunk's in-line hits with its cross-line hits merged in, in
     /// catalog order (in-line hits that continue get `next_line_id`).
-    fn chunk(
-        &mut self,
-        mut batch: Batch,
-        done: bool,
-        cancel: Option<&CancelToken>,
-    ) -> Result<Batch> {
+    fn chunk(&mut self, mut batch: Batch, done: bool, cancel: Option<&CancelToken>) -> Result<Batch> {
         let hi = if done {
             self.columns.max_position() + 1
         } else {
@@ -294,12 +252,7 @@ impl CrossRun {
         let matchers: Vec<CrossMatcher<'_>> = self
             .ways
             .iter()
-            .map(|(terms, m, rule)| CrossMatcher {
-                terms,
-                prepared: &m.prepared,
-                rule: rule.clone(),
-                matcher: m,
-            })
+            .map(|(terms, m, rule)| CrossMatcher { terms, prepared: &m.prepared, rule: rule.clone(), matcher: m })
             .collect();
         let out = crate::cross_line::find(
             &self.ix,
@@ -338,21 +291,11 @@ impl CrossRun {
         if out.hits.is_empty() {
             return Ok(batch);
         }
-        let mut all: Vec<(PlacedHit, (u64, u32, DocId))> =
-            batch.hits.into_iter().zip(batch.docs).collect();
-        all.extend(
-            out.hits
-                .into_iter()
-                .map(|(h, (s, d))| (h, (h.line_id, s, d))),
-        );
+        let mut all: Vec<(PlacedHit, (u64, u32, DocId))> = batch.hits.into_iter().zip(batch.docs).collect();
+        all.extend(out.hits.into_iter().map(|(h, (s, d))| (h, (h.line_id, s, d))));
         all.sort_by_key(|x| x.0.position);
         let (hits, docs) = all.into_iter().unzip();
-        Ok(Batch {
-            hits,
-            docs,
-            scores: None,
-            windows: None,
-        })
+        Ok(Batch { hits, docs, scores: None, windows: None })
     }
 }
 
@@ -372,21 +315,14 @@ pub(crate) struct HitFilter {
 impl HitFilter {
     /// Whether each of `docs` passes, from its positions alone, with its
     /// word-level descriptor ([`WordWindow::NONE`] for a cross-line pair).
-    fn passes(
-        &mut self,
-        docs: &[(u64, u32, DocId)],
-        crossing: &[bool],
-    ) -> Result<Vec<Option<WordWindow>>> {
+    fn passes(&mut self, docs: &[(u64, u32, DocId)], crossing: &[bool]) -> Result<Vec<Option<WordWindow>>> {
         let keys: Vec<Option<DocKey>> = docs.iter().map(|&(_, s, d)| Some((s, d))).collect();
         let occurrences = self.source.occurrences(&keys)?;
         let marked = match self.marked {
             Some(field) => Some(self.source.marked_docs(field, &keys)?),
             None => None,
         };
-        let maps = TermMaps {
-            matchers: &self.source.matcher_maps,
-            negatives: &self.source.negative_maps,
-        };
+        let maps = TermMaps { matchers: &self.source.matcher_maps, negatives: &self.source.negative_maps };
         let mut out = Vec::with_capacity(docs.len());
         for (i, o) in occurrences.iter().enumerate() {
             if crossing[i] {
@@ -397,13 +333,7 @@ impl HitFilter {
             }
             self.locator.tokenize_occurrences(o);
             let line_marked = marked.as_ref().is_none_or(|m| m[i]);
-            out.push(decide_tokenized(
-                &self.matchers,
-                &self.negative,
-                &mut self.locator,
-                line_marked,
-                maps,
-            ));
+            out.push(decide_tokenized(&self.matchers, &self.negative, &mut self.locator, line_marked, maps));
         }
         Ok(out)
     }
@@ -429,11 +359,7 @@ pub(crate) fn produce(
             let (mut batch, done) = source.next(chunk, cancel.as_ref())?;
             candidates += batch.hits.len();
             if let Some(f) = filter.as_mut().filter(|_| !batch.hits.is_empty()) {
-                let crossing: Vec<bool> = batch
-                    .hits
-                    .iter()
-                    .map(|h| h.next_line_id.is_some())
-                    .collect();
+                let crossing: Vec<bool> = batch.hits.iter().map(|h| h.next_line_id.is_some()).collect();
                 let decided = f.passes(&batch.docs, &crossing)?;
                 let pass: Vec<bool> = decided.iter().map(Option::is_some).collect();
                 let mut keep = pass.iter();
@@ -480,16 +406,10 @@ pub(crate) struct HitStream {
 impl HitStream {
     /// The next batch: Ok(Some) a batch, Ok(None) the stream is complete,
     /// Err(None) the wait timed out.
-    pub(crate) fn recv(
-        &self,
-        deadline: Option<Instant>,
-    ) -> std::result::Result<Option<Batch>, Option<Error>> {
+    pub(crate) fn recv(&self, deadline: Option<Instant>) -> std::result::Result<Option<Batch>, Option<Error>> {
         let got = match deadline {
             None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
-            Some(d) => self.rx.recv_timeout(
-                d.saturating_duration_since(Instant::now())
-                    .max(Duration::ZERO),
-            ),
+            Some(d) => self.rx.recv_timeout(d.saturating_duration_since(Instant::now()).max(Duration::ZERO)),
         };
         match got {
             Ok(Ok(batch)) => Ok(Some(batch)),

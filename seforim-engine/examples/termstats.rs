@@ -18,11 +18,7 @@ fn main() -> tantivy::Result<()> {
     for (ord, segment) in searcher.segment_readers().iter().enumerate() {
         let inverted = segment.inverted_index(text)?;
         let dict = inverted.terms();
-        println!(
-            "segment {ord}: {} terms, {} docs",
-            dict.num_terms(),
-            segment.num_docs()
-        );
+        println!("segment {ord}: {} terms, {} docs", dict.num_terms(), segment.num_docs());
         if args.len() > 1 {
             let t = Instant::now();
             let mut stream = dict.stream()?;

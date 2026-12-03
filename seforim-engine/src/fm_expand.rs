@@ -13,8 +13,8 @@ use std::cmp::Reverse;
 
 use hebrew_fts::chars::strip_term_marks;
 use hebrew_fts::fuzzy::{Distance, LevenshteinDfa};
-use hebrew_fts::marks::{strip_mark_bytes, zero_width_chars};
 use hebrew_fts::wildcard::WildcardAutomaton;
+use hebrew_fts::marks::{strip_mark_bytes, zero_width_chars};
 use tantivy::termdict::TermDictionary;
 use tantivy::InvertedIndexReader;
 
@@ -31,10 +31,7 @@ use crate::{CancelToken, Result};
 pub fn fm_wildcard_shape(pattern: &str, ignore_quotes: bool) -> Option<(String, bool)> {
     let stripped: String;
     let pattern = if ignore_quotes {
-        stripped = pattern
-            .chars()
-            .filter(|&c| !hebrew_fts::chars::is_term_quote(c))
-            .collect();
+        stripped = pattern.chars().filter(|&c| !hebrew_fts::chars::is_term_quote(c)).collect();
         stripped.as_str()
     } else {
         pattern
@@ -88,10 +85,9 @@ fn cap_like_the_walk(
         std::collections::HashMap::new();
     for (rank, term) in &ranked {
         let form = zero_width.strip(term).into_owned();
-        let slot =
-            forms
-                .entry(form)
-                .or_insert((u32::MAX, zero_width.term_len(term), 0, Vec::new()));
+        let slot = forms
+            .entry(form)
+            .or_insert((u32::MAX, zero_width.term_len(term), 0, Vec::new()));
         slot.0 = slot.0.min(*rank);
         slot.3.push(term.clone());
     }
@@ -99,10 +95,8 @@ fn cap_like_the_walk(
         ranked.sort_unstable_by(|a, b| a.1.cmp(&b.1));
         return Ok((ranked.into_iter().map(|(_, t)| t).collect(), false));
     }
-    let mut slots: Vec<(u32, usize, Reverse<u64>, Vec<u8>, Vec<Vec<u8>>)> = forms
-        .into_iter()
-        .map(|(form, (rank, chars, _, terms))| (rank, chars, Reverse(0), form, terms))
-        .collect();
+    let mut slots: Vec<(u32, usize, Reverse<u64>, Vec<u8>, Vec<Vec<u8>>)> =
+        forms.into_iter().map(|(form, (rank, chars, _, terms))| (rank, chars, Reverse(0), form, terms)).collect();
     // Doc counts only break ties at the cut: the slots ranked (rank,
     // length) like the last kept one are the only ones read (one dictionary
     // lookup per form there, none elsewhere).
@@ -112,10 +106,7 @@ fn cap_like_the_walk(
     }
     // a pinned slot pushes out the worst kept ones: the tie-break covers them too
     let first = cap.saturating_sub(pinned.len() + 1);
-    let (low, cut) = (
-        (slots[first].0, slots[first].1),
-        (slots[cap - 1].0, slots[cap - 1].1),
-    );
+    let (low, cut) = ((slots[first].0, slots[first].1), (slots[cap - 1].0, slots[cap - 1].1));
     let lo = slots.partition_point(|s| (s.0, s.1) < low);
     let hi = slots.partition_point(|s| (s.0, s.1) <= cut);
     slots.truncate(hi);
@@ -153,18 +144,14 @@ fn slot_doc_freq(parts: &[(&FmIndex, &InvertedIndexReader)], terms: &[Vec<u8>]) 
     let mut total = 0u64;
     for (_, inverted) in parts {
         let dict = inverted.terms();
-        let infos: Vec<_> = terms
-            .iter()
-            .filter_map(|t| dict.get(t).transpose())
-            .collect::<std::io::Result<_>>()?;
+        let infos: Vec<_> = terms.iter().filter_map(|t| dict.get(t).transpose()).collect::<std::io::Result<_>>()?;
         if infos.len() <= 1 {
             total += infos.first().map_or(0, |i| u64::from(i.doc_freq));
             continue;
         }
         let mut docs = Vec::new();
         for info in &infos {
-            let mut postings = inverted
-                .read_postings_from_terminfo(info, tantivy::schema::IndexRecordOption::Basic)?;
+            let mut postings = inverted.read_postings_from_terminfo(info, tantivy::schema::IndexRecordOption::Basic)?;
             let mut doc = tantivy::DocSet::doc(&postings);
             while doc != tantivy::TERMINATED {
                 docs.push(doc);
@@ -241,11 +228,7 @@ pub fn expand_cores(
     cancel: Option<&CancelToken>,
 ) -> Result<Option<(Vec<Vec<u8>>, bool)>> {
     let mut anchors: Vec<String> = cores.iter().map(|c| text_form(c)).collect();
-    if anchors.is_empty()
-        || anchors
-            .iter()
-            .any(|a| a.chars().count() < hebrew_fts::wildcard::MIN_ANCHOR_LENGTH)
-    {
+    if anchors.is_empty() || anchors.iter().any(|a| a.chars().count() < hebrew_fts::wildcard::MIN_ANCHOR_LENGTH) {
         return Ok(None);
     }
     anchors.sort_unstable();
@@ -254,10 +237,7 @@ pub fn expand_cores(
     let mut kept = Vec::new();
     for &(fm, inverted) in parts {
         let dict = inverted.terms();
-        let mut rows: Vec<u32> = anchors
-            .iter()
-            .flat_map(|a| fm.find_row_ids(a, false))
-            .collect();
+        let mut rows: Vec<u32> = anchors.iter().flat_map(|a| fm.find_row_ids(a, false)).collect();
         rows.sort_unstable();
         rows.dedup();
         for (i, rowid) in rows.into_iter().enumerate() {
@@ -270,13 +250,7 @@ pub fn expand_cores(
             }
         }
     }
-    Ok(Some(cap_like_the_walk(
-        parts,
-        kept,
-        cap,
-        marked_terms,
-        pinned,
-    )?))
+    Ok(Some(cap_like_the_walk(parts, kept, cap, marked_terms, pinned)?))
 }
 
 /// FtsLib `ExpandFuzzy`, verified: the terms within `max_distance` edits of
@@ -299,11 +273,7 @@ pub fn expand_fuzzy(
     let mut kept = Vec::new();
     for &(fm, inverted) in parts {
         let dict = inverted.terms();
-        for (i, (rowid, _)) in fm
-            .find_fuzzy(&text_form(word), max_distance as usize)
-            .into_iter()
-            .enumerate()
-        {
+        for (i, (rowid, _)) in fm.find_fuzzy(&text_form(word), max_distance as usize).into_iter().enumerate() {
             check_cancel(i, cancel)?;
             if !term_of(dict, rowid, &mut buf)? {
                 continue;
@@ -371,18 +341,12 @@ pub fn expand_fuzzy_quote_free(
     let mut kept = Vec::new();
     for &(fm, inverted) in parts {
         let dict = inverted.terms();
-        for (i, (rowid, _)) in fm
-            .find_fuzzy(&text_form(word), max_distance as usize)
-            .into_iter()
-            .enumerate()
-        {
+        for (i, (rowid, _)) in fm.find_fuzzy(&text_form(word), max_distance as usize).into_iter().enumerate() {
             check_cancel(i, cancel)?;
             if !term_of(dict, rowid, &mut buf)? {
                 continue;
             }
-            let Ok(term) = std::str::from_utf8(&buf) else {
-                continue;
-            };
+            let Ok(term) = std::str::from_utf8(&buf) else { continue };
             let form: Vec<char> = text_form(term).chars().collect();
             let d = levenshtein_within(&form, &query, max_distance as usize);
             if let Some(d) = d.filter(|&d| d >= min_distance) {
@@ -421,19 +385,13 @@ mod tests {
     #[test]
     fn wildcard_shape_follows_ftslib() {
         assert_eq!(fm_wildcard_shape("*לום", false), Some(("לום".into(), true)));
-        assert_eq!(
-            fm_wildcard_shape("*יצח*", false),
-            Some(("יצח".into(), false))
-        );
+        assert_eq!(fm_wildcard_shape("*יצח*", false), Some(("יצח".into(), false)));
         assert_eq!(fm_wildcard_shape("שלו*", false), None); // trailing only: the walk
         assert_eq!(fm_wildcard_shape("*ש", false), None); // anchor too short
         assert_eq!(fm_wildcard_shape("*ש?ום", false), None); // optionals: the walk
         assert_eq!(fm_wildcard_shape("*אב*גד*", false), None); // inner star
         assert_eq!(fm_wildcard_shape("*רש\"י", false), None); // quoted core, quotes significant
-        assert_eq!(
-            fm_wildcard_shape("*רש\"י", true),
-            Some(("רשי".into(), true))
-        );
+        assert_eq!(fm_wildcard_shape("*רש\"י", true), Some(("רשי".into(), true)));
     }
 }
 

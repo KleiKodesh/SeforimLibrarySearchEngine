@@ -69,8 +69,7 @@ pub(crate) fn plan(readers: &[SegmentReader], book_order: &[u64]) -> Result<Reor
         positions_col.push(reader.fast_fields().u64("position")?);
     }
     let value = |col: &[tantivy::columnar::Column<u64>], addr: DocAddress| {
-        col[addr.segment_ord as usize]
-            .first(addr.doc_id)
+        col[addr.segment_ord as usize].first(addr.doc_id)
             .ok_or_else(|| Error::Unsupported("a line without book_id or position".into()))
     };
     // pass 1: each book's span (first, last position) and line count
@@ -79,13 +78,7 @@ pub(crate) fn plan(readers: &[SegmentReader], book_order: &[u64]) -> Result<Reor
         for doc in reader.doc_ids_alive() {
             let addr = DocAddress::new(ord as u32, doc);
             let (b, p) = (value(&books_col, addr)?, value(&positions_col, addr)?);
-            let book = books.entry(b).or_insert(Book {
-                first: p,
-                last: p,
-                lines: 0,
-                start: None,
-                slot: 0,
-            });
+            let book = books.entry(b).or_insert(Book { first: p, last: p, lines: 0, start: None, slot: 0 });
             book.first = book.first.min(p);
             book.last = book.last.max(p);
             book.lines += 1;
@@ -96,20 +89,15 @@ pub(crate) fn plan(readers: &[SegmentReader], book_order: &[u64]) -> Result<Reor
     let mut listed: HashMap<u64, ()> = HashMap::with_capacity(book_order.len());
     for &book in book_order {
         if listed.insert(book, ()).is_some() {
-            return Err(Error::Unsupported(format!(
-                "book {book} appears twice in the new order"
-            )));
+            return Err(Error::Unsupported(format!("book {book} appears twice in the new order")));
         }
         // a book of the catalog with no indexed line: nothing to place
         if books.contains_key(&book) {
             ordered.push(book);
         }
     }
-    let mut missing: Vec<(u64, u64)> = books
-        .iter()
-        .filter(|(b, _)| !listed.contains_key(b))
-        .map(|(&b, book)| (book.first, b))
-        .collect();
+    let mut missing: Vec<(u64, u64)> =
+        books.iter().filter(|(b, _)| !listed.contains_key(b)).map(|(&b, book)| (book.first, b)).collect();
     drop(listed);
     missing.sort_unstable();
     ordered.extend(missing.into_iter().map(|(_, b)| b));
@@ -130,22 +118,14 @@ pub(crate) fn plan(readers: &[SegmentReader], book_order: &[u64]) -> Result<Reor
     for (ord, reader) in readers.iter().enumerate() {
         for doc in reader.doc_ids_alive() {
             let addr = DocAddress::new(ord as u32, doc);
-            let next = fill
-                .get_mut(&value(&books_col, addr)?)
-                .expect("seen in pass 1");
+            let next = fill.get_mut(&value(&books_col, addr)?).expect("seen in pass 1");
             new_to_old[*next] = addr;
             *next += 1;
         }
     }
     drop(fill);
     let key = |addr: &DocAddress| {
-        (
-            positions_col[addr.segment_ord as usize]
-                .first(addr.doc_id)
-                .unwrap_or(0),
-            addr.segment_ord,
-            addr.doc_id,
-        )
+        (positions_col[addr.segment_ord as usize].first(addr.doc_id).unwrap_or(0), addr.segment_ord, addr.doc_id)
     };
     for b in &ordered {
         let book = &books[b];
@@ -155,28 +135,15 @@ pub(crate) fn plan(readers: &[SegmentReader], book_order: &[u64]) -> Result<Reor
         }
     }
     // the new position of a line: old position + its book's shift
-    let shift: HashMap<u64, i64> = books
-        .iter()
-        .map(|(&b, book)| {
-            (
-                b,
-                book.start.expect("placed above") as i64 - book.first as i64,
-            )
-        })
-        .collect();
+    let shift: HashMap<u64, i64> =
+        books.iter().map(|(&b, book)| (b, book.start.expect("placed above") as i64 - book.first as i64)).collect();
     drop(books);
     let new_position: tantivy::indexer::FastFieldValueFn = Box::new(move |addr: DocAddress| {
         let seg = addr.segment_ord as usize;
-        let (b, p) = (
-            books_col[seg].first(addr.doc_id).unwrap_or(0),
-            positions_col[seg].first(addr.doc_id).unwrap_or(0),
-        );
+        let (b, p) = (books_col[seg].first(addr.doc_id).unwrap_or(0), positions_col[seg].first(addr.doc_id).unwrap_or(0));
         (p as i64 + shift.get(&b).copied().unwrap_or(0)) as u64
     });
-    Ok(ReorderPlan {
-        new_to_old,
-        fast_field_values: vec![("position".to_string(), new_position)],
-    })
+    Ok(ReorderPlan { new_to_old, fast_field_values: vec![("position".to_string(), new_position)] })
 }
 
 /// A book of the plan.
@@ -199,31 +166,17 @@ mod tests {
     use crate::{CancelToken, Error, GroupSpec, IndexOptions, LineDoc, LineIndex, SearchRequest};
 
     fn line(id: u64, position: u64, book: u64, text: &str) -> LineDoc {
-        LineDoc {
-            line_id: id,
-            position,
-            book_id: book,
-            text: text.into(),
-            section_of: None,
-            no_cross: false,
-        }
+        LineDoc { line_id: id, position, book_id: book, text: text.into(), section_of: None, no_cross: false }
     }
 
     /// Books 1..=4, 50 lines each in catalog order 1, 2, 3, 4 (dense
     /// positions), in two commits (two segments); line 7 deleted.
     fn index(dir: &std::path::Path, positions: bool) -> LineIndex {
-        let options = IndexOptions {
-            positions,
-            ..IndexOptions::default()
-        };
+        let options = IndexOptions { positions, ..IndexOptions::default() };
         let index = LineIndex::create(dir, options).unwrap();
         let mut w = index.writer(60_000_000, 1).unwrap();
         for p in 0..200u64 {
-            let text = if p % 3 == 0 {
-                "alpha beta"
-            } else {
-                "gamma alpha"
-            };
+            let text = if p % 3 == 0 { "alpha beta" } else { "gamma alpha" };
             w.add(&line(1000 + p, p, 1 + p / 50, text)).unwrap();
             if p == 120 {
                 w.commit(Some("payload-1")).unwrap();
@@ -237,19 +190,10 @@ mod tests {
 
     fn hits(index: &LineIndex, word: &str) -> Vec<(u64, u64, u64)> {
         let request = SearchRequest {
-            groups: vec![GroupSpec::Wildcard {
-                pattern: format!("{word}*"),
-                ignore_quotes: false,
-            }],
+            groups: vec![GroupSpec::Wildcard { pattern: format!("{word}*"), ignore_quotes: false }],
             ..Default::default()
         };
-        index
-            .search(&request)
-            .unwrap()
-            .hits
-            .iter()
-            .map(|h| (h.position, h.line_id, h.book_id))
-            .collect()
+        index.search(&request).unwrap().hits.iter().map(|h| (h.position, h.line_id, h.book_id)).collect()
     }
 
     #[test]
@@ -261,13 +205,10 @@ mod tests {
             let stamp = index.order_stamp().unwrap();
             let stages = Arc::new(Mutex::new(Vec::new()));
             let seen = stages.clone();
-            let progress: super::ResortProgressFn =
-                Arc::new(move |stage, _, _| seen.lock().unwrap().push(stage));
+            let progress: super::ResortProgressFn = Arc::new(move |stage, _, _| seen.lock().unwrap().push(stage));
             // book 3 to the front, book 1 to the end; 9 has no lines
             let w = index.writer(60_000_000, 1).unwrap();
-            let lines = w
-                .resort_and_close(&[3, 9, 2, 4, 1], None, Some(progress))
-                .unwrap();
+            let lines = w.resort_and_close(&[3, 9, 2, 4, 1], None, Some(progress)).unwrap();
             assert_eq!(lines, 199);
             let after = hits(&index, "alph");
             // same lines, new order: positions strictly increasing, books 3, 2, 4, 1
@@ -287,25 +228,13 @@ mod tests {
             // a line keeps its offset in its book: book 3 starts at 0, book 1 at 150
             for &(p, id, book) in &after {
                 let old = id - 1000;
-                let start = match book {
-                    3 => 0,
-                    2 => 50,
-                    4 => 100,
-                    _ => 150,
-                };
+                let start = match book { 3 => 0, 2 => 50, 4 => 100, _ => 150 };
                 assert_eq!(p, start + old % 50);
             }
             let searcher = index.reader().unwrap().searcher();
             assert!(index.catalog_ordered(&searcher));
-            assert_ne!(
-                index.order_stamp().unwrap(),
-                stamp,
-                "a resume from the old order fails"
-            );
-            assert_eq!(
-                index.committed_payload().unwrap().as_deref(),
-                Some("payload-3")
-            );
+            assert_ne!(index.order_stamp().unwrap(), stamp, "a resume from the old order fails");
+            assert_eq!(index.committed_payload().unwrap().as_deref(), Some("payload-3"));
             if positions {
                 assert!(index.has_fm_sidecar());
             }
@@ -318,13 +247,7 @@ mod tests {
                 }
             }
             let stages = stages.lock().unwrap();
-            for s in [
-                ResortStage::Plan,
-                ResortStage::Postings,
-                ResortStage::FastFields,
-                ResortStage::Publish,
-                ResortStage::Done,
-            ] {
+            for s in [ResortStage::Plan, ResortStage::Postings, ResortStage::FastFields, ResortStage::Publish, ResortStage::Done] {
                 assert!(stages.contains(&s), "{s:?} reported");
             }
         }
@@ -336,10 +259,7 @@ mod tests {
         let index = index(dir.path(), true);
         let before = hits(&index, "alph");
         let w = index.writer(60_000_000, 1).unwrap();
-        assert!(matches!(
-            w.resort_and_close(&[3, 2, 1, 4, 2], None, None),
-            Err(Error::Unsupported(_))
-        ));
+        assert!(matches!(w.resort_and_close(&[3, 2, 1, 4, 2], None, None), Err(Error::Unsupported(_))));
         assert_eq!(hits(&index, "alph"), before);
         // 2 and 4 are not listed: after 3 and 1, in their old order (2 before 4)
         let w = index.writer(60_000_000, 1).unwrap();
@@ -362,10 +282,7 @@ mod tests {
         let before = hits(&index, "alph");
         let stamp = index.order_stamp().unwrap();
         let files = |d: &std::path::Path| {
-            let mut v: Vec<String> = std::fs::read_dir(d)
-                .unwrap()
-                .map(|e| e.unwrap().file_name().into_string().unwrap())
-                .collect();
+            let mut v: Vec<String> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
             v.sort();
             v
         };
@@ -373,10 +290,7 @@ mod tests {
         let token = CancelToken::new();
         token.cancel();
         let w = index.writer(60_000_000, 1).unwrap();
-        assert!(matches!(
-            w.resort_and_close(&[4, 3, 2, 1], Some(token), None),
-            Err(Error::Cancelled)
-        ));
+        assert!(matches!(w.resort_and_close(&[4, 3, 2, 1], Some(token), None), Err(Error::Cancelled)));
         let listed = files(dir.path());
         let token = CancelToken::new();
         let inside = token.clone();
@@ -389,10 +303,7 @@ mod tests {
             }
         });
         let w = index.writer(60_000_000, 1).unwrap();
-        assert!(matches!(
-            w.resort_and_close(&[4, 3, 2, 1], Some(token), Some(progress)),
-            Err(Error::Cancelled)
-        ));
+        assert!(matches!(w.resort_and_close(&[4, 3, 2, 1], Some(token), Some(progress)), Err(Error::Cancelled)));
         assert!(calls.load(Ordering::Relaxed) > 0);
         assert_eq!(hits(&index, "alph"), before);
         assert_eq!(index.order_stamp().unwrap(), stamp);

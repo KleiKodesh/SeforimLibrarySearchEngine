@@ -14,7 +14,5 @@ use std::sync::OnceLock;
 
 pub fn legacy_build() -> bool {
     static V: OnceLock<bool> = OnceLock::new();
-    *V.get_or_init(|| {
-        std::env::var_os("SEFORIM_EXP_LEGACY_BUILD").is_some_and(|v| !v.is_empty() && v != "0")
-    })
+    *V.get_or_init(|| std::env::var_os("SEFORIM_EXP_LEGACY_BUILD").is_some_and(|v| !v.is_empty() && v != "0"))
 }

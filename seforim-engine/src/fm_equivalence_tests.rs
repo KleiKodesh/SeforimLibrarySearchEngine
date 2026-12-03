@@ -12,20 +12,13 @@ use crate::options::SearchOptions;
 use crate::{CancelToken, Error, NOTICE_FM_SIDECAR_UNUSABLE};
 
 fn line(id: u64, text: &str) -> LineDoc {
-    LineDoc {
-        line_id: id,
-        position: id,
-        book_id: 1,
-        text: text.into(),
-        section_of: None,
-        no_cross: false,
-    }
+    LineDoc { line_id: id, position: id, book_id: 1, text: text.into(), section_of: None, no_cross: false }
 }
 
 const LETTERS: [char; 22] = [
-    '\u{05D0}', '\u{05D1}', '\u{05D2}', '\u{05D3}', '\u{05D4}', '\u{05D5}', '\u{05D6}', '\u{05D7}',
-    '\u{05D8}', '\u{05D9}', '\u{05DB}', '\u{05DC}', '\u{05DE}', '\u{05E0}', '\u{05E1}', '\u{05E2}',
-    '\u{05E4}', '\u{05E6}', '\u{05E7}', '\u{05E8}', '\u{05E9}', '\u{05EA}',
+    '\u{05D0}', '\u{05D1}', '\u{05D2}', '\u{05D3}', '\u{05D4}', '\u{05D5}', '\u{05D6}', '\u{05D7}', '\u{05D8}',
+    '\u{05D9}', '\u{05DB}', '\u{05DC}', '\u{05DE}', '\u{05E0}', '\u{05E1}', '\u{05E2}', '\u{05E4}', '\u{05E6}',
+    '\u{05E7}', '\u{05E8}', '\u{05E9}', '\u{05EA}',
 ];
 const NIK: char = '\u{05B8}';
 const NIK2: char = '\u{05B4}';
@@ -61,14 +54,7 @@ fn variant(w: &[char], v: usize) -> String {
 
 fn index_over(lines: &[LineDoc], keep_marks: bool) -> (tempfile::TempDir, LineIndex) {
     let dir = tempfile::tempdir().unwrap();
-    let index = LineIndex::create(
-        dir.path(),
-        IndexOptions {
-            keep_marks,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    let index = LineIndex::create(dir.path(), IndexOptions { keep_marks, ..Default::default() }).unwrap();
     let mut w = index.writer(60_000_000, 4).unwrap();
     for l in lines {
         w.add(l).unwrap();
@@ -105,9 +91,7 @@ fn corpus() -> Vec<LineDoc> {
 type Outcome = (Vec<u64>, Vec<String>, bool);
 
 fn run(index: &LineIndex, lines: &[LineDoc], o: &SearchOptions, disable_fm: bool) -> Outcome {
-    index
-        .test_only_disable_fm
-        .store(disable_fm, Ordering::Relaxed);
+    index.test_only_disable_fm.store(disable_fm, Ordering::Relaxed);
     let r = index.search_options(o);
     index.test_only_disable_fm.store(false, Ordering::Relaxed);
     let mut r = match r {
@@ -175,10 +159,7 @@ fn fm_equals_walk_on_marks_and_quotes() {
                 o.max_expanded_terms = 3;
                 let fm = run(&index, &lines, &o, false);
                 let walk = run(&index, &lines, &o, true);
-                assert_eq!(
-                    fm, walk,
-                    "capped: keep_marks={keep_marks} query #{qi} mask={mask}"
-                );
+                assert_eq!(fm, walk, "capped: keep_marks={keep_marks} query #{qi} mask={mask}");
                 capped += usize::from(fm.2);
             }
         }
@@ -220,91 +201,28 @@ fn vocalized_wildcard_and_fuzzy_fm_equals_walk() {
     let all: Vec<u64> = (1..=9).collect();
     let cases: Vec<(String, bool, bool, Vec<u64>)> = vec![
         // trailing star: typed letters keep the typed nikud, star chars free
-        (
-            format!("{}*", s(&[a, NIK, b, sh, l])),
-            true,
-            false,
-            vec![1, 4, 5],
-        ),
-        (
-            format!("{}*", s(&[a, NIK, b, sh, l])),
-            false,
-            false,
-            (1..=7).collect(),
-        ),
+        (format!("{}*", s(&[a, NIK, b, sh, l])), true, false, vec![1, 4, 5]),
+        (format!("{}*", s(&[a, NIK, b, sh, l])), false, false, (1..=7).collect()),
         // leading star (the FM shape): the core's marks are required
-        (
-            format!("*{}", s(&[a, NIK, b, sh, l, GIMEL])),
-            true,
-            false,
-            vec![1, 4, 8],
-        ),
-        (
-            format!("*{}", s(&[a, NIK, b, sh, l, GIMEL])),
-            false,
-            false,
-            vec![1, 2, 3, 4, 8, 9],
-        ),
+        (format!("*{}", s(&[a, NIK, b, sh, l, GIMEL])), true, false, vec![1, 4, 8]),
+        (format!("*{}", s(&[a, NIK, b, sh, l, GIMEL])), false, false, vec![1, 2, 3, 4, 8, 9]),
         // te'amim: only the te'amim option requires a typed taam
-        (
-            format!("*{}", s(&[a, TAAM, b, sh, l, GIMEL])),
-            false,
-            true,
-            vec![4],
-        ),
-        (
-            format!("*{}", s(&[a, TAAM, b, sh, l, GIMEL])),
-            true,
-            false,
-            vec![1, 3, 4, 8],
-        ),
+        (format!("*{}", s(&[a, TAAM, b, sh, l, GIMEL])), false, true, vec![4]),
+        (format!("*{}", s(&[a, TAAM, b, sh, l, GIMEL])), true, false, vec![1, 3, 4, 8]),
         // `?`: the optional letter goes with its typed mark
-        (
-            format!("{}?{}", s(&[HE]), s(&[a, NIK, b, sh, l, GIMEL])),
-            true,
-            false,
-            vec![1, 4, 8],
-        ),
+        (format!("{}?{}", s(&[HE]), s(&[a, NIK, b, sh, l, GIMEL])), true, false, vec![1, 4, 8]),
         // fuzzy: the exact form needs its nikud, a typo variant is mark-free
-        (
-            format!("{}~1", s(&[a, NIK, b, sh, l, GIMEL])),
-            true,
-            false,
-            vec![1, 4, 5, 7, 8],
-        ),
-        (
-            format!("{}~1", s(&[a, NIK, b, sh, l, GIMEL])),
-            false,
-            false,
-            all.clone(),
-        ),
-        (
-            format!("{}~1", s(&[a, TAAM, b, sh, l, GIMEL])),
-            false,
-            true,
-            vec![4, 5, 7, 8],
-        ),
+        (format!("{}~1", s(&[a, NIK, b, sh, l, GIMEL])), true, false, vec![1, 4, 5, 7, 8]),
+        (format!("{}~1", s(&[a, NIK, b, sh, l, GIMEL])), false, false, all.clone()),
+        (format!("{}~1", s(&[a, TAAM, b, sh, l, GIMEL])), false, true, vec![4, 5, 7, 8]),
     ];
     for (qi, (query, nikud, teamim, want)) in cases.into_iter().enumerate() {
         for ignore_quotes in [false, true] {
-            let o = SearchOptions {
-                query: query.clone(),
-                match_nikud: nikud,
-                match_teamim: teamim,
-                ignore_quotes,
-                ..Default::default()
-            };
+            let o = SearchOptions { query: query.clone(), match_nikud: nikud, match_teamim: teamim, ignore_quotes, ..Default::default() };
             let walk = run(&index, &lines, &o, true);
             let fm = run(&index, &lines, &o, false);
-            assert_eq!(
-                walk.0, want,
-                "case #{qi} ignore_quotes={ignore_quotes}: {:?}",
-                walk.1
-            );
-            assert_eq!(
-                fm, walk,
-                "FM != walk: case #{qi} ignore_quotes={ignore_quotes}"
-            );
+            assert_eq!(walk.0, want, "case #{qi} ignore_quotes={ignore_quotes}: {:?}", walk.1);
+            assert_eq!(fm, walk, "FM != walk: case #{qi} ignore_quotes={ignore_quotes}");
         }
     }
 }
@@ -313,10 +231,7 @@ fn vocalized_wildcard_and_fuzzy_fm_equals_walk() {
 fn astral_chars_are_fm_indexed() {
     let mut lines = Vec::new();
     for i in 0..50u64 {
-        lines.push(line(
-            i,
-            &s(&[ALEF, SHIN, LAMED, LETTERS[(i % 22) as usize]]),
-        ));
+        lines.push(line(i, &s(&[ALEF, SHIN, LAMED, LETTERS[(i % 22) as usize]])));
     }
     lines.push(line(50, &s(&[ALEF, ASTRAL, SHIN, LAMED])));
     lines.push(line(51, &s(&[BET, SHIN, LAMED, ASTRAL])));
@@ -345,23 +260,13 @@ fn astral_chars_are_fm_indexed() {
                     ignore_quotes: mask & 4 != 0,
                     ..Default::default()
                 };
-                assert_eq!(
-                    run(&index, &lines, &o, false),
-                    run(&index, &lines, &o, true),
-                    "mask={mask}"
-                );
+                assert_eq!(run(&index, &lines, &o, false), run(&index, &lines, &o, true), "mask={mask}");
             }
         }
         // the astral terms are found through the sidecar
-        let o = SearchOptions {
-            query: format!("*{}*", s(&[ASTRAL, SHIN])),
-            ..Default::default()
-        };
+        let o = SearchOptions { query: format!("*{}*", s(&[ASTRAL, SHIN])), ..Default::default() };
         assert_eq!(run(&index, &lines, &o, false).0, vec![50]);
-        let o = SearchOptions {
-            query: format!("*{}", s(&[LAMED, ASTRAL])),
-            ..Default::default()
-        };
+        let o = SearchOptions { query: format!("*{}", s(&[LAMED, ASTRAL])), ..Default::default() };
         assert_eq!(run(&index, &lines, &o, false).0, vec![51]);
     }
 }
@@ -379,33 +284,13 @@ fn unusable_sidecar_falls_back_to_the_walk_with_a_notice() {
     let lines = corpus();
     let (dir, index) = index_over(&lines, false);
     assert!(index.build_fm_sidecar().unwrap());
-    let queries = [
-        format!("*{}*", s(&[SHIN, LAMED])),
-        format!("{}~1", s(&[ALEF, BET, SHIN, LAMED, ALEF])),
-    ];
+    let queries = [format!("*{}*", s(&[SHIN, LAMED])), format!("{}~1", s(&[ALEF, BET, SHIN, LAMED, ALEF]))];
     let expected: Vec<Outcome> = queries
         .iter()
-        .map(|q| {
-            run(
-                &index,
-                &lines,
-                &SearchOptions {
-                    query: q.clone(),
-                    ..Default::default()
-                },
-                true,
-            )
-        })
+        .map(|q| run(&index, &lines, &SearchOptions { query: q.clone(), ..Default::default() }, true))
         .collect();
     let notices = |index: &LineIndex| {
-        index
-            .search_options(&SearchOptions {
-                query: queries[0].clone(),
-                ..Default::default()
-            })
-            .unwrap()
-            .notices()
-            .to_vec()
+        index.search_options(&SearchOptions { query: queries[0].clone(), ..Default::default() }).unwrap().notices().to_vec()
     };
     assert!(notices(&index).is_empty());
     let path = fmi_path(dir.path());
@@ -421,10 +306,7 @@ fn unusable_sidecar_falls_back_to_the_walk_with_a_notice() {
         std::fs::write(&path, &bad).unwrap();
         assert!(!index.has_fm_sidecar());
         for (q, want) in queries.iter().zip(&expected) {
-            let o = SearchOptions {
-                query: q.clone(),
-                ..Default::default()
-            };
+            let o = SearchOptions { query: q.clone(), ..Default::default() };
             assert_eq!(&run(&index, &lines, &o, false), want);
         }
         assert_eq!(notices(&index), [NOTICE_FM_SIDECAR_UNUSABLE.to_string()]);
@@ -455,21 +337,11 @@ fn a_broken_sidecar_is_remembered_until_the_file_changes() {
     let after_first = opens();
     // unchanged broken file: searches and status calls never re-open it
     for _ in 0..3 {
-        let r = index.search_options(&SearchOptions {
-            query: format!("*{}*", s(&[SHIN, LAMED])),
-            ..Default::default()
-        });
-        assert_eq!(
-            r.unwrap().notices(),
-            [NOTICE_FM_SIDECAR_UNUSABLE.to_string()]
-        );
+        let r = index.search_options(&SearchOptions { query: format!("*{}*", s(&[SHIN, LAMED])), ..Default::default() });
+        assert_eq!(r.unwrap().notices(), [NOTICE_FM_SIDECAR_UNUSABLE.to_string()]);
         assert_eq!(index.fm_sidecar_problem().as_deref(), Some(first.as_str()));
     }
-    assert_eq!(
-        opens(),
-        after_first,
-        "an unchanged broken sidecar was re-opened"
-    );
+    assert_eq!(opens(), after_first, "an unchanged broken sidecar was re-opened");
     // the cache answers while the file keeps its identity
     let searcher = index.reader.searcher();
     assert!(matches!(
@@ -482,11 +354,7 @@ fn a_broken_sidecar_is_remembered_until_the_file_changes() {
     std::fs::write(&path, &bytes).unwrap();
     let second = index.fm_sidecar_problem().expect("unusable");
     assert_ne!(second, first);
-    assert_eq!(
-        opens(),
-        after_first + 1,
-        "a changed file must be re-checked once"
-    );
+    assert_eq!(opens(), after_first + 1, "a changed file must be re-checked once");
     assert_eq!(index.fm_sidecar_problem().as_deref(), Some(second.as_str()));
     assert_eq!(opens(), after_first + 1);
     // the file removed: missing, no problem
@@ -501,68 +369,31 @@ fn cancel_stops_an_fm_expansion() {
     let (_dir, index) = index_over(&lines, false);
     assert!(index.build_fm_sidecar().unwrap());
     let searcher = index.reader.searcher();
-    let fm = index
-        .fm
-        .get(&index.dir, &searcher, index.fields.text)
-        .unwrap();
-    let inverted = searcher.segment_readers()[0]
-        .inverted_index(index.fields.text)
-        .unwrap();
+    let fm = index.fm.get(&index.dir, &searcher, index.fields.text).unwrap();
+    let inverted = searcher.segment_readers()[0].inverted_index(index.fields.text).unwrap();
     let token = CancelToken::new();
     token.cancel();
     let core = s(&[SHIN, LAMED]);
-    let q = hebrew_fts::wildcard::HebrewWildcardQuery::new(index.fields.text, &format!("*{core}*"))
-        .unwrap();
-    let r = crate::fm_expand::expand_wildcard(
-        &[(&fm, &*inverted)],
-        &q.automaton(),
-        &core,
-        false,
-        2000,
-        false,
-        Some(&token),
-    );
+    let q = hebrew_fts::wildcard::HebrewWildcardQuery::new(index.fields.text, &format!("*{core}*")).unwrap();
+    let r = crate::fm_expand::expand_wildcard(&[(&fm, &*inverted)], &q.automaton(), &core, false, 2000, false, Some(&token));
     assert!(matches!(r, Err(Error::Cancelled)));
     let word = s(&[ALEF, BET, SHIN, LAMED, ALEF]);
-    let r = crate::fm_expand::expand_fuzzy_quote_free(
-        &[(&fm, &*inverted)],
-        &word,
-        1,
-        2000,
-        false,
-        Some(&token),
-    );
+    let r = crate::fm_expand::expand_fuzzy_quote_free(&[(&fm, &*inverted)], &word, 1, 2000, false, Some(&token));
     assert!(matches!(r, Err(Error::Cancelled)));
     // uncancelled, the same expansion runs
-    let r = crate::fm_expand::expand_wildcard(
-        &[(&fm, &*inverted)],
-        &q.automaton(),
-        &core,
-        false,
-        2000,
-        false,
-        None,
-    );
+    let r = crate::fm_expand::expand_wildcard(&[(&fm, &*inverted)], &q.automaton(), &core, false, 2000, false, None);
     assert!(!r.unwrap().0.is_empty());
     // and a search cancelled up front stops on the FM path too
-    let o = SearchOptions {
-        query: format!("*{core}*"),
-        ..Default::default()
-    };
-    assert!(matches!(
-        index.search_options_cancellable(&o, Some(token)),
-        Err(Error::Cancelled)
-    ));
+    let o = SearchOptions { query: format!("*{core}*"), ..Default::default() };
+    assert!(matches!(index.search_options_cancellable(&o, Some(token)), Err(Error::Cancelled)));
 }
+
 
 /// Waits for the index's background sidecar rebuild to finish.
 fn wait_repair(index: &LineIndex) {
     let start = std::time::Instant::now();
     while index.fm_sidecar_rebuilding() {
-        assert!(
-            start.elapsed() < std::time::Duration::from_secs(60),
-            "the rebuild did not finish"
-        );
+        assert!(start.elapsed() < std::time::Duration::from_secs(60), "the rebuild did not finish");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
@@ -588,29 +419,17 @@ fn broken_index(lines: &[LineDoc]) -> (tempfile::TempDir, LineIndex, std::path::
 fn the_engine_mends_a_broken_sidecar_in_the_background() {
     let lines = corpus();
     let (_dir, index, _path) = broken_index(&lines);
-    let o = SearchOptions {
-        query: format!("*{}*", s(&[SHIN, LAMED])),
-        ..Default::default()
-    };
+    let o = SearchOptions { query: format!("*{}*", s(&[SHIN, LAMED])), ..Default::default() };
     let expected = run(&index, &lines, &o, true);
-    index
-        .fm_repair
-        .test_only_delay_ms
-        .store(3000, Ordering::Relaxed);
+    index.fm_repair.test_only_delay_ms.store(3000, Ordering::Relaxed);
     // the search that meets the broken file walks (same results, notice)
     // and starts the rebuild without waiting for it
     let begun = std::time::Instant::now();
     assert_eq!(run(&index, &lines, &o, false), expected);
-    assert!(
-        begun.elapsed() < std::time::Duration::from_millis(3000),
-        "the search waited for the rebuild"
-    );
+    assert!(begun.elapsed() < std::time::Duration::from_millis(3000), "the search waited for the rebuild");
     assert!(index.fm_sidecar_rebuilding());
     let problem = index.fm_sidecar_problem().expect("rebuilding");
-    assert!(
-        problem.starts_with("rebuilding: ") && problem.contains("bad magic"),
-        "{problem}"
-    );
+    assert!(problem.starts_with("rebuilding: ") && problem.contains("bad magic"), "{problem}");
     // searches during the rebuild: still the walk, no second build
     let r = index.search_options(&o).unwrap();
     assert_eq!(r.notices(), [NOTICE_FM_SIDECAR_UNUSABLE.to_string()]);
@@ -629,10 +448,7 @@ fn a_missing_sidecar_is_built_in_the_background() {
     let lines = corpus();
     let (dir, index) = index_over(&lines, false);
     index.set_fm_auto_repair(true);
-    let o = SearchOptions {
-        query: format!("*{}*", s(&[SHIN, LAMED])),
-        ..Default::default()
-    };
+    let o = SearchOptions { query: format!("*{}*", s(&[SHIN, LAMED])), ..Default::default() };
     let expected = run(&index, &lines, &o, true);
     assert_eq!(run(&index, &lines, &o, false), expected);
     wait_repair(&index);
@@ -651,29 +467,20 @@ fn a_failed_rebuild_is_recorded_and_not_retried() {
     // (as a read-only index directory)
     let blocker = path.clone();
     std::fs::create_dir(&blocker).unwrap();
-    let o = SearchOptions {
-        query: format!("*{}*", s(&[SHIN, LAMED])),
-        ..Default::default()
-    };
+    let o = SearchOptions { query: format!("*{}*", s(&[SHIN, LAMED])), ..Default::default() };
     let expected = run(&index, &lines, &o, true);
     assert_eq!(run(&index, &lines, &o, false), expected);
     wait_repair(&index);
     let problem = index.fm_sidecar_problem().expect("the failure");
     assert!(problem.contains("FM sidecar rebuild failed: "), "{problem}");
-    assert!(
-        temps(dir.path()).is_empty(),
-        "a failed build left its temp file"
-    );
+    assert!(temps(dir.path()).is_empty(), "a failed build left its temp file");
     // more searches: same results, no new attempt
     for _ in 0..5 {
         assert_eq!(run(&index, &lines, &o, false), expected);
         assert!(!index.fm_sidecar_rebuilding());
     }
     assert_eq!(starts(&index), 1);
-    assert_eq!(
-        index.fm_sidecar_problem().as_deref(),
-        Some(problem.as_str())
-    );
+    assert_eq!(index.fm_sidecar_problem().as_deref(), Some(problem.as_str()));
     // an explicit build is the retry: it reports the same failure...
     assert!(index.build_fm_sidecar().is_err());
     // ...and once the cause is gone it builds
@@ -690,18 +497,14 @@ fn a_failed_rebuild_is_recorded_and_not_retried() {
 fn no_rebuild_on_several_segments_or_while_a_writer_is_open() {
     let lines = corpus();
     let (_dir, index, _path) = broken_index(&lines);
-    let o = SearchOptions {
-        query: format!("*{}*", s(&[SHIN, LAMED])),
-        ..Default::default()
-    };
+    let o = SearchOptions { query: format!("*{}*", s(&[SHIN, LAMED])), ..Default::default() };
     // an open writer holds it off
     let mut w = index.writer(60_000_000, 1).unwrap();
     index.search_options(&o).unwrap();
     assert!(!index.fm_sidecar_rebuilding());
     assert_eq!(starts(&index), 0);
     // a second segment: the index does not qualify
-    w.add(&line(1_000_000, &s(&[ALEF, BET, SHIN, LAMED])))
-        .unwrap();
+    w.add(&line(1_000_000, &s(&[ALEF, BET, SHIN, LAMED]))).unwrap();
     w.commit(None).unwrap();
     drop(w);
     assert_eq!(index.reader.searcher().segment_readers().len(), 2);
@@ -720,22 +523,11 @@ fn no_rebuild_on_several_segments_or_while_a_writer_is_open() {
 fn concurrent_searches_during_a_rebuild_stay_correct() {
     let lines = corpus();
     let (_dir, index, _path) = broken_index(&lines);
-    let queries = [
-        format!("*{}*", s(&[SHIN, LAMED])),
-        format!("{}~1", s(&[ALEF, BET, SHIN, LAMED, ALEF])),
-    ];
-    let opts: Vec<SearchOptions> = queries
-        .iter()
-        .map(|q| SearchOptions {
-            query: q.clone(),
-            ..Default::default()
-        })
-        .collect();
+    let queries = [format!("*{}*", s(&[SHIN, LAMED])), format!("{}~1", s(&[ALEF, BET, SHIN, LAMED, ALEF]))];
+    let opts: Vec<SearchOptions> =
+        queries.iter().map(|q| SearchOptions { query: q.clone(), ..Default::default() }).collect();
     let expected: Vec<Outcome> = opts.iter().map(|o| run(&index, &lines, o, true)).collect();
-    index
-        .fm_repair
-        .test_only_delay_ms
-        .store(200, Ordering::Relaxed);
+    index.fm_repair.test_only_delay_ms.store(200, Ordering::Relaxed);
     std::thread::scope(|scope| {
         for t in 0..4 {
             let (index, lines, opts, expected) = (&index, &lines, &opts, &expected);
@@ -792,10 +584,7 @@ fn a_leftover_temp_file_is_removed_by_a_writer() {
     std::fs::write(&young, b"just created").unwrap();
     age(&old);
     let mut w = index.writer(50_000_000, 1).unwrap();
-    assert!(
-        !old.exists(),
-        "a writer open must remove a leftover temp file"
-    );
+    assert!(!old.exists(), "a writer open must remove a leftover temp file");
     assert!(young.exists());
     std::fs::write(&old, b"half").unwrap();
     age(&old);
@@ -808,16 +597,8 @@ fn a_leftover_temp_file_is_removed_by_a_writer() {
 fn dropping_the_index_stops_a_background_rebuild_promptly() {
     let lines = corpus();
     let (_dir, index, path) = broken_index(&lines);
-    index
-        .fm_repair
-        .test_only_delay_ms
-        .store(60_000, Ordering::Relaxed);
-    index
-        .search_options(&SearchOptions {
-            query: format!("*{}*", s(&[SHIN, LAMED])),
-            ..Default::default()
-        })
-        .unwrap();
+    index.fm_repair.test_only_delay_ms.store(60_000, Ordering::Relaxed);
+    index.search_options(&SearchOptions { query: format!("*{}*", s(&[SHIN, LAMED])), ..Default::default() }).unwrap();
     assert!(index.fm_sidecar_rebuilding());
     let repair = index.fm_repair.clone();
     let begun = std::time::Instant::now();
@@ -825,10 +606,7 @@ fn dropping_the_index_stops_a_background_rebuild_promptly() {
     assert!(begun.elapsed() < std::time::Duration::from_millis(500));
     // the thread ends (drops its handle) long before its 60 s delay
     while std::sync::Arc::strong_count(&repair) > 1 {
-        assert!(
-            begun.elapsed() < std::time::Duration::from_secs(5),
-            "the rebuild did not stop"
-        );
+        assert!(begun.elapsed() < std::time::Duration::from_secs(5), "the rebuild did not stop");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert!(!repair.running());
@@ -840,8 +618,7 @@ fn dropping_the_index_stops_a_background_rebuild_promptly() {
 /// Makes `path` a minute old (older than any live build's fresh temp).
 fn age(path: &std::path::Path) {
     let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
-    f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
-        .unwrap();
+    f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60)).unwrap();
 }
 
 /// The sidecar temp files in `dir`.
@@ -860,11 +637,7 @@ fn a_temp_file_of_a_live_build_is_never_removed() {
     let (dir, index) = index_over(&lines, false);
     // another process's build in progress: its temp file is locked
     let live = dir.path().join("0123.fmi.424242-0.tmp");
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&live)
-        .unwrap();
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&live).unwrap();
     FileExt::lock_exclusive(&file).unwrap();
     age(&live);
     assert!(index.build_fm_sidecar().unwrap());
@@ -940,19 +713,13 @@ fn a_wait_for_another_open_is_cancellable_and_plain_searches_never_wait() {
     // another caller is "opening" the sidecar and never finishes
     index.fm.test_only_set_loading(id, true);
     // a search with no leading-* or fuzzy word does not touch the sidecar
-    let plain = SearchOptions {
-        query: s(&[SHIN, LAMED]),
-        ..Default::default()
-    };
+    let plain = SearchOptions { query: s(&[SHIN, LAMED]), ..Default::default() };
     index.search_options(&plain).unwrap();
     // an FM search waits; cancelling it stops the wait
     let token = CancelToken::new();
     std::thread::scope(|scope| {
         let waiter = scope.spawn(|| {
-            let o = SearchOptions {
-                query: format!("*{}*", s(&[SHIN, LAMED])),
-                ..Default::default()
-            };
+            let o = SearchOptions { query: format!("*{}*", s(&[SHIN, LAMED])), ..Default::default() };
             index.search_options_cancellable(&o, Some(token.clone()))
         });
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -980,10 +747,7 @@ fn an_unusable_sidecar_met_by_an_exclude_word_still_gives_the_notice() {
     std::fs::write(&path, vec![7u8; 100]).unwrap();
     let o = SearchOptions {
         query: s(&[SHIN, LAMED]),
-        exclude: Some(crate::options::ExcludeOptions {
-            query: format!("*{}", s(&[ALEF, BET])),
-            ..Default::default()
-        }),
+        exclude: Some(crate::options::ExcludeOptions { query: format!("*{}", s(&[ALEF, BET])), ..Default::default() }),
         ..Default::default()
     };
     let r = index.search_options(&o).unwrap();
@@ -1075,28 +839,19 @@ fn open_letter_options_fm_equals_walk() {
                     set(&mut o);
                     let fm = run(&index, &lines, &o, false);
                     let walk = run(&index, &lines, &o, true);
-                    assert_eq!(
-                        fm, walk,
-                        "keep_marks={keep_marks} word #{wi} {name} mask={mask}"
-                    );
+                    assert_eq!(fm, walk, "keep_marks={keep_marks} word #{wi} {name} mask={mask}");
                     cases += 1;
                     with_hits += usize::from(!fm.0.is_empty());
                     o.max_expanded_terms = 3;
                     let fm = run(&index, &lines, &o, false);
                     let walk = run(&index, &lines, &o, true);
-                    assert_eq!(
-                        fm, walk,
-                        "capped: keep_marks={keep_marks} word #{wi} {name} mask={mask}"
-                    );
+                    assert_eq!(fm, walk, "capped: keep_marks={keep_marks} word #{wi} {name} mask={mask}");
                     capped += usize::from(fm.2);
                 }
             }
         }
     }
     assert_eq!(cases, 2 * 6 * 9 * 8);
-    assert!(
-        with_hits > cases / 4,
-        "too few cases found anything: {with_hits}"
-    );
+    assert!(with_hits > cases / 4, "too few cases found anything: {with_hits}");
     assert!(capped > 0, "the cap was never hit");
 }

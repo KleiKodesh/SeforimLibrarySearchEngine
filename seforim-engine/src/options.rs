@@ -17,10 +17,7 @@ use hebrew_fts::{tokenize_query, QueryTerm, QueryToken, DEFAULT_CONTEXT_WORDS};
 use serde::{Deserialize, Serialize};
 
 use crate::relevance::ResultsOrder;
-use crate::search::{
-    ExcludeSpec, GroupSpec, KtivRulesSpec, ProximitySpec, SearchRequest, TypoModeSpec,
-    WalkOptionsSpec,
-};
+use crate::search::{ExcludeSpec, GroupSpec, KtivRulesSpec, ProximitySpec, SearchRequest, TypoModeSpec, WalkOptionsSpec};
 use crate::{Error, Result};
 
 /// Otzaria's `LEXICAL_FUZZY_PHRASE_SLOP`: the words a quoted phrase of its
@@ -385,17 +382,9 @@ impl SearchOptions {
     /// flags to both builds).
     pub fn to_request(&self, keep_marks: bool) -> Result<SearchRequest> {
         // Otzaria's limit ("fuzzy distance is limited to 2"), refused as it does
-        let words = self
-            .words
-            .values()
-            .chain(self.exclude.iter().flat_map(|e| e.words.values()));
-        if let Some(d) = words
-            .filter_map(|w| w.fuzzy_distance)
-            .find(|&d| d > hebrew_fts::query_parser::MAX_FUZZY_DISTANCE)
-        {
-            return Err(Error::Unsupported(format!(
-                "fuzzy distance is limited to 0..=2, got {d}"
-            )));
+        let words = self.words.values().chain(self.exclude.iter().flat_map(|e| e.words.values()));
+        if let Some(d) = words.filter_map(|w| w.fuzzy_distance).find(|&d| d > hebrew_fts::query_parser::MAX_FUZZY_DISTANCE) {
+            return Err(Error::Unsupported(format!("fuzzy distance is limited to 0..=2, got {d}")));
         }
         let mut request = self.to_request_inner(keep_marks)?;
         request.sources = self.sources;
@@ -420,16 +409,10 @@ impl SearchOptions {
                     // no indexable term: the search is declined (FtsLib's null)
                     fragments.push(String::new());
                 }
-                groups.extend(
-                    fragments
-                        .into_iter()
-                        .map(|fragment| GroupSpec::Substring { fragment }),
-                );
+                groups.extend(fragments.into_iter().map(|fragment| GroupSpec::Substring { fragment }));
             }
             if groups.is_empty() {
-                groups.push(GroupSpec::Substring {
-                    fragment: String::new(),
-                });
+                groups.push(GroupSpec::Substring { fragment: String::new() });
             }
             return Ok(SearchRequest {
                 groups,
@@ -454,15 +437,9 @@ impl SearchOptions {
                 Ok(re) => {
                     let n = re.words.len();
                     return Ok(SearchRequest {
-                        groups: re
-                            .words
-                            .into_iter()
-                            .map(|pattern| GroupSpec::Regex { pattern })
-                            .collect(),
+                        groups: re.words.into_iter().map(|pattern| GroupSpec::Regex { pattern }).collect(),
                         context_words: self.context_words,
-                        proximity: (n > 1).then(|| ProximitySpec::Ordered {
-                            gaps: vec![0; n - 1],
-                        }),
+                        proximity: (n > 1).then(|| ProximitySpec::Ordered { gaps: vec![0; n - 1] }),
                         books: self.books.clone(),
                         position_ranges: self.position_ranges.clone(),
                         skip_positions: self.skip_positions.clone(),
@@ -491,7 +468,7 @@ impl SearchOptions {
                             skip_positions: self.skip_positions.clone(),
                             after_position: self.after_position,
                             resume_stamp: self.resume_stamp.clone(),
-                            max_expanded_terms: self.max_expanded_terms,
+                        max_expanded_terms: self.max_expanded_terms,
                             ..Default::default()
                         });
                     }
@@ -513,52 +490,27 @@ impl SearchOptions {
         // neighbours (its `lexical_fuzzy_phrase_query`, slop 1).
         let quoted = hebrew_fts::quoted_phrases(&self.query);
         let fuzzy_phrases = self.lexical_fuzzy;
-        let phrase_gap: u32 = if fuzzy_phrases {
-            LEXICAL_FUZZY_PHRASE_SLOP
-        } else {
-            0
-        };
-        let literal: Vec<usize> = if fuzzy_phrases {
-            Vec::new()
-        } else {
-            quoted.iter().flatten().copied().collect()
-        };
-        let main = slots_with(&self.query, keep_marks, &literal, |i| {
-            match self.words.get(&i) {
-                Some(w) => (w.apply(global), Some(w)),
-                None => (global, None),
-            }
+        let phrase_gap: u32 = if fuzzy_phrases { LEXICAL_FUZZY_PHRASE_SLOP } else { 0 };
+        let literal: Vec<usize> = if fuzzy_phrases { Vec::new() } else { quoted.iter().flatten().copied().collect() };
+        let main = slots_with(&self.query, keep_marks, &literal, |i| match self.words.get(&i) {
+            Some(w) => (w.apply(global), Some(w)),
+            None => (global, None),
         });
         // One phrase holding every word that searches: Otzaria's literal
         // phrase search (`searchLiteralPhrase`, adjacent lines included):
         // the words adjacent and in order, the user's distance, order and
         // partial matching replaced by it, and the match may cross a line.
         // (a quoted span with no word that searches does not count)
-        let searching: Vec<&Vec<usize>> = quoted
-            .iter()
-            .filter(|p| {
-                p.iter()
-                    .any(|&i| main.typed.get(i).is_some_and(|t| t.is_some()))
-            })
-            .collect();
+        let searching: Vec<&Vec<usize>> =
+            quoted.iter().filter(|p| p.iter().any(|&i| main.typed.get(i).is_some_and(|t| t.is_some()))).collect();
         let whole_phrase = searching.len() == 1
-            && main
-                .typed
-                .iter()
-                .enumerate()
-                .all(|(i, t)| t.is_none() || searching[0].contains(&i))
+            && main.typed.iter().enumerate().all(|(i, t)| t.is_none() || searching[0].contains(&i))
             && main.typed.iter().any(|t| t.is_some());
         if whole_phrase {
             let typed = main.typed.len();
-            let adjacent = ProximitySpec::Ordered {
-                gaps: vec![phrase_gap; typed.saturating_sub(1)],
-            };
+            let adjacent = ProximitySpec::Ordered { gaps: vec![phrase_gap; typed.saturating_sub(1)] };
             let groups = main.searched_groups();
-            let proximity = if groups.len() > 1 {
-                Some(main.lower(&adjacent)?)
-            } else {
-                None
-            };
+            let proximity = if groups.len() > 1 { Some(main.lower(&adjacent)?) } else { None };
             let mut request = self.lower_rest(keep_marks, global, vocalized)?;
             request.groups = groups;
             request.proximity = proximity;
@@ -595,21 +547,12 @@ impl SearchOptions {
                         dropped += 1;
                     }
                 }
-                (
-                    ids.into_iter()
-                        .map(|g| main.groups[g].clone())
-                        .collect::<Vec<GroupSpec>>(),
-                    gaps,
-                )
+                (ids.into_iter().map(|g| main.groups[g].clone()).collect::<Vec<GroupSpec>>(), gaps)
             })
             .filter(|(p, _)| p.len() > 1)
             .unzip();
         // literal phrases keep the default (adjacent): no gaps sent
-        let required_gaps = if fuzzy_phrases {
-            required_gaps
-        } else {
-            Vec::new()
-        };
+        let required_gaps = if fuzzy_phrases { required_gaps } else { Vec::new() };
         // With a proximity rule the too long words leave the query and keep
         // their positions in the rule; without, they stay as skipped slots
         // that count toward word distance (FtsLib's originalGroupCount).
@@ -640,11 +583,7 @@ impl SearchOptions {
         request.groups = groups;
         request.max_word_distance = self.max_word_distance;
         request.require_ordered = self.require_ordered;
-        request.min_groups = if self.word_match.is_some() {
-            None
-        } else {
-            self.min_groups
-        };
+        request.min_groups = if self.word_match.is_some() { None } else { self.min_groups };
         request.proximity = proximity;
         request.required_phrases = required_phrases;
         request.required_phrase_gaps = required_gaps;
@@ -653,12 +592,7 @@ impl SearchOptions {
 
     /// Everything of the request but the main query's slots and their
     /// distance, order and partial-matching rules (left at their defaults).
-    fn lower_rest(
-        &self,
-        keep_marks: bool,
-        global: WalkOptionsSpec,
-        vocalized: bool,
-    ) -> Result<SearchRequest> {
+    fn lower_rest(&self, keep_marks: bool, global: WalkOptionsSpec, vocalized: bool) -> Result<SearchRequest> {
         let global_vocalized = global.match_nikud || global.match_teamim;
         let exclude = match &self.exclude {
             Some(e) => {
@@ -671,31 +605,24 @@ impl SearchOptions {
                 // No rule of its own: the positive query's (Otzaria's
                 // `negativeDistance ?? distance` with the query's any order;
                 // its negative custom spacing defaults to none).
-                let own_rule =
-                    e.proximity.is_some() || e.max_word_distance.is_some() || e.require_ordered;
+                let own_rule = e.proximity.is_some() || e.max_word_distance.is_some() || e.require_ordered;
                 // (FtsLib's distance / order fields, when the positive
                 // query has no proximity, are inherited as they are; the
                 // user's rule is kept even when a whole quoted phrase
                 // replaces it for the positive query, as Otzaria passes
                 // its distance to the negative query then too)
-                let (max_word_distance, require_ordered) =
-                    if own_rule || self.proximity_base.is_some() || self.proximity.is_some() {
-                        (e.max_word_distance, e.require_ordered)
-                    } else {
-                        (self.max_word_distance, self.require_ordered)
-                    };
+                let (max_word_distance, require_ordered) = if own_rule || self.proximity_base.is_some() || self.proximity.is_some() {
+                    (e.max_word_distance, e.require_ordered)
+                } else {
+                    (self.max_word_distance, self.require_ordered)
+                };
                 let inherited = if !own_rule {
                     match self.proximity_base {
-                        Some(b) if b.any_order => Some(ProximitySpec::AnyOrder {
-                            distance: b.distance,
-                        }),
+                        Some(b) if b.any_order => Some(ProximitySpec::AnyOrder { distance: b.distance }),
                         Some(b) => Some(ProximitySpec::Ordered {
                             gaps: vec![b.distance; ex.typed.len().saturating_sub(1)],
                         }),
-                        None => self
-                            .proximity
-                            .as_ref()
-                            .and_then(|p| inherited_proximity(p, ex.typed.len())),
+                        None => self.proximity.as_ref().and_then(|p| inherited_proximity(p, ex.typed.len())),
                     }
                 } else {
                     None
@@ -713,9 +640,7 @@ impl SearchOptions {
                     phrase_alternatives: phrases(&e.phrase_alternatives, keep_marks),
                     // Otzaria: `voc.or(options_vocalized_flags(negative_search_options))`
                     vocalized: global_vocalized
-                        || e.words
-                            .values()
-                            .any(|w| w.match_nikud == Some(true) || w.match_teamim == Some(true)),
+                        || e.words.values().any(|w| w.match_nikud == Some(true) || w.match_teamim == Some(true)),
                     same_section: e.same_section,
                 })
             }
@@ -811,12 +736,8 @@ impl WordOptions {
             match_teamim: self.match_teamim.unwrap_or(base.match_teamim),
             prefix_max_letters: self.prefix_max_letters.or(base.prefix_max_letters),
             suffix_max_letters: self.suffix_max_letters.or(base.suffix_max_letters),
-            part_of_word_max_letters: self
-                .part_of_word_max_letters
-                .or(base.part_of_word_max_letters),
-            grammar_prefix_max_letters: self
-                .grammar_prefix_max_letters
-                .or(base.grammar_prefix_max_letters),
+            part_of_word_max_letters: self.part_of_word_max_letters.or(base.part_of_word_max_letters),
+            grammar_prefix_max_letters: self.grammar_prefix_max_letters.or(base.grammar_prefix_max_letters),
         }
     }
 }
@@ -826,10 +747,7 @@ impl WordOptions {
 fn phrases(list: &[PhraseOptions], keep_marks: bool) -> Vec<Vec<GroupSpec>> {
     list.iter()
         .map(|p| {
-            let o = WalkOptionsSpec {
-                ignore_quotes: p.ignore_quotes,
-                ..Default::default()
-            };
+            let o = WalkOptionsSpec { ignore_quotes: p.ignore_quotes, ..Default::default() };
             slots(&p.query, keep_marks, |_| (o, None)).groups
         })
         // A phrase with a word too long to be indexed can never match
@@ -858,16 +776,10 @@ fn group(term: QueryTerm, o: WalkOptionsSpec) -> GroupSpec {
             // the divine name in its other spellings (issue #39, always on):
             // the word's options but no ktiv variants (FtsLib adds the
             // ketiv variants of the typed word only), ORed in the slot
-            let name_options = WalkOptionsSpec {
-                ktiv_male_haser: false,
-                ..o
-            };
+            let name_options = WalkOptionsSpec { ktiv_male_haser: false, ..o };
             let names: Vec<GroupSpec> = hebrew_fts::divine_names::divine_name_alternatives(&word)
                 .into_iter()
-                .map(|word| GroupSpec::Word {
-                    word,
-                    options: name_options,
-                })
+                .map(|word| GroupSpec::Word { word, options: name_options })
                 .collect();
             with_variants(GroupSpec::Word { word, options: o }, names)
         }
@@ -880,20 +792,11 @@ fn group(term: QueryTerm, o: WalkOptionsSpec) -> GroupSpec {
             let variants: Vec<GroupSpec> = match (o.ktiv_male_haser, star_core(&plain)) {
                 (true, Some((lead, core, trail))) => ktiv_variants(core, o.ktiv_rules)
                     .into_iter()
-                    .map(|v| GroupSpec::Wildcard {
-                        pattern: format!("{lead}{v}{trail}"),
-                        ignore_quotes,
-                    })
+                    .map(|v| GroupSpec::Wildcard { pattern: format!("{lead}{v}{trail}"), ignore_quotes })
                     .collect(),
                 _ => Vec::new(),
             };
-            with_variants(
-                GroupSpec::Wildcard {
-                    pattern,
-                    ignore_quotes,
-                },
-                variants,
-            )
+            with_variants(GroupSpec::Wildcard { pattern, ignore_quotes }, variants)
         }
         QueryTerm::Fuzzy { word, distance } => {
             let word = required_marks_form(&word, o.match_nikud, o.match_teamim);
@@ -905,59 +808,26 @@ fn group(term: QueryTerm, o: WalkOptionsSpec) -> GroupSpec {
             let twin = (distance == 0 && !ignore_quotes)
                 .then(|| quote_free_word(&word))
                 .flatten()
-                .map(|clean| GroupSpec::Word {
-                    word: clean,
-                    options: WalkOptionsSpec {
-                        exact_quotes: false,
-                        ..exact_options(o)
-                    },
-                });
-            let fuzzy = GroupSpec::Fuzzy {
-                word: word.clone(),
-                distance,
-                ignore_quotes,
-                exact_quotes: o.exact_quotes,
-            };
+                .map(|clean| GroupSpec::Word { word: clean, options: WalkOptionsSpec { exact_quotes: false, ..exact_options(o) } });
+            let fuzzy = GroupSpec::Fuzzy { word: word.clone(), distance, ignore_quotes, exact_quotes: o.exact_quotes };
             if word.chars().any(hebrew_fts::chars::is_term_mark) {
                 // the exact form with its typed marks, or a typo variant mark-free
-                let exact = GroupSpec::Word {
-                    word,
-                    options: exact_options(o),
-                };
-                GroupSpec::Any {
-                    alternatives: [exact, fuzzy].into_iter().chain(twin).collect(),
-                }
+                let exact = GroupSpec::Word { word, options: exact_options(o) };
+                GroupSpec::Any { alternatives: [exact, fuzzy].into_iter().chain(twin).collect() }
             } else {
                 with_variants(fuzzy, twin.into_iter().collect())
             }
         }
-        QueryTerm::Grammar {
-            word,
-            prefixes,
-            suffixes,
-        } => {
+        QueryTerm::Grammar { word, prefixes, suffixes } => {
             let variants: Vec<GroupSpec> = if o.ktiv_male_haser {
                 ktiv_variants(&word, o.ktiv_rules)
                     .into_iter()
-                    .map(|v| GroupSpec::Grammar {
-                        word: v,
-                        prefixes,
-                        suffixes,
-                        ignore_quotes,
-                    })
+                    .map(|v| GroupSpec::Grammar { word: v, prefixes, suffixes, ignore_quotes })
                     .collect()
             } else {
                 Vec::new()
             };
-            with_variants(
-                GroupSpec::Grammar {
-                    word,
-                    prefixes,
-                    suffixes,
-                    ignore_quotes,
-                },
-                variants,
-            )
+            with_variants(GroupSpec::Grammar { word, prefixes, suffixes, ignore_quotes }, variants)
         }
     }
 }
@@ -980,10 +850,7 @@ pub(crate) fn quote_free_word(word: &str) -> Option<String> {
     if !word.chars().any(hebrew_fts::chars::is_term_quote) {
         return None;
     }
-    let clean: String = word
-        .chars()
-        .filter(|&c| !hebrew_fts::chars::is_term_quote(c))
-        .collect();
+    let clean: String = word.chars().filter(|&c| !hebrew_fts::chars::is_term_quote(c)).collect();
     (!clean.is_empty()).then_some(clean)
 }
 
@@ -997,10 +864,7 @@ fn literal_term(t: QueryTerm, keep_marks: bool) -> QueryTerm {
     };
     // re-read as a plain word (its length decides whether it is indexed)
     match tokenize_query(&word, keep_marks).into_iter().next() {
-        Some(QueryToken::Word {
-            term: Some(t @ (QueryTerm::Word(_) | QueryTerm::Unindexed(_))),
-            ..
-        }) => t,
+        Some(QueryToken::Word { term: Some(t @ (QueryTerm::Word(_) | QueryTerm::Unindexed(_))), .. }) => t,
         _ => QueryTerm::Word(word),
     }
 }
@@ -1026,10 +890,9 @@ fn ktiv_variants(word: &str, rules: KtivRulesSpec) -> Vec<String> {
             word,
             hebrew_fts::ftslib_ketiv::FTSLIB_KTIV_MAX_VARIANTS,
         ),
-        KtivRulesSpec::Otzaria => hebrew_fts::variants::ktiv_male_haser_variants(word)
-            .into_iter()
-            .filter(|v| v != word)
-            .collect(),
+        KtivRulesSpec::Otzaria => {
+            hebrew_fts::variants::ktiv_male_haser_variants(word).into_iter().filter(|v| v != word).collect()
+        }
     }
 }
 
@@ -1048,12 +911,8 @@ fn with_variants(base: GroupSpec, variants: Vec<GroupSpec>) -> GroupSpec {
 fn is_long(g: &GroupSpec) -> bool {
     match g {
         GroupSpec::Unindexed { .. } => true,
-        GroupSpec::Any { alternatives } => {
-            !alternatives.is_empty() && alternatives.iter().all(is_long)
-        }
-        GroupSpec::Unmarked { group }
-        | GroupSpec::Lexical { group }
-        | GroupSpec::Capped { group, .. } => is_long(group),
+        GroupSpec::Any { alternatives } => !alternatives.is_empty() && alternatives.iter().all(is_long),
+        GroupSpec::Unmarked { group } | GroupSpec::Lexical { group } | GroupSpec::Capped { group, .. } => is_long(group),
         _ => false,
     }
 }
@@ -1071,11 +930,7 @@ impl Slots {
     /// indexed has no term, so it leaves the query and its position goes
     /// into the rule ([`Self::lower`]).
     fn searched_groups(&self) -> Vec<GroupSpec> {
-        self.groups
-            .iter()
-            .filter(|g| !is_long(g))
-            .cloned()
-            .collect()
+        self.groups.iter().filter(|g| !is_long(g)).cloned().collect()
     }
 
     /// Slots that search (words too long to be indexed not counted).
@@ -1127,9 +982,7 @@ impl Slots {
                     if a >= b {
                         0 // sub-words of one typed word
                     } else {
-                        gaps[a..b]
-                            .iter()
-                            .fold(0u32, |acc, &x| acc.saturating_add(x))
+                        gaps[a..b].iter().fold(0u32, |acc, &x| acc.saturating_add(x))
                     }
                 };
                 // too long slots leave: their gaps and their one position merge
@@ -1155,15 +1008,12 @@ impl Slots {
                 ProximitySpec::Ordered { gaps: lowered }
             }
             ProximitySpec::AnyOrder { distance } => {
-                let dropped =
-                    self.typed.iter().filter(|t| t.is_none()).count() + (k - self.searched_count());
+                let dropped = self.typed.iter().filter(|t| t.is_none()).count() + (k - self.searched_count());
                 if dropped == 0 {
                     p.clone()
                 } else {
                     let words = u32::try_from(self.searched_count() + dropped).unwrap_or(u32::MAX);
-                    let window = words
-                        .saturating_sub(1)
-                        .saturating_mul(distance.saturating_add(1));
+                    let window = words.saturating_sub(1).saturating_mul(distance.saturating_add(1));
                     ProximitySpec::Window {
                         max_span: window.saturating_sub(u32::try_from(dropped).unwrap_or(u32::MAX)),
                     }
@@ -1182,16 +1032,12 @@ impl Slots {
 /// request), nor a resolved `Window`.
 fn inherited_proximity(p: &ProximitySpec, typed: usize) -> Option<ProximitySpec> {
     match p {
-        ProximitySpec::AnyOrder { distance } => Some(ProximitySpec::AnyOrder {
-            distance: *distance,
-        }),
+        ProximitySpec::AnyOrder { distance } => Some(ProximitySpec::AnyOrder { distance: *distance }),
         ProximitySpec::Ordered { gaps } => {
             let d = *gaps.first()?;
             gaps.iter()
                 .all(|&g| g == d)
-                .then(|| ProximitySpec::Ordered {
-                    gaps: vec![d; typed.saturating_sub(1)],
-                })
+                .then(|| ProximitySpec::Ordered { gaps: vec![d; typed.saturating_sub(1)] })
         }
         ProximitySpec::Window { .. } => None,
     }
@@ -1204,11 +1050,7 @@ fn inherited_proximity(p: &ProximitySpec, typed: usize) -> Option<ProximitySpec>
 /// alternatives join the sub-word's slot (and stand for the word when it
 /// cannot search itself); the unmarked alternatives too, each as a
 /// [`GroupSpec::Unmarked`] member.
-fn slots<'a>(
-    query: &str,
-    keep_marks: bool,
-    word: impl Fn(usize) -> (WalkOptionsSpec, Option<&'a WordOptions>),
-) -> Slots {
+fn slots<'a>(query: &str, keep_marks: bool, word: impl Fn(usize) -> (WalkOptionsSpec, Option<&'a WordOptions>)) -> Slots {
     slots_with(query, keep_marks, &[], word)
 }
 
@@ -1229,9 +1071,7 @@ fn slots_with<'a>(
     let flush = |pending: &mut Vec<GroupSpec>, groups: &mut Vec<GroupSpec>| match pending.len() {
         0 => {}
         1 => groups.push(pending.pop().unwrap()),
-        _ => groups.push(GroupSpec::Any {
-            alternatives: std::mem::take(pending),
-        }),
+        _ => groups.push(GroupSpec::Any { alternatives: std::mem::take(pending) }),
     };
     for token in tokenize_query(query, keep_marks) {
         let (index, term) = match token {
@@ -1246,11 +1086,7 @@ fn slots_with<'a>(
         }
         let (o, w) = word(index);
         let (o, w, term) = if literal.contains(&index) {
-            (
-                exact_options(o),
-                None,
-                term.map(|t| literal_term(t, keep_marks)),
-            )
+            (exact_options(o), None, term.map(|t| literal_term(t, keep_marks)))
         } else {
             (o, w, term)
         };
@@ -1269,10 +1105,7 @@ fn slots_with<'a>(
             .into_iter()
             .map(as_fuzzy)
             .map(|t| match cap {
-                Some(cap) => GroupSpec::Capped {
-                    group: Box::new(group(t, o)),
-                    cap,
-                },
+                Some(cap) => GroupSpec::Capped { group: Box::new(group(t, o)), cap },
                 None => group(t, o),
             })
             .collect();
@@ -1286,9 +1119,7 @@ fn slots_with<'a>(
         for alt in unmarked {
             for t in tokenize_query(alt, keep_marks) {
                 if let QueryToken::Word { term: Some(t), .. } = t {
-                    members.push(GroupSpec::Unmarked {
-                        group: Box::new(group(t, o)),
-                    });
+                    members.push(GroupSpec::Unmarked { group: Box::new(group(t, o)) });
                 }
             }
         }
@@ -1300,23 +1131,9 @@ fn slots_with<'a>(
                 // one index term (Otzaria's to_index_term): a form of several
                 // words, or that is no plain word, is not a form
                 let mut tokens = tokenize_query(form, keep_marks).into_iter();
-                if let (
-                    Some(QueryToken::Word {
-                        term: Some(QueryTerm::Word(word)),
-                        ..
-                    }),
-                    None,
-                ) = (tokens.next(), tokens.next())
-                {
-                    let g = GroupSpec::Word {
-                        word,
-                        options: exact_options(o),
-                    };
-                    let g = if marked {
-                        g
-                    } else {
-                        GroupSpec::Unmarked { group: Box::new(g) }
-                    };
+                if let (Some(QueryToken::Word { term: Some(QueryTerm::Word(word)), .. }), None) = (tokens.next(), tokens.next()) {
+                    let g = GroupSpec::Word { word, options: exact_options(o) };
+                    let g = if marked { g } else { GroupSpec::Unmarked { group: Box::new(g) } };
                     members.push(GroupSpec::Lexical { group: Box::new(g) });
                 }
             }
@@ -1354,62 +1171,31 @@ mod tests {
         let fuzzy = |q: &str, d: u8, ignore_quotes: bool| SearchOptions {
             query: q.into(),
             ignore_quotes,
-            words: BTreeMap::from([(
-                0,
-                WordOptions {
-                    fuzzy_distance: Some(d),
-                    ..Default::default()
-                },
-            )]),
+            words: BTreeMap::from([(0, WordOptions { fuzzy_distance: Some(d), ..Default::default() })]),
             ..Default::default()
         };
-        assert!(matches!(
-            fuzzy("abcd", 3, false).to_request(false),
-            Err(Error::Unsupported(_))
-        ));
+        assert!(matches!(fuzzy("abcd", 3, false).to_request(false), Err(Error::Unsupported(_))));
         let r = fuzzy("abcd", 2, false).to_request(false).unwrap();
         assert!(matches!(&r.groups[0], GroupSpec::Fuzzy { distance: 2, .. }));
         let negative = SearchOptions {
             query: "abcd".into(),
             exclude: Some(ExcludeOptions {
                 query: "efgh".into(),
-                words: BTreeMap::from([(
-                    0,
-                    WordOptions {
-                        fuzzy_distance: Some(3),
-                        ..Default::default()
-                    },
-                )]),
+                words: BTreeMap::from([(0, WordOptions { fuzzy_distance: Some(3), ..Default::default() })]),
                 ..Default::default()
             }),
             ..Default::default()
         };
-        assert!(matches!(
-            negative.to_request(false),
-            Err(Error::Unsupported(_))
-        ));
+        assert!(matches!(negative.to_request(false), Err(Error::Unsupported(_))));
         // distance 0: no quote, one group; a quote, the twin
         let r = fuzzy("abcd", 0, false).to_request(false).unwrap();
         assert!(matches!(&r.groups[0], GroupSpec::Fuzzy { distance: 0, .. }));
         let r = fuzzy("ab\"cd", 0, false).to_request(false).unwrap();
-        let GroupSpec::Any { alternatives } = &r.groups[0] else {
-            panic!("{:?}", r.groups[0])
-        };
-        assert!(
-            matches!(&alternatives[0], GroupSpec::Fuzzy { word, distance: 0, .. } if word == "ab\"cd")
-        );
-        assert!(
-            matches!(&alternatives[1], GroupSpec::Word { word, options } if word == "abcd" && !options.exact_quotes)
-        );
+        let GroupSpec::Any { alternatives } = &r.groups[0] else { panic!("{:?}", r.groups[0]) };
+        assert!(matches!(&alternatives[0], GroupSpec::Fuzzy { word, distance: 0, .. } if word == "ab\"cd"));
+        assert!(matches!(&alternatives[1], GroupSpec::Word { word, options } if word == "abcd" && !options.exact_quotes));
         let r = fuzzy("ab\"cd", 0, true).to_request(false).unwrap();
-        assert!(matches!(
-            &r.groups[0],
-            GroupSpec::Fuzzy {
-                distance: 0,
-                ignore_quotes: true,
-                ..
-            }
-        ));
+        assert!(matches!(&r.groups[0], GroupSpec::Fuzzy { distance: 0, ignore_quotes: true, .. }));
         // a distance above 0 reaches the quote-free form with one edit
         let r = fuzzy("ab\"cd", 1, false).to_request(false).unwrap();
         assert!(matches!(&r.groups[0], GroupSpec::Fuzzy { distance: 1, .. }));
@@ -1451,41 +1237,23 @@ mod tests {
         // shin lamed vav final-mem: a haser variant exists (vav dropped)
         let word = "\u{05E9}\u{05DC}\u{05D5}\u{05DD}";
         let lower = |q: String, ktiv: bool| {
-            let o = SearchOptions {
-                query: q,
-                ktiv_male_haser: ktiv,
-                ..Default::default()
-            };
+            let o = SearchOptions { query: q, ktiv_male_haser: ktiv, ..Default::default() };
             o.to_request(false).unwrap().groups
         };
         let g = lower(format!("*{word}*"), true);
         match &g[0] {
             GroupSpec::Any { alternatives } => {
                 assert!(alternatives.len() > 1);
-                assert!(
-                    matches!(&alternatives[0], GroupSpec::Wildcard { pattern, .. } if *pattern == format!("*{word}*"))
-                );
+                assert!(matches!(&alternatives[0], GroupSpec::Wildcard { pattern, .. } if *pattern == format!("*{word}*")));
                 assert!(alternatives[1..].iter().all(|a| matches!(a, GroupSpec::Wildcard { pattern, .. } if pattern.starts_with('*') && pattern.ends_with('*'))));
             }
             other => panic!("{other:?}"),
         }
-        assert!(matches!(
-            &lower(format!("*{word}*"), false)[0],
-            GroupSpec::Wildcard { .. }
-        ));
+        assert!(matches!(&lower(format!("*{word}*"), false)[0], GroupSpec::Wildcard { .. }));
         // a `?` pattern is not a star-only core: unchanged
-        assert!(matches!(
-            &lower(format!("{word}?"), true)[0],
-            GroupSpec::Wildcard { .. }
-        ));
-        assert!(matches!(
-            &lower(format!("%{word}"), true)[0],
-            GroupSpec::Any { .. }
-        ));
-        assert!(matches!(
-            &lower(format!("%{word}"), false)[0],
-            GroupSpec::Grammar { .. }
-        ));
+        assert!(matches!(&lower(format!("{word}?"), true)[0], GroupSpec::Wildcard { .. }));
+        assert!(matches!(&lower(format!("%{word}"), true)[0], GroupSpec::Any { .. }));
+        assert!(matches!(&lower(format!("%{word}"), false)[0], GroupSpec::Grammar { .. }));
         assert_eq!(star_core("**ab*"), Some(("**", "ab", "*")));
         assert_eq!(star_core("a*b"), None);
     }
@@ -1496,18 +1264,10 @@ mod tests {
     fn exclude_proximity_defaults_to_the_positive_rule() {
         let (a, b, c) = ("\u{05D0}\u{05D1}", "\u{05D2}\u{05D3}", "\u{05D4}\u{05D5}");
         let ex = |e: ExcludeOptions, p: Option<ProximitySpec>| {
-            let o = SearchOptions {
-                query: format!("{a} {b}"),
-                proximity: p,
-                exclude: Some(e),
-                ..Default::default()
-            };
+            let o = SearchOptions { query: format!("{a} {b}"), proximity: p, exclude: Some(e), ..Default::default() };
             o.to_request(false).unwrap().exclude.unwrap().proximity
         };
-        let three = || ExcludeOptions {
-            query: format!("{a} {b} {c}"),
-            ..Default::default()
-        };
+        let three = || ExcludeOptions { query: format!("{a} {b} {c}"), ..Default::default() };
         let ordered = |g: Vec<u32>| Some(ProximitySpec::Ordered { gaps: g });
         // one distance: every negative pair
         assert_eq!(ex(three(), ordered(vec![2])), ordered(vec![2, 2]));
@@ -1519,15 +1279,9 @@ mod tests {
         // none on the positive query: anywhere in the line
         assert_eq!(ex(three(), None), None);
         // its own rule wins, and so do its own distance / order fields
-        let own = ExcludeOptions {
-            proximity: ordered(vec![0, 1]),
-            ..three()
-        };
+        let own = ExcludeOptions { proximity: ordered(vec![0, 1]), ..three() };
         assert_eq!(ex(own, ordered(vec![2])), ordered(vec![0, 1]));
-        let dist = ExcludeOptions {
-            max_word_distance: Some(4),
-            ..three()
-        };
+        let dist = ExcludeOptions { max_word_distance: Some(4), ..three() };
         assert_eq!(ex(dist, ordered(vec![2])), None);
         // per-pair custom spacing is not inherited
         let o = SearchOptions {
@@ -1536,10 +1290,7 @@ mod tests {
             exclude: Some(three()),
             ..Default::default()
         };
-        assert_eq!(
-            o.to_request(false).unwrap().exclude.unwrap().proximity,
-            None
-        );
+        assert_eq!(o.to_request(false).unwrap().exclude.unwrap().proximity, None);
         // FtsLib's distance / order fields are inherited as they are
         let o = SearchOptions {
             query: format!("{a} {b}"),
@@ -1549,34 +1300,22 @@ mod tests {
             ..Default::default()
         };
         let e = o.to_request(false).unwrap().exclude.unwrap();
-        assert_eq!(
-            (e.max_word_distance, e.require_ordered, e.proximity),
-            (Some(5), true, None)
-        );
+        assert_eq!((e.max_word_distance, e.require_ordered, e.proximity), (Some(5), true, None));
         // the base rule under a custom spacing (Otzaria's distance / any
         // order): the negative default, also for a one-word query
         let based = |query: String, p: Option<ProximitySpec>, any_order: bool| {
             let o = SearchOptions {
                 query,
                 proximity: p,
-                proximity_base: Some(ProximityBase {
-                    distance: 3,
-                    any_order,
-                }),
+                proximity_base: Some(ProximityBase { distance: 3, any_order }),
                 exclude: Some(three()),
                 ..Default::default()
             };
             o.to_request(false).unwrap().exclude.unwrap().proximity
         };
-        assert_eq!(
-            based(format!("{a} {b} {c}"), ordered(vec![0, 3]), false),
-            ordered(vec![3, 3])
-        );
+        assert_eq!(based(format!("{a} {b} {c}"), ordered(vec![0, 3]), false), ordered(vec![3, 3]));
         assert_eq!(based(a.to_string(), None, false), ordered(vec![3, 3]));
-        assert_eq!(
-            based(format!("{a} {b} {c}"), ordered(vec![0, 3]), true),
-            Some(ProximitySpec::AnyOrder { distance: 3 })
-        );
+        assert_eq!(based(format!("{a} {b} {c}"), ordered(vec![0, 3]), true), Some(ProximitySpec::AnyOrder { distance: 3 }));
     }
 
     fn word_of(g: &GroupSpec) -> (&str, WalkOptionsSpec) {
@@ -1610,29 +1349,16 @@ mod tests {
         let (w, opts) = word_of(&r.groups[0]);
         assert_eq!(w, "משה");
         assert!(opts.grammar_prefixes && opts.ignore_quotes && !opts.part_of_word);
-        let GroupSpec::Any { alternatives } = &r.groups[1] else {
-            panic!()
-        };
+        let GroupSpec::Any { alternatives } = &r.groups[1] else { panic!() };
         let (w, opts) = word_of(&alternatives[0]);
         assert_eq!(w, "תורה");
         assert!(!opts.grammar_prefixes && opts.part_of_word && opts.ignore_quotes);
         let (w, alt_opts) = word_of(&alternatives[1]);
         assert_eq!(w, "ספר");
         assert!(alt_opts.part_of_word);
-        let GroupSpec::Any { alternatives } = &r.groups[2] else {
-            panic!()
-        };
-        assert!(
-            matches!(&alternatives[0], GroupSpec::Wildcard { pattern, ignore_quotes: true } if pattern == "שלו*")
-        );
-        assert!(matches!(
-            &alternatives[1],
-            GroupSpec::Fuzzy {
-                distance: 1,
-                ignore_quotes: true,
-                ..
-            }
-        ));
+        let GroupSpec::Any { alternatives } = &r.groups[2] else { panic!() };
+        assert!(matches!(&alternatives[0], GroupSpec::Wildcard { pattern, ignore_quotes: true } if pattern == "שלו*"));
+        assert!(matches!(&alternatives[1], GroupSpec::Fuzzy { distance: 1, ignore_quotes: true, .. }));
     }
 
     #[test]
@@ -1644,9 +1370,7 @@ mod tests {
         )
         .unwrap();
         let r = o.to_request(false).unwrap();
-        let GroupSpec::Any { alternatives } = &r.groups[0] else {
-            panic!()
-        };
+        let GroupSpec::Any { alternatives } = &r.groups[0] else { panic!() };
         assert!(!word_of(&alternatives[0]).1.ktiv_male_haser);
         assert!(word_of(&r.groups[1]).1.ktiv_male_haser);
         assert_eq!(r.exclude.unwrap().groups.len(), 1);
@@ -1660,34 +1384,11 @@ mod tests {
         // split at a comma; the override of word 3 must
         // not shift onto a sub-word
         let mut words = BTreeMap::new();
-        words.insert(
-            1,
-            WordOptions {
-                part_of_word: Some(true),
-                ..Default::default()
-            },
-        );
-        words.insert(
-            3,
-            WordOptions {
-                ktiv_male_haser: Some(true),
-                ..Default::default()
-            },
-        );
-        let o = SearchOptions {
-            query: "משה אשר־שמע abc,שלום תורה".into(),
-            words,
-            ..Default::default()
-        };
+        words.insert(1, WordOptions { part_of_word: Some(true), ..Default::default() });
+        words.insert(3, WordOptions { ktiv_male_haser: Some(true), ..Default::default() });
+        let o = SearchOptions { query: "משה אשר־שמע abc,שלום תורה".into(), words, ..Default::default() };
         let r = o.to_request(false).unwrap();
-        let got: Vec<_> = r
-            .groups
-            .iter()
-            .map(|g| {
-                let (w, o) = word_of(g);
-                (w.to_string(), o.part_of_word, o.ktiv_male_haser)
-            })
-            .collect();
+        let got: Vec<_> = r.groups.iter().map(|g| { let (w, o) = word_of(g); (w.to_string(), o.part_of_word, o.ktiv_male_haser) }).collect();
         assert_eq!(
             got,
             [
@@ -1704,13 +1405,7 @@ mod tests {
     #[test]
     fn dropped_words_merge_their_gaps() {
         let prox = |q: &str, p: ProximitySpec| {
-            SearchOptions {
-                query: q.into(),
-                proximity: Some(p),
-                ..Default::default()
-            }
-            .to_request(false)
-            .map(|r| r.proximity.unwrap())
+            SearchOptions { query: q.into(), proximity: Some(p), ..Default::default() }.to_request(false).map(|r| r.proximity.unwrap())
         };
         // a no-letter word in the middle: g0 + g1
         assert_eq!(
@@ -1719,39 +1414,21 @@ mod tests {
         );
         // one-letter words and digit runs are slots of their own
         assert_eq!(
-            prox(
-                "משה ו 12 תורה",
-                ProximitySpec::Ordered {
-                    gaps: vec![2, 3, 4]
-                }
-            )
-            .unwrap(),
-            ProximitySpec::Ordered {
-                gaps: vec![2, 3, 4]
-            }
+            prox("משה ו 12 תורה", ProximitySpec::Ordered { gaps: vec![2, 3, 4] }).unwrap(),
+            ProximitySpec::Ordered { gaps: vec![2, 3, 4] }
         );
         // leading / trailing dropped words take their gap with them; a split
         // typed word is adjacent; an OR slot uses the gap after its last word
         assert_eq!(
-            prox(
-                ". משה|תורה אשר־שמע , ספר ;",
-                ProximitySpec::Ordered {
-                    gaps: vec![9, 9, 1, 4, 2, 9]
-                }
-            )
-            .unwrap(),
-            ProximitySpec::Ordered {
-                gaps: vec![1, 0, 6]
-            }
+            prox(". משה|תורה אשר־שמע , ספר ;", ProximitySpec::Ordered { gaps: vec![9, 9, 1, 4, 2, 9] }).unwrap(),
+            ProximitySpec::Ordered { gaps: vec![1, 0, 6] }
         );
         // wrong gap count (per typed word) is an error
         assert!(prox("משה , תורה", ProximitySpec::Ordered { gaps: vec![2] }).is_err());
         // any order: Otzaria's window for 3 words minus the dropped word
         assert_eq!(
             prox("משה , תורה", ProximitySpec::AnyOrder { distance: 2 }).unwrap(),
-            ProximitySpec::Window {
-                max_span: 2 * 3 - 1
-            }
+            ProximitySpec::Window { max_span: 2 * 3 - 1 }
         );
         assert_eq!(
             prox("משה תורה", ProximitySpec::AnyOrder { distance: 2 }).unwrap(),
@@ -1760,41 +1437,22 @@ mod tests {
         // a word too long to be indexed keeps its one position: g0 + 1 + g1
         let long = "\u{05D0}".repeat(64);
         assert_eq!(
-            prox(
-                &format!("\u{05DE}\u{05E9}\u{05D4} {long} \u{05EA}\u{05D5}\u{05E8}\u{05D4}"),
-                ProximitySpec::Ordered { gaps: vec![2, 3] }
-            )
-            .unwrap(),
+            prox(&format!("\u{05DE}\u{05E9}\u{05D4} {long} \u{05EA}\u{05D5}\u{05E8}\u{05D4}"), ProximitySpec::Ordered { gaps: vec![2, 3] }).unwrap(),
             ProximitySpec::Ordered { gaps: vec![6] }
         );
         // leading / trailing: its gap leaves with it
         assert_eq!(
-            prox(
-                &format!("{long} \u{05DE}\u{05E9}\u{05D4} \u{05EA}\u{05D5}\u{05E8}\u{05D4} {long}"),
-                ProximitySpec::Ordered {
-                    gaps: vec![5, 2, 7]
-                }
-            )
-            .unwrap(),
+            prox(&format!("{long} \u{05DE}\u{05E9}\u{05D4} \u{05EA}\u{05D5}\u{05E8}\u{05D4} {long}"), ProximitySpec::Ordered { gaps: vec![5, 2, 7] }).unwrap(),
             ProximitySpec::Ordered { gaps: vec![2] }
         );
         assert_eq!(
-            prox(
-                &format!("\u{05DE}\u{05E9}\u{05D4} {long} \u{05EA}\u{05D5}\u{05E8}\u{05D4}"),
-                ProximitySpec::AnyOrder { distance: 2 }
-            )
-            .unwrap(),
-            ProximitySpec::Window {
-                max_span: 2 * 3 - 1
-            }
+            prox(&format!("\u{05DE}\u{05E9}\u{05D4} {long} \u{05EA}\u{05D5}\u{05E8}\u{05D4}"), ProximitySpec::AnyOrder { distance: 2 }).unwrap(),
+            ProximitySpec::Window { max_span: 2 * 3 - 1 }
         );
         // without a proximity it stays a skipped slot (counted in word distance)
-        let r = SearchOptions {
-            query: format!("\u{05DE}\u{05E9}\u{05D4} {long} \u{05EA}\u{05D5}\u{05E8}\u{05D4}"),
-            ..Default::default()
-        }
-        .to_request(false)
-        .unwrap();
+        let r = SearchOptions { query: format!("\u{05DE}\u{05E9}\u{05D4} {long} \u{05EA}\u{05D5}\u{05E8}\u{05D4}"), ..Default::default() }
+            .to_request(false)
+            .unwrap();
         assert_eq!(r.groups.len(), 3);
         assert!(matches!(r.groups[1], GroupSpec::Unindexed { .. }));
         let r = SearchOptions {
@@ -1815,10 +1473,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(
-            o.to_request(false).unwrap().exclude.unwrap().proximity,
-            Some(ProximitySpec::Ordered { gaps: vec![1] })
-        );
+        assert_eq!(o.to_request(false).unwrap().exclude.unwrap().proximity, Some(ProximitySpec::Ordered { gaps: vec![1] }));
     }
 
     #[test]
@@ -1836,14 +1491,10 @@ mod tests {
         let (w, opts) = word_of(&ex.groups[0]);
         assert_eq!(w, "\u{05D2}\u{05D3}");
         assert!(opts.grammar_prefixes && !opts.part_of_word);
-        let GroupSpec::Any { alternatives } = &ex.groups[1] else {
-            panic!("{:?}", ex.groups[1])
-        };
+        let GroupSpec::Any { alternatives } = &ex.groups[1] else { panic!("{:?}", ex.groups[1]) };
         assert_eq!(word_of(&alternatives[0]).0, "\u{05D4}\u{05D5}\u{05D6}");
         assert_eq!(word_of(&alternatives[1]).0, "\u{05DC}\u{05DE}");
-        let GroupSpec::Any { alternatives } = &ex.groups[2] else {
-            panic!("{:?}", ex.groups[2])
-        };
+        let GroupSpec::Any { alternatives } = &ex.groups[2] else { panic!("{:?}", ex.groups[2]) };
         assert_eq!(word_of(&alternatives[0]).0, "\u{05D7}\u{05D8}");
         for a in alternatives {
             let o = word_of(a).1;
@@ -1863,32 +1514,17 @@ mod tests {
     #[test]
     fn word_match_counts_searched_slots() {
         let min = |q: &str, m: WordMatchSpec| {
-            SearchOptions {
-                query: q.into(),
-                word_match: Some(m),
-                ..Default::default()
-            }
-            .to_request(false)
-            .unwrap()
-            .min_groups
+            SearchOptions { query: q.into(), word_match: Some(m), ..Default::default() }.to_request(false).unwrap().min_groups
         };
         // a no-letter word is not a slot: most of 3 slots = 2
         assert_eq!(min("משה , תורה ספר", WordMatchSpec::MostWords), Some(2));
         assert_eq!(min("משה , תורה ספר", WordMatchSpec::AnyWord), Some(1));
         assert_eq!(min("משה , תורה ספר", WordMatchSpec::All), None);
-        assert_eq!(
-            min("משה , תורה ספר", WordMatchSpec::AtLeast { count: 3 }),
-            None
-        );
-        assert_eq!(
-            min("משה , תורה ספר", WordMatchSpec::AtLeast { count: 0 }),
-            Some(1)
-        );
+        assert_eq!(min("משה , תורה ספר", WordMatchSpec::AtLeast { count: 3 }), None);
+        assert_eq!(min("משה , תורה ספר", WordMatchSpec::AtLeast { count: 0 }), Some(1));
         // a one-letter word is a slot: most of 4 slots = 3
         assert_eq!(min("משה ו תורה ספר", WordMatchSpec::MostWords), Some(3));
-        let j: SearchOptions =
-            serde_json::from_str(r#"{"query":"א ב","word_match":{"mode":"at_least","count":2}}"#)
-                .unwrap();
+        let j: SearchOptions = serde_json::from_str(r#"{"query":"א ב","word_match":{"mode":"at_least","count":2}}"#).unwrap();
         assert_eq!(j.word_match, Some(WordMatchSpec::AtLeast { count: 2 }));
     }
 }

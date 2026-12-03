@@ -29,7 +29,10 @@ use tantivy::indexer::IndexWriterOptions;
 use tantivy::schema::{
     Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, FAST, INDEXED,
 };
-use tantivy::{doc, Index, IndexReader, IndexSettings, IndexSortByField, IndexWriter, Order, ReloadPolicy, Searcher, Term};
+use tantivy::{
+    doc, Index, IndexReader, IndexSettings, IndexSortByField, IndexWriter, Order, ReloadPolicy,
+    Searcher, Term,
+};
 
 use crate::Result;
 
@@ -153,8 +156,13 @@ fn line_schema(options: IndexOptions) -> (Schema, LineFields) {
     let indexing = TextFieldIndexing::default()
         .set_tokenizer(tokenizer)
         .set_index_option(record);
-    let text = b.add_text_field("text", TextOptions::default().set_indexing_options(indexing));
-    let marked = options.keep_marks.then(|| b.add_u64_field("marked", INDEXED));
+    let text = b.add_text_field(
+        "text",
+        TextOptions::default().set_indexing_options(indexing),
+    );
+    let marked = options
+        .keep_marks
+        .then(|| b.add_u64_field("marked", INDEXED));
     // after `text`: the older fields keep their ids in an older index
     let line_first = b.add_u64_field("line_first", FAST);
     let line_last = b.add_u64_field("line_last", FAST);
@@ -255,11 +263,13 @@ pub struct LineIndex {
     /// This instance's id in the process-wide pool of user document numbers.
     pub(crate) uid: u64,
     /// The parsed documents registry and the commit opstamp it was read at.
-    pub(crate) docs_cache: std::sync::Mutex<Option<(u64, std::sync::Arc<crate::user_docs::Registry>)>>,
+    pub(crate) docs_cache:
+        std::sync::Mutex<Option<(u64, std::sync::Arc<crate::user_docs::Registry>)>>,
     /// Each book's first and last doc in the catalog-ordered segment, built
     /// on the first book-filtered scan and kept for that segment (see
     /// `LineIndex::scope_doc_ranges`).
-    pub(crate) book_docs: std::sync::Mutex<Option<(tantivy::index::SegmentId, crate::search::BookDocs)>>,
+    pub(crate) book_docs:
+        std::sync::Mutex<Option<(tantivy::index::SegmentId, crate::search::BookDocs)>>,
 }
 
 impl Drop for LineIndex {
@@ -269,7 +279,9 @@ impl Drop for LineIndex {
         if self.fields.doc_text.is_some() {
             crate::user_docs::pool::drop_owner(self.uid);
         }
-        self.fm_repair.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.fm_repair
+            .cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         // a background merge stops at its next check (a plain merge already
         // running finishes; it publishes atomically)
         self.bg.cancel_detached();
@@ -311,7 +323,8 @@ impl LineIndex {
                 b.add_field(entry.clone());
             }
             fields.doc_text = Some(b.add_text_field("doc_text", tantivy::schema::STORED));
-            fields.doc_path = Some(b.add_facet_field("path", tantivy::schema::FacetOptions::default()));
+            fields.doc_path =
+                Some(b.add_facet_field("path", tantivy::schema::FacetOptions::default()));
             b.build()
         } else {
             schema
@@ -320,22 +333,38 @@ impl LineIndex {
         // when it is written and the merge keeps that order, so the merged
         // single segment needs no sort at search time (see
         // [`LineIndex::catalog_ordered`]). Recorded in meta.json's settings.
-        let sort_by_field = Some(IndexSortByField { field: "position".to_string(), order: Order::Asc });
-        let settings = IndexSettings { sort_by_field, ..Default::default() };
+        let sort_by_field = Some(IndexSortByField {
+            field: "position".to_string(),
+            order: Order::Asc,
+        });
+        let settings = IndexSettings {
+            sort_by_field,
+            ..Default::default()
+        };
         let index = Index::create(crate::build_memory::open(dir)?, schema, settings)?;
         hebrew_fts::register_hebrew_tokenizer(index.tokenizers());
         fs::write(
             dir.join(OPTIONS_FILE),
-            serde_json::to_string(&options).map_err(|e| crate::Error::Unsupported(e.to_string()))?,
+            serde_json::to_string(&options)
+                .map_err(|e| crate::Error::Unsupported(e.to_string()))?,
         )?;
         Self::wrap(index, fields, options, dir)
     }
 
-    fn wrap(index: Index, fields: LineFields, options: IndexOptions, dir: &Path) -> Result<LineIndex> {
+    fn wrap(
+        index: Index,
+        fields: LineFields,
+        options: IndexOptions,
+        dir: &Path,
+    ) -> Result<LineIndex> {
         let reader = SharedReader {
-            reader: index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?,
+            reader: index
+                .reader_builder()
+                .reload_policy(ReloadPolicy::Manual)
+                .try_into()?,
             pending: Default::default(),
             live: Default::default(),
+            switch: Default::default(),
             #[cfg(test)]
             test_fail_reload: Default::default(),
         };
@@ -390,7 +419,9 @@ impl LineIndex {
         fields.doc_text = schema.get_field("doc_text").ok();
         fields.doc_path = schema.get_field("path").ok();
         if fields.doc_text.is_some() && fields.doc_path.is_none() {
-            return Err(crate::Error::Unsupported("the user index has no path field (built by an older engine): rebuild it".into()));
+            return Err(crate::Error::Unsupported(
+                "the user index has no path field (built by an older engine): rebuild it".into(),
+            ));
         }
         let index = Self::wrap(index, fields, options, dir)?;
         if index.is_user_index() {
@@ -419,10 +450,20 @@ impl LineIndex {
         let mut out = vec![0u64; line_ids.len()];
         for segment in searcher.segment_readers() {
             let ids = segment.inverted_index(self.fields.line_id)?;
-            let Some(field) = self.fields.line_hash else { break };
-            let Some(hashes) = segment.fast_fields().column_opt::<u64>(searcher.schema().get_field_name(field))? else { continue };
+            let Some(field) = self.fields.line_hash else {
+                break;
+            };
+            let Some(hashes) = segment
+                .fast_fields()
+                .column_opt::<u64>(searcher.schema().get_field_name(field))?
+            else {
+                continue;
+            };
             for (i, &id) in line_ids.iter().enumerate() {
-                if let Some(mut p) = ids.read_postings(&Term::from_field_u64(self.fields.line_id, id), IndexRecordOption::Basic)? {
+                if let Some(mut p) = ids.read_postings(
+                    &Term::from_field_u64(self.fields.line_id, id),
+                    IndexRecordOption::Basic,
+                )? {
                     let mut doc = p.doc();
                     while doc != tantivy::TERMINATED {
                         if !segment.is_deleted(doc) {
@@ -449,7 +490,11 @@ impl LineIndex {
             }
         }
         let metas = self.index.load_metas()?;
-        let r = std::sync::Arc::new(crate::user_docs::split_payload(metas.payload)?.1.unwrap_or_default());
+        let r = std::sync::Arc::new(
+            crate::user_docs::split_payload(metas.payload)?
+                .1
+                .unwrap_or_default(),
+        );
         *cache = Some((generation, r.clone()));
         Ok(r)
     }
@@ -463,7 +508,9 @@ impl LineIndex {
     /// then the attached ones.
     fn docs_holders(&self) -> Vec<DocsHolder<'_>> {
         let own = self.is_user_index().then_some(DocsHolder::Own(self));
-        own.into_iter().chain(self.user_indexes().into_iter().map(DocsHolder::Attached)).collect()
+        own.into_iter()
+            .chain(self.user_indexes().into_iter().map(DocsHolder::Attached))
+            .collect()
     }
 
     /// The user documents (issue #44) of every user index of the set (this
@@ -480,9 +527,19 @@ impl LineIndex {
     /// Where each line comes from: the document path, locator and whether
     /// its text is stored, for an id of the user range of any index of the
     /// set; None for a library line or an unknown id.
-    pub fn line_sources(&self, line_ids: &[u64]) -> Result<Vec<Option<crate::user_docs::LineSource>>> {
-        let regs = self.docs_holders().iter().map(|h| h.get().registry()).collect::<Result<Vec<_>>>()?;
-        Ok(line_ids.iter().map(|&id| regs.iter().find_map(|r| r.resolve(id))).collect())
+    pub fn line_sources(
+        &self,
+        line_ids: &[u64],
+    ) -> Result<Vec<Option<crate::user_docs::LineSource>>> {
+        let regs = self
+            .docs_holders()
+            .iter()
+            .map(|h| h.get().registry())
+            .collect::<Result<Vec<_>>>()?;
+        Ok(line_ids
+            .iter()
+            .map(|&id| regs.iter().find_map(|r| r.resolve(id)))
+            .collect())
     }
 
     /// The stored texts of user lines, None for a line without one: a library
@@ -492,12 +549,17 @@ impl LineIndex {
     pub fn line_texts(&self, line_ids: &[u64]) -> Result<Vec<Option<String>>> {
         use tantivy::schema::Value;
         let holders = self.docs_holders();
-        let regs = holders.iter().map(|h| h.get().registry()).collect::<Result<Vec<_>>>()?;
+        let regs = holders
+            .iter()
+            .map(|h| h.get().registry())
+            .collect::<Result<Vec<_>>>()?;
         let searchers: Vec<_> = holders.iter().map(|h| h.get().reader.searcher()).collect();
         let mut out = Vec::with_capacity(line_ids.len());
         for &id in line_ids {
             let mut text = None;
-            let owner = regs.iter().position(|r| r.resolve(id).is_some_and(|s| s.stored));
+            let owner = regs
+                .iter()
+                .position(|r| r.resolve(id).is_some_and(|s| s.stored));
             if let Some(i) = owner {
                 let ix = holders[i].get();
                 let field = ix.fields.doc_text.expect("user index");
@@ -505,13 +567,21 @@ impl LineIndex {
                 let term = Term::from_field_u64(ix.fields.line_id, id);
                 'segments: for (ord, segment) in searcher.segment_readers().iter().enumerate() {
                     let inverted = segment.inverted_index(ix.fields.line_id)?;
-                    let Some(mut postings) = inverted.read_postings(&term, IndexRecordOption::Basic)? else { continue };
+                    let Some(mut postings) =
+                        inverted.read_postings(&term, IndexRecordOption::Basic)?
+                    else {
+                        continue;
+                    };
                     let alive = segment.alive_bitset();
                     let mut doc = tantivy::DocSet::doc(&postings);
                     while doc != tantivy::TERMINATED {
                         if alive.is_none_or(|a| a.is_alive(doc)) {
-                            let d: tantivy::TantivyDocument = searcher.doc(tantivy::DocAddress::new(ord as u32, doc))?;
-                            text = d.get_first(field).and_then(|v| v.as_str()).map(str::to_string);
+                            let d: tantivy::TantivyDocument =
+                                searcher.doc(tantivy::DocAddress::new(ord as u32, doc))?;
+                            text = d
+                                .get_first(field)
+                                .and_then(|v| v.as_str())
+                                .map(str::to_string);
                             break 'segments;
                         }
                         doc = tantivy::DocSet::advance(&mut postings);
@@ -562,10 +632,14 @@ impl LineIndex {
         }
         for u in &users {
             if !u.is_user_index() {
-                return Err(crate::Error::Unsupported("an attached index is not a user index (create_user)".into()));
+                return Err(crate::Error::Unsupported(
+                    "an attached index is not a user index (create_user)".into(),
+                ));
             }
             if std::ptr::eq(std::sync::Arc::as_ptr(u), self) {
-                return Err(crate::Error::Unsupported("an index cannot be attached to itself".into()));
+                return Err(crate::Error::Unsupported(
+                    "an index cannot be attached to itself".into(),
+                ));
             }
             if u.options != self.options {
                 return Err(crate::Error::Unsupported(format!(
@@ -600,7 +674,11 @@ impl LineIndex {
         // another LineIndex over this dir may have merged: see the last commit
         self.reader.reload()?;
         // one build at a time (a background rebuild may be running)
-        let _build = self.fm_repair.build_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _build = self
+            .fm_repair
+            .build_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         self.fm.clear();
         // the build's merge buffers are freed: hand them back to the OS before
         // the sidecar's own peak (crate::build_memory; legacy A/B: not done)
@@ -617,7 +695,9 @@ impl LineIndex {
 
     /// True when a sidecar matching the current single segment exists.
     pub fn has_fm_sidecar(&self) -> bool {
-        self.fm.get(&self.dir, &self.reader.searcher(), self.fields.text).is_some()
+        self.fm
+            .get(&self.dir, &self.reader.searcher(), self.fields.text)
+            .is_some()
     }
 
     /// Why the index has no usable sidecar although it could, or None when
@@ -640,7 +720,10 @@ impl LineIndex {
             crate::fm_sidecar::FmLookup::Missing => None,
         };
         if self.fm_repair.running() {
-            return Some(format!("rebuilding: {}", file.as_deref().unwrap_or("no sidecar")));
+            return Some(format!(
+                "rebuilding: {}",
+                file.as_deref().unwrap_or("no sidecar")
+            ));
         }
         let failed = match searcher.segment_readers() {
             [segment] => self.fm_repair.failure(segment.segment_id()),
@@ -672,9 +755,12 @@ impl LineIndex {
     /// it. An empty index (no segment) is not. Older indexes (no sort
     /// setting) are never catalog-ordered.
     pub fn catalog_ordered(&self, searcher: &Searcher) -> bool {
-        let sorted = self.index.settings().sort_by_field.as_ref().is_some_and(|s| {
-            s.field == "position" && s.order == Order::Asc
-        });
+        let sorted = self
+            .index
+            .settings()
+            .sort_by_field
+            .as_ref()
+            .is_some_and(|s| s.field == "position" && s.order == Order::Asc);
         sorted && searcher.segment_readers().len() == 1
     }
 
@@ -682,7 +768,11 @@ impl LineIndex {
     /// index is sorted by position (every segment then is); 0 otherwise
     /// (the caller filters by position anyway). Deleted docs keep their
     /// position, so the column stays sorted.
-    pub(crate) fn first_doc_after(&self, segment: &tantivy::SegmentReader, after: u64) -> Result<tantivy::DocId> {
+    pub(crate) fn first_doc_after(
+        &self,
+        segment: &tantivy::SegmentReader,
+        after: u64,
+    ) -> Result<tantivy::DocId> {
         let sorted = self
             .index
             .settings()
@@ -738,7 +828,9 @@ impl LineIndex {
     /// reload after it failed: searches still see the previous snapshot and
     /// the next search (or count) retries the reload.
     pub fn reload_pending(&self) -> bool {
-        self.reader.pending.load(std::sync::atomic::Ordering::Acquire)
+        self.reader
+            .pending
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Reloads the shared reader to the last commit on disk. Needed only
@@ -803,7 +895,8 @@ impl LineIndex {
         // one writer per index: a running background merge holds it, so it
         // stops first (a plain merge already running is waited for)
         self.bg.stop();
-        self.parts().writer_with(heap_bytes, num_threads, low_priority)
+        self.parts()
+            .writer_with(heap_bytes, num_threads, low_priority)
     }
 
     /// What a writer needs from the index, cloneable to another thread (the
@@ -857,7 +950,11 @@ impl WriterParts {
     /// and cache rules, at the calling thread's priority).
     pub(crate) fn build_fm_sidecar(&self) -> Result<bool> {
         self.reader.reload()?;
-        let _build = self.fm_repair.build_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _build = self
+            .fm_repair
+            .build_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         self.fm.clear();
         let built = crate::fm_sidecar::build(&self.reader.searcher(), self.fields.text, &self.dir);
         self.fm.clear();
@@ -929,7 +1026,8 @@ impl WriterParts {
             .build();
         let writer = self.index.writer_with_options(options)?;
         let watcher = resources::Watcher::start(writer.memory_budget(), threads);
-        let timing = BuildTiming::from_env(threads, writer.memory_budget().per_thread(), low_priority);
+        let timing =
+            BuildTiming::from_env(threads, writer.memory_budget().per_thread(), low_priority);
         let mut writer = LineWriter {
             writer,
             fields: self.fields,
@@ -950,7 +1048,9 @@ impl WriterParts {
         };
         writer.collect_garbage();
         if !legacy {
-            writer.writer.set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
+            writer
+                .writer
+                .set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
             writer.full_build = Some(FullBuild {
                 merges: Vec::new(),
                 ranges: Default::default(),
@@ -983,7 +1083,8 @@ pub struct LineWriter {
     uid: u64,
     /// Chunk keys + line hashes (per piece) and the book's text hash set for
     /// lines not added yet, by line id ([`Self::set_book_chunk_keys`]).
-    chunk_keys: std::collections::HashMap<u64, (Vec<seforim_vectors::chunker::LineColumns>, Option<u64>)>,
+    chunk_keys:
+        std::collections::HashMap<u64, (Vec<seforim_vectors::chunker::LineColumns>, Option<u64>)>,
     /// Keys were set: the commit records the recipe ([`CHUNK_KEYS_FILE`]).
     chunk_keys_set: bool,
     /// Otzaria's section rule over the lines added so far.
@@ -1045,12 +1146,19 @@ pub(crate) fn is_heading(text: &str) -> bool {
 /// The committed section key of line `line_id`, if the index holds it.
 fn committed_section_of(searcher: &Searcher, f: LineFields, line_id: u64) -> Result<Option<u64>> {
     use tantivy::DocSet;
-    let Some(field) = f.section_id else { return Ok(None) };
+    let Some(field) = f.section_id else {
+        return Ok(None);
+    };
     let name = searcher.schema().get_field_name(field).to_string();
     for segment in searcher.segment_readers() {
         let ids = segment.inverted_index(f.line_id)?;
-        let Some(sections) = segment.fast_fields().column_opt::<u64>(&name)? else { continue };
-        if let Some(mut p) = ids.read_postings(&Term::from_field_u64(f.line_id, line_id), IndexRecordOption::Basic)? {
+        let Some(sections) = segment.fast_fields().column_opt::<u64>(&name)? else {
+            continue;
+        };
+        if let Some(mut p) = ids.read_postings(
+            &Term::from_field_u64(f.line_id, line_id),
+            IndexRecordOption::Basic,
+        )? {
             let mut doc = p.doc();
             while doc != tantivy::TERMINATED {
                 if !segment.is_deleted(doc) {
@@ -1065,19 +1173,30 @@ fn committed_section_of(searcher: &Searcher, f: LineFields, line_id: u64) -> Res
 
 /// The committed section key of the line of `book` right before `position`
 /// (the last one an earlier writer fed of a book this writer resumes).
-fn committed_section_before(searcher: &Searcher, f: LineFields, book: u64, position: u64) -> Result<Option<u64>> {
-    let Some(field) = f.section_id else { return Ok(None) };
+fn committed_section_before(
+    searcher: &Searcher,
+    f: LineFields,
+    book: u64,
+    position: u64,
+) -> Result<Option<u64>> {
+    let Some(field) = f.section_id else {
+        return Ok(None);
+    };
     let name = searcher.schema().get_field_name(field).to_string();
     let mut best: Option<(u64, u64)> = None;
     for segment in searcher.segment_readers() {
         let ff = segment.fast_fields();
         let (books, positions) = (ff.u64("book_id")?, ff.u64("position")?);
-        let Some(sections) = ff.column_opt::<u64>(&name)? else { continue };
+        let Some(sections) = ff.column_opt::<u64>(&name)? else {
+            continue;
+        };
         for doc in 0..segment.max_doc() {
             if books.first(doc) != Some(book) || segment.is_deleted(doc) {
                 continue;
             }
-            let Some(p) = positions.first(doc).filter(|&p| p < position) else { continue };
+            let Some(p) = positions.first(doc).filter(|&p| p < position) else {
+                continue;
+            };
             if best.is_none_or(|(bp, _)| p > bp) {
                 if let Some(k) = sections.first(doc) {
                     best = Some((p, k));
@@ -1092,7 +1211,10 @@ fn committed_section_before(searcher: &Searcher, f: LineFields, book: u64, posit
 /// and merges as it goes itself ([`LineWriter::merge_adjacent`]).
 struct FullBuild {
     /// The merges this writer started, with their segments.
-    merges: Vec<(Vec<tantivy::index::SegmentId>, tantivy::FutureResult<Option<tantivy::SegmentMeta>>)>,
+    merges: Vec<(
+        Vec<tantivy::index::SegmentId>,
+        tantivy::FutureResult<Option<tantivy::SegmentMeta>>,
+    )>,
     /// Each committed segment's position range and docs, by segment id.
     ranges: std::collections::HashMap<tantivy::index::SegmentId, (u64, u64, u32)>,
     /// Keeps the mapping trimmer running while the build writer is open.
@@ -1179,6 +1301,10 @@ pub(crate) struct SharedReader {
     /// uncommitted lines again); the writer's commit, rollback, merge or
     /// drop turns it off.
     live: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Serializes reloads, refreshes and the end of a refreshed view, so a
+    /// search thread's reload to the last commit can't land on top of a
+    /// refresh that started after its `live` check.
+    switch: std::sync::Arc<std::sync::Mutex<()>>,
     /// TEST ONLY: makes the reload after a write fail.
     #[cfg(test)]
     pub(crate) test_fail_reload: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -1213,14 +1339,25 @@ impl SharedReader {
     /// pending instead of failing the write.
     fn after_write(&self) {
         // the writer's state is the committed one again: a refreshed view ends
+        let _switch = self.switch.lock().unwrap_or_else(|e| e.into_inner());
         self.live.store(false, std::sync::atomic::Ordering::Release);
-        let ok = self.try_reload().is_ok();
-        self.pending.store(!ok, std::sync::atomic::Ordering::Release);
+        let ok = self.reload_unlocked().is_ok();
+        self.pending
+            .store(!ok, std::sync::atomic::Ordering::Release);
     }
 
     fn try_reload(&self) -> Result<()> {
+        let _switch = self.switch.lock().unwrap_or_else(|e| e.into_inner());
+        self.reload_unlocked()
+    }
+
+    /// [`Self::try_reload`] with `switch` already held.
+    fn reload_unlocked(&self) -> Result<()> {
         #[cfg(test)]
-        if self.test_fail_reload.load(std::sync::atomic::Ordering::Acquire) {
+        if self
+            .test_fail_reload
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
             return Err(crate::Error::Unsupported("test: reload fails".into()));
         }
         // a writer's refreshed view holds more than the last commit: keep it
@@ -1238,6 +1375,7 @@ impl SharedReader {
     /// Reloads to every segment `writer` tracks, committed or not.
     fn refresh_from(&self, writer: &IndexWriter) -> Result<()> {
         use std::sync::atomic::Ordering;
+        let _switch = self.switch.lock().unwrap_or_else(|e| e.into_inner());
         // on BEFORE the reload: a search thread's reload in between is then
         // skipped instead of putting the committed snapshot over this view
         let was = self.live.swap(true, Ordering::AcqRel);
@@ -1257,7 +1395,11 @@ fn committed_searcher(reader: &SharedReader, writer: &IndexWriter) -> Result<Sea
     if !reader.is_live() {
         return Ok(reader.searcher());
     }
-    let committed: IndexReader = writer.index().reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
+    let committed: IndexReader = writer
+        .index()
+        .reader_builder()
+        .reload_policy(ReloadPolicy::Manual)
+        .try_into()?;
     Ok(committed.searcher())
 }
 
@@ -1266,12 +1408,14 @@ impl LineWriter {
     /// segments (tantivy's default policy may merge them at any moment).
     #[cfg(test)]
     pub(crate) fn no_merges(&mut self) {
-        self.writer.set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
+        self.writer
+            .set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
     }
 
     /// Queues a line. Not visible until `commit`.
     pub fn add(&mut self, line: &LineDoc) -> Result<()> {
-        if crate::user_docs::is_user_id(line.line_id) || crate::user_docs::is_user_id(line.book_id) {
+        if crate::user_docs::is_user_id(line.line_id) || crate::user_docs::is_user_id(line.book_id)
+        {
             return Err(crate::Error::Unsupported(format!(
                 "line {} / book {}: ids from 2^62 to 2^63 are the user indexes' (put_document)",
                 line.line_id, line.book_id
@@ -1292,7 +1436,12 @@ impl LineWriter {
             // a footnote line: its anchor line's section
             match t.current.get(&anchor).or_else(|| t.previous.get(&anchor)) {
                 Some(&k) => k,
-                None => committed_section_of(&committed_searcher(&self.reader, &self.writer)?, self.fields, anchor)?.unwrap_or(line.line_id),
+                None => committed_section_of(
+                    &committed_searcher(&self.reader, &self.writer)?,
+                    self.fields,
+                    anchor,
+                )?
+                .unwrap_or(line.line_id),
             }
         } else if is_heading(&line.text) {
             line.line_id
@@ -1302,10 +1451,13 @@ impl LineWriter {
                 // a book's first line in this writer: it opens the book's first
                 // section, unless this writer resumes a book an earlier writer
                 // left half fed (then: the committed line before it in the book)
-                _ if !t.started && !t.deleted.contains(&line.book_id) => {
-                    committed_section_before(&committed_searcher(&self.reader, &self.writer)?, self.fields, line.book_id, line.position)?
-                        .unwrap_or(line.line_id)
-                }
+                _ if !t.started && !t.deleted.contains(&line.book_id) => committed_section_before(
+                    &committed_searcher(&self.reader, &self.writer)?,
+                    self.fields,
+                    line.book_id,
+                    line.position,
+                )?
+                .unwrap_or(line.line_id),
                 _ => line.line_id,
             }
         };
@@ -1324,7 +1476,14 @@ impl LineWriter {
 
     /// The tantivy document of a line (pure: `given` = its chunk keys taken
     /// from `LineWriter::chunk_keys`).
-    fn build_document(f: LineFields, line: &LineDoc, section: u64, given: Option<ChunkKeys>, stored: Option<&str>, path: Option<&tantivy::schema::Facet>) -> tantivy::TantivyDocument {
+    fn build_document(
+        f: LineFields,
+        line: &LineDoc,
+        section: u64,
+        given: Option<ChunkKeys>,
+        stored: Option<&str>,
+        path: Option<&tantivy::schema::Facet>,
+    ) -> tantivy::TantivyDocument {
         let mut document = doc!(
             f.line_id => line.line_id,
             f.position => line.position,
@@ -1392,7 +1551,13 @@ impl LineWriter {
         document
     }
 
-    fn add_doc(&mut self, line: &LineDoc, section: u64, stored: Option<&str>, path: Option<&tantivy::schema::Facet>) -> Result<()> {
+    fn add_doc(
+        &mut self,
+        line: &LineDoc,
+        section: u64,
+        stored: Option<&str>,
+        path: Option<&tantivy::schema::Facet>,
+    ) -> Result<()> {
         let given = self.chunk_keys.remove(&line.line_id);
         let started = self.timing.as_ref().map(|_| std::time::Instant::now());
         let document = Self::build_document(self.fields, line, section, given, stored, path);
@@ -1415,7 +1580,8 @@ impl LineWriter {
     fn docs_mut(&mut self) -> Result<&mut crate::user_docs::Registry> {
         if self.fields.doc_text.is_none() {
             return Err(crate::Error::Unsupported(
-                "documents go into a user index (LineIndex::create_user), never into the library".into(),
+                "documents go into a user index (LineIndex::create_user), never into the library"
+                    .into(),
             ));
         }
         if self.docs.is_none() {
@@ -1426,7 +1592,12 @@ impl LineWriter {
     }
 
     /// [`Self::put_document_opts`] with the line texts stored.
-    pub fn put_document(&mut self, key: &str, stamp: &str, lines: &[crate::user_docs::DocLine]) -> Result<u64> {
+    pub fn put_document(
+        &mut self,
+        key: &str,
+        stamp: &str,
+        lines: &[crate::user_docs::DocLine],
+    ) -> Result<u64> {
         self.put_document_opts(key, stamp, lines, true)
     }
 
@@ -1439,11 +1610,23 @@ impl LineWriter {
     /// seforim.db). Returns the document's book id (kept when it replaces).
     /// Visible after `commit`, which writes the registry atomically with
     /// the lines. User index only.
-    pub fn put_document_opts(&mut self, key: &str, stamp: &str, lines: &[crate::user_docs::DocLine], store_text: bool) -> Result<u64> {
+    pub fn put_document_opts(
+        &mut self,
+        key: &str,
+        stamp: &str,
+        lines: &[crate::user_docs::DocLine],
+        store_text: bool,
+    ) -> Result<u64> {
         use crate::user_docs::{line_id, normalize_path, path_facet, USER_ID_BASE};
         let path = normalize_path(key);
         let uid = self.uid;
-        let (no, old) = self.docs_mut()?.put(&path, stamp, lines, store_text, &crate::user_docs::pool::taken)?;
+        let (no, old) = self.docs_mut()?.put(
+            &path,
+            stamp,
+            lines,
+            store_text,
+            &crate::user_docs::pool::taken,
+        )?;
         let book = USER_ID_BASE + no;
         if let Some(old) = old {
             self.delete_book(USER_ID_BASE + old)?;
@@ -1467,7 +1650,12 @@ impl LineWriter {
                 section_of: None,
                 no_cross: l.no_cross,
             };
-            self.add_doc(&doc, section.0, store_text.then_some(l.text.as_str()), Some(&facet))?;
+            self.add_doc(
+                &doc,
+                section.0,
+                store_text.then_some(l.text.as_str()),
+                Some(&facet),
+            )?;
         }
         Ok(book)
     }
@@ -1494,9 +1682,16 @@ impl LineWriter {
     /// rows: the book's lines as Otzaria indexes them (a row holding a newline
     /// is several), each keyed by the production recipe. Call before the
     /// book's lines are added; each line takes its row's values.
-    pub fn set_book_chunk_keys(&mut self, row_line_ids: &[u64], rows: &[&[u8]], notes: &[seforim_vectors::chunker::BookNote]) -> Result<()> {
+    pub fn set_book_chunk_keys(
+        &mut self,
+        row_line_ids: &[u64],
+        rows: &[&[u8]],
+        notes: &[seforim_vectors::chunker::BookNote],
+    ) -> Result<()> {
         if self.fields.chunk_key.is_none() {
-            return Err(crate::Error::Unsupported("the index has no chunk_key column: rebuild it".into()));
+            return Err(crate::Error::Unsupported(
+                "the index has no chunk_key column: rebuild it".into(),
+            ));
         }
         if row_line_ids.len() != rows.len() {
             return Err(crate::Error::Unsupported("one line id per row".into()));
@@ -1504,10 +1699,21 @@ impl LineWriter {
         let values = seforim_vectors::chunker::book_line_columns(rows, notes);
         let note_rows: Vec<hebrew_fts::otzaria::BookNoteRow> = notes
             .iter()
-            .map(|n| hebrew_fts::otzaria::BookNoteRow { line_index: n.line_index, char_pos: n.char_pos, has_marker: n.has_marker, body: n.body.clone() })
+            .map(|n| hebrew_fts::otzaria::BookNoteRow {
+                line_index: n.line_index,
+                char_pos: n.char_pos,
+                has_marker: n.has_marker,
+                body: n.body.clone(),
+            })
             .collect();
-        let text_hash = hebrew_fts::otzaria::book_content_fingerprint(rows.iter().copied(), &note_rows);
-        self.chunk_keys.extend(row_line_ids.iter().copied().zip(values.into_iter().map(|v| (v, text_hash))));
+        let text_hash =
+            hebrew_fts::otzaria::book_content_fingerprint(rows.iter().copied(), &note_rows);
+        self.chunk_keys.extend(
+            row_line_ids
+                .iter()
+                .copied()
+                .zip(values.into_iter().map(|v| (v, text_hash))),
+        );
         self.chunk_keys_set = true;
         Ok(())
     }
@@ -1515,7 +1721,20 @@ impl LineWriter {
     /// TEST ONLY: a line's column values as given (a test set's synthetic keys).
     #[cfg(test)]
     pub(crate) fn test_chunk_keys(&mut self, line_id: u64, values: Vec<u64>) {
-        self.chunk_keys.insert(line_id, (values.into_iter().map(|v| seforim_vectors::chunker::LineColumns { chunk_key: v, line_hash: 0, line_check: 0 }).collect(), None));
+        self.chunk_keys.insert(
+            line_id,
+            (
+                values
+                    .into_iter()
+                    .map(|v| seforim_vectors::chunker::LineColumns {
+                        chunk_key: v,
+                        line_hash: 0,
+                        line_check: 0,
+                    })
+                    .collect(),
+                None,
+            ),
+        );
         self.chunk_keys_set = true;
     }
 
@@ -1535,7 +1754,8 @@ impl LineWriter {
         use std::ops::Bound;
         self.sections.deleted.insert(book_id);
         let term = Term::from_field_u64(self.fields.book_id, book_id);
-        let query = tantivy::query::RangeQuery::new(Bound::Included(term.clone()), Bound::Included(term));
+        let query =
+            tantivy::query::RangeQuery::new(Bound::Included(term.clone()), Bound::Included(term));
         self.writer.delete_query(Box::new(query))?;
         Ok(())
     }
@@ -1600,7 +1820,10 @@ impl LineWriter {
         self.chunk_keys.clear();
         if self.chunk_keys_set {
             let identity = seforim_vectors::chunker::ChunkerConfig::production().identity();
-            fs::write(self.dir.join(CHUNK_KEYS_FILE), format!("{{\"identity\":{identity}}}"))?;
+            fs::write(
+                self.dir.join(CHUNK_KEYS_FILE),
+                format!("{{\"identity\":{identity}}}"),
+            )?;
         }
         // committed: the next document call reloads the registry
         self.docs = None;
@@ -1608,7 +1831,11 @@ impl LineWriter {
         self.collect_garbage();
         if let Some(started) = started {
             let took = started.elapsed();
-            let segments = self.writer.index().searchable_segment_ids().map_or(0, |ids| ids.len());
+            let segments = self
+                .writer
+                .index()
+                .searchable_segment_ids()
+                .map_or(0, |ids| ids.len());
             let budget = self.writer.memory_budget().per_thread();
             if let Some(t) = self.timing.as_mut() {
                 t.commits += 1;
@@ -1638,15 +1865,25 @@ impl LineWriter {
     /// final merge then joins the few that remain (buildexp run 46266702608,
     /// Windows: 8 segments into it, 0.98 min, vs 762 and 8.58 min before).
     fn merge_adjacent(&mut self) -> Result<()> {
-        let committed: std::collections::HashSet<tantivy::index::SegmentId> =
-            self.writer.index().searchable_segment_ids()?.into_iter().collect();
+        let committed: std::collections::HashSet<tantivy::index::SegmentId> = self
+            .writer
+            .index()
+            .searchable_segment_ids()?
+            .into_iter()
+            .collect();
         let index = self.writer.index().clone();
-        let Some(fb) = self.full_build.as_mut() else { return Ok(()) };
+        let Some(fb) = self.full_build.as_mut() else {
+            return Ok(());
+        };
         // merges that landed (one that failed keeps its segments: still busy)
-        fb.merges.retain(|(ids, _)| ids.iter().any(|id| committed.contains(id)));
+        fb.merges
+            .retain(|(ids, _)| ids.iter().any(|id| committed.contains(id)));
         fb.ranges.retain(|id, _| committed.contains(id));
-        let busy: std::collections::HashSet<tantivy::index::SegmentId> =
-            fb.merges.iter().flat_map(|(ids, _)| ids.iter().copied()).collect();
+        let busy: std::collections::HashSet<tantivy::index::SegmentId> = fb
+            .merges
+            .iter()
+            .flat_map(|(ids, _)| ids.iter().copied())
+            .collect();
         let mut segments = Vec::new();
         for segment in index.searchable_segments()? {
             let id = segment.id();
@@ -1667,7 +1904,9 @@ impl LineWriter {
         let mut i = 0;
         while i + 4 <= segments.len() {
             let run = &segments[i..i + 4];
-            let mergeable = run.iter().all(|s| !busy.contains(&s.3) && level(s.2) == level(run[0].2))
+            let mergeable = run
+                .iter()
+                .all(|s| !busy.contains(&s.3) && level(s.2) == level(run[0].2))
                 && run.windows(2).all(|w| w[0].1 < w[1].0);
             if mergeable {
                 let ids: Vec<_> = run.iter().map(|s| s.3).collect();
@@ -1715,7 +1954,12 @@ impl LineWriter {
         if self.docs.take().is_some() {
             // the pool follows the committed registry again
             if let Ok(meta) = self.writer.index().load_metas() {
-                crate::user_docs::pool::sync(self.uid, &crate::user_docs::split_payload(meta.payload)?.1.unwrap_or_default());
+                crate::user_docs::pool::sync(
+                    self.uid,
+                    &crate::user_docs::split_payload(meta.payload)?
+                        .1
+                        .unwrap_or_default(),
+                );
             }
         }
         self.sections = SectionTracker::default();
@@ -1739,7 +1983,14 @@ impl LineWriter {
     /// next write or writer open), and delete the sidecars of dead segments.
     /// Best effort: it never fails the write.
     fn collect_garbage(&mut self) {
-        let live: Vec<_> = self.reader.reader.searcher().segment_readers().iter().map(|s| s.segment_id()).collect();
+        let live: Vec<_> = self
+            .reader
+            .reader
+            .searcher()
+            .segment_readers()
+            .iter()
+            .map(|s| s.segment_id())
+            .collect();
         self.fm.forget_unless(&live);
         let _ = self.writer.garbage_collect_files().wait();
         // sidecars: keep the current snapshot's and every committed segment's
@@ -1785,7 +2036,9 @@ impl LineWriter {
     ) -> Result<u64> {
         if self.fields.doc_text.is_some() {
             // a user index's positions ARE its line ids (issue #44)
-            return Err(crate::Error::Unsupported("a user index keeps its document order: it is never re-sorted".into()));
+            return Err(crate::Error::Unsupported(
+                "a user index keeps its document order: it is never re-sorted".into(),
+            ));
         }
         use crate::resort::ResortStage;
         let report = |stage: ResortStage, done: u64, total: u64| {
@@ -1796,7 +2049,8 @@ impl LineWriter {
         crate::search::CancelToken::check(cancel.as_ref())?;
         let payload = crate::user_docs::split_payload(self.writer.index().load_metas()?.payload)?.0;
         self.commit(payload.as_deref())?;
-        self.writer.set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
+        self.writer
+            .set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
         let flag = cancel.clone().unwrap_or_default();
         let book_order: std::sync::Arc<Vec<u64>> = std::sync::Arc::new(book_order.to_vec());
         let plan_error: std::sync::Arc<std::sync::Mutex<Option<String>>> = Default::default();
@@ -1816,7 +2070,8 @@ impl LineWriter {
             });
             let mut control = tantivy::indexer::ReorderControl::new().with_cancel_flag(flag.flag());
             if let Some(p) = progress.clone() {
-                control = control.on_progress(move |stage, done, total| p(stage.into(), done, total));
+                control =
+                    control.on_progress(move |stage, done, total| p(stage.into(), done, total));
             }
             match self.writer.merge_reordered(&ids, plan, control).wait() {
                 Ok(meta) => break meta.map_or(0, |m| m.num_docs() as u64),
@@ -1827,15 +2082,24 @@ impl LineWriter {
                 }
                 // the host's order is not usable (the plan said why), or the
                 // plan broke tantivy's checks: no retry
-                Err(e) if plan_error.lock().unwrap_or_else(|p| p.into_inner()).is_some()
-                    || e.to_string().contains("reorder plan") =>
+                Err(e)
+                    if plan_error
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .is_some()
+                        || e.to_string().contains("reorder plan") =>
                 {
                     let m = plan_error.lock().unwrap_or_else(|p| p.into_inner()).take();
-                    return Err(crate::Error::Unsupported(m.unwrap_or_else(|| e.to_string())));
+                    return Err(crate::Error::Unsupported(
+                        m.unwrap_or_else(|| e.to_string()),
+                    ));
                 }
                 // a background merge that was already running finished first
                 // (its segments are gone): let it land, retry on the new list
-                Err(e) if attempt < 20 && e.to_string().contains("not all uncommitted or committed") => {
+                Err(e)
+                    if attempt < 20
+                        && e.to_string().contains("not all uncommitted or committed") =>
+                {
                     attempt += 1;
                     std::thread::sleep(std::time::Duration::from_millis(500));
                 }
@@ -1967,7 +2231,10 @@ impl LineWriter {
         reader.after_write();
         waited?;
         if let Some(started) = merge_started {
-            eprintln!("engine timing: final merge (wait included) {:.0} ms", started.elapsed().as_secs_f64() * 1e3);
+            eprintln!(
+                "engine timing: final merge (wait included) {:.0} ms",
+                started.elapsed().as_secs_f64() * 1e3
+            );
             Self::report_segments(&index, &self.dir, "after the final merge");
         }
         Ok(())
@@ -1976,7 +2243,9 @@ impl LineWriter {
     /// `SEFORIM_ENGINE_TIMING`: the committed segments (count, docs, deleted
     /// docs, the largest ones) and the index files by kind.
     fn report_segments(index: &Index, dir: &Path, when: &str) {
-        let Ok(metas) = index.searchable_segment_metas() else { return };
+        let Ok(metas) = index.searchable_segment_metas() else {
+            return;
+        };
         let docs: u64 = metas.iter().map(|m| u64::from(m.max_doc())).sum();
         let deleted: u64 = metas.iter().map(|m| u64::from(m.num_deleted_docs())).sum();
         let mut sizes: Vec<u32> = metas.iter().map(|m| m.max_doc()).collect();
@@ -1985,11 +2254,17 @@ impl LineWriter {
         let mut by_ext: std::collections::BTreeMap<String, u64> = Default::default();
         if let Ok(entries) = fs::read_dir(dir) {
             for e in entries.flatten() {
-                let ext = e.path().extension().map_or(String::new(), |x| x.to_string_lossy().into_owned());
+                let ext = e
+                    .path()
+                    .extension()
+                    .map_or(String::new(), |x| x.to_string_lossy().into_owned());
                 *by_ext.entry(ext).or_default() += e.metadata().map_or(0, |m| m.len());
             }
         }
-        let files: Vec<String> = by_ext.iter().map(|(k, v)| format!(".{k} {:.1} MB", *v as f64 / 1e6)).collect();
+        let files: Vec<String> = by_ext
+            .iter()
+            .map(|(k, v)| format!(".{k} {:.1} MB", *v as f64 / 1e6))
+            .collect();
         // segments whose position range overlaps the next one's (0 = disjoint: stacked merges)
         let mut ranges: Vec<(u64, u64)> = index
             .searchable_segments()
@@ -2017,11 +2292,16 @@ impl LineWriter {
 struct MergeEverything;
 
 impl tantivy::merge_policy::MergePolicy for MergeEverything {
-    fn compute_merge_candidates(&self, segments: &[tantivy::SegmentMeta]) -> Vec<tantivy::merge_policy::MergeCandidate> {
+    fn compute_merge_candidates(
+        &self,
+        segments: &[tantivy::SegmentMeta],
+    ) -> Vec<tantivy::merge_policy::MergeCandidate> {
         if segments.len() < 2 {
             return Vec::new();
         }
-        vec![tantivy::merge_policy::MergeCandidate(segments.iter().map(|s| s.id()).collect())]
+        vec![tantivy::merge_policy::MergeCandidate(
+            segments.iter().map(|s| s.id()).collect(),
+        )]
     }
 }
 
@@ -2032,10 +2312,14 @@ impl tantivy::merge_policy::MergePolicy for MergeEverything {
 fn read_options(dir: &Path) -> Result<IndexOptions> {
     let path = dir.join(OPTIONS_FILE);
     let text = fs::read_to_string(&path).map_err(|e| {
-        crate::Error::Unsupported(format!("cannot read the index options {}: {e}", path.display()))
+        crate::Error::Unsupported(format!(
+            "cannot read the index options {}: {e}",
+            path.display()
+        ))
     })?;
-    serde_json::from_str(&text)
-        .map_err(|e| crate::Error::Unsupported(format!("malformed index options {}: {e}", path.display())))
+    serde_json::from_str(&text).map_err(|e| {
+        crate::Error::Unsupported(format!("malformed index options {}: {e}", path.display()))
+    })
 }
 
 /// The user index a call reads: the index itself or its attached one.
@@ -2056,15 +2340,28 @@ impl DocsHolder<'_> {
 /// The index's schema must be the one its recorded options build: same
 /// `text` tokenizer and record option, and every field the options imply.
 fn check_schema(schema: &Schema, options: IndexOptions) -> Result<()> {
-    let bad = |what: String| Err(crate::Error::Unsupported(format!("index schema does not match its options {options:?}: {what}")));
-    let Ok(text) = schema.get_field("text") else { return bad("no text field".into()) };
-    let tantivy::schema::FieldType::Str(text_options) = schema.get_field_entry(text).field_type() else {
+    let bad = |what: String| {
+        Err(crate::Error::Unsupported(format!(
+            "index schema does not match its options {options:?}: {what}"
+        )))
+    };
+    let Ok(text) = schema.get_field("text") else {
+        return bad("no text field".into());
+    };
+    let tantivy::schema::FieldType::Str(text_options) = schema.get_field_entry(text).field_type()
+    else {
         return bad("text is not a text field".into());
     };
-    let Some(indexing) = text_options.get_indexing_options() else { return bad("text is not indexed".into()) };
+    let Some(indexing) = text_options.get_indexing_options() else {
+        return bad("text is not indexed".into());
+    };
     let (expected, _) = line_schema(options);
-    let want = expected.get_field_entry(expected.get_field("text").expect("text")).field_type();
-    let tantivy::schema::FieldType::Str(want) = want else { unreachable!() };
+    let want = expected
+        .get_field_entry(expected.get_field("text").expect("text"))
+        .field_type();
+    let tantivy::schema::FieldType::Str(want) = want else {
+        unreachable!()
+    };
     let want = want.get_indexing_options().expect("indexed");
     if indexing.tokenizer() != want.tokenizer() {
         return bad(format!("tokenizer {}", indexing.tokenizer()));
@@ -2096,7 +2393,10 @@ mod tests {
     }
 
     fn hits(index: &LineIndex, q: &str) -> usize {
-        let o = crate::SearchOptions { query: q.into(), ..Default::default() };
+        let o = crate::SearchOptions {
+            query: q.into(),
+            ..Default::default()
+        };
         index.search_options(&o).unwrap().hits.len()
     }
 
@@ -2119,7 +2419,10 @@ mod tests {
         for second in [index.writer(50_000_000, 1), other.writer(50_000_000, 1)] {
             let error = second.err().expect("second writer must fail");
             assert!(
-                matches!(&error, crate::Error::Tantivy(tantivy::TantivyError::LockFailure(_, _))),
+                matches!(
+                    &error,
+                    crate::Error::Tantivy(tantivy::TantivyError::LockFailure(_, _))
+                ),
                 "{error}"
             );
             assert!(error.to_string().contains("LockBusy"), "{error}");
@@ -2141,10 +2444,16 @@ mod tests {
     fn search_on_an_empty_index_returns_no_hits() {
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let options = IndexOptions { positions, ..IndexOptions::default() };
+            let options = IndexOptions {
+                positions,
+                ..IndexOptions::default()
+            };
             let index = LineIndex::create(dir.path(), options).unwrap();
             assert_eq!(hits(&index, "alpha"), 0, "positions={positions}");
-            let o = crate::SearchOptions { query: "alpha".into(), ..Default::default() };
+            let o = crate::SearchOptions {
+                query: "alpha".into(),
+                ..Default::default()
+            };
             let mut streamed = index.search_options_streaming(&o, None).unwrap();
             assert!(streamed.pull(usize::MAX, None).unwrap());
             assert!(streamed.hits.is_empty(), "positions={positions}");
@@ -2165,7 +2474,12 @@ mod tests {
         assert_eq!(index.num_lines().unwrap(), 1);
         assert_eq!(index.reader.searcher().generation().generation_id(), g);
         // a search started before a commit keeps its snapshot
-        let before = index.search_options(&crate::SearchOptions { query: "alpha".into(), ..Default::default() }).unwrap();
+        let before = index
+            .search_options(&crate::SearchOptions {
+                query: "alpha".into(),
+                ..Default::default()
+            })
+            .unwrap();
         let snapshot = index.reader.searcher();
         w.add(&doc(2, "alpha gamma")).unwrap();
         w.commit(None).unwrap();
@@ -2219,7 +2533,9 @@ mod tests {
     fn merge_deletes_the_old_segment_files() {
         let dir = tempfile::tempdir().unwrap();
         let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
-        let text: String = (0..400).map(|i| format!("word{i} alpha{} ", i % 37)).collect();
+        let text: String = (0..400)
+            .map(|i| format!("word{i} alpha{} ", i % 37))
+            .collect();
         // one merged segment with its sidecar, mapped by a search
         let mut w = index.writer(50_000_000, 1).unwrap();
         for i in 0..300 {
@@ -2247,7 +2563,9 @@ mod tests {
         // a held snapshot keeps working: its files are kept while it is
         // live (tantivy's inventory), or, once deleted, stay readable
         // through their open mappings (deleted while mapped on every OS)
-        let count = held.search(&tantivy::query::AllQuery, &tantivy::collector::Count).unwrap();
+        let count = held
+            .search(&tantivy::query::AllQuery, &tantivy::collector::Count)
+            .unwrap();
         assert_eq!(count, 400);
         assert!(ids.contains(&new));
         drop(held);
@@ -2255,8 +2573,15 @@ mod tests {
         drop(index.writer(50_000_000, 1).unwrap());
         assert!(index.build_fm_sidecar().unwrap());
         let (after, ids) = dir_state(dir.path());
-        assert!(!ids.contains(&old), "the old segment and its sidecar are gone");
-        assert_eq!(ids, [new.clone()].into_iter().collect(), "only the merged segment remains");
+        assert!(
+            !ids.contains(&old),
+            "the old segment and its sidecar are gone"
+        );
+        assert_eq!(
+            ids,
+            [new.clone()].into_iter().collect(),
+            "only the merged segment remains"
+        );
         eprintln!("issue #29 fixture: before merge {before} B, after merge {peak} B, after cleanup {after} B");
         // without a held search the merge itself cleans up
         let mut w = index.writer(50_000_000, 1).unwrap();
@@ -2265,7 +2590,11 @@ mod tests {
         w.merge_all().unwrap();
         let (_, ids) = dir_state(dir.path());
         let newest = uuid(index.reader.searcher().segment_readers()[0].segment_id());
-        assert_eq!(ids, [newest].into_iter().collect(), "merge_all deletes the merged-away files and sidecar");
+        assert_eq!(
+            ids,
+            [newest].into_iter().collect(),
+            "merge_all deletes the merged-away files and sidecar"
+        );
         // and a reopen sees a clean index
         drop(index);
         let index = LineIndex::open(dir.path()).unwrap();
@@ -2294,7 +2623,10 @@ mod tests {
         w.add(&doc(3, "alpha")).unwrap();
         w.rollback().unwrap(); // the rollback path follows the same rule
         assert!(index.reload_pending());
-        index.reader.test_fail_reload.store(false, Ordering::Release);
+        index
+            .reader
+            .test_fail_reload
+            .store(false, Ordering::Release);
         assert_eq!(hits(&index, "alpha"), 2); // retried and caught up
         assert!(!index.reload_pending());
         assert_eq!(index.num_lines().unwrap(), 2);
@@ -2588,7 +2920,11 @@ mod tests {
         w.refresh().unwrap();
         let first = index.order_stamp().unwrap();
         assert_ne!(first, committed);
-        assert_eq!(index.order_stamp().unwrap(), first, "stable while the view stays");
+        assert_eq!(
+            index.order_stamp().unwrap(),
+            first,
+            "stable while the view stays"
+        );
         w.add(&doc(3, "alpha")).unwrap();
         w.refresh().unwrap();
         let second = index.order_stamp().unwrap();

@@ -14,50 +14,52 @@
 pub mod background_merge;
 pub mod base64;
 pub mod build_memory;
+pub(crate) mod cross_line;
 pub mod experiments;
+#[cfg(test)]
+mod fm_equivalence_tests;
 pub mod fm_expand;
 pub mod fm_index;
 pub mod fm_sidecar;
-#[cfg(test)]
-mod fm_equivalence_tests;
-#[cfg(test)]
-mod substring_tests;
 pub mod index;
 pub mod line_search;
 pub mod options;
 pub mod pools;
+pub(crate) mod positioned;
 pub mod relevance;
 pub mod resort;
 pub mod resources;
-pub(crate) mod section_scope;
-pub(crate) mod cross_line;
-pub(crate) mod positioned;
-pub(crate) mod stream;
 pub mod search;
+pub(crate) mod section_scope;
 pub mod semantic;
 pub(crate) mod semantic_moves;
 pub mod semantic_resolver;
+pub(crate) mod stream;
+#[cfg(test)]
+mod substring_tests;
 pub mod user_docs;
 
 pub use fm_index::FmIndex;
+pub use fm_sidecar::NOTICE_FM_SIDECAR_UNUSABLE;
+/// Otzaria's user-regex kind of a query (see `hebrew_fts::user_regex::classify`).
+pub use hebrew_fts::user_regex::classify as user_regex_kind;
 /// Otzaria's `keep_second_of_paired_readings` (its query sanitizer): every
 /// paired reading `(X) [Y]` becomes ` Y `. The query parser runs it; hosts
 /// that number the query's words themselves run it first.
 pub use hebrew_fts::word_rule::keep_second_of_paired_readings as reduce_paired_readings;
-/// Otzaria's user-regex kind of a query (see `hebrew_fts::user_regex::classify`).
-pub use hebrew_fts::user_regex::classify as user_regex_kind;
-pub use user_docs::{DocInfo, DocLine, LineSource, Sources, USER_ID_BASE};
 pub use index::{IndexOptions, LineDoc, LineIndex, LineWriter, LINE_FLAG_NO_CROSS};
 pub use line_search::LineRegexStatus;
-pub use options::{ExcludeOptions, PhraseOptions, ProximityBase, SearchOptions, WordMatchSpec, WordOptions};
-pub use fm_sidecar::NOTICE_FM_SIDECAR_UNUSABLE;
-pub use resort::{ResortProgressFn, ResortStage};
-pub use relevance::{ResultsOrder, NOTICE_RELEVANCE_NEEDS_POSITIONS};
-pub use search::{
-    CancelToken, ExcludeSpec, GroupSpec, HitCounts, PlacedHit, ProximitySpec, SearchInfo,
-    SearchRequest, SearchResult, Snippet, SnippetSession, HitLines, KtivRulesSpec, TypoModeSpec, WalkOptionsSpec, WordWindow,
-    SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_TRAILING_ELLIPSIS,
+pub use options::{
+    ExcludeOptions, PhraseOptions, ProximityBase, SearchOptions, WordMatchSpec, WordOptions,
 };
+pub use relevance::{ResultsOrder, NOTICE_RELEVANCE_NEEDS_POSITIONS};
+pub use resort::{ResortProgressFn, ResortStage};
+pub use search::{
+    CancelToken, ExcludeSpec, GroupSpec, HitCounts, HitLines, KtivRulesSpec, PlacedHit,
+    ProximitySpec, SearchInfo, SearchRequest, SearchResult, Snippet, SnippetSession, TypoModeSpec,
+    WalkOptionsSpec, WordWindow, SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_TRAILING_ELLIPSIS,
+};
+pub use user_docs::{DocInfo, DocLine, LineSource, Sources, USER_ID_BASE};
 
 /// Engine errors.
 #[derive(Debug)]
@@ -161,7 +163,10 @@ mod tests {
                 line(6, 1, 1, "תורה צוה לנו משה"),
             ],
         );
-        assert_eq!(index.committed_payload().unwrap().as_deref(), Some("watermark=3"));
+        assert_eq!(
+            index.committed_payload().unwrap().as_deref(),
+            Some("watermark=3")
+        );
 
         let mut result = index
             .search(&SearchRequest {
@@ -177,13 +182,20 @@ mod tests {
         let s = result.session.locate(text).unwrap();
         assert_eq!(s.marks.len(), 3);
         let u16s: Vec<u16> = text.encode_utf16().collect();
-        let (st, len, term) = (s.marks[0] as usize, s.marks[1] as usize, s.marks[2] as usize);
+        let (st, len, term) = (
+            s.marks[0] as usize,
+            s.marks[1] as usize,
+            s.marks[2] as usize,
+        );
         assert_eq!(String::from_utf16(&u16s[st..st + len]).unwrap(), "והתורה");
         assert_eq!(result.session.all_terms()[term], "והתורה");
         assert!(s.is_short(result.session.context_words()));
 
         // a host that widens a short snippet simply locates a longer text
-        let w = result.session.locate("בראשית ברא והתורה ניתנה למשה תורה צוה").unwrap();
+        let w = result
+            .session
+            .locate("בראשית ברא והתורה ניתנה למשה תורה צוה")
+            .unwrap();
         assert!(w.window_word_count > s.window_word_count);
         assert!(!result.session.take_new_terms().is_empty());
     }
@@ -206,12 +218,18 @@ mod tests {
         };
         // a –2– b –5– c: only line 1 (line 2 fails the first gap)
         let mut r = index.search(&req(vec![2, 5])).unwrap();
-        assert_eq!(r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), vec![1]);
+        assert_eq!(
+            r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(),
+            vec![1]
+        );
         // sinks still feed snippets
         assert!(r.session.locate("משה קק תורה קק קק קק סיני").is_some());
         // a –3– b –0– c: only line 2
         let r = index.search(&req(vec![3, 0])).unwrap();
-        assert_eq!(r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), vec![2]);
+        assert_eq!(
+            r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(),
+            vec![2]
+        );
         // wrong gap count is an error
         assert!(index.search(&req(vec![1])).is_err());
 
@@ -219,7 +237,10 @@ mod tests {
         let dir2 = tempfile::tempdir().unwrap();
         let flat = build(
             dir2.path(),
-            IndexOptions { positions: false, keep_marks: false },
+            IndexOptions {
+                positions: false,
+                keep_marks: false,
+            },
             &[line(1, 0, 1, "משה תורה")],
         );
         let err = flat
@@ -249,18 +270,40 @@ mod tests {
             "\u{05D5}\u{05D9}\u{05D0}\u{05DE}\u{05E8} (\u{05D4}\u{05D5}\u{05E6}\u{05D0}) [\u{05D4}\u{05D9}\u{05E6}\u{05D0}] \u{05D0}\u{05D5}\u{05EA}\u{05DD}".into(), // 8: paired reading
             format!("\u{05DE}\u{05E9}\u{05D4} {long} \u{05EA}\u{05D5}\u{05E8}\u{05D4}"),        // 9: too long word
         ];
-        let lines: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| line(i as u64 + 1, i as u64, 1, t)).collect();
+        let lines: Vec<LineDoc> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| line(i as u64 + 1, i as u64, 1, t))
+            .collect();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &lines);
+            let index = build(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+                &lines,
+            );
             let found = |o: SearchOptions| -> Vec<u64> {
                 let mut r = index.search_options(&o).unwrap();
                 let hits: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
-                hits.into_iter().filter(|&id| r.session.locate(&texts[id as usize - 1]).is_some()).collect()
+                hits.into_iter()
+                    .filter(|&id| r.session.locate(&texts[id as usize - 1]).is_some())
+                    .collect()
             };
-            let q = |s: &str| found(SearchOptions { query: s.into(), ..Default::default() });
+            let q = |s: &str| {
+                found(SearchOptions {
+                    query: s.into(),
+                    ..Default::default()
+                })
+            };
             let ordered = |s: &str, gaps: Vec<u32>| {
-                found(SearchOptions { query: s.into(), proximity: Some(ProximitySpec::Ordered { gaps }), ..Default::default() })
+                found(SearchOptions {
+                    query: s.into(),
+                    proximity: Some(ProximitySpec::Ordered { gaps }),
+                    ..Default::default()
+                })
             };
             assert_eq!(q("\u{05E4}\u{05D1}\u{05D9}"), [1], "positions={positions}");
             assert_eq!(q("\u{05E4}.\u{05D1}.\u{05D9}"), [1]);
@@ -275,18 +318,51 @@ mod tests {
             assert_eq!(q("\u{05E8}\u{05E9}\u{05D9}"), [6]);
             assert_eq!(q("\u{05E9}\u{05DC}\u{05D5}\u{05DD}"), [7]);
             // the second reading at the first reading's position
-            assert_eq!(ordered("\u{05D4}\u{05D9}\u{05E6}\u{05D0} \u{05D0}\u{05D5}\u{05EA}\u{05DD}", vec![0]), [8]);
-            assert_eq!(ordered("\u{05D5}\u{05D9}\u{05D0}\u{05DE}\u{05E8} \u{05D4}\u{05D9}\u{05E6}\u{05D0}", vec![0]), [8]);
-            assert_eq!(ordered("\u{05D5}\u{05D9}\u{05D0}\u{05DE}\u{05E8} \u{05D0}\u{05D5}\u{05EA}\u{05DD}", vec![0]), Vec::<u64>::new());
+            assert_eq!(
+                ordered(
+                    "\u{05D4}\u{05D9}\u{05E6}\u{05D0} \u{05D0}\u{05D5}\u{05EA}\u{05DD}",
+                    vec![0]
+                ),
+                [8]
+            );
+            assert_eq!(
+                ordered(
+                    "\u{05D5}\u{05D9}\u{05D0}\u{05DE}\u{05E8} \u{05D4}\u{05D9}\u{05E6}\u{05D0}",
+                    vec![0]
+                ),
+                [8]
+            );
+            assert_eq!(
+                ordered(
+                    "\u{05D5}\u{05D9}\u{05D0}\u{05DE}\u{05E8} \u{05D0}\u{05D5}\u{05EA}\u{05DD}",
+                    vec![0]
+                ),
+                Vec::<u64>::new()
+            );
             // a query paired reading keeps its second reading
             assert_eq!(ordered("\u{05D5}\u{05D9}\u{05D0}\u{05DE}\u{05E8} (\u{05D4}\u{05D5}\u{05E6}\u{05D0}) [\u{05D4}\u{05D9}\u{05E6}\u{05D0}] \u{05D0}\u{05D5}\u{05EA}\u{05DD}", vec![0, 0]), [8]);
             // a too long word keeps its one position
             let three = format!("\u{05DE}\u{05E9}\u{05D4} {long} \u{05EA}\u{05D5}\u{05E8}\u{05D4}");
             assert_eq!(ordered(&three, vec![0, 0]), [9]);
-            assert_eq!(ordered("\u{05DE}\u{05E9}\u{05D4} \u{05EA}\u{05D5}\u{05E8}\u{05D4}", vec![0]), Vec::<u64>::new());
-            let fts = |s: &str| found(SearchOptions { query: s.into(), max_word_distance: Some(0), ..Default::default() });
+            assert_eq!(
+                ordered(
+                    "\u{05DE}\u{05E9}\u{05D4} \u{05EA}\u{05D5}\u{05E8}\u{05D4}",
+                    vec![0]
+                ),
+                Vec::<u64>::new()
+            );
+            let fts = |s: &str| {
+                found(SearchOptions {
+                    query: s.into(),
+                    max_word_distance: Some(0),
+                    ..Default::default()
+                })
+            };
             assert_eq!(fts(&three), [9]);
-            assert_eq!(fts("\u{05DE}\u{05E9}\u{05D4} \u{05EA}\u{05D5}\u{05E8}\u{05D4}"), Vec::<u64>::new());
+            assert_eq!(
+                fts("\u{05DE}\u{05E9}\u{05D4} \u{05EA}\u{05D5}\u{05E8}\u{05D4}"),
+                Vec::<u64>::new()
+            );
         }
     }
 
@@ -316,14 +392,20 @@ mod tests {
             .unwrap();
         assert_eq!(result.hits.len(), 2); // both contain both words
         assert!(result.session.locate("משה קבל תורה מסיני").is_some());
-        assert!(result.session.locate("משה אמר דבר אחד ואחר כך תורה").is_none());
+        assert!(result
+            .session
+            .locate("משה אמר דבר אחד ואחר כך תורה")
+            .is_none());
         drop(index);
     }
 
     #[test]
     fn open_rejects_missing_malformed_or_mismatched_options() {
         let dir = tempfile::tempdir().unwrap();
-        let options = IndexOptions { positions: false, keep_marks: false };
+        let options = IndexOptions {
+            positions: false,
+            keep_marks: false,
+        };
         drop(build(dir.path(), options, &[line(1, 0, 1, "abc")]));
         let file = dir.path().join("engine_options.json");
         let good = std::fs::read_to_string(&file).unwrap();
@@ -333,7 +415,10 @@ mod tests {
                 Some(c) => std::fs::write(&file, c).unwrap(),
                 None => std::fs::remove_file(&file).unwrap(),
             }
-            let e = LineIndex::open(dir.path()).err().expect("must fail").to_string();
+            let e = LineIndex::open(dir.path())
+                .err()
+                .expect("must fail")
+                .to_string();
             std::fs::write(&file, &good).unwrap();
             e
         };
@@ -346,11 +431,18 @@ mod tests {
             r#"{"positions":"no","keep_marks":false}"#,
             r#"{"positions":false,"keep_marks":false,"extra":1}"#,
         ] {
-            assert!(open_err(Some(bad)).contains("malformed index options"), "{bad}");
+            assert!(
+                open_err(Some(bad)).contains("malformed index options"),
+                "{bad}"
+            );
         }
         // options that disagree with the schema: positions on an index built without
-        assert!(open_err(Some(r#"{"positions":true,"keep_marks":false}"#)).contains("does not match"));
-        assert!(open_err(Some(r#"{"positions":false,"keep_marks":true}"#)).contains("does not match"));
+        assert!(
+            open_err(Some(r#"{"positions":true,"keep_marks":false}"#)).contains("does not match")
+        );
+        assert!(
+            open_err(Some(r#"{"positions":false,"keep_marks":true}"#)).contains("does not match")
+        );
         assert!(LineIndex::open(dir.path()).is_ok());
     }
 
@@ -416,7 +508,13 @@ mod tests {
 
         // locate_many = locate one by one, term ids included
         let texts: Vec<String> = (0..100)
-            .map(|i| if i % 2 == 0 { "ברכה רבה".to_string() } else { "רבה ברכה".to_string() })
+            .map(|i| {
+                if i % 2 == 0 {
+                    "ברכה רבה".to_string()
+                } else {
+                    "רבה ברכה".to_string()
+                }
+            })
             .collect();
         let refs: Vec<&str> = texts.iter().map(|s| s.as_str()).collect();
         let mut a = index
@@ -480,13 +578,24 @@ mod tests {
                 }
             }
         }
-        let lines: Vec<LineDoc> = words.chunks(10).enumerate().map(|(i, w)| line(i as u64, i as u64, 1, &w.join(" "))).collect();
+        let lines: Vec<LineDoc> = words
+            .chunks(10)
+            .enumerate()
+            .map(|(i, w)| line(i as u64, i as u64, 1, &w.join(" ")))
+            .collect();
         let dir = tempfile::tempdir().unwrap();
         let index = build(dir.path(), IndexOptions::default(), &lines);
         // the cap is per segment: merge to one (build indexes on two threads)
         let w = index.writer(50_000_000, 1).unwrap();
         w.merge_all().unwrap();
-        let q = |s: &str| index.search_options(&SearchOptions { query: s.into(), ..Default::default() }).unwrap();
+        let q = |s: &str| {
+            index
+                .search_options(&SearchOptions {
+                    query: s.into(),
+                    ..Default::default()
+                })
+                .unwrap()
+        };
         let r = q("ab*");
         assert!(r.truncated());
         assert!(r.info().truncated);
@@ -516,11 +625,18 @@ mod tests {
             }
         }
         // one word per line: the hits are the kept terms
-        let lines: Vec<LineDoc> = words.iter().enumerate().map(|(i, w)| line(i as u64, i as u64, 1, w)).collect();
+        let lines: Vec<LineDoc> = words
+            .iter()
+            .enumerate()
+            .map(|(i, w)| line(i as u64, i as u64, 1, w))
+            .collect();
         let dir = tempfile::tempdir().unwrap();
         let index = build(dir.path(), IndexOptions::default(), &lines);
         let q = |s: &str, cap: Option<usize>| {
-            let mut o = SearchOptions { query: s.into(), ..Default::default() };
+            let mut o = SearchOptions {
+                query: s.into(),
+                ..Default::default()
+            };
             if let Some(cap) = cap {
                 o.max_expanded_terms = cap;
             }
@@ -535,7 +651,10 @@ mod tests {
             let r = q("*ab", None);
             assert!(r.truncated(), "merged {merged}");
             assert_eq!(r.hits.len(), 2000, "merged {merged}");
-            assert!(r.hits.iter().any(|h| h.line_id == 0), "exact word kept, merged {merged}");
+            assert!(
+                r.hits.iter().any(|h| h.line_id == 0),
+                "exact word kept, merged {merged}"
+            );
             let r = q("*ab", Some(0));
             assert!(!r.truncated());
             assert_eq!(r.hits.len(), 3001);
@@ -564,7 +683,11 @@ mod tests {
             w.commit(None).unwrap();
         }
         let run = || {
-            let o = SearchOptions { query: "ab*".into(), max_expanded_terms: 3, ..Default::default() };
+            let o = SearchOptions {
+                query: "ab*".into(),
+                max_expanded_terms: 3,
+                ..Default::default()
+            };
             let r = index.search_options(&o).unwrap();
             let mut ids: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
             ids.sort_unstable();
@@ -586,14 +709,22 @@ mod tests {
             &[
                 line(1, 0, 1, "משה קבל תורה בהר סיני"), // משה, תורה, סיני
                 line(2, 1, 1, "תורה צוה לנו"),          // תורה
-                line(3, 2, 1, "סיני ואז משה"),           // סיני, משה (reverse order)
+                line(3, 2, 1, "סיני ואז משה"),          // סיני, משה (reverse order)
                 line(4, 3, 1, "דבר אחר"),
             ],
         );
         let groups = || vec![word("משה", false), word("תורה", false), word("סיני", false)];
         // all (None): only line 1
-        let r = index.search(&SearchRequest { groups: groups(), ..Default::default() }).unwrap();
-        assert_eq!(r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), vec![1]);
+        let r = index
+            .search(&SearchRequest {
+                groups: groups(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(),
+            vec![1]
+        );
         // mostWords = 3/2 + 1 = 2: lines 1 and 3; order/distance ignored
         let mut r = index
             .search(&SearchRequest {
@@ -604,7 +735,10 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        assert_eq!(r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), vec![1, 3]);
+        assert_eq!(
+            r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(),
+            vec![1, 3]
+        );
         let s = r.session.locate("סיני ואז משה").unwrap();
         assert_eq!(s.marks.len(), 6);
         assert_eq!(s.word_distance, 1);
@@ -615,19 +749,34 @@ mod tests {
         assert_eq!(s1.marks.len(), 9);
         // anyWord = 1: lines 1, 2, 3
         let r = index
-            .search(&SearchRequest { groups: groups(), min_groups: Some(1), ..Default::default() })
+            .search(&SearchRequest {
+                groups: groups(),
+                min_groups: Some(1),
+                ..Default::default()
+            })
             .unwrap();
         assert_eq!(r.hits.len(), 3);
         // a group with no indexed term does not sink the others
         let mut g = groups();
         g.push(word("זזזזז", false));
         let r = index
-            .search(&SearchRequest { groups: g, min_groups: Some(3), ..Default::default() })
+            .search(&SearchRequest {
+                groups: g,
+                min_groups: Some(3),
+                ..Default::default()
+            })
             .unwrap();
-        assert_eq!(r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), vec![1]);
+        assert_eq!(
+            r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(),
+            vec![1]
+        );
         // min >= n means all
         let r = index
-            .search(&SearchRequest { groups: groups(), min_groups: Some(7), ..Default::default() })
+            .search(&SearchRequest {
+                groups: groups(),
+                min_groups: Some(7),
+                ..Default::default()
+            })
             .unwrap();
         assert_eq!(r.hits.len(), 1);
     }
@@ -653,7 +802,10 @@ mod tests {
         };
         // one excluded word: query-level
         let r = index
-            .search(&req(ExcludeSpec { groups: vec![word("ברכה", false)], ..Default::default() }))
+            .search(&req(ExcludeSpec {
+                groups: vec![word("ברכה", false)],
+                ..Default::default()
+            }))
             .unwrap();
         assert_eq!(ids(&r), vec![1, 4, 7]);
         // two words, no limit: query-level AND
@@ -674,7 +826,11 @@ mod tests {
             .unwrap();
         // decided from the positions during the search (issue #21): the
         // hits are the lines the locator passes
-        let want: Vec<u64> = docs.iter().filter(|d| r.session.locate(&d.text).is_some()).map(|d| d.line_id).collect();
+        let want: Vec<u64> = docs
+            .iter()
+            .filter(|d| r.session.locate(&d.text).is_some())
+            .map(|d| d.line_id)
+            .collect();
         assert!(want.len() < 7);
         assert_eq!(ids(&r), want);
         assert!(r.session.locate("ברכה תורה").is_none()); // adjacent: excluded
@@ -705,7 +861,10 @@ mod tests {
         assert_eq!(ids(&r), vec![1, 2, 4, 5, 7]);
         // an excluded word with no indexed form excludes nothing
         let r = index
-            .search(&req(ExcludeSpec { groups: vec![word("זזזזז", false)], ..Default::default() }))
+            .search(&req(ExcludeSpec {
+                groups: vec![word("זזזזז", false)],
+                ..Default::default()
+            }))
             .unwrap();
         assert_eq!(r.hits.len(), 7);
     }
@@ -721,28 +880,49 @@ mod tests {
         let dalet = "\u{05D9}\u{05D3}\u{05D5}\u{05D3}";
         let ab = "\u{05D0}\u{05D1}";
         let texts = [
-            format!("{ab} {full}"),                         // 1
-            format!("{ab} {qof}"),                          // 2
-            format!("{ab} \u{05D5}{dalet}"),                // 3: with a prefix
-            format!("{qof} {ab}"),                          // 4: out of phrase order
-            format!("{ab} \u{05D9}\u{05E7}\u{05D5}\u{05D3}"), // 5: mixed, no name
-            format!("{ab} \u{05D9}\u{05D9}"),                 // 6: double yod
+            format!("{ab} {full}"),                                   // 1
+            format!("{ab} {qof}"),                                    // 2
+            format!("{ab} \u{05D5}{dalet}"),                          // 3: with a prefix
+            format!("{qof} {ab}"),                                    // 4: out of phrase order
+            format!("{ab} \u{05D9}\u{05E7}\u{05D5}\u{05D3}"),         // 5: mixed, no name
+            format!("{ab} \u{05D9}\u{05D9}"),                         // 6: double yod
             format!("{ab} \u{05D0}\u{05DC}\u{05E7}\u{05D9}\u{05DD}"), // 7: Elohim placeholder
-            format!("{ab} \u{05D4}\u{05D9}\u{05D9}"),         // 8: he + double yod, another word
+            format!("{ab} \u{05D4}\u{05D9}\u{05D9}"), // 8: he + double yod, another word
         ];
-        let docs: Vec<LineDoc> =
-            texts.iter().enumerate().map(|(i, t)| line(i as u64 + 1, i as u64, 1, t)).collect();
+        let docs: Vec<LineDoc> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| line(i as u64 + 1, i as u64, 1, t))
+            .collect();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
+            let index = build(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+                &docs,
+            );
             let run = |q: String| -> Vec<(u64, Vec<String>)> {
-                let mut r = index.search_options(&SearchOptions { query: q, ..Default::default() }).unwrap();
+                let mut r = index
+                    .search_options(&SearchOptions {
+                        query: q,
+                        ..Default::default()
+                    })
+                    .unwrap();
                 let hits = r.hits.clone();
                 hits.into_iter()
                     .filter_map(|h| {
                         let s = r.session.locate(&texts[h.line_id as usize - 1])?;
                         let terms = r.session.all_terms().to_vec();
-                        Some((h.line_id, s.marks.chunks(3).map(|m| terms[m[2] as usize].clone()).collect()))
+                        Some((
+                            h.line_id,
+                            s.marks
+                                .chunks(3)
+                                .map(|m| terms[m[2] as usize].clone())
+                                .collect(),
+                        ))
                     })
                     .collect()
             };
@@ -754,11 +934,23 @@ mod tests {
                 assert_eq!(r[1].1, vec![qof.to_string()]);
             }
             // Elohim with he finds the qof placeholder
-            assert_eq!(ids(&run("\u{05D0}\u{05DC}\u{05D4}\u{05D9}\u{05DD}".to_string())), [7], "positions={positions}");
+            assert_eq!(
+                ids(&run("\u{05D0}\u{05DC}\u{05D4}\u{05D9}\u{05DD}".to_string())),
+                [7],
+                "positions={positions}"
+            );
             // a prefixed query word maps with its prefix
-            assert_eq!(ids(&run(format!("\u{05D5}{full}"))), [3], "positions={positions}");
+            assert_eq!(
+                ids(&run(format!("\u{05D5}{full}"))),
+                [3],
+                "positions={positions}"
+            );
             // a quoted phrase follows too, in order
-            assert_eq!(ids(&run(format!("\"{ab} {dalet}\""))), [1, 2, 6], "positions={positions}");
+            assert_eq!(
+                ids(&run(format!("\"{ab} {dalet}\""))),
+                [1, 2, 6],
+                "positions={positions}"
+            );
         }
     }
 
@@ -774,16 +966,26 @@ mod tests {
         let shalom = "\u{05E9}\u{05DC}\u{05D5}\u{05DD}";
         let moshe = "\u{05DE}\u{05E9}\u{05D4}";
         let texts = [
-            format!("{torah} \u{05D0}\u{05D1}"), // 1: the word
+            format!("{torah} \u{05D0}\u{05D1}"),  // 1: the word
             format!("{shalom} \u{05D0}\u{05D1}"), // 2: the unmarked form
             format!("{moshe} \u{05D0}\u{05D1}"),  // 3: a plain alternative
             format!("{torah} {shalom}"),          // 4: both
         ];
-        let docs: Vec<LineDoc> =
-            texts.iter().enumerate().map(|(i, t)| line(i as u64 + 1, i as u64, 1, t)).collect();
+        let docs: Vec<LineDoc> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| line(i as u64 + 1, i as u64, 1, t))
+            .collect();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
+            let index = build(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+                &docs,
+            );
             // (line id, marked terms) of every passing hit
             let run = |o: &SearchOptions| -> Vec<(u64, Vec<String>)> {
                 let mut r = index.search_options(o).unwrap();
@@ -792,7 +994,13 @@ mod tests {
                     .filter_map(|h| {
                         let s = r.session.locate(&texts[h.line_id as usize - 1])?;
                         let terms = r.session.all_terms().to_vec();
-                        Some((h.line_id, s.marks.chunks(3).map(|m| terms[m[2] as usize].clone()).collect()))
+                        Some((
+                            h.line_id,
+                            s.marks
+                                .chunks(3)
+                                .map(|m| terms[m[2] as usize].clone())
+                                .collect(),
+                        ))
                     })
                     .collect()
             };
@@ -802,7 +1010,11 @@ mod tests {
                     unmarked_alternatives: vec![shalom.into()],
                     ..Default::default()
                 };
-                let o = SearchOptions { query: query.clone(), words: [(0, w)].into_iter().collect(), ..Default::default() };
+                let o = SearchOptions {
+                    query: query.clone(),
+                    words: [(0, w)].into_iter().collect(),
+                    ..Default::default()
+                };
                 assert_eq!(
                     run(&o),
                     [
@@ -819,8 +1031,16 @@ mod tests {
                     unmarked_alternatives: vec![shalom.into()],
                     ..Default::default()
                 };
-                let o = SearchOptions { query: query.clone(), words: [(0, w)].into_iter().collect(), ..Default::default() };
-                assert_eq!(run(&o)[1], (2, vec![shalom.to_string()]), "positions={positions} {query}");
+                let o = SearchOptions {
+                    query: query.clone(),
+                    words: [(0, w)].into_iter().collect(),
+                    ..Default::default()
+                };
+                assert_eq!(
+                    run(&o)[1],
+                    (2, vec![shalom.to_string()]),
+                    "positions={positions} {query}"
+                );
             }
         }
     }
@@ -841,15 +1061,34 @@ mod tests {
             format!("{torah} {other}"),  // 3: the word
             format!("{other} {other}"),  // 4: nothing
         ];
-        let docs: Vec<LineDoc> =
-            texts.iter().enumerate().map(|(i, t)| line(i as u64 + 1, i as u64, 1, t)).collect();
+        let docs: Vec<LineDoc> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| line(i as u64 + 1, i as u64, 1, t))
+            .collect();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
+            let index = build(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+                &docs,
+            );
             let ids = |o: &SearchOptions| -> Vec<u64> {
-                index.search_options(o).unwrap().hits.iter().map(|h| h.line_id).collect()
+                index
+                    .search_options(o)
+                    .unwrap()
+                    .hits
+                    .iter()
+                    .map(|h| h.line_id)
+                    .collect()
             };
-            let forms = WordOptions { lexical_forms: vec![shalom.into()], ..Default::default() };
+            let forms = WordOptions {
+                lexical_forms: vec![shalom.into()],
+                ..Default::default()
+            };
             let o = SearchOptions {
                 query: format!("{torah}~1"),
                 words: [(0, forms.clone())].into_iter().collect(),
@@ -859,15 +1098,27 @@ mod tests {
             };
             assert_eq!(ids(&o), [3, 2, 1], "positions={positions}");
             // catalog order: the same hits
-            assert_eq!(ids(&SearchOptions { order: crate::ResultsOrder::Catalog, ..o.clone() }), [1, 2, 3]);
+            assert_eq!(
+                ids(&SearchOptions {
+                    order: crate::ResultsOrder::Catalog,
+                    ..o.clone()
+                }),
+                [1, 2, 3]
+            );
             // the form is marked (an unmarked form is not: see unmarked_alternatives)
             let mut r = index.search_options(&o).unwrap();
             let s = r.session.locate(&texts[1]).unwrap();
             assert_eq!(r.session.all_terms()[s.marks[2] as usize], shalom);
             // the word's own cap: one term for the fuzzy word (the exact word
             // keeps its slot), the form still searched
-            let capped = WordOptions { max_expanded_terms: Some(1), ..forms };
-            let o = SearchOptions { words: [(0, capped)].into_iter().collect(), ..o };
+            let capped = WordOptions {
+                max_expanded_terms: Some(1),
+                ..forms
+            };
+            let o = SearchOptions {
+                words: [(0, capped)].into_iter().collect(),
+                ..o
+            };
             let r = index.search_options(&o).unwrap();
             assert!(r.truncated(), "positions={positions}");
             assert_eq!(r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), [3, 2]);
@@ -882,18 +1133,28 @@ mod tests {
         let moshe = "\u{05DE}\u{05E9}\u{05D4}";
         let rabbenu = "\u{05E8}\u{05D1}\u{05E0}\u{05D5}";
         let texts = [
-            format!("{torah} \u{05D5}{beracha}"),           // 1: ve-beracha
-            format!("{torah} {beracha}"),                   // 2
+            format!("{torah} \u{05D5}{beracha}"), // 1: ve-beracha
+            format!("{torah} {beracha}"),         // 2
             format!("{torah} \u{05D2}\u{05D3}\u{05D5}\u{05DC}\u{05D4}"), // 3: gedola
-            format!("{torah} {moshe} {rabbenu}"),           // 4: the phrase
-            format!("{torah} {shalom}"),                    // 5
-            format!("{rabbenu} {torah} {moshe}"),           // 6: phrase words, wrong order
+            format!("{torah} {moshe} {rabbenu}"), // 4: the phrase
+            format!("{torah} {shalom}"),          // 5
+            format!("{rabbenu} {torah} {moshe}"), // 6: phrase words, wrong order
         ];
-        let docs: Vec<LineDoc> =
-            texts.iter().enumerate().map(|(i, t)| line(i as u64 + 1, i as u64, 1, t)).collect();
+        let docs: Vec<LineDoc> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| line(i as u64 + 1, i as u64, 1, t))
+            .collect();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
+            let index = build(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+                &docs,
+            );
             // the lines that pass: hits whose snippet locates
             let passing = |o: &SearchOptions| -> Vec<u64> {
                 let mut r = index.search_options(o).unwrap();
@@ -914,33 +1175,73 @@ mod tests {
                 words: words.iter().cloned().collect(),
                 ..Default::default()
             };
-            let prefixes = |on: bool| WordOptions { grammar_prefixes: Some(on), ..Default::default() };
+            let prefixes = |on: bool| WordOptions {
+                grammar_prefixes: Some(on),
+                ..Default::default()
+            };
             // no override: the global options (off) are the default
-            assert_eq!(passing(&search(false, ex(&[]))), [1, 3, 4, 5, 6], "positions={positions}");
+            assert_eq!(
+                passing(&search(false, ex(&[]))),
+                [1, 3, 4, 5, 6],
+                "positions={positions}"
+            );
             // inherited when on
-            assert_eq!(passing(&search(true, ex(&[]))), [3, 4, 5, 6], "positions={positions}");
+            assert_eq!(
+                passing(&search(true, ex(&[]))),
+                [3, 4, 5, 6],
+                "positions={positions}"
+            );
             // the negative word's own option, either way
-            assert_eq!(passing(&search(false, ex(&[(0, prefixes(true))]))), [3, 4, 5, 6], "positions={positions}");
-            assert_eq!(passing(&search(true, ex(&[(0, prefixes(false))]))), [1, 3, 4, 5, 6], "positions={positions}");
+            assert_eq!(
+                passing(&search(false, ex(&[(0, prefixes(true))]))),
+                [3, 4, 5, 6],
+                "positions={positions}"
+            );
+            assert_eq!(
+                passing(&search(true, ex(&[(0, prefixes(false))]))),
+                [1, 3, 4, 5, 6],
+                "positions={positions}"
+            );
             // alternatives join the negative word's slot
-            let alt = WordOptions { alternatives: vec![shalom.into()], ..Default::default() };
-            assert_eq!(passing(&search(false, ex(&[(0, alt)]))), [1, 3, 4, 6], "positions={positions}");
+            let alt = WordOptions {
+                alternatives: vec![shalom.into()],
+                ..Default::default()
+            };
+            assert_eq!(
+                passing(&search(false, ex(&[(0, alt)]))),
+                [1, 3, 4, 6],
+                "positions={positions}"
+            );
             // phrase alternatives of the negative query: adjacent, in order
             let with_phrase = ExcludeOptions {
                 query: "\u{05D2}\u{05D3}\u{05D5}\u{05DC}\u{05D4}".into(),
-                phrase_alternatives: vec![PhraseOptions { query: format!("{moshe} {rabbenu}"), ..Default::default() }],
+                phrase_alternatives: vec![PhraseOptions {
+                    query: format!("{moshe} {rabbenu}"),
+                    ..Default::default()
+                }],
                 ..Default::default()
             };
             let o = search(false, with_phrase);
             assert_eq!(passing(&o), [1, 2, 5, 6], "positions={positions}");
             // the text-level phrase makes counts need the texts
-            assert_eq!(index.search_options(&o).unwrap().count_needs_text(), !positions, "positions={positions}");
+            assert_eq!(
+                index.search_options(&o).unwrap().count_needs_text(),
+                !positions,
+                "positions={positions}"
+            );
             // a one-word phrase is excluded in the query
             let one = ExcludeOptions {
-                phrase_alternatives: vec![PhraseOptions { query: shalom.into(), ..Default::default() }],
+                phrase_alternatives: vec![PhraseOptions {
+                    query: shalom.into(),
+                    ..Default::default()
+                }],
                 ..Default::default()
             };
-            assert_eq!(passing(&search(false, one)), [1, 2, 3, 4, 6], "positions={positions}");
+            assert_eq!(
+                passing(&search(false, one)),
+                [1, 2, 3, 4, 6],
+                "positions={positions}"
+            );
         }
     }
 
@@ -950,7 +1251,10 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let index = build(
                 dir.path(),
-                IndexOptions { positions, keep_marks: false },
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
                 &[
                     line(1, 0, 1, "כתב רמב\"ם בהלכות"),
                     line(2, 1, 1, "אמר רבי משה בן מיימון כך"),
@@ -979,16 +1283,25 @@ mod tests {
             assert!(r.session.locate("כתב רמב\"ם בהלכות").is_some());
             let s = r.session.locate("אמר רבי משה בן מיימון כך").unwrap();
             assert_eq!(s.marks.len(), 12);
-            let terms: Vec<String> =
-                s.marks.chunks(3).map(|m| r.session.all_terms()[m[2] as usize].clone()).collect();
+            let terms: Vec<String> = s
+                .marks
+                .chunks(3)
+                .map(|m| r.session.all_terms()[m[2] as usize].clone())
+                .collect();
             assert_eq!(terms, vec!["רבי", "משה", "בן", "מיימון"]);
             assert!(r.session.locate("רבי יוסי בן משה מיימון").is_none());
-            let many = r.session.locate_many(&["כתב רמב\"ם בהלכות", "רבי יוסי בן משה מיימון"]);
+            let many = r
+                .session
+                .locate_many(&["כתב רמב\"ם בהלכות", "רבי יוסי בן משה מיימון"]);
             assert!(many[0].is_some() && many[1].is_none());
         }
         // main query that cannot match: the phrase alone still answers
         let dir = tempfile::tempdir().unwrap();
-        let index = build(dir.path(), IndexOptions::default(), &[line(1, 0, 1, "רבי משה בן מיימון")]);
+        let index = build(
+            dir.path(),
+            IndexOptions::default(),
+            &[line(1, 0, 1, "רבי משה בן מיימון")],
+        );
         let mut r = index
             .search(&SearchRequest {
                 groups: vec![word("זזזזז", false)],
@@ -1006,7 +1319,10 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let index = build(
                 dir.path(),
-                IndexOptions { positions, keep_marks: false },
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
                 &[
                     line(1, 0, 1, "תורה ברכה"),
                     line(2, 1, 2, "תורה סתם"),
@@ -1022,12 +1338,18 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(ids(&index.search(&req(None)).unwrap()), vec![1, 2, 5]);
-            assert_eq!(ids(&index.search(&req(Some(vec![2, 3]))).unwrap()), vec![2, 5]);
+            assert_eq!(
+                ids(&index.search(&req(Some(vec![2, 3]))).unwrap()),
+                vec![2, 5]
+            );
             assert!(index.search(&req(Some(vec![]))).unwrap().hits.is_empty());
             // with exclusion
             let r = index
                 .search(&SearchRequest {
-                    exclude: Some(ExcludeSpec { groups: vec![word("ברכה", false)], ..Default::default() }),
+                    exclude: Some(ExcludeSpec {
+                        groups: vec![word("ברכה", false)],
+                        ..Default::default()
+                    }),
                     ..req(Some(vec![1, 2]))
                 })
                 .unwrap();
@@ -1050,10 +1372,28 @@ mod tests {
     #[test]
     fn scoped_scan_equals_the_per_hit_check() {
         let docs: Vec<LineDoc> = (0..400u64)
-            .map(|i| line(i + 1, i, 1 + i / 7, if i % 3 == 0 { "alpha beta" } else { "alpha gamma" }))
+            .map(|i| {
+                line(
+                    i + 1,
+                    i,
+                    1 + i / 7,
+                    if i % 3 == 0 {
+                        "alpha beta"
+                    } else {
+                        "alpha gamma"
+                    },
+                )
+            })
             .collect();
         let dir = tempfile::tempdir().unwrap();
-        let index = build(dir.path(), IndexOptions { positions: true, keep_marks: false }, &docs);
+        let index = build(
+            dir.path(),
+            IndexOptions {
+                positions: true,
+                keep_marks: false,
+            },
+            &docs,
+        );
         index.writer(50_000_000, 1).unwrap().merge_all().unwrap();
         index.reload().unwrap();
         assert!(index.catalog_ordered(&index.reader.searcher()));
@@ -1063,7 +1403,11 @@ mod tests {
             (Some(vec![57, 3, 30, 31, 999]), None, None),
             (Some(vec![10, 40]), None, Some(100)),
             (None, Some(vec![(5, 9), (200, 260), (250, 300)]), None),
-            (Some(vec![2, 20, 40]), Some(vec![(0, 150), (270, 280)]), None),
+            (
+                Some(vec![2, 20, 40]),
+                Some(vec![(0, 150), (270, 280)]),
+                None,
+            ),
             (Some(vec![]), None, None),
             (Some(vec![58]), None, None),
         ];
@@ -1076,9 +1420,13 @@ mod tests {
                     after_position: after,
                     ..Default::default()
                 };
-                index.test_only_no_scan.store(true, std::sync::atomic::Ordering::Relaxed);
+                index
+                    .test_only_no_scan
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
                 let plain = ids(&index.search(&req).unwrap());
-                index.test_only_no_scan.store(false, std::sync::atomic::Ordering::Relaxed);
+                index
+                    .test_only_no_scan
+                    .store(false, std::sync::atomic::Ordering::Relaxed);
                 let scanned = ids(&index.search(&req).unwrap());
                 assert_eq!(scanned, plain, "{books:?} {ranges:?} {after:?} {word_}");
             }
@@ -1090,7 +1438,9 @@ mod tests {
     /// with a book filter too; the bitmap comes as base64 in the options.
     #[test]
     fn skip_positions_drop_held_lines() {
-        let docs: Vec<LineDoc> = (0..120u64).map(|i| line(i + 1, i, 1 + i / 10, "alpha beta")).collect();
+        let docs: Vec<LineDoc> = (0..120u64)
+            .map(|i| line(i + 1, i, 1 + i / 10, "alpha beta"))
+            .collect();
         let mut bits = vec![0u8; 16];
         for p in (0..120u64).filter(|p| p % 3 == 0) {
             bits[(p >> 3) as usize] |= 1 << (p & 7);
@@ -1104,18 +1454,29 @@ mod tests {
         assert_eq!(parsed.skip_positions.as_ref(), Some(&skip));
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
+            let index = build(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+                &docs,
+            );
             index.writer(50_000_000, 1).unwrap().merge_all().unwrap();
             index.reload().unwrap();
             let ids = |r: &SearchResult| r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>();
             for books in [None, Some(vec![2u64, 5])] {
                 let want: Vec<u64> = docs
                     .iter()
-                    .filter(|d| d.position % 3 != 0 && books.as_ref().is_none_or(|b| b.contains(&d.book_id)))
+                    .filter(|d| {
+                        d.position % 3 != 0 && books.as_ref().is_none_or(|b| b.contains(&d.book_id))
+                    })
                     .map(|d| d.line_id)
                     .collect();
                 for no_scan in [false, true] {
-                    index.test_only_no_scan.store(no_scan, std::sync::atomic::Ordering::Relaxed);
+                    index
+                        .test_only_no_scan
+                        .store(no_scan, std::sync::atomic::Ordering::Relaxed);
                     let r = index
                         .search(&SearchRequest {
                             groups: vec![word("alpha", false)],
@@ -1124,7 +1485,11 @@ mod tests {
                             ..Default::default()
                         })
                         .unwrap();
-                    assert_eq!(ids(&r), want, "positions={positions} books={books:?} no_scan={no_scan}");
+                    assert_eq!(
+                        ids(&r),
+                        want,
+                        "positions={positions} books={books:?} no_scan={no_scan}"
+                    );
                 }
             }
         }
@@ -1149,7 +1514,10 @@ mod tests {
         w.add(&line(2, 1, 1, "ברכה רבה")).unwrap();
         w.commit(None).unwrap();
         let req = |p: &str| SearchRequest {
-            groups: vec![GroupSpec::Wildcard { pattern: p.into(), ignore_quotes: false }],
+            groups: vec![GroupSpec::Wildcard {
+                pattern: p.into(),
+                ignore_quotes: false,
+            }],
             ..Default::default()
         };
         let ids = |r: SearchResult| r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>();
@@ -1171,17 +1539,40 @@ mod tests {
         w.add(&line(1, 0, 1, "alpha alphas beta")).unwrap();
         w.add(&line(2, 1, 1, "gamma")).unwrap();
         w.commit(None).unwrap();
-        let word = |w: &str| GroupSpec::Word { word: w.into(), options: Default::default() };
-        let wild = |p: &str| GroupSpec::Wildcard { pattern: p.into(), ignore_quotes: false };
+        let word = |w: &str| GroupSpec::Word {
+            word: w.into(),
+            options: Default::default(),
+        };
+        let wild = |p: &str| GroupSpec::Wildcard {
+            pattern: p.into(),
+            ignore_quotes: false,
+        };
         let r = index
-            .search(&SearchRequest { groups: vec![wild("alpha*"), word("beta")], ..Default::default() })
+            .search(&SearchRequest {
+                groups: vec![wild("alpha*"), word("beta")],
+                ..Default::default()
+            })
             .unwrap();
         let mut terms = r.session.group_terms().to_vec();
         terms[0].sort();
-        assert_eq!(terms, vec![vec!["alpha".to_string(), "alphas".to_string()], vec!["beta".to_string()]]);
-        let r = index.search(&SearchRequest { groups: vec![word("beta"), word("delta")], ..Default::default() }).unwrap();
+        assert_eq!(
+            terms,
+            vec![
+                vec!["alpha".to_string(), "alphas".to_string()],
+                vec!["beta".to_string()]
+            ]
+        );
+        let r = index
+            .search(&SearchRequest {
+                groups: vec![word("beta"), word("delta")],
+                ..Default::default()
+            })
+            .unwrap();
         assert!(r.hits.is_empty());
-        assert_eq!(r.session.group_terms(), &[vec!["beta".to_string()], Vec::<String>::new()]);
+        assert_eq!(
+            r.session.group_terms(),
+            &[vec!["beta".to_string()], Vec::<String>::new()]
+        );
     }
 
     /// Doc order = catalog order: lines fed out of order to several
@@ -1195,7 +1586,13 @@ mod tests {
         let n = 3000u64;
         // a scrambled feed order (7919 is prime to n)
         let pos = |i: u64| (i * 7919) % n;
-        let text = |p: u64| if p % 3 == 0 { "alpha beta" } else { "gamma alpha" };
+        let text = |p: u64| {
+            if p % 3 == 0 {
+                "alpha beta"
+            } else {
+                "gamma alpha"
+            }
+        };
         let mut w = index.writer(120_000_000, 4).unwrap();
         w.no_merges(); // keep several segments (a background merge raced the assert)
         for i in 0..n {
@@ -1207,7 +1604,10 @@ mod tests {
         }
         w.commit(None).unwrap();
         let req = |p: &str| SearchRequest {
-            groups: vec![GroupSpec::Wildcard { pattern: p.into(), ignore_quotes: false }],
+            groups: vec![GroupSpec::Wildcard {
+                pattern: p.into(),
+                ignore_quotes: false,
+            }],
             ..Default::default()
         };
         let positions = |r: SearchResult| r.hits.iter().map(|h| h.position).collect::<Vec<_>>();
@@ -1226,7 +1626,10 @@ mod tests {
         let raw: Vec<u64> = (0..n as u32).map(|d| col.first(d).unwrap()).collect();
         assert_eq!(raw, (0..n).collect::<Vec<_>>());
         assert_eq!(positions(index.search(&req("alph*")).unwrap()), before);
-        assert_eq!(positions(index.search(&req("bet*")).unwrap()), (0..n).step_by(3).collect::<Vec<_>>());
+        assert_eq!(
+            positions(index.search(&req("bet*")).unwrap()),
+            (0..n).step_by(3).collect::<Vec<_>>()
+        );
         // an update adds a segment: no longer ordered, hits still sorted
         let mut w = w;
         w.delete(1);
@@ -1255,7 +1658,13 @@ mod tests {
         let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
         let n = 2000u64;
         let pos = |i: u64| (i * 7919) % n;
-        let text = |p: u64| if p % 3 == 0 { "alpha beta" } else { "gamma alpha" };
+        let text = |p: u64| {
+            if p % 3 == 0 {
+                "alpha beta"
+            } else {
+                "gamma alpha"
+            }
+        };
         let mut w = index.writer(120_000_000, 4).unwrap();
         // the segments must stay several: a background merge of 8+ segments
         // (4 threads x 4 commits) made this a flake
@@ -1269,7 +1678,10 @@ mod tests {
         }
         w.commit(None).unwrap();
         let req = |p: &str, after: Option<u64>| SearchRequest {
-            groups: vec![GroupSpec::Wildcard { pattern: p.into(), ignore_quotes: false }],
+            groups: vec![GroupSpec::Wildcard {
+                pattern: p.into(),
+                ignore_quotes: false,
+            }],
             after_position: after,
             ..Default::default()
         };
@@ -1277,11 +1689,17 @@ mod tests {
             for p in ["alph*", "bet*"] {
                 let full = index.search(&req(p, None)).unwrap().hits;
                 for after in [0, 1, 2, 3, 499, 500, 1000, 1499, n - 2, n - 1, n + 7] {
-                    let want: Vec<PlacedHit> = full.iter().copied().filter(|h| h.position > after).collect();
+                    let want: Vec<PlacedHit> = full
+                        .iter()
+                        .copied()
+                        .filter(|h| h.position > after)
+                        .collect();
                     let r = index.search(&req(p, Some(after))).unwrap();
                     assert_eq!(r.hits, want, "{label} {p} after {after}");
                     assert_eq!(r.counts().total, want.len() as u64);
-                    let c = index.search_cancellable(&req(p, Some(after)), Some(CancelToken::new())).unwrap();
+                    let c = index
+                        .search_cancellable(&req(p, Some(after)), Some(CancelToken::new()))
+                        .unwrap();
                     assert_eq!(c.hits, want, "{label} {p} after {after}, cancellable");
                 }
             }
@@ -1318,7 +1736,10 @@ mod tests {
         }
         w.commit(None).unwrap();
         let req = |after: Option<u64>, stamp: Option<String>| SearchRequest {
-            groups: vec![GroupSpec::Wildcard { pattern: "alph*".into(), ignore_quotes: false }],
+            groups: vec![GroupSpec::Wildcard {
+                pattern: "alph*".into(),
+                ignore_quotes: false,
+            }],
             after_position: after,
             resume_stamp: stamp,
             ..Default::default()
@@ -1337,10 +1758,23 @@ mod tests {
         w.add(&line(1, 20, 0, "alpha beta")).unwrap();
         w.commit(None).unwrap();
         assert_ne!(index.order_stamp().unwrap(), stamp);
-        assert!(matches!(index.search(&req(Some(4), Some(stamp.clone()))), Err(Error::StaleResume)));
-        let o = SearchOptions { query: "alpha".into(), after_position: Some(4), resume_stamp: Some(stamp.clone()), ..Default::default() };
+        assert!(matches!(
+            index.search(&req(Some(4), Some(stamp.clone()))),
+            Err(Error::StaleResume)
+        ));
+        let o = SearchOptions {
+            query: "alpha".into(),
+            after_position: Some(4),
+            resume_stamp: Some(stamp.clone()),
+            ..Default::default()
+        };
         assert!(matches!(index.search_options(&o), Err(Error::StaleResume)));
-        let o = SearchOptions { query: "/al.*ta/".into(), after_position: Some(4), resume_stamp: Some(stamp.clone()), ..Default::default() };
+        let o = SearchOptions {
+            query: "/al.*ta/".into(),
+            after_position: Some(4),
+            resume_stamp: Some(stamp.clone()),
+            ..Default::default()
+        };
         assert!(matches!(index.search_options(&o), Err(Error::StaleResume)));
         assert!(Error::StaleResume.to_string().starts_with("stale resume:"));
         // no stamp: FtsLib's unchecked resume
@@ -1361,7 +1795,12 @@ mod tests {
             &[line(1, 0, 1, "ויציק יצי\"ק שמן"), line(2, 1, 1, "אבגד")],
         );
         let fuzzy = |ignore_quotes: bool, exact_quotes: bool| SearchRequest {
-            groups: vec![GroupSpec::Fuzzy { word: "יצחק".into(), distance: 1, ignore_quotes, exact_quotes }],
+            groups: vec![GroupSpec::Fuzzy {
+                word: "יצחק".into(),
+                distance: 1,
+                ignore_quotes,
+                exact_quotes,
+            }],
             ..Default::default()
         };
         for fm in [false, true] {
@@ -1371,13 +1810,24 @@ mod tests {
                 w.merge_all().unwrap();
                 assert!(index.build_fm_sidecar().unwrap());
             }
-            assert!(index.search(&fuzzy(false, true)).unwrap().hits.is_empty(), "fm={fm}: quote counts as an edit");
+            assert!(
+                index.search(&fuzzy(false, true)).unwrap().hits.is_empty(),
+                "fm={fm}: quote counts as an edit"
+            );
             for (ignore, exact) in [(true, false), (true, true), (false, false)] {
                 let mut r = index.search(&fuzzy(ignore, exact)).unwrap();
                 assert_eq!(r.hits.len(), 1, "fm={fm} ignore={ignore} exact={exact}");
                 let s = r.session.locate("ויציק יצי\"ק שמן").unwrap();
-                let terms: Vec<String> = s.marks.chunks(3).map(|m| r.session.all_terms()[m[2] as usize].clone()).collect();
-                assert_eq!(terms, vec!["יצי\"ק"], "fm={fm} ignore={ignore} exact={exact}");
+                let terms: Vec<String> = s
+                    .marks
+                    .chunks(3)
+                    .map(|m| r.session.all_terms()[m[2] as usize].clone())
+                    .collect();
+                assert_eq!(
+                    terms,
+                    vec!["יצי\"ק"],
+                    "fm={fm} ignore={ignore} exact={exact}"
+                );
             }
         }
     }
@@ -1409,8 +1859,25 @@ mod tests {
             }
         }
         for w in [
-            "שלום", "שלומכם", "לום", "של\"ום", "רשי", "רש\"י", "רשיי", "רמב\"ם", "רמב\"ן", "רמבם",
-            "ישראלאב", "אבג", "אב", "יצחק", "ויצחק", "ליצחק", "יצח\"ק", "יצחקים", "אבאבאב",
+            "שלום",
+            "שלומכם",
+            "לום",
+            "של\"ום",
+            "רשי",
+            "רש\"י",
+            "רשיי",
+            "רמב\"ם",
+            "רמב\"ן",
+            "רמבם",
+            "ישראלאב",
+            "אבג",
+            "אב",
+            "יצחק",
+            "ויצחק",
+            "ליצחק",
+            "יצח\"ק",
+            "יצחקים",
+            "אבאבאב",
         ] {
             push(w.into(), &mut lines);
         }
@@ -1476,7 +1943,9 @@ mod tests {
         ];
         for g in &groups {
             let run = |disable_fm: bool| {
-                index.test_only_disable_fm.store(disable_fm, Ordering::Relaxed);
+                index
+                    .test_only_disable_fm
+                    .store(disable_fm, Ordering::Relaxed);
                 let mut r = index
                     .search(&SearchRequest {
                         groups: vec![g.clone()],
@@ -1555,12 +2024,39 @@ mod tests {
                 .enumerate()
                 .map(|(i, t)| line(i as u64, i as u64, 10 + (i as u64 % 2), t))
                 .collect();
-            let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &lines);
+            let index = build(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+                &lines,
+            );
             let two = || vec![word(A, false), word(B, false)];
             let cases: Vec<(SearchRequest, u64)> = vec![
-                (SearchRequest { groups: two(), ..Default::default() }, 4),
-                (SearchRequest { groups: two(), max_word_distance: Some(1), ..Default::default() }, 3),
-                (SearchRequest { groups: two(), require_ordered: true, ..Default::default() }, 3),
+                (
+                    SearchRequest {
+                        groups: two(),
+                        ..Default::default()
+                    },
+                    4,
+                ),
+                (
+                    SearchRequest {
+                        groups: two(),
+                        max_word_distance: Some(1),
+                        ..Default::default()
+                    },
+                    3,
+                ),
+                (
+                    SearchRequest {
+                        groups: two(),
+                        require_ordered: true,
+                        ..Default::default()
+                    },
+                    3,
+                ),
                 (
                     SearchRequest {
                         groups: two(),
@@ -1598,10 +2094,30 @@ mod tests {
                     },
                     2,
                 ),
-                (SearchRequest { groups: vec![word(B, false)], ..Default::default() }, 5),
+                (
+                    SearchRequest {
+                        groups: vec![word(B, false)],
+                        ..Default::default()
+                    },
+                    5,
+                ),
                 // one group: a distance has nothing to check, no text needed
-                (SearchRequest { groups: vec![word(B, false)], max_word_distance: Some(0), ..Default::default() }, 5),
-                (SearchRequest { groups: vec![word(B, false)], require_ordered: true, ..Default::default() }, 5),
+                (
+                    SearchRequest {
+                        groups: vec![word(B, false)],
+                        max_word_distance: Some(0),
+                        ..Default::default()
+                    },
+                    5,
+                ),
+                (
+                    SearchRequest {
+                        groups: vec![word(B, false)],
+                        require_ordered: true,
+                        ..Default::default()
+                    },
+                    5,
+                ),
             ];
             for (req, want) in cases {
                 let mut r = index.search(&req).unwrap();
@@ -1615,13 +2131,23 @@ mod tests {
                 let reference: u64 = by_book.values().sum();
                 assert_eq!(reference, want, "positions={positions} {req:?}");
                 // no text-level check left: plain AND, one group, spans on positions
-                let no_text = req.max_word_distance.is_none() && !req.require_ordered && req.exclude.is_none()
+                let no_text = req.max_word_distance.is_none()
+                    && !req.require_ordered
+                    && req.exclude.is_none()
                     && (req.proximity.is_none() || positions)
                     || req.groups.len() == 1;
                 // an index with positions decides every hit from its
                 // positions during the search (issue #21)
-                assert_eq!(r.count_needs_text(), !(no_text || positions), "positions={positions} {req:?}");
-                let hit_texts: Vec<&str> = r.hits.iter().map(|h| texts[h.line_id as usize].as_str()).collect();
+                assert_eq!(
+                    r.count_needs_text(),
+                    !(no_text || positions),
+                    "positions={positions} {req:?}"
+                );
+                let hit_texts: Vec<&str> = r
+                    .hits
+                    .iter()
+                    .map(|h| texts[h.line_id as usize].as_str())
+                    .collect();
                 if r.count_needs_text() {
                     assert!(!r.counts().exact);
                     // two batches, continuing in catalog order
@@ -1645,17 +2171,24 @@ mod tests {
     fn cancel_token_stops_search_locate_and_count() {
         const B: &str = "\u{05ea}\u{05d5}\u{05e8}\u{05d4}";
         let dir = tempfile::tempdir().unwrap();
-        let lines: Vec<LineDoc> = (0..5000).map(|i| line(i, i, 1, &format!("{B} {i}"))).collect();
+        let lines: Vec<LineDoc> = (0..5000)
+            .map(|i| line(i, i, 1, &format!("{B} {i}")))
+            .collect();
         let index = build(dir.path(), IndexOptions::default(), &lines);
         let req = SearchRequest {
             groups: vec![word(B, false), word("1", false)],
             max_word_distance: Some(0),
             ..Default::default()
         };
-        let plain = SearchRequest { groups: vec![word(B, false)], ..Default::default() };
+        let plain = SearchRequest {
+            groups: vec![word(B, false)],
+            ..Default::default()
+        };
         // not cancelled: same hits as the plain search, through the scorer loop
         let token = CancelToken::new();
-        let r = index.search_cancellable(&plain, Some(token.clone())).unwrap();
+        let r = index
+            .search_cancellable(&plain, Some(token.clone()))
+            .unwrap();
         assert_eq!(r.hits, index.search(&plain).unwrap().hits);
         assert_eq!(r.hits.len(), 5000);
         let mut r = index.search_cancellable(&req, Some(token.clone())).unwrap();
@@ -1664,9 +2197,15 @@ mod tests {
         let refs: Vec<&str> = texts.iter().map(|t| t.as_str()).collect();
         assert!(r.session.try_locate_many(&refs[1..2]).unwrap()[0].is_some());
         token.cancel();
-        assert!(matches!(r.session.try_locate_many(&refs), Err(Error::Cancelled)));
+        assert!(matches!(
+            r.session.try_locate_many(&refs),
+            Err(Error::Cancelled)
+        ));
         assert!(matches!(r.count_batch(&refs[..1]), Err(Error::Cancelled)));
-        assert!(matches!(index.search_cancellable(&plain, Some(token)), Err(Error::Cancelled)));
+        assert!(matches!(
+            index.search_cancellable(&plain, Some(token)),
+            Err(Error::Cancelled)
+        ));
     }
 
     // ---- Vocalized matching on an index that keeps marks (Design 1) ----
@@ -1683,12 +2222,15 @@ mod tests {
 
     fn vocalized_lines() -> Vec<LineDoc> {
         [
-            format!("{SHALOM} {OLAM}"),                     // 1: no mark at all
-            format!("{SHALOM_V} {OLAM}"),                   // 2
-            format!("{SHALOM_V_REORDERED} x"),              // 3: marks in the other order
-            format!("{SHALOM_PATAH} {OLAM_V}"),             // 4
-            format!("{SHALOM} {OLAM_V}"),                   // 5: the mark is on another word
-            format!("{}{SHALOM_V} {}", "\u{05D5}\u{05B0}", "\u{05E9}\u{05DC}\"\u{05DD}"), // 6: vocalized prefix; a quoted word
+            format!("{SHALOM} {OLAM}"),         // 1: no mark at all
+            format!("{SHALOM_V} {OLAM}"),       // 2
+            format!("{SHALOM_V_REORDERED} x"),  // 3: marks in the other order
+            format!("{SHALOM_PATAH} {OLAM_V}"), // 4
+            format!("{SHALOM} {OLAM_V}"),       // 5: the mark is on another word
+            format!(
+                "{}{SHALOM_V} {}",
+                "\u{05D5}\u{05B0}", "\u{05E9}\u{05DC}\"\u{05DD}"
+            ), // 6: vocalized prefix; a quoted word
             "\u{05D1}\u{05E8}\u{05DB}\u{05D4} \u{0591}".to_string(), // 7: only a lone ta'am
         ]
         .iter()
@@ -1698,7 +2240,11 @@ mod tests {
     }
 
     /// One writer thread: one segment, so the FM sidecar can be built.
-    fn build_one_segment(dir: &std::path::Path, options: IndexOptions, lines: &[LineDoc]) -> LineIndex {
+    fn build_one_segment(
+        dir: &std::path::Path,
+        options: IndexOptions,
+        lines: &[LineDoc],
+    ) -> LineIndex {
         let index = LineIndex::create(dir, options).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         for l in lines {
@@ -1729,27 +2275,82 @@ mod tests {
         let lines = vocalized_lines();
         for positions in [false, true] {
             let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-            let stripped = build_one_segment(d1.path(), IndexOptions { positions, keep_marks: false }, &lines);
-            let marked = build_one_segment(d2.path(), IndexOptions { positions, keep_marks: true }, &lines);
+            let stripped = build_one_segment(
+                d1.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+                &lines,
+            );
+            let marked = build_one_segment(
+                d2.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: true,
+                },
+                &lines,
+            );
             // the FM sidecar serves a marks index too (its text is mark-free)
             assert!(stripped.build_fm_sidecar().unwrap() && marked.build_fm_sidecar().unwrap());
             let queries: Vec<SearchOptions> = vec![
-                SearchOptions { query: SHALOM.into(), ..Default::default() },
-                SearchOptions { query: SHALOM_V.into(), ..Default::default() }, // typed marks ignored
-                SearchOptions { query: SHALOM.into(), grammar_prefixes: true, ..Default::default() },
-                SearchOptions { query: SHALOM.into(), ignore_quotes: true, ktiv_male_haser: true, ..Default::default() },
-                SearchOptions { query: "*\u{05DC}\u{05D5}\u{05DD}".into(), ..Default::default() }, // leading *: FM
-                SearchOptions { query: "\u{05E9}\u{05DC}*".into(), ignore_quotes: true, ..Default::default() },
-                SearchOptions { query: format!("{SHALOM}~1"), ignore_quotes: true, ..Default::default() }, // FM fuzzy
-                SearchOptions { query: format!("%{SHALOM}"), ..Default::default() },
-                SearchOptions { query: "/\u{05E9}\u{05DC}.\u{05DD}/".into(), user_regex: true, ..Default::default() },
-                SearchOptions { query: format!("{SHALOM} {OLAM}"), max_word_distance: Some(0), ..Default::default() },
+                SearchOptions {
+                    query: SHALOM.into(),
+                    ..Default::default()
+                },
+                SearchOptions {
+                    query: SHALOM_V.into(),
+                    ..Default::default()
+                }, // typed marks ignored
+                SearchOptions {
+                    query: SHALOM.into(),
+                    grammar_prefixes: true,
+                    ..Default::default()
+                },
+                SearchOptions {
+                    query: SHALOM.into(),
+                    ignore_quotes: true,
+                    ktiv_male_haser: true,
+                    ..Default::default()
+                },
+                SearchOptions {
+                    query: "*\u{05DC}\u{05D5}\u{05DD}".into(),
+                    ..Default::default()
+                }, // leading *: FM
+                SearchOptions {
+                    query: "\u{05E9}\u{05DC}*".into(),
+                    ignore_quotes: true,
+                    ..Default::default()
+                },
+                SearchOptions {
+                    query: format!("{SHALOM}~1"),
+                    ignore_quotes: true,
+                    ..Default::default()
+                }, // FM fuzzy
+                SearchOptions {
+                    query: format!("%{SHALOM}"),
+                    ..Default::default()
+                },
+                SearchOptions {
+                    query: "/\u{05E9}\u{05DC}.\u{05DD}/".into(),
+                    user_regex: true,
+                    ..Default::default()
+                },
+                SearchOptions {
+                    query: format!("{SHALOM} {OLAM}"),
+                    max_word_distance: Some(0),
+                    ..Default::default()
+                },
                 SearchOptions {
                     query: format!("{SHALOM} {OLAM}"),
                     proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
                     ..Default::default()
                 },
-                SearchOptions { query: SHALOM.into(), spelling_errors: true, ..Default::default() },
+                SearchOptions {
+                    query: SHALOM.into(),
+                    spelling_errors: true,
+                    ..Default::default()
+                },
             ];
             for o in &queries {
                 let a = located_ids(&stripped, &lines, o);
@@ -1764,46 +2365,102 @@ mod tests {
     fn vocalized_matching_follows_otzaria() {
         let lines = vocalized_lines();
         let dir = tempfile::tempdir().unwrap();
-        let index = build_one_segment(dir.path(), IndexOptions { positions: true, keep_marks: true }, &lines);
-        let nikud = |q: &str| SearchOptions { query: q.into(), match_nikud: true, ..Default::default() };
+        let index = build_one_segment(
+            dir.path(),
+            IndexOptions {
+                positions: true,
+                keep_marks: true,
+            },
+            &lines,
+        );
+        let nikud = |q: &str| SearchOptions {
+            query: q.into(),
+            match_nikud: true,
+            ..Default::default()
+        };
         // typed marks required, untyped free; the typed order does not matter
         assert_eq!(located_ids(&index, &lines, &nikud(SHALOM_V)), [2, 3]);
-        assert_eq!(located_ids(&index, &lines, &nikud(SHALOM_V_REORDERED)), [2, 3]);
+        assert_eq!(
+            located_ids(&index, &lines, &nikud(SHALOM_V_REORDERED)),
+            [2, 3]
+        );
         // only the qamats typed: the holam and shin dot are free
-        assert_eq!(located_ids(&index, &lines, &nikud("\u{05E9}\u{05B8}\u{05DC}\u{05D5}\u{05DD}")), [2, 3]);
+        assert_eq!(
+            located_ids(
+                &index,
+                &lines,
+                &nikud("\u{05E9}\u{05B8}\u{05DC}\u{05D5}\u{05DD}")
+            ),
+            [2, 3]
+        );
         // decision 5 (Otzaria's vocalized field): no mark typed = every line
         // that carries an attached mark, wherever it is (5: on the other
         // word); the unmarked line 1 never
         assert_eq!(located_ids(&index, &lines, &nikud(SHALOM)), [2, 3, 4, 5]);
         // te'amim only: the typed nikud is dropped, the vocalized mode stays
-        let teamim = SearchOptions { query: SHALOM_V.into(), match_teamim: true, ..Default::default() };
+        let teamim = SearchOptions {
+            query: SHALOM_V.into(),
+            match_teamim: true,
+            ..Default::default()
+        };
         assert_eq!(located_ids(&index, &lines, &teamim), [2, 3, 4, 5]);
         // per word: word 0 vocalized, word 1 free; the whole query vocalized
         let mut words = std::collections::BTreeMap::new();
-        words.insert(0, WordOptions { match_nikud: Some(true), ..Default::default() });
-        let per_word = SearchOptions { query: format!("{SHALOM_V} {OLAM}"), words, ..Default::default() };
+        words.insert(
+            0,
+            WordOptions {
+                match_nikud: Some(true),
+                ..Default::default()
+            },
+        );
+        let per_word = SearchOptions {
+            query: format!("{SHALOM_V} {OLAM}"),
+            words,
+            ..Default::default()
+        };
         assert_eq!(located_ids(&index, &lines, &per_word), [2]);
-        let per_word_plain = SearchOptions { query: format!("{SHALOM} {OLAM}"), ..per_word.clone() };
+        let per_word_plain = SearchOptions {
+            query: format!("{SHALOM} {OLAM}"),
+            ..per_word.clone()
+        };
         assert_eq!(located_ids(&index, &lines, &per_word_plain), [2, 4, 5]);
         // the negative query is vocalized too (global flags): only lines
         // that carry a mark are excluded
         let ex = SearchOptions {
             query: SHALOM.into(),
             match_nikud: true,
-            exclude: Some(ExcludeOptions { query: OLAM.into(), ..Default::default() }),
+            exclude: Some(ExcludeOptions {
+                query: OLAM.into(),
+                ..Default::default()
+            }),
             ..Default::default()
         };
         assert_eq!(located_ids(&index, &lines, &ex), [3]);
         // prefixes take free marks; the typed word keeps its requirement
-        let prefixed = SearchOptions { query: SHALOM_V.into(), match_nikud: true, grammar_prefixes: true, ..Default::default() };
+        let prefixed = SearchOptions {
+            query: SHALOM_V.into(),
+            match_nikud: true,
+            grammar_prefixes: true,
+            ..Default::default()
+        };
         assert_eq!(located_ids(&index, &lines, &prefixed), [2, 3, 6]);
         // counts follow the line filter
         let r = index.search_options(&nikud(SHALOM)).unwrap();
         assert_eq!(r.counts().total, 4);
         // a mark-stripped index cannot match marks: a clear error
         let d2 = tempfile::tempdir().unwrap();
-        let stripped = build_one_segment(d2.path(), IndexOptions { positions: true, keep_marks: false }, &lines);
-        assert!(matches!(stripped.search_options(&nikud(SHALOM_V)), Err(Error::Unsupported(_))));
+        let stripped = build_one_segment(
+            d2.path(),
+            IndexOptions {
+                positions: true,
+                keep_marks: false,
+            },
+            &lines,
+        );
+        assert!(matches!(
+            stripped.search_options(&nikud(SHALOM_V)),
+            Err(Error::Unsupported(_))
+        ));
     }
 
     #[test]
@@ -1819,8 +2476,19 @@ mod tests {
         ];
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let index = build_one_segment(dir.path(), IndexOptions { positions, keep_marks: true }, &lines);
-            let nikud = |q: &str| SearchOptions { query: q.into(), match_nikud: true, ..Default::default() };
+            let index = build_one_segment(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: true,
+                },
+                &lines,
+            );
+            let nikud = |q: &str| SearchOptions {
+                query: q.into(),
+                match_nikud: true,
+                ..Default::default()
+            };
             for q in [
                 BIT_CGJ,
                 "\u{05D1}\u{05B4}\u{034F}\u{05BC}\u{05EA}",
@@ -1828,10 +2496,17 @@ mod tests {
                 "\u{05D1}\u{05B4}\u{05BC}\u{05EA}",
             ] {
                 // the unvocalized line 2 is excluded by the vocalized mode
-                assert_eq!(located_ids(&index, &lines, &nikud(q)), [1, 3], "positions={positions} {}", q.escape_unicode());
+                assert_eq!(
+                    located_ids(&index, &lines, &nikud(q)),
+                    [1, 3],
+                    "positions={positions} {}",
+                    q.escape_unicode()
+                );
             }
             // the highlight covers the whole word, joiner included (UTF-16)
-            let mut r = index.search_options(&nikud("\u{05D1}\u{05B4}\u{05BC}\u{05EA}")).unwrap();
+            let mut r = index
+                .search_options(&nikud("\u{05D1}\u{05B4}\u{05BC}\u{05EA}"))
+                .unwrap();
             let s = r.session.locate(&lines[0].text).unwrap();
             assert_eq!(&s.marks[..2], &[0, BIT_CGJ.encode_utf16().count() as u32]);
         }
@@ -1850,11 +2525,23 @@ mod tests {
             "\u{05E9}\u{05DC}\u{05D5}\u{05DF}".to_string(),
             "\u{05E9}\u{05DC}\u{05D5}\u{05E9}".to_string(),
         ];
-        let lines: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| line(i as u64 + 1, i as u64, 1, t)).collect();
+        let lines: Vec<LineDoc> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| line(i as u64 + 1, i as u64, 1, t))
+            .collect();
         let dir = tempfile::tempdir().unwrap();
-        let index = build_one_segment(dir.path(), IndexOptions { positions: false, keep_marks: true }, &lines);
+        let index = build_one_segment(
+            dir.path(),
+            IndexOptions {
+                positions: false,
+                keep_marks: true,
+            },
+            &lines,
+        );
         let searcher = index.reader().unwrap().searcher();
-        let mut q = hebrew_fts::HebrewWildcardQuery::new(index.text_field(), "\u{05E9}\u{05DC}*").unwrap();
+        let mut q =
+            hebrew_fts::HebrewWildcardQuery::new(index.text_field(), "\u{05E9}\u{05DC}*").unwrap();
         q.set_marked_terms(true);
         q.set_max_expansions(2);
         let sink = tantivy::query::MatchedTermsSink::new();
@@ -1889,11 +2576,26 @@ mod tests {
         ];
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let lines: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| line(i as u64, i as u64, 1, t)).collect();
-            let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &lines);
+            let lines: Vec<LineDoc> = texts
+                .iter()
+                .enumerate()
+                .map(|(i, t)| line(i as u64, i as u64, 1, t))
+                .collect();
+            let index = build(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+                &lines,
+            );
             let found = |q: &str| -> Vec<u64> {
                 let mut r = index
-                    .search_options(&SearchOptions { query: q.into(), user_regex: true, ..Default::default() })
+                    .search_options(&SearchOptions {
+                        query: q.into(),
+                        user_regex: true,
+                        ..Default::default()
+                    })
                     .unwrap();
                 let hits = r.hits.clone();
                 hits.iter()
@@ -1902,35 +2604,55 @@ mod tests {
                     .collect()
             };
             // one word: whole-term, quote transparent
-            assert_eq!(found("/\u{05e9}\u{05dc}\u{05d5}?\u{05dd}/"), vec![0, 1, 2, 3], "positions={positions}");
+            assert_eq!(
+                found("/\u{05e9}\u{05dc}\u{05d5}?\u{05dd}/"),
+                vec![0, 1, 2, 3],
+                "positions={positions}"
+            );
             assert_eq!(found("/\u{05e9}\u{05dc}/"), Vec::<u64>::new());
             // case-insensitive, classes
             assert_eq!(found("/AB[CD]/"), vec![4]);
             // a sequence: adjacent, in order
-            assert_eq!(found("/\u{05e9}\u{05dc}\u{05d5}?\u{05dd} \u{05e2}\u{05d5}\u{05dc}\u{05dd}/"), vec![0], "positions={positions}");
+            assert_eq!(
+                found("/\u{05e9}\u{05dc}\u{05d5}?\u{05dd} \u{05e2}\u{05d5}\u{05dc}\u{05dd}/"),
+                vec![0],
+                "positions={positions}"
+            );
             // an invalid pattern is plain text (no hit here); a pattern spanning
             // a space is the Line kind (line_search), no longer an error
             assert_eq!(found("/a(b/"), Vec::<u64>::new());
             assert!(index
-                .search_options(&SearchOptions { query: "/a[ ,]b/".into(), user_regex: true, ..Default::default() })
+                .search_options(&SearchOptions {
+                    query: "/a[ ,]b/".into(),
+                    user_regex: true,
+                    ..Default::default()
+                })
                 .unwrap()
                 .line_regex()
                 .is_some());
             // off (FtsLib's default): the slashes are plain text, no regex
-            let plain = SearchOptions { query: "/AB[CD]/".into(), ..Default::default() };
+            let plain = SearchOptions {
+                query: "/AB[CD]/".into(),
+                ..Default::default()
+            };
             assert!(index.search_options(&plain).unwrap().hits.is_empty());
             // a bounded Unicode-class repeat walks narrowed, the verifier keeps the bound
             assert_eq!(found("/\\w{3}/"), vec![1, 2, 4]);
             // the regex sequence is exact on both flavours, counts included
             let mut r = index
                 .search_options(&SearchOptions {
-                    query: "/\u{05e9}\u{05dc}\u{05d5}?\u{05dd} \u{05e2}\u{05d5}\u{05dc}\u{05dd}/".into(),
+                    query: "/\u{05e9}\u{05dc}\u{05d5}?\u{05dd} \u{05e2}\u{05d5}\u{05dc}\u{05dd}/"
+                        .into(),
                     user_regex: true,
                     ..Default::default()
                 })
                 .unwrap();
             assert_eq!(r.count_needs_text(), !positions);
-            let hit_texts: Vec<&str> = r.hits.iter().map(|h| texts[h.line_id as usize].as_str()).collect();
+            let hit_texts: Vec<&str> = r
+                .hits
+                .iter()
+                .map(|h| texts[h.line_id as usize].as_str())
+                .collect();
             r.count_batch(&hit_texts).unwrap();
             assert_eq!(r.counts().total, 1);
         }
@@ -1944,7 +2666,14 @@ mod tests {
     const XF: &str = "\u{05d9}\u{05db}\u{05dc}";
 
     fn xline(id: u64, book: u64, text: &str, section_of: Option<u64>, no_cross: bool) -> LineDoc {
-        LineDoc { line_id: id, position: id, book_id: book, text: text.into(), section_of, no_cross }
+        LineDoc {
+            line_id: id,
+            position: id,
+            book_id: book,
+            text: text.into(),
+            section_of,
+            no_cross,
+        }
     }
 
     /// The hits that pass (texts located, with the next line's text for a
@@ -1955,7 +2684,9 @@ mod tests {
         hits.iter()
             .filter_map(|h| {
                 let next = h.next_line_id.map(|n| texts[n as usize].as_str());
-                r.session.locate_pair(&texts[h.line_id as usize], next).map(|s| (h.line_id, s.break_at.is_some()))
+                r.session
+                    .locate_pair(&texts[h.line_id as usize], next)
+                    .map(|s| (h.line_id, s.break_at.is_some()))
             })
             .collect()
     }
@@ -1971,8 +2702,19 @@ mod tests {
         const B: &str = "\u{05D2}\u{05D3}";
         const B_V: &str = "\u{05D2}\u{05B4}\u{05D3}";
         const C: &str = "\u{05D4}\u{05D5}";
-        let texts: Vec<String> = vec![A.into(), B.into(), A_V.into(), B_V.into(), A.into(), C.into()];
-        let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, None, false)).collect();
+        let texts: Vec<String> = vec![
+            A.into(),
+            B.into(),
+            A_V.into(),
+            B_V.into(),
+            A.into(),
+            C.into(),
+        ];
+        let docs: Vec<LineDoc> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| xline(i as u64, 1, t, None, false))
+            .collect();
         // Every two-segment layout, deterministic (one indexing thread, one
         // commit per segment). It was flaky with a 2-thread build: when lines
         // 2 and 3 sat in different segments and line 3's segment held no
@@ -1984,7 +2726,14 @@ mod tests {
             // batch this way); mask 0 = one segment
             for mask in 0u32..(1 << docs.len()) {
                 let dir = tempfile::tempdir().unwrap();
-                let index = LineIndex::create(dir.path(), IndexOptions { positions, keep_marks: true }).unwrap();
+                let index = LineIndex::create(
+                    dir.path(),
+                    IndexOptions {
+                        positions,
+                        keep_marks: true,
+                    },
+                )
+                .unwrap();
                 let mut w = index.writer(50_000_000, 1).unwrap();
                 for second in [false, true] {
                     for (i, d) in docs.iter().enumerate() {
@@ -1994,8 +2743,17 @@ mod tests {
                     }
                     w.commit(None).unwrap();
                 }
-                let o = SearchOptions { query: format!("{A} {B}"), match_nikud: true, cross_line: true, ..Default::default() };
-                assert_eq!(passing(&index, &o, &texts), vec![(2, true)], "positions={positions} mask={mask:06b}");
+                let o = SearchOptions {
+                    query: format!("{A} {B}"),
+                    match_nikud: true,
+                    cross_line: true,
+                    ..Default::default()
+                };
+                assert_eq!(
+                    passing(&index, &o, &texts),
+                    vec![(2, true)],
+                    "positions={positions} mask={mask:06b}"
+                );
             }
         }
     }
@@ -2030,7 +2788,14 @@ mod tests {
         let mut by_flavour = Vec::new();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
+            let index = build(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+                &docs,
+            );
             let q = format!("{XA} {XB} {XC}");
             let ordered = SearchOptions {
                 query: q.clone(),
@@ -2039,7 +2804,11 @@ mod tests {
                 ..Default::default()
             };
             let got = passing(&index, &ordered, &texts);
-            assert_eq!(got, vec![(0, true), (2, true), (4, false)], "positions={positions}");
+            assert_eq!(
+                got,
+                vec![(0, true), (2, true), (4, false)],
+                "positions={positions}"
+            );
             // any order: line 10 + 11 crosses too (C F | A B spans 3
             // positions, F between: distance 1 = a window of 4)
             let any = SearchOptions {
@@ -2049,7 +2818,10 @@ mod tests {
             let got_any = passing(&index, &any, &texts);
             assert!(got_any.contains(&(10, true)), "positions={positions}");
             // option off: in-line only (unchanged)
-            let off = SearchOptions { cross_line: false, ..ordered.clone() };
+            let off = SearchOptions {
+                cross_line: false,
+                ..ordered.clone()
+            };
             assert_eq!(passing(&index, &off, &texts), vec![(4, false)]);
             // gaps across the break count words on both lines
             let gap = SearchOptions {
@@ -2059,17 +2831,33 @@ mod tests {
                 ..Default::default()
             };
             let got_gap = passing(&index, &gap, &texts);
-            assert!(got_gap.contains(&(0, true)) && got_gap.contains(&(2, true)), "positions={positions}");
-            let tight = SearchOptions { proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }), ..gap };
+            assert!(
+                got_gap.contains(&(0, true)) && got_gap.contains(&(2, true)),
+                "positions={positions}"
+            );
+            let tight = SearchOptions {
+                proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
+                ..gap
+            };
             assert!(!passing(&index, &tight, &texts).contains(&(0, true)));
             // words anywhere, exact from the bitmaps
-            let anywhere = SearchOptions { query: q.clone(), cross_line: true, ..Default::default() };
+            let anywhere = SearchOptions {
+                query: q.clone(),
+                cross_line: true,
+                ..Default::default()
+            };
             let words = passing(&index, &anywhere, &texts);
             assert!(words.contains(&(0, true)) && words.contains(&(4, false)));
-            assert!(!words.iter().any(|&(id, _)| id == 6 || id == 8), "no_cross / other book");
+            assert!(
+                !words.iter().any(|&(id, _)| id == 6 || id == 8),
+                "no_cross / other book"
+            );
             by_flavour.push((got, got_any, got_gap, words));
         }
-        assert_eq!(by_flavour[0], by_flavour[1], "both flavours give the same hits");
+        assert_eq!(
+            by_flavour[0], by_flavour[1],
+            "both flavours give the same hits"
+        );
     }
 
     /// Quoted phrases (issue #2 H57, Otzaria's rule): one phrase holding
@@ -2091,26 +2879,59 @@ mod tests {
             format!("{XC} {XA} {XB} {XF}"),
             format!("{XF}{XA} {XB}"),
         ];
-        let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, None, false)).collect();
+        let docs: Vec<LineDoc> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| xline(i as u64, 1, t, None, false))
+            .collect();
         let mut by_flavour = Vec::new();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
-            let whole = SearchOptions { query: format!("\"{XA} {XB}\""), ..Default::default() };
+            let index = build(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+                &docs,
+            );
+            let whole = SearchOptions {
+                query: format!("\"{XA} {XB}\""),
+                ..Default::default()
+            };
             let got_whole = passing(&index, &whole, &texts);
-            assert_eq!(got_whole, vec![(0, false), (2, true), (5, false)], "positions={positions}");
+            assert_eq!(
+                got_whole,
+                vec![(0, false), (2, true), (5, false)],
+                "positions={positions}"
+            );
             // the user's looser distance does not loosen the phrase
-            let loose = SearchOptions { max_word_distance: Some(5), ..whole.clone() };
+            let loose = SearchOptions {
+                max_word_distance: Some(5),
+                ..whole.clone()
+            };
             assert_eq!(passing(&index, &loose, &texts), got_whole);
             // mixed: the phrase in the line, F anywhere in it
-            let mixed = SearchOptions { query: format!("\"{XA} {XB}\" {XF}"), ..Default::default() };
+            let mixed = SearchOptions {
+                query: format!("\"{XA} {XB}\" {XF}"),
+                ..Default::default()
+            };
             let got_mixed = passing(&index, &mixed, &texts);
             assert_eq!(got_mixed, vec![(5, false)], "positions={positions}");
             // without quotes the same words are plain words
-            let plain = SearchOptions { query: format!("{XA} {XB} {XF}"), ..Default::default() };
-            assert_eq!(passing(&index, &plain, &texts), vec![(4, false), (5, false)]);
+            let plain = SearchOptions {
+                query: format!("{XA} {XB} {XF}"),
+                ..Default::default()
+            };
+            assert_eq!(
+                passing(&index, &plain, &texts),
+                vec![(4, false), (5, false)]
+            );
             // a phrase word is literal: a prefix option does not reach it
-            let prefixed = SearchOptions { advanced_prefixes: true, ..whole.clone() };
+            let prefixed = SearchOptions {
+                advanced_prefixes: true,
+                ..whole.clone()
+            };
             assert_eq!(passing(&index, &prefixed, &texts), got_whole);
             let unquoted = SearchOptions {
                 query: format!("{XA} {XB}"),
@@ -2118,16 +2939,28 @@ mod tests {
                 proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
                 ..Default::default()
             };
-            assert!(passing(&index, &unquoted, &texts).contains(&(6, false)), "positions={positions}");
+            assert!(
+                passing(&index, &unquoted, &texts).contains(&(6, false)),
+                "positions={positions}"
+            );
             by_flavour.push((got_whole, got_mixed));
         }
-        assert_eq!(by_flavour[0], by_flavour[1], "both flavours give the same hits");
+        assert_eq!(
+            by_flavour[0], by_flavour[1],
+            "both flavours give the same hits"
+        );
         // the acronym's gershayim quotes nothing: the words stay plain
         let acronym = format!("{XA}\"{XB}");
-        let o = SearchOptions { query: format!("{acronym} {XC}"), ..Default::default() };
+        let o = SearchOptions {
+            query: format!("{acronym} {XC}"),
+            ..Default::default()
+        };
         let r = o.to_request(false).unwrap();
         assert!(r.required_phrases.is_empty() && r.proximity.is_none() && !r.cross_line);
-        let o = SearchOptions { query: format!("\"{XA} {XB}\" {XC}"), ..Default::default() };
+        let o = SearchOptions {
+            query: format!("\"{XA} {XB}\" {XC}"),
+            ..Default::default()
+        };
         let r = o.to_request(false).unwrap();
         assert_eq!(r.required_phrases.len(), 1);
         assert_eq!(r.groups.len(), 3);
@@ -2145,16 +2978,23 @@ mod tests {
         let moshe = "\u{05DE}\u{05E9}\u{05D4}";
         let rabbenu = "\u{05E8}\u{05D1}\u{05E0}\u{05D5}";
         let texts: Vec<String> = vec![
-            format!("{torat} {XA} {moshe} {rabbenu}"),      // 0: fuzzy word, one-word gap
-            format!("{shalom} {moshe} {XB} {rabbenu}"),     // 1: dictionary form inside the phrase
-            format!("{moshe} {torah} {rabbenu}"),           // 2: out of order
+            format!("{torat} {XA} {moshe} {rabbenu}"), // 0: fuzzy word, one-word gap
+            format!("{shalom} {moshe} {XB} {rabbenu}"), // 1: dictionary form inside the phrase
+            format!("{moshe} {torah} {rabbenu}"),      // 2: out of order
             format!("{torah} {XA} {XB} {moshe} {rabbenu}"), // 3: two-word gap
-            format!("{torah} {moshe}"),                     // 4: no third word
-            format!("{rabbenu} {torah} {moshe}"),           // 5: exact, adjacent
-            format!("{torah} {moshe} {rabbenu}"),           // 6: every typed word in order
+            format!("{torah} {moshe}"),                // 4: no third word
+            format!("{rabbenu} {torah} {moshe}"),      // 5: exact, adjacent
+            format!("{torah} {moshe} {rabbenu}"),      // 6: every typed word in order
         ];
-        let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| line(i as u64, i as u64, 1, t)).collect();
-        let forms = WordOptions { lexical_forms: vec![shalom.into()], ..Default::default() };
+        let docs: Vec<LineDoc> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| line(i as u64, i as u64, 1, t))
+            .collect();
+        let forms = WordOptions {
+            lexical_forms: vec![shalom.into()],
+            ..Default::default()
+        };
         let fuzzy = SearchOptions {
             query: format!("\"{torah}~1 {moshe}~1\" {rabbenu}~1"),
             words: [(0, forms)].into_iter().collect(),
@@ -2162,19 +3002,44 @@ mod tests {
             ..Default::default()
         };
         let r = fuzzy.to_request(false).unwrap();
-        assert_eq!((r.required_phrases.len(), r.required_phrase_gaps.clone()), (1, vec![vec![1]]));
+        assert_eq!(
+            (r.required_phrases.len(), r.required_phrase_gaps.clone()),
+            (1, vec![vec![1]])
+        );
         // outside fuzzy mode: the literal phrase, no gaps sent
-        let literal = SearchOptions { lexical_fuzzy: false, ..fuzzy.clone() };
-        assert!(literal.to_request(false).unwrap().required_phrase_gaps.is_empty());
+        let literal = SearchOptions {
+            lexical_fuzzy: false,
+            ..fuzzy.clone()
+        };
+        assert!(literal
+            .to_request(false)
+            .unwrap()
+            .required_phrase_gaps
+            .is_empty());
         let mut by_flavour = Vec::new();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
+            let index = build(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+                &docs,
+            );
             let got = passing(&index, &fuzzy, &texts);
-            assert_eq!(got, vec![(0, false), (1, false), (5, false), (6, false)], "positions={positions}");
+            assert_eq!(
+                got,
+                vec![(0, false), (1, false), (5, false), (6, false)],
+                "positions={positions}"
+            );
             // counts agree with the passing lines
             let mut r = index.search_options(&fuzzy).unwrap();
-            let hit_texts: Vec<&str> = r.hits.iter().map(|h| texts[h.line_id as usize].as_str()).collect();
+            let hit_texts: Vec<&str> = r
+                .hits
+                .iter()
+                .map(|h| texts[h.line_id as usize].as_str())
+                .collect();
             if r.count_needs_text() {
                 r.count_batch(&hit_texts).unwrap();
             }
@@ -2182,11 +3047,18 @@ mod tests {
             assert!(c.exact);
             assert_eq!(c.total, 4, "positions={positions}");
             // the literal phrase: the words as written, adjacent
-            assert_eq!(passing(&index, &literal, &texts), vec![(5, false), (6, false)], "positions={positions}");
+            assert_eq!(
+                passing(&index, &literal, &texts),
+                vec![(5, false), (6, false)],
+                "positions={positions}"
+            );
             by_flavour.push(got);
             // relevance: every typed word in order (2000) first, then the
             // exact phrase (its BM25), then the rest
-            let ranked = SearchOptions { order: crate::ResultsOrder::Relevance, ..fuzzy.clone() };
+            let ranked = SearchOptions {
+                order: crate::ResultsOrder::Relevance,
+                ..fuzzy.clone()
+            };
             let r = index.search_options(&ranked).unwrap();
             let ids: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
             if positions {
@@ -2197,13 +3069,21 @@ mod tests {
                 // the quoted words score no clause of their own: 1000 for the
                 // unquoted exact word + 1 per phrase word (+ BM25 parts),
                 // the 2000 boost on line 6 only
-                let score = |id: u64| r.scores().unwrap()[ids.iter().position(|&i| i == id).unwrap()];
+                let score =
+                    |id: u64| r.scores().unwrap()[ids.iter().position(|&i| i == id).unwrap()];
                 for id in [0, 1, 5] {
-                    assert!((1002.0..1012.0).contains(&score(id)), "line {id}: {}", score(id));
+                    assert!(
+                        (1002.0..1012.0).contains(&score(id)),
+                        "line {id}: {}",
+                        score(id)
+                    );
                 }
                 assert!((3002.0..3012.0).contains(&score(6)), "line 6: {}", score(6));
             } else {
-                assert_eq!(r.notices(), [crate::NOTICE_RELEVANCE_NEEDS_POSITIONS.to_string()]);
+                assert_eq!(
+                    r.notices(),
+                    [crate::NOTICE_RELEVANCE_NEEDS_POSITIONS.to_string()]
+                );
             }
         }
         assert_eq!(by_flavour[0], by_flavour[1]);
@@ -2228,37 +3108,81 @@ mod tests {
             format!("{XA} {XB}"),
         ];
         let books = [1, 1, 2, 2, 3, 3, 4, 4, 5, 5];
-        let docs: Vec<LineDoc> =
-            texts.iter().enumerate().map(|(i, t)| xline(i as u64, books[i], t, None, false)).collect();
+        let docs: Vec<LineDoc> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| xline(i as u64, books[i], t, None, false))
+            .collect();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
+            let index = build(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+                &docs,
+            );
             let phrase = SearchOptions {
                 query: format!("{XA} {XB} {XC}"),
                 proximity: Some(ProximitySpec::Ordered { gaps: vec![0, 0] }),
                 cross_line: true,
                 ..Default::default()
             };
-            assert_eq!(passing(&index, &phrase, &texts), vec![(0, true), (2, true)], "positions={positions}");
+            assert_eq!(
+                passing(&index, &phrase, &texts),
+                vec![(0, true), (2, true)],
+                "positions={positions}"
+            );
             let gap = SearchOptions {
                 query: format!("{XA} {XC}"),
                 proximity: Some(ProximitySpec::Ordered { gaps: vec![1] }),
                 cross_line: true,
                 ..Default::default()
             };
-            assert_eq!(passing(&index, &gap, &texts), vec![(0, true), (2, true)], "positions={positions}");
-            let anywhere = SearchOptions { query: format!("{XA} {Q}"), cross_line: true, ..Default::default() };
+            assert_eq!(
+                passing(&index, &gap, &texts),
+                vec![(0, true), (2, true)],
+                "positions={positions}"
+            );
+            let anywhere = SearchOptions {
+                query: format!("{XA} {Q}"),
+                cross_line: true,
+                ..Default::default()
+            };
             // line 0 holds q in-line (its own enumerator: in-line words are not edge-limited)
-            assert_eq!(passing(&index, &anywhere, &texts), vec![(0, false), (6, true)], "positions={positions}");
-            let none = SearchOptions { query: format!("{Q} {XA}"), cross_line: true, ..Default::default() };
-            assert!(!passing(&index, &none, &texts).iter().any(|&(id, _)| id == 8), "positions={positions}");
+            assert_eq!(
+                passing(&index, &anywhere, &texts),
+                vec![(0, false), (6, true)],
+                "positions={positions}"
+            );
+            let none = SearchOptions {
+                query: format!("{Q} {XA}"),
+                cross_line: true,
+                ..Default::default()
+            };
+            assert!(
+                !passing(&index, &none, &texts)
+                    .iter()
+                    .any(|&(id, _)| id == 8),
+                "positions={positions}"
+            );
         }
     }
 
     #[test]
     fn cross_line_deleted_next_line_and_in_line_wins() {
-        let texts: Vec<String> = vec![format!("{XF} {XA}"), format!("{XB} {XF}"), format!("{XA} {XB}"), format!("{XB}")];
-        let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, None, false)).collect();
+        let texts: Vec<String> = vec![
+            format!("{XF} {XA}"),
+            format!("{XB} {XF}"),
+            format!("{XA} {XB}"),
+            format!("{XB}"),
+        ];
+        let docs: Vec<LineDoc> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| xline(i as u64, 1, t, None, false))
+            .collect();
         let dir = tempfile::tempdir().unwrap();
         let index = build(dir.path(), IndexOptions::default(), &docs);
         let o = SearchOptions {
@@ -2292,7 +3216,9 @@ mod tests {
         let mut texts: Vec<String> = Vec::new();
         for i in 0..40usize {
             let n = 1 + i % 3;
-            let mut line: Vec<String> = (0..n).map(|j| words[(i * 7 + j * 3 + i / 5) % 4].to_string()).collect();
+            let mut line: Vec<String> = (0..n)
+                .map(|j| words[(i * 7 + j * 3 + i / 5) % 4].to_string())
+                .collect();
             if i % 9 == 4 {
                 line.insert(0, format!("({Q})"));
             }
@@ -2307,25 +3233,54 @@ mod tests {
             .map(|(i, t)| xline(i as u64, 1 + (i / 13) as u64, t, None, i % 10 == 7))
             .collect();
         let requests: Vec<SearchOptions> = {
-            let base = |q: String| SearchOptions { query: q, cross_line: true, ..Default::default() };
+            let base = |q: String| SearchOptions {
+                query: q,
+                cross_line: true,
+                ..Default::default()
+            };
             vec![
-                SearchOptions { proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }), ..base(format!("{XA} {XB}")) },
+                SearchOptions {
+                    proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
+                    ..base(format!("{XA} {XB}"))
+                },
                 SearchOptions {
                     proximity: Some(ProximitySpec::Ordered { gaps: vec![0, 0] }),
                     ..base(format!("{XA} {XB} {XC}"))
                 },
-                SearchOptions { proximity: Some(ProximitySpec::Ordered { gaps: vec![2] }), ..base(format!("{XC} {XA}")) },
-                SearchOptions { proximity: Some(ProximitySpec::AnyOrder { distance: 1 }), ..base(format!("{XB} {XF}")) },
-                SearchOptions { max_word_distance: Some(2), require_ordered: true, ..base(format!("{XA} {XC}")) },
-                SearchOptions { max_word_distance: Some(1), ..base(format!("{XF} {XB}")) },
+                SearchOptions {
+                    proximity: Some(ProximitySpec::Ordered { gaps: vec![2] }),
+                    ..base(format!("{XC} {XA}"))
+                },
+                SearchOptions {
+                    proximity: Some(ProximitySpec::AnyOrder { distance: 1 }),
+                    ..base(format!("{XB} {XF}"))
+                },
+                SearchOptions {
+                    max_word_distance: Some(2),
+                    require_ordered: true,
+                    ..base(format!("{XA} {XC}"))
+                },
+                SearchOptions {
+                    max_word_distance: Some(1),
+                    ..base(format!("{XF} {XB}"))
+                },
                 base(format!("{XA} {XB} {XC}")),
                 base(format!("{XA} {Q}")),
-                SearchOptions { word_match: Some(crate::options::WordMatchSpec::AtLeast { count: 2 }), ..base(format!("{XA} {XB} {XC}")) },
                 SearchOptions {
-                    exclude: Some(crate::options::ExcludeOptions { query: XF.into(), ..Default::default() }),
+                    word_match: Some(crate::options::WordMatchSpec::AtLeast { count: 2 }),
+                    ..base(format!("{XA} {XB} {XC}"))
+                },
+                SearchOptions {
+                    exclude: Some(crate::options::ExcludeOptions {
+                        query: XF.into(),
+                        ..Default::default()
+                    }),
                     ..base(format!("{XA} {XB}"))
                 },
-                SearchOptions { books: Some(vec![2]), ..base(format!("{XB} {XC}")) },
+                SearchOptions {
+                    books: Some(vec![2]),
+                    ..base(format!("{XB} {XC}"))
+                },
                 SearchOptions {
                     after_position: Some(15),
                     proximity: Some(ProximitySpec::Ordered { gaps: vec![1] }),
@@ -2337,7 +3292,14 @@ mod tests {
             // 1..=5 segments: the docs split in order into `parts` commits
             for parts in 1..=5usize {
                 let dir = tempfile::tempdir().unwrap();
-                let index = LineIndex::create(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+                let index = LineIndex::create(
+                    dir.path(),
+                    IndexOptions {
+                        positions,
+                        keep_marks: false,
+                    },
+                )
+                .unwrap();
                 let mut w = index.writer(50_000_000, 1).unwrap();
                 for chunk in docs.chunks(docs.len().div_ceil(parts)) {
                     for d in chunk {
@@ -2349,17 +3311,25 @@ mod tests {
                 w.commit(None).unwrap();
                 for (n, o) in requests.iter().enumerate() {
                     let run = |legacy: bool| {
-                        index.test_only_chained_cross.store(!legacy, std::sync::atomic::Ordering::Relaxed);
+                        index
+                            .test_only_chained_cross
+                            .store(!legacy, std::sync::atomic::Ordering::Relaxed);
                         let mut r = index.search_options(o).unwrap();
                         let hits = r.hits.clone();
                         let windows: Vec<String> = hits
                             .iter()
                             .map(|h| {
                                 let next = h.next_line_id.map(|x| texts[x as usize].as_str());
-                                format!("{:?}", r.session.locate_pair(&texts[h.line_id as usize], next))
+                                format!(
+                                    "{:?}",
+                                    r.session.locate_pair(&texts[h.line_id as usize], next)
+                                )
                             })
                             .collect();
-                        let hit_texts: Vec<&str> = hits.iter().map(|h| texts[h.line_id as usize].as_str()).collect();
+                        let hit_texts: Vec<&str> = hits
+                            .iter()
+                            .map(|h| texts[h.line_id as usize].as_str())
+                            .collect();
                         if r.count_needs_text() {
                             r.count_batch(&hit_texts).unwrap();
                         }
@@ -2367,8 +3337,13 @@ mod tests {
                     };
                     let legacy = run(true);
                     let chained = run(false);
-                    index.test_only_chained_cross.store(false, std::sync::atomic::Ordering::Relaxed);
-                    assert_eq!(chained, legacy, "positions={positions} segments={parts} request {n}");
+                    index
+                        .test_only_chained_cross
+                        .store(false, std::sync::atomic::Ordering::Relaxed);
+                    assert_eq!(
+                        chained, legacy,
+                        "positions={positions} segments={parts} request {n}"
+                    );
                 }
             }
         }
@@ -2378,11 +3353,27 @@ mod tests {
     /// are bounded by their first line, like the in-line ones.
     #[test]
     fn resume_after_position_cross_line() {
-        let texts: Vec<String> = vec![format!("{XF} {XA}"), format!("{XB} {XF}"), format!("{XA} {XB}"), format!("{XB}")];
-        let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, None, false)).collect();
+        let texts: Vec<String> = vec![
+            format!("{XF} {XA}"),
+            format!("{XB} {XF}"),
+            format!("{XA} {XB}"),
+            format!("{XB}"),
+        ];
+        let docs: Vec<LineDoc> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| xline(i as u64, 1, t, None, false))
+            .collect();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
+            let index = build(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+                &docs,
+            );
             let o = |after: Option<u64>| SearchOptions {
                 query: format!("{XA} {XB}"),
                 proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
@@ -2390,7 +3381,10 @@ mod tests {
                 after_position: after,
                 ..Default::default()
             };
-            assert_eq!(passing(&index, &o(None), &texts), vec![(0, true), (2, false)]);
+            assert_eq!(
+                passing(&index, &o(None), &texts),
+                vec![(0, true), (2, false)]
+            );
             assert_eq!(passing(&index, &o(Some(0)), &texts), vec![(2, false)]);
             assert_eq!(passing(&index, &o(Some(1)), &texts), vec![(2, false)]);
             assert_eq!(passing(&index, &o(Some(2)), &texts), vec![]);
@@ -2435,19 +3429,46 @@ mod tests {
         let (texts, docs) = section_fixture();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
-            let ids = |o: &SearchOptions| -> Vec<u64> { passing(&index, o, &texts).into_iter().map(|h| h.0).collect() };
-            let same = |q: String| SearchOptions { query: q, same_section: true, ..Default::default() };
-            assert_eq!(ids(&same(format!("{XA} {XB}"))), vec![0, 1, 4, 6, 7, 8], "positions={positions}");
+            let index = build(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+                &docs,
+            );
+            let ids = |o: &SearchOptions| -> Vec<u64> {
+                passing(&index, o, &texts)
+                    .into_iter()
+                    .map(|h| h.0)
+                    .collect()
+            };
+            let same = |q: String| SearchOptions {
+                query: q,
+                same_section: true,
+                ..Default::default()
+            };
+            assert_eq!(
+                ids(&same(format!("{XA} {XB}"))),
+                vec![0, 1, 4, 6, 7, 8],
+                "positions={positions}"
+            );
             // the heading belongs to the section it opens, not to the one before
             assert_eq!(ids(&same(format!("{XF} {XA}"))), vec![0, 2, 3, 4]);
             assert_eq!(ids(&same(format!("{XA} {XB} {XC}"))), vec![4, 5, 6, 7]);
-            let two = SearchOptions { word_match: Some(WordMatchSpec::AtLeast { count: 2 }), ..same(format!("{XA} {XB} {XC}")) };
+            let two = SearchOptions {
+                word_match: Some(WordMatchSpec::AtLeast { count: 2 }),
+                ..same(format!("{XA} {XB} {XC}"))
+            };
             assert_eq!(ids(&two), vec![0, 1, 4, 5, 6, 7, 8]);
             // negative scope: sections holding the negative word are dropped whole
             let neg = SearchOptions {
                 query: XA.to_string(),
-                exclude: Some(ExcludeOptions { query: XC.to_string(), same_section: true, ..Default::default() }),
+                exclude: Some(ExcludeOptions {
+                    query: XC.to_string(),
+                    same_section: true,
+                    ..Default::default()
+                }),
                 ..Default::default()
             };
             assert_eq!(ids(&neg), vec![0, 8]);
@@ -2481,14 +3502,21 @@ mod tests {
     /// word (whole-word, on the plain text) inside a section that holds at
     /// least `min` of the words; minus the sections holding every `exclude`
     /// word.
-    fn reference_same_section(docs: &[LineDoc], words: &[&str], min: usize, exclude: &[&str]) -> Vec<u64> {
+    fn reference_same_section(
+        docs: &[LineDoc],
+        words: &[&str],
+        min: usize,
+        exclude: &[&str],
+    ) -> Vec<u64> {
         let sections = reference_sections(docs);
         let has = |d: &LineDoc, w: &str| {
             let plain = d.text.replace("<h2>", " ").replace("</h2>", " ");
             plain.split_whitespace().any(|t| t == w)
         };
-        let mut words_in: std::collections::HashMap<u64, std::collections::HashSet<&str>> = Default::default();
-        let mut excl_in: std::collections::HashMap<u64, std::collections::HashSet<&str>> = Default::default();
+        let mut words_in: std::collections::HashMap<u64, std::collections::HashSet<&str>> =
+            Default::default();
+        let mut excl_in: std::collections::HashMap<u64, std::collections::HashSet<&str>> =
+            Default::default();
         for d in docs {
             for &w in words {
                 if has(d, w) {
@@ -2507,7 +3535,8 @@ mod tests {
                 let s = sections[&d.line_id];
                 words.iter().any(|w| has(d, w))
                     && words_in.get(&s).map_or(0, |set| set.len()) >= min
-                    && (exclude.is_empty() || excl_in.get(&s).map_or(0, |set| set.len()) < exclude.len())
+                    && (exclude.is_empty()
+                        || excl_in.get(&s).map_or(0, |set| set.len()) < exclude.len())
             })
             .map(|d| d.position)
             .collect();
@@ -2539,7 +3568,10 @@ mod tests {
                     format!("<h2>{}</h2>", words[(r >> 8) as usize % 4])
                 } else {
                     let n = 1 + (r >> 4) as usize % 2;
-                    (0..n).map(|k| words[(r >> (12 + 4 * k)) as usize % 4]).collect::<Vec<_>>().join(" ")
+                    (0..n)
+                        .map(|k| words[(r >> (12 + 4 * k)) as usize % 4])
+                        .collect::<Vec<_>>()
+                        .join(" ")
                 };
                 docs.push(xline(id, book, &text, None, false));
                 id += 1;
@@ -2548,7 +3580,13 @@ mod tests {
             for k in 0..4u64 {
                 let r = next();
                 let anchor = first_line + (r % 25);
-                docs.push(xline(id, 100 + book, words[(r >> 8) as usize % 4], Some(anchor), false));
+                docs.push(xline(
+                    id,
+                    100 + book,
+                    words[(r >> 8) as usize % 4],
+                    Some(anchor),
+                    false,
+                ));
                 let _ = k;
                 id += 1;
             }
@@ -2556,7 +3594,14 @@ mod tests {
         let texts: Vec<String> = docs.iter().map(|d| d.text.clone()).collect();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let index = LineIndex::create(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+            let index = LineIndex::create(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+            )
+            .unwrap();
             for chunk in docs.chunks(11) {
                 let mut w = index.writer(50_000_000, 1).unwrap();
                 for l in chunk {
@@ -2564,22 +3609,44 @@ mod tests {
                 }
                 w.commit(None).unwrap();
             }
-            let ids = |o: &SearchOptions| -> Vec<u64> { passing(&index, o, &texts).into_iter().map(|h| h.0).collect() };
-            for (q, min) in [(vec![XA, XB], 2), (vec![XA, XC, XF], 3), (vec![XB, XC, XF], 2), (vec![XA, XB, XC, XF], 3)] {
+            let ids = |o: &SearchOptions| -> Vec<u64> {
+                passing(&index, o, &texts)
+                    .into_iter()
+                    .map(|h| h.0)
+                    .collect()
+            };
+            for (q, min) in [
+                (vec![XA, XB], 2),
+                (vec![XA, XC, XF], 3),
+                (vec![XB, XC, XF], 2),
+                (vec![XA, XB, XC, XF], 3),
+            ] {
                 let o = SearchOptions {
                     query: q.join(" "),
                     same_section: true,
                     word_match: (min < q.len()).then_some(WordMatchSpec::AtLeast { count: min }),
                     ..Default::default()
                 };
-                assert_eq!(ids(&o), reference_same_section(&docs, &q, min, &[]), "query {q:?} min {min} positions={positions}");
+                assert_eq!(
+                    ids(&o),
+                    reference_same_section(&docs, &q, min, &[]),
+                    "query {q:?} min {min} positions={positions}"
+                );
             }
             let neg = SearchOptions {
                 query: XA.to_string(),
-                exclude: Some(ExcludeOptions { query: format!("{XB} {XC}"), same_section: true, ..Default::default() }),
+                exclude: Some(ExcludeOptions {
+                    query: format!("{XB} {XC}"),
+                    same_section: true,
+                    ..Default::default()
+                }),
                 ..Default::default()
             };
-            assert_eq!(ids(&neg), reference_same_section(&docs, &[XA], 1, &[XB, XC]), "negative positions={positions}");
+            assert_eq!(
+                ids(&neg),
+                reference_same_section(&docs, &[XA], 1, &[XB, XC]),
+                "negative positions={positions}"
+            );
         }
     }
 
@@ -2587,11 +3654,27 @@ mod tests {
     fn partial_modes_ignore_order_and_count_distinct_words() {
         // 0: B A (reverse order) | 1: A alone | 2: A C
         let texts: Vec<String> = vec![format!("{XB} {XA}"), XA.to_string(), format!("{XA} {XC}")];
-        let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, None, false)).collect();
+        let docs: Vec<LineDoc> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| xline(i as u64, 1, t, None, false))
+            .collect();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
-            let ids = |o: &SearchOptions| -> Vec<u64> { passing(&index, o, &texts).into_iter().map(|h| h.0).collect() };
+            let index = build(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+                &docs,
+            );
+            let ids = |o: &SearchOptions| -> Vec<u64> {
+                passing(&index, o, &texts)
+                    .into_iter()
+                    .map(|h| h.0)
+                    .collect()
+            };
             let ordered = |q: String, m: WordMatchSpec| SearchOptions {
                 query: q,
                 word_match: Some(m),
@@ -2599,11 +3682,30 @@ mod tests {
                 ..Default::default()
             };
             // most of 2 = 2 and at least 2 need both words, in any order
-            assert_eq!(ids(&ordered(format!("{XA} {XB}"), WordMatchSpec::MostWords)), vec![0], "positions={positions}");
-            assert_eq!(ids(&ordered(format!("{XA} {XB}"), WordMatchSpec::AtLeast { count: 2 })), vec![0]);
+            assert_eq!(
+                ids(&ordered(format!("{XA} {XB}"), WordMatchSpec::MostWords)),
+                vec![0],
+                "positions={positions}"
+            );
+            assert_eq!(
+                ids(&ordered(
+                    format!("{XA} {XB}"),
+                    WordMatchSpec::AtLeast { count: 2 }
+                )),
+                vec![0]
+            );
             // a word typed twice counts once: A A B at least 2 = A and B
-            assert_eq!(ids(&ordered(format!("{XA} {XA} {XB}"), WordMatchSpec::AtLeast { count: 2 })), vec![0]);
-            assert_eq!(ids(&ordered(format!("{XA} {XA} {XB}"), WordMatchSpec::AnyWord)), vec![0, 1, 2]);
+            assert_eq!(
+                ids(&ordered(
+                    format!("{XA} {XA} {XB}"),
+                    WordMatchSpec::AtLeast { count: 2 }
+                )),
+                vec![0]
+            );
+            assert_eq!(
+                ids(&ordered(format!("{XA} {XA} {XB}"), WordMatchSpec::AnyWord)),
+                vec![0, 1, 2]
+            );
         }
     }
 
@@ -2629,7 +3731,11 @@ mod tests {
             "\u{05db}\u{05d0}\u{05df} \u{05e0}\u{05d3}\u{05d5}\u{05df} \u{05e8}\u{05e7} \u{05d1}\u{05de}\u{05dc}\u{05d0}\u{05db}\u{05ea} \u{05e9}\u{05d1}\u{05ea}".into(),
             "\u{05de}\u{05ea}\u{05e2}\u{05e1}\u{05e7} \u{05d5}\u{05d2}\u{05dd} \u{05d0}\u{05d9}\u{05e0}\u{05d5} \u{05de}\u{05ea}\u{05db}\u{05d5}\u{05d9}\u{05df} \u{05d1}\u{05d0}\u{05d5}\u{05ea}\u{05d4} \u{05e9}\u{05d5}\u{05e8}\u{05d4}".into(),
         ];
-        let docs = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 7, t, None, false)).collect();
+        let docs = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| xline(i as u64, 7, t, None, false))
+            .collect();
         (texts, docs)
     }
 
@@ -2638,7 +3744,14 @@ mod tests {
         let (texts, docs) = otzaria_scope_fixture();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
+            let index = build(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+                &docs,
+            );
             check(&index, &texts, positions);
         }
     }
@@ -2651,10 +3764,22 @@ mod tests {
     #[test]
     fn otzaria_same_section_scope_matches_across_lines_under_one_heading() {
         with_otzaria_scope(|index, texts, positions| {
-            let same = |q: String| SearchOptions { query: q, same_section: true, ..Default::default() };
-            assert_eq!(scope_ids(index, &same(format!("{S_MITKAVEN} {S_MITASEK}")), texts), vec![2, 3, 6], "positions={positions}");
+            let same = |q: String| SearchOptions {
+                query: q,
+                same_section: true,
+                ..Default::default()
+            };
+            assert_eq!(
+                scope_ids(index, &same(format!("{S_MITKAVEN} {S_MITASEK}")), texts),
+                vec![2, 3, 6],
+                "positions={positions}"
+            );
             // the two words sit in different sections: no hit
-            assert_eq!(scope_ids(index, &same(format!("{S_BESHABAT} {S_NADON}")), texts), Vec::<u64>::new(), "positions={positions}");
+            assert_eq!(
+                scope_ids(index, &same(format!("{S_BESHABAT} {S_NADON}")), texts),
+                Vec::<u64>::new(),
+                "positions={positions}"
+            );
         });
     }
 
@@ -2665,13 +3790,25 @@ mod tests {
             let neg = |ex: String| SearchOptions {
                 query: S_MITKAVEN.to_string(),
                 same_section: true,
-                exclude: Some(ExcludeOptions { query: ex, same_section: true, ..Default::default() }),
+                exclude: Some(ExcludeOptions {
+                    query: ex,
+                    same_section: true,
+                    ..Default::default()
+                }),
                 ..Default::default()
             };
             // section A holds both negative words (on line 3, not a hit line): dropped whole
-            assert_eq!(scope_ids(index, &neg(format!("{S_MITASEK} {S_BACHALAVIM}")), texts), vec![6], "positions={positions}");
+            assert_eq!(
+                scope_ids(index, &neg(format!("{S_MITASEK} {S_BACHALAVIM}")), texts),
+                vec![6],
+                "positions={positions}"
+            );
             // no section holds both negative words: nothing dropped
-            assert_eq!(scope_ids(index, &neg(format!("{S_BACHALAVIM} {S_NADON}")), texts), vec![2, 6], "positions={positions}");
+            assert_eq!(
+                scope_ids(index, &neg(format!("{S_BACHALAVIM} {S_NADON}")), texts),
+                vec![2, 6],
+                "positions={positions}"
+            );
         });
     }
 
@@ -2679,9 +3816,17 @@ mod tests {
     #[test]
     fn otzaria_same_section_scope_count_matches_search() {
         with_otzaria_scope(|index, texts, positions| {
-            let o = SearchOptions { query: format!("{S_MITKAVEN} {S_MITASEK}"), same_section: true, ..Default::default() };
+            let o = SearchOptions {
+                query: format!("{S_MITKAVEN} {S_MITASEK}"),
+                same_section: true,
+                ..Default::default()
+            };
             let mut r = index.search_options(&o).unwrap();
-            let hit_texts: Vec<&str> = r.hits.iter().map(|h| texts[h.line_id as usize].as_str()).collect();
+            let hit_texts: Vec<&str> = r
+                .hits
+                .iter()
+                .map(|h| texts[h.line_id as usize].as_str())
+                .collect();
             if r.count_needs_text() {
                 r.count_batch(&hit_texts).unwrap();
             }
@@ -2697,11 +3842,24 @@ mod tests {
     fn otzaria_word_match_same_section_counts_distinct_words_per_section() {
         with_otzaria_scope(|index, texts, positions| {
             let q = format!("{S_MITKAVEN} {S_BACHALAVIM} {S_NADON}");
-            let mode = |m: WordMatchSpec| SearchOptions { query: q.clone(), same_section: true, word_match: Some(m), ..Default::default() };
+            let mode = |m: WordMatchSpec| SearchOptions {
+                query: q.clone(),
+                same_section: true,
+                word_match: Some(m),
+                ..Default::default()
+            };
             // most of 3 = 2: section A has two words, section B has two
-            assert_eq!(scope_ids(index, &mode(WordMatchSpec::MostWords), texts), vec![2, 3, 5, 6], "positions={positions}");
+            assert_eq!(
+                scope_ids(index, &mode(WordMatchSpec::MostWords), texts),
+                vec![2, 3, 5, 6],
+                "positions={positions}"
+            );
             // all three: no section holds them all
-            assert_eq!(scope_ids(index, &mode(WordMatchSpec::AtLeast { count: 3 }), texts), Vec::<u64>::new(), "positions={positions}");
+            assert_eq!(
+                scope_ids(index, &mode(WordMatchSpec::AtLeast { count: 3 }), texts),
+                Vec::<u64>::new(),
+                "positions={positions}"
+            );
         });
     }
 
@@ -2715,7 +3873,11 @@ mod tests {
                 word_match: Some(WordMatchSpec::AnyWord),
                 ..Default::default()
             };
-            assert_eq!(scope_ids(index, &o, texts), vec![2, 3, 6], "positions={positions}");
+            assert_eq!(
+                scope_ids(index, &o, texts),
+                vec![2, 3, 6],
+                "positions={positions}"
+            );
         });
     }
 }

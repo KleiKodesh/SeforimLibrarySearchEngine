@@ -114,7 +114,10 @@ pub(crate) fn sort_hits<T>(
             let rank: HashMap<u64, u32> = generations.iter().copied().collect();
             hits.sort_unstable_by_key(|h| {
                 let h = hit(h);
-                (rank.get(&h.book_id).map_or(u64::MAX, |&g| u64::from(g)), h.position)
+                (
+                    rank.get(&h.book_id).map_or(u64::MAX, |&g| u64::from(g)),
+                    h.position,
+                )
             });
         }
         _ => hits.sort_unstable_by_key(|h| hit(h).position),
@@ -226,9 +229,12 @@ struct FuzzySlot<'a> {
 fn fuzzy_slot_of(g: &GroupSpec) -> Option<FuzzySlot<'_>> {
     fn fuzzy(g: &GroupSpec) -> Option<(&str, u8, bool, bool)> {
         match g {
-            GroupSpec::Fuzzy { word, distance, ignore_quotes, exact_quotes } => {
-                Some((word, *distance, *ignore_quotes, *exact_quotes))
-            }
+            GroupSpec::Fuzzy {
+                word,
+                distance,
+                ignore_quotes,
+                exact_quotes,
+            } => Some((word, *distance, *ignore_quotes, *exact_quotes)),
             GroupSpec::Capped { group, .. } => fuzzy(group),
             _ => None,
         }
@@ -241,18 +247,28 @@ fn fuzzy_slot_of(g: &GroupSpec) -> Option<FuzzySlot<'_>> {
         }
     }
     if let Some((word, distance, ignore_quotes, exact_quotes)) = fuzzy(g) {
-        return Some(FuzzySlot { word, distance, ignore_quotes, exact_quotes, forms: Vec::new() });
+        return Some(FuzzySlot {
+            word,
+            distance,
+            ignore_quotes,
+            exact_quotes,
+            forms: Vec::new(),
+        });
     }
     if let GroupSpec::Capped { group, .. } = g {
         return fuzzy_slot_of(group);
     }
-    let GroupSpec::Any { alternatives } = g else { return None };
+    let GroupSpec::Any { alternatives } = g else {
+        return None;
+    };
     let mut found = None;
     let mut forms = Vec::new();
     // a vocalized fuzzy word: its exact form's walk (typed marks required)
     // sits beside the fuzzy typo variants; the fuzzy word scores it (d = 0)
     let vocalized_exact = |w: &str| {
-        alternatives.iter().any(|b| matches!(b, GroupSpec::Fuzzy { word, .. } if word == w))
+        alternatives
+            .iter()
+            .any(|b| matches!(b, GroupSpec::Fuzzy { word, .. } if word == w))
     };
     // a distance-0 word's quote-free form (see options.rs `group`)
     let quote_free_twin = |w: &str| {
@@ -269,7 +285,13 @@ fn fuzzy_slot_of(g: &GroupSpec) -> Option<FuzzySlot<'_>> {
         }
     }
     let (word, distance, ignore_quotes, exact_quotes) = found?;
-    Some(FuzzySlot { word, distance, ignore_quotes, exact_quotes, forms })
+    Some(FuzzySlot {
+        word,
+        distance,
+        ignore_quotes,
+        exact_quotes,
+        forms,
+    })
 }
 
 /// True when every slot is a fuzzy word (Otzaria's fuzzy mode).
@@ -300,7 +322,9 @@ pub(crate) fn lacks_positions(
     let phrases_as_count = main.is_some_and(|(shape, slots)| phrases_as_count(shape, slots.len()));
     let main = main.is_some_and(|(shape, slots)| match shape {
         Shape::Phrase { .. } | Shape::AnyOrder => true,
-        Shape::Count { partial: false } => ranked && slots.len() > 1 && all_fuzzy(slots) && !fuzzy_phrase_from_texts,
+        Shape::Count { partial: false } => {
+            ranked && slots.len() > 1 && all_fuzzy(slots) && !fuzzy_phrase_from_texts
+        }
         _ => false,
     });
     let phrase = !phrases_as_count && phrases.iter().any(|groups| groups.len() > 1);
@@ -315,7 +339,9 @@ fn roots(g: &GroupSpec, out: &mut Vec<String>) {
         | GroupSpec::Fuzzy { word, .. }
         | GroupSpec::Unindexed { word } => out.push(word.clone()),
         // a user regex's pattern is no typed form: its terms all fall in the last tier
-        GroupSpec::Wildcard { pattern, .. } | GroupSpec::Regex { pattern } => out.push(pattern.clone()),
+        GroupSpec::Wildcard { pattern, .. } | GroupSpec::Regex { pattern } => {
+            out.push(pattern.clone())
+        }
         GroupSpec::Substring { fragment } => out.push(fragment.clone()),
         GroupSpec::Any { alternatives } => alternatives.iter().for_each(|a| roots(a, out)),
         GroupSpec::Unmarked { group } | GroupSpec::Capped { group, .. } => roots(group, out),
@@ -362,7 +388,11 @@ pub(crate) fn match_tier(term: &str, roots: &[String]) -> u8 {
             .map(|c| base_form_of_final(c).unwrap_or(c))
             .collect()
     }
-    let roots: Vec<String> = roots.iter().map(|r| unquoted(r)).filter(|r| !r.is_empty()).collect();
+    let roots: Vec<String> = roots
+        .iter()
+        .map(|r| unquoted(r))
+        .filter(|r| !r.is_empty())
+        .collect();
     let term = unquoted(term);
     if roots.contains(&term) {
         return 0;
@@ -374,7 +404,9 @@ pub(crate) fn match_tier(term: &str, roots: &[String]) -> u8 {
         let head = &root[..root.len() - last.len_utf8()];
         let stems: Vec<String> = match (base_form_of_final(last), last) {
             (Some(base), _) => vec![format!("{head}{base}")],
-            (None, '\u{05D4}') => vec![format!("{head}\u{05EA}"), format!("{head}\u{05D5}\u{05EA}")],
+            (None, '\u{05D4}') => {
+                vec![format!("{head}\u{05EA}"), format!("{head}\u{05D5}\u{05EA}")]
+            }
             _ => Vec::new(),
         };
         term.contains(root) || stems.iter().any(|stem| term.contains(stem.as_str()))
@@ -406,13 +438,21 @@ fn quoteless(word: &str) -> Option<String> {
 /// when `word` has a quote itself). On an index that keeps marks, also every
 /// vocalized spelling of those (the marks read as zero width), so the word
 /// counts as on the mark-stripped index.
-fn spellings(searcher: &Searcher, field: Field, word: &str, marked_terms: bool) -> Result<Vec<String>> {
+fn spellings(
+    searcher: &Searcher,
+    field: Field,
+    word: &str,
+    marked_terms: bool,
+) -> Result<Vec<String>> {
     let mut out = vec![word.to_string()];
     let quoted = word.contains(['"', '\'']);
     if quoted && !marked_terms {
         return Ok(out);
     }
-    let automaton = hebrew_fts::quote_free::QuoteFree::new(hebrew_fts::SetAutomaton::from_strings([word]), !quoted);
+    let automaton = hebrew_fts::quote_free::QuoteFree::new(
+        hebrew_fts::SetAutomaton::from_strings([word]),
+        !quoted,
+    );
     let mut add = |key: &[u8]| {
         if let Ok(term) = std::str::from_utf8(key) {
             if !out.iter().any(|known| known == term) {
@@ -480,7 +520,9 @@ fn open_union<S: AsRef<str>>(
 ) -> Result<Option<TermUnion>> {
     let mut postings = Vec::new();
     for t in terms {
-        if let Some(p) = inverted.read_postings(&Term::from_field_text(field, t.as_ref()), option)? {
+        if let Some(p) =
+            inverted.read_postings(&Term::from_field_text(field, t.as_ref()), option)?
+        {
             postings.push(p);
         }
     }
@@ -497,16 +539,30 @@ enum Part {
     /// `boost` when the union holds the doc.
     Const { union: TermUnion, boost: Score },
     /// Fuzzy mode's exact word: floor + BM25 over the spellings' summed frequencies.
-    Exact { union: TermUnion, bm25: Bm25Weight, fieldnorms: tantivy::fieldnorm::FieldNormReader },
+    Exact {
+        union: TermUnion,
+        bm25: Bm25Weight,
+        fieldnorms: tantivy::fieldnorm::FieldNormReader,
+    },
     /// Plain BM25 of a term union (term frequency 1, as a `Basic` term query).
-    Bm25 { union: TermUnion, bm25: Bm25Weight, fieldnorms: tantivy::fieldnorm::FieldNormReader },
+    Bm25 {
+        union: TermUnion,
+        bm25: Bm25Weight,
+        fieldnorms: tantivy::fieldnorm::FieldNormReader,
+    },
     /// Phrase BM25 (`similarity` Some) or a constant when it exists.
-    Phrase { scorer: Box<PhraseScorer<TermUnion>>, constant: Option<Score> },
+    Phrase {
+        scorer: Box<PhraseScorer<TermUnion>>,
+        constant: Option<Score>,
+    },
     /// The union count when every union holds the doc (Otzaria's all-required
     /// const-1 words), else 0.
     AllOf { unions: Vec<TermUnion> },
     /// Any order: slot count + 1 / (1 + tightest span).
-    Span { unions: Vec<TermUnion>, positions: Vec<Vec<u32>> },
+    Span {
+        unions: Vec<TermUnion>,
+        positions: Vec<Vec<u32>>,
+    },
 }
 
 impl Part {
@@ -521,16 +577,25 @@ impl Part {
                     (0.0, 0.0)
                 }
             }
-            Part::Exact { union, bm25, fieldnorms } => {
+            Part::Exact {
+                union,
+                bm25,
+                fieldnorms,
+            } => {
                 if !holds(union, doc) {
                     return (0.0, 0.0);
                 }
                 (
                     FUZZY_BOOST_EXACT,
-                    FUZZY_BOOST_EXACT_REL * bm25.score(fieldnorms.fieldnorm_id(doc), union.term_freq().max(1)),
+                    FUZZY_BOOST_EXACT_REL
+                        * bm25.score(fieldnorms.fieldnorm_id(doc), union.term_freq().max(1)),
                 )
             }
-            Part::Bm25 { union, bm25, fieldnorms } => {
+            Part::Bm25 {
+                union,
+                bm25,
+                fieldnorms,
+            } => {
                 if !holds(union, doc) {
                     return (0.0, 0.0);
                 }
@@ -682,7 +747,11 @@ pub(crate) fn scores(
         None => None,
     };
     // the adjacency boost left to the caller's texts
-    let text_phrase = if plan.phrase_from_texts { main.as_mut().and_then(|w| w.fuzzy_phrase.take()) } else { None };
+    let text_phrase = if plan.phrase_from_texts {
+        main.as_mut().and_then(|w| w.fuzzy_phrase.take())
+    } else {
+        None
+    };
     let phrase_weights: Vec<Option<Bm25Weight>> = plan
         .phrases
         .iter()
@@ -690,7 +759,10 @@ pub(crate) fn scores(
             if groups.len() < 2 || plan.phrases_as_count {
                 return Ok(None);
             }
-            let terms: Vec<Term> = groups.iter().map(|g| Term::from_field_text(field, &first_root(g))).collect();
+            let terms: Vec<Term> = groups
+                .iter()
+                .map(|g| Term::from_field_text(field, &first_root(g)))
+                .collect();
             Ok(Some(Bm25Weight::for_terms(searcher, &terms)?))
         })
         .collect::<Result<_>>()?;
@@ -733,9 +805,17 @@ pub(crate) fn scores(
                         vec![Part::AllOf { unions }]
                     }
                 }
-                Some(bm25) => phrase_part(segment, &inverted, field, terms, Some(bm25.clone()), 0, None)?
-                    .into_iter()
-                    .collect(),
+                Some(bm25) => phrase_part(
+                    segment,
+                    &inverted,
+                    field,
+                    terms,
+                    Some(bm25.clone()),
+                    0,
+                    None,
+                )?
+                .into_iter()
+                .collect(),
             });
         }
         for (n, &(_, doc)) in keys[start..end].iter().enumerate() {
@@ -778,7 +858,12 @@ pub(crate) fn scores(
 /// the same [`PhraseScorer`] run on the line's own word positions (the
 /// scanner's, as the index has them). For fuzzy mode's adjacency boost on
 /// an index without positions.
-pub(crate) fn text_holds_phrase(text: &str, words: &[Vec<String>], slop: u32, marked_terms: bool) -> bool {
+pub(crate) fn text_holds_phrase(
+    text: &str,
+    words: &[Vec<String>],
+    slop: u32,
+    marked_terms: bool,
+) -> bool {
     if words.is_empty() {
         return false;
     }
@@ -796,9 +881,17 @@ pub(crate) fn text_holds_phrase(text: &str, words: &[Vec<String>], slop: u32, ma
     if at.iter().any(|p| p.is_empty()) {
         return false;
     }
-    let slots: Vec<(usize, TextPostings)> =
-        at.into_iter().enumerate().map(|(i, positions)| (i, TextPostings { doc: 0, positions })).collect();
-    let scorer = PhraseScorer::new(slots, None, tantivy::fieldnorm::FieldNormReader::constant(1, 1), slop);
+    let slots: Vec<(usize, TextPostings)> = at
+        .into_iter()
+        .enumerate()
+        .map(|(i, positions)| (i, TextPostings { doc: 0, positions }))
+        .collect();
+    let scorer = PhraseScorer::new(
+        slots,
+        None,
+        tantivy::fieldnorm::FieldNormReader::constant(1, 1),
+        slop,
+    );
     tantivy::DocSet::doc(&scorer) == 0
 }
 
@@ -849,7 +942,10 @@ fn phrase_part(
         }
     }
     let fieldnorms = segment.get_fieldnorms_reader(field)?;
-    Ok(Some(Part::Phrase { scorer: Box::new(PhraseScorer::new(slots, bm25, fieldnorms, slop)), constant }))
+    Ok(Some(Part::Phrase {
+        scorer: Box::new(PhraseScorer::new(slots, bm25, fieldnorms, slop)),
+        constant,
+    }))
 }
 
 /// The main query's segment-independent pieces.
@@ -904,7 +1000,11 @@ impl MainWeights {
         };
         // a word typed inside a quoted phrase: its phrase scores it (Otzaria
         // skips the clause of every token a phrase contains)
-        let quoted: Vec<String> = plan.required.iter().flat_map(|(g, _)| g.iter().map(|g| first_root(g))).collect();
+        let quoted: Vec<String> = plan
+            .required
+            .iter()
+            .flat_map(|(g, _)| g.iter().map(|g| first_root(g)))
+            .collect();
         let in_phrase = |i: usize| !quoted.is_empty() && quoted.contains(&first_root(m.slots[i]));
         let fuzzy_slot = |i: usize| -> Result<Option<FuzzyWeights>> {
             let Some(f) = fuzzy_slot_of(m.slots[i]) else {
@@ -924,8 +1024,12 @@ impl MainWeights {
                 let quoteless = match quoteless(f.word) {
                     Some(clean) => {
                         let s = spellings(searcher, field, &clean, plan.marked_terms)?;
-                        let group: Vec<Term> = s.iter().map(|t| Term::from_field_text(field, t)).collect();
-                        let stats = SharedStatistics { inner: searcher, group: &group };
+                        let group: Vec<Term> =
+                            s.iter().map(|t| Term::from_field_text(field, t)).collect();
+                        let stats = SharedStatistics {
+                            inner: searcher,
+                            group: &group,
+                        };
                         let bm25 = Bm25Weight::for_terms(&stats, &group[..1])?;
                         Some((s, bm25))
                     }
@@ -940,7 +1044,12 @@ impl MainWeights {
                 let dfa = q.automaton();
                 let fuzzy_terms = m.terms[i]
                     .iter()
-                    .filter(|t| matches!(dfa.distance(t.as_bytes()), hebrew_fts::fuzzy::Distance::Exact(0)))
+                    .filter(|t| {
+                        matches!(
+                            dfa.distance(t.as_bytes()),
+                            hebrew_fts::fuzzy::Distance::Exact(0)
+                        )
+                    })
                     .cloned()
                     .collect();
                 return Ok(Some(FuzzyWeights {
@@ -954,7 +1063,10 @@ impl MainWeights {
             for x in std::iter::once(f.word.to_string()).chain(quoteless(f.word)) {
                 let s = spellings(searcher, field, &x, plan.marked_terms)?;
                 let group: Vec<Term> = s.iter().map(|t| Term::from_field_text(field, t)).collect();
-                let stats = SharedStatistics { inner: searcher, group: &group };
+                let stats = SharedStatistics {
+                    inner: searcher,
+                    group: &group,
+                };
                 let bm25 = Bm25Weight::for_terms(&stats, &group[..1])?;
                 exact.push((s, bm25));
             }
@@ -972,7 +1084,12 @@ impl MainWeights {
                 let dfa = q.automaton();
                 m.terms[i]
                     .iter()
-                    .filter(|t| matches!(dfa.distance(t.as_bytes()), hebrew_fts::fuzzy::Distance::Exact(_)))
+                    .filter(|t| {
+                        matches!(
+                            dfa.distance(t.as_bytes()),
+                            hebrew_fts::fuzzy::Distance::Exact(_)
+                        )
+                    })
                     .cloned()
                     .collect()
             };
@@ -984,7 +1101,12 @@ impl MainWeights {
                     }
                 }
             }
-            Ok(Some(FuzzyWeights { exact, fuzzy_terms, forms, quoteless: None }))
+            Ok(Some(FuzzyWeights {
+                exact,
+                fuzzy_terms,
+                forms,
+                quoteless: None,
+            }))
         };
         match m.shape {
             Shape::Single => {
@@ -1011,7 +1133,12 @@ impl MainWeights {
                 if ranked && !partial && m.slots.len() > 1 && all_fuzzy(&m.slots) {
                     let mut words = Vec::with_capacity(m.slots.len());
                     for g in &m.slots {
-                        words.push(spellings(searcher, field, &first_root(g), plan.marked_terms)?);
+                        words.push(spellings(
+                            searcher,
+                            field,
+                            &first_root(g),
+                            plan.marked_terms,
+                        )?);
                     }
                     w.fuzzy_phrase = Some(words);
                 }
@@ -1020,29 +1147,50 @@ impl MainWeights {
                 // Otzaria's lexical fuzzy phrase: its verified phrase over
                 // every word's terms (one const 1 per word), the typed words'
                 // exact phrase BM25 and its adjacency boost (both slop 1)
-                let terms: Vec<Term> = m.slots.iter().map(|g| Term::from_field_text(field, &first_root(g))).collect();
+                let terms: Vec<Term> = m
+                    .slots
+                    .iter()
+                    .map(|g| Term::from_field_text(field, &first_root(g)))
+                    .collect();
                 let bm25 = Bm25Weight::for_terms(searcher, &terms)?;
                 if ranked {
                     let mut words = Vec::with_capacity(m.slots.len());
                     for g in &m.slots {
-                        words.push(spellings(searcher, field, &first_root(g), plan.marked_terms)?);
+                        words.push(spellings(
+                            searcher,
+                            field,
+                            &first_root(g),
+                            plan.marked_terms,
+                        )?);
                     }
                     w.lexical_phrase = Some((words, bm25));
                 }
             }
             Shape::Phrase { .. } => {
-                let terms: Vec<Term> = m.slots.iter().map(|g| Term::from_field_text(field, &first_root(g))).collect();
+                let terms: Vec<Term> = m
+                    .slots
+                    .iter()
+                    .map(|g| Term::from_field_text(field, &first_root(g)))
+                    .collect();
                 w.phrase = Some(Bm25Weight::for_terms(searcher, &terms)?);
             }
             Shape::AnyOrder => {}
         }
         if plan.lexical_fuzzy && ranked && matches!(m.shape, Shape::Count { partial: false }) {
             for (groups, terms) in &plan.required {
-                let typed: Vec<Term> = groups.iter().map(|g| Term::from_field_text(field, &first_root(g))).collect();
+                let typed: Vec<Term> = groups
+                    .iter()
+                    .map(|g| Term::from_field_text(field, &first_root(g)))
+                    .collect();
                 let bm25 = Bm25Weight::for_terms(searcher, &typed)?;
                 let mut words = Vec::with_capacity(groups.len());
                 for g in groups.iter() {
-                    words.push(spellings(searcher, field, &first_root(g), plan.marked_terms)?);
+                    words.push(spellings(
+                        searcher,
+                        field,
+                        &first_root(g),
+                        plan.marked_terms,
+                    )?);
                 }
                 w.required.push((terms.clone(), words, bm25));
             }
@@ -1050,7 +1198,13 @@ impl MainWeights {
         Ok(w)
     }
 
-    fn open(&self, segment: &SegmentReader, inverted: &InvertedIndexReader, field: Field, m: &MainPlan<'_>) -> Result<Vec<Part>> {
+    fn open(
+        &self,
+        segment: &SegmentReader,
+        inverted: &InvertedIndexReader,
+        field: Field,
+        m: &MainPlan<'_>,
+    ) -> Result<Vec<Part>> {
         let mut parts = Vec::new();
         let basic = IndexRecordOption::Basic;
         let slot_const = |terms: &[String], boost: Score, parts: &mut Vec<Part>| -> Result<()> {
@@ -1062,8 +1216,14 @@ impl MainWeights {
         let fuzzy_parts = |f: &FuzzyWeights, parts: &mut Vec<Part>| -> Result<()> {
             let fieldnorms = segment.get_fieldnorms_reader(field)?;
             for (spellings, bm25) in &f.exact {
-                if let Some(union) = open_union(inverted, field, spellings, IndexRecordOption::WithFreqs)? {
-                    parts.push(Part::Exact { union, bm25: bm25.clone(), fieldnorms: fieldnorms.clone() });
+                if let Some(union) =
+                    open_union(inverted, field, spellings, IndexRecordOption::WithFreqs)?
+                {
+                    parts.push(Part::Exact {
+                        union,
+                        bm25: bm25.clone(),
+                        fieldnorms: fieldnorms.clone(),
+                    });
                 }
             }
             if !f.fuzzy_terms.is_empty() {
@@ -1073,8 +1233,14 @@ impl MainWeights {
                 slot_const(&f.forms, FUZZY_BOOST_LEXICAL, parts)?;
             }
             if let Some((spellings, bm25)) = &f.quoteless {
-                if let Some(union) = open_union(inverted, field, spellings, IndexRecordOption::Basic)? {
-                    parts.push(Part::Bm25 { union, bm25: bm25.clone(), fieldnorms: fieldnorms.clone() });
+                if let Some(union) =
+                    open_union(inverted, field, spellings, IndexRecordOption::Basic)?
+                {
+                    parts.push(Part::Bm25 {
+                        union,
+                        bm25: bm25.clone(),
+                        fieldnorms: fieldnorms.clone(),
+                    });
                 }
             }
             Ok(())
@@ -1114,12 +1280,28 @@ impl MainWeights {
                     if !unions.is_empty() {
                         parts.push(Part::AllOf { unions });
                     }
-                    if let Some(p) = phrase_part(segment, inverted, field, words, Some(bm25.clone()), FUZZY_PHRASE_SLOP, None)? {
+                    if let Some(p) = phrase_part(
+                        segment,
+                        inverted,
+                        field,
+                        words,
+                        Some(bm25.clone()),
+                        FUZZY_PHRASE_SLOP,
+                        None,
+                    )? {
                         parts.push(p);
                     }
                 }
                 if let Some(words) = &self.fuzzy_phrase {
-                    if let Some(p) = phrase_part(segment, inverted, field, words, None, FUZZY_PHRASE_SLOP, Some(FUZZY_BOOST_PHRASE))? {
+                    if let Some(p) = phrase_part(
+                        segment,
+                        inverted,
+                        field,
+                        words,
+                        None,
+                        FUZZY_PHRASE_SLOP,
+                        Some(FUZZY_BOOST_PHRASE),
+                    )? {
                         parts.push(p);
                     }
                 }
@@ -1134,22 +1316,47 @@ impl MainWeights {
                     }
                 }
                 parts.push(Part::AllOf { unions });
-                if let Some(p) = phrase_part(segment, inverted, field, words, Some(bm25.clone()), FUZZY_PHRASE_SLOP, None)? {
+                if let Some(p) = phrase_part(
+                    segment,
+                    inverted,
+                    field,
+                    words,
+                    Some(bm25.clone()),
+                    FUZZY_PHRASE_SLOP,
+                    None,
+                )? {
                     parts.push(p);
                 }
-                if let Some(p) = phrase_part(segment, inverted, field, words, None, FUZZY_PHRASE_SLOP, Some(FUZZY_BOOST_PHRASE))? {
+                if let Some(p) = phrase_part(
+                    segment,
+                    inverted,
+                    field,
+                    words,
+                    None,
+                    FUZZY_PHRASE_SLOP,
+                    Some(FUZZY_BOOST_PHRASE),
+                )? {
                     parts.push(p);
                 }
             }
             Shape::Phrase { slop } => {
-                if let Some(p) = phrase_part(segment, inverted, field, &m.terms, self.phrase.clone(), slop, None)? {
+                if let Some(p) = phrase_part(
+                    segment,
+                    inverted,
+                    field,
+                    &m.terms,
+                    self.phrase.clone(),
+                    slop,
+                    None,
+                )? {
                     parts.push(p);
                 }
             }
             Shape::AnyOrder => {
                 let mut unions = Vec::with_capacity(m.terms.len());
                 for t in &m.terms {
-                    match open_union(inverted, field, t, IndexRecordOption::WithFreqsAndPositions)? {
+                    match open_union(inverted, field, t, IndexRecordOption::WithFreqsAndPositions)?
+                    {
                         Some(u) => unions.push(u),
                         None => return Ok(parts),
                     }
@@ -1187,7 +1394,10 @@ pub(crate) fn bm25_scores(
         .filter(|t| !t.is_empty())
         .map(|t| -> Result<_> {
             let terms: Vec<Term> = t.iter().map(|s| Term::from_field_text(field, s)).collect();
-            let stats = SharedStatistics { inner: searcher, group: &terms };
+            let stats = SharedStatistics {
+                inner: searcher,
+                group: &terms,
+            };
             let bm25 = Bm25Weight::for_terms(&stats, &terms[..1])?;
             Ok((t.as_slice(), bm25))
         })
@@ -1206,7 +1416,10 @@ pub(crate) fn bm25_scores(
         let fieldnorms = segment.get_fieldnorms_reader(field)?;
         let mut parts: Vec<(Option<TermUnion>, &Bm25Weight)> = Vec::with_capacity(slots.len());
         for (names, bm25) in &slots {
-            parts.push((open_union(&inverted, field, names, IndexRecordOption::WithFreqs)?, bm25));
+            parts.push((
+                open_union(&inverted, field, names, IndexRecordOption::WithFreqs)?,
+                bm25,
+            ));
         }
         for (k, &(_, doc)) in keys[i..end].iter().enumerate() {
             let mut sum: Score = 0.0;
@@ -1307,7 +1520,10 @@ impl HybridSource {
         if self.user.is_empty() {
             return Ok(self.reader.searcher());
         }
-        let all: Vec<_> = std::iter::once(&self.reader).chain(&self.user).map(|r| r.searcher()).collect();
+        let all: Vec<_> = std::iter::once(&self.reader)
+            .chain(&self.user)
+            .map(|r| r.searcher())
+            .collect();
         Ok(tantivy::Searcher::union(&all)?)
     }
 }
@@ -1347,7 +1563,9 @@ pub(crate) fn placeholder_alternative(word: &str) -> Option<String> {
         }
         i
     };
-    const PREFIX: [char; 7] = ['\u{05D5}', '\u{05D1}', '\u{05DB}', '\u{05DC}', '\u{05DE}', '\u{05E9}', '\u{05D4}'];
+    const PREFIX: [char; 7] = [
+        '\u{05D5}', '\u{05D1}', '\u{05DB}', '\u{05DC}', '\u{05DE}', '\u{05E9}', '\u{05D4}',
+    ];
     const PLACEHOLDER: [char; 2] = ['\u{05E7}', '\u{05D3}'];
     // the rest after `start`: yod marks X marks vav marks X marks end
     let tail = |start: usize| -> Option<String> {
@@ -1374,7 +1592,13 @@ pub(crate) fn placeholder_alternative(word: &str) -> Option<String> {
         }
         let s = |r: (usize, usize)| chars[r.0..r.1].iter().collect::<String>();
         let prefix: String = chars[..start].iter().collect();
-        Some(format!("{prefix}\u{05D9}{}\u{05D4}{}\u{05D5}{}\u{05D4}{}", s(m1), s(m2), s(m3), s(m4)))
+        Some(format!(
+            "{prefix}\u{05D9}{}\u{05D4}{}\u{05D5}{}\u{05D4}{}",
+            s(m1),
+            s(m2),
+            s(m3),
+            s(m4)
+        ))
     };
     // the prefix group: 0, 1 or 2 letters with marks (greedy, then shorter)
     let mut ends = vec![0usize];
@@ -1406,10 +1630,20 @@ pub(crate) struct Vocalized {
 
 /// The terms of a word under vocalized matching ([`Vocalized`]), the
 /// required form first.
-fn vocalized_spellings(searcher: &Searcher, field: Field, word: &str, v: Vocalized) -> Result<Vec<String>> {
+fn vocalized_spellings(
+    searcher: &Searcher,
+    field: Field,
+    word: &str,
+    v: Vocalized,
+) -> Result<Vec<String>> {
     use hebrew_fts::walk::{required_marks_form, HebrewWalkAutomaton, WalkOptions};
     let typed = required_marks_form(word, v.match_nikud, v.match_teamim);
-    let options = WalkOptions { match_nikud: v.match_nikud, match_teamim: v.match_teamim, marked_terms: true, ..Default::default() };
+    let options = WalkOptions {
+        match_nikud: v.match_nikud,
+        match_teamim: v.match_teamim,
+        marked_terms: true,
+        ..Default::default()
+    };
     let automaton = HebrewWalkAutomaton::new(&typed, &options);
     let required = typed.chars().any(hebrew_fts::chars::is_term_mark);
     let mut out = vec![typed];
@@ -1429,7 +1663,10 @@ fn vocalized_spellings(searcher: &Searcher, field: Field, word: &str, v: Vocaliz
             }
         } else {
             // no typed mark: the walk reads every mark zero-width
-            let mut stream = inverted.terms().search(hebrew_fts::MarkFree::new(&automaton)).into_stream()?;
+            let mut stream = inverted
+                .terms()
+                .search(hebrew_fts::MarkFree::new(&automaton))
+                .into_stream()?;
             while stream.advance() {
                 add(stream.key());
             }
@@ -1514,9 +1751,14 @@ pub(crate) fn hybrid_lexical_window(
         }
         spellings_of.push(s);
     }
-    let groups: Vec<Vec<Term>> =
-        spellings_of.iter().map(|s| s.iter().map(|t| Term::from_field_text(field, t)).collect()).collect();
-    let stats = GroupStatistics { inner: searcher, groups: &groups };
+    let groups: Vec<Vec<Term>> = spellings_of
+        .iter()
+        .map(|s| s.iter().map(|t| Term::from_field_text(field, t)).collect())
+        .collect();
+    let stats = GroupStatistics {
+        inner: searcher,
+        groups: &groups,
+    };
     // the phrases (several words): the spelling combinations and their weights
     let mut phrases: Vec<(Vec<Vec<String>>, Bm25Weight)> = Vec::new();
     let single = if words.len() == 1 {
@@ -1548,7 +1790,8 @@ pub(crate) fn hybrid_lexical_window(
         }
         None
     };
-    let book_set: Option<std::collections::HashSet<u64>> = books.map(|b| b.iter().copied().collect());
+    let book_set: Option<std::collections::HashSet<u64>> =
+        books.map(|b| b.iter().copied().collect());
     // (score, segment ord, doc, line, book, position, section): every match, then the top window
     let mut all: Vec<(Score, usize, DocId, u64, u64, u64, u64)> = Vec::new();
     let mut missing: Vec<u64> = Vec::new();
@@ -1587,16 +1830,31 @@ pub(crate) fn hybrid_lexical_window(
             if book_set.as_ref().is_some_and(|s| !s.contains(&book)) {
                 return None;
             }
-            Some((line_ids.first(doc).unwrap_or(0), book, places.first(doc).unwrap_or(0), sections.first(doc).unwrap_or(0)))
+            Some((
+                line_ids.first(doc).unwrap_or(0),
+                book,
+                places.first(doc).unwrap_or(0),
+                sections.first(doc).unwrap_or(0),
+            ))
         };
         if let Some(bm25) = &single {
-            let Some(mut union) = open_union(&inverted, field, &spellings_of[0], IndexRecordOption::Basic)? else {
+            let Some(mut union) =
+                open_union(&inverted, field, &spellings_of[0], IndexRecordOption::Basic)?
+            else {
                 continue;
             };
             let mut doc = union.doc();
             while doc != tantivy::TERMINATED {
                 if let Some((line, book, pos, sec)) = keep(doc) {
-                    all.push((bm25.score(fieldnorms.fieldnorm_id(doc), 1), ord, doc, line, book, pos, sec));
+                    all.push((
+                        bm25.score(fieldnorms.fieldnorm_id(doc), 1),
+                        ord,
+                        doc,
+                        line,
+                        book,
+                        pos,
+                        sec,
+                    ));
                 }
                 doc = union.advance();
             }
@@ -1605,12 +1863,22 @@ pub(crate) fn hybrid_lexical_window(
         if positions {
             let mut sums: HashMap<DocId, Score> = HashMap::new();
             for (slots, bm25) in &phrases {
-                let Some(Part::Phrase { mut scorer, .. }) = phrase_part(segment, &inverted, field, slots, Some(bm25.clone()), 0, None)? else {
+                let Some(Part::Phrase { mut scorer, .. }) = phrase_part(
+                    segment,
+                    &inverted,
+                    field,
+                    slots,
+                    Some(bm25.clone()),
+                    0,
+                    None,
+                )?
+                else {
                     continue;
                 };
                 let mut doc = scorer.doc();
                 while doc != tantivy::TERMINATED {
-                    *sums.entry(doc).or_insert(0.0) += tantivy::query::Scorer::score(scorer.as_mut());
+                    *sums.entry(doc).or_insert(0.0) +=
+                        tantivy::query::Scorer::score(scorer.as_mut());
                     doc = scorer.advance();
                 }
             }
@@ -1685,7 +1953,15 @@ pub(crate) fn hybrid_lexical_window(
     all.truncate(window);
     Ok(Ok((
         all.into_iter()
-            .map(|(bm25, _, _, line_id, book_id, position, section_id)| LexicalCandidate { line_id, book_id, position, section_id, bm25 })
+            .map(
+                |(bm25, _, _, line_id, book_id, position, section_id)| LexicalCandidate {
+                    line_id,
+                    book_id,
+                    position,
+                    section_id,
+                    bm25,
+                },
+            )
             .collect(),
         total,
     )))
@@ -1695,14 +1971,20 @@ pub(crate) fn hybrid_lexical_window(
 /// line id; a line not in the index is left out).
 pub(crate) fn sections_of(source: &HybridSource, lines: &[u64]) -> Result<HashMap<u64, u64>> {
     let searcher = &source.searcher()?;
-    let line_field = searcher.schema().get_field("line_id").map_err(|e| Error::Unsupported(e.to_string()))?;
+    let line_field = searcher
+        .schema()
+        .get_field("line_id")
+        .map_err(|e| Error::Unsupported(e.to_string()))?;
     let mut out = HashMap::with_capacity(lines.len());
     for segment in searcher.segment_readers() {
         let ids = segment.inverted_index(line_field)?;
         let sections = segment.fast_fields().u64("section_id")?;
         let alive = segment.alive_bitset();
         for &id in lines {
-            if let Some(mut p) = ids.read_postings(&Term::from_field_u64(line_field, id), IndexRecordOption::Basic)? {
+            if let Some(mut p) = ids.read_postings(
+                &Term::from_field_u64(line_field, id),
+                IndexRecordOption::Basic,
+            )? {
                 let mut doc = p.doc();
                 while doc != tantivy::TERMINATED {
                     if alive.is_none_or(|a| a.is_alive(doc)) {
@@ -1720,7 +2002,11 @@ pub(crate) fn sections_of(source: &HybridSource, lines: &[u64]) -> Result<HashMa
 /// Per phrase (its slots: the allowed terms of each word), how many times it
 /// occurs adjacent in `text` (the scanner's word positions, the terms as the
 /// index has them): tantivy's phrase frequency, read from the text.
-fn phrase_counts(text: &str, phrases: &[(Vec<Vec<String>>, Bm25Weight)], marked_terms: bool) -> Vec<u32> {
+fn phrase_counts(
+    text: &str,
+    phrases: &[(Vec<Vec<String>>, Bm25Weight)],
+    marked_terms: bool,
+) -> Vec<u32> {
     // position -> the terms there (a paired reading puts two at one position)
     let mut at: Vec<Vec<String>> = Vec::new();
     hebrew_fts::scanner::scan_with(text, marked_terms, |w, span| {
@@ -1739,7 +2025,12 @@ fn phrase_counts(text: &str, phrases: &[(Vec<Vec<String>>, Bm25Weight)], marked_
                 return 0;
             }
             (0..=at.len() - k)
-                .filter(|&p| slots.iter().enumerate().all(|(i, allowed)| at[p + i].iter().any(|t| allowed.contains(t))))
+                .filter(|&p| {
+                    slots
+                        .iter()
+                        .enumerate()
+                        .all(|(i, allowed)| at[p + i].iter().any(|t| allowed.contains(t)))
+                })
                 .count() as u32
         })
         .collect()
@@ -1752,7 +2043,10 @@ mod tests {
     #[test]
     fn match_tiers_as_otzaria() {
         // Otzaria's own test (`match_tiers_order_exact_affix_spelling_typo`), its words escaped.
-        let roots = vec!["\u{05EA}\u{05D5}\u{05E8}\u{05D4}".to_string(), "\u{05E1}\u{05E4}\u{05E8}".to_string()];
+        let roots = vec![
+            "\u{05EA}\u{05D5}\u{05E8}\u{05D4}".to_string(),
+            "\u{05E1}\u{05E4}\u{05E8}".to_string(),
+        ];
         for (term, tier) in [
             ("\u{05EA}\u{05D5}\u{05E8}\u{05D4}", 0),
             ("\u{05E1}\u{05E4}\u{05E8}", 0),
@@ -1761,17 +2055,29 @@ mod tests {
             ("\u{05EA}\u{05D5}\u{05E8}\u{05D5}\u{05EA}", 1),
             ("\u{05E1}\u{05E4}\u{05E8}\u{05D9}\u{05DD}", 1),
             ("\u{05EA}\u{05D5}\u{05E8}\u{05D9}\u{05D4}", 2),
-            ("\u{05D5}\u{05D1}\u{05EA}\u{05D5}\u{05E8}\u{05D9}\u{05D4}", 2),
+            (
+                "\u{05D5}\u{05D1}\u{05EA}\u{05D5}\u{05E8}\u{05D9}\u{05D4}",
+                2,
+            ),
             ("\u{05E1}\u{05D5}\u{05E4}\u{05E8}", 2),
             ("\u{05EA}\u{05D5}\u{05D3}\u{05D4}", 3),
             ("\u{05E1}\u{05E4}\u{05D8}", 3),
         ] {
             assert_eq!(match_tier(term, &roots), tier, "{}", term.escape_unicode());
         }
-        let roots = vec!["\u{05E8}\u{05DE}\u{05D1}\"\u{05DD}".to_string(), "\u{05DE}\u{05DC}\u{05DA}".to_string()];
+        let roots = vec![
+            "\u{05E8}\u{05DE}\u{05D1}\"\u{05DD}".to_string(),
+            "\u{05DE}\u{05DC}\u{05DA}".to_string(),
+        ];
         assert_eq!(match_tier("\u{05E8}\u{05DE}\u{05D1}\u{05DD}", &roots), 0);
-        assert_eq!(match_tier("\u{05DC}\u{05D4}\u{05E8}\u{05DE}\u{05D1}\"\u{05DD}", &roots), 1);
-        assert_eq!(match_tier("\u{05DE}\u{05DC}\u{05DB}\u{05D9}\u{05DD}", &roots), 1);
+        assert_eq!(
+            match_tier("\u{05DC}\u{05D4}\u{05E8}\u{05DE}\u{05D1}\"\u{05DD}", &roots),
+            1
+        );
+        assert_eq!(
+            match_tier("\u{05DE}\u{05DC}\u{05DB}\u{05D9}\u{05DD}", &roots),
+            1
+        );
     }
 
     use crate::search::{ProximitySpec, SearchRequest, WalkOptionsSpec};
@@ -1791,15 +2097,25 @@ mod tests {
         let index = LineIndex::create(dir.path(), options).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         for (i, (book, text)) in texts.iter().enumerate() {
-            w.add(&LineDoc { line_id: 100 + i as u64, position: i as u64, book_id: *book, text: (*text).into(), section_of: None, no_cross: false })
-                .unwrap();
+            w.add(&LineDoc {
+                line_id: 100 + i as u64,
+                position: i as u64,
+                book_id: *book,
+                text: (*text).into(),
+                section_of: None,
+                no_cross: false,
+            })
+            .unwrap();
         }
         w.commit(None).unwrap();
         (dir, index)
     }
 
     fn word(w: &str) -> GroupSpec {
-        GroupSpec::Word { word: w.into(), options: WalkOptionsSpec::default() }
+        GroupSpec::Word {
+            word: w.into(),
+            options: WalkOptionsSpec::default(),
+        }
     }
 
     fn ids(r: &crate::SearchResult) -> Vec<u64> {
@@ -1807,32 +2123,52 @@ mod tests {
     }
 
     fn relevance(groups: Vec<GroupSpec>) -> SearchRequest {
-        SearchRequest { groups, order: ResultsOrder::Relevance, ..Default::default() }
+        SearchRequest {
+            groups,
+            order: ResultsOrder::Relevance,
+            ..Default::default()
+        }
     }
 
     /// tantivy's own phrase scores (BM25 over the phrase count) for these
     /// exact words: the parity reference for the phrase shape.
     fn tantivy_phrase_scores(index: &LineIndex, words: &[&str], slop: u32) -> Vec<Score> {
         let field = index.fields.text;
-        let terms: Vec<Term> = words.iter().map(|w| Term::from_field_text(field, w)).collect();
+        let terms: Vec<Term> = words
+            .iter()
+            .map(|w| Term::from_field_text(field, w))
+            .collect();
         let mut q = tantivy::query::PhraseQuery::new(terms);
         q.set_slop(slop);
         let searcher = index.index.reader().unwrap().searcher();
-        let top = searcher.search(&q, &tantivy::collector::TopDocs::with_limit(100).order_by_score()).unwrap();
+        let top = searcher
+            .search(
+                &q,
+                &tantivy::collector::TopDocs::with_limit(100).order_by_score(),
+            )
+            .unwrap();
         top.into_iter().map(|(s, _)| s).collect()
     }
 
     #[test]
     fn catalog_is_the_default_and_scores_nothing() {
         let (_d, index) = build(IndexOptions::default(), &[(1, A), (1, A)]);
-        let r = index.search(&SearchRequest { groups: vec![word(A)], ..Default::default() }).unwrap();
+        let r = index
+            .search(&SearchRequest {
+                groups: vec![word(A)],
+                ..Default::default()
+            })
+            .unwrap();
         assert_eq!(ids(&r), vec![0, 1]);
         assert!(r.scores().is_none());
     }
 
     #[test]
     fn generation_order_by_book_then_catalog() {
-        let (_d, index) = build(IndexOptions::default(), &[(1, A), (2, A), (3, A), (1, A), (3, A)]);
+        let (_d, index) = build(
+            IndexOptions::default(),
+            &[(1, A), (2, A), (3, A), (1, A), (3, A)],
+        );
         let r = index
             .search(&SearchRequest {
                 groups: vec![word(A)],
@@ -1848,8 +2184,17 @@ mod tests {
 
     #[test]
     fn base_books_first_within_a_tier_never_across() {
-        let rs = |tier: Score, rest: Score| RankScore { tier, rest, cross_line: false };
-        let hit = |position: u64, book_id: u64| PlacedHit { position, line_id: position, book_id, next_line_id: None };
+        let rs = |tier: Score, rest: Score| RankScore {
+            tier,
+            rest,
+            cross_line: false,
+        };
+        let hit = |position: u64, book_id: u64| PlacedHit {
+            position,
+            line_id: position,
+            book_id,
+            next_line_id: None,
+        };
         // (position, book, tier, rest); book 9 is the base book
         let rows = [
             (0, 1, 100.0, 0.0),
@@ -1878,7 +2223,12 @@ mod tests {
     fn base_books_through_the_search() {
         // book 1 holds the typed form twice (tier 1000), book 2 (base) once
         let (_d, index) = build(IndexOptions::default(), &[(1, A), (2, A), (1, A)]);
-        let r = index.search(&SearchRequest { base_books: vec![2], ..relevance(vec![word(A)]) }).unwrap();
+        let r = index
+            .search(&SearchRequest {
+                base_books: vec![2],
+                ..relevance(vec![word(A)])
+            })
+            .unwrap();
         assert_eq!(ids(&r), vec![1, 0, 2]);
     }
 
@@ -1890,11 +2240,21 @@ mod tests {
         let male = "\u{05DE}\u{05E6}\u{05D5}\u{05D5}\u{05EA}";
         let (_d, index) = build(
             IndexOptions::default(),
-            &[(1, male), (1, prefixed), (1, typed), (1, &format!("{typed} {prefixed}")), (1, C)],
+            &[
+                (1, male),
+                (1, prefixed),
+                (1, typed),
+                (1, &format!("{typed} {prefixed}")),
+                (1, C),
+            ],
         );
         let g = GroupSpec::Word {
             word: typed.into(),
-            options: WalkOptionsSpec { grammar_prefixes: true, ktiv_male_haser: true, ..Default::default() },
+            options: WalkOptionsSpec {
+                grammar_prefixes: true,
+                ktiv_male_haser: true,
+                ..Default::default()
+            },
         };
         let r = index.search(&relevance(vec![g])).unwrap();
         assert_eq!(ids(&r), vec![3, 2, 1, 0]);
@@ -1903,21 +2263,34 @@ mod tests {
         // the cancellable collection keeps the doc ids too: same order, same scores
         let g = GroupSpec::Word {
             word: typed.into(),
-            options: WalkOptionsSpec { grammar_prefixes: true, ktiv_male_haser: true, ..Default::default() },
+            options: WalkOptionsSpec {
+                grammar_prefixes: true,
+                ktiv_male_haser: true,
+                ..Default::default()
+            },
         };
         let token = crate::search::CancelToken::new();
-        let r = index.search_cancellable(&relevance(vec![g]), Some(token)).unwrap();
+        let r = index
+            .search_cancellable(&relevance(vec![g]), Some(token))
+            .unwrap();
         assert_eq!(ids(&r), vec![3, 2, 1, 0]);
         assert_eq!(r.scores().unwrap(), &[1100.0, 1000.0, 100.0, 10.0]);
 
         // on an index without positions the tiers are the same
         let (_d2, flat) = build(
-            IndexOptions { positions: false, keep_marks: false },
+            IndexOptions {
+                positions: false,
+                keep_marks: false,
+            },
             &[(1, male), (1, prefixed), (1, typed)],
         );
         let g = GroupSpec::Word {
             word: typed.into(),
-            options: WalkOptionsSpec { grammar_prefixes: true, ktiv_male_haser: true, ..Default::default() },
+            options: WalkOptionsSpec {
+                grammar_prefixes: true,
+                ktiv_male_haser: true,
+                ..Default::default()
+            },
         };
         let r = flat.search(&relevance(vec![g])).unwrap();
         assert_eq!(ids(&r), vec![2, 1, 0]);
@@ -1950,12 +2323,20 @@ mod tests {
         req.gaps = Some(vec![0]);
         req.require_ordered = true;
         let r = index.search(&req).unwrap();
-        assert_eq!(r.scores().unwrap(), tantivy_phrase_scores(&index, &[A, B], 0).as_slice());
+        assert_eq!(
+            r.scores().unwrap(),
+            tantivy_phrase_scores(&index, &[A, B], 0).as_slice()
+        );
     }
 
     #[test]
     fn any_order_counts_words_plus_span_bonus() {
-        let texts = [format!("{B} {C} {A}"), format!("{A} {B}"), format!("{B} {A}"), format!("{A} {C} {D} {E} {B}")];
+        let texts = [
+            format!("{B} {C} {A}"),
+            format!("{A} {B}"),
+            format!("{B} {A}"),
+            format!("{A} {C} {D} {E} {B}"),
+        ];
         let texts: Vec<(u64, &str)> = texts.iter().map(|t| (1, t.as_str())).collect();
         let (_d, index) = build(IndexOptions::default(), &texts);
         let mut req = relevance(vec![word(A), word(B)]);
@@ -1963,14 +2344,28 @@ mod tests {
         let r = index.search(&req).unwrap();
         // span 1 (ties in catalog order), then span 2; span 4 is outside the window
         assert_eq!(ids(&r), vec![1, 2, 0]);
-        assert_eq!(r.scores().unwrap(), &[2.0 + 1.0 / 2.0, 2.0 + 1.0 / 2.0, 2.0 + 1.0 / 3.0]);
+        assert_eq!(
+            r.scores().unwrap(),
+            &[2.0 + 1.0 / 2.0, 2.0 + 1.0 / 2.0, 2.0 + 1.0 / 3.0]
+        );
     }
 
     #[test]
     fn words_anywhere_and_partial_count_the_words() {
-        let texts = [format!("{A} {C}"), format!("{A} {B} {C}"), format!("{B} {D}"), format!("{C} {A} {B}")];
+        let texts = [
+            format!("{A} {C}"),
+            format!("{A} {B} {C}"),
+            format!("{B} {D}"),
+            format!("{C} {A} {B}"),
+        ];
         let texts: Vec<(u64, &str)> = texts.iter().map(|t| (1, t.as_str())).collect();
-        let (_d, index) = build(IndexOptions { positions: false, keep_marks: false }, &texts);
+        let (_d, index) = build(
+            IndexOptions {
+                positions: false,
+                keep_marks: false,
+            },
+            &texts,
+        );
         // all words, anywhere: every hit scores 2, catalog order
         let r = index.search(&relevance(vec![word(A), word(B)])).unwrap();
         assert_eq!(ids(&r), vec![1, 3]);
@@ -1987,8 +2382,16 @@ mod tests {
     fn fuzzy_exact_floor_plus_bm25() {
         let shalom = "\u{05E9}\u{05DC}\u{05D5}\u{05DD}";
         let near = "\u{05E9}\u{05DC}\u{05DD}"; // one deletion
-        let (_d, index) = build(IndexOptions::default(), &[(1, near), (1, &format!("{shalom} {C}")), (1, C)]);
-        let fuzzy = GroupSpec::Fuzzy { word: shalom.into(), distance: 1, ignore_quotes: true, exact_quotes: false };
+        let (_d, index) = build(
+            IndexOptions::default(),
+            &[(1, near), (1, &format!("{shalom} {C}")), (1, C)],
+        );
+        let fuzzy = GroupSpec::Fuzzy {
+            word: shalom.into(),
+            distance: 1,
+            ignore_quotes: true,
+            exact_quotes: false,
+        };
         let r = index.search(&relevance(vec![fuzzy])).unwrap();
         assert_eq!(ids(&r), vec![1, 0]);
         // tantivy's TermQuery BM25 for the exact word, as Otzaria's exact clause
@@ -1997,7 +2400,12 @@ mod tests {
             Term::from_field_text(index.fields.text, shalom),
             IndexRecordOption::WithFreqs,
         );
-        let top = searcher.search(&tq, &tantivy::collector::TopDocs::with_limit(1).order_by_score()).unwrap();
+        let top = searcher
+            .search(
+                &tq,
+                &tantivy::collector::TopDocs::with_limit(1).order_by_score(),
+            )
+            .unwrap();
         let s = r.scores().unwrap();
         assert_eq!(s[0], 1000.0 + top[0].0 + 1.0);
         assert_eq!(s[1], 1.0);
@@ -2006,7 +2414,12 @@ mod tests {
         let texts = [format!("{shalom} {C} {D} {A}"), format!("{shalom} {C} {A}")];
         let texts: Vec<(u64, &str)> = texts.iter().map(|t| (1, t.as_str())).collect();
         let (_d2, index) = build(IndexOptions::default(), &texts);
-        let f = |w: &str| GroupSpec::Fuzzy { word: w.into(), distance: 1, ignore_quotes: true, exact_quotes: false };
+        let f = |w: &str| GroupSpec::Fuzzy {
+            word: w.into(),
+            distance: 1,
+            ignore_quotes: true,
+            exact_quotes: false,
+        };
         let r = index.search(&relevance(vec![f(shalom), f(A)])).unwrap();
         assert_eq!(ids(&r), vec![1, 0]);
         let s = r.scores().unwrap();
@@ -2015,7 +2428,11 @@ mod tests {
 
     #[test]
     fn phrase_alternative_adds_only_to_its_own_hits() {
-        let texts = [format!("{X} {Y}"), format!("{X} {A} {B}"), format!("{C} {A} {B}")];
+        let texts = [
+            format!("{X} {Y}"),
+            format!("{X} {A} {B}"),
+            format!("{C} {A} {B}"),
+        ];
         let texts: Vec<(u64, &str)> = texts.iter().map(|t| (1, t.as_str())).collect();
         let (_d, index) = build(IndexOptions::default(), &texts);
         // main query a phrase: each alternative is a phrase BM25 too
@@ -2040,14 +2457,24 @@ mod tests {
         assert_eq!(ids(&r), vec![0, 1, 2]);
         assert_eq!(r.scores().unwrap(), &[2.0, 2.0, 2.0]);
         // ... which needs no positions
-        let (_d2, flat) = build(IndexOptions { positions: false, keep_marks: false }, &texts);
+        let (_d2, flat) = build(
+            IndexOptions {
+                positions: false,
+                keep_marks: false,
+            },
+            &texts,
+        );
         let r = flat.search(&req).unwrap();
         assert_eq!(r.scores().unwrap(), &[2.0, 2.0, 2.0]);
     }
 
     #[test]
     fn unordered_gaps_score_as_any_order() {
-        let texts = [format!("{A} {B}"), format!("{B} {A}"), format!("{B} {C} {A}")];
+        let texts = [
+            format!("{A} {B}"),
+            format!("{B} {A}"),
+            format!("{B} {C} {A}"),
+        ];
         let texts: Vec<(u64, &str)> = texts.iter().map(|t| (1, t.as_str())).collect();
         let (_d, index) = build(IndexOptions::default(), &texts);
         let mut req = relevance(vec![word(A), word(B)]);
@@ -2060,14 +2487,27 @@ mod tests {
 
     #[test]
     fn positions_needed_for_phrases_on_a_flat_index() {
-        let texts = [format!("{B} {C}"), format!("{A} {B}"), format!("{A} {C} {B}")];
+        let texts = [
+            format!("{B} {C}"),
+            format!("{A} {B}"),
+            format!("{A} {C} {B}"),
+        ];
         let texts: Vec<(u64, &str)> = texts.iter().map(|t| (1, t.as_str())).collect();
-        let (_d, flat) = build(IndexOptions { positions: false, keep_marks: false }, &texts);
+        let (_d, flat) = build(
+            IndexOptions {
+                positions: false,
+                keep_marks: false,
+            },
+            &texts,
+        );
         let mut req = relevance(vec![word(A), word(B)]);
         req.proximity = Some(ProximitySpec::Ordered { gaps: vec![0] });
         // no error: catalog order, no scores, and the notice
         let r = flat.search(&req).unwrap();
-        assert_eq!(r.hits.iter().map(|h| h.position).collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(
+            r.hits.iter().map(|h| h.position).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
         assert!(r.scores().is_none());
         assert_eq!(r.notices(), &[NOTICE_RELEVANCE_NEEDS_POSITIONS.to_string()]);
         // the same query in catalog order: no notice
@@ -2091,13 +2531,19 @@ mod tests {
 
     #[test]
     fn options_json() {
-        let o: SearchOptions =
-            serde_json::from_str(r#"{"query":"x","order":"relevance","book_generations":[[5,1],[6,0]]}"#).unwrap();
+        let o: SearchOptions = serde_json::from_str(
+            r#"{"query":"x","order":"relevance","book_generations":[[5,1],[6,0]]}"#,
+        )
+        .unwrap();
         assert_eq!(o.order, ResultsOrder::Relevance);
         assert_eq!(o.book_generations, vec![(5, 1), (6, 0)]);
         let r = o.to_request(false).unwrap();
-        assert_eq!((r.order, r.book_generations.len()), (ResultsOrder::Relevance, 2));
-        let o: SearchOptions = serde_json::from_str(r#"{"query":"x","order":"catalogue"}"#).unwrap();
+        assert_eq!(
+            (r.order, r.book_generations.len()),
+            (ResultsOrder::Relevance, 2)
+        );
+        let o: SearchOptions =
+            serde_json::from_str(r#"{"query":"x","order":"catalogue"}"#).unwrap();
         assert_eq!(o.order, ResultsOrder::Catalog);
         let o: SearchOptions = serde_json::from_str(r#"{"query":"x"}"#).unwrap();
         assert_eq!(o.order, ResultsOrder::Catalog);
@@ -2109,6 +2555,9 @@ mod tests {
         assert_eq!(tightest_span(&[vec![5], vec![5]]), None);
         // a repeated word needs its own occurrence: 2 and 3 for the pair, 7 for c
         assert_eq!(tightest_span(&[vec![2, 3], vec![2, 3], vec![7]]), Some(5));
-        assert_eq!(tightest_span(&[vec![0, 20], vec![21], vec![3, 19]]), Some(2));
+        assert_eq!(
+            tightest_span(&[vec![0, 20], vec![21], vec![3, 19]]),
+            Some(2)
+        );
     }
 }

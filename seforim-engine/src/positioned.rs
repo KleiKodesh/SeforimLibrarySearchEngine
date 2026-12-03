@@ -53,7 +53,9 @@ pub(crate) fn marked_postings(
     field: Field,
 ) -> Result<Option<tantivy::postings::SegmentPostings>> {
     let term = Term::from_field_u64(field, crate::index::MARKED_LINE);
-    Ok(segment.inverted_index(field)?.read_postings(&term, IndexRecordOption::Basic)?)
+    Ok(segment
+        .inverted_index(field)?
+        .read_postings(&term, IndexRecordOption::Basic)?)
 }
 
 /// A search's matched terms and the postings to read their positions from.
@@ -126,7 +128,11 @@ impl PositionSource {
     pub(crate) fn docs_of(&self, lines: &[(u64, Option<usize>)]) -> Result<Vec<Option<DocKey>>> {
         let mut out: Vec<Option<DocKey>> = lines
             .iter()
-            .map(|&(id, hit)| hit.and_then(|h| self.hit_docs.get(h)).filter(|d| d.0 == id).map(|d| (d.1, d.2)))
+            .map(|&(id, hit)| {
+                hit.and_then(|h| self.hit_docs.get(h))
+                    .filter(|d| d.0 == id)
+                    .map(|d| (d.1, d.2))
+            })
             .collect();
         let mut order: Vec<usize> = (0..lines.len()).filter(|&i| out[i].is_none()).collect();
         if order.is_empty() {
@@ -193,7 +199,9 @@ impl PositionSource {
                 continue;
             }
             wanted.sort_unstable();
-            let Some(mut p) = marked_postings(seg, field)? else { continue };
+            let Some(mut p) = marked_postings(seg, field)? else {
+                continue;
+            };
             for &(doc, slot) in &wanted {
                 let mut d = p.doc();
                 if d < doc {
@@ -229,22 +237,38 @@ impl PositionSource {
             let seg = &self.searcher.segment_readers()[ord];
             let inv = seg.inverted_index(self.text)?;
             let infos = self.term_infos(ord)?;
-            let present: Vec<(u32, &TermInfo)> =
-                infos.iter().enumerate().filter_map(|(id, i)| i.as_ref().map(|i| (id as u32, i))).collect();
+            let present: Vec<(u32, &TermInfo)> = infos
+                .iter()
+                .enumerate()
+                .filter_map(|(id, i)| i.as_ref().map(|i| (id as u32, i)))
+                .collect();
             // Work split across cores in two ways: by term (opening a posting
             // list is the fixed cost: at least 64 terms a part) and by doc
             // range (each part reopens its terms: at least 512 docs a part).
             let threads = crate::pools::search_pool().current_num_threads();
             // (a small batch reads on the caller's thread; a big one on the
             // persistent search pool)
-            let term_parts = if present.len() < 128 { 1 } else { threads.min(present.len() / 64) };
-            let doc_parts = if wanted.len() < 1024 { 1 } else { (threads / term_parts).min(wanted.len() / 512).max(1) };
+            let term_parts = if present.len() < 128 {
+                1
+            } else {
+                threads.min(present.len() / 64)
+            };
+            let doc_parts = if wanted.len() < 1024 {
+                1
+            } else {
+                (threads / term_parts).min(wanted.len() / 512).max(1)
+            };
             let inv = &inv;
-            let read = |terms: &[(u32, &TermInfo)], wanted: &[(DocId, usize)]| -> Result<Vec<(usize, u32, u32)>> {
+            let read = |terms: &[(u32, &TermInfo)],
+                        wanted: &[(DocId, usize)]|
+             -> Result<Vec<(usize, u32, u32)>> {
                 let mut found: Vec<(usize, u32, u32)> = Vec::new();
                 let mut buf: Vec<u32> = Vec::new();
                 for &(id, info) in terms {
-                    let mut p = inv.read_postings_from_terminfo(info, IndexRecordOption::WithFreqsAndPositions)?;
+                    let mut p = inv.read_postings_from_terminfo(
+                        info,
+                        IndexRecordOption::WithFreqsAndPositions,
+                    )?;
                     let mut w = 0;
                     while w < wanted.len() {
                         let target = wanted[w].0;
@@ -282,8 +306,12 @@ impl PositionSource {
                     .flat_map(|t| wanted.chunks(doc_chunk).map(move |d| (t, d)))
                     .collect();
                 use rayon::prelude::*;
-                crate::pools::search_pool()
-                    .install(|| parts.par_iter().map(|&(t, d)| read(t, d)).collect::<Result<Vec<_>>>())?
+                crate::pools::search_pool().install(|| {
+                    parts
+                        .par_iter()
+                        .map(|&(t, d)| read(t, d))
+                        .collect::<Result<Vec<_>>>()
+                })?
             };
             for (slot, pos, id) in found.into_iter().flatten() {
                 out[slot].push((pos, id));
@@ -316,7 +344,10 @@ mod tests {
     struct Lcg(u64);
     impl Lcg {
         fn next(&mut self, n: usize) -> usize {
-            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             ((self.0 >> 33) % n as u64) as usize
         }
     }
@@ -365,34 +396,103 @@ mod tests {
 
     fn requests() -> Vec<String> {
         let w = |i: usize| format!("{{\"kind\":\"word\",\"word\":\"{}\"}}", W[i]);
-        let wp = |i: usize| format!("{{\"kind\":\"word\",\"word\":\"{}\",\"options\":{{\"grammar_prefixes\":true}}}}", W[i]);
+        let wp = |i: usize| {
+            format!(
+                "{{\"kind\":\"word\",\"word\":\"{}\",\"options\":{{\"grammar_prefixes\":true}}}}",
+                W[i]
+            )
+        };
         let mut out = vec![
             format!("{{\"groups\":[{}]}}", wp(0)),
             format!("{{\"groups\":[{},{}]}}", w(0), w(1)),
-            format!("{{\"groups\":[{},{}],\"max_word_distance\":2}}", wp(0), w(1)),
-            format!("{{\"groups\":[{},{}],\"require_ordered\":true}}", w(2), w(3)),
+            format!(
+                "{{\"groups\":[{},{}],\"max_word_distance\":2}}",
+                wp(0),
+                w(1)
+            ),
+            format!(
+                "{{\"groups\":[{},{}],\"require_ordered\":true}}",
+                w(2),
+                w(3)
+            ),
             "{\"groups\":[{\"kind\":\"wildcard\",\"pattern\":\"\u{05D9}\u{05E6}*\"}]}".to_string(),
             "{\"groups\":[{\"kind\":\"wildcard\",\"pattern\":\"*\u{05D5}\u{05DD}\"}]}".to_string(),
-            format!("{{\"groups\":[{{\"kind\":\"fuzzy\",\"word\":\"{}\",\"distance\":1}}]}}", W[3]),
-            format!("{{\"groups\":[{{\"kind\":\"any\",\"alternatives\":[{},{}]}},{}]}}", w(2), w(5), w(1)),
-            format!("{{\"groups\":[{},{},{}],\"min_groups\":2}}", w(0), w(1), w(4)),
-            format!("{{\"groups\":[{},{}],\"proximity\":{{\"mode\":\"ordered\",\"gaps\":[1]}}}}", w(0), w(1)),
-            format!("{{\"groups\":[{},{}],\"proximity\":{{\"mode\":\"any_order\",\"distance\":2}}}}", w(1), w(3)),
-            format!("{{\"groups\":[{}],\"exclude\":{{\"groups\":[{}]}}}}", w(0), w(2)),
-            format!("{{\"groups\":[{}],\"exclude\":{{\"groups\":[{},{}],\"max_word_distance\":1}}}}", wp(1), w(2), w(3)),
-            format!("{{\"groups\":[{}],\"phrase_alternatives\":[[{},{}]]}}", w(5), w(2), w(3)),
-            format!("{{\"groups\":[{},{}],\"gaps\":[2],\"require_ordered\":true}}", w(0), w(4)),
+            format!(
+                "{{\"groups\":[{{\"kind\":\"fuzzy\",\"word\":\"{}\",\"distance\":1}}]}}",
+                W[3]
+            ),
+            format!(
+                "{{\"groups\":[{{\"kind\":\"any\",\"alternatives\":[{},{}]}},{}]}}",
+                w(2),
+                w(5),
+                w(1)
+            ),
+            format!(
+                "{{\"groups\":[{},{},{}],\"min_groups\":2}}",
+                w(0),
+                w(1),
+                w(4)
+            ),
+            format!(
+                "{{\"groups\":[{},{}],\"proximity\":{{\"mode\":\"ordered\",\"gaps\":[1]}}}}",
+                w(0),
+                w(1)
+            ),
+            format!(
+                "{{\"groups\":[{},{}],\"proximity\":{{\"mode\":\"any_order\",\"distance\":2}}}}",
+                w(1),
+                w(3)
+            ),
+            format!(
+                "{{\"groups\":[{}],\"exclude\":{{\"groups\":[{}]}}}}",
+                w(0),
+                w(2)
+            ),
+            format!(
+                "{{\"groups\":[{}],\"exclude\":{{\"groups\":[{},{}],\"max_word_distance\":1}}}}",
+                wp(1),
+                w(2),
+                w(3)
+            ),
+            format!(
+                "{{\"groups\":[{}],\"phrase_alternatives\":[[{},{}]]}}",
+                w(5),
+                w(2),
+                w(3)
+            ),
+            format!(
+                "{{\"groups\":[{},{}],\"gaps\":[2],\"require_ordered\":true}}",
+                w(0),
+                w(4)
+            ),
             // in order with a paired reading's two readings (shape `(w) [w]`)
-            format!("{{\"groups\":[{},{}],\"require_ordered\":true,\"max_word_distance\":0}}", w(1), w(3)),
-            format!("{{\"groups\":[{},{},{}],\"require_ordered\":true}}", w(3), w(1), w(5)),
-            format!("{{\"groups\":[{},{},{}],\"max_word_distance\":0}}", w(2), w(0), w(1)),
+            format!(
+                "{{\"groups\":[{},{}],\"require_ordered\":true,\"max_word_distance\":0}}",
+                w(1),
+                w(3)
+            ),
+            format!(
+                "{{\"groups\":[{},{},{}],\"require_ordered\":true}}",
+                w(3),
+                w(1),
+                w(5)
+            ),
+            format!(
+                "{{\"groups\":[{},{},{}],\"max_word_distance\":0}}",
+                w(2),
+                w(0),
+                w(1)
+            ),
         ];
         // a short context (the scan stops sooner) and a long one
         let more: Vec<String> = out
             .iter()
             .flat_map(|r| {
                 let body = &r[..r.len() - 1];
-                [format!("{body},\"context_words\":1}}"), format!("{body},\"context_words\":25}}")]
+                [
+                    format!("{body},\"context_words\":1}}"),
+                    format!("{body},\"context_words\":25}}"),
+                ]
             })
             .collect();
         out.extend(more);
@@ -415,16 +515,35 @@ mod tests {
             let mut a = index.search(&request).unwrap();
             let mut b = index.search(&request).unwrap();
             b.session.force_positions(true);
-            assert!(b.session.locates_from_positions(), "{}", json.escape_unicode());
+            assert!(
+                b.session.locates_from_positions(),
+                "{}",
+                json.escape_unicode()
+            );
             let texts: Vec<&str> = a.hits.iter().map(|h| text_of(h.line_id)).collect();
             let old = a.session.locate_many(&texts);
-            let one: Vec<[(u64, &str); 1]> = b.hits.iter().map(|h| [(h.line_id, text_of(h.line_id))]).collect();
-            let items: Vec<HitLines<'_>> =
-                one.iter().enumerate().map(|(i, l)| HitLines { hit: Some(i), lines: &l[..] }).collect();
+            let one: Vec<[(u64, &str); 1]> = b
+                .hits
+                .iter()
+                .map(|h| [(h.line_id, text_of(h.line_id))])
+                .collect();
+            let items: Vec<HitLines<'_>> = one
+                .iter()
+                .enumerate()
+                .map(|(i, l)| HitLines {
+                    hit: Some(i),
+                    lines: &l[..],
+                })
+                .collect();
             let new = b.session.locate_lines(&items);
             assert_eq!(old, new, "{}", json.escape_unicode());
             assert_eq!(a.session.all_terms(), b.session.all_terms());
-            assert_eq!(b.session.positioned_fallbacks(), 0, "{}", json.escape_unicode());
+            assert_eq!(
+                b.session.positioned_fallbacks(),
+                0,
+                "{}",
+                json.escape_unicode()
+            );
             used += new.iter().flatten().count();
 
             // widening: the hit with up to two lines each side (non-hits looked up by id)
@@ -440,17 +559,40 @@ mod tests {
                 .collect();
             let joined: Vec<String> = around
                 .iter()
-                .map(|l| l.iter().map(|x| x.1).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" "))
+                .map(|l| {
+                    l.iter()
+                        .map(|x| x.1)
+                        .filter(|t| !t.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
                 .collect();
             let refs: Vec<&str> = joined.iter().map(|s| s.as_str()).collect();
             let old = a.session.locate_many(&refs);
-            let items: Vec<HitLines<'_>> =
-                around.iter().enumerate().map(|(i, l)| HitLines { hit: Some(i), lines: l }).collect();
+            let items: Vec<HitLines<'_>> = around
+                .iter()
+                .enumerate()
+                .map(|(i, l)| HitLines {
+                    hit: Some(i),
+                    lines: l,
+                })
+                .collect();
             let new = b.session.locate_lines(&items);
             assert_eq!(old, new, "widened {}", json.escape_unicode());
             // hit indexes not given: every line looked up by id
-            let items: Vec<HitLines<'_>> = around.iter().map(|l| HitLines { hit: None, lines: l }).collect();
-            assert_eq!(old, b.session.locate_lines(&items), "by id {}", json.escape_unicode());
+            let items: Vec<HitLines<'_>> = around
+                .iter()
+                .map(|l| HitLines {
+                    hit: None,
+                    lines: l,
+                })
+                .collect();
+            assert_eq!(
+                old,
+                b.session.locate_lines(&items),
+                "by id {}",
+                json.escape_unicode()
+            );
             assert_eq!(a.session.all_terms(), b.session.all_terms());
         }
         assert!(used > 500, "too few snippets to compare: {used}");
@@ -458,13 +600,31 @@ mod tests {
 
     #[test]
     fn positioned_snippets_equal_text_snippets() {
-        check(IndexOptions { positions: true, keep_marks: false }, 7);
-        check(IndexOptions { positions: true, keep_marks: false }, 99);
+        check(
+            IndexOptions {
+                positions: true,
+                keep_marks: false,
+            },
+            7,
+        );
+        check(
+            IndexOptions {
+                positions: true,
+                keep_marks: false,
+            },
+            99,
+        );
     }
 
     #[test]
     fn positioned_snippets_equal_text_snippets_keep_marks() {
-        check(IndexOptions { positions: true, keep_marks: true }, 11);
+        check(
+            IndexOptions {
+                positions: true,
+                keep_marks: true,
+            },
+            11,
+        );
     }
 
     /// Issue #21: on an index with positions every hit is decided from its
@@ -479,7 +639,14 @@ mod tests {
             let text_of = |id: u64| lines[(id - 1000) as usize].text.as_str();
             let build = |positions: bool| {
                 let dir = tempfile::tempdir().unwrap();
-                let index = LineIndex::create(dir.path(), IndexOptions { positions, keep_marks }).unwrap();
+                let index = LineIndex::create(
+                    dir.path(),
+                    IndexOptions {
+                        positions,
+                        keep_marks,
+                    },
+                )
+                .unwrap();
                 let mut w = index.writer(50_000_000, 1).unwrap();
                 for l in &lines {
                     w.add(l).unwrap();
@@ -491,8 +658,10 @@ mod tests {
             let mut decided = 0;
             let mut crossed = 0;
             // every request, and each also matching across lines
-            let crossing: Vec<String> =
-                requests().iter().map(|r| format!("{},\"cross_line\":true}}", &r[..r.len() - 1])).collect();
+            let crossing: Vec<String> = requests()
+                .iter()
+                .map(|r| format!("{},\"cross_line\":true}}", &r[..r.len() - 1]))
+                .collect();
             for json in requests().into_iter().chain(crossing) {
                 let request: SearchRequest = serde_json::from_str(&json).unwrap();
                 let mut r = match index.search(&request) {
@@ -501,23 +670,46 @@ mod tests {
                     Err(_) if request.cross_line => continue,
                     Err(e) => panic!("{e}"),
                 };
-                assert!(r.is_complete() && !r.count_needs_text(), "{}", json.escape_unicode());
+                assert!(
+                    r.is_complete() && !r.count_needs_text(),
+                    "{}",
+                    json.escape_unicode()
+                );
                 crossed += r.hits.iter().filter(|h| h.next_line_id.is_some()).count();
                 // the candidates: the same index, the text deciding
-                index.test_only_text_decision.store(true, std::sync::atomic::Ordering::Relaxed);
+                index
+                    .test_only_text_decision
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
                 let candidates = index.search(&request).unwrap();
-                index.test_only_text_decision.store(false, std::sync::atomic::Ordering::Relaxed);
+                index
+                    .test_only_text_decision
+                    .store(false, std::sync::atomic::Ordering::Relaxed);
                 let want: Vec<u64> = candidates
                     .hits
                     .iter()
-                    .filter(|h| r.session.locate_pair(text_of(h.line_id), h.next_line_id.map(text_of)).is_some())
+                    .filter(|h| {
+                        r.session
+                            .locate_pair(text_of(h.line_id), h.next_line_id.map(text_of))
+                            .is_some()
+                    })
                     .map(|h| h.line_id)
                     .collect();
                 let got: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
                 if got != want {
-                    let extra: Vec<String> = got.iter().filter(|i| !want.contains(i)).map(|&i| format!("{i}:{}", text_of(i).escape_unicode())).collect();
-                    let missing: Vec<String> = want.iter().filter(|i| !got.contains(i)).map(|&i| format!("{i}:{}", text_of(i).escape_unicode())).collect();
-                    panic!("{} extra {extra:?} missing {missing:?}", json.escape_unicode());
+                    let extra: Vec<String> = got
+                        .iter()
+                        .filter(|i| !want.contains(i))
+                        .map(|&i| format!("{i}:{}", text_of(i).escape_unicode()))
+                        .collect();
+                    let missing: Vec<String> = want
+                        .iter()
+                        .filter(|i| !got.contains(i))
+                        .map(|&i| format!("{i}:{}", text_of(i).escape_unicode()))
+                        .collect();
+                    panic!(
+                        "{} extra {extra:?} missing {missing:?}",
+                        json.escape_unicode()
+                    );
                 }
                 let c = r.counts();
                 assert!(c.exact);
@@ -525,10 +717,16 @@ mod tests {
                 decided += candidates.hits.len() - want.len();
                 // streamed: the same hits, batch by batch
                 let mut s = index.search_streaming(&request, None).unwrap();
-                while !s.pull(s.hits.len() + 1, Some(std::time::Duration::from_secs(10))).unwrap() {}
+                while !s
+                    .pull(s.hits.len() + 1, Some(std::time::Duration::from_secs(10)))
+                    .unwrap()
+                {}
                 assert_eq!(s.hits, r.hits);
             }
-            assert!(decided > 20, "too few hits dropped by their positions: {decided}");
+            assert!(
+                decided > 20,
+                "too few hits dropped by their positions: {decided}"
+            );
             assert!(crossed > 20, "too few cross-line hits: {crossed}");
         }
     }
@@ -542,7 +740,14 @@ mod tests {
         let text_of = |id: u64| lines[(id - 1000) as usize].text.as_str();
         let build = |positions: bool| {
             let dir = tempfile::tempdir().unwrap();
-            let index = LineIndex::create(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+            let index = LineIndex::create(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+            )
+            .unwrap();
             let mut w = index.writer(50_000_000, 1).unwrap();
             for l in &lines {
                 w.add(l).unwrap();
@@ -556,24 +761,44 @@ mod tests {
         // readings share one word slot and chain in order in neither flavour
         let distance: Vec<String> = requests()
             .into_iter()
-            .filter(|r| r.contains("max_word_distance") || r.contains("require_ordered") || r.contains("\"gaps\""))
+            .filter(|r| {
+                r.contains("max_word_distance")
+                    || r.contains("require_ordered")
+                    || r.contains("\"gaps\"")
+            })
             .collect();
         for json in distance {
             let request: SearchRequest = serde_json::from_str(&json).unwrap();
-            let got: Vec<u64> = pos.search(&request).unwrap().hits.iter().map(|h| h.line_id).collect();
+            let got: Vec<u64> = pos
+                .search(&request)
+                .unwrap()
+                .hits
+                .iter()
+                .map(|h| h.line_id)
+                .collect();
             // per-pair spacing (`gaps`) needs positions: no flat flavour
             let Ok(mut c) = flat.search(&request) else {
                 assert!(json.contains("\"gaps\":["), "{}", json.escape_unicode());
                 continue;
             };
             let candidates: Vec<u64> = c.hits.iter().map(|h| h.line_id).collect();
-            let want: Vec<u64> =
-                candidates.into_iter().filter(|&id| c.session.locate_pair(text_of(id), None).is_some()).collect();
+            let want: Vec<u64> = candidates
+                .into_iter()
+                .filter(|&id| c.session.locate_pair(text_of(id), None).is_some())
+                .collect();
             if got != want {
                 let diff = |a: &[u64], b: &[u64]| -> Vec<String> {
-                    a.iter().filter(|i| !b.contains(i)).map(|&i| format!("{i}:{}", text_of(i).escape_unicode())).collect()
+                    a.iter()
+                        .filter(|i| !b.contains(i))
+                        .map(|&i| format!("{i}:{}", text_of(i).escape_unicode()))
+                        .collect()
                 };
-                panic!("{} extra {:?} missing {:?}", json.escape_unicode(), diff(&got, &want), diff(&want, &got));
+                panic!(
+                    "{} extra {:?} missing {:?}",
+                    json.escape_unicode(),
+                    diff(&got, &want),
+                    diff(&want, &got)
+                );
             }
             checked += want.len();
         }
@@ -592,19 +817,33 @@ mod tests {
             let lines = corpus(seed, 400);
             let text_of = |id: u64| lines[(id - 1000) as usize].text.as_str();
             let dir = tempfile::tempdir().unwrap();
-            let index = LineIndex::create(dir.path(), IndexOptions { positions: true, keep_marks }).unwrap();
+            let index = LineIndex::create(
+                dir.path(),
+                IndexOptions {
+                    positions: true,
+                    keep_marks,
+                },
+            )
+            .unwrap();
             let mut w = index.writer(50_000_000, 1).unwrap();
             for l in &lines {
                 w.add(l).unwrap();
             }
             w.commit(None).unwrap();
             let (mut finished, mut with_window) = (0, 0);
-            let crossing: Vec<String> =
-                requests().iter().map(|r| format!("{},\"cross_line\":true}}", &r[..r.len() - 1])).collect();
+            let crossing: Vec<String> = requests()
+                .iter()
+                .map(|r| format!("{},\"cross_line\":true}}", &r[..r.len() - 1]))
+                .collect();
             for json in requests().into_iter().chain(crossing) {
                 let plain: SearchRequest = serde_json::from_str(&json).unwrap();
-                let Ok(r0) = index.search(&plain) else { continue };
-                assert!(r0.word_windows(0, usize::MAX).is_empty(), "kept without being asked");
+                let Ok(r0) = index.search(&plain) else {
+                    continue;
+                };
+                assert!(
+                    r0.word_windows(0, usize::MAX).is_empty(),
+                    "kept without being asked"
+                );
                 let asked = format!("{},\"word_windows\":true}}", &json[..json.len() - 1]);
                 let request: SearchRequest = serde_json::from_str(&asked).unwrap();
                 let mut r = index.search(&request).unwrap();
@@ -612,18 +851,32 @@ mod tests {
                 let windows = r.word_windows(0, r.hits.len()).to_vec();
                 assert_eq!(windows.len(), r.hits.len());
                 let hits = r.hits.clone();
-                let items: Vec<(WordWindow, &str, Option<&str>)> =
-                    hits.iter().zip(&windows).map(|(h, &w)| (w, text_of(h.line_id), h.next_line_id.map(text_of))).collect();
+                let items: Vec<(WordWindow, &str, Option<&str>)> = hits
+                    .iter()
+                    .zip(&windows)
+                    .map(|(h, &w)| (w, text_of(h.line_id), h.next_line_id.map(text_of)))
+                    .collect();
                 let got = r.finish_windows(&items).unwrap();
                 for ((h, w), g) in hits.iter().zip(&windows).zip(got) {
-                    let want = r.session.locate_pair(text_of(h.line_id), h.next_line_id.map(text_of));
+                    let want = r
+                        .session
+                        .locate_pair(text_of(h.line_id), h.next_line_id.map(text_of));
                     assert!(want.is_some());
-                    assert_eq!(g, want, "{} line {} window {w:?}", json.escape_unicode(), h.line_id);
+                    assert_eq!(
+                        g,
+                        want,
+                        "{} line {} window {w:?}",
+                        json.escape_unicode(),
+                        h.line_id
+                    );
                     with_window += w.is_some() as usize;
                     finished += 1;
                 }
             }
-            assert!(with_window > 200, "too few word-level descriptors: {with_window} of {finished}");
+            assert!(
+                with_window > 200,
+                "too few word-level descriptors: {with_window} of {finished}"
+            );
         }
     }
 
@@ -649,7 +902,14 @@ mod tests {
         let request: SearchRequest = serde_json::from_str(&json).unwrap();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let index = LineIndex::create(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+            let index = LineIndex::create(
+                dir.path(),
+                IndexOptions {
+                    positions,
+                    keep_marks: false,
+                },
+            )
+            .unwrap();
             let mut w = index.writer(50_000_000, 1).unwrap();
             w.add(&lines[0]).unwrap();
             w.commit(None).unwrap();
@@ -691,7 +951,10 @@ mod tests {
             sizes.push(s.hits.len());
         }
         sizes.push(s.hits.len());
-        assert!(sizes[0] < all.hits.len(), "the first batch is not all: {sizes:?}");
+        assert!(
+            sizes[0] < all.hits.len(),
+            "the first batch is not all: {sizes:?}"
+        );
         assert_eq!(s.hits, all.hits);
         assert!(s.hits.windows(2).all(|w| w[0].position < w[1].position));
         assert_eq!(s.counts(), all.counts());
@@ -716,7 +979,9 @@ mod tests {
         }
         // cancelled mid-stream: the next pull says so
         let token = crate::CancelToken::new();
-        let mut s = index.search_streaming(&request, Some(token.clone())).unwrap();
+        let mut s = index
+            .search_streaming(&request, Some(token.clone()))
+            .unwrap();
         token.cancel();
         match s.pull(usize::MAX, None) {
             Err(crate::Error::Cancelled) => {}
@@ -735,32 +1000,70 @@ mod tests {
             w.add(l).unwrap();
         }
         w.commit(None).unwrap();
-        let request: SearchRequest =
-            serde_json::from_str(&format!("{{\"groups\":[{{\"kind\":\"word\",\"word\":\"{}\"}}]}}", W[0])).unwrap();
+        let request: SearchRequest = serde_json::from_str(&format!(
+            "{{\"groups\":[{{\"kind\":\"word\",\"word\":\"{}\"}}]}}",
+            W[0]
+        ))
+        .unwrap();
         let mut a = index.search(&request).unwrap();
         let mut b = index.search(&request).unwrap();
-            b.session.force_positions(true);
+        b.session.force_positions(true);
         let n = b.hits.len();
         assert!(n > 3);
         // a line id the index does not hold: located from the text, same snippet
-        let texts: Vec<&str> = b.hits.iter().map(|h| lines[(h.line_id - 1000) as usize].text.as_str()).collect();
-        let one: Vec<[(u64, &str); 1]> = (0..n).map(|i| [(if i == 0 { 1 } else { b.hits[i].line_id }, texts[i])]).collect();
-        let items: Vec<HitLines<'_>> = one.iter().map(|l| HitLines { hit: None, lines: &l[..] }).collect();
-        assert_eq!(a.session.locate_many(&texts), b.session.locate_lines(&items));
+        let texts: Vec<&str> = b
+            .hits
+            .iter()
+            .map(|h| lines[(h.line_id - 1000) as usize].text.as_str())
+            .collect();
+        let one: Vec<[(u64, &str); 1]> = (0..n)
+            .map(|i| [(if i == 0 { 1 } else { b.hits[i].line_id }, texts[i])])
+            .collect();
+        let items: Vec<HitLines<'_>> = one
+            .iter()
+            .map(|l| HitLines {
+                hit: None,
+                lines: &l[..],
+            })
+            .collect();
+        assert_eq!(
+            a.session.locate_many(&texts),
+            b.session.locate_lines(&items)
+        );
         assert_eq!(b.session.positioned_fallbacks(), 1);
         // every hit given the NEXT hit's text: the texts disagree with the
         // positions, caught where a matched position holds another word
         let swapped: Vec<&str> = (0..n).map(|i| texts[(i + 1) % n]).collect();
-        let one: Vec<[(u64, &str); 1]> = (0..n).map(|i| [(b.hits[i].line_id, swapped[i])]).collect();
-        let items: Vec<HitLines<'_>> =
-            one.iter().enumerate().map(|(i, l)| HitLines { hit: Some(i), lines: &l[..] }).collect();
+        let one: Vec<[(u64, &str); 1]> =
+            (0..n).map(|i| [(b.hits[i].line_id, swapped[i])]).collect();
+        let items: Vec<HitLines<'_>> = one
+            .iter()
+            .enumerate()
+            .map(|(i, l)| HitLines {
+                hit: Some(i),
+                lines: &l[..],
+            })
+            .collect();
         let _ = b.session.locate_lines(&items);
         assert!(b.session.positioned_fallbacks() > n / 2);
-        let items: Vec<HitLines<'_>> =
-            one.iter().enumerate().map(|(i, l)| HitLines { hit: Some(i), lines: &l[..] }).collect();
+        let items: Vec<HitLines<'_>> = one
+            .iter()
+            .enumerate()
+            .map(|(i, l)| HitLines {
+                hit: Some(i),
+                lines: &l[..],
+            })
+            .collect();
         // no positions: the text path, same answers
         let dir2 = tempfile::tempdir().unwrap();
-        let flat = LineIndex::create(dir2.path(), IndexOptions { positions: false, keep_marks: false }).unwrap();
+        let flat = LineIndex::create(
+            dir2.path(),
+            IndexOptions {
+                positions: false,
+                keep_marks: false,
+            },
+        )
+        .unwrap();
         let mut w = flat.writer(50_000_000, 1).unwrap();
         for l in &lines {
             w.add(l).unwrap();
@@ -770,7 +1073,11 @@ mod tests {
         assert!(!c.session.locates_from_positions());
         // (the windows may differ: positions pick the word-tightest one,
         // FtsLib's text path the character-tightest, issue #21)
-        let pass = |v: Vec<Option<crate::Snippet>>| v.iter().map(|s| s.is_some()).collect::<Vec<_>>();
-        assert_eq!(pass(a.session.locate_many(&swapped)), pass(c.session.locate_lines(&items)));
+        let pass =
+            |v: Vec<Option<crate::Snippet>>| v.iter().map(|s| s.is_some()).collect::<Vec<_>>();
+        assert_eq!(
+            pass(a.session.locate_many(&swapped)),
+            pass(c.session.locate_lines(&items))
+        );
     }
 }

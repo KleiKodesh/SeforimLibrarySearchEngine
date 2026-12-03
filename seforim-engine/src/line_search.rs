@@ -44,15 +44,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use hebrew_fts::line_regex::{Fragment, LinePlan, LineView, CLAUSE_MAX_TERMS, CLAUSE_POSTINGS_CAP, MAX_LINE_HITS};
+use hebrew_fts::line_regex::{
+    Fragment, LinePlan, LineView, CLAUSE_MAX_TERMS, CLAUSE_POSTINGS_CAP, MAX_LINE_HITS,
+};
 use hebrew_fts::ExactTermsQuery;
 use serde::{Deserialize, Serialize};
 use tantivy::query::{BooleanQuery, Occur, Query};
 use tantivy::Searcher;
 
 use crate::index::LINE_FLAG_LONG_WORD;
+use crate::search::{
+    CancelToken, HitCounts, PlacedCollector, PlacedHit, SearchRequest, SearchResult, Snippet,
+    SnippetSession,
+};
 use crate::section_scope::DocSetQuery;
-use crate::search::{CancelToken, HitCounts, PlacedCollector, PlacedHit, SearchRequest, SearchResult, Snippet, SnippetSession};
 use crate::{Error, LineIndex, Result};
 
 /// Where a line-regex search stands ([`SearchResult::line_regex`]).
@@ -128,7 +133,10 @@ impl LineRun {
         for (hit, ranges) in lines.iter().zip(found.iter_mut()) {
             // a line outside the book filter, or at or before the resume
             // position, is out of scope: not counted as fed
-            if self.books.as_ref().is_some_and(|b| !b.admits(hit.book_id, hit.position))
+            if self
+                .books
+                .as_ref()
+                .is_some_and(|b| !b.admits(hit.book_id, hit.position))
                 || self.after.is_some_and(|a| hit.position <= a)
             {
                 ranges.clear();
@@ -156,11 +164,18 @@ impl LineRun {
 /// The matches of each text: on the caller's thread for a small batch, else
 /// across the search pool (contiguous chunks, results in input order; see
 /// `pools::LINE_REGEX_PARALLEL_MIN_BYTES`). Checks the cancel token per chunk.
-fn match_texts(plan: &LinePlan, texts: &[&str], cancel: Option<&CancelToken>) -> Result<Vec<Vec<(u32, u32)>>> {
+fn match_texts(
+    plan: &LinePlan,
+    texts: &[&str],
+    cancel: Option<&CancelToken>,
+) -> Result<Vec<Vec<(u32, u32)>>> {
     let bytes: usize = texts.iter().map(|t| t.len()).sum();
     if !crate::pools::parallel(bytes, crate::pools::LINE_REGEX_PARALLEL_MIN_BYTES) {
         let mut view = LineView::default();
-        return Ok(texts.iter().map(|t| plan.match_ranges(t, &mut view)).collect());
+        return Ok(texts
+            .iter()
+            .map(|t| plan.match_ranges(t, &mut view))
+            .collect());
     }
     use rayon::prelude::*;
     let pool = crate::pools::search_pool();
@@ -171,7 +186,10 @@ fn match_texts(plan: &LinePlan, texts: &[&str], cancel: Option<&CancelToken>) ->
             .map(|part| -> Result<Vec<Vec<(u32, u32)>>> {
                 CancelToken::check(cancel)?;
                 let mut view = LineView::default();
-                Ok(part.iter().map(|t| plan.match_ranges(t, &mut view)).collect())
+                Ok(part
+                    .iter()
+                    .map(|t| plan.match_ranges(t, &mut view))
+                    .collect())
             })
             .collect()
     });
@@ -242,7 +260,9 @@ impl SearchResult {
             return Err(Error::Unsupported("not a line-regex search".into()));
         };
         if line.full_scan {
-            return Err(Error::Unsupported("a full-scan line regex takes its lines through line_scan_batch".into()));
+            return Err(Error::Unsupported(
+                "a full-scan line regex takes its lines through line_scan_batch".into(),
+            ));
         }
         let start = line.fed as usize;
         let end = start + texts.len();
@@ -261,15 +281,23 @@ impl SearchResult {
     /// Full-scan path: matches lines the host streams itself (every line in
     /// scope, in catalog order), each with its placement. Lines outside the
     /// book filter never match.
-    pub fn line_scan_batch(&mut self, lines: &[PlacedHit], texts: &[&str]) -> Result<Vec<Vec<(u32, u32)>>> {
+    pub fn line_scan_batch(
+        &mut self,
+        lines: &[PlacedHit],
+        texts: &[&str],
+    ) -> Result<Vec<Vec<(u32, u32)>>> {
         let Some(line) = self.line.as_mut() else {
             return Err(Error::Unsupported("not a line-regex search".into()));
         };
         if !line.full_scan {
-            return Err(Error::Unsupported("a narrowed line regex takes its candidates through line_match_batch".into()));
+            return Err(Error::Unsupported(
+                "a narrowed line regex takes its candidates through line_match_batch".into(),
+            ));
         }
         if lines.len() != texts.len() {
-            return Err(Error::Unsupported("line_scan_batch: one text per line".into()));
+            return Err(Error::Unsupported(
+                "line_scan_batch: one text per line".into(),
+            ));
         }
         line.feed(lines, texts)
     }
@@ -284,7 +312,10 @@ impl LineIndex {
         peers: &[Arc<LineIndex>],
         cancel: Option<CancelToken>,
     ) -> Result<SearchResult> {
-        let plan = Arc::new(hebrew_fts::user_regex::parse_line(pattern).map_err(|e| Error::Unsupported(e.to_string()))?);
+        let plan = Arc::new(
+            hebrew_fts::user_regex::parse_line(pattern)
+                .map_err(|e| Error::Unsupported(e.to_string()))?,
+        );
         let searcher = self.request_searcher(peers)?;
         let books = crate::search::HitScope::of(request);
         let candidates = if self.options.keep_marks {
@@ -308,12 +339,30 @@ impl LineIndex {
                 let n = hits.len() as u64;
                 (hits, false, n)
             }
-            None => (Vec::new(), true, scope_line_count(&searcher, books.as_deref(), request.after_position)?),
+            None => (
+                Vec::new(),
+                true,
+                scope_line_count(&searcher, books.as_deref(), request.after_position)?,
+            ),
         };
-        let session =
-            SnippetSession::for_line(plan.clone(), request.context_words, self.options.keep_marks, cancel.clone());
+        let session = SnippetSession::for_line(
+            plan.clone(),
+            request.context_words,
+            self.options.keep_marks,
+            cancel.clone(),
+        );
         let mut result = SearchResult::new(hits, session);
-        result.line = Some(LineRun { plan, full_scan, scope_lines, fed: 0, matched: Vec::new(), truncated: false, books, after: request.after_position, cancel });
+        result.line = Some(LineRun {
+            plan,
+            full_scan,
+            scope_lines,
+            fed: 0,
+            matched: Vec::new(),
+            truncated: false,
+            books,
+            after: request.after_position,
+            cancel,
+        });
         Ok(result)
     }
 
@@ -336,15 +385,23 @@ impl LineIndex {
         let mut clauses: Vec<(u64, Box<dyn Query>)> = Vec::new();
         for clause in order {
             let cheap = clause.iter().all(|f| f.start);
-            if !cheap && clauses.iter().any(|(postings, _)| *postings <= FEW_CANDIDATES) {
+            if !cheap
+                && clauses
+                    .iter()
+                    .any(|(postings, _)| *postings <= FEW_CANDIDATES)
+            {
                 break;
             }
             let mut terms: BTreeSet<Vec<u8>> = BTreeSet::new();
             let mut postings = 0u64;
             let mut selective = true;
             'fragments: for fragment in clause {
-                let automaton = hebrew_fts::user_regex::fragment_automaton(&fragment.text, fragment.start, fragment.end)
-                    .map_err(Error::Unsupported)?;
+                let automaton = hebrew_fts::user_regex::fragment_automaton(
+                    &fragment.text,
+                    fragment.start,
+                    fragment.end,
+                )
+                .map_err(Error::Unsupported)?;
                 let mut found = BTreeSet::new();
                 for reader in searcher.segment_readers() {
                     let inverted = reader.inverted_index(field)?;
@@ -366,17 +423,24 @@ impl LineIndex {
                 terms.extend(found);
             }
             if selective {
-                clauses.push((postings, Box::new(ExactTermsQuery::new(field, terms.into_iter().collect()))));
+                clauses.push((
+                    postings,
+                    Box::new(ExactTermsQuery::new(field, terms.into_iter().collect())),
+                ));
             }
         }
         if clauses.is_empty() {
             return Ok(None);
         }
         clauses.sort_by_key(|(postings, _)| *postings);
-        let must: Vec<(Occur, Box<dyn Query>)> = clauses.into_iter().map(|(_, q)| (Occur::Must, q)).collect();
+        let must: Vec<(Occur, Box<dyn Query>)> =
+            clauses.into_iter().map(|(_, q)| (Occur::Must, q)).collect();
         let narrowed: Box<dyn Query> = Box::new(BooleanQuery::new(must));
         Ok(Some(match long_word_lines(searcher)? {
-            Some(long) => Box::new(BooleanQuery::new(vec![(Occur::Should, narrowed), (Occur::Should, Box::new(long))])),
+            Some(long) => Box::new(BooleanQuery::new(vec![
+                (Occur::Should, narrowed),
+                (Occur::Should, Box::new(long)),
+            ])),
             None => narrowed,
         }))
     }
@@ -407,7 +471,11 @@ fn long_word_lines(searcher: &Searcher) -> Result<Option<DocSetQuery>> {
     let mut docs: Vec<Vec<tantivy::DocId>> = Vec::with_capacity(searcher.segment_readers().len());
     let mut any = false;
     for segment in searcher.segment_readers() {
-        let known = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&segment.segment_id()).cloned();
+        let known = cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&segment.segment_id())
+            .cloned();
         let flagged = match known {
             Some(flagged) => flagged,
             None => {
@@ -416,16 +484,26 @@ fn long_word_lines(searcher: &Searcher) -> Result<Option<DocSetQuery>> {
                 };
                 let flagged: Arc<Vec<tantivy::DocId>> = Arc::new(
                     (0..segment.max_doc())
-                        .filter(|&doc| flags.first(doc).is_some_and(|f| f & LINE_FLAG_LONG_WORD != 0))
+                        .filter(|&doc| {
+                            flags
+                                .first(doc)
+                                .is_some_and(|f| f & LINE_FLAG_LONG_WORD != 0)
+                        })
                         .collect(),
                 );
-                cache.lock().unwrap_or_else(|e| e.into_inner()).insert(segment.segment_id(), flagged.clone());
+                cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(segment.segment_id(), flagged.clone());
                 flagged
             }
         };
         let alive = segment.alive_bitset();
-        let found: Vec<tantivy::DocId> =
-            flagged.iter().copied().filter(|&doc| alive.is_none_or(|a| a.is_alive(doc))).collect();
+        let found: Vec<tantivy::DocId> = flagged
+            .iter()
+            .copied()
+            .filter(|&doc| alive.is_none_or(|a| a.is_alive(doc)))
+            .collect();
         any |= !found.is_empty();
         docs.push(found);
     }
@@ -434,7 +512,11 @@ fn long_word_lines(searcher: &Searcher) -> Result<Option<DocSetQuery>> {
 
 /// Live lines in scope (the book filter, or every line; past the resume
 /// position `after`, when set).
-fn scope_line_count(searcher: &Searcher, books: Option<&crate::search::HitScope>, after: Option<u64>) -> Result<u64> {
+fn scope_line_count(
+    searcher: &Searcher,
+    books: Option<&crate::search::HitScope>,
+    after: Option<u64>,
+) -> Result<u64> {
     if books.is_none() && after.is_none() {
         return Ok(searcher.num_docs());
     }
@@ -462,7 +544,14 @@ mod tests {
 
     fn build(positions: bool, texts: &[(u64, &str)]) -> (tempfile::TempDir, LineIndex) {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+        let index = LineIndex::create(
+            dir.path(),
+            IndexOptions {
+                positions,
+                keep_marks: false,
+            },
+        )
+        .unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         for (i, (book, text)) in texts.iter().enumerate() {
             w.add(&LineDoc {
@@ -473,14 +562,18 @@ mod tests {
                 section_of: None,
                 no_cross: false,
             })
-                .unwrap();
+            .unwrap();
         }
         w.commit(None).unwrap();
         (dir, index)
     }
 
     fn regex(q: &str) -> SearchOptions {
-        SearchOptions { query: q.into(), user_regex: true, ..Default::default() }
+        SearchOptions {
+            query: q.into(),
+            user_regex: true,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -502,12 +595,18 @@ mod tests {
         for positions in [true, false] {
             let (_d, index) = build(positions, &texts);
             // two whole fixed words: candidates are lines holding both
-            let mut r = index.search_options(&regex(&format!("/{ALPHA} .* {GAMMA}/"))).unwrap();
+            let mut r = index
+                .search_options(&regex(&format!("/{ALPHA} .* {GAMMA}/")))
+                .unwrap();
             let status = r.line_regex().unwrap();
             assert!(!status.full_scan);
             let ids: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
             assert_eq!(ids, vec![100, 101, 102]);
-            let t: Vec<&str> = r.hits.iter().map(|h| texts[(h.line_id - 100) as usize].1).collect();
+            let t: Vec<&str> = r
+                .hits
+                .iter()
+                .map(|h| texts[(h.line_id - 100) as usize].1)
+                .collect();
             let found = r.line_match_batch(&t).unwrap();
             assert_eq!(found[0], vec![(0, 16)]);
             assert!(found[1].is_empty()); // the view keeps one space: ".*" between two spaces needs a word
@@ -532,10 +631,22 @@ mod tests {
         assert_eq!(status.scope_lines, 2);
         assert!(r.hits.is_empty());
         let lines = vec![
-            crate::PlacedHit { position: 0, line_id: 100, book_id: 1, next_line_id: None },
-            crate::PlacedHit { position: 1, line_id: 101, book_id: 2, next_line_id: None },
+            crate::PlacedHit {
+                position: 0,
+                line_id: 100,
+                book_id: 1,
+                next_line_id: None,
+            },
+            crate::PlacedHit {
+                position: 1,
+                line_id: 101,
+                book_id: 2,
+                next_line_id: None,
+            },
         ];
-        let found = r.line_scan_batch(&lines, &[texts[0].1, texts[1].1]).unwrap();
+        let found = r
+            .line_scan_batch(&lines, &[texts[0].1, texts[1].1])
+            .unwrap();
         assert_eq!(found[0], vec![(0, 3)]);
         assert_eq!(found[1], vec![(2, 5)]);
         assert_eq!(r.line_hits().len(), 2);
@@ -550,7 +661,9 @@ mod tests {
         o.after_position = Some(0);
         let mut r = index.search_options(&o).unwrap();
         assert_eq!(r.line_regex().unwrap().scope_lines, 1);
-        let found = r.line_scan_batch(&lines, &[texts[0].1, texts[1].1]).unwrap();
+        let found = r
+            .line_scan_batch(&lines, &[texts[0].1, texts[1].1])
+            .unwrap();
         assert!(found[0].is_empty());
         assert_eq!(found[1], vec![(2, 5)]);
         assert_eq!(r.line_hits().len(), 1);
@@ -561,11 +674,19 @@ mod tests {
     fn resume_bounds_the_candidates() {
         const ALPHA: &str = "\u{05d0}\u{05dc}\u{05e4}\u{05d4}\u{05d0}";
         let both = format!("{ALPHA} x {ALPHA}");
-        let owned = [(1, both.clone()), (1, "x".to_string()), (2, both.clone()), (2, both)];
+        let owned = [
+            (1, both.clone()),
+            (1, "x".to_string()),
+            (2, both.clone()),
+            (2, both),
+        ];
         let texts: Vec<(u64, &str)> = owned.iter().map(|(b, t)| (*b, t.as_str())).collect();
         let (_d, index) = build(false, &texts);
         let ids = |after: Option<u64>| -> Vec<u64> {
-            let o = SearchOptions { after_position: after, ..regex(&format!("/{ALPHA} .* {ALPHA}/")) };
+            let o = SearchOptions {
+                after_position: after,
+                ..regex(&format!("/{ALPHA} .* {ALPHA}/"))
+            };
             let r = index.search_options(&o).unwrap();
             assert!(!r.line_regex().unwrap().full_scan);
             r.hits.iter().map(|h| h.line_id).collect()
@@ -590,13 +711,22 @@ mod tests {
         const G: &str = "\u{05d2}\u{05d3}";
         const D: &str = "\u{05d3}\u{05d4}";
         const ATOMS: &[&str] = &[
-            " ", " ", " ", ".", "\"", "'", "\u{05F4}", "\u{05F3}", "\u{2019}", "\u{201D}", "''", "5", "7",
-            "\u{00B2}", "\u{05BE}", "\u{05C0}", "\u{05C3}", "\u{05C6}", "\u{05B8}", "\u{0591}", "<b>", "</b>",
-            "<sup>", "</sup>", "<sub>", "<center>", "<br>", "<p>", "&amp;", "&nbsp;", "&x", "&;", "(", ")", "[",
-            "]", "\u{200F}", "\u{200B}", ",", "-", "|", "*", "_", "<", "\u{FB2E}", "x", "Q",
+            " ", " ", " ", ".", "\"", "'", "\u{05F4}", "\u{05F3}", "\u{2019}", "\u{201D}", "''",
+            "5", "7", "\u{00B2}", "\u{05BE}", "\u{05C0}", "\u{05C3}", "\u{05C6}", "\u{05B8}",
+            "\u{0591}", "<b>", "</b>", "<sup>", "</sup>", "<sub>", "<center>", "<br>", "<p>",
+            "&amp;", "&nbsp;", "&x", "&;", "(", ")", "[", "]", "\u{200F}", "\u{200B}", ",", "-",
+            "|", "*", "_", "<", "\u{FB2E}", "x", "Q",
         ];
-        const LETTERS: &[&str] =
-            &["\u{05d0}", "\u{05d1}", "\u{05d2}", "\u{05d3}", "\u{05d4}", "\u{05d0}\u{05d1}", "\u{05d2}\u{05d3}", "\u{05d3}\u{05d4}"];
+        const LETTERS: &[&str] = &[
+            "\u{05d0}",
+            "\u{05d1}",
+            "\u{05d2}",
+            "\u{05d3}",
+            "\u{05d4}",
+            "\u{05d0}\u{05d1}",
+            "\u{05d2}\u{05d3}",
+            "\u{05d3}\u{05d4}",
+        ];
         let mut seed = 0x2545_f491_4f6c_dd1du64;
         let mut next = move |n: usize| {
             seed ^= seed << 13;
@@ -684,7 +814,9 @@ mod tests {
             format!("/\\w{A}{A}{A}[ ,]/"),
         ]
         .into();
-        const PIECES: &[&str] = &[" ", "[ ,]", "\\w*", ".*", "\"", "'", "5", "\\.", ",", "\\s", "\\b", "-"];
+        const PIECES: &[&str] = &[
+            " ", "[ ,]", "\\w*", ".*", "\"", "'", "5", "\\.", ",", "\\s", "\\b", "-",
+        ];
         for _ in 0..150 {
             // a space piece somewhere makes most of them line patterns
             let mut p = String::from("/");
@@ -708,20 +840,41 @@ mod tests {
         let searcher = reader.searcher();
         let (mut narrowed, mut checked) = (0, 0);
         for pattern in &patterns {
-            let Ok(plan) = parse_line(pattern) else { continue };
+            let Ok(plan) = parse_line(pattern) else {
+                continue;
+            };
             checked += 1;
-            let full: Vec<u64> =
-                (0..lines.len()).filter(|&i| super::line_passes(&plan, &lines[i])).map(|i| 100 + i as u64).collect();
-            let Some(query) = index.line_candidates(&plan, &searcher, None).unwrap() else { continue };
+            let full: Vec<u64> = (0..lines.len())
+                .filter(|&i| super::line_passes(&plan, &lines[i]))
+                .map(|i| 100 + i as u64)
+                .collect();
+            let Some(query) = index.line_candidates(&plan, &searcher, None).unwrap() else {
+                continue;
+            };
             narrowed += 1;
-            let collector = crate::search::PlacedCollector { scope: None, drop_sections: None, keep_docs: false, after: None };
-            let mut candidates: Vec<u64> = searcher.search(query.as_ref(), &collector).unwrap().iter().map(|h| h.line_id).collect();
+            let collector = crate::search::PlacedCollector {
+                scope: None,
+                drop_sections: None,
+                keep_docs: false,
+                after: None,
+            };
+            let mut candidates: Vec<u64> = searcher
+                .search(query.as_ref(), &collector)
+                .unwrap()
+                .iter()
+                .map(|h| h.line_id)
+                .collect();
             candidates.sort_unstable();
-            let verified: Vec<u64> =
-                candidates.into_iter().filter(|&id| super::line_passes(&plan, &lines[(id - 100) as usize])).collect();
+            let verified: Vec<u64> = candidates
+                .into_iter()
+                .filter(|&id| super::line_passes(&plan, &lines[(id - 100) as usize]))
+                .collect();
             assert_eq!(verified, full, "pattern {}", pattern.escape_unicode());
         }
-        assert!(checked > 60 && narrowed > 40, "checked {checked}, narrowed {narrowed}");
+        assert!(
+            checked > 60 && narrowed > 40,
+            "checked {checked}, narrowed {narrowed}"
+        );
     }
 
     /// A batch big enough for the search pool gives exactly the results of
@@ -733,26 +886,45 @@ mod tests {
         const GAMMA: &str = "\u{05d2}\u{05de}\u{05dc}\u{05d4}";
         let owned: Vec<String> = (0..600)
             .map(|i| {
-                let w = [ALPHA, "\u{05d1}\u{05d9}\u{05ea}", GAMMA, "\u{05d3}\u{05dc}\u{05ea}", "\u{05e9}\u{05dc}\u{05d5}\u{05dd}"];
-                (0..12).map(|j| w[(i * 7 + j * 3 + i / 5) % 5]).collect::<Vec<_>>().join(" ")
+                let w = [
+                    ALPHA,
+                    "\u{05d1}\u{05d9}\u{05ea}",
+                    GAMMA,
+                    "\u{05d3}\u{05dc}\u{05ea}",
+                    "\u{05e9}\u{05dc}\u{05d5}\u{05dd}",
+                ];
+                (0..12)
+                    .map(|j| w[(i * 7 + j * 3 + i / 5) % 5])
+                    .collect::<Vec<_>>()
+                    .join(" ")
             })
             .collect();
         let texts: Vec<(u64, &str)> = owned.iter().map(|t| (1, t.as_str())).collect();
         let total: usize = owned.iter().map(String::len).sum();
-        assert!(total > crate::pools::PARALLEL_MIN_BYTES && owned[0].len() < crate::pools::LINE_REGEX_PARALLEL_MIN_BYTES);
+        assert!(
+            total > crate::pools::PARALLEL_MIN_BYTES
+                && owned[0].len() < crate::pools::LINE_REGEX_PARALLEL_MIN_BYTES
+        );
         let (_d, index) = build(false, &texts);
         let text_of = |id: u64| texts[(id - 100) as usize].1;
         // full scan
         let o = regex(r"/\w{4} \w{3}$/");
         let lines: Vec<crate::PlacedHit> = (0..owned.len() as u64)
-            .map(|i| crate::PlacedHit { position: i, line_id: 100 + i, book_id: 1, next_line_id: None })
+            .map(|i| crate::PlacedHit {
+                position: i,
+                line_id: 100 + i,
+                book_id: 1,
+                next_line_id: None,
+            })
             .collect();
         let all: Vec<&str> = owned.iter().map(String::as_str).collect();
         let mut r = index.search_options(&o).unwrap();
         assert!(r.line_regex().unwrap().full_scan);
         let pooled = r.line_scan_batch(&lines, &all).unwrap();
         let mut r = index.search_options(&o).unwrap();
-        let single: Vec<_> = (0..all.len()).flat_map(|i| r.line_scan_batch(&lines[i..=i], &all[i..=i]).unwrap()).collect();
+        let single: Vec<_> = (0..all.len())
+            .flat_map(|i| r.line_scan_batch(&lines[i..=i], &all[i..=i]).unwrap())
+            .collect();
         assert_eq!(pooled, single);
         assert!(pooled.iter().filter(|m| !m.is_empty()).count() > 50);
         // candidate feed
@@ -762,7 +934,10 @@ mod tests {
         let t: Vec<&str> = r.hits.iter().map(|h| text_of(h.line_id)).collect();
         let pooled = r.line_match_batch(&t).unwrap();
         let mut r = index.search_options(&o).unwrap();
-        let single: Vec<_> = t.iter().flat_map(|x| r.line_match_batch(&[x]).unwrap()).collect();
+        let single: Vec<_> = t
+            .iter()
+            .flat_map(|x| r.line_match_batch(&[x]).unwrap())
+            .collect();
         assert_eq!(pooled, single);
         // count and locate (distance checked on the text: no positions)
         let o = SearchOptions {
@@ -791,17 +966,30 @@ mod tests {
         let full_scan = r.line_regex().unwrap().full_scan;
         let (ids, found) = if full_scan {
             let lines: Vec<crate::PlacedHit> = (0..texts.len() as u64)
-                .map(|i| crate::PlacedHit { position: i, line_id: 100 + i, book_id: texts[i as usize].0, next_line_id: None })
+                .map(|i| crate::PlacedHit {
+                    position: i,
+                    line_id: 100 + i,
+                    book_id: texts[i as usize].0,
+                    next_line_id: None,
+                })
                 .collect();
             let all: Vec<&str> = texts.iter().map(|t| t.1).collect();
-            (lines.iter().map(|h| h.line_id).collect::<Vec<_>>(), r.line_scan_batch(&lines, &all).unwrap())
+            (
+                lines.iter().map(|h| h.line_id).collect::<Vec<_>>(),
+                r.line_scan_batch(&lines, &all).unwrap(),
+            )
         } else {
             let ids: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
             let t: Vec<&str> = ids.iter().map(|&id| texts[(id - 100) as usize].1).collect();
             let found = r.line_match_batch(&t).unwrap();
             (ids, found)
         };
-        let ids = ids.into_iter().zip(found).filter(|(_, m)| !m.is_empty()).map(|(id, _)| id).collect();
+        let ids = ids
+            .into_iter()
+            .zip(found)
+            .filter(|(_, m)| !m.is_empty())
+            .map(|(id, _)| id)
+            .collect();
         (ids, full_scan)
     }
 
@@ -827,17 +1015,17 @@ mod tests {
             format!("{A}\u{05d6} {VY} {EL}"),                    // 102
             format!("[\u{05d9}{A}] {VY} \u{05d9}\u{05d4}\u{05d5}"), // 103
             format!("\u{05e2}\u{05e8}\u{05d1} {BOKER} {{\u{05e4}}}"), // 104
-            SEFER.to_string(),                                    // 105
-            format!("{SEFER} {TORAH}"),                           // 106
-            format!("[{A}]{VY} \u{05d6}\u{05d4}"),                // 107
-            format!("{EL}[{A}]"),                                 // 108
-            format!("{EL} [{A}]"),                                // 109
-            format!("{SEFER}.{SEFER}"),                           // 110
-            format!("{SEFER}[{A}]"),                              // 111
-            format!("[{A}]{SEFER}"),                              // 112
-            format!("({A}) {SEFER}"),                             // 113
-            format!("{SEFER} {{\u{05e4}}}"),                      // 114
-            format!("\u{05d4}{SEFER}\u{05d9}\u{05dd}"),           // 115
+            SEFER.to_string(),                                   // 105
+            format!("{SEFER} {TORAH}"),                          // 106
+            format!("[{A}]{VY} \u{05d6}\u{05d4}"),               // 107
+            format!("{EL}[{A}]"),                                // 108
+            format!("{EL} [{A}]"),                               // 109
+            format!("{SEFER}.{SEFER}"),                          // 110
+            format!("{SEFER}[{A}]"),                             // 111
+            format!("[{A}]{SEFER}"),                             // 112
+            format!("({A}) {SEFER}"),                            // 113
+            format!("{SEFER} {{\u{05e4}}}"),                     // 114
+            format!("\u{05d4}{SEFER}\u{05d9}\u{05dd}"),          // 115
         ];
         let texts: Vec<(u64, &str)> = owned.iter().map(|t| (1, t.as_str())).collect();
         for positions in [true, false] {
@@ -848,11 +1036,20 @@ mod tests {
                 (format!("/^{SEFER}$/"), vec![105, 113, 114], false),
                 (format!("/{BOKER}$/"), vec![104], false),
                 (format!("/{EL}$/"), vec![102, 109], false),
-                (r"/^\S+ \S+$/".to_string(), vec![103, 104, 106, 107, 109, 113, 114], true),
+                (
+                    r"/^\S+ \S+$/".to_string(),
+                    vec![103, 104, 106, 107, 109, 113, 114],
+                    true,
+                ),
                 (format!(r"/{VY} \S+/"), vec![100, 101, 102, 103, 107], false),
             ] {
                 let (ids, scanned) = found_lines(&index, &texts, &raw);
-                assert_eq!((ids, scanned), (expected, full_scan), "{} positions {positions}", raw.escape_unicode());
+                assert_eq!(
+                    (ids, scanned),
+                    (expected, full_scan),
+                    "{} positions {positions}",
+                    raw.escape_unicode()
+                );
             }
             // the search equals the text check, line by line
             for raw in [
@@ -868,13 +1065,29 @@ mod tests {
                     .filter(|&i| super::line_passes(&plan, texts[i].1))
                     .map(|i| 100 + i as u64)
                     .collect();
-                assert_eq!(found_lines(&index, &texts, &raw).0, expected, "{}", raw.escape_unicode());
+                assert_eq!(
+                    found_lines(&index, &texts, &raw).0,
+                    expected,
+                    "{}",
+                    raw.escape_unicode()
+                );
             }
             // an optional empty branch changes nothing; the count agrees
-            let mut r = index.search_options(&regex(&format!("/^{SEFER}/"))).unwrap();
-            let t: Vec<&str> = r.hits.iter().map(|h| texts[(h.line_id - 100) as usize].1).collect();
+            let mut r = index
+                .search_options(&regex(&format!("/^{SEFER}/")))
+                .unwrap();
+            let t: Vec<&str> = r
+                .hits
+                .iter()
+                .map(|h| texts[(h.line_id - 100) as usize].1)
+                .collect();
             r.line_match_batch(&t).unwrap();
-            assert_eq!(r.counts().total as usize, found_lines(&index, &texts, &format!("/^{SEFER}(?:$|)/")).0.len());
+            assert_eq!(
+                r.counts().total as usize,
+                found_lines(&index, &texts, &format!("/^{SEFER}(?:$|)/"))
+                    .0
+                    .len()
+            );
             // the enumerator is not marked: the mark starts at the word
             let mut r = index.search_options(&regex(&format!("/^{VY}/"))).unwrap();
             let s = r.session.locate(texts[0].1).unwrap();

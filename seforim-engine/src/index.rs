@@ -2520,6 +2520,86 @@ mod tests {
         assert_eq!(index.committed_payload().unwrap().as_deref(), Some("p"));
     }
 
+    /// Refresh under load: searches on other threads while lines are fed,
+    /// refreshed and committed never fail and never see fewer lines than a
+    /// search before them (no deletes); the end state is the last commit.
+    #[test]
+    fn refresh_while_other_threads_search() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        let dir = tempfile::tempdir().unwrap();
+        let index = Arc::new(LineIndex::create(dir.path(), IndexOptions::default()).unwrap());
+        let stop = Arc::new(AtomicBool::new(false));
+        // a failing assert below must stop the search threads, not hang the test
+        struct StopOnDrop(Arc<AtomicBool>);
+        impl Drop for StopOnDrop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let _stop_guard = StopOnDrop(stop.clone());
+        let searchers: Vec<_> = (0..4)
+            .map(|_| {
+                let (index, stop) = (index.clone(), stop.clone());
+                std::thread::spawn(move || {
+                    let (mut last, mut runs) = (0usize, 0u64);
+                    while !stop.load(Ordering::Acquire) {
+                        let n = hits(&index, "alpha");
+                        assert!(n >= last, "a search saw {n} lines after {last}");
+                        last = n;
+                        runs += 1;
+                    }
+                    runs
+                })
+            })
+            .collect();
+        let mut w = index.writer(50_000_000, 2).unwrap();
+        for id in 1..=2000u64 {
+            w.add(&doc(id, "alpha beta")).unwrap();
+            if id % 100 == 0 {
+                w.refresh().unwrap();
+                assert_eq!(hits(&index, "alpha"), id as usize);
+            }
+            if id % 500 == 0 {
+                w.commit(Some("p")).unwrap();
+            }
+        }
+        stop.store(true, Ordering::Release);
+        for s in searchers {
+            assert!(s.join().unwrap() > 0, "every search thread ran");
+        }
+        drop(w);
+        assert_eq!(hits(&index, "alpha"), 2000);
+        assert_eq!(index.num_lines().unwrap(), 2000);
+    }
+
+    /// A refreshed view has its own order stamp, new at every refresh, so a
+    /// resume across a refresh fails as stale; a commit gives the committed
+    /// stamp again.
+    #[test]
+    fn refresh_gives_a_new_order_stamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        w.add(&doc(1, "alpha")).unwrap();
+        w.commit(None).unwrap();
+        let committed = index.order_stamp().unwrap();
+        w.add(&doc(2, "alpha")).unwrap();
+        w.refresh().unwrap();
+        let first = index.order_stamp().unwrap();
+        assert_ne!(first, committed);
+        assert_eq!(index.order_stamp().unwrap(), first, "stable while the view stays");
+        w.add(&doc(3, "alpha")).unwrap();
+        w.refresh().unwrap();
+        let second = index.order_stamp().unwrap();
+        assert_ne!(second, first);
+        w.commit(None).unwrap();
+        let after = index.order_stamp().unwrap();
+        assert_ne!(after, second);
+        drop(w);
+        assert_eq!(index.order_stamp().unwrap(), after);
+    }
+
     /// Refresh is refused on a user index (its documents registry is
     /// published by the commit), and the writer stays usable.
     #[test]

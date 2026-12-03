@@ -32,6 +32,29 @@ jobs:
       # the C ABI round trip in both wire formats (JSON default, MessagePack opt-in; ABI 39; se_writer_refresh, ABI 41)
       - run: cargo test --locked -p engine-ffi --test json_wire --test msgpack_wire
 
+  # our tantivy copy's own unit tests (its fork repo runs no Actions), both term
+  # dictionaries (FST default, quickwit SSTable), Linux + Windows; includes the
+  # near-real-time flush tests (indexer::flush_tests)
+  tantivy-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        features: ["", "quickwit"]
+    runs-on: ${{ matrix.os }}
+    # upstream tantivy tests on Linux only; Windows is reported, not yet gating
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init tantivy
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: tantivy }
+      - name: cargo test --lib (${{ matrix.features || 'default features' }})
+        working-directory: tantivy
+        shell: bash
+        run: cargo test --lib ${{ matrix.features && format('--features {0}', matrix.features) || '' }}
+
   # the C# selftest (small fixture) in both wire formats
   csharp-selftest:
     runs-on: windows-latest

@@ -29,7 +29,7 @@ jobs:
       - run: git submodule update --init tantivy
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked -p seforim-engine --lib
-      # the C ABI round trip in both wire formats (JSON default, MessagePack opt-in; ABI 39)
+      # the C ABI round trip in both wire formats (JSON default, MessagePack opt-in; ABI 39; se_writer_refresh, ABI 41)
       - run: cargo test --locked -p engine-ffi --test json_wire --test msgpack_wire
 
   # the C# selftest (small fixture) in both wire formats

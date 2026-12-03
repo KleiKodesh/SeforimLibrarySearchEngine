@@ -54,6 +54,7 @@ namespace SeforimSearch.Demo
                 ("coordinator (Core drop-in): build, progress, status, search, lines, reset, DB change", CoordinatorLifecycle),
                 ("related forms (Core's '+' / '=' rewrite): artifact lookup, markers", RelatedForms),
                 ("user index set (issue #44): union of user indexes, path prefix, stored / not stored text, FM", UserSpaceIndexSetTest),
+                ("refresh (C ABI 41): search before the first commit, rollback, close without a commit, book update, user index refused", RefreshTest),
             };
             int failed = 0;
             foreach (var (name, body) in tests)

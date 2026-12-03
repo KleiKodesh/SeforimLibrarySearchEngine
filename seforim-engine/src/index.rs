@@ -335,6 +335,7 @@ impl LineIndex {
         let reader = SharedReader {
             reader: index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?,
             pending: Default::default(),
+            live: Default::default(),
             #[cfg(test)]
             test_fail_reload: Default::default(),
         };
@@ -894,6 +895,7 @@ impl WriterParts {
             sections: SectionTracker::default(),
             timing: BuildTiming::from_env(threads, heap / threads, low_priority),
             full_build: None,
+            _live: LiveView(self.reader.clone()),
         };
         // files a previous merge could not delete (still mapped then)
         writer.collect_garbage();
@@ -944,6 +946,7 @@ impl WriterParts {
             sections: SectionTracker::default(),
             timing,
             full_build: None,
+            _live: LiveView(self.reader.clone()),
         };
         writer.collect_garbage();
         if !legacy {
@@ -991,6 +994,24 @@ pub struct LineWriter {
     /// The full-build state of an auto writer on a library index (merge as
     /// you go, trimmed mappings, heap release); `None` for every other writer.
     full_build: Option<FullBuild>,
+    /// Ends this writer's refreshed view when the writer goes away without a
+    /// commit (declared last: the tantivy writer is dropped before it).
+    _live: LiveView,
+}
+
+/// A writer's hold on the shared reader's refreshed view
+/// ([`LineWriter::refresh`]): when the writer is dropped while the view is
+/// still on (no commit or rollback after the last refresh), the reader goes
+/// back to the last commit, since the uncommitted segments are gone with the
+/// writer.
+struct LiveView(SharedReader);
+
+impl Drop for LiveView {
+    fn drop(&mut self) {
+        if self.0.is_live() {
+            self.0.after_write();
+        }
+    }
 }
 
 /// Otzaria's section rule (otzaria_search_engine 5babbce `add_text_book`,
@@ -1152,6 +1173,12 @@ pub(crate) struct SharedReader {
     /// Set when a write committed but the reload after it failed; the next
     /// `searcher()` retries the reload.
     pending: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The snapshot is a writer's refreshed view ([`LineWriter::refresh`]):
+    /// the last commit plus that writer's uncommitted segments. While it is
+    /// on, a reload to the last commit is skipped (it would hide the
+    /// uncommitted lines again); the writer's commit, rollback, merge or
+    /// drop turns it off.
+    live: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// TEST ONLY: makes the reload after a write fail.
     #[cfg(test)]
     pub(crate) test_fail_reload: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -1185,6 +1212,8 @@ impl SharedReader {
     /// After a write that is already durable: reload, and on failure mark it
     /// pending instead of failing the write.
     fn after_write(&self) {
+        // the writer's state is the committed one again: a refreshed view ends
+        self.live.store(false, std::sync::atomic::Ordering::Release);
         let ok = self.try_reload().is_ok();
         self.pending.store(!ok, std::sync::atomic::Ordering::Release);
     }
@@ -1194,8 +1223,42 @@ impl SharedReader {
         if self.test_fail_reload.load(std::sync::atomic::Ordering::Acquire) {
             return Err(crate::Error::Unsupported("test: reload fails".into()));
         }
+        // a writer's refreshed view holds more than the last commit: keep it
+        if self.is_live() {
+            return Ok(());
+        }
         Ok(self.reader.reload()?)
     }
+
+    /// True while the snapshot is a writer's refreshed view.
+    pub(crate) fn is_live(&self) -> bool {
+        self.live.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Reloads to every segment `writer` tracks, committed or not.
+    fn refresh_from(&self, writer: &IndexWriter) -> Result<()> {
+        use std::sync::atomic::Ordering;
+        // on BEFORE the reload: a search thread's reload in between is then
+        // skipped instead of putting the committed snapshot over this view
+        let was = self.live.swap(true, Ordering::AcqRel);
+        if let Err(e) = self.reader.reload_from_writer(writer) {
+            self.live.store(was, Ordering::Release);
+            return Err(e.into());
+        }
+        Ok(())
+    }
+}
+
+/// A searcher on the last commit only, for what a writer decides from the
+/// committed lines (section keys): the shared snapshot, or a reader of its
+/// own while that snapshot is a refreshed view, so the index a build writes
+/// does not depend on whether it was refreshed.
+fn committed_searcher(reader: &SharedReader, writer: &IndexWriter) -> Result<Searcher> {
+    if !reader.is_live() {
+        return Ok(reader.searcher());
+    }
+    let committed: IndexReader = writer.index().reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
+    Ok(committed.searcher())
 }
 
 impl LineWriter {
@@ -1229,7 +1292,7 @@ impl LineWriter {
             // a footnote line: its anchor line's section
             match t.current.get(&anchor).or_else(|| t.previous.get(&anchor)) {
                 Some(&k) => k,
-                None => committed_section_of(&self.reader.searcher(), self.fields, anchor)?.unwrap_or(line.line_id),
+                None => committed_section_of(&committed_searcher(&self.reader, &self.writer)?, self.fields, anchor)?.unwrap_or(line.line_id),
             }
         } else if is_heading(&line.text) {
             line.line_id
@@ -1240,7 +1303,7 @@ impl LineWriter {
                 // section, unless this writer resumes a book an earlier writer
                 // left half fed (then: the committed line before it in the book)
                 _ if !t.started && !t.deleted.contains(&line.book_id) => {
-                    committed_section_before(&self.reader.searcher(), self.fields, line.book_id, line.position)?
+                    committed_section_before(&committed_searcher(&self.reader, &self.writer)?, self.fields, line.book_id, line.position)?
                         .unwrap_or(line.line_id)
                 }
                 _ => line.line_id,
@@ -1477,6 +1540,36 @@ impl LineWriter {
         Ok(())
     }
 
+    /// Makes the lines added so far searchable WITHOUT committing them
+    /// (near-real-time search, Lucene's `IndexWriter.getReader`): the queued
+    /// lines are written to segments (tantivy `IndexWriter::flush`, the first
+    /// half of a commit) and the index's shared reader is reloaded on the last
+    /// commit plus this writer's uncommitted segments. Queued deletes apply
+    /// to the view as the commit will apply them.
+    ///
+    /// Nothing becomes durable: the payload, `meta.json` and the resume point
+    /// are those of the last [`Self::commit`], and a crash, a
+    /// [`Self::rollback`] or dropping the writer leaves exactly that commit
+    /// (searches then see it again). The view is this handle's only: another
+    /// `LineIndex` over the directory, or another process, sees commits.
+    ///
+    /// The view stays until this writer commits, rolls back, merges or is
+    /// dropped; [`LineIndex::reload`] and [`LineIndex::release_memory`] keep
+    /// it. Each call with queued lines cuts a segment per indexing thread, so
+    /// call it at a pace, not per line. Not for a user index (its documents
+    /// registry is published by the commit).
+    pub fn refresh(&mut self) -> Result<()> {
+        if self.fields.doc_text.is_some() {
+            return Err(crate::Error::Unsupported(
+                "refresh is for a library index: a user index publishes its documents at the commit".into(),
+            ));
+        }
+        // a caller waits for it, as for a commit: normal priority
+        let _normal = tantivy::indexer::NormalPrioritySection::enter();
+        self.writer.flush()?;
+        self.reader.refresh_from(&self.writer)
+    }
+
     /// Commits everything queued, with an optional host payload stored
     /// atomically with it (see [`LineIndex::committed_payload`]).
     ///
@@ -1626,8 +1719,11 @@ impl LineWriter {
             }
         }
         self.sections = SectionTracker::default();
-        self.writer.rollback()?;
+        let rolled_back = self.writer.rollback();
+        // also when it failed: the uncommitted segments are gone either way,
+        // so a refreshed view must not go on showing them
         self.reader.after_write();
+        rolled_back?;
         self.collect_garbage();
         Ok(())
     }
@@ -2280,5 +2376,158 @@ mod tests {
         assert_eq!(index.num_lines().unwrap(), 27);
         assert_eq!(index.parts().num_segments().unwrap(), 1);
         assert_eq!(index.committed_payload().unwrap().as_deref(), Some("p"));
+    }
+
+    /// Refresh: lines are searchable before the first commit, on this handle
+    /// only, and nothing is committed by it.
+    #[test]
+    fn refresh_makes_lines_searchable_before_the_first_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let other = LineIndex::open(dir.path()).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        // nothing queued: a refresh is a no-op view of the (empty) commit
+        w.refresh().unwrap();
+        assert_eq!(index.num_lines().unwrap(), 0);
+        w.add(&doc(1, "alpha beta")).unwrap();
+        w.add(&doc(2, "gamma")).unwrap();
+        assert_eq!(hits(&index, "alpha"), 0);
+        w.refresh().unwrap();
+        assert_eq!(index.num_lines().unwrap(), 2);
+        assert_eq!(hits(&index, "alpha"), 1);
+        assert_eq!(hits(&index, "alpha beta"), 1);
+        assert_eq!(hits(&index, "gam*"), 1);
+        // not committed: no payload, and another handle sees nothing
+        assert_eq!(index.committed_payload().unwrap(), None);
+        other.reload().unwrap();
+        assert_eq!(other.num_lines().unwrap(), 0);
+        // reloads of this handle keep the refreshed view
+        index.reload().unwrap();
+        index.release_memory().unwrap();
+        assert_eq!(hits(&index, "alpha"), 1);
+        // a second refresh adds to it
+        w.add(&doc(3, "alpha")).unwrap();
+        w.refresh().unwrap();
+        assert_eq!(hits(&index, "alpha"), 2);
+        // the commit publishes exactly that
+        w.commit(Some("p")).unwrap();
+        assert_eq!(hits(&index, "alpha"), 2);
+        assert_eq!(index.num_lines().unwrap(), 3);
+        other.reload().unwrap();
+        assert_eq!(other.num_lines().unwrap(), 3);
+        assert_eq!(index.committed_payload().unwrap().as_deref(), Some("p"));
+    }
+
+    /// Refresh: a writer dropped without a commit (a cancelled build, or the
+    /// state a crash leaves) takes its uncommitted lines with it.
+    #[test]
+    fn refresh_ends_when_the_writer_is_dropped_or_rolled_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        w.add(&doc(1, "alpha")).unwrap();
+        w.commit(Some("p1")).unwrap();
+        w.add(&doc(2, "alpha")).unwrap();
+        w.refresh().unwrap();
+        assert_eq!(hits(&index, "alpha"), 2);
+        w.rollback().unwrap();
+        assert_eq!(hits(&index, "alpha"), 1);
+        // the writer goes on after the rollback
+        w.add(&doc(3, "alpha")).unwrap();
+        w.add(&doc(4, "alpha")).unwrap();
+        w.refresh().unwrap();
+        assert_eq!(hits(&index, "alpha"), 3);
+        drop(w);
+        assert_eq!(hits(&index, "alpha"), 1);
+        assert_eq!(index.num_lines().unwrap(), 1);
+        // on disk there is only the commit, and a new writer builds on it
+        drop(index);
+        let index = LineIndex::open(dir.path()).unwrap();
+        assert_eq!(index.num_lines().unwrap(), 1);
+        assert_eq!(index.committed_payload().unwrap().as_deref(), Some("p1"));
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        w.add(&doc(5, "alpha")).unwrap();
+        w.refresh().unwrap();
+        assert_eq!(hits(&index, "alpha"), 2);
+        w.commit(Some("p2")).unwrap();
+        assert_eq!(hits(&index, "alpha"), 2);
+    }
+
+    /// Refresh during a per-book update: the deleted book's old lines are
+    /// gone from the view and its new lines are there, as after the commit;
+    /// a rollback brings the old lines back.
+    #[test]
+    fn refresh_shows_a_book_update_as_the_commit_will() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        w.add(&doc(1, "alpha old")).unwrap();
+        w.add(&doc(2, "beta old")).unwrap();
+        w.commit(None).unwrap();
+        w.delete_book(1).unwrap();
+        // the delete alone, nothing flushed after it
+        w.refresh().unwrap();
+        assert_eq!(index.num_lines().unwrap(), 0);
+        assert_eq!(hits(&index, "old"), 0);
+        w.add(&doc(1, "alpha new")).unwrap();
+        w.refresh().unwrap();
+        assert_eq!(hits(&index, "old"), 0);
+        assert_eq!(hits(&index, "new"), 1);
+        assert_eq!(index.num_lines().unwrap(), 1);
+        w.rollback().unwrap();
+        assert_eq!(hits(&index, "old"), 2);
+        assert_eq!(hits(&index, "new"), 0);
+        // the same update, committed
+        w.delete_book(1).unwrap();
+        w.add(&doc(1, "alpha new")).unwrap();
+        w.refresh().unwrap();
+        w.commit(None).unwrap();
+        assert_eq!(hits(&index, "old"), 0);
+        assert_eq!(hits(&index, "new"), 1);
+        assert_eq!(index.num_lines().unwrap(), 1);
+    }
+
+    /// Refresh inside the disjoint full build: every refresh shows all the
+    /// lines fed so far while commits and the merges they start go on, and
+    /// the finished index is the same one segment with every line.
+    #[test]
+    fn refresh_during_a_full_build_shows_every_line_fed() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let mut w = index.writer_auto().unwrap();
+        for batch in 0..12u64 {
+            for i in 0..3u64 {
+                let id = batch * 3 + i + 1;
+                w.add(&doc(id, "alpha beta")).unwrap();
+            }
+            w.refresh().unwrap();
+            let fed = ((batch + 1) * 3) as usize;
+            assert_eq!(index.num_lines().unwrap() as usize, fed);
+            assert_eq!(hits(&index, "alpha"), fed);
+            if batch % 3 == 2 {
+                w.commit(Some("p")).unwrap();
+                assert_eq!(hits(&index, "alpha"), fed);
+            }
+        }
+        // lines fed after the last commit, refreshed, then the final merge
+        w.add(&doc(37, "alpha beta")).unwrap();
+        w.refresh().unwrap();
+        assert_eq!(hits(&index, "alpha"), 37);
+        w.merge_all().unwrap();
+        assert_eq!(index.num_lines().unwrap(), 37);
+        assert_eq!(hits(&index, "alpha"), 37);
+        assert_eq!(index.parts().num_segments().unwrap(), 1);
+        assert_eq!(index.committed_payload().unwrap().as_deref(), Some("p"));
+    }
+
+    /// Refresh is refused on a user index (its documents registry is
+    /// published by the commit), and the writer stays usable.
+    #[test]
+    fn refresh_is_refused_on_a_user_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_user(dir.path(), IndexOptions::default()).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        assert!(matches!(w.refresh(), Err(crate::Error::Unsupported(_))));
+        w.commit(None).unwrap();
     }
 }

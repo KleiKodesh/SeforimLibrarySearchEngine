@@ -177,6 +177,9 @@ namespace SeforimSearch.Engine.Native
         public static extern int se_writer_commit(WriterHandle writer, byte* payload, UIntPtr payloadLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_writer_refresh(WriterHandle writer);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern int se_writer_rollback(WriterHandle writer);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

@@ -49,6 +49,12 @@ pub fn round_trip(msgpack: bool) {
         let w = se_writer_open(lib, 30_000_000, 1);
         let text = "alpha beta";
         assert_eq!(se_writer_add(w, 1, 0, 1, text.as_ptr(), text.len()), 0);
+        // ABI 41: searchable before the commit, and nothing committed by it
+        assert_eq!(se_index_num_lines(lib), 0);
+        assert_eq!(se_writer_refresh(w), 0, "{:?}", CStr::from_ptr(se_last_error()));
+        assert_eq!(se_index_num_lines(lib), 1);
+        assert_eq!(take(msgpack, se_index_info(lib))["payload"], Value::Null);
+        assert_eq!(se_writer_refresh(ptr::null_mut()), -1);
         let payload = "done=1";
         assert_eq!(se_writer_commit(w, payload.as_ptr(), payload.len()), 0);
         se_writer_close(w);

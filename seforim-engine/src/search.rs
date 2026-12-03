@@ -2939,6 +2939,18 @@ impl LineIndex {
                 h = h.wrapping_mul(0x0100_0000_01b3);
             }
         };
+        // a writer's refreshed view (LineWriter::refresh) is not in the index
+        // meta: its identity is the snapshot's segments and generation, so
+        // every refresh is a new order and a resume across one fails
+        if self.reader.is_live() {
+            let searcher = self.reader.searcher();
+            eat(b"live");
+            for segment in searcher.segment_readers() {
+                eat(segment.segment_id().uuid_string().as_bytes());
+            }
+            eat(&searcher.generation().generation_id().to_le_bytes());
+            return Ok(format!("{h:016x}"));
+        }
         for segment in self.index.searchable_segment_metas()? {
             eat(segment.id().uuid_string().as_bytes());
             eat(&segment.delete_opstamp().map_or(u64::MAX, |o| o).to_le_bytes());

@@ -637,6 +637,10 @@ final class AsyncIndexWriter {
   /// [IndexWriter.commit]; the worker's index (and its searches) see it after.
   Future<void> commit([String? payload]) => _call('commit', payload);
 
+  /// [IndexWriter.refresh]; the worker's index (and its searches) see the
+  /// lines added so far, uncommitted.
+  Future<void> refresh() => _call('refresh');
+
   /// [IndexWriter.rollback].
   Future<void> rollback() => _call('rollback');
 
@@ -899,6 +903,8 @@ void _workerMain((SendPort, String, String?) args) {
               w.deleteBook(x as int);
             case 'commit':
               w.commit(x as String?);
+            case 'refresh':
+              w.refresh();
             case 'rollback':
               w.rollback();
             case 'mergeAndClose':

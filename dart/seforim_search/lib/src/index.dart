@@ -587,6 +587,14 @@ final class IndexWriter implements Finalizable {
     });
   }
 
+  /// Makes the lines added so far searchable on this index handle without
+  /// committing them (search during a build). Nothing becomes durable: the
+  /// payload and the resume point stay those of the last [commit], and a
+  /// rollback, a crash or closing the writer without a commit leaves exactly
+  /// that commit. Each call cuts a segment: call it at a pace, not per line.
+  /// Not for a user index.
+  void refresh() => _n.checkStatus(_n.writerRefresh(_h));
+
   /// Drops everything queued since the last commit.
   void rollback() => _n.checkStatus(_n.writerRollback(_h));
 

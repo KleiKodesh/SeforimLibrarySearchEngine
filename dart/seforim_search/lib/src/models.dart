@@ -150,15 +150,24 @@ class LineDocument {
     required this.bookId,
     required this.text,
     this.sectionOf,
+    this.scopeKey,
     this.noCross = false,
   });
   final int lineId;
 
   /// The line whose section this line belongs to (same-section scope): a
   /// footnote line's anchor line, added before it (Otzaria indexes a note
-  /// inside its line). Null (every other line): the engine applies Otzaria's
+  /// inside its line). Null (every other line): the writer applies Otzaria's
   /// rule, a new section at each heading line (text starting with `<h`).
+  /// The rule runs in [IndexWriter] over the lines in the order they are
+  /// added (the engine stores the key it is given and computes none).
   final int? sectionOf;
+
+  /// The line's scope key as the caller decides it (same-section scope: the
+  /// lines sharing a key form one scope). Null (the default): the writer
+  /// computes it by the section rule ([sectionOf]). When set it is stored as
+  /// is, and the lines after it continue from it as from a computed key.
+  final int? scopeKey;
 
   /// No phrase continues into or out of this line (cross-line matching): set
   /// for headings (Otzaria's rule). The word count is computed by the engine.

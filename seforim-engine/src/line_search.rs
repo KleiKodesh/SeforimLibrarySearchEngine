@@ -471,7 +471,7 @@ mod tests {
                 position: i as u64,
                 book_id: *book,
                 text: (*text).into(),
-                section_of: None,
+                scope_key: None,
                 no_cross: false,
             })
                 .unwrap();

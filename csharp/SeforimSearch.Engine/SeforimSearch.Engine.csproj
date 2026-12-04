@@ -27,6 +27,11 @@
     <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="8.0.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- the demo's selftest checks the writer's scope keys step by step (LastScopeKey) -->
+    <InternalsVisibleTo Include="SeforimSearch.Demo" />
+  </ItemGroup>
+
   <!-- The native library.
        Dev build: cargo build (release) of the engine-ffi crate; the host
        platform's library in target/release is copied next to the consuming

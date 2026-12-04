@@ -232,6 +232,25 @@ namespace SeforimSearch.Engine
                 throw new SeforimEngineException(Interop.LastError());
         }
 
+        /// <summary>The stored scope key (same-section scope) of a line, in the index as
+        /// searches see it now, or null (no such line).</summary>
+        internal long? ScopeOf(long lineId)
+        {
+            int r = NativeMethods.se_index_scope_of(_handle, (ulong)lineId, out ulong value);
+            if (r < 0) throw Interop.Fail(Interop.LastError());
+            return r == 0 ? (long?)null : (long)value;
+        }
+
+        /// <summary>The stored scope key of the book's line with the greatest position below
+        /// <paramref name="position"/>, in the index as searches see it now, or null. Reads two
+        /// columns of every line: for a few calls, not one per line.</summary>
+        internal long? ScopeBefore(long bookId, long position)
+        {
+            int r = NativeMethods.se_index_scope_before(_handle, (ulong)bookId, (ulong)position, out ulong value);
+            if (r < 0) throw Interop.Fail(Interop.LastError());
+            return r == 0 ? (long?)null : (long)value;
+        }
+
         /// <summary>Starts a writer in the AUTO mode (the default, issue #19): one thread per
         /// core in the OS background mode, and a memory budget that follows the machine
         /// (large while idle; the minimum under memory pressure or while the user is active,
@@ -393,21 +412,52 @@ namespace SeforimSearch.Engine
     public sealed unsafe partial class SeforimIndexWriter : IDisposable
     {
         private readonly WriterHandle _handle;
+        private readonly ScopeKeys _scopeKeys;
 
-        internal SeforimIndexWriter(WriterHandle handle) { _handle = handle; }
+        /// <summary>The scope key sent with the last added line (the selftest reads it).</summary>
+        internal long LastScopeKey { get; private set; }
+
+        internal SeforimIndexWriter(WriterHandle handle)
+        {
+            _handle = handle;
+            _scopeKeys = new ScopeKeys(ScopeOf, ScopeBefore);
+        }
 
         /// <summary>The current memory budget per indexing thread, in bytes (it moves in
         /// the auto mode).</summary>
         public long MemoryBudgetPerThread => (long)NativeMethods.se_writer_memory_budget(_handle);
 
-        /// <summary>Queues a line. Not visible to searches until <see cref="Commit"/>.</summary>
+        /// <summary>Queues a line. Not visible to searches until <see cref="Commit"/>. Its scope
+        /// key (same-section scope) is <see cref="LineDocument.ScopeKey"/> when set, else the
+        /// writer's rule over the lines in the order they are added (<see cref="ScopeKeys"/>).</summary>
         public void Add(in LineDocument line)
         {
             byte[] text = Interop.ToUtf8(line.Text);
-            uint flags = (line.NoCross ? 1u : 0u) | (line.SectionOf.HasValue ? 2u : 0u);
+            long scopeKey = _scopeKeys.Next(line.LineId, line.BookId, line.Position, line.Text, line.SectionOf, line.ScopeKey);
+            LastScopeKey = scopeKey;
+            uint flags = (line.NoCross ? NativeMethods.SE_LINE_NO_CROSS : 0u) | NativeMethods.SE_LINE_HAS_SCOPE_KEY;
             fixed (byte* t = text)
                 Interop.Check(NativeMethods.se_writer_add_line(_handle, (ulong)line.LineId, (ulong)line.Position,
-                    (ulong)line.BookId, (ulong)(line.SectionOf ?? 0), flags, t, (UIntPtr)text.Length));
+                    (ulong)line.BookId, (ulong)scopeKey, flags, t, (UIntPtr)text.Length));
+            _scopeKeys.Accept();
+        }
+
+        /// <summary>The stored scope key of a line as of the last commit (lines queued or
+        /// deleted since are not seen), or null.</summary>
+        internal long? ScopeOf(long lineId)
+        {
+            int r = NativeMethods.se_writer_scope_of(_handle, (ulong)lineId, out ulong value);
+            if (r < 0) throw Interop.Fail(Interop.LastError());
+            return r == 0 ? (long?)null : (long)value;
+        }
+
+        /// <summary>The stored scope key of the book's line with the greatest position below
+        /// <paramref name="position"/> as of the last commit, or null.</summary>
+        internal long? ScopeBefore(long bookId, long position)
+        {
+            int r = NativeMethods.se_writer_scope_before(_handle, (ulong)bookId, (ulong)position, out ulong value);
+            if (r < 0) throw Interop.Fail(Interop.LastError());
+            return r == 0 ? (long?)null : (long)value;
         }
 
         /// <summary>Queues deletion of a line. An update is Delete + Add.</summary>
@@ -415,7 +465,11 @@ namespace SeforimSearch.Engine
 
         /// <summary>Queues deletion of every line of a book (issue #29, a per-book update: delete
         /// the book, add its new lines, then ONE commit). Lines added after this call are kept.</summary>
-        public void DeleteBook(long bookId) => Interop.Check(NativeMethods.se_writer_delete_book(_handle, (ulong)bookId));
+        public void DeleteBook(long bookId)
+        {
+            Interop.Check(NativeMethods.se_writer_delete_book(_handle, (ulong)bookId));
+            _scopeKeys.GroupDeleted(bookId);
+        }
 
         /// <summary>Commits; <paramref name="payload"/> is stored atomically with the
         /// documents (read back via <see cref="SeforimIndex.GetInfo"/>).</summary>
@@ -439,7 +493,12 @@ namespace SeforimSearch.Engine
         public void Refresh() => Interop.Check(NativeMethods.se_writer_refresh(_handle));
 
         /// <summary>Drops everything queued since the last commit.</summary>
-        public void Rollback() => Interop.Check(NativeMethods.se_writer_rollback(_handle));
+        public void Rollback()
+        {
+            // also when it failed: the queued lines are gone either way
+            try { Interop.Check(NativeMethods.se_writer_rollback(_handle)); }
+            finally { _scopeKeys.Reset(); }
+        }
 
         /// <summary>Commits pending adds and deletes (keeping the last payload), merges
         /// all segments into one (for a shipped, read-mostly index) and closes the writer.</summary>

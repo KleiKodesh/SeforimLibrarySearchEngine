@@ -5,13 +5,15 @@
 //! The section of a line is Otzaria's (`add_text_book`'s `reference_of_line`):
 //! within a book a new section starts at each heading line (a line whose raw
 //! text starts with `<h`); the heading belongs to the section it opens, and
-//! the lines before a book's first heading form one section. The writer
-//! computes it at index time (`index::SectionTracker`) and stores ONE u64 per
-//! line, the `section_id` fast field: the line id of the section's opening
-//! line (the heading, or the book's first line), so a key is unique across
-//! books and never needs the book id. A footnote line (a host's virtual notes
-//! book) takes its anchor line's section (`LineDoc::section_of`), as Otzaria
-//! indexes a note inside its line.
+//! the lines before a book's first heading form one section. That rule is the
+//! HOST's: it supplies each line's key (`LineDoc::scope_key`) and the writer
+//! stores it as ONE u64 per line, the scope role's fast field; the engine
+//! only compares keys (lines sharing a key form one scope). The hosts' key is
+//! the line id of the section's opening line (the heading, or the book's
+//! first line), so a key is unique across books and never needs the book id;
+//! a footnote line (a host's virtual notes book) is given its anchor line's
+//! key, as Otzaria indexes a note inside its line. A line fed without a key
+//! is its own scope.
 //!
 //! Two passes, as Otzaria:
 //! 1. Per word, the set of sections its lines fall in (Otzaria's

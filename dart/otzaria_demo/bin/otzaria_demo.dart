@@ -183,7 +183,7 @@ void _build(SeforimDb db, String dir, Map<String, String?> o) {
               position: position++,
               bookId: line.bookId,
               text: line.text,
-              // sections: the engine applies Otzaria's rule (a new section at each
+              // sections: the package writer applies Otzaria's rule (a new section at each
               // heading); a footnote takes its anchor line's. Otzaria's rule too: a
               // heading interrupts the text (no cross-line phrase)
               sectionOf: noteSourceOf(line.id)?.sourceLineId,

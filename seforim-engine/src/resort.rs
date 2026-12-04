@@ -171,7 +171,7 @@ mod tests {
     use crate::{CancelToken, Error, GroupSpec, IndexOptions, LineDoc, LineIndex, SearchRequest};
 
     fn line(id: u64, position: u64, book: u64, text: &str) -> LineDoc {
-        LineDoc { line_id: id, position, book_id: book, text: text.into(), section_of: None, no_cross: false }
+        LineDoc { line_id: id, position, book_id: book, text: text.into(), scope_key: None, no_cross: false }
     }
 
     /// Books 1..=4, 50 lines each in catalog order 1, 2, 3, 4 (dense

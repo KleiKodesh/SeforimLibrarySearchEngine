@@ -56,6 +56,7 @@ namespace SeforimSearch.Demo
                 ("user index set (issue #44): union of user indexes, path prefix, stored / not stored text, FM", UserSpaceIndexSetTest),
                 ("refresh (C ABI 41): search before the first commit, rollback, close without a commit, book update, user index refused", RefreshTest),
                 ("documents index (C ABI 42): host-declared schema, columns, positions, scores, delete by query", DocumentsIndexTest),
+                ("scope keys (C ABI 44): the writer's rule over testdata/scope_keys.json, a caller's key, the lookups", ScopeKeysTest),
             };
             int failed = 0;
             foreach (var (name, body) in tests)

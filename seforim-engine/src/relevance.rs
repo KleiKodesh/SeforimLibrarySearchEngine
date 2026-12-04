@@ -1794,7 +1794,7 @@ mod tests {
         let index = LineIndex::create_sample(dir.path(), options).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         for (i, (book, text)) in texts.iter().enumerate() {
-            w.add(&LineDoc { line_id: 100 + i as u64, position: i as u64, book_id: *book, text: (*text).into(), section_of: None, no_cross: false })
+            w.add(&LineDoc { line_id: 100 + i as u64, position: i as u64, book_id: *book, text: (*text).into(), scope_key: None, no_cross: false })
                 .unwrap();
         }
         w.commit(None).unwrap();

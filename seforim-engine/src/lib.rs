@@ -125,7 +125,7 @@ mod tests {
             position,
             book_id: book,
             text: text.into(),
-            section_of: None,
+            scope_key: None,
             no_cross: false,
         }
     }
@@ -1944,8 +1944,8 @@ mod tests {
     const XC: &str = "\u{05d6}\u{05d7}\u{05d8}";
     const XF: &str = "\u{05d9}\u{05db}\u{05dc}";
 
-    fn xline(id: u64, book: u64, text: &str, section_of: Option<u64>, no_cross: bool) -> LineDoc {
-        LineDoc { line_id: id, position: id, book_id: book, text: text.into(), section_of, no_cross }
+    fn xline(id: u64, book: u64, text: &str, no_cross: bool) -> LineDoc {
+        LineDoc { line_id: id, position: id, book_id: book, text: text.into(), scope_key: None, no_cross }
     }
 
     /// The hits that pass (texts located, with the next line's text for a
@@ -1973,7 +1973,7 @@ mod tests {
         const B_V: &str = "\u{05D2}\u{05B4}\u{05D3}";
         const C: &str = "\u{05D4}\u{05D5}";
         let texts: Vec<String> = vec![A.into(), B.into(), A_V.into(), B_V.into(), A.into(), C.into()];
-        let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, None, false)).collect();
+        let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, false)).collect();
         // Every two-segment layout, deterministic (one indexing thread, one
         // commit per segment). It was flaky with a 2-thread build: when lines
         // 2 and 3 sat in different segments and line 3's segment held no
@@ -2026,7 +2026,7 @@ mod tests {
         let docs: Vec<LineDoc> = texts
             .iter()
             .enumerate()
-            .map(|(i, t)| xline(i as u64, if i == 9 { 2 } else { 1 }, t, None, i == 7))
+            .map(|(i, t)| xline(i as u64, if i == 9 { 2 } else { 1 }, t, i == 7))
             .collect();
         let mut by_flavour = Vec::new();
         for positions in [true, false] {
@@ -2092,7 +2092,7 @@ mod tests {
             format!("{XC} {XA} {XB} {XF}"),
             format!("{XF}{XA} {XB}"),
         ];
-        let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, None, false)).collect();
+        let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, false)).collect();
         let mut by_flavour = Vec::new();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
@@ -2230,7 +2230,7 @@ mod tests {
         ];
         let books = [1, 1, 2, 2, 3, 3, 4, 4, 5, 5];
         let docs: Vec<LineDoc> =
-            texts.iter().enumerate().map(|(i, t)| xline(i as u64, books[i], t, None, false)).collect();
+            texts.iter().enumerate().map(|(i, t)| xline(i as u64, books[i], t, false)).collect();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
             let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
@@ -2259,7 +2259,7 @@ mod tests {
     #[test]
     fn cross_line_deleted_next_line_and_in_line_wins() {
         let texts: Vec<String> = vec![format!("{XF} {XA}"), format!("{XB} {XF}"), format!("{XA} {XB}"), format!("{XB}")];
-        let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, None, false)).collect();
+        let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, false)).collect();
         let dir = tempfile::tempdir().unwrap();
         let index = build(dir.path(), IndexOptions::default(), &docs);
         let o = SearchOptions {
@@ -2305,7 +2305,7 @@ mod tests {
         let docs: Vec<LineDoc> = texts
             .iter()
             .enumerate()
-            .map(|(i, t)| xline(i as u64, 1 + (i / 13) as u64, t, None, i % 10 == 7))
+            .map(|(i, t)| xline(i as u64, 1 + (i / 13) as u64, t, i % 10 == 7))
             .collect();
         let requests: Vec<SearchOptions> = {
             let base = |q: String| SearchOptions { query: q, cross_line: true, ..Default::default() };
@@ -2380,7 +2380,7 @@ mod tests {
     #[test]
     fn resume_after_position_cross_line() {
         let texts: Vec<String> = vec![format!("{XF} {XA}"), format!("{XB} {XF}"), format!("{XA} {XB}"), format!("{XB}")];
-        let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, None, false)).collect();
+        let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, false)).collect();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
             let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
@@ -2399,9 +2399,10 @@ mod tests {
         }
     }
 
-    /// Otzaria's section rule: a heading line (`<h...`) opens a new section
-    /// and belongs to it; the lines before a book's first heading are one
-    /// section; a footnote line (`section_of`) takes its anchor's section.
+    /// Scope keys as the hosts supply them (Otzaria's section rule, applied
+    /// here by `set_rule_scope_keys`): a heading line (`<h...`) opens a new
+    /// section and belongs to it; the lines before a book's first heading are
+    /// one section; a footnote line takes its anchor's section.
     fn section_fixture() -> (Vec<String>, Vec<LineDoc>) {
         // book 1: S0 = lines 0..2 (A | B | F), S3 = lines 3..5 (heading F | A | C);
         // notes book 9 (fed right after its book, as the hosts do): line 6 (B),
@@ -2423,16 +2424,13 @@ mod tests {
             8 => 3,
             _ => 1,
         };
-        let docs = texts
-            .iter()
-            .enumerate()
-            .map(|(i, t)| xline(i as u64, book(i), t, (i == 6).then_some(4), false))
-            .collect();
+        let mut docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, book(i), t, false)).collect();
+        crate::index::set_rule_scope_keys(&mut docs, &[(6, 4)].into());
         (texts, docs)
     }
 
     #[test]
-    fn same_section_follows_the_heading_rule() {
+    fn same_section_follows_the_given_scope_keys() {
         let (texts, docs) = section_fixture();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
@@ -2456,26 +2454,9 @@ mod tests {
         }
     }
 
-    /// The section keys a reference computes from the texts by Otzaria's rule
-    /// (`reference_of_line`): per line, the line id of its section's opener.
+    /// Each line's scope key as fed (`None` = the line's own id).
     fn reference_sections(docs: &[LineDoc]) -> std::collections::HashMap<u64, u64> {
-        let mut out = std::collections::HashMap::new();
-        let mut last: Option<(u64, u64)> = None;
-        for d in docs {
-            let key = match d.section_of {
-                Some(anchor) => out[&anchor],
-                None if d.text.starts_with("<h") => d.line_id,
-                None => match last {
-                    Some((book, k)) if book == d.book_id => k,
-                    _ => d.line_id,
-                },
-            };
-            if d.section_of.is_none() {
-                last = Some((d.book_id, key));
-            }
-            out.insert(d.line_id, key);
-        }
-        out
+        docs.iter().map(|d| (d.line_id, d.scope_key.unwrap_or(d.line_id))).collect()
     }
 
     /// A brute-force same-section search over the texts: the lines holding a
@@ -2517,9 +2498,9 @@ mod tests {
     }
 
     /// Lines over four words and headings, several books and footnotes, fed
-    /// by several writers (a commit and a new writer every few lines: the
-    /// resumed book continues its section) and searched against the
-    /// brute-force reference.
+    /// by several writers (a commit and a new writer every few lines: a
+    /// scope's lines spread over segments), each line with its scope key, and
+    /// searched against the brute-force reference.
     #[test]
     fn same_section_equals_a_brute_force_reference() {
         let words = [XA, XB, XC, XF];
@@ -2531,6 +2512,7 @@ mod tests {
             seed
         };
         let mut docs: Vec<LineDoc> = Vec::new();
+        let mut anchors = std::collections::HashMap::new();
         let mut id = 0u64;
         for book in 1..=4u64 {
             let first_line = id;
@@ -2542,18 +2524,20 @@ mod tests {
                     let n = 1 + (r >> 4) as usize % 2;
                     (0..n).map(|k| words[(r >> (12 + 4 * k)) as usize % 4]).collect::<Vec<_>>().join(" ")
                 };
-                docs.push(xline(id, book, &text, None, false));
+                docs.push(xline(id, book, &text, false));
                 id += 1;
             }
             // the book's notes book: footnotes of some of its lines
             for k in 0..4u64 {
                 let r = next();
                 let anchor = first_line + (r % 25);
-                docs.push(xline(id, 100 + book, words[(r >> 8) as usize % 4], Some(anchor), false));
+                docs.push(xline(id, 100 + book, words[(r >> 8) as usize % 4], false));
+                anchors.insert(id, anchor);
                 let _ = k;
                 id += 1;
             }
         }
+        crate::index::set_rule_scope_keys(&mut docs, &anchors);
         let texts: Vec<String> = docs.iter().map(|d| d.text.clone()).collect();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
@@ -2588,7 +2572,7 @@ mod tests {
     fn partial_modes_ignore_order_and_count_distinct_words() {
         // 0: B A (reverse order) | 1: A alone | 2: A C
         let texts: Vec<String> = vec![format!("{XB} {XA}"), XA.to_string(), format!("{XA} {XC}")];
-        let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, None, false)).collect();
+        let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, false)).collect();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
             let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
@@ -2630,7 +2614,8 @@ mod tests {
             "\u{05db}\u{05d0}\u{05df} \u{05e0}\u{05d3}\u{05d5}\u{05df} \u{05e8}\u{05e7} \u{05d1}\u{05de}\u{05dc}\u{05d0}\u{05db}\u{05ea} \u{05e9}\u{05d1}\u{05ea}".into(),
             "\u{05de}\u{05ea}\u{05e2}\u{05e1}\u{05e7} \u{05d5}\u{05d2}\u{05dd} \u{05d0}\u{05d9}\u{05e0}\u{05d5} \u{05de}\u{05ea}\u{05db}\u{05d5}\u{05d9}\u{05df} \u{05d1}\u{05d0}\u{05d5}\u{05ea}\u{05d4} \u{05e9}\u{05d5}\u{05e8}\u{05d4}".into(),
         ];
-        let docs = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 7, t, None, false)).collect();
+        let mut docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 7, t, false)).collect();
+        crate::index::set_rule_scope_keys(&mut docs, &Default::default());
         (texts, docs)
     }
 

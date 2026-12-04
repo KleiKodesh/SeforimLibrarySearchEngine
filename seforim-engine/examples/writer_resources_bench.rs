@@ -53,7 +53,7 @@ fn feed(w: &mut LineWriter, texts: &[String], from: usize, to: usize) {
             position: i as u64,
             book_id: (i / 1000) as u64,
             text: text.clone(),
-            section_of: None,
+            scope_key: None,
             no_cross: false,
         };
         w.add(&line).unwrap();

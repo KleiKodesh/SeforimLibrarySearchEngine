@@ -32,8 +32,9 @@ the index stores only what the engine itself needs:
   host sets it for headings; bits 1 / 2: the line starts / ends with an
   enumerator; bit 3: the line holds a word too long to be a term, so a line
   regex always reads it) and its **section key** (same-section scope:
-  Otzaria's section, a new section at each heading line, computed by the
-  engine at indexing; the key is the line id of the section's opening line)
+  a u64 the host supplies per line; the C# and Dart packages compute
+  Otzaria's section, a new section at each heading line, keyed by the line id
+  of the section's opening line)
 
 Nothing else: no text, and no data the host can read from SQLite by line id.
 Grouping, sections, line index, references, neighbour lines and the like are
@@ -118,9 +119,17 @@ an index without one (format `tantivy21` and older) does not open: rebuild
 
 The C# and Dart packages hold the line profile (`IndexOptions`: the field names
 and roles for a positions / keep-marks choice), so their callers are unchanged.
-Still by fixed name in Rust until step 3: the semantic columns (`chunk_key`,
+Still by fixed name in Rust until the last phase: the semantic columns (`chunk_key`,
 `line_hash`, `text_hash`, `line_check`) and a user index's `doc_text` / `path`.
 Rust tests and benchmarks use a sample schema (`schema::sample_line_spec`).
+
+### Step 3 (in progress): usage rules leave Rust
+
+Built: the scope key is the host's (C ABI 44, see "same section" below): the
+section rule and the footnote anchor are in the C# and Dart packages, the
+engine keeps the same-scope search and two generic scope lookups. Next: the
+Otzaria-specific Rust (semantic resolver and its columns, text helpers, the
+user-documents registry) moves out of the core engine.
 
 ## Purpose
 
@@ -1143,8 +1152,8 @@ way: every query, collector and statistic sees one index with more segments.
     same hits.
   - The host feeds the per-line data at indexing with
     `se_writer_add_line` (flags `SE_LINE_NO_CROSS` = 1 for a heading,
-    `SE_LINE_HAS_SECTION_OF` = 2 when `section_of` is set: a footnote
-    line's anchor line, whose section it takes).
+    `SE_LINE_HAS_SCOPE_KEY` = 2 when `scope_key` is given: the line's
+    scope for the same-section search; without it a line is its own scope).
   - In a vocalized search only lines carrying a mark take part (both L and
     L + 1), as in-line.
   - A cross-line hit is reported on L with `next_line_id` (C ABI
@@ -1177,14 +1186,23 @@ way: every query, collector and statistic sees one index with more segments.
   - The section is Otzaria's (`add_text_book`'s `reference_of_line`): within
     a book a new section starts at each heading line (raw text starting with
     `<h`); the heading belongs to the section it opens; the lines before a
-    book's first heading are one section. The writer computes it while the
-    host feeds a book's lines in order (`index::SectionTracker`) and stores
-    one u64 per line (`section_id` column = the opening line's id, unique
-    across books). A footnote line (a virtual notes book) takes its anchor
-    line's section (`section_of`, set by the hosts from the note id), as
-    Otzaria indexes a note inside its line. A writer that resumes a book an
-    earlier writer left half fed continues the committed section; a per-book
-    update (delete the book, feed it again) recomputes it. A user document's
+    book's first heading are one section. This rule is usage, so it lives in
+    the hosts (C ABI 44): the engine stores the u64 scope key a host gives
+    per line and knows no headings. The C# and Dart packages compute it in
+    their line writers while a book's lines are fed in order (C#
+    `ScopeKeys`, Dart `scope_keys.dart`; key = the opening line's id, unique
+    across books), so their callers are unchanged. A footnote line (a virtual
+    notes book) takes its anchor line's section (`SectionOf` / `sectionOf`,
+    set from the note id), as Otzaria indexes a note inside its line. A
+    writer that resumes a book an earlier writer left half fed continues the
+    committed section, read through the engine's generic lookups
+    (`se_writer_scope_of`: a document's stored scope; `se_writer_scope_before`:
+    the scope of the group's last document before a sort key; both read the
+    last commit, `se_index_scope_of` / `_before` the current view); a per-book
+    update (delete the book, feed it again) recomputes it. One shared file,
+    `testdata/scope_keys.json` (12 cases generated from the former Rust rule),
+    keeps the C#, Dart and KitveiHakodesh ports identical: the Rust reference
+    test, the C# selftest and the Dart test all run it. A user document's
     host section value (a PDF page) also opens a section where it changes.
   - Two passes, as Otzaria: (1) per word, the set of sections its lines fall
     in (Otzaria's `SectionIdsCollector`, every (word, segment) pair on its
@@ -1919,7 +1937,7 @@ way: every query, collector and statistic sees one index with more segments.
   `se_index_fm_sidecar_problem`) stay strings. C#: `NativeAbi.UseMessagePack()`
   (dependency-free MessagePack reader / writer, AOT safe); Dart keeps JSON. The
   stored user-documents registry inside `meta.json` is unchanged. Ids
-  (`line_id`, `position`, `book_id`, `section_of`) are u64 in the ABI with
+  (`line_id`, `position`, `book_id`, `scope_key`) are u64 in the ABI with
   the domain 0..=i64::MAX (SQLite rowids, C# `long`, Dart `int`): a larger
   value (a negative C# / Dart id) is rejected at ingest; u64::MAX means
   "none" in outputs. `SeBuffer` is three pointer-sized words on every

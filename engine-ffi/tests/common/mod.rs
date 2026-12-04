@@ -142,8 +142,95 @@ pub fn round_trip(msgpack: bool) {
         let h = enc(msgpack, &json!({"op": "split_query_words", "query": "a b"}));
         let words = take(msgpack, se_text_helper(h.as_ptr(), h.len()));
         assert_eq!(words, json!(["a", "b"]));
+        scope_keys(msgpack, &base.join("scope").to_string_lossy());
     }
     let _ = std::fs::remove_dir_all(base);
+}
+
+/// ABI 44: a line's scope key is the host's value (`SE_LINE_HAS_SCOPE_KEY`,
+/// single lines and batches), searched by the same-scope option and read back
+/// with `se_index_scope_of` / `_scope_before` (as searches see the index) and
+/// `se_writer_scope_of` / `_scope_before` (the last commit only).
+unsafe fn scope_keys(msgpack: bool, dir: &str) {
+    let schema: Value = serde_json::from_str(&seforim_engine::schema::sample_line_spec(true, false).to_json()).unwrap();
+    let opts = enc(msgpack, &json!({"schema": schema}));
+    let index = se_index_create(dir.as_ptr(), dir.len(), opts.as_ptr(), opts.len());
+    assert!(!index.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+    let w = se_writer_open(index, 30_000_000, 1);
+    let (alpha, beta) = ("alpha", "beta");
+    // lines 1 + 2 share scope 50; lines 3 (no flag: the value is not read) and 4 are their own scope
+    assert_eq!(se_writer_add_line(w, 1, 10, 1, 50, SE_LINE_HAS_SCOPE_KEY, alpha.as_ptr(), alpha.len()), 0);
+    let rec = |id: u64, sort: u64, scope_key: u64, flags: u32, len: usize| SeLineRecord {
+        line_id: id,
+        position: sort,
+        book_id: 1,
+        scope_key,
+        text_len: len as u64,
+        flags,
+        reserved: 0,
+    };
+    let texts = format!("{beta}{alpha}");
+    let recs = [rec(2, 20, 50, SE_LINE_HAS_SCOPE_KEY, beta.len()), rec(3, 30, 50, SE_LINE_NO_CROSS, alpha.len())];
+    assert_eq!(se_writer_add_lines(w, recs.as_ptr(), 2, texts.as_ptr(), texts.len()), 2);
+    assert_eq!(se_writer_add(w, 4, 40, 1, beta.as_ptr(), beta.len()), 0);
+    assert_eq!(se_writer_commit(w, ptr::null(), 0), 0);
+
+    let mut out = u64::MAX;
+    let mut of = |key: u64| -> (i32, u64) {
+        out = u64::MAX;
+        (se_index_scope_of(index, key, &mut out), out)
+    };
+    assert_eq!(of(1), (1, 50));
+    assert_eq!(of(2), (1, 50));
+    assert_eq!(of(3), (1, 3));
+    assert_eq!(of(4), (1, 4));
+    assert_eq!(of(9), (0, u64::MAX), "none: out untouched");
+    let mut out = u64::MAX;
+    let mut before = |group: u64, sort: u64| -> (i32, u64) {
+        out = u64::MAX;
+        (se_index_scope_before(index, group, sort, &mut out), out)
+    };
+    assert_eq!(before(1, 10), (0, u64::MAX));
+    assert_eq!(before(1, 21), (1, 50));
+    assert_eq!(before(1, 31), (1, 3));
+    assert_eq!(before(1, 1000), (1, 4));
+    assert_eq!(before(2, 1000), (0, u64::MAX));
+    // null arguments: an error, with a message
+    let mut out = 0u64;
+    assert_eq!(se_index_scope_of(ptr::null(), 1, &mut out), -1);
+    assert_eq!(se_index_scope_of(index, 1, ptr::null_mut()), -1);
+    assert!(CStr::from_ptr(se_last_error()).to_str().unwrap().contains("null out"));
+    assert_eq!(se_index_scope_before(ptr::null(), 1, 1, &mut out), -1);
+    assert_eq!(se_index_scope_before(index, 1, 1, ptr::null_mut()), -1);
+    assert_eq!(se_writer_scope_of(ptr::null(), 1, &mut out), -1);
+    assert_eq!(se_writer_scope_of(w, 1, ptr::null_mut()), -1);
+    assert_eq!(se_writer_scope_before(ptr::null(), 1, 1, &mut out), -1);
+    assert_eq!(se_writer_scope_before(w, 1, 1, ptr::null_mut()), -1);
+
+    // the same-scope search runs on the given keys: only scope 50 holds both words
+    let q = enc(msgpack, &json!({"query": "alpha beta", "same_section": true}));
+    let r = se_search(index, q.as_ptr(), q.len());
+    assert!(!r.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+    let n = se_search_hit_count(r);
+    let mut hits = vec![0u64; n as usize * 3];
+    se_search_copy_hits(r, 0, n, hits.as_mut_ptr());
+    assert_eq!(hits.chunks(3).map(|c| c[1]).collect::<Vec<_>>(), vec![1, 2]);
+    se_search_close(r);
+
+    // queued lines: the writer's lookups read the last commit, the index's what searches see
+    assert_eq!(se_writer_add_line(w, 5, 50, 1, 60, SE_LINE_HAS_SCOPE_KEY, alpha.as_ptr(), alpha.len()), 0);
+    assert_eq!(se_writer_refresh(w), 0, "{:?}", CStr::from_ptr(se_last_error()));
+    assert_eq!((se_index_scope_of(index, 5, &mut out), out), (1, 60));
+    assert_eq!((se_index_scope_before(index, 1, 1000, &mut out), out), (1, 60));
+    out = u64::MAX;
+    assert_eq!((se_writer_scope_of(w, 5, &mut out), out), (0, u64::MAX));
+    assert_eq!((se_writer_scope_of(w, 2, &mut out), out), (1, 50));
+    assert_eq!((se_writer_scope_before(w, 1, 1000, &mut out), out), (1, 4));
+    assert_eq!(se_writer_commit(w, ptr::null(), 0), 0);
+    assert_eq!((se_writer_scope_of(w, 5, &mut out), out), (1, 60));
+    assert_eq!((se_writer_scope_before(w, 1, 1000, &mut out), out), (1, 60));
+    se_writer_close(w);
+    se_index_close(index);
 }
 
 /// The documents index (ABI 42) end to end in either wire format.

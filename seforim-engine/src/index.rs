@@ -17,9 +17,9 @@
 //! same-section scope, read only when those options are used: the line's
 //! word count (computed here, from the same scanner that numbers the
 //! positions), its line flags (bit 0: no phrase continues into or out of
-//! the line; the host sets it for headings) and its section key (Otzaria's
-//! section rule, computed here by [`SectionTracker`]: a new section at each
-//! heading line; see `section_scope`).
+//! the line; the host sets it for headings) and its scope key (a value the
+//! host supplies with the line, [`LineDoc::scope_key`]: the lines sharing a
+//! key form one scope; see `section_scope`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -85,8 +85,8 @@ pub struct LineFields {
     pub line_last: Option<Field>,
     /// [`LINE_FLAG_NO_CROSS`] and future per-line bits.
     pub line_flags: Option<Field>,
-    /// The line's section key (same-section scope, Otzaria's rule, see
-    /// [`SectionTracker`]): the line id of the section's opening line.
+    /// The line's scope key (same-scope search): the host's value
+    /// ([`LineDoc::scope_key`]), the lines sharing it form one scope.
     pub section_id: Option<Field>,
     /// Each line's semantic chunk keys (Otzaria's `chunkKey` column, issue
     /// #18): one value per Otzaria line of the row (a row holding a newline
@@ -222,14 +222,14 @@ pub struct LineDoc {
     pub book_id: u64,
     /// Raw line text (HTML allowed).
     pub text: String,
-    /// The line whose section this line belongs to (same-section scope):
-    /// set by the host for a footnote line (a virtual notes book) to its
-    /// anchor line, added before it, as Otzaria indexes a note inside its
-    /// line. None (every other line): the engine's rule (Otzaria's
-    /// `reference_of_line`, see [`SectionTracker`]): a new section at each
-    /// heading line (raw text starting with `<h`).
+    /// The value written to the scope role's field (same-scope search: the
+    /// documents sharing a value form one scope). The host decides it; the
+    /// engine only stores and compares it. None: the document's own key
+    /// (`line_id`), i.e. every document its own scope. A host that continues
+    /// a scope over several writers reads the stored values back with
+    /// [`LineWriter::scope_of`] / [`LineWriter::scope_before`].
     #[serde(default)]
-    pub section_of: Option<u64>,
+    pub scope_key: Option<u64>,
     /// No phrase continues into or out of this line (cross-line matching):
     /// set by the host for headings (Otzaria's rule). Empty lines need no
     /// flag: they have no words.
@@ -767,6 +767,22 @@ impl LineIndex {
         &self.dir
     }
 
+    /// The scope value (the scope role's field) of the document with this
+    /// key, in the index as searches see it now (deleted documents skipped).
+    /// None when the index has no scope role or holds no such document.
+    pub fn scope_of(&self, key: u64) -> Result<Option<u64>> {
+        scope_of_in(&self.reader.searcher(), self.fields, key)
+    }
+
+    /// The scope value of the document of `group` with the greatest sort
+    /// value below `sort`, in the index as searches see it now (deleted
+    /// documents skipped). None when the index has no scope role or the
+    /// group has no document below `sort`. Reads the group's and sort's
+    /// columns of every document: meant for a few calls, not one per document.
+    pub fn scope_before(&self, group: u64, sort: u64) -> Result<Option<u64>> {
+        scope_before_in(&self.reader.searcher(), self.fields, group, sort)
+    }
+
     /// The host payload saved with the last commit (e.g. a resume watermark
     /// and provenance stamp). Committed atomically with the documents, so it
     /// always describes exactly what the index holds.
@@ -939,7 +955,6 @@ impl WriterParts {
             uid: self.uid,
             chunk_keys: Default::default(),
             chunk_keys_set: false,
-            sections: SectionTracker::default(),
             timing: BuildTiming::from_env(threads, heap / threads, low_priority),
             full_build: None,
             _live: LiveView(self.reader.clone()),
@@ -990,7 +1005,6 @@ impl WriterParts {
             uid: self.uid,
             chunk_keys: Default::default(),
             chunk_keys_set: false,
-            sections: SectionTracker::default(),
             timing,
             full_build: None,
             _live: LiveView(self.reader.clone()),
@@ -1033,8 +1047,6 @@ pub struct LineWriter {
     chunk_keys: std::collections::HashMap<u64, (Vec<seforim_vectors::chunker::LineColumns>, Option<u64>)>,
     /// Keys were set: the commit records the recipe ([`CHUNK_KEYS_FILE`]).
     chunk_keys_set: bool,
-    /// Otzaria's section rule over the lines added so far.
-    sections: SectionTracker,
     /// Build profiling counters, only with `SEFORIM_ENGINE_TIMING` set
     /// (printed to stderr at the final merge); `None` costs nothing.
     timing: Option<Box<BuildTiming>>,
@@ -1061,47 +1073,54 @@ impl Drop for LiveView {
     }
 }
 
-/// Otzaria's section rule (otzaria_search_engine 5babbce `add_text_book`,
-/// `reference_of_line`), computed while the host feeds a book's lines in
-/// order: within a book a new section starts at each heading line (raw text
-/// starting with `<h`, Otzaria's test); the heading belongs to the section it
-/// opens; the lines before the first heading form the book's first section.
-/// A section's key is the line id of its opening line (the heading, or the
-/// book's first line): unique across books with no book id, stable when the
-/// catalog is re-sorted. A line with `section_of` (a footnote) takes its
-/// anchor line's key and leaves the running section as it was.
-#[derive(Default)]
-pub(crate) struct SectionTracker {
-    /// The book and section key of the last line added.
-    last: Option<(u64, u64)>,
-    /// Section keys of the current book's lines, and of the book before it
-    /// (a notes book follows its book), by line id.
-    current: std::collections::HashMap<u64, u64>,
-    previous: std::collections::HashMap<u64, u64>,
-    /// A line was added by this writer.
-    started: bool,
-    /// Books this writer deleted (a per-book update feeds them anew).
-    deleted: std::collections::HashSet<u64>,
-}
-
 /// Otzaria's heading test (`raw_line.starts_with("<h")`).
 pub(crate) fn is_heading(text: &str) -> bool {
     text.starts_with("<h")
 }
 
-/// The committed section key of line `line_id`, if the index holds it.
-fn committed_section_of(searcher: &Searcher, f: LineFields, line_id: u64) -> Result<Option<u64>> {
+/// TEST ONLY: sets every line's `scope_key` by the rule the hosts apply
+/// (Otzaria's sections, formerly the writer's): `docs` in feeding order,
+/// `anchors` = a footnote line's anchor line by line id. A heading line
+/// (`<h`) is its own key; an anchored line takes its anchor's key; any other
+/// line takes the key of the plain line before it in the same group, else
+/// its own id.
+#[cfg(test)]
+pub(crate) fn set_rule_scope_keys(docs: &mut [LineDoc], anchors: &std::collections::HashMap<u64, u64>) {
+    let mut keys = std::collections::HashMap::new();
+    let mut last: Option<(u64, u64)> = None;
+    for d in docs {
+        let anchor = anchors.get(&d.line_id);
+        let key = match anchor {
+            Some(anchor) => keys[anchor],
+            None if is_heading(&d.text) => d.line_id,
+            None => match last {
+                Some((group, k)) if group == d.book_id => k,
+                _ => d.line_id,
+            },
+        };
+        if anchor.is_none() {
+            last = Some((d.book_id, key));
+        }
+        keys.insert(d.line_id, key);
+        d.scope_key = Some(key);
+    }
+}
+
+/// The scope value of the document with this key in `searcher` (deleted
+/// documents skipped); None when the index has no scope role or holds no
+/// such document.
+fn scope_of_in(searcher: &Searcher, f: LineFields, key: u64) -> Result<Option<u64>> {
     use tantivy::DocSet;
     let Some(field) = f.section_id else { return Ok(None) };
     let name = searcher.schema().get_field_name(field).to_string();
     for segment in searcher.segment_readers() {
         let ids = segment.inverted_index(f.line_id)?;
-        let Some(sections) = segment.fast_fields().column_opt::<u64>(&name)? else { continue };
-        if let Some(mut p) = ids.read_postings(&Term::from_field_u64(f.line_id, line_id), IndexRecordOption::Basic)? {
+        let Some(scopes) = segment.fast_fields().column_opt::<u64>(&name)? else { continue };
+        if let Some(mut p) = ids.read_postings(&Term::from_field_u64(f.line_id, key), IndexRecordOption::Basic)? {
             let mut doc = p.doc();
             while doc != tantivy::TERMINATED {
                 if !segment.is_deleted(doc) {
-                    return Ok(sections.first(doc));
+                    return Ok(scopes.first(doc));
                 }
                 doc = p.advance();
             }
@@ -1110,25 +1129,27 @@ fn committed_section_of(searcher: &Searcher, f: LineFields, line_id: u64) -> Res
     Ok(None)
 }
 
-/// The committed section key of the line of `book` right before `position`
-/// (the last one an earlier writer fed of a book this writer resumes).
-fn committed_section_before(searcher: &Searcher, f: LineFields, book: u64, position: u64) -> Result<Option<u64>> {
+/// The scope value of the document of `group` with the greatest sort value
+/// below `sort` in `searcher` (deleted documents skipped); None when the
+/// index has no scope role or the group has no document below `sort`.
+fn scope_before_in(searcher: &Searcher, f: LineFields, group: u64, sort: u64) -> Result<Option<u64>> {
     let Some(field) = f.section_id else { return Ok(None) };
     let name = searcher.schema().get_field_name(field).to_string();
     let mut best: Option<(u64, u64)> = None;
     for segment in searcher.segment_readers() {
         let ff = segment.fast_fields();
-        let (books, positions) = (fast_u64(segment, f.book_id)?, fast_u64(segment, f.position)?);
-        let Some(sections) = ff.column_opt::<u64>(&name)? else { continue };
+        let (groups, sorts) = (fast_u64(segment, f.book_id)?, fast_u64(segment, f.position)?);
+        let Some(scopes) = ff.column_opt::<u64>(&name)? else { continue };
         for doc in 0..segment.max_doc() {
-            if books.first(doc) != Some(book) || segment.is_deleted(doc) {
+            if groups.first(doc) != Some(group) || segment.is_deleted(doc) {
                 continue;
             }
-            let Some(p) = positions.first(doc).filter(|&p| p < position) else { continue };
-            if best.is_none_or(|(bp, _)| p > bp) {
-                if let Some(k) = sections.first(doc) {
-                    best = Some((p, k));
-                }
+            let Some(p) = sorts.first(doc).filter(|&p| p < sort) else { continue };
+            // two documents at one sort value: the smaller scope, so the
+            // answer does not depend on the segment layout
+            let Some(k) = scopes.first(doc) else { continue };
+            if best.is_none_or(|(bp, bk)| p > bp || (p == bp && k < bk)) {
+                best = Some((p, k));
             }
         }
     }
@@ -1308,8 +1329,8 @@ impl SharedReader {
     }
 }
 
-/// A searcher on the last commit only, for what a writer decides from the
-/// committed lines (section keys): the shared snapshot, or a reader of its
+/// A searcher on the last commit only, for what a writer's host decides from
+/// the committed documents (scope keys): the shared snapshot, or a reader of its
 /// own while that snapshot is a refreshed view, so the index a build writes
 /// does not depend on whether it was refreshed.
 fn committed_searcher(reader: &SharedReader, writer: &IndexWriter) -> Result<Searcher> {
@@ -1336,49 +1357,26 @@ impl LineWriter {
                 line.line_id, line.book_id
             )));
         }
-        let section = self.section_key(line)?;
-        self.add_doc(line, section, None, None)
+        self.add_doc(line, line.scope_key.unwrap_or(line.line_id), None, None)
     }
 
-    /// The section key of `line` (Otzaria's rule, see [`SectionTracker`]),
-    /// recorded for the lines after it.
-    fn section_key(&mut self, line: &LineDoc) -> Result<u64> {
-        let t = &mut self.sections;
-        if t.last.is_none_or(|(book, _)| book != line.book_id) {
-            t.previous = std::mem::take(&mut t.current);
-        }
-        let key = if let Some(anchor) = line.section_of {
-            // a footnote line: its anchor line's section
-            match t.current.get(&anchor).or_else(|| t.previous.get(&anchor)) {
-                Some(&k) => k,
-                None => committed_section_of(&committed_searcher(&self.reader, &self.writer)?, self.fields, anchor)?.unwrap_or(line.line_id),
-            }
-        } else if is_heading(&line.text) {
-            line.line_id
-        } else {
-            match t.last {
-                Some((book, k)) if book == line.book_id => k,
-                // a book's first line in this writer: it opens the book's first
-                // section, unless this writer resumes a book an earlier writer
-                // left half fed (then: the committed line before it in the book)
-                _ if !t.started && !t.deleted.contains(&line.book_id) => {
-                    committed_section_before(&committed_searcher(&self.reader, &self.writer)?, self.fields, line.book_id, line.position)?
-                        .unwrap_or(line.line_id)
-                }
-                _ => line.line_id,
-            }
-        };
-        let t = &mut self.sections;
-        t.started = true;
-        t.current.insert(line.line_id, key);
-        if line.section_of.is_none() {
-            t.last = Some((line.book_id, key));
-        } else if t.last.is_none_or(|(book, _)| book != line.book_id) {
-            // a notes book's first line: its later plain lines (if any) open
-            // their own section, as a book's first line does
-            t.last = Some((line.book_id, line.line_id));
-        }
-        Ok(key)
+    /// The scope value of the document with this key, as of the LAST COMMIT
+    /// (documents this writer queued or deleted since are not seen, also
+    /// while a refreshed view shows them to searches: what a host derives
+    /// from it does not depend on whether the writer was refreshed). Deleted
+    /// documents are skipped. None when the index has no scope role or the
+    /// commit holds no such document.
+    pub fn scope_of(&self, key: u64) -> Result<Option<u64>> {
+        scope_of_in(&committed_searcher(&self.reader, &self.writer)?, self.fields, key)
+    }
+
+    /// The scope value of the document of `group` with the greatest sort
+    /// value below `sort`, as of the LAST COMMIT (see [`Self::scope_of`]).
+    /// None when the index has no scope role or the group has no committed
+    /// document below `sort`. Reads the group's and sort's columns of every
+    /// document: meant for a few calls per writer, not one per document.
+    pub fn scope_before(&self, group: u64, sort: u64) -> Result<Option<u64>> {
+        scope_before_in(&committed_searcher(&self.reader, &self.writer)?, self.fields, group, sort)
     }
 
     /// The tantivy document of a line (pure: `given` = its chunk keys taken
@@ -1523,7 +1521,7 @@ impl LineWriter {
                 position: id,
                 book_id: book,
                 text: l.text.clone(),
-                section_of: None,
+                scope_key: None,
                 no_cross: l.no_cross,
             };
             self.add_doc(&doc, section.0, store_text.then_some(l.text.as_str()), Some(&facet))?;
@@ -1592,7 +1590,6 @@ impl LineWriter {
     /// are kept (a delete applies to the lines added before it).
     pub fn delete_book(&mut self, book_id: u64) -> Result<()> {
         use std::ops::Bound;
-        self.sections.deleted.insert(book_id);
         let term = Term::from_field_u64(self.fields.book_id, book_id);
         let query = tantivy::query::RangeQuery::new(Bound::Included(term.clone()), Bound::Included(term));
         self.writer.delete_query(Box::new(query))?;
@@ -1777,7 +1774,6 @@ impl LineWriter {
                 crate::user_docs::pool::sync(self.uid, &crate::user_docs::split_payload(meta.payload)?.1.unwrap_or_default());
             }
         }
-        self.sections = SectionTracker::default();
         let rolled_back = self.writer.rollback();
         // also when it failed: the uncommitted segments are gone either way,
         // so a refreshed view must not go on showing them
@@ -2110,8 +2106,199 @@ mod tests {
             position: id,
             book_id: 1,
             text: text.into(),
-            section_of: None,
+            scope_key: None,
             no_cross: false,
+        }
+    }
+
+    fn scoped(id: u64, group: u64, sort: u64, scope_key: Option<u64>) -> LineDoc {
+        LineDoc { line_id: id, position: sort, book_id: group, text: "x".into(), scope_key, no_cross: false }
+    }
+
+    /// The scope value a document was given is what the index stores; without
+    /// one a document is its own scope. Both lookups skip deleted documents
+    /// and read every segment.
+    #[test]
+    fn scope_of_and_scope_before_read_the_stored_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions { positions: false, keep_marks: false }).unwrap();
+        assert_eq!(index.scope_of(1).unwrap(), None);
+        assert_eq!(index.scope_before(1, 100).unwrap(), None);
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        w.no_merges();
+        w.add(&scoped(1, 1, 10, Some(77))).unwrap();
+        w.add(&scoped(2, 1, 20, None)).unwrap();
+        w.add(&scoped(3, 2, 30, Some(0))).unwrap();
+        w.commit(None).unwrap();
+        // a second segment, fed out of sort order
+        w.add(&scoped(4, 1, 15, Some(88))).unwrap();
+        w.commit(None).unwrap();
+        assert_eq!(index.scope_of(1).unwrap(), Some(77));
+        assert_eq!(index.scope_of(2).unwrap(), Some(2));
+        assert_eq!(index.scope_of(3).unwrap(), Some(0));
+        assert_eq!(index.scope_of(4).unwrap(), Some(88));
+        assert_eq!(index.scope_of(5).unwrap(), None);
+        // strictly below `sort`, the greatest one, of that group only
+        assert_eq!(index.scope_before(1, 10).unwrap(), None);
+        assert_eq!(index.scope_before(1, 11).unwrap(), Some(77));
+        assert_eq!(index.scope_before(1, 20).unwrap(), Some(88));
+        assert_eq!(index.scope_before(1, u64::MAX).unwrap(), Some(2));
+        assert_eq!(index.scope_before(2, 30).unwrap(), None);
+        assert_eq!(index.scope_before(2, 31).unwrap(), Some(0));
+        assert_eq!(index.scope_before(3, 100).unwrap(), None);
+        // deleted documents are skipped
+        w.delete(2);
+        w.delete_book(2).unwrap();
+        w.commit(None).unwrap();
+        assert_eq!(index.scope_of(2).unwrap(), None);
+        assert_eq!(index.scope_of(3).unwrap(), None);
+        assert_eq!(index.scope_before(1, u64::MAX).unwrap(), Some(88));
+        assert_eq!(index.scope_before(2, 31).unwrap(), None);
+        // a document fed again: its new value
+        w.delete(1);
+        w.add(&scoped(1, 1, 10, Some(5))).unwrap();
+        w.commit(None).unwrap();
+        assert_eq!(index.scope_of(1).unwrap(), Some(5));
+        assert_eq!(index.scope_before(1, 11).unwrap(), Some(5));
+    }
+
+    /// The writer's lookups read the last commit only; the index's read what
+    /// searches see (a refreshed view included).
+    #[test]
+    fn writer_scope_lookups_read_the_last_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions { positions: false, keep_marks: false }).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        w.add(&scoped(1, 1, 0, Some(7))).unwrap();
+        w.commit(None).unwrap();
+        w.delete_book(1).unwrap();
+        w.add(&scoped(1, 1, 0, Some(8))).unwrap();
+        w.add(&scoped(2, 1, 1, Some(9))).unwrap();
+        for refreshed in [false, true] {
+            if refreshed {
+                w.refresh().unwrap();
+                // searches see the queued documents
+                assert_eq!(index.scope_of(1).unwrap(), Some(8));
+                assert_eq!(index.scope_of(2).unwrap(), Some(9));
+                assert_eq!(index.scope_before(1, 5).unwrap(), Some(9));
+            } else {
+                assert_eq!(index.scope_of(1).unwrap(), Some(7));
+                assert_eq!(index.scope_of(2).unwrap(), None);
+            }
+            assert_eq!(w.scope_of(1).unwrap(), Some(7), "refreshed={refreshed}");
+            assert_eq!(w.scope_of(2).unwrap(), None, "refreshed={refreshed}");
+            assert_eq!(w.scope_before(1, 5).unwrap(), Some(7), "refreshed={refreshed}");
+        }
+        w.commit(None).unwrap();
+        assert_eq!(w.scope_of(1).unwrap(), Some(8));
+        assert_eq!(w.scope_before(1, 5).unwrap(), Some(9));
+        assert_eq!(index.scope_before(1, 5).unwrap(), Some(9));
+    }
+
+    /// An index whose schema has no scope role: nothing stored, both lookups
+    /// answer None.
+    #[test]
+    fn scope_lookups_without_a_scope_role() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut spec = crate::schema::sample_line_spec(false, false);
+        spec.roles.remove(&Role::Scope);
+        let index = LineIndex::create(dir.path(), &spec).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        w.add(&scoped(1, 1, 0, Some(7))).unwrap();
+        w.commit(None).unwrap();
+        assert_eq!(index.scope_of(1).unwrap(), None);
+        assert_eq!(index.scope_before(1, 5).unwrap(), None);
+        assert_eq!(w.scope_of(1).unwrap(), None);
+        assert_eq!(w.scope_before(1, 5).unwrap(), None);
+    }
+
+    /// The hosts' scope rule (Otzaria's sections; the writer's own rule until
+    /// ABI 44) as a host implements it over the writer's two lookups.
+    #[derive(Default)]
+    struct HostScopeRule {
+        last: Option<(u64, u64)>,
+        current: std::collections::HashMap<u64, u64>,
+        previous: std::collections::HashMap<u64, u64>,
+        started: bool,
+        deleted: std::collections::HashSet<u64>,
+    }
+
+    impl HostScopeRule {
+        fn key(&mut self, w: &LineWriter, id: u64, group: u64, sort: u64, text: &str, anchor: Option<u64>) -> u64 {
+            let new_group = self.last.is_none_or(|(g, _)| g != group);
+            if new_group {
+                self.previous = std::mem::take(&mut self.current);
+            }
+            let key = if let Some(anchor) = anchor {
+                match self.current.get(&anchor).or_else(|| self.previous.get(&anchor)) {
+                    Some(&k) => k,
+                    None => w.scope_of(anchor).unwrap().unwrap_or(id),
+                }
+            } else if text.starts_with("<h") {
+                id
+            } else {
+                match self.last {
+                    Some((g, k)) if g == group => k,
+                    _ if !self.started && !self.deleted.contains(&group) => w.scope_before(group, sort).unwrap().unwrap_or(id),
+                    _ => id,
+                }
+            };
+            self.started = true;
+            self.current.insert(id, key);
+            if anchor.is_none() {
+                self.last = Some((group, key));
+            } else if new_group {
+                self.last = Some((group, id));
+            }
+            key
+        }
+    }
+
+    /// `testdata/scope_keys.json` (the cases the C#, Dart and KitveiHakodesh
+    /// ports of the rule are checked against; its expected keys were produced
+    /// by the writer's own rule before it left the engine): the rule over
+    /// [`LineWriter::scope_of`] / [`LineWriter::scope_before`] gives every
+    /// expected key, so the two lookups are all a host needs.
+    #[test]
+    fn host_scope_rule_over_the_lookups_gives_the_shared_cases() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/scope_keys.json");
+        let cases: serde_json::Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let cases = cases["cases"].as_array().unwrap();
+        assert!(cases.len() >= 10);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let index = LineIndex::create_sample(dir.path(), IndexOptions { positions: false, keep_marks: false }).unwrap();
+            let mut w = Some(index.writer(50_000_000, 1).unwrap());
+            let mut rule = HostScopeRule::default();
+            for (n, step) in case["steps"].as_array().unwrap().iter().enumerate() {
+                let writer = w.as_mut().unwrap();
+                match step["op"].as_str().unwrap() {
+                    "add" => {
+                        let (id, group, sort) = (step["id"].as_u64().unwrap(), step["group"].as_u64().unwrap(), step["sort"].as_u64().unwrap());
+                        let text = step["text"].as_str().unwrap();
+                        let key = rule.key(writer, id, group, sort, text, step["anchor"].as_u64());
+                        assert_eq!(key, step["expect"].as_u64().unwrap(), "case {name} step {n}");
+                        writer.add(&LineDoc { line_id: id, position: sort, book_id: group, text: text.into(), scope_key: Some(key), no_cross: false }).unwrap();
+                    }
+                    "delete_group" => {
+                        let group = step["group"].as_u64().unwrap();
+                        rule.deleted.insert(group);
+                        writer.delete_book(group).unwrap();
+                    }
+                    "commit" => writer.commit(None).unwrap(),
+                    "rollback" => {
+                        rule = HostScopeRule::default();
+                        writer.rollback().unwrap();
+                    }
+                    "reopen_writer" => {
+                        rule = HostScopeRule::default();
+                        drop(w.take());
+                        w = Some(index.writer(50_000_000, 1).unwrap());
+                    }
+                    other => panic!("case {name}: unknown op {other}"),
+                }
+            }
         }
     }
 

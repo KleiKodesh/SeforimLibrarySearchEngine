@@ -153,7 +153,25 @@ namespace SeforimSearch.Engine.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern int se_writer_add_line(WriterHandle writer, ulong lineId, ulong position, ulong bookId,
-                                                    ulong sectionOf, uint flags, byte* text, UIntPtr textLen);
+                                                    ulong scopeKey, uint flags, byte* text, UIntPtr textLen);
+
+        /// <summary>Line flags of se_writer_add_line: no phrase crosses the line; <c>scopeKey</c> is given.</summary>
+        public const uint SE_LINE_NO_CROSS = 1;
+        public const uint SE_LINE_HAS_SCOPE_KEY = 2;
+
+        // 1 = found (written to value), 0 = none, -1 = error
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_index_scope_of(IndexHandle index, ulong key, out ulong value);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_index_scope_before(IndexHandle index, ulong group, ulong sort, out ulong value);
+
+        // as of the last commit
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_writer_scope_of(WriterHandle writer, ulong key, out ulong value);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_writer_scope_before(WriterHandle writer, ulong group, ulong sort, out ulong value);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern int se_writer_delete(WriterHandle writer, ulong lineId);

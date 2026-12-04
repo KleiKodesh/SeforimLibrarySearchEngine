@@ -7,6 +7,7 @@ import 'package:ffi/ffi.dart';
 
 import 'models.dart';
 import 'native.dart';
+import 'scope_keys.dart';
 import 'semantic.dart';
 import 'session.dart';
 
@@ -302,6 +303,15 @@ final class SeforimIndex implements Finalizable {
     return s.isEmpty ? null : s;
   }
 
+  /// The scope key (same-section search) stored for the line [lineId], as
+  /// searches see the index; null when the index holds no such line.
+  int? scopeOf(int lineId) => _found((out) => _n.indexScopeOf(handle, lineId, out));
+
+  /// The scope key of the line of the book [bookId] with the greatest
+  /// catalog position below [position]; null when there is none.
+  int? scopeBefore(int bookId, int position) =>
+      _found((out) => _n.indexScopeBefore(handle, bookId, position, out));
+
   /// Number of lines in the index (a cheap count: no JSON, no payload), as of
   /// the last commit through this index's writers or the last [reload].
   int get numLines {
@@ -483,13 +493,32 @@ final class IndexWriter implements Finalizable {
   /// the auto mode).
   int get memoryBudgetPerThread => _n.writerMemoryBudget(_h);
 
-  /// Queues a line. Not visible to searches until [commit].
+  // The scope key of every added line (the engine computes none): one rule
+  // per writer, fed in feed order, over the writer's last commit.
+  late final ScopeKeyRule _scopes = ScopeKeyRule(
+      committedScopeOf: (id) => _found((out) => _n.writerScopeOf(_h, id, out)),
+      committedScopeBefore: (group, sort) => _found((out) => _n.writerScopeBefore(_h, group, sort, out)));
+
+  int _scopeKey(LineDocument l) =>
+      _scopes.next(l.lineId, l.bookId, l.position, l.text, anchor: l.sectionOf, given: l.scopeKey);
+
+  /// Queues a line. Not visible to searches until [commit]. Its scope key
+  /// (same-section search) is [LineDocument.scopeKey] when given, else
+  /// computed here by Otzaria's section rule from the lines added before it.
   void add(LineDocument line) {
     using((a) {
       final (t, tl) = utf8Native(line.text, a);
-      final flags = (line.noCross ? 1 : 0) | (line.sectionOf != null ? 2 : 0);
-      _n.checkStatus(
-          _n.writerAddLine(_h, line.lineId, line.position, line.bookId, line.sectionOf ?? 0, flags, t, tl));
+      final h = _h;
+      _scopes.begin();
+      try {
+        final key = _scopeKey(line);
+        final flags = (line.noCross ? 1 : 0) | 2 /* SE_LINE_HAS_SCOPE_KEY */;
+        _n.checkStatus(_n.writerAddLine(h, line.lineId, line.position, line.bookId, key, flags, t, tl));
+        _scopes.end();
+      } catch (_) {
+        _scopes.undoFrom(0); // a refused line leaves no trace in the rule
+        rethrow;
+      }
     });
   }
 
@@ -509,21 +538,35 @@ final class IndexWriter implements Finalizable {
       final p = a<Uint8>(total == 0 ? 1 : total);
       final bytes = p.asTypedList(total);
       var at = 0;
-      for (var i = 0; i < lines.length; i++) {
-        final l = lines[i];
-        final t = texts[i];
-        bytes.setRange(at, at + t.length, t);
-        at += t.length;
-        final w = i * 6;
-        words[w] = l.lineId;
-        words[w + 1] = l.position;
-        words[w + 2] = l.bookId;
-        words[w + 3] = l.sectionOf ?? 0;
-        words[w + 4] = t.length;
-        // flags in the low half (little-endian), reserved = 0
-        words[w + 5] = (l.noCross ? 1 : 0) | (l.sectionOf != null ? 2 : 0);
+      final h = _h;
+      _scopes.begin();
+      try {
+        for (var i = 0; i < lines.length; i++) {
+          final l = lines[i];
+          final t = texts[i];
+          bytes.setRange(at, at + t.length, t);
+          at += t.length;
+          final w = i * 6;
+          words[w] = l.lineId;
+          words[w + 1] = l.position;
+          words[w + 2] = l.bookId;
+          words[w + 3] = _scopeKey(l);
+          words[w + 4] = t.length;
+          // flags in the low half (little-endian), reserved = 0
+          words[w + 5] = (l.noCross ? 1 : 0) | 2 /* SE_LINE_HAS_SCOPE_KEY */;
+        }
+        if (_n.writerAddLines(h, recs, lines.length, p, total) < 0) _n.checkStatus(-1);
+        _scopes.end();
+      } on SeforimEngineException catch (e) {
+        // the lines before the failing record stay queued, so they stay in
+        // the rule too; the error names the record ("record N: ...")
+        final m = RegExp(r'^record (\d+):').firstMatch(e.message);
+        _scopes.undoFrom(m == null ? 0 : int.parse(m.group(1)!));
+        rethrow;
+      } catch (_) {
+        _scopes.undoFrom(0);
+        rethrow;
       }
-      if (_n.writerAddLines(_h, recs, lines.length, p, total) < 0) _n.checkStatus(-1);
     });
   }
 
@@ -533,7 +576,10 @@ final class IndexWriter implements Finalizable {
   /// Queues deletion of every line of a book (issue #29, a per-book update:
   /// delete the book, add its new lines, then ONE commit). Lines added after
   /// this call are kept.
-  void deleteBook(int bookId) => _n.checkStatus(_n.writerDeleteBook(_h, bookId));
+  void deleteBook(int bookId) {
+    _n.checkStatus(_n.writerDeleteBook(_h, bookId));
+    _scopes.groupDeleted(bookId);
+  }
 
   /// One book's semantic chunk keys (Otzaria's `chunkKey` column): its raw
   /// rows ([rowLineIds] their line ids, `lineIndex, id` order, content as
@@ -596,7 +642,14 @@ final class IndexWriter implements Finalizable {
   void refresh() => _n.checkStatus(_n.writerRefresh(_h));
 
   /// Drops everything queued since the last commit.
-  void rollback() => _n.checkStatus(_n.writerRollback(_h));
+  void rollback() {
+    // also when it failed: the queued lines are gone either way
+    try {
+      _n.checkStatus(_n.writerRollback(_h));
+    } finally {
+      _scopes.reset();
+    }
+  }
 
   /// Commits pending adds and deletes (keeping the last payload), merges all
   /// segments into one and closes the writer.
@@ -650,3 +703,12 @@ final class IndexWriter implements Finalizable {
 int writerResortAndCloseAt(IndexWriter writer, List<int> bookOrder, int cancelAddress, int progressAddress) =>
     writer._resortAndClose(bookOrder, cancelAddress == 0 ? nullptr : Pointer.fromAddress(cancelAddress),
         progressAddress == 0 ? nullptr : Pointer.fromAddress(progressAddress));
+
+// A native lookup's answer: 1 = found (the value is in the out pointer),
+// 0 = none, below 0 = an engine error.
+int? _found(int Function(Pointer<Uint64> out) call) => using((a) {
+      final out = a<Uint64>();
+      final r = call(out);
+      if (r < 0) throw SeforimNative.instance.error();
+      return r == 0 ? null : out.value;
+    });

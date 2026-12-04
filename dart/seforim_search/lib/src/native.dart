@@ -32,7 +32,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (engine-ffi `SE_ABI_VERSION`;
 /// `tools/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 43;
+const int seforimAbiVersion = 44;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -367,7 +367,9 @@ final class SeforimNative {
   final int Function(Pointer<Void>, int, int, int, int, int, Pointer<Uint8>, int) writerAddLine;
 
   /// `se_writer_add_lines`: records of 6 u64 words (line, position, book,
-  /// section_of, text length, flags | reserved << 32), texts concatenated.
+  /// scope_key, text length, flags | reserved << 32), texts concatenated.
+  /// Flag 2 (`SE_LINE_HAS_SCOPE_KEY`): `scope_key` is the line's scope key
+  /// (the host's value, [ScopeKeyRule]); without it a line is its own scope.
   final int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Uint8>, int) writerAddLines;
   final int Function(Pointer<Void>, int, int, Pointer<Uint64>) searchCopyNextLines;
   final int Function(Pointer<Void>, int, int, Pointer<Uint32>) searchCopyWindows;
@@ -473,6 +475,24 @@ final class SeforimNative {
   late final int Function(Pointer<Void>, Pointer<Void>) indexAttachUser =
       lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Void>), int Function(Pointer<Void>, Pointer<Void>)>(
           'se_index_attach_user');
+  /// `se_index_scope_of` / `se_writer_scope_of` (the writer's: as of its last
+  /// commit): 1 = found (written to the out pointer), 0 = none, < 0 = error.
+  late final int Function(Pointer<Void>, int, Pointer<Uint64>) indexScopeOf = lib.lookupFunction<
+      Int32 Function(Pointer<Void>, Uint64, Pointer<Uint64>),
+      int Function(Pointer<Void>, int, Pointer<Uint64>)>('se_index_scope_of');
+  late final int Function(Pointer<Void>, int, Pointer<Uint64>) writerScopeOf = lib.lookupFunction<
+      Int32 Function(Pointer<Void>, Uint64, Pointer<Uint64>),
+      int Function(Pointer<Void>, int, Pointer<Uint64>)>('se_writer_scope_of');
+
+  /// `se_index_scope_before` / `se_writer_scope_before`: the scope value of
+  /// the group's document with the greatest sort value below the given one.
+  late final int Function(Pointer<Void>, int, int, Pointer<Uint64>) indexScopeBefore = lib.lookupFunction<
+      Int32 Function(Pointer<Void>, Uint64, Uint64, Pointer<Uint64>),
+      int Function(Pointer<Void>, int, int, Pointer<Uint64>)>('se_index_scope_before');
+  late final int Function(Pointer<Void>, int, int, Pointer<Uint64>) writerScopeBefore = lib.lookupFunction<
+      Int32 Function(Pointer<Void>, Uint64, Uint64, Pointer<Uint64>),
+      int Function(Pointer<Void>, int, int, Pointer<Uint64>)>('se_writer_scope_before');
+
   late final int Function(Pointer<Void>, Pointer<Uint8>, int) writerPutDocument = lib.lookupFunction<
       Int64 Function(Pointer<Void>, Pointer<Uint8>, Size),
       int Function(Pointer<Void>, Pointer<Uint8>, int)>('se_writer_put_document');

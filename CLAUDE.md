@@ -62,8 +62,11 @@ in one or two lines. Remove entries that turn out to be wrong.
   Done: step 1 (`schema.rs`, `documents.rs`, ABI 42) and step 2 (2026-12-04, ABI 43, format
   `tantivy22`: `LineIndex::create(dir, &SchemaSpec)`, fields through roles, `index::fast_u64` by
   handle; hosts' `IndexOptions` holds the line profile; Rust tests use `create_sample` /
-  `schema::sample_line_spec`). Left for step 3: the semantic columns and user-index fields
-  (`LineFields::read_optional`, still by fixed name), `SectionTracker`, `LineDoc`.
+  `schema::sample_line_spec`). Step 3a (2026-12-04, ABI 44): the scope key is the host's
+  (`LineDoc.scope_key`; the section rule lives in the C# / Dart package writers, `ScopeKeys`;
+  lookups `scope_of` / `scope_before`; shared cases `testdata/scope_keys.json`, KHS must run them
+  too if it ever feeds keys itself). Left: the semantic columns and user-index fields
+  (`LineFields::read_optional`, still by fixed name), user-docs `put_document`'s heading rule.
 - **THE INDEX IS THE BARE MINIMUM (engine + seforim.db in tandem).** The engine is
   always used together with the seforim.db SQLite DB, so the index stores only the
   postings (+freqs/positions when built with positions, for span/slop) plus
@@ -438,10 +441,10 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
 - Bump `TantivySeforimIndex.IndexFormatVersion` AND Dart `indexSchemaVersion` (check_sync.py) whenever indexing output changes, or
   BuildLines keeps the stale index.
 - The same-section scope's section is OTZARIA'S (user, 2026-11-30, ported from 5babbce
-  `reference_of_line`): a new section at each heading line (`<h`), computed by the engine's
-  writer while a book is fed in order (`index::SectionTracker`), key = the opening line's id;
-  a footnote takes its anchor's (`section_of`). Hosts no longer feed `line_toc` (the TOC entry
-  is still the host's display grouping, read from SQLite by line id). Format `tantivy21`.
+  `reference_of_line`): a new section at each heading line (`<h`), computed by the HOST
+  packages' writers while a book is fed in order (since ABI 44; before: Rust `SectionTracker`),
+  key = the opening line's id; a footnote takes its anchor's (`SectionOf`). Hosts no longer feed `line_toc` (the TOC entry
+  is still the host's display grouping, read from SQLite by line id). Since format `tantivy21`.
 - Line index stays out of the index (host reads it from SQLite). Sections were
   first kept out too; the user later decided a per-line section fast field so the
   sameSection scope (and its negative) runs in the engine (two passes, as Otzaria).

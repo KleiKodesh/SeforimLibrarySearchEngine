@@ -1697,27 +1697,15 @@ pub(crate) fn hybrid_lexical_window(
 /// The section of each of `lines` (the `section_id` fast field, found by
 /// line id; a line not in the index is left out).
 pub(crate) fn sections_of(source: &HybridSource, lines: &[u64]) -> Result<HashMap<u64, u64>> {
-    let searcher = &source.searcher()?;
-    let line_field = source.fields.line_id;
-    let mut out = HashMap::with_capacity(lines.len());
-    for segment in searcher.segment_readers() {
-        let ids = segment.inverted_index(line_field)?;
-        let sections = crate::index::fast_u64_opt(segment, source.fields.section_id)?;
-        let alive = segment.alive_bitset();
-        for &id in lines {
-            if let Some(mut p) = ids.read_postings(&Term::from_field_u64(line_field, id), IndexRecordOption::Basic)? {
-                let mut doc = p.doc();
-                while doc != tantivy::TERMINATED {
-                    if alive.is_none_or(|a| a.is_alive(doc)) {
-                        out.insert(id, sections.first(doc).unwrap_or(0));
-                        break;
-                    }
-                    doc = p.advance();
-                }
-            }
+    let searcher = source.searcher()?;
+    let Some(field) = source.fields.section_id else {
+        if searcher.segment_readers().is_empty() {
+            return Ok(HashMap::new());
         }
-    }
-    Ok(out)
+        return Err(tantivy::TantivyError::SchemaError("the index has no such fast field".into()).into());
+    };
+    let values = crate::index::column_values_in(&searcher, source.fields.line_id, field, lines)?;
+    Ok(lines.iter().zip(values).filter_map(|(&id, v)| Some((id, v?.first().copied().unwrap_or(0)))).collect())
 }
 
 /// Per phrase (its slots: the allowed terms of each word), how many times it

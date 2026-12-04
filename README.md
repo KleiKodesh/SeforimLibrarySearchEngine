@@ -129,7 +129,12 @@ Built: the scope key is the host's (C ABI 44, see "same section" below): the
 section rule and the footnote anchor are in the C# and Dart packages, the
 engine keeps the same-scope search and two generic scope lookups. Next: the
 Otzaria-specific Rust (semantic resolver and its columns, text helpers, the
-user-documents registry) moves out of the core engine.
+user-documents registry) moves out of the core engine. The code that moves
+reads the core only through public `LineIndex` calls: `fields`, `field`
+(any host-declared field), `searcher`, `column_values` (a u64 fast field by
+doc key; an empty list when the key is absent or has no value),
+`stored_text` (a stored field by doc key) and `raw_payload` (the last
+commit's payload as stored).
 
 ## Purpose
 

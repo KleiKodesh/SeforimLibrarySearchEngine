@@ -213,6 +213,68 @@ pub(crate) fn fast_u64_opt(segment: &tantivy::SegmentReader, field: Option<Field
     }
 }
 
+/// The live documents holding `key` in the u64 key field, in segment order
+/// (deleted documents skipped), as (segment ord, doc).
+fn live_docs_of(searcher: &Searcher, key_field: Field, key: u64) -> tantivy::Result<Vec<(usize, tantivy::DocId)>> {
+    use tantivy::DocSet;
+    let term = Term::from_field_u64(key_field, key);
+    let mut out = Vec::new();
+    for (ord, segment) in searcher.segment_readers().iter().enumerate() {
+        let inverted = segment.inverted_index(key_field)?;
+        let Some(mut postings) = inverted.read_postings(&term, IndexRecordOption::Basic)? else { continue };
+        let alive = segment.alive_bitset();
+        let mut doc = postings.doc();
+        while doc != tantivy::TERMINATED {
+            if alive.is_none_or(|a| a.is_alive(doc)) {
+                out.push((ord, doc));
+            }
+            doc = postings.advance();
+        }
+    }
+    Ok(out)
+}
+
+/// The values of the u64 fast field `field` of the document with each key
+/// (`key_field`), in `searcher`; None for a key no live document holds. A
+/// key held by several live documents (one per segment) gives the last.
+pub(crate) fn column_values_in(
+    searcher: &Searcher,
+    key_field: Field,
+    field: Field,
+    keys: &[u64],
+) -> tantivy::Result<Vec<Option<Vec<u64>>>> {
+    let columns =
+        searcher.segment_readers().iter().map(|segment| fast_u64(segment, field)).collect::<tantivy::Result<Vec<_>>>()?;
+    let mut out = Vec::with_capacity(keys.len());
+    for &key in keys {
+        let docs = live_docs_of(searcher, key_field, key)?;
+        out.push(docs.last().map(|&(ord, doc)| columns[ord].values_for_doc(doc).collect()));
+    }
+    Ok(out)
+}
+
+/// The stored text of `field` of the first live document holding each key
+/// (`key_field`), in `searcher`; None for an absent key or a document
+/// without a value.
+pub(crate) fn stored_text_in(
+    searcher: &Searcher,
+    key_field: Field,
+    field: Field,
+    keys: &[u64],
+) -> tantivy::Result<Vec<Option<String>>> {
+    use tantivy::schema::Value;
+    let mut out = Vec::with_capacity(keys.len());
+    for &key in keys {
+        let mut text = None;
+        if let Some(&(ord, doc)) = live_docs_of(searcher, key_field, key)?.first() {
+            let d: tantivy::TantivyDocument = searcher.doc(tantivy::DocAddress::new(ord as u32, doc))?;
+            text = d.get_first(field).and_then(|v| v.as_str()).map(str::to_string);
+        }
+        out.push(text);
+    }
+    Ok(out)
+}
+
 /// One line as the host feeds it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LineDoc {
@@ -461,27 +523,10 @@ impl LineIndex {
     /// shouldn't exist; the same text in different commentaries is fine to show.
     /// It is kept only so the Otzaria host behaves as Otzaria does.
     pub fn line_hashes(&self, line_ids: &[u64]) -> Result<Vec<u64>> {
-        use tantivy::DocSet;
+        let Some(field) = self.fields.line_hash else { return Ok(vec![0; line_ids.len()]) };
         let searcher = self.request_searcher(&self.user_indexes())?;
-        let mut out = vec![0u64; line_ids.len()];
-        for segment in searcher.segment_readers() {
-            let ids = segment.inverted_index(self.fields.line_id)?;
-            let Some(field) = self.fields.line_hash else { break };
-            let Some(hashes) = segment.fast_fields().column_opt::<u64>(searcher.schema().get_field_name(field))? else { continue };
-            for (i, &id) in line_ids.iter().enumerate() {
-                if let Some(mut p) = ids.read_postings(&Term::from_field_u64(self.fields.line_id, id), IndexRecordOption::Basic)? {
-                    let mut doc = p.doc();
-                    while doc != tantivy::TERMINATED {
-                        if !segment.is_deleted(doc) {
-                            out[i] = hashes.first(doc).unwrap_or(0);
-                            break;
-                        }
-                        doc = p.advance();
-                    }
-                }
-            }
-        }
-        Ok(out)
+        let values = column_values_in(&searcher, self.fields.line_id, field, line_ids)?;
+        Ok(values.into_iter().map(|v| v.and_then(|v| v.first().copied()).unwrap_or(0)).collect())
     }
 
     /// The committed documents registry (empty on an index with none).
@@ -537,7 +582,6 @@ impl LineIndex {
     /// (`line_sources` says `stored: false`; the host reads those from the
     /// file by locator, as it reads the library's from seforim.db).
     pub fn line_texts(&self, line_ids: &[u64]) -> Result<Vec<Option<String>>> {
-        use tantivy::schema::Value;
         let holders = self.docs_holders();
         let regs = holders.iter().map(|h| h.get().registry()).collect::<Result<Vec<_>>>()?;
         let searchers: Vec<_> = holders.iter().map(|h| h.get().reader.searcher()).collect();
@@ -548,22 +592,7 @@ impl LineIndex {
             if let Some(i) = owner {
                 let ix = holders[i].get();
                 let field = ix.fields.doc_text.expect("user index");
-                let searcher = &searchers[i];
-                let term = Term::from_field_u64(ix.fields.line_id, id);
-                'segments: for (ord, segment) in searcher.segment_readers().iter().enumerate() {
-                    let inverted = segment.inverted_index(ix.fields.line_id)?;
-                    let Some(mut postings) = inverted.read_postings(&term, IndexRecordOption::Basic)? else { continue };
-                    let alive = segment.alive_bitset();
-                    let mut doc = tantivy::DocSet::doc(&postings);
-                    while doc != tantivy::TERMINATED {
-                        if alive.is_none_or(|a| a.is_alive(doc)) {
-                            let d: tantivy::TantivyDocument = searcher.doc(tantivy::DocAddress::new(ord as u32, doc))?;
-                            text = d.get_first(field).and_then(|v| v.as_str()).map(str::to_string);
-                            break 'segments;
-                        }
-                        doc = tantivy::DocSet::advance(&mut postings);
-                    }
-                }
+                text = stored_text_in(&searchers[i], ix.fields.line_id, field, &[id])?.pop().flatten();
             }
             out.push(text);
         }
@@ -788,6 +817,50 @@ impl LineIndex {
     /// always describes exactly what the index holds.
     pub fn committed_payload(&self) -> Result<Option<String>> {
         Ok(crate::user_docs::split_payload(self.index.load_metas()?.payload)?.0)
+    }
+
+    /// The commit payload exactly as stored with the last commit (the
+    /// host's payload and, on a user index, the documents registry wrapped
+    /// with it); [`Self::committed_payload`] is the host's part alone.
+    pub fn raw_payload(&self) -> Result<Option<String>> {
+        Ok(self.index.load_metas()?.payload)
+    }
+
+    /// The role field handles.
+    pub fn fields(&self) -> LineFields {
+        self.fields
+    }
+
+    /// Any field of the host's schema, by name; None when it has no such field.
+    pub fn field(&self, name: &str) -> Option<Field> {
+        self.index.schema().get_field(name).ok()
+    }
+
+    /// The current snapshot of this index alone (attached user indexes not
+    /// included), as searches see it now.
+    pub fn searcher(&self) -> Searcher {
+        self.reader.searcher()
+    }
+
+    fn named_field(&self, name: &str) -> Result<Field> {
+        self.field(name).ok_or_else(|| crate::Error::Unsupported(format!("the index has no field `{name}`")))
+    }
+
+    /// The values of the u64 fast field `field` of the document with each
+    /// key (the key role), in this index as searches see it now (deleted
+    /// documents skipped); an empty vec for a key no document holds.
+    pub fn column_values(&self, field: &str, keys: &[u64]) -> Result<Vec<Vec<u64>>> {
+        let field = self.named_field(field)?;
+        let values = column_values_in(&self.searcher(), self.fields.line_id, field, keys)?;
+        Ok(values.into_iter().map(Option::unwrap_or_default).collect())
+    }
+
+    /// The stored text of `field` of the document with each key (the key
+    /// role), in this index as searches see it now (deleted documents
+    /// skipped); None for an absent key or a document without a value.
+    pub fn stored_text(&self, field: &str, keys: &[u64]) -> Result<Vec<Option<String>>> {
+        let field = self.named_field(field)?;
+        Ok(stored_text_in(&self.searcher(), self.fields.line_id, field, keys)?)
     }
 
     /// The index's shared reader (for tools and statistics; see the
@@ -2816,5 +2889,76 @@ mod tests {
         let mut w = index.writer(50_000_000, 1).unwrap();
         assert!(matches!(w.refresh(), Err(crate::Error::Unsupported(_))));
         w.commit(None).unwrap();
+    }
+
+    #[test]
+    fn generic_accessors_read_fields_columns_and_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
+        let f = index.fields();
+        assert_eq!(index.field("line_id"), Some(f.line_id));
+        assert_eq!(index.field("book_id"), Some(f.book_id));
+        assert_eq!(index.field("no_such_field"), None);
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        w.add(&scoped(1, 7, 10, Some(100))).unwrap();
+        w.add(&scoped(2, 8, 20, Some(200))).unwrap();
+        w.commit(None).unwrap();
+        // a deleted (updated) doc is never read: line 1 re-added in a new segment
+        w.delete(1);
+        w.add(&scoped(1, 9, 30, Some(300))).unwrap();
+        w.commit(None).unwrap();
+        assert_eq!(index.searcher().num_docs(), 2);
+        assert_eq!(index.column_values("book_id", &[1, 2, 3]).unwrap(), vec![vec![9], vec![8], vec![]]);
+        assert_eq!(index.column_values("section_id", &[2, 1]).unwrap(), vec![vec![200], vec![300]]);
+        assert!(index.column_values("no_such_field", &[1]).is_err());
+        assert_eq!(index.line_hashes(&[1, 2]).unwrap(), vec![0, 0]); // no hash column
+    }
+
+    #[test]
+    fn stored_text_reads_by_key_and_skips_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_user_sample(dir.path(), IndexOptions::default()).unwrap();
+        let line = |text: &str| crate::user_docs::DocLine {
+            text: text.into(),
+            locator: 0,
+            section_id: None,
+            no_cross: false,
+        };
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        let book = w.put_document("k", "s1", &[line("alpha"), line("beta")]).unwrap();
+        w.commit(None).unwrap();
+        w.put_document("k", "s2", &[line("gamma")]).unwrap(); // replaces the document
+        w.commit(None).unwrap();
+        let docs = index.documents().unwrap();
+        assert_eq!(docs.len(), 1);
+        assert_eq!(docs[0].book_id, book);
+        // the document's lines by the user-range ids line_texts reads
+        let first = crate::user_docs::line_id(book - crate::user_docs::USER_ID_BASE, 0);
+        let second = crate::user_docs::line_id(book - crate::user_docs::USER_ID_BASE, 1);
+        let texts = index.stored_text("doc_text", &[first, second, 12345]).unwrap();
+        assert_eq!(texts, vec![Some("gamma".to_string()), None, None]);
+        assert_eq!(texts[..1], index.line_texts(&[first]).unwrap()[..]);
+        assert!(index.stored_text("no_such_field", &[first]).is_err());
+    }
+
+    #[test]
+    fn raw_payload_is_the_payload_as_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
+        assert_eq!(index.raw_payload().unwrap(), None);
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        w.add(&doc(1, "alpha")).unwrap();
+        w.commit(Some("p1")).unwrap();
+        assert_eq!(index.raw_payload().unwrap().as_deref(), Some("p1"));
+        // a user index wraps the host payload with its registry
+        let dir = tempfile::tempdir().unwrap();
+        let user = LineIndex::create_user_sample(dir.path(), IndexOptions::default()).unwrap();
+        let mut w = user.writer(50_000_000, 1).unwrap();
+        w.put_document("k", "s", &[]).unwrap();
+        w.commit(Some("host")).unwrap();
+        let raw = user.raw_payload().unwrap().unwrap();
+        assert_ne!(raw, "host");
+        assert_eq!(crate::user_docs::split_payload(Some(raw)).unwrap().0.as_deref(), Some("host"));
+        assert_eq!(user.committed_payload().unwrap().as_deref(), Some("host"));
     }
 }

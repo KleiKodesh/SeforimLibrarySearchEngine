@@ -221,7 +221,7 @@ impl LineIndex {
     /// The resolver over the current snapshot for `set` (its chunking, else
     /// the production recipe).
     fn live_resolver<'a>(&self, set: &SegmentSet, cache: &'a Mutex<ResolverCache>) -> Result<LiveResolver<'a>> {
-        LiveResolver::new(self.reader.searcher(), chunking_of(set)?, self.chunk_key_identity(), cache).map_err(map_err)
+        LiveResolver::new(self.reader.searcher(), self.fields, chunking_of(set)?, self.chunk_key_identity(), cache).map_err(map_err)
     }
 
     /// The view of the open set plans are made with (Otzaria-compat), opened
@@ -777,7 +777,7 @@ impl HybridSession {
     /// Host rows the semantic resolver asked for ([`HybridStep::NeedRows`]).
     pub fn add_rows(&mut self, rows: Vec<HostRow>) -> Result<()> {
         let Some((_, cache)) = &self.set else { return Ok(()) };
-        let generation = LiveResolver::new(self.searcher.clone(), self.chunking.clone(), self.column_identity, cache).map_err(map_err)?.generation();
+        let generation = LiveResolver::new(self.searcher.clone(), self.source.fields, self.chunking.clone(), self.column_identity, cache).map_err(map_err)?.generation();
         cache.lock().unwrap_or_else(|e| e.into_inner()).add_rows(generation, rows);
         Ok(())
     }
@@ -785,7 +785,7 @@ impl HybridSession {
     /// The semantic side's lines for `opts` (the scan kept until it resolves).
     fn semantic_lines(&mut self, opts: &SemanticOptions, cancel: Option<&CancelToken>) -> std::result::Result<std::result::Result<seforim_vectors::set::LineResult, Vec<u64>>, seforim_vectors::Error> {
         let (set, cache) = self.set.clone().expect("a set");
-        let mut resolver = LiveResolver::new(self.searcher.clone(), self.chunking.clone(), self.column_identity, &cache)?;
+        let mut resolver = LiveResolver::new(self.searcher.clone(), self.source.fields, self.chunking.clone(), self.column_identity, &cache)?;
         let flag = cancel.map(|c| c.flag());
         if opts.otzaria_compat {
             // Otzaria-compat: planned first (from the cache once made)
@@ -1399,7 +1399,7 @@ mod tests {
     /// keys (production recipe).
     fn index_with_vectors(tmp: &Path) -> LineIndex {
         use seforim_vectors::oxv::{TestBook, TestCodec, TestSegment, TestSlot};
-        let index = LineIndex::create(&tmp.join("index"), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(&tmp.join("index"), IndexOptions::default()).unwrap();
         let rows = rows();
         let books = [(10u64, &rows[..2]), (20, &rows[2..])];
         {
@@ -1472,7 +1472,7 @@ mod tests {
     fn whole_book_case(tmp: &Path, rows: &[&[u8]], notes: &[seforim_vectors::chunker::BookNote], target: usize) -> (Option<u64>, u64, u64) {
         use seforim_vectors::chunker::{book_lines, row_lines, Chunker, LineRef};
         use seforim_vectors::oxv::{TestBook, TestCodec, TestSegment, TestSlot};
-        let index = LineIndex::create(&tmp.join("index"), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(&tmp.join("index"), IndexOptions::default()).unwrap();
         let ids: Vec<u64> = (0..rows.len() as u64).map(|i| 300 + i).collect();
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
@@ -1567,7 +1567,7 @@ mod tests {
     #[test]
     fn semantic_and_hybrid_on_a_line_index() {
         let tmp = tempfile::tempdir().unwrap();
-        let bare = LineIndex::create(&tmp.path().join("bare"), IndexOptions::default()).unwrap();
+        let bare = LineIndex::create_sample(&tmp.path().join("bare"), IndexOptions::default()).unwrap();
         assert!(bare.vector_info().unwrap().is_none());
         assert!(bare.semantic_search(&[1.0; 8], &SemanticOptions::default(), None).unwrap().hits.is_empty());
 
@@ -1657,7 +1657,7 @@ mod tests {
         let top = searcher.search(q, &tantivy::collector::TopDocs::with_limit(100).order_by_score()).unwrap();
         top.into_iter()
             .map(|(s, a)| {
-                let ids = searcher.segment_reader(a.segment_ord).fast_fields().u64("line_id").unwrap();
+                let ids = crate::index::fast_u64(searcher.segment_reader(a.segment_ord), index.fields.line_id).unwrap();
                 (ids.first(a.doc_id).unwrap(), s)
             })
             .collect()
@@ -1674,7 +1674,7 @@ mod tests {
 
     fn build(positions: bool) -> (tempfile::TempDir, LineIndex) {
         let tmp = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(tmp.path(), IndexOptions { positions, ..IndexOptions::default() }).unwrap();
+        let index = LineIndex::create_sample(tmp.path(), IndexOptions { positions, ..IndexOptions::default() }).unwrap();
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
             for (i, &(id, text)) in LINES.iter().enumerate() {
@@ -1822,7 +1822,7 @@ mod tests {
         let (tmp, tmp2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let index = index_with_vectors(tmp.path());
         index.close_vectors();
-        let user = std::sync::Arc::new(LineIndex::create_user(tmp2.path(), IndexOptions::default()).unwrap());
+        let user = std::sync::Arc::new(LineIndex::create_user_sample(tmp2.path(), IndexOptions::default()).unwrap());
         {
             let mut w = user.writer(50_000_000, 1).unwrap();
             let line = DocLine { text: "alpha gamma".into(), locator: 3, section_id: None, no_cross: false };
@@ -1996,7 +1996,7 @@ mod tests {
         let lines: [(u64, &str); 4] =
             [(1, "dvri rmbm"), (2, "dvri rmb\"m"), (3, "dvri rmbn"), (4, "rmbm rmbm dvri sof")];
         let tmp = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(tmp.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(tmp.path(), IndexOptions::default()).unwrap();
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
             w.test_chunk_keys(1, vec![1]);
@@ -2075,7 +2075,7 @@ mod tests {
         let plain = format!("{shin}{lamed}{vav}{mem}");
         let lines = [(1u64, with(qamats)), (2, with(patah)), (3, plain.clone())];
         let tmp = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(tmp.path(), IndexOptions { keep_marks: true, ..IndexOptions::default() }).unwrap();
+        let index = LineIndex::create_sample(tmp.path(), IndexOptions { keep_marks: true, ..IndexOptions::default() }).unwrap();
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
             w.test_chunk_keys(1, vec![1]);
@@ -2111,7 +2111,7 @@ mod tests {
     #[test]
     fn release_memory_keeps_answers_and_is_safe_mid_search() {
         let tmp = tempfile::tempdir().unwrap();
-        let index = std::sync::Arc::new(LineIndex::create(tmp.path(), IndexOptions::default()).unwrap());
+        let index = std::sync::Arc::new(LineIndex::create_sample(tmp.path(), IndexOptions::default()).unwrap());
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
             for i in 0..200u64 {

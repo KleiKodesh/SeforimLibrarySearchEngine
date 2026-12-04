@@ -2015,6 +2015,8 @@ fn fuzzy_through_fm(distance: u8) -> bool {
 // ── Collector: every matching doc with its placement, from fast fields ───
 
 pub(crate) struct PlacedCollector {
+    /// The index's field handles (placement and scope columns).
+    pub(crate) fields: crate::index::LineFields,
     /// Book filter and position ranges (see [`HitScope`]).
     pub(crate) scope: Option<Arc<HitScope>>,
     /// Sections the negative query's section scope dropped.
@@ -2046,16 +2048,15 @@ impl Collector for PlacedCollector {
         _segment_local_id: SegmentOrdinal,
         segment: &SegmentReader,
     ) -> tantivy::Result<PlacedSegmentCollector> {
-        let ff = segment.fast_fields();
         Ok(PlacedSegmentCollector {
             columns: [
-                ff.u64("position")?,
-                ff.u64("line_id")?,
-                ff.u64("book_id")?,
+                crate::index::fast_u64(segment, self.fields.position)?,
+                crate::index::fast_u64(segment, self.fields.line_id)?,
+                crate::index::fast_u64(segment, self.fields.book_id)?,
             ],
             scope: self.scope.clone(),
             drop_sections: match &self.drop_sections {
-                Some(d) => Some((d.clone(), SectionColumns::open(segment).map_err(|e| match e {
+                Some(d) => Some((d.clone(), SectionColumns::open(segment, self.fields.section_id).map_err(|e| match e {
                     Error::Tantivy(t) => t,
                     other => tantivy::TantivyError::InternalError(other.to_string()),
                 })?)),
@@ -2290,7 +2291,7 @@ impl LineIndex {
                 return Ok(map.clone());
             }
         }
-        let column = segment.fast_fields().u64("book_id")?;
+        let column = crate::index::fast_u64(segment, self.fields.book_id)?;
         let mut map: std::collections::HashMap<u64, (DocId, DocId)> = std::collections::HashMap::new();
         // a book's docs are one run in catalog order: the map is touched
         // once per run, and a full column is read in blocks (one doc = one row)
@@ -3147,7 +3148,7 @@ impl LineIndex {
                 None
             } else {
                 // pass 1: each word's lines and sections, (word, segment) in parallel
-                let per_word = section_scope::collect(&weights, &searcher, true, cancel.as_ref())?;
+                let per_word = section_scope::collect(&weights, &searcher, self.fields.section_id, true, cancel.as_ref())?;
                 let n = per_word.len();
                 let min = partial_min.map_or(n, |m| m.min(n));
                 let union = section_scope::union_docs(&per_word, searcher.segment_readers().len());
@@ -3155,7 +3156,7 @@ impl LineIndex {
                 if min > 1 {
                     // pass 2: the words' lines, gated to the surviving sections
                     let allowed = section_scope::surviving(per_word.into_iter().map(|w| w.sections).collect(), min);
-                    Some(Box::new(section_scope::SectionFilteredQuery::new(union, Arc::new(allowed))) as Box<dyn Query>)
+                    Some(Box::new(section_scope::SectionFilteredQuery::new(union, self.fields.section_id, Arc::new(allowed))) as Box<dyn Query>)
                 } else {
                     Some(union)
                 }
@@ -3357,7 +3358,7 @@ impl LineIndex {
                     }
                 }
                 // Otzaria's SectionIdsCollector per word, (word, segment) in parallel
-                let per_word = section_scope::collect(&weights, &searcher, false, cancel.as_ref())?;
+                let per_word = section_scope::collect(&weights, &searcher, self.fields.section_id, false, cancel.as_ref())?;
                 let n = per_word.len();
                 Ok(section_scope::surviving(per_word.into_iter().map(|w| w.sections).collect(), n))
             };
@@ -3567,6 +3568,7 @@ impl LineIndex {
         let mut keys: Vec<(u32, DocId)> = Vec::new();
         let books: Option<Arc<HitScope>> = HitScope::of(request);
         let collector = PlacedCollector {
+            fields: self.fields,
             scope: books.clone(),
             drop_sections: drop_sections.clone(),
             // relevance scores the docs; positions locate the snippets from them

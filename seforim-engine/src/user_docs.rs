@@ -369,7 +369,7 @@ mod tests {
     }
 
     fn library(dir: &std::path::Path) -> LineIndex {
-        let index = LineIndex::create(dir, IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir, IndexOptions::default()).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         for (i, t) in ["alpha beta", "gamma alpha", "delta"].iter().enumerate() {
             let i = i as u64;
@@ -396,7 +396,7 @@ mod tests {
     fn user_documents_are_searched_with_the_library_or_alone() {
         let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let lib = library(d1.path());
-        let user = Arc::new(LineIndex::create_user(d2.path(), IndexOptions::default()).unwrap());
+        let user = Arc::new(LineIndex::create_user_sample(d2.path(), IndexOptions::default()).unwrap());
         {
             let mut w = user.writer(50_000_000, 1).unwrap();
             assert!(w.add(&LineDoc { line_id: USER_ID_BASE, position: 0, book_id: 1, text: "x".into(), section_of: None, no_cross: false }).is_err());
@@ -465,7 +465,7 @@ mod tests {
     fn cross_line_reaches_user_documents() {
         let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let lib = library(d1.path());
-        let user = Arc::new(LineIndex::create_user(d2.path(), IndexOptions::default()).unwrap());
+        let user = Arc::new(LineIndex::create_user_sample(d2.path(), IndexOptions::default()).unwrap());
         {
             let mut w = user.writer(50_000_000, 1).unwrap();
             w.put_document("c:/a.txt", "s", &lines(&[("x delta", 0), ("alpha y", 0)])).unwrap();
@@ -491,7 +491,7 @@ mod tests {
     fn phrase_across_user_lines_follows_the_library_rule() {
         let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let lib = library(d1.path());
-        let user = Arc::new(LineIndex::create_user(d2.path(), IndexOptions::default()).unwrap());
+        let user = Arc::new(LineIndex::create_user_sample(d2.path(), IndexOptions::default()).unwrap());
         {
             let mut w = user.writer(50_000_000, 1).unwrap();
             w.put_document("c:/a.txt", "s", &lines(&[("x delta", 0), ("alpha y", 0)])).unwrap();
@@ -523,7 +523,7 @@ mod tests {
         let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let lib = library(d1.path());
         lib.build_fm_sidecar().unwrap();
-        let user = Arc::new(LineIndex::create_user(d2.path(), IndexOptions::default()).unwrap());
+        let user = Arc::new(LineIndex::create_user_sample(d2.path(), IndexOptions::default()).unwrap());
         let mut w = user.writer(50_000_000, 1).unwrap();
         w.put_document("k", "s", &lines(&[("malpha", 3)])).unwrap();
         w.merge_all().unwrap();
@@ -546,7 +546,7 @@ mod tests {
 
     fn user_index(docs: &[(&str, &[(&str, u64)])], options: IndexOptions) -> (tempfile::TempDir, Arc<LineIndex>) {
         let dir = tempfile::tempdir().unwrap();
-        let ix = Arc::new(LineIndex::create_user(dir.path(), options).unwrap());
+        let ix = Arc::new(LineIndex::create_user_sample(dir.path(), options).unwrap());
         let mut w = ix.writer(50_000_000, 1).unwrap();
         for (path, texts) in docs {
             w.put_document(path, "s", &lines(texts)).unwrap();
@@ -705,7 +705,7 @@ mod tests {
         for positions in [true, false] {
             let options = IndexOptions { positions, keep_marks: false };
             let dir = tempfile::tempdir().unwrap();
-            let ix = LineIndex::create_user(dir.path(), options).unwrap();
+            let ix = LineIndex::create_user_sample(dir.path(), options).unwrap();
             let mut w = ix.writer(50_000_000, 1).unwrap();
             w.put_document("w/word.docx", "s", &lines(&[("one alpha", 7), ("beta gamma alpha", 8)])).unwrap();
             w.put_document_opts("w/word2.docx", "s", &lines(&[("two alpha beta", 7)]), false).unwrap();
@@ -773,7 +773,7 @@ mod tests {
         drop(c);
         // take the number c/1 had in a fresh index d while c is closed (the pool no longer holds it)
         let dir_d = tempfile::tempdir().unwrap();
-        let d = Arc::new(LineIndex::create_user(dir_d.path(), IndexOptions { positions: true, keep_marks: false }).unwrap());
+        let d = Arc::new(LineIndex::create_user_sample(dir_d.path(), IndexOptions { positions: true, keep_marks: false }).unwrap());
         TEST_MASK.with(|m| m.set(0b111));
         let mut found = None;
         for i in 0..64 {

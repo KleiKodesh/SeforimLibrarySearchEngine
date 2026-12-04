@@ -296,6 +296,7 @@ impl LineIndex {
         let (hits, full_scan, scope_lines) = match candidates {
             Some(query) => {
                 let collector = PlacedCollector {
+                    fields: self.fields,
                     scope: books.clone(),
                     drop_sections: None,
                     keep_docs: false,
@@ -308,7 +309,7 @@ impl LineIndex {
                 let n = hits.len() as u64;
                 (hits, false, n)
             }
-            None => (Vec::new(), true, scope_line_count(&searcher, books.as_deref(), request.after_position)?),
+            None => (Vec::new(), true, scope_line_count(&searcher, self.fields, books.as_deref(), request.after_position)?),
         };
         let session =
             SnippetSession::for_line(plan.clone(), request.context_words, self.options.keep_marks, cancel.clone());
@@ -375,7 +376,7 @@ impl LineIndex {
         clauses.sort_by_key(|(postings, _)| *postings);
         let must: Vec<(Occur, Box<dyn Query>)> = clauses.into_iter().map(|(_, q)| (Occur::Must, q)).collect();
         let narrowed: Box<dyn Query> = Box::new(BooleanQuery::new(must));
-        Ok(Some(match long_word_lines(searcher)? {
+        Ok(Some(match long_word_lines(searcher, self.fields.line_flags)? {
             Some(long) => Box::new(BooleanQuery::new(vec![(Occur::Should, narrowed), (Occur::Should, Box::new(long))])),
             None => narrowed,
         }))
@@ -400,7 +401,7 @@ pub(crate) fn clear_cache() {
 /// The live lines flagged [`LINE_FLAG_LONG_WORD`] (None: none, or an index
 /// without line flags). Such a word is not a term, so no candidate clause
 /// can name it, and the line pattern may still match it on the text.
-fn long_word_lines(searcher: &Searcher) -> Result<Option<DocSetQuery>> {
+fn long_word_lines(searcher: &Searcher, flags_field: Option<tantivy::schema::Field>) -> Result<Option<DocSetQuery>> {
     // A segment's flags never change: its flagged docs are read once and
     // kept (a few lines per segment); deletes are applied per search.
     let cache = FLAGGED.get_or_init(Default::default);
@@ -411,7 +412,7 @@ fn long_word_lines(searcher: &Searcher) -> Result<Option<DocSetQuery>> {
         let flagged = match known {
             Some(flagged) => flagged,
             None => {
-                let Ok(flags) = segment.fast_fields().u64("line_flags") else {
+                let Ok(flags) = crate::index::fast_u64_opt(segment, flags_field) else {
                     return Ok(None);
                 };
                 let flagged: Arc<Vec<tantivy::DocId>> = Arc::new(
@@ -434,14 +435,14 @@ fn long_word_lines(searcher: &Searcher) -> Result<Option<DocSetQuery>> {
 
 /// Live lines in scope (the book filter, or every line; past the resume
 /// position `after`, when set).
-fn scope_line_count(searcher: &Searcher, books: Option<&crate::search::HitScope>, after: Option<u64>) -> Result<u64> {
+fn scope_line_count(searcher: &Searcher, fields: crate::index::LineFields, books: Option<&crate::search::HitScope>, after: Option<u64>) -> Result<u64> {
     if books.is_none() && after.is_none() {
         return Ok(searcher.num_docs());
     }
     let mut n = 0u64;
     for segment in searcher.segment_readers() {
-        let book_column = segment.fast_fields().u64("book_id")?;
-        let position_column = segment.fast_fields().u64("position")?;
+        let book_column = crate::index::fast_u64(segment, fields.book_id)?;
+        let position_column = crate::index::fast_u64(segment, fields.position)?;
         let alive = segment.alive_bitset();
         for doc in 0..segment.max_doc() {
             let position = position_column.first(doc).unwrap_or(0);
@@ -462,7 +463,7 @@ mod tests {
 
     fn build(positions: bool, texts: &[(u64, &str)]) -> (tempfile::TempDir, LineIndex) {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         for (i, (book, text)) in texts.iter().enumerate() {
             w.add(&LineDoc {
@@ -714,7 +715,7 @@ mod tests {
                 (0..lines.len()).filter(|&i| super::line_passes(&plan, &lines[i])).map(|i| 100 + i as u64).collect();
             let Some(query) = index.line_candidates(&plan, &searcher, None).unwrap() else { continue };
             narrowed += 1;
-            let collector = crate::search::PlacedCollector { scope: None, drop_sections: None, keep_docs: false, after: None };
+            let collector = crate::search::PlacedCollector { fields: index.fields, scope: None, drop_sections: None, keep_docs: false, after: None };
             let mut candidates: Vec<u64> = searcher.search(query.as_ref(), &collector).unwrap().iter().map(|h| h.line_id).collect();
             candidates.sort_unstable();
             let verified: Vec<u64> =

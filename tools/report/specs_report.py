@@ -18,7 +18,7 @@ _args = [a for i, a in enumerate(sys.argv[1:], 1) if a != "--prefix" and sys.arg
 SP = _args[0] if _args else os.path.join(ROOT, "bench-results")
 P = sys.argv[sys.argv.index("--prefix") + 1] if "--prefix" in sys.argv else ""
 OUT = os.path.join(ROOT, "FTS-SPECS-AND-COMPARISONS.md")
-INDEX_FORMAT = "tantivy21"   # C# TantivySeforimIndex.IndexFormatVersion
+INDEX_FORMAT = "tantivy22"   # C# TantivySeforimIndex.IndexFormatVersion
 FTSLIB_FORMAT = "fts14"       # KitveiHakodesh SeforimDbFtsIndexer.IndexFormatVersion
 MEASURED_FTSLIB = "fts14"     # FtsLib format of the runs in the results dir (= FTSLIB_FORMAT once rerun)
 # Results measured on an older index format, to rerun on the full DB (set to [] once rerun).
@@ -29,6 +29,8 @@ STALE = [
     "Since 2026-12-02 (engine cfcd9b5) an expansion cap's cut ranks a slot of several forms by the lines "
     "holding any of them (not the sum), and an index without positions streams its candidates: capped "
     "expansion hit counts and no-positions first-page times above predate it.",
+    "Format `tantivy22` (2026-12-04) holds the same fields in the same order as `tantivy21`, now declared by "
+    "the host and stored beside the index (`schema_spec.json`); no result above was rerun on it.",
 ]
 # Snippets from index positions vs the text path (median of 15, first 4000 hits, 8 cores).
 SNIPPETS = [

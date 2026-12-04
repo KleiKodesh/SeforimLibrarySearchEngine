@@ -43,7 +43,7 @@ fn hits(index: &LineIndex, q: &str) -> usize {
 fn uncommitted_book_update_leaves_the_old_book_whole() {
     let dir = tempfile::tempdir().unwrap();
     {
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         for id in 1..=3 {
             w.add(&line(id, "oldword")).unwrap();
@@ -91,7 +91,7 @@ fn uncommitted_book_update_leaves_the_old_book_whole() {
 fn flushed_but_uncommitted_book_update_leaves_the_old_book_whole() {
     let dir = tempfile::tempdir().unwrap();
     {
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer(15_000_000, 1).unwrap();
         for id in 1..=3 {
             w.add(&line(id, "oldword")).unwrap();

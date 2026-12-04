@@ -5,4 +5,4 @@
 /// as the C# host's `TantivySeforimIndex.IndexFormatVersion`; tools/release/check_sync.py
 /// checks it): bumped whenever the indexing output changes.
 const String indexFormat = 'seforim_search';
-const String indexSchemaVersion = 'tantivy21';
+const String indexSchemaVersion = 'tantivy22';

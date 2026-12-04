@@ -42,7 +42,8 @@ pub fn round_trip(msgpack: bool) {
     let base = std::env::temp_dir().join(format!("se_ffi_wire{}_{}", msgpack as u8, std::process::id()));
     let (l, u) = (base.join("lib").to_string_lossy().into_owned(), base.join("user").to_string_lossy().into_owned());
     unsafe {
-        let opts = enc(msgpack, &json!({"positions": true, "keep_marks": false}));
+        let schema: Value = serde_json::from_str(&seforim_engine::schema::sample_line_spec(true, false).to_json()).unwrap();
+        let opts = enc(msgpack, &json!({"schema": schema}));
         let lib = se_index_create(l.as_ptr(), l.len(), opts.as_ptr(), opts.len());
         assert!(!lib.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
         let bad = enc(msgpack, &json!({"positions": true, "nope": 1}));
@@ -64,7 +65,7 @@ pub fn round_trip(msgpack: bool) {
         assert_eq!(info["num_lines"], 1);
         assert_eq!(info["positions"], true);
 
-        let user = se_user_index_create(u.as_ptr(), u.len(), ptr::null(), 0);
+        let user = se_user_index_create(u.as_ptr(), u.len(), opts.as_ptr(), opts.len());
         assert!(!user.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
         let uh = se_user_index_handle(user);
         let w = se_writer_open(uh, 30_000_000, 1);

@@ -141,7 +141,7 @@ mod tests {
     }
 
     fn build(dir: &std::path::Path, options: IndexOptions, lines: &[LineDoc]) -> LineIndex {
-        let index = LineIndex::create(dir, options).unwrap();
+        let index = LineIndex::create_sample(dir, options).unwrap();
         let mut w = index.writer(50_000_000, 2).unwrap();
         for l in lines {
             w.add(l).unwrap();
@@ -323,11 +323,11 @@ mod tests {
     }
 
     #[test]
-    fn open_rejects_missing_malformed_or_mismatched_options() {
+    fn open_rejects_a_missing_malformed_or_mismatched_schema_spec() {
         let dir = tempfile::tempdir().unwrap();
         let options = IndexOptions { positions: false, keep_marks: false };
         drop(build(dir.path(), options, &[line(1, 0, 1, "abc")]));
-        let file = dir.path().join("engine_options.json");
+        let file = dir.path().join(crate::schema::SCHEMA_FILE);
         let good = std::fs::read_to_string(&file).unwrap();
         assert_eq!(LineIndex::open(dir.path()).unwrap().options(), options);
         let open_err = |content: Option<&str>| {
@@ -339,20 +339,19 @@ mod tests {
             std::fs::write(&file, &good).unwrap();
             e
         };
-        assert!(open_err(None).contains("cannot read the index options"));
-        for bad in [
-            "",
-            "{",
-            "null",
-            r#"{"positions":false}"#,
-            r#"{"positions":"no","keep_marks":false}"#,
-            r#"{"positions":false,"keep_marks":false,"extra":1}"#,
-        ] {
-            assert!(open_err(Some(bad)).contains("malformed index options"), "{bad}");
+        assert!(open_err(None).contains("no schema spec"));
+        for bad in ["", "{", "null", r#"{"fields":[]}"#] {
+            assert!(open_err(Some(bad)).contains("schema spec"), "{bad}");
         }
-        // options that disagree with the schema: positions on an index built without
-        assert!(open_err(Some(r#"{"positions":true,"keep_marks":false}"#)).contains("does not match"));
-        assert!(open_err(Some(r#"{"positions":false,"keep_marks":true}"#)).contains("does not match"));
+        // a spec naming a field the index does not hold, or lacking a required role
+        assert!(open_err(Some(&good.replace("\"line_id\"", "\"other\""))).contains("no field 'other'"));
+        let mut spec = crate::schema::SchemaSpec::from_json(&good).unwrap();
+        spec.roles.remove(&crate::schema::Role::Group);
+        assert!(open_err(Some(&spec.to_json())).contains("role Group"));
+        // a spec that disagrees with the index: positions on an index built without
+        let mut spec = crate::schema::SchemaSpec::from_json(&good).unwrap();
+        spec.fields.iter_mut().find(|f| f.name == "text").unwrap().positions = true;
+        assert!(open_err(Some(&spec.to_json())).contains("does not match"));
         assert!(LineIndex::open(dir.path()).is_ok());
     }
 
@@ -554,7 +553,7 @@ mod tests {
     #[test]
     fn expansion_cap_ignores_segment_layout() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         let batches: [&[&str]; 3] = [&["abc", "abd", "abef"], &["abg", "abh"], &["abg", "abg"]];
         let mut id = 0;
@@ -1142,7 +1141,7 @@ mod tests {
     #[test]
     fn deleted_docs_are_not_hits() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         w.add(&line(1, 0, 1, "שלום עליכם")).unwrap();
         w.add(&line(2, 1, 1, "שלומכם רב")).unwrap();
@@ -1168,7 +1167,7 @@ mod tests {
     #[test]
     fn group_terms_follow_the_request_groups() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         w.add(&line(1, 0, 1, "alpha alphas beta")).unwrap();
         w.add(&line(2, 1, 1, "gamma")).unwrap();
@@ -1193,7 +1192,7 @@ mod tests {
     #[test]
     fn merged_index_is_catalog_ordered() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let n = 3000u64;
         // a scrambled feed order (7919 is prime to n)
         let pos = |i: u64| (i * 7919) % n;
@@ -1224,7 +1223,7 @@ mod tests {
         assert!(index.catalog_ordered(&searcher()));
         // the raw doc order of the merged segment is ascending position
         let s = searcher();
-        let col = s.segment_reader(0).fast_fields().u64("position").unwrap();
+        let col = crate::index::fast_u64(s.segment_reader(0), index.fields.position).unwrap();
         let raw: Vec<u64> = (0..n as u32).map(|d| col.first(d).unwrap()).collect();
         assert_eq!(raw, (0..n).collect::<Vec<_>>());
         assert_eq!(positions(index.search(&req("alph*")).unwrap()), before);
@@ -1254,7 +1253,7 @@ mod tests {
     #[test]
     fn resume_after_position() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let n = 2000u64;
         let pos = |i: u64| (i * 7919) % n;
         let text = |p: u64| if p % 3 == 0 { "alpha beta" } else { "gamma alpha" };
@@ -1313,7 +1312,7 @@ mod tests {
     #[test]
     fn resume_with_stale_order_stamp_fails() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer(60_000_000, 1).unwrap();
         for p in 0..10u64 {
             w.add(&line(p + 1, p, 0, "alpha beta")).unwrap();
@@ -1418,7 +1417,7 @@ mod tests {
         }
 
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer(60_000_000, 4).unwrap();
         for l in &lines {
             w.add(l).unwrap();
@@ -1701,7 +1700,7 @@ mod tests {
 
     /// One writer thread: one segment, so the FM sidecar can be built.
     fn build_one_segment(dir: &std::path::Path, options: IndexOptions, lines: &[LineDoc]) -> LineIndex {
-        let index = LineIndex::create(dir, options).unwrap();
+        let index = LineIndex::create_sample(dir, options).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         for l in lines {
             w.add(l).unwrap();
@@ -1986,7 +1985,7 @@ mod tests {
             // batch this way); mask 0 = one segment
             for mask in 0u32..(1 << docs.len()) {
                 let dir = tempfile::tempdir().unwrap();
-                let index = LineIndex::create(dir.path(), IndexOptions { positions, keep_marks: true }).unwrap();
+                let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: true }).unwrap();
                 let mut w = index.writer(50_000_000, 1).unwrap();
                 for second in [false, true] {
                     for (i, d) in docs.iter().enumerate() {
@@ -2339,7 +2338,7 @@ mod tests {
             // 1..=5 segments: the docs split in order into `parts` commits
             for parts in 1..=5usize {
                 let dir = tempfile::tempdir().unwrap();
-                let index = LineIndex::create(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+                let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
                 let mut w = index.writer(50_000_000, 1).unwrap();
                 for chunk in docs.chunks(docs.len().div_ceil(parts)) {
                     for d in chunk {
@@ -2558,7 +2557,7 @@ mod tests {
         let texts: Vec<String> = docs.iter().map(|d| d.text.clone()).collect();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let index = LineIndex::create(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+            let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
             for chunk in docs.chunks(11) {
                 let mut w = index.writer(50_000_000, 1).unwrap();
                 for l in chunk {

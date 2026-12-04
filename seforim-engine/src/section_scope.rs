@@ -49,8 +49,10 @@ pub(crate) struct SectionColumns {
 }
 
 impl SectionColumns {
-    pub(crate) fn open(reader: &SegmentReader) -> Result<SectionColumns> {
-        Ok(SectionColumns { section: reader.fast_fields().u64("section_id")? })
+    /// `scope`: the index's scope-key field (None: a schema error, as a
+    /// missing column gives).
+    pub(crate) fn open(reader: &SegmentReader, scope: Option<tantivy::schema::Field>) -> Result<SectionColumns> {
+        Ok(SectionColumns { section: crate::index::fast_u64_opt(reader, scope)? })
     }
 
     pub(crate) fn key(&self, doc: DocId) -> SectionKey {
@@ -82,6 +84,7 @@ pub(crate) struct WordSections {
 pub(crate) fn collect(
     weights: &[Box<dyn Weight>],
     searcher: &Searcher,
+    scope: Option<tantivy::schema::Field>,
     keep_docs: bool,
     cancel: Option<&CancelToken>,
 ) -> Result<Vec<WordSections>> {
@@ -95,7 +98,7 @@ pub(crate) fn collect(
             .map(|(w, s)| -> Result<(usize, usize, Vec<DocId>, HashSet<SectionKey>)> {
                 check(cancel)?;
                 let segment = &segments[s];
-                let columns = SectionColumns::open(segment)?;
+                let columns = SectionColumns::open(segment, scope)?;
                 let mut scorer = weights[w].scorer(segment, 1.0)?;
                 let mut docs = Vec::new();
                 let mut sections = HashSet::new();
@@ -179,6 +182,7 @@ pub(crate) fn union_docs(per_word: &[WordSections], segments: usize) -> Vec<Vec<
 /// filtered doc set.
 pub(crate) struct SectionFilteredQuery {
     inner: Box<dyn Query>,
+    scope: Option<tantivy::schema::Field>,
     allowed: Arc<HashSet<SectionKey>>,
 }
 
@@ -193,24 +197,25 @@ impl std::fmt::Debug for SectionFilteredQuery {
 
 impl Clone for SectionFilteredQuery {
     fn clone(&self) -> Self {
-        Self { inner: self.inner.box_clone(), allowed: self.allowed.clone() }
+        Self { inner: self.inner.box_clone(), scope: self.scope, allowed: self.allowed.clone() }
     }
 }
 
 impl SectionFilteredQuery {
-    pub(crate) fn new(inner: Box<dyn Query>, allowed: Arc<HashSet<SectionKey>>) -> Self {
-        Self { inner, allowed }
+    pub(crate) fn new(inner: Box<dyn Query>, scope: Option<tantivy::schema::Field>, allowed: Arc<HashSet<SectionKey>>) -> Self {
+        Self { inner, scope, allowed }
     }
 }
 
 impl Query for SectionFilteredQuery {
     fn weight(&self, enable_scoring: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
-        Ok(Box::new(SectionFilteredWeight { inner: self.inner.weight(enable_scoring)?, allowed: self.allowed.clone() }))
+        Ok(Box::new(SectionFilteredWeight { inner: self.inner.weight(enable_scoring)?, scope: self.scope, allowed: self.allowed.clone() }))
     }
 }
 
 struct SectionFilteredWeight {
     inner: Box<dyn Weight>,
+    scope: Option<tantivy::schema::Field>,
     allowed: Arc<HashSet<SectionKey>>,
 }
 
@@ -227,7 +232,7 @@ impl Weight for SectionFilteredWeight {
             return Ok(Box::new(EmptyScorer));
         }
         let inner = self.inner.scorer(reader, boost)?;
-        let columns = SectionColumns::open(reader).map_err(to_tantivy)?;
+        let columns = SectionColumns::open(reader, self.scope).map_err(to_tantivy)?;
         Ok(Box::new(SectionFilteredScorer::new(inner, columns, self.allowed.clone())))
     }
 
@@ -382,7 +387,7 @@ mod tests {
     fn equal_filters_print_the_same() {
         let forward: HashSet<u64> = (0..64).collect();
         let backward: HashSet<u64> = (0..64).rev().collect();
-        let print = |allowed| format!("{:?}", SectionFilteredQuery::new(Box::new(AllQuery), Arc::new(allowed)));
+        let print = |allowed| format!("{:?}", SectionFilteredQuery::new(Box::new(AllQuery), None, Arc::new(allowed)));
         assert_eq!(print(forward), print(backward));
     }
 

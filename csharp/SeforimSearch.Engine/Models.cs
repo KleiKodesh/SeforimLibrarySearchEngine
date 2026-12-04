@@ -29,8 +29,31 @@ namespace SeforimSearch.Engine
         /// mark-stripped index's.</summary>
         public bool KeepMarks { get; set; }
 
-        internal byte[] ToWire() =>
-            new WireWriter().BeginObject().Field("positions", Positions).Field("keep_marks", KeepMarks).End().ToBytes();
+        /// <summary>The line index's schema: the engine holds no field names, so this package
+        /// declares them (the line profile) and tells the engine which field plays which role.
+        /// The field order is part of the index format.</summary>
+        internal byte[] ToWire()
+        {
+            var w = new WireWriter().BeginObject().Name("schema").BeginObject().Name("fields").BeginArray();
+            Number(w, "line_id", indexed: true, fast: true);
+            Number(w, "position", indexed: false, fast: true);
+            Number(w, "book_id", indexed: false, fast: true);
+            w.BeginObject().Field("name", "text").Field("type", "text").Field("indexed", true)
+                .Field("positions", Positions).Field("tokenizer", KeepMarks ? "hebrew_marked" : "hebrew").End();
+            if (KeepMarks) Number(w, "marked", indexed: true, fast: false);
+            foreach (string name in new[] { "line_first", "line_last", "line_flags", "section_id",
+                         "chunk_key", "line_hash", "text_hash", "line_check" })
+                Number(w, name, indexed: false, fast: true);
+            w.End().Name("roles").BeginObject()
+                .Field("key", "line_id").Field("sort", "position").Field("group", "book_id").Field("text", "text")
+                .Field("first_word", "line_first").Field("last_word", "line_last")
+                .Field("flags", "line_flags").Field("scope", "section_id");
+            if (KeepMarks) w.Field("marked", "marked");
+            return w.End().End().End().ToBytes();
+        }
+
+        private static void Number(WireWriter w, string name, bool indexed, bool fast) =>
+            w.BeginObject().Field("name", name).Field("type", "u64").Field("indexed", indexed).Field("fast", fast).End();
     }
 
     /// <summary>The state of an open index.</summary>

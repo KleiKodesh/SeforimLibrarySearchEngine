@@ -329,7 +329,7 @@ void main() {
     expect(() => w.add(const LineDocument(lineId: -1, position: 0, bookId: 1, text: 'x')),
         throwsA(isA<SeforimEngineException>()));
     expect(() => w.delete(-1), throwsA(isA<SeforimEngineException>()));
-    w.add(const LineDocument(lineId: 0x7fffffffffffffff, position: 0, bookId: 1, text: 'x'));
+    w.add(const LineDocument(lineId: 0x3fffffffffffffff, position: 0, bookId: 1, text: 'x'));
     w.close();
     i.close();
     dir.deleteSync(recursive: true);

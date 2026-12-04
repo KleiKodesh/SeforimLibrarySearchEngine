@@ -341,6 +341,7 @@ impl<'a> LiveResolver<'a> {
     /// `column_identity`: the recipe the index's column was written under.
     pub(crate) fn new(
         searcher: Searcher,
+        fields: crate::index::LineFields,
         chunking: ChunkerConfig,
         column_identity: Option<u64>,
         cache: &'a Mutex<ResolverCache>,
@@ -366,9 +367,9 @@ impl<'a> LiveResolver<'a> {
             .map(|reader| {
                 let fast = reader.fast_fields();
                 Ok(SegmentColumns {
-                    line_id: fast.u64("line_id").map_err(err)?,
-                    book_id: fast.u64("book_id").map_err(err)?,
-                    position: fast.u64("position").map_err(err)?,
+                    line_id: crate::index::fast_u64(reader, fields.line_id).map_err(err)?,
+                    book_id: crate::index::fast_u64(reader, fields.book_id).map_err(err)?,
+                    position: crate::index::fast_u64(reader, fields.position).map_err(err)?,
                     chunk_key: fast.column_opt::<u64>("chunk_key").map_err(err)?,
                     line_hash: fast.column_opt::<u64>("line_hash").map_err(err)?,
                     line_check: fast.column_opt::<u64>("line_check").map_err(err)?,
@@ -1814,7 +1815,7 @@ mod tests {
     }
 
     fn index(dir: &Path, books: &[(u64, Vec<(u64, &str)>)]) -> LineIndex {
-        let index = LineIndex::create(dir, IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir, IndexOptions::default()).unwrap();
         write(&index, books, 0);
         index
     }
@@ -1916,7 +1917,7 @@ mod tests {
     #[test]
     fn no_keys_no_lines() {
         let tmp = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(tmp.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(tmp.path(), IndexOptions::default()).unwrap();
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
             for (i, (id, text)) in book3([100, 101, 102, 103]).into_iter().enumerate() {
@@ -1952,7 +1953,7 @@ mod tests {
         let searcher = index.reader.searcher();
         let seg = searcher.segment_reader(0);
         let checks = seg.fast_fields().column_opt::<u64>("line_check").unwrap().unwrap();
-        let ids = seg.fast_fields().u64("line_id").unwrap();
+        let ids = crate::index::fast_u64(seg, index.fields.line_id).unwrap();
         let doc = (0..seg.max_doc()).find(|&d| ids.first(d) == Some(102)).unwrap();
         let got: Vec<u64> = checks.values_for_doc(doc).collect();
         let want: Vec<u64> = ROWS[2].split('\n').map(|p| u64::from(seforim_vectors::chunker::line_check(p))).collect();
@@ -2209,7 +2210,7 @@ mod tests {
         let letters: String = (0..14).map(|i| char::from_u32(0x05D0 + i).unwrap()).collect();
         let text = format!("{letters} a line that is long enough to stand alone");
         let rows_list = [ROWS[1], text.as_str(), ROWS[3], text.as_str()];
-        let index = LineIndex::create(tmp.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(tmp.path(), IndexOptions::default()).unwrap();
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
             for (i, t) in rows_list.iter().enumerate() {
@@ -2234,7 +2235,7 @@ mod tests {
     fn an_attached_user_pdf_is_never_planned() {
         let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (index, rows) = moved_case(d1.path());
-        let user = Arc::new(LineIndex::create_user(d2.path(), IndexOptions::default()).unwrap());
+        let user = Arc::new(LineIndex::create_user_sample(d2.path(), IndexOptions::default()).unwrap());
         let pdf = {
             let mut w = user.writer(50_000_000, 1).unwrap();
             let lines = [crate::user_docs::DocLine { text: MOVED.into(), locator: 1, section_id: None, no_cross: false }];

@@ -1296,6 +1296,8 @@ pub(crate) struct HybridSource {
     /// scored over the union, as the search read them.
     pub user: Vec<crate::index::SharedReader>,
     pub field: Field,
+    /// The index's field handles (the user indexes share the schema).
+    pub fields: crate::index::LineFields,
     pub marked_terms: bool,
     pub positions: bool,
 }
@@ -1318,6 +1320,7 @@ impl crate::LineIndex {
             reader: self.reader.clone(),
             user: user.iter().map(|u| u.reader.clone()).collect(),
             field: self.fields.text,
+            fields: self.fields,
             marked_terms: self.options.keep_marks,
             positions: self.options.positions,
         }
@@ -1555,10 +1558,10 @@ pub(crate) fn hybrid_lexical_window(
     for (ord, segment) in searcher.segment_readers().iter().enumerate() {
         let alive = segment.alive_bitset();
         let fast = segment.fast_fields();
-        let line_ids = fast.u64("line_id")?;
+        let line_ids = crate::index::fast_u64(segment, source.fields.line_id)?;
         let book_ids = fast.u64(searcher.schema().get_field_name(book_field))?;
         let places = fast.u64(searcher.schema().get_field_name(position_field))?;
-        let sections = fast.u64("section_id")?;
+        let sections = crate::index::fast_u64_opt(segment, source.fields.section_id)?;
         let inverted = segment.inverted_index(field)?;
         let fieldnorms = segment.get_fieldnorms_reader(field)?;
         // vocalized: only the lines carrying a mark (Otzaria's textVocalized field holds those)
@@ -1695,11 +1698,11 @@ pub(crate) fn hybrid_lexical_window(
 /// line id; a line not in the index is left out).
 pub(crate) fn sections_of(source: &HybridSource, lines: &[u64]) -> Result<HashMap<u64, u64>> {
     let searcher = &source.searcher()?;
-    let line_field = searcher.schema().get_field("line_id").map_err(|e| Error::Unsupported(e.to_string()))?;
+    let line_field = source.fields.line_id;
     let mut out = HashMap::with_capacity(lines.len());
     for segment in searcher.segment_readers() {
         let ids = segment.inverted_index(line_field)?;
-        let sections = segment.fast_fields().u64("section_id")?;
+        let sections = crate::index::fast_u64_opt(segment, source.fields.section_id)?;
         let alive = segment.alive_bitset();
         for &id in lines {
             if let Some(mut p) = ids.read_postings(&Term::from_field_u64(line_field, id), IndexRecordOption::Basic)? {
@@ -1788,7 +1791,7 @@ mod tests {
 
     fn build(options: IndexOptions, texts: &[(u64, &str)]) -> (tempfile::TempDir, LineIndex) {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), options).unwrap();
+        let index = LineIndex::create_sample(dir.path(), options).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         for (i, (book, text)) in texts.iter().enumerate() {
             w.add(&LineDoc { line_id: 100 + i as u64, position: i as u64, book_id: *book, text: (*text).into(), section_of: None, no_cross: false })

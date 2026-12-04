@@ -54,7 +54,7 @@ fn variant(w: &[char], v: usize) -> String {
 
 fn index_over(lines: &[LineDoc], keep_marks: bool) -> (tempfile::TempDir, LineIndex) {
     let dir = tempfile::tempdir().unwrap();
-    let index = LineIndex::create(dir.path(), IndexOptions { keep_marks, ..Default::default() }).unwrap();
+    let index = LineIndex::create_sample(dir.path(), IndexOptions { keep_marks, ..Default::default() }).unwrap();
     let mut w = index.writer(60_000_000, 4).unwrap();
     for l in lines {
         w.add(l).unwrap();

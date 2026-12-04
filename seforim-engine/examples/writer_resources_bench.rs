@@ -68,7 +68,7 @@ struct Run {
 
 fn run(mode: &str, texts: &[String]) -> Run {
     let dir = tempfile::tempdir().unwrap();
-    let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+    let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
     let start = Instant::now();
     let threads = resources::auto_threads();
     let mut w = match mode {

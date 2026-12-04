@@ -77,6 +77,15 @@ pub enum Role {
     Flags,
     /// The text field the word capabilities (walks, snippets, sidecar) run on.
     Text,
+    /// Written by the engine: a u64 (indexed) holding one term on every
+    /// document whose text carries an attached mark (vocalized search).
+    Marked,
+    /// Written by the engine: a u64 (fast), position + 1 of the text's first
+    /// content word (cross-document phrases; 0 = no content word).
+    FirstWord,
+    /// Written by the engine: a u64 (fast), position + 1 of the text's last
+    /// content word.
+    LastWord,
 }
 
 /// The schema a host declares at index creation.
@@ -143,7 +152,10 @@ impl SchemaSpec {
             let ok = match role {
                 Role::Text => f.field_type == FieldType::Text && f.indexed,
                 Role::Key => f.field_type == FieldType::U64 && f.fast && f.indexed,
-                Role::Sort | Role::Group | Role::Scope | Role::Flags => f.field_type == FieldType::U64 && f.fast,
+                Role::Sort | Role::Group | Role::Scope | Role::Flags | Role::FirstWord | Role::LastWord => {
+                    f.field_type == FieldType::U64 && f.fast
+                }
+                Role::Marked => f.field_type == FieldType::U64 && f.indexed,
             };
             if !ok {
                 return bad(format!("field '{name}' cannot play role {role:?} (wrong type or options)"));
@@ -274,6 +286,55 @@ impl ResolvedSchema {
     pub fn role(&self, role: Role) -> Option<Field> {
         self.spec.role(role).and_then(|name| self.handles.get(name).copied())
     }
+}
+
+/// A sample line schema for the engine's own tests, examples and benchmarks
+/// (hosts declare their own; nothing in the engine reads these names).
+#[doc(hidden)]
+pub fn sample_line_spec(positions: bool, keep_marks: bool) -> SchemaSpec {
+    let u64_field = |name: &str, indexed: bool, fast: bool| FieldSpec {
+        name: name.to_string(),
+        field_type: FieldType::U64,
+        indexed,
+        fast,
+        stored: false,
+        positions: false,
+        tokenizer: None,
+    };
+    let tokenizer =
+        if keep_marks { hebrew_fts::tokenizer::HEBREW_MARKED_TOKENIZER_NAME } else { hebrew_fts::HEBREW_TOKENIZER_NAME };
+    let mut fields = vec![
+        u64_field("line_id", true, true),
+        u64_field("position", false, true),
+        u64_field("book_id", false, true),
+        FieldSpec {
+            name: "text".to_string(),
+            field_type: FieldType::Text,
+            indexed: true,
+            fast: false,
+            stored: false,
+            positions,
+            tokenizer: Some(tokenizer.to_string()),
+        },
+    ];
+    let mut roles = BTreeMap::from([
+        (Role::Key, "line_id"),
+        (Role::Sort, "position"),
+        (Role::Group, "book_id"),
+        (Role::Text, "text"),
+        (Role::FirstWord, "line_first"),
+        (Role::LastWord, "line_last"),
+        (Role::Flags, "line_flags"),
+        (Role::Scope, "section_id"),
+    ]);
+    if keep_marks {
+        fields.push(u64_field("marked", true, false));
+        roles.insert(Role::Marked, "marked");
+    }
+    for name in ["line_first", "line_last", "line_flags", "section_id", "chunk_key", "line_hash", "text_hash", "line_check"] {
+        fields.push(u64_field(name, false, true));
+    }
+    SchemaSpec { fields, roles: roles.into_iter().map(|(r, n)| (r, n.to_string())).collect() }
 }
 
 #[cfg(test)]

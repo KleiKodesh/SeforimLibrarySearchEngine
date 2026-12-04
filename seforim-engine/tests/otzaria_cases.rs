@@ -55,7 +55,7 @@ fn located_with(
     search: impl Fn(&LineIndex) -> SearchResult,
 ) -> Vec<(usize, (usize, usize))> {
     let dir = tempfile::tempdir().unwrap();
-    let index = LineIndex::create(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+    let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
     let mut wr = index.writer(30_000_000, 1).unwrap();
     for (i, t) in lines.iter().enumerate() {
         wr.add(&LineDoc { line_id: i as u64 + 1, position: i as u64, book_id: 1, text: (*t).into(), section_of: None, no_cross: false })
@@ -838,7 +838,7 @@ fn overflow_request(cap: usize) -> SearchRequest {
 /// each), and the number of segments.
 fn matches_in_segments(lines: &[&str], batches: usize, req: &SearchRequest) -> (Vec<usize>, usize) {
     let dir = tempfile::tempdir().unwrap();
-    let index = LineIndex::create(
+    let index = LineIndex::create_sample(
         dir.path(),
         IndexOptions {
             positions: true,

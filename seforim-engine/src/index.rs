@@ -27,10 +27,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tantivy::indexer::IndexWriterOptions;
 use tantivy::schema::{
-    Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, FAST, INDEXED,
+    Field, IndexRecordOption, Schema,
 };
-use tantivy::{doc, Index, IndexReader, IndexSettings, IndexSortByField, IndexWriter, Order, ReloadPolicy, Searcher, Term};
+use tantivy::{doc, Index, IndexReader, IndexWriter, Order, ReloadPolicy, Searcher, Term};
 
+use crate::schema::{Role, SchemaSpec};
 use crate::Result;
 
 /// How the index is built. Fixed at creation.
@@ -115,6 +116,20 @@ pub struct LineFields {
     pub doc_path: Option<Field>,
 }
 
+impl LineFields {
+    /// The columns the engine still finds by a fixed name (the semantic
+    /// columns and a user index's stored text and path: usage that leaves
+    /// the engine with the semantic resolver and the user-docs registry).
+    fn read_optional(&mut self, schema: &Schema) {
+        self.chunk_key = schema.get_field("chunk_key").ok();
+        self.line_hash = schema.get_field("line_hash").ok();
+        self.text_hash = schema.get_field("text_hash").ok();
+        self.line_check = schema.get_field("line_check").ok();
+        self.doc_text = schema.get_field("doc_text").ok();
+        self.doc_path = schema.get_field("path").ok();
+    }
+}
+
 /// Line flag: no phrase continues into or out of this line (Otzaria: a
 /// heading, `<h...>`, interrupts the text).
 pub const LINE_FLAG_NO_CROSS: u64 = 1;
@@ -133,57 +148,69 @@ pub const LINE_FLAG_LONG_WORD: u64 = 8;
 /// The `marked` field's one term.
 pub const MARKED_LINE: u64 = 1;
 
-const OPTIONS_FILE: &str = "engine_options.json";
+/// The line index's field handles, from the roles of the host's schema.
+/// The key, sort, group and text roles are required; the others turn their
+/// capability on (marked: vocalized search; first / last word and flags:
+/// cross-line phrases; scope: same-section search).
+fn line_fields(spec: &SchemaSpec, schema: &Schema) -> Result<LineFields> {
+    let resolved = crate::schema::ResolvedSchema::new(spec.clone(), schema)?;
+    let need = |role: Role| {
+        resolved
+            .role(role)
+            .ok_or_else(|| crate::Error::Unsupported(format!("a line index's schema needs a field with the role {role:?}")))
+    };
+    // cross-line phrases read the three together: all or none
+    let trio = [Role::FirstWord, Role::LastWord, Role::Flags].map(|r| resolved.role(r).is_some());
+    if trio.contains(&true) && trio.contains(&false) {
+        return Err(crate::Error::Unsupported(
+            "a line index's schema declares the first_word, last_word and flags roles together or not at all".into(),
+        ));
+    }
+    Ok(LineFields {
+        line_id: need(Role::Key)?,
+        position: need(Role::Sort)?,
+        book_id: need(Role::Group)?,
+        text: need(Role::Text)?,
+        marked: resolved.role(Role::Marked),
+        line_first: resolved.role(Role::FirstWord),
+        line_last: resolved.role(Role::LastWord),
+        line_flags: resolved.role(Role::Flags),
+        section_id: resolved.role(Role::Scope),
+        chunk_key: None,
+        line_hash: None,
+        text_hash: None,
+        line_check: None,
+        doc_text: None,
+        doc_path: None,
+    })
+}
 
-fn line_schema(options: IndexOptions) -> (Schema, LineFields) {
-    let mut b = Schema::builder();
-    let line_id = b.add_u64_field("line_id", INDEXED | FAST);
-    let position = b.add_u64_field("position", FAST);
-    let book_id = b.add_u64_field("book_id", FAST);
-    let tokenizer = if options.keep_marks {
-        hebrew_fts::tokenizer::HEBREW_MARKED_TOKENIZER_NAME
-    } else {
-        hebrew_fts::HEBREW_TOKENIZER_NAME
+/// The build options a schema stands for: positions = the text field keeps
+/// them; keep_marks = it is tokenized by the mark-keeping tokenizer.
+fn options_of(spec: &SchemaSpec) -> Result<IndexOptions> {
+    let bad = |m: &str| crate::Error::Unsupported(format!("line index schema: {m}"));
+    let text = spec.role(Role::Text).and_then(|n| spec.field(n)).ok_or_else(|| bad("no field with the text role"))?;
+    let keep_marks = match text.tokenizer.as_deref() {
+        Some(hebrew_fts::tokenizer::HEBREW_MARKED_TOKENIZER_NAME) => true,
+        Some(hebrew_fts::HEBREW_TOKENIZER_NAME) => false,
+        _ => return Err(bad("the text field must use the engine's word tokenizer (plain or mark-keeping)")),
     };
-    let record = if options.positions {
-        IndexRecordOption::WithFreqsAndPositions
-    } else {
-        IndexRecordOption::Basic
-    };
-    let indexing = TextFieldIndexing::default()
-        .set_tokenizer(tokenizer)
-        .set_index_option(record);
-    let text = b.add_text_field("text", TextOptions::default().set_indexing_options(indexing));
-    let marked = options.keep_marks.then(|| b.add_u64_field("marked", INDEXED));
-    // after `text`: the older fields keep their ids in an older index
-    let line_first = b.add_u64_field("line_first", FAST);
-    let line_last = b.add_u64_field("line_last", FAST);
-    let line_flags = b.add_u64_field("line_flags", FAST);
-    let section_id = b.add_u64_field("section_id", FAST);
-    let chunk_key = b.add_u64_field("chunk_key", FAST);
-    let line_hash = b.add_u64_field("line_hash", FAST);
-    let text_hash = b.add_u64_field("text_hash", FAST);
-    let line_check = b.add_u64_field("line_check", FAST);
-    (
-        b.build(),
-        LineFields {
-            line_id,
-            position,
-            book_id,
-            text,
-            marked,
-            line_first: Some(line_first),
-            line_last: Some(line_last),
-            line_flags: Some(line_flags),
-            section_id: Some(section_id),
-            chunk_key: Some(chunk_key),
-            line_hash: Some(line_hash),
-            text_hash: Some(text_hash),
-            line_check: Some(line_check),
-            doc_text: None,
-            doc_path: None,
-        },
-    )
+    Ok(IndexOptions { positions: text.positions, keep_marks })
+}
+
+/// A fast u64 column of `segment`, by field handle (the engine holds no
+/// field names: the host's schema names them).
+pub(crate) fn fast_u64(segment: &tantivy::SegmentReader, field: Field) -> tantivy::Result<tantivy::columnar::Column<u64>> {
+    segment.fast_fields().u64(segment.schema().get_field_name(field))
+}
+
+/// [`fast_u64`] of an optional field: a schema error when the index has no
+/// such field (what reading a missing column gives).
+pub(crate) fn fast_u64_opt(segment: &tantivy::SegmentReader, field: Option<Field>) -> tantivy::Result<tantivy::columnar::Column<u64>> {
+    match field {
+        Some(field) => fast_u64(segment, field),
+        None => Err(tantivy::TantivyError::SchemaError("the index has no such fast field".into())),
+    }
 }
 
 /// One line as the host feeds it.
@@ -278,20 +305,38 @@ impl Drop for LineIndex {
 
 impl LineIndex {
     /// Creates a fresh index in `dir`, wiping whatever it held.
-    pub fn create(dir: &Path, options: IndexOptions) -> Result<LineIndex> {
-        Self::create_with(dir, options, false)
+    /// `spec`: the host's schema (see [`line_fields`] for the roles a line
+    /// index reads). It is stored beside the index and read back on open.
+    pub fn create(dir: &Path, spec: &SchemaSpec) -> Result<LineIndex> {
+        Self::create_with(dir, spec, false)
     }
 
     /// Creates a fresh USER index in `dir` (issue #44, see
     /// [`crate::user_docs`]): the library's schema plus the stored document
     /// text. Its documents are written with [`LineWriter::put_document`] and
     /// it is searched together with a library through
-    /// [`LineIndex::attach_user_index`]. `options` must be the library's.
-    pub fn create_user(dir: &Path, options: IndexOptions) -> Result<LineIndex> {
-        Self::create_with(dir, options, true)
+    /// [`LineIndex::attach_user_index`]. `spec` must be the library's.
+    pub fn create_user(dir: &Path, spec: &SchemaSpec) -> Result<LineIndex> {
+        Self::create_with(dir, spec, true)
     }
 
-    fn create_with(dir: &Path, options: IndexOptions, user: bool) -> Result<LineIndex> {
+    /// Tests, examples and benchmarks: an index on the engine's sample schema.
+    #[doc(hidden)]
+    pub fn create_sample(dir: &Path, options: IndexOptions) -> Result<LineIndex> {
+        Self::create(dir, &crate::schema::sample_line_spec(options.positions, options.keep_marks))
+    }
+
+    /// Tests: a user index on the engine's sample schema.
+    #[doc(hidden)]
+    pub fn create_user_sample(dir: &Path, options: IndexOptions) -> Result<LineIndex> {
+        Self::create_user(dir, &crate::schema::sample_line_spec(options.positions, options.keep_marks))
+    }
+
+    fn create_with(dir: &Path, spec: &SchemaSpec, user: bool) -> Result<LineIndex> {
+        // every check before the directory is wiped
+        let options = options_of(spec)?;
+        let (schema, settings) = spec.build()?;
+        let mut fields = line_fields(spec, &schema)?;
         if dir.exists() {
             for entry in fs::read_dir(dir)? {
                 let path = entry?.path();
@@ -304,7 +349,6 @@ impl LineIndex {
         } else {
             fs::create_dir_all(dir)?;
         }
-        let (schema, mut fields) = line_schema(options);
         let schema = if user {
             let mut b = tantivy::schema::SchemaBuilder::new();
             for (_, entry) in schema.fields() {
@@ -316,18 +360,14 @@ impl LineIndex {
         } else {
             schema
         };
-        // Doc order = catalog order: every segment is sorted by `position`
-        // when it is written and the merge keeps that order, so the merged
-        // single segment needs no sort at search time (see
+        // Doc order = catalog order: every segment is sorted by the sort
+        // role's field when it is written and the merge keeps that order, so
+        // the merged single segment needs no sort at search time (see
         // [`LineIndex::catalog_ordered`]). Recorded in meta.json's settings.
-        let sort_by_field = Some(IndexSortByField { field: "position".to_string(), order: Order::Asc });
-        let settings = IndexSettings { sort_by_field, ..Default::default() };
+        fields.read_optional(&schema);
         let index = Index::create(crate::build_memory::open(dir)?, schema, settings)?;
         hebrew_fts::register_hebrew_tokenizer(index.tokenizers());
-        fs::write(
-            dir.join(OPTIONS_FILE),
-            serde_json::to_string(&options).map_err(|e| crate::Error::Unsupported(e.to_string()))?,
-        )?;
+        spec.save(dir)?;
         Self::wrap(index, fields, options, dir)
     }
 
@@ -369,27 +409,33 @@ impl LineIndex {
 
     /// Opens an existing index.
     pub fn open(dir: &Path) -> Result<LineIndex> {
-        let options = read_options(dir)?;
+        let spec = SchemaSpec::load(dir)?.ok_or_else(|| {
+            crate::Error::Unsupported("the index has no schema spec (built by an older engine): rebuild it".into())
+        })?;
+        let options = options_of(&spec)?;
         let index = Index::open(crate::build_memory::open(dir)?)?;
         // a sidecar build stopped mid-way (the process ended) left its temp file
         crate::fm_sidecar::remove_leftover_temps(dir);
         hebrew_fts::register_hebrew_tokenizer(index.tokenizers());
-        check_schema(&index.schema(), options)?;
-        let (_, mut fields) = line_schema(options);
-        // a marks index built before the line flag has no `marked` field
-        fields.marked = index.schema().get_field("marked").ok();
-        // an index built before the per-line fields has none of them
         let schema = index.schema();
-        fields.line_first = schema.get_field("line_first").ok();
-        fields.line_last = schema.get_field("line_last").ok();
-        fields.line_flags = schema.get_field("line_flags").ok();
-        fields.section_id = schema.get_field("section_id").ok();
-        fields.chunk_key = schema.get_field("chunk_key").ok();
-        fields.line_hash = schema.get_field("line_hash").ok();
-        fields.text_hash = schema.get_field("text_hash").ok();
-        fields.line_check = schema.get_field("line_check").ok();
-        fields.doc_text = schema.get_field("doc_text").ok();
-        fields.doc_path = schema.get_field("path").ok();
+        let mut fields = line_fields(&spec, &schema)?;
+        // the stored spec must be the one the index was built from
+        let (expected, settings) = spec.build()?;
+        let same_sort = match (&settings.sort_by_field, &index.settings().sort_by_field) {
+            (Some(a), Some(b)) => a.field == b.field && a.order == b.order,
+            (None, None) => true,
+            _ => false,
+        };
+        for (_, entry) in expected.fields() {
+            let actual = schema.get_field(entry.name()).map(|f| schema.get_field_entry(f));
+            if !same_sort || actual.ok() != Some(entry) {
+                return Err(crate::Error::Unsupported(format!(
+                    "the index does not match its schema spec (field '{}' or the sort key): rebuild it",
+                    entry.name()
+                )));
+            }
+        }
+        fields.read_optional(&schema);
         if fields.doc_text.is_some() && fields.doc_path.is_none() {
             return Err(crate::Error::Unsupported("the user index has no path field (built by an older engine): rebuild it".into()));
         }
@@ -674,7 +720,7 @@ impl LineIndex {
     /// setting) are never catalog-ordered.
     pub fn catalog_ordered(&self, searcher: &Searcher) -> bool {
         let sorted = self.index.settings().sort_by_field.as_ref().is_some_and(|s| {
-            s.field == "position" && s.order == Order::Asc
+            s.field == self.index.schema().get_field_name(self.fields.position) && s.order == Order::Asc
         });
         sorted && searcher.segment_readers().len() == 1
     }
@@ -689,11 +735,11 @@ impl LineIndex {
             .settings()
             .sort_by_field
             .as_ref()
-            .is_some_and(|s| s.field == "position" && s.order == Order::Asc);
+            .is_some_and(|s| s.field == self.index.schema().get_field_name(self.fields.position) && s.order == Order::Asc);
         if !sorted {
             return Ok(0);
         }
-        let column = segment.fast_fields().u64("position")?;
+        let column = fast_u64(segment, self.fields.position)?;
         let (mut lo, mut hi) = (0u32, segment.max_doc());
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
@@ -1072,7 +1118,7 @@ fn committed_section_before(searcher: &Searcher, f: LineFields, book: u64, posit
     let mut best: Option<(u64, u64)> = None;
     for segment in searcher.segment_readers() {
         let ff = segment.fast_fields();
-        let (books, positions) = (ff.u64("book_id")?, ff.u64("position")?);
+        let (books, positions) = (fast_u64(segment, f.book_id)?, fast_u64(segment, f.position)?);
         let Some(sections) = ff.column_opt::<u64>(&name)? else { continue };
         for doc in 0..segment.max_doc() {
             if books.first(doc) != Some(book) || segment.is_deleted(doc) {
@@ -1667,7 +1713,7 @@ impl LineWriter {
                 Some(r) => *r,
                 None => {
                     let reader = tantivy::SegmentReader::open(&segment)?;
-                    let col = reader.fast_fields().u64("position")?;
+                    let col = fast_u64(&reader, self.fields.position)?;
                     let r = (col.min_value(), col.max_value(), reader.num_docs());
                     fb.ranges.insert(id, r);
                     r
@@ -1820,9 +1866,10 @@ impl LineWriter {
                 break 0;
             }
             let order = book_order.clone();
+            let (schema, fields) = (self.writer.index().schema(), self.fields);
             let failed = plan_error.clone();
             let plan: tantivy::indexer::ReorderPlanFn = Box::new(move |readers| {
-                crate::resort::plan(readers, &order).map_err(|e| {
+                crate::resort::plan(readers, &schema, fields, &order).map_err(|e| {
                     *failed.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.to_string());
                     tantivy::TantivyError::InvalidArgument(e.to_string())
                 })
@@ -1932,7 +1979,7 @@ impl LineWriter {
             std::time::Instant::now()
         });
         if merge_started.is_some() {
-            Self::report_segments(self.writer.index(), &self.dir, "before the final merge");
+            Self::report_segments(self.writer.index(), self.fields.position, &self.dir, "before the final merge");
         }
         // a full build: the merges it started as it went land first
         if let Some(fb) = self.full_build.as_mut() {
@@ -1948,7 +1995,7 @@ impl LineWriter {
                         waited.elapsed().as_secs_f64() * 1e3
                     );
                 }
-                Self::report_segments(self.writer.index(), &self.dir, "into the final merge");
+                Self::report_segments(self.writer.index(), self.fields.position, &self.dir, "into the final merge");
             }
         }
         let mut attempt = 0;
@@ -1981,14 +2028,14 @@ impl LineWriter {
         waited?;
         if let Some(started) = merge_started {
             eprintln!("engine timing: final merge (wait included) {:.0} ms", started.elapsed().as_secs_f64() * 1e3);
-            Self::report_segments(&index, &self.dir, "after the final merge");
+            Self::report_segments(&index, self.fields.position, &self.dir, "after the final merge");
         }
         Ok(())
     }
 
     /// `SEFORIM_ENGINE_TIMING`: the committed segments (count, docs, deleted
     /// docs, the largest ones) and the index files by kind.
-    fn report_segments(index: &Index, dir: &Path, when: &str) {
+    fn report_segments(index: &Index, position: Field, dir: &Path, when: &str) {
         let Ok(metas) = index.searchable_segment_metas() else { return };
         let docs: u64 = metas.iter().map(|m| u64::from(m.max_doc())).sum();
         let deleted: u64 = metas.iter().map(|m| u64::from(m.num_deleted_docs())).sum();
@@ -2010,7 +2057,7 @@ impl LineWriter {
             .iter()
             .filter_map(|segment| {
                 let reader = tantivy::SegmentReader::open(segment).ok()?;
-                let col = reader.fast_fields().u64("position").ok()?;
+                let col = fast_u64(&reader, position).ok()?;
                 Some((col.min_value(), col.max_value()))
             })
             .collect();
@@ -2038,19 +2085,6 @@ impl tantivy::merge_policy::MergePolicy for MergeEverything {
     }
 }
 
-/// The build options recorded next to the index. Strict: a missing or
-/// unreadable file, malformed JSON, a missing or unknown key is an error,
-/// never the defaults (an index opened with the wrong options would search
-/// with the wrong tokenizer or rules).
-fn read_options(dir: &Path) -> Result<IndexOptions> {
-    let path = dir.join(OPTIONS_FILE);
-    let text = fs::read_to_string(&path).map_err(|e| {
-        crate::Error::Unsupported(format!("cannot read the index options {}: {e}", path.display()))
-    })?;
-    serde_json::from_str(&text)
-        .map_err(|e| crate::Error::Unsupported(format!("malformed index options {}: {e}", path.display())))
-}
-
 /// The user index a call reads: the index itself or its attached one.
 enum DocsHolder<'a> {
     Own(&'a LineIndex),
@@ -2064,33 +2098,6 @@ impl DocsHolder<'_> {
             DocsHolder::Attached(ix) => ix,
         }
     }
-}
-
-/// The index's schema must be the one its recorded options build: same
-/// `text` tokenizer and record option, and every field the options imply.
-fn check_schema(schema: &Schema, options: IndexOptions) -> Result<()> {
-    let bad = |what: String| Err(crate::Error::Unsupported(format!("index schema does not match its options {options:?}: {what}")));
-    let Ok(text) = schema.get_field("text") else { return bad("no text field".into()) };
-    let tantivy::schema::FieldType::Str(text_options) = schema.get_field_entry(text).field_type() else {
-        return bad("text is not a text field".into());
-    };
-    let Some(indexing) = text_options.get_indexing_options() else { return bad("text is not indexed".into()) };
-    let (expected, _) = line_schema(options);
-    let want = expected.get_field_entry(expected.get_field("text").expect("text")).field_type();
-    let tantivy::schema::FieldType::Str(want) = want else { unreachable!() };
-    let want = want.get_indexing_options().expect("indexed");
-    if indexing.tokenizer() != want.tokenizer() {
-        return bad(format!("tokenizer {}", indexing.tokenizer()));
-    }
-    if indexing.index_option() != want.index_option() {
-        return bad(format!("record option {:?}", indexing.index_option()));
-    }
-    for name in ["line_id", "position", "book_id"] {
-        if schema.get_field(name).is_err() {
-            return bad(format!("no {name} field"));
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -2126,7 +2133,7 @@ mod tests {
         shared::<LineIndex>();
         movable::<LineWriter>();
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let other = LineIndex::open(dir.path()).unwrap();
         let first = index.writer(50_000_000, 1).unwrap();
         for second in [index.writer(50_000_000, 1), other.writer(50_000_000, 1)] {
@@ -2155,7 +2162,7 @@ mod tests {
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
             let options = IndexOptions { positions, ..IndexOptions::default() };
-            let index = LineIndex::create(dir.path(), options).unwrap();
+            let index = LineIndex::create_sample(dir.path(), options).unwrap();
             assert_eq!(hits(&index, "alpha"), 0, "positions={positions}");
             let o = crate::SearchOptions { query: "alpha".into(), ..Default::default() };
             let mut streamed = index.search_options_streaming(&o, None).unwrap();
@@ -2168,7 +2175,7 @@ mod tests {
     #[test]
     fn shared_reader_reloads_after_our_writes() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         w.add(&doc(1, "alpha beta")).unwrap();
         w.commit(None).unwrap();
@@ -2231,7 +2238,7 @@ mod tests {
     #[test]
     fn merge_deletes_the_old_segment_files() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let text: String = (0..400).map(|i| format!("word{i} alpha{} ", i % 37)).collect();
         // one merged segment with its sidecar, mapped by a search
         let mut w = index.writer(50_000_000, 1).unwrap();
@@ -2291,7 +2298,7 @@ mod tests {
     fn failed_reload_after_commit_is_retried() {
         use std::sync::atomic::Ordering;
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         w.add(&doc(1, "alpha")).unwrap();
         w.commit(None).unwrap();
@@ -2317,7 +2324,7 @@ mod tests {
     #[test]
     fn reload_sees_another_handles_commit() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let other = LineIndex::open(dir.path()).unwrap();
         let mut w = other.writer(50_000_000, 1).unwrap();
         w.add(&doc(1, "alpha")).unwrap();
@@ -2334,7 +2341,7 @@ mod tests {
     #[test]
     fn merge_all_commits_pending_changes() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         w.add(&doc(1, "alpha beta")).unwrap();
         w.add(&doc(2, "gamma")).unwrap();
@@ -2355,7 +2362,7 @@ mod tests {
     fn auto_writer_follows_the_load() {
         use crate::resources::{Load, MIN_BUDGET_PER_THREAD};
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer_auto().unwrap();
         assert!(w.num_threads() >= 1);
         w.simulate_load(Some(Load::Idle));
@@ -2375,7 +2382,7 @@ mod tests {
     #[test]
     fn full_build_merges_disjoint_segments_as_it_goes() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer_auto().unwrap();
         assert_eq!(w.num_threads(), 1);
         for batch in 0..9u64 {
@@ -2396,7 +2403,7 @@ mod tests {
     #[test]
     fn refresh_makes_lines_searchable_before_the_first_commit() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let other = LineIndex::open(dir.path()).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         // nothing queued: a refresh is a no-op view of the (empty) commit
@@ -2436,7 +2443,7 @@ mod tests {
     #[test]
     fn refresh_ends_when_the_writer_is_dropped_or_rolled_back() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         w.add(&doc(1, "alpha")).unwrap();
         w.commit(Some("p1")).unwrap();
@@ -2472,7 +2479,7 @@ mod tests {
     #[test]
     fn refresh_shows_a_book_update_as_the_commit_will() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         w.add(&doc(1, "alpha old")).unwrap();
         w.add(&doc(2, "beta old")).unwrap();
@@ -2506,7 +2513,7 @@ mod tests {
     #[test]
     fn refresh_during_a_full_build_shows_every_line_fed() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer_auto().unwrap();
         for batch in 0..12u64 {
             for i in 0..3u64 {
@@ -2541,7 +2548,7 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::Arc;
         let dir = tempfile::tempdir().unwrap();
-        let index = Arc::new(LineIndex::create(dir.path(), IndexOptions::default()).unwrap());
+        let index = Arc::new(LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap());
         let stop = Arc::new(AtomicBool::new(false));
         // a failing assert below must stop the search threads, not hang the test
         struct StopOnDrop(Arc<AtomicBool>);
@@ -2592,7 +2599,7 @@ mod tests {
     #[test]
     fn refresh_gives_a_new_order_stamp() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         w.add(&doc(1, "alpha")).unwrap();
         w.commit(None).unwrap();
@@ -2618,7 +2625,7 @@ mod tests {
     #[test]
     fn refresh_is_refused_on_a_user_index() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create_user(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_user_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         assert!(matches!(w.refresh(), Err(crate::Error::Unsupported(_))));
         w.commit(None).unwrap();

@@ -116,6 +116,8 @@ pub(crate) struct CrossInput<'a> {
 pub(crate) struct CrossIndex {
     pub text: tantivy::schema::Field,
     pub line_id: tantivy::schema::Field,
+    /// Every field handle of the index (placement and scope columns).
+    pub fields: crate::index::LineFields,
     pub first: tantivy::schema::Field,
     pub last: tantivy::schema::Field,
     pub flags: tantivy::schema::Field,
@@ -162,6 +164,7 @@ impl CrossIndex {
         Ok(CrossIndex {
             text: index.fields.text,
             line_id: index.fields.line_id,
+            fields: index.fields,
             first,
             last,
             flags,
@@ -332,16 +335,16 @@ impl CrossColumns {
         let mut max_position = 0u64;
         for segment in segments {
             let ff = segment.fast_fields();
-            let position = ff.u64("position")?;
+            let position = crate::index::fast_u64(segment, ix.fields.position)?;
             max_position = max_position.max(position.max_value());
             columns.push(LineColumns {
                 position,
-                line_id: ff.u64("line_id")?,
-                book_id: ff.u64("book_id")?,
+                line_id: crate::index::fast_u64(segment, ix.fields.line_id)?,
+                book_id: crate::index::fast_u64(segment, ix.fields.book_id)?,
                 first: ff.u64(&first_name)?,
                 last: ff.u64(&last_name)?,
                 flags: ff.u64(&flags_name)?,
-                sections: if sections { Some(SectionColumns::open(segment)?) } else { None },
+                sections: if sections { Some(SectionColumns::open(segment, ix.fields.section_id)?) } else { None },
             });
         }
         Ok(CrossColumns { columns, max_position })

@@ -15,7 +15,46 @@ class IndexOptions {
   /// default results equal the mark-stripped index's.
   final bool keepMarks;
 
-  Map<String, Object?> toJson() => {'positions': positions, 'keep_marks': keepMarks};
+  /// The line index's schema: the engine holds no field names, so this
+  /// package declares them (the line profile) and tells the engine which
+  /// field plays which role. The field order is part of the index format.
+  Map<String, Object?> toJson() {
+    Map<String, Object?> number(String name, {bool indexed = false, bool fast = true}) =>
+        {'name': name, 'type': 'u64', 'indexed': indexed, 'fast': fast};
+    return {
+      'schema': {
+        'fields': [
+          number('line_id', indexed: true),
+          number('position'),
+          number('book_id'),
+          {
+            'name': 'text',
+            'type': 'text',
+            'indexed': true,
+            'positions': positions,
+            'tokenizer': keepMarks ? 'hebrew_marked' : 'hebrew',
+          },
+          if (keepMarks) number('marked', indexed: true, fast: false),
+          for (final name in const [
+            'line_first', 'line_last', 'line_flags', 'section_id',
+            'chunk_key', 'line_hash', 'text_hash', 'line_check',
+          ])
+            number(name),
+        ],
+        'roles': {
+          'key': 'line_id',
+          'sort': 'position',
+          'group': 'book_id',
+          'text': 'text',
+          'first_word': 'line_first',
+          'last_word': 'line_last',
+          'flags': 'line_flags',
+          'scope': 'section_id',
+          if (keepMarks) 'marked': 'marked',
+        },
+      },
+    };
+  }
 }
 
 /// The state of an open index.

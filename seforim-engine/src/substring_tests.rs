@@ -28,7 +28,7 @@ fn corpus() -> Vec<LineDoc> {
 
 fn index(positions: bool, merged: bool, lines: &[LineDoc]) -> (tempfile::TempDir, LineIndex) {
     let dir = tempfile::tempdir().unwrap();
-    let index = LineIndex::create(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+    let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
     let mut w = index.writer(60_000_000, 1).unwrap();
     for l in lines {
         w.add(l).unwrap();

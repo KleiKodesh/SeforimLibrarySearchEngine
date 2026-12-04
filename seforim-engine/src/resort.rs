@@ -61,12 +61,17 @@ pub type ResortProgressFn = std::sync::Arc<dyn Fn(ResortStage, u64, u64) + Send 
 /// a few entries per book; the new positions are computed per line while
 /// tantivy writes them (`fast_field_values`), never held at once. So the
 /// re-sort needs no more memory than a plain merge.
-pub(crate) fn plan(readers: &[SegmentReader], book_order: &[u64]) -> Result<ReorderPlan> {
+pub(crate) fn plan(
+    readers: &[SegmentReader],
+    schema: &tantivy::schema::Schema,
+    fields: crate::index::LineFields,
+    book_order: &[u64],
+) -> Result<ReorderPlan> {
     let mut books_col = Vec::with_capacity(readers.len());
     let mut positions_col = Vec::with_capacity(readers.len());
     for reader in readers {
-        books_col.push(reader.fast_fields().u64("book_id")?);
-        positions_col.push(reader.fast_fields().u64("position")?);
+        books_col.push(crate::index::fast_u64(reader, fields.book_id)?);
+        positions_col.push(crate::index::fast_u64(reader, fields.position)?);
     }
     let value = |col: &[tantivy::columnar::Column<u64>], addr: DocAddress| {
         col[addr.segment_ord as usize].first(addr.doc_id)
@@ -143,7 +148,7 @@ pub(crate) fn plan(readers: &[SegmentReader], book_order: &[u64]) -> Result<Reor
         let (b, p) = (books_col[seg].first(addr.doc_id).unwrap_or(0), positions_col[seg].first(addr.doc_id).unwrap_or(0));
         (p as i64 + shift.get(&b).copied().unwrap_or(0)) as u64
     });
-    Ok(ReorderPlan { new_to_old, fast_field_values: vec![("position".to_string(), new_position)] })
+    Ok(ReorderPlan { new_to_old, fast_field_values: vec![(schema.get_field_name(fields.position).to_string(), new_position)] })
 }
 
 /// A book of the plan.
@@ -173,7 +178,7 @@ mod tests {
     /// positions), in two commits (two segments); line 7 deleted.
     fn index(dir: &std::path::Path, positions: bool) -> LineIndex {
         let options = IndexOptions { positions, ..IndexOptions::default() };
-        let index = LineIndex::create(dir, options).unwrap();
+        let index = LineIndex::create_sample(dir, options).unwrap();
         let mut w = index.writer(60_000_000, 1).unwrap();
         for p in 0..200u64 {
             let text = if p % 3 == 0 { "alpha beta" } else { "gamma alpha" };

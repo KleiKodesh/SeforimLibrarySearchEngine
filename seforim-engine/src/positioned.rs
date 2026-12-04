@@ -402,7 +402,7 @@ mod tests {
     fn check(options: IndexOptions, seed: u64) {
         let dir = tempfile::tempdir().unwrap();
         let lines = corpus(seed, 400);
-        let index = LineIndex::create(dir.path(), options).unwrap();
+        let index = LineIndex::create_sample(dir.path(), options).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         for l in &lines {
             w.add(l).unwrap();
@@ -479,7 +479,7 @@ mod tests {
             let text_of = |id: u64| lines[(id - 1000) as usize].text.as_str();
             let build = |positions: bool| {
                 let dir = tempfile::tempdir().unwrap();
-                let index = LineIndex::create(dir.path(), IndexOptions { positions, keep_marks }).unwrap();
+                let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks }).unwrap();
                 let mut w = index.writer(50_000_000, 1).unwrap();
                 for l in &lines {
                     w.add(l).unwrap();
@@ -542,7 +542,7 @@ mod tests {
         let text_of = |id: u64| lines[(id - 1000) as usize].text.as_str();
         let build = |positions: bool| {
             let dir = tempfile::tempdir().unwrap();
-            let index = LineIndex::create(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+            let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
             let mut w = index.writer(50_000_000, 1).unwrap();
             for l in &lines {
                 w.add(l).unwrap();
@@ -592,7 +592,7 @@ mod tests {
             let lines = corpus(seed, 400);
             let text_of = |id: u64| lines[(id - 1000) as usize].text.as_str();
             let dir = tempfile::tempdir().unwrap();
-            let index = LineIndex::create(dir.path(), IndexOptions { positions: true, keep_marks }).unwrap();
+            let index = LineIndex::create_sample(dir.path(), IndexOptions { positions: true, keep_marks }).unwrap();
             let mut w = index.writer(50_000_000, 1).unwrap();
             for l in &lines {
                 w.add(l).unwrap();
@@ -649,7 +649,7 @@ mod tests {
         let request: SearchRequest = serde_json::from_str(&json).unwrap();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let index = LineIndex::create(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+            let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
             let mut w = index.writer(50_000_000, 1).unwrap();
             w.add(&lines[0]).unwrap();
             w.commit(None).unwrap();
@@ -671,7 +671,7 @@ mod tests {
     fn streamed_hits_arrive_in_batches_and_cancel() {
         let lines = corpus(21, 6000);
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         for l in &lines {
             w.add(l).unwrap();
@@ -729,7 +729,7 @@ mod tests {
     fn a_text_that_is_not_the_indexed_one_falls_back() {
         let dir = tempfile::tempdir().unwrap();
         let lines = corpus(3, 100);
-        let index = LineIndex::create(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         for l in &lines {
             w.add(l).unwrap();
@@ -760,7 +760,7 @@ mod tests {
             one.iter().enumerate().map(|(i, l)| HitLines { hit: Some(i), lines: &l[..] }).collect();
         // no positions: the text path, same answers
         let dir2 = tempfile::tempdir().unwrap();
-        let flat = LineIndex::create(dir2.path(), IndexOptions { positions: false, keep_marks: false }).unwrap();
+        let flat = LineIndex::create_sample(dir2.path(), IndexOptions { positions: false, keep_marks: false }).unwrap();
         let mut w = flat.writer(50_000_000, 1).unwrap();
         for l in &lines {
             w.add(l).unwrap();

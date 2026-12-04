@@ -286,9 +286,9 @@ mod tests {
         let searcher = index.reader.searcher();
         let mut out = Vec::new();
         for segment in searcher.segment_readers() {
-            let ids = segment.fast_fields().u64("line_id").unwrap();
-            let pos = segment.fast_fields().u64("position").unwrap();
-            let books = segment.fast_fields().u64("book_id").unwrap();
+            let ids = crate::index::fast_u64(segment, index.fields.line_id).unwrap();
+            let pos = crate::index::fast_u64(segment, index.fields.position).unwrap();
+            let books = crate::index::fast_u64(segment, index.fields.book_id).unwrap();
             for doc in segment.doc_ids_alive() {
                 out.push((pos.first(doc).unwrap(), books.first(doc).unwrap(), ids.first(doc).unwrap()));
             }
@@ -299,7 +299,7 @@ mod tests {
 
     /// Three books of 3 lines each, one merged segment.
     fn three_books(dir: &std::path::Path) -> LineIndex {
-        let index = LineIndex::create(dir, IndexOptions { positions: true, keep_marks: false }).unwrap();
+        let index = LineIndex::create_sample(dir, IndexOptions { positions: true, keep_marks: false }).unwrap();
         let mut w = index.writer(30_000_000, 1).unwrap();
         let mut pos = 0;
         for book in 1..=3u64 {

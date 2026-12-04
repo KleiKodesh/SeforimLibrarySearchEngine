@@ -67,6 +67,30 @@ host-declared schema through roles (doc key, sort key, group key, scope key,
 flags, text) with a thin line profile in each host; (3) usage rules move out.
 FtsLib parity gates each step.
 
+### Step 1 (built in Rust): schema spec and documents index
+
+`seforim-engine/src/schema.rs`: `SchemaSpec`, the schema a host declares as JSON
+(`{"fields":[{"name","type","indexed","fast","stored","positions","tokenizer"}],
+"roles":{"key"|"sort"|"group"|"scope"|"flags"|"text": field}}`; types `u64`,
+`i64`, `f64`, `text`, `facet`, `bytes`). It is stored beside the index
+(`schema_spec.json`) and read back on open; the `sort` role is the index sort key.
+
+`seforim-engine/src/documents.rs`: `DocIndex` / `DocWriter` over that spec.
+- Documents are `{field: value | [values]}`. A text value is a string (the
+  field's tokenizer splits it; `raw` keeps it whole) or
+  `{"text","tokens":[{"text","position"}]}` when the host tokenizes itself.
+- Queries are a tree (`DocQuery`): `all`, `term`, `terms`, `prefix`, `wildcard`
+  (`*`, `?`, `\` escape), `regex`, `fuzzy`, `range`, `bool` (`must` / `should` /
+  `must_not`), `const`, `boost`. A text value is one dictionary term.
+- `search` returns every match (no cap) in index order with the requested
+  fast-field values (every value of a multi-valued field: numbers, whole strings,
+  bytes), the positions of requested terms in each match, and scores when asked.
+  `*` and `?` also match a newline. A fast text field takes plain strings only.
+- `document` reads a match's stored fields from the view its search ran on; `terms` lists a field's terms by
+  prefix with document counts; `delete` by query, `delete_all`, commit with a
+  payload, `merge_all`.
+Not yet over the C ABI, C# or Dart (next), and the line index does not run on it yet.
+
 ## Purpose
 
 This project has two goals: to build a new and improved search engine for

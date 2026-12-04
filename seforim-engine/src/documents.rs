@@ -1,0 +1,877 @@
+//! A generic documents index over a host-declared schema ([`crate::schema`]).
+//!
+//! The engine knows nothing about what a document is: the host declares the
+//! fields, feeds documents as field values, and searches with a query tree
+//! that names its fields. A search returns EVERY match (no cap), with the
+//! fast-field values, the positions of the terms and the scores the host
+//! asked for; all ranking is the host's.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::ops::Bound;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tantivy::postings::Postings;
+use tantivy::query::{
+    AllQuery, BooleanQuery, BoostQuery, ConstScoreQuery, EnableScoring, FuzzyTermQuery, Occur, Query, RangeQuery,
+    RegexQuery, TermQuery, TermSetQuery,
+};
+use tantivy::schema::{Facet, Field, IndexRecordOption, OwnedValue, TantivyDocument};
+use tantivy::tokenizer::{PreTokenizedString, Token};
+use tantivy::{DocAddress, DocSet, Index, IndexReader, IndexWriter, ReloadPolicy, Term, TERMINATED};
+
+use crate::schema::{FieldSpec, FieldType, ResolvedSchema, SchemaSpec};
+use crate::{Error, Result};
+
+fn bad<T>(message: impl Into<String>) -> Result<T> {
+    Err(Error::Unsupported(message.into()))
+}
+
+/// An open documents index.
+pub struct DocIndex {
+    index: Index,
+    schema: ResolvedSchema,
+    reader: IndexReader,
+    dir: PathBuf,
+}
+
+/// The tokenizers a field may name.
+fn tokenizers() -> tantivy::tokenizer::TokenizerManager {
+    let manager = tantivy::tokenizer::TokenizerManager::default();
+    hebrew_fts::register_hebrew_tokenizer(&manager);
+    manager
+}
+
+fn check_tokenizers(spec: &SchemaSpec, manager: &tantivy::tokenizer::TokenizerManager) -> Result<()> {
+    for f in &spec.fields {
+        if let Some(name) = &f.tokenizer {
+            if manager.get(name).is_none() {
+                return bad(format!("field '{}': unknown tokenizer '{name}'", f.name));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A query tree. Every leaf names its field; a text value is ONE term as it
+/// is in the dictionary (the host tokenizes its query itself).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum DocQuery {
+    All,
+    Term {
+        field: String,
+        value: Value,
+    },
+    /// Any of the values.
+    Terms {
+        field: String,
+        values: Vec<Value>,
+    },
+    Prefix {
+        field: String,
+        value: String,
+    },
+    /// `*` = any run, `?` = one character, `\` escapes the next character.
+    Wildcard {
+        field: String,
+        pattern: String,
+    },
+    /// A regular expression over a whole term.
+    Regex {
+        field: String,
+        pattern: String,
+    },
+    Fuzzy {
+        field: String,
+        value: String,
+        distance: u8,
+        /// A swap of two adjacent characters counts as one edit.
+        #[serde(default)]
+        transposition: bool,
+        /// Matches terms that START within the distance of the value.
+        #[serde(default)]
+        prefix: bool,
+    },
+    /// An inclusive range; a missing bound is open.
+    Range {
+        field: String,
+        #[serde(default)]
+        min: Option<Value>,
+        #[serde(default)]
+        max: Option<Value>,
+    },
+    Bool {
+        #[serde(default)]
+        must: Vec<DocQuery>,
+        #[serde(default)]
+        should: Vec<DocQuery>,
+        #[serde(default)]
+        must_not: Vec<DocQuery>,
+    },
+    /// Every match of `query` scores `score`.
+    Const {
+        query: Box<DocQuery>,
+        score: f32,
+    },
+    Boost {
+        query: Box<DocQuery>,
+        boost: f32,
+    },
+}
+
+/// A term whose positions a search reads for every match.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TermRef {
+    pub field: String,
+    pub value: Value,
+}
+
+/// What a search returns beside the matches themselves.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct MatchRequest {
+    /// Fast fields to read for every match.
+    #[serde(default)]
+    pub fast: Vec<String>,
+    /// Terms whose positions (or presence, on a field without positions) are
+    /// read for every match.
+    #[serde(default)]
+    pub positions: Vec<TermRef>,
+    #[serde(default)]
+    pub scores: bool,
+}
+
+/// One fast field's values, one per match.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ColumnValues {
+    /// Each match's values: u64 as is, i64 as its two's complement bits, f64
+    /// as its bits.
+    Numbers(Vec<Vec<u64>>),
+    /// Each match's values of a text field (as fed, whole).
+    Strings(Vec<Vec<String>>),
+    /// Each match's values of a bytes field.
+    Bytes(Vec<Vec<Vec<u8>>>),
+}
+
+/// Every match of a search, in index order (segment, then document: the sort
+/// key's order inside a segment).
+#[derive(Clone, Default)]
+pub struct Matches {
+    /// The view of the index the search ran on; [`Matches::document`] reads from it.
+    searcher: Option<tantivy::Searcher>,
+    /// Each match's address, for [`Matches::document`]: segment << 32 | doc.
+    pub addresses: Vec<u64>,
+    /// Per requested fast field.
+    pub columns: Vec<ColumnValues>,
+    /// Per requested term, per match: the term's positions in the document
+    /// (ascending). On a field without positions: one `0` when the document
+    /// holds the term. Empty when it does not.
+    pub positions: Vec<Vec<Vec<u32>>>,
+    /// Per match, when asked for.
+    pub scores: Vec<f32>,
+}
+
+impl DocIndex {
+    /// Creates a fresh index in `dir`, wiping whatever it held.
+    pub fn create(dir: &Path, spec: SchemaSpec) -> Result<DocIndex> {
+        let (schema, settings) = spec.build()?;
+        check_tokenizers(&spec, &tokenizers())?;
+        if dir.exists() {
+            for entry in fs::read_dir(dir)? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    fs::remove_dir_all(&path)?;
+                } else {
+                    fs::remove_file(&path)?;
+                }
+            }
+        } else {
+            fs::create_dir_all(dir)?;
+        }
+        let index = Index::create(crate::build_memory::open(dir)?, schema, settings)?;
+        spec.save(dir)?;
+        Self::wrap(index, spec, dir)
+    }
+
+    /// Opens an existing index with the schema it was created with.
+    pub fn open(dir: &Path) -> Result<DocIndex> {
+        let Some(spec) = SchemaSpec::load(dir)? else {
+            return bad("the index has no schema spec");
+        };
+        let index = Index::open(crate::build_memory::open(dir)?)?;
+        Self::wrap(index, spec, dir)
+    }
+
+    fn wrap(index: Index, spec: SchemaSpec, dir: &Path) -> Result<DocIndex> {
+        hebrew_fts::register_hebrew_tokenizer(index.tokenizers());
+        check_tokenizers(&spec, index.tokenizers())?;
+        let schema = ResolvedSchema::new(spec, &index.schema())?;
+        let reader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
+        Ok(DocIndex { index, schema, reader, dir: dir.to_path_buf() })
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn spec(&self) -> &SchemaSpec {
+        &self.schema.spec
+    }
+
+    /// Live documents in the view searches use.
+    pub fn num_docs(&self) -> u64 {
+        self.reader.searcher().num_docs()
+    }
+
+    /// Shows the latest commit to the searches that start after it.
+    pub fn reload(&self) -> Result<()> {
+        Ok(self.reader.reload()?)
+    }
+
+    /// The payload of the latest commit.
+    pub fn committed_payload(&self) -> Result<Option<String>> {
+        Ok(self.index.load_metas()?.payload)
+    }
+
+    pub fn writer(&self, heap_bytes: usize, num_threads: usize) -> Result<DocWriter<'_>> {
+        let writer = if num_threads == 0 {
+            self.index.writer(heap_bytes)?
+        } else {
+            self.index.writer_with_num_threads(num_threads, heap_bytes)?
+        };
+        Ok(DocWriter { index: self, writer })
+    }
+
+    fn term(&self, field: Field, spec: &FieldSpec, value: &Value) -> Result<Term> {
+        let wrong = || Error::Unsupported(format!("field '{}': the value {value} does not fit its type", spec.name));
+        Ok(match spec.field_type {
+            FieldType::U64 => Term::from_field_u64(field, value.as_u64().ok_or_else(wrong)?),
+            FieldType::I64 => Term::from_field_i64(field, value.as_i64().ok_or_else(wrong)?),
+            FieldType::F64 => Term::from_field_f64(field, value.as_f64().ok_or_else(wrong)?),
+            FieldType::Text => Term::from_field_text(field, value.as_str().ok_or_else(wrong)?),
+            FieldType::Facet => {
+                Term::from_facet(field, &Facet::from_text(value.as_str().ok_or_else(wrong)?).map_err(|_| wrong())?)
+            }
+            FieldType::Bytes => {
+                let bytes = crate::base64::decode(value.as_str().ok_or_else(wrong)?).map_err(|_| wrong())?;
+                Term::from_field_bytes(field, &bytes)
+            }
+        })
+    }
+
+    fn searchable(&self, name: &str) -> Result<(Field, &FieldSpec)> {
+        let (field, spec) = self.schema.field(name)?;
+        if !spec.indexed && spec.field_type != FieldType::Facet {
+            return bad(format!("field '{name}' is not indexed"));
+        }
+        Ok((field, spec))
+    }
+
+    fn text(&self, name: &str) -> Result<Field> {
+        let (field, spec) = self.searchable(name)?;
+        if spec.field_type != FieldType::Text {
+            return bad(format!("field '{name}' is not a text field"));
+        }
+        Ok(field)
+    }
+
+    /// The tantivy query a tree stands for.
+    pub fn build_query(&self, query: &DocQuery) -> Result<Box<dyn Query>> {
+        Ok(match query {
+            DocQuery::All => Box::new(AllQuery),
+            DocQuery::Term { field, value } => {
+                let (f, spec) = self.searchable(field)?;
+                Box::new(TermQuery::new(self.term(f, spec, value)?, IndexRecordOption::WithFreqs))
+            }
+            DocQuery::Terms { field, values } => {
+                let (f, spec) = self.searchable(field)?;
+                let terms = values.iter().map(|v| self.term(f, spec, v)).collect::<Result<Vec<_>>>()?;
+                Box::new(TermSetQuery::new(terms))
+            }
+            DocQuery::Prefix { field, value } => {
+                Box::new(RegexQuery::from_pattern(&format!("(?s){}.*", regex_literal(value)), self.text(field)?)?)
+            }
+            DocQuery::Wildcard { field, pattern } => {
+                Box::new(RegexQuery::from_pattern(&wildcard_regex(pattern), self.text(field)?)?)
+            }
+            DocQuery::Regex { field, pattern } => Box::new(RegexQuery::from_pattern(pattern, self.text(field)?)?),
+            DocQuery::Fuzzy { field, value, distance, transposition, prefix } => {
+                let term = Term::from_field_text(self.text(field)?, value);
+                if *distance > 2 {
+                    return bad("a fuzzy distance is at most 2");
+                }
+                Box::new(if *prefix {
+                    FuzzyTermQuery::new_prefix(term, *distance, *transposition)
+                } else {
+                    FuzzyTermQuery::new(term, *distance, *transposition)
+                })
+            }
+            DocQuery::Range { field, min, max } => {
+                let (f, spec) = self.schema.field(field)?;
+                if !spec.indexed && !spec.fast {
+                    return bad(format!("field '{field}' is neither indexed nor fast"));
+                }
+                if min.is_none() && max.is_none() {
+                    return bad("a range needs at least one bound");
+                }
+                let bound = |v: &Option<Value>| -> Result<Bound<Term>> {
+                    Ok(match v {
+                        Some(v) => Bound::Included(self.term(f, spec, v)?),
+                        None => Bound::Unbounded,
+                    })
+                };
+                Box::new(RangeQuery::new(bound(min)?, bound(max)?))
+            }
+            DocQuery::Bool { must, should, must_not } => {
+                let mut clauses = Vec::with_capacity(must.len() + should.len() + must_not.len());
+                for (occur, list) in [(Occur::Must, must), (Occur::Should, should), (Occur::MustNot, must_not)] {
+                    for q in list {
+                        clauses.push((occur, self.build_query(q)?));
+                    }
+                }
+                if must.is_empty() && should.is_empty() && !must_not.is_empty() {
+                    // only exclusions: everything but them
+                    clauses.push((Occur::Must, Box::new(AllQuery)));
+                }
+                Box::new(BooleanQuery::new(clauses))
+            }
+            DocQuery::Const { query, score } => Box::new(ConstScoreQuery::new(self.build_query(query)?, *score)),
+            DocQuery::Boost { query, boost } => Box::new(BoostQuery::new(self.build_query(query)?, *boost)),
+        })
+    }
+
+    /// Every match of `query`, with what `request` asks for.
+    pub fn search(&self, query: &DocQuery, request: &MatchRequest) -> Result<Matches> {
+        let query = self.build_query(query)?;
+        let searcher = self.reader.searcher();
+        let scoring = if request.scores {
+            EnableScoring::enabled_from_searcher(&searcher)
+        } else {
+            EnableScoring::disabled_from_searcher(&searcher)
+        };
+        let weight = query.weight(scoring)?;
+        let fast = request.fast.iter().map(|name| self.schema.field(name).map(|(_, s)| s)).collect::<Result<Vec<_>>>()?;
+        for f in &fast {
+            if !f.fast {
+                return bad(format!("field '{}' is not a fast field", f.name));
+            }
+        }
+        let terms = request
+            .positions
+            .iter()
+            .map(|t| {
+                let (field, spec) = self.searchable(&t.field)?;
+                Ok((self.term(field, spec, &t.value)?, spec.positions))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let mut out = Matches {
+            columns: fast
+                .iter()
+                .map(|f| match f.field_type {
+                    FieldType::Text => ColumnValues::Strings(Vec::new()),
+                    FieldType::Bytes => ColumnValues::Bytes(Vec::new()),
+                    _ => ColumnValues::Numbers(Vec::new()),
+                })
+                .collect(),
+            positions: vec![Vec::new(); terms.len()],
+            searcher: Some(searcher.clone()),
+            ..Default::default()
+        };
+        for (ord, segment) in searcher.segment_readers().iter().enumerate() {
+            let mut docs = Vec::new();
+            let mut scorer = weight.scorer(segment, 1.0)?;
+            let alive = segment.alive_bitset();
+            let mut doc = scorer.doc();
+            while doc != TERMINATED {
+                if alive.is_none_or(|a| a.is_alive(doc)) {
+                    docs.push(doc);
+                    if request.scores {
+                        out.scores.push(scorer.score());
+                    }
+                }
+                doc = scorer.advance();
+            }
+            out.addresses.extend(docs.iter().map(|&d| (ord as u64) << 32 | d as u64));
+            let columns = segment.fast_fields();
+            for (f, column) in fast.iter().zip(out.columns.iter_mut()) {
+                match column {
+                    ColumnValues::Numbers(values) => match f.field_type {
+                        FieldType::I64 => {
+                            let col = columns.i64(&f.name)?;
+                            values.extend(docs.iter().map(|&d| col.values_for_doc(d).map(|v| v as u64).collect::<Vec<_>>()));
+                        }
+                        FieldType::F64 => {
+                            let col = columns.f64(&f.name)?;
+                            values.extend(docs.iter().map(|&d| col.values_for_doc(d).map(f64::to_bits).collect::<Vec<_>>()));
+                        }
+                        _ => {
+                            let col = columns.u64(&f.name)?;
+                            values.extend(docs.iter().map(|&d| col.values_for_doc(d).collect::<Vec<_>>()));
+                        }
+                    },
+                    ColumnValues::Strings(values) => {
+                        let col = columns.str(&f.name)?;
+                        for &d in &docs {
+                            let mut all = Vec::new();
+                            if let Some(col) = &col {
+                                for term_ord in col.term_ords(d) {
+                                    let mut s = String::new();
+                                    col.ord_to_str(term_ord, &mut s)?;
+                                    all.push(s);
+                                }
+                            }
+                            values.push(all);
+                        }
+                    }
+                    ColumnValues::Bytes(values) => {
+                        let col = columns.bytes(&f.name)?;
+                        for &d in &docs {
+                            let mut all = Vec::new();
+                            if let Some(col) = &col {
+                                for term_ord in col.term_ords(d) {
+                                    let mut b = Vec::new();
+                                    col.ord_to_bytes(term_ord, &mut b)?;
+                                    all.push(b);
+                                }
+                            }
+                            values.push(all);
+                        }
+                    }
+                }
+            }
+            for ((term, with_positions), per_match) in terms.iter().zip(out.positions.iter_mut()) {
+                let record = if *with_positions { IndexRecordOption::WithFreqsAndPositions } else { IndexRecordOption::Basic };
+                let mut postings = segment.inverted_index(term.field())?.read_postings(term, record)?;
+                for &d in &docs {
+                    let mut found = Vec::new();
+                    if let Some(p) = postings.as_mut() {
+                        if p.doc() < d {
+                            p.seek(d);
+                        }
+                        if p.doc() == d {
+                            if *with_positions {
+                                p.positions(&mut found);
+                            } else {
+                                found.push(0);
+                            }
+                        }
+                    }
+                    per_match.push(found);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The stored fields of the document at `address` (one of `matches`'
+    /// addresses; read from the view that search ran on), as `{field: [values]}`.
+    pub fn document(&self, matches: &Matches, address: u64) -> Result<Value> {
+        let Some(searcher) = &matches.searcher else {
+            return bad("no such document");
+        };
+        let address = DocAddress::new((address >> 32) as u32, address as u32);
+        if address.segment_ord as usize >= searcher.segment_readers().len() {
+            return bad("no such document");
+        }
+        let doc: TantivyDocument = searcher.doc(address)?;
+        let mut out: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+        for (field, value) in doc.field_values() {
+            let name = self.index.schema().get_field_name(field).to_string();
+            let value = match OwnedValue::from(value) {
+                OwnedValue::Str(s) => Value::from(s),
+                OwnedValue::PreTokStr(p) => Value::from(p.text),
+                OwnedValue::U64(n) => Value::from(n),
+                OwnedValue::I64(n) => Value::from(n),
+                OwnedValue::F64(n) => Value::from(n),
+                OwnedValue::Facet(f) => Value::from(f.to_path_string()),
+                OwnedValue::Bytes(b) => Value::from(crate::base64::encode(&b)),
+                _ => Value::Null,
+            };
+            out.entry(name).or_default().push(value);
+        }
+        Ok(serde_json::to_value(out).expect("a document serializes"))
+    }
+
+    /// The text field's terms that start with `prefix`, in dictionary order,
+    /// each with the number of documents holding it (summed over segments;
+    /// deleted documents still count until a merge). `limit` 0 = all.
+    pub fn terms(&self, field: &str, prefix: &str, limit: usize) -> Result<Vec<(String, u64)>> {
+        let field = self.text(field)?;
+        let searcher = self.reader.searcher();
+        let mut all: BTreeMap<Vec<u8>, u64> = BTreeMap::new();
+        for segment in searcher.segment_readers() {
+            let index = segment.inverted_index(field)?;
+            let mut stream = index.terms().range().ge(prefix.as_bytes()).into_stream()?;
+            while stream.advance() {
+                if !stream.key().starts_with(prefix.as_bytes()) {
+                    break;
+                }
+                *all.entry(stream.key().to_vec()).or_default() += u64::from(stream.value().doc_freq);
+                // one segment's own first `limit` terms are enough for the merged first `limit`
+                if limit != 0 && all.len() > limit && searcher.segment_readers().len() == 1 {
+                    break;
+                }
+            }
+        }
+        let take = if limit == 0 { usize::MAX } else { limit };
+        Ok(all.into_iter().take(take).map(|(k, n)| (String::from_utf8_lossy(&k).into_owned(), n)).collect())
+    }
+}
+
+/// A literal as a regular expression: every character that is not a letter
+/// or digit goes into a one-character class, so no escape sequence is formed.
+fn regex_literal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        if c.is_alphanumeric() {
+            out.push(c);
+        } else {
+            out.push('[');
+            if matches!(c, '\\' | ']' | '^' | '-' | '[') {
+                out.push('\\');
+            }
+            out.push(c);
+            out.push(']');
+        }
+    }
+    out
+}
+
+/// A `*` / `?` pattern as a regular expression (`(?s)`: both cross a newline).
+fn wildcard_regex(pattern: &str) -> String {
+    let mut out = String::from("(?s)");
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '*' => out.push_str(".*"),
+            '?' => out.push('.'),
+            '\\' => out.push_str(&regex_literal(&chars.next().unwrap_or('\\').to_string())),
+            c => out.push_str(&regex_literal(&c.to_string())),
+        }
+    }
+    out
+}
+
+/// The one writer of a [`DocIndex`].
+pub struct DocWriter<'a> {
+    index: &'a DocIndex,
+    writer: IndexWriter,
+}
+
+/// A text value the host tokenized itself.
+#[derive(Deserialize)]
+struct HostTokens {
+    #[serde(default)]
+    text: String,
+    tokens: Vec<HostToken>,
+}
+
+#[derive(Deserialize)]
+struct HostToken {
+    text: String,
+    /// The word position; default = the token's index.
+    #[serde(default)]
+    position: Option<usize>,
+}
+
+impl DocWriter<'_> {
+    /// Adds a document given as `{field: value}` or `{field: [values]}`.
+    /// Text: a string (tokenized by the field's tokenizer) or
+    /// `{"text": ..., "tokens": [{"text": ..., "position": n}]}` (tokenized by
+    /// the host). Bytes: base64. Facet: `/a/b`.
+    pub fn add(&mut self, doc: &Value) -> Result<()> {
+        let Some(map) = doc.as_object() else {
+            return bad("a document is an object of field values");
+        };
+        let mut out = TantivyDocument::default();
+        for (name, value) in map {
+            let (field, spec) = self.index.schema.field(name)?;
+            let one = std::slice::from_ref(value);
+            for v in value.as_array().map(Vec::as_slice).unwrap_or(one) {
+                self.add_value(&mut out, field, spec, v)?;
+            }
+        }
+        self.writer.add_document(out)?;
+        Ok(())
+    }
+
+    fn add_value(&self, out: &mut TantivyDocument, field: Field, spec: &FieldSpec, v: &Value) -> Result<()> {
+        let wrong = || Error::Unsupported(format!("field '{}': the value {v} does not fit its type", spec.name));
+        match spec.field_type {
+            FieldType::U64 => out.add_u64(field, v.as_u64().ok_or_else(wrong)?),
+            FieldType::I64 => out.add_i64(field, v.as_i64().ok_or_else(wrong)?),
+            FieldType::F64 => out.add_f64(field, v.as_f64().ok_or_else(wrong)?),
+            FieldType::Facet => out.add_facet(field, Facet::from_text(v.as_str().ok_or_else(wrong)?).map_err(|_| wrong())?),
+            FieldType::Bytes => {
+                out.add_bytes(field, &crate::base64::decode(v.as_str().ok_or_else(wrong)?).map_err(|_| wrong())?)
+            }
+            FieldType::Text => match v {
+                Value::String(s) => out.add_text(field, s),
+                Value::Object(_) => {
+                    if spec.fast {
+                        return bad(format!("field '{}': a fast text field takes plain strings only", spec.name));
+                    }
+                    let host: HostTokens = serde_json::from_value(v.clone()).map_err(|_| wrong())?;
+                    let mut tokens: Vec<Token> = host
+                        .tokens
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, t)| Token { position: t.position.unwrap_or(i), text: t.text, ..Default::default() })
+                        .collect();
+                    // the postings writer needs ascending positions
+                    tokens.sort_by_key(|t| t.position);
+                    out.add_pre_tokenized_text(field, PreTokenizedString { text: host.text, tokens });
+                }
+                _ => return Err(wrong()),
+            },
+        }
+        Ok(())
+    }
+
+    /// Deletes every document matching `query` (as of this call).
+    pub fn delete(&mut self, query: &DocQuery) -> Result<()> {
+        self.writer.delete_query(self.index.build_query(query)?)?;
+        Ok(())
+    }
+
+    pub fn delete_all(&mut self) -> Result<()> {
+        self.writer.delete_all_documents()?;
+        Ok(())
+    }
+
+    /// Commits, with an optional payload stored atomically with the commit,
+    /// and shows the commit to new searches.
+    pub fn commit(&mut self, payload: Option<&str>) -> Result<()> {
+        let mut prepared = self.writer.prepare_commit()?;
+        if let Some(p) = payload {
+            prepared.set_payload(p);
+        }
+        prepared.commit()?;
+        self.index.reload()
+    }
+
+    pub fn rollback(&mut self) -> Result<()> {
+        self.writer.rollback()?;
+        Ok(())
+    }
+
+    /// Merges every segment into one and closes the writer.
+    pub fn merge_all(mut self) -> Result<()> {
+        // no background merge may take a segment away between the listing and the merge
+        self.writer.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
+        for attempt in 0.. {
+            let ids = self.index.index.searchable_segment_ids()?;
+            let deletes = self.index.index.searchable_segment_metas()?.iter().any(|m| m.has_deletes());
+            if ids.len() <= 1 && !deletes {
+                break;
+            }
+            match self.writer.merge(&ids).wait() {
+                Ok(_) => break,
+                // a merge already running won the segments: list again
+                Err(_) if attempt < 5 => std::thread::sleep(std::time::Duration::from_millis(50)),
+                Err(e) => return Err(e.into()),
+            }
+        }
+        self.writer.wait_merging_threads()?;
+        self.index.reload()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const SPEC: &str = r#"{"fields":[
+        {"name":"id","type":"u64","indexed":true,"fast":true},
+        {"name":"ord","type":"u64","fast":true},
+        {"name":"delta","type":"i64","fast":true,"stored":true},
+        {"name":"path","type":"text","indexed":true,"fast":true,"stored":true},
+        {"name":"tags","type":"text","indexed":true},
+        {"name":"seq","type":"text","indexed":true,"positions":true,"tokenizer":"whitespace"},
+        {"name":"host","type":"text","indexed":true,"positions":true},
+        {"name":"where","type":"facet"}],
+        "roles":{"key":"id","sort":"ord"}}"#;
+
+    fn index() -> (tempfile::TempDir, DocIndex) {
+        let dir = tempfile::tempdir().unwrap();
+        let index = DocIndex::create(dir.path(), SchemaSpec::from_json(SPEC).unwrap()).unwrap();
+        {
+            let mut w = index.writer(20_000_000, 1).unwrap();
+            // fed out of sort order on purpose
+            w.add(&json!({"id":3,"ord":30,"delta":-5,"path":"c:\\books\\gamma.pdf","tags":["red","blue"],
+                "seq":"one two one","where":"/lib/a",
+                "host":{"text":"x","tokens":[{"text":"k1"},{"text":"k2","position":5}]}}))
+                .unwrap();
+            w.add(&json!({"id":1,"ord":10,"path":"c:\\books\\alpha.txt","tags":"red","seq":"two three","where":"/lib/b"}))
+                .unwrap();
+            w.add(&json!({"id":2,"ord":20,"delta":7,"path":"d:\\x\\beta.txt","tags":"green","seq":"three","where":"/other"}))
+                .unwrap();
+            w.commit(Some("stamp-1")).unwrap();
+        }
+        (dir, index)
+    }
+
+    fn ids(index: &DocIndex, query: serde_json::Value) -> Vec<u64> {
+        let query: DocQuery = serde_json::from_value(query).unwrap();
+        let request = MatchRequest { fast: vec!["id".into()], ..Default::default() };
+        match &index.search(&query, &request).unwrap().columns[0] {
+            ColumnValues::Numbers(values) => values.iter().map(|v| v[0]).collect(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn every_query_kind_matches_in_sort_order() {
+        let (_dir, index) = index();
+        assert_eq!(index.num_docs(), 3);
+        assert_eq!(index.committed_payload().unwrap().as_deref(), Some("stamp-1"));
+        assert_eq!(ids(&index, json!({"type":"all"})), [1, 2, 3]);
+        assert_eq!(ids(&index, json!({"type":"term","field":"tags","value":"red"})), [1, 3]);
+        assert_eq!(ids(&index, json!({"type":"term","field":"id","value":2})), [2]);
+        assert_eq!(ids(&index, json!({"type":"terms","field":"tags","values":["green","blue"]})), [2, 3]);
+        assert_eq!(ids(&index, json!({"type":"prefix","field":"path","value":"c:\\books\\"})), [1, 3]);
+        assert_eq!(ids(&index, json!({"type":"wildcard","field":"path","pattern":"*.txt"})), [1, 2]);
+        assert_eq!(ids(&index, json!({"type":"wildcard","field":"path","pattern":"?:\\\\books\\\\*a.*"})), [1, 3]);
+        assert_eq!(ids(&index, json!({"type":"regex","field":"path","pattern":".*(alpha|beta).*"})), [1, 2]);
+        assert_eq!(ids(&index, json!({"type":"fuzzy","field":"tags","value":"gren","distance":1})), [2]);
+        assert_eq!(ids(&index, json!({"type":"range","field":"ord","min":15})), [2, 3]);
+        assert_eq!(ids(&index, json!({"type":"range","field":"ord","min":10,"max":20})), [1, 2]);
+        assert_eq!(ids(&index, json!({"type":"term","field":"where","value":"/lib"})), [1, 3]);
+        assert_eq!(ids(&index, json!({"type":"term","field":"host","value":"k2"})), [3]);
+        assert_eq!(
+            ids(
+                &index,
+                json!({"type":"bool","must":[{"type":"term","field":"tags","value":"red"}],
+                    "must_not":[{"type":"term","field":"seq","value":"three"}]})
+            ),
+            [3]
+        );
+        assert_eq!(ids(&index, json!({"type":"bool","must_not":[{"type":"term","field":"id","value":1}]})), [2, 3]);
+        assert_eq!(
+            ids(
+                &index,
+                json!({"type":"bool","should":[{"type":"term","field":"id","value":1},{"type":"term","field":"id","value":3}]})
+            ),
+            [1, 3]
+        );
+    }
+
+    #[test]
+    fn matches_carry_columns_positions_scores_and_stored_fields() {
+        let (_dir, index) = index();
+        let query: DocQuery = serde_json::from_value(json!({"type":"bool","should":[
+            {"type":"const","score":2.0,"query":{"type":"term","field":"seq","value":"one"}},
+            {"type":"const","score":0.5,"query":{"type":"all"}}]}))
+        .unwrap();
+        let request: MatchRequest = serde_json::from_value(json!({
+            "fast":["id","delta","path"],
+            "positions":[{"field":"seq","value":"one"},{"field":"host","value":"k2"},{"field":"tags","value":"red"}],
+            "scores":true}))
+        .unwrap();
+        let m = index.search(&query, &request).unwrap();
+        assert_eq!(m.addresses.len(), 3);
+        assert_eq!(m.columns[0], ColumnValues::Numbers(vec![vec![1], vec![2], vec![3]]));
+        assert_eq!(m.columns[1], ColumnValues::Numbers(vec![vec![], vec![7], vec![(-5i64) as u64]]));
+        assert_eq!(
+            m.columns[2],
+            ColumnValues::Strings(vec![
+                vec!["c:\\books\\alpha.txt".into()],
+                vec!["d:\\x\\beta.txt".into()],
+                vec!["c:\\books\\gamma.pdf".into()]
+            ])
+        );
+        assert_eq!(m.positions[0], [vec![], vec![], vec![0, 2]]);
+        assert_eq!(m.positions[1], [vec![], vec![], vec![5]]);
+        assert_eq!(m.positions[2], [vec![0], vec![], vec![0]]);
+        assert_eq!(m.scores, [0.5, 0.5, 2.5]);
+        let doc = index.document(&m, m.addresses[2]).unwrap();
+        assert_eq!(doc, json!({"delta":[-5],"path":["c:\\books\\gamma.pdf"]}));
+    }
+
+    #[test]
+    fn terms_are_listed_by_prefix_with_their_document_counts() {
+        let (_dir, index) = index();
+        assert_eq!(index.terms("seq", "t", 0).unwrap(), [("three".to_string(), 2), ("two".to_string(), 2)]);
+        assert_eq!(index.terms("seq", "", 1).unwrap(), [("one".to_string(), 1)]);
+        assert!(index.terms("ord", "", 0).is_err());
+    }
+
+    #[test]
+    fn delete_by_query_and_reopen() {
+        let (dir, index) = index();
+        {
+            let mut w = index.writer(20_000_000, 1).unwrap();
+            w.delete(&serde_json::from_value(json!({"type":"prefix","field":"path","value":"c:"})).unwrap()).unwrap();
+            w.add(&json!({"id":9,"ord":5,"path":"e:\\new","tags":"red"})).unwrap();
+            w.commit(None).unwrap();
+        }
+        assert_eq!(ids(&index, json!({"type":"all"})).iter().copied().collect::<std::collections::BTreeSet<_>>(), [2, 9].into());
+        drop(index);
+        let index = DocIndex::open(dir.path()).unwrap();
+        assert_eq!(index.num_docs(), 2);
+        {
+            let mut w = index.writer(20_000_000, 1).unwrap();
+            w.delete_all().unwrap();
+            w.commit(None).unwrap();
+        }
+        assert_eq!(index.num_docs(), 0);
+    }
+
+    #[test]
+    fn wrong_requests_are_refused() {
+        let (_dir, index) = index();
+        let q = |v: serde_json::Value| index.build_query(&serde_json::from_value(v).unwrap()).map(|_| ());
+        assert!(q(json!({"type":"term","field":"nope","value":1})).is_err());
+        assert!(q(json!({"type":"term","field":"ord","value":1})).is_err());
+        assert!(q(json!({"type":"term","field":"id","value":"x"})).is_err());
+        assert!(q(json!({"type":"prefix","field":"id","value":"1"})).is_err());
+        assert!(q(json!({"type":"fuzzy","field":"tags","value":"a","distance":3})).is_err());
+        assert!(q(json!({"type":"range","field":"ord"})).is_err());
+        let mut w = index.writer(20_000_000, 1).unwrap();
+        assert!(w.add(&json!({"id":"x"})).is_err());
+        assert!(w.add(&json!({"nope":1})).is_err());
+        assert!(w.add(&json!([1])).is_err());
+    }
+
+    #[test]
+    fn odd_characters_newlines_many_values_and_unordered_tokens() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = r#"{"fields":[{"name":"n","type":"u64","fast":true},
+            {"name":"k","type":"text","indexed":true,"fast":true},
+            {"name":"t","type":"text","indexed":true,"positions":true}]}"#;
+        let index = DocIndex::create(dir.path(), SchemaSpec::from_json(spec).unwrap()).unwrap();
+        let mut w = index.writer(20_000_000, 1).unwrap();
+        w.add(&json!({"n":[4,9],"k":["a<b\u{5be}c","x\ny"],
+            "t":{"tokens":[{"text":"zz","position":7},{"text":"aa","position":2},{"text":"zz","position":2}]}}))
+            .unwrap();
+        assert!(w.add(&json!({"k":{"tokens":[{"text":"a"}]}})).is_err());
+        w.commit(None).unwrap();
+        w.merge_all().unwrap();
+        let run = |q: serde_json::Value| {
+            let request: MatchRequest =
+                serde_json::from_value(json!({"fast":["n","k"],"positions":[{"field":"t","value":"zz"}]})).unwrap();
+            index.search(&serde_json::from_value(q).unwrap(), &request).unwrap()
+        };
+        for q in [
+            json!({"type":"prefix","field":"k","value":"a<b\u{5be}"}),
+            json!({"type":"wildcard","field":"k","pattern":"*<b\u{5be}?"}),
+            json!({"type":"wildcard","field":"k","pattern":"x*y"}),
+            json!({"type":"prefix","field":"k","value":"x"}),
+        ] {
+            assert_eq!(run(q.clone()).addresses.len(), 1, "{q}");
+        }
+        let m = run(json!({"type":"all"}));
+        assert_eq!(m.columns[0], ColumnValues::Numbers(vec![vec![4, 9]]));
+        assert_eq!(m.columns[1], ColumnValues::Strings(vec![vec!["a<b\u{5be}c".into(), "x\ny".into()]]));
+        assert_eq!(m.positions[0], [vec![2, 7]]);
+        assert!(DocIndex::create(
+            dir.path(),
+            SchemaSpec::from_json(r#"{"fields":[{"name":"k","type":"text","indexed":true,"tokenizer":"nope"}]}"#).unwrap()
+        )
+        .is_err());
+        assert_eq!(DocIndex::open(dir.path()).unwrap().num_docs(), 1);
+    }
+}

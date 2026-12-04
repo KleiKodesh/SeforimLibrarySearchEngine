@@ -14,6 +14,7 @@
 pub mod background_merge;
 pub mod base64;
 pub mod build_memory;
+pub mod documents;
 pub mod experiments;
 pub mod fm_expand;
 pub mod fm_index;
@@ -28,6 +29,7 @@ pub mod options;
 pub mod pools;
 pub mod relevance;
 pub mod resort;
+pub mod schema;
 pub mod resources;
 pub(crate) mod section_scope;
 pub(crate) mod cross_line;

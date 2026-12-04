@@ -41,6 +41,24 @@ in one or two lines. Remove entries that turn out to be wrong.
   second side type in Rust. The line index's schema moves out of Rust the same way (features
   stay; FtsLib parity is the safety check). Applies to C# and Dart alike. All ranking beyond
   the engine's own capabilities stays in the host.
+  Decisions (user, 2026-12-04, after the full audit: "Rust simply extends the capabilities of
+  tantivy, it is not specific to our app at all; anything that is truly a search-engine
+  capability is done in Rust"):
+  1. A doc's scope key (same-section) is a host-supplied value; the heading rule
+     (`SectionTracker`) and the footnote anchor leave Rust. One shared test file of lines with
+     expected keys keeps C#, Dart and KHS identical.
+  2. Otzaria-specific Rust (semantic resolver, chunking recipe columns, `otzaria_text`,
+     `semantic_aux`, the user-docs registry / id layout / path rules) is usage: it leaves the
+     core engine, last phase. The generic parts stay as capabilities (vector scan, host-valued
+     u64 columns, facet filter, atomic commit payload).
+  3. Relevance order stays in Rust (it reads postings) as a named scoring capability whose
+     per-group rank and tiers are host parameters.
+  4. Index format: a format bump with a rebuild is fine; no reading of old layouts.
+  Order of work: (1) schema spec + generic documents API (term / prefix / wildcard / regex /
+  boolean / constant-score queries, delete by query, uncapped iteration with fast-field values
+  and per-term positions) in Rust, C ABI, C#, Dart; (2) the line index runs on a host-declared
+  schema through roles (doc key, sort key, group key, scope key, flags, text), hosts keep a thin
+  line profile; (3) usage rules move out. FtsLib parity (116 searches) gates each step.
 - **THE INDEX IS THE BARE MINIMUM (engine + seforim.db in tandem).** The engine is
   always used together with the seforim.db SQLite DB, so the index stores only the
   postings (+freqs/positions when built with positions, for span/slop) plus

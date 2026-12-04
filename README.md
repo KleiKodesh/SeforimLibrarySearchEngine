@@ -55,6 +55,18 @@ The line index's schema is being moved out of Rust the same way (the features
 stay; FtsLib parity is the safety check). Ranking beyond the engine's own
 capabilities stays in the host.
 
+Decided (2026-12-04): a document's scope key (same-section search) is a value the
+host supplies; relevance order stays in Rust as a scoring capability with host
+parameters; Otzaria-specific Rust (semantic resolver, chunking columns, text
+helpers, the user-documents registry) is usage and leaves the core engine; a
+format bump with a rebuild is acceptable. Order of work: (1) a schema spec and a
+generic documents API (term, prefix, wildcard, regex, boolean and constant-score
+queries, delete by query, uncapped match iteration with fast-field values and
+per-term positions) across Rust, the C ABI, C# and Dart; (2) the line index on a
+host-declared schema through roles (doc key, sort key, group key, scope key,
+flags, text) with a thin line profile in each host; (3) usage rules move out.
+FtsLib parity gates each step.
+
 ## Purpose
 
 This project has two goals: to build a new and improved search engine for

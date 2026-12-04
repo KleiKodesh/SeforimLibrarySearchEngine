@@ -31,6 +31,7 @@ unsafe fn take(msgpack: bool, p: *mut c_char) -> Value {
     v
 }
 
+#[allow(dead_code)]
 pub fn round_trip(msgpack: bool) {
     assert_eq!(se_wire_format(), SE_WIRE_JSON);
     assert_eq!(se_set_wire_format(7), -1);
@@ -142,4 +143,100 @@ pub fn round_trip(msgpack: bool) {
         assert_eq!(words, json!(["a", "b"]));
     }
     let _ = std::fs::remove_dir_all(base);
+}
+
+/// The documents index (ABI 42) end to end in either wire format.
+#[allow(dead_code)]
+pub fn docs_round_trip(msgpack: bool) {
+    if msgpack {
+        assert_eq!(se_set_wire_format(SE_WIRE_MSGPACK), 0);
+    }
+    let dir = std::env::temp_dir().join(format!("se-docs-abi-{}-{msgpack}", std::process::id()));
+    let dir_s = dir.to_str().unwrap().as_bytes();
+    unsafe {
+        let spec = enc(
+            msgpack,
+            &json!({"fields":[
+                {"name":"id","type":"u64","indexed":true,"fast":true},
+                {"name":"ord","type":"u64","fast":true},
+                {"name":"path","type":"text","indexed":true,"fast":true,"stored":true},
+                {"name":"words","type":"text","indexed":true,"positions":true}],
+                "roles":{"key":"id","sort":"ord"}}),
+        );
+        let index = se_docs_create(dir_s.as_ptr(), dir_s.len(), spec.as_ptr(), spec.len());
+        assert!(!index.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        let bad = enc(msgpack, &json!({"fields":[]}));
+        assert!(se_docs_create(dir_s.as_ptr(), dir_s.len(), bad.as_ptr(), bad.len()).is_null());
+        assert!(!CStr::from_ptr(se_last_error()).to_bytes().is_empty());
+
+        let writer = se_docs_writer_open(index, 20_000_000, 1);
+        assert!(!writer.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        let docs = enc(
+            msgpack,
+            &json!([
+                {"id":2,"ord":20,"path":["c:\\b\\two.txt","alias"],"words":{"tokens":[{"text":"x"},{"text":"y","position":4},{"text":"x","position":6}]}},
+                {"id":1,"ord":10,"path":"c:\\a\\one.pdf","words":{"tokens":[{"text":"y"}]}},
+                {"id":3,"ord":30,"path":"d:\\three.txt"}
+            ]),
+        );
+        assert_eq!(se_docs_writer_add(writer, docs.as_ptr(), docs.len()), 3);
+        assert_eq!(se_docs_writer_commit(writer, b"p1".as_ptr(), 2), 0);
+        assert_eq!(se_docs_writer_merge(writer), 0);
+
+        let info = take(msgpack, se_docs_info(index));
+        assert_eq!(info["num_docs"], 3);
+        assert_eq!(info["payload"], "p1");
+        assert_eq!(info["spec"]["roles"]["sort"], "ord");
+
+        let query = enc(msgpack, &json!({"type":"wildcard","field":"path","pattern":"c:*"}));
+        let request = enc(msgpack, &json!({"fast":["id","path"],"positions":[{"field":"words","value":"x"}],"scores":true}));
+        let m = se_docs_search(index, query.as_ptr(), query.len(), request.as_ptr(), request.len());
+        assert!(!m.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        assert_eq!(se_docs_matches_count(m), 2);
+        let mut addresses = [0u64; 2];
+        assert_eq!(se_docs_matches_addresses(m, addresses.as_mut_ptr()), 2);
+        let mut scores = [0f32; 2];
+        assert_eq!(se_docs_matches_scores(m, scores.as_mut_ptr()), 2);
+        let (mut values, mut bytes) = (0u64, 0u64);
+        assert_eq!(se_docs_matches_column_size(m, 0, &mut values, &mut bytes), 0);
+        assert_eq!((values, bytes), (2, 0));
+        let (mut counts, mut ids) = ([0u32; 2], [0u64; 2]);
+        assert_eq!(se_docs_matches_numbers(m, 0, counts.as_mut_ptr(), ids.as_mut_ptr()), 0);
+        assert_eq!((counts, ids), ([1, 1], [1, 2]));
+        assert_eq!(se_docs_matches_column_size(m, 1, &mut values, &mut bytes), 0);
+        assert_eq!(values, 3);
+        let (mut lengths, mut text) = ([0u32; 3], vec![0u8; bytes as usize]);
+        assert_eq!(se_docs_matches_blobs(m, 1, counts.as_mut_ptr(), lengths.as_mut_ptr(), text.as_mut_ptr()), 0);
+        assert_eq!(counts, [1, 2]);
+        assert_eq!(&text[..lengths[0] as usize], b"c:\\a\\one.pdf");
+        assert_eq!(se_docs_matches_numbers(m, 1, counts.as_mut_ptr(), ids.as_mut_ptr()), -1);
+        assert_eq!(se_docs_matches_positions_size(m, 0), 2);
+        let mut positions = [0u32; 2];
+        assert_eq!(se_docs_matches_positions(m, 0, counts.as_mut_ptr(), positions.as_mut_ptr()), 0);
+        assert_eq!((counts, positions), ([0, 2], [0, 6]));
+        let doc = take(msgpack, se_docs_matches_document(index, m, addresses[1]));
+        assert_eq!(doc, json!({"path":["c:\\b\\two.txt","alias"]}));
+        se_docs_matches_free(m);
+
+        let terms = take(msgpack, se_docs_terms(index, b"words".as_ptr(), 5, b"".as_ptr(), 0, 0));
+        assert_eq!(terms, json!([["x", 1], ["y", 2]]));
+
+        let delete = enc(msgpack, &json!({"type":"term","field":"id","value":2}));
+        assert_eq!(se_docs_writer_delete(writer, delete.as_ptr(), delete.len()), 0);
+        assert_eq!(se_docs_writer_rollback(writer), 0);
+        assert_eq!(se_docs_writer_delete(writer, delete.as_ptr(), delete.len()), 0);
+        assert_eq!(se_docs_writer_commit(writer, ptr::null(), 0), 0);
+        se_docs_writer_close(writer);
+        se_docs_close(index);
+
+        let index = se_docs_open(dir_s.as_ptr(), dir_s.len());
+        assert!(!index.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        let all = enc(msgpack, &json!({"type":"all"}));
+        let m = se_docs_search(index, all.as_ptr(), all.len(), ptr::null(), 0);
+        assert_eq!(se_docs_matches_count(m), 2);
+        assert_eq!(se_docs_matches_scores(m, scores.as_mut_ptr()), 0);
+        se_docs_matches_free(m);
+        se_docs_close(index);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

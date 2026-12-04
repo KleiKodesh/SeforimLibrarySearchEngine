@@ -89,7 +89,14 @@ FtsLib parity gates each step.
 - `document` reads a match's stored fields from the view its search ran on; `terms` lists a field's terms by
   prefix with document counts; `delete` by query, `delete_all`, commit with a
   payload, `merge_all`.
-Not yet over the C ABI, C# or Dart (next), and the line index does not run on it yet.
+C ABI (version 42, `engine-ffi/src/documents.rs`): `se_docs_create` / `_open` /
+`_close` / `_info` / `_reload`; `se_docs_writer_open` / `_add` / `_delete` /
+`_commit` / `_rollback` / `_merge` / `_close`; `se_docs_search` and its matches
+(`_count`, `_addresses`, `_scores`, `_column_size`, `_numbers`, `_blobs`,
+`_positions_size`, `_positions`, `_document`, `_free`); `se_docs_terms`. Requests
+and structured results follow the process wire format (JSON or MessagePack); match
+data is copied into host buffers. The C# and Dart bindings come next; the line
+index does not run on it yet.
 
 ## Purpose
 

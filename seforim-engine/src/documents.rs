@@ -29,7 +29,8 @@ fn bad<T>(message: impl Into<String>) -> Result<T> {
     Err(Error::Unsupported(message.into()))
 }
 
-/// An open documents index.
+/// An open documents index (a cheap handle: clones share the index).
+#[derive(Clone)]
 pub struct DocIndex {
     index: Index,
     schema: ResolvedSchema,
@@ -235,13 +236,13 @@ impl DocIndex {
         Ok(self.index.load_metas()?.payload)
     }
 
-    pub fn writer(&self, heap_bytes: usize, num_threads: usize) -> Result<DocWriter<'_>> {
+    pub fn writer(&self, heap_bytes: usize, num_threads: usize) -> Result<DocWriter> {
         let writer = if num_threads == 0 {
             self.index.writer(heap_bytes)?
         } else {
             self.index.writer_with_num_threads(num_threads, heap_bytes)?
         };
-        Ok(DocWriter { index: self, writer })
+        Ok(DocWriter { index: self.clone(), writer })
     }
 
     fn term(&self, field: Field, spec: &FieldSpec, value: &Value) -> Result<Term> {
@@ -555,8 +556,8 @@ fn wildcard_regex(pattern: &str) -> String {
 }
 
 /// The one writer of a [`DocIndex`].
-pub struct DocWriter<'a> {
-    index: &'a DocIndex,
+pub struct DocWriter {
+    index: DocIndex,
     writer: IndexWriter,
 }
 
@@ -576,7 +577,7 @@ struct HostToken {
     position: Option<usize>,
 }
 
-impl DocWriter<'_> {
+impl DocWriter {
     /// Adds a document given as `{field: value}` or `{field: [values]}`.
     /// Text: a string (tokenized by the field's tokenizer) or
     /// `{"text": ..., "tokens": [{"text": ..., "position": n}]}` (tokenized by
@@ -657,8 +658,8 @@ impl DocWriter<'_> {
         Ok(())
     }
 
-    /// Merges every segment into one and closes the writer.
-    pub fn merge_all(mut self) -> Result<()> {
+    /// Merges every segment into one (purging deleted documents).
+    pub fn merge_all(&mut self) -> Result<()> {
         // no background merge may take a segment away between the listing and the merge
         self.writer.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
         for attempt in 0.. {
@@ -674,7 +675,6 @@ impl DocWriter<'_> {
                 Err(e) => return Err(e.into()),
             }
         }
-        self.writer.wait_merging_threads()?;
         self.index.reload()
     }
 }
@@ -850,6 +850,7 @@ mod tests {
         assert!(w.add(&json!({"k":{"tokens":[{"text":"a"}]}})).is_err());
         w.commit(None).unwrap();
         w.merge_all().unwrap();
+        drop(w);
         let run = |q: serde_json::Value| {
             let request: MatchRequest =
                 serde_json::from_value(json!({"fast":["n","k"],"positions":[{"field":"t","value":"zz"}]})).unwrap();

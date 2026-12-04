@@ -95,8 +95,11 @@ C ABI (version 42, `engine-ffi/src/documents.rs`): `se_docs_create` / `_open` /
 (`_count`, `_addresses`, `_scores`, `_column_size`, `_numbers`, `_blobs`,
 `_positions_size`, `_positions`, `_document`, `_free`); `se_docs_terms`. Requests
 and structured results follow the process wire format (JSON or MessagePack); match
-data is copied into host buffers. The C# and Dart bindings come next; the line
-index does not run on it yet.
+data is copied into host buffers. C#: `SeforimSearch.Engine/DocumentsIndex.cs`
+(`DocumentsIndex`, `DocumentsWriter`, `DocumentMatches`; specs, documents and
+queries as JSON text). Dart: `seforim_search/lib/src/documents.dart` (the same
+three classes; specs, documents and queries as maps). The line index does not
+run on it yet.
 
 ## Purpose
 

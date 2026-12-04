@@ -491,6 +491,83 @@ final class SeforimNative {
   late final Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint64>, int) indexLineTexts = lib.lookupFunction<
       Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint64>, Size),
       Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint64>, int)>('se_index_line_texts');
+
+  // Generic documents index over a host-declared schema (ABI 42).
+  late final Pointer<Void> Function(Pointer<Uint8>, int, Pointer<Uint8>, int) docsCreate = lib.lookupFunction<
+      Pointer<Void> Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size),
+      Pointer<Void> Function(Pointer<Uint8>, int, Pointer<Uint8>, int)>('se_docs_create');
+  late final Pointer<Void> Function(Pointer<Uint8>, int) docsOpen =
+      lib.lookupFunction<Pointer<Void> Function(Pointer<Uint8>, Size), Pointer<Void> Function(Pointer<Uint8>, int)>(
+          'se_docs_open');
+  late final void Function(Pointer<Void>) docsClose = lib.lookupFunction<_CloseC, _CloseD>('se_docs_close');
+  late final NativeFinalizer docsCloseFinalizer =
+      NativeFinalizer(lib.lookup<NativeFunction<_CloseC>>('se_docs_close').cast());
+  late final Pointer<Utf8> Function(Pointer<Void>) docsInfo =
+      lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>), Pointer<Utf8> Function(Pointer<Void>)>('se_docs_info');
+  late final int Function(Pointer<Void>) docsReload =
+      lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_docs_reload');
+  late final Pointer<Void> Function(Pointer<Void>, int, int) docsWriterOpen = lib.lookupFunction<
+      Pointer<Void> Function(Pointer<Void>, Uint64, Uint32),
+      Pointer<Void> Function(Pointer<Void>, int, int)>('se_docs_writer_open');
+  late final int Function(Pointer<Void>, Pointer<Uint8>, int) docsWriterAdd = lib.lookupFunction<
+      Int64 Function(Pointer<Void>, Pointer<Uint8>, Size),
+      int Function(Pointer<Void>, Pointer<Uint8>, int)>('se_docs_writer_add');
+  late final int Function(Pointer<Void>, Pointer<Uint8>, int) docsWriterDelete = lib.lookupFunction<
+      Int32 Function(Pointer<Void>, Pointer<Uint8>, Size),
+      int Function(Pointer<Void>, Pointer<Uint8>, int)>('se_docs_writer_delete');
+  late final int Function(Pointer<Void>, Pointer<Uint8>, int) docsWriterCommit = lib.lookupFunction<
+      Int32 Function(Pointer<Void>, Pointer<Uint8>, Size),
+      int Function(Pointer<Void>, Pointer<Uint8>, int)>('se_docs_writer_commit');
+  late final int Function(Pointer<Void>) docsWriterRollback =
+      lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_docs_writer_rollback');
+  late final int Function(Pointer<Void>) docsWriterMerge =
+      lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_docs_writer_merge');
+  late final void Function(Pointer<Void>) docsWriterClose =
+      lib.lookupFunction<_CloseC, _CloseD>('se_docs_writer_close');
+  late final NativeFinalizer docsWriterCloseFinalizer =
+      NativeFinalizer(lib.lookup<NativeFunction<_CloseC>>('se_docs_writer_close').cast());
+  late final Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Uint8>, int) docsSearch =
+      lib.lookupFunction<
+          Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, Size, Pointer<Uint8>, Size),
+          Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Uint8>, int)>('se_docs_search');
+  late final void Function(Pointer<Void>) docsMatchesFree =
+      lib.lookupFunction<_CloseC, _CloseD>('se_docs_matches_free');
+  late final NativeFinalizer docsMatchesFreeFinalizer =
+      NativeFinalizer(lib.lookup<NativeFunction<_CloseC>>('se_docs_matches_free').cast());
+  late final int Function(Pointer<Void>) docsMatchesCount =
+      lib.lookupFunction<Uint64 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_docs_matches_count');
+  late final int Function(Pointer<Void>, Pointer<Uint64>) docsMatchesAddresses = lib.lookupFunction<
+      Uint64 Function(Pointer<Void>, Pointer<Uint64>),
+      int Function(Pointer<Void>, Pointer<Uint64>)>('se_docs_matches_addresses');
+  late final int Function(Pointer<Void>, Pointer<Float>) docsMatchesScores = lib.lookupFunction<
+      Uint64 Function(Pointer<Void>, Pointer<Float>),
+      int Function(Pointer<Void>, Pointer<Float>)>('se_docs_matches_scores');
+  late final int Function(Pointer<Void>, int, Pointer<Uint64>, Pointer<Uint64>) docsMatchesColumnSize =
+      lib.lookupFunction<
+          Int32 Function(Pointer<Void>, Uint32, Pointer<Uint64>, Pointer<Uint64>),
+          int Function(Pointer<Void>, int, Pointer<Uint64>, Pointer<Uint64>)>('se_docs_matches_column_size');
+  late final int Function(Pointer<Void>, int, Pointer<Uint32>, Pointer<Uint64>) docsMatchesNumbers =
+      lib.lookupFunction<
+          Int32 Function(Pointer<Void>, Uint32, Pointer<Uint32>, Pointer<Uint64>),
+          int Function(Pointer<Void>, int, Pointer<Uint32>, Pointer<Uint64>)>('se_docs_matches_numbers');
+  late final int Function(Pointer<Void>, int, Pointer<Uint32>, Pointer<Uint32>, Pointer<Uint8>) docsMatchesBlobs =
+      lib.lookupFunction<
+          Int32 Function(Pointer<Void>, Uint32, Pointer<Uint32>, Pointer<Uint32>, Pointer<Uint8>),
+          int Function(Pointer<Void>, int, Pointer<Uint32>, Pointer<Uint32>, Pointer<Uint8>)>('se_docs_matches_blobs');
+  late final int Function(Pointer<Void>, int) docsMatchesPositionsSize =
+      lib.lookupFunction<Uint64 Function(Pointer<Void>, Uint32), int Function(Pointer<Void>, int)>(
+          'se_docs_matches_positions_size');
+  late final int Function(Pointer<Void>, int, Pointer<Uint32>, Pointer<Uint32>) docsMatchesPositions =
+      lib.lookupFunction<
+          Int32 Function(Pointer<Void>, Uint32, Pointer<Uint32>, Pointer<Uint32>),
+          int Function(Pointer<Void>, int, Pointer<Uint32>, Pointer<Uint32>)>('se_docs_matches_positions');
+  late final Pointer<Utf8> Function(Pointer<Void>, Pointer<Void>, int) docsMatchesDocument = lib.lookupFunction<
+      Pointer<Utf8> Function(Pointer<Void>, Pointer<Void>, Uint64),
+      Pointer<Utf8> Function(Pointer<Void>, Pointer<Void>, int)>('se_docs_matches_document');
+  late final Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Uint8>, int, int) docsTerms =
+      lib.lookupFunction<
+          Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, Size, Pointer<Uint8>, Size, Uint64),
+          Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Uint8>, int, int)>('se_docs_terms');
   final NativeFinalizer writerCloseFinalizer;
   final NativeFinalizer searchCloseFinalizer;
   final void Function(Pointer<Void>) indexClose;

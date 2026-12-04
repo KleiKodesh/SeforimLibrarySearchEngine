@@ -280,5 +280,80 @@ namespace SeforimSearch.Engine.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern void se_search_close(IntPtr search);
+
+        // ── Documents index (engine-ffi/src/documents.rs) ──
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern DocsIndexHandle se_docs_create(byte* dir, UIntPtr dirLen, byte* spec, UIntPtr specLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern DocsIndexHandle se_docs_open(byte* dir, UIntPtr dirLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void se_docs_close(IntPtr index);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_docs_info(DocsIndexHandle index);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_docs_reload(DocsIndexHandle index);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern DocsWriterHandle se_docs_writer_open(DocsIndexHandle index, ulong heapBytes, uint numThreads);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern long se_docs_writer_add(DocsWriterHandle writer, byte* docs, UIntPtr docsLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_docs_writer_delete(DocsWriterHandle writer, byte* query, UIntPtr queryLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_docs_writer_commit(DocsWriterHandle writer, byte* payload, UIntPtr payloadLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_docs_writer_rollback(DocsWriterHandle writer);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_docs_writer_merge(DocsWriterHandle writer);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void se_docs_writer_close(IntPtr writer);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern DocsMatchesHandle se_docs_search(DocsIndexHandle index, byte* query, UIntPtr queryLen,
+                                                              byte* request, UIntPtr requestLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void se_docs_matches_free(IntPtr matches);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern ulong se_docs_matches_count(DocsMatchesHandle matches);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern ulong se_docs_matches_addresses(DocsMatchesHandle matches, ulong* output);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern ulong se_docs_matches_scores(DocsMatchesHandle matches, float* output);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_docs_matches_column_size(DocsMatchesHandle matches, uint column, out ulong values, out ulong bytes);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_docs_matches_numbers(DocsMatchesHandle matches, uint column, uint* counts, ulong* values);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_docs_matches_blobs(DocsMatchesHandle matches, uint column, uint* counts, uint* lengths, byte* bytes);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern ulong se_docs_matches_positions_size(DocsMatchesHandle matches, uint term);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_docs_matches_positions(DocsMatchesHandle matches, uint term, uint* counts, uint* values);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_docs_matches_document(DocsIndexHandle index, DocsMatchesHandle matches, ulong address);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_docs_terms(DocsIndexHandle index, byte* field, UIntPtr fieldLen,
+                                                  byte* prefix, UIntPtr prefixLen, ulong limit);
     }
 }

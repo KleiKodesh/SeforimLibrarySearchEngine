@@ -70,7 +70,7 @@ namespace SeforimSearch.Engine
                 _exact && (v >= (1L << 53) || v <= -(1L << 53)) ? (object)v : (double)v;
 
             private object Unsigned(ulong v) =>
-                v > long.MaxValue ? (double)v : Integer((long)v);
+                v > long.MaxValue ? (_exact ? (object)v : (double)v) : Integer((long)v);
 
             private string Str(int n)
             {
@@ -266,6 +266,31 @@ namespace SeforimSearch.Engine
             BeforeValue();
             if (_mp) WriteInt(value);
             else _sb!.Append(value.ToString(CultureInfo.InvariantCulture));
+            return this;
+        }
+
+        /// <summary>An unsigned integer over the whole u64 range.</summary>
+        public WireWriter ULong(ulong value)
+        {
+            if (value <= long.MaxValue) return Long((long)value);
+            BeforeValue();
+            if (_mp) { _buf!.Add(0xcf); Big(value, 8); }
+            else _sb!.Append(value.ToString(CultureInfo.InvariantCulture));
+            return this;
+        }
+
+        /// <summary>A finite floating-point number.</summary>
+        public WireWriter Double(double value)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value)) throw new ArgumentException("not a finite number", nameof(value));
+            BeforeValue();
+            if (_mp) { _buf!.Add(0xcb); Big((ulong)BitConverter.DoubleToInt64Bits(value), 8); }
+            else
+            {
+                string s = value.ToString("R", CultureInfo.InvariantCulture);
+                _sb!.Append(s);
+                if (s.IndexOfAny(new[] { '.', 'E', 'e' }) < 0) _sb.Append(".0");
+            }
             return this;
         }
 

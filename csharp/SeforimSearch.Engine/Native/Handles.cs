@@ -58,6 +58,30 @@ namespace SeforimSearch.Engine.Native
         protected override bool ReleaseHandle() { NativeMethods.se_cancel_token_free(handle); return true; }
     }
 
+    /// <summary>Owns a native documents index pointer; freed exactly once.</summary>
+    internal sealed class DocsIndexHandle : SafeHandle
+    {
+        public DocsIndexHandle() : base(IntPtr.Zero, true) { }
+        public override bool IsInvalid => handle == IntPtr.Zero;
+        protected override bool ReleaseHandle() { NativeMethods.se_docs_close(handle); return true; }
+    }
+
+    /// <summary>Owns a native documents writer pointer; freed exactly once.</summary>
+    internal sealed class DocsWriterHandle : SafeHandle
+    {
+        public DocsWriterHandle() : base(IntPtr.Zero, true) { }
+        public override bool IsInvalid => handle == IntPtr.Zero;
+        protected override bool ReleaseHandle() { NativeMethods.se_docs_writer_close(handle); return true; }
+    }
+
+    /// <summary>Owns a documents search's matches; freed exactly once.</summary>
+    internal sealed class DocsMatchesHandle : SafeHandle
+    {
+        public DocsMatchesHandle() : base(IntPtr.Zero, true) { }
+        public override bool IsInvalid => handle == IntPtr.Zero;
+        protected override bool ReleaseHandle() { NativeMethods.se_docs_matches_free(handle); return true; }
+    }
+
     /// <summary>UTF-8 marshalling and native-error helpers.</summary>
     internal static class Interop
     {

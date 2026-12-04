@@ -41,6 +41,20 @@ done by the **host** with SQLite on the returned line ids (one indexed
 `IN (...)` query per batch). This applies to the C# and Dart hosts alike, and
 any similar future need follows the same rule.
 
+## Rule: Rust is capabilities, hosts are usage
+
+The Rust engine holds functionality only: FST walks, cross-line matching,
+snippets, the FM sidecar, ordering, queries, deletes, fast fields and postings.
+It holds no specific usage: no hard-coded schema or field names, and nothing
+that knows what a "line", a "file" or a "catalog entry" is. Each host (C#, Dart,
+any other) declares its fields and their roles when it creates an index (type;
+indexed / fast / stored / positions; tokenizer; which u64 is the sort key), and
+the capabilities run on the fields it names. Book search, a files index or a
+catalog index are each a schema plus rules in the host over one generic API.
+The line index's schema is being moved out of Rust the same way (the features
+stay; FtsLib parity is the safety check). Ranking beyond the engine's own
+capabilities stays in the host.
+
 ## Purpose
 
 This project has two goals: to build a new and improved search engine for

@@ -30,6 +30,17 @@ in one or two lines. Remove entries that turn out to be wrong.
   the host demo as an example; if it is Otzaria app plumbing, skip it and say so.
   (User, 2026-11-08, after agents repeatedly treated Otzaria app features as our gaps.)
 
+- **RUST = CAPABILITIES, HOSTS = USAGE** (user, 2026-12-04). Rust holds functionality only
+  (FST walks, cross-line, snippets, FM sidecar, ordering, queries, deletes, fast fields,
+  postings). It holds NO specific usage: no hard-coded schema or field names (`line_id`,
+  `position`, `book_id`, `text`, `path`, ...) and nothing that knows what a "line", a "file"
+  or a "catalog entry" is. The host (C#, Dart, any other) declares the fields and their roles
+  at index creation (type; indexed / fast / stored / positions; tokenizer; which u64 is the
+  sort key) and the capabilities run on the fields it names. Book search, the files index and
+  the catalog index are each a schema plus rules in the host over ONE generic API, never a
+  second side type in Rust. The line index's schema moves out of Rust the same way (features
+  stay; FtsLib parity is the safety check). Applies to C# and Dart alike. All ranking beyond
+  the engine's own capabilities stays in the host.
 - **THE INDEX IS THE BARE MINIMUM (engine + seforim.db in tandem).** The engine is
   always used together with the seforim.db SQLite DB, so the index stores only the
   postings (+freqs/positions when built with positions, for span/slop) plus

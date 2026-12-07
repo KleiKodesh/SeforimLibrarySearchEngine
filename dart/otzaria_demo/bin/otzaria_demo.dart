@@ -436,15 +436,22 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
   // (word-level descriptor); display only finishes it with the text
   request.wordWindows = info.positions;
 
+  if (request.userRegex && SeforimIndex.userRegexKind(request.query) == 'line') {
+    // Otzaria's Line kind (a pattern crossing spaces, ^, $, \b) is not a
+    // library search: the engine rejects it; it runs in one book's text.
+    stderr.writeln('line regex: not supported in library search (it runs inside an open book)');
+    index.close();
+    exitCode = 2;
+    return;
+  }
+
   final limit = _int(o, 'limit') ?? 100, offset = _int(o, 'offset') ?? 0;
   final titles = db.bookTitles();
   // The plain result page goes through the package's non-blocking API
   // (issue #16): the search runs on a worker isolate, hits and snippets come
-  // back as Futures, texts are still read here. Grouping, exact counts and a
-  // line regex keep the sync session.
-  if (!const {'section', 'identical'}.contains(o['group']) &&
-      !o.containsKey('count') &&
-      !(request.userRegex && SeforimIndex.userRegexKind(request.query) == 'line')) {
+  // back as Futures, texts are still read here. Grouping and exact counts
+  // keep the sync session.
+  if (!const {'section', 'identical'}.contains(o['group']) && !o.containsKey('count')) {
     index.close();
     await _pageAsync(
         db, dir, o['native'], request, contextWords, titles, limit, offset, _int(o, 'pages') ?? 1, info.positions);
@@ -458,13 +465,6 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
     stderr.writeln('notice: $n');
   }
   if (searchInfo.truncated) stderr.writeln('truncated: a walk hit its expansion cap');
-  final lineRegex = session.lineRegex();
-  if (lineRegex != null) {
-    _lineRegex(db, session, lineRegex, request.books, titles, limit, offset, sw);
-    session.close();
-    index.close();
-    return;
-  }
 
   // The negative sameSection scope is the engine's (the index keeps each
   // line's section id): the hits come back already filtered.
@@ -700,81 +700,6 @@ Future<void> _showPages(
     }
   }
   stderr.writeln('snippet texts: ${cache.requests} on-demand requests (at most $snippetFetchBatch ids each)');
-}
-
-/// A user regex of Otzaria's Line kind: the engine matches each line's text.
-/// Candidates: their texts are fetched by line id and fed in hit order. Full
-/// scan: every line in scope is streamed in catalog order (book by book, as
-/// Otzaria reads the books; positions as the build numbered them). Stops at
-/// the engine's 100,000-line cap. Prints the first results with the matches
-/// in [ ].
-void _lineRegex(SeforimDb db, SearchSession session, LineRegexStatus status, List<int>? books, Map<int, String> titles,
-    int limit, int offset, Stopwatch sw) {
-  final shown = <(int, int, String, List<(int, int)>)>[];
-  var found = 0;
-  void take(List<PlacedHit> lines, List<String> texts, List<List<(int, int)>> ranges) {
-    for (var i = 0; i < lines.length; i++) {
-      if (ranges[i].isEmpty) continue;
-      if (found++ >= offset && shown.length < limit) shown.add((lines[i].lineId, lines[i].bookId, texts[i], ranges[i]));
-    }
-  }
-
-  if (!status.fullScan) {
-    for (var o = 0; o < session.hitCount && !session.lineRegex()!.done; o += 2048) {
-      final batch = session.hits(o, 2048);
-      final texts = db.lineTexts(batch.map((h) => h.lineId));
-      final lineTexts = [for (final h in batch) texts[h.lineId] ?? ''];
-      take(batch, lineTexts, session.lineMatchBatch(lineTexts));
-    }
-  } else {
-    final scope = books?.toSet();
-    var position = 0;
-    final lines = <PlacedHit>[], texts = <String>[];
-    void flush() {
-      take(lines, texts, session.lineScanBatch(lines, texts));
-      lines.clear();
-      texts.clear();
-    }
-
-    outer:
-    for (final bookId in db.catalogBookOrder()) {
-      if (scope != null && !scope.contains(bookId)) {
-        // keep the build's numbering without reading the book
-        position += db.bookLineCount(bookId);
-        continue;
-      }
-      for (final line in db.bookLines(bookId)) {
-        lines.add(PlacedHit(position++, line.id, bookId));
-        texts.add(line.text);
-        if (lines.length >= 4096) {
-          flush();
-          if (session.lineRegex()!.done) break outer;
-        }
-      }
-    }
-    if (lines.isNotEmpty) flush();
-  }
-  final end = session.lineRegex()!;
-  stdout.writeln('Line regex: ${end.fullScan ? 'full scan' : '${end.scopeLines} candidate lines'}, '
-      '${end.matched} matching lines${end.truncated ? ' (truncated at the cap)' : ''}, '
-      '${sw.elapsedMilliseconds < 1000 ? '${sw.elapsedMilliseconds} ms' : '${(sw.elapsedMilliseconds / 60000).toStringAsFixed(2)} min'}');
-  final refs = db.heRefs(shown.map((r) => r.$1));
-  var n = offset;
-  for (final (id, book, text, ranges) in shown) {
-    final b = StringBuffer();
-    var at = 0;
-    for (final (s, e) in ranges) {
-      b
-        ..write(text.substring(at, s))
-        ..write('[')
-        ..write(text.substring(s, e))
-        ..write(']');
-      at = e;
-    }
-    b.write(text.substring(at));
-    stdout.writeln('${++n}. ${titles[book] ?? book} | ${refs[id] ?? ''}  (line $id)${_noteTag(db, id, book)}');
-    stdout.writeln('   ${b.toString().replaceAll(RegExp(r'<[^>]*>'), '')}');
-  }
 }
 
 /// Exact totals (Otzaria's count / countByBook) from the engine: when no

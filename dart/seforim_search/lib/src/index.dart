@@ -218,8 +218,9 @@ final class SeforimIndex implements Finalizable {
   static String get nativeVersion => _n.nativeVersion;
 
   /// Otzaria's user-regex kind of [query]: `none` (not `/.../`), `invalid`
-  /// (searched as plain text), `word`, `sequence`, `line` (matched on each
-  /// line's text: [SearchSession.lineRegex]). Set [SearchOptions.userRegex] to search `/.../` as a regex.
+  /// (searched as plain text), `word`, `sequence`, `line` (not a library
+  /// search: [search] throws an unsupported error for it, since a line regex runs in one
+  /// book's text; tell the user before searching). Set [SearchOptions.userRegex] to search `/.../` as a regex.
   static String userRegexKind(String query) {
     return using((a) {
       final (q, ql) = utf8Native(query, a);

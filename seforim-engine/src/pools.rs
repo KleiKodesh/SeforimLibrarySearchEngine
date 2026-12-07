@@ -8,10 +8,9 @@
 //!   (a commit, a lock a reader needs) must not run here, or must wrap itself
 //!   in `tantivy::indexer::NormalPrioritySection`.
 //! - [`search_pool`]: one thread per core at normal priority, for a search
-//!   batch's text work (line regex matching, snippet locating and count
+//!   batch's text work (snippet locating and count
 //!   validation, positions reads). A batch goes parallel only when its texts
-//!   reach [`PARALLEL_MIN_BYTES`] ([`LINE_REGEX_PARALLEL_MIN_BYTES`] for a
-//!   line regex); below that it runs on the caller's thread
+//!   reach [`PARALLEL_MIN_BYTES`]; below that it runs on the caller's thread
 //!   (issue #24).
 //!
 //! tantivy's own indexing and merge threads are not pool threads: they enter
@@ -59,12 +58,6 @@ pub fn search_pool() -> &'static rayon::ThreadPool {
 /// (long lines: 0.255 vs 0.183 ms; 47 KB: 0.478 vs 0.301 ms), ~3x on big
 /// batches (4,096 long lines: 32.6 vs 11.0 ms).
 pub const PARALLEL_MIN_BYTES: usize = 32 * 1024;
-
-/// The same cut-off for line-regex matching (feed and full scan): a regex
-/// costs more per byte, so the pool wins earlier (3 KB: 0.481 vs 0.380 ms;
-/// 6 KB: 0.943 vs 0.563 ms; 12 KB: 1.80 vs 0.95 ms; 4,096 long lines: 608
-/// vs 207 ms). Below 3 KB (16 short lines) it is even.
-pub const LINE_REGEX_PARALLEL_MIN_BYTES: usize = 8 * 1024;
 
 /// True when a batch of `bytes` text bytes is worth the pool (`min`: the
 /// path's cut-off).

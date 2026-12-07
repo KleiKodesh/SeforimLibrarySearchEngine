@@ -145,18 +145,8 @@ fn position_ranges_filter_every_search() {
 }
 
 #[test]
-fn position_ranges_filter_a_line_regex_and_cross_line() {
+fn position_ranges_filter_cross_line() {
     let (_d, ix) = index(true, true, &corpus());
-    let o = SearchOptions {
-        query: "/^.*fgh.*$/".into(),
-        user_regex: true,
-        position_ranges: Some(vec![(2, 3)]),
-        ..Default::default()
-    };
-    let mut r = ix.search_options(&o).unwrap();
-    // a line regex's lines are fed by the host; check the scope only
-    assert!(r.line.is_some() || r.hits.iter().all(|h| (2..=3).contains(&h.position)));
-    let _ = r.pull(usize::MAX, None);
     let cross = SearchOptions {
         query: "gamma fgh".into(),
         cross_line: true,

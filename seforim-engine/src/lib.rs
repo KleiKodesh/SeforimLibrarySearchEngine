@@ -26,7 +26,6 @@ mod cap_relevance_tests;
 #[cfg(test)]
 mod substring_tests;
 pub mod index;
-pub mod line_search;
 pub mod options;
 pub mod pools;
 pub mod relevance;
@@ -52,7 +51,6 @@ pub use hebrew_fts::word_rule::keep_second_of_paired_readings as reduce_paired_r
 pub use hebrew_fts::user_regex::classify as user_regex_kind;
 pub use user_docs::{DocInfo, DocLine, LineSource, Sources, USER_ID_BASE};
 pub use index::{IndexOptions, LineDoc, LineIndex, LineWriter, LINE_FLAG_NO_CROSS};
-pub use line_search::LineRegexStatus;
 pub use options::{ExcludeOptions, PhraseOptions, ProximityBase, SearchOptions, WordMatchSpec, WordOptions};
 pub use fm_sidecar::NOTICE_FM_SIDECAR_UNUSABLE;
 pub use resort::{ResortProgressFn, ResortStage};
@@ -1945,13 +1943,12 @@ mod tests {
             // a sequence: adjacent, in order
             assert_eq!(found("/\u{05e9}\u{05dc}\u{05d5}?\u{05dd} \u{05e2}\u{05d5}\u{05dc}\u{05dd}/"), vec![0], "positions={positions}");
             // an invalid pattern is plain text (no hit here); a pattern spanning
-            // a space is the Line kind (line_search), no longer an error
+            // a space is the Line kind: rejected in library search (book view only)
             assert_eq!(found("/a(b/"), Vec::<u64>::new());
-            assert!(index
-                .search_options(&SearchOptions { query: "/a[ ,]b/".into(), user_regex: true, ..Default::default() })
-                .unwrap()
-                .line_regex()
-                .is_some());
+            for q in ["/a[ ,]b/", "/^ab/", "/ab$/", "/a\\b b/"] {
+                let e = index.search_options(&SearchOptions { query: q.into(), user_regex: true, ..Default::default() });
+                assert!(matches!(e, Err(crate::Error::Unsupported(ref m)) if m.contains("line regex")), "{q}");
+            }
             // off (FtsLib's default): the slashes are plain text, no regex
             let plain = SearchOptions { query: "/AB[CD]/".into(), ..Default::default() };
             assert!(index.search_options(&plain).unwrap().hits.is_empty());

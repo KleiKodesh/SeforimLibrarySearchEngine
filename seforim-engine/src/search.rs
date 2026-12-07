@@ -489,8 +489,9 @@ pub struct SearchRequest {
     /// whenever a text-level rule applies). Off (default): costs nothing.
     pub word_windows: bool,
     /// Otzaria's user regex of the `Line` kind (the whole wrapped query,
-    /// `/.../`): matched on each line's text (see `crate::line_search`).
-    /// When set, every other field but `books` and `context_words` is unused.
+    /// `/.../`). Not a library search: a request carrying it is rejected
+    /// with [`Error::Unsupported`]; the line kind runs in one book's text
+    /// (`hebrew_fts::otzaria::api`'s regex-in-book helper).
     pub line_regex: Option<String>,
     /// Resume (FtsLib's `afterPosition`): only lines at catalog positions
     /// strictly after this one; None = from the start. Positions are the
@@ -740,9 +741,6 @@ pub struct SnippetSession {
     /// Cross-line matching is on: a next line's text given with a hit may
     /// complete its match (see [`locate_pair`](Self::locate_pair)).
     cross_line: bool,
-    /// A user regex of Otzaria's `Line` kind: `locate` runs it on the text
-    /// instead of the matchers (see `crate::line_search`).
-    pub(crate) line: Option<Arc<hebrew_fts::line_regex::LinePlan>>,
     /// An index with positions: the matched terms' postings, for
     /// [`try_locate_lines`](Self::try_locate_lines). None: text path only.
     positions: Option<crate::positioned::PositionSource>,
@@ -1005,51 +1003,13 @@ impl NegativeFilter {
 }
 
 impl SnippetSession {
-    /// The session of a line-regex search: `locate` runs `plan` on the text.
-    pub(crate) fn for_line(
-        plan: Arc<hebrew_fts::line_regex::LinePlan>,
-        context_words: usize,
-        keep_marks: bool,
-        cancel: Option<CancelToken>,
-    ) -> SnippetSession {
-        SnippetSession {
-            matchers: Vec::new(),
-            original_group_count: 1,
-            require_ordered: false,
-            max_word_distance: usize::MAX,
-            min_groups: 0,
-            context_words,
-            keep_marks,
-            negative: Vec::new(),
-            terms: TermTable::default(),
-            locator: if keep_marks {
-                SnippetWindowLocator::keeping_marks(context_words)
-            } else {
-                SnippetWindowLocator::new(context_words)
-            },
-            pool: Vec::new(),
-            count_needs_text: true,
-            cancel,
-            cross_line: false,
-            line: Some(plan),
-            positions: None,
-            force_positions: false,
-            unmarked: Default::default(),
-            group_terms: Vec::new(),
-            match_mode: hebrew_fts::MatchMode::BestWindow,
-            word_span: false,
-            word_windows: false,
-        }
-    }
-
     /// What the locate calls return for a passing hit (issues #14 / #23):
     /// [`MatchMode::BestWindow`](hebrew_fts::MatchMode) (the default, the
     /// snippet window) or `AllMatches` (the whole text, `start` 0, `end` its
     /// UTF-16 length, and the marks of EVERY full occurrence of the passing
     /// matcher in the text, by the best window's occurrence rule). Which hits pass, the order and the
     /// counts do not change. All matches locates from the text (an index
-    /// with positions is not read). A line-regex search keeps its own
-    /// snippet.
+    /// with positions is not read).
     pub fn set_match_mode(&mut self, mode: hebrew_fts::MatchMode) {
         self.match_mode = mode;
         self.locator.set_match_mode(mode);
@@ -1074,10 +1034,6 @@ impl SnippetSession {
     /// alone is tried first; a cross-line snippet's offsets are into
     /// `text + "\n" + next` and its `break_at` is the `\n`'s offset.
     pub fn locate_pair(&mut self, text: &str, next: Option<&str>) -> Option<Snippet> {
-        if let Some(plan) = self.line.clone() {
-            let s = crate::line_search::line_snippet(&plan, text)?;
-            return Some(self.number_line_marks(s, text));
-        }
         let next = next.filter(|_| self.cross_line);
         let (i, s) = locate_with(&self.matchers, &self.negative, &mut self.locator, (text, next))?;
         Some(self.number_marks(i, s))
@@ -1118,15 +1074,6 @@ impl SnippetSession {
     /// [`Error::Cancelled`] when the search's token is cancelled (checked
     /// per chunk of work).
     pub fn try_locate_many(&mut self, texts: &[&str]) -> Result<Vec<Option<Snippet>>> {
-        if let Some(plan) = self.line.clone() {
-            let items: Vec<HitText<'_>> = texts.iter().map(|&t| (t, None)).collect();
-            let located = self.run_many(&items, |_, _, _, t| crate::line_search::line_snippet(&plan, t.0))?;
-            return Ok(located
-                .into_iter()
-                .zip(texts)
-                .map(|(s, t)| s.map(|s| self.number_line_marks(s, t)))
-                .collect());
-        }
         if self.matchers.is_empty() {
             return Ok(vec![None; texts.len()]);
         }
@@ -1159,7 +1106,7 @@ impl SnippetSession {
         let joined: Vec<std::borrow::Cow<'_, str>> = hits.iter().map(|h| join_lines(h.lines)).collect();
         // all matches needs every word of the text: the text path
         let all = self.match_mode == hebrew_fts::MatchMode::AllMatches;
-        if self.positions.is_none() || self.line.is_some() || self.matchers.is_empty() || all {
+        if self.positions.is_none() || self.matchers.is_empty() || all {
             let refs: Vec<&str> = joined.iter().map(|j| j.as_ref()).collect();
             return self.try_locate_many(&refs);
         }
@@ -1264,7 +1211,7 @@ impl SnippetSession {
         let mut out = Vec::with_capacity(items.len());
         for &(w, text, next) in items {
             CancelToken::check(self.cancel.as_ref())?;
-            let usable = w.is_some() && (w.matcher as usize) < self.matchers.len() && self.line.is_none();
+            let usable = w.is_some() && (w.matcher as usize) < self.matchers.len();
             if !usable {
                 out.push(self.locate_pair(text, next));
                 continue;
@@ -1315,16 +1262,13 @@ impl SnippetSession {
     /// matched words from the index positions.
     #[doc(hidden)]
     pub fn locates_from_positions(&self) -> bool {
-        self.positions.is_some() && self.line.is_none() && !self.matchers.is_empty()
+        self.positions.is_some() && !self.matchers.is_empty()
     }
 
     /// Whether each text passes (the same test as [`locate`](Self::locate)
     /// returning Some), across all cores; the term table is not touched.
     /// Each hit comes with its next line's text when it has one.
     pub fn passes_pairs(&mut self, texts: &[(&str, Option<&str>)]) -> Result<Vec<bool>> {
-        if let Some(plan) = self.line.clone() {
-            return self.run_many(texts, |_, _, _, t| crate::line_search::line_passes(&plan, t.0));
-        }
         if self.matchers.is_empty() {
             return Ok(vec![false; texts.len()]);
         }
@@ -1352,18 +1296,6 @@ impl SnippetSession {
         }
         for m in s.marks.chunks_exact_mut(3) {
             m[2] = self.terms.id_of(prepared.term_at(m[2] as usize));
-        }
-        s
-    }
-
-    /// A line-regex snippet's marks carry the matched source text; number
-    /// them in the term table like the walks' terms.
-    fn number_line_marks(&mut self, mut s: Snippet, text: &str) -> Snippet {
-        let units: Vec<u16> = text.encode_utf16().collect();
-        for m in s.marks.chunks_exact_mut(3) {
-            let (st, len) = (m[0] as usize, m[1] as usize);
-            let matched = String::from_utf16_lossy(&units[st.min(units.len())..(st + len).min(units.len())]);
-            m[2] = self.terms.id_of(&matched);
         }
         s
     }
@@ -1544,8 +1476,6 @@ pub struct SearchResult {
     truncated: bool,
     /// The search was declined (see [`declined`](Self::declined)).
     declined: bool,
-    /// A user regex of Otzaria's `Line` kind (see `crate::line_search`).
-    pub(crate) line: Option<crate::line_search::LineRun>,
     /// See [`SearchInfo::order_stamp`].
     order_stamp: String,
     /// The hits still being decided from the index positions (issue #21,
@@ -1607,7 +1537,6 @@ impl SearchResult {
             notices: Vec::new(),
             truncated: false,
             declined: false,
-            line: None,
             order_stamp: String::new(),
             stream: None,
             windows: None,
@@ -1743,7 +1672,7 @@ impl SearchResult {
     /// segment): matching terms beyond the cap were not searched. Costs
     /// nothing when no cap is hit.
     pub fn truncated(&self) -> bool {
-        self.truncated || self.line.as_ref().is_some_and(|l| l.truncated)
+        self.truncated
     }
 
     /// Notices about how the search was served, not errors:
@@ -1794,9 +1723,6 @@ impl SearchResult {
     /// hit order with [`count_batch`](Self::count_batch). False: every
     /// hit passes and [`counts`](Self::counts) is exact at once.
     pub fn count_needs_text(&self) -> bool {
-        if let Some(line) = &self.line {
-            return !line.done();
-        }
         self.session.count_needs_text && !self.hits.is_empty()
     }
 
@@ -1806,11 +1732,6 @@ impl SearchResult {
     /// exactly [`SnippetSession::locate`]'s. When no text is needed the
     /// texts are not read (every hit passes).
     pub fn count_batch(&mut self, texts: &[&str]) -> Result<usize> {
-        if self.line.is_some() {
-            // a line regex counts what it matches (Otzaria's line hits, capped)
-            let found = self.line_match_batch(texts)?;
-            return Ok(found.iter().filter(|r| !r.is_empty()).count());
-        }
         let items: Vec<HitText<'_>> = texts.iter().map(|&t| (t, None)).collect();
         self.count_batch_pairs(&items)
     }
@@ -1850,9 +1771,6 @@ impl SearchResult {
     /// passes: counted from the hits' book ids, no text read); otherwise
     /// exact once [`count_batch`](Self::count_batch) has seen every hit.
     pub fn counts(&self) -> HitCounts {
-        if let Some(line) = &self.line {
-            return line.counts();
-        }
         if !self.count_needs_text() {
             let mut books = std::collections::BTreeMap::<u64, u64>::new();
             for h in &self.hits {
@@ -3031,8 +2949,10 @@ impl LineIndex {
 
     fn search_unstamped(&self, request: &SearchRequest, peers: &[Arc<LineIndex>], cancel: Option<CancelToken>) -> Result<SearchResult> {
         CancelToken::check(cancel.as_ref())?;
-        if let Some(pattern) = &request.line_regex {
-            return self.line_regex_search(pattern, request, peers, cancel);
+        if request.line_regex.is_some() {
+            return Err(Error::Unsupported(
+                "a line regex (a pattern crossing spaces, or with ^, $ or \\b) is not a library search: it runs in one book's text (the book view)".into(),
+            ));
         }
         self.check_vocalized(request)?;
         // Otzaria's word options know whether the word stands alone (its
@@ -3098,7 +3018,6 @@ impl LineIndex {
             count_needs_text: false,
             cancel: cancel.clone(),
             cross_line: cross,
-            line: None,
             positions: None,
             force_positions: false,
             unmarked: Default::default(),

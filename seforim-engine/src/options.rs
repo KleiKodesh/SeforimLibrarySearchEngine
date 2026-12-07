@@ -455,9 +455,10 @@ impl SearchOptions {
                         ..Default::default()
                     });
                 }
-                // Otzaria's Line kind: matched on each line's text (see
-                // `crate::line_search`); a pattern that cannot compile is
-                // searched as plain text, as an invalid one.
+                // Otzaria's Line kind: not a library search (the search
+                // rejects it, see `SearchRequest::line_regex`; it runs in one
+                // book's text); a pattern that cannot compile is searched as
+                // plain text, as an invalid one.
                 Err(hebrew_fts::UserRegexError::LineKind) => {
                     if hebrew_fts::user_regex::parse_line(&self.query).is_ok() {
                         return Ok(SearchRequest {

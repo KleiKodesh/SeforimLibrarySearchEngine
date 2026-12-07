@@ -1,5 +1,5 @@
-//! Issue #24 micro benchmark: the per-batch text work (line regex feed,
-//! full scan, count, cross-line pairs) at several batch sizes, short and
+//! Issue #24 micro benchmark: the per-batch text work (count,
+//! cross-line pairs) at several batch sizes, short and
 //! long lines, on a synthetic in-temp-dir index.
 //!
 //!     cargo run --release -p seforim-engine --example search_pool_bench -- [rounds]
@@ -7,12 +7,11 @@
 //! Prints, per row, the best of `rounds` (alternated across rows) in ms and
 //! the batch's text bytes. Run it once per build to compare the sequential
 //! path, the per-call scoped threads and the persistent search pool (the
-//! cut-offs in `pools::PARALLEL_MIN_BYTES` and
-//! `pools::LINE_REGEX_PARALLEL_MIN_BYTES` decide which one a batch takes).
+//! cut-off in `pools::PARALLEL_MIN_BYTES` decides which one a batch takes).
 
 use std::time::Instant;
 
-use seforim_engine::{IndexOptions, LineDoc, LineIndex, PlacedHit, ProximitySpec, SearchOptions};
+use seforim_engine::{IndexOptions, LineDoc, LineIndex, ProximitySpec, SearchOptions};
 
 const W: [&str; 8] = [
     "\u{05d0}\u{05dc}\u{05e4}\u{05d4}\u{05d0}",
@@ -69,8 +68,6 @@ struct Case {
 fn cases(label: &str, texts: &'static [String], index: &'static LineIndex, sizes: &[usize]) -> Vec<Case> {
     let mut out = Vec::new();
     let bytes = |n: usize| texts[..n].iter().map(String::len).sum::<usize>();
-    let cand = SearchOptions { query: format!("/{} .* {}/", W[0], W[1]), user_regex: true, ..Default::default() };
-    let scan = SearchOptions { query: "/\\w[ ]\\w/".into(), user_regex: true, ..Default::default() };
     let near = SearchOptions {
         query: format!("{} {}", W[0], W[1]),
         proximity: Some(ProximitySpec::AnyOrder { distance: 2 }),
@@ -78,37 +75,6 @@ fn cases(label: &str, texts: &'static [String], index: &'static LineIndex, sizes
     };
     let pairs = SearchOptions { cross_line: true, ..near.clone() };
     for &n in sizes {
-        let o = cand.clone();
-        out.push(Case {
-            name: format!("{label} regex feed {n}"),
-            bytes: 0,
-            run: Box::new(move || {
-                let mut r = index.search_options(&o).unwrap();
-                assert!(!r.line_regex().unwrap().full_scan && r.hits.len() >= n);
-                let t: Vec<&str> = r.hits[..n].iter().map(|h| texts[h.line_id as usize].as_str()).collect();
-                let t0 = Instant::now();
-                std::hint::black_box(r.line_match_batch(&t).unwrap());
-                t0.elapsed().as_secs_f64() * 1e3
-            }),
-            best: f64::MAX,
-        });
-        let o = scan.clone();
-        out.push(Case {
-            name: format!("{label} full scan {n}"),
-            bytes: bytes(n),
-            run: Box::new(move || {
-                let mut r = index.search_options(&o).unwrap();
-                assert!(r.line_regex().unwrap().full_scan);
-                let lines: Vec<PlacedHit> = (0..n as u64)
-                    .map(|i| PlacedHit { position: i, line_id: i, book_id: 1, next_line_id: None })
-                    .collect();
-                let t: Vec<&str> = texts[..n].iter().map(String::as_str).collect();
-                let t0 = Instant::now();
-                std::hint::black_box(r.line_scan_batch(&lines, &t).unwrap());
-                t0.elapsed().as_secs_f64() * 1e3
-            }),
-            best: f64::MAX,
-        });
         let o = near.clone();
         out.push(Case {
             name: format!("{label} count {n}"),
@@ -143,9 +109,9 @@ fn cases(label: &str, texts: &'static [String], index: &'static LineIndex, sizes
             }),
             best: f64::MAX,
         });
-        // the candidate-based rows feed the candidates' texts: about the same bytes
+        // the rows feed the hits' texts: about the same bytes
         let b = bytes(n);
-        for c in out.iter_mut().rev().take(4) {
+        for c in out.iter_mut().rev().take(2) {
             c.bytes = b;
         }
     }

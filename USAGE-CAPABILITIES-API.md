@@ -198,12 +198,14 @@ grouping, sorting by word distance for display, highlighting; downloads, setting
 
 ## Appendix D: line regex, book view only
 
-- Check: line regex is used by the book view only, not library search.
-- Today: `hebrew-fts/src/line_regex.rs`, `seforim-engine/src/line_search.rs`; Dart
-  `dart/seforim_search/lib/src/session.dart:315` runs it in library search (candidates or a
-  full host scan).
-- How: find every caller in Otzaria and KitveiHakodesh; if library search uses it, keep it
-  or reject the line kind there with a clear message; book view keeps it; README says where.
+**Done (2026-12-07, ABI 45).** Library search rejects the line kind (`Error::Unsupported`,
+`seforim-engine/src/search.rs`); the candidate / full-scan feed is gone (`line_search.rs`,
+`se_search_line_status` / `_match_batch` / `_scan_batch`, `se_search_copy_line_hits`, Dart
+`lineRegex` / `lineMatchBatch` / `lineScanBatch` / `lineHits`). Book view keeps it
+(`hebrew-fts/src/otzaria/api.rs` `UserRegexMatcher`); `se_user_regex_kind` still says
+`"line"`. Otzaria's library path was wrong (totals counted unverified candidates, the full
+scan returned 0); KitveiHakodesh and C# never used it. README "User regex" says where.
+
 
 ## Appendix E: multi-word regex
 

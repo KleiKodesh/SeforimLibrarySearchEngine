@@ -1,6 +1,6 @@
 [package]
 name = "engine-ffi"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.88"
 description = "C ABI over seforim-engine: the native library the C# (and later Dart) packages bind to."

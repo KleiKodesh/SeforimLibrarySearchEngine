@@ -209,11 +209,13 @@ scan returned 0); KitveiHakodesh and C# never used it. README "User regex" says 
 
 ## Appendix E: multi-word regex
 
-- Change: `/abc de.*/` today = adjacent, in order (Otzaria's Sequence). After: each word its
-  own regex walk, AND-ed like plain words; distance and order only from the distance flag.
-- Today: `hebrew-fts/src/user_regex.rs` (one word = Word, several = Sequence).
-- A named difference from Otzaria (README). Tests: words apart and in any order; with the
-  distance flag only within it.
+**Done (2026-12-07, ABI 46).** A user regex of several words (`/abc de.*/`) is no longer
+Otzaria's Sequence: each word is its own regex word walk (walk-time cap, matched-words sink,
+shortest first), AND-ed like plain words, in any order; distance and order come only from
+`max_word_distance` / `require_ordered` / `proximity` (`seforim-engine/src/options.rs`).
+`se_user_regex_kind` returns `"words"` (was `"sequence"`). README names the difference from
+Otzaria; the book-view `UserRegexMatcher` and `user_regex_plan` keep Otzaria's kinds. Tests:
+`user_regex_queries_walk_the_dictionary` (both flavours), Dart user regex test.
 
 ## Appendix F: drop the wildcard limits
 

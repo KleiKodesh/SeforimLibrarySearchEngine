@@ -16,9 +16,11 @@
 //!   a line pattern, `^` also holding past leading numbering such as `(x) `
 //!   and `$` before a closing `{x}` (`line_regex`); an anchor on the wrong
 //!   edge (`/$a/`, `/a^/`) is invalid.
-//! - The top level is split on whitespace separators into words. One word =
-//!   Otzaria's `Word` (a term set), several = `Sequence` (an adjacent,
-//!   ordered phrase). Each word compiles as Otzaria's `prepare_term_part`:
+//! - The top level is split on whitespace separators into words, each
+//!   Otzaria's `Word` (a term set). Several words are AND-ed like plain
+//!   words (a named difference from Otzaria's `Sequence`, an adjacent ordered
+//!   phrase): distance and order come only from the search's distance
+//!   options. Each word compiles as Otzaria's `prepare_term_part`:
 //!   classes narrowed to its term alphabet, lazy made greedy, long bounded
 //!   repeats unbounded, an anchored dense DFA (its `term_automaton`) and a
 //!   verifier when relaxing let in more terms. The DFA is walked over the
@@ -26,7 +28,7 @@
 //!   capped shortest first like every other walk here, with the
 //!   matched-terms sink.
 //! - Otzaria's third kind, `Line` (a pattern crossing spaces explicitly,
-//!   inner anchors / `\b`, or a word made only of wildcards in a sequence),
+//!   inner anchors / `\b`, or a word made only of wildcards among several),
 //!   is matched on each line's TEXT: `parse` reports it as
 //!   [`UserRegexError::LineKind`] and [`parse_line`] compiles it (`crate::line_regex`).
 
@@ -103,7 +105,7 @@ pub fn is_wrapped(query: &str) -> bool {
 
 /// What a query is, as Otzaria's `parse_user_regex` reports it: `"none"`
 /// (not wrapped in `/.../`), `"invalid"` (searched as plain text),
-/// `"word"`, `"sequence"`, or `"line"` (Otzaria's line kind, matched on the line
+/// `"word"` (one word), `"words"` (several, each a word walk, AND-ed), or `"line"` (Otzaria's line kind, matched on the line
 /// text).
 pub fn classify(query: &str) -> &'static str {
     if !is_wrapped(query) {
@@ -111,7 +113,7 @@ pub fn classify(query: &str) -> &'static str {
     }
     match parse(query) {
         Ok(re) if re.words.len() == 1 => "word",
-        Ok(_) => "sequence",
+        Ok(_) => "words",
         // a line pattern that cannot compile is invalid (Otzaria's line_plan error)
         Err(UserRegexError::LineKind) if parse_line(query).is_ok() => "line",
         Err(UserRegexError::LineKind) => "invalid",

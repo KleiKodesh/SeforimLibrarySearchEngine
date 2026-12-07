@@ -429,17 +429,31 @@ impl SearchOptions {
             });
         }
         // A user regex `/.../` (Otzaria): the whole query is the regex, on
-        // its own: no word options, negative query, distance or grouping.
-        // One word = a term set; several = an adjacent ordered phrase. An
+        // its own: no word options, negative query or grouping. Each word
+        // is a term set; several are AND-ed (distance options apply). An
         // invalid pattern is searched as plain text, as Otzaria's app does.
         if self.user_regex && hebrew_fts::user_regex::is_wrapped(&self.query) {
             match hebrew_fts::user_regex::parse(&self.query) {
                 Ok(re) => {
+                    // Each word its own regex walk, AND-ed like plain words
+                    // (not Otzaria's adjacent ordered Sequence): distance and
+                    // order only from the query's distance options.
                     let n = re.words.len();
+                    if let Some(ProximitySpec::Ordered { gaps }) = &self.proximity {
+                        if gaps.len() + 1 != n.max(1) {
+                            return Err(Error::Tantivy(tantivy::TantivyError::InvalidArgument(format!(
+                                "proximity gaps must have one entry per consecutive pair of regex words: {} words, {} gaps",
+                                n,
+                                gaps.len()
+                            ))));
+                        }
+                    }
                     return Ok(SearchRequest {
                         groups: re.words.into_iter().map(|pattern| GroupSpec::Regex { pattern }).collect(),
                         context_words: self.context_words,
-                        proximity: (n > 1).then(|| ProximitySpec::Ordered { gaps: vec![0; n - 1] }),
+                        proximity: if n > 1 { self.proximity.clone() } else { None },
+                        max_word_distance: self.max_word_distance,
+                        require_ordered: self.require_ordered,
                         books: self.books.clone(),
                         position_ranges: self.position_ranges.clone(),
                         skip_positions: self.skip_positions.clone(),

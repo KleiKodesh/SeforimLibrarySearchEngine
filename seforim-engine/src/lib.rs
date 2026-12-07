@@ -1940,8 +1940,29 @@ mod tests {
             assert_eq!(found("/\u{05e9}\u{05dc}/"), Vec::<u64>::new());
             // case-insensitive, classes
             assert_eq!(found("/AB[CD]/"), vec![4]);
-            // a sequence: adjacent, in order
-            assert_eq!(found("/\u{05e9}\u{05dc}\u{05d5}?\u{05dd} \u{05e2}\u{05d5}\u{05dc}\u{05dd}/"), vec![0], "positions={positions}");
+            // several words: each its own word walk, AND-ed: apart and in either order
+            assert_eq!(found("/\u{05e9}\u{05dc}\u{05d5}?\u{05dd} \u{05e2}\u{05d5}\u{05dc}\u{05dd}/"), vec![0, 1, 3], "positions={positions}");
+            // distance and order only from the distance options
+            let found_with = |max_word_distance: Option<usize>, require_ordered: bool| -> Vec<u64> {
+                let mut r = index
+                    .search_options(&SearchOptions {
+                        query: "/\u{05e9}\u{05dc}\u{05d5}?\u{05dd} \u{05e2}\u{05d5}\u{05dc}\u{05dd}/".into(),
+                        user_regex: true,
+                        max_word_distance,
+                        require_ordered,
+                        ..Default::default()
+                    })
+                    .unwrap();
+                let hits = r.hits.clone();
+                hits.iter()
+                    .filter(|h| r.session.locate(&texts[h.line_id as usize]).is_some())
+                    .map(|h| h.line_id)
+                    .collect()
+            };
+            assert_eq!(found_with(Some(0), false), vec![0, 3], "positions={positions}");
+            assert_eq!(found_with(Some(0), true), vec![0], "positions={positions}");
+            assert_eq!(found_with(Some(1), true), vec![0, 1], "positions={positions}");
+            assert_eq!(found_with(None, true), vec![0, 1], "positions={positions}");
             // an invalid pattern is plain text (no hit here); a pattern spanning
             // a space is the Line kind: rejected in library search (book view only)
             assert_eq!(found("/a(b/"), Vec::<u64>::new());
@@ -1954,7 +1975,7 @@ mod tests {
             assert!(index.search_options(&plain).unwrap().hits.is_empty());
             // a bounded Unicode-class repeat walks narrowed, the verifier keeps the bound
             assert_eq!(found("/\\w{3}/"), vec![1, 2, 4]);
-            // the regex sequence is exact on both flavours, counts included
+            // several regex words are exact on both flavours, counts included
             let mut r = index
                 .search_options(&SearchOptions {
                     query: "/\u{05e9}\u{05dc}\u{05d5}?\u{05dd} \u{05e2}\u{05d5}\u{05dc}\u{05dd}/".into(),
@@ -1962,10 +1983,11 @@ mod tests {
                     ..Default::default()
                 })
                 .unwrap();
-            assert_eq!(r.count_needs_text(), !positions);
+            // no distance rule: the AND of whole-term walks needs no text on either flavour
+            assert!(!r.count_needs_text());
             let hit_texts: Vec<&str> = r.hits.iter().map(|h| texts[h.line_id as usize].as_str()).collect();
             r.count_batch(&hit_texts).unwrap();
-            assert_eq!(r.counts().total, 1);
+            assert_eq!(r.counts().total, 3);
         }
     }
 

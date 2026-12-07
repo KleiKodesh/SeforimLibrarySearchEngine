@@ -664,7 +664,7 @@ mod tests {
         }
         // word boundaries and spaces at the edges are still dropped
         assert_eq!(classify(&format!(r"/\b{SEFER}\b/")), "word");
-        assert_eq!(classify(&format!(r"/ \b{SHEMA} {YISRAEL}\b /")), "sequence");
+        assert_eq!(classify(&format!(r"/ \b{SHEMA} {YISRAEL}\b /")), "words");
         for raw in ["/^$/", "/^/", "/$/", "/^ $/", r"/^\b$/", "/(?m)^$/"] {
             assert_eq!(classify(raw), "invalid", "{raw}");
         }

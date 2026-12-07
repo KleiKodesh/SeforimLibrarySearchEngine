@@ -2,7 +2,7 @@
 //! that starts at the end of line `L` and ends at the start of line `L + 1`
 //! of the same book. An engine option (`cross_line`) for every search type
 //! (ordered and any order, FtsLib's distance, words anywhere, partial
-//! matching, phrase alternatives, user-regex sequences); at most one line
+//! matching, phrase alternatives, several user-regex words); at most one line
 //! break; a hit is reported on `L` with the next line's id attached.
 //!
 //! The two lines are one virtual line of their CONTENT words (Otzaria's

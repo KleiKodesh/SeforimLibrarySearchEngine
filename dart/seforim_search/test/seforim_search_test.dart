@@ -445,6 +445,11 @@ void main() {
     }
     w.commit();
     w.close();
+    // several words: each its own word walk, AND-ed, in either order
+    expect(SeforimIndex.userRegexKind('/$gamma $alpha/'), 'words');
+    final words = idx.search(SearchOptions('/$gamma $alpha/', userRegex: true));
+    expect(words.hits(0, 10).map((h) => h.lineId).toList(), [10, 11]);
+    words.close();
     // the line kind is not a library search: it runs in one book's text
     for (final q in ['/$alpha .* $gamma/', r'/\w[ ]c/', '/^$alpha/']) {
       expect(SeforimIndex.userRegexKind(q), 'line');

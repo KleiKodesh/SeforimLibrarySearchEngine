@@ -1,6 +1,6 @@
 // Ported verbatim from otzaria_search_engine 7.2.0 (MIT, Copyright (c) 2026 otzaria),
 // rust/src/gap_phrase.rs; see THIRD-PARTY-NOTICES.md. Changes: module paths, the test
-// module dropped (golden tests live in hebrew-fts/tests/otzaria_helpers.rs), only ChainSweep / slack / Proximity / WordWindows kept (no tantivy queries).
+// module dropped (golden tests live in otzaria-compat/tests/otzaria_helpers.rs), only ChainSweep / slack / Proximity / WordWindows kept (no tantivy queries).
 
 pub(crate) struct ChainSweep {
     feasible: Vec<u32>,

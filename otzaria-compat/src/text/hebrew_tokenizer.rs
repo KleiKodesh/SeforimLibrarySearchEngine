@@ -1,12 +1,12 @@
 // Ported verbatim from otzaria_search_engine 7.2.0 (MIT, Copyright (c) 2026 otzaria),
 // rust/src/hebrew_tokenizer.rs; see THIRD-PARTY-NOTICES.md. Changes: module paths, the test
-// module dropped (golden tests live in hebrew-fts/tests/otzaria_helpers.rs), `is_alphanumeric`
+// module dropped (golden tests live in otzaria-compat/tests/otzaria_helpers.rs), `is_alphanumeric`
 // read from the 7.2.0 binary's pinned table (unicode_alnum.rs).
 use std::borrow::Cow;
 
 use tantivy::tokenizer::{Token, TokenStream, Tokenizer};
 
-use crate::otzaria::hebrew_query::{
+use crate::text::hebrew_query::{
     canonical_mark_order, fold_presentation_form, is_attached_mark, is_invisible_char,
     is_word_mark, CGJ,
 };
@@ -132,7 +132,7 @@ fn is_hebrew_letter(c: char) -> bool {
 /// האם `c` יכול להופיע *בתוך* טוקן בלי לשבור אותו: תו-מילה, תו שקוף
 /// (`פ.ב.י`, `יב[ע]ר`) או גרש/גרשיים (`רמב״ם`, `תוס'`).
 ///
-/// מכאן נגזרות מחלקות התווים של [`crate::otzaria::display_highlight`], כדי שספירת
+/// מכאן נגזרות מחלקות התווים של [`crate::text::display_highlight`], כדי שספירת
 /// המילים שבין מילות השאילתה בהדגשה תהיה זהה לספירת הטוקנים באינדקס.
 /// שכפול ידני של קבוצת התווים סטה מכאן בעבר: `כי־גר` נספרה כמילה אחת
 /// (מקף) בעוד האינדקס מפצל אותה לשתיים.

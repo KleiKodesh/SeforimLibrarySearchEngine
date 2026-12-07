@@ -1,4 +1,4 @@
-//! C ABI of Otzaria's text and query helpers (`hebrew_fts::otzaria`, ported from
+//! C ABI of Otzaria's text and query helpers (`otzaria_compat::text`, ported from
 //! otzaria_search_engine 7.2.0): the pure text calls, the display matchers (highlight
 //! pattern, smart pattern, user regex) and the library book `textHash`.
 
@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::ffi::c_char;
 use std::ptr;
 
-use hebrew_fts::otzaria::{self, BookNoteRow, HighlightMatch, HighlightPattern, UserRegexMatcher};
+use otzaria_compat::text::{self as otzaria, BookNoteRow, HighlightMatch, HighlightPattern, UserRegexMatcher};
 use hebrew_fts::user_regex::{self, UserRegexKind};
 
 use crate::{guard, in_value, in_value_or_default, out_value, str_arg};

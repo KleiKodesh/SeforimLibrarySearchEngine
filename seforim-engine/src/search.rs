@@ -496,7 +496,7 @@ pub struct SearchRequest {
     /// Otzaria's user regex of the `Line` kind (the whole wrapped query,
     /// `/.../`). Not a library search: a request carrying it is rejected
     /// with [`Error::Unsupported`]; the line kind runs in one book's text
-    /// (`hebrew_fts::otzaria::api`'s regex-in-book helper).
+    /// (`otzaria_compat::text::api`'s regex-in-book helper).
     pub line_regex: Option<String>,
     /// Resume (FtsLib's `afterPosition`): only lines at catalog positions
     /// strictly after this one; None = from the start. Positions are the

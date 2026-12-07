@@ -1,6 +1,6 @@
 // Ported verbatim from otzaria_search_engine 7.2.0 (MIT, Copyright (c) 2026 otzaria),
 // rust/src/smart_query.rs; see THIRD-PARTY-NOTICES.md. Changes: module paths, the test
-// module dropped (golden tests live in hebrew-fts/tests/otzaria_helpers.rs)
+// module dropped (golden tests live in otzaria-compat/tests/otzaria_helpers.rs)
 // smart_query: DisplayPattern moved in from highlight_cache, quoted_phrases from seforim-vectors
 // (the same code as otzaria-semantic-search d2a782a), anyhow::Result made generic.
 //! Placeholder spellings shared by smart retrieval and query embedding.
@@ -9,8 +9,8 @@ use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::OnceLock;
 
-use crate::otzaria::hebrew_query::{self, VocalizedFlags};
-use crate::otzaria::{display_highlight, highlight_matcher::PreparedHighlightMatcher};
+use crate::text::hebrew_query::{self, VocalizedFlags};
+use crate::text::{display_highlight, highlight_matcher::PreparedHighlightMatcher};
 use seforim_vectors::fusion::quoted_phrases;
 
 /// A display pattern without the API wrapper, so the matcher can be shared
@@ -85,9 +85,9 @@ pub(crate) fn canonical(query: &str) -> Cow<'_, str> {
 pub(crate) fn display_tokens(query: &str) -> Vec<String> {
     // Match the index's `hebrew_query` analyzer without opening an index. In
     // particular, keep both qere/ketiv terms and remove the same long tokens.
-    let mut analyzer = TextAnalyzer::builder(crate::otzaria::hebrew_tokenizer::HebrewTokenizer::default())
+    let mut analyzer = TextAnalyzer::builder(crate::text::hebrew_tokenizer::HebrewTokenizer::default())
         .filter(RemoveLongFilter::limit(
-            crate::otzaria::MAX_TOKEN_BYTES,
+            crate::text::MAX_TOKEN_BYTES,
         ))
         .filter(LowerCaser)
         .build();

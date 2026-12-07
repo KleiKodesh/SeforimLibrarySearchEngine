@@ -19,6 +19,9 @@ lru = "0.18"
 unicode-general-category = "1.0"
 
 [dev-dependencies]
+# For the unit tests' copy of otzaria-compat's text fingerprint (see src/lib.rs).
+once_cell = "1"
+regex = { version = "1", default-features = false, features = ["std", "unicode"] }
 tempfile = "3"
 ftslib-syntax = { path = "../test-support/ftslib-syntax" }
 

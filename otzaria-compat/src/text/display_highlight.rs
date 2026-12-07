@@ -1,6 +1,6 @@
 // Ported verbatim from otzaria_search_engine 7.2.0 (MIT, Copyright (c) 2026 otzaria),
 // rust/src/display_highlight.rs; see THIRD-PARTY-NOTICES.md. Changes: module paths, the test
-// module dropped (golden tests live in hebrew-fts/tests/otzaria_helpers.rs), `is_alphanumeric`
+// module dropped (golden tests live in otzaria-compat/tests/otzaria_helpers.rs), `is_alphanumeric`
 // read from the 7.2.0 binary's pinned table (unicode_alnum.rs).
 //! Display-highlight patterns and a prepared bounded matcher.
 //!
@@ -20,12 +20,12 @@ use std::collections::{HashMap, HashSet};
 
 use once_cell::sync::Lazy;
 
-use crate::otzaria::hebrew_query::{
+use crate::text::hebrew_query::{
     affix_arms, aramaic_root_variants, generate_spelling_variations, is_word_mark,
     normalize_for_index, split_query_words, word_flags_at, WordFlags, BREAKING_TAG_NAMES,
     MAX_SPELLING_BRANCHES, SCRIPT_TAG_NAMES,
 };
-use crate::otzaria::hebrew_tokenizer::continues_token;
+use crate::text::hebrew_tokenizer::continues_token;
 
 // ── Output type ────────────────────────────────────────────────────────────
 
@@ -39,7 +39,7 @@ pub struct DisplayHighlight {
     /// `true` when the word carries no morphological expansion option and the
     /// UI may therefore require token boundaries around its match.
     pub word_boundary_eligible: Vec<bool>,
-    pub matcher: crate::otzaria::highlight_matcher::PreparedHighlightMatcher,
+    pub matcher: crate::text::highlight_matcher::PreparedHighlightMatcher,
 }
 
 // ── Pattern fragments (Dart-RegExp dialect) ────────────────────────────────
@@ -215,7 +215,7 @@ fn spacing_for_gaps(
     distance: u32,
     word_count: usize,
 ) -> Vec<u32> {
-    crate::otzaria::hebrew_query::resolve_gaps(custom_spacing, distance, word_count)
+    crate::text::hebrew_query::resolve_gaps(custom_spacing, distance, word_count)
 }
 
 // ── Per-word pattern building ──────────────────────────────────────────────
@@ -290,7 +290,7 @@ fn display_terms(word: &str, flags: &WordFlags, alternatives: &[String]) -> Vec<
         // התעלם מגרשיים: התבנית נבנית מהצורה הנקייה — הגרשיים האופציונליים
         // ש-charwise_display_pattern מתיר בין אותיות מכסים את שתי הצורות.
         if flags.ignore_quotes {
-            stripped = crate::otzaria::hebrew_query::strip_quote_chars(&stripped);
+            stripped = crate::text::hebrew_query::strip_quote_chars(&stripped);
         }
         if stripped.trim().is_empty() {
             return;
@@ -423,7 +423,7 @@ fn matcher_branches(
 /// - `search_options` — per-word option checkboxes, keyed `"{word}_{index}"`,
 ///   with the same word tokenization used for engine queries.
 /// - `any_order` — the words in any order within one window (see
-///   [`crate::otzaria::hebrew_query::resolve_proximity`]).
+///   [`crate::text::hebrew_query::resolve_proximity`]).
 ///
 /// Returns `None` when the query contains no highlightable words.
 pub fn build_display_highlight(
@@ -492,7 +492,7 @@ fn assemble_display_highlight(
         return None;
     }
 
-    let proximity = crate::otzaria::hebrew_query::resolve_proximity(
+    let proximity = crate::text::hebrew_query::resolve_proximity(
         spacing_for_gaps(custom_spacing, distance, word_patterns.len()),
         distance,
         custom_spacing,
@@ -506,7 +506,7 @@ fn assemble_display_highlight(
         "(?!)".to_string()
     };
 
-    let matcher = crate::otzaria::highlight_matcher::PreparedHighlightMatcher::new(
+    let matcher = crate::text::highlight_matcher::PreparedHighlightMatcher::new(
         plans,
         proximity,
         word_boundary_eligible.clone(),

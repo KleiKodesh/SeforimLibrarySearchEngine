@@ -1,6 +1,6 @@
 // Ported verbatim from otzaria_search_engine 7.2.0 (MIT, Copyright (c) 2026 otzaria),
 // rust/src/hebrew_query.rs; see THIRD-PARTY-NOTICES.md. Changes: module paths, the test
-// module dropped (golden tests live in hebrew-fts/tests/otzaria_helpers.rs).
+// module dropped (golden tests live in otzaria-compat/tests/otzaria_helpers.rs).
 //! Hebrew search-query logic for the Otzaria search engine.
 //!
 //! This module turns a raw query string + per-word UI options into the Tantivy
@@ -46,7 +46,7 @@ use std::sync::OnceLock;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::otzaria::gap_phrase::Proximity;
+use crate::text::gap_phrase::Proximity;
 
 // ── Search-option UI keys (must match the Dart layer exactly) ──────────────
 
@@ -596,7 +596,7 @@ pub fn sanitize_query(query: &str) -> String {
 /// זוג `(X) [Y]` שהודבק לשאילתה נשאר Y בלבד: באינדקס שתי הקריאות חולקות
 /// עמדה אחת, ושתי מילים בשאילתה היו דורשות שתי עמדות.
 fn keep_second_of_paired_readings(query: &str) -> std::borrow::Cow<'_, str> {
-    use crate::otzaria::hebrew_tokenizer::{next_token_boundaries, paired_reading_after};
+    use crate::text::hebrew_tokenizer::{next_token_boundaries, paired_reading_after};
     let mut out = String::new();
     let mut copied = 0;
     let mut pos = 0;
@@ -658,7 +658,7 @@ pub fn split_query_words(query: &str) -> Vec<String> {
     let cleaned = sanitize_query(query);
     let mut words = Vec::new();
     let mut pos = 0;
-    while let Some((start, end)) = crate::otzaria::hebrew_tokenizer::next_token_boundaries(&cleaned, pos) {
+    while let Some((start, end)) = crate::text::hebrew_tokenizer::next_token_boundaries(&cleaned, pos) {
         let mut word = String::with_capacity(end - start);
         for c in cleaned[start..end].chars() {
             if c == '\'' && word.ends_with('\'') {
@@ -681,7 +681,7 @@ pub fn split_query_words(query: &str) -> Vec<String> {
 /// full input so paired readings spanning whitespace select only the qere;
 /// normalizing each whitespace chunk independently would shift option keys.
 pub(crate) fn query_word_spans(query: &str) -> Vec<(String, u32, u32)> {
-    use crate::otzaria::hebrew_tokenizer::{next_token_boundaries, paired_reading_after};
+    use crate::text::hebrew_tokenizer::{next_token_boundaries, paired_reading_after};
 
     let mut spans = Vec::new();
     let mut pos = 0;
@@ -1014,7 +1014,7 @@ pub fn fold_presentation_forms(text: &str) -> String {
 // never be shown or matched: HTML, nikud/cantillation, presentation forms.
 // Term-dictionary equality with the sanitised query side is guaranteed by the
 // `HebrewTokenizer`, which treats the punctuation `sanitize_query` strips as
-// "transparent" (see `crate::otzaria::hebrew_tokenizer`).
+// "transparent" (see `crate::text::hebrew_tokenizer`).
 
 /// שמות תגי HTML שהדפדפן מציג כהפרדה ויזואלית — מעבר שורה או גבול בלוק.
 /// באינדוקס הם הופכים לרווח, אחרת `המורים<br>כי` נטמע כטוקן אחד: מילים

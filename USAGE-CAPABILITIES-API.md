@@ -207,7 +207,7 @@ grouping, sorting by word distance for display, highlighting; downloads, setting
 `seforim-engine/src/search.rs`); the candidate / full-scan feed is gone (`line_search.rs`,
 `se_search_line_status` / `_match_batch` / `_scan_batch`, `se_search_copy_line_hits`, Dart
 `lineRegex` / `lineMatchBatch` / `lineScanBatch` / `lineHits`). Book view keeps it
-(`hebrew-fts/src/otzaria/api.rs` `UserRegexMatcher`); `se_user_regex_kind` said `"line"` (removed
+(`otzaria-compat/src/text/api.rs` `UserRegexMatcher`); `se_user_regex_kind` said `"line"` (removed
 in ABI 48: the app decides the kind). Otzaria's library path was wrong (totals counted unverified candidates, the full
 scan returned 0); KitveiHakodesh and C# never used it. README "User regex" says where.
 

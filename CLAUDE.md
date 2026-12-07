@@ -74,6 +74,10 @@ in one or two lines. Remove entries that turn out to be wrong.
   `otzaria-compat` (engine-ffi feature `otzaria`, default on) writes the chunk-recipe columns
   through the core's generic `LineDoc.extra` / `LineHook`; core unit tests compile its
   `chunk_columns.rs` via `#[path]` (a dev-dependency would be a second copy of the core).
+  Stage 3 (no ABI change): Otzaria's text / query helpers moved `hebrew-fts/src/otzaria/` ->
+  `otzaria-compat/src/text/` (hebrew-fts no longer depends on seforim-vectors); their FFI glue
+  (`otzaria_text.rs`, `semantic_aux.rs`) is `cfg(feature = "otzaria")`, so 18 se_* symbols are
+  absent with `--no-default-features`; core tests also `#[path]` its `fingerprint.rs` + `inline_notes.rs`.
   Left: user-index fields `doc_text` / `path` (`read_optional`'s only names now), user-docs
   `put_document`'s heading rule, the semantic resolver (stage 4; reads the columns by name).
 - **THE INDEX IS THE BARE MINIMUM (engine + seforim.db in tandem).** The engine is

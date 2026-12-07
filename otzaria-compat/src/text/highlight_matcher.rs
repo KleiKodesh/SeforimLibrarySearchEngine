@@ -1,6 +1,6 @@
 // Ported verbatim from otzaria_search_engine 7.2.0 (MIT, Copyright (c) 2026 otzaria),
 // rust/src/highlight_matcher.rs; see THIRD-PARTY-NOTICES.md. Changes: module paths, the test
-// module dropped (golden tests live in hebrew-fts/tests/otzaria_helpers.rs).
+// module dropped (golden tests live in otzaria-compat/tests/otzaria_helpers.rs).
 //! Prepared, bounded display matching. Regexes only inspect individual index
 //! tokens; phrase gaps are resolved with dynamic programming, never regex
 //! backtracking. Work is O(words * tokens), plus linear token-regex matching.
@@ -12,9 +12,9 @@ use std::sync::Arc;
 use regex::{CaptureLocations, Regex, RegexBuilder};
 use tantivy::tokenizer::{TokenStream, Tokenizer};
 
-use crate::otzaria::gap_phrase::{Proximity, WordWindows};
-use crate::otzaria::hebrew_query::{fold_presentation_form, is_word_mark, tag_breaks_word};
-use crate::otzaria::hebrew_tokenizer::{is_geresh, is_gershayim, is_transparent, HebrewTokenizer};
+use crate::text::gap_phrase::{Proximity, WordWindows};
+use crate::text::hebrew_query::{fold_presentation_form, is_word_mark, tag_breaks_word};
+use crate::text::hebrew_tokenizer::{is_geresh, is_gershayim, is_transparent, HebrewTokenizer};
 
 pub(crate) struct PreparedHighlightMatcher {
     // Indexed by the outer left word's `Edge` + 3 * the outer right word's.

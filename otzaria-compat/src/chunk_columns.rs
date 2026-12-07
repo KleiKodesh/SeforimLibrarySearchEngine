@@ -138,11 +138,11 @@ pub fn set_book_chunk_keys(writer: &mut LineWriter, row_line_ids: &[u64], rows: 
         return Err(crate::engine::Error::Unsupported("one line id per row".into()));
     }
     let values = seforim_vectors::chunker::book_line_columns(rows, notes);
-    let note_rows: Vec<hebrew_fts::otzaria::BookNoteRow> = notes
+    let note_rows: Vec<crate::text::BookNoteRow> = notes
         .iter()
-        .map(|n| hebrew_fts::otzaria::BookNoteRow { line_index: n.line_index, char_pos: n.char_pos, has_marker: n.has_marker, body: n.body.clone() })
+        .map(|n| crate::text::BookNoteRow { line_index: n.line_index, char_pos: n.char_pos, has_marker: n.has_marker, body: n.body.clone() })
         .collect();
-    let text_hash = hebrew_fts::otzaria::book_content_fingerprint(rows.iter().copied(), &note_rows);
+    let text_hash = crate::text::book_content_fingerprint(rows.iter().copied(), &note_rows);
     hook.stash.extend(row_line_ids.iter().copied().zip(values.into_iter().map(|v| (v, text_hash))));
     hook.set = true;
     Ok(())

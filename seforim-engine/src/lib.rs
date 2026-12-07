@@ -51,6 +51,19 @@ use crate as engine;
 #[cfg(test)]
 #[path = "../../otzaria-compat/src/chunk_columns.rs"]
 pub(crate) mod chunk_columns;
+// ... and the book text fingerprint it writes (otzaria-compat's `text` module, the
+// two files it needs).
+#[cfg(test)]
+#[path = "../../otzaria-compat/src/text/fingerprint.rs"]
+mod fingerprint;
+#[cfg(test)]
+#[path = "../../otzaria-compat/src/text/inline_notes.rs"]
+#[allow(dead_code)]
+mod inline_notes;
+#[cfg(test)]
+pub(crate) mod text {
+    pub use super::fingerprint::{book_content_fingerprint, BookNoteRow};
+}
 
 pub use fm_index::FmIndex;
 /// Otzaria's `keep_second_of_paired_readings` (its query sanitizer): every

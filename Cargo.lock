@@ -439,17 +439,14 @@ name = "hebrew-fts"
 version = "0.1.0"
 dependencies = [
  "levenshtein_automata",
- "once_cell",
  "regex",
  "regex-automata",
  "regex-syntax",
  "rustc-hash",
- "seforim-vectors",
  "serde_json",
  "tantivy",
  "tantivy-fst",
  "unicode-general-category",
- "unicode-segmentation",
 ]
 
 [[package]]
@@ -635,9 +632,13 @@ name = "otzaria-compat"
 version = "0.1.0"
 dependencies = [
  "hebrew-fts",
+ "once_cell",
+ "regex",
  "seforim-engine",
  "seforim-vectors",
+ "serde_json",
  "tantivy",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -846,7 +847,9 @@ dependencies = [
  "libc",
  "lru",
  "memmap2",
+ "once_cell",
  "rayon",
+ "regex",
  "seforim-vectors",
  "serde",
  "serde_json",

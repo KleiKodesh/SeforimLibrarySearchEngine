@@ -1,4 +1,4 @@
-//! Golden tests: the Otzaria helpers (`hebrew_fts::otzaria`) against the output of
+//! Golden tests: the Otzaria helpers (`otzaria_compat::text`) against the output of
 //! otzaria_search_engine 7.2.0 on the same inputs. `fixtures/otzaria_helpers/golden.json`
 //! was written by calling the old engine's Dart API (`sanitizeQuery`, `splitQueryWords`,
 //! `queryWordSpans`, `generateLiteralHighlightPattern`, `generateSmartHighlightPattern`,
@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use hebrew_fts::otzaria::{self, HighlightMatch, HighlightPattern};
+use otzaria_compat::text::{self as otzaria, HighlightMatch, HighlightPattern};
 use hebrew_fts::user_regex::{self, UserRegexKind};
 use serde_json::{json, Value};
 

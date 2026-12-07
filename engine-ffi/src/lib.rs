@@ -41,9 +41,15 @@
 use seforim_engine::semantic::{HybridSession, HybridStep, HybridWindowStep};
 mod documents;
 pub use documents::*;
+// Otzaria's text / query helpers and semantic passage marks (otzaria-compat): their
+// se_* symbols exist only with the `otzaria` feature (default on).
+#[cfg(feature = "otzaria")]
 mod otzaria_text;
+#[cfg(feature = "otzaria")]
 mod semantic_aux;
+#[cfg(feature = "otzaria")]
 pub use semantic_aux::*;
+#[cfg(feature = "otzaria")]
 pub use otzaria_text::*;
 
 use std::cell::RefCell;

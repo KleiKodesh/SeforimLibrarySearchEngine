@@ -1,6 +1,6 @@
 // Otzaria's text / query helpers and book stamps against otzaria_search_engine 7.2.0's
 // own output on the same inputs (goldens written by calling the old engine). The Rust
-// side compares every helper exhaustively (hebrew-fts/tests/otzaria_helpers.rs); this
+// side compares every helper exhaustively (otzaria-compat/tests/otzaria_helpers.rs); this
 // checks the Dart API and the C ABI plumbing, the pure Dart stamps and the DB read of
 // the library book fingerprint.
 import 'dart:convert';
@@ -34,7 +34,7 @@ List<Object> _matches(List<HighlightMatch> ms) => [
     ];
 
 void main() {
-  const shared = '../../hebrew-fts/tests/fixtures/otzaria_helpers';
+  const shared = '../../otzaria-compat/tests/fixtures/otzaria_helpers';
   setUpAll(() => SeforimNative.load(_nativePath()));
 
   test('query helpers equal the old engine', () {

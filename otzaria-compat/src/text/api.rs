@@ -3,7 +3,7 @@
 //! `query_word_spans`, `generate_highlight_pattern`, `generate_literal_highlight_pattern`,
 //! `generate_smart_highlight_pattern`, `parse_user_regex`, `prepare_user_regex_matcher`),
 //! step for step. The user regex reuses this crate's own port of Otzaria's parser
-//! ([`crate::user_regex`], [`crate::line_regex`]).
+//! ([`hebrew_fts::user_regex`], [`hebrew_fts::line_regex`]).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -132,19 +132,19 @@ pub struct UserRegexMatcher(DisplayMatcher);
 
 enum DisplayMatcher {
     Terms(PreparedHighlightMatcher),
-    Line(crate::line_regex::LinePlan),
+    Line(hebrew_fts::line_regex::LinePlan),
 }
 
 impl UserRegexMatcher {
     /// Otzaria's `prepare_user_regex_matcher`: `None` when the query is not a valid `/.../`.
     pub fn prepare(raw: &str) -> Option<Self> {
-        match crate::user_regex::parse(raw) {
+        match hebrew_fts::user_regex::parse(raw) {
             Ok(regex) => {
                 let branches = regex.words.iter().map(|p| vec![(String::new(), p.clone(), String::new())]).collect();
                 let n = regex.words.len();
                 PreparedHighlightMatcher::new(branches, Proximity::adjacent(n), vec![true; n]).ok().map(|m| UserRegexMatcher(DisplayMatcher::Terms(m)))
             }
-            Err(crate::user_regex::UserRegexError::LineKind) => crate::user_regex::parse_line(raw).ok().map(|p| UserRegexMatcher(DisplayMatcher::Line(p))),
+            Err(hebrew_fts::user_regex::UserRegexError::LineKind) => hebrew_fts::user_regex::parse_line(raw).ok().map(|p| UserRegexMatcher(DisplayMatcher::Line(p))),
             Err(_) => None,
         }
     }
@@ -154,7 +154,7 @@ impl UserRegexMatcher {
         convert(match &self.0 {
             DisplayMatcher::Terms(matcher) => matcher.find_matches(data, &[]),
             DisplayMatcher::Line(plan) => {
-                let view = crate::line_regex::LineView::of(data, true);
+                let view = hebrew_fts::line_regex::LineView::of(data, true);
                 plan.find(&view.text)
                     .iter()
                     .map(|range| {
@@ -211,7 +211,7 @@ fn quoteless_variant(token: &str) -> Option<String> {
 fn plain_terms(terms: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(terms.len());
     for t in terms {
-        let plain = crate::chars::strip_term_marks(t).into_owned();
+        let plain = hebrew_fts::chars::strip_term_marks(t).into_owned();
         if !out.contains(&plain) {
             out.push(plain);
         }

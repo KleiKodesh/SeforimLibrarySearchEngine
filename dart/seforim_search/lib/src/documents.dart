@@ -95,7 +95,9 @@ final class DocumentsIndex implements Finalizable {
   /// [fast] = the fast fields read per match (columns, by their index here);
   /// [positions] = the terms whose positions are read per match (by their
   /// index here); [presence] = the terms whose presence is read per match as
-  /// a bit set (see [DocumentMatches.presence]); [scores] = compute scores.
+  /// a bit set (see [DocumentMatches.presence]); [flags] = sub-queries whose
+  /// match is read per match as a bit set (see [DocumentMatches.flags]);
+  /// [scores] = compute scores.
   /// Free the result with
   /// [DocumentMatches.free].
   DocumentMatches search(
@@ -103,6 +105,7 @@ final class DocumentsIndex implements Finalizable {
     List<String> fast = const [],
     List<({String field, Object value})> positions = const [],
     List<({String field, Object value})> presence = const [],
+    List<Map<String, Object?>> flags = const [],
     bool scores = false,
   }) {
     final request = jsonEncode({
@@ -113,6 +116,7 @@ final class DocumentsIndex implements Finalizable {
       'presence': [
         for (final p in presence) {'field': p.field, 'value': p.value}
       ],
+      'flags': flags,
       'scores': scores,
     });
     return using((a) {
@@ -353,6 +357,20 @@ final class DocumentMatches implements Finalizable {
       final n = count * words;
       final b = a<Uint64>(n == 0 ? 1 : n);
       _n.checkStatus(_n.docsMatchesPresence(h, b));
+      return PresenceBits(words, Uint64List.fromList(b.asTypedList(n)));
+    });
+  }
+
+  /// The requested flag sub-queries per match as bit sets, laid out like
+  /// [presence]: query `i` (its index in the request's `flags`) is bit `i % 64`
+  /// of the match's word `i ~/ 64`, set when the match also matches it.
+  PresenceBits flags() {
+    final h = _h;
+    final words = _n.docsMatchesFlagWords(h);
+    return using((a) {
+      final n = count * words;
+      final b = a<Uint64>(n == 0 ? 1 : n);
+      _n.checkStatus(_n.docsMatchesFlags(h, b));
       return PresenceBits(words, Uint64List.fromList(b.asTypedList(n)));
     });
   }

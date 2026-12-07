@@ -122,8 +122,9 @@ namespace SeforimSearch.Engine
         /// regex {field, pattern}; fuzzy {field, value, distance, transposition, prefix}; range {field,
         /// min, max}; bool {must, should, must_not}; const {query, score}; boost {query, boost}.
         /// <paramref name="requestJson"/> (null / empty = nothing extra): <c>{"fast": [field],
-        /// "positions": [{"field", "value"}], "presence": [{"field", "value"}], "scores": bool}</c>
-        /// (presence: see <see cref="DocumentMatches.Presence"/>).</summary>
+        /// "positions": [{"field", "value"}], "presence": [{"field", "value"}], "flags": [query],
+        /// "scores": bool}</c> (presence and flags: see <see cref="DocumentMatches.Presence"/> and
+        /// <see cref="DocumentMatches.Flags"/>).</summary>
         public DocumentMatches Search(string queryJson, string? requestJson = null)
         {
             if (queryJson == null) throw new ArgumentNullException(nameof(queryJson));
@@ -375,6 +376,18 @@ namespace SeforimSearch.Engine
             var bits = new ulong[checked(_count * words)];
             fixed (ulong* b = bits)
                 Interop.Check(NativeMethods.se_docs_matches_presence(_handle, b));
+            return new DocumentPresence { WordsPerMatch = words, Bits = bits };
+        }
+
+        /// <summary>The requested <c>flags</c> sub-queries per match, as bit sets laid out like
+        /// <see cref="Presence"/>: query i (its index in the request's <c>flags</c>) is bit i % 64
+        /// of the match's word i / 64, set when the match also matches that query.</summary>
+        public DocumentPresence Flags()
+        {
+            int words = checked((int)NativeMethods.se_docs_matches_flag_words(_handle));
+            var bits = new ulong[checked(_count * words)];
+            fixed (ulong* b = bits)
+                Interop.Check(NativeMethods.se_docs_matches_flags(_handle, b));
             return new DocumentPresence { WordsPerMatch = words, Bits = bits };
         }
 

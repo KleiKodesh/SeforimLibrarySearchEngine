@@ -272,7 +272,8 @@ pub fn docs_round_trip(msgpack: bool) {
 
         let query = enc(msgpack, &json!({"type":"wildcard","field":"path","pattern":"c:*"}));
         let request = enc(msgpack, &json!({"fast":["id","path"],"positions":[{"field":"words","value":"x"}],"scores":true,
-            "presence":[{"field":"words","value":"x"},{"field":"words","value":"y"}]}));
+            "presence":[{"field":"words","value":"x"},{"field":"words","value":"y"}],
+            "flags":[{"type":"term","field":"words","value":"x"},{"type":"all"}]}));
         let m = se_docs_search(index, query.as_ptr(), query.len(), request.as_ptr(), request.len());
         assert!(!m.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
         assert_eq!(se_docs_matches_count(m), 2);
@@ -301,6 +302,10 @@ pub fn docs_round_trip(msgpack: bool) {
         let mut presence = [0u64; 2];
         assert_eq!(se_docs_matches_presence(m, presence.as_mut_ptr()), 0);
         assert_eq!(presence, [0b10, 0b11]);
+        assert_eq!(se_docs_matches_flag_words(m), 1);
+        let mut flags = [0u64; 2];
+        assert_eq!(se_docs_matches_flags(m, flags.as_mut_ptr()), 0);
+        assert_eq!(flags, [0b10, 0b11]);
         let doc = take(msgpack, se_docs_matches_document(index, m, addresses[1]));
         assert_eq!(doc, json!({"path":["c:\\b\\two.txt","alias"]}));
         se_docs_matches_free(m);

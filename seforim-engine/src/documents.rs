@@ -145,6 +145,11 @@ pub struct MatchRequest {
     /// `positions` when only whether a match holds each term matters.
     #[serde(default)]
     pub presence: Vec<TermRef>,
+    /// Sub-queries whose MATCH is read for every match, as one bit set per
+    /// match laid out like `presence` (query `i` = bit `i % 64` of word `i / 64`):
+    /// what several searches would tell apart, from one search on one view.
+    #[serde(default)]
+    pub flags: Vec<DocQuery>,
     #[serde(default)]
     pub scores: bool,
 }
@@ -182,6 +187,11 @@ pub struct Matches {
     pub presence: Vec<u64>,
     /// u64 words per match in [`Matches::presence`]: ceil(presence terms / 64).
     pub presence_words: usize,
+    /// The `flags` sub-queries' bit sets: [`Matches::flag_words`] u64 per match,
+    /// in match order (query `i` = bit `i % 64` of word `i / 64`).
+    pub flags: Vec<u64>,
+    /// u64 words per match in [`Matches::flags`]: ceil(flag queries / 64).
+    pub flag_words: usize,
 }
 
 impl DocIndex {
@@ -386,6 +396,12 @@ impl DocIndex {
             })
             .collect::<Result<Vec<_>>>()?;
         let presence_words = presence.len().div_ceil(64);
+        let flag_weights = request
+            .flags
+            .iter()
+            .map(|q| Ok(self.build_query(q)?.weight(EnableScoring::disabled_from_searcher(&searcher))?))
+            .collect::<Result<Vec<_>>>()?;
+        let flag_words = flag_weights.len().div_ceil(64);
         let mut out = Matches {
             columns: fast
                 .iter()
@@ -398,6 +414,7 @@ impl DocIndex {
             positions: vec![Vec::new(); terms.len()],
             searcher: Some(searcher.clone()),
             presence_words,
+            flag_words,
             ..Default::default()
         };
         for (ord, segment) in searcher.segment_readers().iter().enumerate() {
@@ -480,6 +497,27 @@ impl DocIndex {
                         }
                         if p.doc() == d {
                             bits[m * presence_words + word] |= bit;
+                        }
+                    }
+                }
+            }
+            if flag_words > 0 {
+                // One doc-ordered pass of each sub-query's scorer over the segment's matches.
+                let first = out.flags.len();
+                out.flags.resize(first + docs.len() * flag_words, 0);
+                let bits = &mut out.flags[first..];
+                for (i, weight) in flag_weights.iter().enumerate() {
+                    let mut scorer = weight.scorer(segment, 1.0)?;
+                    let (word, bit) = (i / 64, 1u64 << (i % 64));
+                    for (m, &d) in docs.iter().enumerate() {
+                        if scorer.doc() < d {
+                            scorer.seek(d);
+                        }
+                        if scorer.doc() == TERMINATED {
+                            break;
+                        }
+                        if scorer.doc() == d {
+                            bits[m * flag_words + word] |= bit;
                         }
                     }
                 }
@@ -907,6 +945,56 @@ mod tests {
         assert!(w.add(&json!({"id":"x"})).is_err());
         assert!(w.add(&json!({"nope":1})).is_err());
         assert!(w.add(&json!([1])).is_err());
+    }
+
+    /// Flag bits equal running each sub-query as its own search, past 64 queries,
+    /// on several segments, with deleted documents skipped.
+    #[test]
+    fn flag_bits_equal_separate_searches() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = r#"{"fields":[{"name":"n","type":"u64","indexed":true,"fast":true},
+            {"name":"w","type":"text","indexed":true}]}"#;
+        let index = DocIndex::create(dir.path(), SchemaSpec::from_json(spec).unwrap()).unwrap();
+        let mut w = index.writer(20_000_000, 1).unwrap();
+        for seg in 0..3u64 {
+            for i in 0..120u64 {
+                let n = seg * 1000 + i;
+                let words: Vec<String> = (0..12u64).filter(|t| (n + t) % (t + 2) == 0).map(|t| format!("t{t}x")).collect();
+                w.add(&json!({"n":n,"w":words})).unwrap();
+            }
+            w.commit(None).unwrap();
+        }
+        w.delete(&serde_json::from_value(json!({"type":"term","field":"n","value":2005})).unwrap()).unwrap();
+        w.commit(None).unwrap();
+        drop(w);
+        index.reload().unwrap();
+        let mut flags: Vec<serde_json::Value> = Vec::new();
+        for t in 0..12 {
+            flags.push(json!({"type":"term","field":"w","value":format!("t{t}x")}));
+            flags.push(json!({"type":"wildcard","field":"w","pattern":format!("*{t}x")}));
+            flags.push(json!({"type":"bool","must":[{"type":"term","field":"w","value":format!("t{t}x")}],
+                "must_not":[{"type":"term","field":"w","value":"t1x"}]}));
+            flags.push(json!({"type":"range","field":"n","min":t * 100,"max":t * 100 + 1500}));
+            flags.push(json!({"type":"prefix","field":"w","value":format!("t{}", t % 3)}));
+            flags.push(json!({"type":"bool","should":[{"type":"term","field":"w","value":"t2x"},
+                {"type":"term","field":"w","value":format!("t{t}x")}]}));
+        }
+        assert_eq!(flags.len(), 72);
+        let main: DocQuery = serde_json::from_value(json!({"type":"range","field":"n","min":50,"max":2100})).unwrap();
+        let request: MatchRequest = serde_json::from_value(json!({"flags": flags})).unwrap();
+        let m = index.search(&main, &request).unwrap();
+        assert_eq!(m.flag_words, 2);
+        assert_eq!(m.flags.len(), m.addresses.len() * 2);
+        for (f, q) in flags.iter().enumerate() {
+            let alone = index.search(&serde_json::from_value(q.clone()).unwrap(), &MatchRequest::default()).unwrap();
+            let set: std::collections::HashSet<u64> = alone.addresses.into_iter().collect();
+            for (i, a) in m.addresses.iter().enumerate() {
+                let bit = m.flags[i * 2 + f / 64] >> (f % 64) & 1 == 1;
+                assert_eq!(bit, set.contains(a), "match {i} flag {f}");
+            }
+        }
+        let none = index.search(&main, &MatchRequest::default()).unwrap();
+        assert_eq!((none.flag_words, none.flags.len()), (0, 0));
     }
 
     /// Presence bits equal the positions' "holds the term" answer, past 64 terms,

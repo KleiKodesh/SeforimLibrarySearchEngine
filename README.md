@@ -88,7 +88,10 @@ FtsLib parity gates each step.
   bytes), the positions of requested terms in each match, and scores when asked.
   Request `presence` (terms, ABI 51) gives each match one bit set of the terms
   it holds (u64 words, term `i` = bit `i % 64` of word `i / 64`): cheaper than
-  positions when a ranking needs only whether a match holds each term. Text and
+  positions when a ranking needs only whether a match holds each term. Request
+  `flags` (sub-queries, ABI 51) gives each match one bit set, laid out the same
+  way, of the sub-queries it also matches: one search on one view instead of a
+  search per sub-query. Text and
   bytes columns are decoded in one ordered dictionary pass per segment.
   `*` and `?` also match a newline. A fast text field takes plain strings only.
 - `document` reads a match's stored fields from the view its search ran on; `terms` lists a field's terms by
@@ -98,7 +101,7 @@ C ABI (version 42, `engine-ffi/src/documents.rs`): `se_docs_create` / `_open` /
 `_close` / `_info` / `_reload`; `se_docs_writer_open` / `_add` / `_delete` /
 `_commit` / `_rollback` / `_merge` / `_close`; `se_docs_search` and its matches
 (`_count`, `_addresses`, `_scores`, `_column_size`, `_numbers`, `_blobs`,
-`_positions_size`, `_positions`, `_presence_words`, `_presence` (ABI 51), `_document`,
+`_positions_size`, `_positions`, `_presence_words`, `_presence`, `_flag_words`, `_flags` (ABI 51), `_document`,
 `_free`); `se_docs_terms`. Requests
 and structured results follow the process wire format (JSON or MessagePack); match
 data is copied into host buffers. C#: `SeforimSearch.Engine/DocumentsIndex.cs`

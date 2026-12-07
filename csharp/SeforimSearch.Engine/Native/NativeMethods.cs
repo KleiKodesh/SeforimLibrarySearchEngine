@@ -374,6 +374,12 @@ namespace SeforimSearch.Engine.Native
         public static extern int se_docs_matches_presence(DocsMatchesHandle matches, ulong* bits);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern ulong se_docs_matches_flag_words(DocsMatchesHandle matches);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_docs_matches_flags(DocsMatchesHandle matches, ulong* bits);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern IntPtr se_docs_matches_document(DocsIndexHandle index, DocsMatchesHandle matches, ulong address);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

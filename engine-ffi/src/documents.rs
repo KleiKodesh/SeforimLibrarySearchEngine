@@ -429,6 +429,34 @@ pub unsafe extern "C" fn se_docs_matches_presence(matches: *const Matches, out: 
     })
 }
 
+/// u64 words per match of the requested `flags` bit sets: ceil(queries / 64),
+/// 0 when the request listed no flag queries.
+///
+/// # Safety
+/// `matches` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_matches_flag_words(matches: *const Matches) -> u64 {
+    guard(0, || {
+        let m = matches.as_ref().ok_or("null matches")?;
+        Ok(m.flag_words as u64)
+    })
+}
+
+/// Copies the flag bit sets: `se_docs_matches_flag_words` u64 per match, in
+/// match order; flag query `i` is bit `i % 64` of the match's word `i / 64`.
+/// 0 / -1.
+///
+/// # Safety
+/// `out` must hold `se_docs_matches_count` * `se_docs_matches_flag_words` u64.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_matches_flags(matches: *const Matches, out: *mut u64) -> i32 {
+    guard(-1, || {
+        let m = matches.as_ref().ok_or("null matches")?;
+        copy(&m.flags, out)?;
+        Ok(0)
+    })
+}
+
 /// The stored fields of the match at `address`, as `{field: [values]}`, read
 /// from the view of the index its search ran on.
 ///

@@ -576,6 +576,10 @@ final class SeforimNative {
       lib.lookupFunction<Uint64 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_docs_matches_presence_words');
   late final int Function(Pointer<Void>, Pointer<Uint64>) docsMatchesPresence = lib.lookupFunction<
       Int32 Function(Pointer<Void>, Pointer<Uint64>), int Function(Pointer<Void>, Pointer<Uint64>)>('se_docs_matches_presence');
+  late final int Function(Pointer<Void>) docsMatchesFlagWords =
+      lib.lookupFunction<Uint64 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_docs_matches_flag_words');
+  late final int Function(Pointer<Void>, Pointer<Uint64>) docsMatchesFlags = lib.lookupFunction<
+      Int32 Function(Pointer<Void>, Pointer<Uint64>), int Function(Pointer<Void>, Pointer<Uint64>)>('se_docs_matches_flags');
   late final Pointer<Utf8> Function(Pointer<Void>, Pointer<Void>, int) docsMatchesDocument = lib.lookupFunction<
       Pointer<Utf8> Function(Pointer<Void>, Pointer<Void>, Uint64),
       Pointer<Utf8> Function(Pointer<Void>, Pointer<Void>, int)>('se_docs_matches_document');

@@ -100,6 +100,62 @@ pub const FUZZY_BOOST_PHRASE: Score = 2000.0;
 /// Otzaria's `LEXICAL_FUZZY_PHRASE_SLOP`.
 pub const FUZZY_PHRASE_SLOP: u32 = 1;
 
+/// The relevance order's scoring parameters, given by the host per search
+/// (`SearchOptions::relevance_params`). Every field is optional: an unset
+/// field keeps its default, Otzaria's value (the constants above), so a
+/// request that sets nothing ranks exactly as before. The per-group rank is
+/// the host's too: the base books (`base_books`, first within a tier) and
+/// the generation order (`book_generations`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RelevanceParams {
+    /// One slot's tier boosts by [`match_tier`]: the typed form, that form
+    /// inside a longer word, a ktiv male/haser variant, the rest
+    /// (default 1000 / 100 / 10 / 1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tier_boosts: Option<[Score; 4]>,
+    /// A fuzzy slot's constant floor for its exact word (default 1000).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fuzzy_exact: Option<Score>,
+    /// The factor of the exact word's BM25 add-on (default 1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fuzzy_exact_bm25: Option<Score>,
+    /// A dictionary (lexical) form of a fuzzy word (default 30).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fuzzy_lexical: Option<Score>,
+    /// An edit-distance match of a fuzzy word (default 1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fuzzy_edit: Option<Score>,
+    /// Several fuzzy words: the typed words adjacent (default 2000).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fuzzy_phrase: Option<Score>,
+}
+
+/// [`RelevanceParams`] with every default filled in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Boosts {
+    pub tiers: [Score; 4],
+    pub fuzzy_exact: Score,
+    pub fuzzy_exact_bm25: Score,
+    pub fuzzy_lexical: Score,
+    pub fuzzy_edit: Score,
+    pub fuzzy_phrase: Score,
+}
+
+impl RelevanceParams {
+    /// The values in effect: each unset field takes its default.
+    pub fn resolve(&self) -> Boosts {
+        Boosts {
+            tiers: self.tier_boosts.unwrap_or(TIER_BOOSTS),
+            fuzzy_exact: self.fuzzy_exact.unwrap_or(FUZZY_BOOST_EXACT),
+            fuzzy_exact_bm25: self.fuzzy_exact_bm25.unwrap_or(FUZZY_BOOST_EXACT_REL),
+            fuzzy_lexical: self.fuzzy_lexical.unwrap_or(FUZZY_BOOST_LEXICAL),
+            fuzzy_edit: self.fuzzy_edit.unwrap_or(FUZZY_BOOST_FUZZY),
+            fuzzy_phrase: self.fuzzy_phrase.unwrap_or(FUZZY_BOOST_PHRASE),
+        }
+    }
+}
+
 /// Sorts `hits` (any order) by catalog position, or by `generations`
 /// (`(book_id, generation_order)`; a later pair for the same book wins)
 /// then catalog position.
@@ -203,6 +259,8 @@ pub(crate) struct ScorePlan<'a> {
     /// of the quoted words' own clauses: its verified phrase (one per
     /// word) and the typed words' phrase BM25 (slop 1).
     pub required: Vec<(&'a [GroupSpec], Vec<Vec<String>>)>,
+    /// The boosts in effect (the host's [`RelevanceParams`]).
+    pub boosts: Boosts,
 }
 
 /// True when the phrase alternatives score as a word count (see
@@ -497,7 +555,7 @@ enum Part {
     /// `boost` when the union holds the doc.
     Const { union: TermUnion, boost: Score },
     /// Fuzzy mode's exact word: floor + BM25 over the spellings' summed frequencies.
-    Exact { union: TermUnion, bm25: Bm25Weight, fieldnorms: tantivy::fieldnorm::FieldNormReader },
+    Exact { union: TermUnion, bm25: Bm25Weight, fieldnorms: tantivy::fieldnorm::FieldNormReader, floor: Score, factor: Score },
     /// Plain BM25 of a term union (term frequency 1, as a `Basic` term query).
     Bm25 { union: TermUnion, bm25: Bm25Weight, fieldnorms: tantivy::fieldnorm::FieldNormReader },
     /// Phrase BM25 (`similarity` Some) or a constant when it exists.
@@ -521,13 +579,13 @@ impl Part {
                     (0.0, 0.0)
                 }
             }
-            Part::Exact { union, bm25, fieldnorms } => {
+            Part::Exact { union, bm25, fieldnorms, floor, factor } => {
                 if !holds(union, doc) {
                     return (0.0, 0.0);
                 }
                 (
-                    FUZZY_BOOST_EXACT,
-                    FUZZY_BOOST_EXACT_REL * bm25.score(fieldnorms.fieldnorm_id(doc), union.term_freq().max(1)),
+                    *floor,
+                    *factor * bm25.score(fieldnorms.fieldnorm_id(doc), union.term_freq().max(1)),
                 )
             }
             Part::Bm25 { union, bm25, fieldnorms } => {
@@ -705,7 +763,7 @@ pub(crate) fn scores(
         let segment = searcher.segment_reader(ord);
         let inverted = segment.inverted_index(field)?;
         let mut main_parts = match (&plan.main, &main) {
-            (Some(m), Some(w)) => w.open(segment, &inverted, field, m)?,
+            (Some(m), Some(w)) => w.open(segment, &inverted, field, m, &plan.boosts)?,
             _ => Vec::new(),
         };
         let mut membership = match &plan.main_membership {
@@ -1050,7 +1108,14 @@ impl MainWeights {
         Ok(w)
     }
 
-    fn open(&self, segment: &SegmentReader, inverted: &InvertedIndexReader, field: Field, m: &MainPlan<'_>) -> Result<Vec<Part>> {
+    fn open(
+        &self,
+        segment: &SegmentReader,
+        inverted: &InvertedIndexReader,
+        field: Field,
+        m: &MainPlan<'_>,
+        boosts: &Boosts,
+    ) -> Result<Vec<Part>> {
         let mut parts = Vec::new();
         let basic = IndexRecordOption::Basic;
         let slot_const = |terms: &[String], boost: Score, parts: &mut Vec<Part>| -> Result<()> {
@@ -1063,14 +1128,20 @@ impl MainWeights {
             let fieldnorms = segment.get_fieldnorms_reader(field)?;
             for (spellings, bm25) in &f.exact {
                 if let Some(union) = open_union(inverted, field, spellings, IndexRecordOption::WithFreqs)? {
-                    parts.push(Part::Exact { union, bm25: bm25.clone(), fieldnorms: fieldnorms.clone() });
+                    parts.push(Part::Exact {
+                        union,
+                        bm25: bm25.clone(),
+                        fieldnorms: fieldnorms.clone(),
+                        floor: boosts.fuzzy_exact,
+                        factor: boosts.fuzzy_exact_bm25,
+                    });
                 }
             }
             if !f.fuzzy_terms.is_empty() {
-                slot_const(&f.fuzzy_terms, FUZZY_BOOST_FUZZY, parts)?;
+                slot_const(&f.fuzzy_terms, boosts.fuzzy_edit, parts)?;
             }
             if !f.forms.is_empty() {
-                slot_const(&f.forms, FUZZY_BOOST_LEXICAL, parts)?;
+                slot_const(&f.forms, boosts.fuzzy_lexical, parts)?;
             }
             if let Some((spellings, bm25)) = &f.quoteless {
                 if let Some(union) = open_union(inverted, field, spellings, IndexRecordOption::Basic)? {
@@ -1082,7 +1153,7 @@ impl MainWeights {
         match m.shape {
             Shape::Single => match (&self.tiers, &self.fuzzy[0]) {
                 (Some(tiers), _) => {
-                    for (terms, boost) in tiers.iter().zip(TIER_BOOSTS) {
+                    for (terms, boost) in tiers.iter().zip(boosts.tiers) {
                         if !terms.is_empty() {
                             slot_const(terms, boost, &mut parts)?;
                         }
@@ -1119,7 +1190,7 @@ impl MainWeights {
                     }
                 }
                 if let Some(words) = &self.fuzzy_phrase {
-                    if let Some(p) = phrase_part(segment, inverted, field, words, None, FUZZY_PHRASE_SLOP, Some(FUZZY_BOOST_PHRASE))? {
+                    if let Some(p) = phrase_part(segment, inverted, field, words, None, FUZZY_PHRASE_SLOP, Some(boosts.fuzzy_phrase))? {
                         parts.push(p);
                     }
                 }
@@ -1137,7 +1208,7 @@ impl MainWeights {
                 if let Some(p) = phrase_part(segment, inverted, field, words, Some(bm25.clone()), FUZZY_PHRASE_SLOP, None)? {
                     parts.push(p);
                 }
-                if let Some(p) = phrase_part(segment, inverted, field, words, None, FUZZY_PHRASE_SLOP, Some(FUZZY_BOOST_PHRASE))? {
+                if let Some(p) = phrase_part(segment, inverted, field, words, None, FUZZY_PHRASE_SLOP, Some(boosts.fuzzy_phrase))? {
                     parts.push(p);
                 }
             }
@@ -1481,7 +1552,7 @@ pub struct NeedTexts(pub Vec<u64>);
 ///
 /// The query: each word as the union of its forms' spellings
 /// (`quote_expansion::spelling_terms` of each form the caller gives, e.g.
-/// otzaria-compat adds a divine-name placeholder's full spelling):
+/// a host adds a divine-name placeholder's full spelling):
 /// - one word: one term over its spellings (`SpellingsTermQuery`, doc
 ///   frequencies summed, `IndexRecordOption::Basic`: term frequency 1);
 /// - several words: the exact phrase (slop 0) over each word's spellings, up
@@ -1906,6 +1977,61 @@ mod tests {
         };
         let r = flat.search(&relevance(vec![g])).unwrap();
         assert_eq!(ids(&r), vec![2, 1, 0]);
+    }
+
+    #[test]
+    fn relevance_params_default_and_changed() {
+        assert_eq!(RelevanceParams::default().resolve().tiers, TIER_BOOSTS);
+        let typed = "\u{05DE}\u{05E6}\u{05D5}\u{05EA}";
+        let prefixed = "\u{05D5}\u{05DE}\u{05E6}\u{05D5}\u{05EA}";
+        let male = "\u{05DE}\u{05E6}\u{05D5}\u{05D5}\u{05EA}";
+        let (_d, index) = build(
+            IndexOptions::default(),
+            &[(1, male), (1, prefixed), (1, typed), (1, &format!("{typed} {prefixed}")), (1, C)],
+        );
+        let g = || GroupSpec::Word {
+            word: typed.into(),
+            options: WalkOptionsSpec { grammar_prefixes: true, ktiv_male_haser: true, ..Default::default() },
+        };
+        // explicit defaults: identical to unset
+        let unset = index.search(&relevance(vec![g()])).unwrap();
+        let params = RelevanceParams {
+            tier_boosts: Some(TIER_BOOSTS),
+            fuzzy_exact: Some(FUZZY_BOOST_EXACT),
+            fuzzy_exact_bm25: Some(FUZZY_BOOST_EXACT_REL),
+            fuzzy_lexical: Some(FUZZY_BOOST_LEXICAL),
+            fuzzy_edit: Some(FUZZY_BOOST_FUZZY),
+            fuzzy_phrase: Some(FUZZY_BOOST_PHRASE),
+        };
+        let same = index.search(&SearchRequest { relevance_params: params, ..relevance(vec![g()]) }).unwrap();
+        assert_eq!(ids(&same), ids(&unset));
+        assert_eq!(same.scores(), unset.scores());
+        // the spelling variant above the typed form
+        let params = RelevanceParams { tier_boosts: Some([10.0, 100.0, 1000.0, 1.0]), ..Default::default() };
+        let r = index.search(&SearchRequest { relevance_params: params, ..relevance(vec![g()]) }).unwrap();
+        assert_eq!(ids(&r), vec![0, 3, 1, 2]);
+        assert_eq!(r.scores().unwrap(), &[1000.0, 110.0, 100.0, 10.0]);
+        // through the JSON options
+        let o: SearchOptions = serde_json::from_str(
+            r#"{"terms":[{"text":"x"}],"order":"relevance","relevance_params":{"tier_boosts":[1,2,3,4],"fuzzy_lexical":5}}"#,
+        )
+        .unwrap();
+        let b = o.to_request(false).unwrap().relevance_params.resolve();
+        assert_eq!((b.tiers, b.fuzzy_lexical, b.fuzzy_exact), ([1.0, 2.0, 3.0, 4.0], 5.0, FUZZY_BOOST_EXACT));
+    }
+
+    #[test]
+    fn fuzzy_params_change_the_floors() {
+        let shalom = "\u{05E9}\u{05DC}\u{05D5}\u{05DD}";
+        let near = "\u{05E9}\u{05DC}\u{05DD}";
+        let (_d, index) = build(IndexOptions::default(), &[(1, near), (1, &format!("{shalom} {C}")), (1, C)]);
+        let fuzzy = || GroupSpec::Fuzzy { word: shalom.into(), distance: 1, ignore_quotes: true, exact_quotes: false };
+        let r = index.search(&relevance(vec![fuzzy()])).unwrap();
+        assert_eq!(ids(&r), vec![1, 0]);
+        // the edit match above the exact word's floor + BM25
+        let params = RelevanceParams { fuzzy_exact: Some(0.0), fuzzy_exact_bm25: Some(0.0), fuzzy_edit: Some(50.0), ..Default::default() };
+        let r = index.search(&SearchRequest { relevance_params: params, ..relevance(vec![fuzzy()]) }).unwrap();
+        assert_eq!(ids(&r), vec![0, 1]);
     }
 
     #[test]

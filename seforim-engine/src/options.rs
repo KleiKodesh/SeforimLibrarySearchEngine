@@ -116,6 +116,9 @@ pub struct SearchOptions {
     /// For `"relevance"`: the base book ids (the host's `isBaseBook`), first
     /// within each tier (issue #6). Ignored by the other orders.
     pub base_books: Vec<u64>,
+    /// For `"relevance"`: the scoring parameters (`tier_boosts`,
+    /// `fuzzy_exact`, ...), each optional; unset = the default ranking.
+    pub relevance_params: crate::relevance::RelevanceParams,
     /// Cross-line matching: a match may continue from the end of a line onto
     /// the start of the next line of the same book (see
     /// `SearchRequest::cross_line`). Off by default (FtsLib).
@@ -217,6 +220,7 @@ impl Default for SearchOptions {
             order: ResultsOrder::Catalog,
             book_generations: Vec::new(),
             base_books: Vec::new(),
+            relevance_params: Default::default(),
             cross_line: false,
             same_section: false,
             word_windows: false,
@@ -790,6 +794,7 @@ impl SearchOptions {
             order: self.order,
             book_generations: self.book_generations.clone(),
             base_books: self.base_books.clone(),
+            relevance_params: self.relevance_params,
             vocalized,
             cross_line: self.cross_line,
             same_section: self.same_section,

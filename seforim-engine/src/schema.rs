@@ -331,7 +331,7 @@ pub fn sample_line_spec(positions: bool, keep_marks: bool) -> SchemaSpec {
         fields.push(u64_field("marked", true, false));
         roles.insert(Role::Marked, "marked");
     }
-    for name in ["line_first", "line_last", "line_flags", "section_id", "chunk_key", "line_hash", "text_hash", "line_check"] {
+    for name in ["line_first", "line_last", "line_flags", "section_id"] {
         fields.push(u64_field(name, false, true));
     }
     SchemaSpec { fields, roles: roles.into_iter().map(|(r, n)| (r, n.to_string())).collect() }

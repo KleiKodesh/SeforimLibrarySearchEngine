@@ -96,7 +96,11 @@ in one or two lines. Remove entries that turn out to be wrong.
   `UserDocsIndex` / `UserDocsWriter`; `user_docs::create` / `open` / `init`); the core has generic
   peers (`attach_peers`, `Sources::{All, Own, Peers}`), `IndexRules`, `GroupResolver`
   (`group_prefixes`, JSON `path_prefixes`) and commit payload sections (`WriterState`). Old user
-  indexes are refused (rebuild). Step 3 is done except stages 8-9.
+  indexes are refused (rebuild). Stage 8 (2026-12-07, ABI 50): search option `relevance_params`
+  (tier boosts + fuzzy floors, each optional, defaults = Otzaria's; Rust + Dart, not C#); the
+  per-group rank is the host's `base_books` / `book_generations`. Stage 9: cleanup
+  (`sample_line_spec` without semantic columns, otzaria-compat's own spec helper). Step 3 done
+  (stages 1-9). Left: none.
 - **THE INDEX IS THE BARE MINIMUM (engine + seforim.db in tandem).** The engine is
   always used together with the seforim.db SQLite DB, so the index stores only the
   postings (+freqs/positions when built with positions, for span/slop) plus

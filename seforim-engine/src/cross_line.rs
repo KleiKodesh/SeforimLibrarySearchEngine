@@ -192,8 +192,8 @@ pub(crate) struct CrossOutput {
 ///
 /// Dense words for a range of at most [`Bits::DENSE_MAX`] positions (the
 /// library: positions are dense); sparse words (only the non-zero ones, in
-/// order) above it: an attached user index puts its positions at 2^62 +
-/// (document << 22) + line (README "User index"), so a range reaching it
+/// order) above it: an attached peer may put its sort values far above the
+/// library's (e.g. 2^62 + (document << 22) + line), so a range reaching it
 /// spans ~2^62 positions of which only a few are lines.
 #[derive(Clone)]
 enum Bits {

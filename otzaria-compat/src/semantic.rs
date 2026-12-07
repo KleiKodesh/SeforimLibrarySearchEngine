@@ -410,6 +410,34 @@ pub const LINE_HASH_FIELD: &str = "line_hash";
 pub const TEXT_HASH_FIELD: &str = "text_hash";
 pub const LINE_CHECK_FIELD: &str = "line_check";
 
+/// The engine's sample line schema plus the semantic columns above, for
+/// tests and examples (Otzaria's line profile declares the same columns).
+#[doc(hidden)]
+pub fn sample_line_spec(positions: bool, keep_marks: bool) -> crate::engine::schema::SchemaSpec {
+    let mut spec = crate::engine::schema::sample_line_spec(positions, keep_marks);
+    for name in [CHUNK_KEY_FIELD, LINE_HASH_FIELD, TEXT_HASH_FIELD, LINE_CHECK_FIELD] {
+        spec.fields.push(crate::engine::schema::FieldSpec {
+            name: name.to_string(),
+            field_type: crate::engine::schema::FieldType::U64,
+            indexed: false,
+            fast: true,
+            stored: false,
+            positions: false,
+            tokenizer: None,
+        });
+    }
+    spec
+}
+
+/// A line index on [`sample_line_spec`] (tests and examples).
+#[doc(hidden)]
+pub fn create_sample(
+    dir: &std::path::Path,
+    options: crate::engine::IndexOptions,
+) -> crate::engine::Result<crate::engine::LineIndex> {
+    crate::engine::LineIndex::create(dir, &sample_line_spec(options.positions, options.keep_marks))
+}
+
 /// The hybrid session's semantic side: the resolver over the session's
 /// snapshot and the open set (the scans kept while it waits for host rows).
 struct ResolverSide {
@@ -586,7 +614,7 @@ mod tests {
     /// keys (production recipe).
     fn index_with_vectors(tmp: &Path) -> LineIndex {
         use seforim_vectors::oxv::{TestBook, TestCodec, TestSegment, TestSlot};
-        let index = LineIndex::create_sample(&tmp.join("index"), IndexOptions::default()).unwrap();
+        let index = crate::semantic::create_sample(&tmp.join("index"), IndexOptions::default()).unwrap();
         let rows = rows();
         let books = [(10u64, &rows[..2]), (20, &rows[2..])];
         {
@@ -696,7 +724,7 @@ mod tests {
     ) -> (Option<u64>, u64, u64) {
         use seforim_vectors::chunker::{book_lines, row_lines, Chunker, LineRef};
         use seforim_vectors::oxv::{TestBook, TestCodec, TestSegment, TestSlot};
-        let index = LineIndex::create_sample(&tmp.join("index"), IndexOptions::default()).unwrap();
+        let index = crate::semantic::create_sample(&tmp.join("index"), IndexOptions::default()).unwrap();
         let ids: Vec<u64> = (0..rows.len() as u64).map(|i| 300 + i).collect();
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
@@ -841,7 +869,7 @@ mod tests {
     fn semantic_and_hybrid_on_a_line_index() {
         let tmp = tempfile::tempdir().unwrap();
         let bare =
-            LineIndex::create_sample(&tmp.path().join("bare"), IndexOptions::default()).unwrap();
+            crate::semantic::create_sample(&tmp.path().join("bare"), IndexOptions::default()).unwrap();
         assert!(bare.vector_info().unwrap().is_none());
         assert!(bare
             .semantic_search(&[1.0; 8], &SemanticOptions::default(), None)
@@ -1055,7 +1083,7 @@ mod tests {
 
     fn build(positions: bool) -> (tempfile::TempDir, LineIndex) {
         let tmp = tempfile::tempdir().unwrap();
-        let index = LineIndex::create_sample(
+        let index = crate::semantic::create_sample(
             tmp.path(),
             IndexOptions {
                 positions,
@@ -1300,7 +1328,7 @@ mod tests {
         let index = index_with_vectors(tmp.path());
         index.close_vectors();
         let user = std::sync::Arc::new(
-            user_docs::create_sample(tmp2.path(), IndexOptions::default()).unwrap(),
+            user_docs::create(tmp2.path(), &crate::semantic::sample_line_spec(true, false)).unwrap(),
         );
         {
             let mut w = user.writer(50_000_000, 1).unwrap();
@@ -1660,7 +1688,7 @@ mod tests {
             (4, "rmbm rmbm dvri sof"),
         ];
         let tmp = tempfile::tempdir().unwrap();
-        let index = LineIndex::create_sample(tmp.path(), IndexOptions::default()).unwrap();
+        let index = crate::semantic::create_sample(tmp.path(), IndexOptions::default()).unwrap();
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
             crate::chunk_columns::test_chunk_keys(&mut w, 1, vec![1]);
@@ -1762,7 +1790,7 @@ mod tests {
         let plain = format!("{shin}{lamed}{vav}{mem}");
         let lines = [(1u64, with(qamats)), (2, with(patah)), (3, plain.clone())];
         let tmp = tempfile::tempdir().unwrap();
-        let index = LineIndex::create_sample(
+        let index = crate::semantic::create_sample(
             tmp.path(),
             IndexOptions {
                 keep_marks: true,
@@ -1852,7 +1880,7 @@ mod tests {
     fn release_memory_keeps_answers_and_is_safe_mid_search() {
         let tmp = tempfile::tempdir().unwrap();
         let index = std::sync::Arc::new(
-            LineIndex::create_sample(tmp.path(), IndexOptions::default()).unwrap(),
+            crate::semantic::create_sample(tmp.path(), IndexOptions::default()).unwrap(),
         );
         {
             let mut w = index.writer(50_000_000, 1).unwrap();

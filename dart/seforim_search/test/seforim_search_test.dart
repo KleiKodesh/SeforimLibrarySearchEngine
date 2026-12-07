@@ -366,6 +366,15 @@ void main() {
     expect(() => index.search(SearchOptions(terms: ftsTerms(q), grammarPrefixes: true, afterPosition: 0, resumeStamp: 'stale')),
         throwsA(isA<StaleResumeException>()));
     expect(ids(SearchOptions(terms: ftsTerms(q), grammarPrefixes: true, order: ResultsOrder.relevance)), [7, 8]);
+    // host relevance parameters: equal tier boosts leave the catalog order
+    expect(
+        ids(SearchOptions(terms: ftsTerms(q), grammarPrefixes: true, order: ResultsOrder.relevance,
+            relevanceParams: const RelevanceParams(tierBoosts: [1, 1, 1, 1]))),
+        [8, 7]);
+    expect(SearchOptions(terms: ftsTerms(q), relevanceParams: const RelevanceParams()).toJson().containsKey('relevance_params'),
+        isFalse);
+    expect(SearchOptions(terms: ftsTerms(q), relevanceParams: const RelevanceParams(fuzzyLexical: 5)).toJson()['relevance_params'],
+        {'fuzzy_lexical': 5.0});
     expect(
         ids(SearchOptions(terms: ftsTerms(q),
             grammarPrefixes: true, order: ResultsOrder.generation, bookGenerations: {1: 0, 2: 1})),

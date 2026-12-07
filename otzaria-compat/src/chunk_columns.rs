@@ -204,12 +204,12 @@ pub fn line_hashes(index: &LineIndex, line_ids: &[u64]) -> Result<Vec<u64>> {
 
 #[cfg(test)]
 mod tests {
-    use crate::engine::{IndexOptions, LineDoc, LineIndex};
+    use crate::engine::{IndexOptions, LineDoc};
 
     #[test]
     fn rollback_drops_the_chunk_keys_set_since_the_commit() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
+        let index = crate::semantic::create_sample(dir.path(), IndexOptions::default()).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
         super::test_chunk_keys(&mut w, 1, vec![42]);
         w.rollback().unwrap();

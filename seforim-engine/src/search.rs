@@ -462,6 +462,9 @@ pub struct SearchRequest {
     /// For the relevance order: the base books (the host's `isBaseBook`),
     /// first within each tier (issue #6). Ignored by the other orders.
     pub base_books: Vec<u64>,
+    /// For the relevance order: the host's scoring parameters (tier boosts,
+    /// fuzzy floors); unset fields keep Otzaria's values.
+    pub relevance_params: crate::relevance::RelevanceParams,
     /// Otzaria's vocalized mode (`match_nikud` / `match_taamim` on, for the
     /// query or for any of its words): only lines that carry an attached
     /// mark can match, as Otzaria then searches its vocalized field
@@ -496,7 +499,7 @@ pub struct SearchRequest {
     /// Otzaria's user regex of the `Line` kind (the whole wrapped query,
     /// `/.../`). Not a library search: a request carrying it is rejected
     /// with [`Error::Unsupported`]; the line kind runs in one book's text
-    /// (`otzaria_compat::text::api`'s regex-in-book helper).
+    /// (a host's regex-in-book helper).
     pub line_regex: Option<String>,
     /// Resume (FtsLib's `afterPosition`): only lines at catalog positions
     /// strictly after this one; None = from the start. Positions are the
@@ -541,7 +544,7 @@ pub struct SearchRequest {
     /// Only the groups these prefixes name: each index of the set read turns
     /// them into group ids with its [`crate::index::GroupResolver`] (an index
     /// without one gives none), intersected with `books`. None = no filter.
-    /// JSON key `path_prefixes` (a user index set's folders and files).
+    /// JSON key `path_prefixes` (e.g. the folders and files of a peer set).
     #[serde(rename = "path_prefixes")]
     pub group_prefixes: Option<Vec<String>>,
     /// Opt-in per-hit score (default off, free when off): every hit carries
@@ -575,6 +578,7 @@ impl Default for SearchRequest {
             order: ResultsOrder::Catalog,
             book_generations: Vec::new(),
             base_books: Vec::new(),
+            relevance_params: Default::default(),
             vocalized: false,
             cross_line: false,
             same_section: false,
@@ -2121,8 +2125,8 @@ struct Plan {
 /// with no leading-`*` or fuzzy word never touches the sidecar, so it never
 /// waits for another search's open of it.
 struct FmSlot<'a> {
-    /// One part per index the search reads (the library, and the attached
-    /// user index on a search over both, issue #44): each has its own
+    /// One part per index the search reads (this index and its attached
+    /// peers on a search over both, issue #44): each has its own
     /// segment and sidecar.
     parts: Vec<FmPart<'a>>,
     cancel: Option<&'a CancelToken>,
@@ -2636,8 +2640,8 @@ impl LineIndex {
         // 0 = uncapped (the FM expansion takes a count).
         let cap = if walk.cap == 0 { usize::MAX } else { walk.cap };
         let field = self.fields.text;
-        // Every index the search reads (the library, and the user index on a
-        // search over both, issue #44) expands through its own sidecar over
+        // Every index the search reads (this index and its attached peers on
+        // a search over both, issue #44) expands through its own sidecar over
         // its own dictionary; one cap ranks them together (doc counts summed).
         // None: a part has no usable sidecar, so the group walks.
         let sidecars = || -> Result<Option<Vec<(&FmIndex, Arc<tantivy::InvertedIndexReader>)>>> {
@@ -3981,6 +3985,7 @@ impl LineIndex {
                     .iter()
                     .map(|(groups, sinks)| (*groups, sinks.iter().map(|s| s.take_strings()).collect()))
                     .collect(),
+                boosts: request.relevance_params.resolve(),
             };
             let (mut scores, text_phrase) = relevance::scores(&searcher, &plan, &keys, cancel.as_ref())?;
             // cross-line hits rank after every in-line hit (score 0)

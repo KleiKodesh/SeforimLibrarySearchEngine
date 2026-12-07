@@ -2350,7 +2350,7 @@ mod tests {
     }
 
     fn index(dir: &Path, books: &[(u64, Vec<(u64, &str)>)]) -> LineIndex {
-        let index = LineIndex::create_sample(dir, IndexOptions::default()).unwrap();
+        let index = crate::semantic::create_sample(dir, IndexOptions::default()).unwrap();
         write(&index, books, 0);
         index
     }
@@ -2488,7 +2488,7 @@ mod tests {
     #[test]
     fn no_keys_no_lines() {
         let tmp = tempfile::tempdir().unwrap();
-        let index = LineIndex::create_sample(tmp.path(), IndexOptions::default()).unwrap();
+        let index = crate::semantic::create_sample(tmp.path(), IndexOptions::default()).unwrap();
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
             for (i, (id, text)) in book3([100, 101, 102, 103]).into_iter().enumerate() {
@@ -3006,7 +3006,7 @@ mod tests {
             .collect();
         let text = format!("{letters} a line that is long enough to stand alone");
         let rows_list = [ROWS[1], text.as_str(), ROWS[3], text.as_str()];
-        let index = LineIndex::create_sample(tmp.path(), IndexOptions::default()).unwrap();
+        let index = crate::semantic::create_sample(tmp.path(), IndexOptions::default()).unwrap();
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
             // the hook hosts install at writer open (engine-ffi): line hashes without book rows
@@ -3064,7 +3064,7 @@ mod tests {
         let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (index, rows) = moved_case(d1.path());
         let user =
-            Arc::new(user_docs::create_sample(d2.path(), IndexOptions::default()).unwrap());
+            Arc::new(user_docs::create(d2.path(), &crate::semantic::sample_line_spec(true, false)).unwrap());
         let pdf = {
             let mut w = user.writer(50_000_000, 1).unwrap();
             let lines = [user_docs::DocLine {

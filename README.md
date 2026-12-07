@@ -123,7 +123,7 @@ Still by fixed name in Rust until the last phase: the semantic resolver's column
 the generic fast-field API; they leave with the resolver).
 Rust tests and benchmarks use a sample schema (`schema::sample_line_spec`).
 
-### Step 3 (done except stages 8-9): usage rules leave Rust
+### Step 3 (done): usage rules leave Rust
 
 Crate `otzaria-compat` (workspace member) holds Otzaria's usage over the core's PUBLIC API;
 the core never depends on it, `engine-ffi` links it behind the `otzaria` feature (on by
@@ -196,6 +196,16 @@ index fresh and feeds its documents again. The packages do it: Dart
 which return `true` when they rebuilt; `isIndexNeedsRebuild`, `indexNeedsRebuildPrefix`), C#
 `UserSpaceIndex.OpenOrRebuild(dir, options, out rebuilt)` (`SeforimEngineException.NeedsRebuild`).
 A rebuilt index has no documents, so a stamp-based sync re-puts every file.
+Stage 8 (C ABI 50): relevance parameters. The relevance order is a named scoring capability
+whose constants are host parameters: search option `relevance_params` (Rust
+`relevance::RelevanceParams`, Dart `RelevanceParams`; not in C#, which has no relevance order)
+with `tier_boosts` (four values, default 1000 / 100 / 10 / 1), `fuzzy_exact` (1000),
+`fuzzy_exact_bm25` (1), `fuzzy_lexical` (30), `fuzzy_edit` (1), `fuzzy_phrase` (2000), each
+optional: unset = the previous ranking exactly. The per-group rank was already the host's
+(`base_books`, `book_generations`).
+Stage 9 (no ABI change): cleanup. `schema::sample_line_spec` holds no semantic columns
+(`otzaria_compat::semantic::sample_line_spec` / `create_sample` add them for its tests), two
+unused imports gone, core doc comments keep Otzaria only where they cite a ported algorithm.
 
 Built: the scope key is the host's (C ABI 44, see "same section" below): the
 section rule and the footnote anchor are in the C# and Dart packages, the
@@ -1568,7 +1578,10 @@ way: every query, collector and statistic sees one index with more segments.
     `books`, `phrase_alternatives` (`[{terms, ignore_quotes}]`), `order`
     (`"catalog"` default, `"relevance"`, `"generation"`) and
     `book_generations` (`[[book_id, generation_order], ...]`) and
-    `base_books` (`[book_id, ...]`, relevance only), see the result order item.
+    `base_books` (`[book_id, ...]`, relevance only) and `relevance_params`
+    (relevance only: `tier_boosts`, `fuzzy_exact`, `fuzzy_exact_bm25`, `fuzzy_lexical`,
+    `fuzzy_edit`, `fuzzy_phrase`, each optional, default = Otzaria's values), see the
+    result order item.
   - JSON: `{"terms":[{"text":"<w1>"},{"text":"<w2>","grammar_prefixes":false,
     "alternatives":["<w3>"]}],"grammar_prefixes":true}`.
   - The low-level `SearchRequest` (slots built by the caller) stays, for

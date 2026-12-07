@@ -1796,7 +1796,7 @@ impl LineWriter {
         progress: Option<crate::resort::ResortProgressFn>,
     ) -> Result<u64> {
         if !self.rules.resort {
-            // e.g. a user index's sort values ARE its keys (issue #44)
+            // e.g. an index whose sort values ARE its keys (issue #44)
             return Err(crate::Error::Unsupported("this index keeps its document order (its rules): it is never re-sorted".into()));
         }
         use crate::resort::ResortStage;
@@ -2875,11 +2875,22 @@ mod tests {
     #[test]
     fn extra_columns_are_written_and_checked() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
+        // the sample spec plus a host column of its own
+        let mut spec = crate::schema::sample_line_spec(true, false);
+        spec.fields.push(crate::schema::FieldSpec {
+            name: "extra_col".to_string(),
+            field_type: crate::schema::FieldType::U64,
+            indexed: false,
+            fast: true,
+            stored: false,
+            positions: false,
+            tokenizer: None,
+        });
+        let index = LineIndex::create(dir.path(), &spec).unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
-        let key = w.extra_field("chunk_key", ExtraKind::U64).unwrap().unwrap();
+        let key = w.extra_field("extra_col", ExtraKind::U64).unwrap().unwrap();
         assert!(w.extra_field("nope", ExtraKind::U64).unwrap().is_none());
-        assert!(w.extra_field("chunk_key", ExtraKind::Text).is_err()); // wrong type
+        assert!(w.extra_field("extra_col", ExtraKind::Text).is_err()); // wrong type
         assert!(w.extra_field("position", ExtraKind::U64).is_err()); // a role's field
         let mut line = doc(1, "alpha");
         line.extra = vec![(key, ExtraValue::U64s(vec![7, 9]))];
@@ -2891,8 +2902,8 @@ mod tests {
         role.extra = vec![(index.fields().position, ExtraValue::U64s(vec![1]))];
         assert!(w.add(&role).is_err());
         w.commit(None).unwrap();
-        assert_eq!(index.column_values("chunk_key", &[1]).unwrap(), vec![vec![7, 9]]);
-        assert_eq!(index.first_values("chunk_key", &[1, 5]).unwrap(), vec![7, 0]);
+        assert_eq!(index.column_values("extra_col", &[1]).unwrap(), vec![vec![7, 9]]);
+        assert_eq!(index.first_values("extra_col", &[1, 5]).unwrap(), vec![7, 0]);
     }
 
     #[test]

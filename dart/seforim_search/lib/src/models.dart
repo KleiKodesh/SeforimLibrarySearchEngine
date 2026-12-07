@@ -733,6 +733,7 @@ class SearchOptions {
     this.order = ResultsOrder.catalog,
     Map<int, int>? bookGenerations,
     Set<int>? baseBooks,
+    this.relevanceParams,
     this.crossLine = false,
     this.sameSection = false,
     this.wordWindows = false,
@@ -891,6 +892,10 @@ class SearchOptions {
   /// (never across tiers). Ignored by the other orders.
   final Set<int> baseBooks;
 
+  /// For [ResultsOrder.relevance]: the scoring parameters (tier boosts,
+  /// fuzzy floors). Null, or any field left null, keeps the default ranking.
+  RelevanceParams? relevanceParams;
+
   Map<String, Object?> toJson() => {
         'terms': [for (final t in terms) t.toJson()],
         if (lineRegex != null) 'line_regex': lineRegex,
@@ -928,6 +933,64 @@ class SearchOptions {
               if (e.key >= 0) [e.key, e.value.clamp(0, 0xFFFFFFFF)]
           ],
         if (baseBooks.isNotEmpty) 'base_books': [for (final b in baseBooks) if (b >= 0) b],
+        if (relevanceParams != null && !relevanceParams!.isDefault) 'relevance_params': relevanceParams!.toJson(),
+      };
+}
+
+/// The relevance order's scoring parameters ([SearchOptions.relevanceParams]).
+/// Every field is optional: null keeps the engine's default (Otzaria's
+/// values, shown per field), so an empty instance ranks exactly as none.
+/// The per-group rank is [SearchOptions.baseBooks] and
+/// [SearchOptions.bookGenerations].
+class RelevanceParams {
+  const RelevanceParams({
+    this.tierBoosts,
+    this.fuzzyExact,
+    this.fuzzyExactBm25,
+    this.fuzzyLexical,
+    this.fuzzyEdit,
+    this.fuzzyPhrase,
+  });
+
+  /// One word's tier boosts: the typed form, that form inside a longer
+  /// word, a spelling (ktiv male / haser) variant, the rest. Exactly four
+  /// values (default 1000, 100, 10, 1).
+  final List<double>? tierBoosts;
+
+  /// A fuzzy word's constant floor for its exact word (default 1000).
+  final double? fuzzyExact;
+
+  /// The factor of the exact word's BM25 add-on (default 1).
+  final double? fuzzyExactBm25;
+
+  /// A dictionary (lexical) form of a fuzzy word (default 30).
+  final double? fuzzyLexical;
+
+  /// An edit-distance match of a fuzzy word (default 1).
+  final double? fuzzyEdit;
+
+  /// Several fuzzy words: the typed words adjacent (default 2000).
+  final double? fuzzyPhrase;
+
+  /// True when no field is set.
+  bool get isDefault =>
+      tierBoosts == null &&
+      fuzzyExact == null &&
+      fuzzyExactBm25 == null &&
+      fuzzyLexical == null &&
+      fuzzyEdit == null &&
+      fuzzyPhrase == null;
+
+  Map<String, Object?> toJson() => {
+        if (tierBoosts != null)
+          'tier_boosts': tierBoosts!.length == 4
+              ? tierBoosts
+              : throw ArgumentError.value(tierBoosts, 'tierBoosts', 'exactly four values'),
+        if (fuzzyExact != null) 'fuzzy_exact': fuzzyExact,
+        if (fuzzyExactBm25 != null) 'fuzzy_exact_bm25': fuzzyExactBm25,
+        if (fuzzyLexical != null) 'fuzzy_lexical': fuzzyLexical,
+        if (fuzzyEdit != null) 'fuzzy_edit': fuzzyEdit,
+        if (fuzzyPhrase != null) 'fuzzy_phrase': fuzzyPhrase,
       };
 }
 

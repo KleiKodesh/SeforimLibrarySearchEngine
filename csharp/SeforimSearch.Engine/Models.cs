@@ -214,8 +214,9 @@ namespace SeforimSearch.Engine
         /// <summary>A word with walk options.</summary>
         public static QueryGroup Word(string word, WalkOptions? options = null) => new WordGroup(word, options ?? new WalkOptions());
 
-        /// <summary>A wildcard pattern (* and ?). A rejected pattern (anchor shorter
-        /// than 2, more than 4 '?') skips its slot. <paramref name="ignoreQuotes"/>:
+        /// <summary>A wildcard pattern (* and ?). Any letter count, any '?'
+        /// count, '*' unbounded (the walk cap is the only limit); a pattern with no required
+        /// letter is rejected and skips its slot. <paramref name="ignoreQuotes"/>:
         /// the quote is transparent (FtsLib's quote-free terms).</summary>
         public static QueryGroup Wildcard(string pattern, bool ignoreQuotes = false) => new WildcardGroup(pattern, ignoreQuotes);
 

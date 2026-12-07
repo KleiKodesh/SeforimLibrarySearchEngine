@@ -344,7 +344,9 @@ sealed class QueryGroup {
   /// A word with walk options.
   const factory QueryGroup.word(String word, [WalkOptions options]) = WordGroup;
 
-  /// A wildcard pattern (`*`, `?`). A rejected pattern skips its slot.
+  /// A wildcard pattern (`*`, `?`), no letter / `?` / `*` limit (the walk cap
+  /// is the only limit). A pattern with no required letter is rejected and
+  /// skips its slot.
   const factory QueryGroup.wildcard(String pattern) = WildcardGroup;
 
   /// Levenshtein neighbours of [word], distance 1..3 (3 needs the FM-index

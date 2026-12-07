@@ -24,7 +24,8 @@ use crate::{CancelToken, Result};
 
 /// FtsLib `IsFmWildcard`: the leading-star shape the sidecar answers
 /// exactly. No `?`, one literal core with `*` only at the start (suffix) or
-/// at both ends (infix), core at least the anchor minimum. The core must be
+/// at both ends (infix), core of any length (one letter included: no
+/// FtsLib anchor minimum, appendix F; FM still equals the walk). The core must be
 /// representable in the sidecar's text: with the quote transparent the
 /// pattern's quotes are dropped first; otherwise a quoted core goes to the
 /// walk.
@@ -43,7 +44,7 @@ pub fn fm_wildcard_shape(pattern: &str, ignore_quotes: bool) -> Option<(String, 
     // the core is searched without them (the walk's automaton verifies them).
     let core = strip_term_marks(pattern.trim_matches('*'));
     let core: &str = &core;
-    if core.chars().count() < hebrew_fts::wildcard::MIN_ANCHOR_LENGTH
+    if core.is_empty()
         || core.contains('*')
         || core.contains(['"', '\''])
     {
@@ -173,6 +174,10 @@ fn check_cancel(i: usize, cancel: Option<&CancelToken>) -> Result<()> {
     Ok(())
 }
 
+/// The shortest core an open-letter word walk sends to the sidecar
+/// ([`expand_cores`]); a shorter one runs the walk (same terms either way).
+pub const FM_CORE_MIN_CHARS: usize = 2;
+
 /// FtsLib `ExpandWildcardWithFm`, verified: the terms the wildcard walk
 /// would match, capped like the walk. `core`/`suffix_only` from
 /// [`fm_wildcard_shape`]; `automaton` the walk's (built on mark-free text:
@@ -216,8 +221,8 @@ pub fn expand_wildcard(
 /// [`substring_cores`](hebrew_fts::HebrewWalkQuery::substring_cores)) in
 /// its quote- and mark-free form is a candidate, verified with the walk's
 /// own automaton (`accepts`) and capped like the walk (`pinned`: the walk's
-/// pinned exact forms). None when a core is shorter than the anchor
-/// minimum (the walk runs then).
+/// pinned exact forms). None when a core is shorter than
+/// [`FM_CORE_MIN_CHARS`] (the walk runs then: a path choice, not a limit).
 pub fn expand_cores(
     parts: &[(&FmIndex, &InvertedIndexReader)],
     accepts: &dyn Fn(&[u8]) -> bool,
@@ -228,7 +233,7 @@ pub fn expand_cores(
     cancel: Option<&CancelToken>,
 ) -> Result<Option<(Vec<Vec<u8>>, bool)>> {
     let mut anchors: Vec<String> = cores.iter().map(|c| text_form(c)).collect();
-    if anchors.is_empty() || anchors.iter().any(|a| a.chars().count() < hebrew_fts::wildcard::MIN_ANCHOR_LENGTH) {
+    if anchors.is_empty() || anchors.iter().any(|a| a.chars().count() < FM_CORE_MIN_CHARS) {
         return Ok(None);
     }
     anchors.sort_unstable();
@@ -387,7 +392,8 @@ mod tests {
         assert_eq!(fm_wildcard_shape("*לום", false), Some(("לום".into(), true)));
         assert_eq!(fm_wildcard_shape("*יצח*", false), Some(("יצח".into(), false)));
         assert_eq!(fm_wildcard_shape("שלו*", false), None); // trailing only: the walk
-        assert_eq!(fm_wildcard_shape("*ש", false), None); // anchor too short
+        assert_eq!(fm_wildcard_shape("*ש", false), Some(("ש".into(), true))); // one letter (appendix F)
+        assert_eq!(fm_wildcard_shape("*", false), None); // no letter
         assert_eq!(fm_wildcard_shape("*ש?ום", false), None); // optionals: the walk
         assert_eq!(fm_wildcard_shape("*אב*גד*", false), None); // inner star
         assert_eq!(fm_wildcard_shape("*רש\"י", false), None); // quoted core, quotes significant

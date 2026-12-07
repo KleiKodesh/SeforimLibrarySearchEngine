@@ -31,6 +31,8 @@ STALE = [
     "expansion hit counts and no-positions first-page times above predate it.",
     "Format `tantivy22` (2026-12-04) holds the same fields in the same order as `tantivy21`, now declared by "
     "the host and stored beside the index (`schema_spec.json`); no result above was rerun on it.",
+    "Since 2026-12-07 (appendix F) wildcards have no FtsLib limit (letters, `?`, `*` budget): wildcard "
+    "parity and hit counts above predate it (patterns beyond FtsLib's limits now differ on purpose).",
 ]
 # Snippets from index positions vs the text path (median of 15, first 4000 hits, 8 cores).
 SNIPPETS = [
@@ -159,6 +161,7 @@ md.append(f"""## Engines compared
 | Otzaria proximity (per-pair gaps, any order), word match (all/any/most/at least N) | done |
 | Otzaria tokenizer rules (one-letter words, digits, joiners, geresh, paired readings, 128-byte limit) in both engines | done |
 | Vocalized matching (nikud / te'amim) as a walk on a keep-marks index (plain, wildcard and fuzzy words) | done |
+| Wildcards with no FtsLib limit (appendix F): any letter count, `*` unbounded, any number of `?`; the walk cap is the only limit (named FtsLib parity break) | done |
 | Exact totals + per-book counts, cancellation, pull streaming | done |
 | Substring find (FtsLib `FindSubstringCandidates`, issue G-K1): `substring` query (every term containing each fragment, FM sidecar, no budget), `position_ranges` filter, `decline_over_cap`; C# Core-shaped coordinator (build, progress, reset, DB change, one-shot / streamed / lines search, related forms) | done; unit tests + selftest; parity on fixtures only |
 | Per-book updates by seforim.db `contentHash` (delete by book, crash-safe pending record) + background full merge / repack at low priority, restarted on open (issue #29) | built; unit tests; full-DB not measured |

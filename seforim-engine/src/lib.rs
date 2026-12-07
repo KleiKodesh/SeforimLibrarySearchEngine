@@ -1457,6 +1457,13 @@ mod tests {
             wildcard("*שי", false),
             wildcard("*שי", true),
             wildcard("*זזז*", false),
+            // appendix F: one-letter cores and stars with no budget, at the cap's cut too
+            wildcard("*א", false),
+            wildcard("*ב*", false),
+            wildcard("*ב*", true),
+            wildcard("*ק", true),
+            wildcard("א*", false),
+            wildcard("א?ב*", false),
             fuzzy("שלום", 1),
             fuzzy("שלום", 2),
             fuzzy("רשי", 1),
@@ -1517,6 +1524,32 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), 2000);
+        // appendix F: a one-letter pattern is capped too, and the walk stays
+        // bounded (timings printed with --nocapture)
+        for p in ["א*", "*א", "*ב*"] {
+            for disable_fm in [true, false] {
+                index.test_only_disable_fm.store(disable_fm, Ordering::Relaxed);
+                let t = std::time::Instant::now();
+                let mut r = index
+                    .search(&SearchRequest { groups: vec![wildcard(p, false)], ..Default::default() })
+                    .unwrap();
+                let ms = t.elapsed().as_secs_f64() * 1000.0;
+                let mut seen = std::collections::HashSet::new();
+                for h in &r.hits {
+                    if let Some(s) = r.session.locate(&lines[h.line_id as usize].text) {
+                        for m in s.marks.chunks_exact(3) {
+                            // the cap counts slots: a term and its quoted form are one
+                            let t = &r.session.all_terms()[m[2] as usize];
+                            seen.insert(t.chars().filter(|&c| c != '"' && c != '\'').collect::<String>());
+                        }
+                    }
+                }
+                assert!(seen.len() <= 2000, "{p:?} fm={}: {} terms", !disable_fm, seen.len());
+                assert!(!seen.is_empty());
+                println!("appendix F timing: pattern {:?} fm={} terms={} hits={} {ms:.1} ms", p.escape_unicode().to_string(), !disable_fm, seen.len(), r.hits.len());
+            }
+        }
+        index.test_only_disable_fm.store(false, Ordering::Relaxed);
 
         // a second commit makes two segments: the sidecar steps aside, the
         // walk still answers; rebuilding after a merge brings it back

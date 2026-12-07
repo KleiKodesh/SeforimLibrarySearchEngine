@@ -102,8 +102,8 @@ pub enum GroupSpec {
         #[serde(default)]
         options: WalkOptionsSpec,
     },
-    /// A wildcard pattern (`*`, `?`). A rejected pattern (anchor too short,
-    /// too many `?`) skips the slot but still counts toward word distance.
+    /// A wildcard pattern (`*`, `?`). A rejected pattern (no required
+    /// letter) skips the slot but still counts toward word distance.
     /// Marks left in the pattern (vocalized matching, needs `keep_marks`)
     /// are required on their typed letters; every other mark is free.
     Wildcard {

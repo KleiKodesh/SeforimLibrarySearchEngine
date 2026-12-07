@@ -5,18 +5,18 @@
 //!   (שלו?ם → שלום, שלם). A `?` with no preceding letter (position 0, or
 //!   after another `?` or `*`) is dropped; a run of `?`s is one toggle.
 //!
-//! Limits, exactly as FtsLib:
-//! - MIN_ANCHOR_LENGTH (2): the non-wildcard part must be ≥ 2 chars, else the
-//!   pattern is REJECTED (the caller skips that AND slot).
-//! - MAX_OPTIONAL_CHARS (4): more effective `?`s → rejected.
-//! - Affix budget, total chars all `*`s may match: leading `*` only → 3
-//!   (max Hebrew prefix stack); leading AND trailing → 3 + 4 = 7; otherwise
-//!   (trailing or internal) → 4 (max pronominal suffix).
-//! - The 2000-term cap (shortest first, then most frequent) is applied by
-//!   the AutomatonWeight, one cap across all segments.
+//!
+//! No FtsLib limit (USAGE-CAPABILITIES-API appendix F, a named difference
+//! from FtsLib): any number of letters (one included), a `*` matches any
+//! number of chars, any number of `?`s. The only limit is the walk's cap
+//! (`max_expanded_terms`, default 2000, shortest first, one cap across all
+//! segments), applied by the AutomatonWeight.
+//! - Rejected ([`WildcardRejected::NoLetters`]): a pattern with no required
+//!   letter (`*`, `?`, `*?`, or every letter optional): it would match every
+//!   term. The caller skips that AND slot.
 //!
 //! Where FtsLib ran LIKE / range / FM-index scans and filtered afterwards,
-//! here one automaton walks the term dictionary and never leaves the budget.
+//! here one automaton walks the term dictionary, shortest terms first.
 
 use std::sync::Arc;
 
@@ -26,41 +26,30 @@ use tantivy_fst::Automaton;
 
 use crate::walk::DEFAULT_MAX_EXPANDED_TERMS;
 
-/// Minimum number of non-wildcard characters a pattern must contain.
-pub const MIN_ANCHOR_LENGTH: usize = 2;
-/// Maximum chars a leading `*` may match (Hebrew prefixes stack to 3).
-pub const MAX_PREFIX_WILDCARD_CHARS: usize = 3;
-/// Maximum chars a trailing `*` may match (pronominal suffixes reach 4).
-pub const MAX_SUFFIX_WILDCARD_CHARS: usize = 4;
-/// Maximum number of effective `?` operators in one pattern.
-pub const MAX_OPTIONAL_CHARS: usize = 4;
-
 /// Why a pattern is not searchable. The caller skips the AND slot (FtsLib's
 /// `rejected`), unlike a supported pattern that matches nothing, which makes
 /// the whole query empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WildcardRejected {
-    /// Fewer than MIN_ANCHOR_LENGTH non-wildcard chars.
-    AnchorTooShort,
-    /// More than MAX_OPTIONAL_CHARS effective `?`s.
-    TooManyOptionals,
+    /// No required letter (only `*`, `?` and optional letters): the pattern
+    /// would match every term.
+    NoLetters,
 }
 
 #[derive(Debug, Clone)]
 enum Token {
     Literal(Vec<u8>),
+    /// One letter (with its typed marks) a `?` made optional.
+    Optional(Vec<u8>),
     Star,
 }
 
 /// A parsed, supported wildcard pattern.
 #[derive(Debug, Clone)]
 pub struct WildcardPattern {
-    /// One token list per `?` variant whose anchor is long enough.
-    variants: Vec<Vec<Token>>,
-    /// Total chars all `*`s together may match.
-    budget: u32,
-    /// The canonical quote `"` is transparent everywhere (התעלם מגרשיים):
-    /// `*לום` then matches the indexed `שלו"ם`, as FtsLib's quote-free terms did.
+    tokens: Vec<Token>,
+    /// The quote is transparent: quotes in indexed terms are zero-width and
+    /// quotes in the pattern were dropped.
     ignore_quotes: bool,
     /// Vocalized matching (`match_nikud` / `match_teamim` on an index that
     /// keeps marks): the pattern carries the typed marks, required on their
@@ -71,67 +60,43 @@ pub struct WildcardPattern {
     free_marks: bool,
 }
 
-fn anchor_length(pattern: &str) -> usize {
-    // a typed (required) mark is no character of its own
-    pattern.chars().filter(|&c| c != '*' && c != '?' && !crate::chars::is_term_mark(c)).count()
-}
-
-/// `?`s with a real preceding letter: the ones that branch.
-fn count_effective_optionals(chars: &[char]) -> usize {
-    (0..chars.len())
-        .filter(|&i| chars[i] == '?' && i > 0 && chars[i - 1] != '*' && chars[i - 1] != '?')
-        .count()
-}
-
-/// All sub-patterns from including/excluding each optional char.
-fn expand_optionals(chars: &[char], pos: usize, current: &mut Vec<char>, out: &mut Vec<String>) {
-    if pos == chars.len() {
-        let s: String = current.iter().collect();
-        if !out.contains(&s) {
-            out.push(s);
-        }
-        return;
-    }
-    let c = chars[pos];
-    if c != '?' {
-        current.push(c);
-        expand_optionals(chars, pos + 1, current, out);
-        current.pop();
-        return;
-    }
-    let has_target = pos > 0 && chars[pos - 1] != '?' && chars[pos - 1] != '*' && !current.is_empty();
-    if !has_target {
-        expand_optionals(chars, pos + 1, current, out);
-        return;
-    }
-    // include the optional char
-    expand_optionals(chars, pos + 1, current, out);
-    // exclude it, with the marks typed on it (vocalized patterns)
-    let mut saved = Vec::new();
-    while let Some(c) = current.pop() {
-        saved.push(c);
-        if !crate::chars::is_term_mark(c) {
-            break;
-        }
-    }
-    expand_optionals(chars, pos + 1, current, out);
-    current.extend(saved.into_iter().rev());
-}
-
+/// Splits the pattern into literals, optional letters and stars. A `?`
+/// makes the letter right before it optional (with that letter's typed
+/// marks); a `?` at position 0, after `*` or after another `?` is dropped.
 fn tokenize(pattern: &str) -> Vec<Token> {
     let mut tokens = Vec::new();
     let mut literal = String::new();
+    let mut prev: Option<char> = None;
     for c in pattern.chars() {
-        if c == '*' {
-            if !literal.is_empty() {
-                tokens.push(Token::Literal(std::mem::take(&mut literal).into_bytes()));
+        match c {
+            '*' => {
+                if !literal.is_empty() {
+                    tokens.push(Token::Literal(std::mem::take(&mut literal).into_bytes()));
+                }
+                if !matches!(tokens.last(), Some(Token::Star)) {
+                    tokens.push(Token::Star);
+                }
             }
-            if !matches!(tokens.last(), Some(Token::Star)) {
-                tokens.push(Token::Star);
+            '?' => {
+                let has_target = matches!(prev, Some(p) if p != '?' && p != '*') && !literal.is_empty();
+                if has_target {
+                    // the last letter and the marks typed on it
+                    let mut unit = Vec::new();
+                    while let Some(ch) = literal.pop() {
+                        unit.push(ch);
+                        if !crate::chars::is_term_mark(ch) {
+                            break;
+                        }
+                    }
+                    if !literal.is_empty() {
+                        tokens.push(Token::Literal(std::mem::take(&mut literal).into_bytes()));
+                    }
+                    tokens.push(Token::Optional(unit.into_iter().rev().collect::<String>().into_bytes()));
+                }
             }
-        } else {
-            literal.push(c);
+            _ => literal.push(c),
         }
+        prev = Some(c);
     }
     if !literal.is_empty() {
         tokens.push(Token::Literal(literal.into_bytes()));
@@ -139,43 +104,26 @@ fn tokenize(pattern: &str) -> Vec<Token> {
     tokens
 }
 
+/// True when a required (non-optional) token holds a letter (a typed mark
+/// is no letter of its own).
+fn has_required_letter(tokens: &[Token]) -> bool {
+    tokens.iter().any(|t| match t {
+        Token::Literal(bytes) => {
+            std::str::from_utf8(bytes).is_ok_and(|s| s.chars().any(|c| !crate::chars::is_term_mark(c)))
+        }
+        _ => false,
+    })
+}
+
 impl WildcardPattern {
     /// Parses `pattern` (already normalized like an index term).
     pub fn parse(pattern: &str) -> Result<WildcardPattern, WildcardRejected> {
-        let leading = pattern.starts_with('*');
-        let trailing = pattern.ends_with('*');
-        let budget = if leading && trailing {
-            MAX_PREFIX_WILDCARD_CHARS + MAX_SUFFIX_WILDCARD_CHARS
-        } else if leading {
-            MAX_PREFIX_WILDCARD_CHARS
-        } else {
-            MAX_SUFFIX_WILDCARD_CHARS
-        } as u32;
-
-        let chars: Vec<char> = pattern.chars().collect();
-        let sub_patterns = if pattern.contains('?') {
-            if count_effective_optionals(&chars) > MAX_OPTIONAL_CHARS {
-                return Err(WildcardRejected::TooManyOptionals);
-            }
-            let mut out = Vec::new();
-            expand_optionals(&chars, 0, &mut Vec::with_capacity(chars.len()), &mut out);
-            out
-        } else {
-            vec![pattern.to_string()]
-        };
-
-        // A variant under the anchor floor is individually unsupported.
-        let variants: Vec<Vec<Token>> = sub_patterns
-            .iter()
-            .filter(|s| anchor_length(s) >= MIN_ANCHOR_LENGTH)
-            .map(|s| tokenize(s))
-            .collect();
-        if variants.is_empty() {
-            return Err(WildcardRejected::AnchorTooShort);
+        let tokens = tokenize(pattern);
+        if !has_required_letter(&tokens) {
+            return Err(WildcardRejected::NoLetters);
         }
         Ok(WildcardPattern {
-            variants,
-            budget,
+            tokens,
             ignore_quotes: false,
             free_marks: pattern.chars().any(crate::chars::is_term_mark),
         })
@@ -207,6 +155,8 @@ impl WildcardPattern {
 //
 // NFA config packed in a u64: held lead byte(8) | variant(8) | token(16) |
 // literal offset(16) | star chars used(8) | pending continuation bytes(8).
+// `variant` and `used` are always 0 since the `?` variants and the `*`
+// budget are gone (appendix F); the layout is kept.
 // The held byte (vocalized patterns only) is the lead byte of a two-byte
 // char read but not resolved yet: with `pending` = [`HOLD_MARK`] a possible
 // free mark, otherwise the char a star is consuming (a mark is not one).
@@ -271,7 +221,7 @@ impl WildcardAutomaton {
         self.pattern.free_marks
     }
 
-    /// True when the whole `term` matches the pattern (budgets included).
+    /// True when the whole `term` matches the pattern.
     pub fn accepts(&self, term: &[u8]) -> bool {
         let mut state = self.start();
         for &b in term {
@@ -288,17 +238,22 @@ impl WildcardAutomaton {
             return;
         }
         set.push(config);
-        let (v, t, _, used, pending) = unpack(config);
-        let tokens = &self.pattern.variants[v];
-        // A star with no char in progress may also match nothing more.
-        if pending == 0 && t < tokens.len() && matches!(tokens[t], Token::Star) {
-            self.close_into(pack(v, t + 1, 0, used, 0), set);
+        let (v, t, off, used, pending) = unpack(config);
+        let tokens = &self.pattern.tokens;
+        // A star with no char in progress may also match nothing more, and
+        // an optional letter not begun may be skipped.
+        if pending == 0 && t < tokens.len() {
+            match tokens[t] {
+                Token::Star => self.close_into(pack(v, t + 1, 0, used, 0), set),
+                Token::Optional(_) if off == 0 => self.close_into(pack(v, t + 1, 0, used, 0), set),
+                _ => {}
+            }
         }
     }
 
     fn step(&self, config: u64, byte: u8, out: &mut Vec<u64>) {
         let (v, t, off, used, pending) = unpack(config);
-        let tokens = &self.pattern.variants[v];
+        let tokens = &self.pattern.tokens;
         if pending == HOLD_MARK {
             // a free mark: skipped, back where it began
             if crate::marks::is_mark_char(held(config), byte) {
@@ -331,7 +286,7 @@ impl WildcardAutomaton {
             return;
         };
         match token {
-            Token::Literal(lit) => {
+            Token::Literal(lit) | Token::Optional(lit) => {
                 if lit[off] == byte {
                     if off + 1 == lit.len() {
                         self.close_into(pack(v, t + 1, 0, used, 0), out);
@@ -351,16 +306,15 @@ impl WildcardAutomaton {
                     self.close_into(config, out);
                     return;
                 }
-                if used < self.pattern.budget {
-                    let len = utf8_len(byte);
-                    let next = pack(v, t, 0, used + 1, len - 1);
-                    let next = if self.pattern.free_marks && len == 2 {
-                        with_held(next, byte)
-                    } else {
-                        next
-                    };
-                    self.close_into(next, out);
-                }
+                // no budget: a star matches any number of chars
+                let len = utf8_len(byte);
+                let next = pack(v, t, 0, used, len - 1);
+                let next = if self.pattern.free_marks && len == 2 {
+                    with_held(next, byte)
+                } else {
+                    next
+                };
+                self.close_into(next, out);
             }
         }
     }
@@ -371,17 +325,15 @@ impl Automaton for WildcardAutomaton {
 
     fn start(&self) -> Vec<u64> {
         let mut set = Vec::new();
-        for v in 0..self.pattern.variants.len() {
-            self.close_into(pack(v, 0, 0, 0, 0), &mut set);
-        }
+        self.close_into(pack(0, 0, 0, 0, 0), &mut set);
         set.sort_unstable();
         set
     }
 
     fn is_match(&self, state: &Vec<u64>) -> bool {
         state.iter().any(|&c| {
-            let (v, t, _, _, pending) = unpack(c);
-            pending == 0 && t == self.pattern.variants[v].len()
+            let (_, t, _, _, pending) = unpack(c);
+            pending == 0 && t == self.pattern.tokens.len()
         })
     }
 
@@ -511,25 +463,27 @@ mod tests {
     }
 
     #[test]
-    fn prefix_wildcard_budget_4() {
-        assert!(matches("שלו*", "שלו"));
-        assert!(matches("שלו*", "שלום"));
-        assert!(matches("שלו*", "שלומכם")); // +3
-        assert!(!matches("שלו*", "שלומיהםא")); // +5
+    fn stars_have_no_budget() {
+        // appendix F: FtsLib's 3 / 4 / 7 limits are gone, the cap is the only limit
+        assert!(matches("\u{05E9}\u{05DC}\u{05D5}*", "\u{05E9}\u{05DC}\u{05D5}"));
+        assert!(matches("\u{05E9}\u{05DC}\u{05D5}*", "\u{05E9}\u{05DC}\u{05D5}\u{05DE}\u{05D9}\u{05D4}\u{05DD}\u{05D0}")); // +5
+        assert!(matches("\u{05D0}\u{05D1}*", "\u{05D0}\u{05D1}\u{05D2}\u{05D3}\u{05D4}\u{05D5}\u{05D6}\u{05D7}\u{05D8}\u{05D9}")); // +8 trailing
+        assert!(matches("*\u{05D0}\u{05D1}", "\u{05D2}\u{05D3}\u{05D4}\u{05D5}\u{05D6}\u{05D0}\u{05D1}")); // +5 leading
+        assert!(matches("*\u{05D0}\u{05D1}*", "\u{05D2}\u{05D3}\u{05D4}\u{05D5}\u{05D0}\u{05D1}\u{05D6}\u{05D7}\u{05D8}\u{05D9}\u{05DB}")); // 4 + 5
+        assert!(matches("\u{05D0}*\u{05D1}", "\u{05D0}\u{05D2}\u{05D3}\u{05D4}\u{05D5}\u{05D6}\u{05D1}")); // internal +5
+        assert!(!matches("\u{05D0}*\u{05D1}", "\u{05D0}\u{05D2}\u{05D3}")); // the literal still counts
     }
 
     #[test]
-    fn budgets_exact() {
-        assert!(matches("אב*", "אבגדהו")); // +4 trailing ok
-        assert!(!matches("אב*", "אבגדהוז")); // +5 trailing too many
-        assert!(matches("*אב", "גדהאב")); // +3 leading ok
-        assert!(!matches("*אב", "גדהואב")); // +4 leading too many
-        assert!(matches("*אב*", "גדהאבוזחט")); // 3 + 4 = 7
-        assert!(!matches("*אב*", "גדהאבוזחטי")); // 8
-        assert!(matches("*אב*", "אבגדהוזחט")); // all 7 after: total budget
-        assert!(matches("א*ב", "אגדב")); // internal star, budget 4
+    fn one_letter_anchor_is_accepted() {
+        assert!(matches("\u{05D0}*", "\u{05D0}"));
+        assert!(matches("\u{05D0}*", "\u{05D0}\u{05D1}\u{05D2}\u{05D3}\u{05D4}\u{05D5}"));
+        assert!(!matches("\u{05D0}*", "\u{05D1}\u{05D0}"));
+        assert!(matches("*\u{05D0}", "\u{05D1}\u{05D2}\u{05D3}\u{05D4}\u{05D0}"));
+        assert!(matches("*\u{05D0}*", "\u{05D1}\u{05D0}\u{05D2}"));
+        assert!(!matches("*\u{05D0}*", "\u{05D1}\u{05D2}"));
+        assert!(matches("\u{05D0}?\u{05D1}", "\u{05D1}")); // one required letter is enough
     }
-
     #[test]
     fn literal_must_match() {
         assert!(!matches("שלו*", "של"));
@@ -549,15 +503,23 @@ mod tests {
 
     #[test]
     fn rejections() {
-        assert_eq!(WildcardPattern::parse("*ל").unwrap_err(), WildcardRejected::AnchorTooShort);
-        assert_eq!(WildcardPattern::parse("מ*").unwrap_err(), WildcardRejected::AnchorTooShort);
-        assert_eq!(
-            WildcardPattern::parse("א?ב?ג?ד?ה?").unwrap_err(),
-            WildcardRejected::TooManyOptionals
-        );
+        // only a pattern with no required letter is rejected
+        for p in ["*", "?", "*?", "**", "\u{05D0}?*", "*\u{05D0}?"] {
+            assert_eq!(WildcardPattern::parse(p).unwrap_err(), WildcardRejected::NoLetters, "{p}");
+        }
+        assert!(WildcardPattern::parse("*\u{05DC}").is_ok());
+        assert!(WildcardPattern::parse("\u{05DE}*").is_ok());
+        // any number of `?`s (FtsLib allowed 4)
+        let many = "\u{05D0}?\u{05D1}?\u{05D2}?\u{05D3}?\u{05D4}?\u{05D5}?\u{05D6}";
+        assert!(WildcardPattern::parse(many).is_ok());
+        assert!(matches(many, "\u{05D6}"));
+        assert!(matches(many, "\u{05D0}\u{05D2}\u{05D4}\u{05D6}"));
+        assert!(matches(many, "\u{05D0}\u{05D1}\u{05D2}\u{05D3}\u{05D4}\u{05D5}\u{05D6}"));
+        assert!(!matches(many, "\u{05D1}\u{05D0}\u{05D6}"));
         // ? at position 0 and after * are dropped (no-ops)
-        assert!(WildcardPattern::parse("?שלום").is_ok());
-        assert!(WildcardPattern::parse("של*?ום").is_ok());
+        assert!(WildcardPattern::parse("?\u{05E9}\u{05DC}\u{05D5}\u{05DD}").is_ok());
+        assert!(WildcardPattern::parse("\u{05E9}\u{05DC}*?\u{05D5}\u{05DD}").is_ok());
+        assert!(matches("\u{05E9}\u{05DC}*?\u{05D5}\u{05DD}", "\u{05E9}\u{05DC}\u{05D5}\u{05DD}"));
     }
 
     fn matches_ignoring_quotes(pattern: &str, term: &str) -> bool {
@@ -608,9 +570,9 @@ mod tests {
         assert!(matches_marked(&pat, &w(&[a, patah, b, dagesh, qamatz, etnahta, g, qamatz, d, patah])));
         assert!(!matches_marked(&pat, &w(&[a, b, g])));
         assert!(!matches_marked(&pat, &w(&[a, b, patah, g])));
-        // a star letter's marks do not count against the budget (4 letters)
+        // a star matches any number of letters, with any marks
         assert!(matches_marked(&pat, &w(&[a, b, qamatz, g, d, qamatz, he, patah, d, qamatz, he, etnahta])));
-        assert!(!matches_marked(&pat, &w(&[a, b, qamatz, g, d, qamatz, he, d, he, d])));
+        assert!(matches_marked(&pat, &w(&[a, b, qamatz, g, d, qamatz, he, d, he, d])));
         // leading star
         let pat = format!("*{}", w(&[b, qamatz, g, d]));
         assert!(matches_marked(&pat, &w(&[he, patah, b, qamatz, g, d])));
@@ -624,15 +586,13 @@ mod tests {
         let pat = format!("{}*", w(&[a, etnahta, b]));
         assert!(matches_marked(&pat, &w(&[a, qamatz, etnahta, b, d])));
         assert!(!matches_marked(&pat, &w(&[a, qamatz, b, d])));
-        // the anchor counts letters, not marks
-        assert_eq!(
-            WildcardPattern::parse(&format!("*{}", w(&[a, qamatz]))).unwrap_err(),
-            WildcardRejected::AnchorTooShort
-        );
+        // a required letter is a letter, not a mark
+        assert!(WildcardPattern::parse(&format!("*{}", w(&[a, qamatz]))).is_ok());
+        assert_eq!(WildcardPattern::parse(&format!("*{}?", w(&[a, qamatz]))).unwrap_err(), WildcardRejected::NoLetters);
     }
 
     #[test]
-    fn quotes_do_not_count_against_budget() {
+    fn quotes_are_zero_width_for_a_star() {
         // רש"י via רש* : 2 letters + quote, budget counts letters only
         assert!(matches("רש*", "רש\"י"));
     }

@@ -78,8 +78,8 @@ User regex = a flag on the word (the pattern). Syntax today. Two uses:
 
 ### Wildcard limits (FtsLib)
 
-Today FtsLib's limits apply (at least 2 letters, `*` only 3 / 4 / 7 letters, at most 4 `?`).
-To drop; the walk cap replaces them (appendix F).
+Done (appendix F): no FtsLib limit; any letter count, `*` unbounded, any number of `?`. The walk
+cap is the only limit; only a pattern with no required letter is rejected.
 
 ### Walk cap
 
@@ -212,6 +212,11 @@ grouping, sorting by word distance for display, highlighting; downloads, setting
   distance flag only within it.
 
 ## Appendix F: drop the wildcard limits
+
+**Done (2026-12-07).** `wildcard.rs` has no anchor / `?` / `*` limit (`?` is an optional token
+in the automaton, no variant expansion); `WildcardRejected::NoLetters` only for a pattern with
+no required letter; FM serves a one-letter core and equals the walk (`fm_sidecar_equals_the_walk`
+covers one-letter cores at the cap's cut); README "Differences from FtsLib" names the break.
 
 - Drop: at least 2 letters; `*` limits 3 / 4 / 7; at most 4 `?`. The walk cap is the only
   limit.

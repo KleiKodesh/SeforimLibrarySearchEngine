@@ -22,6 +22,8 @@ pub mod fm_sidecar;
 #[cfg(test)]
 mod fm_equivalence_tests;
 #[cfg(test)]
+mod cap_relevance_tests;
+#[cfg(test)]
 mod substring_tests;
 pub mod index;
 pub mod line_search;

@@ -23,6 +23,8 @@ FTSLIB_FORMAT = "fts14"       # KitveiHakodesh SeforimDbFtsIndexer.IndexFormatVe
 MEASURED_FTSLIB = "fts14"     # FtsLib format of the runs in the results dir (= FTSLIB_FORMAT once rerun)
 # Results measured on an older index format, to rerun on the full DB (set to [] once rerun).
 STALE = [
+    "Since 2026-12-07 (appendix G) a capped ktiv walk keeps the fewest-change forms first: capped ktiv "
+    "hit counts above predate it.",
     "The keep-marks build row is from buildprof run 46244427221 (2026-11-29, `tantivy20`, the old full build, a "
     "windows-latest runner of its own); every other result is from fullrun run 46353395212 (2026-11-30, "
     "`tantivy21` / `fts14`, disjoint full build, one GitHub windows runner per job).",

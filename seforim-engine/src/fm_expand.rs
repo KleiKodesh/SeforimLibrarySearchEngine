@@ -24,8 +24,9 @@ use crate::{CancelToken, Result};
 
 /// FtsLib `IsFmWildcard`: the leading-star shape the sidecar answers
 /// exactly. No `?`, one literal core with `*` only at the start (suffix) or
-/// at both ends (infix), core of any length (one letter included: no
-/// FtsLib anchor minimum, appendix F; FM still equals the walk). The core must be
+/// at both ends (infix), core of at least [`FM_CORE_MIN_CHARS`] letters: a
+/// one-letter core (no FtsLib anchor minimum, appendix F) runs the walk,
+/// measured 3x faster there than the sidecar (same terms either way). The core must be
 /// representable in the sidecar's text: with the quote transparent the
 /// pattern's quotes are dropped first; otherwise a quoted core goes to the
 /// walk.
@@ -44,7 +45,7 @@ pub fn fm_wildcard_shape(pattern: &str, ignore_quotes: bool) -> Option<(String, 
     // the core is searched without them (the walk's automaton verifies them).
     let core = strip_term_marks(pattern.trim_matches('*'));
     let core: &str = &core;
-    if core.is_empty()
+    if core.chars().count() < FM_CORE_MIN_CHARS
         || core.contains('*')
         || core.contains(['"', '\''])
     {
@@ -221,7 +222,8 @@ pub fn expand_wildcard(
 /// [`substring_cores`](hebrew_fts::HebrewWalkQuery::substring_cores)) in
 /// its quote- and mark-free form is a candidate, verified with the walk's
 /// own automaton (`accepts`) and capped like the walk (`pinned`: the walk's
-/// pinned exact forms). None when a core is shorter than
+/// pinned exact forms; `rank`: the walk's cap rank, e.g. a ktiv word's
+/// fewest ktiv changes, so FM cuts where the walk cuts). None when a core is shorter than
 /// [`FM_CORE_MIN_CHARS`] (the walk runs then: a path choice, not a limit).
 pub fn expand_cores(
     parts: &[(&FmIndex, &InvertedIndexReader)],
@@ -230,6 +232,7 @@ pub fn expand_cores(
     cap: usize,
     marked_terms: bool,
     pinned: &[Vec<u8>],
+    rank: Option<&dyn Fn(&[u8]) -> u32>,
     cancel: Option<&CancelToken>,
 ) -> Result<Option<(Vec<Vec<u8>>, bool)>> {
     let mut anchors: Vec<String> = cores.iter().map(|c| text_form(c)).collect();
@@ -253,6 +256,13 @@ pub fn expand_cores(
             if accepts(&buf) {
                 kept.push((0u32, buf.clone()));
             }
+        }
+    }
+    // the rank only orders a cut: read it only when the candidates overflow the cap
+    // (more terms than the cap; the cut itself counts forms, as the walk)
+    if let Some(rank) = rank.filter(|_| kept.len() > cap) {
+        for (r, term) in &mut kept {
+            *r = rank(term);
         }
     }
     Ok(Some(cap_like_the_walk(parts, kept, cap, marked_terms, pinned)?))
@@ -392,7 +402,7 @@ mod tests {
         assert_eq!(fm_wildcard_shape("*לום", false), Some(("לום".into(), true)));
         assert_eq!(fm_wildcard_shape("*יצח*", false), Some(("יצח".into(), false)));
         assert_eq!(fm_wildcard_shape("שלו*", false), None); // trailing only: the walk
-        assert_eq!(fm_wildcard_shape("*ש", false), Some(("ש".into(), true))); // one letter (appendix F)
+        assert_eq!(fm_wildcard_shape("*ש", false), None); // one letter: the walk (faster)
         assert_eq!(fm_wildcard_shape("*", false), None); // no letter
         assert_eq!(fm_wildcard_shape("*ש?ום", false), None); // optionals: the walk
         assert_eq!(fm_wildcard_shape("*אב*גד*", false), None); // inner star

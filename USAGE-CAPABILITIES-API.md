@@ -84,8 +84,8 @@ cap is the only limit; only a pattern with no required letter is rejected.
 ### Walk cap
 
 - FST and FM walks stop at 2000 words; the app can change it (0 = no cap).
-- Capped inside the walk, by relevance: the words closest to the typed word are kept. Not
-  yet guaranteed for every walk kind (appendix G).
+- Capped inside the walk, by relevance: the words closest to the typed word are kept, per
+  walk kind (appendix G, done).
 - The typed word itself is always kept.
 - One cap for the whole index: results don't depend on how the index is split.
 
@@ -228,7 +228,12 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
   limits; FtsLib parity breaks on purpose (README "differences", compare allows it); measure
   one-letter `a*` / `*a*` with the cap (must stay under a second).
 
-## Appendix G: the cap keeps the most relevant
+## Appendix G: the cap keeps the most relevant (DONE 2026-12-07)
+
+- Done: tantivy's existing rank hook (`set_expansion_rank`, full walk only on overflow) carries
+  a ktiv rank (hebrew-fts `walk.rs` `ktiv_rank`: tier = fewest ktiv changes); fuzzy already
+  ranked by distance; wildcard / affix / regex = shortest then doc count; FM `expand_cores` takes
+  the walk's rank. Tests: `seforim-engine/src/cap_relevance_tests.rs`. No tantivy change.
 
 - Change: per walk kind, the most relevant words survive the cap, proven by tests. Today one
   order for all (shortest first, then doc count).

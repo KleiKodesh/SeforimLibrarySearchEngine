@@ -379,6 +379,48 @@ fn core_variants(word: &str, options: &WalkOptions, edits: bool) -> BTreeSet<Str
     set
 }
 
+/// The core forms of `word` without the ktiv option: the forms a ktiv
+/// variant is counted from ([`ktiv_changes`]).
+fn ktiv_bases(word: &str, options: &WalkOptions, edits: bool) -> BTreeSet<String> {
+    core_variants(word, &WalkOptions { ktiv_male_haser: false, ..*options }, edits)
+}
+
+/// How many ktiv changes (a letter added or dropped; ktiv adds or drops
+/// vav / yod / quotes) turn the nearest of `bases` into `form`: the
+/// insert / delete distance |a| + |b| - 2 LCS, 0 for a base form itself.
+fn ktiv_changes(bases: &BTreeSet<String>, form: &str) -> usize {
+    if bases.contains(form) {
+        return 0;
+    }
+    let f: Vec<char> = form.chars().collect();
+    bases
+        .iter()
+        .map(|b| {
+            let b: Vec<char> = b.chars().collect();
+            let mut row = vec![0usize; f.len() + 1];
+            for &cb in &b {
+                let mut diag = 0;
+                for j in 0..f.len() {
+                    let up = row[j + 1];
+                    row[j + 1] = if cb == f[j] { diag + 1 } else { up.max(row[j]) };
+                    diag = up;
+                }
+            }
+            b.len() + f.len() - 2 * row[f.len()]
+        })
+        .min()
+        .unwrap_or(0)
+}
+
+/// The most ktiv changes any core form of `word` carries (0 without ktiv).
+fn ktiv_max_changes(word: &str, options: &WalkOptions) -> usize {
+    if !options.ktiv_male_haser {
+        return 0;
+    }
+    let bases = ktiv_bases(word, options, true);
+    core_variants(word, options, true).iter().map(|f| ktiv_changes(&bases, f)).max().unwrap_or(0)
+}
+
 /// Otzaria `typo_letters`: the letters a 7.0.1 typo edit substitutes or
 /// inserts (`typo_substitute` / `TYPO_ANY_LETTER`).
 fn typo_letters() -> impl Iterator<Item = char> {
@@ -714,6 +756,18 @@ impl HebrewWalkAutomaton {
     /// [`Self::new`]; `edits` false leaves out the 7.0.1 edit roots (the
     /// overflow rank's middle tier).
     fn build(word: &str, options: &WalkOptions, edits: bool) -> HebrewWalkAutomaton {
+        Self::build_ktiv_tier(word, options, edits, None)
+    }
+
+    /// [`Self::build`] keeping only the core forms at most `ktiv_max` ktiv
+    /// changes away from a form without ktiv ([`ktiv_changes`]; None = all):
+    /// the ktiv rank's tiers.
+    fn build_ktiv_tier(
+        word: &str,
+        options: &WalkOptions,
+        edits: bool,
+        ktiv_max: Option<usize>,
+    ) -> HebrewWalkAutomaton {
         let free_marks = word.chars().any(crate::chars::is_term_mark);
         let letters = word.chars().filter(|&c| crate::chars::starts_word(c)).count(); // letters and digits, marks not
         let short = letters <= SHORT_WORD_MAX_LETTERS;
@@ -767,7 +821,13 @@ impl HebrewWalkAutomaton {
             (None, None)
         };
         let mut tagged = Vec::new();
+        let bases = ktiv_max.map(|_| ktiv_bases(word, options, edits));
         for form in core_variants(word, options, edits) {
+            if let (Some(max), Some(bases)) = (ktiv_max, &bases) {
+                if ktiv_changes(bases, &form) > max {
+                    continue;
+                }
+            }
             tagged_forms(&form, options, any_post > 0, &mut tagged);
         }
         if let Some(base) = typo_edit_word(word, options).filter(|_| edits) {
@@ -1258,12 +1318,19 @@ impl HebrewWalkQuery {
     /// without a typo come first (rank 0), then the sampled typo list (1),
     /// then the single-letter edits (2); within a rank the cap's own order.
     /// None for any other word (shortest first only).
+    ///
+    /// A ktiv word (appendix G): the forms with the typed spelling first
+    /// (rank 0), then by the fewest ktiv changes (rank k = the form needs k
+    /// added or dropped letters, [`ktiv_changes`]); within a rank the cap's
+    /// own order (shortest, then doc count). The tiers' automata are built
+    /// on the first ranked term only (the rank runs only when the cap
+    /// overflows).
     fn overflow_rank(&self, mark_free: bool) -> Option<tantivy::query::ExpansionRank> {
         let o = &self.options;
         let typed = required_marks_form(&self.word, o.match_nikud, o.match_teamim);
         let plain = crate::chars::strip_term_marks(&typed);
         if !matches!(typo_plan(&plain, o), TypoPlan::ListAndEdits(_)) {
-            return None;
+            return self.ktiv_rank(mark_free);
         }
         let quote_free = !o.exact_quotes;
         let exact = QuoteFree::new(
@@ -1299,6 +1366,45 @@ impl HebrewWalkQuery {
                 2
             }
         }))
+    }
+
+    /// The ktiv rank of [`Self::overflow_rank`]; None without ktiv changes.
+    fn ktiv_rank(&self, mark_free: bool) -> Option<tantivy::query::ExpansionRank> {
+        let o = self.options;
+        let typed = required_marks_form(&self.word, o.match_nikud, o.match_teamim);
+        let max = ktiv_max_changes(&typed, &o);
+        if max == 0 {
+            return None;
+        }
+        type Accepts = Box<dyn Fn(&[u8]) -> bool + Send + Sync>;
+        let tiers: std::sync::OnceLock<Vec<Accepts>> = std::sync::OnceLock::new();
+        let quote_free = !o.exact_quotes;
+        Some(Arc::new(move |key: &[u8]| {
+            let tiers = tiers.get_or_init(|| {
+                (0..max)
+                    .map(|k| {
+                        let a = QuoteFree::new(
+                            HebrewWalkAutomaton::build_ktiv_tier(&typed, &o, true, Some(k)),
+                            quote_free,
+                        );
+                        if mark_free {
+                            let a = crate::marks::MarkFree::new(a);
+                            Box::new(move |t: &[u8]| run(&a, t)) as Accepts
+                        } else {
+                            Box::new(move |t: &[u8]| run(&a, t)) as Accepts
+                        }
+                    })
+                    .collect()
+            });
+            tiers.iter().position(|accepts| accepts(key)).unwrap_or(max) as u32
+        }))
+    }
+
+    /// The cap's rank of this walk ([`Self::overflow_rank`], None = shortest
+    /// first), for the FM sidecar's expansion, which must cut in the walk's
+    /// order.
+    pub fn expansion_rank(&self) -> Option<tantivy::query::ExpansionRank> {
+        self.overflow_rank(self.automaton().1)
     }
 
     /// The core forms every term this walk matches is built around, for an

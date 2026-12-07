@@ -2804,6 +2804,7 @@ impl LineIndex {
                 let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, &**inv)).collect();
                 let pinned = hebrew_fts::marks::exact_forms(word);
                 let accepts = q.acceptor();
+                let rank = q.expansion_rank();
                 fm_expand::expand_cores(
                     &parts,
                     &*accepts,
@@ -2811,6 +2812,7 @@ impl LineIndex {
                     cap,
                     self.options.keep_marks,
                     &pinned,
+                    rank.as_deref().map(|r| r as &dyn Fn(&[u8]) -> u32),
                     walk.cancel,
                 )
             }

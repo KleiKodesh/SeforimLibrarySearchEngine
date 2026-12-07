@@ -1,0 +1,256 @@
+# Seforim search engine: usage, capabilities, API
+
+This file is the governing design (user, 2026-12-05/07: "usage, capability and api are
+paramount"). Every change is checked against it. Open items are the appendices.
+
+## Layers
+
+- **Rust (tantivy / hebrew-fts / seforim-engine) = capabilities only.** No SQLite, no app logic.
+- **Dart package / C ABI / C# package = API only.** Thin bindings, no search logic.
+- **Dart app (Otzaria) / C# app (KitveiHakodesh) = usage only.** UI, seforim.db reads,
+  dictionaries, grouping, display.
+
+Rules:
+- A search capability is built in Rust. A host never fakes one with several calls.
+- The engine takes flags, not syntax. The app's UI parses its syntax into flags (appendix H).
+
+## Usage
+
+### Search flags
+
+The engine takes words + flags, never a syntax string. The app's UI parses whatever syntax
+it shows the user (e.g. FtsLib's) into these flags. Some are still syntax inside the query
+string today ("syntax today"), to move to a flag (appendix H).
+
+Per word:
+- **Prefix / suffix / infix wildcard**: `advanced_prefixes`, `advanced_suffixes`,
+  `part_of_word`. Word start uses the FST; word end / inside uses the FM index (the FST
+  cannot start from the middle of a word).
+- **Optional / any single letter**: syntax today (`?`). Needs a flag.
+- **Fuzzy**: `fuzzy_distance` 0..2 = number of typos; two swapped letters = one typo. Goes
+  through the FM index today; to change (appendix A).
+- **Grammatical prefixes / suffixes**: see the prefix / suffix / infix flags below.
+- **Or-words**: `alternatives` (other words for the same slot, each with this word's flags).
+- **Own cap**: `max_expanded_terms` per word.
+- **Exclude**: a flag on the word; lines with it are dropped. The word keeps all its own
+  flags. Today a separate syntax string (`ExcludeOptions.query`); to move (appendix H).
+- **Match nikud / te'amim**: off (default) = marks don't count; on = typed marks must match
+  (needs a keep-marks index).
+- **Ignore quotes** (geresh / gershayim).
+- **Ktiv rules**: Otzaria or FtsLib table.
+- Each word can have its own options; whole-search options apply to words that set none.
+
+Word distance, one of:
+- **Slop** (one distance for all pairs): `max_word_distance`; 0 = adjacent. Exact phrase =
+  slop 0 + `require_ordered`.
+- **Distance per pair**: `proximity` (a gap per pair, in order or any order). Appendix B.
+
+Per search:
+- **In order**: `require_ordered`, with or without a distance.
+
+### UI syntax (parsed by the app into flags)
+
+The engine never sees these. Example: FtsLib-style syntax.
+
+| Typed | Sets |
+|---|---|
+| `word*` | advanced_suffixes |
+| `*word` | advanced_prefixes |
+| `*word*` | part_of_word |
+| `wo?rd` | optional letter (flag still missing) |
+| `word~1` / `word~2` | fuzzy_distance 1 / 2 |
+| `%word` / `word%` | grammatical prefixes / suffixes |
+| `a \| b` | alternatives |
+| `-word` | exclude flag on the word |
+| `"a b c"` | slop 0 + require_ordered |
+| `a >1 b >2 c` | proximity gaps per pair |
+| `/.../` | user regex on the word |
+
+### Regex
+
+User regex = a flag on the word (the pattern). Syntax today. Two uses:
+- **By word** (`/abc.*/`): FST walk with the regex automaton, plus our walk-time cap and
+  matched-words sink. Several words = each its own walk; distance between them = the
+  distance flag. Today several words only match adjacent and in order; to change (appendix E).
+- **On the line** (crosses spaces, `^` / `$`, `\b`): the index finds likely lines from the
+  pattern's fixed words, the regex checks each line's text. For the book view only; today
+  also reachable from library search, needs an audit (appendix D).
+
+### Wildcard limits (FtsLib)
+
+Today FtsLib's limits apply (at least 2 letters, `*` only 3 / 4 / 7 letters, at most 4 `?`).
+To drop; the walk cap replaces them (appendix F).
+
+### Walk cap
+
+- FST and FM walks stop at 2000 words; the app can change it (0 = no cap).
+- Capped inside the walk, by relevance: the words closest to the typed word are kept. Not
+  yet guaranteed for every walk kind (appendix G).
+- The typed word itself is always kept.
+- One cap for the whole index: results don't depend on how the index is split.
+
+### Prefix / suffix / infix flags
+
+Per word, each on its own, any mix:
+- Grammatical prefix: Hebrew `grammar_prefixes`, Aramaic `aramaic_prefixes`.
+- Grammatical suffix: Hebrew `grammar_suffixes`, Aramaic `aramaic_suffixes`.
+- Any prefix: `advanced_prefixes`. Any suffix: `advanced_suffixes`.
+- Infix / part of word: `part_of_word`.
+
+### Expanders
+
+- **Divine names**: always on; one spelling also finds the others. Audit vs KitveiHakodesh
+  (appendix C).
+- **Ktiv expander**: male / haser spellings, built into the FST / FM walk, no extra pass.
+- **Dictionary expander**: the app's dictionary gives other words, searched as or-words with
+  all the typed word's flags (inflections, synonyms, Aramaic translation, acronyms).
+  Dictionaries live in the app; the engine only gets the words.
+- Open decision: expand before the walk (today; cost stays small) or after (looks up every
+  found word, blows up). Recommendation: before; if wanted, expand only the top few (e.g. 20).
+
+### Search scopes and filters
+
+Only in chosen books; word distance; in order; Otzaria proximity; cross-line; same section
+(and "not in the same section").
+
+### Results
+
+- Hits = line ids, in library order, in batches; resume from the last batch.
+- The words each search word matched come back with the hits, no extra query.
+- Exact total + count per book; a flag when the cap cut results.
+- Cancellable.
+- Order: library (default), Otzaria relevance, generation; optional score per hit.
+- Snippet length: `context_words` (default 8).
+- Snippets: the app gives line texts; the engine returns where to cut and what to highlight
+  (offsets, no HTML). A short line: the app adds 2 lines before and after.
+- Find all matches / find in an open book.
+
+### Index
+
+- Built on the user's machine; the app feeds it the lines.
+- With or without positions; keep-marks flavour optional.
+- Only what search needs, no text (text stays in seforim.db).
+- Update one book without a rebuild.
+- User index: the user's own documents outside the library.
+
+### Semantic (Dart / C ABI only)
+
+Search by meaning with Otzaria's vector set; can mix with normal search. The app turns the
+query into a vector.
+
+## API
+
+- **C ABI**: `seforim_search_native` dll / so / dylib, JSON (or MessagePack). Every binding
+  checks the ABI version.
+- **Dart package**: everything in the C ABI.
+- **C# package** (net10 + net48): only what KitveiHakodesh uses; FtsLib's shape; reads
+  seforim.db through the app's own SQLite.
+- **Web**: through a server.
+
+## Host usage (not engine)
+
+Reading seforim.db (texts, TOC, neighbour lines, line index); dictionaries and their UI;
+grouping, sorting by word distance for display, highlighting; downloads, settings, UI trees.
+
+## Notes
+
+- One walk, two outputs: a bitset of lines with any matched word (the hits) + the list of
+  matched words (`MatchedTermsSink`). The word list says which postings to read for positions
+  and what to highlight. Two paths today:
+  1. Stream (`stream.rs` -> `positioned.rs` occurrences): reads positions only for candidate
+     lines, per listed word, per chunk.
+  2. SpanQuery: each slot opens every listed word's postings and merges them line by line
+     (cost grows with the word count). Used for per-pair distance (proximity, gaps;
+     positions index only), phrase alternatives and negatives with a distance.
+  To check: whether SpanQuery should use the stream's way (measure first).
+
+## Appendix A: fuzzy through the FST
+
+- Change: fuzzy `~` uses the FST walk (tantivy Levenshtein DFA), not the FM index.
+- Today: `seforim-engine/src/search.rs` `fuzzy_through_fm()` returns true by default; the
+  walk runs only with `SEFORIM_FUZZY_PATH=walk`. `fm_sidecar_equals_the_walk` proves the
+  same words.
+- How: default -> walk; keep `SEFORIM_FUZZY_PATH=fm` for A/B runs; the FM sidecar stays for
+  `*suffix` / `*infix*` only; tests stay green; README + specs report: fuzzy = FST walk.
+- Cost: typespeed run 46339044079 (distance 2, medium word): FM 43 ms, walk 77 ms.
+
+## Appendix B: word distance syntax
+
+- Change: the user types the distance per pair: `a >N b` (b within N words of a; 0 =
+  adjacent). `a >1 b >5 c`; no `>N` = no limit; each word keeps its own syntax.
+- Today: the engine has it (`options.rs` `ProximitySpec`, gaps per pair, `any_order`); the
+  parser has no `>` operator (it is a separator).
+- How (with appendix H: in the app's parser): `>N` between two words -> gap N; pairs without
+  it no limit; syntax wins over flags; errors for `>N` at start / end, `>` without a number,
+  `>N >M`; a negative word takes no gap. Tests: `a >1 b`, `a >1 b >5 c`, `a b >2 c`, `>3 a`,
+  `a >x b`, mixed with `*` / `~`.
+- Open decisions: typed order only, or any order (e.g. `a <>2 b`); `>N` = up to N words
+  between, or N positions apart (Otzaria's gap).
+
+## Appendix C: divine names audit
+
+- Check: our spellings cover every variation KitveiHakodesh provides, and only those.
+- Ours: `hebrew-fts/src/divine_names.rs` (port of FtsLib `DivineNames.cs`, issue #39).
+- How: list KitveiHakodesh's variations from the code tables (escapes byte for byte, not
+  comments; also Core / Vue), list ours, diff; add missing with tests; keep extras only if
+  user-approved; quick parity on divine-name queries; README list.
+
+## Appendix D: line regex, book view only
+
+- Check: line regex is used by the book view only, not library search.
+- Today: `hebrew-fts/src/line_regex.rs`, `seforim-engine/src/line_search.rs`; Dart
+  `dart/seforim_search/lib/src/session.dart:315` runs it in library search (candidates or a
+  full host scan).
+- How: find every caller in Otzaria and KitveiHakodesh; if library search uses it, keep it
+  or reject the line kind there with a clear message; book view keeps it; README says where.
+
+## Appendix E: multi-word regex
+
+- Change: `/abc de.*/` today = adjacent, in order (Otzaria's Sequence). After: each word its
+  own regex walk, AND-ed like plain words; distance and order only from the distance flag.
+- Today: `hebrew-fts/src/user_regex.rs` (one word = Word, several = Sequence).
+- A named difference from Otzaria (README). Tests: words apart and in any order; with the
+  distance flag only within it.
+
+## Appendix F: drop the wildcard limits
+
+- Drop: at least 2 letters; `*` limits 3 / 4 / 7; at most 4 `?`. The walk cap is the only
+  limit.
+- Today: `hebrew-fts/src/wildcard.rs` (`MIN_ANCHOR_LENGTH`, the `*` budget,
+  `WildcardRejected`); check `seforim-engine/src/fm_expand.rs` for the same limits.
+- How: remove them; verify FM == walk without the budget; update the tests that assert the
+  limits; FtsLib parity breaks on purpose (README "differences", compare allows it); measure
+  one-letter `a*` / `*a*` with the cap (must stay under a second).
+
+## Appendix G: the cap keeps the most relevant
+
+- Change: per walk kind, the most relevant words survive the cap, proven by tests. Today one
+  order for all (shortest first, then doc count).
+- Relevance per kind:
+  - wildcard (`*`, `?`): fewest extra letters, then doc count;
+  - fuzzy: fewest edits, then fewest extra letters, then doc count;
+  - ktiv: the typed spelling, then fewest ktiv changes, then doc count;
+  - grammatical prefixes / suffixes: the bare word, then fewest added letters, then doc count;
+  - nikud / quotes ignored: the typed form, then the kind's own order;
+  - regex by word: shortest first, then doc count;
+  - dictionary expander: each alternative its own walk and cap, the typed word's first.
+- Code: tantivy shortest-first capped walk, `hebrew-fts/src/walk.rs`,
+  `seforim-engine/src/fm_expand.rs` (same cut order); candidates from all segments merged
+  before the cut.
+- How: a rank key per kind; fuzzy walks distance 0, then 1, then 2; FM uses the same key;
+  tests per kind on a tiny index with a small cap (e.g. 5), asserting kept and cut words;
+  FM vs walk at the cut; walk time stays under a second.
+
+## Appendix H: flags, not syntax
+
+- Change: the engine takes flags per word; it does not parse query syntax. The app's UI
+  parses `*`, `?`, `~1`, `%`, `>N`, `-`, `|`, `/regex/` into flags. One thing, one way (today
+  `*word` and `advanced_prefixes` are two ways with different limits).
+- Today: the engine parses syntax (`hebrew-fts/src/query_parser.rs`, `user_regex.rs`);
+  flags in `seforim-engine/src/options.rs`. KitveiHakodesh sends an FtsLib-syntax string.
+- How: list every syntax item and its flag; add missing flags to `WordOptions` (wildcard
+  pattern, optional letter, fuzzy distance, gap to next word, exclude); the query = a list
+  of words + flags; remove the syntax parser from the engine API, no parser helper in the
+  library; each app's UI parses its own syntax; C ABI / Dart / C# JSON shape changes -> ABI
+  bump; README: API = flags only.
+- Decided (user, 2026-12-05): the library exposes flags only; parsing is fully the app's.

@@ -136,6 +136,8 @@ doc key; an empty list when the key is absent or has no value),
 `stored_text` (a stored field by doc key) and `raw_payload` (the last
 commit's payload as stored).
 
+The governing design (layers, flags not syntax, open items): `USAGE-CAPABILITIES-API.md`.
+
 ## Purpose
 
 This project has two goals: to build a new and improved search engine for

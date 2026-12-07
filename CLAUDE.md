@@ -21,6 +21,11 @@ in one or two lines. Remove entries that turn out to be wrong.
 
 ## The user's rules (stated explicitly, follow them)
 
+- **`USAGE-CAPABILITIES-API.md` IS THE GOVERNING DESIGN** (user, 2026-12-07: "usage, capability
+  and api are paramount"). Rust = capabilities, bindings = API only, apps = usage. The engine
+  takes words + flags, never syntax; each app parses its own syntax (decided 2026-12-05). Its
+  appendices A-H are the open work; check every change against it.
+
 - **THIS IS A REUSABLE SEARCH LIBRARY, NOT OTZARIA.** It provides the search features
   Otzaria (and KitveiHakodesh) need, but nothing in it is Otzaria-specific. Otzaria's
   app code (its other sources such as user books / attached libraries, downloaders,

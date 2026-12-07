@@ -94,18 +94,24 @@ final class DocumentsIndex implements Finalizable {
   ///
   /// [fast] = the fast fields read per match (columns, by their index here);
   /// [positions] = the terms whose positions are read per match (by their
-  /// index here); [scores] = compute scores. Free the result with
+  /// index here); [presence] = the terms whose presence is read per match as
+  /// a bit set (see [DocumentMatches.presence]); [scores] = compute scores.
+  /// Free the result with
   /// [DocumentMatches.free].
   DocumentMatches search(
     Map<String, Object?> query, {
     List<String> fast = const [],
     List<({String field, Object value})> positions = const [],
+    List<({String field, Object value})> presence = const [],
     bool scores = false,
   }) {
     final request = jsonEncode({
       'fast': fast,
       'positions': [
         for (final p in positions) {'field': p.field, 'value': p.value}
+      ],
+      'presence': [
+        for (final p in presence) {'field': p.field, 'value': p.value}
       ],
       'scores': scores,
     });
@@ -337,6 +343,20 @@ final class DocumentMatches implements Finalizable {
     });
   }
 
+  /// The requested presence terms per match as bit sets: [PresenceBits.words]
+  /// u64 per match, in match order; presence term `i` (its index in the
+  /// request's `presence`) is bit `i % 64` of the match's word `i ~/ 64`.
+  PresenceBits presence() {
+    final h = _h;
+    final words = _n.docsMatchesPresenceWords(h);
+    return using((a) {
+      final n = count * words;
+      final b = a<Uint64>(n == 0 ? 1 : n);
+      _n.checkStatus(_n.docsMatchesPresence(h, b));
+      return PresenceBits(words, Uint64List.fromList(b.asTypedList(n)));
+    });
+  }
+
   /// The stored fields of the match at [address] (one of [addresses]), as
   /// `{field: [values]}`, read from the view of the index the search ran on.
   /// The index must still be open.
@@ -352,4 +372,16 @@ final class DocumentMatches implements Finalizable {
     _n.docsMatchesFree(_handle);
     _handle = nullptr;
   }
+}
+
+/// Presence bit sets of a search: [words] u64 per match, in match order.
+class PresenceBits {
+  PresenceBits(this.words, this.bits);
+
+  /// u64 words per match: ceil(presence terms / 64); 0 when none were asked for.
+  final int words;
+  final Uint64List bits;
+
+  /// Whether match [match] holds presence term [term].
+  bool holds(int match, int term) => (bits[match * words + (term >> 6)] >> (term & 63)) & 1 == 1;
 }

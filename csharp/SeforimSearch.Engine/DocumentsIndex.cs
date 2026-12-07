@@ -25,6 +25,20 @@ namespace SeforimSearch.Engine
         public ulong[] Values { get; set; } = Array.Empty<ulong>();
     }
 
+    /// <summary>The requested presence terms of a search as bit sets (see
+    /// <see cref="DocumentMatches.Presence"/>).</summary>
+    public sealed class DocumentPresence
+    {
+        /// <summary>u64 words per match: ceil(presence terms / 64); 0 when none were asked for.</summary>
+        public int WordsPerMatch { get; set; }
+        /// <summary>The bit sets, <see cref="WordsPerMatch"/> words per match in match order.</summary>
+        public ulong[] Bits { get; set; } = Array.Empty<ulong>();
+
+        /// <summary>Whether match <paramref name="match"/> holds presence term <paramref name="term"/>.</summary>
+        public bool Holds(int match, int term)
+            => (Bits[match * WordsPerMatch + (term >> 6)] >> (term & 63) & 1) != 0;
+    }
+
     /// <summary>A requested term's positions over all matches: <see cref="Counts"/>[i] = how many
     /// times match i holds the term (0 = it does not), <see cref="Values"/> = the positions in
     /// match order, ascending per match. On a field without positions a match holding the term
@@ -108,7 +122,8 @@ namespace SeforimSearch.Engine
         /// regex {field, pattern}; fuzzy {field, value, distance, transposition, prefix}; range {field,
         /// min, max}; bool {must, should, must_not}; const {query, score}; boost {query, boost}.
         /// <paramref name="requestJson"/> (null / empty = nothing extra): <c>{"fast": [field],
-        /// "positions": [{"field", "value"}], "scores": bool}</c>.</summary>
+        /// "positions": [{"field", "value"}], "presence": [{"field", "value"}], "scores": bool}</c>
+        /// (presence: see <see cref="DocumentMatches.Presence"/>).</summary>
         public DocumentMatches Search(string queryJson, string? requestJson = null)
         {
             if (queryJson == null) throw new ArgumentNullException(nameof(queryJson));
@@ -349,6 +364,18 @@ namespace SeforimSearch.Engine
             fixed (uint* v = values)
                 Interop.Check(NativeMethods.se_docs_matches_positions(_handle, (uint)term, c, v));
             return new DocumentPositions { Counts = counts, Values = values };
+        }
+
+        /// <summary>The requested <c>presence</c> terms per match, as bit sets:
+        /// <see cref="DocumentPresence.WordsPerMatch"/> u64 per match, in match order; term i (its
+        /// index in the request's <c>presence</c>) is bit i % 64 of the match's word i / 64.</summary>
+        public DocumentPresence Presence()
+        {
+            int words = checked((int)NativeMethods.se_docs_matches_presence_words(_handle));
+            var bits = new ulong[checked(_count * words)];
+            fixed (ulong* b = bits)
+                Interop.Check(NativeMethods.se_docs_matches_presence(_handle, b));
+            return new DocumentPresence { WordsPerMatch = words, Bits = bits };
         }
 
         /// <summary>The stored fields of the match at <paramref name="address"/> (from

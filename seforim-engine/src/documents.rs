@@ -140,6 +140,11 @@ pub struct MatchRequest {
     /// read for every match.
     #[serde(default)]
     pub positions: Vec<TermRef>,
+    /// Terms whose PRESENCE is read for every match, as one bit set per match
+    /// (term `i` = bit `i % 64` of the match's word `i / 64`): cheaper than
+    /// `positions` when only whether a match holds each term matters.
+    #[serde(default)]
+    pub presence: Vec<TermRef>,
     #[serde(default)]
     pub scores: bool,
 }
@@ -172,6 +177,11 @@ pub struct Matches {
     pub positions: Vec<Vec<Vec<u32>>>,
     /// Per match, when asked for.
     pub scores: Vec<f32>,
+    /// The `presence` terms' bit sets: [`Matches::presence_words`] u64 per
+    /// match, in match order (term `i` = bit `i % 64` of word `i / 64`).
+    pub presence: Vec<u64>,
+    /// u64 words per match in [`Matches::presence`]: ceil(presence terms / 64).
+    pub presence_words: usize,
 }
 
 impl DocIndex {
@@ -367,6 +377,15 @@ impl DocIndex {
                 Ok((self.term(field, spec, &t.value)?, spec.positions))
             })
             .collect::<Result<Vec<_>>>()?;
+        let presence = request
+            .presence
+            .iter()
+            .map(|t| {
+                let (field, spec) = self.searchable(&t.field)?;
+                self.term(field, spec, &t.value)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let presence_words = presence.len().div_ceil(64);
         let mut out = Matches {
             columns: fast
                 .iter()
@@ -378,6 +397,7 @@ impl DocIndex {
                 .collect(),
             positions: vec![Vec::new(); terms.len()],
             searcher: Some(searcher.clone()),
+            presence_words,
             ..Default::default()
         };
         for (ord, segment) in searcher.segment_readers().iter().enumerate() {
@@ -438,6 +458,30 @@ impl DocIndex {
                         }
                         None => values.extend(docs.iter().map(|_| Vec::new())),
                     },
+                }
+            }
+            if presence_words > 0 {
+                // One doc-ordered walk of each term's postings over the segment's matches.
+                let first = out.presence.len();
+                out.presence.resize(first + docs.len() * presence_words, 0);
+                let bits = &mut out.presence[first..];
+                for (i, term) in presence.iter().enumerate() {
+                    let Some(mut p) = segment.inverted_index(term.field())?.read_postings(term, IndexRecordOption::Basic)?
+                    else {
+                        continue;
+                    };
+                    let (word, bit) = (i / 64, 1u64 << (i % 64));
+                    for (m, &d) in docs.iter().enumerate() {
+                        if p.doc() < d {
+                            p.seek(d);
+                        }
+                        if p.doc() == TERMINATED {
+                            break;
+                        }
+                        if p.doc() == d {
+                            bits[m * presence_words + word] |= bit;
+                        }
+                    }
                 }
             }
             for ((term, with_positions), per_match) in terms.iter().zip(out.positions.iter_mut()) {
@@ -863,6 +907,48 @@ mod tests {
         assert!(w.add(&json!({"id":"x"})).is_err());
         assert!(w.add(&json!({"nope":1})).is_err());
         assert!(w.add(&json!([1])).is_err());
+    }
+
+    /// Presence bits equal the positions' "holds the term" answer, past 64 terms,
+    /// on several segments, with deleted documents skipped.
+    #[test]
+    fn presence_bits_equal_positions() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = r#"{"fields":[{"name":"n","type":"u64","indexed":true,"fast":true},
+            {"name":"w","type":"text","indexed":true},
+            {"name":"p","type":"text","indexed":true,"positions":true,"tokenizer":"whitespace"}]}"#;
+        let index = DocIndex::create(dir.path(), SchemaSpec::from_json(spec).unwrap()).unwrap();
+        let mut w = index.writer(20_000_000, 1).unwrap();
+        for seg in 0..3u64 {
+            for i in 0..150u64 {
+                let n = seg * 1000 + i;
+                let words: Vec<String> = (0..70u64).filter(|t| (n + t) % (t % 5 + 2) == 0).map(|t| format!("t{t}")).collect();
+                w.add(&json!({"n":n,"w":words,"p":words.join(" ")})).unwrap();
+            }
+            w.commit(None).unwrap();
+        }
+        w.delete(&serde_json::from_value(json!({"type":"term","field":"n","value":1003})).unwrap()).unwrap();
+        w.commit(None).unwrap();
+        drop(w);
+        index.reload().unwrap();
+        let terms: Vec<serde_json::Value> = (0..70)
+            .map(|t| json!({"field": if t % 2 == 0 { "w" } else { "p" }, "value": format!("t{t}")}))
+            .chain([json!({"field":"w","value":"absent"})])
+            .collect();
+        let request: MatchRequest = serde_json::from_value(json!({"positions": terms, "presence": terms})).unwrap();
+        let m = index.search(&DocQuery::All, &request).unwrap();
+        assert_eq!(m.addresses.len(), 449);
+        assert_eq!(m.presence_words, 2);
+        assert_eq!(m.presence.len(), 449 * 2);
+        for i in 0..m.addresses.len() {
+            for (t, per_match) in m.positions.iter().enumerate() {
+                let bit = m.presence[i * 2 + t / 64] >> (t % 64) & 1 == 1;
+                assert_eq!(bit, !per_match[i].is_empty(), "match {i} term {t}");
+            }
+        }
+        // none asked: nothing returned
+        let none = index.search(&DocQuery::All, &MatchRequest::default()).unwrap();
+        assert_eq!((none.presence_words, none.presence.len()), (0, 0));
     }
 
     /// The batched dictionary decode of text and bytes columns gives what a lookup

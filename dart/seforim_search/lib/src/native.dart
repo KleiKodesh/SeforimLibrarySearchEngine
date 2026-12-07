@@ -41,7 +41,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (engine-ffi `SE_ABI_VERSION`;
 /// `tools/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 50;
+const int seforimAbiVersion = 51;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -572,6 +572,10 @@ final class SeforimNative {
       lib.lookupFunction<
           Int32 Function(Pointer<Void>, Uint32, Pointer<Uint32>, Pointer<Uint32>),
           int Function(Pointer<Void>, int, Pointer<Uint32>, Pointer<Uint32>)>('se_docs_matches_positions');
+  late final int Function(Pointer<Void>) docsMatchesPresenceWords =
+      lib.lookupFunction<Uint64 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_docs_matches_presence_words');
+  late final int Function(Pointer<Void>, Pointer<Uint64>) docsMatchesPresence = lib.lookupFunction<
+      Int32 Function(Pointer<Void>, Pointer<Uint64>), int Function(Pointer<Void>, Pointer<Uint64>)>('se_docs_matches_presence');
   late final Pointer<Utf8> Function(Pointer<Void>, Pointer<Void>, int) docsMatchesDocument = lib.lookupFunction<
       Pointer<Utf8> Function(Pointer<Void>, Pointer<Void>, Uint64),
       Pointer<Utf8> Function(Pointer<Void>, Pointer<Void>, int)>('se_docs_matches_document');

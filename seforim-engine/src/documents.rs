@@ -412,34 +412,32 @@ impl DocIndex {
                             values.extend(docs.iter().map(|&d| col.values_for_doc(d).collect::<Vec<_>>()));
                         }
                     },
-                    ColumnValues::Strings(values) => {
-                        let col = columns.str(&f.name)?;
-                        for &d in &docs {
-                            let mut all = Vec::new();
-                            if let Some(col) = &col {
-                                for term_ord in col.term_ords(d) {
-                                    let mut s = String::new();
-                                    col.ord_to_str(term_ord, &mut s)?;
-                                    all.push(s);
-                                }
-                            }
-                            values.push(all);
+                    ColumnValues::Strings(values) => match columns.str(&f.name)? {
+                        Some(col) => {
+                            let ords: Vec<Vec<u64>> =
+                                docs.iter().map(|&d| col.term_ords(d).collect()).collect();
+                            let terms = batch_terms(&ords, |sorted, cb| {
+                                col.dictionary().sorted_ords_to_term_cb(sorted, cb)
+                            })?;
+                            values.extend(terms.into_iter().map(|all| {
+                                // as ord_to_str: a term that is not UTF-8 reads as empty
+                                all.into_iter()
+                                    .map(|b| String::from_utf8(b).unwrap_or_default())
+                                    .collect()
+                            }));
                         }
-                    }
-                    ColumnValues::Bytes(values) => {
-                        let col = columns.bytes(&f.name)?;
-                        for &d in &docs {
-                            let mut all = Vec::new();
-                            if let Some(col) = &col {
-                                for term_ord in col.term_ords(d) {
-                                    let mut b = Vec::new();
-                                    col.ord_to_bytes(term_ord, &mut b)?;
-                                    all.push(b);
-                                }
-                            }
-                            values.push(all);
+                        None => values.extend(docs.iter().map(|_| Vec::new())),
+                    },
+                    ColumnValues::Bytes(values) => match columns.bytes(&f.name)? {
+                        Some(col) => {
+                            let ords: Vec<Vec<u64>> =
+                                docs.iter().map(|&d| col.term_ords(d).collect()).collect();
+                            values.extend(batch_terms(&ords, |sorted, cb| {
+                                col.dictionary().sorted_ords_to_term_cb(sorted, cb)
+                            })?);
                         }
-                    }
+                        None => values.extend(docs.iter().map(|_| Vec::new())),
+                    },
                 }
             }
             for ((term, with_positions), per_match) in terms.iter().zip(out.positions.iter_mut()) {
@@ -519,6 +517,37 @@ impl DocIndex {
         let take = if limit == 0 { usize::MAX } else { limit };
         Ok(all.into_iter().take(take).map(|(k, n)| (String::from_utf8_lossy(&k).into_owned(), n)).collect())
     }
+}
+
+/// Each match's terms of a dictionary-encoded column, from its term ordinals:
+/// the segment's distinct ordinals are decoded in ONE ordered pass over the
+/// dictionary (a lookup per ordinal re-reads a dictionary block each time), then
+/// handed back per match in the match's own order.
+fn batch_terms(
+    per_match: &[Vec<u64>],
+    decode_sorted: impl FnOnce(&[u64], &mut dyn FnMut(&[u8])) -> std::io::Result<bool>,
+) -> Result<Vec<Vec<Vec<u8>>>> {
+    let mut sorted: Vec<u64> = per_match.iter().flatten().copied().collect();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut terms: Vec<Vec<u8>> = Vec::with_capacity(sorted.len());
+    let all_found = decode_sorted(&sorted, &mut |term| terms.push(term.to_vec()))?;
+    if !all_found || terms.len() != sorted.len() {
+        return bad("a column's term ordinal is missing from its dictionary");
+    }
+    Ok(per_match
+        .iter()
+        .map(|ords| {
+            ords.iter()
+                .map(|ord| {
+                    terms[sorted
+                        .binary_search(ord)
+                        .expect("every ordinal was decoded")]
+                    .clone()
+                })
+                .collect()
+        })
+        .collect())
 }
 
 /// A literal as a regular expression: every character that is not a letter
@@ -834,6 +863,73 @@ mod tests {
         assert!(w.add(&json!({"id":"x"})).is_err());
         assert!(w.add(&json!({"nope":1})).is_err());
         assert!(w.add(&json!([1])).is_err());
+    }
+
+    /// The batched dictionary decode of text and bytes columns gives what a lookup
+    /// per ordinal gives, on several segments, with many values per document and
+    /// values shared between documents and segments.
+    #[test]
+    fn text_and_bytes_columns_equal_lookups_per_ordinal() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = r#"{"fields":[{"name":"n","type":"u64","indexed":true,"fast":true},
+            {"name":"k","type":"text","indexed":true,"fast":true},
+            {"name":"b","type":"bytes","fast":true}]}"#;
+        let index = DocIndex::create(dir.path(), SchemaSpec::from_json(spec).unwrap()).unwrap();
+        let mut w = index.writer(20_000_000, 1).unwrap();
+        let b64 = |s: &str| crate::base64::encode(s.as_bytes());
+        for seg in 0..3u64 {
+            for i in 0..400u64 {
+                let n = seg * 1000 + i;
+                let mut k = vec![format!("c:\\shared\\{}", i % 7), format!("own {n}")];
+                if i % 3 == 0 {
+                    k.push(format!("c:\\shared\\{}", (i + 1) % 7));
+                }
+                let doc = if i % 11 == 0 {
+                    json!({"n":n}) // no column values at all
+                } else {
+                    json!({"n":n,"k":k,"b":[b64(&format!("x{}", i % 5)), b64(&format!("y{n}"))]})
+                };
+                w.add(&doc).unwrap();
+            }
+            w.commit(None).unwrap(); // one segment per round
+        }
+        drop(w);
+        index.reload().unwrap();
+        let searcher = index.reader.searcher();
+        assert_eq!(searcher.segment_readers().len(), 3);
+        let request: MatchRequest = serde_json::from_value(json!({"fast":["k","b"]})).unwrap();
+        let matches = index.search(&DocQuery::All, &request).unwrap();
+        let (ColumnValues::Strings(strings), ColumnValues::Bytes(bytes)) =
+            (&matches.columns[0], &matches.columns[1])
+        else {
+            panic!("column kinds");
+        };
+        assert_eq!(strings.len(), 1200);
+        for (i, &address) in matches.addresses.iter().enumerate() {
+            let segment = &searcher.segment_readers()[(address >> 32) as usize];
+            let doc = address as u32;
+            let str_col = segment.fast_fields().str("k").unwrap().unwrap();
+            let want: Vec<String> = str_col
+                .term_ords(doc)
+                .map(|o| {
+                    let mut s = String::new();
+                    str_col.ord_to_str(o, &mut s).unwrap();
+                    s
+                })
+                .collect();
+            assert_eq!(strings[i], want, "text column, match {i}");
+            let bytes_col = segment.fast_fields().bytes("b").unwrap().unwrap();
+            let want: Vec<Vec<u8>> = bytes_col
+                .term_ords(doc)
+                .map(|o| {
+                    let mut b = Vec::new();
+                    bytes_col.ord_to_bytes(o, &mut b).unwrap();
+                    b
+                })
+                .collect();
+            assert_eq!(bytes[i], want, "bytes column, match {i}");
+        }
+        assert!(strings.iter().any(|v| v.len() == 3) && strings.iter().any(|v| v.is_empty()));
     }
 
     #[test]

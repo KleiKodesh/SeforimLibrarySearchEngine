@@ -66,6 +66,8 @@ use std::ffi::{c_char, CString};
 use std::path::PathBuf;
 use std::ptr;
 
+use user_docs::{UserDocsIndex, UserDocsWriter};
+
 use seforim_engine::{
     CancelToken, HitLines, IndexOptions, LineDoc, LineIndex, LineWriter, SearchOptions, SearchRequest, SearchResult, Snippet, WordWindow,
 };
@@ -232,6 +234,18 @@ fn check_id(name: &str, value: u64) -> Result<u64, String> {
     } else {
         Ok(value)
     }
+}
+
+/// A line added directly (not through `se_writer_put_document`) keeps below
+/// the user documents' id range.
+fn check_line_ids(line: &LineDoc) -> Result<(), String> {
+    if user_docs::is_user_id(line.line_id) || user_docs::is_user_id(line.book_id) {
+        return Err(format!(
+            "line {} / book {}: ids from 2^62 to 2^63 are the user indexes' (put_document)",
+            line.line_id, line.book_id
+        ));
+    }
+    Ok(())
 }
 
 unsafe fn str_arg<'a>(ptr: *const u8, len: usize) -> Result<&'a str, String> {
@@ -480,6 +494,8 @@ pub unsafe extern "C" fn se_index_open(dir: *const u8, dir_len: usize) -> *mut L
     guard(ptr::null_mut(), || {
         let dir = PathBuf::from(str_arg(dir, dir_len)?);
         let index = LineIndex::open(&dir).map_err(err)?;
+        // a user index opened as a plain index keeps its rules and resolver
+        user_docs::init(&index).map_err(err)?;
         Ok(Box::into_raw(Box::new(index)))
     })
 }
@@ -952,6 +968,7 @@ pub unsafe extern "C" fn se_writer_add(
             no_cross: false,
             extra: Vec::new(),
         };
+        check_line_ids(&doc)?;
         writer.add(&doc).map_err(err)?;
         Ok(0)
     })
@@ -1000,6 +1017,7 @@ pub unsafe extern "C" fn se_writer_add_line(
             no_cross: flags & SE_LINE_NO_CROSS != 0,
             extra: Vec::new(),
         };
+        check_line_ids(&doc)?;
         writer.add(&doc).map_err(err)?;
         Ok(0)
     })
@@ -1088,6 +1106,7 @@ pub unsafe extern "C" fn se_writer_add_lines(
                 no_cross: r.flags & SE_LINE_NO_CROSS != 0,
                 extra: Vec::new(),
             };
+            check_line_ids(&doc).map_err(fail)?;
             writer.add(&doc).map_err(|e| fail(err(e)))?;
         }
         Ok(count as i64)
@@ -3359,7 +3378,7 @@ pub struct UserIndex(std::sync::Arc<LineIndex>);
 /// 2^63 is a user document's line.
 #[no_mangle]
 pub extern "C" fn se_user_id_base() -> u64 {
-    seforim_engine::USER_ID_BASE
+    user_docs::USER_ID_BASE
 }
 
 /// Creates a fresh user index in `dir` (wiping it). `options_json` as in
@@ -3378,12 +3397,16 @@ pub unsafe extern "C" fn se_user_index_create(
         // the options are parsed (and checked) exactly as se_index_create does
         let spec = se_index_schema(options_json, options_len)?;
         let dir = PathBuf::from(str_arg(dir, dir_len)?);
-        let index = LineIndex::create_user(&dir, &spec).map_err(err)?;
+        let index = user_docs::create(&dir, &spec).map_err(err)?;
         Ok(Box::into_raw(Box::new(UserIndex(std::sync::Arc::new(index)))))
     })
 }
 
-/// Opens an existing user index (an error for a library index).
+/// Opens an existing user index (an error for a library index). A user
+/// index of an older layout is not read: the error message then starts with
+/// `index needs rebuild: ` (a contract, `user_docs::REBUILD_PREFIX`; also from
+/// `se_index_open` on such an index): the host deletes the directory, creates
+/// the index fresh and feeds its documents again.
 ///
 /// # Safety
 /// Pointers must be valid for their lengths.
@@ -3395,6 +3418,7 @@ pub unsafe extern "C" fn se_user_index_open(dir: *const u8, dir_len: usize) -> *
         if !index.is_user_index() {
             return Err(format!("{} is a library index, not a user index", dir.display()));
         }
+        user_docs::init(&index).map_err(err)?;
         Ok(Box::into_raw(Box::new(UserIndex(std::sync::Arc::new(index)))))
     })
 }
@@ -3486,7 +3510,7 @@ pub unsafe extern "C" fn se_writer_put_document(writer: *mut LineWriter, json: *
             stamp: String,
             #[serde(default = "store_by_default")]
             store_text: bool,
-            lines: Vec<seforim_engine::DocLine>,
+            lines: Vec<user_docs::DocLine>,
         }
         fn store_by_default() -> bool {
             true

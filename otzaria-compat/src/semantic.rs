@@ -1295,12 +1295,12 @@ mod tests {
     /// with the library, and a book filter reaches user documents too.
     #[test]
     fn hybrid_covers_user_documents() {
-        use crate::engine::user_docs::DocLine;
+        use user_docs::{DocLine, UserDocsIndex, UserDocsWriter};
         let (tmp, tmp2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let index = index_with_vectors(tmp.path());
         index.close_vectors();
         let user = std::sync::Arc::new(
-            LineIndex::create_user_sample(tmp2.path(), IndexOptions::default()).unwrap(),
+            user_docs::create_sample(tmp2.path(), IndexOptions::default()).unwrap(),
         );
         {
             let mut w = user.writer(50_000_000, 1).unwrap();
@@ -1331,7 +1331,7 @@ mod tests {
         });
         assert_eq!(only_user.len(), 1, "{only_user:?}");
         assert!(
-            crate::engine::user_docs::is_user_id(only_user[0]) && all.contains(&only_user[0]),
+            user_docs::is_user_id(only_user[0]) && all.contains(&only_user[0]),
             "{all:?}"
         );
     }

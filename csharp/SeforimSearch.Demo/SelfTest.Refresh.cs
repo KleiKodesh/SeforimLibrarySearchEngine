@@ -80,7 +80,7 @@ namespace SeforimSearch.Demo
                 string? message = null;
                 try { w.Refresh(); }
                 catch (SeforimEngineException e) { message = e.Message; }
-                Check(message != null && message.Contains("user index"), "refresh on a user index is refused: " + message);
+                Check(message != null && message.Contains("refresh is refused"), "refresh on a user index is refused: " + message);
                 w.Commit();
             }
         }

@@ -19,6 +19,52 @@ String? _nativePath() {
 }
 
 void main() {
+  test('a user index of an older layout: needs-rebuild error, rebuilt empty on open', () async {
+    SeforimNative.load(_nativePath());
+    final tmp = Directory.systemTemp.createTempSync('se_user_old_');
+    final dir = '${tmp.path}/user';
+    // the registry wrapper before stage 7, as an old engine stored it
+    var u = SeforimIndex.createUser(dir);
+    var w = u.openWriter(heapBytes: 30000000, threads: 1);
+    // (a raw host payload, no registry section: stored as is)
+    w.commit('\u0001se-user-docs:{"host":null,"docs":{"docs":{}}}');
+    w.close();
+    u.close();
+    expect(
+        () => SeforimIndex.openUser(dir),
+        throwsA(predicate((Object? e) => e != null && isIndexNeedsRebuild(e) &&
+            (e as SeforimEngineException).message.startsWith(indexNeedsRebuildPrefix))));
+    final (fresh, rebuilt) = SeforimIndex.openUserOrRebuild(dir, const IndexOptions());
+    expect(rebuilt, isTrue);
+    expect(fresh.documents(), isEmpty);
+    expect(fresh.info().numLines, 0);
+    // feeding again works, and the next open is a plain one
+    w = fresh.openWriter(heapBytes: 30000000, threads: 1);
+    w.putDocument('c:/a.txt', 'h1', const [UserDocumentLine('alpha')]);
+    w.commit();
+    w.close();
+    fresh.close();
+    final (again, rebuilt2) = SeforimIndex.openUserOrRebuild(dir, const IndexOptions());
+    expect(rebuilt2, isFalse);
+    expect(again.documents().length, 1);
+    again.close();
+
+    // the worker: openUserIndex reports the rebuild
+    final lib = SeforimIndex.create('${tmp.path}/lib');
+    lib.close();
+    u = SeforimIndex.createUser(dir);
+    w = u.openWriter(heapBytes: 30000000, threads: 1);
+    w.commit('\u0001se-user-docs:{}');
+    w.close();
+    u.close();
+    final worker = await SearchWorker.spawn('${tmp.path}/lib', nativePath: _nativePath());
+    expect(await worker.openUserIndex(dir), isTrue);
+    expect(await worker.documents(), isEmpty);
+    expect(await worker.openUserIndex(dir), isFalse);
+    await worker.close();
+    tmp.deleteSync(recursive: true);
+  });
+
   test('user index (issue #44): documents, attach, sources, line sources and texts', () {
     SeforimNative.load(_nativePath());
     final tmp = Directory.systemTemp.createTempSync('se_user_');

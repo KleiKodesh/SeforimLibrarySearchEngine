@@ -13,6 +13,7 @@ doctest = false
 
 [dependencies]
 seforim-engine = { path = "../seforim-engine" }
+user-docs = { path = "../user-docs" }
 otzaria-compat = { path = "../otzaria-compat", optional = true }
 hebrew-fts = { path = "../hebrew-fts" }
 seforim-vectors = { path = "../seforim-vectors" }

@@ -277,6 +277,7 @@ dependencies = [
  "seforim-vectors",
  "serde",
  "serde_json",
+ "user-docs",
  "zstd",
 ]
 
@@ -645,6 +646,7 @@ dependencies = [
  "tempfile",
  "unicode-general-category",
  "unicode-segmentation",
+ "user-docs",
 ]
 
 [[package]]
@@ -1258,6 +1260,18 @@ name = "unwrap-infallible"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e497bb1f828cc9fb236722c2eaa100dcf201563f38f4da6252357a59037adf31"
+
+[[package]]
+name = "user-docs"
+version = "0.1.0"
+dependencies = [
+ "ftslib-syntax",
+ "seforim-engine",
+ "serde",
+ "serde_json",
+ "tantivy",
+ "tempfile",
+]
 
 [[package]]
 name = "utf8-ranges"

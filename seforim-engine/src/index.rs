@@ -88,23 +88,6 @@ pub struct LineFields {
     /// The line's scope key (same-scope search): the host's value
     /// ([`LineDoc::scope_key`]), the lines sharing it form one scope.
     pub section_id: Option<Field>,
-    /// A user index only ([`LineIndex::create_user`]): the stored line text
-    /// of its documents (no database holds them). Added after every other
-    /// field, so a user index's segments search together with a library's.
-    pub doc_text: Option<Field>,
-    /// A user index only: the document's path as a facet on every line (each
-    /// ancestor folder is an indexed term, so a folder is one term query).
-    pub doc_path: Option<Field>,
-}
-
-impl LineFields {
-    /// The columns the engine still finds by a fixed name (a user index's
-    /// stored text and path: usage that leaves the engine with the user-docs
-    /// registry).
-    fn read_optional(&mut self, schema: &Schema) {
-        self.doc_text = schema.get_field("doc_text").ok();
-        self.doc_path = schema.get_field("path").ok();
-    }
 }
 
 /// Line flag: no phrase continues into or out of this line (Otzaria: a
@@ -153,8 +136,6 @@ fn line_fields(spec: &SchemaSpec, schema: &Schema) -> Result<LineFields> {
         line_last: resolved.role(Role::LastWord),
         line_flags: resolved.role(Role::Flags),
         section_id: resolved.role(Role::Scope),
-        doc_text: None,
-        doc_path: None,
     })
 }
 
@@ -380,12 +361,15 @@ pub struct LineIndex {
     /// Host-side state attached to this index ([`LineIndex::extension`]),
     /// one per type, released by `release_memory`.
     pub(crate) extensions: std::sync::Mutex<Vec<std::sync::Arc<dyn IndexExtension>>>,
-    /// The attached user indexes (issue #44), searched with this one.
-    pub(crate) user: std::sync::RwLock<Vec<std::sync::Arc<LineIndex>>>,
-    /// This instance's id in the process-wide pool of user document numbers.
-    pub(crate) uid: u64,
-    /// The parsed documents registry and the commit opstamp it was read at.
-    pub(crate) docs_cache: std::sync::Mutex<Option<(u64, std::sync::Arc<crate::user_docs::Registry>)>>,
+    /// The attached peer indexes (issue #44), searched with this one
+    /// ([`LineIndex::attach_peers`]).
+    pub(crate) peers: std::sync::RwLock<Vec<std::sync::Arc<LineIndex>>>,
+    /// The rules code built on the engine set for this index
+    /// ([`LineIndex::set_rules`]).
+    pub(crate) rules: std::sync::RwLock<IndexRules>,
+    /// The host's rule turning group prefixes into group ids
+    /// ([`LineIndex::set_group_resolver`]).
+    pub(crate) group_resolver: std::sync::RwLock<Option<std::sync::Arc<dyn GroupResolver>>>,
     /// Each book's first and last doc in the catalog-ordered segment, built
     /// on the first book-filtered scan and kept for that segment (see
     /// `LineIndex::scope_doc_ranges`).
@@ -396,9 +380,6 @@ impl Drop for LineIndex {
     /// Stops a running background sidecar build at its next check (never
     /// waits for it).
     fn drop(&mut self) {
-        if self.fields.doc_text.is_some() {
-            crate::user_docs::pool::drop_owner(self.uid);
-        }
         self.fm_repair.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         // a background merge stops at its next check (a plain merge already
         // running finishes; it publishes atomically)
@@ -411,16 +392,7 @@ impl LineIndex {
     /// `spec`: the host's schema (see [`line_fields`] for the roles a line
     /// index reads). It is stored beside the index and read back on open.
     pub fn create(dir: &Path, spec: &SchemaSpec) -> Result<LineIndex> {
-        Self::create_with(dir, spec, false)
-    }
-
-    /// Creates a fresh USER index in `dir` (issue #44, see
-    /// [`crate::user_docs`]): the library's schema plus the stored document
-    /// text. Its documents are written with [`LineWriter::put_document`] and
-    /// it is searched together with a library through
-    /// [`LineIndex::attach_user_index`]. `spec` must be the library's.
-    pub fn create_user(dir: &Path, spec: &SchemaSpec) -> Result<LineIndex> {
-        Self::create_with(dir, spec, true)
+        Self::create_with(dir, spec)
     }
 
     /// Tests, examples and benchmarks: an index on the engine's sample schema.
@@ -429,17 +401,11 @@ impl LineIndex {
         Self::create(dir, &crate::schema::sample_line_spec(options.positions, options.keep_marks))
     }
 
-    /// Tests: a user index on the engine's sample schema.
-    #[doc(hidden)]
-    pub fn create_user_sample(dir: &Path, options: IndexOptions) -> Result<LineIndex> {
-        Self::create_user(dir, &crate::schema::sample_line_spec(options.positions, options.keep_marks))
-    }
-
-    fn create_with(dir: &Path, spec: &SchemaSpec, user: bool) -> Result<LineIndex> {
+    fn create_with(dir: &Path, spec: &SchemaSpec) -> Result<LineIndex> {
         // every check before the directory is wiped
         let options = options_of(spec)?;
         let (schema, settings) = spec.build()?;
-        let mut fields = line_fields(spec, &schema)?;
+        let fields = line_fields(spec, &schema)?;
         if dir.exists() {
             for entry in fs::read_dir(dir)? {
                 let path = entry?.path();
@@ -452,22 +418,10 @@ impl LineIndex {
         } else {
             fs::create_dir_all(dir)?;
         }
-        let schema = if user {
-            let mut b = tantivy::schema::SchemaBuilder::new();
-            for (_, entry) in schema.fields() {
-                b.add_field(entry.clone());
-            }
-            fields.doc_text = Some(b.add_text_field("doc_text", tantivy::schema::STORED));
-            fields.doc_path = Some(b.add_facet_field("path", tantivy::schema::FacetOptions::default()));
-            b.build()
-        } else {
-            schema
-        };
         // Doc order = catalog order: every segment is sorted by the sort
         // role's field when it is written and the merge keeps that order, so
         // the merged single segment needs no sort at search time (see
         // [`LineIndex::catalog_ordered`]). Recorded in meta.json's settings.
-        fields.read_optional(&schema);
         let index = Index::create(crate::build_memory::open(dir)?, schema, settings)?;
         hebrew_fts::register_hebrew_tokenizer(index.tokenizers());
         spec.save(dir)?;
@@ -503,9 +457,9 @@ impl LineIndex {
             test_only_chained_cross: std::sync::atomic::AtomicBool::new(false),
             bg: crate::background_merge::scheduler_for(dir),
             extensions: Default::default(),
-            user: Default::default(),
-            uid: crate::user_docs::pool::new_uid(),
-            docs_cache: Default::default(),
+            peers: Default::default(),
+            rules: Default::default(),
+            group_resolver: Default::default(),
             book_docs: Default::default(),
         })
     }
@@ -521,7 +475,7 @@ impl LineIndex {
         crate::fm_sidecar::remove_leftover_temps(dir);
         hebrew_fts::register_hebrew_tokenizer(index.tokenizers());
         let schema = index.schema();
-        let mut fields = line_fields(&spec, &schema)?;
+        let fields = line_fields(&spec, &schema)?;
         // the stored spec must be the one the index was built from
         let (expected, settings) = spec.build()?;
         let same_sort = match (&settings.sort_by_field, &index.settings().sort_by_field) {
@@ -538,14 +492,7 @@ impl LineIndex {
                 )));
             }
         }
-        fields.read_optional(&schema);
-        if fields.doc_text.is_some() && fields.doc_path.is_none() {
-            return Err(crate::Error::Unsupported("the user index has no path field (built by an older engine): rebuild it".into()));
-        }
         let index = Self::wrap(index, fields, options, dir)?;
-        if index.is_user_index() {
-            crate::user_docs::pool::sync(index.uid, &*index.registry()?);
-        }
         // issue #29: an update's merge that did not finish (the process
         // ended) restarts in the background (unit tests start it explicitly)
         // (best effort: a read-only or locked index still opens for search)
@@ -557,131 +504,37 @@ impl LineIndex {
 
     /// Each key's first value of the u64 column `field` (0: no value, the key
     /// is not in the index, or the schema has no such field), the attached
-    /// user indexes included (as searches see them).
+    /// peer indexes included (as searches see them).
     pub fn first_values(&self, field: &str, line_ids: &[u64]) -> Result<Vec<u64>> {
         let Ok(field) = self.index.schema().get_field(field) else { return Ok(vec![0; line_ids.len()]) };
-        let searcher = self.request_searcher(&self.user_indexes())?;
+        let searcher = self.request_searcher(&self.peers())?;
         let values = column_values_in(&searcher, self.fields.line_id, field, line_ids)?;
         Ok(values.into_iter().map(|v| v.and_then(|v| v.first().copied()).unwrap_or(0)).collect())
     }
 
-    /// The committed documents registry (empty on an index with none).
-    /// Cached per reader generation: `load_metas` parses the whole meta.json (the registry rides in its
-    /// payload, megabytes on a big folder), so it runs only when the reader moved to another commit.
-    pub(crate) fn registry(&self) -> Result<std::sync::Arc<crate::user_docs::Registry>> {
-        let generation = self.reader.searcher().generation().generation_id();
-        let mut cache = self.docs_cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((stamp, r)) = cache.as_ref() {
-            if *stamp == generation {
-                return Ok(r.clone());
-            }
-        }
-        let metas = self.index.load_metas()?;
-        let r = std::sync::Arc::new(crate::user_docs::split_payload(metas.payload)?.1.unwrap_or_default());
-        *cache = Some((generation, r.clone()));
-        Ok(r)
+    /// The attached peer indexes (see [`Self::attach_peers`]).
+    pub fn peers(&self) -> Vec<std::sync::Arc<LineIndex>> {
+        self.peers.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// True for a user index ([`Self::create_user`]).
-    pub fn is_user_index(&self) -> bool {
-        self.fields.doc_text.is_some()
-    }
-
-    /// The user indexes holding documents: this one when it is a user index,
-    /// then the attached ones.
-    fn docs_holders(&self) -> Vec<DocsHolder<'_>> {
-        let own = self.is_user_index().then_some(DocsHolder::Own(self));
-        own.into_iter().chain(self.user_indexes().into_iter().map(DocsHolder::Attached)).collect()
-    }
-
-    /// The user documents (issue #44) of every user index of the set (this
-    /// one when it is a user index, the attached ones), by book id.
-    pub fn documents(&self) -> Result<Vec<crate::user_docs::DocInfo>> {
-        let mut out = Vec::new();
-        for h in self.docs_holders() {
-            out.extend(h.get().registry()?.infos());
-        }
-        out.sort_by_key(|d| d.book_id);
-        Ok(out)
-    }
-
-    /// Where each line comes from: the document path, locator and whether
-    /// its text is stored, for an id of the user range of any index of the
-    /// set; None for a library line or an unknown id.
-    pub fn line_sources(&self, line_ids: &[u64]) -> Result<Vec<Option<crate::user_docs::LineSource>>> {
-        let regs = self.docs_holders().iter().map(|h| h.get().registry()).collect::<Result<Vec<_>>>()?;
-        Ok(line_ids.iter().map(|&id| regs.iter().find_map(|r| r.resolve(id))).collect())
-    }
-
-    /// The stored texts of user lines, None for a line without one: a library
-    /// line, an unknown id, or a line of a document indexed without its text
-    /// (`line_sources` says `stored: false`; the host reads those from the
-    /// file by locator, as it reads the library's from seforim.db).
-    pub fn line_texts(&self, line_ids: &[u64]) -> Result<Vec<Option<String>>> {
-        let holders = self.docs_holders();
-        let regs = holders.iter().map(|h| h.get().registry()).collect::<Result<Vec<_>>>()?;
-        let searchers: Vec<_> = holders.iter().map(|h| h.get().reader.searcher()).collect();
-        let mut out = Vec::with_capacity(line_ids.len());
-        for &id in line_ids {
-            let mut text = None;
-            let owner = regs.iter().position(|r| r.resolve(id).is_some_and(|s| s.stored));
-            if let Some(i) = owner {
-                let ix = holders[i].get();
-                let field = ix.fields.doc_text.expect("user index");
-                text = stored_text_in(&searchers[i], ix.fields.line_id, field, &[id])?.pop().flatten();
-            }
-            out.push(text);
-        }
-        Ok(out)
-    }
-
-    /// The attached user indexes (see [`Self::attach_user_indexes`]).
-    pub fn user_indexes(&self) -> Vec<std::sync::Arc<LineIndex>> {
-        self.user.read().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
-    /// [`Self::attach_user_indexes`] with at most one index (None detaches).
-    pub fn attach_user_index(&self, user: Option<std::sync::Arc<LineIndex>>) -> Result<()> {
-        self.attach_user_indexes(user.into_iter().collect())
-    }
-
-    /// Attaches a SET of user indexes (issue #44; replaces the earlier set,
-    /// empty detaches). A search with [`crate::user_docs::Sources::All`] (the
-    /// default) reads this index and every attached one as ONE index (the
-    /// union of their segments); [`crate::user_docs::Sources::User`] reads the
-    /// user indexes of the set alone. The host needs no library: a user index
-    /// can lead the set (it holds its own documents) with the others
-    /// attached to it. Every index must have this one's options, its fields
-    /// must extend the library's (a user index's are the library's plus its
-    /// document fields), and no document may be in two indexes (the same
-    /// path, or a path-number collision: re-put the document in one).
-    pub fn attach_user_indexes(&self, users: Vec<std::sync::Arc<LineIndex>>) -> Result<()> {
-        let mut seen: std::collections::BTreeMap<u64, String> = Default::default();
-        let mut tally = |ix: &LineIndex| -> Result<()> {
-            for (path, e) in &ix.registry()?.docs {
-                if let Some(other) = seen.insert(e.no, path.clone()) {
-                    return Err(crate::Error::Unsupported(if other == *path {
-                        format!("the document {path} is in two of the attached user indexes")
-                    } else {
-                        format!("the documents {other} and {path} share one document number (written while the other index was closed): re-put one of them, the engine then picks a free number")
-                    }));
-                }
-            }
-            Ok(())
-        };
-        if self.is_user_index() {
-            tally(self)?;
-        }
-        for u in &users {
-            if !u.is_user_index() {
-                return Err(crate::Error::Unsupported("an attached index is not a user index (create_user)".into()));
-            }
+    /// Attaches a SET of peer indexes (issue #44; replaces the earlier set,
+    /// empty detaches). A search with [`Sources::All`] (the default) reads
+    /// this index and every peer as ONE index (the union of their segments);
+    /// [`Sources::Own`] reads this index alone, [`Sources::Peers`] the peers
+    /// (and this index when its rules say it is one of them,
+    /// [`IndexRules::peer`]). Every peer must have this index's options and
+    /// its fields must extend this index's (the same fields first, in order;
+    /// a peer may add its own after them). Keys and sort values must be
+    /// unique across the set: that is the caller's rule (the engine does not
+    /// check it).
+    pub fn attach_peers(&self, peers: Vec<std::sync::Arc<LineIndex>>) -> Result<()> {
+        for u in &peers {
             if std::ptr::eq(std::sync::Arc::as_ptr(u), self) {
                 return Err(crate::Error::Unsupported("an index cannot be attached to itself".into()));
             }
             if u.options != self.options {
                 return Err(crate::Error::Unsupported(format!(
-                    "the user index was built with {:?}, the library with {:?}",
+                    "the attached index was built with {:?}, this index with {:?}",
                     u.options, self.options
                 )));
             }
@@ -689,13 +542,34 @@ impl LineIndex {
             let mut theirs = usr.fields();
             if !lib.fields().all(|f| theirs.next() == Some(f)) {
                 return Err(crate::Error::Unsupported(
-                    "the library index was built by an older engine (its fields differ from the user index's): rebuild it".into(),
+                    "the attached index's fields do not extend this index's (built from another schema or by an older engine): rebuild it".into(),
                 ));
             }
-            tally(u)?;
         }
-        *self.user.write().unwrap_or_else(|e| e.into_inner()) = users;
+        *self.peers.write().unwrap_or_else(|e| e.into_inner()) = peers;
         Ok(())
+    }
+
+    /// The rules set for this index ([`Self::set_rules`]).
+    pub fn rules(&self) -> IndexRules {
+        *self.rules.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Sets this index's write and search rules (kept while it is open; set
+    /// them again after every open). Writers opened later follow them.
+    pub fn set_rules(&self, rules: IndexRules) {
+        *self.rules.write().unwrap_or_else(|e| e.into_inner()) = rules;
+    }
+
+    /// Installs the rule that turns a request's group prefixes
+    /// ([`crate::SearchRequest::group_prefixes`]) into group ids of this index.
+    pub fn set_group_resolver(&self, resolver: Option<std::sync::Arc<dyn GroupResolver>>) {
+        *self.group_resolver.write().unwrap_or_else(|e| e.into_inner()) = resolver;
+    }
+
+    /// The installed group resolver ([`Self::set_group_resolver`]).
+    pub fn group_resolver(&self) -> Option<std::sync::Arc<dyn GroupResolver>> {
+        self.group_resolver.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Builds the FM-index sidecar over the term dictionary (FtsLib's
@@ -852,12 +726,19 @@ impl LineIndex {
     /// and provenance stamp). Committed atomically with the documents, so it
     /// always describes exactly what the index holds.
     pub fn committed_payload(&self) -> Result<Option<String>> {
-        Ok(crate::user_docs::split_payload(self.index.load_metas()?.payload)?.0)
+        Ok(split_payload(self.index.load_metas()?.payload)?.host)
+    }
+
+    /// The payload section `name` saved with the last commit (written by a
+    /// [`WriterState`], atomically with the documents); None when the last
+    /// commit carries none.
+    pub fn payload_section(&self, name: &str) -> Result<Option<String>> {
+        Ok(split_payload(self.index.load_metas()?.payload)?.sections.remove(name))
     }
 
     /// The commit payload exactly as stored with the last commit (the
-    /// host's payload and, on a user index, the documents registry wrapped
-    /// with it); [`Self::committed_payload`] is the host's part alone.
+    /// host's payload and the writer states' sections wrapped with it);
+    /// [`Self::committed_payload`] is the host's part alone.
     pub fn raw_payload(&self) -> Result<Option<String>> {
         Ok(self.index.load_metas()?.payload)
     }
@@ -890,7 +771,7 @@ impl LineIndex {
         self.index.schema().get_field(name).ok()
     }
 
-    /// The current snapshot of this index alone (attached user indexes not
+    /// The current snapshot of this index alone (attached peers not
     /// included), as searches see it now.
     pub fn searcher(&self) -> Searcher {
         self.reader.searcher()
@@ -1008,7 +889,7 @@ impl LineIndex {
             fm_repair: self.fm_repair.clone(),
             fm: self.fm.clone(),
             dir: self.dir.clone(),
-            uid: self.uid,
+            rules: self.rules(),
         }
     }
 
@@ -1033,7 +914,7 @@ pub(crate) struct WriterParts {
     fm_repair: std::sync::Arc<crate::fm_sidecar::Repair>,
     fm: std::sync::Arc<crate::fm_sidecar::FmCache>,
     dir: PathBuf,
-    uid: u64,
+    rules: IndexRules,
 }
 
 impl WriterParts {
@@ -1080,8 +961,8 @@ impl WriterParts {
             _repair: self.fm_repair.writer_guard(),
             fm: self.fm.clone(),
             dir: self.dir.clone(),
-            docs: None,
-            uid: self.uid,
+            states: Vec::new(),
+            rules: self.rules,
             hook: None,
             extra_kinds: extra_kinds(&self.index.schema(), self.fields),
             timing: BuildTiming::from_env(threads, heap / threads, low_priority),
@@ -1096,11 +977,10 @@ impl WriterParts {
     /// The full-build writer (see [`LineIndex::writer_auto`]).
     fn writer_auto(&self) -> Result<LineWriter> {
         use crate::resources;
-        // a user index takes edits, not one catalog-ordered feed: its auto
-        // writer keeps the earlier behaviour (threads per core, background
-        // mode, tantivy's merge policy)
-        let user_index = self.fields.doc_text.is_some();
-        let legacy = crate::experiments::legacy_build() || user_index;
+        // an index whose rules refuse the full build takes edits, not one
+        // catalog-ordered feed: its auto writer keeps the earlier behaviour
+        // (threads per core, background mode, tantivy's merge policy)
+        let legacy = crate::experiments::legacy_build() || !self.rules.full_build;
         // ONE indexing thread: the host feeds lines in catalog (position)
         // order, so each segment holds a contiguous run of positions and the
         // segments are disjoint, like FtsLib's FTS5 segments. Several threads
@@ -1130,8 +1010,8 @@ impl WriterParts {
             _repair: self.fm_repair.writer_guard(),
             fm: self.fm.clone(),
             dir: self.dir.clone(),
-            docs: None,
-            uid: self.uid,
+            states: Vec::new(),
+            rules: self.rules,
             hook: None,
             extra_kinds: extra_kinds(&self.index.schema(), self.fields),
             timing,
@@ -1166,11 +1046,11 @@ pub struct LineWriter {
     /// The index's sidecar cache and directory, for [`Self::collect_garbage`].
     fm: std::sync::Arc<crate::fm_sidecar::FmCache>,
     dir: PathBuf,
-    /// The documents registry with this writer's queued changes (a user
-    /// index; loaded on the first document call, written by the commit).
-    docs: Option<crate::user_docs::Registry>,
-    /// The index's id in the pool of user document numbers.
-    uid: u64,
+    /// The states code built on the engine keeps with this writer
+    /// ([`Self::state`]): they take part in the next commit or rollback.
+    states: Vec<Box<dyn WriterState>>,
+    /// The index's rules when the writer was opened.
+    rules: IndexRules,
     /// The host's rule for derived columns ([`Self::set_hook`]).
     hook: Option<Box<dyn LineHook>>,
     /// Each schema field's type as a host-valued column (None: a role's
@@ -1294,7 +1174,7 @@ struct FullBuild {
 /// Each field's type as a host-valued column; the role fields take none.
 fn extra_kinds(schema: &Schema, f: LineFields) -> std::sync::Arc<[Option<ExtraKind>]> {
     use tantivy::schema::FieldType;
-    let roles = [Some(f.line_id), Some(f.position), Some(f.book_id), Some(f.text), f.marked, f.line_first, f.line_last, f.line_flags, f.section_id, f.doc_text, f.doc_path];
+    let roles = [Some(f.line_id), Some(f.position), Some(f.book_id), Some(f.text), f.marked, f.line_first, f.line_last, f.line_flags, f.section_id];
     schema
         .fields()
         .map(|(field, entry)| {
@@ -1486,15 +1366,11 @@ impl LineWriter {
         self.writer.set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
     }
 
-    /// Queues a line. Not visible until `commit`.
+    /// Queues a line. Not visible until `commit`. The engine checks no id
+    /// range: a range code built on the engine reserves (e.g. the user
+    /// documents' ids, 2^62 to 2^63) is the caller's to respect.
     pub fn add(&mut self, line: &LineDoc) -> Result<()> {
-        if crate::user_docs::is_user_id(line.line_id) || crate::user_docs::is_user_id(line.book_id) {
-            return Err(crate::Error::Unsupported(format!(
-                "line {} / book {}: ids from 2^62 to 2^63 are the user indexes' (put_document)",
-                line.line_id, line.book_id
-            )));
-        }
-        self.add_doc(line, line.scope_key.unwrap_or(line.line_id), None, None)
+        self.add_doc(line, line.scope_key.unwrap_or(line.line_id))
     }
 
     /// The scope value of the document with this key, as of the LAST COMMIT
@@ -1517,7 +1393,7 @@ impl LineWriter {
     }
 
     /// The tantivy document of a line (pure; its extras checked by the caller).
-    fn build_document(f: LineFields, line: &LineDoc, section: u64, stored: Option<&str>, path: Option<&tantivy::schema::Facet>) -> tantivy::TantivyDocument {
+    fn build_document(f: LineFields, line: &LineDoc, section: u64) -> tantivy::TantivyDocument {
         let mut document = doc!(
             f.line_id => line.line_id,
             f.position => line.position,
@@ -1557,21 +1433,15 @@ impl LineWriter {
                 ExtraValue::Facet(path) => document.add_facet(*field, tantivy::schema::Facet::from(path.as_str())),
             }
         }
-        if let (Some(field), Some(text)) = (f.doc_text, stored) {
-            document.add_text(field, text);
-        }
-        if let (Some(field), Some(path)) = (f.doc_path, path) {
-            document.add_facet(field, path.clone());
-        }
         document
     }
 
-    fn add_doc(&mut self, line: &LineDoc, section: u64, stored: Option<&str>, path: Option<&tantivy::schema::Facet>) -> Result<()> {
+    fn add_doc(&mut self, line: &LineDoc, section: u64) -> Result<()> {
         if !line.extra.is_empty() {
             self.check_extra(line)?;
         }
         let started = self.timing.as_ref().map(|_| std::time::Instant::now());
-        let mut document = Self::build_document(self.fields, line, section, stored, path);
+        let mut document = Self::build_document(self.fields, line, section);
         if let Some(hook) = self.hook.as_mut() {
             hook.extra(line, &mut ExtraSink(&mut document));
         }
@@ -1590,82 +1460,33 @@ impl LineWriter {
         Ok(())
     }
 
-    /// The registry with this writer's queued document changes.
-    fn docs_mut(&mut self) -> Result<&mut crate::user_docs::Registry> {
-        if self.fields.doc_text.is_none() {
-            return Err(crate::Error::Unsupported(
-                "documents go into a user index (LineIndex::create_user), never into the library".into(),
-            ));
-        }
-        if self.docs.is_none() {
-            let raw = self.writer.index().load_metas()?.payload;
-            self.docs = Some(crate::user_docs::split_payload(raw)?.1.unwrap_or_default());
-        }
-        Ok(self.docs.as_mut().expect("loaded"))
-    }
-
-    /// [`Self::put_document_opts`] with the line texts stored.
-    pub fn put_document(&mut self, key: &str, stamp: &str, lines: &[crate::user_docs::DocLine]) -> Result<u64> {
-        self.put_document_opts(key, stamp, lines, true)
-    }
-
-    /// Adds or replaces the user document at path `key` (issue #44, see
-    /// [`crate::user_docs`]; the path is normalized with
-    /// [`crate::user_docs::normalize_path`]): its old lines are deleted and
-    /// `lines` added, with `stamp` recorded for [`LineIndex::documents`].
-    /// `store_text` false indexes the text without keeping it (the host
-    /// reads it from the file by locator, as the library's lines come from
-    /// seforim.db). Returns the document's book id (kept when it replaces).
-    /// Visible after `commit`, which writes the registry atomically with
-    /// the lines. User index only.
-    pub fn put_document_opts(&mut self, key: &str, stamp: &str, lines: &[crate::user_docs::DocLine], store_text: bool) -> Result<u64> {
-        use crate::user_docs::{line_id, normalize_path, path_facet, USER_ID_BASE};
-        if let Some((i, k)) = lines.iter().enumerate().find_map(|(i, l)| l.scope_key.filter(|&k| k > i as u64).map(|k| (i, k))) {
-            return Err(crate::Error::Unsupported(format!(
-                "document line {i}: scope_key {k} is after the line (it is the index of the line opening its scope)"
-            )));
-        }
-        let path = normalize_path(key);
-        let uid = self.uid;
-        let (no, old) = self.docs_mut()?.put(&path, stamp, lines, store_text, &crate::user_docs::pool::taken)?;
-        let book = USER_ID_BASE + no;
-        if let Some(old) = old {
-            self.delete_book(USER_ID_BASE + old)?;
-        }
-        crate::user_docs::pool::add(uid, no, &path);
-        let facet = path_facet(&path);
-        // scopes: the host's value (the index of the line opening the scope)
-        for (i, l) in lines.iter().enumerate() {
-            let id = line_id(no, i as u64);
-            let scope = l.scope_key.map_or(id, |k| line_id(no, k));
-            let doc = LineDoc {
-                line_id: id,
-                position: id,
-                book_id: book,
-                text: l.text.clone(),
-                scope_key: None,
-                no_cross: l.no_cross,
-                extra: Vec::new(),
-            };
-            self.add_doc(&doc, scope, store_text.then_some(l.text.as_str()), Some(&facet))?;
-        }
-        Ok(book)
-    }
-
-    /// Deletes the user documents at these paths (unknown paths are
-    /// skipped); returns how many were indexed. Visible after `commit`.
-    pub fn delete_documents(&mut self, keys: &[String]) -> Result<usize> {
-        let mut gone = Vec::new();
-        let docs = self.docs_mut()?;
-        for k in keys {
-            if let Some(no) = docs.remove(&crate::user_docs::normalize_path(k)) {
-                gone.push(no);
+    /// The state of type `T` this writer keeps for code built on the engine
+    /// (e.g. a registry with queued changes), created with `make` on first
+    /// use. It takes part in the next commit (its payload section is saved
+    /// atomically with the documents, then [`WriterState::after_commit`]) or
+    /// rollback ([`WriterState::after_rollback`]), and is dropped after
+    /// either: the next call creates it again from the committed index.
+    pub fn state<T: WriterState>(&mut self, make: impl FnOnce(&Self) -> Result<T>) -> Result<&mut T> {
+        let at = match self.states.iter().position(|s| s.as_any_mut_ref().is::<T>()) {
+            Some(i) => i,
+            None => {
+                let made = make(self)?;
+                self.states.push(Box::new(made));
+                self.states.len() - 1
             }
-        }
-        for &no in &gone {
-            self.delete_book(crate::user_docs::USER_ID_BASE + no)?;
-        }
-        Ok(gone.len())
+        };
+        Ok(self.states[at].as_any_mut().downcast_mut::<T>().expect("the state's type"))
+    }
+
+    /// The index's rules when this writer was opened ([`LineIndex::set_rules`]).
+    pub fn rules(&self) -> IndexRules {
+        self.rules
+    }
+
+    /// The payload section `name` of the last commit (see
+    /// [`LineIndex::payload_section`]).
+    pub fn committed_section(&self, name: &str) -> Result<Option<String>> {
+        Ok(split_payload(self.writer.index().load_metas()?.payload)?.sections.remove(name))
     }
 
     /// Checks a document's host-valued columns against the schema.
@@ -1751,12 +1572,12 @@ impl LineWriter {
     /// The view stays until this writer commits, rolls back, merges or is
     /// dropped; [`LineIndex::reload`] and [`LineIndex::release_memory`] keep
     /// it. Each call with queued lines cuts a segment per indexing thread, so
-    /// call it at a pace, not per line. Not for a user index (its documents
-    /// registry is published by the commit).
+    /// call it at a pace, not per line. Refused when the index's rules say
+    /// so ([`IndexRules::refresh`]: e.g. state published only by the commit).
     pub fn refresh(&mut self) -> Result<()> {
-        if self.fields.doc_text.is_some() {
+        if !self.rules.refresh {
             return Err(crate::Error::Unsupported(
-                "refresh is for a library index: a user index publishes its documents at the commit".into(),
+                "refresh is refused on this index (its rules: it publishes its state at the commit)".into(),
             ));
         }
         // a caller waits for it, as for a commit: normal priority
@@ -1777,25 +1598,25 @@ impl LineWriter {
         // even when the calling thread opted into background mode
         let _normal = tantivy::indexer::NormalPrioritySection::enter();
         let started = self.timing.as_ref().map(|_| std::time::Instant::now());
-        let docs = match self.docs.clone() {
-            Some(d) => Some(d),
-            None => crate::user_docs::split_payload(self.writer.index().load_metas()?.payload)?.1,
-        };
-        let payload = crate::user_docs::join_payload(payload, docs.as_ref());
+        // the sections of the last commit, overlaid with this writer's states'
+        let mut sections = split_payload(self.writer.index().load_metas()?.payload)?.sections;
+        for state in &self.states {
+            if let Some((name, value)) = state.payload_section() {
+                sections.insert(name, value);
+            }
+        }
+        let payload = join_payload(payload, &sections);
         let mut prepared = self.writer.prepare_commit()?;
         if let Some(p) = payload.as_deref() {
             prepared.set_payload(p);
         }
         prepared.commit()?;
-        // the pool follows the committed registry (frees numbers of deleted / renumbered documents)
-        if let Some(d) = docs.as_ref() {
-            crate::user_docs::pool::sync(self.uid, d);
+        for mut state in std::mem::take(&mut self.states) {
+            state.after_commit();
         }
         if let Some(hook) = self.hook.as_mut() {
             hook.after_commit(&self.dir)?;
         }
-        // committed: the next document call reloads the registry
-        self.docs = None;
         self.reader.after_write();
         self.collect_garbage();
         if let Some(started) = started {
@@ -1904,11 +1725,8 @@ impl LineWriter {
     /// Drops everything queued since the last commit (the shared reader is
     /// reloaded as after [`Self::commit`], same failure rule).
     pub fn rollback(&mut self) -> Result<()> {
-        if self.docs.take().is_some() {
-            // the pool follows the committed registry again
-            if let Ok(meta) = self.writer.index().load_metas() {
-                crate::user_docs::pool::sync(self.uid, &crate::user_docs::split_payload(meta.payload)?.1.unwrap_or_default());
-            }
+        for mut state in std::mem::take(&mut self.states) {
+            state.after_rollback();
         }
         let rolled_back = self.writer.rollback();
         // also when it failed: the uncommitted segments are gone either way,
@@ -1977,9 +1795,9 @@ impl LineWriter {
         cancel: Option<crate::CancelToken>,
         progress: Option<crate::resort::ResortProgressFn>,
     ) -> Result<u64> {
-        if self.fields.doc_text.is_some() {
-            // a user index's positions ARE its line ids (issue #44)
-            return Err(crate::Error::Unsupported("a user index keeps its document order: it is never re-sorted".into()));
+        if !self.rules.resort {
+            // e.g. a user index's sort values ARE its keys (issue #44)
+            return Err(crate::Error::Unsupported("this index keeps its document order (its rules): it is never re-sorted".into()));
         }
         use crate::resort::ResortStage;
         let report = |stage: ResortStage, done: u64, total: u64| {
@@ -1988,7 +1806,7 @@ impl LineWriter {
             }
         };
         crate::search::CancelToken::check(cancel.as_ref())?;
-        let payload = crate::user_docs::split_payload(self.writer.index().load_metas()?.payload)?.0;
+        let payload = split_payload(self.writer.index().load_metas()?.payload)?.host;
         self.commit(payload.as_deref())?;
         self.writer.set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
         let flag = cancel.clone().unwrap_or_default();
@@ -2073,7 +1891,7 @@ impl LineWriter {
     /// collected by the caller with a new writer (the merge lands while this
     /// one waits).
     pub(crate) fn merge_all_in_background(mut self) -> Result<()> {
-        let payload = crate::user_docs::split_payload(self.writer.index().load_metas()?.payload)?.0;
+        let payload = split_payload(self.writer.index().load_metas()?.payload)?.host;
         self.writer.set_merge_policy(Box::new(MergeEverything));
         self.commit(payload.as_deref())?;
         let reader = self.reader.clone();
@@ -2097,7 +1915,7 @@ impl LineWriter {
     /// FtsLib do), keeping the last committed payload, so nothing queued is
     /// lost when the writer closes.
     pub fn merge_all(mut self) -> Result<()> {
-        let payload = crate::user_docs::split_payload(self.writer.index().load_metas()?.payload)?.0;
+        let payload = split_payload(self.writer.index().load_metas()?.payload)?.host;
         self.commit(payload.as_deref())?;
         self.writer
             .set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
@@ -2220,19 +2038,91 @@ impl tantivy::merge_policy::MergePolicy for MergeEverything {
     }
 }
 
-/// The user index a call reads: the index itself or its attached one.
-enum DocsHolder<'a> {
-    Own(&'a LineIndex),
-    Attached(std::sync::Arc<LineIndex>),
+/// Which indexes of a set a search reads (see [`LineIndex::attach_peers`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Sources {
+    /// This index and every attached peer, as one index.
+    #[default]
+    #[serde(rename = "all")]
+    All,
+    /// This index alone.
+    #[serde(rename = "library")]
+    Own,
+    /// The peers alone (and this index when its rules say it is one of
+    /// them, [`IndexRules::peer`]).
+    #[serde(rename = "user")]
+    Peers,
 }
 
-impl DocsHolder<'_> {
-    fn get(&self) -> &LineIndex {
-        match self {
-            DocsHolder::Own(ix) => ix,
-            DocsHolder::Attached(ix) => ix,
-        }
+/// Rules code built on the engine sets for an index ([`LineIndex::set_rules`]).
+/// The default allows everything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IndexRules {
+    /// The auto writer may run the full (one catalog-ordered feed) build.
+    pub full_build: bool,
+    /// [`LineWriter::refresh`] is allowed.
+    pub refresh: bool,
+    /// [`LineWriter::resort_and_close`] is allowed.
+    pub resort: bool,
+    /// This index reads as one of the peers ([`Sources::Peers`]).
+    pub peer: bool,
+}
+
+impl Default for IndexRules {
+    fn default() -> Self {
+        IndexRules { full_build: true, refresh: true, resort: true, peer: false }
     }
+}
+
+/// A host's rule turning group prefixes into the group ids of one index
+/// ([`LineIndex::set_group_resolver`]); a search filters to the union of the
+/// ids every index of its set gives.
+pub trait GroupResolver: Send + Sync {
+    fn groups_under(&self, index: &LineIndex, prefixes: &[String]) -> Result<Vec<u64>>;
+}
+
+/// State kept with a [`LineWriter`] by code built on the engine
+/// ([`LineWriter::state`]), taking part in the commit.
+pub trait WriterState: std::any::Any + Send {
+    /// The payload section `(name, value)` to save with the next commit
+    /// (None: keep the committed one).
+    fn payload_section(&self) -> Option<(String, String)> {
+        None
+    }
+    /// After the commit is durable.
+    fn after_commit(&mut self) {}
+    /// After a rollback.
+    fn after_rollback(&mut self) {}
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
+    fn as_any_mut_ref(&self) -> &dyn std::any::Any;
+}
+
+/// The commit payload with sections: this prefix, then JSON
+/// `{"host": <the host payload or null>, "sections": {name: value}}`.
+/// Without sections the host payload is stored as is.
+const PAYLOAD_PREFIX: &str = "\u{1}se-payload:";
+
+#[derive(Default, Serialize, Deserialize)]
+struct Payload {
+    host: Option<String>,
+    #[serde(default)]
+    sections: std::collections::BTreeMap<String, String>,
+}
+
+fn split_payload(raw: Option<String>) -> Result<Payload> {
+    match raw {
+        Some(p) if p.starts_with(PAYLOAD_PREFIX) => serde_json::from_str(&p[PAYLOAD_PREFIX.len()..])
+            .map_err(|e| crate::Error::Unsupported(format!("malformed commit payload: {e}"))),
+        host => Ok(Payload { host, sections: Default::default() }),
+    }
+}
+
+fn join_payload(host: Option<&str>, sections: &std::collections::BTreeMap<String, String>) -> Option<String> {
+    if sections.is_empty() {
+        return host.map(str::to_string);
+    }
+    let w = Payload { host: host.map(str::to_string), sections: sections.clone() };
+    Some(format!("{PAYLOAD_PREFIX}{}", serde_json::to_string(&w).expect("payload serializes")))
 }
 
 #[cfg(test)]
@@ -2947,12 +2837,13 @@ mod tests {
         assert_eq!(index.order_stamp().unwrap(), after);
     }
 
-    /// Refresh is refused on a user index (its documents registry is
-    /// published by the commit), and the writer stays usable.
+    /// Refresh is refused when the index's rules say so, and the writer
+    /// stays usable.
     #[test]
-    fn refresh_is_refused_on_a_user_index() {
+    fn refresh_is_refused_by_the_rules() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create_user_sample(dir.path(), IndexOptions::default()).unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
+        index.set_rules(IndexRules { refresh: false, ..Default::default() });
         let mut w = index.writer(50_000_000, 1).unwrap();
         assert!(matches!(w.refresh(), Err(crate::Error::Unsupported(_))));
         w.commit(None).unwrap();
@@ -3007,26 +2898,34 @@ mod tests {
     #[test]
     fn stored_text_reads_by_key_and_skips_deleted() {
         let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create_user_sample(dir.path(), IndexOptions::default()).unwrap();
-        let line = |text: &str| crate::user_docs::DocLine {
-            text: text.into(),
-            ..Default::default()
-        };
+        let mut spec = crate::schema::sample_line_spec(false, false);
+        spec.fields.push(crate::schema::FieldSpec {
+            name: "body".into(),
+            field_type: crate::schema::FieldType::Text,
+            indexed: false,
+            fast: false,
+            stored: true,
+            positions: false,
+            tokenizer: None,
+        });
+        let index = LineIndex::create(dir.path(), &spec).unwrap();
+        let body = index.field("body").unwrap();
         let mut w = index.writer(50_000_000, 1).unwrap();
-        let book = w.put_document("k", "s1", &[line("alpha"), line("beta")]).unwrap();
+        for (id, t) in [(1, "alpha"), (2, "beta")] {
+            let mut d = doc(id, t);
+            d.extra = vec![(body, ExtraValue::Text(t.into()))];
+            w.add(&d).unwrap();
+        }
         w.commit(None).unwrap();
-        w.put_document("k", "s2", &[line("gamma")]).unwrap(); // replaces the document
+        w.delete(1);
+        let mut d = doc(1, "gamma");
+        d.extra = vec![(body, ExtraValue::Text("gamma".into()))];
+        w.add(&d).unwrap();
+        w.delete(2);
         w.commit(None).unwrap();
-        let docs = index.documents().unwrap();
-        assert_eq!(docs.len(), 1);
-        assert_eq!(docs[0].book_id, book);
-        // the document's lines by the user-range ids line_texts reads
-        let first = crate::user_docs::line_id(book - crate::user_docs::USER_ID_BASE, 0);
-        let second = crate::user_docs::line_id(book - crate::user_docs::USER_ID_BASE, 1);
-        let texts = index.stored_text("doc_text", &[first, second, 12345]).unwrap();
+        let texts = index.stored_text("body", &[1, 2, 12345]).unwrap();
         assert_eq!(texts, vec![Some("gamma".to_string()), None, None]);
-        assert_eq!(texts[..1], index.line_texts(&[first]).unwrap()[..]);
-        assert!(index.stored_text("no_such_field", &[first]).is_err());
+        assert!(index.stored_text("no_such_field", &[1]).is_err());
     }
 
     #[test]
@@ -3038,15 +2937,30 @@ mod tests {
         w.add(&doc(1, "alpha")).unwrap();
         w.commit(Some("p1")).unwrap();
         assert_eq!(index.raw_payload().unwrap().as_deref(), Some("p1"));
-        // a user index wraps the host payload with its registry
-        let dir = tempfile::tempdir().unwrap();
-        let user = LineIndex::create_user_sample(dir.path(), IndexOptions::default()).unwrap();
-        let mut w = user.writer(50_000_000, 1).unwrap();
-        w.put_document("k", "s", &[]).unwrap();
+        // a writer state's section is wrapped with the host payload
+        struct S;
+        impl WriterState for S {
+            fn payload_section(&self) -> Option<(String, String)> {
+                Some(("sec".into(), "v".into()))
+            }
+            fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+                self
+            }
+            fn as_any_mut_ref(&self) -> &dyn std::any::Any {
+                self
+            }
+        }
+        w.state(|_| Ok(S)).unwrap();
         w.commit(Some("host")).unwrap();
-        let raw = user.raw_payload().unwrap().unwrap();
+        let raw = index.raw_payload().unwrap().unwrap();
         assert_ne!(raw, "host");
-        assert_eq!(crate::user_docs::split_payload(Some(raw)).unwrap().0.as_deref(), Some("host"));
-        assert_eq!(user.committed_payload().unwrap().as_deref(), Some("host"));
+        assert_eq!(index.committed_payload().unwrap().as_deref(), Some("host"));
+        assert_eq!(index.payload_section("sec").unwrap().as_deref(), Some("v"));
+        // a later commit without the state keeps the section
+        w.commit(Some("h2")).unwrap();
+        assert_eq!(index.payload_section("sec").unwrap().as_deref(), Some("v"));
+        assert_eq!(index.committed_payload().unwrap().as_deref(), Some("h2"));
+        // a rolled-back state's section is never saved
+        w.rollback().unwrap();
     }
 }

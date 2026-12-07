@@ -104,6 +104,24 @@ namespace SeforimSearch.Engine
                 return new UserSpaceIndex(Interop.Check(NativeMethods.se_user_index_open(d, (UIntPtr)dir.Length)));
         }
 
+        /// <summary><see cref="Open"/>, or, when the index has an older layout the engine no longer
+        /// reads (<see cref="SeforimEngineException.NeedsRebuild"/>), <see cref="Create"/> with
+        /// <paramref name="options"/> (the library's) in its place. <paramref name="rebuilt"/> true: the
+        /// index is new and empty (no documents), so the host feeds every document again.</summary>
+        public static UserSpaceIndex OpenOrRebuild(string directory, IndexOptions options, out bool rebuilt)
+        {
+            try
+            {
+                rebuilt = false;
+                return Open(directory);
+            }
+            catch (SeforimEngineException e) when (e.NeedsRebuild)
+            {
+                rebuilt = true;
+                return Create(directory, options);
+            }
+        }
+
         /// <summary>The path in its stored form: <c>\</c> becomes <c>/</c>, empty segments are dropped, case is kept.
         /// Use it to compare a file path with <see cref="UserDocumentInfo.Path"/>.</summary>
         public static string NormalizePath(string path) =>

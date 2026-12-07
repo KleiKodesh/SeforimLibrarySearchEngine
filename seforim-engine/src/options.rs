@@ -169,12 +169,13 @@ pub struct SearchOptions {
     /// the host confirms the exact substring on the text.
     pub substring: bool,
     /// Which indexes the search reads (issue #44): the library, the
-    /// attached user index, or both (default; the library alone when no
-    /// user index is attached).
-    pub sources: crate::user_docs::Sources,
-    /// Only documents under these paths (a folder or a file, whole segments,
-    /// `\\` or `/`) of the user indexes; none = no filter. Library lines never match.
-    pub path_prefixes: Option<Vec<String>>,
+    /// attached peers, or both (default; this index alone when no
+    /// peer is attached).
+    pub sources: crate::index::Sources,
+    /// Only the groups these prefixes name (see `SearchRequest::group_prefixes`;
+    /// JSON key `path_prefixes`); none = no filter.
+    #[serde(rename = "path_prefixes")]
+    pub group_prefixes: Option<Vec<String>>,
     /// Each hit carries its BM25 score over the union's global statistics (see
     /// `SearchRequest::with_scores`); the order stays the requested one.
     pub with_scores: bool,
@@ -229,7 +230,7 @@ impl Default for SearchOptions {
             decline_over_cap: false,
             substring: false,
             sources: Default::default(),
-            path_prefixes: None,
+            group_prefixes: None,
             with_scores: false,
         }
     }
@@ -474,7 +475,7 @@ impl SearchOptions {
         }
         let mut request = self.terms_options()?.to_request_inner(keep_marks)?;
         request.sources = self.sources;
-        request.path_prefixes = self.path_prefixes.clone();
+        request.group_prefixes = self.group_prefixes.clone();
         request.with_scores = self.with_scores;
         Ok(request)
     }
@@ -800,7 +801,7 @@ impl SearchOptions {
             lexical_fuzzy: self.lexical_fuzzy,
             fuzzy_phrase_from_texts: false,
             sources: self.sources,
-            path_prefixes: self.path_prefixes.clone(),
+            group_prefixes: self.group_prefixes.clone(),
             with_scores: self.with_scores,
         })
     }

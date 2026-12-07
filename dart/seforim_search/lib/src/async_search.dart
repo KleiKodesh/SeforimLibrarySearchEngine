@@ -244,9 +244,11 @@ final class SearchWorker {
   /// [SeforimIndex.openUser]) and attaches it to the worker's library
   /// index: searches then read both ([SearchOptions.sources]). A user index
   /// already open is detached and closed first. [options] must equal the
-  /// library's.
-  Future<void> openUserIndex(String directory, {bool create = false, IndexOptions options = const IndexOptions()}) =>
-      _call('user', 'open', (directory, create, options));
+  /// library's. Returns true when the index had an older layout and was
+  /// created fresh in its place ([SeforimIndex.openUserOrRebuild], with the
+  /// library's options): the host feeds every document again.
+  Future<bool> openUserIndex(String directory, {bool create = false, IndexOptions options = const IndexOptions()}) =>
+      _call<bool>('user', 'open', (directory, create, options));
 
   /// Detaches and closes the user index (no-op without one).
   Future<void> closeUserIndex() => _call('user', 'close');
@@ -864,7 +866,15 @@ void _workerMain((SendPort, String, String?) args) {
             case 'open':
               final (dir, create, options) = b as (String, bool, IndexOptions);
               closeUser();
-              final u = create ? SeforimIndex.createUser(dir, options) : SeforimIndex.openUser(dir);
+              var rebuilt = false;
+              final SeforimIndex u;
+              if (create) {
+                u = SeforimIndex.createUser(dir, options);
+              } else {
+                final i = index.info();
+                (u, rebuilt) = SeforimIndex.openUserOrRebuild(dir, IndexOptions(positions: i.positions, keepMarks: i.keepMarks));
+              }
+              value = rebuilt;
               try {
                 index.attachUserIndex(u);
               } catch (_) {

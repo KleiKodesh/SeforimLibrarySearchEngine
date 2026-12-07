@@ -127,6 +127,27 @@ namespace SeforimSearch.Demo
             Put(new[] { dup }, "E:/Books/c.txt", true, "alpha");
             Check(Throws<SeforimEngineException>(() => new UserSpaceIndexSet(new[] { b, dup })), "a document in two indexes");
 
+            // a user index of an older layout (the registry wrapper before stage 7): the open names the
+            // rebuild by its fixed prefix, OpenOrRebuild creates it fresh and empty
+            string oldDir = Path.Combine(root, "old");
+            using (var old = UserSpaceIndex.Create(oldDir))
+            {
+                var wo = old.Index.OpenWriter(50_000_000, 1);
+                wo.Commit("\u0001se-user-docs:{}");
+                wo.Dispose();
+            }
+            SeforimEngineException? needs = null;
+            try { UserSpaceIndex.Open(oldDir).Dispose(); }
+            catch (SeforimEngineException e) { needs = e; }
+            Check(needs != null && needs.NeedsRebuild, "old layout: needs rebuild: " + needs?.Message);
+            using (var fresh = UserSpaceIndex.OpenOrRebuild(oldDir, new IndexOptions(), out bool rebuilt))
+            {
+                Check(rebuilt && fresh.Index.Documents().Count == 0, "old layout rebuilt empty");
+                Put(new[] { fresh }, "c:/a.txt", true, "alpha");
+            }
+            using (var again = UserSpaceIndex.OpenOrRebuild(oldDir, new IndexOptions(), out bool rebuilt2))
+                Check(!rebuilt2 && again.Index.Documents().Count == 1, "a rebuilt index opens plainly");
+
             // same-section scopes come from the host rule (C ABI 49): a new scope at each heading line
             // and wherever the host's section (a PDF page) changes, within one document
             using var sc = UserSpaceIndex.Create(Path.Combine(root, "scopes"));

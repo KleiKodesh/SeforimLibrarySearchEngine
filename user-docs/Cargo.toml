@@ -1,0 +1,17 @@
+[package]
+name = "user-docs"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "User documents (a host's own files) as line indexes searched with a library: the registry, id layout, path rules and number pool, on seforim-engine's generic capabilities"
+license = "MIT"
+
+[dependencies]
+seforim-engine = { path = "../seforim-engine" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tantivy = { path = "../tantivy" }
+tempfile = "3"
+ftslib-syntax = { path = "../test-support/ftslib-syntax" }

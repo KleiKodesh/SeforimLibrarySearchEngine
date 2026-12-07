@@ -1301,7 +1301,7 @@ pub struct SpellingPhrase {
 /// What the BM25 window reads the index through: the index's shared reader,
 /// not a snapshot, so a holder pins no segment (issue #40, `release_memory`);
 /// each call takes the current snapshot. Opaque: the scoring internals stay
-/// private. The user indexes attached at [`crate::LineIndex::bm25_source`]
+/// private. The peer indexes attached at [`crate::LineIndex::bm25_source`]
 /// are scored over the union, as the search reads them (issue #44).
 #[derive(Clone)]
 pub struct Bm25Source {
@@ -1316,7 +1316,7 @@ pub struct Bm25Source {
 }
 
 impl Bm25Source {
-    /// The snapshot read: the index's, or the union with every user index.
+    /// The snapshot read: the index's, or the union with every attached peer.
     fn searcher(&self) -> Result<tantivy::Searcher> {
         if self.user.is_empty() {
             return Ok(self.reader.searcher());
@@ -1373,14 +1373,14 @@ impl Bm25Source {
 
 impl crate::LineIndex {
     /// The handle a BM25 window reads through ([`Bm25Source`]), over this
-    /// index and the user indexes attached now. `vocalized`: the caller will
+    /// index and the peers attached now. `vocalized`: the caller will
     /// ask for `match_nikud` / `match_teamim` windows (errors here when the
     /// index cannot serve them).
     pub fn bm25_source(&self, vocalized: bool) -> Result<Bm25Source> {
         let marked = if vocalized { Some(self.marked_field()?) } else { self.marked_field().ok() };
         Ok(Bm25Source {
             reader: self.reader.clone(),
-            user: self.user_indexes().iter().map(|u| u.reader.clone()).collect(),
+            user: self.peers().iter().map(|u| u.reader.clone()).collect(),
             field: self.fields.text,
             fields: self.fields,
             marked_terms: self.options.keep_marks,

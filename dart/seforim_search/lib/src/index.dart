@@ -145,6 +145,20 @@ final class SeforimIndex implements Finalizable {
   }
 
   /// Opens an existing user index (throws for a library index).
+  /// [openUser], or, when the index has an older layout the engine no
+  /// longer reads ([isIndexNeedsRebuild]), [createUser] with [options] (the
+  /// library's) in its place. `rebuilt` true: the index is new and empty, so
+  /// [documents] is empty and the host feeds every document again (a
+  /// stamp-based sync re-puts them all).
+  static (SeforimIndex, bool rebuilt) openUserOrRebuild(String directory, IndexOptions options) {
+    try {
+      return (openUser(directory), false);
+    } catch (e) {
+      if (!isIndexNeedsRebuild(e)) rethrow;
+      return (createUser(directory, options), true);
+    }
+  }
+
   static SeforimIndex openUser(String directory) {
     return using((a) {
       final (d, dl) = utf8Native(directory, a);

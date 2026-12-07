@@ -13,6 +13,15 @@ class SeforimEngineException implements Exception {
   String toString() => 'SeforimEngineException: $message';
 }
 
+/// The fixed start of the engine's error for an index of an older layout
+/// that is not read (a contract of the C ABI): delete the directory, create
+/// the index fresh and feed its documents again.
+const String indexNeedsRebuildPrefix = 'index needs rebuild: ';
+
+/// True when [error] is the engine's "index needs rebuild" error.
+bool isIndexNeedsRebuild(Object error) =>
+    error is SeforimEngineException && error.message.startsWith(indexNeedsRebuildPrefix);
+
 /// Thrown when a search's [SearchCancelToken] was cancelled.
 class SearchCancelledException extends SeforimEngineException {
   SearchCancelledException(super.message);

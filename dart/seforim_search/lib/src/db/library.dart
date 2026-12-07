@@ -165,15 +165,18 @@ final class SeforimLibrary {
 
   /// Opens the user index at [directory] (with [create], a fresh one with the
   /// library's index options, WIPING the directory) and attaches it:
-  /// searches read both by default ([SearchOptions.sources]).
-  Future<void> openUserIndex(String directory, {bool create = false}) async {
+  /// searches read both by default ([SearchOptions.sources]). Returns true
+  /// when the index had an older layout and was created fresh in its place:
+  /// [documents] is then empty and the host feeds every document again
+  /// ([updateUserDocuments]; a stamp-based sync re-puts them all).
+  Future<bool> openUserIndex(String directory, {bool create = false}) async {
     var options = const IndexOptions();
     if (create) {
       final i = await worker.info();
       options = IndexOptions(positions: i.positions, keepMarks: i.keepMarks);
     }
     _userTitles = null;
-    await worker.openUserIndex(directory, create: create, options: options);
+    return worker.openUserIndex(directory, create: create, options: options);
   }
 
   /// Detaches and closes the user index.

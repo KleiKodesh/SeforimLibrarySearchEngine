@@ -535,13 +535,15 @@ pub struct SearchRequest {
     /// texts (the hybrid session's fuzzy side). Not part of the JSON request.
     #[serde(skip)]
     pub fuzzy_phrase_from_texts: bool,
-    /// Which indexes the search reads (issue #44, see [`crate::user_docs`]).
-    pub sources: crate::user_docs::Sources,
-    /// Only documents under these paths of the user indexes (a folder or a
-    /// file, matched on whole path segments; `\\` and `/` alike). Resolved
-    /// from the indexes' document registries to book ids, intersected with
-    /// `books`; library lines never match. None = no filter.
-    pub path_prefixes: Option<Vec<String>>,
+    /// Which indexes of the set the search reads (issue #44, see
+    /// [`LineIndex::attach_peers`]).
+    pub sources: crate::index::Sources,
+    /// Only the groups these prefixes name: each index of the set read turns
+    /// them into group ids with its [`crate::index::GroupResolver`] (an index
+    /// without one gives none), intersected with `books`. None = no filter.
+    /// JSON key `path_prefixes` (a user index set's folders and files).
+    #[serde(rename = "path_prefixes")]
+    pub group_prefixes: Option<Vec<String>>,
     /// Opt-in per-hit score (default off, free when off): every hit carries
     /// its BM25 score (`SearchResult::scores`), computed over the statistics
     /// of the whole union searched (the library and every attached user
@@ -584,7 +586,7 @@ impl Default for SearchRequest {
             lexical_fuzzy: false,
             fuzzy_phrase_from_texts: false,
             sources: Default::default(),
-            path_prefixes: None,
+            group_prefixes: None,
             with_scores: false,
         }
     }
@@ -2891,35 +2893,33 @@ impl LineIndex {
     }
 
     /// The indexes a request reads and the request to run on them
-    /// (issue #44): the set is this index plus its attached user indexes,
-    /// one union. `Library` reads this index alone, `User` the user indexes
-    /// of the set (this one when it is one, the attached): when this index
-    /// is the library the first user index leads and the rest are its peers.
-    /// `path_prefixes` become book ids from the registries of the user
-    /// indexes read, intersected with `books`.
+    /// (issue #44): the set is this index plus its attached peers, one union.
+    /// `Own` reads this index alone, `Peers` the peers (this index too when
+    /// its rules make it one): without that, the first peer leads and the
+    /// rest are its peers. `group_prefixes` become group ids through each
+    /// read index's resolver, intersected with `books`.
     fn plan(&self, request: &SearchRequest) -> Result<Plan> {
-        use crate::user_docs::Sources;
-        let attached = self.user_indexes();
+        use crate::index::Sources;
+        let attached = self.peers();
         let (lead, peers) = match request.sources {
-            Sources::Library => (None, Vec::new()),
+            Sources::Own => (None, Vec::new()),
             Sources::All => (None, attached),
-            Sources::User if self.is_user_index() => (None, attached),
-            Sources::User => {
+            Sources::Peers if self.rules().peer => (None, attached),
+            Sources::Peers => {
                 let mut it = attached.into_iter();
-                let first = it.next().ok_or_else(|| Error::Unsupported("no user index is attached".into()))?;
+                let first = it.next().ok_or_else(|| Error::Unsupported("no peer index is attached".into()))?;
                 (Some(first), it.collect())
             }
         };
         let mut request = request.clone();
-        request.sources = Sources::Library;
-        if let Some(prefixes) = request.path_prefixes.take() {
+        request.sources = Sources::Own;
+        if let Some(prefixes) = request.group_prefixes.take() {
             let mut books: Vec<u64> = Vec::new();
             let first: &LineIndex = lead.as_deref().unwrap_or(self);
             let members = std::iter::once(first).chain(peers.iter().map(|p| p.as_ref()));
-            for ix in members.filter(|m| m.is_user_index()) {
-                let reg = ix.registry()?;
-                for p in &prefixes {
-                    books.extend(reg.books_under(p));
+            for ix in members {
+                if let Some(resolver) = ix.group_resolver() {
+                    books.extend(resolver.groups_under(ix, &prefixes)?);
                 }
             }
             books.sort_unstable();

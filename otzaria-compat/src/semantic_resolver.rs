@@ -2156,7 +2156,7 @@ fn plan_key(filter: Option<&[u64]>) -> String {
 /// index's PDF or text; decision c: Otzaria plans no PDF, and user documents
 /// are no library book).
 fn plannable(id: u64) -> bool {
-    !crate::engine::user_docs::is_user_id(id)
+    !user_docs::is_user_id(id)
 }
 
 /// semantic_keys.rs `context_window`: the positions the key of a short line
@@ -3060,13 +3060,14 @@ mod tests {
     /// planned: filtered by its id or unfiltered, only library books are walked.
     #[test]
     fn an_attached_user_pdf_is_never_planned() {
+        use user_docs::{UserDocsIndex, UserDocsWriter};
         let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (index, rows) = moved_case(d1.path());
         let user =
-            Arc::new(LineIndex::create_user_sample(d2.path(), IndexOptions::default()).unwrap());
+            Arc::new(user_docs::create_sample(d2.path(), IndexOptions::default()).unwrap());
         let pdf = {
             let mut w = user.writer(50_000_000, 1).unwrap();
-            let lines = [crate::engine::user_docs::DocLine {
+            let lines = [user_docs::DocLine {
                 text: MOVED.into(),
                 locator: 1,
                 scope_key: None,

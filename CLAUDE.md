@@ -91,7 +91,12 @@ in one or two lines. Remove entries that turn out to be wrong.
   errors (null). Stage 6 (ABI 49): user-docs `put_document` lines carry `scope_key` (index of
   the opening line in the document, None = itself); C# / Dart apply `ScopeKeys` per document (+ a
   new scope at a host section change); Rust has no heading rule left (test-only
-  `set_rule_scope_keys` stays for library tests). Left: user-index fields `doc_text` / `path`.
+  `set_rule_scope_keys` stays for library tests). Stage 7 (2026-12-07, no ABI change): crate
+  `user-docs` holds the registry, id layout, path rules, number pool and `put_document` (traits
+  `UserDocsIndex` / `UserDocsWriter`; `user_docs::create` / `open` / `init`); the core has generic
+  peers (`attach_peers`, `Sources::{All, Own, Peers}`), `IndexRules`, `GroupResolver`
+  (`group_prefixes`, JSON `path_prefixes`) and commit payload sections (`WriterState`). Old user
+  indexes are refused (rebuild). Step 3 is done except stages 8-9.
 - **THE INDEX IS THE BARE MINIMUM (engine + seforim.db in tandem).** The engine is
   always used together with the seforim.db SQLite DB, so the index stores only the
   postings (+freqs/positions when built with positions, for span/slop) plus

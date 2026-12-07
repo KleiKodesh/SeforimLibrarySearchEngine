@@ -518,8 +518,21 @@ namespace SeforimSearch.Engine
     {
         public SearchOptions() { }
         public SearchOptions(string query) { Query = query; }
+        /// <summary>A search as words + flags (appendix H): the app parses its own syntax into
+        /// <see cref="WordSpec"/>s. Exclusive with <see cref="Query"/> and <see cref="Words"/>.</summary>
+        public SearchOptions(IEnumerable<WordSpec> terms) { Terms.AddRange(terms); }
 
+        /// <summary>The query string (FtsLib syntax; transitional, appendix H). Empty when
+        /// <see cref="Terms"/> is used.</summary>
         public string Query { get; set; } = "";
+
+        /// <summary>The search as words + flags (appendix H): each word its text, its option
+        /// overrides and its kind (wildcard, FtsLib grammar, fuzzy distance, negative, phrase, gap
+        /// to the next word). Exclusive with <see cref="Query"/> and <see cref="Words"/> (a word's
+        /// overrides go on its <see cref="WordSpec"/>); negative words are words with
+        /// <see cref="WordOptions.Exclude"/>, so <see cref="Exclude"/> then carries only the
+        /// negative query's distance / phrase / same-section fields (its Query and Words empty).</summary>
+        public List<WordSpec> Terms { get; } = new List<WordSpec>();
 
         /// <summary>Which indexes of a user index set the search reads (issue #44): the whole set
         /// (default; a library first when the index leading the set is one), the library alone
@@ -669,7 +682,14 @@ namespace SeforimSearch.Engine
         internal byte[] ToWire()
         {
             var w = new WireWriter();
-            w.BeginObject().Field("query", Query ?? "");
+            w.BeginObject();
+            if (Terms.Count == 0 || !string.IsNullOrEmpty(Query)) w.Field("query", Query ?? "");
+            if (Terms.Count > 0)
+            {
+                w.Name("terms").BeginArray();
+                foreach (var t in Terms) t.Write(w);
+                w.End();
+            }
             if (AfterPosition.HasValue) w.Field("after_position", AfterPosition.Value);
             if (ResumeStamp != null) w.Field("resume_stamp", ResumeStamp);
             if (MaxExpandedTerms.HasValue)
@@ -833,11 +853,46 @@ namespace SeforimSearch.Engine
         /// form). Null: the word as typed.</summary>
         public int? FuzzyDistance { get; set; }
 
+        // word kind and role (appendix H; read with SearchOptions.Terms only)
+        /// <summary>Extra words for this word's slot as words with their own kind and overrides
+        /// (inheriting this word's options); sent after <see cref="Alternatives"/>. Terms only.</summary>
+        public List<WordSpec> AlternativeWords { get; } = new List<WordSpec>();
+        /// <summary>A <c>*</c> / <c>?</c> pattern searched instead of the word's text (FtsLib's wildcard).</summary>
+        public string? Wildcard { get; set; }
+        /// <summary>FtsLib's grammatical prefixes table (<c>%word</c>).</summary>
+        public bool FtsLibGrammarPrefixes { get; set; }
+        /// <summary>FtsLib's grammatical suffixes table (<c>word%</c>).</summary>
+        public bool FtsLibGrammarSuffixes { get; set; }
+        /// <summary>A negative word: lines holding it are dropped.</summary>
+        public bool? Exclude { get; set; }
+        /// <summary>Phrase group id: the words with the same id are one quoted phrase.</summary>
+        public int? Phrase { get; set; }
+        /// <summary>Up to N words between this word and the next one, in typed order (0 =
+        /// adjacent). Not with <see cref="SearchOptions.Proximity"/>; not on the last positive
+        /// word or a negative word.</summary>
+        public int? GapToNext { get; set; }
+
         internal void Write(WireWriter w)
         {
-            w.BeginObject().Name("alternatives").BeginArray();
-            foreach (var a in Alternatives) w.String(a);
+            w.BeginObject();
+            WriteFields(w);
             w.End();
+        }
+
+        /// <summary>The fields, without the enclosing object (a <see cref="WordSpec"/> writes them flat).</summary>
+        internal void WriteFields(WireWriter w)
+        {
+            w.Name("alternatives").BeginArray();
+            foreach (var a in Alternatives) w.String(a);
+            foreach (var a in AlternativeWords) a.Write(w);
+            w.End();
+            if (Wildcard != null) w.Field("wildcard", Wildcard);
+            if (FtsLibGrammarPrefixes || FtsLibGrammarSuffixes)
+                w.Name("ftslib_grammar").BeginObject().Field("prefixes", FtsLibGrammarPrefixes)
+                    .Field("suffixes", FtsLibGrammarSuffixes).End();
+            if (Exclude.HasValue) w.Field("exclude", Exclude.Value);
+            if (Phrase.HasValue) w.Field("phrase", Math.Max(0, Phrase.Value));
+            if (GapToNext.HasValue) w.Field("gap_to_next", Math.Max(0, GapToNext.Value));
             void Strings(string name, List<string> list)
             {
                 if (list.Count == 0) return;
@@ -862,6 +917,25 @@ namespace SeforimSearch.Engine
                 KtivMaleHaser, PartOfWord, AdvancedPrefixes, AdvancedSuffixes, IgnoreQuotes, ExactQuotes,
                 SpellingErrors, MatchNikud, MatchTeamim, TypoMode, PrefixMaxLetters, SuffixMaxLetters,
                 PartOfWordMaxLetters, GrammarPrefixMaxLetters, KtivRules);
+        }
+    }
+
+    /// <summary>One word of <see cref="SearchOptions.Terms"/> (appendix H: flags, not syntax): its
+    /// text and its <see cref="Options"/> (overrides of the search's word options, null = inherit,
+    /// plus its kind and role). Sent flat, as the engine's <c>WordSpec</c>.</summary>
+    public sealed class WordSpec
+    {
+        public WordSpec(string text) { Text = text ?? ""; }
+        public WordSpec(string text, WordOptions options) : this(text) { Options = options ?? new WordOptions(); }
+
+        /// <summary>The word as typed (a wildcard's pattern goes in <see cref="WordOptions.Wildcard"/>).</summary>
+        public string Text { get; set; }
+        public WordOptions Options { get; } = new WordOptions();
+
+        internal void Write(WireWriter w)
+        {
+            w.BeginObject().Field("text", Text ?? "");
+            Options.WriteFields(w);
             w.End();
         }
     }

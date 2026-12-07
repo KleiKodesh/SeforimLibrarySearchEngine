@@ -23,8 +23,9 @@ it shows the user (e.g. FtsLib's) into these flags. Some are still syntax inside
 string today ("syntax today"), to move to a flag (appendix H).
 
 Per word:
-- **Prefix / suffix / infix wildcard**: `advanced_prefixes`, `advanced_suffixes`,
-  `part_of_word`. Word start uses the FST; word end / inside uses the FM index (the FST
+- **Prefix / suffix / infix walk**: `advanced_prefixes`, `advanced_suffixes`,
+  `part_of_word`: up to N Hebrew letters (and quotes) added (prefix 5 for a short word,
+  else 3; suffix 7 or 5; part of word 3 or 2; `*_max_letters` override), not any letters. Word start uses the FST; word end / inside uses the FM index (the FST
   cannot start from the middle of a word).
 - **Optional / any single letter**: `wildcard` (a `*` / `?` pattern; flag since ABI 47).
 - **Fuzzy**: `fuzzy_distance` 0..2 = number of typos; two swapped letters = one typo. Goes
@@ -55,8 +56,8 @@ The engine never sees these. Example: FtsLib-style syntax.
 
 | Typed | Sets |
 |---|---|
-| `word*` | advanced_suffixes |
-| `*word` | advanced_prefixes |
+| `word*` (Otzaria-style) | advanced_suffixes |
+| `*word` (Otzaria-style) | advanced_prefixes |
 | `*word*` | part_of_word |
 | `wo?rd` | optional letter (flag still missing) |
 | `word~1` / `word~2` | fuzzy_distance 1 / 2 |
@@ -95,7 +96,10 @@ cap is the only limit; only a pattern with no required letter is rejected.
 Per word, each on its own, any mix:
 - Grammatical prefix: Hebrew `grammar_prefixes`, Aramaic `aramaic_prefixes`.
 - Grammatical suffix: Hebrew `grammar_suffixes`, Aramaic `aramaic_suffixes`.
-- Any prefix: `advanced_prefixes`. Any suffix: `advanced_suffixes`.
+- Prefix letters: `advanced_prefixes`; suffix letters: `advanced_suffixes` (up to N Hebrew
+  letters and quotes, see above; not any letters). This Otzaria-style edge-star mapping is a
+  different capability from an FtsLib `*` `wildcard` (any characters, unlimited since
+  appendix F, only the walk cap): two capabilities, each app picks which its `*` means.
 - Infix / part of word: `part_of_word`.
 
 ### Expanders
@@ -279,4 +283,4 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
   still on the engine's tokenizer); `tests/terms_equivalence.rs`: every parity query lowers
   alike. Decided (2026-12-07): a host with FtsLib syntax keeps `*word` / `word*` / `*word*`
   as FtsLib wildcards (`terms(q)`, KitveiHakodesh parity); `terms_with_flags` is the
-  Otzaria-style mapping to `advanced_prefixes` / `advanced_suffixes` / `part_of_word`. Next: hosts send `terms`, then the parser leaves the engine.
+  Otzaria-style mapping to `advanced_prefixes` / `advanced_suffixes` / `part_of_word`. Step 3 done (2026-12-07, no ABI change): the C# / Dart packages take typed `terms` (`WordSpec`); the C# demo parses FtsLib syntax (`Host/FtsQuerySyntax.cs`, selftest: every parity query gives the same hits and matched terms as the query string), the Dart demo builds Otzaria-style terms (`otzaria_query.dart`). The string constructors stay until step 5. Next: the parser leaves the engine.

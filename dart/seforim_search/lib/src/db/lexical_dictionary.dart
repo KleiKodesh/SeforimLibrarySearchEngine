@@ -110,7 +110,7 @@ class LexicalDictionary {
   }
 
   /// The lexical expansion step: fills the word options of every word index
-  /// in [words] (index -> the word as typed, without `~N`) of [options] with
+  /// (with [SearchOptions.terms]: the place among its positive words) in [words] (index -> the word as typed, without `~N`) of [options] with
   /// its dictionary forms, and sets [SearchOptions.lexicalFuzzy]. Opt-in per
   /// word: the host passes the words that take forms; Otzaria's mapping is
   /// every word of an approximate (fuzzy) search while lexical.db is loaded,
@@ -125,7 +125,15 @@ class LexicalDictionary {
       final forms = wildcard ? (marked: <String>[], unmarked: <String>[]) : formsFor(word);
       final phrase = phraseWords.contains(i);
       if (forms.marked.isEmpty && forms.unmarked.isEmpty && !phrase) return;
-      final w = options.words[i] ??= WordOptions();
+      final WordOptions w;
+      if (options.terms.isNotEmpty) {
+        // on the terms path, index i is the i-th positive word
+        final positive = [for (final t in options.terms) if (t.exclude != true) t];
+        if (i < 0 || i >= positive.length) return;
+        w = positive[i].options;
+      } else {
+        w = options.words[i] ??= WordOptions();
+      }
       for (final f in forms.marked) {
         if (!w.lexicalForms.contains(f)) w.lexicalForms.add(f);
       }

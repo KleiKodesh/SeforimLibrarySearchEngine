@@ -163,10 +163,10 @@ namespace SeforimSearch.Demo
             Check(new SeforimDbFtsRelatedFormExpander(new SeforimDbSqliteRelatedFormLexicon(Path.Combine(dir, "none.db"))).RewriteQuery(word + "+") == word + "+", "no artifact: unchanged");
 
             // FtsLib's '^' marker: ktiv with FtsLib's rules on that typed word ('|' is no word)
-            var o = new SeforimSearch.Engine.SearchOptions("a | ^b c *^d e+");
-            TantivySeforimIndex.ApplyKetivMarkers(o.Query, o);
-            Check(o.Words.Keys.OrderBy(k => k).SequenceEqual(new[] { 1, 3 }), "ketiv words: " + string.Join(",", o.Words.Keys));
-            Check(o.Words[1].KtivMaleHaser == true && o.Words[1].KtivRules == SeforimSearch.Engine.KtivRules.FtsLib, "ketiv options");
+            var t = FtsQuerySyntax.Terms("a | ^b c *^d e+");
+            bool Ketiv(SeforimSearch.Engine.WordOptions w) => w.KtivMaleHaser == true && w.KtivRules == SeforimSearch.Engine.KtivRules.FtsLib;
+            Check(t.Count == 4 && Ketiv(t[0].Options.AlternativeWords.Single().Options) && !Ketiv(t[0].Options)
+                  && !Ketiv(t[1].Options) && Ketiv(t[2].Options) && !Ketiv(t[3].Options), "ketiv words");
             // end to end on the fixture: '^' finds what the ktiv walk finds, and is not dropped silently
             using var engine = new SeforimDbFtsEngine(Path.Combine(dir, "index-substring"), new SeforimDbSqliteDataSource(db));
             Check(engine.Index.Search("^beta").Count() == engine.Index.Search("beta").Count(), "a marked word still searches");

@@ -1,12 +1,17 @@
+import 'dart:io';
+
 import 'package:otzaria_demo/otzaria_query.dart';
+import 'package:seforim_search/seforim_search.dart' show SeforimIndex, LineDocument;
 import 'package:test/test.dart';
+
+import 'terms_view.dart';
 
 void main() {
   test('a user regex goes to the engine whole, with no options', () {
     const re = '/\u05E9\u05DC\u05D5?\u05DD \u05E2\u05D5\u05DC\u05DD/';
     final s = OtzariaSearch(query: ' $re ', distance: 3, wordMatchMode: WordMatchMode.mostWords).toOptions().toJson();
-    expect(s['query'], re);
-    expect(s['user_regex'], isTrue);
+    expect(termsOf(s).map((t) => t['regex']), ['\u05E9\u05DC\u05D5?\u05DD', '\u05E2\u05D5\u05DC\u05DD']);
+    expect(s.containsKey('query'), isFalse);
     expect(s.containsKey('proximity'), isFalse);
     expect(s.containsKey('word_match'), isFalse);
     expect(isUserRegex('/a/ /b/'), isFalse);
@@ -14,7 +19,7 @@ void main() {
     expect(isUserRegex('/ ab/'), isTrue);
     // an invalid pattern is searched as words, with the options
     final bad = OtzariaSearch(query: '/a(b c/', distance: 3).toOptions().toJson();
-    expect(bad['user_regex'], isNull);
+    expect(termsOf(bad).any((t) => t.containsKey('regex')), isFalse);
     expect(bad.containsKey('proximity'), isTrue);
   });
 
@@ -27,7 +32,7 @@ void main() {
       wordMatchMode: WordMatchMode.mostWords,
       customSpacing: {0: 1},
     ).toOptions().toJson();
-    expect(s['query'], 'משה ו תורה');
+    expect(termsQuery(s), 'משה ו תורה');
     expect(s['word_match'], {'mode': 'most_words'});
     // a partial mode has no distance or order
     expect(s.containsKey('proximity'), isFalse);
@@ -56,24 +61,24 @@ void main() {
         2: [y, x]
       },
     ).toOptions().toJson();
-    expect(s['query'], '$a $b');
+    expect(termsQuery(s), '$a $b');
     expect(s['word_match'], {'mode': 'at_least', 'count': 2});
     expect(s.containsKey('proximity'), isFalse);
-    expect(s['words'], {
+    expect(termsWords(s), {
       '0': {
         'advanced_prefixes': true,
         'alternatives': [x, y]
       }
     });
     // all words: the repeated word stays (ordered phrase)
-    expect(OtzariaSearch(query: '$a $b $a').toOptions().toJson()['query'], '$a $b $a');
+    expect(OtzariaSearch(query: '$a $b $a').toOptions().toJson().let(termsQuery), '$a $b $a');
   });
 
   test('quoted phrases stay quoted; an acronym quotes nothing', () {
     const a = 'אב', b = 'גד', c = 'הו', d = 'זח';
     const acronym = 'רמב"ם';
     String q(String query, [SearchMode mode = SearchMode.advanced]) =>
-        OtzariaSearch(query: query, mode: mode).toOptions().toJson()['query'] as String;
+        OtzariaSearch(query: query, mode: mode).toOptions().toJson().let(termsQuery);
     expect(q('"$a $b"'), '"$a $b"');
     expect(q('$a ״$b $c״ $d'), '$a "$b $c" $d');
     expect(q('„$a“ $b “$c $d”'), '"$a" $b "$c $d"');
@@ -87,7 +92,7 @@ void main() {
 
   test('a paired reading keeps its second reading (engine rule)', () {
     final s = OtzariaSearch(query: '(אב) [גד] הו', distance: 0).toOptions().toJson();
-    expect(s['query'], 'גד הו');
+    expect(termsQuery(s), 'גד הו');
     expect(s['proximity'], {
       'mode': 'ordered',
       'gaps': [0]
@@ -106,8 +111,9 @@ void main() {
     ).toOptions().toJson();
     expect(inherit['grammar_prefixes'], isTrue);
     final inheritEx = inherit['exclude'] as Map<String, Object?>;
-    expect(inheritEx['query'], '$beracha $shalom');
-    expect(inheritEx.containsKey('words'), isFalse);
+    expect(termsQuery(inherit, negative: true), '$beracha $shalom');
+    expect(inheritEx['query'], '');
+    expect(termsWords(inherit, negative: true), isEmpty);
     // Otzaria's negativeSearchOptions: each word its full set (word 0 none,
     // so prefixes off for it); negativeAlternativeWords join word 0's slot
     final own = OtzariaSearch(
@@ -122,7 +128,7 @@ void main() {
       },
     ).toOptions().toJson();
     expect(own['grammar_prefixes'], isTrue);
-    expect((own['exclude'] as Map<String, Object?>)['words'], {
+    expect(termsWords(own, negative: true), {
       '0': {
         'alternatives': [torah],
         'grammar_prefixes': false
@@ -195,4 +201,39 @@ void main() {
     // U+FB2E (alef + patah) -> U+05D0 U+05B7; U+FB31 (bet + dagesh) -> U+05D1 U+05BC
     expect(splitQueryWords('\uFB2E\uFB31'), ['\u05D0\u05B7\u05D1\u05BC']);
   });
+
+  test('the engine takes the demo terms (phrase, negative, edge stars, fuzzy, regex)', () {
+    final dir = Directory.systemTemp.createTempSync('otz_terms_');
+    try {
+      final index = SeforimIndex.create(dir.path);
+      final w = index.openWriter(heapBytes: 30000000, threads: 1);
+      final texts = ['alpha beta gamma', 'alpha gamma beta', 'xalpha betax', 'alpha delta', 'alphx beta'];
+      for (var i = 0; i < texts.length; i++) {
+        w.add(LineDocument(lineId: i, position: i, bookId: 1, text: texts[i]));
+      }
+      w.commit();
+      w.close();
+      List<int> ids(OtzariaSearch r) => [for (final h in index.search(r.toOptions()).allHits()) h.lineId];
+      expect(ids(OtzariaSearch(query: '"alpha beta"')), [0]);
+      expect(ids(OtzariaSearch(query: 'alpha', negativeQuery: 'delta', distance: 5)), [0, 1]);
+      // edge stars = the walk options (Otzaria's affix walks, not any letters)
+      expect(ids(OtzariaSearch(query: '*alpha beta*', distance: 5)), containsAll([0, 1]));
+      expect(ids(OtzariaSearch(query: 'alpha', mode: SearchMode.fuzzy)), [0, 1, 2, 3, 4]);
+      expect(ids(OtzariaSearch(query: '/alph./')), [0, 1, 3, 4]);
+      expect(ids(OtzariaSearch(query: 'alpha gamma', customSpacing: {0: 1})), [0, 1]);
+      index.close();
+    } finally {
+      dir.deleteSync(recursive: true);
+    }
+  });
+
+  test('otzariaWord: fuzzy is set on the word itself (a word-object alternative inherits no kind flag)', () {
+    expect(otzariaWord('ab', fuzzy: 1).toJson(), {'text': 'ab', 'fuzzy_distance': 1});
+    expect(otzariaWord('a*b', fuzzy: 1).toJson(), {'text': 'a*b', 'wildcard': 'a*b'});
+    expect(otzariaWord('*ab*').toJson(), {'text': 'ab', 'part_of_word': true});
+  });
+}
+
+extension<T> on T {
+  R let<R>(R Function(T) f) => f(this);
 }

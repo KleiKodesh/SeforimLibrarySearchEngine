@@ -1397,6 +1397,16 @@ way: every query, collector and statistic sees one index with more segments.
     keep FtsLib syntax through the test-only crate `test-support/ftslib-syntax`
     (`terms(q)`: edge stars stay FtsLib wildcards, the form for hosts with FtsLib syntax and KitveiHakodesh parity; `terms_with_flags(q)`: Otzaria-style, edge stars as `advanced_prefixes` / `advanced_suffixes` / `part_of_word`), and `tests/terms_equivalence.rs` checks every parity query
     lowers alike on both paths.
+    Hosts (appendix H step 3): C# `new SearchOptions(IEnumerable<WordSpec>)` (`WordSpec` = `Text` +
+    `Options`; `WordOptions` gained `Wildcard`, `FtsLibGrammarPrefixes` / `Suffixes`, `Exclude`,
+    `Phrase`, `GapToNext`, `AlternativeWords`; no `regex`: the C# package has no user regex), Dart
+    `SearchOptions('', terms: [WordSpec(...)], lineRegex: ...)` (`WordSpec` with every flag,
+    `alternatives` as `WordSpec` or `String`; `LexicalDictionary.expand` fills the positive terms).
+    Each demo parses its own syntax: the C# demo's `Host/FtsQuerySyntax.cs` (a port of `terms(q)`:
+    `-`, `"..."`, `|`, `%`, `~N`, `*`, `?`, `>N`, FtsLib's `^`; used by `TantivySeforimIndex`; the
+    selftest "query syntax" checks hits + matched terms equal the query string's on every parity
+    query); the Dart demo's `otzaria_query.dart` builds terms directly (phrase ids, regex words /
+    line regex, negative words, alternatives; Otzaria's edge-star mapping `otzariaWord`).
   - `query` (TRANSITIONAL, leaves the API in appendix H step 5): FtsLib
     syntax (`*` `?` `%` `~N` `|` stay in the string).
     Quoted phrases (issue #2 H57, Otzaria's `smartSearchQuotedPhrases`

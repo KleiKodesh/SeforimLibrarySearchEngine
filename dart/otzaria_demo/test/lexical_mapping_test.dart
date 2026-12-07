@@ -5,6 +5,8 @@ import 'package:seforim_search_sqlite/seforim_search_sqlite.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
+import 'terms_view.dart';
+
 // Issue #10: the demo's mapping of Otzaria's fuzzy mode onto the package's
 // LexicalDb (its own tests live in the package), on a tiny
 // synthetic lexical.db (Otzaria's own dictionary.rs fixture, in part).
@@ -66,48 +68,48 @@ void main() {
     OtzariaSearch s(String q, SearchMode mode) =>
         OtzariaSearch(query: q, mode: mode, magicDictionary: dict, distance: 2);
     var o = s(halachti, SearchMode.fuzzy).toOptions();
-    var w = o.words[0]!;
+    var w = o.terms[0].options;
     expect(w.lexicalForms, [hlkFinal, holechFinal]); // exact words, no ~N
     expect(w.unmarkedLexicalForms, isEmpty);
     expect(w.alternatives, isEmpty);
     expect(w.maxExpandedTerms, isNull);
     expect(o.toJson()['lexical_fuzzy'], true);
-    w = s(lachtoch, SearchMode.fuzzy).toOptions().words[0]!;
+    w = s(lachtoch, SearchMode.fuzzy).toOptions().terms[0].options;
     expect(w.lexicalForms, isEmpty);
     expect(w.unmarkedLexicalForms, [ken, veken]);
     // only the fuzzy mode, as Otzaria
-    expect(s(halachti, SearchMode.advanced).toOptions().words[0], isNull);
-    expect(s(halachti, SearchMode.exact).toOptions().words[0], isNull);
+    expect(s(halachti, SearchMode.advanced).toOptions().terms[0].options.toJson(), isEmpty);
+    expect(s(halachti, SearchMode.exact).toOptions().terms[0].options.toJson(), isEmpty);
     expect(s(halachti, SearchMode.advanced).toOptions().toJson()['lexical_fuzzy'], isNull);
     // Otzaria's fuzzy query has no distance: words anywhere
     expect(s('$halachti $shuv', SearchMode.fuzzy).toOptions().proximity, isNull);
     // a maqaf joins two index tokens: each is looked up on its own
     o = s('$halachti־$shuv', SearchMode.fuzzy).toOptions();
-    expect(o.query, '$halachti~1 $shuv~1');
-    expect(o.words[0]!.lexicalForms, [hlkFinal, holechFinal]);
-    expect(o.words[1]!.lexicalForms, [tashuv]);
+    expect(termsQuery(o.toJson()), '$halachti~1 $shuv~1');
+    expect(o.terms[0].options.lexicalForms, [hlkFinal, holechFinal]);
+    expect(o.terms[1].options.lexicalForms, [tashuv]);
     // the whole query quoted: Otzaria's lexical fuzzy phrase, every word
     // fuzzy with its forms, in order within 1 word, 256 terms per word
     o = s('"$halachti $lachtoch"', SearchMode.fuzzy).toOptions();
-    expect(o.query, '$halachti~1 $lachtoch~1');
-    expect(o.words[0]!.lexicalForms, [hlkFinal, holechFinal]);
-    expect(o.words[0]!.maxExpandedTerms, 256 - 3);
-    expect(o.words[1]!.unmarkedLexicalForms, [ken, veken]);
-    expect(o.words[1]!.maxExpandedTerms, 256 - 3);
+    expect(termsQuery(o.toJson()), '$halachti~1 $lachtoch~1');
+    expect(o.terms[0].options.lexicalForms, [hlkFinal, holechFinal]);
+    expect(o.terms[0].options.maxExpandedTerms, 256 - 3);
+    expect(o.terms[1].options.unmarkedLexicalForms, [ken, veken]);
+    expect(o.terms[1].options.maxExpandedTerms, 256 - 3);
     expect(o.proximity!.toJson(), {'mode': 'ordered', 'gaps': [1]});
     // a quoted part of a longer query: Otzaria's lexical fuzzy phrase in the
     // engine, each word with its forms and the 256-term budget
     o = s('"$halachti $lachtoch" $shuv', SearchMode.fuzzy).toOptions();
-    expect(o.query, '"$halachti~1 $lachtoch~1" $shuv~1');
-    expect(o.words[0]!.lexicalForms, [hlkFinal, holechFinal]);
-    expect(o.words[0]!.maxExpandedTerms, 256 - 3);
-    expect(o.words[1]!.unmarkedLexicalForms, [ken, veken]);
-    expect(o.words[2]!.lexicalForms, [tashuv]);
-    expect(o.words[2]!.maxExpandedTerms, isNull);
+    expect(termsQuery(o.toJson()), '"$halachti~1 $lachtoch~1" $shuv~1');
+    expect(o.terms[0].options.lexicalForms, [hlkFinal, holechFinal]);
+    expect(o.terms[0].options.maxExpandedTerms, 256 - 3);
+    expect(o.terms[1].options.unmarkedLexicalForms, [ken, veken]);
+    expect(o.terms[2].options.lexicalForms, [tashuv]);
+    expect(o.terms[2].options.maxExpandedTerms, isNull);
     expect(o.proximity, isNull);
     // without a dictionary the fuzzy query ignores quotes, as Otzaria's
     o = OtzariaSearch(query: '"$halachti $holech"', mode: SearchMode.fuzzy).toOptions();
-    expect(o.query, '$halachti~1 $holech~1');
+    expect(termsQuery(o.toJson()), '$halachti~1 $holech~1');
     expect(o.proximity, isNull);
   });
 

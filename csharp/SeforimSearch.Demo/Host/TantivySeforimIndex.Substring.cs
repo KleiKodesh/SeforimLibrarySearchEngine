@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using SeforimSearch.Engine;
 using SeforimSearch.Demo.SeforimDbFullTextSearch;
@@ -36,7 +37,9 @@ namespace SeforimSearch.Demo.Host
             var engineRanges = new List<(long First, long Last)>(ranges.Count);
             foreach (var (first, last) in ranges)
                 if (last >= 1 && last >= first) engineRanges.Add((Math.Max(first, 1) - 1, last - 1));
-            var options = new SearchOptions(query)
+            // the substring is plain text, no syntax: one literal word per whitespace part
+            var words = (query ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            var options = new SearchOptions(words.Select(w => new WordSpec(w)))
             {
                 Substring = true,
                 DeclineOverCap = true,

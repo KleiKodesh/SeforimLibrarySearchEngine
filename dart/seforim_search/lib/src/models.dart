@@ -697,6 +697,8 @@ class Snippet {
 class SearchOptions {
   SearchOptions(
     this.query, {
+    List<WordSpec>? terms,
+    this.lineRegex,
     this.grammarPrefixes = false,
     this.grammarSuffixes = false,
     this.aramaicPrefixes = false,
@@ -743,12 +745,28 @@ class SearchOptions {
     this.declineOverCap = false,
     this.substring = false,
     this.sources = SearchSources.all,
-  })  : words = words ?? {},
+  })  : terms = terms ?? [],
+        words = words ?? {},
         phraseAlternatives = phraseAlternatives ?? [],
         bookGenerations = bookGenerations ?? {},
         baseBooks = baseBooks ?? {};
 
+  /// The query string (FtsLib syntax; transitional, appendix H). Empty when
+  /// [terms] is used.
   String query;
+
+  /// The search as words + flags (appendix H): each [WordSpec] one typed
+  /// word with its options and kind (wildcard, FtsLib grammar, regex,
+  /// fuzzy distance, negative, phrase, gap to the next word). The app parses
+  /// its own syntax into these. Exclusive with [query], [userRegex] and
+  /// [words] (a word's overrides go on its [WordSpec]); negative words are
+  /// words with [WordSpec.exclude], so [exclude] then carries only the
+  /// negative query's distance / phrase / same-section fields.
+  final List<WordSpec> terms;
+
+  /// Otzaria's line regex (a user regex crossing spaces), without words.
+  /// Not a library search: it runs in one book's text. Null = none.
+  String? lineRegex;
 
   /// Otzaria's user regex: a query wrapped in `/.../` is a regex. Off (the
   /// default, FtsLib's behaviour): the query is plain text.
@@ -889,7 +907,9 @@ class SearchOptions {
   final Set<int> baseBooks;
 
   Map<String, Object?> toJson() => {
-        'query': query,
+        if (terms.isEmpty || query.isNotEmpty) 'query': query,
+        if (terms.isNotEmpty) 'terms': [for (final t in terms) t.toJson()],
+        if (lineRegex != null) 'line_regex': lineRegex,
         if (userRegex) 'user_regex': true,
         if (crossLine) 'cross_line': true,
         if (wordWindows) 'word_windows': true,
@@ -1058,6 +1078,96 @@ class WordOptions {
             matchNikud, matchTeamim, typoMode, prefixMaxLetters, suffixMaxLetters, partOfWordMaxLetters,
             grammarPrefixMaxLetters, ktivRules),
       };
+}
+
+/// FtsLib's grammar tables on a word (`%word` / `word%`).
+class FtsLibGrammar {
+  const FtsLibGrammar({this.prefixes = false, this.suffixes = false});
+  final bool prefixes, suffixes;
+
+  Map<String, Object?> toJson() => {'prefixes': prefixes, 'suffixes': suffixes};
+
+  @override
+  bool operator ==(Object other) => other is FtsLibGrammar && other.prefixes == prefixes && other.suffixes == suffixes;
+
+  @override
+  int get hashCode => Object.hash(prefixes, suffixes);
+}
+
+/// One word of [SearchOptions.terms] (appendix H: flags, not syntax): its
+/// text, its option overrides ([options]: null fields inherit the search's
+/// word options) and its kind and role. Serialized flat, as the engine's
+/// `WordSpec` (`text` + the `WordOptions` fields).
+class WordSpec {
+  WordSpec(
+    this.text, {
+    WordOptions? options,
+    this.wildcard,
+    this.ftslibGrammar,
+    this.regex,
+    this.exclude,
+    this.phrase,
+    this.gapToNext,
+    List<Object>? alternatives,
+  })  : options = options ?? WordOptions(),
+        alternatives = alternatives ?? [];
+
+  /// The word as typed (a literal; for [regex] / [wildcard] words the
+  /// pattern is in that field).
+  String text;
+
+  /// The word's overrides of the search's word options, its plain-text
+  /// alternatives / forms ([WordOptions.alternatives], ...), its own
+  /// expansion cap and fuzzy distance.
+  final WordOptions options;
+
+  /// A `*` / `?` pattern searched instead of [text] (FtsLib's wildcard).
+  String? wildcard;
+
+  /// FtsLib's grammar tables (`%word` / `word%`).
+  FtsLibGrammar? ftslibGrammar;
+
+  /// One word's regex (Otzaria's user regex, word kind), without slashes.
+  String? regex;
+
+  /// A negative word: lines holding it are dropped.
+  bool? exclude;
+
+  /// Phrase group id: the words with the same id are one quoted phrase.
+  int? phrase;
+
+  /// Up to N words between this word and the next one, in typed order
+  /// (0 = adjacent). Not with [SearchOptions.proximity]; not on the last
+  /// positive word or a negative word.
+  int? gapToNext;
+
+  /// Extra words for this word's slot, each a [WordSpec] (its own kind and
+  /// overrides, inheriting this word's options) or a [String] (a plain
+  /// word). Sent after [WordOptions.alternatives].
+  final List<Object> alternatives;
+
+  Map<String, Object?> toJson() {
+    final m = <String, Object?>{'text': text, ...options.toJson()};
+    if (alternatives.isNotEmpty) {
+      m['alternatives'] = [
+        ...options.alternatives,
+        for (final a in alternatives)
+          if (a is WordSpec)
+            a.toJson()
+          else if (a is String)
+            a
+          else
+            throw ArgumentError('an alternative is a WordSpec or a String, got ${a.runtimeType}'),
+      ];
+    }
+    if (wildcard != null) m['wildcard'] = wildcard;
+    if (ftslibGrammar != null) m['ftslib_grammar'] = ftslibGrammar!.toJson();
+    if (regex != null) m['regex'] = regex;
+    if (exclude != null) m['exclude'] = exclude;
+    if (phrase != null) m['phrase'] = phrase! < 0 ? 0 : phrase;
+    if (gapToNext != null) m['gap_to_next'] = gapToNext! < 0 ? 0 : gapToNext;
+    return m;
+  }
 }
 
 /// The negative query of [SearchOptions] (Otzaria's negativeQuery): its

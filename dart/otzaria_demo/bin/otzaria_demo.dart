@@ -436,7 +436,7 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
   // (word-level descriptor); display only finishes it with the text
   request.wordWindows = info.positions;
 
-  if (request.userRegex && SeforimIndex.userRegexKind(request.query) == 'line') {
+  if (request.lineRegex != null) {
     // Otzaria's Line kind (a pattern crossing spaces, ^, $, \b) is not a
     // library search: the engine rejects it; it runs in one book's text.
     stderr.writeln('line regex: not supported in library search (it runs inside an open book)');
@@ -519,7 +519,7 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
               for (var i = 0; i < batch.length; i++) HitLines(first + i, [(batch[i].lineId, lineTexts[i])])
             ]), () async {
     final terms = session.takeNewTerms();
-    stdout.writeln('Query: ${request.query}, matching lines: ${session.hitCount}'
+    stdout.writeln('Query: ${_label(request)}, matching lines: ${session.hitCount}'
         ', search ${searchMs}ms, '
         'page ${sw.elapsedMilliseconds}ms');
     stdout.writeln('Matched words: ${terms.take(30).join(', ')}${terms.length > 30 ? ' …' : ''}');
@@ -563,7 +563,7 @@ Future<void> _pageAsync(SeforimDb db, String dir, String? nativePath, SearchOpti
                   for (var i = 0; i < batch.length; i++) HitLines(first + i, [(batch[i].lineId, lineTexts[i])])
                 ]), () async {
         final terms = await session.takeNewTerms();
-        stdout.writeln('Query: ${request.query}, matching lines: ${session.hitCount}'
+        stdout.writeln('Query: ${_label(request)}, matching lines: ${session.hitCount}'
             ', search ${searchMs}ms, page ${sw.elapsedMilliseconds}ms (worker isolate)');
         stdout.writeln('Matched words: ${terms.take(30).join(', ')}${terms.length > 30 ? ' …' : ''}');
       });
@@ -794,7 +794,7 @@ void _grouped(
       ...c.$1.members.where((m) => m != c.$2).take(mergedSiblingsCap).map((m) => m.lineId)
     ]
   ]);
-  stdout.writeln('Query: ${request.query}, matching lines: ${session.hitCount}, '
+  stdout.writeln('Query: ${_label(request)}, matching lines: ${session.hitCount}, '
       'groups: ${groups.length}${truncated ? '+' : ''} (${grouping.name}), search ${searchMs}ms, '
       'page ${sw.elapsedMilliseconds}ms');
   var n = offset;
@@ -812,3 +812,8 @@ void _grouped(
   }
   session.close();
 }
+
+/// The request's words for display (the engine takes words + flags).
+String _label(SearchOptions o) => o.query.isNotEmpty
+    ? o.query
+    : o.lineRegex ?? [for (final t in o.terms) if (t.exclude != true) t.regex ?? t.wildcard ?? t.text].join(' ');

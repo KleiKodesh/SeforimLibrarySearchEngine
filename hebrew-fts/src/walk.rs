@@ -104,9 +104,11 @@ pub struct WalkOptions {
     pub ktiv_rules: KtivRules,
     /// חלק ממילה
     pub part_of_word: bool,
-    /// קידומות (מתקדם) — any letters before the word
+    /// קידומות (מתקדם) — up to N Hebrew letters (and quotes) before the word:
+    /// 5 for a short word, else 3; `prefix_max_letters` overrides
     pub advanced_prefixes: bool,
-    /// סיומות (מתקדם) — any letters after the word
+    /// סיומות (מתקדם) — up to N Hebrew letters (and quotes) after the word:
+    /// 7 for a short word, else 5; `suffix_max_letters` overrides
     pub advanced_suffixes: bool,
     /// התעלם מגרשיים
     pub ignore_quotes: bool,

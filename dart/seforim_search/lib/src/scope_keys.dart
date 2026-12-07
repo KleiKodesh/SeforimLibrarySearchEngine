@@ -1,3 +1,5 @@
+import 'models.dart';
+
 /// The scope key rule of a line index writer (same-section search): the
 /// engine stores the key the host gives and computes none (C ABI 44), so the
 /// rule lives here. It is Otzaria's section rule: a new scope at each heading
@@ -122,4 +124,21 @@ final class _Undo {
   final Map<int, int>? previousBefore;
   final int id;
   final int? keyBefore;
+}
+
+/// A user document's lines in their wire form, each with its scope key: the
+/// [ScopeKeyRule] within the one document (line indexes as ids, the document
+/// as one group, nothing committed before it), and a new scope wherever the
+/// line's [UserDocumentLine.sectionId] changes (a PDF page). The engine
+/// stores the opening line's id as the key (C ABI 49).
+List<Map<String, Object?>> documentLinesJson(List<UserDocumentLine> lines) {
+  final rule = ScopeKeyRule(committedScopeOf: (_) => null, committedScopeBefore: (_, __) => null);
+  final out = <Map<String, Object?>>[];
+  for (var i = 0; i < lines.length; i++) {
+    final l = lines[i];
+    final pageChange = i > 0 && l.sectionId != lines[i - 1].sectionId;
+    final key = rule.next(i, 0, i, l.text, given: pageChange ? i : null);
+    out.add(l.toJson(scopeKey: key == i ? null : key));
+  }
+  return out;
 }

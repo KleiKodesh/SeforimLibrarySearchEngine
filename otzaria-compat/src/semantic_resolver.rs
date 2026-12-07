@@ -3069,7 +3069,7 @@ mod tests {
             let lines = [crate::engine::user_docs::DocLine {
                 text: MOVED.into(),
                 locator: 1,
-                section_id: None,
+                scope_key: None,
                 no_cross: false,
             }];
             let id = w.put_document("c:/a.pdf", "s1", &lines).unwrap();

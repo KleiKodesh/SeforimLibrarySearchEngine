@@ -1245,8 +1245,13 @@ way: every query, collector and statistic sees one index with more segments.
     update (delete the book, feed it again) recomputes it. One shared file,
     `testdata/scope_keys.json` (12 cases generated from the former Rust rule),
     keeps the C#, Dart and KitveiHakodesh ports identical: the Rust reference
-    test, the C# selftest and the Dart test all run it. A user document's
-    host section value (a PDF page) also opens a section where it changes.
+    test, the C# selftest and the Dart test all run it. User documents
+    (C ABI 49): each `put_document` line carries `scope_key` = the index,
+    within the document, of the line opening its scope (absent = itself;
+    the engine stores that line's id); the C# `PutDocument` and Dart
+    `putDocument` apply the same `ScopeKeys` rule per document, plus a new
+    scope wherever the line's host section (a PDF page) changes. The engine
+    holds no heading rule at all.
   - Two passes, as Otzaria: (1) per word, the set of sections its lines fall
     in (Otzaria's `SectionIdsCollector`, every (word, segment) pair on its
     own rayon task; the walk runs there and fills the sink), the sets
@@ -2710,7 +2715,8 @@ or file formats is in the engine: the host extracts the text and feeds lines.
   own scores, which sort). `relevance::bm25_scores`.
 - **C ABI** (version 38; 37 was): `se_user_index_create` / `_open` / `_handle` /
   `_close`, `se_index_attach_users`, `se_writer_put_document` (JSON `path`,
-  `stamp`, `store_text`, `lines`; `key` is still read as `path`),
+  `stamp`, `store_text`, `lines`; `key` is still read as `path`; a line is
+  `text`, `locator`, `scope_key`, `no_cross`, unknown fields refused, ABI 49),
   `se_writer_delete_documents`, `se_index_documents`, `se_index_line_sources`,
   `se_index_line_texts`; search options `sources`, `path_prefixes`. Dart:
   `createUser` / `openUser` / `attachUserIndex` as before (JSON keys follow).
@@ -3354,7 +3360,7 @@ every differing query.
     in the Dart demo, with sections read from SQLite (`line_toc`) by the
     hits' line ids; identicalText keys on the index's `line_hash` (no text
     read). The sameSection scope and its exclusion are the
-    engine's (Otzaria's heading sections, computed in the index).
+    engine's (Otzaria's heading sections: keys from the host rule, stored in the index).
   - Category (facet) counts, Otzaria's search navigation tree, a one-snapshot
     result page (counts + category counts + one page grouped by book then
     section) and the count status label (exact / partial / truncated) are

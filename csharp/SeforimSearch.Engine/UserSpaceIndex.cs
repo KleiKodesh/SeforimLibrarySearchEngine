@@ -29,7 +29,8 @@ namespace SeforimSearch.Engine
         public string Text { get; }
         /// <summary>The host's locator of the line: a PDF page number, a FastDocView paragraph number.</summary>
         public long Locator { get; }
-        /// <summary>The host's section (a new section starts wherever it changes).</summary>
+        /// <summary>The host's section (a PDF page): a new same-section scope starts wherever it changes,
+        /// besides the heading rule (<see cref="ScopeKeys"/>, applied per document by <c>PutDocument</c>).</summary>
         public long? SectionId { get; }
         /// <summary>No phrase continues into or out of this line.</summary>
         public bool NoCross { get; }
@@ -247,11 +248,18 @@ namespace SeforimSearch.Engine
         {
             var w = new WireWriter();
             w.BeginObject().Field("path", path).Field("stamp", stamp ?? "").Field("store_text", storeText).Name("lines").BeginArray();
+            // scopes (C ABI 49): the ScopeKeys rule within this one document (line indexes as ids, the
+            // document as one group, nothing committed before it) and a new scope wherever the host's
+            // section changes; the wire value is the index of the line opening the scope
+            var scopes = new ScopeKeys(_ => null, (_, __) => null);
             for (int i = 0; i < lines.Count; i++)
             {
                 var l = lines[i];
+                bool sectionChange = i > 0 && l.SectionId != lines[i - 1].SectionId;
+                long scope = scopes.Next(i, 0, i, l.Text, null, sectionChange ? i : (long?)null);
+                scopes.Accept();
                 w.BeginObject().Field("text", l.Text ?? "").Field("locator", l.Locator);
-                if (l.SectionId.HasValue) w.Field("section_id", l.SectionId.Value);
+                if (scope != i) w.Field("scope_key", scope);
                 if (l.NoCross) w.Field("no_cross", true);
                 w.End();
             }

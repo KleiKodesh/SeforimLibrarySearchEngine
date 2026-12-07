@@ -126,6 +126,22 @@ namespace SeforimSearch.Demo
             using var dup = UserSpaceIndex.Create(Path.Combine(root, "dup"));
             Put(new[] { dup }, "E:/Books/c.txt", true, "alpha");
             Check(Throws<SeforimEngineException>(() => new UserSpaceIndexSet(new[] { b, dup })), "a document in two indexes");
+
+            // same-section scopes come from the host rule (C ABI 49): a new scope at each heading line
+            // and wherever the host's section (a PDF page) changes, within one document
+            using var sc = UserSpaceIndex.Create(Path.Combine(root, "scopes"));
+            var ws = sc.Index.OpenWriter(50_000_000, 1);
+            ws.PutDocument("c:/a.txt", "s", new[] { new UserDocumentLine("<h1>one</h1>"), new UserDocumentLine("alpha"),
+                new UserDocumentLine("beta"), new UserDocumentLine("<h2>two</h2>"), new UserDocumentLine("gamma") });
+            ws.PutDocument("c:/b.pdf", "s", new[] { new UserDocumentLine("delta", sectionId: 1),
+                new UserDocumentLine("epsilon", sectionId: 1), new UserDocumentLine("zeta", sectionId: 2) });
+            ws.Commit();
+            ws.Dispose();
+            int S(string q) => Hits(sc.Index, new SearchOptions(FtsQuerySyntax.Terms(q)) { SameSection = true }).Count;
+            Check(S("alpha beta") > 0, "same section: alpha and beta under one heading");
+            Check(S("alpha gamma") == 0, "same section: a heading opens a new scope");
+            Check(S("delta epsilon") > 0, "same section: one PDF page");
+            Check(S("epsilon zeta") == 0, "same section: a page change opens a new scope");
         }
     }
 }

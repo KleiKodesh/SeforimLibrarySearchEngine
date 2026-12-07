@@ -590,7 +590,7 @@ final class IndexWriter implements Finalizable {
     final json = jsonEncode({
       'path': key,
       'stamp': stamp,
-      'lines': [for (final l in lines) l.toJson()],
+      'lines': documentLinesJson(lines),
     });
     return using((a) {
       final (j, jl) = utf8Native(json, a);

@@ -88,8 +88,10 @@ in one or two lines. Remove entries that turn out to be wrong.
   placeholder alternatives, fuzzy lexical ranking) moved to `otzaria-compat/src/hybrid.rs`; the
   core keeps the generic BM25 window `LineIndex::bm25_window` / `Bm25Source` over per-word
   spelling sets and no longer depends on seforim-vectors. Without the feature `se_hybrid_open`
-  errors (null). Left: user-index fields `doc_text` / `path`, user-docs
-  `put_document`'s heading rule.
+  errors (null). Stage 6 (ABI 49): user-docs `put_document` lines carry `scope_key` (index of
+  the opening line in the document, None = itself); C# / Dart apply `ScopeKeys` per document (+ a
+  new scope at a host section change); Rust has no heading rule left (test-only
+  `set_rule_scope_keys` stays for library tests). Left: user-index fields `doc_text` / `path`.
 - **THE INDEX IS THE BARE MINIMUM (engine + seforim.db in tandem).** The engine is
   always used together with the seforim.db SQLite DB, so the index stores only the
   postings (+freqs/positions when built with positions, for span/slop) plus

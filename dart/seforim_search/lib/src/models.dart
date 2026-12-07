@@ -78,13 +78,18 @@ class UserDocumentLine {
 
   /// The host's locator of the line, e.g. a PDF page.
   final int locator;
+
+  /// The host's section (a PDF page): a new same-section scope starts
+  /// wherever it changes, besides the heading rule ([ScopeKeyRule]).
   final int? sectionId;
   final bool noCross;
 
-  Map<String, Object?> toJson() => {
+  /// The line's wire form; [scopeKey] = the index (in the document) of the
+  /// line opening its scope, omitted when it is the line itself.
+  Map<String, Object?> toJson({int? scopeKey}) => {
         'text': text,
         'locator': locator,
-        if (sectionId != null) 'section_id': sectionId,
+        if (scopeKey != null) 'scope_key': scopeKey,
         if (noCross) 'no_cross': true,
       };
 }

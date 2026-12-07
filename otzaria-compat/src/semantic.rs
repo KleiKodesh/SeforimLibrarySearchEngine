@@ -1307,7 +1307,7 @@ mod tests {
             let line = DocLine {
                 text: "alpha gamma".into(),
                 locator: 3,
-                section_id: None,
+                scope_key: None,
                 no_cross: false,
             };
             w.put_document("c:/u.pdf", "s1", &[line]).unwrap();

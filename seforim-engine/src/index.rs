@@ -1202,11 +1202,6 @@ impl Drop for LiveView {
     }
 }
 
-/// Otzaria's heading test (`raw_line.starts_with("<h")`).
-pub(crate) fn is_heading(text: &str) -> bool {
-    text.starts_with("<h")
-}
-
 /// TEST ONLY: sets every line's `scope_key` by the rule the hosts apply
 /// (Otzaria's sections, formerly the writer's): `docs` in feeding order,
 /// `anchors` = a footnote line's anchor line by line id. A heading line
@@ -1221,7 +1216,7 @@ pub(crate) fn set_rule_scope_keys(docs: &mut [LineDoc], anchors: &std::collectio
         let anchor = anchors.get(&d.line_id);
         let key = match anchor {
             Some(anchor) => keys[anchor],
-            None if is_heading(&d.text) => d.line_id,
+            None if d.text.starts_with("<h") => d.line_id,
             None => match last {
                 Some((group, k)) if group == d.book_id => k,
                 _ => d.line_id,
@@ -1625,6 +1620,11 @@ impl LineWriter {
     /// the lines. User index only.
     pub fn put_document_opts(&mut self, key: &str, stamp: &str, lines: &[crate::user_docs::DocLine], store_text: bool) -> Result<u64> {
         use crate::user_docs::{line_id, normalize_path, path_facet, USER_ID_BASE};
+        if let Some((i, k)) = lines.iter().enumerate().find_map(|(i, l)| l.scope_key.filter(|&k| k > i as u64).map(|k| (i, k))) {
+            return Err(crate::Error::Unsupported(format!(
+                "document line {i}: scope_key {k} is after the line (it is the index of the line opening its scope)"
+            )));
+        }
         let path = normalize_path(key);
         let uid = self.uid;
         let (no, old) = self.docs_mut()?.put(&path, stamp, lines, store_text, &crate::user_docs::pool::taken)?;
@@ -1634,15 +1634,10 @@ impl LineWriter {
         }
         crate::user_docs::pool::add(uid, no, &path);
         let facet = path_facet(&path);
-        // sections: Otzaria's rule (a new section at each heading line), and a
-        // new one wherever the host's section value changes (a PDF page, as
-        // Otzaria's page sections)
-        let mut section = (0u64, None);
+        // scopes: the host's value (the index of the line opening the scope)
         for (i, l) in lines.iter().enumerate() {
             let id = line_id(no, i as u64);
-            if i == 0 || is_heading(&l.text) || l.section_id != section.1 {
-                section = (id, l.section_id);
-            }
+            let scope = l.scope_key.map_or(id, |k| line_id(no, k));
             let doc = LineDoc {
                 line_id: id,
                 position: id,
@@ -1652,7 +1647,7 @@ impl LineWriter {
                 no_cross: l.no_cross,
                 extra: Vec::new(),
             };
-            self.add_doc(&doc, section.0, store_text.then_some(l.text.as_str()), Some(&facet))?;
+            self.add_doc(&doc, scope, store_text.then_some(l.text.as_str()), Some(&facet))?;
         }
         Ok(book)
     }
@@ -3015,9 +3010,7 @@ mod tests {
         let index = LineIndex::create_user_sample(dir.path(), IndexOptions::default()).unwrap();
         let line = |text: &str| crate::user_docs::DocLine {
             text: text.into(),
-            locator: 0,
-            section_id: None,
-            no_cross: false,
+            ..Default::default()
         };
         let mut w = index.writer(50_000_000, 1).unwrap();
         let book = w.put_document("k", "s1", &[line("alpha"), line("beta")]).unwrap();

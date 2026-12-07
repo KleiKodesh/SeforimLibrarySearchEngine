@@ -72,6 +72,45 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
+  test('user documents: same-section scopes by the host rule (headings, page changes)', () {
+    SeforimNative.load(_nativePath());
+    final tmp = Directory.systemTemp.createTempSync('se_user_scope_');
+    final user = SeforimIndex.createUser('${tmp.path}/user');
+    final base = SeforimIndex.userIdBase;
+    final w = user.openWriter(heapBytes: 30000000, threads: 1);
+    final book = w.putDocument('c:/a.txt', 's', const [
+      UserDocumentLine('<h1>one</h1>'),
+      UserDocumentLine('alpha'),
+      UserDocumentLine('beta'),
+      UserDocumentLine('<h2>two</h2>'),
+      UserDocumentLine('gamma'),
+    ]);
+    final pdf = w.putDocument('c:/b.pdf', 's', const [
+      UserDocumentLine('delta', sectionId: 1),
+      UserDocumentLine('epsilon', sectionId: 1),
+      UserDocumentLine('zeta', sectionId: 2),
+    ]);
+    w.commit();
+    w.close();
+    int id(int b, int i) => base + ((b - base) << 22) + i;
+    expect([for (var i = 0; i < 5; i++) user.scopeOf(id(book, i))],
+        [id(book, 0), id(book, 0), id(book, 0), id(book, 3), id(book, 3)]);
+    expect([for (var i = 0; i < 3; i++) user.scopeOf(id(pdf, i))], [id(pdf, 0), id(pdf, 0), id(pdf, 2)]);
+    List<int> ids(String q) {
+      final r = user.search(SearchOptions(terms: ftsTerms(q), sameSection: true));
+      final hits = [for (final h in r.hits(0, 100)) h.lineId];
+      r.close();
+      return hits;
+    }
+
+    expect(ids('alpha beta'), isNotEmpty);
+    expect(ids('alpha gamma'), isEmpty);
+    expect(ids('delta epsilon'), isNotEmpty);
+    expect(ids('epsilon zeta'), isEmpty);
+    user.close();
+    tmp.deleteSync(recursive: true);
+  });
+
   test('a junk PDF line blocks only the facing side of cross-line phrases (Otzaria)', () {
     SeforimNative.load(_nativePath());
     final tmp = Directory.systemTemp.createTempSync('se_user_junk_');

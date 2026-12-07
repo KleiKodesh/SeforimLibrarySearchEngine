@@ -144,17 +144,21 @@ pub enum Sources {
 }
 
 /// One line of a host document.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DocLine {
     pub text: String,
     /// The host's locator of the line (e.g. a 1-based PDF page).
     #[serde(default)]
     pub locator: u64,
-    /// The host's section of the line (a PDF page, Otzaria's page sections):
-    /// a new section starts wherever it changes, besides Otzaria's heading
-    /// rule (a line starting with `<h`).
+    /// The line's scope (same-section search), the host's value: the
+    /// 0-based index, within this document, of the line that opens the
+    /// line's scope (at most the line's own index); `None` = the line opens
+    /// its own scope. The engine stores that line's id as the scope key and
+    /// applies no rule of its own (the hosts' `ScopeKeys` rule: a new scope at
+    /// each heading line and wherever the host's page changes).
     #[serde(default)]
-    pub section_id: Option<u64>,
+    pub scope_key: Option<u64>,
     /// As [`crate::LineDoc::no_cross`].
     #[serde(default)]
     pub no_cross: bool,
@@ -365,7 +369,7 @@ mod tests {
     }
 
     fn lines(texts: &[(&str, u64)]) -> Vec<DocLine> {
-        texts.iter().map(|&(t, page)| DocLine { text: t.into(), locator: page, section_id: None, no_cross: false }).collect()
+        texts.iter().map(|&(t, page)| DocLine { text: t.into(), locator: page, ..Default::default() }).collect()
     }
 
     fn library(dir: &std::path::Path) -> LineIndex {
@@ -390,6 +394,25 @@ mod tests {
 
     fn ids(index: &LineIndex, request: SearchRequest) -> Vec<u64> {
         index.search(&request).unwrap().hits.iter().map(|h| h.line_id).collect()
+    }
+
+    /// A document line's scope is the host's value (the index of the line
+    /// opening it): stored as that line's id, no heading rule of its own.
+    #[test]
+    fn document_scope_keys_are_the_hosts() {
+        let dir = tempfile::tempdir().unwrap();
+        let ix = LineIndex::create_user_sample(dir.path(), IndexOptions::default()).unwrap();
+        let line = |text: &str, scope_key: Option<u64>| DocLine { text: text.into(), scope_key, ..Default::default() };
+        let mut w = ix.writer(50_000_000, 1).unwrap();
+        // a later line as the scope is refused, before anything is written
+        assert!(w.put_document("c:/bad", "s", &[line("a", Some(1)), line("b", None)]).is_err());
+        let docs = [line("<h1>head", None), line("alpha", Some(0)), line("<h2>not a rule", Some(0)), line("beta", Some(3))];
+        let book = w.put_document("c:/d.txt", "s", &docs).unwrap();
+        w.commit(None).unwrap();
+        let id = |i| line_id(book - USER_ID_BASE, i);
+        let got: Vec<_> = (0..4).map(|i| ix.scope_of(id(i)).unwrap()).collect();
+        assert_eq!(got, vec![Some(id(0)), Some(id(0)), Some(id(0)), Some(id(3))]);
+        assert!(ix.documents().unwrap().iter().all(|d| d.key != "c:/bad"));
     }
 
     #[test]

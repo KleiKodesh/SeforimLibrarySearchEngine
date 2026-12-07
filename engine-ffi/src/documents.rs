@@ -6,7 +6,7 @@ use std::ffi::c_char;
 use std::path::PathBuf;
 use std::ptr;
 
-use seforim_engine::documents::{ColumnValues, DocIndex, DocQuery, DocWriter, MatchRequest, Matches};
+use seforim_engine::documents::{ColumnValues, DocIndex, DocQuery, DocWriter, InputDoc, MatchRequest, Matches};
 use seforim_engine::schema::SchemaSpec;
 
 use crate::{err, guard, in_value, in_value_or_default, out_value, str_arg};
@@ -110,11 +110,12 @@ pub unsafe extern "C" fn se_docs_writer_open(index: *const DocIndex, heap_bytes:
 pub unsafe extern "C" fn se_docs_writer_add(writer: *mut DocWriter, docs_json: *const u8, docs_len: usize) -> i64 {
     guard(-1, || {
         let writer = writer.as_mut().ok_or("null writer")?;
-        let docs: Vec<serde_json::Value> = in_value(docs_json, docs_len)?;
-        for doc in &docs {
-            writer.add(doc).map_err(err)?;
+        let docs: Vec<InputDoc> = in_value(docs_json, docs_len)?;
+        let n = docs.len();
+        for doc in docs {
+            writer.add_input(doc).map_err(err)?;
         }
-        Ok(docs.len() as i64)
+        Ok(n as i64)
     })
 }
 
@@ -296,7 +297,7 @@ pub unsafe extern "C" fn se_docs_matches_column_size(
     guard(-1, || {
         let m = matches.as_ref().ok_or("null matches")?;
         let (values, bytes) = match column(m, column_index)? {
-            ColumnValues::Numbers(v) => (v.iter().map(Vec::len).sum::<usize>(), 0),
+            ColumnValues::Numbers(v) => (v.values.len(), 0),
             ColumnValues::Strings(v) => (v.iter().map(Vec::len).sum(), v.iter().flatten().map(String::len).sum()),
             ColumnValues::Bytes(v) => (v.iter().map(Vec::len).sum(), v.iter().flatten().map(Vec::len).sum()),
         };
@@ -325,8 +326,8 @@ pub unsafe extern "C" fn se_docs_matches_numbers(
         let ColumnValues::Numbers(v) = column(m, column_index)? else {
             return Err(format!("column {column_index} is not numeric"));
         };
-        copy(&v.iter().map(|x| x.len() as u32).collect::<Vec<_>>(), counts)?;
-        copy(&v.concat(), values)?;
+        copy(&v.counts, counts)?;
+        copy(&v.values, values)?;
         Ok(0)
     })
 }
@@ -378,7 +379,7 @@ pub unsafe extern "C" fn se_docs_matches_positions_size(matches: *const Matches,
     guard(0, || {
         let m = matches.as_ref().ok_or("null matches")?;
         let p = m.positions.get(term as usize).ok_or_else(|| format!("no term {term}"))?;
-        Ok(p.iter().map(Vec::len).sum::<usize>() as u64)
+        Ok(p.values.len() as u64)
     })
 }
 
@@ -395,8 +396,8 @@ pub unsafe extern "C" fn se_docs_matches_positions(matches: *const Matches, term
     guard(-1, || {
         let m = matches.as_ref().ok_or("null matches")?;
         let p = m.positions.get(term as usize).ok_or_else(|| format!("no term {term}"))?;
-        copy(&p.iter().map(|x| x.len() as u32).collect::<Vec<_>>(), counts)?;
-        copy(&p.concat(), values)?;
+        copy(&p.counts, counts)?;
+        copy(&p.values, values)?;
         Ok(0)
     })
 }

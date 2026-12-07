@@ -154,12 +154,48 @@ pub struct MatchRequest {
     pub scores: bool,
 }
 
+/// Values per match, flat: `counts[i]` values of match `i`, then match `i + 1`'s,
+/// in `values` (one allocation for all matches, not one per match).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ragged<T> {
+    pub counts: Vec<u32>,
+    pub values: Vec<T>,
+}
+
+impl<T> Default for Ragged<T> {
+    fn default() -> Self {
+        Ragged { counts: Vec::new(), values: Vec::new() }
+    }
+}
+
+impl<T: Clone> Ragged<T> {
+    /// Appends one match's values.
+    pub fn push_row(&mut self, row: impl IntoIterator<Item = T>) {
+        let before = self.values.len();
+        self.values.extend(row);
+        self.counts.push((self.values.len() - before) as u32);
+    }
+
+    /// Every match's values, one `Vec` per match.
+    pub fn rows(&self) -> Vec<Vec<T>> {
+        let mut at = 0;
+        self.counts
+            .iter()
+            .map(|&n| {
+                let row = self.values[at..at + n as usize].to_vec();
+                at += n as usize;
+                row
+            })
+            .collect()
+    }
+}
+
 /// One fast field's values, one per match.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ColumnValues {
     /// Each match's values: u64 as is, i64 as its two's complement bits, f64
     /// as its bits.
-    Numbers(Vec<Vec<u64>>),
+    Numbers(Ragged<u64>),
     /// Each match's values of a text field (as fed, whole).
     Strings(Vec<Vec<String>>),
     /// Each match's values of a bytes field.
@@ -179,7 +215,7 @@ pub struct Matches {
     /// Per requested term, per match: the term's positions in the document
     /// (ascending). On a field without positions: one `0` when the document
     /// holds the term. Empty when it does not.
-    pub positions: Vec<Vec<Vec<u32>>>,
+    pub positions: Vec<Ragged<u32>>,
     /// Per match, when asked for.
     pub scores: Vec<f32>,
     /// The `presence` terms' bit sets: [`Matches::presence_words`] u64 per
@@ -408,10 +444,10 @@ impl DocIndex {
                 .map(|f| match f.field_type {
                     FieldType::Text => ColumnValues::Strings(Vec::new()),
                     FieldType::Bytes => ColumnValues::Bytes(Vec::new()),
-                    _ => ColumnValues::Numbers(Vec::new()),
+                    _ => ColumnValues::Numbers(Ragged::default()),
                 })
                 .collect(),
-            positions: vec![Vec::new(); terms.len()],
+            positions: vec![Ragged::default(); terms.len()],
             searcher: Some(searcher.clone()),
             presence_words,
             flag_words,
@@ -438,15 +474,21 @@ impl DocIndex {
                     ColumnValues::Numbers(values) => match f.field_type {
                         FieldType::I64 => {
                             let col = columns.i64(&f.name)?;
-                            values.extend(docs.iter().map(|&d| col.values_for_doc(d).map(|v| v as u64).collect::<Vec<_>>()));
+                            for &d in &docs {
+                                values.push_row(col.values_for_doc(d).map(|v| v as u64));
+                            }
                         }
                         FieldType::F64 => {
                             let col = columns.f64(&f.name)?;
-                            values.extend(docs.iter().map(|&d| col.values_for_doc(d).map(f64::to_bits).collect::<Vec<_>>()));
+                            for &d in &docs {
+                                values.push_row(col.values_for_doc(d).map(f64::to_bits));
+                            }
                         }
                         _ => {
                             let col = columns.u64(&f.name)?;
-                            values.extend(docs.iter().map(|&d| col.values_for_doc(d).collect::<Vec<_>>()));
+                            for &d in &docs {
+                                values.push_row(col.values_for_doc(d));
+                            }
                         }
                     },
                     ColumnValues::Strings(values) => match columns.str(&f.name)? {
@@ -525,8 +567,9 @@ impl DocIndex {
             for ((term, with_positions), per_match) in terms.iter().zip(out.positions.iter_mut()) {
                 let record = if *with_positions { IndexRecordOption::WithFreqsAndPositions } else { IndexRecordOption::Basic };
                 let mut postings = segment.inverted_index(term.field())?.read_postings(term, record)?;
+                let mut found = Vec::new();
                 for &d in &docs {
-                    let mut found = Vec::new();
+                    found.clear();
                     if let Some(p) = postings.as_mut() {
                         if p.doc() < d {
                             p.seek(d);
@@ -539,7 +582,7 @@ impl DocIndex {
                             }
                         }
                     }
-                    per_match.push(found);
+                    per_match.push_row(found.iter().copied());
                 }
             }
         }
@@ -673,19 +716,165 @@ pub struct DocWriter {
 }
 
 /// A text value the host tokenized itself.
-#[derive(Deserialize)]
-struct HostTokens {
+#[derive(Debug, Deserialize)]
+pub struct HostTokens {
     #[serde(default)]
     text: String,
     tokens: Vec<HostToken>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 struct HostToken {
     text: String,
     /// The word position; default = the token's index.
     #[serde(default)]
     position: Option<usize>,
+}
+
+/// One field value of a document to add, decoded straight from the wire (no
+/// value tree in between): a number, a string, or host tokens.
+#[derive(Debug)]
+pub enum InputValue {
+    U64(u64),
+    I64(i64),
+    F64(f64),
+    Str(String),
+    Tokens(HostTokens),
+}
+
+impl InputValue {
+    fn as_u64(&self) -> Option<u64> {
+        match *self {
+            InputValue::U64(v) => Some(v),
+            InputValue::I64(v) => u64::try_from(v).ok(),
+            _ => None,
+        }
+    }
+
+    fn as_i64(&self) -> Option<i64> {
+        match *self {
+            InputValue::U64(v) => i64::try_from(v).ok(),
+            InputValue::I64(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    fn as_f64(&self) -> Option<f64> {
+        match *self {
+            InputValue::U64(v) => Some(v as f64),
+            InputValue::I64(v) => Some(v as f64),
+            InputValue::F64(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    fn as_str(&self) -> Option<&str> {
+        match self {
+            InputValue::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+}
+
+/// A document to add: `{field: value | [values]}`, in the order given.
+#[derive(Debug, Default)]
+pub struct InputDoc(pub Vec<(String, Vec<InputValue>)>);
+
+struct InputValueVisitor;
+
+impl<'de> serde::de::Visitor<'de> for InputValueVisitor {
+    type Value = InputValue;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a number, a string or {\"text\", \"tokens\"}")
+    }
+    fn visit_u64<E: serde::de::Error>(self, v: u64) -> std::result::Result<InputValue, E> {
+        Ok(InputValue::U64(v))
+    }
+    fn visit_i64<E: serde::de::Error>(self, v: i64) -> std::result::Result<InputValue, E> {
+        Ok(if v >= 0 { InputValue::U64(v as u64) } else { InputValue::I64(v) })
+    }
+    fn visit_f64<E: serde::de::Error>(self, v: f64) -> std::result::Result<InputValue, E> {
+        Ok(InputValue::F64(v))
+    }
+    fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<InputValue, E> {
+        Ok(InputValue::Str(v.to_owned()))
+    }
+    fn visit_string<E: serde::de::Error>(self, v: String) -> std::result::Result<InputValue, E> {
+        Ok(InputValue::Str(v))
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> std::result::Result<InputValue, A::Error> {
+        HostTokens::deserialize(serde::de::value::MapAccessDeserializer::new(map)).map(InputValue::Tokens)
+    }
+}
+
+impl<'de> Deserialize<'de> for InputValue {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        d.deserialize_any(InputValueVisitor)
+    }
+}
+
+/// One value or an array of them.
+struct InputValues(Vec<InputValue>);
+
+impl<'de> Deserialize<'de> for InputValues {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = InputValues;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a field value or an array of them")
+            }
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> std::result::Result<InputValues, E> {
+                InputValueVisitor.visit_u64(v).map(|v| InputValues(vec![v]))
+            }
+            fn visit_i64<E: serde::de::Error>(self, v: i64) -> std::result::Result<InputValues, E> {
+                InputValueVisitor.visit_i64(v).map(|v| InputValues(vec![v]))
+            }
+            fn visit_f64<E: serde::de::Error>(self, v: f64) -> std::result::Result<InputValues, E> {
+                InputValueVisitor.visit_f64(v).map(|v| InputValues(vec![v]))
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<InputValues, E> {
+                InputValueVisitor.visit_str(v).map(|v| InputValues(vec![v]))
+            }
+            fn visit_string<E: serde::de::Error>(self, v: String) -> std::result::Result<InputValues, E> {
+                InputValueVisitor.visit_string(v).map(|v| InputValues(vec![v]))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> std::result::Result<InputValues, A::Error> {
+                InputValueVisitor.visit_map(map).map(|v| InputValues(vec![v]))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<InputValues, A::Error> {
+                let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                while let Some(v) = seq.next_element::<InputValue>()? {
+                    out.push(v);
+                }
+                Ok(InputValues(out))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+impl<'de> Deserialize<'de> for InputDoc {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = InputDoc;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a document: an object of field values")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> std::result::Result<InputDoc, A::Error> {
+                let mut out = Vec::with_capacity(map.size_hint().unwrap_or(0));
+                while let Some((name, values)) = map.next_entry::<String, InputValues>()? {
+                    // a repeated field: the last one wins (as a JSON object)
+                    out.retain(|(n, _): &(String, Vec<InputValue>)| *n != name);
+                    out.push((name, values.0));
+                }
+                Ok(InputDoc(out))
+            }
+        }
+        d.deserialize_map(V)
+    }
 }
 
 impl DocWriter {
@@ -694,14 +883,18 @@ impl DocWriter {
     /// `{"text": ..., "tokens": [{"text": ..., "position": n}]}` (tokenized by
     /// the host). Bytes: base64. Facet: `/a/b`.
     pub fn add(&mut self, doc: &Value) -> Result<()> {
-        let Some(map) = doc.as_object() else {
-            return bad("a document is an object of field values");
-        };
+        let doc = InputDoc::deserialize(doc)
+            .map_err(|e| Error::Unsupported(format!("a document is an object of field values: {e}")))?;
+        self.add_input(doc)
+    }
+
+    /// As [`DocWriter::add`], the document already decoded (e.g. straight from
+    /// the wire as a `Vec<InputDoc>`).
+    pub fn add_input(&mut self, doc: InputDoc) -> Result<()> {
         let mut out = TantivyDocument::default();
-        for (name, value) in map {
-            let (field, spec) = self.index.schema.field(name)?;
-            let one = std::slice::from_ref(value);
-            for v in value.as_array().map(Vec::as_slice).unwrap_or(one) {
+        for (name, values) in doc.0 {
+            let (field, spec) = self.index.schema.field(&name)?;
+            for v in values {
                 self.add_value(&mut out, field, spec, v)?;
             }
         }
@@ -709,8 +902,8 @@ impl DocWriter {
         Ok(())
     }
 
-    fn add_value(&self, out: &mut TantivyDocument, field: Field, spec: &FieldSpec, v: &Value) -> Result<()> {
-        let wrong = || Error::Unsupported(format!("field '{}': the value {v} does not fit its type", spec.name));
+    fn add_value(&self, out: &mut TantivyDocument, field: Field, spec: &FieldSpec, v: InputValue) -> Result<()> {
+        let wrong = || Error::Unsupported(format!("field '{}': the value {v:?} does not fit its type", spec.name));
         match spec.field_type {
             FieldType::U64 => out.add_u64(field, v.as_u64().ok_or_else(wrong)?),
             FieldType::I64 => out.add_i64(field, v.as_i64().ok_or_else(wrong)?),
@@ -720,12 +913,11 @@ impl DocWriter {
                 out.add_bytes(field, &crate::base64::decode(v.as_str().ok_or_else(wrong)?).map_err(|_| wrong())?)
             }
             FieldType::Text => match v {
-                Value::String(s) => out.add_text(field, s),
-                Value::Object(_) => {
+                InputValue::Str(s) => out.add_text(field, s),
+                InputValue::Tokens(host) => {
                     if spec.fast {
                         return bad(format!("field '{}': a fast text field takes plain strings only", spec.name));
                     }
-                    let host: HostTokens = serde_json::from_value(v.clone()).map_err(|_| wrong())?;
                     let mut tokens: Vec<Token> = host
                         .tokens
                         .into_iter()
@@ -825,11 +1017,18 @@ mod tests {
         (dir, index)
     }
 
+    fn numbers(m: &Matches, column: usize) -> Vec<Vec<u64>> {
+        match &m.columns[column] {
+            ColumnValues::Numbers(values) => values.rows(),
+            other => panic!("{other:?}"),
+        }
+    }
+
     fn ids(index: &DocIndex, query: serde_json::Value) -> Vec<u64> {
         let query: DocQuery = serde_json::from_value(query).unwrap();
         let request = MatchRequest { fast: vec!["id".into()], ..Default::default() };
         match &index.search(&query, &request).unwrap().columns[0] {
-            ColumnValues::Numbers(values) => values.iter().map(|v| v[0]).collect(),
+            ColumnValues::Numbers(values) => values.rows().iter().map(|v| v[0]).collect(),
             other => panic!("{other:?}"),
         }
     }
@@ -884,8 +1083,8 @@ mod tests {
         .unwrap();
         let m = index.search(&query, &request).unwrap();
         assert_eq!(m.addresses.len(), 3);
-        assert_eq!(m.columns[0], ColumnValues::Numbers(vec![vec![1], vec![2], vec![3]]));
-        assert_eq!(m.columns[1], ColumnValues::Numbers(vec![vec![], vec![7], vec![(-5i64) as u64]]));
+        assert_eq!(numbers(&m, 0), [vec![1], vec![2], vec![3]]);
+        assert_eq!(numbers(&m, 1), [vec![], vec![7], vec![(-5i64) as u64]]);
         assert_eq!(
             m.columns[2],
             ColumnValues::Strings(vec![
@@ -894,9 +1093,9 @@ mod tests {
                 vec!["c:\\books\\gamma.pdf".into()]
             ])
         );
-        assert_eq!(m.positions[0], [vec![], vec![], vec![0, 2]]);
-        assert_eq!(m.positions[1], [vec![], vec![], vec![5]]);
-        assert_eq!(m.positions[2], [vec![0], vec![], vec![0]]);
+        assert_eq!(m.positions[0].rows(), [vec![], vec![], vec![0, 2]]);
+        assert_eq!(m.positions[1].rows(), [vec![], vec![], vec![5]]);
+        assert_eq!(m.positions[2].rows(), [vec![0], vec![], vec![0]]);
         assert_eq!(m.scores, [0.5, 0.5, 2.5]);
         let doc = index.document(&m, m.addresses[2]).unwrap();
         assert_eq!(doc, json!({"delta":[-5],"path":["c:\\books\\gamma.pdf"]}));
@@ -1031,7 +1230,7 @@ mod tests {
         for i in 0..m.addresses.len() {
             for (t, per_match) in m.positions.iter().enumerate() {
                 let bit = m.presence[i * 2 + t / 64] >> (t % 64) & 1 == 1;
-                assert_eq!(bit, !per_match[i].is_empty(), "match {i} term {t}");
+                assert_eq!(bit, per_match.counts[i] > 0, "match {i} term {t}");
             }
         }
         // none asked: nothing returned
@@ -1135,9 +1334,9 @@ mod tests {
             assert_eq!(run(q.clone()).addresses.len(), 1, "{q}");
         }
         let m = run(json!({"type":"all"}));
-        assert_eq!(m.columns[0], ColumnValues::Numbers(vec![vec![4, 9]]));
+        assert_eq!(numbers(&m, 0), [vec![4, 9]]);
         assert_eq!(m.columns[1], ColumnValues::Strings(vec![vec!["a<b\u{5be}c".into(), "x\ny".into()]]));
-        assert_eq!(m.positions[0], [vec![2, 7]]);
+        assert_eq!(m.positions[0].rows(), [vec![2, 7]]);
         assert!(DocIndex::create(
             dir.path(),
             SchemaSpec::from_json(r#"{"fields":[{"name":"k","type":"text","indexed":true,"tokenizer":"nope"}]}"#).unwrap()

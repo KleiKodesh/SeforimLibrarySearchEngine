@@ -83,6 +83,9 @@ FtsLib parity gates each step.
 - Queries are a tree (`DocQuery`): `all`, `term`, `terms`, `prefix`, `wildcard`
   (`*`, `?`, `\` escape), `regex`, `fuzzy`, `range`, `bool` (`must` / `should` /
   `must_not`), `const`, `boost`. A text value is one dictionary term.
+- Documents are added straight from the wire into typed values (no JSON value
+  tree, no copy per value). Match columns and positions are kept flat (counts +
+  values), one allocation per column, not one per match.
 - `search` returns every match (no cap) in index order with the requested
   fast-field values (every value of a multi-valued field: numbers, whole strings,
   bytes), the positions of requested terms in each match, and scores when asked.

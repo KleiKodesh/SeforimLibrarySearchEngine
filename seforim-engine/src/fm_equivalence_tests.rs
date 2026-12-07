@@ -145,11 +145,10 @@ fn fm_equals_walk_on_marks_and_quotes() {
         for (qi, q) in queries.iter().enumerate() {
             for mask in 0..8u8 {
                 let mut o = SearchOptions {
-                    query: q.clone(),
                     match_nikud: mask & 1 != 0,
                     match_teamim: mask & 2 != 0,
                     ignore_quotes: mask & 4 != 0,
-                    ..Default::default()
+                    ..crate::test_syntax::opts_plain(&q.clone())
                 };
                 let fm = run(&index, &lines, &o, false);
                 let walk = run(&index, &lines, &o, true);
@@ -218,7 +217,7 @@ fn vocalized_wildcard_and_fuzzy_fm_equals_walk() {
     ];
     for (qi, (query, nikud, teamim, want)) in cases.into_iter().enumerate() {
         for ignore_quotes in [false, true] {
-            let o = SearchOptions { query: query.clone(), match_nikud: nikud, match_teamim: teamim, ignore_quotes, ..Default::default() };
+            let o = SearchOptions { match_nikud: nikud, match_teamim: teamim, ignore_quotes, ..crate::test_syntax::opts_plain(&query) };
             let walk = run(&index, &lines, &o, true);
             let fm = run(&index, &lines, &o, false);
             assert_eq!(walk.0, want, "case #{qi} ignore_quotes={ignore_quotes}: {:?}", walk.1);
@@ -254,19 +253,18 @@ fn astral_chars_are_fm_indexed() {
         for q in &queries {
             for mask in 0..8u8 {
                 let o = SearchOptions {
-                    query: q.clone(),
                     match_nikud: mask & 1 != 0,
                     match_teamim: mask & 2 != 0,
                     ignore_quotes: mask & 4 != 0,
-                    ..Default::default()
+                    ..crate::test_syntax::opts_plain(&q.clone())
                 };
                 assert_eq!(run(&index, &lines, &o, false), run(&index, &lines, &o, true), "mask={mask}");
             }
         }
         // the astral terms are found through the sidecar
-        let o = SearchOptions { query: format!("*{}*", s(&[ASTRAL, SHIN])), ..Default::default() };
+        let o = SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{}*", s(&[ASTRAL, SHIN]))) };
         assert_eq!(run(&index, &lines, &o, false).0, vec![50]);
-        let o = SearchOptions { query: format!("*{}", s(&[LAMED, ASTRAL])), ..Default::default() };
+        let o = SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{}", s(&[LAMED, ASTRAL]))) };
         assert_eq!(run(&index, &lines, &o, false).0, vec![51]);
     }
 }
@@ -287,10 +285,10 @@ fn unusable_sidecar_falls_back_to_the_walk_with_a_notice() {
     let queries = [format!("*{}*", s(&[SHIN, LAMED])), format!("{}~1", s(&[ALEF, BET, SHIN, LAMED, ALEF]))];
     let expected: Vec<Outcome> = queries
         .iter()
-        .map(|q| run(&index, &lines, &SearchOptions { query: q.clone(), ..Default::default() }, true))
+        .map(|q| run(&index, &lines, &crate::test_syntax::opts_plain(&q.clone()), true))
         .collect();
     let notices = |index: &LineIndex| {
-        index.search_options(&SearchOptions { query: queries[0].clone(), ..Default::default() }).unwrap().notices().to_vec()
+        index.search_options(&crate::test_syntax::opts_plain(&queries[0].clone())).unwrap().notices().to_vec()
     };
     assert!(notices(&index).is_empty());
     let path = fmi_path(dir.path());
@@ -306,7 +304,7 @@ fn unusable_sidecar_falls_back_to_the_walk_with_a_notice() {
         std::fs::write(&path, &bad).unwrap();
         assert!(!index.has_fm_sidecar());
         for (q, want) in queries.iter().zip(&expected) {
-            let o = SearchOptions { query: q.clone(), ..Default::default() };
+            let o = crate::test_syntax::opts_plain(&q.clone());
             assert_eq!(&run(&index, &lines, &o, false), want);
         }
         assert_eq!(notices(&index), [NOTICE_FM_SIDECAR_UNUSABLE.to_string()]);
@@ -337,7 +335,7 @@ fn a_broken_sidecar_is_remembered_until_the_file_changes() {
     let after_first = opens();
     // unchanged broken file: searches and status calls never re-open it
     for _ in 0..3 {
-        let r = index.search_options(&SearchOptions { query: format!("*{}*", s(&[SHIN, LAMED])), ..Default::default() });
+        let r = index.search_options(&SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) });
         assert_eq!(r.unwrap().notices(), [NOTICE_FM_SIDECAR_UNUSABLE.to_string()]);
         assert_eq!(index.fm_sidecar_problem().as_deref(), Some(first.as_str()));
     }
@@ -384,7 +382,7 @@ fn cancel_stops_an_fm_expansion() {
     let r = crate::fm_expand::expand_wildcard(&[(&fm, &*inverted)], &q.automaton(), &core, false, 2000, false, None);
     assert!(!r.unwrap().0.is_empty());
     // and a search cancelled up front stops on the FM path too
-    let o = SearchOptions { query: format!("*{core}*"), ..Default::default() };
+    let o = SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{core}*")) };
     assert!(matches!(index.search_options_cancellable(&o, Some(token)), Err(Error::Cancelled)));
 }
 
@@ -419,7 +417,7 @@ fn broken_index(lines: &[LineDoc]) -> (tempfile::TempDir, LineIndex, std::path::
 fn the_engine_mends_a_broken_sidecar_in_the_background() {
     let lines = corpus();
     let (_dir, index, _path) = broken_index(&lines);
-    let o = SearchOptions { query: format!("*{}*", s(&[SHIN, LAMED])), ..Default::default() };
+    let o = SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
     let expected = run(&index, &lines, &o, true);
     index.fm_repair.test_only_delay_ms.store(3000, Ordering::Relaxed);
     // the search that meets the broken file walks (same results, notice)
@@ -448,7 +446,7 @@ fn a_missing_sidecar_is_built_in_the_background() {
     let lines = corpus();
     let (dir, index) = index_over(&lines, false);
     index.set_fm_auto_repair(true);
-    let o = SearchOptions { query: format!("*{}*", s(&[SHIN, LAMED])), ..Default::default() };
+    let o = SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
     let expected = run(&index, &lines, &o, true);
     assert_eq!(run(&index, &lines, &o, false), expected);
     wait_repair(&index);
@@ -467,7 +465,7 @@ fn a_failed_rebuild_is_recorded_and_not_retried() {
     // (as a read-only index directory)
     let blocker = path.clone();
     std::fs::create_dir(&blocker).unwrap();
-    let o = SearchOptions { query: format!("*{}*", s(&[SHIN, LAMED])), ..Default::default() };
+    let o = SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
     let expected = run(&index, &lines, &o, true);
     assert_eq!(run(&index, &lines, &o, false), expected);
     wait_repair(&index);
@@ -497,7 +495,7 @@ fn a_failed_rebuild_is_recorded_and_not_retried() {
 fn no_rebuild_on_several_segments_or_while_a_writer_is_open() {
     let lines = corpus();
     let (_dir, index, _path) = broken_index(&lines);
-    let o = SearchOptions { query: format!("*{}*", s(&[SHIN, LAMED])), ..Default::default() };
+    let o = SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
     // an open writer holds it off
     let mut w = index.writer(60_000_000, 1).unwrap();
     index.search_options(&o).unwrap();
@@ -525,7 +523,7 @@ fn concurrent_searches_during_a_rebuild_stay_correct() {
     let (_dir, index, _path) = broken_index(&lines);
     let queries = [format!("*{}*", s(&[SHIN, LAMED])), format!("{}~1", s(&[ALEF, BET, SHIN, LAMED, ALEF]))];
     let opts: Vec<SearchOptions> =
-        queries.iter().map(|q| SearchOptions { query: q.clone(), ..Default::default() }).collect();
+        queries.iter().map(|q| crate::test_syntax::opts_plain(&q.clone())).collect();
     let expected: Vec<Outcome> = opts.iter().map(|o| run(&index, &lines, o, true)).collect();
     index.fm_repair.test_only_delay_ms.store(200, Ordering::Relaxed);
     std::thread::scope(|scope| {
@@ -598,7 +596,7 @@ fn dropping_the_index_stops_a_background_rebuild_promptly() {
     let lines = corpus();
     let (_dir, index, path) = broken_index(&lines);
     index.fm_repair.test_only_delay_ms.store(60_000, Ordering::Relaxed);
-    index.search_options(&SearchOptions { query: format!("*{}*", s(&[SHIN, LAMED])), ..Default::default() }).unwrap();
+    index.search_options(&SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) }).unwrap();
     assert!(index.fm_sidecar_rebuilding());
     let repair = index.fm_repair.clone();
     let begun = std::time::Instant::now();
@@ -713,13 +711,13 @@ fn a_wait_for_another_open_is_cancellable_and_plain_searches_never_wait() {
     // another caller is "opening" the sidecar and never finishes
     index.fm.test_only_set_loading(id, true);
     // a search with no leading-* or fuzzy word does not touch the sidecar
-    let plain = SearchOptions { query: s(&[SHIN, LAMED]), ..Default::default() };
+    let plain = crate::test_syntax::opts_plain(&s(&[SHIN, LAMED]));
     index.search_options(&plain).unwrap();
     // an FM search waits; cancelling it stops the wait
     let token = CancelToken::new();
     std::thread::scope(|scope| {
         let waiter = scope.spawn(|| {
-            let o = SearchOptions { query: format!("*{}*", s(&[SHIN, LAMED])), ..Default::default() };
+            let o = SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
             index.search_options_cancellable(&o, Some(token.clone()))
         });
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -745,11 +743,7 @@ fn an_unusable_sidecar_met_by_an_exclude_word_still_gives_the_notice() {
     drop(index);
     let index = LineIndex::open(dir.path()).unwrap();
     std::fs::write(&path, vec![7u8; 100]).unwrap();
-    let o = SearchOptions {
-        query: s(&[SHIN, LAMED]),
-        exclude: Some(crate::options::ExcludeOptions { query: format!("*{}", s(&[ALEF, BET])), ..Default::default() }),
-        ..Default::default()
-    };
+    let o = crate::test_syntax::opts_neg(&s(&[SHIN, LAMED]), &format!("*{}", s(&[ALEF, BET])));
     let r = index.search_options(&o).unwrap();
     assert_eq!(r.notices(), [NOTICE_FM_SIDECAR_UNUSABLE.to_string()]);
 }
@@ -830,11 +824,10 @@ fn open_letter_options_fm_equals_walk() {
             for (name, set) in &option_sets {
                 for mask in 0..8u8 {
                     let mut o = SearchOptions {
-                        query: word.clone(),
                         match_nikud: mask & 1 != 0,
                         match_teamim: mask & 2 != 0,
                         ignore_quotes: mask & 4 != 0,
-                        ..Default::default()
+                        ..crate::test_syntax::opts_plain(&word.clone())
                     };
                     set(&mut o);
                     let fm = run(&index, &lines, &o, false);

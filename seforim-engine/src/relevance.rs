@@ -2083,14 +2083,14 @@ mod tests {
     #[test]
     fn options_json() {
         let o: SearchOptions =
-            serde_json::from_str(r#"{"query":"x","order":"relevance","book_generations":[[5,1],[6,0]]}"#).unwrap();
+            serde_json::from_str(r#"{"terms":[{"text":"x"}],"order":"relevance","book_generations":[[5,1],[6,0]]}"#).unwrap();
         assert_eq!(o.order, ResultsOrder::Relevance);
         assert_eq!(o.book_generations, vec![(5, 1), (6, 0)]);
         let r = o.to_request(false).unwrap();
         assert_eq!((r.order, r.book_generations.len()), (ResultsOrder::Relevance, 2));
-        let o: SearchOptions = serde_json::from_str(r#"{"query":"x","order":"catalogue"}"#).unwrap();
+        let o: SearchOptions = serde_json::from_str(r#"{"terms":[{"text":"x"}],"order":"catalogue"}"#).unwrap();
         assert_eq!(o.order, ResultsOrder::Catalog);
-        let o: SearchOptions = serde_json::from_str(r#"{"query":"x"}"#).unwrap();
+        let o: SearchOptions = serde_json::from_str(r#"{"terms":[{"text":"x"}]}"#).unwrap();
         assert_eq!(o.order, ResultsOrder::Catalog);
     }
 

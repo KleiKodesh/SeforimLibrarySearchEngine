@@ -44,7 +44,7 @@ fn index(positions: bool, merged: bool, lines: &[LineDoc]) -> (tempfile::TempDir
 }
 
 fn substring(query: &str) -> SearchOptions {
-    SearchOptions { query: query.into(), substring: true, decline_over_cap: true, ..Default::default() }
+    SearchOptions { substring: true, decline_over_cap: true, ..crate::test_syntax::opts_plain(&query) }
 }
 
 fn ids(index: &LineIndex, o: &SearchOptions) -> Option<Vec<u64>> {
@@ -101,7 +101,7 @@ fn decline_over_cap_applies_to_every_capped_walk() {
         ["abq", "abqx", "abqxy", "abqxyz"].iter().enumerate().map(|(i, t)| line(i as u64, i as u64, 1, t)).collect();
     for merged in [true, false] {
         let (_d, ix) = index(true, merged, &lines);
-        let o = |decline| SearchOptions { query: "abq*".into(), max_expanded_terms: 2, decline_over_cap: decline, ..Default::default() };
+        let o = |decline| SearchOptions { max_expanded_terms: 2, decline_over_cap: decline, ..crate::test_syntax::opts_plain("abq*") };
         let r = ix.search_options(&o(false)).unwrap();
         assert!(r.truncated() && !r.declined() && r.hits.len() == 2);
         let r = ix.search_options(&o(true)).unwrap();
@@ -117,9 +117,8 @@ fn position_ranges_filter_every_search() {
         for merged in [true, false] {
             let (_d, ix) = index(positions, merged, &corpus());
             let word = |ranges: Option<Vec<(u64, u64)>>| SearchOptions {
-                query: "omega".into(),
                 position_ranges: ranges,
-                ..Default::default()
+                ..crate::test_syntax::opts_plain("omega")
             };
             assert_eq!(ids(&ix, &word(None)), Some(vec![13, 16]));
             assert_eq!(ids(&ix, &word(Some(vec![(3, 3)]))), Some(vec![13]));
@@ -148,11 +147,10 @@ fn position_ranges_filter_every_search() {
 fn position_ranges_filter_cross_line() {
     let (_d, ix) = index(true, true, &corpus());
     let cross = SearchOptions {
-        query: "gamma fgh".into(),
         cross_line: true,
         require_ordered: true,
         position_ranges: Some(vec![(2, 6)]),
-        ..Default::default()
+        ..crate::test_syntax::opts_plain("gamma fgh")
     };
     // the pair (1, 2) starts at position 1: out of scope
     assert_eq!(ids(&ix, &cross), Some(vec![]));

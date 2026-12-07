@@ -1360,7 +1360,7 @@ fn line_hash(plain: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{IndexOptions, LineDoc, SearchOptions};
+    use crate::{IndexOptions, LineDoc};
 
     fn axis(a: usize) -> Vec<f32> {
         let mut v = vec![0.0f32; 8];
@@ -1913,7 +1913,7 @@ mod tests {
         // a swap of two letters is one edit: the alpha lines
         let p = page(&mut index.hybrid_session("alpah", &[], fuzzy(1)).unwrap(), 0, 10, &[]);
         let want = index
-            .search_options(&crate::SearchOptions { query: "alpah~1".into(), order: crate::ResultsOrder::Relevance, ..Default::default() })
+            .search_options(&crate::SearchOptions { order: crate::ResultsOrder::Relevance, ..crate::test_syntax::opts_plain("alpah~1") })
             .unwrap();
         let scores: std::collections::HashMap<u64, f32> =
             want.hits.iter().zip(want.scores().unwrap()).map(|(h, &s)| (h.line_id, s)).collect();
@@ -2133,7 +2133,7 @@ mod tests {
         index.open_vectors(&oxv).unwrap();
         let queries = ["*pha3", "beta~1", "/alpha[12]/", "/beta gamma[34]/", "alpha1 gamma2"];
         let ids = |index: &LineIndex, q: &str| -> Vec<u64> {
-            let r = index.search_options(&SearchOptions { query: q.into(), user_regex: true, ..Default::default() }).unwrap();
+            let r = index.search_options(&crate::test_syntax::opts(&q)).unwrap();
             r.hits.iter().map(|h| h.line_id).collect()
         };
         let before: Vec<Vec<u64>> = queries.iter().map(|q| ids(&index, q)).collect();
@@ -2141,7 +2141,7 @@ mod tests {
         let sem = index.semantic_search(&axis(3), &SemanticOptions::default(), None).unwrap();
         assert_eq!(sem.hits[0].line_id, 13);
         // a session open across the release keeps working
-        let mut open = index.search_options(&SearchOptions { query: "*pha3".into(), ..Default::default() }).unwrap();
+        let mut open = index.search_options(&crate::test_syntax::opts_plain("*pha3")).unwrap();
         index.release_memory().unwrap();
         assert!(index.vectors.state.lock().unwrap().set.is_none());
         assert_eq!(open.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), before[0]);

@@ -420,7 +420,7 @@ mod tests {
         let r = lib.search(&SearchRequest { books: Some(vec![book("c:/b.txt"), 1]), ..q(Sources::All) }).unwrap();
         assert_eq!(r.counts().books, vec![(1, 2), (book("c:/b.txt"), 1)]);
         // options go through SearchOptions too
-        let o = SearchOptions { query: "alpha".into(), sources: Sources::User, ..Default::default() };
+        let o = SearchOptions { sources: Sources::User, ..crate::test_syntax::opts_plain("alpha") };
         assert_eq!(lib.search_options(&o).unwrap().hits.len(), 3);
 
         let src = lib.line_sources(&[lid("c:/a.pdf", 2), lid("c:/a.pdf", 1), 10, lid("c:/b.txt", 0)]).unwrap();
@@ -473,7 +473,7 @@ mod tests {
             w.commit(None).unwrap();
         }
         lib.attach_user_index(Some(user)).unwrap();
-        let q = |sources| SearchOptions { query: "delta alpha".into(), cross_line: true, sources, ..Default::default() };
+        let q = |sources| SearchOptions { cross_line: true, sources, ..crate::test_syntax::opts_plain("delta alpha") };
         let hits = |sources| -> Vec<(u64, Option<u64>)> {
             lib.search_options(&q(sources)).unwrap().hits.iter().map(|h| (h.line_id, h.next_line_id)).collect()
         };
@@ -499,7 +499,7 @@ mod tests {
         }
         lib.attach_user_index(Some(user)).unwrap();
         let n = |query: &str, sources, cross_line| {
-            let o = SearchOptions { query: query.into(), cross_line, sources, ..Default::default() };
+            let o = SearchOptions { cross_line, sources, ..crate::test_syntax::opts_plain(&query) };
             lib.search_options(&o).unwrap().hits.len()
         };
         for cross in [false, true] {
@@ -587,7 +587,7 @@ mod tests {
         let (_d3, combined) = user_index(&refs(&all), POS);
         ia.attach_user_indexes(vec![ib.clone()]).unwrap();
         for query in ["alpha", "alpha beta", "beta alpha delta", "*lpha", "gam*", "\"alpha beta\" delta"] {
-            let o = SearchOptions { query: query.into(), order: crate::ResultsOrder::Relevance, ..Default::default() };
+            let o = SearchOptions { order: crate::ResultsOrder::Relevance, ..crate::test_syntax::opts_plain(&query) };
             let (r1, r2) = (ia.search_options(&o).unwrap(), combined.search_options(&o).unwrap());
             let h1: Vec<u64> = r1.hits.iter().map(|h| h.line_id).collect();
             let h2: Vec<u64> = r2.hits.iter().map(|h| h.line_id).collect();
@@ -598,7 +598,7 @@ mod tests {
         }
         // the set's documents, sources and library-only / user-only reads
         assert_eq!(ia.documents().unwrap().len(), 4);
-        let q = |sources| SearchOptions { query: "alpha".into(), sources, ..Default::default() };
+        let q = |sources| SearchOptions { sources, ..crate::test_syntax::opts_plain("alpha") };
         assert_eq!(ia.search_options(&q(Sources::Library)).unwrap().hits.len(), 4);
         assert_eq!(ia.search_options(&q(Sources::User)).unwrap().hits.len(), 8);
         assert_eq!(ia.search_options(&q(Sources::All)).unwrap().hits.len(), 8);
@@ -624,9 +624,8 @@ mod tests {
         ia.attach_user_indexes(vec![ib]).unwrap();
         let n = |prefixes: &[&str]| -> usize {
             let o = SearchOptions {
-                query: "alpha".into(),
                 path_prefixes: Some(prefixes.iter().map(|s| s.to_string()).collect()),
-                ..Default::default()
+                ..crate::test_syntax::opts_plain("alpha")
             };
             ia.search_options(&o).unwrap().hits.len()
         };
@@ -637,14 +636,14 @@ mod tests {
         assert_eq!(n(&["E:/Books", "D:/Torah/sub"]), 6); // several folders, two indexes
         assert_eq!(n(&["F:/none"]), 0);
         // the filter composes with a book filter and with the library
-        let o = SearchOptions { query: "alpha".into(), path_prefixes: Some(vec!["D:/".into()]), ..Default::default() };
+        let o = SearchOptions { path_prefixes: Some(vec!["D:/".into()]), ..crate::test_syntax::opts_plain("alpha") };
         let docs = ia.documents().unwrap();
         let b_pdf = docs.iter().find(|d| d.key == "D:/Torah/sub/b.pdf").unwrap().book_id;
         let mut req = o.to_request(false).unwrap();
         req.books = Some(vec![b_pdf]);
         assert_eq!(ia.search(&req).unwrap().hits.len(), 2);
         // hits come back with their path and locator
-        let o = SearchOptions { query: "alpha".into(), path_prefixes: Some(vec!["E:/Books/d.txt".into()]), ..Default::default() };
+        let o = SearchOptions { path_prefixes: Some(vec!["E:/Books/d.txt".into()]), ..crate::test_syntax::opts_plain("alpha") };
         let r = ia.search_options(&o).unwrap();
         let src = ia.line_sources(&r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>()).unwrap();
         assert_eq!(src, vec![Some(LineSource { key: "E:/Books/d.txt".into(), locator: 1, line: 0, stored: true })]);
@@ -712,7 +711,7 @@ mod tests {
             w.commit(None).unwrap();
             let docs = ix.documents().unwrap();
             assert_eq!(docs.iter().filter(|d| d.stored).count(), 1);
-            let mut r = ix.search_options(&SearchOptions { query: "alpha beta".into(), ..Default::default() }).unwrap();
+            let mut r = ix.search_options(&crate::test_syntax::opts_plain("alpha beta")).unwrap();
             let ids: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
             assert_eq!(ids.len(), 2, "positions={positions}");
             let src = ix.line_sources(&ids).unwrap();
@@ -754,7 +753,7 @@ mod tests {
         assert_eq!(a.documents().unwrap().len(), 4);
         let books: std::collections::BTreeSet<u64> = a.documents().unwrap().iter().map(|d| d.book_id).collect();
         assert_eq!(books.len(), 4, "four documents, four numbers");
-        let o = SearchOptions { query: "alpha".into(), ..Default::default() };
+        let o = crate::test_syntax::opts_plain("alpha");
         let ids: std::collections::BTreeSet<u64> = a.search_options(&o).unwrap().hits.iter().map(|h| h.line_id).collect();
         assert_eq!(ids.len(), 4);
         // replacing a document keeps its number
@@ -815,7 +814,7 @@ mod tests {
         let (_d3, combined) = user_index(&refs(&all), POS);
         ia.attach_user_indexes(vec![ib]).unwrap();
         for query in ["alpha", "alpha beta", "beta alpha delta", "*lpha", "gam*", "\"alpha beta\""] {
-            let o = SearchOptions { query: query.into(), ..Default::default() };
+            let o = crate::test_syntax::opts_plain(&query);
             let scored = SearchOptions { with_scores: true, ..o.clone() };
             let (set, one) = (ia.search_options(&scored).unwrap(), combined.search_options(&scored).unwrap());
             let plain = ia.search_options(&o).unwrap();
@@ -830,17 +829,17 @@ mod tests {
             assert!(s1.iter().all(|&x| x > 0.0), "{query}: {s1:?}");
         }
         // the scores really depend on the length and frequency of the line
-        let r = ia.search_options(&SearchOptions { query: "alpha".into(), with_scores: true, ..Default::default() }).unwrap();
+        let r = ia.search_options(&SearchOptions { with_scores: true, ..crate::test_syntax::opts_plain("alpha") }).unwrap();
         let s = r.scores().unwrap();
         assert!(s.iter().any(|&x| x != s[0]), "{s:?}");
         // scoring one index alone (its own statistics) differs from the union's
-        let alone = ia.search_options(&SearchOptions { query: "alpha".into(), with_scores: true, sources: Sources::Library, ..Default::default() }).unwrap();
+        let alone = ia.search_options(&SearchOptions { with_scores: true, sources: Sources::Library, ..crate::test_syntax::opts_plain("alpha") }).unwrap();
         assert_ne!(alone.scores().unwrap()[0], s[0]);
         // not combined with Otzaria's relevance order
-        let both = SearchOptions { query: "alpha".into(), with_scores: true, order: crate::ResultsOrder::Relevance, ..Default::default() };
+        let both = SearchOptions { with_scores: true, order: crate::ResultsOrder::Relevance, ..crate::test_syntax::opts_plain("alpha") };
         assert!(ia.search_options(&both).is_err());
         // streaming: the batches carry their scores
-        let mut st = ia.search_streaming(&SearchOptions { query: "alpha".into(), with_scores: true, ..Default::default() }.to_request(false).unwrap(), None).unwrap();
+        let mut st = ia.search_streaming(&SearchOptions { with_scores: true, ..crate::test_syntax::opts_plain("alpha") }.to_request(false).unwrap(), None).unwrap();
         st.pull(usize::MAX, None).unwrap();
         assert_eq!(st.scores().unwrap(), s);
     }

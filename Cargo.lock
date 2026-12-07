@@ -269,6 +269,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 name = "engine-ffi"
 version = "0.1.0"
 dependencies = [
+ "ftslib-syntax",
  "hebrew-fts",
  "rmp-serde",
  "seforim-engine",
@@ -351,6 +352,7 @@ version = "0.1.0"
 dependencies = [
  "hebrew-fts",
  "seforim-engine",
+ "serde_json",
 ]
 
 [[package]]

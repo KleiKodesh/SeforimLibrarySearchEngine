@@ -49,7 +49,7 @@ fn sorted(words: &[&str]) -> Vec<String> {
 }
 
 fn opts(query: &str, cap: usize) -> SearchOptions {
-    SearchOptions { query: query.into(), max_expanded_terms: cap, ..Default::default() }
+    SearchOptions { max_expanded_terms: cap, ..crate::test_syntax::opts_plain(&query) }
 }
 
 /// Wildcard: fewest extra letters, then doc count; FM (infix, 2+ letter

@@ -92,7 +92,7 @@ pub fn round_trip(msgpack: bool) {
             ("all", vec![line(1)], json!(["c:/"])),
             ("all", vec![], json!(["c:/b"])),
         ] {
-            let q = enc(msgpack, &json!({"query": "alpha", "sources": sources, "path_prefixes": prefix}));
+            let q = enc(msgpack, &json!({"terms": ftslib_syntax::terms("alpha"), "sources": sources, "path_prefixes": prefix}));
             let r = se_search(lib, q.as_ptr(), q.len());
             assert!(!r.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
             let n = se_search_hit_count(r);
@@ -116,6 +116,7 @@ pub fn round_trip(msgpack: bool) {
         assert!(!r.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
         assert_eq!(se_search_hit_count(r), 1);
         se_search_close(r);
+        // the transitional `query` + `words` form (appendix H): integer word keys still read
         let mut words = std::collections::BTreeMap::new();
         words.insert(0u32, json!({"alternatives": ["gamma"]}));
         #[derive(serde::Serialize)]
@@ -208,7 +209,7 @@ unsafe fn scope_keys(msgpack: bool, dir: &str) {
     assert_eq!(se_writer_scope_before(w, 1, 1, ptr::null_mut()), -1);
 
     // the same-scope search runs on the given keys: only scope 50 holds both words
-    let q = enc(msgpack, &json!({"query": "alpha beta", "same_section": true}));
+    let q = enc(msgpack, &json!({"terms": ftslib_syntax::terms("alpha beta"), "same_section": true}));
     let r = se_search(index, q.as_ptr(), q.len());
     assert!(!r.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
     let n = se_search_hit_count(r);

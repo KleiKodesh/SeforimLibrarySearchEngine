@@ -10,3 +10,4 @@ publish = false
 [dependencies]
 seforim-engine = { path = "../../seforim-engine" }
 hebrew-fts = { path = "../../hebrew-fts" }
+serde_json = "1"

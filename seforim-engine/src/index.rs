@@ -2375,7 +2375,7 @@ mod tests {
     }
 
     fn hits(index: &LineIndex, q: &str) -> usize {
-        let o = crate::SearchOptions { query: q.into(), ..Default::default() };
+        let o = crate::test_syntax::opts_plain(&q);
         index.search_options(&o).unwrap().hits.len()
     }
 
@@ -2423,7 +2423,7 @@ mod tests {
             let options = IndexOptions { positions, ..IndexOptions::default() };
             let index = LineIndex::create_sample(dir.path(), options).unwrap();
             assert_eq!(hits(&index, "alpha"), 0, "positions={positions}");
-            let o = crate::SearchOptions { query: "alpha".into(), ..Default::default() };
+            let o = crate::test_syntax::opts_plain("alpha");
             let mut streamed = index.search_options_streaming(&o, None).unwrap();
             assert!(streamed.pull(usize::MAX, None).unwrap());
             assert!(streamed.hits.is_empty(), "positions={positions}");
@@ -2444,7 +2444,7 @@ mod tests {
         assert_eq!(index.num_lines().unwrap(), 1);
         assert_eq!(index.reader.searcher().generation().generation_id(), g);
         // a search started before a commit keeps its snapshot
-        let before = index.search_options(&crate::SearchOptions { query: "alpha".into(), ..Default::default() }).unwrap();
+        let before = index.search_options(&crate::test_syntax::opts_plain("alpha")).unwrap();
         let snapshot = index.reader.searcher();
         w.add(&doc(2, "alpha gamma")).unwrap();
         w.commit(None).unwrap();

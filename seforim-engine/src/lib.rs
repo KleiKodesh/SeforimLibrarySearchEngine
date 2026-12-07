@@ -25,6 +25,8 @@ mod fm_equivalence_tests;
 mod cap_relevance_tests;
 #[cfg(test)]
 mod substring_tests;
+#[cfg(test)]
+pub(crate) mod test_syntax;
 pub mod index;
 pub mod options;
 pub mod pools;
@@ -260,9 +262,9 @@ mod tests {
                 let hits: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
                 hits.into_iter().filter(|&id| r.session.locate(&texts[id as usize - 1]).is_some()).collect()
             };
-            let q = |s: &str| found(SearchOptions { query: s.into(), ..Default::default() });
+            let q = |s: &str| found(crate::test_syntax::opts_plain(&s));
             let ordered = |s: &str, gaps: Vec<u32>| {
-                found(SearchOptions { query: s.into(), proximity: Some(ProximitySpec::Ordered { gaps }), ..Default::default() })
+                found(SearchOptions { proximity: Some(ProximitySpec::Ordered { gaps }), ..crate::test_syntax::opts_plain(&s) })
             };
             assert_eq!(q("\u{05E4}\u{05D1}\u{05D9}"), [1], "positions={positions}");
             assert_eq!(q("\u{05E4}.\u{05D1}.\u{05D9}"), [1]);
@@ -286,7 +288,7 @@ mod tests {
             let three = format!("\u{05DE}\u{05E9}\u{05D4} {long} \u{05EA}\u{05D5}\u{05E8}\u{05D4}");
             assert_eq!(ordered(&three, vec![0, 0]), [9]);
             assert_eq!(ordered("\u{05DE}\u{05E9}\u{05D4} \u{05EA}\u{05D5}\u{05E8}\u{05D4}", vec![0]), Vec::<u64>::new());
-            let fts = |s: &str| found(SearchOptions { query: s.into(), max_word_distance: Some(0), ..Default::default() });
+            let fts = |s: &str| found(SearchOptions { max_word_distance: Some(0), ..crate::test_syntax::opts_plain(&s) });
             assert_eq!(fts(&three), [9]);
             assert_eq!(fts("\u{05DE}\u{05E9}\u{05D4} \u{05EA}\u{05D5}\u{05E8}\u{05D4}"), Vec::<u64>::new());
         }
@@ -487,7 +489,7 @@ mod tests {
         // the cap is per segment: merge to one (build indexes on two threads)
         let w = index.writer(50_000_000, 1).unwrap();
         w.merge_all().unwrap();
-        let q = |s: &str| index.search_options(&SearchOptions { query: s.into(), ..Default::default() }).unwrap();
+        let q = |s: &str| index.search_options(&crate::test_syntax::opts_plain(&s)).unwrap();
         let r = q("ab*");
         assert!(r.truncated());
         assert!(r.info().truncated);
@@ -521,7 +523,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let index = build(dir.path(), IndexOptions::default(), &lines);
         let q = |s: &str, cap: Option<usize>| {
-            let mut o = SearchOptions { query: s.into(), ..Default::default() };
+            let mut o = crate::test_syntax::opts_plain(&s);
             if let Some(cap) = cap {
                 o.max_expanded_terms = cap;
             }
@@ -565,7 +567,7 @@ mod tests {
             w.commit(None).unwrap();
         }
         let run = || {
-            let o = SearchOptions { query: "ab*".into(), max_expanded_terms: 3, ..Default::default() };
+            let o = SearchOptions { max_expanded_terms: 3, ..crate::test_syntax::opts_plain("ab*") };
             let r = index.search_options(&o).unwrap();
             let mut ids: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
             ids.sort_unstable();
@@ -737,7 +739,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
             let run = |q: String| -> Vec<(u64, Vec<String>)> {
-                let mut r = index.search_options(&SearchOptions { query: q, ..Default::default() }).unwrap();
+                let mut r = index.search_options(&crate::test_syntax::opts_plain(&q)).unwrap();
                 let hits = r.hits.clone();
                 hits.into_iter()
                     .filter_map(|h| {
@@ -803,7 +805,8 @@ mod tests {
                     unmarked_alternatives: vec![shalom.into()],
                     ..Default::default()
                 };
-                let o = SearchOptions { query: query.clone(), words: [(0, w)].into_iter().collect(), ..Default::default() };
+                let mut o = crate::test_syntax::opts_plain(&query);
+                crate::test_syntax::set_word(&mut o.terms[0], &w);
                 assert_eq!(
                     run(&o),
                     [
@@ -820,7 +823,8 @@ mod tests {
                     unmarked_alternatives: vec![shalom.into()],
                     ..Default::default()
                 };
-                let o = SearchOptions { query: query.clone(), words: [(0, w)].into_iter().collect(), ..Default::default() };
+                let mut o = crate::test_syntax::opts_plain(&query);
+                crate::test_syntax::set_word(&mut o.terms[0], &w);
                 assert_eq!(run(&o)[1], (2, vec![shalom.to_string()]), "positions={positions} {query}");
             }
         }
@@ -851,13 +855,12 @@ mod tests {
                 index.search_options(o).unwrap().hits.iter().map(|h| h.line_id).collect()
             };
             let forms = WordOptions { lexical_forms: vec![shalom.into()], ..Default::default() };
-            let o = SearchOptions {
-                query: format!("{torah}~1"),
-                words: [(0, forms.clone())].into_iter().collect(),
+            let mut o = SearchOptions {
                 order: crate::ResultsOrder::Relevance,
                 lexical_fuzzy: true,
-                ..Default::default()
+                ..crate::test_syntax::opts_plain(&format!("{torah}~1"))
             };
+            crate::test_syntax::set_word(&mut o.terms[0], &forms);
             assert_eq!(ids(&o), [3, 2, 1], "positions={positions}");
             // catalog order: the same hits
             assert_eq!(ids(&SearchOptions { order: crate::ResultsOrder::Catalog, ..o.clone() }), [1, 2, 3]);
@@ -868,7 +871,8 @@ mod tests {
             // the word's own cap: one term for the fuzzy word (the exact word
             // keeps its slot), the form still searched
             let capped = WordOptions { max_expanded_terms: Some(1), ..forms };
-            let o = SearchOptions { words: [(0, capped)].into_iter().collect(), ..o };
+            let mut o = o;
+            crate::test_syntax::set_word(&mut o.terms[0], &capped);
             let r = index.search_options(&o).unwrap();
             assert!(r.truncated(), "positions={positions}");
             assert_eq!(r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), [3, 2]);
@@ -904,16 +908,22 @@ mod tests {
                     .map(|h| h.line_id)
                     .collect()
             };
-            let search = |prefixes: bool, ex: ExcludeOptions| SearchOptions {
-                query: torah.into(),
-                grammar_prefixes: prefixes,
-                exclude: Some(ex),
-                ..Default::default()
+            // the negative words (terms with `exclude`) and the rest of the negative query
+            let search = |prefixes: bool, (negative, ex): (Vec<WordSpec>, ExcludeOptions)| {
+                let mut o = SearchOptions {
+                    grammar_prefixes: prefixes,
+                    exclude: Some(ex),
+                    ..crate::test_syntax::opts_plain(torah)
+                };
+                o.terms.extend(negative);
+                o
             };
-            let ex = |words: &[(usize, WordOptions)]| ExcludeOptions {
-                query: beracha.into(),
-                words: words.iter().cloned().collect(),
-                ..Default::default()
+            let ex = |words: &[(usize, WordOptions)]| {
+                let mut negative = crate::test_syntax::negative(beracha);
+                for (i, w) in words {
+                    crate::test_syntax::set_word(&mut negative[*i], w);
+                }
+                (negative, ExcludeOptions::default())
             };
             let prefixes = |on: bool| WordOptions { grammar_prefixes: Some(on), ..Default::default() };
             // no override: the global options (off) are the default
@@ -927,20 +937,25 @@ mod tests {
             let alt = WordOptions { alternatives: vec![shalom.into()], ..Default::default() };
             assert_eq!(passing(&search(false, ex(&[(0, alt)]))), [1, 3, 4, 6], "positions={positions}");
             // phrase alternatives of the negative query: adjacent, in order
-            let with_phrase = ExcludeOptions {
-                query: "\u{05D2}\u{05D3}\u{05D5}\u{05DC}\u{05D4}".into(),
-                phrase_alternatives: vec![PhraseOptions { query: format!("{moshe} {rabbenu}"), ..Default::default() }],
-                ..Default::default()
-            };
+            let with_phrase = (
+                crate::test_syntax::negative("\u{05D2}\u{05D3}\u{05D5}\u{05DC}\u{05D4}"),
+                ExcludeOptions {
+                    phrase_alternatives: vec![PhraseOptions { query: format!("{moshe} {rabbenu}"), ..Default::default() }],
+                    ..Default::default()
+                },
+            );
             let o = search(false, with_phrase);
             assert_eq!(passing(&o), [1, 2, 5, 6], "positions={positions}");
             // the text-level phrase makes counts need the texts
             assert_eq!(index.search_options(&o).unwrap().count_needs_text(), !positions, "positions={positions}");
             // a one-word phrase is excluded in the query
-            let one = ExcludeOptions {
-                phrase_alternatives: vec![PhraseOptions { query: shalom.into(), ..Default::default() }],
-                ..Default::default()
-            };
+            let one = (
+                Vec::new(),
+                ExcludeOptions {
+                    phrase_alternatives: vec![PhraseOptions { query: shalom.into(), ..Default::default() }],
+                    ..Default::default()
+                },
+            );
             assert_eq!(passing(&search(false, one)), [1, 2, 3, 4, 6], "positions={positions}");
         }
     }
@@ -1098,7 +1113,7 @@ mod tests {
         }
         let skip = crate::search::PositionSet(std::sync::Arc::new(bits));
         let parsed: crate::options::SearchOptions = serde_json::from_value(serde_json::json!({
-            "query": "alpha",
+            "terms": [{"text": "alpha"}],
             "skip_positions": crate::base64::encode(&skip.0),
         }))
         .unwrap();
@@ -1339,9 +1354,9 @@ mod tests {
         w.commit(None).unwrap();
         assert_ne!(index.order_stamp().unwrap(), stamp);
         assert!(matches!(index.search(&req(Some(4), Some(stamp.clone()))), Err(Error::StaleResume)));
-        let o = SearchOptions { query: "alpha".into(), after_position: Some(4), resume_stamp: Some(stamp.clone()), ..Default::default() };
+        let o = SearchOptions { after_position: Some(4), resume_stamp: Some(stamp.clone()), ..crate::test_syntax::opts_plain("alpha") };
         assert!(matches!(index.search_options(&o), Err(Error::StaleResume)));
-        let o = SearchOptions { query: "/al.*ta/".into(), after_position: Some(4), resume_stamp: Some(stamp.clone()), ..Default::default() };
+        let o = SearchOptions { after_position: Some(4), resume_stamp: Some(stamp.clone()), ..crate::test_syntax::opts_plain("/al.*ta/") };
         assert!(matches!(index.search_options(&o), Err(Error::StaleResume)));
         assert!(Error::StaleResume.to_string().starts_with("stale resume:"));
         // no stamp: FtsLib's unchecked resume
@@ -1768,28 +1783,27 @@ mod tests {
             // the FM sidecar serves a marks index too (its text is mark-free)
             assert!(stripped.build_fm_sidecar().unwrap() && marked.build_fm_sidecar().unwrap());
             let queries: Vec<SearchOptions> = vec![
-                SearchOptions { query: SHALOM.into(), ..Default::default() },
-                SearchOptions { query: SHALOM_V.into(), ..Default::default() }, // typed marks ignored
-                SearchOptions { query: SHALOM.into(), grammar_prefixes: true, ..Default::default() },
-                SearchOptions { query: SHALOM.into(), ignore_quotes: true, ktiv_male_haser: true, ..Default::default() },
-                SearchOptions { query: "*\u{05DC}\u{05D5}\u{05DD}".into(), ..Default::default() }, // leading *: FM
-                SearchOptions { query: "\u{05E9}\u{05DC}*".into(), ignore_quotes: true, ..Default::default() },
-                SearchOptions { query: format!("{SHALOM}~1"), ignore_quotes: true, ..Default::default() }, // FM fuzzy
-                SearchOptions { query: format!("%{SHALOM}"), ..Default::default() },
-                SearchOptions { query: "/\u{05E9}\u{05DC}.\u{05DD}/".into(), user_regex: true, ..Default::default() },
-                SearchOptions { query: format!("{SHALOM} {OLAM}"), max_word_distance: Some(0), ..Default::default() },
+                crate::test_syntax::opts_plain(&SHALOM),
+                crate::test_syntax::opts_plain(&SHALOM_V), // typed marks ignored
+                SearchOptions { grammar_prefixes: true, ..crate::test_syntax::opts_plain(&SHALOM) },
+                SearchOptions { ignore_quotes: true, ktiv_male_haser: true, ..crate::test_syntax::opts_plain(&SHALOM) },
+                SearchOptions { ..crate::test_syntax::opts_plain("*\u{05DC}\u{05D5}\u{05DD}") }, // leading *: FM
+                SearchOptions { ignore_quotes: true, ..crate::test_syntax::opts_plain("\u{05E9}\u{05DC}*") },
+                SearchOptions { ignore_quotes: true, ..crate::test_syntax::opts_plain(&format!("{SHALOM}~1")) }, // FM fuzzy
+                SearchOptions { ..crate::test_syntax::opts_plain(&format!("%{SHALOM}")) },
+                SearchOptions { ..crate::test_syntax::opts("/\u{05E9}\u{05DC}.\u{05DD}/") },
+                SearchOptions { max_word_distance: Some(0), ..crate::test_syntax::opts_plain(&format!("{SHALOM} {OLAM}")) },
                 SearchOptions {
-                    query: format!("{SHALOM} {OLAM}"),
                     proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
-                    ..Default::default()
+                    ..crate::test_syntax::opts_plain(&format!("{SHALOM} {OLAM}"))
                 },
-                SearchOptions { query: SHALOM.into(), spelling_errors: true, ..Default::default() },
+                SearchOptions { spelling_errors: true, ..crate::test_syntax::opts_plain(&SHALOM) },
             ];
             for o in &queries {
                 let a = located_ids(&stripped, &lines, o);
                 let b = located_ids(&marked, &lines, o);
-                assert!(!a.is_empty(), "{:?}", o.query.escape_unicode().to_string());
-                assert_eq!(a, b, "positions={positions} {}", o.query.escape_unicode());
+                assert!(!a.is_empty(), "{:?}", format!("{:?}", o.terms).escape_unicode().to_string());
+                assert_eq!(a, b, "positions={positions} {}", format!("{:?}", o.terms).escape_unicode());
             }
         }
     }
@@ -1799,7 +1813,7 @@ mod tests {
         let lines = vocalized_lines();
         let dir = tempfile::tempdir().unwrap();
         let index = build_one_segment(dir.path(), IndexOptions { positions: true, keep_marks: true }, &lines);
-        let nikud = |q: &str| SearchOptions { query: q.into(), match_nikud: true, ..Default::default() };
+        let nikud = |q: &str| SearchOptions { match_nikud: true, ..crate::test_syntax::opts_plain(&q) };
         // typed marks required, untyped free; the typed order does not matter
         assert_eq!(located_ids(&index, &lines, &nikud(SHALOM_V)), [2, 3]);
         assert_eq!(located_ids(&index, &lines, &nikud(SHALOM_V_REORDERED)), [2, 3]);
@@ -1810,26 +1824,24 @@ mod tests {
         // word); the unmarked line 1 never
         assert_eq!(located_ids(&index, &lines, &nikud(SHALOM)), [2, 3, 4, 5]);
         // te'amim only: the typed nikud is dropped, the vocalized mode stays
-        let teamim = SearchOptions { query: SHALOM_V.into(), match_teamim: true, ..Default::default() };
+        let teamim = SearchOptions { match_teamim: true, ..crate::test_syntax::opts_plain(&SHALOM_V) };
         assert_eq!(located_ids(&index, &lines, &teamim), [2, 3, 4, 5]);
         // per word: word 0 vocalized, word 1 free; the whole query vocalized
-        let mut words = std::collections::BTreeMap::new();
-        words.insert(0, WordOptions { match_nikud: Some(true), ..Default::default() });
-        let per_word = SearchOptions { query: format!("{SHALOM_V} {OLAM}"), words, ..Default::default() };
+        let mut per_word = crate::test_syntax::opts_plain(&format!("{SHALOM_V} {OLAM}"));
+        per_word.terms[0].options.match_nikud = Some(true);
         assert_eq!(located_ids(&index, &lines, &per_word), [2]);
-        let per_word_plain = SearchOptions { query: format!("{SHALOM} {OLAM}"), ..per_word.clone() };
+        let mut per_word_plain = crate::test_syntax::opts_plain(&format!("{SHALOM} {OLAM}"));
+        per_word_plain.terms[0].options.match_nikud = Some(true);
         assert_eq!(located_ids(&index, &lines, &per_word_plain), [2, 4, 5]);
         // the negative query is vocalized too (global flags): only lines
         // that carry a mark are excluded
         let ex = SearchOptions {
-            query: SHALOM.into(),
             match_nikud: true,
-            exclude: Some(ExcludeOptions { query: OLAM.into(), ..Default::default() }),
-            ..Default::default()
+            ..crate::test_syntax::opts_neg(SHALOM, OLAM)
         };
         assert_eq!(located_ids(&index, &lines, &ex), [3]);
         // prefixes take free marks; the typed word keeps its requirement
-        let prefixed = SearchOptions { query: SHALOM_V.into(), match_nikud: true, grammar_prefixes: true, ..Default::default() };
+        let prefixed = SearchOptions { match_nikud: true, grammar_prefixes: true, ..crate::test_syntax::opts_plain(&SHALOM_V) };
         assert_eq!(located_ids(&index, &lines, &prefixed), [2, 3, 6]);
         // counts follow the line filter
         let r = index.search_options(&nikud(SHALOM)).unwrap();
@@ -1854,7 +1866,7 @@ mod tests {
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
             let index = build_one_segment(dir.path(), IndexOptions { positions, keep_marks: true }, &lines);
-            let nikud = |q: &str| SearchOptions { query: q.into(), match_nikud: true, ..Default::default() };
+            let nikud = |q: &str| SearchOptions { match_nikud: true, ..crate::test_syntax::opts_plain(&q) };
             for q in [
                 BIT_CGJ,
                 "\u{05D1}\u{05B4}\u{034F}\u{05BC}\u{05EA}",
@@ -1927,7 +1939,7 @@ mod tests {
             let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &lines);
             let found = |q: &str| -> Vec<u64> {
                 let mut r = index
-                    .search_options(&SearchOptions { query: q.into(), user_regex: true, ..Default::default() })
+                    .search_options(&crate::test_syntax::opts(&q))
                     .unwrap();
                 let hits = r.hits.clone();
                 hits.iter()
@@ -1946,11 +1958,9 @@ mod tests {
             let found_with = |max_word_distance: Option<usize>, require_ordered: bool| -> Vec<u64> {
                 let mut r = index
                     .search_options(&SearchOptions {
-                        query: "/\u{05e9}\u{05dc}\u{05d5}?\u{05dd} \u{05e2}\u{05d5}\u{05dc}\u{05dd}/".into(),
-                        user_regex: true,
                         max_word_distance,
                         require_ordered,
-                        ..Default::default()
+                        ..crate::test_syntax::opts("/\u{05e9}\u{05dc}\u{05d5}?\u{05dd} \u{05e2}\u{05d5}\u{05dc}\u{05dd}/")
                     })
                     .unwrap();
                 let hits = r.hits.clone();
@@ -1967,20 +1977,18 @@ mod tests {
             // a space is the Line kind: rejected in library search (book view only)
             assert_eq!(found("/a(b/"), Vec::<u64>::new());
             for q in ["/a[ ,]b/", "/^ab/", "/ab$/", "/a\\b b/"] {
-                let e = index.search_options(&SearchOptions { query: q.into(), user_regex: true, ..Default::default() });
+                let e = index.search_options(&crate::test_syntax::opts(&q));
                 assert!(matches!(e, Err(crate::Error::Unsupported(ref m)) if m.contains("line regex")), "{q}");
             }
             // off (FtsLib's default): the slashes are plain text, no regex
-            let plain = SearchOptions { query: "/AB[CD]/".into(), ..Default::default() };
+            let plain = crate::test_syntax::opts_plain("/AB[CD]/");
             assert!(index.search_options(&plain).unwrap().hits.is_empty());
             // a bounded Unicode-class repeat walks narrowed, the verifier keeps the bound
             assert_eq!(found("/\\w{3}/"), vec![1, 2, 4]);
             // several regex words are exact on both flavours, counts included
             let mut r = index
                 .search_options(&SearchOptions {
-                    query: "/\u{05e9}\u{05dc}\u{05d5}?\u{05dd} \u{05e2}\u{05d5}\u{05dc}\u{05dd}/".into(),
-                    user_regex: true,
-                    ..Default::default()
+                    ..crate::test_syntax::opts("/\u{05e9}\u{05dc}\u{05d5}?\u{05dd} \u{05e2}\u{05d5}\u{05dc}\u{05dd}/")
                 })
                 .unwrap();
             // no distance rule: the AND of whole-term walks needs no text on either flavour
@@ -2049,7 +2057,7 @@ mod tests {
                     }
                     w.commit(None).unwrap();
                 }
-                let o = SearchOptions { query: format!("{A} {B}"), match_nikud: true, cross_line: true, ..Default::default() };
+                let o = SearchOptions { match_nikud: true, cross_line: true, ..crate::test_syntax::opts_plain(&format!("{A} {B}")) };
                 assert_eq!(passing(&index, &o, &texts), vec![(2, true)], "positions={positions} mask={mask:06b}");
             }
         }
@@ -2088,10 +2096,9 @@ mod tests {
             let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
             let q = format!("{XA} {XB} {XC}");
             let ordered = SearchOptions {
-                query: q.clone(),
                 proximity: Some(ProximitySpec::Ordered { gaps: vec![0, 0] }),
                 cross_line: true,
-                ..Default::default()
+                ..crate::test_syntax::opts_plain(&q.clone())
             };
             let got = passing(&index, &ordered, &texts);
             assert_eq!(got, vec![(0, true), (2, true), (4, false)], "positions={positions}");
@@ -2108,17 +2115,16 @@ mod tests {
             assert_eq!(passing(&index, &off, &texts), vec![(4, false)]);
             // gaps across the break count words on both lines
             let gap = SearchOptions {
-                query: format!("{XA} {XC}"),
                 proximity: Some(ProximitySpec::Ordered { gaps: vec![1] }),
                 cross_line: true,
-                ..Default::default()
+                ..crate::test_syntax::opts_plain(&format!("{XA} {XC}"))
             };
             let got_gap = passing(&index, &gap, &texts);
             assert!(got_gap.contains(&(0, true)) && got_gap.contains(&(2, true)), "positions={positions}");
             let tight = SearchOptions { proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }), ..gap };
             assert!(!passing(&index, &tight, &texts).contains(&(0, true)));
             // words anywhere, exact from the bitmaps
-            let anywhere = SearchOptions { query: q.clone(), cross_line: true, ..Default::default() };
+            let anywhere = SearchOptions { cross_line: true, ..crate::test_syntax::opts_plain(&q.clone()) };
             let words = passing(&index, &anywhere, &texts);
             assert!(words.contains(&(0, true)) && words.contains(&(4, false)));
             assert!(!words.iter().any(|&(id, _)| id == 6 || id == 8), "no_cross / other book");
@@ -2151,27 +2157,26 @@ mod tests {
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
             let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
-            let whole = SearchOptions { query: format!("\"{XA} {XB}\""), ..Default::default() };
+            let whole = SearchOptions { ..crate::test_syntax::opts_plain(&format!("\"{XA} {XB}\"")) };
             let got_whole = passing(&index, &whole, &texts);
             assert_eq!(got_whole, vec![(0, false), (2, true), (5, false)], "positions={positions}");
             // the user's looser distance does not loosen the phrase
             let loose = SearchOptions { max_word_distance: Some(5), ..whole.clone() };
             assert_eq!(passing(&index, &loose, &texts), got_whole);
             // mixed: the phrase in the line, F anywhere in it
-            let mixed = SearchOptions { query: format!("\"{XA} {XB}\" {XF}"), ..Default::default() };
+            let mixed = SearchOptions { ..crate::test_syntax::opts_plain(&format!("\"{XA} {XB}\" {XF}")) };
             let got_mixed = passing(&index, &mixed, &texts);
             assert_eq!(got_mixed, vec![(5, false)], "positions={positions}");
             // without quotes the same words are plain words
-            let plain = SearchOptions { query: format!("{XA} {XB} {XF}"), ..Default::default() };
+            let plain = SearchOptions { ..crate::test_syntax::opts_plain(&format!("{XA} {XB} {XF}")) };
             assert_eq!(passing(&index, &plain, &texts), vec![(4, false), (5, false)]);
             // a phrase word is literal: a prefix option does not reach it
             let prefixed = SearchOptions { advanced_prefixes: true, ..whole.clone() };
             assert_eq!(passing(&index, &prefixed, &texts), got_whole);
             let unquoted = SearchOptions {
-                query: format!("{XA} {XB}"),
                 advanced_prefixes: true,
                 proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
-                ..Default::default()
+                ..crate::test_syntax::opts_plain(&format!("{XA} {XB}"))
             };
             assert!(passing(&index, &unquoted, &texts).contains(&(6, false)), "positions={positions}");
             by_flavour.push((got_whole, got_mixed));
@@ -2179,10 +2184,10 @@ mod tests {
         assert_eq!(by_flavour[0], by_flavour[1], "both flavours give the same hits");
         // the acronym's gershayim quotes nothing: the words stay plain
         let acronym = format!("{XA}\"{XB}");
-        let o = SearchOptions { query: format!("{acronym} {XC}"), ..Default::default() };
+        let o = SearchOptions { ..crate::test_syntax::opts_plain(&format!("{acronym} {XC}")) };
         let r = o.to_request(false).unwrap();
         assert!(r.required_phrases.is_empty() && r.proximity.is_none() && !r.cross_line);
-        let o = SearchOptions { query: format!("\"{XA} {XB}\" {XC}"), ..Default::default() };
+        let o = SearchOptions { ..crate::test_syntax::opts_plain(&format!("\"{XA} {XB}\" {XC}")) };
         let r = o.to_request(false).unwrap();
         assert_eq!(r.required_phrases.len(), 1);
         assert_eq!(r.groups.len(), 3);
@@ -2210,12 +2215,11 @@ mod tests {
         ];
         let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| line(i as u64, i as u64, 1, t)).collect();
         let forms = WordOptions { lexical_forms: vec![shalom.into()], ..Default::default() };
-        let fuzzy = SearchOptions {
-            query: format!("\"{torah}~1 {moshe}~1\" {rabbenu}~1"),
-            words: [(0, forms)].into_iter().collect(),
+        let mut fuzzy = SearchOptions {
             lexical_fuzzy: true,
-            ..Default::default()
+            ..crate::test_syntax::opts_plain(&format!("\"{torah}~1 {moshe}~1\" {rabbenu}~1"))
         };
+        crate::test_syntax::set_word(&mut fuzzy.terms[0], &forms);
         let r = fuzzy.to_request(false).unwrap();
         assert_eq!((r.required_phrases.len(), r.required_phrase_gaps.clone()), (1, vec![vec![1]]));
         // outside fuzzy mode: the literal phrase, no gaps sent
@@ -2289,23 +2293,21 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
             let phrase = SearchOptions {
-                query: format!("{XA} {XB} {XC}"),
                 proximity: Some(ProximitySpec::Ordered { gaps: vec![0, 0] }),
                 cross_line: true,
-                ..Default::default()
+                ..crate::test_syntax::opts_plain(&format!("{XA} {XB} {XC}"))
             };
             assert_eq!(passing(&index, &phrase, &texts), vec![(0, true), (2, true)], "positions={positions}");
             let gap = SearchOptions {
-                query: format!("{XA} {XC}"),
                 proximity: Some(ProximitySpec::Ordered { gaps: vec![1] }),
                 cross_line: true,
-                ..Default::default()
+                ..crate::test_syntax::opts_plain(&format!("{XA} {XC}"))
             };
             assert_eq!(passing(&index, &gap, &texts), vec![(0, true), (2, true)], "positions={positions}");
-            let anywhere = SearchOptions { query: format!("{XA} {Q}"), cross_line: true, ..Default::default() };
+            let anywhere = SearchOptions { cross_line: true, ..crate::test_syntax::opts_plain(&format!("{XA} {Q}")) };
             // line 0 holds q in-line (its own enumerator: in-line words are not edge-limited)
             assert_eq!(passing(&index, &anywhere, &texts), vec![(0, false), (6, true)], "positions={positions}");
-            let none = SearchOptions { query: format!("{Q} {XA}"), cross_line: true, ..Default::default() };
+            let none = SearchOptions { cross_line: true, ..crate::test_syntax::opts_plain(&format!("{Q} {XA}")) };
             assert!(!passing(&index, &none, &texts).iter().any(|&(id, _)| id == 8), "positions={positions}");
         }
     }
@@ -2317,10 +2319,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let index = build(dir.path(), IndexOptions::default(), &docs);
         let o = SearchOptions {
-            query: format!("{XA} {XB}"),
             proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
             cross_line: true,
-            ..Default::default()
+            ..crate::test_syntax::opts_plain(&format!("{XA} {XB}"))
         };
         // line 2 is in-line (its next line also continues: in-line wins)
         assert_eq!(passing(&index, &o, &texts), vec![(0, true), (2, false)]);
@@ -2362,7 +2363,7 @@ mod tests {
             .map(|(i, t)| xline(i as u64, 1 + (i / 13) as u64, t, i % 10 == 7))
             .collect();
         let requests: Vec<SearchOptions> = {
-            let base = |q: String| SearchOptions { query: q, cross_line: true, ..Default::default() };
+            let base = |q: String| SearchOptions { cross_line: true, ..crate::test_syntax::opts_plain(&q) };
             vec![
                 SearchOptions { proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }), ..base(format!("{XA} {XB}")) },
                 SearchOptions {
@@ -2376,9 +2377,10 @@ mod tests {
                 base(format!("{XA} {XB} {XC}")),
                 base(format!("{XA} {Q}")),
                 SearchOptions { word_match: Some(crate::options::WordMatchSpec::AtLeast { count: 2 }), ..base(format!("{XA} {XB} {XC}")) },
-                SearchOptions {
-                    exclude: Some(crate::options::ExcludeOptions { query: XF.into(), ..Default::default() }),
-                    ..base(format!("{XA} {XB}"))
+                {
+                    let mut o = base(format!("{XA} {XB}"));
+                    o.terms.extend(crate::test_syntax::negative(XF));
+                    o
                 },
                 SearchOptions { books: Some(vec![2]), ..base(format!("{XB} {XC}")) },
                 SearchOptions {
@@ -2439,11 +2441,10 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
             let o = |after: Option<u64>| SearchOptions {
-                query: format!("{XA} {XB}"),
                 proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
                 cross_line: true,
                 after_position: after,
-                ..Default::default()
+                ..crate::test_syntax::opts_plain(&format!("{XA} {XB}"))
             };
             assert_eq!(passing(&index, &o(None), &texts), vec![(0, true), (2, false)]);
             assert_eq!(passing(&index, &o(Some(0)), &texts), vec![(2, false)]);
@@ -2490,7 +2491,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
             let ids = |o: &SearchOptions| -> Vec<u64> { passing(&index, o, &texts).into_iter().map(|h| h.0).collect() };
-            let same = |q: String| SearchOptions { query: q, same_section: true, ..Default::default() };
+            let same = |q: String| SearchOptions { same_section: true, ..crate::test_syntax::opts_plain(&q) };
             assert_eq!(ids(&same(format!("{XA} {XB}"))), vec![0, 1, 4, 6, 7, 8], "positions={positions}");
             // the heading belongs to the section it opens, not to the one before
             assert_eq!(ids(&same(format!("{XF} {XA}"))), vec![0, 2, 3, 4]);
@@ -2499,9 +2500,8 @@ mod tests {
             assert_eq!(ids(&two), vec![0, 1, 4, 5, 6, 7, 8]);
             // negative scope: sections holding the negative word are dropped whole
             let neg = SearchOptions {
-                query: XA.to_string(),
-                exclude: Some(ExcludeOptions { query: XC.to_string(), same_section: true, ..Default::default() }),
-                ..Default::default()
+                exclude: Some(ExcludeOptions { same_section: true, ..Default::default() }),
+                ..crate::test_syntax::opts_neg(XA, XC)
             };
             assert_eq!(ids(&neg), vec![0, 8]);
             assert!(!index.search_options(&neg).unwrap().count_needs_text());
@@ -2606,17 +2606,15 @@ mod tests {
             let ids = |o: &SearchOptions| -> Vec<u64> { passing(&index, o, &texts).into_iter().map(|h| h.0).collect() };
             for (q, min) in [(vec![XA, XB], 2), (vec![XA, XC, XF], 3), (vec![XB, XC, XF], 2), (vec![XA, XB, XC, XF], 3)] {
                 let o = SearchOptions {
-                    query: q.join(" "),
                     same_section: true,
                     word_match: (min < q.len()).then_some(WordMatchSpec::AtLeast { count: min }),
-                    ..Default::default()
+                    ..crate::test_syntax::opts_plain(&q.join(" "))
                 };
                 assert_eq!(ids(&o), reference_same_section(&docs, &q, min, &[]), "query {q:?} min {min} positions={positions}");
             }
             let neg = SearchOptions {
-                query: XA.to_string(),
-                exclude: Some(ExcludeOptions { query: format!("{XB} {XC}"), same_section: true, ..Default::default() }),
-                ..Default::default()
+                exclude: Some(ExcludeOptions { same_section: true, ..Default::default() }),
+                ..crate::test_syntax::opts_neg(XA, &format!("{XB} {XC}"))
             };
             assert_eq!(ids(&neg), reference_same_section(&docs, &[XA], 1, &[XB, XC]), "negative positions={positions}");
         }
@@ -2632,10 +2630,9 @@ mod tests {
             let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
             let ids = |o: &SearchOptions| -> Vec<u64> { passing(&index, o, &texts).into_iter().map(|h| h.0).collect() };
             let ordered = |q: String, m: WordMatchSpec| SearchOptions {
-                query: q,
                 word_match: Some(m),
                 proximity: Some(ProximitySpec::Ordered { gaps: vec![0; 2] }),
-                ..Default::default()
+                ..crate::test_syntax::opts_plain(&q)
             };
             // most of 2 = 2 and at least 2 need both words, in any order
             assert_eq!(ids(&ordered(format!("{XA} {XB}"), WordMatchSpec::MostWords)), vec![0], "positions={positions}");
@@ -2691,7 +2688,7 @@ mod tests {
     #[test]
     fn otzaria_same_section_scope_matches_across_lines_under_one_heading() {
         with_otzaria_scope(|index, texts, positions| {
-            let same = |q: String| SearchOptions { query: q, same_section: true, ..Default::default() };
+            let same = |q: String| SearchOptions { same_section: true, ..crate::test_syntax::opts_plain(&q) };
             assert_eq!(scope_ids(index, &same(format!("{S_MITKAVEN} {S_MITASEK}")), texts), vec![2, 3, 6], "positions={positions}");
             // the two words sit in different sections: no hit
             assert_eq!(scope_ids(index, &same(format!("{S_BESHABAT} {S_NADON}")), texts), Vec::<u64>::new(), "positions={positions}");
@@ -2703,10 +2700,9 @@ mod tests {
     fn otzaria_same_section_negative_scope_excludes_whole_section() {
         with_otzaria_scope(|index, texts, positions| {
             let neg = |ex: String| SearchOptions {
-                query: S_MITKAVEN.to_string(),
                 same_section: true,
-                exclude: Some(ExcludeOptions { query: ex, same_section: true, ..Default::default() }),
-                ..Default::default()
+                exclude: Some(ExcludeOptions { same_section: true, ..Default::default() }),
+                ..crate::test_syntax::opts_neg(S_MITKAVEN, &ex)
             };
             // section A holds both negative words (on line 3, not a hit line): dropped whole
             assert_eq!(scope_ids(index, &neg(format!("{S_MITASEK} {S_BACHALAVIM}")), texts), vec![6], "positions={positions}");
@@ -2719,7 +2715,7 @@ mod tests {
     #[test]
     fn otzaria_same_section_scope_count_matches_search() {
         with_otzaria_scope(|index, texts, positions| {
-            let o = SearchOptions { query: format!("{S_MITKAVEN} {S_MITASEK}"), same_section: true, ..Default::default() };
+            let o = SearchOptions { same_section: true, ..crate::test_syntax::opts_plain(&format!("{S_MITKAVEN} {S_MITASEK}")) };
             let mut r = index.search_options(&o).unwrap();
             let hit_texts: Vec<&str> = r.hits.iter().map(|h| texts[h.line_id as usize].as_str()).collect();
             if r.count_needs_text() {
@@ -2737,7 +2733,7 @@ mod tests {
     fn otzaria_word_match_same_section_counts_distinct_words_per_section() {
         with_otzaria_scope(|index, texts, positions| {
             let q = format!("{S_MITKAVEN} {S_BACHALAVIM} {S_NADON}");
-            let mode = |m: WordMatchSpec| SearchOptions { query: q.clone(), same_section: true, word_match: Some(m), ..Default::default() };
+            let mode = |m: WordMatchSpec| SearchOptions { same_section: true, word_match: Some(m), ..crate::test_syntax::opts_plain(&q.clone()) };
             // most of 3 = 2: section A has two words, section B has two
             assert_eq!(scope_ids(index, &mode(WordMatchSpec::MostWords), texts), vec![2, 3, 5, 6], "positions={positions}");
             // all three: no section holds them all
@@ -2750,10 +2746,9 @@ mod tests {
     fn otzaria_any_word_in_section_scope_matches_lines_with_any_word() {
         with_otzaria_scope(|index, texts, positions| {
             let o = SearchOptions {
-                query: format!("{S_MITKAVEN} {S_BACHALAVIM}"),
                 same_section: true,
                 word_match: Some(WordMatchSpec::AnyWord),
-                ..Default::default()
+                ..crate::test_syntax::opts_plain(&format!("{S_MITKAVEN} {S_BACHALAVIM}"))
             };
             assert_eq!(scope_ids(index, &o, texts), vec![2, 3, 6], "positions={positions}");
         });

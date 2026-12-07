@@ -1629,24 +1629,17 @@ mod tests {
     /// without a quote.
     #[test]
     fn word_fuzzy_distance_range_and_quote_free_twin() {
-        let fuzzy = |q: &str, d: u8, ignore_quotes: bool| SearchOptions {
-            query: q.into(),
-            ignore_quotes,
-            words: BTreeMap::from([(0, WordOptions { fuzzy_distance: Some(d), ..Default::default() })]),
-            ..Default::default()
+        let fuzzy = |q: &str, d: u8, ignore_quotes: bool| {
+            let mut o = SearchOptions { ignore_quotes, ..crate::test_syntax::opts_plain(q) };
+            o.terms[0].options.fuzzy_distance = Some(d);
+            o
         };
         assert!(matches!(fuzzy("abcd", 3, false).to_request(false), Err(Error::Unsupported(_))));
         let r = fuzzy("abcd", 2, false).to_request(false).unwrap();
         assert!(matches!(&r.groups[0], GroupSpec::Fuzzy { distance: 2, .. }));
-        let negative = SearchOptions {
-            query: "abcd".into(),
-            exclude: Some(ExcludeOptions {
-                query: "efgh".into(),
-                words: BTreeMap::from([(0, WordOptions { fuzzy_distance: Some(3), ..Default::default() })]),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
+        let mut negative = crate::test_syntax::opts_plain("abcd");
+        negative.terms.extend(crate::test_syntax::negative("efgh"));
+        negative.terms[1].options.fuzzy_distance = Some(3);
         assert!(matches!(negative.to_request(false), Err(Error::Unsupported(_))));
         // distance 0: no quote, one group; a quote, the twin
         let r = fuzzy("abcd", 0, false).to_request(false).unwrap();
@@ -1668,7 +1661,7 @@ mod tests {
     fn ktiv_rules_ftslib_uses_ftslib_variants() {
         let word = "\u{05E9}\u{05DC}\u{05D5}\u{05DD}";
         let json = format!(
-            r#"{{"query":"*{word}*","ktiv_male_haser":true,"words":{{"0":{{"ktiv_rules":"ftslib"}}}}}}"#
+            r#"{{"terms":[{{"text":"*{word}*","wildcard":"*{word}*","ktiv_rules":"ftslib"}}],"ktiv_male_haser":true}}"#
         );
         let o: SearchOptions = serde_json::from_str(&json).unwrap();
         assert_eq!(o.ktiv_rules, KtivRulesSpec::Otzaria);
@@ -1698,7 +1691,7 @@ mod tests {
         // shin lamed vav final-mem: a haser variant exists (vav dropped)
         let word = "\u{05E9}\u{05DC}\u{05D5}\u{05DD}";
         let lower = |q: String, ktiv: bool| {
-            let o = SearchOptions { query: q, ktiv_male_haser: ktiv, ..Default::default() };
+            let o = SearchOptions { ktiv_male_haser: ktiv, ..crate::test_syntax::opts_plain(&q) };
             o.to_request(false).unwrap().groups
         };
         let g = lower(format!("*{word}*"), true);
@@ -1724,11 +1717,14 @@ mod tests {
     #[test]
     fn exclude_proximity_defaults_to_the_positive_rule() {
         let (a, b, c) = ("\u{05D0}\u{05D1}", "\u{05D2}\u{05D3}", "\u{05D4}\u{05D5}");
+        // the negative words: three, as terms; `three()` holds the rest
+        let neg3 = || crate::test_syntax::negative(&format!("{a} {b} {c}"));
+        let three = ExcludeOptions::default;
         let ex = |e: ExcludeOptions, p: Option<ProximitySpec>| {
-            let o = SearchOptions { query: format!("{a} {b}"), proximity: p, exclude: Some(e), ..Default::default() };
+            let mut o = SearchOptions { proximity: p, exclude: Some(e), ..crate::test_syntax::opts_plain(&format!("{a} {b}")) };
+            o.terms.extend(neg3());
             o.to_request(false).unwrap().exclude.unwrap().proximity
         };
-        let three = || ExcludeOptions { query: format!("{a} {b} {c}"), ..Default::default() };
         let ordered = |g: Vec<u32>| Some(ProximitySpec::Ordered { gaps: g });
         // one distance: every negative pair
         assert_eq!(ex(three(), ordered(vec![2])), ordered(vec![2, 2]));
@@ -1745,33 +1741,33 @@ mod tests {
         let dist = ExcludeOptions { max_word_distance: Some(4), ..three() };
         assert_eq!(ex(dist, ordered(vec![2])), None);
         // per-pair custom spacing is not inherited
-        let o = SearchOptions {
-            query: format!("{a} {b} {c}"),
+        let mut o = SearchOptions {
             proximity: ordered(vec![0, 3]),
             exclude: Some(three()),
-            ..Default::default()
+            ..crate::test_syntax::opts_plain(&format!("{a} {b} {c}"))
         };
+        o.terms.extend(neg3());
         assert_eq!(o.to_request(false).unwrap().exclude.unwrap().proximity, None);
         // FtsLib's distance / order fields are inherited as they are
-        let o = SearchOptions {
-            query: format!("{a} {b}"),
+        let mut o = SearchOptions {
             max_word_distance: Some(5),
             require_ordered: true,
             exclude: Some(three()),
-            ..Default::default()
+            ..crate::test_syntax::opts_plain(&format!("{a} {b}"))
         };
+        o.terms.extend(neg3());
         let e = o.to_request(false).unwrap().exclude.unwrap();
         assert_eq!((e.max_word_distance, e.require_ordered, e.proximity), (Some(5), true, None));
         // the base rule under a custom spacing (Otzaria's distance / any
         // order): the negative default, also for a one-word query
         let based = |query: String, p: Option<ProximitySpec>, any_order: bool| {
-            let o = SearchOptions {
-                query,
+            let mut o = SearchOptions {
                 proximity: p,
                 proximity_base: Some(ProximityBase { distance: 3, any_order }),
                 exclude: Some(three()),
-                ..Default::default()
+                ..crate::test_syntax::opts_plain(&query)
             };
+            o.terms.extend(neg3());
             o.to_request(false).unwrap().exclude.unwrap().proximity
         };
         assert_eq!(based(format!("{a} {b} {c}"), ordered(vec![0, 3]), false), ordered(vec![3, 3]));
@@ -1788,23 +1784,18 @@ mod tests {
 
     #[test]
     fn globals_overrides_and_alternatives() {
-        let mut words = BTreeMap::new();
-        words.insert(
-            1,
-            WordOptions {
-                grammar_prefixes: Some(false),
-                part_of_word: Some(true),
-                alternatives: vec!["ספר".into()],
-                ..Default::default()
-            },
-        );
-        let o = SearchOptions {
-            query: "משה תורה שלו* | אבג~".into(),
-            grammar_prefixes: true,
-            ignore_quotes: true,
-            words,
+        let word1 = WordOptions {
+            grammar_prefixes: Some(false),
+            part_of_word: Some(true),
+            alternatives: vec!["ספר".into()],
             ..Default::default()
         };
+        let mut o = SearchOptions {
+            grammar_prefixes: true,
+            ignore_quotes: true,
+            ..crate::test_syntax::opts_plain("משה תורה שלו* | אבג~")
+        };
+        o.terms[1].options = word1;
         let r = o.to_request(false).unwrap();
         assert_eq!(r.groups.len(), 3);
         let (w, opts) = word_of(&r.groups[0]);
@@ -1822,6 +1813,7 @@ mod tests {
         assert!(matches!(&alternatives[1], GroupSpec::Fuzzy { distance: 1, ignore_quotes: true, .. }));
     }
 
+    /// The transitional `query` path (appendix H): its JSON shape.
     #[test]
     fn json_shape() {
         let o: SearchOptions = serde_json::from_str(
@@ -1839,6 +1831,7 @@ mod tests {
         assert_eq!(r.context_words, DEFAULT_CONTEXT_WORDS);
     }
 
+    /// The transitional `query` path (appendix H): typed-word indexes.
     #[test]
     fn typed_word_index_reaches_every_sub_word() {
         // word 1 is typed as one word and split in two (maqaf); word 2 is
@@ -1863,6 +1856,7 @@ mod tests {
         );
     }
 
+    /// The transitional `query` path (appendix H): typed-word indexes.
     #[test]
     fn dropped_words_merge_their_gaps() {
         let prox = |q: &str, p: ProximitySpec| {
@@ -1937,6 +1931,7 @@ mod tests {
         assert_eq!(o.to_request(false).unwrap().exclude.unwrap().proximity, Some(ProximitySpec::Ordered { gaps: vec![1] }));
     }
 
+    /// The transitional `query` path (appendix H): its JSON shape.
     #[test]
     fn exclude_words_are_words_with_their_own_options() {
         // typed word 1 of the negative query is split by a maqaf: its
@@ -1975,7 +1970,7 @@ mod tests {
     #[test]
     fn word_match_counts_searched_slots() {
         let min = |q: &str, m: WordMatchSpec| {
-            SearchOptions { query: q.into(), word_match: Some(m), ..Default::default() }.to_request(false).unwrap().min_groups
+            SearchOptions { word_match: Some(m), ..crate::test_syntax::opts_plain(&q) }.to_request(false).unwrap().min_groups
         };
         // a no-letter word is not a slot: most of 3 slots = 2
         assert_eq!(min("משה , תורה ספר", WordMatchSpec::MostWords), Some(2));
@@ -1985,7 +1980,7 @@ mod tests {
         assert_eq!(min("משה , תורה ספר", WordMatchSpec::AtLeast { count: 0 }), Some(1));
         // a one-letter word is a slot: most of 4 slots = 3
         assert_eq!(min("משה ו תורה ספר", WordMatchSpec::MostWords), Some(3));
-        let j: SearchOptions = serde_json::from_str(r#"{"query":"א ב","word_match":{"mode":"at_least","count":2}}"#).unwrap();
+        let j: SearchOptions = serde_json::from_str(r#"{"terms":[{"text":"א"},{"text":"ב"}],"word_match":{"mode":"at_least","count":2}}"#).unwrap();
         assert_eq!(j.word_match, Some(WordMatchSpec::AtLeast { count: 2 }));
     }
 }

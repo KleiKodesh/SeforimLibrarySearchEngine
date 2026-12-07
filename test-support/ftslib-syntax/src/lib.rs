@@ -24,7 +24,11 @@
 
 use hebrew_fts::query_parser::MAX_FUZZY_DISTANCE;
 use hebrew_fts::{quoted_phrases, tokenize_query, QueryTerm, QueryToken, UserRegexError};
-use seforim_engine::{FtsLibGrammar, WordForm, WordSpec};
+use seforim_engine::{FtsLibGrammar, SearchOptions, WordForm, WordOptions, WordSpec};
+
+/// The word type, named for the engine's unit tests (they link another copy
+/// of the engine and take the words over as JSON).
+pub type WordSpecOf = WordSpec;
 
 /// How `*` at a word's edges is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,10 +58,64 @@ pub fn terms_with_flags(q: &str) -> Vec<WordSpec> {
     parse(q, StarMode::Flags).expect("FtsLib syntax").terms
 }
 
+/// A search on the words of `q` (FtsLib's syntax, stars as FtsLib's
+/// wildcard; a wrapped `/re/` gives regex words or a line regex): set the
+/// other options with `SearchOptions { .., ..opts(q) }`.
+pub fn opts(q: &str) -> SearchOptions {
+    let p = parse(q, StarMode::Wildcard).expect("FtsLib syntax");
+    SearchOptions { terms: p.terms, line_regex: p.line_regex, ..Default::default() }
+}
+
+/// [`opts`] reading a wrapped `/re/` as plain text (the `query` path
+/// without `user_regex`).
+pub fn opts_plain(q: &str) -> SearchOptions {
+    let p = parse_with(q, StarMode::Wildcard, false).expect("FtsLib syntax");
+    SearchOptions { terms: p.terms, ..Default::default() }
+}
+
+/// The words of `q` as negative words (`exclude`), for a search's `terms`
+/// (the flag form of `ExcludeOptions::query`).
+pub fn negative(q: &str) -> Vec<WordSpec> {
+    let mut t = parse_with(q, StarMode::Wildcard, false).expect("FtsLib syntax").terms;
+    for w in &mut t {
+        w.options.exclude = Some(true);
+        w.options.phrase = None;
+    }
+    t
+}
+
+/// [`opts_plain`] on `q` plus the words of `neg` as negative words (the
+/// flag form of `query: q` with `exclude.query: neg`).
+pub fn opts_neg(q: &str, neg: &str) -> SearchOptions {
+    let mut o = opts_plain(q);
+    o.terms.extend(negative(neg));
+    o
+}
+
+/// Sets on `word` the fields `over` sets (a Some, a non-empty list): the
+/// flag form of a per-word override by index, kept on top of the flags the
+/// syntax gave (`word~1` stays fuzzy under an override of its alternatives).
+pub fn set_word(word: &mut WordSpec, over: &WordOptions) {
+    let mut base = serde_json::to_value(&word.options).unwrap();
+    let serde_json::Value::Object(over) = serde_json::to_value(over).unwrap() else { unreachable!() };
+    for (k, v) in over {
+        let unset = v.is_null() || v.as_array().is_some_and(|a| a.is_empty());
+        if !unset {
+            base[k] = v;
+        }
+    }
+    word.options = serde_json::from_value(base).unwrap();
+}
+
 /// Parses `q`.
 pub fn parse(q: &str, stars: StarMode) -> Result<Parsed, String> {
+    parse_with(q, stars, true)
+}
+
+/// Parses `q`; `regex` off reads a wrapped `/re/` as plain text.
+pub fn parse_with(q: &str, stars: StarMode, regex: bool) -> Result<Parsed, String> {
     let q = hebrew_fts::word_rule::keep_second_of_paired_readings(q).into_owned();
-    if hebrew_fts::user_regex::is_wrapped(&q) {
+    if regex && hebrew_fts::user_regex::is_wrapped(&q) {
         match hebrew_fts::user_regex::parse(&q) {
             Ok(_) => {
                 // one regex word per whitespace part of the pattern
@@ -236,5 +294,24 @@ mod tests {
         assert_eq!(t.iter().map(|w| w.options.phrase).collect::<Vec<_>>(), [Some(0), Some(0), None, Some(1), Some(1)]);
         let p = parse("/ab.c/", StarMode::Wildcard).unwrap();
         assert_eq!(p.terms[0].options.regex.as_deref(), Some("ab.c"));
+    }
+
+    #[test]
+    fn helpers() {
+        let o = opts("a* b");
+        assert_eq!(o.terms.len(), 2);
+        assert!(o.query.is_empty() && o.line_regex.is_none());
+        assert_eq!(opts("/ab.c/").terms[0].options.regex.as_deref(), Some("ab.c"));
+        assert!(opts("/a b$/").line_regex.is_some());
+        let p = opts_plain("/ab/");
+        assert!(p.terms.iter().all(|w| w.options.regex.is_none()));
+        let n = negative("a \"b c\"");
+        assert_eq!(n.len(), 3);
+        assert!(n.iter().all(|w| w.options.exclude == Some(true) && w.options.phrase.is_none()));
+        let mut w = terms("ab~1").remove(0);
+        set_word(&mut w, &WordOptions { alternatives: vec!["cd".into()], grammar_prefixes: Some(false), ..Default::default() });
+        assert_eq!(w.options.fuzzy_distance, Some(1));
+        assert_eq!(w.options.grammar_prefixes, Some(false));
+        assert_eq!(w.options.alternatives.len(), 1);
     }
 }

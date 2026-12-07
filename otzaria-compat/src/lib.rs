@@ -12,6 +12,8 @@
 pub(crate) use seforim_engine as engine;
 
 pub mod chunk_columns;
+/// Stage 5: Otzaria's hybrid session (fusion, retrieval modes, lexical fallback).
+pub mod hybrid;
 /// Stage 4: semantic search over Otzaria's vector set.
 pub mod semantic;
 pub(crate) mod semantic_moves;

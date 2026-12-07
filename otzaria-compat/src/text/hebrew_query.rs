@@ -658,7 +658,9 @@ pub fn split_query_words(query: &str) -> Vec<String> {
     let cleaned = sanitize_query(query);
     let mut words = Vec::new();
     let mut pos = 0;
-    while let Some((start, end)) = crate::text::hebrew_tokenizer::next_token_boundaries(&cleaned, pos) {
+    while let Some((start, end)) =
+        crate::text::hebrew_tokenizer::next_token_boundaries(&cleaned, pos)
+    {
         let mut word = String::with_capacity(end - start);
         for c in cleaned[start..end].chars() {
             if c == '\'' && word.ends_with('\'') {
@@ -3488,4 +3490,3 @@ fn plain_max_expansions(
 }
 
 // ── Tests ──────────────────────────────────────────────────────────────────
-

@@ -96,9 +96,9 @@ const FUZZY_BOOST_LEXICAL: Score = 30.0;
 /// Otzaria's `FUZZY_BOOST_FUZZY`: an edit-distance match.
 const FUZZY_BOOST_FUZZY: Score = 1.0;
 /// Otzaria's `FUZZY_BOOST_PHRASE`: the typed words adjacent.
-pub(crate) const FUZZY_BOOST_PHRASE: Score = 2000.0;
+pub const FUZZY_BOOST_PHRASE: Score = 2000.0;
 /// Otzaria's `LEXICAL_FUZZY_PHRASE_SLOP`.
-pub(crate) const FUZZY_PHRASE_SLOP: u32 = 1;
+pub const FUZZY_PHRASE_SLOP: u32 = 1;
 
 /// Sorts `hits` (any order) by catalog position, or by `generations`
 /// (`(book_id, generation_order)`; a later pair for the same book wins)
@@ -778,7 +778,7 @@ pub(crate) fn scores(
 /// the same [`PhraseScorer`] run on the line's own word positions (the
 /// scanner's, as the index has them). For fuzzy mode's adjacency boost on
 /// an index without positions.
-pub(crate) fn text_holds_phrase(text: &str, words: &[Vec<String>], slop: u32, marked_terms: bool) -> bool {
+pub fn text_holds_phrase(text: &str, words: &[Vec<String>], slop: u32, marked_terms: bool) -> bool {
     if words.is_empty() {
         return false;
     }
@@ -1285,45 +1285,119 @@ impl Bm25StatisticsProvider for GroupStatistics<'_> {
     }
 }
 
-/// What hybrid fusion reads the index through ([`hybrid_lexical_window`]): the
-/// index's shared reader, not a snapshot, so a live result pins no segment
-/// (issue #40, `release_memory`); fusion takes the current snapshot and finds
-/// the hits there by line id.
-#[derive(Clone)]
-pub(crate) struct HybridSource {
-    pub reader: crate::index::SharedReader,
-    /// The user index searched with the library (issue #44): its lines are
-    /// scored over the union, as the search read them.
-    pub user: Vec<crate::index::SharedReader>,
-    pub field: Field,
-    /// The index's field handles (the user indexes share the schema).
-    pub fields: crate::index::LineFields,
-    pub marked_terms: bool,
-    pub positions: bool,
+/// A BM25 top window over per-word spelling sets ([`Bm25Source::window`]):
+/// each word is a list of forms (the typed word first, then any alternative
+/// spellings the caller adds); every form expands to the terms of its
+/// spellings (`quote_expansion` spellings, or under `match_nikud` /
+/// `match_teamim` its vocalized walk's terms on an index that keeps marks,
+/// only the lines carrying a mark matching).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpellingPhrase {
+    pub words: Vec<Vec<String>>,
+    pub match_nikud: bool,
+    pub match_teamim: bool,
 }
 
-impl HybridSource {
-    /// The snapshot the lexical side reads: the index's, or the union with
-    /// every user index searched with it.
-    pub(crate) fn searcher(&self) -> Result<tantivy::Searcher> {
+/// What the BM25 window reads the index through: the index's shared reader,
+/// not a snapshot, so a holder pins no segment (issue #40, `release_memory`);
+/// each call takes the current snapshot. Opaque: the scoring internals stay
+/// private. The user indexes attached at [`crate::LineIndex::bm25_source`]
+/// are scored over the union, as the search reads them (issue #44).
+#[derive(Clone)]
+pub struct Bm25Source {
+    reader: crate::index::SharedReader,
+    user: Vec<crate::index::SharedReader>,
+    field: Field,
+    fields: crate::index::LineFields,
+    marked_terms: bool,
+    positions: bool,
+    /// The `marked` line flag (vocalized windows), when the index serves them.
+    marked: Option<Field>,
+}
+
+impl Bm25Source {
+    /// The snapshot read: the index's, or the union with every user index.
+    fn searcher(&self) -> Result<tantivy::Searcher> {
         if self.user.is_empty() {
             return Ok(self.reader.searcher());
         }
         let all: Vec<_> = std::iter::once(&self.reader).chain(&self.user).map(|r| r.searcher()).collect();
         Ok(tantivy::Searcher::union(&all)?)
     }
+
+    /// The index keeps marks in its terms (`keep_marks`).
+    pub fn marked_terms(&self) -> bool {
+        self.marked_terms
+    }
+
+    /// The index keeps positions.
+    pub fn positions(&self) -> bool {
+        self.positions
+    }
+
+    /// The best `window` lines for `phrase` by BM25 (ties in doc order) and
+    /// the count of every matching line; `groups`: only lines whose group key
+    /// (the book id role) is one of these. See [`bm25_window`].
+    pub fn window(
+        &self,
+        phrase: &SpellingPhrase,
+        groups: Option<&[u64]>,
+        window: usize,
+        texts: &HashMap<u64, String>,
+    ) -> Result<std::result::Result<(Vec<Candidate>, u64), NeedTexts>> {
+        let vocalized = if phrase.match_nikud || phrase.match_teamim {
+            let marked = self.marked.ok_or_else(|| {
+                crate::Error::Unsupported("nikud / te'amim matching (match_nikud, match_teamim) needs an index built with keep_marks".into())
+            })?;
+            Some(Vocalized { match_nikud: phrase.match_nikud, match_teamim: phrase.match_teamim, marked })
+        } else {
+            None
+        };
+        bm25_window(self, &phrase.words, groups, window, texts, vocalized)
+    }
+
+    /// The scope key (`section_id` role) of each of `lines`, found by line
+    /// id; a line not in the index is left out.
+    pub fn sections_of(&self, lines: &[u64]) -> Result<HashMap<u64, u64>> {
+        let searcher = self.searcher()?;
+        let Some(field) = self.fields.section_id else {
+            if searcher.segment_readers().is_empty() {
+                return Ok(HashMap::new());
+            }
+            return Err(tantivy::TantivyError::SchemaError("the index has no such fast field".into()).into());
+        };
+        let values = crate::index::column_values_in(&searcher, self.fields.line_id, field, lines)?;
+        Ok(lines.iter().zip(values).filter_map(|(&id, v)| Some((id, v?.first().copied().unwrap_or(0)))).collect())
+    }
 }
 
 impl crate::LineIndex {
-    pub(crate) fn hybrid_source(&self, user: &[std::sync::Arc<crate::LineIndex>]) -> HybridSource {
-        HybridSource {
+    /// The handle a BM25 window reads through ([`Bm25Source`]), over this
+    /// index and the user indexes attached now. `vocalized`: the caller will
+    /// ask for `match_nikud` / `match_teamim` windows (errors here when the
+    /// index cannot serve them).
+    pub fn bm25_source(&self, vocalized: bool) -> Result<Bm25Source> {
+        let marked = if vocalized { Some(self.marked_field()?) } else { self.marked_field().ok() };
+        Ok(Bm25Source {
             reader: self.reader.clone(),
-            user: user.iter().map(|u| u.reader.clone()).collect(),
+            user: self.user_indexes().iter().map(|u| u.reader.clone()).collect(),
             field: self.fields.text,
             fields: self.fields,
             marked_terms: self.options.keep_marks,
             positions: self.options.positions,
-        }
+            marked,
+        })
+    }
+
+    /// One BM25 top window ([`Bm25Source::window`]) over the current snapshot.
+    pub fn bm25_window(
+        &self,
+        phrase: &SpellingPhrase,
+        groups: Option<&[u64]>,
+        window: usize,
+        texts: &HashMap<u64, String>,
+    ) -> Result<std::result::Result<(Vec<Candidate>, u64), NeedTexts>> {
+        self.bm25_source(phrase.match_nikud || phrase.match_teamim)?.window(phrase, groups, window, texts)
     }
 }
 
@@ -1332,79 +1406,19 @@ impl crate::LineIndex {
 const MAX_SPELLING_PHRASES: usize = 16;
 
 // ---------------------------------------------------------------------------
-// Otzaria's hybrid lexical side (issue #18): its smart exact query, top window
+// The BM25 top window (issue #18: Otzaria's smart exact query)
 
-/// Otzaria's `smart_query::alternative` (the app's `holyNameForPlaceholderWord`):
-/// a placeholder spelling of the divine name, a whole word with up to two
-/// prefix letters (vav, bet, kaf, lamed, mem, shin, he, each with its marks),
-/// gives the full name with the word's marks kept. Port of its regex
-/// `^((?:[prefix]\p{Mn}*){0,2})yod(\p{Mn}*)([qof dalet])(\p{Mn}*)vav(\p{Mn}*)([qof dalet])(\p{Mn}*)$`
-/// with the two placeholder letters equal.
-pub(crate) fn placeholder_alternative(word: &str) -> Option<String> {
-    use unicode_general_category::{get_general_category, GeneralCategory};
-    let mn = |c: char| get_general_category(c) == GeneralCategory::NonspacingMark;
-    let chars: Vec<char> = word.chars().collect();
-    let marks = |mut i: usize| -> usize {
-        while i < chars.len() && mn(chars[i]) {
-            i += 1;
-        }
-        i
-    };
-    const PREFIX: [char; 7] = ['\u{05D5}', '\u{05D1}', '\u{05DB}', '\u{05DC}', '\u{05DE}', '\u{05E9}', '\u{05D4}'];
-    const PLACEHOLDER: [char; 2] = ['\u{05E7}', '\u{05D3}'];
-    // the rest after `start`: yod marks X marks vav marks X marks end
-    let tail = |start: usize| -> Option<String> {
-        let mut i = start;
-        if chars.get(i) != Some(&'\u{05D9}') {
-            return None;
-        }
-        let m1 = (i + 1, marks(i + 1));
-        i = m1.1;
-        let x = *chars.get(i).filter(|c| PLACEHOLDER.contains(c))?;
-        let m2 = (i + 1, marks(i + 1));
-        i = m2.1;
-        if chars.get(i) != Some(&'\u{05D5}') {
-            return None;
-        }
-        let m3 = (i + 1, marks(i + 1));
-        i = m3.1;
-        if chars.get(i) != Some(&x) {
-            return None;
-        }
-        let m4 = (i + 1, marks(i + 1));
-        if m4.1 != chars.len() {
-            return None;
-        }
-        let s = |r: (usize, usize)| chars[r.0..r.1].iter().collect::<String>();
-        let prefix: String = chars[..start].iter().collect();
-        Some(format!("{prefix}\u{05D9}{}\u{05D4}{}\u{05D5}{}\u{05D4}{}", s(m1), s(m2), s(m3), s(m4)))
-    };
-    // the prefix group: 0, 1 or 2 letters with marks (greedy, then shorter)
-    let mut ends = vec![0usize];
-    let mut i = 0;
-    for _ in 0..2 {
-        match chars.get(i) {
-            Some(c) if PREFIX.contains(c) => {
-                i = marks(i + 1);
-                ends.push(i);
-            }
-            _ => break,
-        }
-    }
-    ends.into_iter().rev().find_map(tail)
-}
-
-/// Otzaria's `VocalizedFlags` for the hybrid lexical side (match_nikud /
+/// Otzaria's `VocalizedFlags` for the BM25 window (match_nikud /
 /// match_taamim on an index that keeps marks): each word's spellings are
 /// the terms its vocalized walk matches (typed marks required on their
 /// letters, every other mark free: Otzaria's `vocalized_token_pattern`),
 /// and only the lines carrying a mark can match (its `textVocalized` field).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Vocalized {
-    pub match_nikud: bool,
-    pub match_teamim: bool,
+struct Vocalized {
+    match_nikud: bool,
+    match_teamim: bool,
     /// The `marked` line flag field.
-    pub marked: Field,
+    marked: Field,
 }
 
 /// The terms of a word under vocalized matching ([`Vocalized`]), the
@@ -1441,9 +1455,9 @@ fn vocalized_spellings(searcher: &Searcher, field: Field, word: &str, v: Vocaliz
     Ok(out)
 }
 
-/// One lexical candidate of Otzaria's hybrid search.
+/// One line of a BM25 window.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct LexicalCandidate {
+pub struct Candidate {
     pub line_id: u64,
     pub book_id: u64,
     pub position: u64,
@@ -1451,23 +1465,23 @@ pub(crate) struct LexicalCandidate {
     pub bm25: Score,
 }
 
-/// What [`hybrid_lexical_window`] needs from the host on an index without
+/// What a BM25 window needs from the host on an index without
 /// positions: the texts of these lines (a phrase of several words is scored
 /// from the line text there, the user's decision).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NeedTexts(pub Vec<u64>);
+pub struct NeedTexts(pub Vec<u64>);
 
-/// Otzaria's hybrid lexical side (`semantic_exact_lexical_candidates`,
+/// A BM25 top window over per-word spelling sets (ported from Otzaria's hybrid
+/// lexical side, `semantic_exact_lexical_candidates`,
 /// api/search_engine.rs, otzaria_search_engine 5babbce): its smart exact query
 /// (`build_smart_exact_query`, `cross_line = false`) collected with
 /// `TopDocs::with_limit(window).order_by_score()` over the whole index (the
 /// book filter for its facets), so the best `window` lines by BM25 (ties in
 /// doc order) and the count of every line the query matches.
 ///
-/// The query: each word of the query (the index tokenizer's words) as its
-/// spellings (`quote_expansion::spelling_terms` of the word and, when it is a
-/// placeholder spelling of the divine name, of its full spelling
-/// ([`placeholder_alternative`]); a quoted word verbatim):
+/// The query: each word as the union of its forms' spellings
+/// (`quote_expansion::spelling_terms` of each form the caller gives, e.g.
+/// otzaria-compat adds a divine-name placeholder's full spelling):
 /// - one word: one term over its spellings (`SpellingsTermQuery`, doc
 ///   frequencies summed, `IndexRecordOption::Basic`: term frequency 1);
 /// - several words: the exact phrase (slop 0) over each word's spellings, up
@@ -1479,37 +1493,31 @@ pub(crate) struct NeedTexts(pub Vec<u64>);
 /// On an index without positions a phrase is counted from the line texts
 /// (the scanner's word positions, as the index has them): the lines holding
 /// every word are returned in [`NeedTexts`] first, then scored from `texts`.
-pub(crate) fn hybrid_lexical_window(
-    source: &HybridSource,
-    book_field: Field,
-    position_field: Field,
-    query: &str,
+fn bm25_window(
+    source: &Bm25Source,
+    forms: &[Vec<String>],
     books: Option<&[u64]>,
     window: usize,
     texts: &HashMap<u64, String>,
     vocalized: Option<Vocalized>,
-) -> Result<std::result::Result<(Vec<LexicalCandidate>, u64), NeedTexts>> {
+) -> Result<std::result::Result<(Vec<Candidate>, u64), NeedTexts>> {
     let searcher = &source.searcher()?;
     let (field, marked_terms, positions) = (source.field, source.marked_terms, source.positions);
-    let mut words: Vec<String> = Vec::new();
-    hebrew_fts::scanner::scan_with(query, vocalized.is_some(), |w, span| {
-        if span.term_bytes < hebrew_fts::chars::MAX_TERM_BYTES && !w.is_empty() {
-            words.push(w.to_string());
-        }
-    });
-    if words.is_empty() || window == 0 {
+    let forms: Vec<&Vec<String>> = forms.iter().filter(|f| f.first().is_some_and(|w| !w.is_empty())).collect();
+    if forms.is_empty() || window == 0 {
         return Ok(Ok((Vec::new(), 0)));
     }
+    let words = &forms;
     // each word's spellings: the typed word's, then its alternative's (spelling_terms)
     let mut spellings_of: Vec<Vec<String>> = Vec::with_capacity(words.len());
     let spell = |w: &str| match vocalized {
         Some(v) => vocalized_spellings(searcher, field, w, v),
         None => spellings(searcher, field, w, marked_terms),
     };
-    for w in &words {
-        let mut s = spell(w)?;
-        if let Some(alt) = placeholder_alternative(w) {
-            for t in spell(&alt)? {
+    for word in words {
+        let mut s: Vec<String> = Vec::new();
+        for form in word.iter() {
+            for t in spell(form)? {
                 if !s.contains(&t) {
                     s.push(t);
                 }
@@ -1559,8 +1567,8 @@ pub(crate) fn hybrid_lexical_window(
         let alive = segment.alive_bitset();
         let fast = segment.fast_fields();
         let line_ids = crate::index::fast_u64(segment, source.fields.line_id)?;
-        let book_ids = fast.u64(searcher.schema().get_field_name(book_field))?;
-        let places = fast.u64(searcher.schema().get_field_name(position_field))?;
+        let book_ids = fast.u64(searcher.schema().get_field_name(source.fields.book_id))?;
+        let places = fast.u64(searcher.schema().get_field_name(source.fields.position))?;
         let sections = crate::index::fast_u64_opt(segment, source.fields.section_id)?;
         let inverted = segment.inverted_index(field)?;
         let fieldnorms = segment.get_fieldnorms_reader(field)?;
@@ -1688,24 +1696,10 @@ pub(crate) fn hybrid_lexical_window(
     all.truncate(window);
     Ok(Ok((
         all.into_iter()
-            .map(|(bm25, _, _, line_id, book_id, position, section_id)| LexicalCandidate { line_id, book_id, position, section_id, bm25 })
+            .map(|(bm25, _, _, line_id, book_id, position, section_id)| Candidate { line_id, book_id, position, section_id, bm25 })
             .collect(),
         total,
     )))
-}
-
-/// The section of each of `lines` (the `section_id` fast field, found by
-/// line id; a line not in the index is left out).
-pub(crate) fn sections_of(source: &HybridSource, lines: &[u64]) -> Result<HashMap<u64, u64>> {
-    let searcher = source.searcher()?;
-    let Some(field) = source.fields.section_id else {
-        if searcher.segment_readers().is_empty() {
-            return Ok(HashMap::new());
-        }
-        return Err(tantivy::TantivyError::SchemaError("the index has no such fast field".into()).into());
-    };
-    let values = crate::index::column_values_in(&searcher, source.fields.line_id, field, lines)?;
-    Ok(lines.iter().zip(values).filter_map(|(&id, v)| Some((id, v?.first().copied().unwrap_or(0)))).collect())
 }
 
 /// Per phrase (its slots: the allowed terms of each word), how many times it

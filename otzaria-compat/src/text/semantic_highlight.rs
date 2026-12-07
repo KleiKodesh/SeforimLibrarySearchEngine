@@ -65,7 +65,9 @@ fn raw_parts(text: &str) -> Vec<Range<usize>> {
             '(' => Some(at),
             ')' | '\u{2013}' | '\u{2014}' => Some(at + c.len_utf8()),
             // A hyphen inside a word joins it; only a free-standing one separates.
-            '-' if previous.is_none_or(char::is_whitespace) || next.is_none_or(char::is_whitespace) => {
+            '-' if previous.is_none_or(char::is_whitespace)
+                || next.is_none_or(char::is_whitespace) =>
+            {
                 Some(at + c.len_utf8())
             }
             c if ENDS_AFTER.contains(&c) => Some(at + c.len_utf8()),
@@ -136,7 +138,12 @@ pub fn clauses_in_parts(text: &str) -> Vec<(Range<usize>, Range<usize>)> {
 
 /// `span` widened, inside `part`, through the nearest [`EDGE_WORDS`] words on each side up to
 /// the farthest that `is_query_word` accepts.
-fn widen_to_query_words(text: &str, span: Range<usize>, part: Range<usize>, is_query_word: impl Fn(&str) -> bool) -> Range<usize> {
+fn widen_to_query_words(
+    text: &str,
+    span: Range<usize>,
+    part: Range<usize>,
+    is_query_word: impl Fn(&str) -> bool,
+) -> Range<usize> {
     let after = words(text, span.end..part.end.max(span.end));
     let end = after
         .iter()
@@ -160,10 +167,17 @@ fn preselect(clause_tokens: &[Vec<String>], wanted: &HashSet<String>, cap: usize
         return Vec::new();
     }
     let overlap = |tokens: &Vec<String>| tokens.iter().filter(|t| wanted.contains(*t)).count();
-    let mut rest: Vec<(usize, usize)> =
-        clause_tokens.iter().enumerate().skip(1).map(|(index, tokens)| (index, overlap(tokens))).collect();
+    let mut rest: Vec<(usize, usize)> = clause_tokens
+        .iter()
+        .enumerate()
+        .skip(1)
+        .map(|(index, tokens)| (index, overlap(tokens)))
+        .collect();
     rest.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let mut chosen: Vec<usize> = std::iter::once(0).chain(rest.into_iter().map(|(index, _)| index)).take(cap).collect();
+    let mut chosen: Vec<usize> = std::iter::once(0)
+        .chain(rest.into_iter().map(|(index, _)| index))
+        .take(cap)
+        .collect();
     chosen.sort_unstable();
     chosen
 }
@@ -222,7 +236,9 @@ fn crop_around_first_occurrence<'a>(
             .map_or(occ_start, |(offset, c)| start + offset + c.len_utf8());
     }
     if end < text.len() && !text[end..].starts_with(char::is_whitespace) {
-        end = text[occ_end..end].rfind(char::is_whitespace).map_or(occ_end, |offset| occ_end + offset);
+        end = text[occ_end..end]
+            .rfind(char::is_whitespace)
+            .map_or(occ_end, |offset| occ_end + offset);
     }
     let cropped = ranges
         .chunks_exact(word_count)
@@ -250,8 +266,13 @@ fn encode_minimal(s: &str) -> String {
 }
 
 /// `marked_snippet_at`: the source window and its html, the span in `<mark>`.
-fn marked_snippet_at(text: &str, span: Range<usize>, budget: usize) -> Option<(Range<usize>, String)> {
-    let (window, ranges) = crop_around_first_occurrence(text, &[(span.start, span.end)], 1, budget)?;
+fn marked_snippet_at(
+    text: &str,
+    span: Range<usize>,
+    budget: usize,
+) -> Option<(Range<usize>, String)> {
+    let (window, ranges) =
+        crop_around_first_occurrence(text, &[(span.start, span.end)], 1, budget)?;
     let &(start, end) = ranges.first()?;
     let offset = window.as_ptr() as usize - text.as_ptr() as usize;
     let mut html = String::with_capacity(window.len() + 32);
@@ -284,7 +305,10 @@ fn quoteless_variant(token: &str) -> Option<String> {
 
 /// The query's index tokens and their smart-query alternatives (`PassageQuery::tokens`).
 fn query_tokens(query: &str) -> HashSet<String> {
-    smart_query::display_tokens(query).iter().flat_map(|token| smart_query::alternatives(token)).collect()
+    smart_query::display_tokens(query)
+        .iter()
+        .flat_map(|token| smart_query::alternatives(token))
+        .collect()
 }
 
 /// One line's plan: which clauses the host embeds.
@@ -318,16 +342,25 @@ pub struct PassagePlan {
 pub fn passage_plan(query: &str, texts: &[&str], forms: &[String]) -> PassagePlan {
     let mut words: Option<HashSet<String>> = None;
     let mut left = MAX_CLAUSES_PER_CALL;
-    let mut plan = PassagePlan { query_text: smart_query::canonical(query).into_owned(), ..Default::default() };
+    let mut plan = PassagePlan {
+        query_text: smart_query::canonical(query).into_owned(),
+        ..Default::default()
+    };
     for text in texts {
-        let clauses: Vec<Range<usize>> = clauses_in_parts(text).into_iter().map(|(clause, _)| clause).collect();
+        let clauses: Vec<Range<usize>> = clauses_in_parts(text)
+            .into_iter()
+            .map(|(clause, _)| clause)
+            .collect();
         if clauses.is_empty() {
             plan.lines.push(PassageLinePlan::default());
             continue;
         }
         let cap = MAX_CLAUSES_PER_LINE.min(left);
         if cap < 2 {
-            plan.lines.push(PassageLinePlan { out_of_budget: true, ..Default::default() });
+            plan.lines.push(PassageLinePlan {
+                out_of_budget: true,
+                ..Default::default()
+            });
             continue;
         }
         let chosen: Vec<usize> = if clauses.len() <= cap {
@@ -335,7 +368,10 @@ pub fn passage_plan(query: &str, texts: &[&str], forms: &[String]) -> PassagePla
         } else {
             let wanted = words.get_or_insert_with(|| {
                 let mut set = HashSet::new();
-                for token in smart_query::display_tokens(query).iter().flat_map(|token| smart_query::alternatives(token)) {
+                for token in smart_query::display_tokens(query)
+                    .iter()
+                    .flat_map(|token| smart_query::alternatives(token))
+                {
                     if let Some(clean) = quoteless_variant(&token) {
                         set.insert(clean);
                     }
@@ -344,13 +380,19 @@ pub fn passage_plan(query: &str, texts: &[&str], forms: &[String]) -> PassagePla
                 set.extend(forms.iter().cloned());
                 set
             });
-            let tokens: Vec<Vec<String>> = clauses.iter().map(|clause| smart_query::display_tokens(&text[clause.clone()])).collect();
+            let tokens: Vec<Vec<String>> = clauses
+                .iter()
+                .map(|clause| smart_query::display_tokens(&text[clause.clone()]))
+                .collect();
             preselect(&tokens, wanted, cap)
         };
         left -= chosen.len();
         plan.needs_query_vector = true;
         plan.lines.push(PassageLinePlan {
-            clauses: chosen.iter().map(|&i| text[clauses[i].clone()].to_string()).collect(),
+            clauses: chosen
+                .iter()
+                .map(|&i| text[clauses[i].clone()].to_string())
+                .collect(),
             chosen,
             out_of_budget: false,
         });
@@ -370,7 +412,14 @@ pub struct PassageHighlight {
 /// widened to query words within three words of its edge, cut to `budget` bytes around it.
 /// `chosen` and `vectors` (one per chosen clause, in order) come from [`passage_plan`] and the
 /// host's model. An empty result for a line with nothing to mark.
-pub fn passage_mark(query: &str, text: &str, chosen: &[usize], vectors: &[Vec<f32>], query_vector: &[f32], budget: usize) -> PassageHighlight {
+pub fn passage_mark(
+    query: &str,
+    text: &str,
+    chosen: &[usize],
+    vectors: &[Vec<f32>],
+    query_vector: &[f32],
+    budget: usize,
+) -> PassageHighlight {
     let (clauses, parts): (Vec<_>, Vec<_>) = clauses_in_parts(text).into_iter().unzip();
     if clauses.is_empty() || chosen.iter().any(|&i| i >= clauses.len()) {
         return PassageHighlight::default();
@@ -383,7 +432,9 @@ pub fn passage_mark(query: &str, text: &str, chosen: &[usize], vectors: &[Vec<f3
     };
     let tokens = query_tokens(query);
     let span = widen_to_query_words(text, clauses[index].clone(), parts[index].clone(), |word| {
-        smart_query::display_tokens(word).iter().any(|token| tokens.contains(token))
+        smart_query::display_tokens(word)
+            .iter()
+            .any(|token| tokens.contains(token))
     });
     match marked_snippet_at(text, span, budget) {
         Some((window, html)) => PassageHighlight {
@@ -584,10 +635,9 @@ mod tests {
 
     /// The old engine's test helper `marked_snippet`.
     fn marked_snippet(text: &str, span: Range<usize>, budget: usize) -> Option<String> {
-        marked_snippet_at(text, span, budget).map(|(window, html)| with_ellipsis(html, window.start > 0, window.end < text.len()))
+        marked_snippet_at(text, span, budget)
+            .map(|(window, html)| with_ellipsis(html, window.start > 0, window.end < text.len()))
     }
-
-
 
     fn clauses(text: &str) -> Vec<Range<usize>> {
         clauses_in_parts(text).into_iter().map(|(c, _)| c).collect()
@@ -595,8 +645,13 @@ mod tests {
 
     #[test]
     fn short_lines_and_single_clauses_have_no_clauses() {
-        assert!(clauses("one two three four five six seven eight nine ten eleven twelve").is_empty());
-        assert!(clauses("one two three four five six seven eight nine ten eleven twelve thirteen").is_empty());
+        assert!(
+            clauses("one two three four five six seven eight nine ten eleven twelve").is_empty()
+        );
+        assert!(
+            clauses("one two three four five six seven eight nine ten eleven twelve thirteen")
+                .is_empty()
+        );
     }
 
     #[test]
@@ -604,7 +659,11 @@ mod tests {
         let text = "alpha beta gamma delta epsilon, zeta eta theta iota kappa; lambda mu. nu xi omicron pi rho";
         assert_eq!(
             texts(text, &clauses(text)),
-            ["alpha beta gamma delta epsilon,", "zeta eta theta iota kappa;", "lambda mu. nu xi omicron pi rho"]
+            [
+                "alpha beta gamma delta epsilon,",
+                "zeta eta theta iota kappa;",
+                "lambda mu. nu xi omicron pi rho"
+            ]
         );
     }
 
@@ -621,8 +680,12 @@ mod tests {
 
     #[test]
     fn preselect_keeps_the_first_and_the_best_overlaps() {
-        let tokens: Vec<Vec<String>> =
-            vec![vec!["a".into()], vec!["x".into()], vec!["q".into(), "r".into()], vec!["q".into()]];
+        let tokens: Vec<Vec<String>> = vec![
+            vec!["a".into()],
+            vec!["x".into()],
+            vec!["q".into(), "r".into()],
+            vec!["q".into()],
+        ];
         let wanted: HashSet<String> = ["q".to_string(), "r".to_string()].into();
         assert_eq!(preselect(&tokens, &wanted, 3), [0, 2, 3]);
         assert_eq!(preselect(&tokens, &wanted, 0), Vec::<usize>::new());
@@ -649,7 +712,14 @@ mod tests {
         let line = &plan.lines[0];
         assert_eq!(line.chosen, [0, 1, 2]);
         let vectors = vec![vec![1.0, 0.0], vec![0.0, 1.0], vec![0.6, 0.8]];
-        let got = passage_mark("theta", text, &line.chosen, &vectors, &[0.0, 1.0], PASSAGE_SNIPPET_BYTES);
+        let got = passage_mark(
+            "theta",
+            text,
+            &line.chosen,
+            &vectors,
+            &[0.0, 1.0],
+            PASSAGE_SNIPPET_BYTES,
+        );
         assert_eq!(
             got.snippet_html,
             "alpha beta gamma delta epsilon, <mark>zeta eta theta iota &lt;kappa&gt;;</mark> lambda mu. nu xi omicron pi rho"

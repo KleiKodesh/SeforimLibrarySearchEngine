@@ -643,6 +643,7 @@ dependencies = [
  "serde_json",
  "tantivy",
  "tempfile",
+ "unicode-general-category",
  "unicode-segmentation",
 ]
 
@@ -852,7 +853,6 @@ dependencies = [
  "libc",
  "memmap2",
  "rayon",
- "seforim-vectors",
  "serde",
  "serde_json",
  "tantivy",

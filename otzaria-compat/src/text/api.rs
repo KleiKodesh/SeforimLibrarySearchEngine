@@ -58,7 +58,12 @@ fn convert(matches: Vec<Match>) -> Vec<HighlightMatch> {
                 word_ranges: m
                     .word_ranges
                     .into_iter()
-                    .map(|r| Some(HighlightRange { start: r.start.try_into().ok()?, end: r.end.try_into().ok()? }))
+                    .map(|r| {
+                        Some(HighlightRange {
+                            start: r.start.try_into().ok()?,
+                            end: r.end.try_into().ok()?,
+                        })
+                    })
                     .collect::<Option<Vec<_>>>()?,
             })
         })
@@ -75,11 +80,19 @@ impl HighlightMatcher {
         self.0.allows_cross_line()
     }
 
-    pub fn find_matches(&self, data: &str, require_token_boundaries: &[bool]) -> Vec<HighlightMatch> {
+    pub fn find_matches(
+        &self,
+        data: &str,
+        require_token_boundaries: &[bool],
+    ) -> Vec<HighlightMatch> {
         convert(self.0.find_matches(data, require_token_boundaries))
     }
 
-    pub fn find_word_matches(&self, data: &str, require_token_boundaries: &[bool]) -> Vec<HighlightMatch> {
+    pub fn find_word_matches(
+        &self,
+        data: &str,
+        require_token_boundaries: &[bool],
+    ) -> Vec<HighlightMatch> {
         convert(self.0.find_word_matches(data, require_token_boundaries))
     }
 }
@@ -102,19 +115,28 @@ pub fn highlight_pattern(
     search_options: &HashMap<String, HashMap<String, bool>>,
     any_order: bool,
 ) -> Option<HighlightPattern> {
-    display_highlight::build_display_highlight(query, distance, custom_spacing, alternative_words, search_options, any_order)
-        .map(|hl| HighlightPattern {
-            combined_pattern: hl.combined_pattern,
-            word_patterns: hl.word_patterns,
-            word_boundary_eligible: hl.word_boundary_eligible,
-            matcher: HighlightMatcher(Arc::new(hl.matcher)),
-        })
+    display_highlight::build_display_highlight(
+        query,
+        distance,
+        custom_spacing,
+        alternative_words,
+        search_options,
+        any_order,
+    )
+    .map(|hl| HighlightPattern {
+        combined_pattern: hl.combined_pattern,
+        word_patterns: hl.word_patterns,
+        word_boundary_eligible: hl.word_boundary_eligible,
+        matcher: HighlightMatcher(Arc::new(hl.matcher)),
+    })
 }
 
 /// Otzaria's `generate_smart_highlight_pattern`; `exact` = its `SemanticLexicalMode::Exact`.
 pub fn smart_highlight_pattern(query: &str, exact: bool) -> Option<HighlightPattern> {
     let exact = exact || smart_query::whole_query_quoted(query);
-    let pattern = match smart_query::display_pattern(query, exact, |words| Ok::<_, std::convert::Infallible>(words.to_vec())) {
+    let pattern = match smart_query::display_pattern(query, exact, |words| {
+        Ok::<_, std::convert::Infallible>(words.to_vec())
+    }) {
         Ok(pattern) => pattern,
         Err(never) => match never {},
     };
@@ -140,11 +162,21 @@ impl UserRegexMatcher {
     pub fn prepare(raw: &str) -> Option<Self> {
         match hebrew_fts::user_regex::parse(raw) {
             Ok(regex) => {
-                let branches = regex.words.iter().map(|p| vec![(String::new(), p.clone(), String::new())]).collect();
+                let branches = regex
+                    .words
+                    .iter()
+                    .map(|p| vec![(String::new(), p.clone(), String::new())])
+                    .collect();
                 let n = regex.words.len();
-                PreparedHighlightMatcher::new(branches, Proximity::adjacent(n), vec![true; n]).ok().map(|m| UserRegexMatcher(DisplayMatcher::Terms(m)))
+                PreparedHighlightMatcher::new(branches, Proximity::adjacent(n), vec![true; n])
+                    .ok()
+                    .map(|m| UserRegexMatcher(DisplayMatcher::Terms(m)))
             }
-            Err(hebrew_fts::user_regex::UserRegexError::LineKind) => hebrew_fts::user_regex::parse_line(raw).ok().map(|p| UserRegexMatcher(DisplayMatcher::Line(p))),
+            Err(hebrew_fts::user_regex::UserRegexError::LineKind) => {
+                hebrew_fts::user_regex::parse_line(raw)
+                    .ok()
+                    .map(|p| UserRegexMatcher(DisplayMatcher::Line(p)))
+            }
             Err(_) => None,
         }
     }
@@ -163,7 +195,10 @@ impl UserRegexMatcher {
                         Match {
                             start,
                             end,
-                            word_ranges: vec![super::highlight_matcher::Range { start: 0, end: end - start }],
+                            word_ranges: vec![super::highlight_matcher::Range {
+                                start: 0,
+                                end: end - start,
+                            }],
                         }
                     })
                     .collect()
@@ -268,13 +303,20 @@ pub fn fuzzy_index_highlight_tokens(query: &str) -> Option<Vec<String>> {
 /// `per_token_terms[i]` = the index terms within the edit distance of token `i` of
 /// [`fuzzy_index_highlight_tokens`] (none at distance 0) plus the dictionary forms;
 /// the token and its quote-free form are added here.
-pub fn fuzzy_index_highlight_pattern(query: &str, per_token_terms: &[Vec<String>]) -> Option<HighlightPattern> {
+pub fn fuzzy_index_highlight_pattern(
+    query: &str,
+    per_token_terms: &[Vec<String>],
+) -> Option<HighlightPattern> {
     let per_word: Vec<Vec<String>> = match fuzzy_index_highlight_tokens(query) {
         None => Vec::new(),
         Some(tokens) => tokens
             .iter()
             .enumerate()
-            .map(|(i, t)| token_terms(t, per_token_terms.get(i).map(Vec::as_slice).unwrap_or(&[])).into_iter().collect())
+            .map(|(i, t)| {
+                token_terms(t, per_token_terms.get(i).map(Vec::as_slice).unwrap_or(&[]))
+                    .into_iter()
+                    .collect()
+            })
             .collect(),
     };
     display_highlight::build_display_highlight_from_terms(
@@ -309,12 +351,19 @@ pub fn smart_index_highlight_words(query: &str, exact: bool) -> Vec<String> {
 /// `terms[word]` = the index terms within the edit distance of `word` (none at
 /// distance 0) plus the dictionary forms, for the words of
 /// [`smart_index_highlight_words`]; the word and its quote-free form are added here.
-pub fn smart_index_highlight_pattern(query: &str, exact: bool, terms: &HashMap<String, Vec<String>>) -> Option<HighlightPattern> {
+pub fn smart_index_highlight_pattern(
+    query: &str,
+    exact: bool,
+    terms: &HashMap<String, Vec<String>>,
+) -> Option<HighlightPattern> {
     let exact = exact || smart_query::whole_query_quoted(query);
     let pattern = smart_query::display_pattern(query, exact, |choices| {
         let mut set = std::collections::BTreeSet::new();
         for c in choices {
-            set.extend(token_terms(c, terms.get(c).map(Vec::as_slice).unwrap_or(&[])));
+            set.extend(token_terms(
+                c,
+                terms.get(c).map(Vec::as_slice).unwrap_or(&[]),
+            ));
         }
         Ok::<_, std::convert::Infallible>(set.into_iter().collect())
     });

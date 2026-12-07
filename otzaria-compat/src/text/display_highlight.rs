@@ -830,4 +830,3 @@ fn literal_charwise_pattern(word: &str, is_last_word: bool) -> String {
 }
 
 // ── Tests ──────────────────────────────────────────────────────────────────
-

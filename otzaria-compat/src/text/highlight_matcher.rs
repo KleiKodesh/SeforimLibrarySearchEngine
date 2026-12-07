@@ -582,4 +582,3 @@ impl MappedText {
 fn first_group(locs: &CaptureLocations) -> Option<(usize, usize)> {
     (1..locs.len()).find_map(|group| locs.get(group))
 }
-

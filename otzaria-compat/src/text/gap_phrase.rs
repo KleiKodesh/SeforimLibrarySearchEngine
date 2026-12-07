@@ -302,4 +302,3 @@ impl WordWindows {
         false
     }
 }
-

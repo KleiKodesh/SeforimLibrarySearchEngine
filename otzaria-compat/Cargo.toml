@@ -13,6 +13,7 @@ hebrew-fts = { path = "../hebrew-fts" }
 tantivy = { path = "../tantivy" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+unicode-general-category = "1.0"
 rayon = "1.12"
 lru = "0.18"
 # Otzaria's text helpers (src/text): ported as is from otzaria_search_engine 7.2.0.

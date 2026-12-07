@@ -85,12 +85,11 @@ pub(crate) fn canonical(query: &str) -> Cow<'_, str> {
 pub(crate) fn display_tokens(query: &str) -> Vec<String> {
     // Match the index's `hebrew_query` analyzer without opening an index. In
     // particular, keep both qere/ketiv terms and remove the same long tokens.
-    let mut analyzer = TextAnalyzer::builder(crate::text::hebrew_tokenizer::HebrewTokenizer::default())
-        .filter(RemoveLongFilter::limit(
-            crate::text::MAX_TOKEN_BYTES,
-        ))
-        .filter(LowerCaser)
-        .build();
+    let mut analyzer =
+        TextAnalyzer::builder(crate::text::hebrew_tokenizer::HebrewTokenizer::default())
+            .filter(RemoveLongFilter::limit(crate::text::MAX_TOKEN_BYTES))
+            .filter(LowerCaser)
+            .build();
     let mut stream = analyzer.token_stream(query);
     let mut words = Vec::new();
     while let Some(token) = stream.next() {
@@ -190,4 +189,3 @@ pub(crate) fn display_pattern<E>(
         matcher: Arc::new(PreparedHighlightMatcher::from_groups(matchers, exact)),
     }))
 }
-

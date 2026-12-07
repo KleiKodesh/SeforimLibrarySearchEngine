@@ -6,8 +6,8 @@
 //! ([`crate::semantic_resolver`], a port of Otzaria's `LiveResolver`).
 //!
 //! Moved out of the core (stage 4 of CLAUDE.md "RUST = CAPABILITIES"): the
-//! core keeps the hybrid session (`seforim_engine::semantic`) with a generic
-//! [`SemanticSide`]; this module supplies it ([`SemanticIndex::hybrid`]) and
+//! hybrid session lives in [`crate::hybrid`] (stage 5) over the core's generic
+//! BM25 window; this module supplies its semantic side ([`SemanticIndex::hybrid`]) and
 //! keeps the vector set as the index's extension ([`VectorCache`]).
 //! - semantic only: [`SemanticIndex::semantic_search`], the top k lines by
 //!   cosine similarity, filtered by books like the lexical search;
@@ -16,10 +16,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use serde::{Deserialize, Serialize};
 use seforim_vectors::set::{Resolved, ScannedLines, SegmentSet};
+use serde::{Deserialize, Serialize};
 
-pub use crate::engine::semantic::*;
+pub use crate::hybrid::*;
 pub use seforim_vectors::chunker::BookNote;
 pub use seforim_vectors::oxv::OxvInfo;
 pub use seforim_vectors::set::{SetInfo as VectorInfo, DEFAULT_WINDOW_PENALTY};
@@ -74,7 +74,11 @@ impl VectorCache {
     /// library database). The host calls it after every write.
     pub(crate) fn library_changed(&self) {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.resolver.lock().unwrap_or_else(|e| e.into_inner()).library_changed();
+        state
+            .resolver
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .library_changed();
     }
 
     /// TEST ONLY: passes over the whole column in the current generation.
@@ -89,7 +93,6 @@ impl VectorCache {
         self.state.lock().unwrap().resolver.lock().unwrap().walks
     }
 }
-
 
 impl IndexExtension for VectorCache {
     fn release(&self) {
@@ -155,8 +158,13 @@ pub trait SemanticIndex {
     /// set's width; normalized here if it is not a unit vector): Otzaria's
     /// exact scan over the set, the scanned vectors mapped to the host's
     /// line ids, one result per line. No set: an empty result.
-    fn semantic_search(&self, query: &[f32], options: &SemanticOptions, cancel: Option<&CancelToken>) -> Result<SemanticResult>;
-    /// Otzaria's hybrid session over this index ([`LineIndex::hybrid_session`])
+    fn semantic_search(
+        &self,
+        query: &[f32],
+        options: &SemanticOptions,
+        cancel: Option<&CancelToken>,
+    ) -> Result<SemanticResult>;
+    /// Otzaria's hybrid session over this index ([`crate::hybrid::hybrid_session`])
     /// with the open vector set as its semantic side (none: Otzaria's lexical
     /// fallback).
     fn hybrid(&self, query: &str, vector: &[f32], options: HybridOptions) -> Result<HybridSession>;
@@ -177,7 +185,11 @@ impl SemanticIndex for LineIndex {
         state.path = Some(path.to_path_buf());
         state.set = Some(set);
         state.view = None;
-        state.resolver.lock().unwrap_or_else(|e| e.into_inner()).forget_plans();
+        state
+            .resolver
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .forget_plans();
         Ok(info)
     }
 
@@ -187,7 +199,11 @@ impl SemanticIndex for LineIndex {
         state.path = None;
         state.set = None;
         state.view = None;
-        state.resolver.lock().unwrap_or_else(|e| e.into_inner()).forget_plans();
+        state
+            .resolver
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .forget_plans();
     }
 
     fn semantic_library_changed(&self) {
@@ -199,20 +215,36 @@ impl SemanticIndex for LineIndex {
             return Err(Error::Unsupported("open the vector set first".into()));
         };
         let generation = live_resolver(self, &set, &cache)?.generation();
-        cache.lock().unwrap_or_else(|e| e.into_inner()).add_rows(generation, rows);
+        cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .add_rows(generation, rows);
         Ok(())
     }
 
     fn vector_info(&self) -> Result<Option<VectorInfo>> {
-        let Some((set, cache)) = vector_set(self)? else { return Ok(None) };
+        let Some((set, cache)) = vector_set(self)? else {
+            return Ok(None);
+        };
         let resolver = live_resolver(self, &set, &cache)?;
         let held = |name: &str| resolver.holds_book(name);
         Ok(Some(set.info(Some(&held))))
     }
 
-    fn semantic_search(&self, query: &[f32], options: &SemanticOptions, cancel: Option<&CancelToken>) -> Result<SemanticResult> {
-        let Some((set, cache)) = vector_set(self)? else { return Ok(SemanticResult::default()) };
-        let norm = query.iter().map(|x| f64::from(*x) * f64::from(*x)).sum::<f64>().sqrt();
+    fn semantic_search(
+        &self,
+        query: &[f32],
+        options: &SemanticOptions,
+        cancel: Option<&CancelToken>,
+    ) -> Result<SemanticResult> {
+        let Some((set, cache)) = vector_set(self)? else {
+            return Ok(SemanticResult::default());
+        };
+        let norm = query
+            .iter()
+            .map(|x| f64::from(*x) * f64::from(*x))
+            .sum::<f64>()
+            .sqrt();
         let unit;
         let query = if (norm - 1.0).abs() > 1e-4 {
             unit = seforim_vectors::normalized(query).map_err(map_err)?;
@@ -226,16 +258,42 @@ impl SemanticIndex for LineIndex {
             // Otzaria-compat (user's note: slows search down; staleness belongs to the
             // update logic): the search is planned first
             resolver = resolver.with_compat(Some(set_view(self, &set)));
-            if let Some(need_rows) = resolver.plan(options.books.as_deref(), flag.as_deref()).map_err(map_err)? {
-                return Ok(SemanticResult { need_rows, generation: set.generation(), ..Default::default() });
+            if let Some(need_rows) = resolver
+                .plan(options.books.as_deref(), flag.as_deref())
+                .map_err(map_err)?
+            {
+                return Ok(SemanticResult {
+                    need_rows,
+                    generation: set.generation(),
+                    ..Default::default()
+                });
             }
         }
-        let r = match set.search_lines(query, &resolver, options, flag.as_deref()).map_err(map_err)? {
+        let r = match set
+            .search_lines(query, &resolver, options, flag.as_deref())
+            .map_err(map_err)?
+        {
             Resolved::Done(r) => r,
-            Resolved::NeedRows(need_rows) => return Ok(SemanticResult { need_rows, generation: set.generation(), ..Default::default() }),
+            Resolved::NeedRows(need_rows) => {
+                return Ok(SemanticResult {
+                    need_rows,
+                    generation: set.generation(),
+                    ..Default::default()
+                })
+            }
         };
         Ok(SemanticResult {
-            hits: r.hits.into_iter().map(|h| SemanticHit { line_id: h.line_id, book_id: h.book_id, score: h.score, chunk: h.chunk, stale: h.stale }).collect(),
+            hits: r
+                .hits
+                .into_iter()
+                .map(|h| SemanticHit {
+                    line_id: h.line_id,
+                    book_id: h.book_id,
+                    score: h.score,
+                    chunk: h.chunk,
+                    stale: h.stale,
+                })
+                .collect(),
             vectors: r.vectors,
             records: r.records,
             unmapped: r.unmapped,
@@ -265,7 +323,7 @@ impl SemanticIndex for LineIndex {
             }
             None => None,
         };
-        self.hybrid_session(query, vector, options, side)
+        crate::hybrid::hybrid_session(self, query, vector, options, side)
     }
 }
 
@@ -274,13 +332,27 @@ impl SemanticIndex for LineIndex {
 fn chunk_key_identity(index: &LineIndex) -> Option<u64> {
     index.field(CHUNK_KEY_FIELD)?;
     let text = std::fs::read_to_string(index.dir().join(CHUNK_KEYS_FILE)).ok()?;
-    serde_json::from_str::<serde_json::Value>(&text).ok()?.get("identity")?.as_u64()
+    serde_json::from_str::<serde_json::Value>(&text)
+        .ok()?
+        .get("identity")?
+        .as_u64()
 }
 
 /// The resolver over the current snapshot for `set` (its chunking, else
 /// the production recipe).
-fn live_resolver<'a>(index: &LineIndex, set: &SegmentSet, cache: &'a Mutex<ResolverCache>) -> Result<LiveResolver<'a>> {
-    LiveResolver::new(index.searcher(), index.fields(), chunking_of(set)?, chunk_key_identity(index), cache).map_err(map_err)
+fn live_resolver<'a>(
+    index: &LineIndex,
+    set: &SegmentSet,
+    cache: &'a Mutex<ResolverCache>,
+) -> Result<LiveResolver<'a>> {
+    LiveResolver::new(
+        index.searcher(),
+        index.fields(),
+        chunking_of(set)?,
+        chunk_key_identity(index),
+        cache,
+    )
+    .map_err(map_err)
 }
 
 /// The view of the open set plans are made with (Otzaria-compat), opened
@@ -315,8 +387,11 @@ fn vector_set(index: &LineIndex) -> Result<Option<(Arc<SegmentSet>, Arc<Mutex<Re
 /// The set's chunking recipe (else the production recipe).
 fn chunking_of(set: &SegmentSet) -> Result<seforim_vectors::chunker::ChunkerConfig> {
     match set.chunking_identity() {
-        Some(id) => seforim_vectors::chunker::ChunkerConfig::by_identity(id)
-            .ok_or_else(|| Error::Unsupported(format!("chunking identity {id} is not a recipe this build implements"))),
+        Some(id) => seforim_vectors::chunker::ChunkerConfig::by_identity(id).ok_or_else(|| {
+            Error::Unsupported(format!(
+                "chunking identity {id} is not a recipe this build implements"
+            ))
+        }),
         None => Ok(seforim_vectors::chunker::ChunkerConfig::production()),
     }
 }
@@ -352,12 +427,24 @@ struct ResolverSide {
 
 impl ResolverSide {
     fn resolver(&self) -> seforim_vectors::Result<LiveResolver<'_>> {
-        LiveResolver::new(self.searcher.clone(), self.fields, self.chunking.clone(), self.column_identity, &self.cache)
+        LiveResolver::new(
+            self.searcher.clone(),
+            self.fields,
+            self.chunking.clone(),
+            self.column_identity,
+            &self.cache,
+        )
     }
 }
 
 impl SemanticSide for ResolverSide {
-    fn lines(&mut self, vector: &[f32], opts: &SemanticOptions, cancel: Option<&CancelToken>) -> std::result::Result<std::result::Result<LineResult, Vec<u64>>, seforim_vectors::Error> {
+    fn lines(
+        &mut self,
+        vector: &[f32],
+        opts: &SemanticOptions,
+        cancel: Option<&CancelToken>,
+    ) -> std::result::Result<std::result::Result<LineResult, Vec<u64>>, seforim_vectors::Error>
+    {
         let flag = cancel.map(|c| c.flag());
         let key = (opts.k, opts.books.clone());
         let mut scans = std::mem::take(&mut self.scans);
@@ -372,7 +459,9 @@ impl SemanticSide for ResolverSide {
             }
             let scanned = match scans.remove(&key) {
                 Some(s) => s,
-                None => self.set.scan_lines(vector, &resolver, opts, flag.as_deref())?,
+                None => self
+                    .set
+                    .scan_lines(vector, &resolver, opts, flag.as_deref())?,
             };
             match scanned.resolve(&resolver, opts, false, flag.as_deref())? {
                 Resolved::Done(r) => Ok(Ok(r)),
@@ -401,9 +490,17 @@ pub trait HybridRows {
 
 impl HybridRows for HybridSession {
     fn add_rows(&mut self, rows: Vec<HostRow>) -> Result<()> {
-        let Some(side) = self.semantic_side_mut().and_then(|s| s.as_any_mut().downcast_mut::<ResolverSide>()) else { return Ok(()) };
+        let Some(side) = self
+            .semantic_side_mut()
+            .and_then(|s| s.as_any_mut().downcast_mut::<ResolverSide>())
+        else {
+            return Ok(());
+        };
         let generation = side.resolver().map_err(map_err)?.generation();
-        side.cache.lock().unwrap_or_else(|e| e.into_inner()).add_rows(generation, rows);
+        side.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .add_rows(generation, rows);
         Ok(())
     }
 }
@@ -424,10 +521,17 @@ mod tests {
         use crate::engine::SearchOptions;
         pub fn opts(q: &str) -> SearchOptions {
             let o = ftslib_syntax::opts(q);
-            SearchOptions { terms: super::cross(&o.terms), line_regex: o.line_regex, ..Default::default() }
+            SearchOptions {
+                terms: super::cross(&o.terms),
+                line_regex: o.line_regex,
+                ..Default::default()
+            }
         }
         pub fn opts_plain(q: &str) -> SearchOptions {
-            SearchOptions { terms: super::cross(&ftslib_syntax::opts_plain(q).terms), ..Default::default() }
+            SearchOptions {
+                terms: super::cross(&ftslib_syntax::opts_plain(q).terms),
+                ..Default::default()
+            }
         }
     }
 
@@ -445,7 +549,12 @@ mod tests {
 
     /// The rows of [`index_with_vectors`] (book 10: lines 1, 2; book 20: 3, 4).
     fn rows() -> Vec<(u64, String)> {
-        vec![(1, "alpha beta".into()), (2, "beta gamma".into()), (3, "gamma delta".into()), (4, long_line())]
+        vec![
+            (1, "alpha beta".into()),
+            (2, "beta gamma".into()),
+            (3, "gamma delta".into()),
+            (4, long_line()),
+        ]
     }
 
     /// The real chunk key column value of each line of `rows` (one book).
@@ -458,8 +567,17 @@ mod tests {
     fn window_value(text: &str, window: u8) -> u64 {
         use seforim_vectors::chunker::{row_lines, Chunker, LineRef};
         let lines = row_lines(text.as_bytes(), &[]);
-        let refs = [LineRef { text: &lines[0].0, section: 0 }];
-        Chunker::production().window_keys(&refs, 0).into_iter().find(|&(w, _)| w == window).unwrap().1.column_value()
+        let refs = [LineRef {
+            text: &lines[0].0,
+            section: 0,
+        }];
+        Chunker::production()
+            .window_keys(&refs, 0)
+            .into_iter()
+            .find(|&(w, _)| w == window)
+            .unwrap()
+            .1
+            .column_value()
     }
 
     /// Lines 1..4 (books 10, 20) indexed with their chunk keys; an Otzaria set
@@ -479,7 +597,16 @@ mod tests {
                 let raw: Vec<&[u8]> = lines.iter().map(|l| l.1.as_bytes()).collect();
                 crate::chunk_columns::set_book_chunk_keys(&mut w, &ids, &raw, &[]).unwrap();
                 for (id, text) in lines {
-                    w.add(&LineDoc { line_id: *id, position, book_id: book, text: text.clone(), scope_key: None, no_cross: false, extra: Vec::new() }).unwrap();
+                    w.add(&LineDoc {
+                        line_id: *id,
+                        position,
+                        book_id: book,
+                        text: text.clone(),
+                        scope_key: None,
+                        no_cross: false,
+                        extra: Vec::new(),
+                    })
+                    .unwrap();
                     position += 1;
                 }
             }
@@ -488,7 +615,12 @@ mod tests {
         let v10 = real_values(&["alpha beta", "beta gamma"]);
         let long = long_line();
         let v20 = real_values(&["gamma delta", &long]);
-        let slot = |key: u64, hint: u32, window: u8, a: usize| TestSlot { key, hint, window, vector: axis(a) };
+        let slot = |key: u64, hint: u32, window: u8, a: usize| TestSlot {
+            key,
+            hint,
+            window,
+            vector: axis(a),
+        };
         let seg = TestSegment {
             dims: 8,
             codec: TestCodec::F32,
@@ -497,10 +629,18 @@ mod tests {
             to: 1,
             tag: "v1".into(),
             books: vec![
-                TestBook { name: "id:10".into(), slots: vec![slot(v10[0], 0, 0, 1), slot(v10[1], 1, 0, 2)], ..Default::default() },
+                TestBook {
+                    name: "id:10".into(),
+                    slots: vec![slot(v10[0], 0, 0, 1), slot(v10[1], 1, 0, 2)],
+                    ..Default::default()
+                },
                 TestBook {
                     name: "id:20".into(),
-                    slots: vec![slot(v20[0], 0, 0, 3), slot(v20[1], 1, 0, 4), slot(window_value(&long, 1), 1, 1, 5)],
+                    slots: vec![
+                        slot(v20[0], 0, 0, 3),
+                        slot(v20[1], 1, 0, 4),
+                        slot(window_value(&long, 1), 1, 1, 5),
+                    ],
                     ..Default::default()
                 },
             ],
@@ -520,7 +660,9 @@ mod tests {
             if r.need_rows.is_empty() {
                 return r;
             }
-            index.add_semantic_rows(host_rows(&r.need_rows, &rows())).unwrap();
+            index
+                .add_semantic_rows(host_rows(&r.need_rows, &rows()))
+                .unwrap();
         }
     }
 
@@ -528,9 +670,17 @@ mod tests {
         let given: Vec<HostRow> = rows
             .iter()
             .filter(|(id, _)| ids.contains(id))
-            .map(|(id, t)| HostRow { line_id: *id, raw: t.as_bytes().to_vec(), notes: Vec::new() })
+            .map(|(id, t)| HostRow {
+                line_id: *id,
+                raw: t.as_bytes().to_vec(),
+                notes: Vec::new(),
+            })
             .collect();
-        assert_eq!(given.len(), ids.len(), "rows asked for unknown lines {ids:?}");
+        assert_eq!(
+            given.len(),
+            ids.len(),
+            "rows asked for unknown lines {ids:?}"
+        );
         given
     }
 
@@ -538,7 +688,12 @@ mod tests {
     /// chunk keys, a set holding window 1 of the line `target` (its book_lines
     /// ordinal), keyed as Otzaria keys it from the WHOLE book; the hit's line
     /// and the window-1 key the line has when its row is read alone.
-    fn whole_book_case(tmp: &Path, rows: &[&[u8]], notes: &[seforim_vectors::chunker::BookNote], target: usize) -> (Option<u64>, u64, u64) {
+    fn whole_book_case(
+        tmp: &Path,
+        rows: &[&[u8]],
+        notes: &[seforim_vectors::chunker::BookNote],
+        target: usize,
+    ) -> (Option<u64>, u64, u64) {
         use seforim_vectors::chunker::{book_lines, row_lines, Chunker, LineRef};
         use seforim_vectors::oxv::{TestBook, TestCodec, TestSegment, TestSlot};
         let index = LineIndex::create_sample(&tmp.join("index"), IndexOptions::default()).unwrap();
@@ -548,21 +703,40 @@ mod tests {
             crate::chunk_columns::set_book_chunk_keys(&mut w, &ids, rows, notes).unwrap();
             for (i, raw) in rows.iter().enumerate() {
                 let text = String::from_utf8_lossy(raw).into_owned();
-                w.add(&LineDoc { line_id: ids[i], position: i as u64, book_id: 30, text, scope_key: None, no_cross: false, extra: Vec::new() }).unwrap();
+                w.add(&LineDoc {
+                    line_id: ids[i],
+                    position: i as u64,
+                    book_id: 30,
+                    text,
+                    scope_key: None,
+                    no_cross: false,
+                    extra: Vec::new(),
+                })
+                .unwrap();
             }
             w.commit(None).unwrap();
         }
         let lines = book_lines(rows, notes);
         let window1 = |text: &str| {
             let refs = [LineRef { text, section: 0 }];
-            Chunker::production().window_keys(&refs, 0).into_iter().find(|&(w, _)| w == 1).unwrap().1
+            Chunker::production()
+                .window_keys(&refs, 0)
+                .into_iter()
+                .find(|&(w, _)| w == 1)
+                .unwrap()
+                .1
         };
         let key = window1(&lines[target].text);
         let row = lines[target].row;
-        let own: Vec<_> = notes.iter().filter(|n| n.line_index == row as i64).cloned().map(|mut n| {
-            n.line_index = 0;
-            n
-        }).collect();
+        let own: Vec<_> = notes
+            .iter()
+            .filter(|n| n.line_index == row as i64)
+            .cloned()
+            .map(|mut n| {
+                n.line_index = 0;
+                n
+            })
+            .collect();
         let alone = window1(&row_lines(rows[row], &own)[lines[target].sub].0);
         let seg = TestSegment {
             dims: 8,
@@ -573,7 +747,12 @@ mod tests {
             tag: "v1".into(),
             books: vec![TestBook {
                 name: "id:30".into(),
-                slots: vec![TestSlot { key: key.column_value(), hint: target as u32, window: 1, vector: axis(1) }],
+                slots: vec![TestSlot {
+                    key: key.column_value(),
+                    hint: target as u32,
+                    window: 1,
+                    vector: axis(1),
+                }],
                 ..Default::default()
             }],
             occurrences: vec![],
@@ -584,7 +763,16 @@ mod tests {
         index.open_vectors(&oxv).unwrap();
         let mut rounds = 0;
         let hit = loop {
-            let r = index.semantic_search(&axis(1), &SemanticOptions { k: 1, ..Default::default() }, None).unwrap();
+            let r = index
+                .semantic_search(
+                    &axis(1),
+                    &SemanticOptions {
+                        k: 1,
+                        ..Default::default()
+                    },
+                    None,
+                )
+                .unwrap();
             if r.need_rows.is_empty() {
                 break r.hits.first().map(|h| h.line_id);
             }
@@ -598,7 +786,15 @@ mod tests {
                 .iter()
                 .map(|&id| {
                     let i = (id - 300) as usize;
-                    HostRow { line_id: id, raw: rows[i].to_vec(), notes: notes.iter().filter(|n| n.line_index == i as i64).cloned().collect() }
+                    HostRow {
+                        line_id: id,
+                        raw: rows[i].to_vec(),
+                        notes: notes
+                            .iter()
+                            .filter(|n| n.line_index == i as i64)
+                            .cloned()
+                            .collect(),
+                    }
                 })
                 .collect();
             index.add_semantic_rows(given).unwrap();
@@ -616,7 +812,12 @@ mod tests {
         let long = long_line();
         // the note: lineIndex 1 (the long row) lands on row 0's second piece
         let tmp = tempfile::tempdir().unwrap();
-        let note = seforim_vectors::chunker::BookNote { line_index: 1, char_pos: -1, has_marker: false, body: "a note body of several words".into() };
+        let note = seforim_vectors::chunker::BookNote {
+            line_index: 1,
+            char_pos: -1,
+            has_marker: false,
+            body: "a note body of several words".into(),
+        };
         let rows: [&[u8]; 2] = [b"first piece\nsecond piece", long.as_bytes()];
         let (hit, whole, alone) = whole_book_case(tmp.path(), &rows, &[note], 2);
         assert_ne!(whole, alone, "the case must tell the two reads apart");
@@ -630,69 +831,157 @@ mod tests {
         // (the embedded text is trimmed of U+FEFF, as JavaScript's trim)
         assert_eq!(whole, alone);
         assert_eq!(hit, Some(300));
-        assert_ne!(seforim_vectors::chunker::book_lines(&rows, &[])[0].text, seforim_vectors::chunker::book_lines(&rows[..1], &[])[0].text);
+        assert_ne!(
+            seforim_vectors::chunker::book_lines(&rows, &[])[0].text,
+            seforim_vectors::chunker::book_lines(&rows[..1], &[])[0].text
+        );
     }
 
     #[test]
     fn semantic_and_hybrid_on_a_line_index() {
         let tmp = tempfile::tempdir().unwrap();
-        let bare = LineIndex::create_sample(&tmp.path().join("bare"), IndexOptions::default()).unwrap();
+        let bare =
+            LineIndex::create_sample(&tmp.path().join("bare"), IndexOptions::default()).unwrap();
         assert!(bare.vector_info().unwrap().is_none());
-        assert!(bare.semantic_search(&[1.0; 8], &SemanticOptions::default(), None).unwrap().hits.is_empty());
+        assert!(bare
+            .semantic_search(&[1.0; 8], &SemanticOptions::default(), None)
+            .unwrap()
+            .hits
+            .is_empty());
 
         let index = index_with_vectors(tmp.path());
         let info = index.vector_info().unwrap().unwrap();
-        assert_eq!((info.dims, info.slots_live, info.books, info.books_mapped, info.books_unmapped), (8, 5, 2, 2, 0));
+        assert_eq!(
+            (
+                info.dims,
+                info.slots_live,
+                info.books,
+                info.books_mapped,
+                info.books_unmapped
+            ),
+            (8, 5, 2, 2, 0)
+        );
 
         // the query is line 3's own vector (not unit length: normalized): line 3 first, score 1
         let mut q = axis(3);
         q[3] = 2.0;
-        let r = sem(&index, &q, &SemanticOptions { k: 2, ..Default::default() });
+        let r = sem(
+            &index,
+            &q,
+            &SemanticOptions {
+                k: 2,
+                ..Default::default()
+            },
+        );
         assert_eq!((r.hits[0].line_id, r.hits[0].book_id), (3, 20));
         assert!((r.hits[0].score - 1.0).abs() < 1e-5);
         // a second window: its row asked for first (no column holds it), then 0.04 off, chunk 1
-        let first = index.semantic_search(&axis(5), &SemanticOptions { k: 1, ..Default::default() }, None).unwrap();
-        assert!(first.hits.is_empty() && first.need_rows.contains(&4), "{first:?}");
-        let r = sem(&index, &axis(5), &SemanticOptions { k: 1, ..Default::default() });
+        let first = index
+            .semantic_search(
+                &axis(5),
+                &SemanticOptions {
+                    k: 1,
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap();
+        assert!(
+            first.hits.is_empty() && first.need_rows.contains(&4),
+            "{first:?}"
+        );
+        let r = sem(
+            &index,
+            &axis(5),
+            &SemanticOptions {
+                k: 1,
+                ..Default::default()
+            },
+        );
         assert_eq!((r.hits[0].line_id, r.hits[0].chunk), (4, 1));
         assert!((r.hits[0].score - 0.96).abs() < 1e-5);
         // book filter
-        let opts = SemanticOptions { k: 4, books: Some(vec![10]), ..Default::default() };
+        let opts = SemanticOptions {
+            k: 4,
+            books: Some(vec![10]),
+            ..Default::default()
+        };
         let r = sem(&index, &axis(3), &opts);
         assert!(r.hits.iter().all(|h| h.book_id == 10) && r.hits.len() == 2);
         // cancelled
         let token = CancelToken::new();
         token.cancel();
-        assert!(matches!(index.semantic_search(&axis(3), &SemanticOptions::default(), Some(&token)), Err(Error::Cancelled)));
+        assert!(matches!(
+            index.semantic_search(&axis(3), &SemanticOptions::default(), Some(&token)),
+            Err(Error::Cancelled)
+        ));
         // hybrid: the semantic-only line joins the lexical ones
-        let balanced = HybridOptions { ranking: RankingProfile::balanced(), ..Default::default() };
+        let balanced = HybridOptions {
+            ranking: RankingProfile::balanced(),
+            ..Default::default()
+        };
         let mut h = index.hybrid("alpha", &axis(3), balanced).unwrap();
         let p = page(&mut h, 0, 10, &[]);
         let mut got: Vec<u64> = p.hits.iter().map(|f| f.line_id).collect();
         got.sort_unstable();
-        assert!(got.contains(&1) && got.contains(&4) && got.contains(&3), "{got:?}");
+        assert!(
+            got.contains(&1) && got.contains(&4) && got.contains(&3),
+            "{got:?}"
+        );
         let three = p.hits.iter().find(|f| f.line_id == 3).unwrap();
-        assert_eq!((three.source, three.position, three.book_id), ("semantic", None, 20));
+        assert_eq!(
+            (three.source, three.position, three.book_id),
+            ("semantic", None, 20)
+        );
         let one = p.hits.iter().find(|f| f.line_id == 1).unwrap();
         let both = if one.semantic.is_some() { 0.10 } else { 0.0 };
-        let want = 0.7 * fusion::normalize_bm25(one.lexical.unwrap(), 10.0) + 0.3 * one.semantic.map_or(0.0, fusion::normalize_cosine) + both;
+        let want = 0.7 * fusion::normalize_bm25(one.lexical.unwrap(), 10.0)
+            + 0.3 * one.semantic.map_or(0.0, fusion::normalize_cosine)
+            + both;
         assert!((one.fused - want).abs() < 1e-6);
         // Otzaria's defaults (RRF k 60, threshold 0.55): the lexical lines 1 and 4 and line 3
         // (cosine 1); the other semantic lines (cosine 0 -> 0.5 < 0.55) left out
-        let p = page(&mut index.hybrid("alpha", &axis(3), HybridOptions::default()).unwrap(), 0, 10, &[]);
+        let p = page(
+            &mut index
+                .hybrid("alpha", &axis(3), HybridOptions::default())
+                .unwrap(),
+            0,
+            10,
+            &[],
+        );
         assert_eq!(p.hits.iter().filter(|f| f.lexical.is_some()).count(), 2);
         let three = p.hits.iter().find(|f| f.line_id == 3).unwrap();
         assert!((three.fused - 1.0 / 61.0).abs() < 1e-7, "{three:?}");
         // the foundational books (book 20): its line gets the profile's 0.002, and the
         // foundational query (share 0.5 of top_k) adds its lines the main query lacked
-        let f = HybridOptions { foundational_books: Some(vec![20]), ..Default::default() };
+        let f = HybridOptions {
+            foundational_books: Some(vec![20]),
+            ..Default::default()
+        };
         let p = page(&mut index.hybrid("alpha", &axis(3), f).unwrap(), 0, 10, &[]);
         let three = p.hits.iter().find(|f| f.line_id == 3).unwrap();
-        assert!((three.fused - (1.0 / 61.0 + 0.002)).abs() < 1e-7, "{three:?}");
-        assert!(p.exhausted, "5 vectors < top_k 42: the semantic side ran out");
+        assert!(
+            (three.fused - (1.0 / 61.0 + 0.002)).abs() < 1e-7,
+            "{three:?}"
+        );
+        assert!(
+            p.exhausted,
+            "5 vectors < top_k 42: the semantic side ran out"
+        );
         // an exact query (a quoted phrase: alpha 1) skips the semantic side: lexical only
-        let p = page(&mut index.hybrid("\"alpha\"", &axis(3), HybridOptions::default()).unwrap(), 0, 10, &[]);
-        assert!(p.hits.iter().all(|f| f.source == "lexical") && !p.hits.is_empty(), "{:?}", p.hits);
+        let p = page(
+            &mut index
+                .hybrid("\"alpha\"", &axis(3), HybridOptions::default())
+                .unwrap(),
+            0,
+            10,
+            &[],
+        );
+        assert!(
+            p.hits.iter().all(|f| f.source == "lexical") && !p.hits.is_empty(),
+            "{:?}",
+            p.hits
+        );
 
         // a bad set path is an error; closing forgets the set
         assert!(index.open_vectors(&tmp.path().join("missing")).is_err());
@@ -700,33 +989,56 @@ mod tests {
         assert!(index.vector_info().unwrap().is_none());
     }
 
-
     /// A page of `s`, the line texts given from `texts` when the session asks.
     fn page(s: &mut HybridSession, offset: u32, limit: u32, texts: &[(u64, &str)]) -> HybridPage {
         loop {
             match s.page(offset, limit, None).unwrap() {
                 HybridStep::Page(p) => return p,
                 HybridStep::NeedTexts(ids) => {
-                    let given: Vec<(u64, String)> =
-                        texts.iter().filter(|(id, _)| ids.contains(id)).map(|(id, t)| (*id, t.to_string())).collect();
-                    assert_eq!(given.len(), ids.len(), "texts asked for unknown lines {ids:?}");
+                    let given: Vec<(u64, String)> = texts
+                        .iter()
+                        .filter(|(id, _)| ids.contains(id))
+                        .map(|(id, t)| (*id, t.to_string()))
+                        .collect();
+                    assert_eq!(
+                        given.len(),
+                        ids.len(),
+                        "texts asked for unknown lines {ids:?}"
+                    );
                     s.add_texts(given);
                 }
                 HybridStep::NeedRows(ids) => {
-                    let mut rows: Vec<(u64, String)> = texts.iter().map(|(id, t)| (*id, t.to_string())).collect();
-                    rows.extend(super::tests::rows().into_iter().filter(|(id, _)| !texts.iter().any(|t| t.0 == *id)));
+                    let mut rows: Vec<(u64, String)> =
+                        texts.iter().map(|(id, t)| (*id, t.to_string())).collect();
+                    rows.extend(
+                        super::tests::rows()
+                            .into_iter()
+                            .filter(|(id, _)| !texts.iter().any(|t| t.0 == *id)),
+                    );
                     s.add_rows(host_rows(&ids, &rows)).unwrap();
                 }
             }
         }
     }
 
-    fn tantivy_scores(index: &LineIndex, q: &dyn tantivy::query::Query) -> std::collections::HashMap<u64, f32> {
+    fn tantivy_scores(
+        index: &LineIndex,
+        q: &dyn tantivy::query::Query,
+    ) -> std::collections::HashMap<u64, f32> {
         let searcher = index.searcher();
-        let top = searcher.search(q, &tantivy::collector::TopDocs::with_limit(100).order_by_score()).unwrap();
+        let top = searcher
+            .search(
+                q,
+                &tantivy::collector::TopDocs::with_limit(100).order_by_score(),
+            )
+            .unwrap();
         top.into_iter()
             .map(|(s, a)| {
-                let ids = crate::engine::index::fast_u64(searcher.segment_reader(a.segment_ord), index.fields().line_id).unwrap();
+                let ids = crate::engine::index::fast_u64(
+                    searcher.segment_reader(a.segment_ord),
+                    index.fields().line_id,
+                )
+                .unwrap();
                 (ids.first(a.doc_id).unwrap(), s)
             })
             .collect()
@@ -743,7 +1055,14 @@ mod tests {
 
     fn build(positions: bool) -> (tempfile::TempDir, LineIndex) {
         let tmp = tempfile::tempdir().unwrap();
-        let index = LineIndex::create_sample(tmp.path(), IndexOptions { positions, ..IndexOptions::default() }).unwrap();
+        let index = LineIndex::create_sample(
+            tmp.path(),
+            IndexOptions {
+                positions,
+                ..IndexOptions::default()
+            },
+        )
+        .unwrap();
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
             for (i, &(id, text)) in LINES.iter().enumerate() {
@@ -751,20 +1070,38 @@ mod tests {
                 if id == 6 {
                     crate::chunk_columns::test_chunk_keys(&mut w, 6, vec![1]);
                 }
-                let doc = LineDoc { line_id: id, position: i as u64, book_id: book, text: text.into(), scope_key: None, no_cross: false, extra: Vec::new() };
+                let doc = LineDoc {
+                    line_id: id,
+                    position: i as u64,
+                    book_id: book,
+                    text: text.into(),
+                    scope_key: None,
+                    no_cross: false,
+                    extra: Vec::new(),
+                };
                 w.add(&doc).unwrap();
             }
             w.commit(None).unwrap();
         }
         // a vector set (never scanned by the lexical-only sessions below)
         let oxv = tmp.path().join("vec.oxv");
-        seforim_vectors::oxv::write_test_segment(&oxv, 8, false, "v1", &[("id:2", vec![(0, 0, axis(1))])]).unwrap();
+        seforim_vectors::oxv::write_test_segment(
+            &oxv,
+            8,
+            false,
+            "v1",
+            &[("id:2", vec![(0, 0, axis(1))])],
+        )
+        .unwrap();
         index.open_vectors(&oxv).unwrap();
         (tmp, index)
     }
 
     fn lexonly() -> HybridOptions {
-        HybridOptions { retrieval: RetrievalMode::LexicalOnly, ..Default::default() }
+        HybridOptions {
+            retrieval: RetrievalMode::LexicalOnly,
+            ..Default::default()
+        }
     }
 
     /// Issue #18, Otzaria's hybrid lexical side: its exact query's BM25 over
@@ -782,14 +1119,32 @@ mod tests {
         let term = |w: &str| Term::from_field_text(field, w);
 
         // one word: TermQuery without frequencies, best first; lexical only: alpha 1
-        let want = tantivy_scores(&index, &TermQuery::new(term("alpha"), IndexRecordOption::Basic));
-        let balanced = || HybridOptions { ranking: RankingProfile::balanced(), ..lexonly() };
+        let want = tantivy_scores(
+            &index,
+            &TermQuery::new(term("alpha"), IndexRecordOption::Basic),
+        );
+        let balanced = || HybridOptions {
+            ranking: RankingProfile::balanced(),
+            ..lexonly()
+        };
         let mut s = index.hybrid("alpha", &[], balanced()).unwrap();
         let p = page(&mut s, 0, 10, &[]);
-        assert_eq!((p.hits.len(), p.meta.lexical_total, p.more, p.window, p.exhausted), (4, 4, false, 21, true));
+        assert_eq!(
+            (
+                p.hits.len(),
+                p.meta.lexical_total,
+                p.more,
+                p.window,
+                p.exhausted
+            ),
+            (4, 4, false, 21, true)
+        );
         let mut by_score: Vec<(u64, f32)> = want.iter().map(|(&k, &v)| (k, v)).collect();
         by_score.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-        assert_eq!(p.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), by_score.iter().map(|x| x.0).collect::<Vec<_>>());
+        assert_eq!(
+            p.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(),
+            by_score.iter().map(|x| x.0).collect::<Vec<_>>()
+        );
         for h in &p.hits {
             let bm25 = h.lexical.unwrap();
             assert!((bm25 - want[&h.line_id]).abs() < 1e-5);
@@ -810,29 +1165,60 @@ mod tests {
         // pages: limit 1 asks a window of 3 (2 * (0 + 1) + 1), then 2 * 3
         let mut s = index.hybrid("alpha beta", &[], lexonly()).unwrap();
         let p0 = page(&mut s, 0, 1, &[]);
-        assert_eq!((p0.window, p0.more, p0.hits[0].line_id), (3, true, all.hits[0].line_id));
+        assert_eq!(
+            (p0.window, p0.more, p0.hits[0].line_id),
+            (3, true, all.hits[0].line_id)
+        );
         let p2 = page(&mut s, 2, 1, &[]);
-        assert_eq!((p2.window, p2.more, p2.hits[0].line_id), (7, false, all.hits[2].line_id));
+        assert_eq!(
+            (p2.window, p2.more, p2.hits[0].line_id),
+            (7, false, all.hits[2].line_id)
+        );
         // the book filter
-        let mut s = index.hybrid("alpha beta", &[], HybridOptions { books: Some(vec![2]), ..lexonly() }).unwrap();
+        let mut s = index
+            .hybrid(
+                "alpha beta",
+                &[],
+                HybridOptions {
+                    books: Some(vec![2]),
+                    ..lexonly()
+                },
+            )
+            .unwrap();
         let p = page(&mut s, 0, 10, &[]);
-        assert_eq!(p.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), vec![6]);
+        assert_eq!(
+            p.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(),
+            vec![6]
+        );
         assert_eq!(p.meta.lexical_total, 1);
 
         // an index without positions: the same phrase scores, from the texts
         let (_t2, flat) = build(false);
         let mut s = flat.hybrid("alpha beta", &[], lexonly()).unwrap();
-        assert!(matches!(s.page(0, 10, None).unwrap(), HybridStep::NeedTexts(ids) if ids == vec![1, 2, 3, 6]));
+        assert!(
+            matches!(s.page(0, 10, None).unwrap(), HybridStep::NeedTexts(ids) if ids == vec![1, 2, 3, 6])
+        );
         let p = page(&mut s, 0, 10, &LINES);
-        assert_eq!(p.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), all.hits.iter().map(|h| h.line_id).collect::<Vec<_>>());
+        assert_eq!(
+            p.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(),
+            all.hits.iter().map(|h| h.line_id).collect::<Vec<_>>()
+        );
         for h in &p.hits {
-            assert!((h.lexical.unwrap() - want[&h.line_id]).abs() < 1e-4, "{} {:?} {}", h.line_id, h.lexical, want[&h.line_id]);
+            assert!(
+                (h.lexical.unwrap() - want[&h.line_id]).abs() < 1e-4,
+                "{} {:?} {}",
+                h.line_id,
+                h.lexical,
+                want[&h.line_id]
+            );
         }
     }
 
-
     fn opts(retrieval: RetrievalMode) -> HybridOptions {
-        HybridOptions { retrieval, ..Default::default() }
+        HybridOptions {
+            retrieval,
+            ..Default::default()
+        }
     }
 
     /// otzaria_search_engine `semantic_lexical_fallback_response`: no vector
@@ -845,23 +1231,62 @@ mod tests {
         let index = index_with_vectors(tmp.path());
         index.close_vectors();
         // "alpha": lines 1 ("alpha beta") and 4 (a long line), line 1 first (shorter: higher BM25)
-        let mut s = index.hybrid("alpha", &axis(3), HybridOptions::default()).unwrap();
+        let mut s = index
+            .hybrid("alpha", &axis(3), HybridOptions::default())
+            .unwrap();
         let p0 = page(&mut s, 0, 1, &[]);
-        assert_eq!(p0.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), vec![1]);
+        assert_eq!(
+            p0.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(),
+            vec![1]
+        );
         let h = p0.hits[0];
-        assert_eq!((h.fused, h.lexical, h.semantic, h.source, h.position), (1.0, None, None, "lexical", Some(0)));
+        assert_eq!(
+            (h.fused, h.lexical, h.semantic, h.source, h.position),
+            (1.0, None, None, "lexical", Some(0))
+        );
         assert!(p0.more);
         let m = &p0.meta;
-        assert_eq!((m.lexical_total, m.total_count, m.counts_are_exact, m.semantic_available), (2, 2, true, false));
-        assert_eq!((m.requested_mode, m.executed_mode), (RetrievalMode::Hybrid, RetrievalMode::LexicalOnly));
-        assert_eq!((m.fallback_kind, m.fallback_reason.as_deref()), (Some("not_configured"), Some(NOT_CONFIGURED)));
+        assert_eq!(
+            (
+                m.lexical_total,
+                m.total_count,
+                m.counts_are_exact,
+                m.semantic_available
+            ),
+            (2, 2, true, false)
+        );
+        assert_eq!(
+            (m.requested_mode, m.executed_mode),
+            (RetrievalMode::Hybrid, RetrievalMode::LexicalOnly)
+        );
+        assert_eq!(
+            (m.fallback_kind, m.fallback_reason.as_deref()),
+            (Some("not_configured"), Some(NOT_CONFIGURED))
+        );
         // the rank is the page's: the second page's first result is 1 again
         let p1 = page(&mut s, 1, 1, &[]);
-        assert_eq!((p1.hits[0].line_id, p1.hits[0].fused, p1.more), (4, 1.0, false));
+        assert_eq!(
+            (p1.hits[0].line_id, p1.hits[0].fused, p1.more),
+            (4, 1.0, false)
+        );
         // semantic only: nothing shown, the lexical side counted
-        let p = page(&mut index.hybrid("alpha", &axis(3), opts(RetrievalMode::SemanticOnly)).unwrap(), 0, 10, &[]);
+        let p = page(
+            &mut index
+                .hybrid("alpha", &axis(3), opts(RetrievalMode::SemanticOnly))
+                .unwrap(),
+            0,
+            10,
+            &[],
+        );
         assert!(p.hits.is_empty() && !p.more);
-        assert_eq!((p.meta.lexical_total, p.meta.total_count, p.meta.executed_mode), (2, 0, RetrievalMode::SemanticOnly));
+        assert_eq!(
+            (
+                p.meta.lexical_total,
+                p.meta.total_count,
+                p.meta.executed_mode
+            ),
+            (2, 0, RetrievalMode::SemanticOnly)
+        );
         assert_eq!(p.meta.fallback_kind, Some("not_configured"));
     }
 
@@ -874,10 +1299,17 @@ mod tests {
         let (tmp, tmp2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let index = index_with_vectors(tmp.path());
         index.close_vectors();
-        let user = std::sync::Arc::new(LineIndex::create_user_sample(tmp2.path(), IndexOptions::default()).unwrap());
+        let user = std::sync::Arc::new(
+            LineIndex::create_user_sample(tmp2.path(), IndexOptions::default()).unwrap(),
+        );
         {
             let mut w = user.writer(50_000_000, 1).unwrap();
-            let line = DocLine { text: "alpha gamma".into(), locator: 3, section_id: None, no_cross: false };
+            let line = DocLine {
+                text: "alpha gamma".into(),
+                locator: 3,
+                section_id: None,
+                no_cross: false,
+            };
             w.put_document("c:/u.pdf", "s1", &[line]).unwrap();
             w.commit(None).unwrap();
         }
@@ -885,13 +1317,23 @@ mod tests {
         index.attach_user_index(Some(user)).unwrap();
         let ids = |options: HybridOptions| -> Vec<u64> {
             let mut s = index.hybrid("alpha", &axis(3), options).unwrap();
-            page(&mut s, 0, 10, &[]).hits.iter().map(|h| h.line_id).collect()
+            page(&mut s, 0, 10, &[])
+                .hits
+                .iter()
+                .map(|h| h.line_id)
+                .collect()
         };
         let all = ids(HybridOptions::default());
         assert!(all.contains(&4) && all.contains(&1), "{all:?}");
-        let only_user = ids(HybridOptions { books: Some(vec![book]), ..Default::default() });
+        let only_user = ids(HybridOptions {
+            books: Some(vec![book]),
+            ..Default::default()
+        });
         assert_eq!(only_user.len(), 1, "{only_user:?}");
-        assert!(crate::engine::user_docs::is_user_id(only_user[0]) && all.contains(&only_user[0]), "{all:?}");
+        assert!(
+            crate::engine::user_docs::is_user_id(only_user[0]) && all.contains(&only_user[0]),
+            "{all:?}"
+        );
     }
 
     /// The retrieval modes (Otzaria's coordinator `fuse`): semantic only
@@ -902,25 +1344,79 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let index = index_with_vectors(tmp.path());
         // semantic only: every result the semantic side's, line 3 first, the lexical count kept
-        let mut s = index.hybrid("alpha", &axis(3), opts(RetrievalMode::SemanticOnly)).unwrap();
+        let mut s = index
+            .hybrid("alpha", &axis(3), opts(RetrievalMode::SemanticOnly))
+            .unwrap();
         let p = page(&mut s, 0, 10, &[]);
-        assert!(!p.hits.is_empty() && p.hits.iter().all(|h| h.source == "semantic" && h.lexical.is_none()), "{:?}", p.hits);
+        assert!(
+            !p.hits.is_empty()
+                && p.hits
+                    .iter()
+                    .all(|h| h.source == "semantic" && h.lexical.is_none()),
+            "{:?}",
+            p.hits
+        );
         assert_eq!(p.hits[0].line_id, 3);
-        assert_eq!((p.meta.lexical_total, p.meta.executed_mode, p.meta.semantic_available), (2, RetrievalMode::SemanticOnly, true));
+        assert_eq!(
+            (
+                p.meta.lexical_total,
+                p.meta.executed_mode,
+                p.meta.semantic_available
+            ),
+            (2, RetrievalMode::SemanticOnly, true)
+        );
         assert_eq!(p.meta.fallback_reason, None);
         // lexical only: lines 1 and 4 alone, alpha 1, nothing semantic
-        let p = page(&mut index.hybrid("alpha", &axis(3), opts(RetrievalMode::LexicalOnly)).unwrap(), 0, 10, &[]);
-        assert_eq!(p.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), vec![1, 4]);
+        let p = page(
+            &mut index
+                .hybrid("alpha", &axis(3), opts(RetrievalMode::LexicalOnly))
+                .unwrap(),
+            0,
+            10,
+            &[],
+        );
+        assert_eq!(
+            p.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(),
+            vec![1, 4]
+        );
         // Otzaria's default RRF (k 60) over the lexical ranks alone
         for (rank, h) in p.hits.iter().enumerate() {
-            assert!(h.source == "lexical" && h.lexical.is_some() && (h.fused - 1.0 / (61.0 + rank as f32)).abs() < 1e-7, "{h:?}");
+            assert!(
+                h.source == "lexical"
+                    && h.lexical.is_some()
+                    && (h.fused - 1.0 / (61.0 + rank as f32)).abs() < 1e-7,
+                "{h:?}"
+            );
         }
-        assert_eq!((p.meta.executed_mode, p.meta.semantic_available, p.meta.fallback_kind), (RetrievalMode::LexicalOnly, false, None));
+        assert_eq!(
+            (
+                p.meta.executed_mode,
+                p.meta.semantic_available,
+                p.meta.fallback_kind
+            ),
+            (RetrievalMode::LexicalOnly, false, None)
+        );
         // no query vector with a set open: the semantic side failed, hybrid ran lexical only
-        let p = page(&mut index.hybrid("alpha", &[], HybridOptions::default()).unwrap(), 0, 10, &[]);
-        assert_eq!(p.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), vec![1, 4]);
-        assert_eq!((p.meta.executed_mode, p.meta.fallback_kind), (RetrievalMode::LexicalOnly, Some("query_failed")));
-        assert_eq!(p.meta.fallback_reason.as_deref(), Some("no query vector was given"));
+        let p = page(
+            &mut index
+                .hybrid("alpha", &[], HybridOptions::default())
+                .unwrap(),
+            0,
+            10,
+            &[],
+        );
+        assert_eq!(
+            p.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(),
+            vec![1, 4]
+        );
+        assert_eq!(
+            (p.meta.executed_mode, p.meta.fallback_kind),
+            (RetrievalMode::LexicalOnly, Some("query_failed"))
+        );
+        assert_eq!(
+            p.meta.fallback_reason.as_deref(),
+            Some("no query vector was given")
+        );
     }
 
     /// Each hit carries its semantic match's window (Otzaria's
@@ -934,24 +1430,56 @@ mod tests {
         // axis 5 is line 4's second window
         let texts: Vec<(u64, String)> = rows();
         let texts: Vec<(u64, &str)> = texts.iter().map(|(id, t)| (*id, t.as_str())).collect();
-        let p = page(&mut index.hybrid("zzz", &axis(5), HybridOptions::default()).unwrap(), 0, 10, &texts);
+        let p = page(
+            &mut index
+                .hybrid("zzz", &axis(5), HybridOptions::default())
+                .unwrap(),
+            0,
+            10,
+            &texts,
+        );
         let four = p.hits.iter().find(|h| h.line_id == 4).unwrap();
         assert_eq!((four.matched_window, four.source), (1, "semantic"));
-        assert!(p.hits.iter().filter(|h| h.line_id != 4).all(|h| h.matched_window == 0));
+        assert!(p
+            .hits
+            .iter()
+            .filter(|h| h.line_id != 4)
+            .all(|h| h.matched_window == 0));
         // the page JSON carries the new fields
         let j = serde_json::to_value(&p).unwrap();
         assert_eq!(j["executed_mode"], "hybrid");
         assert!(j["hits"][0].get("matched_window").is_some() && j.get("lexical_total").is_some());
         // a page that asks past the maximum window: capped at 10000, noted
-        let p = page(&mut index.hybrid("alpha", &axis(3), HybridOptions::default()).unwrap(), 6000, 10, &[]);
-        assert!(p.hits.is_empty() && p.meta.candidate_window_truncated && p.window == MAX_HYBRID_WINDOW);
-        assert!(p.meta.fallback_reason.as_deref().unwrap().contains("capped at 10000 (requested 12021)"));
+        let p = page(
+            &mut index
+                .hybrid("alpha", &axis(3), HybridOptions::default())
+                .unwrap(),
+            6000,
+            10,
+            &[],
+        );
+        assert!(
+            p.hits.is_empty() && p.meta.candidate_window_truncated && p.window == MAX_HYBRID_WINDOW
+        );
+        assert!(p
+            .meta
+            .fallback_reason
+            .as_deref()
+            .unwrap()
+            .contains("capped at 10000 (requested 12021)"));
         // window(): the fused window for a host that groups, stale lines left out
-        let mut s = index.hybrid("alpha", &axis(4), HybridOptions::default()).unwrap();
-        let HybridWindowStep::Window(w) = s.window(5, None).unwrap() else { panic!("texts") };
+        let mut s = index
+            .hybrid("alpha", &axis(4), HybridOptions::default())
+            .unwrap();
+        let HybridWindowStep::Window(w) = s.window(5, None).unwrap() else {
+            panic!("texts")
+        };
         assert!(w.hits.len() <= 5 && w.semantic_done);
         assert_eq!(w.meta.stale_dropped, 0);
-        assert_eq!(w.hits.iter().find(|h| h.line_id == 1).map(|h| h.section_id), Some(1)); // the section key: its opening line's id
+        assert_eq!(
+            w.hits.iter().find(|h| h.line_id == 1).map(|h| h.section_id),
+            Some(1)
+        ); // the section key: its opening line's id
     }
 
     /// Otzaria's fuzzy lexical side (`semantic_fuzzy_lexical_candidates`):
@@ -961,14 +1489,30 @@ mod tests {
     #[test]
     fn hybrid_fuzzy_lexical_side() {
         let (_t, index) = build(true);
-        let fuzzy = |d: u8| HybridOptions { lexical_mode: LexicalMode::Fuzzy, fuzzy_max_distance: d, ..lexonly() };
+        let fuzzy = |d: u8| HybridOptions {
+            lexical_mode: LexicalMode::Fuzzy,
+            fuzzy_max_distance: d,
+            ..lexonly()
+        };
         // a swap of two letters is one edit: the alpha lines
-        let p = page(&mut index.hybrid("alpah", &[], fuzzy(1)).unwrap(), 0, 10, &[]);
+        let p = page(
+            &mut index.hybrid("alpah", &[], fuzzy(1)).unwrap(),
+            0,
+            10,
+            &[],
+        );
         let want = index
-            .search_options(&crate::engine::SearchOptions { order: crate::engine::ResultsOrder::Relevance, ..test_syntax::opts_plain("alpah~1") })
+            .search_options(&crate::engine::SearchOptions {
+                order: crate::engine::ResultsOrder::Relevance,
+                ..test_syntax::opts_plain("alpah~1")
+            })
             .unwrap();
-        let scores: std::collections::HashMap<u64, f32> =
-            want.hits.iter().zip(want.scores().unwrap()).map(|(h, &s)| (h.line_id, s)).collect();
+        let scores: std::collections::HashMap<u64, f32> = want
+            .hits
+            .iter()
+            .zip(want.scores().unwrap())
+            .map(|(h, &s)| (h.line_id, s))
+            .collect();
         let mut got: Vec<u64> = p.hits.iter().map(|h| h.line_id).collect();
         got.sort_unstable();
         assert_eq!(got, vec![1, 2, 3, 6]);
@@ -978,18 +1522,42 @@ mod tests {
         assert!(p.hits.windows(2).all(|w| w[0].lexical >= w[1].lexical));
         assert_eq!(p.meta.lexical_total, 4);
         // a quoted word is also literal: "alphabet" is not
-        let p = page(&mut index.hybrid("alpah \"beta\"", &[], fuzzy(1)).unwrap(), 0, 10, &[]);
+        let p = page(
+            &mut index.hybrid("alpah \"beta\"", &[], fuzzy(1)).unwrap(),
+            0,
+            10,
+            &[],
+        );
         let mut got: Vec<u64> = p.hits.iter().map(|h| h.line_id).collect();
         got.sort_unstable();
         assert_eq!(got, vec![1, 2, 3, 6]);
         // the whole query quoted: the exact phrase (lines 1, 3, 6)
-        let p = page(&mut index.hybrid("\"alpha beta\"", &[], fuzzy(2)).unwrap(), 0, 10, &[]);
+        let p = page(
+            &mut index.hybrid("\"alpha beta\"", &[], fuzzy(2)).unwrap(),
+            0,
+            10,
+            &[],
+        );
         let mut got: Vec<u64> = p.hits.iter().map(|h| h.line_id).collect();
         got.sort_unstable();
         assert_eq!(got, vec![1, 3, 6]);
         assert!(whole_query_quoted("\"alpha beta\"") && !whole_query_quoted("alpha \"beta\""));
         // semantic only counts the fuzzy side
-        let p = page(&mut index.hybrid("alpah", &axis(1), HybridOptions { retrieval: RetrievalMode::SemanticOnly, ..fuzzy(1) }).unwrap(), 0, 10, &[]);
+        let p = page(
+            &mut index
+                .hybrid(
+                    "alpah",
+                    &axis(1),
+                    HybridOptions {
+                        retrieval: RetrievalMode::SemanticOnly,
+                        ..fuzzy(1)
+                    },
+                )
+                .unwrap(),
+            0,
+            10,
+            &[],
+        );
         assert_eq!(p.meta.lexical_total, 4);
         // a distance past 2 is refused (Otzaria's limit)
         assert!(index.hybrid("alpah", &[], fuzzy(3)).is_err());
@@ -1003,7 +1571,11 @@ mod tests {
     /// the positions index.
     #[test]
     fn hybrid_fuzzy_distance_zero() {
-        let fuzzy = |d: u8| HybridOptions { lexical_mode: LexicalMode::Fuzzy, fuzzy_max_distance: d, ..lexonly() };
+        let fuzzy = |d: u8| HybridOptions {
+            lexical_mode: LexicalMode::Fuzzy,
+            fuzzy_max_distance: d,
+            ..lexonly()
+        };
         let (_t, index) = build(true);
         let ids = |p: &HybridPage| {
             let mut v: Vec<u64> = p.hits.iter().map(|h| h.line_id).collect();
@@ -1011,24 +1583,60 @@ mod tests {
             v
         };
         // exact: no edit allowed ("alphabet" and a swap are not)
-        let p = page(&mut index.hybrid("alpha", &[], fuzzy(0)).unwrap(), 0, 10, &[]);
+        let p = page(
+            &mut index.hybrid("alpha", &[], fuzzy(0)).unwrap(),
+            0,
+            10,
+            &[],
+        );
         assert_eq!(ids(&p), vec![1, 2, 3, 6]);
-        assert!(p.hits.iter().all(|h| h.lexical == Some(1.0)), "the distance-0 automaton's constant");
-        let p = page(&mut index.hybrid("alpah", &[], fuzzy(0)).unwrap(), 0, 10, &[]);
+        assert!(
+            p.hits.iter().all(|h| h.lexical == Some(1.0)),
+            "the distance-0 automaton's constant"
+        );
+        let p = page(
+            &mut index.hybrid("alpah", &[], fuzzy(0)).unwrap(),
+            0,
+            10,
+            &[],
+        );
         assert!(p.hits.is_empty());
         // two words: both required, the adjacent pair boosted
         let texts: Vec<(u64, &str)> = LINES.to_vec();
-        let with_pos = page(&mut index.hybrid("alpha beta", &[], fuzzy(0)).unwrap(), 0, 10, &[]);
+        let with_pos = page(
+            &mut index.hybrid("alpha beta", &[], fuzzy(0)).unwrap(),
+            0,
+            10,
+            &[],
+        );
         assert_eq!(ids(&with_pos), vec![1, 2, 3, 6]);
-        let line = |p: &HybridPage, id: u64| p.hits.iter().find(|h| h.line_id == id).unwrap().lexical.unwrap();
+        let line = |p: &HybridPage, id: u64| {
+            p.hits
+                .iter()
+                .find(|h| h.line_id == id)
+                .unwrap()
+                .lexical
+                .unwrap()
+        };
         assert!(line(&with_pos, 1) >= 2000.0, "adjacent: the boost");
         // an index without positions: the same lines and scores, from the texts
         let (_t2, plain) = build(false);
-        assert!(plain.hybrid("alpha beta", &[], fuzzy(1)).is_err(), "above 0: term frequencies");
+        assert!(
+            plain.hybrid("alpha beta", &[], fuzzy(1)).is_err(),
+            "above 0: term frequencies"
+        );
         let mut s = plain.hybrid("alpha beta", &[], fuzzy(0)).unwrap();
-        assert!(matches!(s.page(0, 10, None).unwrap(), HybridStep::NeedTexts(_)), "texts first");
+        assert!(
+            matches!(s.page(0, 10, None).unwrap(), HybridStep::NeedTexts(_)),
+            "texts first"
+        );
         let got = page(&mut s, 0, 10, &texts);
-        let pairs = |p: &HybridPage| p.hits.iter().map(|h| (h.line_id, h.lexical)).collect::<Vec<_>>();
+        let pairs = |p: &HybridPage| {
+            p.hits
+                .iter()
+                .map(|h| (h.line_id, h.lexical))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(pairs(&got), pairs(&with_pos));
     }
 
@@ -1045,21 +1653,40 @@ mod tests {
         use tantivy::fieldnorm::FieldNormReader;
         use tantivy::query::{Bm25Weight, FuzzyTermQuery};
         use tantivy::Term;
-        let lines: [(u64, &str); 4] =
-            [(1, "dvri rmbm"), (2, "dvri rmb\"m"), (3, "dvri rmbn"), (4, "rmbm rmbm dvri sof")];
+        let lines: [(u64, &str); 4] = [
+            (1, "dvri rmbm"),
+            (2, "dvri rmb\"m"),
+            (3, "dvri rmbn"),
+            (4, "rmbm rmbm dvri sof"),
+        ];
         let tmp = tempfile::tempdir().unwrap();
         let index = LineIndex::create_sample(tmp.path(), IndexOptions::default()).unwrap();
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
             crate::chunk_columns::test_chunk_keys(&mut w, 1, vec![1]);
             for (i, &(id, text)) in lines.iter().enumerate() {
-                let doc = LineDoc { line_id: id, position: i as u64, book_id: 1, text: text.into(), scope_key: None, no_cross: false, extra: Vec::new() };
+                let doc = LineDoc {
+                    line_id: id,
+                    position: i as u64,
+                    book_id: 1,
+                    text: text.into(),
+                    scope_key: None,
+                    no_cross: false,
+                    extra: Vec::new(),
+                };
                 w.add(&doc).unwrap();
             }
             w.commit(None).unwrap();
         }
         let oxv = tmp.path().join("vec.oxv");
-        seforim_vectors::oxv::write_test_segment(&oxv, 8, false, "v1", &[("id:1", vec![(0, 0, axis(1))])]).unwrap();
+        seforim_vectors::oxv::write_test_segment(
+            &oxv,
+            8,
+            false,
+            "v1",
+            &[("id:1", vec![(0, 0, axis(1))])],
+        )
+        .unwrap();
         index.open_vectors(&oxv).unwrap();
 
         let field = index.fields().text;
@@ -1070,15 +1697,29 @@ mod tests {
         // the spellings' BM25: df 2 + 1 of 4 lines, 10 words (term frequency 1, `Basic`)
         let bm25 = Bm25Weight::for_one_term(3, 4, 2.5);
         let spelling = |words: u32| bm25.score(FieldNormReader::fieldnorm_to_id(words), 1);
-        let want = std::collections::HashMap::from([(1u64, spelling(2)), (2, 1.0 + spelling(2)), (4, spelling(4))]);
+        let want = std::collections::HashMap::from([
+            (1u64, spelling(2)),
+            (2, 1.0 + spelling(2)),
+            (4, spelling(4)),
+        ]);
 
-        let o = HybridOptions { lexical_mode: LexicalMode::Fuzzy, fuzzy_max_distance: 0, ..lexonly() };
+        let o = HybridOptions {
+            lexical_mode: LexicalMode::Fuzzy,
+            fuzzy_max_distance: 0,
+            ..lexonly()
+        };
         let p = page(&mut index.hybrid("rmb\"m", &[], o).unwrap(), 0, 10, &[]);
         let mut got: Vec<u64> = p.hits.iter().map(|h| h.line_id).collect();
         got.sort_unstable();
         assert_eq!(got, vec![1, 2, 4], "not the edit-distance neighbour");
         for h in &p.hits {
-            assert!((h.lexical.unwrap() - want[&h.line_id]).abs() < 1e-5, "{} {:?} {}", h.line_id, h.lexical, want[&h.line_id]);
+            assert!(
+                (h.lexical.unwrap() - want[&h.line_id]).abs() < 1e-5,
+                "{} {:?} {}",
+                h.line_id,
+                h.lexical,
+                want[&h.line_id]
+            );
         }
     }
 
@@ -1090,15 +1731,25 @@ mod tests {
     fn fuzzy_group_distance_zero_is_the_word() {
         let (_t, index) = build(true);
         let ids = |word: &str, d: u8| -> Vec<u64> {
-            let json = format!("{{\"groups\":[{{\"kind\":\"fuzzy\",\"word\":\"{word}\",\"distance\":{d}}}]}}");
+            let json = format!(
+                "{{\"groups\":[{{\"kind\":\"fuzzy\",\"word\":\"{word}\",\"distance\":{d}}}]}}"
+            );
             let request: crate::engine::SearchRequest = serde_json::from_str(&json).unwrap();
-            index.search(&request).unwrap().hits.iter().map(|h| h.line_id).collect()
+            index
+                .search(&request)
+                .unwrap()
+                .hits
+                .iter()
+                .map(|h| h.line_id)
+                .collect()
         };
         assert_eq!(ids("alpha", 0), vec![1, 2, 3, 6]);
-        assert!(ids("alpxa", 0).is_empty(), "one edit away: not at distance 0");
+        assert!(
+            ids("alpxa", 0).is_empty(),
+            "one edit away: not at distance 0"
+        );
         assert_eq!(ids("alpxa", 1), vec![1, 2, 3, 6]);
     }
-
 
     /// match_nikud / match_teamim on the lexical side (Otzaria's vocalized
     /// smart exact query): typed nikud required, other marks free, only the
@@ -1111,34 +1762,87 @@ mod tests {
         let plain = format!("{shin}{lamed}{vav}{mem}");
         let lines = [(1u64, with(qamats)), (2, with(patah)), (3, plain.clone())];
         let tmp = tempfile::tempdir().unwrap();
-        let index = LineIndex::create_sample(tmp.path(), IndexOptions { keep_marks: true, ..IndexOptions::default() }).unwrap();
+        let index = LineIndex::create_sample(
+            tmp.path(),
+            IndexOptions {
+                keep_marks: true,
+                ..IndexOptions::default()
+            },
+        )
+        .unwrap();
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
             crate::chunk_columns::test_chunk_keys(&mut w, 1, vec![1]);
             for (i, (id, text)) in lines.iter().enumerate() {
-                w.add(&LineDoc { line_id: *id, position: i as u64, book_id: 1, text: text.clone(), scope_key: None, no_cross: false, extra: Vec::new() })
-                    .unwrap();
+                w.add(&LineDoc {
+                    line_id: *id,
+                    position: i as u64,
+                    book_id: 1,
+                    text: text.clone(),
+                    scope_key: None,
+                    no_cross: false,
+                    extra: Vec::new(),
+                })
+                .unwrap();
             }
             w.commit(None).unwrap();
         }
         let oxv = tmp.path().join("vec.oxv");
-        seforim_vectors::oxv::write_test_segment(&oxv, 8, false, "v1", &[("id:1", vec![(0, 0, axis(1))])]).unwrap();
+        seforim_vectors::oxv::write_test_segment(
+            &oxv,
+            8,
+            false,
+            "v1",
+            &[("id:1", vec![(0, 0, axis(1))])],
+        )
+        .unwrap();
         index.open_vectors(&oxv).unwrap();
         let ids = |q: &str, nikud: bool| -> Vec<u64> {
-            let o = HybridOptions { match_nikud: nikud, ..lexonly() };
-            let mut v: Vec<u64> = page(&mut index.hybrid(q, &[], o).unwrap(), 0, 10, &[]).hits.iter().map(|h| h.line_id).collect();
+            let o = HybridOptions {
+                match_nikud: nikud,
+                ..lexonly()
+            };
+            let mut v: Vec<u64> = page(&mut index.hybrid(q, &[], o).unwrap(), 0, 10, &[])
+                .hits
+                .iter()
+                .map(|h| h.line_id)
+                .collect();
             v.sort_unstable();
             v
         };
         assert_eq!(ids(&plain, false), vec![1, 2, 3]);
-        assert_eq!(ids(&format!("{shin}{qamats}{lamed}{vav}{mem}"), true), vec![1]);
-        assert_eq!(ids(&plain, true), vec![1, 2], "only the lines carrying a mark");
+        assert_eq!(
+            ids(&format!("{shin}{qamats}{lamed}{vav}{mem}"), true),
+            vec![1]
+        );
+        assert_eq!(
+            ids(&plain, true),
+            vec![1, 2],
+            "only the lines carrying a mark"
+        );
         // fuzzy + match_nikud runs too
-        let o = HybridOptions { match_nikud: true, lexical_mode: LexicalMode::Fuzzy, ..lexonly() };
-        assert!(!page(&mut index.hybrid(&plain, &[], o).unwrap(), 0, 10, &[]).hits.is_empty());
+        let o = HybridOptions {
+            match_nikud: true,
+            lexical_mode: LexicalMode::Fuzzy,
+            ..lexonly()
+        };
+        assert!(
+            !page(&mut index.hybrid(&plain, &[], o).unwrap(), 0, 10, &[])
+                .hits
+                .is_empty()
+        );
         // an index without marks cannot match them
         let (_t, flat) = build(true);
-        assert!(flat.hybrid("alpha", &[], HybridOptions { match_teamim: true, ..lexonly() }).is_err());
+        assert!(flat
+            .hybrid(
+                "alpha",
+                &[],
+                HybridOptions {
+                    match_teamim: true,
+                    ..lexonly()
+                }
+            )
+            .is_err());
     }
 
     /// Issue #40: release_memory drops the caches (sidecar, vector set,
@@ -1147,7 +1851,9 @@ mod tests {
     #[test]
     fn release_memory_keeps_answers_and_is_safe_mid_search() {
         let tmp = tempfile::tempdir().unwrap();
-        let index = std::sync::Arc::new(LineIndex::create_sample(tmp.path(), IndexOptions::default()).unwrap());
+        let index = std::sync::Arc::new(
+            LineIndex::create_sample(tmp.path(), IndexOptions::default()).unwrap(),
+        );
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
             for i in 0..200u64 {
@@ -1156,8 +1862,16 @@ mod tests {
                     crate::chunk_columns::test_chunk_keys(&mut w, i + 1, vec![i / 4 + 1]);
                 }
                 let text = format!("alpha{} beta gamma{}", i % 7, i % 5);
-                w.add(&LineDoc { line_id: i + 1, position: i, book_id: 1 + i % 4, text, scope_key: None, no_cross: false, extra: Vec::new() })
-                    .unwrap();
+                w.add(&LineDoc {
+                    line_id: i + 1,
+                    position: i,
+                    book_id: 1 + i % 4,
+                    text,
+                    scope_key: None,
+                    no_cross: false,
+                    extra: Vec::new(),
+                })
+                .unwrap();
             }
             w.commit(None).unwrap();
             w.merge_all().unwrap();
@@ -1167,27 +1881,55 @@ mod tests {
         let recs: Vec<(u32, u32, Vec<f32>)> = (0..8u32).map(|i| (i, 0, axis(i as usize))).collect();
         seforim_vectors::oxv::write_test_segment(&oxv, 8, false, "v1", &[("id:1", recs)]).unwrap();
         index.open_vectors(&oxv).unwrap();
-        let queries = ["*pha3", "beta~1", "/alpha[12]/", "/beta gamma[34]/", "alpha1 gamma2"];
+        let queries = [
+            "*pha3",
+            "beta~1",
+            "/alpha[12]/",
+            "/beta gamma[34]/",
+            "alpha1 gamma2",
+        ];
         let ids = |index: &LineIndex, q: &str| -> Vec<u64> {
             let r = index.search_options(&test_syntax::opts(&q)).unwrap();
             r.hits.iter().map(|h| h.line_id).collect()
         };
         let before: Vec<Vec<u64>> = queries.iter().map(|q| ids(&index, q)).collect();
-        assert!(before.iter().all(|h| !h.is_empty()), "{:?}", before.iter().map(|h| h.len()).collect::<Vec<_>>());
-        let sem = index.semantic_search(&axis(3), &SemanticOptions::default(), None).unwrap();
+        assert!(
+            before.iter().all(|h| !h.is_empty()),
+            "{:?}",
+            before.iter().map(|h| h.len()).collect::<Vec<_>>()
+        );
+        let sem = index
+            .semantic_search(&axis(3), &SemanticOptions::default(), None)
+            .unwrap();
         assert_eq!(sem.hits[0].line_id, 13);
         // a session open across the release keeps working
-        let mut open = index.search_options(&test_syntax::opts_plain("*pha3")).unwrap();
+        let mut open = index
+            .search_options(&test_syntax::opts_plain("*pha3"))
+            .unwrap();
         index.release_memory().unwrap();
-        assert!(index.extension::<VectorCache>().state.lock().unwrap().set.is_none());
-        assert_eq!(open.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), before[0]);
+        assert!(index
+            .extension::<VectorCache>()
+            .state
+            .lock()
+            .unwrap()
+            .set
+            .is_none());
+        assert_eq!(
+            open.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(),
+            before[0]
+        );
         assert!(open.session.locate("alpha3 beta gamma1").is_some());
         // after: same answers, caches reopened lazily
         for (q, want) in queries.iter().zip(&before) {
             assert_eq!(&ids(&index, q), want, "{q}");
         }
         assert!(index.has_fm_sidecar());
-        assert_eq!(index.semantic_search(&axis(3), &SemanticOptions::default(), None).unwrap(), sem);
+        assert_eq!(
+            index
+                .semantic_search(&axis(3), &SemanticOptions::default(), None)
+                .unwrap(),
+            sem
+        );
         // releases racing searches on other threads
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let workers: Vec<_> = (0..3)
@@ -1198,7 +1940,9 @@ mod tests {
                     while !stop.load(std::sync::atomic::Ordering::Relaxed) || runs < 5 {
                         let k = (runs + t) % queries.len();
                         assert_eq!(ids(&index, queries[k]), before[k], "{}", queries[k]);
-                        index.semantic_search(&axis(3), &SemanticOptions::default(), None).unwrap();
+                        index
+                            .semantic_search(&axis(3), &SemanticOptions::default(), None)
+                            .unwrap();
                         runs += 1;
                     }
                 })

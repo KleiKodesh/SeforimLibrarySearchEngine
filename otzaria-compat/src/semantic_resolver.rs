@@ -153,13 +153,17 @@ type PlanArrivals = HashMap<u64, Vec<(String, u32)>>;
 impl ResolverCache {
     fn at(&mut self, generation: u64) -> &mut Self {
         if self.generation != generation {
-            *self = Self { generation, ..Self::default() };
+            *self = Self {
+                generation,
+                ..Self::default()
+            };
         }
         self
     }
 
     fn lines(&mut self) -> &mut LruCache<u64, Arc<BookLines>> {
-        self.lines.get_or_insert_with(|| LruCache::new(NonZeroUsize::new(BOOK_CACHE).unwrap()))
+        self.lines
+            .get_or_insert_with(|| LruCache::new(NonZeroUsize::new(BOOK_CACHE).unwrap()))
     }
 
     fn keep_book(&mut self, id: u64, lines: Arc<BookLines>) {
@@ -168,13 +172,16 @@ impl ResolverCache {
             self.book_lines -= evicted.docs.len();
         }
         while self.book_lines > BOOK_LINES && self.lines().len() > 1 {
-            let Some((_, evicted)) = self.lines().pop_lru() else { break };
+            let Some((_, evicted)) = self.lines().pop_lru() else {
+                break;
+            };
             self.book_lines -= evicted.docs.len();
         }
     }
 
     fn texts(&mut self) -> &mut LruCache<u64, BookTexts> {
-        self.texts.get_or_insert_with(|| LruCache::new(NonZeroUsize::new(TEXT_BOOKS).unwrap()))
+        self.texts
+            .get_or_insert_with(|| LruCache::new(NonZeroUsize::new(TEXT_BOOKS).unwrap()))
     }
 
     fn keep_texts(&mut self, id: u64, texts: BookTexts) {
@@ -183,17 +190,21 @@ impl ResolverCache {
             self.text_lines -= evicted.len();
         }
         while self.text_lines > BOOK_LINES && self.texts().len() > 1 {
-            let Some((_, evicted)) = self.texts().pop_lru() else { break };
+            let Some((_, evicted)) = self.texts().pop_lru() else {
+                break;
+            };
             self.text_lines -= evicted.len();
         }
     }
 
     fn moved(&mut self) -> &mut LruCache<u64, Arc<[(DocAddress, u32)]>> {
-        self.moved.get_or_insert_with(|| LruCache::new(NonZeroUsize::new(MOVED_CACHE).unwrap()))
+        self.moved
+            .get_or_insert_with(|| LruCache::new(NonZeroUsize::new(MOVED_CACHE).unwrap()))
     }
 
     fn plans(&mut self) -> &mut LruCache<PlanKey, CachedPlan> {
-        self.plans.get_or_insert_with(|| LruCache::new(NonZeroUsize::new(PLAN_CACHE).unwrap()))
+        self.plans
+            .get_or_insert_with(|| LruCache::new(NonZeroUsize::new(PLAN_CACHE).unwrap()))
     }
 
     /// Lets go of every plan (the view they were made with is let go).
@@ -293,7 +304,12 @@ impl FairPlaces {
         let mut ranked = Vec::new();
         for (order, mut places) in self.books.into_iter().enumerate() {
             Self::first_lines(&mut places);
-            ranked.extend(places.into_iter().enumerate().map(|(rank, (_, place))| (rank, order, place)));
+            ranked.extend(
+                places
+                    .into_iter()
+                    .enumerate()
+                    .map(|(rank, (_, place))| (rank, order, place)),
+            );
         }
         ranked.sort_unstable_by_key(|&(rank, order, _)| (rank, order));
         ranked.truncate(MOVED_PLACES);
@@ -352,9 +368,12 @@ impl<'a> LiveResolver<'a> {
         geometry.embedding_text_version = production.embedding_text_version;
         geometry.normalization_version = production.normalization_version;
         if geometry != production && geometry != production.anchor() {
-            return Err(err("the live resolver does not support this chunk geometry"));
+            return Err(err(
+                "the live resolver does not support this chunk geometry",
+            ));
         }
-        let column = column_identity == Some(production.identity()) && chunking.anchor().identity() == production.anchor().identity();
+        let column = column_identity == Some(production.identity())
+            && chunking.anchor().identity() == production.anchor().identity();
         let chunker = Chunker::new(chunking.clone()).map_err(|e| err(e.0))?;
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         for reader in searcher.segment_readers() {
@@ -369,11 +388,20 @@ impl<'a> LiveResolver<'a> {
                 Ok(SegmentColumns {
                     line_id: crate::engine::index::fast_u64(reader, fields.line_id).map_err(err)?,
                     book_id: crate::engine::index::fast_u64(reader, fields.book_id).map_err(err)?,
-                    position: crate::engine::index::fast_u64(reader, fields.position).map_err(err)?,
-                    chunk_key: fast.column_opt::<u64>(crate::semantic::CHUNK_KEY_FIELD).map_err(err)?,
-                    line_hash: fast.column_opt::<u64>(crate::semantic::LINE_HASH_FIELD).map_err(err)?,
-                    line_check: fast.column_opt::<u64>(crate::semantic::LINE_CHECK_FIELD).map_err(err)?,
-                    text_hash: fast.column_opt::<u64>(crate::semantic::TEXT_HASH_FIELD).map_err(err)?,
+                    position: crate::engine::index::fast_u64(reader, fields.position)
+                        .map_err(err)?,
+                    chunk_key: fast
+                        .column_opt::<u64>(crate::semantic::CHUNK_KEY_FIELD)
+                        .map_err(err)?,
+                    line_hash: fast
+                        .column_opt::<u64>(crate::semantic::LINE_HASH_FIELD)
+                        .map_err(err)?,
+                    line_check: fast
+                        .column_opt::<u64>(crate::semantic::LINE_CHECK_FIELD)
+                        .map_err(err)?,
+                    text_hash: fast
+                        .column_opt::<u64>(crate::semantic::TEXT_HASH_FIELD)
+                        .map_err(err)?,
                 })
             })
             .collect::<seforim_vectors::Result<_>>()?;
@@ -426,7 +454,10 @@ impl<'a> LiveResolver<'a> {
                 }
             }
             if let Some((b, start)) = run {
-                books.entry(b).or_default().push((seg as u32, start, reader.max_doc()));
+                books
+                    .entry(b)
+                    .or_default()
+                    .push((seg as u32, start, reader.max_doc()));
             }
         }
         let d = Arc::new(Directory { books });
@@ -475,9 +506,21 @@ impl<'a> LiveResolver<'a> {
         for (_, address) in found {
             let columns = &self.columns[address.segment_ord as usize];
             let line_id = columns.line_id.first(address.doc_id).unwrap_or(0);
-            let values: Vec<u64> = columns.chunk_key.as_ref().map(|c| c.values_for_doc(address.doc_id).collect()).unwrap_or_default();
-            let hashes: Vec<u64> = columns.line_hash.as_ref().map(|c| c.values_for_doc(address.doc_id).collect()).unwrap_or_default();
-            let checks: Vec<u64> = columns.line_check.as_ref().map(|c| c.values_for_doc(address.doc_id).collect()).unwrap_or_default();
+            let values: Vec<u64> = columns
+                .chunk_key
+                .as_ref()
+                .map(|c| c.values_for_doc(address.doc_id).collect())
+                .unwrap_or_default();
+            let hashes: Vec<u64> = columns
+                .line_hash
+                .as_ref()
+                .map(|c| c.values_for_doc(address.doc_id).collect())
+                .unwrap_or_default();
+            let checks: Vec<u64> = columns
+                .line_check
+                .as_ref()
+                .map(|c| c.values_for_doc(address.doc_id).collect())
+                .unwrap_or_default();
             let pieces = values.len().max(1);
             for sub in 0..pieces {
                 lines.docs.push(address);
@@ -503,9 +546,22 @@ impl<'a> LiveResolver<'a> {
     /// The texts of `book`'s positions `range` (text, section), read from the
     /// whole book; a book not prepared yet has every row recorded for the host
     /// and None returned.
-    fn texts(&self, book: &BookLines, range: std::ops::Range<usize>) -> Option<Vec<(String, u64, u32)>> {
+    fn texts(
+        &self,
+        book: &BookLines,
+        range: std::ops::Range<usize>,
+    ) -> Option<Vec<(String, u64, u32)>> {
         let texts = self.book_texts(book)?;
-        Some(range.map(|p| texts.get(&(book.line_ids[p], book.subs[p])).cloned().unwrap_or_default()).collect())
+        Some(
+            range
+                .map(|p| {
+                    texts
+                        .get(&(book.line_ids[p], book.subs[p]))
+                        .cloned()
+                        .unwrap_or_default()
+                })
+                .collect(),
+        )
     }
 
     /// `book`'s prepared lines: from the cache, or prepared from the host rows
@@ -520,22 +576,32 @@ impl<'a> LiveResolver<'a> {
         }
         if !ids.iter().all(|id| cache.pending.contains_key(id)) {
             drop(guard);
-            self.missing.lock().unwrap_or_else(PoisonError::into_inner).extend(ids);
+            self.missing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend(ids);
             return None;
         }
-        let rows: Vec<HostRow> = ids.iter().map(|id| cache.pending.remove(id).expect("checked above")).collect();
+        let rows: Vec<HostRow> = ids
+            .iter()
+            .map(|id| cache.pending.remove(id).expect("checked above"))
+            .collect();
         let raw: Vec<&[u8]> = rows.iter().map(|r| r.raw.as_slice()).collect();
-        let mut notes: Vec<seforim_vectors::chunker::BookNote> = rows.iter().flat_map(|r| r.notes.iter().cloned()).collect();
+        let mut notes: Vec<seforim_vectors::chunker::BookNote> =
+            rows.iter().flat_map(|r| r.notes.iter().cloned()).collect();
         // the notes query's order: `lineIndex`, then as given (`id`, `noteIndex`)
         notes.sort_by_key(|n| n.line_index);
         drop(guard);
         // prepared outside the cache's lock: books are read in parallel
-        let texts: HashMap<(u64, u32), (String, u64, u32)> = seforim_vectors::chunker::book_lines(&raw, &notes)
-            .into_iter()
-            .map(|l| ((ids[l.row], l.sub as u32), (l.text, l.section, l.check)))
-            .collect();
+        let texts: HashMap<(u64, u32), (String, u64, u32)> =
+            seforim_vectors::chunker::book_lines(&raw, &notes)
+                .into_iter()
+                .map(|l| ((ids[l.row], l.sub as u32), (l.text, l.section, l.check)))
+                .collect();
         let texts = Arc::new(texts);
-        self.lock().at(self.generation).keep_texts(book.id, texts.clone());
+        self.lock()
+            .at(self.generation)
+            .keep_texts(book.id, texts.clone());
         Some(texts)
     }
 
@@ -546,29 +612,52 @@ impl<'a> LiveResolver<'a> {
         let start = position.saturating_sub(reach);
         let end = (position + reach + 1).min(book.docs.len());
         let texts = self.texts(book, start..end)?;
-        let refs: Vec<LineRef<'_>> = texts.iter().map(|(text, section, _)| LineRef { text, section: *section }).collect();
-        self.chunker.embedded_text(&refs, position - start).map(|t| ChunkKey::of(&t))
+        let refs: Vec<LineRef<'_>> = texts
+            .iter()
+            .map(|(text, section, _)| LineRef {
+                text,
+                section: *section,
+            })
+            .collect();
+        self.chunker
+            .embedded_text(&refs, position - start)
+            .map(|t| ChunkKey::of(&t))
     }
 
     /// Which window past the first of the line at `position` holds `key`
     /// (`window_of`); None when none does or its row is not here yet.
     fn window_of(&self, book: &BookLines, position: usize, key: ChunkKey) -> Option<u8> {
         let texts = self.texts(book, position..position + 1)?;
-        let refs = [LineRef { text: &texts[0].0, section: 0 }];
-        self.chunker.window_keys(&refs, 0).into_iter().find(|&(w, k)| w > 0 && k.same_text(key)).map(|(w, _)| w)
+        let refs = [LineRef {
+            text: &texts[0].0,
+            section: 0,
+        }];
+        self.chunker
+            .window_keys(&refs, 0)
+            .into_iter()
+            .find(|&(w, k)| w > 0 && k.same_text(key))
+            .map(|(w, _)| w)
     }
 
     /// Whether line `position` holds `key` as its first window.
     fn holds0(&self, book: &BookLines, position: usize, key: ChunkKey) -> bool {
         if self.column {
-            self.column_value(book, position) == Some(key.column_value()) && self.verified(book, position, key)
+            self.column_value(book, position) == Some(key.column_value())
+                && self.verified(book, position, key)
         } else {
-            self.key_at(book, position).is_some_and(|k| k.same_text(key))
+            self.key_at(book, position)
+                .is_some_and(|k| k.same_text(key))
         }
     }
 
     /// `record_at`: the window of line `position` that holds the record's key.
-    fn record_at(&self, book: &BookLines, position: usize, key: ChunkKey, record: &RecordRef) -> Option<u8> {
+    fn record_at(
+        &self,
+        book: &BookLines,
+        position: usize,
+        key: ChunkKey,
+        record: &RecordRef,
+    ) -> Option<u8> {
         if record.window == ALIAS_WINDOW {
             let anchor = ChunkKey(record.anchor?);
             return self.holds0(book, position, anchor).then_some(ALIAS_WINDOW);
@@ -583,23 +672,46 @@ impl<'a> LiveResolver<'a> {
     /// `hint` first.
     fn anchor_candidates(&self, book: &BookLines, value: u64, hint: u32) -> Vec<usize> {
         let values = book.anchors.get_or_init(|| {
-            let mut v: Vec<(u64, u32)> = (0..book.docs.len()).filter_map(|p| Some((self.column_value(book, p)?, p as u32))).collect();
+            let mut v: Vec<(u64, u32)> = (0..book.docs.len())
+                .filter_map(|p| Some((self.column_value(book, p)?, p as u32)))
+                .collect();
             v.sort_unstable();
             v
         });
         let start = values.partition_point(|&(held, _)| held < value);
-        let mut out: Vec<usize> = values[start..].iter().take_while(|&&(held, _)| held == value).map(|&(_, p)| p as usize).collect();
+        let mut out: Vec<usize> = values[start..]
+            .iter()
+            .take_while(|&&(held, _)| held == value)
+            .map(|&(_, p)| p as usize)
+            .collect();
         out.sort_unstable_by_key(|&p| ((p as u32).abs_diff(hint), p));
         out
     }
 
     /// `search_record`: up to `limit` lines of `book` not `taken` holding the
     /// record's key, nearest its hint first, with their window.
-    fn search_record(&self, book: &BookLines, key: ChunkKey, record: &RecordRef, limit: usize, taken: &HashSet<(DocAddress, u32)>) -> Vec<(usize, u8)> {
+    fn search_record(
+        &self,
+        book: &BookLines,
+        key: ChunkKey,
+        record: &RecordRef,
+        limit: usize,
+        taken: &HashSet<(DocAddress, u32)>,
+    ) -> Vec<(usize, u8)> {
         if record.window == ALIAS_WINDOW {
-            let Some(anchor) = record.anchor else { return Vec::new() };
-            let line = RecordRef { window: 0, anchor: Some(anchor), ..record.clone() };
-            return self.search_record(book, ChunkKey(anchor), &line, limit, taken).into_iter().map(|(p, _)| (p, ALIAS_WINDOW)).collect();
+            let Some(anchor) = record.anchor else {
+                return Vec::new();
+            };
+            let line = RecordRef {
+                window: 0,
+                anchor: Some(anchor),
+                ..record.clone()
+            };
+            return self
+                .search_record(book, ChunkKey(anchor), &line, limit, taken)
+                .into_iter()
+                .map(|(p, _)| (p, ALIAS_WINDOW))
+                .collect();
         }
         let place = |p: usize| (book.docs[p], book.subs[p]);
         if record.window == 0 && self.column {
@@ -612,7 +724,8 @@ impl<'a> LiveResolver<'a> {
                 .collect();
         }
         if let Some(anchor) = record.anchor.filter(|_| record.window > 0 && self.column) {
-            let mut candidates = self.anchor_candidates(book, ChunkKey(anchor).column_value(), record.hint);
+            let mut candidates =
+                self.anchor_candidates(book, ChunkKey(anchor).column_value(), record.hint);
             if let Some(p) = book.position(record.hint) {
                 if !candidates.contains(&p) {
                     candidates.push(p);
@@ -634,20 +747,44 @@ impl<'a> LiveResolver<'a> {
 
     /// `search_book`: by column over the whole book, or within the reach
     /// from the text (a window, or no column).
-    fn search_book(&self, book: &BookLines, key: ChunkKey, window: u8, hint: u32, limit: usize, taken: &HashSet<(DocAddress, u32)>) -> Vec<(usize, u8)> {
+    fn search_book(
+        &self,
+        book: &BookLines,
+        key: ChunkKey,
+        window: u8,
+        hint: u32,
+        limit: usize,
+        taken: &HashSet<(DocAddress, u32)>,
+    ) -> Vec<(usize, u8)> {
         let centre = (hint as usize).min(book.docs.len() - 1);
         let place = |p: usize| (book.docs[p], book.subs[p]);
         if window > 0 {
-            let near: Vec<usize> = book.by_distance(centre).take(2 * RECOMPUTE_REACH + 1).filter(|&p| !taken.contains(&place(p))).collect();
+            let near: Vec<usize> = book
+                .by_distance(centre)
+                .take(2 * RECOMPUTE_REACH + 1)
+                .filter(|&p| !taken.contains(&place(p)))
+                .collect();
             // ask for the whole reach at once: one round to the host
-            let _ = self.texts(book, near.iter().copied().min().unwrap_or(0)..near.iter().copied().max().map_or(0, |m| m + 1));
-            return near.into_iter().filter_map(|p| self.window_of(book, p, key).map(|w| (p, w))).take(limit).collect();
+            let _ = self.texts(
+                book,
+                near.iter().copied().min().unwrap_or(0)
+                    ..near.iter().copied().max().map_or(0, |m| m + 1),
+            );
+            return near
+                .into_iter()
+                .filter_map(|p| self.window_of(book, p, key).map(|w| (p, w)))
+                .take(limit)
+                .collect();
         }
         if self.column {
             let wanted = key.column_value();
             return book
                 .by_distance(centre)
-                .filter(|&p| !taken.contains(&place(p)) && self.column_value(book, p) == Some(wanted) && self.verified(book, p, key))
+                .filter(|&p| {
+                    !taken.contains(&place(p))
+                        && self.column_value(book, p) == Some(wanted)
+                        && self.verified(book, p, key)
+                })
                 .take(limit)
                 .map(|p| (p, 0))
                 .collect();
@@ -655,9 +792,16 @@ impl<'a> LiveResolver<'a> {
         let start = centre.saturating_sub(RECOMPUTE_REACH);
         let end = (centre + RECOMPUTE_REACH + 1).min(book.docs.len());
         let reach = self.chunker.config().context_window_lines;
-        let _ = self.texts(book, start.saturating_sub(reach)..(end + reach).min(book.docs.len()));
-        let mut found: Vec<(usize, u8)> =
-            (start..end).filter(|&p| !taken.contains(&place(p)) && self.key_at(book, p).is_some_and(|k| k.same_text(key))).map(|p| (p, 0)).collect();
+        let _ = self.texts(
+            book,
+            start.saturating_sub(reach)..(end + reach).min(book.docs.len()),
+        );
+        let mut found: Vec<(usize, u8)> = (start..end)
+            .filter(|&p| {
+                !taken.contains(&place(p)) && self.key_at(book, p).is_some_and(|k| k.same_text(key))
+            })
+            .map(|p| (p, 0))
+            .collect();
         found.sort_by_key(|&(p, _)| (p.abs_diff(centre), p));
         found.truncate(limit);
         found
@@ -666,9 +810,15 @@ impl<'a> LiveResolver<'a> {
     /// `repeats`: every column value more than one line of the book holds.
     fn repeats<'b>(&self, book: &'b BookLines) -> &'b HashMap<u64, Box<[u32]>> {
         book.repeats.get_or_init(|| {
-            let mut values: Vec<(u64, u32)> = (0..book.docs.len()).filter_map(|p| Some((self.repeat_value(book, p)?, p as u32))).collect();
+            let mut values: Vec<(u64, u32)> = (0..book.docs.len())
+                .filter_map(|p| Some((self.repeat_value(book, p)?, p as u32)))
+                .collect();
             values.sort_unstable();
-            values.chunk_by(|a, b| a.0 == b.0).filter(|run| run.len() > 1).map(|run| (run[0].0, run.iter().map(|&(_, p)| p).collect())).collect()
+            values
+                .chunk_by(|a, b| a.0 == b.0)
+                .filter(|run| run.len() > 1)
+                .map(|run| (run[0].0, run.iter().map(|&(_, p)| p).collect()))
+                .collect()
         })
     }
 
@@ -677,15 +827,37 @@ impl<'a> LiveResolver<'a> {
     /// `budget` (`window_repeats`).
     /// The second list: candidates put off (`put_off_repeats`, Otzaria-compat).
     #[allow(clippy::too_many_arguments)]
-    fn repeats_of(&self, book: &BookLines, position: usize, key: ChunkKey, window: u8, limit: usize, taken: &HashSet<(DocAddress, u32)>, budget: &mut usize) -> (Vec<usize>, Vec<usize>) {
-        let Some(value) = self.repeat_value(book, position) else { return (Vec::new(), Vec::new()) };
-        let Some(positions) = self.repeats(book).get(&value) else { return (Vec::new(), Vec::new()) };
+    fn repeats_of(
+        &self,
+        book: &BookLines,
+        position: usize,
+        key: ChunkKey,
+        window: u8,
+        limit: usize,
+        taken: &HashSet<(DocAddress, u32)>,
+        budget: &mut usize,
+    ) -> (Vec<usize>, Vec<usize>) {
+        let Some(value) = self.repeat_value(book, position) else {
+            return (Vec::new(), Vec::new());
+        };
+        let Some(positions) = self.repeats(book).get(&value) else {
+            return (Vec::new(), Vec::new());
+        };
         if window == 0 && !self.column {
             return self.repeats_by_line_hash(book, position, positions, key, limit, taken, budget);
         }
-        let others = positions.iter().map(|&p| p as usize).filter(|&p| p != position && !taken.contains(&(book.docs[p], book.subs[p])));
+        let others = positions
+            .iter()
+            .map(|&p| p as usize)
+            .filter(|&p| p != position && !taken.contains(&(book.docs[p], book.subs[p])));
         if window == 0 {
-            return (others.filter(|&p| self.verified(book, p, key)).take(limit).collect(), Vec::new());
+            return (
+                others
+                    .filter(|&p| self.verified(book, p, key))
+                    .take(limit)
+                    .collect(),
+                Vec::new(),
+            );
         }
         let mut found = Vec::new();
         for other in others {
@@ -703,11 +875,22 @@ impl<'a> LiveResolver<'a> {
 
     /// `prefetch`: the books the hits name, read in parallel; the rows the
     /// text checks will need asked for together.
-    fn prefetch(&self, hits: &[VectorHit], admitted: &dyn Fn(&str) -> bool) -> HashMap<String, Arc<BookLines>> {
-        let mut names: Vec<&str> = hits.iter().flat_map(|h| h.records.iter().map(|r| r.book.as_str())).filter(|n| admitted(n)).collect();
+    fn prefetch(
+        &self,
+        hits: &[VectorHit],
+        admitted: &dyn Fn(&str) -> bool,
+    ) -> HashMap<String, Arc<BookLines>> {
+        let mut names: Vec<&str> = hits
+            .iter()
+            .flat_map(|h| h.records.iter().map(|r| r.book.as_str()))
+            .filter(|n| admitted(n))
+            .collect();
         names.sort_unstable();
         names.dedup();
-        let books: HashMap<String, Arc<BookLines>> = names.into_par_iter().filter_map(|n| Some((n.to_string(), self.book(n)?))).collect();
+        let books: HashMap<String, Arc<BookLines>> = names
+            .into_par_iter()
+            .filter_map(|n| Some((n.to_string(), self.book(n)?)))
+            .collect();
         if self.compat {
             // Otzaria-compat reads every hit's line (re-check, stale check): one round
             for book in books.values() {
@@ -716,14 +899,21 @@ impl<'a> LiveResolver<'a> {
         }
         for hit in hits {
             for record in &hit.records {
-                let Some(book) = books.get(&record.book) else { continue };
-                let Some(p) = book.position(record.hint) else { continue };
+                let Some(book) = books.get(&record.book) else {
+                    continue;
+                };
+                let Some(p) = book.position(record.hint) else {
+                    continue;
+                };
                 if record.window > 0 && record.window != ALIAS_WINDOW {
                     let start = p.saturating_sub(RECOMPUTE_REACH);
                     let _ = self.texts(book, start..(p + RECOMPUTE_REACH + 1).min(book.docs.len()));
                 } else if !self.column {
                     let reach = RECOMPUTE_REACH + self.chunker.config().context_window_lines;
-                    let _ = self.texts(book, p.saturating_sub(reach)..(p + reach + 1).min(book.docs.len()));
+                    let _ = self.texts(
+                        book,
+                        p.saturating_sub(reach)..(p + reach + 1).min(book.docs.len()),
+                    );
                 }
             }
         }
@@ -731,13 +921,21 @@ impl<'a> LiveResolver<'a> {
     }
 
     /// `find_everywhere`: one pass over every column for `wanted`.
-    fn find_everywhere(&self, wanted: &HashSet<u64>, cancel: Option<&AtomicBool>) -> seforim_vectors::Result<HashMap<u64, Vec<(DocAddress, u32)>>> {
+    fn find_everywhere(
+        &self,
+        wanted: &HashSet<u64>,
+        cancel: Option<&AtomicBool>,
+    ) -> seforim_vectors::Result<HashMap<u64, Vec<(DocAddress, u32)>>> {
         let mut found: HashMap<u64, FairPlaces> = HashMap::new();
         for (seg, reader) in self.searcher.segment_readers().iter().enumerate() {
             let columns = &self.columns[seg];
-            let Some(column) = &columns.chunk_key else { continue };
+            let Some(column) = &columns.chunk_key else {
+                continue;
+            };
             for (checked, doc) in reader.doc_ids_alive().enumerate() {
-                if checked % 65_536 == 0 && cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+                if checked % 65_536 == 0
+                    && cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+                {
                     return Err(seforim_vectors::Error::Cancelled);
                 }
                 for (sub, value) in column.values_for_doc(doc).enumerate() {
@@ -745,25 +943,41 @@ impl<'a> LiveResolver<'a> {
                         continue;
                     }
                     let book = columns.book_id.first(doc).unwrap_or(u64::MAX);
-                    let rank = (columns.position.first(doc).unwrap_or(0) << 8) | sub.min(255) as u64;
-                    found.entry(value).or_default().push(book, rank, (DocAddress::new(seg as u32, doc), sub as u32));
+                    let rank =
+                        (columns.position.first(doc).unwrap_or(0) << 8) | sub.min(255) as u64;
+                    found.entry(value).or_default().push(
+                        book,
+                        rank,
+                        (DocAddress::new(seg as u32, doc), sub as u32),
+                    );
                 }
             }
         }
-        Ok(found.into_iter().map(|(v, p)| (v, p.into_places())).collect())
+        Ok(found
+            .into_iter()
+            .map(|(v, p)| (v, p.into_places()))
+            .collect())
     }
 
     /// `locate`: the book of a place and its position there.
     fn locate(&self, place: (DocAddress, u32)) -> Option<(Arc<BookLines>, usize)> {
-        let book = self.columns[place.0.segment_ord as usize].book_id.first(place.0.doc_id)?;
+        let book = self.columns[place.0.segment_ord as usize]
+            .book_id
+            .first(place.0.doc_id)?;
         let book = self.book(&book_name(book))?;
-        let p = book.docs.iter().zip(&book.subs).position(|(d, s)| *d == place.0 && *s == place.1)?;
+        let p = book
+            .docs
+            .iter()
+            .zip(&book.subs)
+            .position(|(d, s)| *d == place.0 && *s == place.1)?;
         Some((book, p))
     }
 
     /// The rows the last resolution lacked.
     fn take_missing(&self) -> Vec<u64> {
-        std::mem::take(&mut *self.missing.lock().unwrap_or_else(PoisonError::into_inner)).into_iter().collect()
+        std::mem::take(&mut *self.missing.lock().unwrap_or_else(PoisonError::into_inner))
+            .into_iter()
+            .collect()
     }
 }
 
@@ -780,7 +994,10 @@ struct Found {
 impl CandidateResolver for LiveResolver<'_> {
     fn admissible_books(&self, ids: &[u64]) -> BookSet {
         // a planned search scans the books its plan admitted
-        if let Some(books) = self.plan_for(Some(ids)).and_then(|plan| plan.books.as_ref()) {
+        if let Some(books) = self
+            .plan_for(Some(ids))
+            .and_then(|plan| plan.books.as_ref())
+        {
             return books.clone();
         }
         ids.iter().map(|&id| book_name(id)).collect()
@@ -788,7 +1005,12 @@ impl CandidateResolver for LiveResolver<'_> {
 
     /// `unreached` (semantic_resolver.rs:2790): the plan's unreached vectors
     /// when the scanned set is the generation the plan was made for.
-    fn unreached(&self, books: &BookSet, set_generation: u64, _cancel: Option<&AtomicBool>) -> seforim_vectors::Result<Vec<SlotRef>> {
+    fn unreached(
+        &self,
+        books: &BookSet,
+        set_generation: u64,
+        _cancel: Option<&AtomicBool>,
+    ) -> seforim_vectors::Result<Vec<SlotRef>> {
         let ids = ids_of(books);
         Ok(match self.plan_for(Some(&ids)) {
             Some(plan) if plan.set_generation == set_generation => plan.unreached.clone(),
@@ -797,7 +1019,13 @@ impl CandidateResolver for LiveResolver<'_> {
     }
 
     /// `resolve` (semantic_resolver.rs:2802), step for step.
-    fn resolve(&self, hits: &[VectorHit], books: Option<&BookSet>, options: &LineSearch, cancel: Option<&AtomicBool>) -> seforim_vectors::Result<Resolution> {
+    fn resolve(
+        &self,
+        hits: &[VectorHit],
+        books: Option<&BookSet>,
+        options: &LineSearch,
+        cancel: Option<&AtomicBool>,
+    ) -> seforim_vectors::Result<Resolution> {
         let cancelled = || cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
         let admitted = |name: &str| books.is_none_or(|b| b.contains(name));
         let loaded = self.prefetch(hits, &admitted);
@@ -819,7 +1047,14 @@ impl CandidateResolver for LiveResolver<'_> {
             let mut found: Vec<(Arc<BookLines>, usize, u8)> = Vec::new();
             let mut missed: Vec<(Arc<BookLines>, &RecordRef)> = Vec::new();
             let push = |lines: &mut Vec<Found>, book: &Arc<BookLines>, p: usize, window: u8| {
-                lines.push(Found { hit: hit_index, line_id: book.line_ids[p], book_id: book.id, window, book: book.clone(), position: p });
+                lines.push(Found {
+                    hit: hit_index,
+                    line_id: book.line_ids[p],
+                    book_id: book.id,
+                    window,
+                    book: book.clone(),
+                    position: p,
+                });
             };
             // one line for each record: at its hint, or the nearest of its book
             for record in &hit.records {
@@ -829,8 +1064,12 @@ impl CandidateResolver for LiveResolver<'_> {
                 if !admitted(&record.book) {
                     continue;
                 }
-                let Some(b) = book(&record.book) else { continue };
-                let at = b.position(record.hint).and_then(|p| self.record_at(&b, p, key, record).map(|w| (p, w)));
+                let Some(b) = book(&record.book) else {
+                    continue;
+                };
+                let at = b
+                    .position(record.hint)
+                    .and_then(|p| self.record_at(&b, p, key, record).map(|w| (p, w)));
                 let Some((p, window)) = at else {
                     missed.push((b, record));
                     continue;
@@ -872,16 +1111,24 @@ impl CandidateResolver for LiveResolver<'_> {
                     }
                     // a short line arrived through its alias: that alias first
                     let held = b.position(*ordinal).and_then(|p| self.column_value(&b, p));
-                    let (aliases, others): (Vec<&RecordRef>, Vec<&RecordRef>) = hit
-                        .records
-                        .iter()
-                        .partition(|r| r.window == ALIAS_WINDOW && r.anchor.is_some_and(|a| Some(ChunkKey(a).column_value()) == held));
+                    let (aliases, others): (Vec<&RecordRef>, Vec<&RecordRef>) =
+                        hit.records.iter().partition(|r| {
+                            r.window == ALIAS_WINDOW
+                                && r.anchor
+                                    .is_some_and(|a| Some(ChunkKey(a).column_value()) == held)
+                        });
                     for record in aliases.into_iter().chain(others) {
                         if place.is_some() {
                             break;
                         }
-                        let arrived_record = RecordRef { hint: *ordinal, ..record.clone() };
-                        if let Some(&f) = self.search_record(&b, key, &arrived_record, 1, &taken).first() {
+                        let arrived_record = RecordRef {
+                            hint: *ordinal,
+                            ..record.clone()
+                        };
+                        if let Some(&f) = self
+                            .search_record(&b, key, &arrived_record, 1, &taken)
+                            .first()
+                        {
                             place = Some(f);
                             break;
                         }
@@ -945,10 +1192,16 @@ impl CandidateResolver for LiveResolver<'_> {
                 }
             }
             if emitted == 0 {
-                unresolved_records += hit.records.iter().filter(|r| admitted(&r.book)).count() as u64;
+                unresolved_records +=
+                    hit.records.iter().filter(|r| admitted(&r.book)).count() as u64;
                 // Otzaria-compat: no column holds a key past a line's first window; its
                 // parent's line is looked for (`moved_places`)
-                if self.compat && hit.records.iter().any(|r| r.window > 0 && r.window != ALIAS_WINDOW && r.anchor.is_some()) {
+                if self.compat
+                    && hit
+                        .records
+                        .iter()
+                        .any(|r| r.window > 0 && r.window != ALIAS_WINDOW && r.anchor.is_some())
+                {
                     moved_windows.push(hit_index);
                 }
                 if hit.records.iter().any(|r| r.window == 0) {
@@ -965,12 +1218,18 @@ impl CandidateResolver for LiveResolver<'_> {
         let filtered_plan = plan.is_some_and(|plan| plan.books.is_some());
         if self.column && !filtered_plan && !unresolved.is_empty() {
             let mut places: HashMap<u64, Arc<[(DocAddress, u32)]>> = HashMap::new();
-            let wanted: HashSet<u64> = unresolved.iter().map(|&h| ChunkKey(hits[h].key).column_value()).filter(|&v| v != 0).collect();
+            let wanted: HashSet<u64> = unresolved
+                .iter()
+                .map(|&h| ChunkKey(hits[h].key).column_value())
+                .filter(|&v| v != 0)
+                .collect();
             places.extend(self.moved_places(&wanted, cancel)?);
             for &h in &unresolved {
                 taken.clear();
                 let key = ChunkKey(hits[h].key);
-                let Some(at) = places.get(&key.column_value()) else { continue };
+                let Some(at) = places.get(&key.column_value()) else {
+                    continue;
+                };
                 let mut emitted = 0usize;
                 let mut seen_books: HashSet<u64> = HashSet::new();
                 let mut others: Vec<(Arc<BookLines>, usize)> = Vec::new();
@@ -981,7 +1240,9 @@ impl CandidateResolver for LiveResolver<'_> {
                     if taken.contains(&place) {
                         continue;
                     }
-                    let Some((b, p)) = self.locate(place) else { continue };
+                    let Some((b, p)) = self.locate(place) else {
+                        continue;
+                    };
                     if !admitted(&book_name(b.id)) {
                         continue;
                     }
@@ -991,7 +1252,14 @@ impl CandidateResolver for LiveResolver<'_> {
                     }
                     if self.verified(&b, p, key) {
                         taken.insert(place);
-                        lines.push(Found { hit: h, line_id: b.line_ids[p], book_id: b.id, window: 0, book: b.clone(), position: p });
+                        lines.push(Found {
+                            hit: h,
+                            line_id: b.line_ids[p],
+                            book_id: b.id,
+                            window: 0,
+                            book: b.clone(),
+                            position: p,
+                        });
                         emitted += 1;
                         seen_books.insert(b.id);
                     }
@@ -1009,7 +1277,14 @@ impl CandidateResolver for LiveResolver<'_> {
                     let place = (b.docs[p], b.subs[p]);
                     if !taken.contains(&place) && self.verified(&b, p, key) {
                         taken.insert(place);
-                        lines.push(Found { hit: h, line_id: b.line_ids[p], book_id: b.id, window: 0, book: b.clone(), position: p });
+                        lines.push(Found {
+                            hit: h,
+                            line_id: b.line_ids[p],
+                            book_id: b.id,
+                            window: 0,
+                            book: b.clone(),
+                            position: p,
+                        });
                         emitted += 1;
                     }
                 }
@@ -1029,9 +1304,17 @@ impl CandidateResolver for LiveResolver<'_> {
                 let hit = &hits[h];
                 let key = ChunkKey(hit.key);
                 let mut emitted = 0;
-                for record in hit.records.iter().filter(|r| r.window > 0 && r.window != ALIAS_WINDOW) {
-                    let Some(anchor) = record.anchor else { continue };
-                    let Some(at) = places.get(&ChunkKey(anchor).column_value()) else { continue };
+                for record in hit
+                    .records
+                    .iter()
+                    .filter(|r| r.window > 0 && r.window != ALIAS_WINDOW)
+                {
+                    let Some(anchor) = record.anchor else {
+                        continue;
+                    };
+                    let Some(at) = places.get(&ChunkKey(anchor).column_value()) else {
+                        continue;
+                    };
                     for &place in at.iter() {
                         if cancelled() {
                             return Err(seforim_vectors::Error::Cancelled);
@@ -1042,13 +1325,22 @@ impl CandidateResolver for LiveResolver<'_> {
                         if taken.contains(&place) {
                             continue;
                         }
-                        let Some((b, p)) = self.locate(place) else { continue };
+                        let Some((b, p)) = self.locate(place) else {
+                            continue;
+                        };
                         if !admitted(&book_name(b.id)) {
                             continue;
                         }
                         if let Some(window) = self.record_at(&b, p, key, record) {
                             taken.insert(place);
-                            lines.push(Found { hit: h, line_id: b.line_ids[p], book_id: b.id, window, book: b.clone(), position: p });
+                            lines.push(Found {
+                                hit: h,
+                                line_id: b.line_ids[p],
+                                book_id: b.id,
+                                window,
+                                book: b.clone(),
+                                position: p,
+                            });
                             emitted += 1;
                         }
                     }
@@ -1071,7 +1363,10 @@ impl CandidateResolver for LiveResolver<'_> {
         // Otzaria-compat: a line whose current text is not the one it was indexed from is
         // marked stale and counted (Otzaria's hydration `TextStatus::Stale`: lineCheck, then
         // lineHash); it stays in the results
-        let stale: Vec<bool> = lines.iter().map(|f| self.compat && self.is_stale(&f.book, f.position) == Some(true)).collect();
+        let stale: Vec<bool> = lines
+            .iter()
+            .map(|f| self.compat && self.is_stale(&f.book, f.position) == Some(true))
+            .collect();
         let missing = self.take_missing();
         if !missing.is_empty() {
             return Ok(Resolution::NeedRows(missing));
@@ -1079,11 +1374,26 @@ impl CandidateResolver for LiveResolver<'_> {
         let out = lines
             .iter()
             .zip(&stale)
-            .map(|(f, &stale)| LineHit { line_id: f.line_id, book_id: f.book_id, score: score(f), chunk: chunk_of_window(f.window), stale })
+            .map(|(f, &stale)| LineHit {
+                line_id: f.line_id,
+                book_id: f.book_id,
+                score: score(f),
+                chunk: chunk_of_window(f.window),
+                stale,
+            })
             .collect();
         let stale = stale.iter().filter(|&&s| s).count() as u64;
-        let unverified = self.rejected.lock().unwrap_or_else(PoisonError::into_inner).len() as u64;
-        Ok(Resolution::Lines { lines: out, unresolved: unresolved_records, unverified, stale })
+        let unverified = self
+            .rejected
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len() as u64;
+        Ok(Resolution::Lines {
+            lines: out,
+            unresolved: unresolved_records,
+            unverified,
+            stale,
+        })
     }
 }
 
@@ -1122,13 +1432,21 @@ impl LiveResolver<'_> {
             return true;
         }
         let place = (book.docs[position], book.subs[position]);
-        if self.rejected.lock().unwrap_or_else(PoisonError::into_inner).contains(&place) {
+        if self
+            .rejected
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&place)
+        {
             return false;
         }
         match self.key_at(book, position) {
             Some(held) if held.same_text(key) => true,
             Some(_) => {
-                self.rejected.lock().unwrap_or_else(PoisonError::into_inner).insert(place);
+                self.rejected
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(place);
                 false
             }
             // not read yet: asked of the host, resolved again
@@ -1196,7 +1514,15 @@ impl LiveResolver<'_> {
     }
 
     /// `put_off_repeats` (:1241).
-    fn put_off_repeats(&self, book: &BookLines, later: &[usize], key: ChunkKey, limit: usize, taken: &HashSet<(DocAddress, u32)>, budget: &mut usize) -> Vec<usize> {
+    fn put_off_repeats(
+        &self,
+        book: &BookLines,
+        later: &[usize],
+        key: ChunkKey,
+        limit: usize,
+        taken: &HashSet<(DocAddress, u32)>,
+        budget: &mut usize,
+    ) -> Vec<usize> {
         let mut found = Vec::new();
         for &other in later {
             if found.len() == limit {
@@ -1215,7 +1541,13 @@ impl LiveResolver<'_> {
     }
 
     /// `holds_within` (:1269): None once the budget is spent.
-    fn holds_within(&self, book: &BookLines, other: usize, key: ChunkKey, budget: &mut usize) -> Option<bool> {
+    fn holds_within(
+        &self,
+        book: &BookLines,
+        other: usize,
+        key: ChunkKey,
+        budget: &mut usize,
+    ) -> Option<bool> {
         if *budget == 0 {
             return None;
         }
@@ -1237,25 +1569,43 @@ impl LiveResolver<'_> {
         if self.chunker.config().normalization_version != production.normalization_version {
             return KeySpan::ANY;
         }
-        let Some(own) = self.texts(book, position..position + 1) else { return KeySpan::ANY };
+        let Some(own) = self.texts(book, position..position + 1) else {
+            return KeySpan::ANY;
+        };
         if own[0].0.trim().chars().count() >= production.min_meaningful_chars {
             return KeySpan::ANY;
         }
         let own_hash = book.hashes[position];
-        let Some(window) = context_window(book.docs.len(), position, |at| self.section_of(book, at)) else { return KeySpan::ANY };
-        let Some(texts) = self.texts(book, *window.start()..*window.end() + 1) else { return KeySpan::ANY };
+        let Some(window) =
+            context_window(book.docs.len(), position, |at| self.section_of(book, at))
+        else {
+            return KeySpan::ANY;
+        };
+        let Some(texts) = self.texts(book, *window.start()..*window.end() + 1) else {
+            return KeySpan::ANY;
+        };
         let texts: Vec<&str> = texts.iter().map(|t| t.0.as_str()).collect();
         KeySpan::joined(&texts, own_hash)
     }
 
     /// `window_hashes` (:1369): the line hashes of a position's context window.
     fn window_hashes(&self, book: &BookLines, position: usize) -> Option<Vec<u64>> {
-        Some(context_window(book.docs.len(), position, |at| self.section_of(book, at))?.map(|at| book.hashes[at]).collect())
+        Some(
+            context_window(book.docs.len(), position, |at| self.section_of(book, at))?
+                .map(|at| book.hashes[at])
+                .collect(),
+        )
     }
 
     /// `at_hint` (:1711): the line at `hint` when it holds `key` (window 0:
     /// by the column held to the text; past it: whichever window holds it).
-    fn at_hint(&self, book: &BookLines, key: ChunkKey, window: u8, hint: u32) -> Option<(usize, u8)> {
+    fn at_hint(
+        &self,
+        book: &BookLines,
+        key: ChunkKey,
+        window: u8,
+        hint: u32,
+    ) -> Option<(usize, u8)> {
         let position = book.position(hint)?;
         if window > 0 {
             return self.window_of(book, position, key).map(|w| (position, w));
@@ -1265,7 +1615,11 @@ impl LiveResolver<'_> {
 
     /// `moved_places` (:1874): where one pass over the whole column found each
     /// value, kept for the generation (MOVED_CACHE values).
-    fn moved_places(&self, values: &HashSet<u64>, cancel: Option<&AtomicBool>) -> seforim_vectors::Result<HashMap<u64, Arc<[(DocAddress, u32)]>>> {
+    fn moved_places(
+        &self,
+        values: &HashSet<u64>,
+        cancel: Option<&AtomicBool>,
+    ) -> seforim_vectors::Result<HashMap<u64, Arc<[(DocAddress, u32)]>>> {
         let mut found = HashMap::new();
         let mut wanted = HashSet::new();
         {
@@ -1288,7 +1642,8 @@ impl LiveResolver<'_> {
             let cache = cache.at(self.generation);
             cache.passes += 1;
             for value in wanted {
-                let places: Arc<[(DocAddress, u32)]> = passed.remove(&value).unwrap_or_default().into();
+                let places: Arc<[(DocAddress, u32)]> =
+                    passed.remove(&value).unwrap_or_default().into();
                 cache.moved().put(value, places.clone());
                 found.insert(value, places);
             }
@@ -1302,17 +1657,25 @@ impl LiveResolver<'_> {
     fn is_stale(&self, book: &BookLines, position: usize) -> Option<bool> {
         // no line_check written (an index without book rows): Otzaria stores such a
         // line's text in the index and reads it as Ok
-        let Some(check) = book.checks[position] else { return Some(false) };
+        let Some(check) = book.checks[position] else {
+            return Some(false);
+        };
         let texts = self.texts(book, position..position + 1)?;
         let (text, _, current) = &texts[0];
         let hash = book.hashes[position];
-        Some(check != *current || (hash != 0 && seforim_vectors::chunker::line_dedup_hash(text) != hash))
+        Some(
+            check != *current
+                || (hash != 0 && seforim_vectors::chunker::line_dedup_hash(text) != hash),
+        )
     }
 
     /// The plan made for `filter` (None: unfiltered) by this search.
     fn plan_for(&self, filter: Option<&[u64]>) -> Option<&ScanPlan> {
         let key = plan_key(filter);
-        self.plans.iter().find(|(kept, _)| *kept == key).map(|(_, plan)| plan.as_ref())
+        self.plans
+            .iter()
+            .find(|(kept, _)| *kept == key)
+            .map(|(_, plan)| plan.as_ref())
     }
 
     fn keep_plan(&mut self, key: String, plan: Option<Arc<ScanPlan>>) {
@@ -1326,10 +1689,21 @@ impl LiveResolver<'_> {
     /// with none, for every book (`plan_library`). Nothing without the column
     /// or the option. Kept per index generation, view and filter. Some: the
     /// host rows a changed book's windows need first (plan again).
-    pub(crate) fn plan(&mut self, filter: Option<&[u64]>, cancel: Option<&AtomicBool>) -> seforim_vectors::Result<Option<Vec<u64>>> {
-        let Some(view) = self.view.clone().filter(|_| self.compat && self.column) else { return Ok(None) };
-        let Some(filter) = filter else { return self.plan_library(&view, cancel) };
-        let key = PlanKey { view: view.id(), filters: plan_key(Some(filter)) };
+    pub(crate) fn plan(
+        &mut self,
+        filter: Option<&[u64]>,
+        cancel: Option<&AtomicBool>,
+    ) -> seforim_vectors::Result<Option<Vec<u64>>> {
+        let Some(view) = self.view.clone().filter(|_| self.compat && self.column) else {
+            return Ok(None);
+        };
+        let Some(filter) = filter else {
+            return self.plan_library(&view, cancel);
+        };
+        let key = PlanKey {
+            view: view.id(),
+            filters: plan_key(Some(filter)),
+        };
         let kept = self.lock().at(self.generation).plans().get(&key).cloned();
         if let Some(plan) = kept {
             self.keep_plan(plan_key(Some(filter)), plan);
@@ -1337,7 +1711,12 @@ impl LiveResolver<'_> {
         }
         let directory = self.directory();
         // in name order: an arrival is looked for in its books in this order
-        let mut admitted: Vec<String> = filter.iter().copied().filter(|id| plannable(*id) && directory.books.contains_key(id)).map(book_name).collect();
+        let mut admitted: Vec<String> = filter
+            .iter()
+            .copied()
+            .filter(|id| plannable(*id) && directory.books.contains_key(id))
+            .map(book_name)
+            .collect();
         admitted.sort();
         admitted.dedup();
         let gathered = match self.gather_arrivals(&admitted, &view, usize::MAX, cancel)? {
@@ -1353,13 +1732,23 @@ impl LiveResolver<'_> {
         let mut unreached: Vec<SlotRef> = slots.into_values().flatten().collect();
         if !unreached.is_empty() {
             let names: HashSet<&str> = admitted.iter().map(String::as_str).collect();
-            let reached = view.reads().reached(&unreached, &|book| names.contains(book));
+            let reached = view
+                .reads()
+                .reached(&unreached, &|book| names.contains(book));
             unreached.retain(|slot| !reached.contains(&slot.key));
         }
         unreached.sort_unstable();
         unreached.dedup();
-        let plan = Arc::new(ScanPlan { books: Some(admitted.into_iter().collect()), arrivals, unreached, set_generation: view.generation() });
-        self.lock().at(self.generation).plans().put(key, Some(plan.clone()));
+        let plan = Arc::new(ScanPlan {
+            books: Some(admitted.into_iter().collect()),
+            arrivals,
+            unreached,
+            set_generation: view.generation(),
+        });
+        self.lock()
+            .at(self.generation)
+            .plans()
+            .put(key, Some(plan.clone()));
         self.keep_plan(plan_key(Some(filter)), Some(plan));
         Ok(None)
     }
@@ -1367,22 +1756,43 @@ impl LiveResolver<'_> {
     /// `plan_library` (:2149): the plan of unfiltered searches, every book's
     /// arrivals and nothing unreached; None (kept for the generation) when it
     /// cannot be made or would pass LIBRARY_ARRIVALS.
-    fn plan_library(&mut self, view: &Arc<SetView>, cancel: Option<&AtomicBool>) -> seforim_vectors::Result<Option<Vec<u64>>> {
-        let kept = self.lock().at(self.generation).library.as_ref().filter(|(id, _)| *id == view.id()).map(|(_, p)| p.clone());
+    fn plan_library(
+        &mut self,
+        view: &Arc<SetView>,
+        cancel: Option<&AtomicBool>,
+    ) -> seforim_vectors::Result<Option<Vec<u64>>> {
+        let kept = self
+            .lock()
+            .at(self.generation)
+            .library
+            .as_ref()
+            .filter(|(id, _)| *id == view.id())
+            .map(|(_, p)| p.clone());
         let plan = match kept {
             Some(plan) => plan,
             None => {
                 let directory = self.directory();
-                let mut names: Vec<String> = directory.books.keys().copied().filter(|&id| plannable(id)).map(book_name).collect();
+                let mut names: Vec<String> = directory
+                    .books
+                    .keys()
+                    .copied()
+                    .filter(|&id| plannable(id))
+                    .map(book_name)
+                    .collect();
                 names.sort();
                 let plan = match self.gather_arrivals(&names, view, LIBRARY_ARRIVALS, cancel) {
-                    Err(seforim_vectors::Error::Cancelled) => return Err(seforim_vectors::Error::Cancelled),
+                    Err(seforim_vectors::Error::Cancelled) => {
+                        return Err(seforim_vectors::Error::Cancelled)
+                    }
                     Err(_) => None,
                     Ok(Gather::NeedRows) => return Ok(Some(self.take_missing())),
                     Ok(Gather::Done(None)) => None,
-                    Ok(Gather::Done(Some((_, arrivals)))) => {
-                        Some(Arc::new(ScanPlan { books: None, arrivals, unreached: Vec::new(), set_generation: view.generation() }))
-                    }
+                    Ok(Gather::Done(Some((_, arrivals)))) => Some(Arc::new(ScanPlan {
+                        books: None,
+                        arrivals,
+                        unreached: Vec::new(),
+                        set_generation: view.generation(),
+                    })),
                 };
                 self.lock().at(self.generation).library = Some((view.id(), plan.clone()));
                 plan
@@ -1414,7 +1824,13 @@ impl LiveResolver<'_> {
     /// `gather_arrivals` (:2270): the arrivals of `books` (names, in name
     /// order): by column value, the live slots of each text's vector and the
     /// books it arrived in with their first line of it. None past `cap`.
-    fn gather_arrivals(&self, books: &[String], view: &SetView, cap: usize, cancel: Option<&AtomicBool>) -> seforim_vectors::Result<Gather> {
+    fn gather_arrivals(
+        &self,
+        books: &[String],
+        view: &SetView,
+        cap: usize,
+        cancel: Option<&AtomicBool>,
+    ) -> seforim_vectors::Result<Gather> {
         let window_limit = LIBRARY_ARRIVALS;
         let window_budget = std::sync::atomic::AtomicUsize::new(0);
         let read: Vec<seforim_vectors::Result<Option<(String, BookArrivals)>>> = books
@@ -1427,10 +1843,19 @@ impl LiveResolver<'_> {
                     return Ok(None);
                 }
                 let postings = self.postings(book_id_of(name).unwrap_or(u64::MAX));
-                Ok(match self.arrivals(name, postings, view, window_limit, &window_budget, cancel)? {
-                    BookArrivals::TooManyWindowOccurrences => None,
-                    arrivals => Some((name.clone(), arrivals)),
-                })
+                Ok(
+                    match self.arrivals(
+                        name,
+                        postings,
+                        view,
+                        window_limit,
+                        &window_budget,
+                        cancel,
+                    )? {
+                        BookArrivals::TooManyWindowOccurrences => None,
+                        arrivals => Some((name.clone(), arrivals)),
+                    },
+                )
             })
             .collect();
         if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
@@ -1451,7 +1876,9 @@ impl LiveResolver<'_> {
                 BookArrivals::TooManyWindowOccurrences => return Ok(Gather::Done(None)),
                 BookArrivals::NeedRows => need_rows = true,
                 BookArrivals::Known(arrivals) => known.push((name, arrivals)),
-                BookArrivals::Read(unread) if !unread.values.is_empty() => unknown.push((name, unread)),
+                BookArrivals::Read(unread) if !unread.values.is_empty() => {
+                    unknown.push((name, unread))
+                }
                 BookArrivals::Read(_) => {}
             }
         }
@@ -1464,27 +1891,50 @@ impl LiveResolver<'_> {
         }
         if !unknown.is_empty() {
             self.lock().at(self.generation).lookups += 1;
-            let wanted: HashSet<u64> = unknown.iter().flat_map(|(_, u)| u.values.iter().map(|(v, _)| *v)).collect();
+            let wanted: HashSet<u64> = unknown
+                .iter()
+                .flat_map(|(_, u)| u.values.iter().map(|(v, _)| *v))
+                .collect();
             let reads = view.reads();
-            let mut held = reads.live_slots(&wanted, cancel).ok_or(seforim_vectors::Error::Cancelled)?;
-            let slotted: HashSet<u64> = held.iter().map(|s| ChunkKey(s.key).column_value()).collect();
+            let mut held = reads
+                .live_slots(&wanted, cancel)
+                .ok_or(seforim_vectors::Error::Cancelled)?;
+            let slotted: HashSet<u64> = held
+                .iter()
+                .map(|s| ChunkKey(s.key).column_value())
+                .collect();
             let unslotted: HashSet<u64> = wanted.difference(&slotted).copied().collect();
             let mut shared: HashMap<u64, Vec<u64>> = HashMap::new();
             if !unslotted.is_empty() {
-                let targets = reads.alias_targets(&unslotted, cancel).ok_or(seforim_vectors::Error::Cancelled)?;
-                let values: HashSet<u64> = targets.iter().map(|(_, t)| ChunkKey(*t).column_value()).filter(|v| !slotted.contains(v)).collect();
+                let targets = reads
+                    .alias_targets(&unslotted, cancel)
+                    .ok_or(seforim_vectors::Error::Cancelled)?;
+                let values: HashSet<u64> = targets
+                    .iter()
+                    .map(|(_, t)| ChunkKey(*t).column_value())
+                    .filter(|v| !slotted.contains(v))
+                    .collect();
                 if !values.is_empty() {
-                    held.extend(reads.live_slots(&values, cancel).ok_or(seforim_vectors::Error::Cancelled)?);
+                    held.extend(
+                        reads
+                            .live_slots(&values, cancel)
+                            .ok_or(seforim_vectors::Error::Cancelled)?,
+                    );
                 }
                 for (anchor, target) in targets {
-                    shared.entry(anchor).or_default().push(ChunkKey(target).column_value());
+                    shared
+                        .entry(anchor)
+                        .or_default()
+                        .push(ChunkKey(target).column_value());
                 }
             }
             held.sort_unstable_by_key(|s| (ChunkKey(s.key).column_value(), s.seg, s.slot));
             held.dedup();
             let slots_of = |value: u64| {
                 let at = held.partition_point(|s| ChunkKey(s.key).column_value() < value);
-                held[at..].iter().take_while(move |s| ChunkKey(s.key).column_value() == value)
+                held[at..]
+                    .iter()
+                    .take_while(move |s| ChunkKey(s.key).column_value() == value)
             };
             for (name, unread) in unknown {
                 let mut found: Vec<Arrival> = unread
@@ -1492,12 +1942,23 @@ impl LiveResolver<'_> {
                     .iter()
                     .flat_map(|&(value, ordinal)| {
                         let targets = shared.get(&value).map_or(&[][..], Vec::as_slice);
-                        std::iter::once(value).chain(targets.iter().copied()).flat_map(&slots_of).map(move |slot| Arrival { slot: *slot, ordinal })
+                        std::iter::once(value)
+                            .chain(targets.iter().copied())
+                            .flat_map(&slots_of)
+                            .map(move |slot| Arrival {
+                                slot: *slot,
+                                ordinal,
+                            })
                     })
                     .collect();
                 found.sort_unstable();
                 let found: Arc<[Arrival]> = found.into();
-                view.remember_arrivals(Arc::from(name.as_str()), unread.postings, unread.text_hash, Known::Arrivals(found.clone()));
+                view.remember_arrivals(
+                    Arc::from(name.as_str()),
+                    unread.postings,
+                    unread.text_hash,
+                    Known::Arrivals(found.clone()),
+                );
                 count += found.len();
                 known.push((name, found));
             }
@@ -1511,7 +1972,10 @@ impl LiveResolver<'_> {
             for arrival in found.iter() {
                 let value = ChunkKey(arrival.slot.key).column_value();
                 slots.entry(value).or_default().push(arrival.slot);
-                arrivals.entry(value).or_default().push((name.clone(), arrival.ordinal));
+                arrivals
+                    .entry(value)
+                    .or_default()
+                    .push((name.clone(), arrival.ordinal));
             }
         }
         for books in arrivals.values_mut() {
@@ -1546,7 +2010,12 @@ impl LiveResolver<'_> {
         }
         self.lock().at(self.generation).walks += 1;
         let Some(lines) = self.book(name) else {
-            view.remember_arrivals(Arc::from(name), postings.clone(), 0, Known::Arrivals(Arc::from([])));
+            view.remember_arrivals(
+                Arc::from(name),
+                postings.clone(),
+                0,
+                Known::Arrivals(Arc::from([])),
+            );
             return Ok(BookArrivals::Known(Arc::from([])));
         };
         let mut text_hash: Option<u64> = None;
@@ -1554,7 +2023,11 @@ impl LiveResolver<'_> {
         let mut live: Vec<(u64, u32)> = Vec::new();
         for (p, &address) in lines.docs.iter().enumerate() {
             if lines.subs[p] == 0 {
-                if let Some(hash) = self.columns[address.segment_ord as usize].text_hash.as_ref().and_then(|c| c.first(address.doc_id)) {
+                if let Some(hash) = self.columns[address.segment_ord as usize]
+                    .text_hash
+                    .as_ref()
+                    .and_then(|c| c.first(address.doc_id))
+                {
                     one_text &= *text_hash.get_or_insert(hash) == hash;
                 }
             }
@@ -1570,14 +2043,24 @@ impl LiveResolver<'_> {
         live.dedup_by_key(|(value, _)| *value);
         let mut records = Vec::new();
         view.reads().recorded(name, &mut records);
-        let mut recorded: Vec<u64> = records.iter().map(|(key, _)| ChunkKey(*key).column_value()).collect();
+        let mut recorded: Vec<u64> = records
+            .iter()
+            .map(|(key, _)| ChunkKey(*key).column_value())
+            .collect();
         recorded.sort_unstable();
-        let mut values: Vec<(u64, u32)> = live.into_iter().filter(|(value, _)| recorded.binary_search(value).is_err()).collect();
-        if view.reads().has_windows() && (text_hash == 0 || view.reads().book_source_hash(name) != Some(text_hash)) {
+        let mut values: Vec<(u64, u32)> = live
+            .into_iter()
+            .filter(|(value, _)| recorded.binary_search(value).is_err())
+            .collect();
+        if view.reads().has_windows()
+            && (text_hash == 0 || view.reads().book_source_hash(name) != Some(text_hash))
+        {
             if overflowed() {
                 return Ok(BookArrivals::TooManyWindowOccurrences);
             }
-            let Some(texts) = self.texts(&lines, 0..lines.docs.len()) else { return Ok(BookArrivals::NeedRows) };
+            let Some(texts) = self.texts(&lines, 0..lines.docs.len()) else {
+                return Ok(BookArrivals::NeedRows);
+            };
             for (position, (text, _, _)) in texts.iter().enumerate() {
                 if position % 1024 == 0 {
                     if cancel.is_some_and(|c| c.load(Relaxed)) {
@@ -1588,7 +2071,12 @@ impl LiveResolver<'_> {
                     }
                 }
                 let refs = [LineRef { text, section: 0 }];
-                for (_, key) in self.chunker.window_keys(&refs, 0).into_iter().filter(|&(w, _)| w > 0) {
+                for (_, key) in self
+                    .chunker
+                    .window_keys(&refs, 0)
+                    .into_iter()
+                    .filter(|&(w, _)| w > 0)
+                {
                     if window_budget.fetch_add(1, Relaxed) >= window_limit {
                         return Ok(BookArrivals::TooManyWindowOccurrences);
                     }
@@ -1599,9 +2087,17 @@ impl LiveResolver<'_> {
         values.sort_unstable();
         values.dedup();
         let values: Arc<[(u64, u32)]> = values.into();
-        let known = if values.is_empty() { Known::Arrivals(Arc::from([])) } else { Known::Unlooked(values.clone()) };
+        let known = if values.is_empty() {
+            Known::Arrivals(Arc::from([]))
+        } else {
+            Known::Unlooked(values.clone())
+        };
         view.remember_arrivals(Arc::from(name), postings.clone(), text_hash, known);
-        Ok(BookArrivals::Read(Unread { postings, text_hash, values }))
+        Ok(BookArrivals::Read(Unread {
+            postings,
+            text_hash,
+            values,
+        }))
     }
 }
 
@@ -1624,7 +2120,11 @@ impl BookArrivals {
     fn of(known: Known, postings: Postings, text_hash: u64) -> Self {
         match known {
             Known::Arrivals(arrivals) => Self::Known(arrivals),
-            Known::Unlooked(values) => Self::Read(Unread { postings, text_hash, values }),
+            Known::Unlooked(values) => Self::Read(Unread {
+                postings,
+                text_hash,
+                values,
+            }),
         }
     }
 }
@@ -1644,7 +2144,10 @@ fn plan_key(filter: Option<&[u64]>) -> String {
             let mut ids = ids.to_vec();
             ids.sort_unstable();
             ids.dedup();
-            format!("ids:{}", ids.iter().map(u64::to_string).collect::<Vec<_>>().join(","))
+            format!(
+                "ids:{}",
+                ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",")
+            )
         }
     }
 }
@@ -1660,7 +2163,11 @@ fn plannable(id: u64) -> bool {
 /// at `position` of a book of `len` lines is computed over: the line and up to
 /// the recipe's `context_window_lines` on each side while its section runs
 /// unbroken; None when a section the window needs cannot be read.
-fn context_window(len: usize, position: usize, section: impl Fn(usize) -> Option<u64>) -> Option<std::ops::RangeInclusive<usize>> {
+fn context_window(
+    len: usize,
+    position: usize,
+    section: impl Fn(usize) -> Option<u64>,
+) -> Option<std::ops::RangeInclusive<usize>> {
     let reach = ChunkerConfig::production().context_window_lines;
     let own = section(position)?;
     let mut start = position;
@@ -1695,11 +2202,20 @@ struct Words {
 }
 
 impl KeySpan {
-    const ANY: Self = Self { words: None, lead: None };
+    const ANY: Self = Self {
+        words: None,
+        lead: None,
+    };
 
     fn joined(texts: &[&str], own: u64) -> Self {
-        let lead = texts.iter().filter_map(|&t| line_dedup_hashes(&[t]).into_iter().next()).find(|&h| h != 0);
-        Self { words: Words::of(texts, own), lead }
+        let lead = texts
+            .iter()
+            .filter_map(|&t| line_dedup_hashes(&[t]).into_iter().next())
+            .find(|&h| h != 0);
+        Self {
+            words: Words::of(texts, own),
+            lead,
+        }
     }
 
     fn admits(&self, window: &[u64]) -> bool {
@@ -1707,7 +2223,8 @@ impl KeySpan {
     }
 
     fn leads(&self, window: &[u64]) -> bool {
-        self.lead.is_none_or(|lead| window.iter().find(|&&h| h != 0) == Some(&lead))
+        self.lead
+            .is_none_or(|lead| window.iter().find(|&&h| h != 0) == Some(&lead))
     }
 }
 
@@ -1724,17 +2241,25 @@ impl Words {
         let words: Vec<&str> = text.split(' ').collect();
         let mut runs: HashMap<u64, Vec<(usize, usize)>> = HashMap::new();
         for first in 0..words.len() {
-            let end = words[first..].iter().position(|w| w.is_empty()).map_or(words.len(), |run| first + run);
+            let end = words[first..]
+                .iter()
+                .position(|w| w.is_empty())
+                .map_or(words.len(), |run| first + run);
             let hashes = line_dedup_hashes(&words[first..end]);
             for (last, hash) in (first..end).zip(hashes) {
                 runs.entry(hash).or_default().push((first, last));
             }
         }
-        let alone = runs.get(&own).is_some_and(|found| found.contains(&(0, words.len() - 1)));
+        let alone = runs
+            .get(&own)
+            .is_some_and(|found| found.contains(&(0, words.len() - 1)));
         if alone && length >= chunking.min_meaningful_chars {
             return None;
         }
-        Some(Self { empty: words.iter().map(|w| w.is_empty()).collect(), runs })
+        Some(Self {
+            empty: words.iter().map(|w| w.is_empty()).collect(),
+            runs,
+        })
     }
 
     fn admit(&self, window: &[u64]) -> bool {
@@ -1775,9 +2300,9 @@ impl LiveResolver<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::semantic::{SemanticOptions, SemanticResult};
     use crate::engine::{IndexOptions, LineDoc, LineIndex};
     use crate::semantic::SemanticIndex;
+    use crate::semantic::{SemanticOptions, SemanticResult};
     use std::path::Path;
 
     /// The rows of the hosts' `verified.oxv` (book `id:3`, line p = axis p).
@@ -1808,7 +2333,16 @@ mod tests {
             let raw: Vec<&[u8]> = rows.iter().map(|r| r.1.as_bytes()).collect();
             crate::chunk_columns::set_book_chunk_keys(&mut w, &ids, &raw, &[]).unwrap();
             for &(id, text) in rows {
-                w.add(&LineDoc { line_id: id, position, book_id: *book, text: text.into(), scope_key: None, no_cross: false, extra: Vec::new() }).unwrap();
+                w.add(&LineDoc {
+                    line_id: id,
+                    position,
+                    book_id: *book,
+                    text: text.into(),
+                    scope_key: None,
+                    no_cross: false,
+                    extra: Vec::new(),
+                })
+                .unwrap();
                 position += 1;
             }
         }
@@ -1826,8 +2360,20 @@ mod tests {
     }
 
     fn search(index: &LineIndex, a: usize, k: usize) -> SemanticResult {
-        let r = index.semantic_search(&axis(a), &SemanticOptions { k, ..Default::default() }, None).unwrap();
-        assert!(r.need_rows.is_empty(), "window-0 records resolve by the column alone");
+        let r = index
+            .semantic_search(
+                &axis(a),
+                &SemanticOptions {
+                    k,
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap();
+        assert!(
+            r.need_rows.is_empty(),
+            "window-0 records resolve by the column alone"
+        );
         r
     }
 
@@ -1843,7 +2389,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let index = index(tmp.path(), &[(3, book3([100, 101, 102, 103]))]);
         let info = index.open_vectors(&fixture()).unwrap();
-        assert_eq!((info.books, info.books_mapped, info.books_unmapped), (1, 1, 0));
+        assert_eq!(
+            (info.books, info.books_mapped, info.books_unmapped),
+            (1, 1, 0)
+        );
         let eager = [100u64, 101, 102, 102, 103];
         for (p, want) in eager.iter().enumerate() {
             assert_eq!(top(&index, p), Some(*want), "axis {p}");
@@ -1872,14 +2421,30 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let index = index(tmp.path(), &[(7, book3([200, 201, 202, 203]))]);
         let info = index.open_vectors(&fixture()).unwrap();
-        assert_eq!(info.books_unmapped, 1, "the set's book 3 is not in the index");
-        let passes = |i: &LineIndex| i.extension::<crate::semantic::VectorCache>().resolver_passes();
+        assert_eq!(
+            info.books_unmapped, 1,
+            "the set's book 3 is not in the index"
+        );
+        let passes = |i: &LineIndex| {
+            i.extension::<crate::semantic::VectorCache>()
+                .resolver_passes()
+        };
         assert_eq!(top(&index, 1), Some(201));
         assert_eq!(passes(&index), 1);
         assert_eq!(top(&index, 1), Some(201));
         assert_eq!(passes(&index), 1, "where a value is was kept");
         // a filter of the book's id: not admitted (the set names book 3)
-        let r = index.semantic_search(&axis(1), &SemanticOptions { k: 1, books: Some(vec![7]), ..Default::default() }, None).unwrap();
+        let r = index
+            .semantic_search(
+                &axis(1),
+                &SemanticOptions {
+                    k: 1,
+                    books: Some(vec![7]),
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap();
         assert!(r.hits.is_empty());
     }
 
@@ -1893,7 +2458,12 @@ mod tests {
         let index = index(tmp.path(), &[(3, rows)]);
         index.open_vectors(&fixture()).unwrap();
         let r = search(&index, 1, 5);
-        let at_one: Vec<u64> = r.hits.iter().filter(|h| (h.score - 1.0).abs() < 1e-5).map(|h| h.line_id).collect();
+        let at_one: Vec<u64> = r
+            .hits
+            .iter()
+            .filter(|h| (h.score - 1.0).abs() < 1e-5)
+            .map(|h| h.line_id)
+            .collect();
         assert_eq!(at_one, vec![101, 104], "{r:?}");
     }
 
@@ -1922,12 +2492,30 @@ mod tests {
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
             for (i, (id, text)) in book3([100, 101, 102, 103]).into_iter().enumerate() {
-                w.add(&LineDoc { line_id: id, position: i as u64, book_id: 3, text: text.into(), scope_key: None, no_cross: false, extra: Vec::new() }).unwrap();
+                w.add(&LineDoc {
+                    line_id: id,
+                    position: i as u64,
+                    book_id: 3,
+                    text: text.into(),
+                    scope_key: None,
+                    no_cross: false,
+                    extra: Vec::new(),
+                })
+                .unwrap();
             }
             w.commit(None).unwrap();
         }
         index.open_vectors(&fixture()).unwrap();
-        let r = index.semantic_search(&axis(1), &SemanticOptions { k: 1, ..Default::default() }, None).unwrap();
+        let r = index
+            .semantic_search(
+                &axis(1),
+                &SemanticOptions {
+                    k: 1,
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap();
         assert!(r.hits.is_empty());
     }
 
@@ -1937,9 +2525,17 @@ mod tests {
     fn line_hashes_from_the_index() {
         let tmp = tempfile::tempdir().unwrap();
         let long = "a line of text that is long enough";
-        let heb: String = (0..14).map(|i| char::from_u32(0x05D0 + i).unwrap()).collect();
+        let heb: String = (0..14)
+            .map(|i| char::from_u32(0x05D0 + i).unwrap())
+            .collect();
         let a = format!("{heb} {long}");
-        let index = index(tmp.path(), &[(3, vec![(100, a.as_str()), (101, "short")]), (4, vec![(200, a.as_str())])]);
+        let index = index(
+            tmp.path(),
+            &[
+                (3, vec![(100, a.as_str()), (101, "short")]),
+                (4, vec![(200, a.as_str())]),
+            ],
+        );
         let h = crate::chunk_columns::line_hashes(&index, &[100, 101, 200, 999]).unwrap();
         assert_ne!(h[0], 0);
         assert_eq!((h[1], h[2], h[3]), (0, h[0], 0));
@@ -1953,11 +2549,20 @@ mod tests {
         let index = index(tmp.path(), &[(3, book3([100, 101, 102, 103]))]);
         let searcher = index.searcher();
         let seg = searcher.segment_reader(0);
-        let checks = seg.fast_fields().column_opt::<u64>("line_check").unwrap().unwrap();
+        let checks = seg
+            .fast_fields()
+            .column_opt::<u64>("line_check")
+            .unwrap()
+            .unwrap();
         let ids = crate::engine::index::fast_u64(seg, index.fields().line_id).unwrap();
-        let doc = (0..seg.max_doc()).find(|&d| ids.first(d) == Some(102)).unwrap();
+        let doc = (0..seg.max_doc())
+            .find(|&d| ids.first(d) == Some(102))
+            .unwrap();
         let got: Vec<u64> = checks.values_for_doc(doc).collect();
-        let want: Vec<u64> = ROWS[2].split('\n').map(|p| u64::from(seforim_vectors::chunker::line_check(p))).collect();
+        let want: Vec<u64> = ROWS[2]
+            .split('\n')
+            .map(|p| u64::from(seforim_vectors::chunker::line_check(p)))
+            .collect();
         assert_eq!(got, want);
     }
 
@@ -1971,7 +2576,12 @@ mod tests {
 
     /// A set of one base segment: `books` (name, slots as (key value, hint,
     /// window, axis)); `anchors`: an occurrence row's parent key.
-    fn set_of(dir: &Path, books: Vec<(&str, Vec<(u64, u32, u8, usize)>)>, occurrences: Vec<(u64, u32, u32, u8, bool)>, anchors: HashMap<(u64, u32, u32), u64>) -> std::path::PathBuf {
+    fn set_of(
+        dir: &Path,
+        books: Vec<(&str, Vec<(u64, u32, u8, usize)>)>,
+        occurrences: Vec<(u64, u32, u32, u8, bool)>,
+        anchors: HashMap<(u64, u32, u32), u64>,
+    ) -> std::path::PathBuf {
         let seg = TestSegment {
             dims: 8,
             codec: TestCodec::F32,
@@ -1983,7 +2593,15 @@ mod tests {
                 .into_iter()
                 .map(|(name, slots)| TestBook {
                     name: name.into(),
-                    slots: slots.into_iter().map(|(key, hint, window, a)| TestSlot { key, hint, window, vector: axis(a) }).collect(),
+                    slots: slots
+                        .into_iter()
+                        .map(|(key, hint, window, a)| TestSlot {
+                            key,
+                            hint,
+                            window,
+                            vector: axis(a),
+                        })
+                        .collect(),
                     ..Default::default()
                 })
                 .collect(),
@@ -2002,61 +2620,119 @@ mod tests {
     }
 
     /// A semantic search, the host's current rows given when asked.
-    fn run(index: &LineIndex, a: usize, opts: &SemanticOptions, rows: &HashMap<u64, String>) -> SemanticResult {
+    fn run(
+        index: &LineIndex,
+        a: usize,
+        opts: &SemanticOptions,
+        rows: &HashMap<u64, String>,
+    ) -> SemanticResult {
         for _ in 0..8 {
             let r = index.semantic_search(&axis(a), opts, None).unwrap();
             if r.need_rows.is_empty() {
                 return r;
             }
-            let given = r.need_rows.iter().map(|id| HostRow { line_id: *id, raw: rows[id].as_bytes().to_vec(), notes: vec![] }).collect();
+            let given = r
+                .need_rows
+                .iter()
+                .map(|id| HostRow {
+                    line_id: *id,
+                    raw: rows[id].as_bytes().to_vec(),
+                    notes: vec![],
+                })
+                .collect();
             index.add_semantic_rows(given).unwrap();
         }
         panic!("the resolver kept asking for rows");
     }
 
     fn rows_of(books: &[(u64, Vec<(u64, &str)>)]) -> HashMap<u64, String> {
-        books.iter().flat_map(|(_, rows)| rows.iter().map(|(id, t)| (*id, t.to_string()))).collect()
+        books
+            .iter()
+            .flat_map(|(_, rows)| rows.iter().map(|(id, t)| (*id, t.to_string())))
+            .collect()
     }
 
     fn compat(k: usize, books: Option<Vec<u64>>) -> SemanticOptions {
-        SemanticOptions { k, books, otzaria_compat: true, ..Default::default() }
+        SemanticOptions {
+            k,
+            books,
+            otzaria_compat: true,
+            ..Default::default()
+        }
     }
 
     /// filtered_plan_cache_bounds_both_outcomes_and_keeps_recent_filters: plans and
     /// backoffs share one bound and refresh their place on reuse.
     #[test]
     fn filtered_plan_cache_bounds_both_outcomes_and_keeps_recent_filters() {
-        let key = |n| PlanKey { view: 7, filters: format!("filter {n}") };
+        let key = |n| PlanKey {
+            view: 7,
+            filters: format!("filter {n}"),
+        };
         let mut cache = ResolverCache::default();
         for n in 0..PLAN_CACHE {
             cache.plans().put(key(n), None);
         }
         assert!(cache.plans().get(&key(0)).unwrap().is_none());
-        let plan = Arc::new(ScanPlan { books: Some(Default::default()), arrivals: HashMap::new(), unreached: Vec::new(), set_generation: 7 });
+        let plan = Arc::new(ScanPlan {
+            books: Some(Default::default()),
+            arrivals: HashMap::new(),
+            unreached: Vec::new(),
+            set_generation: 7,
+        });
         cache.plans().put(key(PLAN_CACHE), Some(plan.clone()));
         assert_eq!(cache.plans().len(), PLAN_CACHE);
-        assert!(cache.plans().peek(&key(1)).is_none(), "evict the least recently used backoff");
-        assert!(cache.plans().peek(&key(0)).unwrap().is_none(), "retain a reused backoff");
-        assert!(Arc::ptr_eq(cache.plans().get(&key(PLAN_CACHE)).unwrap().as_ref().unwrap(), &plan));
+        assert!(
+            cache.plans().peek(&key(1)).is_none(),
+            "evict the least recently used backoff"
+        );
+        assert!(
+            cache.plans().peek(&key(0)).unwrap().is_none(),
+            "retain a reused backoff"
+        );
+        assert!(Arc::ptr_eq(
+            cache
+                .plans()
+                .get(&key(PLAN_CACHE))
+                .unwrap()
+                .as_ref()
+                .unwrap(),
+            &plan
+        ));
         for n in PLAN_CACHE + 1..4 * PLAN_CACHE {
             cache.plans().put(key(n), None);
             assert_eq!(cache.plans().len(), PLAN_CACHE);
         }
-        assert!(cache.plans().peek(&key(PLAN_CACHE)).is_none(), "old successful plans also expire");
+        assert!(
+            cache.plans().peek(&key(PLAN_CACHE)).is_none(),
+            "old successful plans also expire"
+        );
     }
 
     /// filtered_plan_backoffs_follow_the_view_and_are_cleared_with_plans.
     #[test]
     fn filtered_plan_backoffs_follow_the_view_and_are_cleared_with_plans() {
-        let key = |view| PlanKey { view, filters: "same filter".into() };
+        let key = |view| PlanKey {
+            view,
+            filters: "same filter".into(),
+        };
         let mut cache = ResolverCache::default();
         cache.at(1).plans().put(key(7), None);
-        assert!(cache.plans().get(&key(8)).is_none(), "another vector view must plan anew");
+        assert!(
+            cache.plans().get(&key(8)).is_none(),
+            "another vector view must plan anew"
+        );
         assert!(cache.plans().get(&key(7)).unwrap().is_none());
         cache.forget_plans();
-        assert!(cache.plans().get(&key(7)).is_none(), "releasing the vector view releases backoffs");
+        assert!(
+            cache.plans().get(&key(7)).is_none(),
+            "releasing the vector view releases backoffs"
+        );
         cache.plans().put(key(7), None);
-        assert!(cache.at(2).plans().get(&key(7)).is_none(), "another index generation must plan anew");
+        assert!(
+            cache.at(2).plans().get(&key(7)).is_none(),
+            "another index generation must plan anew"
+        );
     }
 
     /// verified: a line whose column holds a hit's key but whose current text
@@ -2067,12 +2743,28 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let books = vec![(3u64, book3([100, 101, 102, 103]))];
         let index = index(tmp.path(), &books);
-        let path = set_of(tmp.path(), vec![("id:3", vec![(value_of(&ROWS, 1), 1, 0, 1)])], vec![], HashMap::new());
+        let path = set_of(
+            tmp.path(),
+            vec![("id:3", vec![(value_of(&ROWS, 1), 1, 0, 1)])],
+            vec![],
+            HashMap::new(),
+        );
         index.open_vectors(&path).unwrap();
         let mut now = rows_of(&books);
         now.insert(101, "first line CHANGED since the index was built".into());
-        let plain = run(&index, 1, &SemanticOptions { k: 1, ..Default::default() }, &now);
-        assert_eq!(plain.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), vec![101]);
+        let plain = run(
+            &index,
+            1,
+            &SemanticOptions {
+                k: 1,
+                ..Default::default()
+            },
+            &now,
+        );
+        assert_eq!(
+            plain.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(),
+            vec![101]
+        );
         let checked = run(&index, 1, &compat(1, None), &now);
         assert!(checked.hits.is_empty(), "{checked:?}");
         assert_eq!(checked.unverified, 1);
@@ -2089,19 +2781,35 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let books = vec![(3u64, book3([100, 101, 102, 103]))];
         let index = index(tmp.path(), &books);
-        let path = set_of(tmp.path(), vec![("id:3", vec![(value_of(&ROWS, 1), 1, 0, 1)])], vec![], HashMap::new());
+        let path = set_of(
+            tmp.path(),
+            vec![("id:3", vec![(value_of(&ROWS, 1), 1, 0, 1)])],
+            vec![],
+            HashMap::new(),
+        );
         index.open_vectors(&path).unwrap();
         let mut now = rows_of(&books);
         now.insert(101, "<b>first line</b> that is long enough to stand".into());
         let r = run(&index, 1, &compat(1, None), &now);
-        assert_eq!((r.hits[0].line_id, r.hits[0].stale, r.stale, r.unverified), (101, true, 1, 0));
+        assert_eq!(
+            (r.hits[0].line_id, r.hits[0].stale, r.stale, r.unverified),
+            (101, true, 1, 0)
+        );
         let r = run(&index, 1, &compat(1, None), &rows_of(&books));
         // the cache still holds the changed rows until the host says the library changed
         assert!(r.hits[0].stale);
         index.semantic_library_changed();
         let r = run(&index, 1, &compat(1, None), &rows_of(&books));
         assert_eq!((r.hits[0].stale, r.stale), (false, 0));
-        let plain = run(&index, 1, &SemanticOptions { k: 1, ..Default::default() }, &now);
+        let plain = run(
+            &index,
+            1,
+            &SemanticOptions {
+                k: 1,
+                ..Default::default()
+            },
+            &now,
+        );
         assert!(!plain.hits[0].stale, "off: no stale check");
     }
 
@@ -2109,11 +2817,23 @@ mod tests {
 
     /// Book 3 holds a text the set recorded in book 7 (which no longer holds it).
     fn moved_case(dir: &Path) -> (LineIndex, HashMap<u64, String>) {
-        let books = vec![(3u64, vec![(30u64, ROWS[1]), (31, MOVED)]), (7, vec![(70, ROWS[3])])];
+        let books = vec![
+            (3u64, vec![(30u64, ROWS[1]), (31, MOVED)]),
+            (7, vec![(70, ROWS[3])]),
+        ];
         let index = index(dir, &books);
         let path = set_of(
             dir,
-            vec![("id:3", vec![(value_of(&[ROWS[1], MOVED], 0), 0, 0, 1)]), ("id:7", vec![(value_of(&[ROWS[3]], 0), 0, 0, 3), (value_of(&[MOVED], 0), 1, 0, 2)])],
+            vec![
+                ("id:3", vec![(value_of(&[ROWS[1], MOVED], 0), 0, 0, 1)]),
+                (
+                    "id:7",
+                    vec![
+                        (value_of(&[ROWS[3]], 0), 0, 0, 3),
+                        (value_of(&[MOVED], 0), 1, 0, 2),
+                    ],
+                ),
+            ],
             vec![],
             HashMap::new(),
         );
@@ -2129,15 +2849,31 @@ mod tests {
     fn a_text_that_moved_into_an_admitted_book_is_found_under_a_filter() {
         let tmp = tempfile::tempdir().unwrap();
         let (index, rows) = moved_case(tmp.path());
-        let plain = run(&index, 2, &SemanticOptions { k: 1, books: Some(vec![3]), ..Default::default() }, &rows);
+        let plain = run(
+            &index,
+            2,
+            &SemanticOptions {
+                k: 1,
+                books: Some(vec![3]),
+                ..Default::default()
+            },
+            &rows,
+        );
         assert_ne!(plain.hits.first().map(|h| h.line_id), Some(31), "{plain:?}");
         let planned = run(&index, 2, &compat(1, Some(vec![3])), &rows);
         assert_eq!(planned.hits[0].line_id, 31, "{planned:?}");
         assert!((planned.hits[0].score - 1.0).abs() < 1e-5);
         // the plan is kept: the book's postings are walked once
-        let walks = index.extension::<crate::semantic::VectorCache>().resolver_walks();
+        let walks = index
+            .extension::<crate::semantic::VectorCache>()
+            .resolver_walks();
         run(&index, 2, &compat(1, Some(vec![3])), &rows);
-        assert_eq!(index.extension::<crate::semantic::VectorCache>().resolver_walks(), walks);
+        assert_eq!(
+            index
+                .extension::<crate::semantic::VectorCache>()
+                .resolver_walks(),
+            walks
+        );
     }
 
     /// The unfiltered plan finds a moved text among its arrivals: no pass over
@@ -2148,10 +2884,28 @@ mod tests {
         let (index, rows) = moved_case(tmp.path());
         let planned = run(&index, 2, &compat(1, None), &rows);
         assert_eq!(planned.hits[0].line_id, 31);
-        assert_eq!(index.extension::<crate::semantic::VectorCache>().resolver_passes(), 0);
-        let plain = run(&index, 2, &SemanticOptions { k: 1, ..Default::default() }, &rows);
+        assert_eq!(
+            index
+                .extension::<crate::semantic::VectorCache>()
+                .resolver_passes(),
+            0
+        );
+        let plain = run(
+            &index,
+            2,
+            &SemanticOptions {
+                k: 1,
+                ..Default::default()
+            },
+            &rows,
+        );
         assert_eq!(plain.hits[0].line_id, 31);
-        assert_eq!(index.extension::<crate::semantic::VectorCache>().resolver_passes(), 1);
+        assert_eq!(
+            index
+                .extension::<crate::semantic::VectorCache>()
+                .resolver_passes(),
+            1
+        );
     }
 
     /// the_pass_over_the_column_leaves_every_book_its_line: a text that left its
@@ -2164,12 +2918,31 @@ mod tests {
         let many: Vec<(u64, &str)> = (0..1_100u64).map(|i| (1_000 + i, passage)).collect();
         let books = vec![(1u64, many), (2, vec![(2_000, ROWS[3]), (2_001, passage)])];
         let index = index(tmp.path(), &books);
-        let path = set_of(tmp.path(), vec![("id:99", vec![(value_of(&[passage], 0), 1, 0, 1)])], vec![], HashMap::new());
+        let path = set_of(
+            tmp.path(),
+            vec![("id:99", vec![(value_of(&[passage], 0), 1, 0, 1)])],
+            vec![],
+            HashMap::new(),
+        );
         index.open_vectors(&path).unwrap();
         let rows = rows_of(&books);
-        for opts in [SemanticOptions { k: 1, ..Default::default() }, compat(1, None)] {
+        for opts in [
+            SemanticOptions {
+                k: 1,
+                ..Default::default()
+            },
+            compat(1, None),
+        ] {
             index.semantic_library_changed();
-            let r = run(&index, 1, &SemanticOptions { k: 40, ..opts.clone() }, &rows);
+            let r = run(
+                &index,
+                1,
+                &SemanticOptions {
+                    k: 40,
+                    ..opts.clone()
+                },
+                &rows,
+            );
             let of = |book: u64| r.hits.iter().filter(|h| h.book_id == book).count();
             assert_eq!((of(2), of(1)), (1, 31), "{opts:?}");
         }
@@ -2185,9 +2958,18 @@ mod tests {
         let long = format!("alpha{words}");
         let books = vec![(3u64, vec![(40u64, long.as_str())])];
         let index = index(tmp.path(), &books);
-        let refs = [LineRef { text: &long, section: 0 }];
-        let (window, key) = Chunker::production().window_keys(&refs, 0).into_iter().find(|&(w, _)| w > 0).unwrap();
-        let parent = Chunker::production().window_keys(&refs, 0)[0].1.column_value();
+        let refs = [LineRef {
+            text: &long,
+            section: 0,
+        }];
+        let (window, key) = Chunker::production()
+            .window_keys(&refs, 0)
+            .into_iter()
+            .find(|&(w, _)| w > 0)
+            .unwrap();
+        let parent = Chunker::production().window_keys(&refs, 0)[0]
+            .1
+            .column_value();
         let wkey = key.column_value();
         let path = set_of(
             tmp.path(),
@@ -2197,10 +2979,21 @@ mod tests {
         );
         index.open_vectors(&path).unwrap();
         let rows = rows_of(&books);
-        let plain = run(&index, 1, &SemanticOptions { k: 1, ..Default::default() }, &rows);
+        let plain = run(
+            &index,
+            1,
+            &SemanticOptions {
+                k: 1,
+                ..Default::default()
+            },
+            &rows,
+        );
         assert!(plain.hits.is_empty());
         let found = run(&index, 1, &compat(1, None), &rows);
-        assert_eq!((found.hits[0].line_id, found.hits[0].chunk), (40, u32::from(window)));
+        assert_eq!(
+            (found.hits[0].line_id, found.hits[0].chunk),
+            (40, u32::from(window))
+        );
     }
 
     /// Without the column (an index built without keys) a book's other lines of
@@ -2208,7 +3001,9 @@ mod tests {
     #[test]
     fn without_the_column_repeats_are_found_by_the_line_hash() {
         let tmp = tempfile::tempdir().unwrap();
-        let letters: String = (0..14).map(|i| char::from_u32(0x05D0 + i).unwrap()).collect();
+        let letters: String = (0..14)
+            .map(|i| char::from_u32(0x05D0 + i).unwrap())
+            .collect();
         let text = format!("{letters} a line that is long enough to stand alone");
         let rows_list = [ROWS[1], text.as_str(), ROWS[3], text.as_str()];
         let index = LineIndex::create_sample(tmp.path(), IndexOptions::default()).unwrap();
@@ -2217,15 +3012,44 @@ mod tests {
             // the hook hosts install at writer open (engine-ffi): line hashes without book rows
             crate::chunk_columns::install(&mut w).unwrap();
             for (i, t) in rows_list.iter().enumerate() {
-                w.add(&LineDoc { line_id: 50 + i as u64, position: i as u64, book_id: 5, text: (*t).into(), scope_key: None, no_cross: false, extra: Vec::new() }).unwrap();
+                w.add(&LineDoc {
+                    line_id: 50 + i as u64,
+                    position: i as u64,
+                    book_id: 5,
+                    text: (*t).into(),
+                    scope_key: None,
+                    no_cross: false,
+                    extra: Vec::new(),
+                })
+                .unwrap();
             }
             w.commit(None).unwrap();
         }
-        let path = set_of(tmp.path(), vec![("id:5", vec![(value_of(&rows_list, 1), 1, 0, 1)])], vec![], HashMap::new());
+        let path = set_of(
+            tmp.path(),
+            vec![("id:5", vec![(value_of(&rows_list, 1), 1, 0, 1)])],
+            vec![],
+            HashMap::new(),
+        );
         index.open_vectors(&path).unwrap();
-        let rows: HashMap<u64, String> = rows_list.iter().enumerate().map(|(i, t)| (50 + i as u64, t.to_string())).collect();
-        let plain = run(&index, 1, &SemanticOptions { k: 5, ..Default::default() }, &rows);
-        assert_eq!(plain.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), vec![51]);
+        let rows: HashMap<u64, String> = rows_list
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (50 + i as u64, t.to_string()))
+            .collect();
+        let plain = run(
+            &index,
+            1,
+            &SemanticOptions {
+                k: 5,
+                ..Default::default()
+            },
+            &rows,
+        );
+        assert_eq!(
+            plain.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(),
+            vec![51]
+        );
         let found = run(&index, 1, &compat(5, None), &rows);
         let mut ids: Vec<u64> = found.hits.iter().map(|h| h.line_id).collect();
         ids.sort_unstable();
@@ -2238,10 +3062,16 @@ mod tests {
     fn an_attached_user_pdf_is_never_planned() {
         let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (index, rows) = moved_case(d1.path());
-        let user = Arc::new(LineIndex::create_user_sample(d2.path(), IndexOptions::default()).unwrap());
+        let user =
+            Arc::new(LineIndex::create_user_sample(d2.path(), IndexOptions::default()).unwrap());
         let pdf = {
             let mut w = user.writer(50_000_000, 1).unwrap();
-            let lines = [crate::engine::user_docs::DocLine { text: MOVED.into(), locator: 1, section_id: None, no_cross: false }];
+            let lines = [crate::engine::user_docs::DocLine {
+                text: MOVED.into(),
+                locator: 1,
+                section_id: None,
+                no_cross: false,
+            }];
             let id = w.put_document("c:/a.pdf", "s1", &lines).unwrap();
             w.commit(Some("host")).unwrap();
             id
@@ -2249,9 +3079,21 @@ mod tests {
         index.attach_user_index(Some(user)).unwrap();
         assert!(!super::plannable(pdf));
         run(&index, 2, &compat(1, Some(vec![pdf, 3])), &rows);
-        assert_eq!(index.extension::<crate::semantic::VectorCache>().resolver_walks(), 1, "book 3 alone");
+        assert_eq!(
+            index
+                .extension::<crate::semantic::VectorCache>()
+                .resolver_walks(),
+            1,
+            "book 3 alone"
+        );
         run(&index, 2, &compat(1, None), &rows);
-        assert_eq!(index.extension::<crate::semantic::VectorCache>().resolver_walks(), 2, "then book 7: the library's books alone");
+        assert_eq!(
+            index
+                .extension::<crate::semantic::VectorCache>()
+                .resolver_walks(),
+            2,
+            "then book 7: the library's books alone"
+        );
     }
 
     /// changed_parent_does_not_hide_unchanged_window_at_hint: a long line whose
@@ -2264,11 +3106,22 @@ mod tests {
         let words: String = (0..120).map(|i| format!(" w{i:03}")).collect();
         let long = format!("alpha{words}");
         let changed = format!("omega{words}");
-        let keys = |t: &str| Chunker::production().window_keys(&[LineRef { text: t, section: 0 }], 0);
+        let keys = |t: &str| {
+            Chunker::production().window_keys(
+                &[LineRef {
+                    text: t,
+                    section: 0,
+                }],
+                0,
+            )
+        };
         let (window, key) = keys(&long).into_iter().find(|&(w, _)| w > 0).unwrap();
         let parent = keys(&long)[0].1.column_value();
         assert_ne!(keys(&changed)[0].1.column_value(), parent);
-        assert!(keys(&changed).iter().any(|&(w, k)| w == window && k == key), "the window itself is unchanged");
+        assert!(
+            keys(&changed).iter().any(|&(w, k)| w == window && k == key),
+            "the window itself is unchanged"
+        );
         let books = vec![(3u64, vec![(40u64, changed.as_str())])];
         let index = index(tmp.path(), &books);
         let wkey = key.column_value();
@@ -2280,9 +3133,19 @@ mod tests {
         );
         index.open_vectors(&path).unwrap();
         let rows = rows_of(&books);
-        for opts in [SemanticOptions { k: 1, ..Default::default() }, compat(1, None)] {
+        for opts in [
+            SemanticOptions {
+                k: 1,
+                ..Default::default()
+            },
+            compat(1, None),
+        ] {
             let r = run(&index, 1, &opts, &rows);
-            assert_eq!(r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), vec![40], "{opts:?}");
+            assert_eq!(
+                r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(),
+                vec![40],
+                "{opts:?}"
+            );
         }
     }
 
@@ -2292,9 +3155,19 @@ mod tests {
     #[ignore]
     fn measure_open_and_first_search_compat_off_on() {
         let tmp = tempfile::tempdir().unwrap();
-        let texts: Vec<String> = (0..200 * 200).map(|i| format!("line {i} of the fixture with enough words to stand alone here")).collect();
-        let books: Vec<(u64, Vec<(u64, &str)>)> =
-            (0..200u64).map(|b| (b + 1, (0..200u64).map(|l| (b * 1000 + l + 1, texts[(b * 200 + l) as usize].as_str())).collect())).collect();
+        let texts: Vec<String> = (0..200 * 200)
+            .map(|i| format!("line {i} of the fixture with enough words to stand alone here"))
+            .collect();
+        let books: Vec<(u64, Vec<(u64, &str)>)> = (0..200u64)
+            .map(|b| {
+                (
+                    b + 1,
+                    (0..200u64)
+                        .map(|l| (b * 1000 + l + 1, texts[(b * 200 + l) as usize].as_str()))
+                        .collect(),
+                )
+            })
+            .collect();
         let index = index(tmp.path(), &books);
         let rows = rows_of(&books);
         let set_books: Vec<(String, Vec<(u64, u32, u8, usize)>)> = books
@@ -2303,12 +3176,25 @@ mod tests {
                 let raw: Vec<&str> = lines.iter().map(|l| l.1).collect();
                 let raw_b: Vec<&[u8]> = raw.iter().map(|r| r.as_bytes()).collect();
                 let values = seforim_vectors::chunker::book_column_values(&raw_b, &[]);
-                (format!("id:{b}"), (0..lines.len()).map(|i| (values[i][0], i as u32, 0u8, (i + *b as usize) % 8)).collect())
+                (
+                    format!("id:{b}"),
+                    (0..lines.len())
+                        .map(|i| (values[i][0], i as u32, 0u8, (i + *b as usize) % 8))
+                        .collect(),
+                )
             })
             .collect();
         let mut set_books = set_books;
         set_books.sort_by(|a, b| a.0.cmp(&b.0));
-        let path = set_of(tmp.path(), set_books.iter().map(|(n, s)| (n.as_str(), s.clone())).collect(), vec![], HashMap::new());
+        let path = set_of(
+            tmp.path(),
+            set_books
+                .iter()
+                .map(|(n, s)| (n.as_str(), s.clone()))
+                .collect(),
+            vec![],
+            HashMap::new(),
+        );
         // a throwaway open first: both measured opens read a warm set file
         index.open_vectors(&path).unwrap();
         for compat_on in [false, true] {
@@ -2317,7 +3203,11 @@ mod tests {
             let t = std::time::Instant::now();
             index.open_vectors(&path).unwrap();
             let open = t.elapsed();
-            let opts = SemanticOptions { k: 50, otzaria_compat: compat_on, ..Default::default() };
+            let opts = SemanticOptions {
+                k: 50,
+                otzaria_compat: compat_on,
+                ..Default::default()
+            };
             let t = std::time::Instant::now();
             let mut rounds = 0;
             let r = loop {
@@ -2326,7 +3216,15 @@ mod tests {
                     break r;
                 }
                 rounds += 1;
-                let given = r.need_rows.iter().map(|id| HostRow { line_id: *id, raw: rows[id].as_bytes().to_vec(), notes: vec![] }).collect();
+                let given = r
+                    .need_rows
+                    .iter()
+                    .map(|id| HostRow {
+                        line_id: *id,
+                        raw: rows[id].as_bytes().to_vec(),
+                        notes: vec![],
+                    })
+                    .collect();
                 index.add_semantic_rows(given).unwrap();
             };
             let first = t.elapsed();

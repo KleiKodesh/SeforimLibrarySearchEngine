@@ -90,12 +90,19 @@ impl FingerprintBuffer {
 /// (`lineIndex, noteIndex` order; only for the library DB with `line_note`) are `notes`
 /// (`read_book_for_indexing_buffered` with `fingerprint_only`). `None` when the book has
 /// no rows or its text is empty (the old engine's `Missing`).
-pub fn book_content_fingerprint<'a>(rows: impl IntoIterator<Item = &'a [u8]>, notes: &[BookNoteRow]) -> Option<u64> {
+pub fn book_content_fingerprint<'a>(
+    rows: impl IntoIterator<Item = &'a [u8]>,
+    notes: &[BookNoteRow],
+) -> Option<u64> {
     use super::inline_notes::{rehydrate_row, BookNote, BookNotes};
     let mut notes = notes.iter();
     let mut next_note = notes.next();
     let has_notes = next_note.is_some();
-    let mut text = FingerprintBuffer { hashes: [FNV_OFFSET; 2], len: 0, skip: 0 };
+    let mut text = FingerprintBuffer {
+        hashes: [FNV_OFFSET; 2],
+        len: 0,
+        skip: 0,
+    };
     let mut book_rows = 0u64;
     let mut first_row_bom = false;
     let mut has_data_uri = false;
@@ -107,16 +114,23 @@ pub fn book_content_fingerprint<'a>(rows: impl IntoIterator<Item = &'a [u8]>, no
         }
         if has_notes {
             let raw = String::from_utf8_lossy(&bytes);
-            let row_text = if book_rows == 0 { raw.strip_prefix('\u{FEFF}').unwrap_or(&raw) } else { &raw };
+            let row_text = if book_rows == 0 {
+                raw.strip_prefix('\u{FEFF}').unwrap_or(&raw)
+            } else {
+                &raw
+            };
             let next_line = text_line + 1 + row_text.matches('\n').count() as i64;
             let mut row_notes = BookNotes::new();
             while let Some(note) = next_note.filter(|n| n.line_index < next_line) {
                 if note.line_index >= text_line {
-                    row_notes.entry(note.line_index).or_default().push(BookNote {
-                        char_pos: note.char_pos,
-                        has_marker: note.has_marker,
-                        body: note.body.clone(),
-                    });
+                    row_notes
+                        .entry(note.line_index)
+                        .or_default()
+                        .push(BookNote {
+                            char_pos: note.char_pos,
+                            has_marker: note.has_marker,
+                            body: note.body.clone(),
+                        });
                 }
                 next_note = notes.next();
             }

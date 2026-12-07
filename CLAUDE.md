@@ -84,8 +84,11 @@ in one or two lines. Remove entries that turn out to be wrong.
   `LineIndex::extension::<T: IndexExtension>()` (state per type, freed by `release_memory`: the
   vector set is otzaria-compat's `VectorCache`, FFI handle unchanged) and the hybrid session's
   `SemanticSide` (None = lexical fallback). Without the feature the se_vectors_* symbols error.
-  Left: the hybrid session (stage 5: core `semantic.rs` + `relevance::hybrid_lexical_window`;
-  keeps the core on seforim-vectors), user-index fields `doc_text` / `path`, user-docs
+  Stage 5 (2026-12-07, no ABI change): the hybrid session (fusion, retrieval modes, fallback,
+  placeholder alternatives, fuzzy lexical ranking) moved to `otzaria-compat/src/hybrid.rs`; the
+  core keeps the generic BM25 window `LineIndex::bm25_window` / `Bm25Source` over per-word
+  spelling sets and no longer depends on seforim-vectors. Without the feature `se_hybrid_open`
+  errors (null). Left: user-index fields `doc_text` / `path`, user-docs
   `put_document`'s heading rule.
 - **THE INDEX IS THE BARE MINIMUM (engine + seforim.db in tandem).** The engine is
   always used together with the seforim.db SQLite DB, so the index stores only the

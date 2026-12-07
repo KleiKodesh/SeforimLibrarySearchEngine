@@ -1,22 +1,23 @@
-//! Otzaria's hybrid search session (issue #18): the fusion of a lexical
+//! Otzaria's hybrid search session (issue #18; moved out of the core in
+//! stage 5 of CLAUDE.md "RUST = CAPABILITIES"): the fusion of a lexical
 //! search with a semantic one (`seforim_vectors::fusion`). The semantic side
-//! is a [`SemanticSide`] the caller supplies (otzaria-compat's resolver over
-//! Otzaria's vector set, `otzaria_compat::semantic`); none: Otzaria's
-//! lexical fallback. Semantic-only search and the vector set itself live in
-//! otzaria-compat.
+//! is a [`SemanticSide`] (the resolver over Otzaria's vector set,
+//! [`crate::semantic`]); none: Otzaria's lexical fallback.
 //!
-//! [`LineIndex::hybrid_session`] = Otzaria's hybrid session: per page a
-//! doubling candidate window of both sides, the lexical side the BM25 top
-//! window of Otzaria's smart exact query (`relevance::hybrid_lexical_window`),
-//! fused by Otzaria's weighted (Balanced) or RRF (Fast) profile.
+//! [`hybrid_session`] = Otzaria's hybrid session: per page a doubling
+//! candidate window of both sides, the lexical side the core's generic BM25
+//! top window ([`Bm25Source::window`]) over Otzaria's smart exact query (its
+//! words, each with its divine-name placeholder alternative,
+//! [`placeholder_alternative`]) or the core search in relevance order for its
+//! smart fuzzy query, fused by Otzaria's weighted (Balanced) or RRF (Fast)
+//! profile.
 
-use serde::{Deserialize, Serialize};
 use seforim_vectors::fusion;
 pub use seforim_vectors::fusion::{FusionStrategy, QueryTypeAlphas, RankingProfile};
 pub use seforim_vectors::set::{LineResult, LineSearch as SemanticOptions};
+use serde::{Deserialize, Serialize};
 
-use crate::search::CancelToken;
-use crate::{Error, LineIndex, Result};
+use crate::engine::{Bm25Source, CancelToken, Candidate, Error, LineIndex, Result, SpellingPhrase};
 
 /// One semantic hit, a line: the vector's similarity minus this
 /// occurrence's penalty, best first.
@@ -258,8 +259,8 @@ enum Need {
 /// engine's search in relevance order (its score is Otzaria's fuzzy-mode
 /// score, [`crate::relevance`]), ranked once the texts it needs are in.
 struct FuzzyLexical {
-    result: Option<crate::search::SearchResult>,
-    ranked: Option<Vec<crate::relevance::LexicalCandidate>>,
+    result: Option<crate::engine::SearchResult>,
+    ranked: Option<Vec<Candidate>>,
     truncated: bool,
 }
 
@@ -270,7 +271,12 @@ pub trait SemanticSide: Send {
     /// The lines for `vector` (a unit vector) under `opts`; `Err(rows)`: the
     /// host rows (line ids) needed first (the caller hands them to its side,
     /// then the session asks again).
-    fn lines(&mut self, vector: &[f32], opts: &SemanticOptions, cancel: Option<&CancelToken>) -> std::result::Result<std::result::Result<LineResult, Vec<u64>>, seforim_vectors::Error>;
+    fn lines(
+        &mut self,
+        vector: &[f32],
+        opts: &SemanticOptions,
+        cancel: Option<&CancelToken>,
+    ) -> std::result::Result<std::result::Result<LineResult, Vec<u64>>, seforim_vectors::Error>;
     /// `self` as `Any`, for the caller to reach its own type.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
 }
@@ -295,9 +301,7 @@ pub trait SemanticSide: Send {
 /// the maximum window. No vector set open: Otzaria's lexical fallback
 /// (`semantic_lexical_fallback_response`).
 pub struct HybridSession {
-    source: crate::relevance::HybridSource,
-    book_field: tantivy::schema::Field,
-    position_field: tantivy::schema::Field,
+    source: Bm25Source,
     /// The semantic side (None: no vector set, Otzaria's lexical fallback).
     semantic: Option<Box<dyn SemanticSide>>,
     query: String,
@@ -313,7 +317,6 @@ pub struct HybridSession {
     alpha: f32,
     /// The lexical mode that runs (a whole-query quotation is exact).
     lexical_mode: LexicalMode,
-    vocalized: Option<crate::relevance::Vocalized>,
     fuzzy: Option<FuzzyLexical>,
     /// The session's state (Otzaria's `SessionState`, absorbed per window).
     meta: HybridMeta,
@@ -322,7 +325,94 @@ pub struct HybridSession {
     capped_request: Option<u64>,
     lexical_counted: bool,
     /// The fallback's ranked lexical lines (no vector set), once computed.
-    fallback: Option<(Vec<crate::relevance::LexicalCandidate>, u64, bool)>,
+    fallback: Option<(Vec<Candidate>, u64, bool)>,
+}
+
+/// Otzaria's `smart_query::alternative` (the app's `holyNameForPlaceholderWord`):
+/// a placeholder spelling of the divine name, a whole word with up to two
+/// prefix letters (vav, bet, kaf, lamed, mem, shin, he, each with its marks),
+/// gives the full name with the word's marks kept. Port of its regex
+/// `^((?:[prefix]\p{Mn}*){0,2})yod(\p{Mn}*)([qof dalet])(\p{Mn}*)vav(\p{Mn}*)([qof dalet])(\p{Mn}*)$`
+/// with the two placeholder letters equal.
+pub fn placeholder_alternative(word: &str) -> Option<String> {
+    use unicode_general_category::{get_general_category, GeneralCategory};
+    let mn = |c: char| get_general_category(c) == GeneralCategory::NonspacingMark;
+    let chars: Vec<char> = word.chars().collect();
+    let marks = |mut i: usize| -> usize {
+        while i < chars.len() && mn(chars[i]) {
+            i += 1;
+        }
+        i
+    };
+    const PREFIX: [char; 7] = [
+        '\u{05D5}', '\u{05D1}', '\u{05DB}', '\u{05DC}', '\u{05DE}', '\u{05E9}', '\u{05D4}',
+    ];
+    const PLACEHOLDER: [char; 2] = ['\u{05E7}', '\u{05D3}'];
+    // the rest after `start`: yod marks X marks vav marks X marks end
+    let tail = |start: usize| -> Option<String> {
+        let mut i = start;
+        if chars.get(i) != Some(&'\u{05D9}') {
+            return None;
+        }
+        let m1 = (i + 1, marks(i + 1));
+        i = m1.1;
+        let x = *chars.get(i).filter(|c| PLACEHOLDER.contains(c))?;
+        let m2 = (i + 1, marks(i + 1));
+        i = m2.1;
+        if chars.get(i) != Some(&'\u{05D5}') {
+            return None;
+        }
+        let m3 = (i + 1, marks(i + 1));
+        i = m3.1;
+        if chars.get(i) != Some(&x) {
+            return None;
+        }
+        let m4 = (i + 1, marks(i + 1));
+        if m4.1 != chars.len() {
+            return None;
+        }
+        let s = |r: (usize, usize)| chars[r.0..r.1].iter().collect::<String>();
+        let prefix: String = chars[..start].iter().collect();
+        Some(format!(
+            "{prefix}\u{05D9}{}\u{05D4}{}\u{05D5}{}\u{05D4}{}",
+            s(m1),
+            s(m2),
+            s(m3),
+            s(m4)
+        ))
+    };
+    // the prefix group: 0, 1 or 2 letters with marks (greedy, then shorter)
+    let mut ends = vec![0usize];
+    let mut i = 0;
+    for _ in 0..2 {
+        match chars.get(i) {
+            Some(c) if PREFIX.contains(c) => {
+                i = marks(i + 1);
+                ends.push(i);
+            }
+            _ => break,
+        }
+    }
+    ends.into_iter().rev().find_map(tail)
+}
+
+/// Otzaria's smart exact query (`build_smart_exact_query`) as the core's
+/// spelling phrase: each word of the query (the index tokenizer's words;
+/// marks kept under vocalized matching) with, when it is a placeholder
+/// spelling of the divine name, its full spelling as a second form.
+pub fn exact_phrase(query: &str, match_nikud: bool, match_teamim: bool) -> SpellingPhrase {
+    let words = token_words(query, match_nikud || match_teamim)
+        .into_iter()
+        .map(|w| {
+            let alt = placeholder_alternative(&w);
+            std::iter::once(w).chain(alt).collect()
+        })
+        .collect();
+    SpellingPhrase {
+        words,
+        match_nikud,
+        match_teamim,
+    }
 }
 
 /// otzaria_search_engine `smart_query::canonical`: each placeholder spelling
@@ -332,7 +422,7 @@ pub fn canonical_query(query: &str) -> String {
     let mut out = String::with_capacity(query.len());
     let mut last = 0;
     hebrew_fts::scanner::scan_with(query, true, |_, span| {
-        if let Some(alt) = crate::relevance::placeholder_alternative(&query[span.byte_start..span.byte_end]) {
+        if let Some(alt) = placeholder_alternative(&query[span.byte_start..span.byte_end]) {
             out.push_str(&query[last..span.byte_start]);
             out.push_str(&alt);
             last = span.byte_end;
@@ -367,129 +457,150 @@ pub fn whole_query_quoted(query: &str) -> bool {
 /// The fallback reason with no vector set (Otzaria's `not_configured`).
 pub const NOT_CONFIGURED: &str = "semantic sidecar has not been configured";
 
-impl LineIndex {
-    /// Opens Otzaria's hybrid search session for `query` (the lexical
-    /// string) and `vector` (its embedding by the host's query model). No
-    /// open vector set: Otzaria's lexical fallback. An empty vector with a
-    /// set open: the semantic side fails (Otzaria's failed query), the
-    /// search degrades as Otzaria's does.
-    pub fn hybrid_session(&self, query: &str, vector: &[f32], options: HybridOptions, semantic: Option<Box<dyn SemanticSide>>) -> Result<HybridSession> {
-        options.ranking.validate().map_err(Error::Unsupported)?;
-        let vector = if vector.is_empty() || (vector.iter().map(|x| f64::from(*x) * f64::from(*x)).sum::<f64>().sqrt() - 1.0).abs() <= 1e-4 {
-            vector.to_vec()
-        } else {
-            seforim_vectors::normalized(vector).map_err(map_err)?
-        };
-        let vocalized = if options.match_nikud || options.match_teamim {
-            Some(crate::relevance::Vocalized {
-                match_nikud: options.match_nikud,
-                match_teamim: options.match_teamim,
-                marked: self.marked_field()?,
-            })
-        } else {
-            None
-        };
-        // only a quotation covering the whole query is one verbatim lookup
-        let lexical_mode = if whole_query_quoted(query) { LexicalMode::Exact } else { options.lexical_mode };
-        let fuzzy = match lexical_mode {
-            LexicalMode::Fuzzy => Some(self.fuzzy_lexical(query, &options)?),
-            LexicalMode::Exact => None,
-        };
-        let features = fusion::analyze_query(&fusion::normalize_query(&canonical_query(query)));
-        let alpha = fusion::requested_alpha(&features, &options.ranking);
-        let meta = HybridMeta { requested_mode: options.retrieval, ..Default::default() };
-        Ok(HybridSession {
-            features,
-            alpha,
-            // the lexical side reads the attached user index too (Otzaria's one
-            // index holds the user documents)
-            source: self.hybrid_source(&self.user_indexes()),
-            book_field: self.fields.book_id,
-            position_field: self.fields.position,
-            semantic,
-            query: query.to_string(),
-            vector,
-            options,
-            window: 0,
-            entries: Vec::new(),
-            held: Default::default(),
-            exhausted: false,
-            texts: Default::default(),
-            lexical_mode,
-            vocalized,
-            fuzzy,
-            meta,
-            failure: None,
-            capped_request: None,
-            lexical_counted: false,
-            fallback: None,
-        })
-    }
+/// Opens Otzaria's hybrid search session for `query` (the lexical
+/// string) and `vector` (its embedding by the host's query model). No
+/// open vector set: Otzaria's lexical fallback. An empty vector with a
+/// set open: the semantic side fails (Otzaria's failed query), the
+/// search degrades as Otzaria's does.
+pub fn hybrid_session(
+    index: &LineIndex,
+    query: &str,
+    vector: &[f32],
+    options: HybridOptions,
+    semantic: Option<Box<dyn SemanticSide>>,
+) -> Result<HybridSession> {
+    options.ranking.validate().map_err(Error::Unsupported)?;
+    let vector = if vector.is_empty()
+        || (vector
+            .iter()
+            .map(|x| f64::from(*x) * f64::from(*x))
+            .sum::<f64>()
+            .sqrt()
+            - 1.0)
+            .abs()
+            <= 1e-4
+    {
+        vector.to_vec()
+    } else {
+        seforim_vectors::normalized(vector).map_err(map_err)?
+    };
+    // the lexical side reads the attached user index too (Otzaria's one
+    // index holds the user documents); vocalized needs a keep_marks index
+    let source = index.bm25_source(options.match_nikud || options.match_teamim)?;
+    // only a quotation covering the whole query is one verbatim lookup
+    let lexical_mode = if whole_query_quoted(query) {
+        LexicalMode::Exact
+    } else {
+        options.lexical_mode
+    };
+    let fuzzy = match lexical_mode {
+        LexicalMode::Fuzzy => Some(fuzzy_lexical(index, query, &options)?),
+        LexicalMode::Exact => None,
+    };
+    let features = fusion::analyze_query(&fusion::normalize_query(&canonical_query(query)));
+    let alpha = fusion::requested_alpha(&features, &options.ranking);
+    let meta = HybridMeta {
+        requested_mode: options.retrieval,
+        ..Default::default()
+    };
+    Ok(HybridSession {
+        features,
+        alpha,
+        source,
+        semantic,
+        query: query.to_string(),
+        vector,
+        options,
+        window: 0,
+        entries: Vec::new(),
+        held: Default::default(),
+        exhausted: false,
+        texts: Default::default(),
+        lexical_mode,
+        fuzzy,
+        meta,
+        failure: None,
+        capped_request: None,
+        lexical_counted: false,
+        fallback: None,
+    })
+}
 
-    /// Otzaria's smart fuzzy query (`build_smart_fuzzy_query`) as the
-    /// engine's search: every word of the query (the index tokenizer's,
-    /// quoted ones included) a fuzzy word within the distance (a placeholder
-    /// spelling of the divine name also its full spelling, Otzaria's
-    /// `build_smart_fuzzy_alternatives`), each quoted phrase also literal and
-    /// adjacent, the book filter, match_nikud / match_teamim; relevance
-    /// order (Otzaria's fuzzy-mode score).
-    fn fuzzy_lexical(&self, query: &str, options: &HybridOptions) -> Result<FuzzyLexical> {
-        let d = options.fuzzy_max_distance;
-        if d > 2 {
-            return Err(Error::Unsupported(format!("fuzzy distance is limited to 0..=2, got {d}")));
-        }
-        let keep_marks = options.match_nikud || options.match_teamim;
-        let words = token_words(query, keep_marks);
-        if words.is_empty() {
-            return Ok(FuzzyLexical { result: None, ranked: Some(Vec::new()), truncated: false });
-        }
-        let mut terms: Vec<crate::WordSpec> = Vec::new();
-        for w in &words {
-            // every word (and its alternative) a fuzzy word at distance d;
-            // distance 0 is Otzaria's distance-0 automaton (the word, quotes
-            // zero-width, or its quote-free form)
-            let mut spec = crate::WordSpec::new(w.as_str());
-            spec.options.fuzzy_distance = Some(d);
-            spec.options.alternatives =
-                crate::relevance::placeholder_alternative(w).map(|alt| vec![crate::WordForm::Text(alt)]).unwrap_or_default();
+/// Otzaria's smart fuzzy query (`build_smart_fuzzy_query`) as the
+/// engine's search: every word of the query (the index tokenizer's,
+/// quoted ones included) a fuzzy word within the distance (a placeholder
+/// spelling of the divine name also its full spelling, Otzaria's
+/// `build_smart_fuzzy_alternatives`), each quoted phrase also literal and
+/// adjacent, the book filter, match_nikud / match_teamim; relevance
+/// order (Otzaria's fuzzy-mode score).
+fn fuzzy_lexical(index: &LineIndex, query: &str, options: &HybridOptions) -> Result<FuzzyLexical> {
+    let d = options.fuzzy_max_distance;
+    if d > 2 {
+        return Err(Error::Unsupported(format!(
+            "fuzzy distance is limited to 0..=2, got {d}"
+        )));
+    }
+    let keep_marks = options.match_nikud || options.match_teamim;
+    let words = token_words(query, keep_marks);
+    if words.is_empty() {
+        return Ok(FuzzyLexical {
+            result: None,
+            ranked: Some(Vec::new()),
+            truncated: false,
+        });
+    }
+    let mut terms: Vec<crate::engine::WordSpec> = Vec::new();
+    for w in &words {
+        // every word (and its alternative) a fuzzy word at distance d;
+        // distance 0 is Otzaria's distance-0 automaton (the word, quotes
+        // zero-width, or its quote-free form)
+        let mut spec = crate::engine::WordSpec::new(w.as_str());
+        spec.options.fuzzy_distance = Some(d);
+        spec.options.alternatives = placeholder_alternative(w)
+            .map(|alt| vec![crate::engine::WordForm::Text(alt)])
+            .unwrap_or_default();
+        terms.push(spec);
+    }
+    // each quoted phrase also literal and adjacent
+    for (id, phrase) in fusion::quoted_phrases(query).iter().enumerate() {
+        for w in token_words(phrase, keep_marks) {
+            let mut spec = crate::engine::WordSpec::new(w);
+            spec.options.phrase = Some(id as u32);
             terms.push(spec);
         }
-        // each quoted phrase also literal and adjacent
-        for (id, phrase) in fusion::quoted_phrases(query).iter().enumerate() {
-            for w in token_words(phrase, keep_marks) {
-                let mut spec = crate::WordSpec::new(w);
-                spec.options.phrase = Some(id as u32);
-                terms.push(spec);
-            }
-        }
-        let search = crate::SearchOptions {
-            terms,
-            match_nikud: options.match_nikud,
-            match_teamim: options.match_teamim,
-            books: options.books.clone(),
-            order: crate::ResultsOrder::Relevance,
-            ..Default::default()
-        };
-        // an index without positions: the adjacency boost of several words
-        // is decided from the line texts (rank_fuzzy asks for them)
-        let mut request = search.to_request(self.options.keep_marks)?;
-        request.fuzzy_phrase_from_texts = true;
-        let result = self.search(&request)?;
-        if result.scores().is_none() && !result.hits.is_empty() {
-            return Err(Error::Unsupported(
-                "the fuzzy lexical side of this query is ranked from positions: this index has none".into(),
-            ));
-        }
-        // above distance 0 the exact tier's BM25 reads term frequencies, which
-        // an index without positions does not keep
-        if d > 0 && result.text_phrase().is_some() {
-            return Err(Error::Unsupported(
+    }
+    let search = crate::engine::SearchOptions {
+        terms,
+        match_nikud: options.match_nikud,
+        match_teamim: options.match_teamim,
+        books: options.books.clone(),
+        order: crate::engine::ResultsOrder::Relevance,
+        ..Default::default()
+    };
+    // an index without positions: the adjacency boost of several words
+    // is decided from the line texts (rank_fuzzy asks for them)
+    let mut request = search.to_request(index.options().keep_marks)?;
+    request.fuzzy_phrase_from_texts = true;
+    let result = index.search(&request)?;
+    if result.scores().is_none() && !result.hits.is_empty() {
+        return Err(Error::Unsupported(
+            "the fuzzy lexical side of this query is ranked from positions: this index has none"
+                .into(),
+        ));
+    }
+    // above distance 0 the exact tier's BM25 reads term frequencies, which
+    // an index without positions does not keep
+    if d > 0 && result.text_phrase().is_some() {
+        return Err(Error::Unsupported(
                 "the fuzzy lexical side of several words above distance 0 is ranked from term frequencies: this index has none".into(),
             ));
-        }
-        let truncated = result.truncated();
-        Ok(FuzzyLexical { result: Some(result), ranked: None, truncated })
     }
+    let truncated = result.truncated();
+    Ok(FuzzyLexical {
+        result: Some(result),
+        ranked: None,
+        truncated,
+    })
 }
 
 /// What one window of the session found (Otzaria's `Expanded` + the
@@ -517,14 +628,24 @@ impl HybridSession {
     }
 
     /// The semantic side's lines for `opts`.
-    fn semantic_lines(&mut self, opts: &SemanticOptions, cancel: Option<&CancelToken>) -> std::result::Result<std::result::Result<LineResult, Vec<u64>>, seforim_vectors::Error> {
+    fn semantic_lines(
+        &mut self,
+        opts: &SemanticOptions,
+        cancel: Option<&CancelToken>,
+    ) -> std::result::Result<std::result::Result<LineResult, Vec<u64>>, seforim_vectors::Error>
+    {
         let side = self.semantic.as_mut().expect("a semantic side");
         side.lines(&self.vector, opts, cancel)
     }
 
     /// The results `offset .. offset + limit` (Otzaria's page), growing the
     /// window as needed.
-    pub fn page(&mut self, offset: u32, limit: u32, cancel: Option<&CancelToken>) -> Result<HybridStep> {
+    pub fn page(
+        &mut self,
+        offset: u32,
+        limit: u32,
+        cancel: Option<&CancelToken>,
+    ) -> Result<HybridStep> {
         if self.semantic.is_none() {
             return self.fallback_page(offset, limit, cancel);
         }
@@ -533,7 +654,10 @@ impl HybridSession {
             if cancel.is_some_and(|c| c.is_cancelled()) {
                 return Err(Error::Cancelled);
             }
-            let requested = (u64::from(offset) + u64::from(limit)).saturating_mul(2).saturating_add(1).max(u64::from(self.window).saturating_mul(2));
+            let requested = (u64::from(offset) + u64::from(limit))
+                .saturating_mul(2)
+                .saturating_add(1)
+                .max(u64::from(self.window).saturating_mul(2));
             let window = requested.min(u64::from(MAX_HYBRID_WINDOW)) as u32;
             let raw = match self.expand(window, cancel)? {
                 Ok(raw) => raw,
@@ -576,7 +700,11 @@ impl HybridSession {
     /// state (counts, mode, the cap note) as a page's window does: use either
     /// `window` or `page` on one session, not both. Its `stale_dropped` is
     /// this window's count (a page's is the session's).
-    pub fn window(&mut self, window: u32, cancel: Option<&CancelToken>) -> Result<HybridWindowStep> {
+    pub fn window(
+        &mut self,
+        window: u32,
+        cancel: Option<&CancelToken>,
+    ) -> Result<HybridWindowStep> {
         if cancel.is_some_and(|c| c.is_cancelled()) {
             return Err(Error::Cancelled);
         }
@@ -588,11 +716,20 @@ impl HybridSession {
                 Ok(r) => r,
                 Err(need) => return Ok(HybridWindowStep::NeedTexts(need)),
             };
-            let hits: Vec<FusedHit> =
-                all.iter().take(window as usize).enumerate().map(|(rank, c)| fallback_hit(c, rank)).collect();
+            let hits: Vec<FusedHit> = all
+                .iter()
+                .take(window as usize)
+                .enumerate()
+                .map(|(rank, c)| fallback_hit(c, rank))
+                .collect();
             let meta = self.fallback_meta(total, truncated);
-            let done = self.options.retrieval == RetrievalMode::SemanticOnly || hits.len() < window as usize;
-            let hits = if self.options.retrieval == RetrievalMode::SemanticOnly { Vec::new() } else { hits };
+            let done = self.options.retrieval == RetrievalMode::SemanticOnly
+                || hits.len() < window as usize;
+            let hits = if self.options.retrieval == RetrievalMode::SemanticOnly {
+                Vec::new()
+            } else {
+                hits
+            };
             return Ok(HybridWindowStep::Window(HybridWindow {
                 fused_count: hits.len() as u64,
                 hits,
@@ -610,8 +747,16 @@ impl HybridSession {
         if capped {
             self.capped_request = Some(u64::from(asked));
         }
-        let stale = raw.hits.iter().filter(|f| raw.stale.contains(&f.line_id)).count() as u32;
-        let hits: Vec<FusedHit> = raw.hits.into_iter().filter(|f| !raw.stale.contains(&f.line_id)).collect();
+        let stale = raw
+            .hits
+            .iter()
+            .filter(|f| raw.stale.contains(&f.line_id))
+            .count() as u32;
+        let hits: Vec<FusedHit> = raw
+            .hits
+            .into_iter()
+            .filter(|f| !raw.stale.contains(&f.line_id))
+            .collect();
         let mut meta = self.output_meta();
         meta.stale_dropped = stale;
         meta.fallback_reason = self.reason_with_notes(stale);
@@ -658,14 +803,19 @@ impl HybridSession {
             ));
         }
         if let Some(requested) = self.capped_request {
-            note(format!("semantic candidate window capped at {MAX_HYBRID_WINDOW} (requested {requested})"));
+            note(format!(
+                "semantic candidate window capped at {MAX_HYBRID_WINDOW} (requested {requested})"
+            ));
         }
         reason
     }
 
     /// Every lexical line, ranked (exact: BM25; fuzzy: Otzaria's fuzzy
     /// score), its total and truncated flag.
-    fn lexical_all(&mut self, cancel: Option<&CancelToken>) -> Result<std::result::Result<(Vec<crate::relevance::LexicalCandidate>, u64, bool), Vec<u64>>> {
+    fn lexical_all(
+        &mut self,
+        cancel: Option<&CancelToken>,
+    ) -> Result<std::result::Result<(Vec<Candidate>, u64, bool), Vec<u64>>> {
         if cancel.is_some_and(|c| c.is_cancelled()) {
             return Err(Error::Cancelled);
         }
@@ -676,21 +826,25 @@ impl HybridSession {
     }
 
     /// The best `window` lexical lines, the total and the truncated flag.
-    fn lexical_window(&mut self, window: usize) -> Result<std::result::Result<(Vec<crate::relevance::LexicalCandidate>, u64, bool), Vec<u64>>> {
+    fn lexical_window(
+        &mut self,
+        window: usize,
+    ) -> Result<std::result::Result<(Vec<Candidate>, u64, bool), Vec<u64>>> {
         match self.lexical_mode {
             LexicalMode::Exact => {
-                match crate::relevance::hybrid_lexical_window(
-                    &self.source,
-                    self.book_field,
-                    self.position_field,
+                let phrase = exact_phrase(
                     &self.query,
+                    self.options.match_nikud,
+                    self.options.match_teamim,
+                );
+                match self.source.window(
+                    &phrase,
                     self.options.books.as_deref(),
                     window,
                     &self.texts,
-                    self.vocalized,
                 )? {
                     Ok((c, total)) => Ok(Ok((c, total, false))),
-                    Err(crate::relevance::NeedTexts(ids)) => Ok(Err(ids)),
+                    Err(crate::engine::NeedTexts(ids)) => Ok(Err(ids)),
                 }
             }
             LexicalMode::Fuzzy => {
@@ -699,7 +853,11 @@ impl HybridSession {
                 }
                 let f = self.fuzzy.as_ref().expect("fuzzy mode");
                 let ranked = f.ranked.as_ref().expect("ranked");
-                Ok(Ok((ranked.iter().take(window).copied().collect(), ranked.len() as u64, f.truncated)))
+                Ok(Ok((
+                    ranked.iter().take(window).copied().collect(),
+                    ranked.len() as u64,
+                    f.truncated,
+                )))
             }
         }
     }
@@ -718,29 +876,42 @@ impl HybridSession {
             f.ranked = Some(Vec::new());
             return Ok(Ok(()));
         };
-        let mut scores: Vec<f32> = result.scores().map(|s| s.to_vec()).unwrap_or_else(|| vec![0.0; result.hits.len()]);
+        let mut scores: Vec<f32> = result
+            .scores()
+            .map(|s| s.to_vec())
+            .unwrap_or_else(|| vec![0.0; result.hits.len()]);
         let mut pass = vec![true; result.hits.len()];
         // an index without positions: Otzaria's adjacency boost from the texts
         if let Some(words) = result.text_phrase().map(|w| w.to_vec()) {
-            let mut missing: Vec<u64> = result.hits.iter().map(|h| h.line_id).filter(|id| !texts.contains_key(id)).collect();
+            let mut missing: Vec<u64> = result
+                .hits
+                .iter()
+                .map(|h| h.line_id)
+                .filter(|id| !texts.contains_key(id))
+                .collect();
             if !missing.is_empty() {
                 missing.sort_unstable();
                 missing.dedup();
                 return Ok(Err(missing));
             }
             for (h, score) in result.hits.iter().zip(scores.iter_mut()) {
-                if crate::relevance::text_holds_phrase(
+                if crate::engine::relevance::text_holds_phrase(
                     &texts[&h.line_id],
                     &words,
-                    crate::relevance::FUZZY_PHRASE_SLOP,
-                    source.marked_terms,
+                    crate::engine::relevance::FUZZY_PHRASE_SLOP,
+                    source.marked_terms(),
                 ) {
-                    *score += crate::relevance::FUZZY_BOOST_PHRASE;
+                    *score += crate::engine::relevance::FUZZY_BOOST_PHRASE;
                 }
             }
         }
         if result.count_needs_text() {
-            let mut missing: Vec<u64> = result.hits.iter().map(|h| h.line_id).filter(|id| !texts.contains_key(id)).collect();
+            let mut missing: Vec<u64> = result
+                .hits
+                .iter()
+                .map(|h| h.line_id)
+                .filter(|id| !texts.contains_key(id))
+                .collect();
             if !missing.is_empty() {
                 missing.sort_unstable();
                 missing.dedup();
@@ -751,15 +922,21 @@ impl HybridSession {
                 pass[i] = result.session.locate(&texts[&h.line_id]).is_some();
             }
         }
-        let ids: Vec<u64> = result.hits.iter().zip(&pass).filter(|(_, &p)| p).map(|(h, _)| h.line_id).collect();
-        let sections = crate::relevance::sections_of(source, &ids)?;
-        let mut ranked: Vec<crate::relevance::LexicalCandidate> = result
+        let ids: Vec<u64> = result
+            .hits
+            .iter()
+            .zip(&pass)
+            .filter(|(_, &p)| p)
+            .map(|(h, _)| h.line_id)
+            .collect();
+        let sections = source.sections_of(&ids)?;
+        let mut ranked: Vec<Candidate> = result
             .hits
             .iter()
             .zip(&scores)
             .zip(&pass)
             .filter(|(_, &p)| p)
-            .map(|((h, &s), _)| crate::relevance::LexicalCandidate {
+            .map(|((h, &s), _)| Candidate {
                 line_id: h.line_id,
                 book_id: h.book_id,
                 position: h.position,
@@ -776,7 +953,10 @@ impl HybridSession {
     }
 
     /// The fallback's ranked lexical lines (computed once).
-    fn fallback_ranked(&mut self, cancel: Option<&CancelToken>) -> Result<std::result::Result<(Vec<crate::relevance::LexicalCandidate>, u64, bool), Vec<u64>>> {
+    fn fallback_ranked(
+        &mut self,
+        cancel: Option<&CancelToken>,
+    ) -> Result<std::result::Result<(Vec<Candidate>, u64, bool), Vec<u64>>> {
         if self.fallback.is_none() {
             match self.lexical_all(cancel)? {
                 Ok(r) => self.fallback = Some(r),
@@ -794,7 +974,11 @@ impl HybridSession {
             total_count: if semantic_only { 0 } else { total },
             counts_are_exact: semantic_only || !truncated,
             requested_mode: self.options.retrieval,
-            executed_mode: if semantic_only { RetrievalMode::SemanticOnly } else { RetrievalMode::LexicalOnly },
+            executed_mode: if semantic_only {
+                RetrievalMode::SemanticOnly
+            } else {
+                RetrievalMode::LexicalOnly
+            },
             semantic_available: false,
             fallback_reason: Some(NOT_CONFIGURED.to_string()),
             fallback_kind: Some("not_configured"),
@@ -808,26 +992,51 @@ impl HybridSession {
     /// set. Semantic only: no result, the lexical count. Otherwise the
     /// lexical search's page (its relevance order), each result's fused
     /// score 1 / (its rank on the page + 1), no lexical / semantic score.
-    fn fallback_page(&mut self, offset: u32, limit: u32, cancel: Option<&CancelToken>) -> Result<HybridStep> {
+    fn fallback_page(
+        &mut self,
+        offset: u32,
+        limit: u32,
+        cancel: Option<&CancelToken>,
+    ) -> Result<HybridStep> {
         let (all, total, truncated) = match self.fallback_ranked(cancel)? {
             Ok(r) => r,
             Err(need) => return Ok(HybridStep::NeedTexts(need)),
         };
         let meta = self.fallback_meta(total, truncated);
         if self.options.retrieval == RetrievalMode::SemanticOnly {
-            return Ok(HybridStep::Page(HybridPage { hits: Vec::new(), more: false, window: 0, exhausted: true, meta }));
+            return Ok(HybridStep::Page(HybridPage {
+                hits: Vec::new(),
+                more: false,
+                window: 0,
+                exhausted: true,
+                meta,
+            }));
         }
         let start = (offset as usize).min(all.len());
         let end = (start + limit as usize).min(all.len());
-        let hits: Vec<FusedHit> = all[start..end].iter().enumerate().map(|(rank, c)| fallback_hit(c, rank)).collect();
+        let hits: Vec<FusedHit> = all[start..end]
+            .iter()
+            .enumerate()
+            .map(|(rank, c)| fallback_hit(c, rank))
+            .collect();
         let more = (offset as u64) + (hits.len() as u64) < total;
-        Ok(HybridStep::Page(HybridPage { hits, more, window: 0, exhausted: true, meta }))
+        Ok(HybridStep::Page(HybridPage {
+            hits,
+            more,
+            window: 0,
+            exhausted: true,
+            meta,
+        }))
     }
 
     /// One window fused (otzaria_search_engine `expand_semantic_session` +
     /// otzaria-semantic-search `HybridCoordinator::prepare_with` / `fuse`, with
     /// `limit = window`, offset 0); Err = texts needed.
-    fn expand(&mut self, window: u32, cancel: Option<&CancelToken>) -> Result<std::result::Result<RawWindow, Need>> {
+    fn expand(
+        &mut self,
+        window: u32,
+        cancel: Option<&CancelToken>,
+    ) -> Result<std::result::Result<RawWindow, Need>> {
         let profile = self.options.ranking.clone();
         let requested = self.options.retrieval;
         let books = self.options.books.clone();
@@ -848,10 +1057,17 @@ impl HybridSession {
                 Err(need) => return Ok(Err(Need::Texts(need))),
             }
         };
-        let lexical_done = requested == RetrievalMode::SemanticOnly || candidates.len() < window as usize;
+        let lexical_done =
+            requested == RetrievalMode::SemanticOnly || candidates.len() < window as usize;
         // prepare_with: the semantic half (skipped for lexical only and for an exact query: alpha >= 1)
         let top_k = fusion::semantic_top_k(window as usize, 0, &profile);
-        let foundational: std::collections::HashSet<u64> = self.options.foundational_books.iter().flatten().copied().collect();
+        let foundational: std::collections::HashSet<u64> = self
+            .options
+            .foundational_books
+            .iter()
+            .flatten()
+            .copied()
+            .collect();
         let mut semantic: Vec<SemanticHit> = Vec::new();
         let mut healthy = false;
         let mut failure: Option<String> = None;
@@ -877,27 +1093,63 @@ impl HybridSession {
                         Ok(Err(rows)) => return Ok(Err(Need::Rows(rows))),
                         Ok(Ok(r)) => {
                             semantic_hits = r.vectors as usize;
-                            self.meta.unverified = self.meta.unverified.saturating_add(r.unverified.min(u64::from(u32::MAX)) as u32);
-                            semantic = r.hits.into_iter().map(|h| SemanticHit { line_id: h.line_id, book_id: h.book_id, score: h.score, chunk: h.chunk, stale: h.stale }).collect();
+                            self.meta.unverified = self
+                                .meta
+                                .unverified
+                                .saturating_add(r.unverified.min(u64::from(u32::MAX)) as u32);
+                            semantic = r
+                                .hits
+                                .into_iter()
+                                .map(|h| SemanticHit {
+                                    line_id: h.line_id,
+                                    book_id: h.book_id,
+                                    score: h.score,
+                                    chunk: h.chunk,
+                                    stale: h.stale,
+                                })
+                                .collect();
                             healthy = true;
                             // append_foundational: a share of top_k over the foundational books, the lines main lacks
                             let share = profile.foundational_candidate_share;
-                            let user_foundational = books.is_some_and(|b| !b.is_empty() && b.iter().all(|x| foundational.contains(x)));
-                            if !share.is_nan() && share > 0.0 && !foundational.is_empty() && !user_foundational {
-                                let base_k = (top_k as f64 * f64::from(share.min(1.0))).ceil() as usize;
+                            let user_foundational = books.is_some_and(|b| {
+                                !b.is_empty() && b.iter().all(|x| foundational.contains(x))
+                            });
+                            if !share.is_nan()
+                                && share > 0.0
+                                && !foundational.is_empty()
+                                && !user_foundational
+                            {
+                                let base_k =
+                                    (top_k as f64 * f64::from(share.min(1.0))).ceil() as usize;
                                 let base_books: Vec<u64> = match books {
-                                    Some(b) => b.iter().copied().filter(|x| foundational.contains(x)).collect(),
+                                    Some(b) => b
+                                        .iter()
+                                        .copied()
+                                        .filter(|x| foundational.contains(x))
+                                        .collect(),
                                     None => foundational.iter().copied().collect(),
                                 };
-                                let opts = SemanticOptions { k: base_k, books: Some(base_books), ..opts };
-                                let extras = match self.semantic_lines(&opts, cancel).map_err(map_err)? {
-                                    Ok(r) => r,
-                                    Err(rows) => return Ok(Err(Need::Rows(rows))),
+                                let opts = SemanticOptions {
+                                    k: base_k,
+                                    books: Some(base_books),
+                                    ..opts
                                 };
-                                let mut seen: std::collections::HashSet<u64> = semantic.iter().map(|h| h.line_id).collect();
+                                let extras =
+                                    match self.semantic_lines(&opts, cancel).map_err(map_err)? {
+                                        Ok(r) => r,
+                                        Err(rows) => return Ok(Err(Need::Rows(rows))),
+                                    };
+                                let mut seen: std::collections::HashSet<u64> =
+                                    semantic.iter().map(|h| h.line_id).collect();
                                 for h in extras.hits {
                                     if seen.insert(h.line_id) {
-                                        semantic.push(SemanticHit { line_id: h.line_id, book_id: h.book_id, score: h.score, chunk: h.chunk, stale: h.stale });
+                                        semantic.push(SemanticHit {
+                                            line_id: h.line_id,
+                                            book_id: h.book_id,
+                                            score: h.score,
+                                            chunk: h.chunk,
+                                            stale: h.stale,
+                                        });
                                     }
                                 }
                             }
@@ -910,7 +1162,10 @@ impl HybridSession {
         // what ranking reads beyond the scores: sections, and (only for the bonuses / penalty that
         // read them, weighted fusion) the line texts
         let weighted = !matches!(profile.fusion_strategy, fusion::FusionStrategy::Rrf { .. });
-        let want_text = weighted && (profile.phrase_match_bonus > 0.0 || profile.rare_term_bonus > 0.0 || profile.duplicate_penalty > 0.0);
+        let want_text = weighted
+            && (profile.phrase_match_bonus > 0.0
+                || profile.rare_term_bonus > 0.0
+                || profile.duplicate_penalty > 0.0);
         if want_text {
             let mut need: Vec<u64> = candidates.iter().map(|c| c.line_id).collect();
             if profile.duplicate_penalty > 0.0 {
@@ -924,8 +1179,15 @@ impl HybridSession {
             }
         }
         // the semantic lines' sections; a line the index lacks is stale (Otzaria's hydration miss)
-        let sections = crate::relevance::sections_of(&self.source, &semantic.iter().map(|h| h.line_id).collect::<Vec<_>>())?;
-        let plain = |id: u64| self.texts.get(&id).map(|t| strip_tags(t)).unwrap_or_default();
+        let sections = self
+            .source
+            .sections_of(&semantic.iter().map(|h| h.line_id).collect::<Vec<_>>())?;
+        let plain = |id: u64| {
+            self.texts
+                .get(&id)
+                .map(|t| strip_tags(t))
+                .unwrap_or_default()
+        };
         let hash = |id: u64| -> u64 {
             if profile.duplicate_penalty > 0.0 {
                 line_hash(&plain(id))
@@ -957,7 +1219,11 @@ impl HybridSession {
                     bm25: c.bm25,
                     section_id: c.section_id,
                     line_hash: hash(c.line_id),
-                    text: if want_text { plain(c.line_id) } else { String::new() },
+                    text: if want_text {
+                        plain(c.line_id)
+                    } else {
+                        String::new()
+                    },
                     foundational: foundational.contains(&c.book_id),
                 })
                 .collect()
@@ -968,24 +1234,44 @@ impl HybridSession {
                 line_id: h.line_id,
                 book_id: h.book_id,
                 score: h.score,
-                section_id: if section_bonus { sections.get(&h.line_id).copied().unwrap_or(0) } else { 0 },
+                section_id: if section_bonus {
+                    sections.get(&h.line_id).copied().unwrap_or(0)
+                } else {
+                    0
+                },
                 line_hash: hash(h.line_id),
                 foundational: foundational.contains(&h.book_id),
             })
             .collect();
-        let mut fused = fusion::fuse_candidates(lex, sem, alpha, fusion_mode, &profile, &self.features);
+        let mut fused =
+            fusion::fuse_candidates(lex, sem, alpha, fusion_mode, &profile, &self.features);
         let fused_count = fused.len();
         fused.truncate(window as usize);
-        let exhausted = (lexical_done && semantic_done && fused_count <= window as usize) || window >= MAX_HYBRID_WINDOW;
-        let places: std::collections::HashMap<u64, (u64, u64)> =
-            candidates.iter().map(|c| (c.line_id, (c.position, c.section_id))).collect();
-        let chunks: std::collections::HashMap<u64, u32> = semantic.iter().rev().map(|h| (h.line_id, h.chunk)).collect();
-        let text_stale: std::collections::HashSet<u64> = semantic.iter().filter(|h| h.stale).map(|h| h.line_id).collect();
+        let exhausted = (lexical_done && semantic_done && fused_count <= window as usize)
+            || window >= MAX_HYBRID_WINDOW;
+        let places: std::collections::HashMap<u64, (u64, u64)> = candidates
+            .iter()
+            .map(|c| (c.line_id, (c.position, c.section_id)))
+            .collect();
+        let chunks: std::collections::HashMap<u64, u32> = semantic
+            .iter()
+            .rev()
+            .map(|h| (h.line_id, h.chunk))
+            .collect();
+        let text_stale: std::collections::HashSet<u64> = semantic
+            .iter()
+            .filter(|h| h.stale)
+            .map(|h| h.line_id)
+            .collect();
         let mut stale = std::collections::HashSet::new();
         let hits = fused
             .into_iter()
             .map(|f| {
-                let lexical_place = if mode == RetrievalMode::SemanticOnly { None } else { places.get(&f.line_id) };
+                let lexical_place = if mode == RetrievalMode::SemanticOnly {
+                    None
+                } else {
+                    places.get(&f.line_id)
+                };
                 if lexical_place.is_none() && !sections.contains_key(&f.line_id) {
                     stale.insert(f.line_id);
                 }
@@ -1002,7 +1288,10 @@ impl HybridSession {
                         fusion::Source::Both => "both",
                     },
                     matched_window: chunks.get(&f.line_id).copied().unwrap_or(0),
-                    section_id: lexical_place.map(|p| p.1).or_else(|| sections.get(&f.line_id).copied()).unwrap_or(0),
+                    section_id: lexical_place
+                        .map(|p| p.1)
+                        .or_else(|| sections.get(&f.line_id).copied())
+                        .unwrap_or(0),
                     stale: text_stale.contains(&f.line_id),
                 }
             })
@@ -1017,13 +1306,20 @@ impl HybridSession {
         self.meta.executed_mode = mode;
         self.meta.semantic_available = healthy;
         self.failure = failure;
-        Ok(Ok(RawWindow { hits, stale, lexical_done, semantic_done, fused_count: fused_count as u64, exhausted }))
+        Ok(Ok(RawWindow {
+            hits,
+            stale,
+            lexical_done,
+            semantic_done,
+            fused_count: fused_count as u64,
+            exhausted,
+        }))
     }
 }
 
 /// A fallback result (`semantic_lexical_fallback_response`): fused score
 /// 1 / (rank + 1), no lexical or semantic score.
-fn fallback_hit(c: &crate::relevance::LexicalCandidate, rank: usize) -> FusedHit {
+fn fallback_hit(c: &Candidate, rank: usize) -> FusedHit {
     FusedHit {
         line_id: c.line_id,
         book_id: c.book_id,
@@ -1078,15 +1374,22 @@ mod tests {
     /// divine name (up to two prefixes, marks kept) gives the full spelling.
     #[test]
     fn placeholder_alternative_is_otzarias() {
-        use crate::relevance::placeholder_alternative as alt;
+        use super::placeholder_alternative as alt;
         let (y, h, v, q, d) = ('\u{05D9}', '\u{05D4}', '\u{05D5}', '\u{05E7}', '\u{05D3}');
         let full = format!("{y}{h}{v}{h}");
         assert_eq!(alt(&format!("{y}{q}{v}{q}")), Some(full.clone()));
         assert_eq!(alt(&format!("{y}{d}{v}{d}")), Some(full.clone()));
-        assert_eq!(alt(&format!("{y}{q}{v}{d}")), None, "the two placeholders differ");
+        assert_eq!(
+            alt(&format!("{y}{q}{v}{d}")),
+            None,
+            "the two placeholders differ"
+        );
         // two prefixes (vav, lamed), a mark kept after the yod
         let lamed = '\u{05DC}';
-        assert_eq!(alt(&format!("{v}{lamed}{y}\u{05B0}{q}{v}{q}")), Some(format!("{v}{lamed}{y}\u{05B0}{h}{v}{h}")));
+        assert_eq!(
+            alt(&format!("{v}{lamed}{y}\u{05B0}{q}{v}{q}")),
+            Some(format!("{v}{lamed}{y}\u{05B0}{h}{v}{h}"))
+        );
         // three prefixes: no
         assert_eq!(alt(&format!("{v}{v}{lamed}{y}{q}{v}{q}")), None);
         assert_eq!(alt(&full), None);
@@ -1097,7 +1400,9 @@ mod tests {
     #[test]
     fn text_phrase_within_slop() {
         let w = |a: &str, b: &str| vec![vec![a.to_string()], vec![b.to_string()]];
-        let holds = |t: &str, words: &[Vec<String>], slop| crate::relevance::text_holds_phrase(t, words, slop, false);
+        let holds = |t: &str, words: &[Vec<String>], slop| {
+            crate::engine::relevance::text_holds_phrase(t, words, slop, false)
+        };
         assert!(holds("alpha beta", &w("alpha", "beta"), 0));
         assert!(!holds("alpha gamma beta", &w("alpha", "beta"), 0));
         assert!(holds("alpha gamma beta", &w("alpha", "beta"), 1));

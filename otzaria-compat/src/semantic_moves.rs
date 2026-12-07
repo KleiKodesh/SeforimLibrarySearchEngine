@@ -67,7 +67,11 @@ pub(crate) struct SetView {
 impl SetView {
     pub(crate) fn new(set: Arc<SegmentSet>) -> Self {
         static OPENED: AtomicU64 = AtomicU64::new(0);
-        SetView { id: OPENED.fetch_add(1, Ordering::Relaxed), reads: SetReads::new(set), arrivals: Mutex::new(HashMap::new()) }
+        SetView {
+            id: OPENED.fetch_add(1, Ordering::Relaxed),
+            reads: SetReads::new(set),
+            arrivals: Mutex::new(HashMap::new()),
+        }
     }
 
     pub(crate) fn id(&self) -> u64 {
@@ -91,7 +95,12 @@ impl SetView {
 
     /// What the view knows of `book` when its text is still `text_hash` (a
     /// merge moved its lines): the postings are updated to these.
-    pub(crate) fn known_arrivals_of_text(&self, book: &str, text_hash: u64, postings: &Postings) -> Option<Known> {
+    pub(crate) fn known_arrivals_of_text(
+        &self,
+        book: &str,
+        text_hash: u64,
+        postings: &Postings,
+    ) -> Option<Known> {
         if text_hash == 0 {
             return None;
         }
@@ -104,7 +113,23 @@ impl SetView {
         Some(known.known.clone())
     }
 
-    pub(crate) fn remember_arrivals(&self, book: Arc<str>, postings: Postings, text_hash: u64, known: Known) {
-        self.arrivals.lock().unwrap_or_else(PoisonError::into_inner).insert(book, Arrivals { postings, text_hash, known });
+    pub(crate) fn remember_arrivals(
+        &self,
+        book: Arc<str>,
+        postings: Postings,
+        text_hash: u64,
+        known: Known,
+    ) {
+        self.arrivals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                book,
+                Arrivals {
+                    postings,
+                    text_hash,
+                    known,
+                },
+            );
     }
 }

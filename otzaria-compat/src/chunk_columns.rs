@@ -16,8 +16,10 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::semantic::{CHUNK_KEYS_FILE, CHUNK_KEY_FIELD, LINE_CHECK_FIELD, LINE_HASH_FIELD, TEXT_HASH_FIELD};
 use crate::engine::{ExtraKind, ExtraSink, LineDoc, LineHook, LineIndex, LineWriter, Result};
+use crate::semantic::{
+    CHUNK_KEYS_FILE, CHUNK_KEY_FIELD, LINE_CHECK_FIELD, LINE_HASH_FIELD, TEXT_HASH_FIELD,
+};
 use seforim_vectors::chunker::{BookNote, LineColumns};
 use tantivy::schema::Field;
 
@@ -45,7 +47,10 @@ impl ChunkColumns {
             stash: HashMap::new(),
             set: false,
         };
-        let any = me.chunk_key.is_some() || me.line_hash.is_some() || me.text_hash.is_some() || me.line_check.is_some();
+        let any = me.chunk_key.is_some()
+            || me.line_hash.is_some()
+            || me.text_hash.is_some()
+            || me.line_check.is_some();
         Ok(any.then_some(me))
     }
 }
@@ -85,7 +90,10 @@ impl LineHook for ChunkColumns {
         self.stash.clear();
         if self.set {
             let identity = seforim_vectors::chunker::ChunkerConfig::production().identity();
-            std::fs::write(dir.join(CHUNK_KEYS_FILE), format!("{{\"identity\":{identity}}}"))?;
+            std::fs::write(
+                dir.join(CHUNK_KEYS_FILE),
+                format!("{{\"identity\":{identity}}}"),
+            )?;
         }
         Ok(())
     }
@@ -120,7 +128,9 @@ fn hook(writer: &mut LineWriter) -> Result<&mut ChunkColumns> {
     install(writer)?;
     match writer.hook_mut::<ChunkColumns>() {
         Some(h) if h.chunk_key.is_some() => Ok(h),
-        _ => Err(crate::engine::Error::Unsupported("the index has no chunk_key column: rebuild it".into())),
+        _ => Err(crate::engine::Error::Unsupported(
+            "the index has no chunk_key column: rebuild it".into(),
+        )),
     }
 }
 
@@ -128,18 +138,35 @@ fn hook(writer: &mut LineWriter) -> Result<&mut ChunkColumns> {
 /// `row_line_ids[i]` the line id of row `i`) and its `line_note` rows: the
 /// book's lines as Otzaria indexes them, each keyed by the production recipe.
 /// Call before the book's lines are added; each line takes its row's values.
-pub fn set_book_chunk_keys(writer: &mut LineWriter, row_line_ids: &[u64], rows: &[&[u8]], notes: &[BookNote]) -> Result<()> {
+pub fn set_book_chunk_keys(
+    writer: &mut LineWriter,
+    row_line_ids: &[u64],
+    rows: &[&[u8]],
+    notes: &[BookNote],
+) -> Result<()> {
     let hook = hook(writer)?;
     if row_line_ids.len() != rows.len() {
-        return Err(crate::engine::Error::Unsupported("one line id per row".into()));
+        return Err(crate::engine::Error::Unsupported(
+            "one line id per row".into(),
+        ));
     }
     let values = seforim_vectors::chunker::book_line_columns(rows, notes);
     let note_rows: Vec<crate::text::BookNoteRow> = notes
         .iter()
-        .map(|n| crate::text::BookNoteRow { line_index: n.line_index, char_pos: n.char_pos, has_marker: n.has_marker, body: n.body.clone() })
+        .map(|n| crate::text::BookNoteRow {
+            line_index: n.line_index,
+            char_pos: n.char_pos,
+            has_marker: n.has_marker,
+            body: n.body.clone(),
+        })
         .collect();
     let text_hash = crate::text::book_content_fingerprint(rows.iter().copied(), &note_rows);
-    hook.stash.extend(row_line_ids.iter().copied().zip(values.into_iter().map(|v| (v, text_hash))));
+    hook.stash.extend(
+        row_line_ids
+            .iter()
+            .copied()
+            .zip(values.into_iter().map(|v| (v, text_hash))),
+    );
     hook.set = true;
     Ok(())
 }
@@ -148,7 +175,20 @@ pub fn set_book_chunk_keys(writer: &mut LineWriter, row_line_ids: &[u64], rows: 
 #[allow(dead_code)]
 pub fn test_chunk_keys(writer: &mut LineWriter, line_id: u64, values: Vec<u64>) {
     let hook = hook(writer).expect("chunk_key column");
-    hook.stash.insert(line_id, (values.into_iter().map(|v| LineColumns { chunk_key: v, line_hash: 0, line_check: 0 }).collect(), None));
+    hook.stash.insert(
+        line_id,
+        (
+            values
+                .into_iter()
+                .map(|v| LineColumns {
+                    chunk_key: v,
+                    line_hash: 0,
+                    line_check: 0,
+                })
+                .collect(),
+            None,
+        ),
+    );
     hook.set = true;
 }
 
@@ -173,10 +213,21 @@ mod tests {
         let mut w = index.writer(50_000_000, 1).unwrap();
         super::test_chunk_keys(&mut w, 1, vec![42]);
         w.rollback().unwrap();
-        let doc = LineDoc { line_id: 1, position: 1, book_id: 1, text: "alpha".into(), scope_key: None, no_cross: false, extra: Vec::new() };
+        let doc = LineDoc {
+            line_id: 1,
+            position: 1,
+            book_id: 1,
+            text: "alpha".into(),
+            scope_key: None,
+            no_cross: false,
+            extra: Vec::new(),
+        };
         w.add(&doc).unwrap();
         w.commit(None).unwrap();
         assert!(!dir.path().join(crate::semantic::CHUNK_KEYS_FILE).exists());
-        assert_eq!(index.column_values("chunk_key", &[1]).unwrap(), vec![Vec::<u64>::new()]);
+        assert_eq!(
+            index.column_values("chunk_key", &[1]).unwrap(),
+            vec![Vec::<u64>::new()]
+        );
     }
 }

@@ -310,4 +310,3 @@ pub(crate) fn rehydrate_row(row: &str, first_line: i64, notes: &BookNotes) -> Op
         .collect();
     changed.then(|| lines.join("\n"))
 }
-

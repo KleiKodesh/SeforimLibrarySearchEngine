@@ -38,15 +38,14 @@
 //!   - Rollback drops everything queued since the last commit (never seen by
 //!     searches); a crash before a commit loses only that queue.
 
-use seforim_engine::semantic::{HybridSession, HybridStep, HybridWindowStep};
-// Semantic search over Otzaria's vector set (otzaria-compat, feature `otzaria`).
-// Without the feature the se_vectors_* / se_semantic_search symbols stay and
-// answer "built without the otzaria feature"; a hybrid session runs Otzaria's
-// lexical fallback (no semantic side).
+// Semantic search over Otzaria's vector set and its hybrid session
+// (otzaria-compat, feature `otzaria`). Without the feature the se_vectors_* /
+// se_semantic_search / se_hybrid_* symbols stay and answer "built without the
+// otzaria feature" (se_hybrid_open returns null with that error).
 #[cfg(feature = "otzaria")]
-use otzaria_compat::semantic::{HostRow, HybridRows, SemanticIndex};
+use otzaria_compat::semantic::{HostRow, HybridOptions, HybridRows, HybridSession, HybridStep, HybridWindowStep, SemanticIndex, SemanticOptions};
 #[cfg(not(feature = "otzaria"))]
-use semantic_off::{HostRow, HybridRows, SemanticIndex};
+use semantic_off::{HostRow, HybridOptions, HybridRows, HybridSession, HybridStep, HybridWindowStep, SemanticIndex, SemanticOptions};
 #[cfg(not(feature = "otzaria"))]
 mod semantic_off;
 mod documents;
@@ -2410,7 +2409,7 @@ pub unsafe extern "C" fn se_semantic_search(
     guard(ptr::null_mut(), || {
         let index = index.as_ref().ok_or("null index")?;
         let query = slice_arg(query, dims, "query")?;
-        let options: seforim_engine::semantic::SemanticOptions = in_value_or_default(options_json, options_len)?;
+        let options: SemanticOptions = in_value_or_default(options_json, options_len)?;
         let result = index.semantic_search(query, &options, token.as_ref()).map_err(err)?;
         Ok(out_value(&result)?)
     })
@@ -2454,7 +2453,7 @@ pub unsafe extern "C" fn se_hybrid_open(
         let index = index.as_ref().ok_or("null index")?;
         let query = str_arg(query, query_len)?;
         let vector = slice_arg(vector, dims, "vector")?;
-        let options: seforim_engine::semantic::HybridOptions = in_value_or_default(options_json, options_len)?;
+        let options: HybridOptions = in_value_or_default(options_json, options_len)?;
         let session = index.hybrid(query, vector, options).map_err(err)?;
         Ok(Box::into_raw(Box::new(session)))
     })

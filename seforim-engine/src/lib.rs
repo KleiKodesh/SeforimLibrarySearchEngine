@@ -39,7 +39,7 @@ pub(crate) mod cross_line;
 pub(crate) mod positioned;
 pub(crate) mod stream;
 pub mod search;
-pub mod semantic;
+
 pub mod user_docs;
 pub use fm_index::FmIndex;
 /// Otzaria's `keep_second_of_paired_readings` (its query sanitizer): every
@@ -52,7 +52,7 @@ pub use index::{ExtraKind, ExtraSink, ExtraValue, IndexExtension, IndexOptions, 
 pub use options::{ExcludeOptions, FtsLibGrammar, PhraseOptions, ProximityBase, SearchOptions, WordForm, WordMatchSpec, WordOptions, WordSpec};
 pub use fm_sidecar::NOTICE_FM_SIDECAR_UNUSABLE;
 pub use resort::{ResortProgressFn, ResortStage};
-pub use relevance::{ResultsOrder, NOTICE_RELEVANCE_NEEDS_POSITIONS};
+pub use relevance::{Bm25Source, Candidate, NeedTexts, ResultsOrder, SpellingPhrase, NOTICE_RELEVANCE_NEEDS_POSITIONS};
 pub use search::{
     CancelToken, ExcludeSpec, GroupSpec, HitCounts, PlacedHit, ProximitySpec, SearchInfo,
     SearchRequest, SearchResult, Snippet, SnippetSession, HitLines, KtivRulesSpec, TypoModeSpec, WalkOptionsSpec, WordWindow,

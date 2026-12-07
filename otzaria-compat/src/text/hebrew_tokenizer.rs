@@ -403,4 +403,3 @@ impl<'a> TokenStream for HebrewTokenStream<'a> {
         &mut self.token
     }
 }
-

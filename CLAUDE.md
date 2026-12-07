@@ -73,13 +73,20 @@ in one or two lines. Remove entries that turn out to be wrong.
   too if it ever feeds keys itself). Stage 2 of decision 2 (2026-12-07, no ABI change): crate
   `otzaria-compat` (engine-ffi feature `otzaria`, default on) writes the chunk-recipe columns
   through the core's generic `LineDoc.extra` / `LineHook`; core unit tests compile its
-  `chunk_columns.rs` via `#[path]` (a dev-dependency would be a second copy of the core).
+  `chunk_columns.rs` via `#[path]` (a dev-dependency would be a second copy of the core; gone in stage 4).
   Stage 3 (no ABI change): Otzaria's text / query helpers moved `hebrew-fts/src/otzaria/` ->
   `otzaria-compat/src/text/` (hebrew-fts no longer depends on seforim-vectors); their FFI glue
   (`otzaria_text.rs`, `semantic_aux.rs`) is `cfg(feature = "otzaria")`, so 18 se_* symbols are
-  absent with `--no-default-features`; core tests also `#[path]` its `fingerprint.rs` + `inline_notes.rs`.
-  Left: user-index fields `doc_text` / `path` (`read_optional`'s only names now), user-docs
-  `put_document`'s heading rule, the semantic resolver (stage 4; reads the columns by name).
+  absent with `--no-default-features`.
+  Stage 4 (2026-12-07, no ABI change): the semantic resolver and semantic-only search moved to
+  `otzaria-compat` (`semantic.rs` = `SemanticIndex` trait on `LineIndex`, `semantic_resolver.rs`,
+  `semantic_moves.rs`, with their tests; the core's `#[path]` test copies are gone). Core gives
+  `LineIndex::extension::<T: IndexExtension>()` (state per type, freed by `release_memory`: the
+  vector set is otzaria-compat's `VectorCache`, FFI handle unchanged) and the hybrid session's
+  `SemanticSide` (None = lexical fallback). Without the feature the se_vectors_* symbols error.
+  Left: the hybrid session (stage 5: core `semantic.rs` + `relevance::hybrid_lexical_window`;
+  keeps the core on seforim-vectors), user-index fields `doc_text` / `path`, user-docs
+  `put_document`'s heading rule.
 - **THE INDEX IS THE BARE MINIMUM (engine + seforim.db in tandem).** The engine is
   always used together with the seforim.db SQLite DB, so the index stores only the
   postings (+freqs/positions when built with positions, for span/slop) plus

@@ -171,9 +171,17 @@ fn options_of(spec: &SchemaSpec) -> Result<IndexOptions> {
     Ok(IndexOptions { positions: text.positions, keep_marks })
 }
 
+/// State attached to a [`LineIndex`] by code built on the engine
+/// ([`LineIndex::extension`]).
+pub trait IndexExtension: std::any::Any + Send + Sync {
+    /// Drops what can be rebuilt (called by `release_memory`); the next use
+    /// reopens it.
+    fn release(&self) {}
+}
+
 /// A fast u64 column of `segment`, by field handle (the engine holds no
 /// field names: the host's schema names them).
-pub(crate) fn fast_u64(segment: &tantivy::SegmentReader, field: Field) -> tantivy::Result<tantivy::columnar::Column<u64>> {
+pub fn fast_u64(segment: &tantivy::SegmentReader, field: Field) -> tantivy::Result<tantivy::columnar::Column<u64>> {
     segment.fast_fields().u64(segment.schema().get_field_name(field))
 }
 
@@ -369,8 +377,9 @@ pub struct LineIndex {
     /// The background full merge after an update (issue #29, see
     /// [`crate::background_merge`]).
     pub(crate) bg: std::sync::Arc<crate::background_merge::Scheduler>,
-    /// The vector sidecar (semantic search, issue #18), opened on first use.
-    pub(crate) vectors: crate::semantic::VectorCache,
+    /// Host-side state attached to this index ([`LineIndex::extension`]),
+    /// one per type, released by `release_memory`.
+    pub(crate) extensions: std::sync::Mutex<Vec<std::sync::Arc<dyn IndexExtension>>>,
     /// The attached user indexes (issue #44), searched with this one.
     pub(crate) user: std::sync::RwLock<Vec<std::sync::Arc<LineIndex>>>,
     /// This instance's id in the process-wide pool of user document numbers.
@@ -493,7 +502,7 @@ impl LineIndex {
             #[cfg(test)]
             test_only_chained_cross: std::sync::atomic::AtomicBool::new(false),
             bg: crate::background_merge::scheduler_for(dir),
-            vectors: Default::default(),
+            extensions: Default::default(),
             user: Default::default(),
             uid: crate::user_docs::pool::new_uid(),
             docs_cache: Default::default(),
@@ -853,6 +862,24 @@ impl LineIndex {
         Ok(self.index.load_metas()?.payload)
     }
 
+    /// The state of type `T` attached to this index, created (`T::default()`)
+    /// on first use: a capability for code built on the engine to keep its own
+    /// caches with the index (same lifetime, one per type) and have
+    /// [`release_memory`](Self::release_memory) free them
+    /// ([`IndexExtension::release`]).
+    pub fn extension<T: IndexExtension + Default>(&self) -> std::sync::Arc<T> {
+        let mut list = self.extensions.lock().unwrap_or_else(|e| e.into_inner());
+        for e in list.iter() {
+            let any: std::sync::Arc<dyn std::any::Any + Send + Sync> = e.clone();
+            if let Ok(t) = any.downcast::<T>() {
+                return t;
+            }
+        }
+        let t = std::sync::Arc::new(T::default());
+        list.push(t.clone());
+        t
+    }
+
     /// The role field handles.
     pub fn fields(&self) -> LineFields {
         self.fields
@@ -914,8 +941,8 @@ impl LineIndex {
 
     /// Drops every rebuildable cache without closing the index (issue #40,
     /// Otzaria's `releaseMemory`): the FM sidecar mapping, the compiled
-    /// user-regex words, the vector store mapping,
-    /// and the reader's segment readers (a fresh snapshot replaces the shared
+    /// user-regex words, every attached extension's caches
+    /// ([`IndexExtension::release`]), and the reader's segment readers (a fresh snapshot replaces the shared
     /// one). Each is reopened lazily by the next call that needs it. Safe
     /// while searches run: a running search keeps its own `Arc`s (sidecar,
     /// store, searcher), so a mapping is released only when its last holder
@@ -923,7 +950,10 @@ impl LineIndex {
     /// process-wide: other open indexes rebuild them lazily too.
     pub fn release_memory(&self) -> Result<()> {
         self.fm.clear();
-        self.vectors.release();
+        let extensions = self.extensions.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for extension in extensions {
+            extension.release();
+        }
         hebrew_fts::user_regex::clear_cache();
         self.reader.reload()
     }
@@ -2954,19 +2984,6 @@ mod tests {
         assert_eq!(index.column_values("section_id", &[2, 1]).unwrap(), vec![vec![200], vec![300]]);
         assert!(index.column_values("no_such_field", &[1]).is_err());
         assert_eq!(index.first_values("line_hash", &[1, 2]).unwrap(), vec![0, 0]); // no hash column
-    }
-
-    #[test]
-    fn rollback_drops_the_chunk_keys_set_since_the_commit() {
-        let dir = tempfile::tempdir().unwrap();
-        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
-        let mut w = index.writer(50_000_000, 1).unwrap();
-        crate::chunk_columns::test_chunk_keys(&mut w, 1, vec![42]);
-        w.rollback().unwrap();
-        w.add(&doc(1, "alpha")).unwrap();
-        w.commit(None).unwrap();
-        assert!(!dir.path().join(crate::semantic::CHUNK_KEYS_FILE).exists());
-        assert_eq!(index.column_values("chunk_key", &[1]).unwrap(), vec![Vec::<u64>::new()]);
     }
 
     #[test]

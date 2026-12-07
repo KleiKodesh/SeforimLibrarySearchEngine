@@ -40,31 +40,7 @@ pub(crate) mod positioned;
 pub(crate) mod stream;
 pub mod search;
 pub mod semantic;
-pub(crate) mod semantic_moves;
-pub mod semantic_resolver;
 pub mod user_docs;
-// otzaria-compat's writer rule for the chunk-recipe columns, compiled into the
-// unit tests so the semantic tests write the columns as hosts do (the crate
-// itself depends on this one, so it cannot be a dev-dependency).
-#[cfg(test)]
-use crate as engine;
-#[cfg(test)]
-#[path = "../../otzaria-compat/src/chunk_columns.rs"]
-pub(crate) mod chunk_columns;
-// ... and the book text fingerprint it writes (otzaria-compat's `text` module, the
-// two files it needs).
-#[cfg(test)]
-#[path = "../../otzaria-compat/src/text/fingerprint.rs"]
-mod fingerprint;
-#[cfg(test)]
-#[path = "../../otzaria-compat/src/text/inline_notes.rs"]
-#[allow(dead_code)]
-mod inline_notes;
-#[cfg(test)]
-pub(crate) mod text {
-    pub use super::fingerprint::{book_content_fingerprint, BookNoteRow};
-}
-
 pub use fm_index::FmIndex;
 /// Otzaria's `keep_second_of_paired_readings` (its query sanitizer): every
 /// paired reading `(X) [Y]` becomes ` Y `. The query parser runs it; hosts
@@ -72,7 +48,7 @@ pub use fm_index::FmIndex;
 pub use hebrew_fts::word_rule::keep_second_of_paired_readings as reduce_paired_readings;
 /// Otzaria's user-regex kind of a query (see `hebrew_fts::user_regex::classify`).
 pub use user_docs::{DocInfo, DocLine, LineSource, Sources, USER_ID_BASE};
-pub use index::{ExtraKind, ExtraSink, ExtraValue, IndexOptions, LineDoc, LineHook, LineIndex, LineWriter, LINE_FLAG_NO_CROSS};
+pub use index::{ExtraKind, ExtraSink, ExtraValue, IndexExtension, IndexOptions, LineDoc, LineHook, LineIndex, LineWriter, LINE_FLAG_NO_CROSS};
 pub use options::{ExcludeOptions, FtsLibGrammar, PhraseOptions, ProximityBase, SearchOptions, WordForm, WordMatchSpec, WordOptions, WordSpec};
 pub use fm_sidecar::NOTICE_FM_SIDECAR_UNUSABLE;
 pub use resort::{ResortProgressFn, ResortStage};

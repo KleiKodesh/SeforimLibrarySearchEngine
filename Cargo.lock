@@ -631,13 +631,18 @@ dependencies = [
 name = "otzaria-compat"
 version = "0.1.0"
 dependencies = [
+ "ftslib-syntax",
  "hebrew-fts",
+ "lru",
  "once_cell",
+ "rayon",
  "regex",
  "seforim-engine",
  "seforim-vectors",
+ "serde",
  "serde_json",
  "tantivy",
+ "tempfile",
  "unicode-segmentation",
 ]
 
@@ -845,11 +850,8 @@ dependencies = [
  "ftslib-syntax",
  "hebrew-fts",
  "libc",
- "lru",
  "memmap2",
- "once_cell",
  "rayon",
- "regex",
  "seforim-vectors",
  "serde",
  "serde_json",

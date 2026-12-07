@@ -6,7 +6,7 @@
 //! Nothing is mapped at open: each search resolves its own hits, lazily.
 //!
 //! * **The `chunk_key` column** (Otzaria's `chunkKey`, written at index build,
-//!   [`crate::LineWriter::set_book_chunk_keys`]), when the index has one under
+//!   [`crate::set_book_chunk_keys`]), when the index has one under
 //!   the production recipe and the query model's recipe keys it: every record is
 //!   tried at its hint; a book where one is not is searched once, every line of
 //!   it, nearest the hint first; a hit that resolves in none of its books is
@@ -341,7 +341,7 @@ impl<'a> LiveResolver<'a> {
     /// `column_identity`: the recipe the index's column was written under.
     pub(crate) fn new(
         searcher: Searcher,
-        fields: crate::index::LineFields,
+        fields: crate::engine::index::LineFields,
         chunking: ChunkerConfig,
         column_identity: Option<u64>,
         cache: &'a Mutex<ResolverCache>,
@@ -367,9 +367,9 @@ impl<'a> LiveResolver<'a> {
             .map(|reader| {
                 let fast = reader.fast_fields();
                 Ok(SegmentColumns {
-                    line_id: crate::index::fast_u64(reader, fields.line_id).map_err(err)?,
-                    book_id: crate::index::fast_u64(reader, fields.book_id).map_err(err)?,
-                    position: crate::index::fast_u64(reader, fields.position).map_err(err)?,
+                    line_id: crate::engine::index::fast_u64(reader, fields.line_id).map_err(err)?,
+                    book_id: crate::engine::index::fast_u64(reader, fields.book_id).map_err(err)?,
+                    position: crate::engine::index::fast_u64(reader, fields.position).map_err(err)?,
                     chunk_key: fast.column_opt::<u64>(crate::semantic::CHUNK_KEY_FIELD).map_err(err)?,
                     line_hash: fast.column_opt::<u64>(crate::semantic::LINE_HASH_FIELD).map_err(err)?,
                     line_check: fast.column_opt::<u64>(crate::semantic::LINE_CHECK_FIELD).map_err(err)?,
@@ -1653,7 +1653,7 @@ fn plan_key(filter: Option<&[u64]>) -> String {
 /// index's PDF or text; decision c: Otzaria plans no PDF, and user documents
 /// are no library book).
 fn plannable(id: u64) -> bool {
-    !crate::user_docs::is_user_id(id)
+    !crate::engine::user_docs::is_user_id(id)
 }
 
 /// semantic_keys.rs `context_window`: the positions the key of a short line
@@ -1776,7 +1776,8 @@ impl LiveResolver<'_> {
 #[cfg(test)]
 mod tests {
     use crate::semantic::{SemanticOptions, SemanticResult};
-    use crate::{IndexOptions, LineDoc, LineIndex};
+    use crate::engine::{IndexOptions, LineDoc, LineIndex};
+    use crate::semantic::SemanticIndex;
     use std::path::Path;
 
     /// The rows of the hosts' `verified.oxv` (book `id:3`, line p = axis p).
@@ -1872,7 +1873,7 @@ mod tests {
         let index = index(tmp.path(), &[(7, book3([200, 201, 202, 203]))]);
         let info = index.open_vectors(&fixture()).unwrap();
         assert_eq!(info.books_unmapped, 1, "the set's book 3 is not in the index");
-        let passes = |i: &LineIndex| i.vectors.resolver_passes();
+        let passes = |i: &LineIndex| i.extension::<crate::semantic::VectorCache>().resolver_passes();
         assert_eq!(top(&index, 1), Some(201));
         assert_eq!(passes(&index), 1);
         assert_eq!(top(&index, 1), Some(201));
@@ -1950,10 +1951,10 @@ mod tests {
     fn line_checks_in_the_index() {
         let tmp = tempfile::tempdir().unwrap();
         let index = index(tmp.path(), &[(3, book3([100, 101, 102, 103]))]);
-        let searcher = index.reader.searcher();
+        let searcher = index.searcher();
         let seg = searcher.segment_reader(0);
         let checks = seg.fast_fields().column_opt::<u64>("line_check").unwrap().unwrap();
-        let ids = crate::index::fast_u64(seg, index.fields.line_id).unwrap();
+        let ids = crate::engine::index::fast_u64(seg, index.fields().line_id).unwrap();
         let doc = (0..seg.max_doc()).find(|&d| ids.first(d) == Some(102)).unwrap();
         let got: Vec<u64> = checks.values_for_doc(doc).collect();
         let want: Vec<u64> = ROWS[2].split('\n').map(|p| u64::from(seforim_vectors::chunker::line_check(p))).collect();
@@ -2134,9 +2135,9 @@ mod tests {
         assert_eq!(planned.hits[0].line_id, 31, "{planned:?}");
         assert!((planned.hits[0].score - 1.0).abs() < 1e-5);
         // the plan is kept: the book's postings are walked once
-        let walks = index.vectors.resolver_walks();
+        let walks = index.extension::<crate::semantic::VectorCache>().resolver_walks();
         run(&index, 2, &compat(1, Some(vec![3])), &rows);
-        assert_eq!(index.vectors.resolver_walks(), walks);
+        assert_eq!(index.extension::<crate::semantic::VectorCache>().resolver_walks(), walks);
     }
 
     /// The unfiltered plan finds a moved text among its arrivals: no pass over
@@ -2147,10 +2148,10 @@ mod tests {
         let (index, rows) = moved_case(tmp.path());
         let planned = run(&index, 2, &compat(1, None), &rows);
         assert_eq!(planned.hits[0].line_id, 31);
-        assert_eq!(index.vectors.resolver_passes(), 0);
+        assert_eq!(index.extension::<crate::semantic::VectorCache>().resolver_passes(), 0);
         let plain = run(&index, 2, &SemanticOptions { k: 1, ..Default::default() }, &rows);
         assert_eq!(plain.hits[0].line_id, 31);
-        assert_eq!(index.vectors.resolver_passes(), 1);
+        assert_eq!(index.extension::<crate::semantic::VectorCache>().resolver_passes(), 1);
     }
 
     /// the_pass_over_the_column_leaves_every_book_its_line: a text that left its
@@ -2240,7 +2241,7 @@ mod tests {
         let user = Arc::new(LineIndex::create_user_sample(d2.path(), IndexOptions::default()).unwrap());
         let pdf = {
             let mut w = user.writer(50_000_000, 1).unwrap();
-            let lines = [crate::user_docs::DocLine { text: MOVED.into(), locator: 1, section_id: None, no_cross: false }];
+            let lines = [crate::engine::user_docs::DocLine { text: MOVED.into(), locator: 1, section_id: None, no_cross: false }];
             let id = w.put_document("c:/a.pdf", "s1", &lines).unwrap();
             w.commit(Some("host")).unwrap();
             id
@@ -2248,9 +2249,9 @@ mod tests {
         index.attach_user_index(Some(user)).unwrap();
         assert!(!super::plannable(pdf));
         run(&index, 2, &compat(1, Some(vec![pdf, 3])), &rows);
-        assert_eq!(index.vectors.resolver_walks(), 1, "book 3 alone");
+        assert_eq!(index.extension::<crate::semantic::VectorCache>().resolver_walks(), 1, "book 3 alone");
         run(&index, 2, &compat(1, None), &rows);
-        assert_eq!(index.vectors.resolver_walks(), 2, "then book 7: the library's books alone");
+        assert_eq!(index.extension::<crate::semantic::VectorCache>().resolver_walks(), 2, "then book 7: the library's books alone");
     }
 
     /// changed_parent_does_not_hide_unchanged_window_at_hint: a long line whose

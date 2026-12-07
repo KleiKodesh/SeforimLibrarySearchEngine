@@ -142,6 +142,23 @@ the Otzaria side. Stage 3 (no ABI change): Otzaria's text and query helpers
 `se_matcher_*`, `se_book_content_fingerprint`, `se_passage_*`, `se_vectors_coverage_*`,
 `se_vectors_book_lines`, `se_vectors_dir_info`, `se_live_keys_*`): built with the `otzaria`
 feature only, so a `--no-default-features` library exports none of these 18 symbols.
+Stage 4 (no ABI change): the semantic resolver (`otzaria_compat::semantic_resolver`,
+`semantic_moves`) and semantic-only search (`otzaria_compat::semantic`: `SemanticIndex`
+= `open_vectors` / `close_vectors` / `semantic_library_changed` / `add_semantic_rows` /
+`vector_info` / `semantic_search` / `hybrid`, `SemanticResult`, the `chunk_key` column
+names, `CHUNK_KEYS_FILE`). Two new generic core capabilities: **index extensions**
+(`LineIndex::extension::<T: IndexExtension>()`: state of any type kept with the index, one
+per type, freed by `release_memory` through `IndexExtension::release`; the vector set is
+otzaria-compat's `VectorCache` extension, so the FFI index handle is unchanged) and a
+**semantic side** for the hybrid session (`seforim_engine::semantic::SemanticSide`, passed
+to `LineIndex::hybrid_session(query, vector, options, side)`; None = Otzaria's lexical
+fallback; `HybridSession::semantic_side_mut` reaches it for host rows,
+`otzaria_compat::semantic::HybridRows::add_rows`). `index::fast_u64` is public. The hybrid
+session itself (fusion, lexical windows in `relevance.rs`) stays in the core for stage 5,
+so the core still depends on `seforim-vectors` (fusion, `LineSearch` / `LineResult`, the
+vector normalization); `lru` left the core. Without the `otzaria` feature the
+`se_vectors_*` / `se_semantic_search` symbols stay but answer an error (`se_vectors_info`
+"null"), and a hybrid session runs the lexical fallback.
 
 Built: the scope key is the host's (C ABI 44, see "same section" below): the
 section rule and the footnote anchor are in the C# and Dart packages, the
@@ -2698,7 +2715,7 @@ or file formats is in the engine: the host extracts the text and feeds lines.
 Like Otzaria (user's decision): Otzaria's downloaded vector set is the ONLY
 copy of the vectors. No conversion, no graph, nothing built on the user's
 machine; a search is an exact scan over the set. Crate `seforim-vectors`, used
-by `seforim-engine` (`semantic.rs`); pure Rust. The host supplies the query
+by `otzaria-compat` (`semantic.rs`; the hybrid session in `seforim-engine` `semantic.rs`); pure Rust. The host supplies the query
 vector (Otzaria's query model) and, when a check needs them, raw rows by line id:
 **the engine never runs a model and never reads seforim.db**.
 
@@ -2736,7 +2753,7 @@ Otzaria's `config/profiles.rs`), taken off before the top k; total order
 in every thread. Otzaria's `scan_with` (extra named slots) is not ported (no
 caller).
 
-**Lines: the lazy resolver** (`seforim-engine/src/semantic_resolver.rs`, a port
+**Lines: the lazy resolver** (`otzaria-compat/src/semantic_resolver.rs`, a port
 of otzaria_search_engine 7.2.0 `semantic_resolver.rs`; plan with Otzaria file:line in
 the session notes). A vector's records are (book name, line ordinal, window, anchor):
 the name is Otzaria's index `filePath` (`id:<bookId>` for a library book, parsed by the
@@ -2803,7 +2820,7 @@ unpacks a downloaded `.oxv.zst`. Measured locally (read-only, 4 threads,
 warm, 12 queries; first query cold ~2.5 s): Otzaria's installed v36 rot set
 (10,043,833 slots) ~400 ms per query; the QA491 v37 i8 base ~240 ms.
 
-**Hybrid** (`LineIndex::hybrid_session` / `se_hybrid_open`, `se_hybrid_page`,
+**Hybrid** (`SemanticIndex::hybrid` over the core's `LineIndex::hybrid_session` / `se_hybrid_open`, `se_hybrid_page`,
 `se_hybrid_window`, `se_hybrid_add_texts`, `se_hybrid_close`): Otzaria's hybrid search session
 (otzaria_search_engine 5babbce, `api/search_engine.rs`) with Otzaria's fusion
 (`otzaria-semantic-search`: `hybrid/fusion.rs`, `ranking.rs`,

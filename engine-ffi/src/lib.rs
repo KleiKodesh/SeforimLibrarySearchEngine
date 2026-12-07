@@ -39,6 +39,16 @@
 //!     searches); a crash before a commit loses only that queue.
 
 use seforim_engine::semantic::{HybridSession, HybridStep, HybridWindowStep};
+// Semantic search over Otzaria's vector set (otzaria-compat, feature `otzaria`).
+// Without the feature the se_vectors_* / se_semantic_search symbols stay and
+// answer "built without the otzaria feature"; a hybrid session runs Otzaria's
+// lexical fallback (no semantic side).
+#[cfg(feature = "otzaria")]
+use otzaria_compat::semantic::{HostRow, HybridRows, SemanticIndex};
+#[cfg(not(feature = "otzaria"))]
+use semantic_off::{HostRow, HybridRows, SemanticIndex};
+#[cfg(not(feature = "otzaria"))]
+mod semantic_off;
 mod documents;
 pub use documents::*;
 // Otzaria's text / query helpers and semantic passage marks (otzaria-compat): their
@@ -2289,7 +2299,7 @@ unsafe fn host_rows_arg(
     offsets: *const u64,
     notes_json: *const u8,
     notes_len: usize,
-) -> Result<Vec<seforim_engine::semantic::HostRow>, String> {
+) -> Result<Vec<HostRow>, String> {
     let ids = slice_arg(line_ids, count, "line_ids")?;
     let raw = book_rows_arg(content, content_len, offsets, count)?;
     #[derive(serde::Deserialize)]
@@ -2298,8 +2308,8 @@ unsafe fn host_rows_arg(
     }
     let owners: Vec<Row> = in_value_or_default(notes_json, notes_len)?;
     let notes = book_notes_arg(notes_json, notes_len)?;
-    let mut rows: Vec<seforim_engine::semantic::HostRow> =
-        ids.iter().zip(raw).map(|(&line_id, r)| seforim_engine::semantic::HostRow { line_id, raw: r.to_vec(), notes: Vec::new() }).collect();
+    let mut rows: Vec<HostRow> =
+        ids.iter().zip(raw).map(|(&line_id, r)| HostRow { line_id, raw: r.to_vec(), notes: Vec::new() }).collect();
     for (owner, n) in owners.into_iter().zip(notes) {
         let row = usize::try_from(owner.row).ok().filter(|&r| r < rows.len()).ok_or_else(|| format!("note row {} is not a row of the call", owner.row))?;
         rows[row].notes.push(n);
@@ -2331,7 +2341,7 @@ pub(crate) unsafe fn book_rows_arg<'a>(content: *const u8, content_len: usize, o
 ///
 /// # Safety
 /// `notes_json` null with 0 or valid UTF-8 for `notes_len`.
-pub(crate) unsafe fn book_notes_arg(notes_json: *const u8, notes_len: usize) -> Result<Vec<seforim_engine::semantic::BookNote>, String> {
+pub(crate) unsafe fn book_notes_arg(notes_json: *const u8, notes_len: usize) -> Result<Vec<seforim_vectors::chunker::BookNote>, String> {
     #[derive(serde::Deserialize)]
     struct Note {
         line_index: i64,
@@ -2347,7 +2357,7 @@ pub(crate) unsafe fn book_notes_arg(notes_json: *const u8, notes_len: usize) -> 
     let notes: Vec<Note> = in_value_or_default(notes_json, notes_len)?;
     Ok(notes
         .into_iter()
-        .map(|n| seforim_engine::semantic::BookNote { line_index: n.line_index, char_pos: n.char_pos, has_marker: n.has_marker, body: n.body })
+        .map(|n| seforim_vectors::chunker::BookNote { line_index: n.line_index, char_pos: n.char_pos, has_marker: n.has_marker, body: n.body })
         .collect())
 }
 
@@ -2445,7 +2455,7 @@ pub unsafe extern "C" fn se_hybrid_open(
         let query = str_arg(query, query_len)?;
         let vector = slice_arg(vector, dims, "vector")?;
         let options: seforim_engine::semantic::HybridOptions = in_value_or_default(options_json, options_len)?;
-        let session = index.hybrid_session(query, vector, options).map_err(err)?;
+        let session = index.hybrid(query, vector, options).map_err(err)?;
         Ok(Box::into_raw(Box::new(session)))
     })
 }

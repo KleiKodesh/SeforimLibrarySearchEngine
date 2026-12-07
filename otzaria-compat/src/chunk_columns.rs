@@ -10,17 +10,13 @@
 //!   gets `line_hash` from its own pieces, as Otzaria hashes a document's text.
 //!
 //! A commit after keys were set records the recipe in
-//! [`engine::semantic::CHUNK_KEYS_FILE`]. Field handles are resolved once per
+//! [`crate::semantic::CHUNK_KEYS_FILE`]. Field handles are resolved once per
 //! writer; per line the cost is one map lookup by line id (as before).
-//!
-//! This file is also compiled into the core's unit tests (`#[path]`), so the
-//! semantic resolver's tests write the columns exactly as hosts do; it names
-//! the engine only through `crate::engine`.
 
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::engine::semantic::{CHUNK_KEYS_FILE, CHUNK_KEY_FIELD, LINE_CHECK_FIELD, LINE_HASH_FIELD, TEXT_HASH_FIELD};
+use crate::semantic::{CHUNK_KEYS_FILE, CHUNK_KEY_FIELD, LINE_CHECK_FIELD, LINE_HASH_FIELD, TEXT_HASH_FIELD};
 use crate::engine::{ExtraKind, ExtraSink, LineDoc, LineHook, LineIndex, LineWriter, Result};
 use seforim_vectors::chunker::{BookNote, LineColumns};
 use tantivy::schema::Field;
@@ -164,4 +160,23 @@ pub fn test_chunk_keys(writer: &mut LineWriter, line_id: u64, values: Vec<u64>) 
 /// shouldn't exist; it is kept only so the Otzaria host behaves as Otzaria does.
 pub fn line_hashes(index: &LineIndex, line_ids: &[u64]) -> Result<Vec<u64>> {
     index.first_values(LINE_HASH_FIELD, line_ids)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::engine::{IndexOptions, LineDoc, LineIndex};
+
+    #[test]
+    fn rollback_drops_the_chunk_keys_set_since_the_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        super::test_chunk_keys(&mut w, 1, vec![42]);
+        w.rollback().unwrap();
+        let doc = LineDoc { line_id: 1, position: 1, book_id: 1, text: "alpha".into(), scope_key: None, no_cross: false, extra: Vec::new() };
+        w.add(&doc).unwrap();
+        w.commit(None).unwrap();
+        assert!(!dir.path().join(crate::semantic::CHUNK_KEYS_FILE).exists());
+        assert_eq!(index.column_values("chunk_key", &[1]).unwrap(), vec![Vec::<u64>::new()]);
+    }
 }

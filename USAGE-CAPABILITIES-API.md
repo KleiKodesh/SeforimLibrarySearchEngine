@@ -186,13 +186,15 @@ grouping, sorting by word distance for display, highlighting; downloads, setting
 - Open decisions: typed order only, or any order (e.g. `a <>2 b`); `>N` = up to N words
   between, or N positions apart (Otzaria's gap).
 
-## Appendix C: divine names audit
+## Appendix C: divine names audit (done 2026-12-07)
 
-- Check: our spellings cover every variation KitveiHakodesh provides, and only those.
-- Ours: `hebrew-fts/src/divine_names.rs` (port of FtsLib `DivineNames.cs`, issue #39).
-- How: list KitveiHakodesh's variations from the code tables (escapes byte for byte, not
-  comments; also Core / Vue), list ours, diff; add missing with tests; keep extras only if
-  user-approved; quick parity on divine-name queries; README list.
+- Result: `hebrew-fts/src/divine_names.rs` equals KitveiHakodesh's FtsLib `Search/DivineNames.cs`
+  byte for byte (compared by escapes): prefixes (7, up to 2), the tetragrammaton forms (4),
+  the Elohim rule and its 10 suffixes, the 3 excluded (prefix, form) pairs. Nothing missing,
+  extra or in another class; issue #39's approved / excluded / not-built classes hold in both.
+- One behaviour difference (ours broader): a vocalized word also gets its alternatives with
+  its marks carried over; FtsLib compares the plain string. KitveiHakodesh has no other
+  search-side mapping (the Vue read-aloud names and Core's patch tables are not search).
 
 ## Appendix D: line regex, book view only
 

@@ -279,6 +279,7 @@ mod tests {
             text: text.into(),
             scope_key: None,
             no_cross: false,
+            extra: Vec::new(),
         }
     }
 

@@ -13,6 +13,7 @@ fn line(id: u64, text: &str) -> LineDoc {
         text: text.into(),
         scope_key: None,
         no_cross: false,
+        extra: Vec::new(),
     }
 }
 

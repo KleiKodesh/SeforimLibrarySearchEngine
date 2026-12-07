@@ -373,7 +373,7 @@ mod tests {
         let mut w = index.writer(50_000_000, 1).unwrap();
         for (i, t) in ["alpha beta", "gamma alpha", "delta"].iter().enumerate() {
             let i = i as u64;
-            w.add(&LineDoc { line_id: 10 + i, position: i, book_id: 1, text: (*t).into(), scope_key: None, no_cross: false }).unwrap();
+            w.add(&LineDoc { line_id: 10 + i, position: i, book_id: 1, text: (*t).into(), scope_key: None, no_cross: false, extra: Vec::new() }).unwrap();
         }
         w.commit(Some("lib")).unwrap();
         index
@@ -399,7 +399,7 @@ mod tests {
         let user = Arc::new(LineIndex::create_user_sample(d2.path(), IndexOptions::default()).unwrap());
         {
             let mut w = user.writer(50_000_000, 1).unwrap();
-            assert!(w.add(&LineDoc { line_id: USER_ID_BASE, position: 0, book_id: 1, text: "x".into(), scope_key: None, no_cross: false }).is_err());
+            assert!(w.add(&LineDoc { line_id: USER_ID_BASE, position: 0, book_id: 1, text: "x".into(), scope_key: None, no_cross: false, extra: Vec::new() }).is_err());
             let a = w.put_document("c:/a.pdf", "s1", &lines(&[("alpha one", 1), ("two", 1), ("alpha three", 2)])).unwrap();
             let b = w.put_document("c:/b.txt", "s2", &lines(&[("beta alpha", 0)])).unwrap();
             assert_eq!((a, b), (book("c:/a.pdf"), book("c:/b.txt")));

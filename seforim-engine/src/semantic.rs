@@ -213,8 +213,8 @@ impl LineIndex {
     /// The recipe the index's `chunk_key` column was written under (None:
     /// no column, or keys never set).
     fn chunk_key_identity(&self) -> Option<u64> {
-        self.fields.chunk_key?;
-        let text = std::fs::read_to_string(self.dir.join(crate::index::CHUNK_KEYS_FILE)).ok()?;
+        self.field(CHUNK_KEY_FIELD)?;
+        let text = std::fs::read_to_string(self.dir.join(CHUNK_KEYS_FILE)).ok()?;
         serde_json::from_str::<serde_json::Value>(&text).ok()?.get("identity")?.as_u64()
     }
 
@@ -325,6 +325,20 @@ fn chunking_of(set: &SegmentSet) -> Result<seforim_vectors::chunker::ChunkerConf
 /// Otzaria's `MAX_SEMANTIC_CANDIDATE_WINDOW` (api/search_engine.rs): the
 /// largest window a hybrid session fuses.
 pub const MAX_HYBRID_WINDOW: u32 = 10_000;
+
+/// Where the recipe of the `chunk_key` column is recorded (Otzaria's index
+/// metadata `chunk_key_*`): `{"identity": <the production chunking's identity>}`.
+/// Written by the host's writer rule (otzaria-compat), read by the resolver.
+pub const CHUNK_KEYS_FILE: &str = "chunk_keys.json";
+
+/// The semantic columns the resolver reads by name, when the host's schema
+/// declares them (Otzaria's `chunkKey`, `lineHash`, `textHash`, `lineCheck`;
+/// written by otzaria-compat through the writer's hook). Usage that leaves
+/// the core with the resolver.
+pub const CHUNK_KEY_FIELD: &str = "chunk_key";
+pub const LINE_HASH_FIELD: &str = "line_hash";
+pub const TEXT_HASH_FIELD: &str = "text_hash";
+pub const LINE_CHECK_FIELD: &str = "line_check";
 
 /// Otzaria's `SemanticRetrievalMode` (and its `SemanticExecutedMode`, the
 /// mode that ran): JSON `"hybrid"`, `"semantic_only"`, `"lexical_only"`.
@@ -1399,9 +1413,9 @@ mod tests {
             for (book, lines) in books {
                 let ids: Vec<u64> = lines.iter().map(|l| l.0).collect();
                 let raw: Vec<&[u8]> = lines.iter().map(|l| l.1.as_bytes()).collect();
-                w.set_book_chunk_keys(&ids, &raw, &[]).unwrap();
+                crate::chunk_columns::set_book_chunk_keys(&mut w, &ids, &raw, &[]).unwrap();
                 for (id, text) in lines {
-                    w.add(&LineDoc { line_id: *id, position, book_id: book, text: text.clone(), scope_key: None, no_cross: false }).unwrap();
+                    w.add(&LineDoc { line_id: *id, position, book_id: book, text: text.clone(), scope_key: None, no_cross: false, extra: Vec::new() }).unwrap();
                     position += 1;
                 }
             }
@@ -1467,10 +1481,10 @@ mod tests {
         let ids: Vec<u64> = (0..rows.len() as u64).map(|i| 300 + i).collect();
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
-            w.set_book_chunk_keys(&ids, rows, notes).unwrap();
+            crate::chunk_columns::set_book_chunk_keys(&mut w, &ids, rows, notes).unwrap();
             for (i, raw) in rows.iter().enumerate() {
                 let text = String::from_utf8_lossy(raw).into_owned();
-                w.add(&LineDoc { line_id: ids[i], position: i as u64, book_id: 30, text, scope_key: None, no_cross: false }).unwrap();
+                w.add(&LineDoc { line_id: ids[i], position: i as u64, book_id: 30, text, scope_key: None, no_cross: false, extra: Vec::new() }).unwrap();
             }
             w.commit(None).unwrap();
         }
@@ -1671,9 +1685,9 @@ mod tests {
             for (i, &(id, text)) in LINES.iter().enumerate() {
                 let book = if id == 6 { 2 } else { 1 };
                 if id == 6 {
-                    w.test_chunk_keys(6, vec![1]);
+                    crate::chunk_columns::test_chunk_keys(&mut w, 6, vec![1]);
                 }
-                let doc = LineDoc { line_id: id, position: i as u64, book_id: book, text: text.into(), scope_key: None, no_cross: false };
+                let doc = LineDoc { line_id: id, position: i as u64, book_id: book, text: text.into(), scope_key: None, no_cross: false, extra: Vec::new() };
                 w.add(&doc).unwrap();
             }
             w.commit(None).unwrap();
@@ -1990,9 +2004,9 @@ mod tests {
         let index = LineIndex::create_sample(tmp.path(), IndexOptions::default()).unwrap();
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
-            w.test_chunk_keys(1, vec![1]);
+            crate::chunk_columns::test_chunk_keys(&mut w, 1, vec![1]);
             for (i, &(id, text)) in lines.iter().enumerate() {
-                let doc = LineDoc { line_id: id, position: i as u64, book_id: 1, text: text.into(), scope_key: None, no_cross: false };
+                let doc = LineDoc { line_id: id, position: i as u64, book_id: 1, text: text.into(), scope_key: None, no_cross: false, extra: Vec::new() };
                 w.add(&doc).unwrap();
             }
             w.commit(None).unwrap();
@@ -2065,9 +2079,9 @@ mod tests {
         let index = LineIndex::create_sample(tmp.path(), IndexOptions { keep_marks: true, ..IndexOptions::default() }).unwrap();
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
-            w.test_chunk_keys(1, vec![1]);
+            crate::chunk_columns::test_chunk_keys(&mut w, 1, vec![1]);
             for (i, (id, text)) in lines.iter().enumerate() {
-                w.add(&LineDoc { line_id: *id, position: i as u64, book_id: 1, text: text.clone(), scope_key: None, no_cross: false })
+                w.add(&LineDoc { line_id: *id, position: i as u64, book_id: 1, text: text.clone(), scope_key: None, no_cross: false, extra: Vec::new() })
                     .unwrap();
             }
             w.commit(None).unwrap();
@@ -2104,10 +2118,10 @@ mod tests {
             for i in 0..200u64 {
                 // book 1's ordinal o (line 1 + 4o) holds the test set's key o + 1
                 if i % 4 == 0 && i / 4 < 8 {
-                    w.test_chunk_keys(i + 1, vec![i / 4 + 1]);
+                    crate::chunk_columns::test_chunk_keys(&mut w, i + 1, vec![i / 4 + 1]);
                 }
                 let text = format!("alpha{} beta gamma{}", i % 7, i % 5);
-                w.add(&LineDoc { line_id: i + 1, position: i, book_id: 1 + i % 4, text, scope_key: None, no_cross: false })
+                w.add(&LineDoc { line_id: i + 1, position: i, book_id: 1 + i % 4, text, scope_key: None, no_cross: false, extra: Vec::new() })
                     .unwrap();
             }
             w.commit(None).unwrap();

@@ -1,0 +1,13 @@
+[package]
+name = "otzaria-compat"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "Otzaria's usage over the engine's public API (the chunk-recipe columns at write time; later the semantic resolver and Otzaria's text helpers). The core engine never depends on it."
+license = "MIT"
+
+[dependencies]
+seforim-engine = { path = "../seforim-engine" }
+seforim-vectors = { path = "../seforim-vectors" }
+hebrew-fts = { path = "../hebrew-fts" }
+tantivy = { path = "../tantivy" }

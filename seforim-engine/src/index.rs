@@ -88,25 +88,6 @@ pub struct LineFields {
     /// The line's scope key (same-scope search): the host's value
     /// ([`LineDoc::scope_key`]), the lines sharing it form one scope.
     pub section_id: Option<Field>,
-    /// Each line's semantic chunk keys (Otzaria's `chunkKey` column, issue
-    /// #18): one value per Otzaria line of the row (a row holding a newline
-    /// is several), the production key's first 64 bits or 0 for a line the
-    /// recipe does not embed. Set per book by
-    /// [`LineWriter::set_book_chunk_keys`]; read by the semantic resolver.
-    /// None: an index built before the field existed.
-    pub chunk_key: Option<Field>,
-    /// Each Otzaria line's `lineHash` (search_engine.rs `line_dedup_hash`), one
-    /// value per piece as `chunk_key`; 0 = no signature. Identical-text
-    /// grouping reads it (no text). None: an index built before the field.
-    pub line_hash: Option<Field>,
-    /// The book's `textHash` (Otzaria's `libraryBookContentFingerprint` of its
-    /// rows + notes), on every line of the book. None: an older index.
-    pub text_hash: Option<Field>,
-    /// Each Otzaria line's `lineCheck` (line_source.rs `line_check`: CRC-32 of
-    /// the line as the indexing path prepared it), one value per piece as
-    /// `chunk_key`, written with the book rows: what Otzaria's stale check
-    /// compares a line's current text with. None: an older index.
-    pub line_check: Option<Field>,
     /// A user index only ([`LineIndex::create_user`]): the stored line text
     /// of its documents (no database holds them). Added after every other
     /// field, so a user index's segments search together with a library's.
@@ -117,14 +98,10 @@ pub struct LineFields {
 }
 
 impl LineFields {
-    /// The columns the engine still finds by a fixed name (the semantic
-    /// columns and a user index's stored text and path: usage that leaves
-    /// the engine with the semantic resolver and the user-docs registry).
+    /// The columns the engine still finds by a fixed name (a user index's
+    /// stored text and path: usage that leaves the engine with the user-docs
+    /// registry).
     fn read_optional(&mut self, schema: &Schema) {
-        self.chunk_key = schema.get_field("chunk_key").ok();
-        self.line_hash = schema.get_field("line_hash").ok();
-        self.text_hash = schema.get_field("text_hash").ok();
-        self.line_check = schema.get_field("line_check").ok();
         self.doc_text = schema.get_field("doc_text").ok();
         self.doc_path = schema.get_field("path").ok();
     }
@@ -176,10 +153,6 @@ fn line_fields(spec: &SchemaSpec, schema: &Schema) -> Result<LineFields> {
         line_last: resolved.role(Role::LastWord),
         line_flags: resolved.role(Role::Flags),
         section_id: resolved.role(Role::Scope),
-        chunk_key: None,
-        line_hash: None,
-        text_hash: None,
-        line_check: None,
         doc_text: None,
         doc_path: None,
     })
@@ -297,6 +270,65 @@ pub struct LineDoc {
     /// flag: they have no words.
     #[serde(default)]
     pub no_cross: bool,
+    /// Host-valued columns written with the document: each a field of the
+    /// host's schema (resolve the handle once, [`LineIndex::field`] /
+    /// [`LineWriter::extra_field`]) that is no role's, with values of its
+    /// type. Checked when the document is added. Empty: none.
+    #[serde(skip)]
+    pub extra: Vec<(Field, ExtraValue)>,
+}
+
+/// The values of one host-valued column of a document ([`LineDoc::extra`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExtraValue {
+    /// Values of a u64 field (several: a multi-valued column).
+    U64s(Vec<u64>),
+    /// A text (str) field's value.
+    Text(String),
+    /// A facet field's path (`/a/b`).
+    Facet(String),
+}
+
+/// The type a host-valued column has in the schema ([`LineWriter::extra_field`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtraKind {
+    U64,
+    Text,
+    Facet,
+}
+
+/// Column values a [`LineHook`] adds to a document being written. The
+/// fields come from [`LineWriter::extra_field`] (checked there, once).
+pub struct ExtraSink<'a>(&'a mut tantivy::TantivyDocument);
+
+impl ExtraSink<'_> {
+    pub fn add_u64(&mut self, field: Field, value: u64) {
+        self.0.add_u64(field, value);
+    }
+    pub fn add_text(&mut self, field: Field, value: &str) {
+        self.0.add_text(field, value);
+    }
+    pub fn add_facet(&mut self, field: Field, path: &str) {
+        self.0.add_facet(field, tantivy::schema::Facet::from(path));
+    }
+}
+
+/// A host's per-writer rule that derives column values from each document as
+/// it is written (every add, `put_document` included) and takes part in the
+/// commit: what a host computes from data the engine sees only at write time
+/// (e.g. per-book values set before the book's lines). Installed with
+/// [`LineWriter::set_hook`]; reached again with [`LineWriter::hook_mut`].
+pub trait LineHook: Send + 'static {
+    /// Adds this document's derived values (beside its own [`LineDoc::extra`]).
+    fn extra(&mut self, line: &LineDoc, out: &mut ExtraSink<'_>);
+    /// After a commit is durable (`dir` = the index directory).
+    fn after_commit(&mut self, _dir: &Path) -> Result<()> {
+        Ok(())
+    }
+    /// After a rollback (everything queued since the last commit dropped).
+    fn after_rollback(&mut self) {}
+    /// For [`LineWriter::hook_mut`].
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
 }
 
 /// An open line index.
@@ -514,16 +546,11 @@ impl LineIndex {
         Ok(index)
     }
 
-    /// Each line's `lineHash` (its first Otzaria line's; 0 = no signature or
-    /// the line is not in the index), the attached user index included: what
-    /// identical-text grouping keys on (Otzaria's `ResultGrouping::IdenticalText`
-    /// reads its `lineHash` column, no text).
-    ///
-    /// User's note (2026-11-23): this grouping is pointless functionality that
-    /// shouldn't exist; the same text in different commentaries is fine to show.
-    /// It is kept only so the Otzaria host behaves as Otzaria does.
-    pub fn line_hashes(&self, line_ids: &[u64]) -> Result<Vec<u64>> {
-        let Some(field) = self.fields.line_hash else { return Ok(vec![0; line_ids.len()]) };
+    /// Each key's first value of the u64 column `field` (0: no value, the key
+    /// is not in the index, or the schema has no such field), the attached
+    /// user indexes included (as searches see them).
+    pub fn first_values(&self, field: &str, line_ids: &[u64]) -> Result<Vec<u64>> {
+        let Ok(field) = self.index.schema().get_field(field) else { return Ok(vec![0; line_ids.len()]) };
         let searcher = self.request_searcher(&self.user_indexes())?;
         let values = column_values_in(&searcher, self.fields.line_id, field, line_ids)?;
         Ok(values.into_iter().map(|v| v.and_then(|v| v.first().copied()).unwrap_or(0)).collect())
@@ -1025,8 +1052,8 @@ impl WriterParts {
             dir: self.dir.clone(),
             docs: None,
             uid: self.uid,
-            chunk_keys: Default::default(),
-            chunk_keys_set: false,
+            hook: None,
+            extra_kinds: extra_kinds(&self.index.schema(), self.fields),
             timing: BuildTiming::from_env(threads, heap / threads, low_priority),
             full_build: None,
             _live: LiveView(self.reader.clone()),
@@ -1075,8 +1102,8 @@ impl WriterParts {
             dir: self.dir.clone(),
             docs: None,
             uid: self.uid,
-            chunk_keys: Default::default(),
-            chunk_keys_set: false,
+            hook: None,
+            extra_kinds: extra_kinds(&self.index.schema(), self.fields),
             timing,
             full_build: None,
             _live: LiveView(self.reader.clone()),
@@ -1114,11 +1141,11 @@ pub struct LineWriter {
     docs: Option<crate::user_docs::Registry>,
     /// The index's id in the pool of user document numbers.
     uid: u64,
-    /// Chunk keys + line hashes (per piece) and the book's text hash set for
-    /// lines not added yet, by line id ([`Self::set_book_chunk_keys`]).
-    chunk_keys: std::collections::HashMap<u64, (Vec<seforim_vectors::chunker::LineColumns>, Option<u64>)>,
-    /// Keys were set: the commit records the recipe ([`CHUNK_KEYS_FILE`]).
-    chunk_keys_set: bool,
+    /// The host's rule for derived columns ([`Self::set_hook`]).
+    hook: Option<Box<dyn LineHook>>,
+    /// Each schema field's type as a host-valued column (None: a role's
+    /// field or a type extras do not take), by field id.
+    extra_kinds: std::sync::Arc<[Option<ExtraKind>]>,
     /// Build profiling counters, only with `SEFORIM_ENGINE_TIMING` set
     /// (printed to stderr at the final merge); `None` costs nothing.
     timing: Option<Box<BuildTiming>>,
@@ -1239,8 +1266,25 @@ struct FullBuild {
     _trim: crate::build_memory::BuildTrim,
 }
 
-/// A line's chunk keys + line hashes and its book's text hash (see `LineWriter::chunk_keys`).
-type ChunkKeys = (Vec<seforim_vectors::chunker::LineColumns>, Option<u64>);
+/// Each field's type as a host-valued column; the role fields take none.
+fn extra_kinds(schema: &Schema, f: LineFields) -> std::sync::Arc<[Option<ExtraKind>]> {
+    use tantivy::schema::FieldType;
+    let roles = [Some(f.line_id), Some(f.position), Some(f.book_id), Some(f.text), f.marked, f.line_first, f.line_last, f.line_flags, f.section_id, f.doc_text, f.doc_path];
+    schema
+        .fields()
+        .map(|(field, entry)| {
+            if roles.contains(&Some(field)) {
+                return None;
+            }
+            match entry.field_type() {
+                FieldType::U64(_) => Some(ExtraKind::U64),
+                FieldType::Str(_) => Some(ExtraKind::Text),
+                FieldType::Facet(_) => Some(ExtraKind::Facet),
+                _ => None,
+            }
+        })
+        .collect()
+}
 
 /// Build profiling counters of a [`LineWriter`] (`SEFORIM_ENGINE_TIMING`):
 /// the feeding thread's own work per line (line edges, line hashes, the
@@ -1301,10 +1345,6 @@ impl BuildTiming {
         );
     }
 }
-
-/// Where the recipe of the `chunk_key` column is recorded (Otzaria's index
-/// metadata `chunk_key_*`): `{"identity": <the production chunking's identity>}`.
-pub const CHUNK_KEYS_FILE: &str = "chunk_keys.json";
 
 /// The index's one reader (issue #22), shared by the index and its writers.
 #[derive(Clone)]
@@ -1451,9 +1491,8 @@ impl LineWriter {
         scope_before_in(&committed_searcher(&self.reader, &self.writer)?, self.fields, group, sort)
     }
 
-    /// The tantivy document of a line (pure: `given` = its chunk keys taken
-    /// from `LineWriter::chunk_keys`).
-    fn build_document(f: LineFields, line: &LineDoc, section: u64, given: Option<ChunkKeys>, stored: Option<&str>, path: Option<&tantivy::schema::Facet>) -> tantivy::TantivyDocument {
+    /// The tantivy document of a line (pure; its extras checked by the caller).
+    fn build_document(f: LineFields, line: &LineDoc, section: u64, stored: Option<&str>, path: Option<&tantivy::schema::Facet>) -> tantivy::TantivyDocument {
         let mut document = doc!(
             f.line_id => line.line_id,
             f.position => line.position,
@@ -1486,30 +1525,11 @@ impl LineWriter {
         if let Some(field) = f.section_id {
             document.add_u64(field, section);
         }
-        if given.is_none() {
-            // no book rows given (a user document, a host without chunk keys): the
-            // line's own pieces, as Otzaria hashes a document's text
-            if let Some(field) = f.line_hash {
-                for piece in line.text.split('\n') {
-                    let plain = seforim_vectors::chunker::normalize_text_for_indexing(piece);
-                    document.add_u64(field, seforim_vectors::chunker::line_dedup_hash(&plain));
-                }
-            }
-        }
-        if let Some((pieces, text_hash)) = given {
-            for c in pieces {
-                if let Some(field) = f.chunk_key {
-                    document.add_u64(field, c.chunk_key);
-                }
-                if let Some(field) = f.line_hash {
-                    document.add_u64(field, c.line_hash);
-                }
-                if let Some(field) = f.line_check {
-                    document.add_u64(field, u64::from(c.line_check));
-                }
-            }
-            if let (Some(field), Some(hash)) = (f.text_hash, text_hash) {
-                document.add_u64(field, hash);
+        for (field, value) in &line.extra {
+            match value {
+                ExtraValue::U64s(values) => values.iter().for_each(|&v| document.add_u64(*field, v)),
+                ExtraValue::Text(text) => document.add_text(*field, text),
+                ExtraValue::Facet(path) => document.add_facet(*field, tantivy::schema::Facet::from(path.as_str())),
             }
         }
         if let (Some(field), Some(text)) = (f.doc_text, stored) {
@@ -1522,9 +1542,14 @@ impl LineWriter {
     }
 
     fn add_doc(&mut self, line: &LineDoc, section: u64, stored: Option<&str>, path: Option<&tantivy::schema::Facet>) -> Result<()> {
-        let given = self.chunk_keys.remove(&line.line_id);
+        if !line.extra.is_empty() {
+            self.check_extra(line)?;
+        }
         let started = self.timing.as_ref().map(|_| std::time::Instant::now());
-        let document = Self::build_document(self.fields, line, section, given, stored, path);
+        let mut document = Self::build_document(self.fields, line, section, stored, path);
+        if let Some(hook) = self.hook.as_mut() {
+            hook.extra(line, &mut ExtraSink(&mut document));
+        }
         let Some(started) = started else {
             self.writer.add_document(document)?;
             return Ok(());
@@ -1595,6 +1620,7 @@ impl LineWriter {
                 text: l.text.clone(),
                 scope_key: None,
                 no_cross: l.no_cross,
+                extra: Vec::new(),
             };
             self.add_doc(&doc, section.0, store_text.then_some(l.text.as_str()), Some(&facet))?;
         }
@@ -1617,35 +1643,51 @@ impl LineWriter {
         Ok(gone.len())
     }
 
-    /// One book's semantic chunk keys (Otzaria's `add_text_book_impl` keys,
-    /// semantic_keys.rs `column_values`), from its raw rows (`lineIndex, id`
-    /// order, `row_line_ids[i]` the line id of row `i`) and its `line_note`
-    /// rows: the book's lines as Otzaria indexes them (a row holding a newline
-    /// is several), each keyed by the production recipe. Call before the
-    /// book's lines are added; each line takes its row's values.
-    pub fn set_book_chunk_keys(&mut self, row_line_ids: &[u64], rows: &[&[u8]], notes: &[seforim_vectors::chunker::BookNote]) -> Result<()> {
-        if self.fields.chunk_key.is_none() {
-            return Err(crate::Error::Unsupported("the index has no chunk_key column: rebuild it".into()));
+    /// Checks a document's host-valued columns against the schema.
+    fn check_extra(&self, line: &LineDoc) -> Result<()> {
+        for (field, value) in &line.extra {
+            let want = match value {
+                ExtraValue::U64s(_) => ExtraKind::U64,
+                ExtraValue::Text(_) => ExtraKind::Text,
+                ExtraValue::Facet(_) => ExtraKind::Facet,
+            };
+            let have = self.extra_kinds.get(field.field_id() as usize).copied().flatten();
+            if have != Some(want) {
+                return Err(crate::Error::Unsupported(format!(
+                    "line {}: extra field {} is not a {want:?} field of the schema outside the roles",
+                    line.line_id,
+                    field.field_id()
+                )));
+            }
         }
-        if row_line_ids.len() != rows.len() {
-            return Err(crate::Error::Unsupported("one line id per row".into()));
-        }
-        let values = seforim_vectors::chunker::book_line_columns(rows, notes);
-        let note_rows: Vec<hebrew_fts::otzaria::BookNoteRow> = notes
-            .iter()
-            .map(|n| hebrew_fts::otzaria::BookNoteRow { line_index: n.line_index, char_pos: n.char_pos, has_marker: n.has_marker, body: n.body.clone() })
-            .collect();
-        let text_hash = hebrew_fts::otzaria::book_content_fingerprint(rows.iter().copied(), &note_rows);
-        self.chunk_keys.extend(row_line_ids.iter().copied().zip(values.into_iter().map(|v| (v, text_hash))));
-        self.chunk_keys_set = true;
         Ok(())
     }
 
-    /// TEST ONLY: a line's column values as given (a test set's synthetic keys).
-    #[cfg(test)]
-    pub(crate) fn test_chunk_keys(&mut self, line_id: u64, values: Vec<u64>) {
-        self.chunk_keys.insert(line_id, (values.into_iter().map(|v| seforim_vectors::chunker::LineColumns { chunk_key: v, line_hash: 0, line_check: 0 }).collect(), None));
-        self.chunk_keys_set = true;
+    /// The handle of a host-valued column by name, checked once: it must be
+    /// a field of the host's schema, no role's, of type `kind`. For
+    /// [`LineDoc::extra`] and a [`LineHook`]'s [`ExtraSink`]. None: the schema
+    /// has no field of that name.
+    pub fn extra_field(&self, name: &str, kind: ExtraKind) -> Result<Option<Field>> {
+        let Ok(field) = self.writer.index().schema().get_field(name) else { return Ok(None) };
+        match self.extra_kinds.get(field.field_id() as usize).copied().flatten() {
+            Some(k) if k == kind => Ok(Some(field)),
+            _ => Err(crate::Error::Unsupported(format!("field '{name}' is not a {kind:?} field of the schema outside the roles"))),
+        }
+    }
+
+    /// Installs the host's rule for derived columns (replaces an earlier one).
+    pub fn set_hook(&mut self, hook: Box<dyn LineHook>) {
+        self.hook = Some(hook);
+    }
+
+    /// The installed hook, when it is a `T`.
+    pub fn hook_mut<T: LineHook>(&mut self) -> Option<&mut T> {
+        self.hook.as_mut()?.as_any_mut().downcast_mut::<T>()
+    }
+
+    /// The index directory (a hook's side files).
+    pub fn dir(&self) -> &Path {
+        &self.dir
     }
 
     /// Queues the deletion of every doc with this line id. An update is a
@@ -1724,11 +1766,8 @@ impl LineWriter {
         if let Some(d) = docs.as_ref() {
             crate::user_docs::pool::sync(self.uid, d);
         }
-        // keys of lines never added are not carried past the commit
-        self.chunk_keys.clear();
-        if self.chunk_keys_set {
-            let identity = seforim_vectors::chunker::ChunkerConfig::production().identity();
-            fs::write(self.dir.join(CHUNK_KEYS_FILE), format!("{{\"identity\":{identity}}}"))?;
+        if let Some(hook) = self.hook.as_mut() {
+            hook.after_commit(&self.dir)?;
         }
         // committed: the next document call reloads the registry
         self.docs = None;
@@ -1850,6 +1889,9 @@ impl LineWriter {
         // also when it failed: the uncommitted segments are gone either way,
         // so a refreshed view must not go on showing them
         self.reader.after_write();
+        if let Some(hook) = self.hook.as_mut() {
+            hook.after_rollback();
+        }
         rolled_back?;
         self.collect_garbage();
         Ok(())
@@ -2180,11 +2222,12 @@ mod tests {
             text: text.into(),
             scope_key: None,
             no_cross: false,
+            extra: Vec::new(),
         }
     }
 
     fn scoped(id: u64, group: u64, sort: u64, scope_key: Option<u64>) -> LineDoc {
-        LineDoc { line_id: id, position: sort, book_id: group, text: "x".into(), scope_key, no_cross: false }
+        LineDoc { line_id: id, position: sort, book_id: group, text: "x".into(), scope_key, no_cross: false, extra: Vec::new() }
     }
 
     /// The scope value a document was given is what the index stores; without
@@ -2351,7 +2394,7 @@ mod tests {
                         let text = step["text"].as_str().unwrap();
                         let key = rule.key(writer, id, group, sort, text, step["anchor"].as_u64());
                         assert_eq!(key, step["expect"].as_u64().unwrap(), "case {name} step {n}");
-                        writer.add(&LineDoc { line_id: id, position: sort, book_id: group, text: text.into(), scope_key: Some(key), no_cross: false }).unwrap();
+                        writer.add(&LineDoc { line_id: id, position: sort, book_id: group, text: text.into(), scope_key: Some(key), no_cross: false, extra: Vec::new() }).unwrap();
                     }
                     "delete_group" => {
                         let group = step["group"].as_u64().unwrap();
@@ -2910,7 +2953,43 @@ mod tests {
         assert_eq!(index.column_values("book_id", &[1, 2, 3]).unwrap(), vec![vec![9], vec![8], vec![]]);
         assert_eq!(index.column_values("section_id", &[2, 1]).unwrap(), vec![vec![200], vec![300]]);
         assert!(index.column_values("no_such_field", &[1]).is_err());
-        assert_eq!(index.line_hashes(&[1, 2]).unwrap(), vec![0, 0]); // no hash column
+        assert_eq!(index.first_values("line_hash", &[1, 2]).unwrap(), vec![0, 0]); // no hash column
+    }
+
+    #[test]
+    fn rollback_drops_the_chunk_keys_set_since_the_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        crate::chunk_columns::test_chunk_keys(&mut w, 1, vec![42]);
+        w.rollback().unwrap();
+        w.add(&doc(1, "alpha")).unwrap();
+        w.commit(None).unwrap();
+        assert!(!dir.path().join(crate::semantic::CHUNK_KEYS_FILE).exists());
+        assert_eq!(index.column_values("chunk_key", &[1]).unwrap(), vec![Vec::<u64>::new()]);
+    }
+
+    #[test]
+    fn extra_columns_are_written_and_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        let key = w.extra_field("chunk_key", ExtraKind::U64).unwrap().unwrap();
+        assert!(w.extra_field("nope", ExtraKind::U64).unwrap().is_none());
+        assert!(w.extra_field("chunk_key", ExtraKind::Text).is_err()); // wrong type
+        assert!(w.extra_field("position", ExtraKind::U64).is_err()); // a role's field
+        let mut line = doc(1, "alpha");
+        line.extra = vec![(key, ExtraValue::U64s(vec![7, 9]))];
+        w.add(&line).unwrap();
+        let mut bad = doc(2, "beta");
+        bad.extra = vec![(key, ExtraValue::Text("x".into()))];
+        assert!(w.add(&bad).is_err());
+        let mut role = doc(3, "gamma");
+        role.extra = vec![(index.fields().position, ExtraValue::U64s(vec![1]))];
+        assert!(w.add(&role).is_err());
+        w.commit(None).unwrap();
+        assert_eq!(index.column_values("chunk_key", &[1]).unwrap(), vec![vec![7, 9]]);
+        assert_eq!(index.first_values("chunk_key", &[1, 5]).unwrap(), vec![7, 0]);
     }
 
     #[test]

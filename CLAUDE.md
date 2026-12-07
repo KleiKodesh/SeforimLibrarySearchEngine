@@ -70,8 +70,12 @@ in one or two lines. Remove entries that turn out to be wrong.
   `schema::sample_line_spec`). Step 3a (2026-12-04, ABI 44): the scope key is the host's
   (`LineDoc.scope_key`; the section rule lives in the C# / Dart package writers, `ScopeKeys`;
   lookups `scope_of` / `scope_before`; shared cases `testdata/scope_keys.json`, KHS must run them
-  too if it ever feeds keys itself). Left: the semantic columns and user-index fields
-  (`LineFields::read_optional`, still by fixed name), user-docs `put_document`'s heading rule.
+  too if it ever feeds keys itself). Stage 2 of decision 2 (2026-12-07, no ABI change): crate
+  `otzaria-compat` (engine-ffi feature `otzaria`, default on) writes the chunk-recipe columns
+  through the core's generic `LineDoc.extra` / `LineHook`; core unit tests compile its
+  `chunk_columns.rs` via `#[path]` (a dev-dependency would be a second copy of the core).
+  Left: user-index fields `doc_text` / `path` (`read_optional`'s only names now), user-docs
+  `put_document`'s heading rule, the semantic resolver (stage 4; reads the columns by name).
 - **THE INDEX IS THE BARE MINIMUM (engine + seforim.db in tandem).** The engine is
   always used together with the seforim.db SQLite DB, so the index stores only the
   postings (+freqs/positions when built with positions, for span/slop) plus

@@ -12,7 +12,7 @@ use crate::options::SearchOptions;
 use crate::{CancelToken, Error, NOTICE_FM_SIDECAR_UNUSABLE};
 
 fn line(id: u64, text: &str) -> LineDoc {
-    LineDoc { line_id: id, position: id, book_id: 1, text: text.into(), scope_key: None, no_cross: false }
+    LineDoc { line_id: id, position: id, book_id: 1, text: text.into(), scope_key: None, no_cross: false, extra: Vec::new() }
 }
 
 const LETTERS: [char; 22] = [

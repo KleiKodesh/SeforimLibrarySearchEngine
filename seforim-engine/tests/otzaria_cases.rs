@@ -58,7 +58,7 @@ fn located_with(
     let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
     let mut wr = index.writer(30_000_000, 1).unwrap();
     for (i, t) in lines.iter().enumerate() {
-        wr.add(&LineDoc { line_id: i as u64 + 1, position: i as u64, book_id: 1, text: (*t).into(), scope_key: None, no_cross: false })
+        wr.add(&LineDoc { line_id: i as u64 + 1, position: i as u64, book_id: 1, text: (*t).into(), scope_key: None, no_cross: false, extra: Vec::new() })
             .unwrap();
     }
     wr.commit(None).unwrap();
@@ -840,6 +840,7 @@ fn matches_in_segments(lines: &[&str], batches: usize, req: &SearchRequest) -> (
             text: (*t).into(),
             scope_key: None,
             no_cross: false,
+            extra: Vec::new(),
         })
         .unwrap();
         if (i + 1) % per == 0 {

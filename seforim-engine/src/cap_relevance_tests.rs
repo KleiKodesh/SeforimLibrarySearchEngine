@@ -19,7 +19,7 @@ fn index_of(words: &[(&str, usize)], keep_marks: bool) -> (tempfile::TempDir, Li
     let mut id = 0u64;
     for (word, docs) in words {
         for _ in 0..*docs {
-            w.add(&LineDoc { line_id: id, position: id, book_id: 1, text: (*word).into(), scope_key: None, no_cross: false })
+            w.add(&LineDoc { line_id: id, position: id, book_id: 1, text: (*word).into(), scope_key: None, no_cross: false, extra: Vec::new() })
                 .unwrap();
             id += 1;
         }
@@ -247,7 +247,7 @@ fn one_cap_across_segments() {
     for batch in [vec![("abc", 1), ("abcx", 3), ("abce", 2)], vec![("abce", 2), ("abcd", 3)]] {
         for (word, docs) in batch {
             for _ in 0..docs {
-                wr.add(&LineDoc { line_id: id, position: id, book_id: 1, text: word.into(), scope_key: None, no_cross: false })
+                wr.add(&LineDoc { line_id: id, position: id, book_id: 1, text: word.into(), scope_key: None, no_cross: false, extra: Vec::new() })
                     .unwrap();
                 id += 1;
             }

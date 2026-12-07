@@ -271,6 +271,7 @@ version = "0.1.0"
 dependencies = [
  "ftslib-syntax",
  "hebrew-fts",
+ "otzaria-compat",
  "rmp-serde",
  "seforim-engine",
  "seforim-vectors",
@@ -627,6 +628,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c7c9e0d9b23589f26070720bac724174bfec1083e82f7854cdd0267518343c0"
 dependencies = [
  "num-traits",
+]
+
+[[package]]
+name = "otzaria-compat"
+version = "0.1.0"
+dependencies = [
+ "hebrew-fts",
+ "seforim-engine",
+ "seforim-vectors",
+ "tantivy",
 ]
 
 [[package]]

@@ -43,6 +43,14 @@ pub mod semantic;
 pub(crate) mod semantic_moves;
 pub mod semantic_resolver;
 pub mod user_docs;
+// otzaria-compat's writer rule for the chunk-recipe columns, compiled into the
+// unit tests so the semantic tests write the columns as hosts do (the crate
+// itself depends on this one, so it cannot be a dev-dependency).
+#[cfg(test)]
+use crate as engine;
+#[cfg(test)]
+#[path = "../../otzaria-compat/src/chunk_columns.rs"]
+pub(crate) mod chunk_columns;
 
 pub use fm_index::FmIndex;
 /// Otzaria's `keep_second_of_paired_readings` (its query sanitizer): every
@@ -51,7 +59,7 @@ pub use fm_index::FmIndex;
 pub use hebrew_fts::word_rule::keep_second_of_paired_readings as reduce_paired_readings;
 /// Otzaria's user-regex kind of a query (see `hebrew_fts::user_regex::classify`).
 pub use user_docs::{DocInfo, DocLine, LineSource, Sources, USER_ID_BASE};
-pub use index::{IndexOptions, LineDoc, LineIndex, LineWriter, LINE_FLAG_NO_CROSS};
+pub use index::{ExtraKind, ExtraSink, ExtraValue, IndexOptions, LineDoc, LineHook, LineIndex, LineWriter, LINE_FLAG_NO_CROSS};
 pub use options::{ExcludeOptions, FtsLibGrammar, PhraseOptions, ProximityBase, SearchOptions, WordForm, WordMatchSpec, WordOptions, WordSpec};
 pub use fm_sidecar::NOTICE_FM_SIDECAR_UNUSABLE;
 pub use resort::{ResortProgressFn, ResortStage};
@@ -128,6 +136,7 @@ mod tests {
             text: text.into(),
             scope_key: None,
             no_cross: false,
+            extra: Vec::new(),
         }
     }
 
@@ -2006,7 +2015,7 @@ mod tests {
     const XF: &str = "\u{05d9}\u{05db}\u{05dc}";
 
     fn xline(id: u64, book: u64, text: &str, no_cross: bool) -> LineDoc {
-        LineDoc { line_id: id, position: id, book_id: book, text: text.into(), scope_key: None, no_cross }
+        LineDoc { line_id: id, position: id, book_id: book, text: text.into(), scope_key: None, no_cross, extra: Vec::new() }
     }
 
     /// The hits that pass (texts located, with the next line's text for a

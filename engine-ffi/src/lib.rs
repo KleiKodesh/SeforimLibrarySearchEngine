@@ -812,7 +812,7 @@ pub unsafe extern "C" fn se_writer_open(
 ) -> *mut LineWriter {
     guard(ptr::null_mut(), || {
         let index = index.as_ref().ok_or("null index")?;
-        let writer = index.writer(heap_bytes, num_threads).map_err(err)?;
+        let writer = with_app_rules(index.writer(heap_bytes, num_threads).map_err(err)?)?;
         Ok(Box::into_raw(Box::new(writer)))
     })
 }
@@ -854,8 +854,27 @@ pub unsafe extern "C" fn se_writer_open_ex(
             let low = flags & SE_WRITER_LOW_PRIORITY != 0;
             index.writer_with(heap_bytes, num_threads, low).map_err(err)?
         };
+        let writer = with_app_rules(writer)?;
         Ok(Box::into_raw(Box::new(writer)))
     })
+}
+
+/// Otzaria's line hashes (feature `otzaria`; without it: an error).
+fn line_hashes(index: &LineIndex, ids: &[u64]) -> Result<Vec<u64>, String> {
+    #[cfg(feature = "otzaria")]
+    return otzaria_compat::line_hashes(index, ids).map_err(err);
+    #[cfg(not(feature = "otzaria"))]
+    Err(format!("built without the otzaria feature ({} ids, {})", ids.len(), index.is_user_index()))
+}
+
+/// A new writer with the linked app rules installed (feature `otzaria`: the
+/// chunk-recipe columns, when the schema declares them).
+fn with_app_rules(mut writer: LineWriter) -> Result<LineWriter, String> {
+    #[cfg(feature = "otzaria")]
+    otzaria_compat::install(&mut writer).map_err(err)?;
+    #[cfg(not(feature = "otzaria"))]
+    let _ = &mut writer;
+    Ok(writer)
 }
 
 /// The writer's current memory budget per indexing thread, in bytes (it
@@ -916,6 +935,7 @@ pub unsafe extern "C" fn se_writer_add(
             text: str_arg(text, text_len)?.to_string(),
             scope_key: None,
             no_cross: false,
+            extra: Vec::new(),
         };
         writer.add(&doc).map_err(err)?;
         Ok(0)
@@ -963,6 +983,7 @@ pub unsafe extern "C" fn se_writer_add_line(
                 None
             },
             no_cross: flags & SE_LINE_NO_CROSS != 0,
+            extra: Vec::new(),
         };
         writer.add(&doc).map_err(err)?;
         Ok(0)
@@ -1050,6 +1071,7 @@ pub unsafe extern "C" fn se_writer_add_lines(
                     None
                 },
                 no_cross: r.flags & SE_LINE_NO_CROSS != 0,
+                extra: Vec::new(),
             };
             writer.add(&doc).map_err(|e| fail(err(e)))?;
         }
@@ -1090,7 +1112,11 @@ pub unsafe extern "C" fn se_writer_book_chunk_keys(
         }
         let rows = book_rows_arg(content, content_len, offsets, row_count)?;
         let notes = book_notes_arg(notes_json, notes_len)?;
-        writer.set_book_chunk_keys(ids, &rows, &notes).map_err(err)?;
+        #[cfg(feature = "otzaria")]
+        otzaria_compat::set_book_chunk_keys(writer, ids, &rows, &notes).map_err(err)?;
+        #[cfg(not(feature = "otzaria"))]
+        return Err(format!("built without the otzaria feature ({} rows, {} notes, {:p})", rows.len(), notes.len(), writer));
+        #[cfg(feature = "otzaria")]
         Ok(0)
     })
 }
@@ -3512,7 +3538,7 @@ pub unsafe extern "C" fn se_index_line_hashes(index: *const LineIndex, ids: *con
         let index = index.as_ref().ok_or("null index")?;
         let ids = if count == 0 { &[][..] } else { std::slice::from_raw_parts(ids, count) };
         // i64 bit-cast: a JSON number past 2^63 does not decode as an integer in Dart
-        let hashes: Vec<i64> = index.line_hashes(ids).map_err(err)?.into_iter().map(|h| h as i64).collect();
+        let hashes: Vec<i64> = line_hashes(index, ids)?.into_iter().map(|h| h as i64).collect();
         Ok(out_value(&hashes)?)
     })
 }

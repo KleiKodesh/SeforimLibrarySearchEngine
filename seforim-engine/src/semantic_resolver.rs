@@ -370,10 +370,10 @@ impl<'a> LiveResolver<'a> {
                     line_id: crate::index::fast_u64(reader, fields.line_id).map_err(err)?,
                     book_id: crate::index::fast_u64(reader, fields.book_id).map_err(err)?,
                     position: crate::index::fast_u64(reader, fields.position).map_err(err)?,
-                    chunk_key: fast.column_opt::<u64>("chunk_key").map_err(err)?,
-                    line_hash: fast.column_opt::<u64>("line_hash").map_err(err)?,
-                    line_check: fast.column_opt::<u64>("line_check").map_err(err)?,
-                    text_hash: fast.column_opt::<u64>("text_hash").map_err(err)?,
+                    chunk_key: fast.column_opt::<u64>(crate::semantic::CHUNK_KEY_FIELD).map_err(err)?,
+                    line_hash: fast.column_opt::<u64>(crate::semantic::LINE_HASH_FIELD).map_err(err)?,
+                    line_check: fast.column_opt::<u64>(crate::semantic::LINE_CHECK_FIELD).map_err(err)?,
+                    text_hash: fast.column_opt::<u64>(crate::semantic::TEXT_HASH_FIELD).map_err(err)?,
                 })
             })
             .collect::<seforim_vectors::Result<_>>()?;
@@ -1805,9 +1805,9 @@ mod tests {
             w.delete_book(*book).unwrap();
             let ids: Vec<u64> = rows.iter().map(|r| r.0).collect();
             let raw: Vec<&[u8]> = rows.iter().map(|r| r.1.as_bytes()).collect();
-            w.set_book_chunk_keys(&ids, &raw, &[]).unwrap();
+            crate::chunk_columns::set_book_chunk_keys(&mut w, &ids, &raw, &[]).unwrap();
             for &(id, text) in rows {
-                w.add(&LineDoc { line_id: id, position, book_id: *book, text: text.into(), scope_key: None, no_cross: false }).unwrap();
+                w.add(&LineDoc { line_id: id, position, book_id: *book, text: text.into(), scope_key: None, no_cross: false, extra: Vec::new() }).unwrap();
                 position += 1;
             }
         }
@@ -1921,7 +1921,7 @@ mod tests {
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
             for (i, (id, text)) in book3([100, 101, 102, 103]).into_iter().enumerate() {
-                w.add(&LineDoc { line_id: id, position: i as u64, book_id: 3, text: text.into(), scope_key: None, no_cross: false }).unwrap();
+                w.add(&LineDoc { line_id: id, position: i as u64, book_id: 3, text: text.into(), scope_key: None, no_cross: false, extra: Vec::new() }).unwrap();
             }
             w.commit(None).unwrap();
         }
@@ -1939,7 +1939,7 @@ mod tests {
         let heb: String = (0..14).map(|i| char::from_u32(0x05D0 + i).unwrap()).collect();
         let a = format!("{heb} {long}");
         let index = index(tmp.path(), &[(3, vec![(100, a.as_str()), (101, "short")]), (4, vec![(200, a.as_str())])]);
-        let h = index.line_hashes(&[100, 101, 200, 999]).unwrap();
+        let h = crate::chunk_columns::line_hashes(&index, &[100, 101, 200, 999]).unwrap();
         assert_ne!(h[0], 0);
         assert_eq!((h[1], h[2], h[3]), (0, h[0], 0));
     }
@@ -2213,8 +2213,10 @@ mod tests {
         let index = LineIndex::create_sample(tmp.path(), IndexOptions::default()).unwrap();
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
+            // the hook hosts install at writer open (engine-ffi): line hashes without book rows
+            crate::chunk_columns::install(&mut w).unwrap();
             for (i, t) in rows_list.iter().enumerate() {
-                w.add(&LineDoc { line_id: 50 + i as u64, position: i as u64, book_id: 5, text: (*t).into(), scope_key: None, no_cross: false }).unwrap();
+                w.add(&LineDoc { line_id: 50 + i as u64, position: i as u64, book_id: 5, text: (*t).into(), scope_key: None, no_cross: false, extra: Vec::new() }).unwrap();
             }
             w.commit(None).unwrap();
         }

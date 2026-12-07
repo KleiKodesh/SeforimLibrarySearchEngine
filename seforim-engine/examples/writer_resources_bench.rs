@@ -55,6 +55,7 @@ fn feed(w: &mut LineWriter, texts: &[String], from: usize, to: usize) {
             text: text.clone(),
             scope_key: None,
             no_cross: false,
+            extra: Vec::new(),
         };
         w.add(&line).unwrap();
     }

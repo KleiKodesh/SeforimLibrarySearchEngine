@@ -358,6 +358,7 @@ mod tests {
                     text: text.join(if r.next(5) == 0 { "  " } else { " " }),
                     scope_key: None,
                     no_cross: false,
+                    extra: Vec::new(),
                 }
             })
             .collect()
@@ -641,6 +642,7 @@ mod tests {
             text: text.clone(),
             scope_key: None,
             no_cross: false,
+            extra: Vec::new(),
         }];
         let json = format!(
             "{{\"groups\":[{{\"kind\":\"word\",\"word\":\"{}\"}},{{\"kind\":\"word\",\"word\":\"{}\"}}],\"proximity\":{{\"mode\":\"any_order\",\"distance\":2}}}}",

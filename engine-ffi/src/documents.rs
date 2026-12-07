@@ -6,6 +6,7 @@ use std::ffi::c_char;
 use std::path::PathBuf;
 use std::ptr;
 
+use seforim_engine::CancelToken;
 use seforim_engine::documents::{ColumnValues, DocIndex, DocQuery, DocWriter, InputDoc, MatchRequest, Matches};
 use seforim_engine::schema::SchemaSpec;
 
@@ -195,7 +196,9 @@ pub unsafe extern "C" fn se_docs_writer_close(writer: *mut DocWriter) {
 /// `query_json` nodes, by `"type"`: `all`; `term {field, value}`; `terms
 /// {field, values}`; `prefix {field, value}`; `wildcard {field, pattern}` (`*`,
 /// `?`, `\` escapes); `regex {field, pattern}`; `fuzzy {field, value, distance,
-/// transposition, prefix}`; `range {field, min, max}` (inclusive, one may be
+/// transposition, prefix, max_expansions, expansion_rank}` (the last two
+/// optional: one cap over the whole index (0 = none; refused in a delete), `"edits"` or Lucene's
+/// `"relative_similarity"` order, which also drops terms of similarity <= 0); `range {field, min, max}` (inclusive, one may be
 /// absent); `bool {must, should, must_not}`; `const {query, score}`; `boost
 /// {query, boost}`. A text value is one term as the dictionary holds it.
 ///
@@ -203,8 +206,12 @@ pub unsafe extern "C" fn se_docs_writer_close(writer: *mut DocWriter) {
 /// "value"}], "scores": bool}`: the columns, the terms whose positions are
 /// read per match, and whether scores are computed.
 ///
+/// `cancel` (may be null, from `se_cancel_token_new`): cancelling it stops the
+/// search, which then returns null with a cancelled error.
+///
 /// # Safety
-/// `index` must be a live documents index; pointers valid for their lengths.
+/// `index` must be a live documents index; pointers valid for their lengths;
+/// `cancel` null or live.
 #[no_mangle]
 pub unsafe extern "C" fn se_docs_search(
     index: *const DocIndex,
@@ -212,12 +219,13 @@ pub unsafe extern "C" fn se_docs_search(
     query_len: usize,
     request_json: *const u8,
     request_len: usize,
+    cancel: *const CancelToken,
 ) -> *mut Matches {
     guard(ptr::null_mut(), || {
         let index = index.as_ref().ok_or("null index")?;
         let query: DocQuery = in_value(query_json, query_len)?;
         let request: MatchRequest = in_value_or_default(request_json, request_len)?;
-        Ok(Box::into_raw(Box::new(index.search(&query, &request).map_err(err)?)))
+        Ok(Box::into_raw(Box::new(index.search_cancellable(&query, &request, cancel.as_ref()).map_err(err)?)))
     })
 }
 

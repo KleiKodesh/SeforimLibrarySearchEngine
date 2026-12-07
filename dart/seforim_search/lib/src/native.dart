@@ -41,7 +41,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (engine-ffi `SE_ABI_VERSION`;
 /// `tools/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 51;
+const int seforimAbiVersion = 52;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -537,10 +537,10 @@ final class SeforimNative {
       lib.lookupFunction<_CloseC, _CloseD>('se_docs_writer_close');
   late final NativeFinalizer docsWriterCloseFinalizer =
       NativeFinalizer(lib.lookup<NativeFunction<_CloseC>>('se_docs_writer_close').cast());
-  late final Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Uint8>, int) docsSearch =
+  late final Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Void>) docsSearch =
       lib.lookupFunction<
-          Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, Size, Pointer<Uint8>, Size),
-          Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Uint8>, int)>('se_docs_search');
+          Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, Size, Pointer<Uint8>, Size, Pointer<Void>),
+          Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Void>)>('se_docs_search');
   late final void Function(Pointer<Void>) docsMatchesFree =
       lib.lookupFunction<_CloseC, _CloseD>('se_docs_matches_free');
   late final NativeFinalizer docsMatchesFreeFinalizer =

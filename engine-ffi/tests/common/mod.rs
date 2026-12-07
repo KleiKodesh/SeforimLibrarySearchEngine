@@ -274,7 +274,7 @@ pub fn docs_round_trip(msgpack: bool) {
         let request = enc(msgpack, &json!({"fast":["id","path"],"positions":[{"field":"words","value":"x"}],"scores":true,
             "presence":[{"field":"words","value":"x"},{"field":"words","value":"y"}],
             "flags":[{"type":"term","field":"words","value":"x"},{"type":"all"}]}));
-        let m = se_docs_search(index, query.as_ptr(), query.len(), request.as_ptr(), request.len());
+        let m = se_docs_search(index, query.as_ptr(), query.len(), request.as_ptr(), request.len(), ptr::null());
         assert!(!m.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
         assert_eq!(se_docs_matches_count(m), 2);
         let mut addresses = [0u64; 2];
@@ -324,7 +324,7 @@ pub fn docs_round_trip(msgpack: bool) {
         let index = se_docs_open(dir_s.as_ptr(), dir_s.len());
         assert!(!index.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
         let all = enc(msgpack, &json!({"type":"all"}));
-        let m = se_docs_search(index, all.as_ptr(), all.len(), ptr::null(), 0);
+        let m = se_docs_search(index, all.as_ptr(), all.len(), ptr::null(), 0, ptr::null());
         assert_eq!(se_docs_matches_count(m), 2);
         assert_eq!(se_docs_matches_scores(m, scores.as_mut_ptr()), 0);
         se_docs_matches_free(m);

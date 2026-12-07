@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import 'index.dart' show SearchCancelToken;
 import 'native.dart';
 
 /// What [DocumentsIndex.info] returns.
@@ -89,7 +90,9 @@ final class DocumentsIndex implements Finalizable {
   /// Nodes, by `"type"`: `all`; `term {field, value}`; `terms {field,
   /// values}`; `prefix {field, value}`; `wildcard {field, pattern}`; `regex
   /// {field, pattern}`; `fuzzy {field, value, distance, transposition,
-  /// prefix}`; `range {field, min, max}`; `bool {must, should, must_not}`;
+  /// prefix, max_expansions, expansion_rank}` (the last two optional: one cap
+  /// over the whole index, kept by `edits` or by Lucene's
+  /// `relative_similarity`, which also drops terms of similarity <= 0); `range {field, min, max}`; `bool {must, should, must_not}`;
   /// `const {query, score}`; `boost {query, boost}`.
   ///
   /// [fast] = the fast fields read per match (columns, by their index here);
@@ -97,7 +100,8 @@ final class DocumentsIndex implements Finalizable {
   /// index here); [presence] = the terms whose presence is read per match as
   /// a bit set (see [DocumentMatches.presence]); [flags] = sub-queries whose
   /// match is read per match as a bit set (see [DocumentMatches.flags]);
-  /// [scores] = compute scores.
+  /// [scores] = compute scores. Cancelling [cancel] stops the search (checked
+  /// per segment and every 4096 docs) with a [SearchCancelledException].
   /// Free the result with
   /// [DocumentMatches.free].
   DocumentMatches search(
@@ -107,6 +111,7 @@ final class DocumentsIndex implements Finalizable {
     List<({String field, Object value})> presence = const [],
     List<Map<String, Object?>> flags = const [],
     bool scores = false,
+    SearchCancelToken? cancel,
   }) {
     final request = jsonEncode({
       'fast': fast,
@@ -122,7 +127,7 @@ final class DocumentsIndex implements Finalizable {
     return using((a) {
       final (q, ql) = utf8Native(jsonEncode(query), a);
       final (r, rl) = utf8Native(request, a);
-      final m = _n.checkPtr(_n.docsSearch(_h, q, ql, r, rl));
+      final m = _n.checkPtr(_n.docsSearch(_h, q, ql, r, rl, cancel?.handle ?? nullptr));
       return DocumentMatches._(this, m, List.unmodifiable(fast), positions.length);
     });
   }

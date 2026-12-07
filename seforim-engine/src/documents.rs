@@ -16,13 +16,14 @@ use serde_json::Value;
 use tantivy::postings::Postings;
 use tantivy::query::{
     AllQuery, BooleanQuery, BoostQuery, ConstScoreQuery, EnableScoring, FuzzyTermQuery, Occur, Query, RangeQuery,
-    RegexQuery, TermQuery, TermSetQuery,
+    RegexQuery, TermQuery, TermSetQuery, Weight,
 };
 use tantivy::schema::{Facet, Field, IndexRecordOption, OwnedValue, TantivyDocument};
 use tantivy::tokenizer::{PreTokenizedString, Token};
 use tantivy::{DocAddress, DocSet, Index, IndexReader, IndexWriter, ReloadPolicy, Term, TERMINATED};
 
 use crate::schema::{FieldSpec, FieldType, ResolvedSchema, SchemaSpec};
+use crate::search::CancelToken;
 use crate::{Error, Result};
 
 fn bad<T>(message: impl Into<String>) -> Result<T> {
@@ -95,6 +96,14 @@ pub enum DocQuery {
         /// Matches terms that START within the distance of the value.
         #[serde(default)]
         prefix: bool,
+        /// At most this many matched terms, ONE cap over the whole index (all
+        /// segments together), the best by `expansion_rank` kept. None or 0 = all.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_expansions: Option<usize>,
+        /// The order the cap keeps terms by (and, for `relative_similarity`,
+        /// which terms match at all). None = `edits`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expansion_rank: Option<ExpansionRank>,
     },
     /// An inclusive range; a missing bound is open.
     Range {
@@ -188,6 +197,116 @@ impl<T: Clone> Ragged<T> {
             })
             .collect()
     }
+}
+
+/// The order a capped fuzzy expansion keeps its terms by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExpansionRank {
+    /// Fewest edits, then fewest characters, then term bytes.
+    Edits,
+    /// Lucene's fuzzy order: similarity `1 - edits / min(term chars, value
+    /// chars)` (f32) highest first, then term bytes; a term whose similarity
+    /// is not above 0 (more edits than either side's length allows) does not
+    /// match, capped or not.
+    RelativeSimilarity,
+}
+
+/// A fuzzy term query whose expansion is ranked and capped once over every
+/// segment of the searcher it runs on, then searched as a term set.
+#[derive(Clone, Debug)]
+struct RankedFuzzyQuery {
+    fuzzy: FuzzyTermQuery,
+    field: Field,
+    value: String,
+    transposition: bool,
+    cap: Option<usize>,
+    rank: ExpansionRank,
+}
+
+impl RankedFuzzyQuery {
+    /// The kept terms, best first.
+    fn terms(&self, searcher: &tantivy::Searcher) -> tantivy::Result<Vec<String>> {
+        let dfa = self.fuzzy.automaton()?;
+        let mut found = std::collections::BTreeSet::new();
+        for segment in searcher.segment_readers() {
+            let inverted = segment.inverted_index(self.field)?;
+            let mut stream = inverted.terms().search(&dfa).into_stream()?;
+            while stream.advance() {
+                if let Ok(term) = std::str::from_utf8(stream.key()) {
+                    found.insert(term.to_owned());
+                }
+            }
+        }
+        let value: Vec<char> = self.value.chars().collect();
+        let mut ranked: Vec<(f32, u32, String)> = Vec::with_capacity(found.len());
+        for term in found {
+            let chars: Vec<char> = term.chars().collect();
+            let edits = osa_distance(&value, &chars, self.transposition);
+            let shortest = chars.len().min(value.len());
+            let similarity = if edits == 0 { 1.0 } else { 1.0f32 - edits as f32 / shortest as f32 };
+            if self.rank == ExpansionRank::RelativeSimilarity && edits > 0 && similarity <= 0.0 {
+                continue;
+            }
+            let key = match self.rank {
+                ExpansionRank::Edits => edits as f32 * 1e6 + chars.len() as f32,
+                ExpansionRank::RelativeSimilarity => -similarity,
+            };
+            ranked.push((key, edits, term));
+        }
+        // BTreeSet order = term bytes, kept by the stable sort for ties
+        ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some(cap) = self.cap {
+            ranked.truncate(cap);
+        }
+        Ok(ranked.into_iter().map(|(_, _, t)| t).collect())
+    }
+}
+
+impl Query for RankedFuzzyQuery {
+    fn weight(&self, scoring: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
+        let Some(searcher) = scoring.searcher() else {
+            return Err(tantivy::TantivyError::InvalidArgument(
+                "a capped or ranked fuzzy query needs a searcher".into(),
+            ));
+        };
+        let terms = self.terms(searcher)?.iter().map(|t| Term::from_field_text(self.field, t)).collect::<Vec<_>>();
+        TermSetQuery::new(terms).weight(scoring)
+    }
+}
+
+/// Whether `query` holds a fuzzy node with a cap or a rank.
+fn has_ranked_fuzzy(query: &DocQuery) -> bool {
+    match query {
+        DocQuery::Fuzzy { max_expansions, expansion_rank, .. } => max_expansions.is_some() || expansion_rank.is_some(),
+        DocQuery::Bool { must, should, must_not } => must.iter().chain(should).chain(must_not).any(has_ranked_fuzzy),
+        DocQuery::Const { query, .. } | DocQuery::Boost { query, .. } => has_ranked_fuzzy(query),
+        _ => false,
+    }
+}
+
+/// Edit distance in characters; with `transposition` a swap of two adjacent
+/// characters is one edit (optimal string alignment, as the Levenshtein DFA).
+fn osa_distance(a: &[char], b: &[char], transposition: bool) -> u32 {
+    let w = b.len() + 1;
+    let mut d = vec![0u32; (a.len() + 1) * w];
+    for i in 0..=a.len() {
+        d[i * w] = i as u32;
+    }
+    for j in 0..=b.len() {
+        d[j] = j as u32;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = u32::from(a[i - 1] != b[j - 1]);
+            let mut best = (d[(i - 1) * w + j] + 1).min(d[i * w + j - 1] + 1).min(d[(i - 1) * w + j - 1] + cost);
+            if transposition && i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(d[(i - 2) * w + j - 2] + 1);
+            }
+            d[i * w + j] = best;
+        }
+    }
+    d[a.len() * w + b.len()]
 }
 
 /// One fast field's values, one per match.
@@ -354,16 +473,32 @@ impl DocIndex {
                 Box::new(RegexQuery::from_pattern(&wildcard_regex(pattern), self.text(field)?)?)
             }
             DocQuery::Regex { field, pattern } => Box::new(RegexQuery::from_pattern(pattern, self.text(field)?)?),
-            DocQuery::Fuzzy { field, value, distance, transposition, prefix } => {
-                let term = Term::from_field_text(self.text(field)?, value);
+            DocQuery::Fuzzy { field, value, distance, transposition, prefix, max_expansions, expansion_rank } => {
+                let f = self.text(field)?;
+                let term = Term::from_field_text(f, value);
                 if *distance > 2 {
                     return bad("a fuzzy distance is at most 2");
                 }
-                Box::new(if *prefix {
+                let fuzzy = if *prefix {
                     FuzzyTermQuery::new_prefix(term, *distance, *transposition)
                 } else {
                     FuzzyTermQuery::new(term, *distance, *transposition)
-                })
+                };
+                if max_expansions.is_none() && expansion_rank.is_none() {
+                    Box::new(fuzzy)
+                } else {
+                    if *prefix {
+                        return bad("a prefix fuzzy query takes no max_expansions / expansion_rank");
+                    }
+                    Box::new(RankedFuzzyQuery {
+                        fuzzy,
+                        field: f,
+                        value: value.clone(),
+                        transposition: *transposition,
+                        cap: max_expansions.filter(|&n| n > 0),
+                        rank: expansion_rank.unwrap_or(ExpansionRank::Edits),
+                    })
+                }
             }
             DocQuery::Range { field, min, max } => {
                 let (f, spec) = self.schema.field(field)?;
@@ -401,6 +536,13 @@ impl DocIndex {
 
     /// Every match of `query`, with what `request` asks for.
     pub fn search(&self, query: &DocQuery, request: &MatchRequest) -> Result<Matches> {
+        self.search_cancellable(query, request, None)
+    }
+
+    /// As [`DocIndex::search`]; stops with [`Error::Cancelled`] soon after
+    /// `cancel` is cancelled (checked per segment and every 4096 docs).
+    pub fn search_cancellable(&self, query: &DocQuery, request: &MatchRequest, cancel: Option<&CancelToken>) -> Result<Matches> {
+        CancelToken::check(cancel)?;
         let query = self.build_query(query)?;
         let searcher = self.reader.searcher();
         let scoring = if request.scores {
@@ -454,10 +596,12 @@ impl DocIndex {
             ..Default::default()
         };
         for (ord, segment) in searcher.segment_readers().iter().enumerate() {
+            CancelToken::check(cancel)?;
             let mut docs = Vec::new();
             let mut scorer = weight.scorer(segment, 1.0)?;
             let alive = segment.alive_bitset();
             let mut doc = scorer.doc();
+            let mut seen = 0u32;
             while doc != TERMINATED {
                 if alive.is_none_or(|a| a.is_alive(doc)) {
                     docs.push(doc);
@@ -465,8 +609,13 @@ impl DocIndex {
                         out.scores.push(scorer.score());
                     }
                 }
+                seen = seen.wrapping_add(1);
+                if seen % 4096 == 0 {
+                    CancelToken::check(cancel)?;
+                }
                 doc = scorer.advance();
             }
+            CancelToken::check(cancel)?;
             out.addresses.extend(docs.iter().map(|&d| (ord as u64) << 32 | d as u64));
             let columns = segment.fast_fields();
             for (f, column) in fast.iter().zip(out.columns.iter_mut()) {
@@ -564,7 +713,9 @@ impl DocIndex {
                     }
                 }
             }
+            CancelToken::check(cancel)?;
             for ((term, with_positions), per_match) in terms.iter().zip(out.positions.iter_mut()) {
+                CancelToken::check(cancel)?;
                 let record = if *with_positions { IndexRecordOption::WithFreqsAndPositions } else { IndexRecordOption::Basic };
                 let mut postings = segment.inverted_index(term.field())?.read_postings(term, record)?;
                 let mut found = Vec::new();
@@ -934,8 +1085,13 @@ impl DocWriter {
         Ok(())
     }
 
-    /// Deletes every document matching `query` (as of this call).
+    /// Deletes every document matching `query` (as of this call). A `fuzzy`
+    /// node with `max_expansions` / `expansion_rank` is refused: its terms
+    /// depend on a searcher's view, which a delete does not have.
     pub fn delete(&mut self, query: &DocQuery) -> Result<()> {
+        if has_ranked_fuzzy(query) {
+            return bad("a delete query takes no fuzzy max_expansions / expansion_rank");
+        }
         self.writer.delete_query(self.index.build_query(query)?)?;
         Ok(())
     }
@@ -1015,6 +1171,68 @@ mod tests {
             w.commit(Some("stamp-1")).unwrap();
         }
         (dir, index)
+    }
+
+    /// A capped / ranked fuzzy query keeps Lucene's best terms over every
+    /// segment together, and `relative_similarity` drops terms of similarity <= 0.
+    #[test]
+    fn ranked_fuzzy_caps_once_over_all_segments() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = DocIndex::create(dir.path(), SchemaSpec::from_json(SPEC).unwrap()).unwrap();
+        let tags = ["abc", "abd", "abcd", "abce", "xbc", "ab", "a", "bac", "zzzz"];
+        {
+            let mut w = index.writer(20_000_000, 1).unwrap();
+            for (i, tag) in tags.iter().enumerate() {
+                w.add(&json!({"id": i as u64 + 1, "ord": i as u64, "tags": tag})).unwrap();
+                w.commit(None).unwrap(); // one segment per document
+            }
+        }
+        index.reload().unwrap();
+        assert!(index.reader.searcher().segment_readers().len() > 1);
+        let fuzzy = |extra: serde_json::Value| {
+            let mut q = json!({"type":"fuzzy","field":"tags","value":"abc","distance":2,"transposition":true});
+            q.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            let mut got = ids(&index, q);
+            got.sort();
+            got
+        };
+        // plain: every term within 2 edits ("a" too)
+        assert_eq!(fuzzy(json!({})), [1, 2, 3, 4, 5, 6, 7, 8]);
+        // Lucene's filter alone: "a" (2 edits, 1 char) has similarity < 0
+        assert_eq!(fuzzy(json!({"expansion_rank":"relative_similarity"})), [1, 2, 3, 4, 5, 6, 8]);
+        // 0 = uncapped
+        assert_eq!(fuzzy(json!({"expansion_rank":"relative_similarity","max_expansions":0})), [1, 2, 3, 4, 5, 6, 8]);
+        // a delete cannot rank (no searcher view): refused up front
+        let ranked: DocQuery = serde_json::from_value(json!({"type":"bool","should":[{"type":"fuzzy","field":"tags",
+            "value":"abc","distance":1,"max_expansions":3}]})).unwrap();
+        assert!(index.writer(20_000_000, 1).unwrap().delete(&ranked).is_err());
+        // a repeated field in a raw document: the last one wins
+        let doc: InputDoc = rmp_like_repeated();
+        assert_eq!(doc.0.len(), 1);
+        assert!(matches!(doc.0[0].1[..], [InputValue::U64(2)]));
+        // cap 3: "abc" (1.0), then the 0.667 ties by bytes: "abcd", "abce"
+        assert_eq!(fuzzy(json!({"expansion_rank":"relative_similarity","max_expansions":3})), [1, 3, 4]);
+        // edits order: "abc", then 1 edit shortest first ("ab"), then by bytes ("abd" < "bac" < "xbc")
+        assert_eq!(fuzzy(json!({"max_expansions":3})), [1, 2, 6]);
+        assert!(index
+            .build_query(&serde_json::from_value(json!({"type":"fuzzy","field":"tags","value":"abc","distance":1,
+                "prefix":true,"max_expansions":3})).unwrap())
+            .is_err());
+    }
+
+    /// `{"id": 1, "id": 2}` as raw JSON text (a Value would already dedupe).
+    fn rmp_like_repeated() -> InputDoc {
+        serde_json::from_str(r#"{"id": 1, "id": 2}"#).unwrap()
+    }
+
+    #[test]
+    fn a_cancelled_search_stops() {
+        let (_dir, index) = index();
+        let token = CancelToken::new();
+        let all = DocQuery::All;
+        assert_eq!(index.search_cancellable(&all, &MatchRequest::default(), Some(&token)).unwrap().addresses.len(), 3);
+        token.cancel();
+        assert!(matches!(index.search_cancellable(&all, &MatchRequest::default(), Some(&token)), Err(Error::Cancelled)));
     }
 
     fn numbers(m: &Matches, column: usize) -> Vec<Vec<u64>> {

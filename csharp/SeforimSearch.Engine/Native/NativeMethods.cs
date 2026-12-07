@@ -338,7 +338,7 @@ namespace SeforimSearch.Engine.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern DocsMatchesHandle se_docs_search(DocsIndexHandle index, byte* query, UIntPtr queryLen,
-                                                              byte* request, UIntPtr requestLen);
+                                                              byte* request, UIntPtr requestLen, IntPtr cancel);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern void se_docs_matches_free(IntPtr matches);

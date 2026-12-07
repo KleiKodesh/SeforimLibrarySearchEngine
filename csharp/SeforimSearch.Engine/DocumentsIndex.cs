@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using System.Threading;
 using SeforimSearch.Engine.Native;
 
 namespace SeforimSearch.Engine
@@ -119,21 +120,37 @@ namespace SeforimSearch.Engine
         /// <summary>Runs a query tree and returns EVERY match (no cap), in index order (segment, then
         /// document: the sort key's order inside a segment). Query nodes, by <c>"type"</c>: all;
         /// term {field, value}; terms {field, values}; prefix {field, value}; wildcard {field, pattern};
-        /// regex {field, pattern}; fuzzy {field, value, distance, transposition, prefix}; range {field,
+        /// regex {field, pattern}; fuzzy {field, value, distance, transposition, prefix, max_expansions,
+        /// expansion_rank} (the last two optional: one cap over the whole index, kept by "edits" or by
+        /// Lucene's "relative_similarity", which also drops terms of similarity 0 or less); range {field,
         /// min, max}; bool {must, should, must_not}; const {query, score}; boost {query, boost}.
         /// <paramref name="requestJson"/> (null / empty = nothing extra): <c>{"fast": [field],
         /// "positions": [{"field", "value"}], "presence": [{"field", "value"}], "flags": [query],
         /// "scores": bool}</c> (presence and flags: see <see cref="DocumentMatches.Presence"/> and
-        /// <see cref="DocumentMatches.Flags"/>).</summary>
-        public DocumentMatches Search(string queryJson, string? requestJson = null)
+        /// <see cref="DocumentMatches.Flags"/>). Cancelling <paramref name="ct"/> stops the search
+        /// (checked per segment and every 4096 docs) with <see cref="OperationCanceledException"/>.</summary>
+        public DocumentMatches Search(string queryJson, string? requestJson = null, CancellationToken ct = default)
         {
             if (queryJson == null) throw new ArgumentNullException(nameof(queryJson));
+            ct.ThrowIfCancellationRequested();
             byte[] query = DocsWire.Request(queryJson);
             byte[] request = string.IsNullOrWhiteSpace(requestJson) ? Array.Empty<byte>() : DocsWire.Request(requestJson!);
-            fixed (byte* q = query)
-            fixed (byte* r = request)
-                return new DocumentMatches(this, Interop.Check(
-                    NativeMethods.se_docs_search(_handle, q, (UIntPtr)query.Length, r, (UIntPtr)request.Length)));
+            CancelTokenHandle? token = ct.CanBeCanceled ? NativeMethods.se_cancel_token_new() : null;
+            try
+            {
+                using var registration = token is null ? default
+                    : ct.Register(s => NativeMethods.se_cancel_token_cancel(((CancelTokenHandle)s!).DangerousGetHandle()), token);
+                DocsMatchesHandle handle;
+                fixed (byte* q = query)
+                fixed (byte* r = request)
+                    handle = NativeMethods.se_docs_search(_handle, q, (UIntPtr)query.Length, r, (UIntPtr)request.Length,
+                        token?.DangerousGetHandle() ?? IntPtr.Zero);
+                return new DocumentMatches(this, Interop.Check(handle));
+            }
+            finally
+            {
+                token?.Dispose();
+            }
         }
 
         /// <summary>A text field's terms starting with <paramref name="prefix"/>, in dictionary order,

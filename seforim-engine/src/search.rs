@@ -1999,6 +1999,7 @@ fn intersect_ranges(mut a: Vec<(DocId, DocId)>, mut b: Vec<(DocId, DocId)>) -> V
 /// capped inside the walk; the same terms either way, the
 /// `fm_sidecar_equals_the_walk` tests prove it). The environment variable
 /// `SEFORIM_FUZZY_PATH` (`fm` / `walk`) forces one path, for A/B speed runs.
+/// Default: the walk (`false`); the FM path under `cfg(test)`.
 fn fuzzy_through_fm(distance: u8) -> bool {
     static FORCED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
     let forced = *FORCED.get_or_init(|| match std::env::var("SEFORIM_FUZZY_PATH").as_deref() {
@@ -2006,10 +2007,14 @@ fn fuzzy_through_fm(distance: u8) -> bool {
         Ok("walk") => Some(false),
         _ => None,
     });
-    // FM by default for every distance: typespeed run 46339044079 measured it faster than
-    // the walk on fuzzy 1 and 2, common / medium / rare (e.g. distance 2 medium 43 vs 77 ms)
+    // The FST walk (Levenshtein DFA) by default (user's design, appendix A): the FM sidecar
+    // serves word end / inside only. Same words both ways (`fm_sidecar_equals_the_walk`);
+    // typespeed run 46339044079 measured FM faster (distance 2 medium 43 vs 77 ms), both
+    // well under a second.
+    // Under test the FM path stays the default, so the FM == walk tests (which reach the walk
+    // through `test_only_disable_fm`) keep comparing the two paths for fuzzy words.
     let _ = distance;
-    forced.unwrap_or(true)
+    forced.unwrap_or(cfg!(test))
 }
 
 // ── Collector: every matching doc with its placement, from fast fields ───
@@ -2693,7 +2698,8 @@ impl LineIndex {
     }
 
     /// The exact terms for a group the sidecar can expand (a leading-`*`
-    /// wildcard of FtsLib's FM shape, or a fuzzy word), verified and capped
+    /// wildcard of FtsLib's FM shape, or a fuzzy word under `SEFORIM_FUZZY_PATH=fm`),
+    /// verified and capped
     /// like the walk, and whether the cap left terms out. None: the group
     /// runs as a walk.
     fn fm_terms(

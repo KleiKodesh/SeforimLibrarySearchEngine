@@ -28,7 +28,7 @@ Per word:
   cannot start from the middle of a word).
 - **Optional / any single letter**: syntax today (`?`). Needs a flag.
 - **Fuzzy**: `fuzzy_distance` 0..2 = number of typos; two swapped letters = one typo. Goes
-  through the FM index today; to change (appendix A).
+  through the FST walk (Levenshtein DFA; done, appendix A).
 - **Grammatical prefixes / suffixes**: see the prefix / suffix / infix flags below.
 - **Or-words**: `alternatives` (other words for the same slot, each with this word's flags).
 - **Own cap**: `max_expanded_terms` per word.
@@ -164,14 +164,13 @@ grouping, sorting by word distance for display, highlighting; downloads, setting
      positions index only), phrase alternatives and negatives with a distance.
   To check: whether SpanQuery should use the stream's way (measure first).
 
-## Appendix A: fuzzy through the FST
+## Appendix A: fuzzy through the FST (done 2026-12-07)
 
-- Change: fuzzy `~` uses the FST walk (tantivy Levenshtein DFA), not the FM index.
-- Today: `seforim-engine/src/search.rs` `fuzzy_through_fm()` returns true by default; the
-  walk runs only with `SEFORIM_FUZZY_PATH=walk`. `fm_sidecar_equals_the_walk` proves the
-  same words.
-- How: default -> walk; keep `SEFORIM_FUZZY_PATH=fm` for A/B runs; the FM sidecar stays for
-  `*suffix` / `*infix*` only; tests stay green; README + specs report: fuzzy = FST walk.
+- Fuzzy `~` uses the FST walk (tantivy Levenshtein DFA) by default
+  (`seforim-engine/src/search.rs` `fuzzy_through_fm()` returns false);
+  `SEFORIM_FUZZY_PATH=fm` forces the FM sidecar for A/B runs. The FM sidecar serves
+  `*suffix` / `*infix*`. Unit tests keep the FM path as their default so
+  `fm_sidecar_equals_the_walk` still compares both paths.
 - Cost: typespeed run 46339044079 (distance 2, medium word): FM 43 ms, walk 77 ms.
 
 ## Appendix B: word distance syntax

@@ -397,7 +397,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   merged could not be found in the SegmentManager" (two full builds died this way; the
   first error was lost to a `| tail`). `merge_all` now sets `NoMergePolicy`, reads ids
   from `index.searchable_segment_ids()`, and retries if an in-flight merge wins.
-- **Leading-`*` and fuzzy go through the FM-index sidecar** (`seforim-engine/src/fm_index.rs`,
+- **Leading-`*` goes through the FM-index sidecar; fuzzy through the FST walk since 2026-12-07 (appendix A; `SEFORIM_FUZZY_PATH=fm` for A/B)** (`seforim-engine/src/fm_index.rs`,
   a port of FtsLib's `FmIndex.cs`; `fm_sidecar.rs` builds `<segment>.fmi` after the merge;
   `fm_expand.rs` = FtsLib's `IsFmWildcard` / `ExpandWildcardWithFm` / `ExpandFuzzy`).
   The user's instruction: "build an fm index like in fts lib", not a trigram index. The

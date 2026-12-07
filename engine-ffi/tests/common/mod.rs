@@ -110,24 +110,17 @@ pub fn round_trip(msgpack: bool) {
             se_search_close(r);
         }
 
-        // the low-level request form (no "query"), integer word keys as the C# writer sends them
+        // the low-level request form (no "terms")
         let req = enc(msgpack, &json!({"groups": [{"kind": "word", "word": "beta", "options": {}}], "max_word_distance": null}));
         let r = se_search(lib, req.as_ptr(), req.len());
         assert!(!r.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
         assert_eq!(se_search_hit_count(r), 1);
         se_search_close(r);
-        // the transitional `query` + `words` form (appendix H): integer word keys still read
-        let mut words = std::collections::BTreeMap::new();
-        words.insert(0u32, json!({"alternatives": ["gamma"]}));
-        #[derive(serde::Serialize)]
-        struct Opts {
-            query: &'static str,
-            words: std::collections::BTreeMap<u32, Value>,
-        }
-        let req = enc(msgpack, &Opts { query: "zzz", words });
+        // the words + flags form: a word with an alternative
+        let req = enc(msgpack, &json!({"terms": [{"text": "zzz", "alternatives": ["gamma"]}]}));
         let r = se_search(lib, req.as_ptr(), req.len());
         assert!(!r.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
-        assert_eq!(se_search_hit_count(r), 1, "integer word key read");
+        assert_eq!(se_search_hit_count(r), 1, "alternative searched");
         se_search_close(r);
 
         let ids = [line(1), 1];

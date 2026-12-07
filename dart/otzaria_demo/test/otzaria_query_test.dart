@@ -112,7 +112,7 @@ void main() {
     expect(inherit['grammar_prefixes'], isTrue);
     final inheritEx = inherit['exclude'] as Map<String, Object?>;
     expect(termsQuery(inherit, negative: true), '$beracha $shalom');
-    expect(inheritEx['query'], '');
+    expect(inheritEx.containsKey('query'), isFalse);
     expect(termsWords(inherit, negative: true), isEmpty);
     // Otzaria's negativeSearchOptions: each word its full set (word 0 none,
     // so prefixes off for it); negativeAlternativeWords join word 0's slot

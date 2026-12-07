@@ -165,11 +165,11 @@ WordSpec otzariaWord(String w, {WordOptions? options, int? phrase, int? fuzzy}) 
 /// per space-separated part, or (Otzaria's line kind) a line regex.
 SearchOptions userRegexOptions(String query, {int contextWords = 8}) {
   final q = query.trim();
-  if (SeforimIndex.userRegexKind(q) == 'line') {
-    return SearchOptions('', lineRegex: q, contextWords: contextWords);
+  if (parseUserRegex(q).kind == UserRegexKind.crossSpace) {
+    return SearchOptions(lineRegex: q, contextWords: contextWords);
   }
   final parts = q.substring(1, q.length - 1).split(RegExp(r'\s+')).where((p) => p.isNotEmpty);
-  return SearchOptions('', terms: [for (final p in parts) WordSpec(p, regex: p)], contextWords: contextWords);
+  return SearchOptions(terms: [for (final p in parts) WordSpec(p, regex: p)], contextWords: contextWords);
 }
 
 /// Everything an Otzaria search request carries that the engine can use.
@@ -297,7 +297,7 @@ class OtzariaSearch {
     // alternative is a quote-free acronym (רמבן): Otzaria's index carries a
     // quote-free twin token, ours keeps רמב"ן, so the quote is made
     // transparent instead.
-    return [for (final p in lex.alternativesFor(words)) PhraseOptions(p.join(' '), ignoreQuotes: p.length == 1)];
+    return [for (final p in lex.alternativesFor(words)) PhraseOptions([for (final w in p) WordSpec(w)], ignoreQuotes: p.length == 1)];
   }
 
   /// Otzaria's negativeScope (its proximityScope).
@@ -420,7 +420,7 @@ class OtzariaSearch {
     // negativeCustomSpacing): the positive distance and order
     // sameSection: the engine drops every line of a section holding every
     // negative word (the index keeps each line's section id)
-    return ExcludeOptions('',
+    return ExcludeOptions(
         phraseAlternatives: _phraseAlternatives(words, (i) => options[i]),
         proximity: limits ? _proximity(words.length, null) : null,
         sameSection: negativeScope == NegativeScope.sameSection);
@@ -458,7 +458,7 @@ class OtzariaSearch {
     // to the engine whole, on its own (no word options, distance, negative
     // query or grouping); an invalid one is searched as words with every
     // option, as Otzaria's app does.
-    if (isUserRegex(query) && SeforimIndex.userRegexKind(query) != 'invalid') {
+    if (isUserRegex(query) && parseUserRegex(query).kind != UserRegexKind.invalid) {
       return userRegexOptions(query, contextWords: contextWords);
     }
     // `|` and `%` are FtsLib syntax in the engine's query string: an Otzaria
@@ -537,9 +537,7 @@ class OtzariaSearch {
     final negatives = <WordSpec>[];
     final exclude = _exclude(negatives);
     final s = _withOptions(
-      SearchOptions(
-        '',
-        terms: [...terms, ...negatives],
+      SearchOptions(terms: [...terms, ...negatives],
         contextWords: contextWords,
         exclude: exclude,
         phraseAlternatives: _phraseAlternatives(words, optionsOf),

@@ -688,15 +688,13 @@ class Snippet {
   }
 }
 
-/// THE search API: the query string (FtsLib syntax: words AND-ed, `a | b`
-/// one slot, `*` `?` wildcard, `word~N` fuzzy, `%word` / `word%` FtsLib's
-/// grammar tables) and the word options, which apply to every word unless
-/// [words] overrides them for one word (Otzaria's wordOptions /
-/// alternativeWords). The engine builds one walk per word with all its
-/// options. [SearchRequest] is the low-level form it lowers to.
+/// THE search API: the words with their flags ([terms]; the library reads
+/// no query syntax, each app parses its own) and the word options, which
+/// apply to every word unless the word's own flags override them (Otzaria's
+/// wordOptions / alternativeWords). The engine builds one walk per word with
+/// all its options. [SearchRequest] is the low-level form it lowers to.
 class SearchOptions {
-  SearchOptions(
-    this.query, {
+  SearchOptions({
     List<WordSpec>? terms,
     this.lineRegex,
     this.grammarPrefixes = false,
@@ -718,7 +716,6 @@ class SearchOptions {
     this.suffixMaxLetters,
     this.partOfWordMaxLetters,
     this.grammarPrefixMaxLetters,
-    Map<int, WordOptions>? words,
     this.maxWordDistance,
     this.requireOrdered = false,
     this.minGroups,
@@ -728,7 +725,6 @@ class SearchOptions {
     this.exclude,
     this.books,
     List<PhraseOptions>? phraseAlternatives,
-    this.userRegex = false,
     this.order = ResultsOrder.catalog,
     Map<int, int>? bookGenerations,
     Set<int>? baseBooks,
@@ -746,31 +742,22 @@ class SearchOptions {
     this.substring = false,
     this.sources = SearchSources.all,
   })  : terms = terms ?? [],
-        words = words ?? {},
         phraseAlternatives = phraseAlternatives ?? [],
         bookGenerations = bookGenerations ?? {},
         baseBooks = baseBooks ?? {};
 
-  /// The query string (FtsLib syntax; transitional, appendix H). Empty when
-  /// [terms] is used.
-  String query;
-
   /// The search as words + flags (appendix H): each [WordSpec] one typed
   /// word with its options and kind (wildcard, FtsLib grammar, regex,
   /// fuzzy distance, negative, phrase, gap to the next word). The app parses
-  /// its own syntax into these. Exclusive with [query], [userRegex] and
-  /// [words] (a word's overrides go on its [WordSpec]); negative words are
-  /// words with [WordSpec.exclude], so [exclude] then carries only the
-  /// negative query's distance / phrase / same-section fields.
+  /// its own syntax into these. Negative words are words with
+  /// [WordSpec.exclude]; [exclude] carries only the negative query's
+  /// distance / phrase / same-section fields.
   final List<WordSpec> terms;
 
   /// Otzaria's line regex (a user regex crossing spaces), without words.
   /// Not a library search: it runs in one book's text. Null = none.
   String? lineRegex;
 
-  /// Otzaria's user regex: a query wrapped in `/.../` is a regex. Off (the
-  /// default, FtsLib's behaviour): the query is plain text.
-  bool userRegex;
 
   /// Cross-line matching: a match may continue from the end of a line onto
   /// the start of the next line of the same book (one break at most). Such
@@ -817,7 +804,7 @@ class SearchOptions {
   /// taken from [proximity].
   ({int distance, bool anyOrder})? proximityBase;
 
-  // Word options: every word, unless [words] overrides (see [WalkOptions]
+  // Word options: every word, unless the word's own flags override (see [WalkOptions]
   // for each one's meaning).
   bool grammarPrefixes, grammarSuffixes, aramaicPrefixes, aramaicSuffixes;
   bool ktivMaleHaser, partOfWord, advancedPrefixes, advancedSuffixes;
@@ -828,12 +815,6 @@ class SearchOptions {
   TypoMode typoMode;
   KtivRules ktivRules;
   int? prefixMaxLetters, suffixMaxLetters, partOfWordMaxLetters, grammarPrefixMaxLetters;
-
-  /// Per-word overrides by word index: the place, from 0, of the word as
-  /// typed ([query] cut on whitespace and `|`; `|` is not a word; a word the
-  /// engine drops keeps its place). A typed word the separators split
-  /// (maqaf, punctuation, Hebrew/Latin) gives its override to every part.
-  final Map<int, WordOptions> words;
 
   /// FtsLib's word distance. Null = no limit.
   int? maxWordDistance;
@@ -858,9 +839,8 @@ class SearchOptions {
   /// not used.
   Proximity? proximity;
 
-  /// Otzaria's negative query: its words take the word options above as
-  /// their default and have their own per-word overrides
-  /// ([ExcludeOptions.words]).
+  /// Otzaria's negative query's rules; its words are the [terms] with
+  /// [WordSpec.exclude], taking the word options above as their default.
   ExcludeOptions? exclude;
 
   /// Filtered search: only these book ids. Null = every book.
@@ -907,10 +887,8 @@ class SearchOptions {
   final Set<int> baseBooks;
 
   Map<String, Object?> toJson() => {
-        if (terms.isEmpty || query.isNotEmpty) 'query': query,
-        if (terms.isNotEmpty) 'terms': [for (final t in terms) t.toJson()],
+        'terms': [for (final t in terms) t.toJson()],
         if (lineRegex != null) 'line_regex': lineRegex,
-        if (userRegex) 'user_regex': true,
         if (crossLine) 'cross_line': true,
         if (wordWindows) 'word_windows': true,
         if (sameSection) 'same_section': true,
@@ -924,7 +902,6 @@ class SearchOptions {
             partOfWord, advancedPrefixes, advancedSuffixes, ignoreQuotes, exactQuotes, spellingErrors,
             matchNikud, matchTeamim, typoMode, prefixMaxLetters, suffixMaxLetters, partOfWordMaxLetters,
             grammarPrefixMaxLetters, ktivRules),
-        if (words.isNotEmpty) 'words': {for (final e in words.entries) '${e.key}': e.value.toJson()},
         if (maxWordDistance != null) 'max_word_distance': maxWordDistance,
         if (requireOrdered) 'require_ordered': true,
         if (minGroups != null) 'min_groups': minGroups,
@@ -1170,27 +1147,20 @@ class WordSpec {
   }
 }
 
-/// The negative query of [SearchOptions] (Otzaria's negativeQuery): its
-/// words, all required, together. Options are per word: a negative word takes
-/// the global word options of [SearchOptions] as its default and has its own
-/// overrides and alternatives in [words] (Otzaria's negativeSearchOptions /
+/// The negative query's rules (Otzaria's negativeQuery). Its words are the
+/// [SearchOptions.terms] with [WordSpec.exclude], all required, together; a
+/// negative word takes the global word options of [SearchOptions] as its
+/// default and has its own flags and alternatives (Otzaria's negativeSearchOptions /
 /// negativeAlternativeWords). There is no separate global set for the
 /// negative query: a host with one writes it onto every negative word.
 class ExcludeOptions {
-  ExcludeOptions(this.query,
-      {Map<int, WordOptions>? words,
-      List<PhraseOptions>? phraseAlternatives,
+  ExcludeOptions(
+      {List<PhraseOptions>? phraseAlternatives,
       this.maxWordDistance,
       this.requireOrdered = false,
       this.proximity,
       this.sameSection = false})
-      : words = words ?? {},
-        phraseAlternatives = phraseAlternatives ?? [];
-  String query;
-
-  /// Per-word overrides of [query]'s words, by typed-word index, with the
-  /// same rule and fields as [SearchOptions.words].
-  final Map<int, WordOptions> words;
+      : phraseAlternatives = phraseAlternatives ?? [];
 
   /// Whole phrases ORed with the negative query (Otzaria's acronym expansion
   /// of the negative words): a line carrying one, as a phrase, is dropped too.
@@ -1211,9 +1181,7 @@ class ExcludeOptions {
   bool sameSection;
 
   Map<String, Object?> toJson() => {
-        'query': query,
         if (sameSection) 'same_section': true,
-        if (words.isNotEmpty) 'words': {for (final e in words.entries) '${e.key}': e.value.toJson()},
         if (phraseAlternatives.isNotEmpty) 'phrase_alternatives': [for (final p in phraseAlternatives) p.toJson()],
         if (maxWordDistance != null) 'max_word_distance': maxWordDistance,
         if (requireOrdered) 'require_ordered': true,
@@ -1222,13 +1190,13 @@ class ExcludeOptions {
 }
 
 /// A whole-phrase alternative: words adjacent, in order, all required,
-/// matched as written (plus the quote option).
+/// matched as written (plus the quote option and each word's own flags).
 class PhraseOptions {
-  const PhraseOptions(this.query, {this.ignoreQuotes = false});
-  final String query;
+  const PhraseOptions(this.terms, {this.ignoreQuotes = false});
+  final List<WordSpec> terms;
   final bool ignoreQuotes;
 
-  Map<String, Object?> toJson() => {'query': query, 'ignore_quotes': ignoreQuotes};
+  Map<String, Object?> toJson() => {'terms': [for (final t in terms) t.toJson()], 'ignore_quotes': ignoreQuotes};
 }
 
 /// A hit's word-level descriptor ([SearchOptions.wordWindows]): which way of

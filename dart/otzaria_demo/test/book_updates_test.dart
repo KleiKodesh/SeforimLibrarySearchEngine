@@ -8,6 +8,8 @@ import 'package:seforim_search/seforim_search.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
+import 'support/fts_terms.dart';
+
 String _nativePath() {
   final env = Platform.environment['SEFORIM_SEARCH_NATIVE'];
   if (env != null && env.isNotEmpty) return env;
@@ -45,12 +47,12 @@ void main() {
   }
 
   List<int> hits(SeforimIndex index, String q) {
-    final s = index.search(SearchOptions(q));
+    final s = index.search(SearchOptions(terms: ftsTerms(q)));
     return [for (final h in s.hits(0, 1000)) h.lineId];
   }
 
   List<(int, int)> positions(SeforimIndex index, String q) {
-    final s = index.search(SearchOptions(q));
+    final s = index.search(SearchOptions(terms: ftsTerms(q)));
     return [for (final h in s.hits(0, 1000)) (h.position, h.lineId)];
   }
 

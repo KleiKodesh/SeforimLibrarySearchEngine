@@ -8,6 +8,8 @@ import 'package:seforim_search/seforim_search.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
+import 'support/fts_terms.dart';
+
 String? _nativePath() {
   final env = Platform.environment['SEFORIM_SEARCH_NATIVE'];
   if (env != null) return env;
@@ -71,7 +73,7 @@ void main() {
 
     final lib = await openSeforimLibrary(idx, dbPath: dbPath, nativePath: native);
     try {
-      final pages = await lib.search(SearchOptions('w3'), pageSize: 1).toList();
+      final pages = await lib.search(SearchOptions(terms: ftsTerms('w3')), pageSize: 1).toList();
       final hits = [for (final p in pages) ...p.results];
       expect(hits.map((h) => h.lineId), [9, 4]); // catalog order: book 2 first
       expect(pages.last.complete, isTrue);
@@ -84,26 +86,26 @@ void main() {
       expect(h.highlights, [(0, 2)]);
 
       // load more + limit + counts from the same search
-      final more = await lib.search(SearchOptions('alpha'), pageSize: 2, offset: 3, limit: 4, withCounts: true).toList();
+      final more = await lib.search(SearchOptions(terms: ftsTerms('alpha')), pageSize: 2, offset: 3, limit: 4, withCounts: true).toList();
       expect([for (final p in more) ...p.results].map((h) => h.position), [3, 4, 5, 6]);
       expect(more.last.complete, isTrue);
       expect(more.last.counts!.total, 10);
       expect(more.last.counts!.byBook, {1: 5, 2: 5});
 
       // matched terms for highlighting; all-matches marks every occurrence
-      final all = await lib.search(SearchOptions('alpha'), limit: 1, matchMode: SnippetMatchMode.allMatches).toList();
+      final all = await lib.search(SearchOptions(terms: ftsTerms('alpha')), limit: 1, matchMode: SnippetMatchMode.allMatches).toList();
       expect(all.expand((p) => p.terms), contains('alpha'));
       expect(all.first.results.first.highlights.length, 2);
 
       // grouping by section: book 2 lines 0-2 (section 12) are one group
-      final g = await lib.search(SearchOptions('alpha'), grouping: Grouping.sameSection, withCounts: true).toList();
+      final g = await lib.search(SearchOptions(terms: ftsTerms('alpha')), grouping: Grouping.sameSection, withCounts: true).toList();
       final reps = [for (final p in g) ...p.results];
       expect(g.last.groupCount, 6); // 2 sections + 4 lines without one
       expect(reps.first.groupSize, 3);
       expect(reps.first.siblings.map((x) => x.lineIndex), [1, 2]);
       expect(g.last.counts!.total, 10);
 
-      final c = await lib.counts(SearchOptions('alpha'));
+      final c = await lib.counts(SearchOptions(terms: ftsTerms('alpha')));
       expect(c.exact, isTrue);
       expect(c.total, 10);
       expect(c.byBook, {1: 5, 2: 5});
@@ -123,7 +125,7 @@ void main() {
       await lib.updateUserDocuments(put: [txt, pdf]);
       final docs = await lib.documents();
       expect(docs.map((d) => d.key), containsAll(['c:/notes.txt', 'c:/a.pdf']));
-      final u = [for (final p in await lib.search(SearchOptions('omega')).toList()) ...p.results];
+      final u = [for (final p in await lib.search(SearchOptions(terms: ftsTerms('omega'))).toList()) ...p.results];
       expect(u.length, 2);
       expect(u.every((h) => h.userSource != null), isTrue);
       final onPdf = u.firstWhere((h) => h.userSource!.key == 'c:/a.pdf');
@@ -134,10 +136,10 @@ void main() {
       final onTxt = u.firstWhere((h) => h.userSource!.key == 'c:/notes.txt');
       expect(onTxt.lineIndex, 1);
       expect(onTxt.before, 'first line'); // short row: same-document context
-      final libOnly = [for (final p in await lib.search(SearchOptions('omega', sources: SearchSources.library)).toList()) ...p.results];
+      final libOnly = [for (final p in await lib.search(SearchOptions(terms: ftsTerms('omega'), sources: SearchSources.library)).toList()) ...p.results];
       expect(libOnly, isEmpty);
       await lib.updateUserDocuments(delete: ['c:/notes.txt'], threads: 1, lowPriority: true); // economy mode
-      final left = [for (final p in await lib.search(SearchOptions('omega')).toList()) ...p.results];
+      final left = [for (final p in await lib.search(SearchOptions(terms: ftsTerms('omega'))).toList()) ...p.results];
       expect(left.single.userSource!.key, 'c:/a.pdf');
       // a grouped hit's sibling in another PDF keeps its page (locator);
       // identical text needs enough Hebrew letters to group
@@ -147,12 +149,12 @@ void main() {
         UserDocuments.fromPdfPages('c:/c.pdf', 's3', [PdfPageText(7, 'sigma $twin')]),
       ]);
       final grouped = [
-        for (final p in await lib.search(SearchOptions('sigma'), grouping: Grouping.identicalText).toList()) ...p.results
+        for (final p in await lib.search(SearchOptions(terms: ftsTerms('sigma')), grouping: Grouping.identicalText).toList()) ...p.results
       ];
       expect(grouped.single.userSource!.locator, 2);
       expect(grouped.single.siblings.single.userSource!.key, 'c:/c.pdf');
       expect(grouped.single.siblings.single.userSource!.locator, 7);
-      final mixed = await lib.counts(SearchOptions('alpha'));
+      final mixed = await lib.counts(SearchOptions(terms: ftsTerms('alpha')));
       expect(mixed.total, 10); // the deleted document is gone
     } finally {
       await lib.close();

@@ -19,8 +19,7 @@ Rules:
 ### Search flags
 
 The engine takes words + flags, never a syntax string. The app's UI parses whatever syntax
-it shows the user (e.g. FtsLib's) into these flags. Some are still syntax inside the query
-string today ("syntax today"), to move to a flag (appendix H).
+it shows the user (e.g. FtsLib's) into these flags (appendix H, done: ABI 48).
 
 Per word:
 - **Prefix / suffix / infix walk**: `advanced_prefixes`, `advanced_suffixes`,
@@ -34,8 +33,7 @@ Per word:
 - **Or-words**: `alternatives` (other words for the same slot, each with this word's flags).
 - **Own cap**: `max_expanded_terms` per word.
 - **Exclude**: a flag on the word; lines with it are dropped. The word keeps all its own
-  flags. `exclude: true` on a word of `terms` (ABI 47); `ExcludeOptions.query` is the
-  transitional query-path form.
+  flags. `exclude: true` on a word of `terms`.
 - **Match nikud / te'amim**: off (default) = marks don't count; on = typed marks must match
   (needs a keep-marks index).
 - **Ignore quotes** (geresh / gershayim).
@@ -59,7 +57,7 @@ The engine never sees these. Example: FtsLib-style syntax.
 | `word*` (Otzaria-style) | advanced_suffixes |
 | `*word` (Otzaria-style) | advanced_prefixes |
 | `*word*` | part_of_word |
-| `wo?rd` | optional letter (flag still missing) |
+| `wo?rd` | `wildcard` pattern |
 | `word~1` / `word~2` | fuzzy_distance 1 / 2 |
 | `%word` / `word%` | grammatical prefixes / suffixes |
 | `a \| b` | alternatives |
@@ -70,7 +68,7 @@ The engine never sees these. Example: FtsLib-style syntax.
 
 ### Regex
 
-User regex = a flag on the word (the pattern). Syntax today. Two uses:
+User regex = a flag on the word (`regex`, the pattern) or the search's `line_regex`; the app decides which. Two uses:
 - **By word** (`/abc.*/`): FST walk with the regex automaton, plus our walk-time cap and
   matched-words sink. Several words = each its own walk; distance between them = the
   distance flag. Today several words only match adjacent and in order; to change (appendix E).
@@ -209,8 +207,8 @@ grouping, sorting by word distance for display, highlighting; downloads, setting
 `seforim-engine/src/search.rs`); the candidate / full-scan feed is gone (`line_search.rs`,
 `se_search_line_status` / `_match_batch` / `_scan_batch`, `se_search_copy_line_hits`, Dart
 `lineRegex` / `lineMatchBatch` / `lineScanBatch` / `lineHits`). Book view keeps it
-(`hebrew-fts/src/otzaria/api.rs` `UserRegexMatcher`); `se_user_regex_kind` still says
-`"line"`. Otzaria's library path was wrong (totals counted unverified candidates, the full
+(`hebrew-fts/src/otzaria/api.rs` `UserRegexMatcher`); `se_user_regex_kind` said `"line"` (removed
+in ABI 48: the app decides the kind). Otzaria's library path was wrong (totals counted unverified candidates, the full
 scan returned 0); KitveiHakodesh and C# never used it. README "User regex" says where.
 
 
@@ -220,7 +218,7 @@ scan returned 0); KitveiHakodesh and C# never used it. README "User regex" says 
 Otzaria's Sequence: each word is its own regex word walk (walk-time cap, matched-words sink,
 shortest first), AND-ed like plain words, in any order; distance and order come only from
 `max_word_distance` / `require_ordered` / `proximity` (`seforim-engine/src/options.rs`).
-`se_user_regex_kind` returns `"words"` (was `"sequence"`). README names the difference from
+`se_user_regex_kind` returned `"words"` (was `"sequence"`; removed in ABI 48). README names the difference from
 Otzaria; the book-view `UserRegexMatcher` and `user_regex_plan` keep Otzaria's kinds. Tests:
 `user_regex_queries_walk_the_dictionary` (both flavours), Dart user regex test.
 
@@ -268,8 +266,8 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
 - Change: the engine takes flags per word; it does not parse query syntax. The app's UI
   parses `*`, `?`, `~1`, `%`, `>N`, `-`, `|`, `/regex/` into flags. One thing, one way (today
   `*word` and `advanced_prefixes` are two ways with different limits).
-- Today: the engine parses syntax (`hebrew-fts/src/query_parser.rs`, `user_regex.rs`);
-  flags in `seforim-engine/src/options.rs`. KitveiHakodesh sends an FtsLib-syntax string.
+- Was: the engine parsed syntax (`hebrew-fts/src/query_parser.rs`, `user_regex.rs`);
+  flags in `seforim-engine/src/options.rs`. KitveiHakodesh sent an FtsLib-syntax string.
 - How: list every syntax item and its flag; add missing flags to `WordOptions` (wildcard
   pattern, optional letter, fuzzy distance, gap to next word, exclude); the query = a list
   of words + flags; remove the syntax parser from the engine API, no parser helper in the
@@ -283,4 +281,4 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
   still on the engine's tokenizer); `tests/terms_equivalence.rs`: every parity query lowers
   alike. Decided (2026-12-07): a host with FtsLib syntax keeps `*word` / `word*` / `*word*`
   as FtsLib wildcards (`terms(q)`, KitveiHakodesh parity); `terms_with_flags` is the
-  Otzaria-style mapping to `advanced_prefixes` / `advanced_suffixes` / `part_of_word`. Step 3 done (2026-12-07, no ABI change): the C# / Dart packages take typed `terms` (`WordSpec`); the C# demo parses FtsLib syntax (`Host/FtsQuerySyntax.cs`, selftest: every parity query gives the same hits and matched terms as the query string), the Dart demo builds Otzaria-style terms (`otzaria_query.dart`). The string constructors stay until step 5. Step 2 done (2026-12-07, tests only, no behaviour change): the Rust tests (seforim-engine unit + integration, engine-ffi) search on `terms` from `ftslib-syntax` (`opts(q)` / `opts_plain(q)` = the `query` path without `user_regex`, `negative(q)`, `opts_neg(q, neg)`, `set_word` = a per-word override kept on top of the syntax flags; the engine's unit tests reach it through `src/test_syntax.rs`, words crossing as JSON); per-word `words` / `exclude.query` overrides became flags on the `WordSpec`; FFI test JSON sends `terms`. Kept on the `query` path on purpose: `tests/terms_equivalence.rs`, options tests of typed-word indexes / dropped-word gaps and the `query` JSON shape, the FFI integer-`words`-key test. Next: the parser leaves the engine.
+  Otzaria-style mapping to `advanced_prefixes` / `advanced_suffixes` / `part_of_word`. Step 3 done (2026-12-07, no ABI change): the C# / Dart packages take typed `terms` (`WordSpec`); the C# demo parses FtsLib syntax (`Host/FtsQuerySyntax.cs`, selftest: every parity query gives the same hits and matched terms as the query string), the Dart demo builds Otzaria-style terms (`otzaria_query.dart`). The string constructors stay until step 5. Step 2 done (2026-12-07, tests only, no behaviour change): the Rust tests (seforim-engine unit + integration, engine-ffi) search on `terms` from `ftslib-syntax` (`opts(q)` / `opts_plain(q)` = the `query` path without `user_regex`, `negative(q)`, `opts_neg(q, neg)`, `set_word` = a per-word override kept on top of the syntax flags; the engine's unit tests reach it through `src/test_syntax.rs`, words crossing as JSON); per-word `words` / `exclude.query` overrides became flags on the `WordSpec`; FFI test JSON sends `terms`. Step 5 done (2026-12-07, breaking, ABI 48): the library exposes words + flags only. Removed: `SearchOptions.query`, `user_regex`, the `words` index map, `ExcludeOptions.query` / `words`, `PhraseOptions.query` (now `terms`, words), string alternatives / forms in syntax (a string = a plain word), the query-path lowering, `se_user_regex_kind` (the app decides a regex's kind), C# `SearchOptions(string)` / `ExcludeOptions(string)` / `Query`, Dart `SearchOptions(query)` / `userRegex` / `words` / `userRegexKind`. FtsLib's operator parsing (`tokenize_query`, `quoted_phrases`, the fuzzy clamp) moved into `test-support/ftslib-syntax`; the library keeps text normalisation (`hebrew-fts/src/query_terms.rs` `word_terms`), the paired-reading reduction and regex pattern compilation. The hybrid session's lexical side builds words (`semantic.rs`). `tests/terms_equivalence.rs` became `tests/terms_flags.rs` (flag semantics only). Appendix H is done.

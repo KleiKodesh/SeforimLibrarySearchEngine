@@ -69,7 +69,7 @@ fn cases(label: &str, texts: &'static [String], index: &'static LineIndex, sizes
     let mut out = Vec::new();
     let bytes = |n: usize| texts[..n].iter().map(String::len).sum::<usize>();
     let near = SearchOptions {
-        query: format!("{} {}", W[0], W[1]),
+        terms: vec![seforim_engine::WordSpec::new(W[0]), seforim_engine::WordSpec::new(W[1])],
         proximity: Some(ProximitySpec::AnyOrder { distance: 2 }),
         ..Default::default()
     };

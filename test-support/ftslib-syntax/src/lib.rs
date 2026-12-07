@@ -1,9 +1,9 @@
 //! Test support only (appendix H): FtsLib's query syntax parsed into the
 //! engine's words + flags ([`WordSpec`]). The library takes words + flags and
 //! never parses syntax; each app parses its own. This crate lets the engine's
-//! tests (FtsLib parity sets, the `query` vs `terms` equivalence) keep writing
-//! queries in FtsLib's syntax. For now it calls the engine's internal
-//! tokenizer to classify a typed word; in step 5 the parser moves here.
+//! tests (FtsLib parity sets) keep writing queries in FtsLib's syntax. The
+//! syntax tokenizer lives here ([`query`]); the library only gives the text
+//! normalisation of one word ([`hebrew_fts::word_terms`]).
 //!
 //! Syntax:
 //! - words cut on space / tab / CR / LF and `|`, after the paired readings are
@@ -22,8 +22,10 @@
 //!   crossing spaces is a line regex ([`Parsed::line_regex`]); an invalid one
 //!   is plain text.
 
-use hebrew_fts::query_parser::MAX_FUZZY_DISTANCE;
-use hebrew_fts::{quoted_phrases, tokenize_query, QueryTerm, QueryToken, UserRegexError};
+pub mod query;
+
+use hebrew_fts::{QueryTerm, UserRegexError};
+pub use query::{quoted_phrases, tokenize_query, QueryToken, MAX_FUZZY_DISTANCE};
 use seforim_engine::{FtsLibGrammar, SearchOptions, WordForm, WordOptions, WordSpec};
 
 /// The word type, named for the engine's unit tests (they link another copy
@@ -66,15 +68,14 @@ pub fn opts(q: &str) -> SearchOptions {
     SearchOptions { terms: p.terms, line_regex: p.line_regex, ..Default::default() }
 }
 
-/// [`opts`] reading a wrapped `/re/` as plain text (the `query` path
-/// without `user_regex`).
+/// [`opts`] reading a wrapped `/re/` as plain text.
 pub fn opts_plain(q: &str) -> SearchOptions {
     let p = parse_with(q, StarMode::Wildcard, false).expect("FtsLib syntax");
     SearchOptions { terms: p.terms, ..Default::default() }
 }
 
 /// The words of `q` as negative words (`exclude`), for a search's `terms`
-/// (the flag form of `ExcludeOptions::query`).
+/// (`exclude` set on each).
 pub fn negative(q: &str) -> Vec<WordSpec> {
     let mut t = parse_with(q, StarMode::Wildcard, false).expect("FtsLib syntax").terms;
     for w in &mut t {
@@ -84,8 +85,7 @@ pub fn negative(q: &str) -> Vec<WordSpec> {
     t
 }
 
-/// [`opts_plain`] on `q` plus the words of `neg` as negative words (the
-/// flag form of `query: q` with `exclude.query: neg`).
+/// [`opts_plain`] on `q` plus the words of `neg` as negative words.
 pub fn opts_neg(q: &str, neg: &str) -> SearchOptions {
     let mut o = opts_plain(q);
     o.terms.extend(negative(neg));
@@ -300,7 +300,7 @@ mod tests {
     fn helpers() {
         let o = opts("a* b");
         assert_eq!(o.terms.len(), 2);
-        assert!(o.query.is_empty() && o.line_regex.is_none());
+        assert!(o.line_regex.is_none());
         assert_eq!(opts("/ab.c/").terms[0].options.regex.as_deref(), Some("ab.c"));
         assert!(opts("/a b$/").line_regex.is_some());
         let p = opts_plain("/ab/");

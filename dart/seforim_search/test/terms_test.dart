@@ -1,10 +1,12 @@
 // SearchOptions.terms (appendix H: words + flags): the JSON shape matches the
-// engine's serde names, and a search sent as terms equals the same search
-// sent as a query string (hits and matched terms).
+// engine's serde names, and explicit terms equal the test helper's parse of
+// FtsLib-style text (hits and matched terms).
 import 'dart:io';
 
 import 'package:seforim_search/seforim_search.dart';
 import 'package:test/test.dart';
+
+import 'support/fts_terms.dart';
 
 String? _nativePath() {
   final env = Platform.environment['SEFORIM_SEARCH_NATIVE'];
@@ -45,12 +47,12 @@ void main() {
       'phrase': 2,
       'gap_to_next': 3,
     });
-    final o = SearchOptions('', terms: [WordSpec('x')]).toJson();
+    final o = SearchOptions(terms: [WordSpec('x')]).toJson();
     expect(o.containsKey('query'), isFalse);
     expect(o['terms'], [
       {'text': 'x'}
     ]);
-    expect(SearchOptions('', lineRegex: '/a b/').toJson()['line_regex'], '/a b/');
+    expect(SearchOptions(lineRegex: '/a b/').toJson()['line_regex'], '/a b/');
     expect(() => WordSpec('x', alternatives: [3]).toJson(), throwsArgumentError);
   });
 
@@ -101,8 +103,8 @@ void main() {
       test(query, () {
         final index = SeforimIndex.open(tmp.path);
         try {
-          final a = run(index, SearchOptions(query));
-          final b = run(index, SearchOptions('', terms: terms));
+          final a = run(index, SearchOptions(terms: ftsTerms(query)));
+          final b = run(index, SearchOptions(terms: terms));
           expect(b, a);
           expect(a, isNot(startsWith('[] ')));
         } finally {
@@ -114,8 +116,8 @@ void main() {
     test('exclude word = the negative query', () {
       final index = SeforimIndex.open(tmp.path);
       try {
-        final a = run(index, SearchOptions('alpha', exclude: ExcludeOptions('delta')));
-        final b = run(index, SearchOptions('', terms: [WordSpec('alpha'), WordSpec('delta', exclude: true)]));
+        final a = run(index, SearchOptions(terms: [...ftsTerms('alpha'), ...ftsNegative('delta')]));
+        final b = run(index, SearchOptions(terms: [WordSpec('alpha'), WordSpec('delta', exclude: true)]));
         expect(b, a);
         expect(a, isNot(startsWith('[] ')));
       } finally {
@@ -126,8 +128,8 @@ void main() {
     test('gap_to_next = an ordered proximity', () {
       final index = SeforimIndex.open(tmp.path);
       try {
-        final a = run(index, SearchOptions('alpha gamma', proximity: Proximity.ordered([2])));
-        final b = run(index, SearchOptions('', terms: [WordSpec('alpha', gapToNext: 2), WordSpec('gamma')]));
+        final a = run(index, SearchOptions(terms: ftsTerms('alpha gamma'), proximity: Proximity.ordered([2])));
+        final b = run(index, SearchOptions(terms: [WordSpec('alpha', gapToNext: 2), WordSpec('gamma')]));
         expect(b, a);
       } finally {
         index.close();

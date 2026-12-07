@@ -217,17 +217,6 @@ final class SeforimIndex implements Finalizable {
   /// The native library's version.
   static String get nativeVersion => _n.nativeVersion;
 
-  /// Otzaria's user-regex kind of [query]: `none` (not `/.../`), `invalid`
-  /// (searched as plain text), `word`, `words` (several, each a word walk, AND-ed), `line` (not a library
-  /// search: [search] throws an unsupported error for it, since a line regex runs in one
-  /// book's text; tell the user before searching). Set [SearchOptions.userRegex] to search `/.../` as a regex.
-  static String userRegexKind(String query) {
-    return using((a) {
-      final (q, ql) = utf8Native(query, a);
-      return jsonDecode(_n.takeString(_n.userRegexKind(q, ql))) as String;
-    });
-  }
-
   /// Otzaria's query sanitizer step: every paired reading `(X) [Y]` becomes
   /// ` Y `, as the engine's query parser does. A host that numbers the
   /// query's words itself (per-word options, per-pair spacing) runs it first.

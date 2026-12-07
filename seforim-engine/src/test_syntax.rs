@@ -20,8 +20,7 @@ pub(crate) fn opts_plain(q: &str) -> SearchOptions {
     SearchOptions { terms: cross(&ftslib_syntax::opts_plain(q).terms), ..Default::default() }
 }
 
-/// [`opts_plain`] on `q` plus the words of `neg` as negative words (the
-/// flag form of `query: q` with `exclude.query: neg`).
+/// [`opts_plain`] on `q` plus the words of `neg` as negative words.
 pub(crate) fn opts_neg(q: &str, neg: &str) -> SearchOptions {
     let mut o = opts_plain(q);
     o.terms.extend(negative(neg));

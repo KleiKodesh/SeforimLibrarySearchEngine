@@ -1,3 +1,4 @@
+using SeforimSearch.Demo.Host;
 using System;
 using System.IO;
 using System.Linq;
@@ -20,7 +21,7 @@ namespace SeforimSearch.Demo
             {
                 int Hits(string q)
                 {
-                    using var s = index.Search(new SearchOptions(q));
+                    using var s = index.Search(new SearchOptions(FtsQuerySyntax.Terms(q)));
                     return s.AllHits().Count();
                 }
 

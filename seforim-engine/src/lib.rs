@@ -50,7 +50,6 @@ pub use fm_index::FmIndex;
 /// that number the query's words themselves run it first.
 pub use hebrew_fts::word_rule::keep_second_of_paired_readings as reduce_paired_readings;
 /// Otzaria's user-regex kind of a query (see `hebrew_fts::user_regex::classify`).
-pub use hebrew_fts::user_regex::classify as user_regex_kind;
 pub use user_docs::{DocInfo, DocLine, LineSource, Sources, USER_ID_BASE};
 pub use index::{IndexOptions, LineDoc, LineIndex, LineWriter, LINE_FLAG_NO_CROSS};
 pub use options::{ExcludeOptions, FtsLibGrammar, PhraseOptions, ProximityBase, SearchOptions, WordForm, WordMatchSpec, WordOptions, WordSpec};
@@ -940,7 +939,7 @@ mod tests {
             let with_phrase = (
                 crate::test_syntax::negative("\u{05D2}\u{05D3}\u{05D5}\u{05DC}\u{05D4}"),
                 ExcludeOptions {
-                    phrase_alternatives: vec![PhraseOptions { query: format!("{moshe} {rabbenu}"), ..Default::default() }],
+                    phrase_alternatives: vec![PhraseOptions { terms: vec![WordSpec::new(moshe), WordSpec::new(rabbenu)], ..Default::default() }],
                     ..Default::default()
                 },
             );
@@ -952,7 +951,7 @@ mod tests {
             let one = (
                 Vec::new(),
                 ExcludeOptions {
-                    phrase_alternatives: vec![PhraseOptions { query: shalom.into(), ..Default::default() }],
+                    phrase_alternatives: vec![PhraseOptions { terms: vec![WordSpec::new(shalom)], ..Default::default() }],
                     ..Default::default()
                 },
             );

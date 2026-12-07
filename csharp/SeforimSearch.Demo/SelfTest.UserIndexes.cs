@@ -1,3 +1,4 @@
+using SeforimSearch.Demo.Host;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -49,21 +50,21 @@ namespace SeforimSearch.Demo
             // one search over the union equals one combined index: same lines
             foreach (var q in new[] { "alpha", "alpha beta", "*lpha", "gam*" })
             {
-                var union = Hits(set.Index, new SearchOptions(q));
-                var one = Hits(all.Index, new SearchOptions(q));
+                var union = Hits(set.Index, new SearchOptions(FtsQuerySyntax.Terms(q)));
+                var one = Hits(all.Index, new SearchOptions(FtsQuerySyntax.Terms(q)));
                 Check(union.Count > 0, "union finds " + q);
                 Check(union.OrderBy(x => x).SequenceEqual(one.OrderBy(x => x)), "union == combined index for " + q);
                 Check(union.All(id => id >= idBase), "user line ids are in the user range");
             }
             // counts per document through the set
-            Check(Hits(set.Index, new SearchOptions("alpha")).Count == 8, "8 lines hold alpha");
+            Check(Hits(set.Index, new SearchOptions(FtsQuerySyntax.Terms("alpha"))).Count == 8, "8 lines hold alpha");
 
             // opt-in per-hit score: the set scores every hit as one combined index does; off, none
             foreach (var q in new[] { "alpha", "alpha beta", "*lpha" })
             {
                 List<PlacedHit> Scored(SeforimIndex index, bool on)
                 {
-                    using var s = index.Search(new SearchOptions(q) { WithScores = on });
+                    using var s = index.Search(new SearchOptions(FtsQuerySyntax.Terms(q)) { WithScores = on });
                     return s.AllHits().ToList();
                 }
                 var set1 = Scored(set.Index, true);
@@ -76,7 +77,7 @@ namespace SeforimSearch.Demo
             }
 
             // path-prefix filter: across both indexes, inside one, whole segments, a file
-            int N(params string[] prefixes) => Hits(set.Index, new SearchOptions("alpha") { PathPrefixes = prefixes }).Count;
+            int N(params string[] prefixes) => Hits(set.Index, new SearchOptions(FtsQuerySyntax.Terms("alpha")) { PathPrefixes = prefixes }).Count;
             Check(N(@"D:\Torah") == 4, "folder, backslashes");
             Check(N("D:/Torah/sub") == 2, "nested folder inside one index");
             Check(N("D:/Torah/sub/b.pdf") == 2, "one file");
@@ -84,14 +85,14 @@ namespace SeforimSearch.Demo
             Check(N("E:/Books", "D:/Torah/sub") == 6, "two folders over two indexes");
 
             // hits -> path + locator + line; stored text from the index, the rest from the host
-            var hits = Hits(set.Index, new SearchOptions("alpha") { PathPrefixes = new[] { "D:/Torah/a.docx" } });
+            var hits = Hits(set.Index, new SearchOptions(FtsQuerySyntax.Terms("alpha")) { PathPrefixes = new[] { "D:/Torah/a.docx" } });
             var src = set.LineSources(hits);
             Check(src.Count == 2 && src.All(s => s != null && s.Path == "D:/Torah/a.docx" && !s.Stored), "sources of a not-stored document");
             Check(src.Select(s => s!.Locator).OrderBy(x => x).SequenceEqual(new long[] { 1, 2 }), "locator = paragraph number");
             Check(set.LineTexts(hits).All(t => t == null), "a not-stored line has no engine text: the host reads it");
-            var pdf = Hits(set.Index, new SearchOptions("epsilon"));
+            var pdf = Hits(set.Index, new SearchOptions(FtsQuerySyntax.Terms("epsilon")));
             Check(set.LineTexts(pdf)[0] == "delta epsilon zeta eta theta alpha", "stored text");
-            using (var session = set.Index.Search(new SearchOptions("alpha beta") { PathPrefixes = new[] { "D:/Torah/a.docx" } }))
+            using (var session = set.Index.Search(new SearchOptions(FtsQuerySyntax.Terms("alpha beta")) { PathPrefixes = new[] { "D:/Torah/a.docx" } }))
             {
                 var h = session.AllHits().First();
                 // the host's text (from FastDocView by locator) is located as a library line's would be
@@ -100,8 +101,8 @@ namespace SeforimSearch.Demo
             }
 
             // sources: the whole set, the lead alone
-            Check(Hits(set.Index, new SearchOptions("alpha") { Sources = UserSources.User }).Count == 8, "user sources");
-            Check(Hits(set.Index, new SearchOptions("alpha") { Sources = UserSources.Library }).Count == 4, "lead alone");
+            Check(Hits(set.Index, new SearchOptions(FtsQuerySyntax.Terms("alpha")) { Sources = UserSources.User }).Count == 8, "user sources");
+            Check(Hits(set.Index, new SearchOptions(FtsQuerySyntax.Terms("alpha")) { Sources = UserSources.Library }).Count == 4, "lead alone");
 
             // FM sidecars over both indexes: leading-* through each sidecar equals the walk
             foreach (var u in new[] { a, b })
@@ -111,7 +112,7 @@ namespace SeforimSearch.Demo
                 Check(u.Index.BuildFmSidecar(), "FM sidecar built");
             }
             var set2 = new UserSpaceIndexSet(new[] { b, a });
-            Check(Hits(set2.Index, new SearchOptions("*lpha")).Count == Hits(all.Index, new SearchOptions("*lpha")).Count,
+            Check(Hits(set2.Index, new SearchOptions(FtsQuerySyntax.Terms("*lpha"))).Count == Hits(all.Index, new SearchOptions(FtsQuerySyntax.Terms("*lpha"))).Count,
                 "FM expansion across indexes");
 
             // delete a document; the path filter follows

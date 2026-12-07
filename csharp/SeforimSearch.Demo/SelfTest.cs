@@ -57,7 +57,7 @@ namespace SeforimSearch.Demo
                 ("refresh (C ABI 41): search before the first commit, rollback, close without a commit, book update, user index refused", RefreshTest),
                 ("documents index (C ABI 42): host-declared schema, columns, positions, scores, delete by query", DocumentsIndexTest),
                 ("scope keys (C ABI 44): the writer's rule over testdata/scope_keys.json, a caller's key, the lookups", ScopeKeysTest),
-                ("query syntax (appendix H): FtsLib syntax parsed to terms = the query string, on every parity query", QuerySyntaxTest),
+                ("query syntax (appendix H): FtsLib syntax parsed to terms, every parity query searches; -word and >N = their flags", QuerySyntaxTest),
             };
             int failed = 0;
             foreach (var (name, body) in tests)
@@ -198,7 +198,7 @@ namespace SeforimSearch.Demo
                 w.MergeAndClose();
             }
             using (var index = SeforimIndex.OpenAsync(d).GetAwaiter().GetResult())
-            using (var s = index.Search(new SearchOptions("beta")))
+            using (var s = index.Search(new SearchOptions(FtsQuerySyntax.Terms("beta"))))
                 Check(s.HitCount == 2, "OpenAsync then search: " + s.HitCount);
             using (var cts = new CancellationTokenSource())
             {
@@ -221,10 +221,10 @@ namespace SeforimSearch.Demo
                 w.Add(new LineDocument { LineId = 2, Position = 1, BookId = 1, Text = "gamma alphabet" });
                 w.MergeAndClose();
                 index.SetFmAutoRepair(false);
-                using (index.Search(new SearchOptions("*lph*"))) { }
+                using (index.Search(new SearchOptions(FtsQuerySyntax.Terms("*lph*")))) { }
                 Check(!index.FmSidecarRebuilding && !index.HasFmSidecar, "off: no rebuild");
                 index.SetFmAutoRepair(true);
-                using (var s = index.Search(new SearchOptions("*lph*")))
+                using (var s = index.Search(new SearchOptions(FtsQuerySyntax.Terms("*lph*"))))
                     Check(s.HitCount == 2, "walk hits while rebuilding: " + s.HitCount);
                 var until = DateTime.UtcNow.AddSeconds(30);
                 while (index.FmSidecarRebuilding && DateTime.UtcNow < until)
@@ -257,7 +257,7 @@ namespace SeforimSearch.Demo
                     first.Commit();
                 }
                 using (var again = other.OpenWriter(30_000_000, 1)) { }
-                using (var s = index.Search(new SearchOptions("alpha")))
+                using (var s = index.Search(new SearchOptions(FtsQuerySyntax.Terms("alpha"))))
                     Check(s.HitCount == 1, "the first writer's commit: " + s.HitCount);
             }
         }
@@ -959,7 +959,7 @@ INSERT INTO book (id, categoryId, title, orderIndex) VALUES (1, 1, 'book one', 2
                         w.Add(new LineDocument { LineId = 100 + i, Position = i, BookId = 1 + i % 3, Text = "gamma x" + i });
                     w.Commit();
                 }
-                var opts = new SearchOptions("gamma");
+                var opts = new SearchOptions(FtsQuerySyntax.Terms("gamma"));
                 List<long> want;
                 using (var s = index.Search(opts)) want = s.AllHits().Select(h => h.LineId).ToList();
                 Check(want.Count == 50, "sync hits " + want.Count);
@@ -1033,7 +1033,7 @@ INSERT INTO book (id, categoryId, title, orderIndex) VALUES (1, 1, 'book one', 2
                 bool stale = false;
                 try
                 {
-                    index.SearchAsync(new SearchOptions("gamma") { AfterPosition = 3, ResumeStamp = "not-this-index" })
+                    index.SearchAsync(new SearchOptions(FtsQuerySyntax.Terms("gamma")) { AfterPosition = 3, ResumeStamp = "not-this-index" })
                          .GetAwaiter().GetResult().Dispose();
                 }
                 catch (SeforimEngineException e) { stale = e.IsStaleResume; }

@@ -9,12 +9,10 @@ namespace SeforimSearch.Demo
 {
     internal static partial class SelfTest
     {
-        /// <summary>Appendix H step 3: the demo's FtsLib-syntax parser (<see cref="FtsQuerySyntax"/>)
-        /// sends <see cref="SearchOptions.Terms"/>; for every parity query (tools/parity/queries*.txt)
-        /// the search from the query string and the search from the parsed terms give the same hits
-        /// and the same matched terms per group, on an index built from the queries' own words. The
-        /// syntax the query string never had (<c>-word</c>, <c>&gt;N</c>) is checked against its
-        /// explicit options.</summary>
+        /// <summary>Appendix H: the demo's FtsLib-syntax parser (<see cref="FtsQuerySyntax"/>)
+        /// sends <see cref="SearchOptions.Terms"/> (the library reads no syntax); every parity query
+        /// (tools/parity/queries*.txt) searches without error on an index built from the queries'
+        /// own words and most find lines; <c>-word</c> and <c>&gt;N</c> equal their explicit flags.</summary>
         private static void QuerySyntaxTest(string unusedDb, string dir)
         {
             string? parity = null;
@@ -60,22 +58,18 @@ namespace SeforimSearch.Demo
             }
 
             int found = 0;
-            var diffs = new List<string>();
             foreach (var (q, distance) in queries)
             {
-                string a = Run(new SearchOptions(q) { MaxWordDistance = distance });
                 string b = Run(new SearchOptions(FtsQuerySyntax.Terms(q)) { MaxWordDistance = distance });
-                if (a != b) diffs.Add($"query #{queries.IndexOf((q, distance))}: {a.Length} vs {b.Length} chars");
-                if (!a.StartsWith(" |", StringComparison.Ordinal)) found++;
+                if (!b.StartsWith(" |", StringComparison.Ordinal)) found++;
             }
-            Check(diffs.Count == 0, $"{diffs.Count} of {queries.Count} queries differ: " + string.Join("; ", diffs.Take(5)));
             Check(found > queries.Count / 2, $"most queries find lines: {found} of {queries.Count}");
 
-            // the syntax the query string never had, against its explicit options
+            // the syntax against its explicit flags
             Check(Run(new SearchOptions(FtsQuerySyntax.Terms("alpha -delta")))
-                  == Run(new SearchOptions("alpha") { Exclude = new ExcludeOptions("delta") }), "-word = the negative query");
+                  == Run(new SearchOptions(new[] { new WordSpec("alpha"), new WordSpec("delta", new WordOptions { Exclude = true }) })), "-word = the negative query");
             Check(Run(new SearchOptions(FtsQuerySyntax.Terms("alpha >1 gamma")))
-                  == Run(new SearchOptions("alpha gamma") { Proximity = Proximity.Ordered(new[] { 1 }) }), ">N = an ordered gap");
+                  == Run(new SearchOptions(new[] { new WordSpec("alpha"), new WordSpec("gamma") }) { Proximity = Proximity.Ordered(new[] { 1 }) }), ">N = an ordered gap");
             var t = FtsQuerySyntax.Terms("a >1 b >5 c");
             Check(t.Select(x => x.Options.GapToNext).SequenceEqual(new int?[] { 1, 5, null }), "gaps");
             t = FtsQuerySyntax.Terms("\"a b\" c \"d e\"");

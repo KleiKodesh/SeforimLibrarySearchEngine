@@ -4,6 +4,8 @@ import 'package:seforim_search/seforim_db.dart' show PdfPageText, UserDocuments;
 import 'package:seforim_search/seforim_search.dart';
 import 'package:test/test.dart';
 
+import 'support/fts_terms.dart';
+
 String? _nativePath() {
   final env = Platform.environment['SEFORIM_SEARCH_NATIVE'];
   if (env != null) return env;
@@ -39,7 +41,7 @@ void main() {
     lib.attachUserIndex(user);
 
     List<int> ids(SearchSources s) {
-      final r = lib.search(SearchOptions('alpha', sources: s));
+      final r = lib.search(SearchOptions(terms: ftsTerms('alpha'), sources: s));
       final hits = [for (final h in r.hits(0, 100)) h.lineId];
       r.close();
       return hits;
@@ -88,7 +90,7 @@ void main() {
     w.close();
     lib.attachUserIndex(user);
     int hits(String q) {
-      final r = lib.search(SearchOptions('"$q"', crossLine: true));
+      final r = lib.search(SearchOptions(terms: ftsTerms('"$q"'), crossLine: true));
       final n = r.hitCount;
       r.close();
       return n;

@@ -1,7 +1,6 @@
-//! Appendix H step 1: the `terms` path (words + flags) lowers to the SAME
-//! request as the transitional `query` path for FtsLib-syntax queries (the
-//! test-support parser `ftslib_syntax::terms` gives the words), plus the new
-//! flags' own semantics (gap_to_next, exclude, phrase ids, regex per word).
+//! Appendix H: the word flags' own semantics (gap_to_next, exclude, phrase
+//! ids, regex per word, JSON shape); FtsLib-syntax words come from the
+//! test-support parser `ftslib_syntax::terms`.
 //! Queries hold Hebrew: they are read from the parity files or written as
 //! `\u` escapes, never printed.
 
@@ -12,93 +11,6 @@ const A: &str = "\u{05D0}\u{05D1}\u{05D2}";
 const B: &str = "\u{05D3}\u{05D4}\u{05D5}";
 const C: &str = "\u{05D6}\u{05D7}\u{05D8}";
 const D: &str = "\u{05D9}\u{05DB}\u{05DC}";
-
-fn lowered(o: &SearchOptions, keep_marks: bool) -> String {
-    match o.to_request(keep_marks) {
-        Ok(r) => format!("{r:?}"),
-        Err(e) => format!("error: {e}"),
-    }
-}
-
-/// The parity query files: one query per line, `#` comments, optional TAB
-/// + max word distance.
-fn parity_queries() -> Vec<(String, Option<usize>)> {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/parity");
-    let mut out = Vec::new();
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        if !(name.starts_with("queries") && name.ends_with(".txt")) {
-            continue;
-        }
-        for line in std::fs::read_to_string(&path).unwrap().lines() {
-            let line = line.trim_end_matches('\r');
-            if line.trim().is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let mut parts = line.split('\t');
-            let q = parts.next().unwrap().to_string();
-            let d = parts.next().and_then(|d| d.trim().parse().ok());
-            out.push((q, d));
-        }
-    }
-    assert!(out.len() > 100, "parity queries found: {}", out.len());
-    out
-}
-
-/// Extra syntax shapes: pipes, phrases, sub-words, operators, dropped words.
-fn syntax_queries() -> Vec<String> {
-    vec![
-        format!("{A} | {B} {C}"),
-        format!("{A} | , {B} {C}"),
-        format!("\"{A} {B}\" {C}"),
-        format!("\"{A} {B}\""),
-        format!("{A}-{B}* {C}"),
-        format!("{A}* ?{B} *{C}*"),
-        format!("{A}~1 {B}~ {C}~2"),
-        format!("%{A} {B}% %{C}%"),
-        format!("{A} , {B}"),
-        format!("{A}\u{05BE}{B} {C}"),
-        format!("({A}) [{B}] {C}"),
-        format!("{}", "\u{05D0}".repeat(80)),
-        format!("{A} {} {B}", "\u{05D0}".repeat(80)),
-    ]
-}
-
-#[test]
-fn query_and_terms_lower_alike() {
-    let mut checked = 0;
-    let mut cases: Vec<(String, Option<usize>)> = parity_queries();
-    cases.extend(syntax_queries().into_iter().map(|q| (q, None)));
-    let mut failures = Vec::new();
-    for (k, (q, distance)) in cases.iter().enumerate() {
-        for keep_marks in [false, true] {
-            for lexical_fuzzy in [false, true] {
-                let base = SearchOptions { max_word_distance: *distance, lexical_fuzzy, ..Default::default() };
-                let by_query = SearchOptions { query: q.clone(), ..base.clone() };
-                let by_terms = SearchOptions { terms: ftslib_syntax::terms(q), ..base };
-                assert!(by_query.to_request(keep_marks).is_ok(), "case {k} errors");
-                if lowered(&by_query, keep_marks) != lowered(&by_terms, keep_marks) {
-                    failures.push(format!("case {k} keep_marks={keep_marks} lexical_fuzzy={lexical_fuzzy}"));
-                }
-                checked += 1;
-            }
-        }
-    }
-    assert!(failures.is_empty(), "{} of {checked} differ: {failures:?}", failures.len());
-}
-
-/// Per-word options on the query path (`words`) = the same flags on the word.
-#[test]
-fn per_word_options_lower_alike() {
-    let q = format!("{A} {B} {C}");
-    let w = seforim_engine::WordOptions { advanced_suffixes: Some(true), max_expanded_terms: Some(7), ..Default::default() };
-    let by_query = SearchOptions { query: q.clone(), words: [(1, w.clone())].into(), ..Default::default() };
-    let mut terms = ftslib_syntax::terms(&q);
-    terms[1].options = w;
-    let by_terms = SearchOptions { terms, ..Default::default() };
-    assert_eq!(lowered(&by_query, false), lowered(&by_terms, false));
-}
 
 /// `a >1 b`: in typed order with at most one word between; a pair without
 /// `gap_to_next` has no limit (`NO_LIMIT`), still in order.
@@ -112,14 +24,6 @@ fn gap_to_next_lowers_to_ordered_gaps() {
         .to_request(false)
         .unwrap();
     assert_eq!(r.proximity, Some(ProximitySpec::Ordered { gaps: vec![ProximitySpec::NO_LIMIT, 2] }));
-    // = the query path with the same per-typed-word proximity
-    let by_query = SearchOptions {
-        query: format!("{A} {B}"),
-        proximity: Some(ProximitySpec::Ordered { gaps: vec![1] }),
-        ..Default::default()
-    };
-    let by_terms = SearchOptions { terms: ftslib_syntax::terms(&format!("{A} >1 {B}")), ..Default::default() };
-    assert_eq!(lowered(&by_query, false), lowered(&by_terms, false));
     // no gap anywhere: no proximity (FtsLib's default)
     let r = SearchOptions { terms: ftslib_syntax::terms(&format!("{A} {B}")), ..Default::default() }
         .to_request(false)
@@ -135,13 +39,9 @@ fn gap_to_next_lowers_to_ordered_gaps() {
         ..Default::default()
     };
     assert!(both.to_request(false).is_err());
-    // query and terms together: refused
-    let both = SearchOptions { query: A.into(), terms: vec![WordSpec::new(B)], ..Default::default() };
-    assert!(both.to_request(false).is_err());
 }
 
-/// A negative word keeps its own flags (here its wildcard) and = the query
-/// path's `exclude.query` with the same word.
+/// A negative word keeps its own flags (here its wildcard).
 #[test]
 fn exclude_flag_keeps_its_own_wildcard() {
     let terms = ftslib_syntax::terms(&format!("{A} -{B}* {C}"));
@@ -149,17 +49,14 @@ fn exclude_flag_keeps_its_own_wildcard() {
     assert_eq!(r.groups.len(), 2);
     let ex = r.exclude.expect("negative query");
     assert!(matches!(&ex.groups[..], [GroupSpec::Wildcard { pattern, .. }] if pattern == &format!("{B}*")));
-    let by_query = SearchOptions {
-        query: format!("{A} {C}"),
-        exclude: Some(seforim_engine::ExcludeOptions { query: format!("{B}*"), same_section: true, ..Default::default() }),
-        ..Default::default()
-    };
-    let by_terms = SearchOptions {
+    let r = SearchOptions {
         terms: ftslib_syntax::terms(&format!("{A} -{B}* {C}")),
         exclude: Some(seforim_engine::ExcludeOptions { same_section: true, ..Default::default() }),
         ..Default::default()
-    };
-    assert_eq!(lowered(&by_query, false), lowered(&by_terms, false));
+    }
+    .to_request(false)
+    .unwrap();
+    assert!(r.exclude.unwrap().same_section);
 }
 
 /// Phrase ids: the words with one id are a quoted phrase (= `"..."`).
@@ -171,19 +68,18 @@ fn phrase_ids_are_quoted_phrases() {
     terms[2].options.phrase = Some(3);
     terms[3].options.phrase = Some(3);
     let by_terms = SearchOptions { terms, ..Default::default() };
-    let by_query = SearchOptions { query: format!("\"{A} {B}\" \"{C} {D}\""), ..Default::default() };
-    assert_eq!(lowered(&by_query, false), lowered(&by_terms, false));
+    let by_syntax = SearchOptions { terms: ftslib_syntax::terms(&format!("\"{A} {B}\" \"{C} {D}\"")), ..Default::default() };
+    assert_eq!(format!("{:?}", by_syntax.to_request(false).unwrap()), format!("{:?}", by_terms.to_request(false).unwrap()));
     let r = by_terms.to_request(false).unwrap();
     assert_eq!(r.required_phrases.len(), 2);
 }
 
-/// A word's regex = the user regex word of the query path.
+/// A word's regex: one regex walk per word.
 #[test]
 fn regex_per_word() {
-    let by_query = SearchOptions { query: "/ab.c d+/".into(), user_regex: true, ..Default::default() };
     let by_terms = SearchOptions { terms: ftslib_syntax::terms("/ab.c d+/"), ..Default::default() };
-    let (q, t) = (by_query.to_request(false).unwrap(), by_terms.to_request(false).unwrap());
-    assert_eq!(format!("{:?}", q.groups), format!("{:?}", t.groups));
+    let t = by_terms.to_request(false).unwrap();
+    assert!(t.groups.iter().all(|g| matches!(g, GroupSpec::Regex { .. })));
     assert_eq!(t.groups.len(), 2);
     // a regex word next to plain words, and an invalid / several-word regex refused
     let mut terms = vec![WordSpec::new(A), WordSpec::new("x")];
@@ -211,7 +107,7 @@ fn terms_json() {
 }
 
 /// A word's fuzzy distance reaches its marked alternatives only, never the
-/// unmarked ones (on both paths).
+/// unmarked ones.
 #[test]
 fn fuzzy_distance_skips_unmarked_alternatives() {
     fn unmarked_fuzzy(g: &GroupSpec, inside: bool) -> bool {
@@ -229,9 +125,8 @@ fn fuzzy_distance_skips_unmarked_alternatives() {
         unmarked_alternatives: vec![C.into(), WordSpec::new(D).into()],
         ..Default::default()
     };
-    let by_query = SearchOptions { query: A.into(), words: [(0, w.clone())].into(), ..Default::default() };
     let by_terms = SearchOptions { terms: vec![WordSpec { text: A.into(), options: w }], ..Default::default() };
-    for o in [&by_query, &by_terms] {
+    for o in [&by_terms] {
         let r = o.to_request(false).unwrap();
         assert!(!unmarked_fuzzy(&r.groups[0], false), "{:?}", r.groups[0]);
         let GroupSpec::Any { alternatives } = &r.groups[0] else { panic!() };

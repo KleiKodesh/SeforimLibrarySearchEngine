@@ -476,7 +476,7 @@ fn negative_word_has_its_own_options() {
     let o = SearchOptions {
         exclude: Some(ExcludeOptions {
             phrase_alternatives: vec![PhraseOptions {
-                query: "\u{05E8}\u{05D1}\u{05D9} \u{05DE}\u{05E9}\u{05D4} \u{05D1}\u{05DF} \u{05DE}\u{05D9}\u{05D9}\u{05DE}\u{05D5}\u{05DF}".into(),
+                terms: "\u{05E8}\u{05D1}\u{05D9} \u{05DE}\u{05E9}\u{05D4} \u{05D1}\u{05DF} \u{05DE}\u{05D9}\u{05D9}\u{05DE}\u{05D5}\u{05DF}".split(' ').map(seforim_engine::WordSpec::new).collect(),
                 ..Default::default()
             }],
             ..Default::default()

@@ -32,7 +32,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (engine-ffi `SE_ABI_VERSION`;
 /// `tools/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 47;
+const int seforimAbiVersion = 48;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -91,8 +91,6 @@ final class SeforimNative {
             int Function(Pointer<Uint8>, int)>('se_index_exists'),
         indexInfo = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>),
             Pointer<Utf8> Function(Pointer<Void>)>('se_index_info'),
-        userRegexKind = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Uint8>, Size),
-            Pointer<Utf8> Function(Pointer<Uint8>, int)>('se_user_regex_kind'),
         reducePairedReadings = lib.lookupFunction<Pointer<Uint8> Function(Pointer<Uint8>, Size, Pointer<Size>),
             Pointer<Uint8> Function(Pointer<Uint8>, int, Pointer<Size>)>('se_reduce_paired_readings'),
         bytesFree = lib.lookupFunction<Void Function(Pointer<Uint8>, Size), void Function(Pointer<Uint8>, int)>(
@@ -332,7 +330,6 @@ final class SeforimNative {
   final Pointer<Utf8> Function(Pointer<Void>) indexInfo;
   final Pointer<Uint8> Function(Pointer<Uint8>, int, Pointer<Size>) reducePairedReadings;
   final void Function(Pointer<Uint8>, int) bytesFree;
-  final Pointer<Utf8> Function(Pointer<Uint8>, int) userRegexKind;
   final int Function(Pointer<Void>) indexBuildFmSidecar;
   final int Function(Pointer<Void>) indexHasFmSidecar;
   final int Function(Pointer<Void>, int) indexSetFmAutoRepair;

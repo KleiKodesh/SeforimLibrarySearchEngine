@@ -764,25 +764,27 @@ way: every query, collector and statistic sees one index with more segments.
     only a pattern with no required letter (`*`, `?`, every letter
     optional), which would match every term. Named difference from FtsLib
     (see "Differences from FtsLib").
-- **Query parser.** FtsLib's operators over Otzaria's word rule
-  (`query_parser.rs`; FtsLib's `QueryParser` is the same): a paired
-  reading `(X) [Y]` keeps Y (Otzaria's `keep_second_of_paired_readings`);
-  separators split words, `a | b` is one OR slot, `*` `?` wildcard,
-  `word~N` fuzzy (N clamped to 2), `%word` / `word%` FtsLib's grammar
-  tables. The words of a typed word are cut by the text's rule (`*` and `?`
-  count as word chars), so a query word is normalized exactly as the index
-  term. A literal of 128 bytes or more is `QueryTerm::Unindexed`: no term,
-  one position (see the proximity item). One addition: on an index that
-  keeps marks, a plain word keeps its typed nikud / te'amim (vocalized
-  search). It only tokenizes and numbers the words; the engine groups them
-  and applies the options.
+- **Words + flags, no query syntax (appendix H).** The library reads no
+  query syntax: each app parses its own (`*`, `?`, `~N`, `%`, `-`, `|`,
+  `"..."`, `>N`, `/regex/`) into words with flags. What stays in the
+  library is text normalisation (`query_terms.rs` `word_terms`): the word
+  rule cuts a word into sub-words exactly as the index tokenizer (maqaf,
+  punctuation; `*` / `?` count as word chars in a wildcard), quotes and
+  marks fold as in the index, and a literal of 128 bytes or more is
+  `QueryTerm::Unindexed` (no term, one position, see the proximity item).
+  On an index that keeps marks a plain word keeps its typed nikud /
+  te'amim (vocalized search). The paired-reading reduction `(X) [Y]` -> Y
+  is a host text helper (`se_reduce_paired_readings`). FtsLib's syntax
+  parser lives in the test-only crate `test-support/ftslib-syntax`
+  (`tokenize_query`, `quoted_phrases`, `terms(q)`), and in the C# demo's
+  `Host/FtsQuerySyntax.cs`.
 - **User regex queries `/.../`** (`user_regex.rs`, Otzaria's
   `user_regex.rs` `parse` / `fold_pattern` / `prepare_term_part` and its
-  `term_automaton`; opt-in: `user_regex` in `SearchOptions`, Dart
-  `userRegex`, off by default so FtsLib mode is unchanged;
-  `user_regex_kind` / C ABI `se_user_regex_kind` / Dart
-  `SeforimIndex.userRegexKind` tell a host what a query is, as Otzaria's
-  `parse_user_regex`; not in C# (the C# package supports only what KitveiHakodesh's UI uses, so it has none)):
+  `term_automaton`; the app decides a regex and its kind (ABI 48: the
+  `user_regex` option and `se_user_regex_kind` are gone) and sends one
+  `regex` word per word, or `line_regex` for the line kind (Otzaria's
+  `parse_user_regex` is available to it as the text helper
+  `user_regex_plan`); not in C# (the C# package supports only what KitveiHakodesh's UI uses, so it has none)):
   - Detected when the trimmed query is longer than 2 chars, starts and ends
     with `/` and has no slash next to a space between the outer slashes
     (`/a/ /b/` is two words). The whole query is the regex, on its own:
@@ -810,7 +812,7 @@ way: every query, collector and statistic sees one index with more segments.
     in any order; distance and order only from the search's distance options
     (`max_word_distance`, `require_ordered`, `proximity`; with positions
     from the postings, without them checked on the text by the locator).
-    `user_regex_kind` returns `"words"` for it (ABI 46; was `"sequence"`).
+    (ABI 46; was `"sequence"`.)
   - Named difference from Otzaria: its `Sequence` kind (several words = one
     adjacent phrase in typed order) is gone; several regex words are AND-ed
     and only the distance options place them (`USAGE-CAPABILITIES-API.md` appendix E). Otzaria's book-view
@@ -833,8 +835,8 @@ way: every query, collector and statistic sees one index with more segments.
     naming the line regex. It runs in one book's text, the book view: Otzaria's
     `prepareUserRegexMatcher` / `find_matches` (`hebrew-fts/src/otzaria/api.rs`
     `UserRegexMatcher`, C ABI `se_matcher_open` kind `user_regex`), ported as Otzaria does
-    it (`hebrew-fts/src/line_regex.rs`: `LinePlan`, `LineView`). Kind `"line"` from
-    `user_regex_kind`, so a host can tell the user before searching. Why: Otzaria's library
+    it (`hebrew-fts/src/line_regex.rs`: `LinePlan`, `LineView`). The app tells the
+    user before searching. Why: Otzaria's library
     path counted unverified candidates in its totals and its full scan returned nothing; no
     host but our Dart demo fed it (KitveiHakodesh and C# never use it), so the candidate /
     full-scan feed (`seforim-engine/src/line_search.rs`, `se_search_line_*`) was removed.
@@ -1372,11 +1374,11 @@ way: every query, collector and statistic sees one index with more segments.
     DB logic in the engine, and no second locate).
   - It keeps the term table.
 - **Search API: one `SearchOptions` object** (Rust `LineIndex::search_options`,
-  C ABI `se_search` with a JSON that has `"terms"` or `"query"`, C# `SeforimIndex.Search(SearchOptions)`,
+  C ABI `se_search` with a JSON that has `"terms"`, C# `SeforimIndex.Search(SearchOptions)`,
   Dart `SeforimIndex.search(SearchOptions)`; same field names in each
   language's casing). Callers never build walks or slot kinds: the engine
-  parses the query and builds one walk per word with all its options.
-  - `terms` (appendix H, ABI 47): the request = words + flags, no syntax.
+  builds one walk per word with all its options; the query syntax is the app's.
+  - `terms` (appendix H, ABI 47; the only form since ABI 48): the request = words + flags, no syntax.
     Each entry `{"text": "...", <word flags>}` is one typed word (its place
     is what proximity gaps count by); its flags are the `WordOptions` below
     plus the word's kind and role: `wildcard` (a `*` / `?` pattern),
@@ -1389,31 +1391,31 @@ way: every query, collector and statistic sees one index with more segments.
     word sets it the words keep their typed order and a pair without it has
     no word limit, `ProximitySpec::NO_LIMIT`; not with `proximity`).
     `alternatives` / `unmarked_alternatives` / `lexical_forms` /
-    `unmarked_lexical_forms` take strings (plain words) or word objects (this
+    `unmarked_lexical_forms` take strings (plain words: no syntax read, the
+    word rule may cut them into sub-words) or word objects (this
     word's options + their own overrides; kind flags never inherited).
     Search-level `line_regex` = the line kind of the user regex (rejected in
-    library search). `terms` and `query` are never both set (an error). Both
-    paths go through ONE lowering (`options.rs` `lower_words`); test queries
+    library search). One lowering (`options.rs` `lower_words`); test queries
     keep FtsLib syntax through the test-only crate `test-support/ftslib-syntax`
-    (`terms(q)`: edge stars stay FtsLib wildcards, the form for hosts with FtsLib syntax and KitveiHakodesh parity; `terms_with_flags(q)`: Otzaria-style, edge stars as `advanced_prefixes` / `advanced_suffixes` / `part_of_word`), and `tests/terms_equivalence.rs` checks every parity query
-    lowers alike on both paths.
+    (`terms(q)`: edge stars stay FtsLib wildcards, the form for hosts with FtsLib syntax and KitveiHakodesh parity; `terms_with_flags(q)`: Otzaria-style, edge stars as `advanced_prefixes` / `advanced_suffixes` / `part_of_word`);
+    `tests/terms_flags.rs` checks the flags' semantics.
     Hosts (appendix H step 3): C# `new SearchOptions(IEnumerable<WordSpec>)` (`WordSpec` = `Text` +
     `Options`; `WordOptions` gained `Wildcard`, `FtsLibGrammarPrefixes` / `Suffixes`, `Exclude`,
     `Phrase`, `GapToNext`, `AlternativeWords`; no `regex`: the C# package has no user regex), Dart
-    `SearchOptions('', terms: [WordSpec(...)], lineRegex: ...)` (`WordSpec` with every flag,
+    `SearchOptions(terms: [WordSpec(...)], lineRegex: ...)` (`WordSpec` with every flag,
     `alternatives` as `WordSpec` or `String`; `LexicalDictionary.expand` fills the positive terms).
     Each demo parses its own syntax: the C# demo's `Host/FtsQuerySyntax.cs` (a port of `terms(q)`:
     `-`, `"..."`, `|`, `%`, `~N`, `*`, `?`, `>N`, FtsLib's `^`; used by `TantivySeforimIndex`; the
-    selftest "query syntax" checks hits + matched terms equal the query string's on every parity
-    query); the Dart demo's `otzaria_query.dart` builds terms directly (phrase ids, regex words /
+    selftest "query syntax": every parity query searches, `-word` / `>N` equal their flags); the Dart demo's `otzaria_query.dart` builds terms directly (phrase ids, regex words /
     line regex, negative words, alternatives; Otzaria's edge-star mapping `otzariaWord`).
-  - `query` (TRANSITIONAL, leaves the API in appendix H step 5): FtsLib
-    syntax (`*` `?` `%` `~N` `|` stay in the string).
-    Quoted phrases (issue #2 H57, Otzaria's `smartSearchQuotedPhrases`
-    rule, `hebrew_fts::quoted_phrases`): `"`, gershayim and the typographic
-    double quotes open / close a phrase, unless the quote stands between two
-    Hebrew letters (marks skipped: an acronym's gershayim, which quotes
-    nothing). A phrase's words are literal: their operators, options and
+    Removed in ABI 48 (appendix H step 5): `query`, `user_regex`, `words`,
+    `exclude.query` / `exclude.words`, `phrase_alternatives[].query` (now
+    `terms`), C# `SearchOptions(string)` / `ExcludeOptions(string)` / `Query`,
+    Dart `SearchOptions(query)` / `userRegex` / `words` / `SeforimIndex.userRegexKind`.
+  - Quoted phrases (issue #2 H57): the words with one `phrase` id (the app
+    reads its own quote rule, e.g. Otzaria's `smartSearchQuotedPhrases`:
+    `"`, gershayim and the typographic double quotes, unless the quote stands
+    between two Hebrew letters). A phrase's words are literal: their operators, options and
     alternatives are dropped, only the quote / nikud / te'amim rules stay.
     One phrase holding every word is Otzaria's literal phrase search: its
     words adjacent and in order (the distance, order, partial-matching and
@@ -1428,8 +1430,8 @@ way: every query, collector and statistic sees one index with more segments.
     between neighbours, in order (Otzaria's lexical fuzzy phrase, slop 1;
     `SearchRequest::required_phrase_gaps`, per pair; a whole quoted query
     is per line then). A fuzzy suffix before a closing quote is still the
-    word's suffix (`"a~1 b~1" c~1`), in both parsers: outside lexical fuzzy
-    mode (and in FtsLib) the phrase words stay literal, with no stray digit.
+    word's suffix (`"a~1 b~1" c~1`) in the FtsLib-syntax parsers: outside
+    lexical fuzzy mode (and in FtsLib) the phrase words stay literal.
   - Word options, for every word: `grammar_prefixes`, `grammar_suffixes`,
     `aramaic_prefixes`, `aramaic_suffixes`, `ktiv_male_haser`,
     `part_of_word`, `advanced_prefixes`, `advanced_suffixes`,
@@ -1441,14 +1443,9 @@ way: every query, collector and statistic sees one index with more segments.
     `ignore_quotes` (as FtsLib's parser), and `ktiv_male_haser` for a
     star-only wildcard core or a `%` word (their spelling variants ORed
     in, as FtsLib's ketiv, by the word's `ktiv_rules`).
-  - `words`: per-word overrides by word index. **Word index rule:** the
-    place, from 0, of the word as the user typed it: the query cut on
-    space / tab / CR / LF and `|` (`|` is never a word, spaced or not; a
-    word the engine drops, e.g. `,`, keeps its place). When
-    the word rule splits a typed word (maqaf, punctuation:
-    two words joined by a maqaf), its override and
-    alternatives go to every part, so indexes never shift. The same fields, each optional
-    (null = inherit), plus `alternatives` (extra words ORed into that
+  - A word's own flags (on its `terms` entry): the same fields, each optional
+    (null = inherit); when the word rule splits a word (maqaf, punctuation)
+    its flags and alternatives go to every part. Plus `alternatives` (extra words ORed into that
     word's slot, searched with its options; if the word itself cannot
     search, e.g. `,`, its alternatives stand in for it). This is Otzaria's
     `wordOptions` / `alternativeWords`. `unmarked_alternatives` (C#
@@ -1471,7 +1468,7 @@ way: every query, collector and statistic sees one index with more segments.
     word's own expansion cap instead of the request's.
     `fuzzy_distance` on a word (C# `FuzzyDistance`, Dart `fuzzyDistance`; 0 to
     2) makes the word and its alternatives fuzzy words at that distance
-    (`GroupSpec::Fuzzy`); 0 has no query syntax (`~N` starts at 1) and is
+    (`GroupSpec::Fuzzy`); 0 means no fuzzy expansion and is
     Otzaria's distance-0 fuzzy word (the word itself, quotes zero-width, or its
     quote-free form's spellings: a word with a quote ORs that form's word walk,
     `GroupSpec::Any`), the hybrid session's smart-search lexical side. A
@@ -1484,18 +1481,17 @@ way: every query, collector and statistic sees one index with more segments.
     a repeated identical slot counted once; any mode but `all` applies no
     distance, order or proximity, even when it needs every word; wins over
     `min_groups`), `context_words`, `proximity` (per TYPED word, see the
-    proximity item), `exclude` (`{query, words, phrase_alternatives,
-    max_word_distance, require_ordered, proximity}`; options are per
-    word: a negative word is a word like any other, the global options
-    are its default and `exclude.words` its own overrides and
-    alternatives, same typed-word index rule as `words`; no separate
-    global set for the negative query),
-    `books`, `phrase_alternatives` (`[{query, ignore_quotes}]`), `order`
+    proximity item), `exclude` (`{phrase_alternatives, max_word_distance,
+    require_ordered, proximity, same_section}`: the negative query's rules;
+    its words are the `terms` with `exclude`, each a word like any other,
+    the global options its default; no separate global set for the
+    negative query),
+    `books`, `phrase_alternatives` (`[{terms, ignore_quotes}]`), `order`
     (`"catalog"` default, `"relevance"`, `"generation"`) and
     `book_generations` (`[[book_id, generation_order], ...]`) and
     `base_books` (`[book_id, ...]`, relevance only), see the result order item.
-  - JSON: `{"query":"משה תורה","grammar_prefixes":true,
-    "words":{"1":{"grammar_prefixes":false,"alternatives":["אורייתא"]}}}`.
+  - JSON: `{"terms":[{"text":"<w1>"},{"text":"<w2>","grammar_prefixes":false,
+    "alternatives":["<w3>"]}],"grammar_prefixes":true}`.
   - The low-level `SearchRequest` (slots built by the caller) stays, for
     tests and special hosts; `SearchOptions` lowers to it.
 - **Query groups** (the low-level slots): word (with options), wildcard,
@@ -1952,7 +1948,7 @@ way: every query, collector and statistic sees one index with more segments.
   8-byte little-endian length, then rmp-serde MessagePack with the same map keys
   (free with `se_msgpack_free`), and every JSON request (search options /
   request, index options, documents, keys, notes, helper requests) is read as
-  MessagePack (map keys of `words` as integers). Values go straight between the
+  MessagePack. Values go straight between the
   Rust types and MessagePack: no JSON text is built or parsed on that path.
   Plain-text results (`se_version`, `se_last_error`,
   `se_index_fm_sidecar_problem`) stay strings. C#: `NativeAbi.UseMessagePack()`
@@ -2173,8 +2169,9 @@ stay available):
     index stays a hit (the index decided it) and is counted when its text is
     read. Index without positions: Core's path unchanged.
 - **FtsLib's names in the demo's host layer:** `FtsDocumentPlacement`,
-  `SearchResult`, `SnippetDescriptor` (the query string goes to the engine
-  as `SearchOptions`; FtsLib's `QueryParser` is ported in hebrew-fts), and
+  `SearchResult`, `SnippetDescriptor` (the query string is parsed by the
+  demo's `Host/FtsQuerySyntax.cs`, FtsLib's `QueryParser` rules, and goes to the engine
+  as `SearchOptions.Terms`), and
   `TantivySeforimIndex` (`Search`, `LocateSnippetWindow`, resumable
   `BuildLines`, `GetResumeState`). Batches go to the engine as lines
   (`LocateLines`: each result's hit index and line id), so a positions index

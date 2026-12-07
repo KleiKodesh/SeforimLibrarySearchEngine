@@ -5,6 +5,8 @@ import 'package:seforim_search/seforim_search.dart';
 import 'package:seforim_search/src/native.dart' show SeBuffer;
 import 'package:test/test.dart';
 
+import 'support/fts_terms.dart';
+
 /// Finds the native library: SEFORIM_SEARCH_NATIVE, else ../../target/release.
 String? _nativePath() {
   final env = Platform.environment['SEFORIM_SEARCH_NATIVE'];
@@ -235,17 +237,17 @@ void main() {
   test('cancel token stops the session and later searches', () {
     const bereshit = '\u05D1\u05E8\u05D0\u05E9\u05D9\u05EA';
     final token = SearchCancelToken();
-    final s = index.search(SearchOptions(bereshit), cancel: token);
+    final s = index.search(SearchOptions(terms: ftsTerms(bereshit)), cancel: token);
     expect(s.hitCount, 1);
     expect(s.locateBatch([text2]).single, isNotNull);
     token.cancel();
     expect(() => s.locateBatch([text2]), throwsA(isA<SearchCancelledException>()));
     expect(() => s.countBatch([text2]), throwsA(isA<SearchCancelledException>()));
     s.close();
-    expect(() => index.search(SearchOptions(bereshit), cancel: token), throwsA(isA<SearchCancelledException>()));
+    expect(() => index.search(SearchOptions(terms: ftsTerms(bereshit)), cancel: token), throwsA(isA<SearchCancelledException>()));
     // another token from its address
     final other = SearchCancelToken();
-    final s2 = index.search(SearchOptions(bereshit), cancel: other);
+    final s2 = index.search(SearchOptions(terms: ftsTerms(bereshit)), cancel: other);
     SearchCancelToken.cancelAt(other.address);
     expect(() => s2.locateBatch([text2]), throwsA(isA<SearchCancelledException>()));
     s2.close();
@@ -265,19 +267,19 @@ void main() {
 
   test('SearchOptions: query string, global options, per-word overrides', () {
     // global grammar prefixes reach והתורה
-    var s = index.search(SearchOptions('תורה', grammarPrefixes: true));
+    var s = index.search(SearchOptions(terms: ftsTerms('תורה'), grammarPrefixes: true));
     expect(s.hitCount, 1);
     expect(s.locate(text), isNotNull);
     s.close();
     // word 0 overrides the global option
-    s = index.search(SearchOptions('תורה', grammarPrefixes: true, words: {0: WordOptions(grammarPrefixes: false)}));
+    s = index.search(SearchOptions(terms: ftsTerms('תורה', words: {0: WordOptions(grammarPrefixes: false)}), grammarPrefixes: true));
     expect(s.hitCount, 0);
     s.close();
     // FtsLib syntax in the string; a per-word alternative joins the slot
-    s = index.search(SearchOptions('ברא* ספר', words: {1: WordOptions(alternatives: ['הארץ'])}));
+    s = index.search(SearchOptions(terms: ftsTerms('ברא* ספר', words: {1: WordOptions(alternatives: ['הארץ'])})));
     expect(s.hits(0, 10).map((h) => h.lineId), [8]);
     s.close();
-    s = index.search(SearchOptions('בראשית הארץ', maxWordDistance: 1));
+    s = index.search(SearchOptions(terms: ftsTerms('בראשית הארץ'), maxWordDistance: 1));
     expect(s.locateBatch([text2]).single, isNull);
     s.close();
   });
@@ -293,23 +295,23 @@ void main() {
     }
 
     // the global options are the negative word's default...
-    expect(hits(SearchOptions(nitna, exclude: ExcludeOptions(torah))), 1);
-    expect(hits(SearchOptions(nitna, grammarPrefixes: true, exclude: ExcludeOptions(torah))), 0);
+    expect(hits(SearchOptions(terms: [...ftsTerms(nitna), ...ftsNegative(torah)])), 1);
+    expect(hits(SearchOptions(terms: [...ftsTerms(nitna), ...ftsNegative(torah)], grammarPrefixes: true)), 0);
     // ...and its own override wins, either way
-    expect(hits(SearchOptions(nitna, exclude: ExcludeOptions(torah, words: {0: WordOptions(grammarPrefixes: true)}))), 0);
+    expect(hits(SearchOptions(terms: [...ftsTerms(nitna), ...ftsNegative(torah, words: {0: WordOptions(grammarPrefixes: true)})])), 0);
     expect(
-        hits(SearchOptions(nitna,
-            grammarPrefixes: true, exclude: ExcludeOptions(torah, words: {0: WordOptions(grammarPrefixes: false)}))),
+        hits(SearchOptions(
+            grammarPrefixes: true, terms: [...ftsTerms(nitna), ...ftsNegative(torah, words: {0: WordOptions(grammarPrefixes: false)})])),
         1);
     // its alternatives join its slot
     expect(
-        hits(SearchOptions(nitna,
-            exclude: ExcludeOptions('ספר', words: {0: WordOptions(alternatives: ['למשה'])}))),
+        hits(SearchOptions(
+            terms: [...ftsTerms(nitna), ...ftsNegative('ספר', words: {0: WordOptions(alternatives: ['למשה'])})])),
         0);
     // a phrase alternative of the negative query (positions: in the query)
     expect(
-        hits(SearchOptions(nitna,
-            exclude: ExcludeOptions('', phraseAlternatives: [const PhraseOptions('$nitna למשה')]))),
+        hits(SearchOptions(terms: ftsTerms(nitna),
+            exclude: ExcludeOptions(phraseAlternatives: [PhraseOptions([WordSpec(nitna), WordSpec('למשה')])]))),
         0);
   });
 
@@ -351,29 +353,29 @@ void main() {
       return r;
     }
 
-    expect(ids(SearchOptions(q, grammarPrefixes: true)), [8, 7]);
+    expect(ids(SearchOptions(terms: ftsTerms(q), grammarPrefixes: true)), [8, 7]);
     // resume after a position: the rest of the catalog-order run
-    expect(ids(SearchOptions(q, grammarPrefixes: true, afterPosition: 0)), [7]);
-    expect(ids(SearchOptions(q, grammarPrefixes: true, afterPosition: 1)), <int>[]);
+    expect(ids(SearchOptions(terms: ftsTerms(q), grammarPrefixes: true, afterPosition: 0)), [7]);
+    expect(ids(SearchOptions(terms: ftsTerms(q), grammarPrefixes: true, afterPosition: 1)), <int>[]);
     // issue #12: the resume carries the first page's order stamp; a stale one throws
-    final first = index.search(SearchOptions(q, grammarPrefixes: true));
+    final first = index.search(SearchOptions(terms: ftsTerms(q), grammarPrefixes: true));
     final stamp = first.info().orderStamp;
     first.close();
     expect(stamp.length, 16);
-    expect(ids(SearchOptions(q, grammarPrefixes: true, afterPosition: 0, resumeStamp: stamp)), [7]);
-    expect(() => index.search(SearchOptions(q, grammarPrefixes: true, afterPosition: 0, resumeStamp: 'stale')),
+    expect(ids(SearchOptions(terms: ftsTerms(q), grammarPrefixes: true, afterPosition: 0, resumeStamp: stamp)), [7]);
+    expect(() => index.search(SearchOptions(terms: ftsTerms(q), grammarPrefixes: true, afterPosition: 0, resumeStamp: 'stale')),
         throwsA(isA<StaleResumeException>()));
-    expect(ids(SearchOptions(q, grammarPrefixes: true, order: ResultsOrder.relevance)), [7, 8]);
+    expect(ids(SearchOptions(terms: ftsTerms(q), grammarPrefixes: true, order: ResultsOrder.relevance)), [7, 8]);
     expect(
-        ids(SearchOptions(q,
+        ids(SearchOptions(terms: ftsTerms(q),
             grammarPrefixes: true, order: ResultsOrder.generation, bookGenerations: {1: 0, 2: 1})),
         [7, 8]);
-    final json = SearchOptions(q, order: ResultsOrder.generation, bookGenerations: {2: 3}).toJson();
+    final json = SearchOptions(terms: ftsTerms(q), order: ResultsOrder.generation, bookGenerations: {2: 3}).toJson();
     expect(json['order'], 'generation');
     expect(json['book_generations'], [
       [2, 3]
     ]);
-    expect(SearchOptions(q).toJson().containsKey('order'), isFalse);
+    expect(SearchOptions(terms: ftsTerms(q)).toJson().containsKey('order'), isFalse);
   });
 
   test('relevance of a phrase without positions: catalog order + notice', () {
@@ -384,12 +386,12 @@ void main() {
     w.add(const LineDocument(lineId: 2, position: 0, bookId: 1, text: 'alpha gamma beta'));
     w.commit();
     w.close();
-    final s = flat.search(SearchOptions('alpha beta',
+    final s = flat.search(SearchOptions(terms: ftsTerms('alpha beta'),
         proximity: const Proximity.ordered([0]), order: ResultsOrder.relevance));
     expect(s.allHits().map((h) => h.lineId).toList(), [2, 1]);
     expect(s.info().notices, [SearchInfo.relevanceNeedsPositions]);
     s.close();
-    final c = flat.search(SearchOptions('alpha beta', proximity: const Proximity.ordered([0])));
+    final c = flat.search(SearchOptions(terms: ftsTerms('alpha beta'), proximity: const Proximity.ordered([0])));
     expect(c.info().notices, isEmpty);
     c.close();
     flat.close();
@@ -410,7 +412,7 @@ void main() {
       feed(w);
       w.commit();
       w.close();
-      final s = idx.search(SearchOptions(beta));
+      final s = idx.search(SearchOptions(terms: ftsTerms(beta)));
       final r = s.allHits().map((h) => h.lineId).toList();
       s.close();
       idx.close();
@@ -446,14 +448,12 @@ void main() {
     w.commit();
     w.close();
     // several words: each its own word walk, AND-ed, in either order
-    expect(SeforimIndex.userRegexKind('/$gamma $alpha/'), 'words');
-    final words = idx.search(SearchOptions('/$gamma $alpha/', userRegex: true));
+    final words = idx.search(SearchOptions(terms: [WordSpec(gamma, regex: gamma), WordSpec(alpha, regex: alpha)]));
     expect(words.hits(0, 10).map((h) => h.lineId).toList(), [10, 11]);
     words.close();
     // the line kind is not a library search: it runs in one book's text
     for (final q in ['/$alpha .* $gamma/', r'/\w[ ]c/', '/^$alpha/']) {
-      expect(SeforimIndex.userRegexKind(q), 'line');
-      expect(() => idx.search(SearchOptions(q, userRegex: true)),
+      expect(() => idx.search(SearchOptions(lineRegex: q)),
           throwsA(isA<SeforimEngineException>().having((e) => e.toString(), 'message', contains('line regex'))));
     }
     idx.close();
@@ -467,11 +467,11 @@ void main() {
     w.add(const LineDocument(lineId: 2, position: 1, bookId: 1, text: 'gamma alphabet'));
     w.mergeAndClose();
     idx.fmAutoRepair = false;
-    idx.search(SearchOptions('*lph*')).close();
+    idx.search(SearchOptions(terms: ftsTerms('*lph*'))).close();
     expect(idx.fmSidecarRebuilding, isFalse);
     expect(idx.hasFmSidecar, isFalse);
     idx.fmAutoRepair = true;
-    final s = idx.search(SearchOptions('*lph*'));
+    final s = idx.search(SearchOptions(terms: ftsTerms('*lph*')));
     expect(s.hitCount, 2);
     s.close();
     final until = DateTime.now().add(const Duration(seconds: 30));
@@ -494,7 +494,7 @@ void main() {
     w.commit('x');
     w.close();
     List<PlacedHit> all() {
-      final s = idx.search(SearchOptions('alpha'));
+      final s = idx.search(SearchOptions(terms: ftsTerms('alpha')));
       final h = s.hits(0, s.hitCount);
       s.close();
       return h;

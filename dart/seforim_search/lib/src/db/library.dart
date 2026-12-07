@@ -541,16 +541,15 @@ final class SeforimLibrary {
   Future<List<BookMatch>> findInBook(int bookId, List<String> words,
       {bool phrase = false, bool ignoreQuotes = false, bool matchMarks = false, SearchCancelToken? cancel}) async {
     if (words.isEmpty) return const [];
-    // the words are literal: query syntax characters go (a quote between
-    // letters becomes the gershayim the sanitizer folds back)
-    final plain = [
-      for (final w in words)
-        w.replaceAll(RegExp(r'[*?~%{}/|()]'), ' ').replaceAll('"', '״').trim()
-    ].where((w) => w.isNotEmpty).toList();
+    // the words are literal words (no syntax): a phrase = one phrase id,
+    // otherwise one slot of alternatives
+    final plain = [for (final w in words) w.trim()].where((w) => w.isNotEmpty).toList();
     if (plain.isEmpty) return const [];
-    final query = phrase ? '"${plain.join(' ')}"' : plain.join(' | ');
+    final terms = phrase
+        ? [for (final w in plain) WordSpec(w, phrase: 0)]
+        : [WordSpec(plain.first, alternatives: [for (final w in plain.skip(1)) w])];
     final ids = <int>[];
-    await for (final b in worker.searchStream(SearchOptions(query, books: [bookId]), cancel: cancel)) {
+    await for (final b in worker.searchStream(SearchOptions(terms: terms, books: [bookId]), cancel: cancel)) {
       ids.addAll(b.hits.map((h) => h.lineId));
     }
     final texts = await _texts(ids);

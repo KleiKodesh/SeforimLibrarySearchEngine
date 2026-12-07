@@ -1,9 +1,9 @@
-//! The query string syntax: FtsLib's `QueryParser` operators over Otzaria's
-//! word rule (FtsLib's parser follows the same rules).
+//! FtsLib's query syntax tokenizer (moved out of the library, appendix H
+//! step 5): the operators of a typed word (`%`, `~N`, `*` / `?`), the `|`
+//! pipes and Otzaria's quoted phrases. Test support only.
 //!
 //! Rules:
-//! - A paired reading `(X) [Y]` keeps only Y (Otzaria's
-//!   `keep_second_of_paired_readings`).
+//! - A paired reading `(X) [Y]` keeps only Y.
 //! - The query is cut into words as typed, on space / tab / CR / LF and `|`.
 //!   A bare `|` joins its neighbours into one OR slot: `a | b c` = {a, b}
 //!   AND c.
@@ -12,31 +12,15 @@
 //!   piece: `%` at the start / end = FtsLib's grammatical prefixes /
 //!   suffixes; a `~` / `~N` suffix = fuzzy, N clamped to
 //!   [`MAX_FUZZY_DISTANCE`] (FtsLib allowed 3).
-//! - The rest of a piece is cut into words by the text's word rule
-//!   ([`crate::word_rule`], `*` and `?` counting as word chars): other
-//!   transparent chars (`. [ ] ~ ^ $ \ +`, bidi controls) join and vanish,
-//!   quotes are kept as the index keeps them (`'`, `"`, a trailing geresh
-//!   kept, a trailing gershayim dropped), typographic quotes and
-//!   presentation forms fold, marks are stripped, every script is lowercased
-//!   and none splits from another.
-//! - `*` or `?` in a word = wildcard (overrides `~` and `%`).
-//! - A literal of any length is a word, one letter or a digit run included.
-//!   One whose term has [`MAX_TERM_BYTES`](crate::chars::MAX_TERM_BYTES)
-//!   bytes or more has no index term: it is [`QueryTerm::Unindexed`], a
-//!   word that keeps its one position (the text keeps the position of such a
-//!   word too).
-//!
-//! One addition, for vocalized search: with `keep_marks` (an index that keeps
-//! nikud / te'amim) a plain, wildcard or fuzzy word keeps its marks, so the walk can require or
-//! ignore them. FtsLib's index has no marks, so its path never sets it.
-//!
-//! The parser only tokenizes: grouping (`|`) and the per-word options are the
-//! engine's job ([`QueryToken::index`] numbers the words for per-word options).
+//! - The rest of a piece is cut into words by the library's word rule
+//!   ([`hebrew_fts::word_terms`]); `*` or `?` in a word = wildcard
+//!   (overrides `~` and `%`).
 
-use crate::chars::{is_indexable_len, is_quote, is_transparent, is_word_char};
-use crate::word_rule::{keep_second_of_paired_readings, next_token_boundaries, Normalizer};
+use hebrew_fts::chars::{is_quote, is_transparent, is_word_char};
+use hebrew_fts::word_rule::keep_second_of_paired_readings;
+use hebrew_fts::{word_terms, QueryTerm, WordKind};
 
-/// FtsLib allowed `~3`; tantivy's Levenshtein DFA stops at 2.
+/// FtsLib allowed `~3`; the engine's fuzzy distance stops at 2.
 pub const MAX_FUZZY_DISTANCE: u8 = 2;
 
 /// One whitespace token of the query.
@@ -49,22 +33,6 @@ pub enum QueryToken {
     /// share it. `term` is None when the token cannot search (no letters or
     /// digits).
     Word { index: usize, term: Option<QueryTerm> },
-}
-
-/// What one word token searches.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum QueryTerm {
-    /// A literal word (letters and digits, any length).
-    Word(String),
-    /// A literal whose term is too long to be indexed: it matches no term
-    /// but keeps its one position (the text keeps such a word's position).
-    Unindexed(String),
-    /// A `*` / `?` pattern.
-    Wildcard(String),
-    /// `word~N`.
-    Fuzzy { word: String, distance: u8 },
-    /// `%word` / `word%` / `%word%`.
-    Grammar { word: String, prefixes: bool, suffixes: bool },
 }
 
 /// Tokenizes `query`.
@@ -197,8 +165,9 @@ fn is_piece_char(c: char) -> bool {
     is_word_char(c) || is_quote(c) || is_transparent(c) || c == '?' || c == '%'
 }
 
-/// One piece: its operators, then its words by the word rule. Every word of
-/// the piece takes its operators. A piece with no word gives one None.
+/// One piece: its operators, then its words by the library's word rule.
+/// Every word of the piece takes its operators. A piece with no word gives
+/// one None.
 fn parse_piece(raw: &str, keep_marks: bool) -> Vec<Option<QueryTerm>> {
     let prefixes = raw.starts_with('%');
     let suffixes = raw.ends_with('%');
@@ -216,87 +185,26 @@ fn parse_piece(raw: &str, keep_marks: bool) -> Vec<Option<QueryTerm>> {
             text = &raw[..tilde];
         }
     }
-
-    piece_terms(text, fuzzy, prefixes || suffixes, prefixes, suffixes, true, keep_marks)
-}
-
-/// How one word given as flags ([`word_terms`]) searches: a plain literal, a
-/// `*` / `?` pattern, or FtsLib's grammar tables (`%`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WordKind {
-    Plain,
-    Wildcard,
-    Grammar { prefixes: bool, suffixes: bool },
-}
-
-/// The terms of ONE word given with its kind as a flag (no query syntax: no
-/// operator in `text` is read, no `|` or whitespace split). The word rule
-/// cuts it into sub-words exactly as [`tokenize_query`] cuts a typed word
-/// (maqaf, punctuation; a sub-word with no letter is skipped); a sub-word
-/// too long to be indexed is [`QueryTerm::Unindexed`]. `Wildcard`: a
-/// sub-word holding `*` / `?` is a wildcard, the others literals (as the
-/// syntax's `a-b*`). The paired-reading reduction is the host's text helper,
-/// not applied here. Empty when nothing can search.
-pub fn word_terms(text: &str, kind: WordKind, keep_marks: bool) -> Vec<Option<QueryTerm>> {
-    let wildcards = kind == WordKind::Wildcard;
-    let (grammar, prefixes, suffixes) = match kind {
-        WordKind::Grammar { prefixes, suffixes } => (true, prefixes, suffixes),
-        _ => (false, false, false),
-    };
-    let mut out = Vec::new();
-    for piece in text.split(|c: char| !is_piece_char(c)).filter(|t| !t.is_empty()) {
-        out.extend(piece_terms(piece, None, grammar, prefixes, suffixes, wildcards, keep_marks).into_iter().flatten().map(Some));
-    }
-    out
-}
-
-/// The words of one piece with its operators already read.
-fn piece_terms(
-    text: &str,
-    fuzzy: Option<u8>,
-    grammar: bool,
-    prefixes: bool,
-    suffixes: bool,
-    wildcards: bool,
-    keep_marks: bool,
-) -> Vec<Option<QueryTerm>> {
-    let plain = Normalizer { keep_marks: false, wildcards };
-    let marked = Normalizer { keep_marks: true, wildcards };
-    let mut out = Vec::new();
-    let mut pos = 0;
-    while let Some((s, e)) = next_token_boundaries(text, pos, wildcards) {
-        pos = e;
-        let word = &text[s..e];
-        let normalised = plain.normalize(word).text;
-        // A wildcard or fuzzy word keeps its typed marks on an index that
-        // keeps them (the engine keeps the required ones, or drops them all
-        // when nikud / te'amim matching is off).
-        let with_marks = || {
-            if keep_marks {
-                marked.normalize(word).text
-            } else {
-                normalised.clone()
-            }
-        };
-        if wildcards && normalised.contains(['*', '?']) {
-            out.push(Some(QueryTerm::Wildcard(with_marks())));
-        } else if let Some(distance) = fuzzy {
-            out.push(Some(QueryTerm::Fuzzy { word: with_marks(), distance }));
-        } else if grammar {
-            out.push(Some(QueryTerm::Grammar { word: normalised, prefixes, suffixes }));
-        } else {
-            let searched = if keep_marks { marked.normalize(word) } else { plain.normalize(word) };
-            out.push(Some(if is_indexable_len(searched.term_bytes) {
-                QueryTerm::Word(searched.text)
-            } else {
-                QueryTerm::Unindexed(searched.text)
-            }));
-        }
-    }
+    let grammar = prefixes || suffixes;
+    // a grammar word is searched mark-free
+    let out: Vec<Option<QueryTerm>> = word_terms(text, WordKind::Wildcard, keep_marks && !grammar)
+        .into_iter()
+        .flatten()
+        .map(|t| {
+            Some(match t {
+                QueryTerm::Word(word) | QueryTerm::Unindexed(word) if fuzzy.is_some() => {
+                    QueryTerm::Fuzzy { word, distance: fuzzy.unwrap_or(1) }
+                }
+                QueryTerm::Word(word) | QueryTerm::Unindexed(word) if grammar => QueryTerm::Grammar { word, prefixes, suffixes },
+                t => t,
+            })
+        })
+        .collect();
     if out.is_empty() {
-        out.push(None);
+        vec![None]
+    } else {
+        out
     }
-    out
 }
 
 #[cfg(test)]
@@ -350,6 +258,12 @@ mod tests {
                 Some(Word(TORAH.into())),
             ]
         );
+    }
+
+    #[test]
+    fn tilde_alone_is_one_tilde_zero_is_no_operator() {
+        assert!(matches!(&tokenize_query("alpxa~", false)[0], QueryToken::Word { term: Some(QueryTerm::Fuzzy { distance: 1, .. }), .. }));
+        assert!(!tokenize_query("alpxa~0", false).iter().any(|t| matches!(t, QueryToken::Word { term: Some(QueryTerm::Fuzzy { .. }), .. })));
     }
 
     #[test]
@@ -446,3 +360,4 @@ mod tests {
         assert_eq!(terms("\u{05D0}.\u{05D1}*"), [Some(QueryTerm::Wildcard("\u{05D0}\u{05D1}*".into()))]);
     }
 }
+

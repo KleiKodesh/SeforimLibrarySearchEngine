@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:seforim_search/seforim_search.dart';
 import 'package:test/test.dart';
 
+import 'support/fts_terms.dart';
+
 String? _nativePath() {
   final env = Platform.environment['SEFORIM_SEARCH_NATIVE'];
   if (env != null) return env;
@@ -45,7 +47,7 @@ void main() {
 
   List<PlacedHit> syncHits() {
     final index = SeforimIndex.open(tmp.path);
-    final s = index.search(SearchOptions(word));
+    final s = index.search(SearchOptions(terms: ftsTerms(word)));
     final hits = s.allHits().toList();
     s.close();
     index.close();
@@ -53,7 +55,7 @@ void main() {
   }
 
   test('stream yields the same hits as the sync API, in batches with a request id', () async {
-    final batches = await worker.searchStream(SearchOptions(word), pageSize: 7).toList();
+    final batches = await worker.searchStream(SearchOptions(terms: ftsTerms(word)), pageSize: 7).toList();
     expect(batches.length, 8);
     expect(batches.map((b) => b.requestId).toSet().length, 1);
     expect(batches.last.isLast, isTrue);
@@ -65,7 +67,7 @@ void main() {
 
   test('streamed search (issue #21): pulled until complete, same hits, exact counts', () async {
     final index = SeforimIndex.open(tmp.path);
-    final s = index.searchStreaming(SearchOptions(word));
+    final s = index.searchStreaming(SearchOptions(terms: ftsTerms(word)));
     while (!s.pull(s.hitCount + 1)) {}
     expect(s.isComplete, isTrue);
     expect([for (final h in s.allHits()) h.lineId], [for (final h in syncHits()) h.lineId]);
@@ -73,7 +75,7 @@ void main() {
     expect(s.counts().total, lines);
     s.close();
     index.close();
-    final a = await worker.searchStreaming(SearchOptions(word));
+    final a = await worker.searchStreaming(SearchOptions(terms: ftsTerms(word)));
     while (!await a.pull(a.hitCount + 1)) {}
     expect(a.isComplete, isTrue);
     expect(a.hitCount, lines);
@@ -82,7 +84,7 @@ void main() {
   });
 
   test('session API: paging, counts, locate on the worker', () async {
-    final s = await worker.search(SearchOptions(word));
+    final s = await worker.search(SearchOptions(terms: ftsTerms(word)));
     expect(s.hitCount, lines);
     expect((await s.hits(10, 5)).map((h) => h.position), [10, 11, 12, 13, 14]);
     expect(await s.countNeedsText, isFalse);
@@ -99,31 +101,31 @@ void main() {
 
   test('cancel mid-stream: typed error, session freed, worker reused', () async {
     final token = SearchCancelToken();
-    final s = await worker.search(SearchOptions(word), cancel: token);
+    final s = await worker.search(SearchOptions(terms: ftsTerms(word)), cancel: token);
     token.cancel();
     await expectLater(s.locateBatch(['$word x0']), throwsA(isA<SearchCancelledException>()));
     await s.close();
     // a cancelled token rejects a new stream with a typed error
-    await expectLater(worker.searchStream(SearchOptions(word), cancel: token).toList(),
+    await expectLater(worker.searchStream(SearchOptions(terms: ftsTerms(word)), cancel: token).toList(),
         throwsA(isA<SearchCancelledException>()));
     // listener cancel after the first batch frees the session
     final got = <HitBatch>[];
     late StreamSubscription<HitBatch> sub;
     final done = Completer<void>();
-    sub = worker.searchStream(SearchOptions(word), pageSize: 5).listen((b) {
+    sub = worker.searchStream(SearchOptions(terms: ftsTerms(word)), pageSize: 5).listen((b) {
       got.add(b);
       sub.cancel().then((_) => done.complete());
     });
     await done.future;
     expect(got.length, 1);
     // the same worker still serves searches
-    final again = await worker.searchStream(SearchOptions(word)).toList();
+    final again = await worker.searchStream(SearchOptions(terms: ftsTerms(word))).toList();
     expect(again.single.hits.length, lines);
   });
 
   test('errors propagate as typed exceptions', () async {
     await expectLater(
-        worker.search(SearchOptions(word, afterPosition: 3, resumeStamp: 'not-this-index')),
+        worker.search(SearchOptions(terms: ftsTerms(word), afterPosition: 3, resumeStamp: 'not-this-index')),
         throwsA(isA<StaleResumeException>()));
     final bad = SearchWorker.spawn('${tmp.path}/missing', nativePath: native);
     await expectLater(bad, throwsA(isA<SeforimEngineException>()));
@@ -145,7 +147,7 @@ void main() {
       await w.delete(99);
       await w.deleteBook(3);
       await w.commit();
-      expect((await ww.searchStream(SearchOptions(word)).toList()).single.hits.length, 20);
+      expect((await ww.searchStream(SearchOptions(terms: ftsTerms(word))).toList()).single.hits.length, 20);
       await w.mergeAndClose();
       await expectLater(w.commit(), throwsA(isA<StateError>()));
       // a cancelled re-sort leaves the index and frees the writer
@@ -156,7 +158,7 @@ void main() {
       final w3 = await ww.openWriter(heapBytes: 30000000, threads: 1);
       expect(await w3.resortAndClose([2, 1], progress: progress), 20);
       expect(progress.read().stage, ResortStage.done);
-      final hits = (await ww.searchStream(SearchOptions(word)).toList()).single.hits;
+      final hits = (await ww.searchStream(SearchOptions(terms: ftsTerms(word))).toList()).single.hits;
       expect(hits.first.lineId % 3, 2); // book 2 first now
       expect(await ww.buildFmSidecar(), isA<bool>());
       expect(await ww.startBackgroundMerge(), isFalse); // one segment: nothing to do
@@ -171,18 +173,18 @@ void main() {
 
   test('releaseMemory (issue #40): open sessions and new searches go on, also on the worker', () async {
     final index = SeforimIndex.open(tmp.path);
-    final s = index.search(SearchOptions(word));
+    final s = index.search(SearchOptions(terms: ftsTerms(word)));
     index.releaseMemory();
     expect(s.allHits().length, lines);
-    final s2 = index.search(SearchOptions(word));
+    final s2 = index.search(SearchOptions(terms: ftsTerms(word)));
     expect(s2.hitCount, lines);
     s2.close();
     s.close();
     index.close();
-    final a = await worker.search(SearchOptions(word));
+    final a = await worker.search(SearchOptions(terms: ftsTerms(word)));
     await worker.releaseMemory();
     expect((await a.hits(0, lines)).length, lines);
     await a.close();
-    expect((await worker.searchStream(SearchOptions(word)).toList()).single.hits.length, lines);
+    expect((await worker.searchStream(SearchOptions(terms: ftsTerms(word))).toList()).single.hits.length, lines);
   });
 }

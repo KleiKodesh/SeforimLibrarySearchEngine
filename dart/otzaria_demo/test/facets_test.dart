@@ -8,6 +8,8 @@ import 'package:seforim_search/seforim_search.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
+import 'support/fts_terms.dart';
+
 String _nativePath() {
   final env = Platform.environment['SEFORIM_SEARCH_NATIVE'];
   if (env != null && env.isNotEmpty) return env;
@@ -198,7 +200,7 @@ void main() {
     });
 
     test('no text needed: exact at once, category counts, page grouped', () {
-      final s = index.search(SearchOptions('alpha beta'));
+      final s = index.search(SearchOptions(terms: ftsTerms('alpha beta')));
       final cat = Catalog.read(db);
       final p = SearchPage.take(db, s, cat, count: 3);
       expect(p.status, CountStatus.exact);
@@ -216,7 +218,7 @@ void main() {
     // positions during the search: every hit already passes, totals exact at once.
     test('distance, index with positions: decided without texts', () {
       final cat = Catalog.read(db);
-      final s = index.search(SearchOptions('alpha beta', maxWordDistance: 2));
+      final s = index.search(SearchOptions(terms: ftsTerms('alpha beta'), maxWordDistance: 2));
       expect(s.countNeedsText, isFalse);
       final p = SearchPage.take(db, s, cat, exactCounts: false);
       expect(p.status, CountStatus.exact);
@@ -229,7 +231,7 @@ void main() {
     // FtsLib's flavour (no positions): the distance is checked on the line text.
     test('distance, index without positions: partial without counting, exact after', () {
       final cat = Catalog.read(db);
-      final s = noPositions.search(SearchOptions('alpha beta', maxWordDistance: 2));
+      final s = noPositions.search(SearchOptions(terms: ftsTerms('alpha beta'), maxWordDistance: 2));
       expect(s.countNeedsText, isTrue);
       final partial = SearchPage.take(db, s, cat, exactCounts: false);
       expect(partial.status, CountStatus.partial);
@@ -243,7 +245,7 @@ void main() {
     });
 
     test('expansion cap hit: truncated', () {
-      final s = index.search(SearchOptions('alpha*', maxExpandedTerms: 1));
+      final s = index.search(SearchOptions(terms: ftsTerms('alpha*'), maxExpandedTerms: 1));
       final p = SearchPage.take(db, s, Catalog.read(db));
       expect(p.truncated, isTrue);
       expect(p.status, CountStatus.truncated);

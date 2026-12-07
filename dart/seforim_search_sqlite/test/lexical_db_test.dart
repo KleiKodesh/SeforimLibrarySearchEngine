@@ -5,6 +5,8 @@ import 'package:seforim_search_sqlite/seforim_search_sqlite.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
+import 'support/fts_terms.dart';
+
 // Otzaria's lexical search expansion (MagicDictionary over lexical.db), on a tiny
 // synthetic lexical.db (Otzaria's own dictionary.rs fixture, in part).
 const schema = '''
@@ -95,28 +97,28 @@ void main() {
   });
 
   test('expand fills the chosen words, unmarked when blacklisted', () {
-    final o = SearchOptions('$halachti~1 $lachtoch~1 $shuv~1 x*~1');
+    final o = SearchOptions(terms: ftsTerms('$halachti~1 $lachtoch~1 $shuv~1 x*~1'));
     dict.expand(o, {0: halachti, 1: lachtoch, 3: 'x*'});
     expect(o.lexicalFuzzy, isTrue);
-    expect(o.words[0]!.lexicalForms, [hlkFinal, holechFinal]);
-    expect(o.words[0]!.unmarkedLexicalForms, isEmpty);
-    expect(o.words[0]!.maxExpandedTerms, isNull);
-    expect(o.words[1]!.lexicalForms, isEmpty);
-    expect(o.words[1]!.unmarkedLexicalForms, [ken, veken]);
-    expect(o.words.containsKey(2), isFalse); // not chosen: opt-in per word
-    expect(o.words.containsKey(3), isFalse); // a wildcard takes no forms
+    expect(o.terms[0].options.lexicalForms, [hlkFinal, holechFinal]);
+    expect(o.terms[0].options.unmarkedLexicalForms, isEmpty);
+    expect(o.terms[0].options.maxExpandedTerms, isNull);
+    expect(o.terms[1].options.lexicalForms, isEmpty);
+    expect(o.terms[1].options.unmarkedLexicalForms, [ken, veken]);
+    expect(o.terms[2].options.lexicalForms, isEmpty); // not chosen: opt-in per word
+    expect(o.terms[3].options.lexicalForms, isEmpty); // a wildcard takes no forms
     final j = o.toJson();
     expect(j['lexical_fuzzy'], true);
   });
 
   test('expand keeps the word options already set and adds the phrase budget', () {
-    final o = SearchOptions('$halachti~1 $shuv~1', words: {0: WordOptions(ignoreQuotes: true, lexicalForms: [hlkFinal])});
+    final o = SearchOptions(terms: ftsTerms('$halachti~1 $shuv~1', words: {0: WordOptions(ignoreQuotes: true, lexicalForms: [hlkFinal])}));
     dict.expand(o, {0: halachti, 1: shuv}, phraseWords: {0, 1});
-    expect(o.words[0]!.ignoreQuotes, isTrue);
-    expect(o.words[0]!.lexicalForms, [hlkFinal, holechFinal]); // no duplicate
-    expect(o.words[0]!.maxExpandedTerms, LexicalDictionary.maxPhraseTermsPerWord - 3);
-    expect(o.words[1]!.lexicalForms, [tashuv]);
-    expect(o.words[1]!.maxExpandedTerms, LexicalDictionary.maxPhraseTermsPerWord - 2);
+    expect(o.terms[0].options.ignoreQuotes, isTrue);
+    expect(o.terms[0].options.lexicalForms, [hlkFinal, holechFinal]); // no duplicate
+    expect(o.terms[0].options.maxExpandedTerms, LexicalDictionary.maxPhraseTermsPerWord - 3);
+    expect(o.terms[1].options.lexicalForms, [tashuv]);
+    expect(o.terms[1].options.maxExpandedTerms, LexicalDictionary.maxPhraseTermsPerWord - 2);
   });
 
   // The real lexical.db, when Otzaria is installed here (skipped otherwise).

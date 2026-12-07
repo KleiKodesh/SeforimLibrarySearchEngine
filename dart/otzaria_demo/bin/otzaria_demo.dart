@@ -814,6 +814,5 @@ void _grouped(
 }
 
 /// The request's words for display (the engine takes words + flags).
-String _label(SearchOptions o) => o.query.isNotEmpty
-    ? o.query
-    : o.lineRegex ?? [for (final t in o.terms) if (t.exclude != true) t.regex ?? t.wildcard ?? t.text].join(' ');
+String _label(SearchOptions o) =>
+    o.lineRegex ?? [for (final t in o.terms) if (t.exclude != true) t.regex ?? t.wildcard ?? t.text].join(' ');

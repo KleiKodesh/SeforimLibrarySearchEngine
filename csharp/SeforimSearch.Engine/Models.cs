@@ -507,31 +507,23 @@ namespace SeforimSearch.Engine
     }
 
     /// <summary>
-    /// THE search API: the query string (FtsLib syntax: words AND-ed, <c>a | b</c> one
-    /// slot, <c>*</c> <c>?</c> wildcard, <c>word~N</c> fuzzy, <c>%word</c> / <c>word%</c>
-    /// FtsLib's grammar tables) and the word options, which apply to every word unless
-    /// <see cref="Words"/> overrides them for one word (Otzaria's wordOptions /
-    /// alternativeWords). The engine builds one walk per word with all its options.
+    /// THE search API: the words with their flags (<see cref="Terms"/>; the library reads no
+    /// query syntax, each app parses its own) and the word options, which apply to every word
+    /// unless the word's own flags override them (Otzaria's wordOptions / alternativeWords). The engine builds one walk per word with all its options.
     /// <see cref="SearchRequest"/> is the low-level form it lowers to.
     /// </summary>
     public sealed class SearchOptions
     {
         public SearchOptions() { }
-        public SearchOptions(string query) { Query = query; }
         /// <summary>A search as words + flags (appendix H): the app parses its own syntax into
-        /// <see cref="WordSpec"/>s. Exclusive with <see cref="Query"/> and <see cref="Words"/>.</summary>
+        /// <see cref="WordSpec"/>s.</summary>
         public SearchOptions(IEnumerable<WordSpec> terms) { Terms.AddRange(terms); }
-
-        /// <summary>The query string (FtsLib syntax; transitional, appendix H). Empty when
-        /// <see cref="Terms"/> is used.</summary>
-        public string Query { get; set; } = "";
 
         /// <summary>The search as words + flags (appendix H): each word its text, its option
         /// overrides and its kind (wildcard, FtsLib grammar, fuzzy distance, negative, phrase, gap
-        /// to the next word). Exclusive with <see cref="Query"/> and <see cref="Words"/> (a word's
-        /// overrides go on its <see cref="WordSpec"/>); negative words are words with
-        /// <see cref="WordOptions.Exclude"/>, so <see cref="Exclude"/> then carries only the
-        /// negative query's distance / phrase / same-section fields (its Query and Words empty).</summary>
+        /// to the next word). Negative words are words with <see cref="WordOptions.Exclude"/>;
+        /// <see cref="Exclude"/> carries only the negative query's distance / phrase /
+        /// same-section fields.</summary>
         public List<WordSpec> Terms { get; } = new List<WordSpec>();
 
         /// <summary>Which indexes of a user index set the search reads (issue #44): the whole set
@@ -589,12 +581,6 @@ namespace SeforimSearch.Engine
         public int? PartOfWordMaxLetters { get; set; }
         public int? GrammarPrefixMaxLetters { get; set; }
 
-        /// <summary>Per-word overrides by word index: the place, from 0, of the word as typed
-        /// (<see cref="Query"/> cut on whitespace and <c>|</c>; <c>|</c> is not a word; a word
-        /// the engine drops keeps its place). A typed word the separators split (maqaf,
-        /// punctuation, Hebrew/Latin) gives its override to every part.</summary>
-        public Dictionary<int, WordOptions> Words { get; } = new Dictionary<int, WordOptions>();
-
         // query level
         /// <summary>FtsLib's word distance. Null = no limit.</summary>
         public int? MaxWordDistance { get; set; }
@@ -612,8 +598,8 @@ namespace SeforimSearch.Engine
         /// words the engine drops included: it cuts them out and merges the gaps around them).
         /// When set, MaxWordDistance / RequireOrdered are not used.</summary>
         public Proximity? Proximity { get; set; }
-        /// <summary>Otzaria's negative query: its words take the word options above as their
-        /// default and have their own per-word overrides (<see cref="ExcludeOptions.Words"/>).</summary>
+        /// <summary>Otzaria's negative query's rules; its words are the <see cref="Terms"/> with
+        /// <see cref="WordOptions.Exclude"/>, taking the word options above as their default.</summary>
         public ExcludeOptions? Exclude { get; set; }
         /// <summary>Filtered search: only these book ids. Null = every book.</summary>
         public List<long>? Books { get; set; }
@@ -683,13 +669,9 @@ namespace SeforimSearch.Engine
         {
             var w = new WireWriter();
             w.BeginObject();
-            if (Terms.Count == 0 || !string.IsNullOrEmpty(Query)) w.Field("query", Query ?? "");
-            if (Terms.Count > 0)
-            {
-                w.Name("terms").BeginArray();
-                foreach (var t in Terms) t.Write(w);
-                w.End();
-            }
+            w.Name("terms").BeginArray();
+            foreach (var t in Terms) t.Write(w);
+            w.End();
             if (AfterPosition.HasValue) w.Field("after_position", AfterPosition.Value);
             if (ResumeStamp != null) w.Field("resume_stamp", ResumeStamp);
             if (MaxExpandedTerms.HasValue)
@@ -719,7 +701,6 @@ namespace SeforimSearch.Engine
                 PartOfWord, AdvancedPrefixes, AdvancedSuffixes, IgnoreQuotes, ExactQuotes, SpellingErrors,
                 MatchNikud, MatchTeamim, TypoMode, PrefixMaxLetters, SuffixMaxLetters, PartOfWordMaxLetters,
                 GrammarPrefixMaxLetters, KtivRules);
-            WriteWords(w, Words);
             if (MaxWordDistance.HasValue) w.Field("max_word_distance", MaxWordDistance.Value);
             if (RequireOrdered) w.Field("require_ordered", true);
             if (MinGroups.HasValue) w.Field("min_groups", MinGroups.Value);
@@ -753,19 +734,6 @@ namespace SeforimSearch.Engine
                 w.End();
             }
             return w.End().ToBytes();
-        }
-
-        /// <summary>Writes the field words: {i: {...}, ...} when there are any (integer keys).</summary>
-        internal static void WriteWords(WireWriter w, Dictionary<int, WordOptions> words)
-        {
-            if (words.Count == 0) return;
-            w.Name("words").BeginObject();
-            foreach (var kv in words)
-            {
-                w.IntName(kv.Key);
-                kv.Value.Write(w);
-            }
-            w.End();
         }
 
         /// <summary>Writes the word-option fields (",name":value), skipping nulls.</summary>
@@ -940,21 +908,15 @@ namespace SeforimSearch.Engine
         }
     }
 
-    /// <summary>The negative query of <see cref="SearchOptions"/> (Otzaria's negativeQuery):
-    /// its words, all required, together. Options are per word: a negative word takes the
-    /// global word options of <see cref="SearchOptions"/> as its default and has its own
-    /// overrides and alternatives in <see cref="Words"/> (Otzaria's negativeSearchOptions /
+    /// <summary>The negative query's rules (Otzaria's negativeQuery). Its words are the
+    /// <see cref="SearchOptions.Terms"/> with <see cref="WordOptions.Exclude"/>, all required,
+    /// together; a negative word takes the global word options of <see cref="SearchOptions"/>
+    /// as its default and has its own flags and alternatives (Otzaria's negativeSearchOptions /
     /// negativeAlternativeWords). There is no separate global set for the negative query: a
     /// host with one writes it onto every negative word.</summary>
     public sealed class ExcludeOptions
     {
         public ExcludeOptions() { }
-        public ExcludeOptions(string query) { Query = query; }
-
-        public string Query { get; set; } = "";
-        /// <summary>Per-word overrides of <see cref="Query"/>'s words, by typed-word index,
-        /// with the same rule and fields as <see cref="SearchOptions.Words"/>.</summary>
-        public Dictionary<int, WordOptions> Words { get; } = new Dictionary<int, WordOptions>();
         /// <summary>Whole phrases ORed with the negative query (Otzaria's acronym expansion
         /// of the negative words): a line carrying one, as a phrase, is dropped too.</summary>
         public List<PhraseOptions> PhraseAlternatives { get; } = new List<PhraseOptions>();
@@ -972,9 +934,8 @@ namespace SeforimSearch.Engine
 
         internal void Write(WireWriter w)
         {
-            w.BeginObject().Field("query", Query ?? "");
+            w.BeginObject();
             if (SameSection) w.Field("same_section", true);
-            SearchOptions.WriteWords(w, Words);
             if (PhraseAlternatives.Count > 0)
             {
                 w.Name("phrase_alternatives").BeginArray();
@@ -989,15 +950,21 @@ namespace SeforimSearch.Engine
     }
 
     /// <summary>A whole-phrase alternative: words adjacent, in order, all required,
-    /// matched as written (plus the quote option).</summary>
+    /// matched as written (plus the quote option and each word's own flags).</summary>
     public sealed class PhraseOptions
     {
-        public string Query { get; set; } = "";
+        public PhraseOptions() { }
+        public PhraseOptions(IEnumerable<WordSpec> terms) { Terms.AddRange(terms); }
+
+        /// <summary>The phrase's words.</summary>
+        public List<WordSpec> Terms { get; } = new List<WordSpec>();
         public bool IgnoreQuotes { get; set; }
 
         internal void Write(WireWriter w)
         {
-            w.BeginObject().Field("query", Query ?? "").Field("ignore_quotes", IgnoreQuotes).End();
+            w.BeginObject().Name("terms").BeginArray();
+            foreach (var t in Terms) t.Write(w);
+            w.End().Field("ignore_quotes", IgnoreQuotes).End();
         }
     }
 

@@ -6,6 +6,8 @@ import 'dart:io';
 import 'package:seforim_search/seforim_search.dart';
 import 'package:test/test.dart';
 
+import 'support/fts_terms.dart';
+
 String? _nativePath() {
   final env = Platform.environment['SEFORIM_SEARCH_NATIVE'];
   if (env != null) return env;
@@ -59,7 +61,7 @@ void main() {
   ]) {
     test('finished == located: $query d=$distance ordered=$ordered', () async {
       final index = SeforimIndex.open(tmp.path);
-      SearchOptions opts(bool ww) => SearchOptions(query, maxWordDistance: distance, requireOrdered: ordered, contextWords: 3)
+      SearchOptions opts(bool ww) => SearchOptions(terms: ftsTerms(query), maxWordDistance: distance, requireOrdered: ordered, contextWords: 3)
         ..wordWindows = ww;
       expect(index.search(opts(false)).wordWindows(0, 100), isEmpty);
       final s = index.search(opts(true));

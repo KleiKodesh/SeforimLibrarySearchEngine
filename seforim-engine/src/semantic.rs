@@ -699,36 +699,27 @@ impl LineIndex {
         if words.is_empty() {
             return Ok(FuzzyLexical { result: None, ranked: Some(Vec::new()), truncated: false });
         }
-        let mut q = String::new();
-        let mut overrides = std::collections::BTreeMap::new();
-        for (i, w) in words.iter().enumerate() {
-            if i > 0 {
-                q.push(' ');
-            }
-            // distance 0 has no `~N` syntax: the word option makes the word
-            // (and its alternative) a fuzzy word at distance 0, as Otzaria's
-            // distance-0 automaton (the word, quotes zero-width, or its
-            // quote-free form)
-            let zero = d == 0;
-            let typed = |w: &str| if zero { w.to_string() } else { format!("{w}~{d}") };
-            q.push_str(&typed(w));
-            let alternatives = crate::relevance::placeholder_alternative(w).map(|alt| vec![typed(&alt)]).unwrap_or_default();
-            if zero || !alternatives.is_empty() {
-                overrides.insert(
-                    i,
-                    crate::WordOptions { alternatives: alternatives.into_iter().map(crate::WordForm::Text).collect(), fuzzy_distance: zero.then_some(0), ..Default::default() },
-                );
-            }
+        let mut terms: Vec<crate::WordSpec> = Vec::new();
+        for w in &words {
+            // every word (and its alternative) a fuzzy word at distance d;
+            // distance 0 is Otzaria's distance-0 automaton (the word, quotes
+            // zero-width, or its quote-free form)
+            let mut spec = crate::WordSpec::new(w.as_str());
+            spec.options.fuzzy_distance = Some(d);
+            spec.options.alternatives =
+                crate::relevance::placeholder_alternative(w).map(|alt| vec![crate::WordForm::Text(alt)]).unwrap_or_default();
+            terms.push(spec);
         }
-        for phrase in fusion::quoted_phrases(query) {
-            let literal = token_words(&phrase, keep_marks);
-            if !literal.is_empty() {
-                q.push_str(&format!(" \"{}\"", literal.join(" ")));
+        // each quoted phrase also literal and adjacent
+        for (id, phrase) in fusion::quoted_phrases(query).iter().enumerate() {
+            for w in token_words(phrase, keep_marks) {
+                let mut spec = crate::WordSpec::new(w);
+                spec.options.phrase = Some(id as u32);
+                terms.push(spec);
             }
         }
         let search = crate::SearchOptions {
-            query: q,
-            words: overrides,
+            terms,
             match_nikud: options.match_nikud,
             match_teamim: options.match_teamim,
             books: options.books.clone(),
@@ -2045,10 +2036,6 @@ mod tests {
         assert_eq!(ids("alpha", 0), vec![1, 2, 3, 6]);
         assert!(ids("alpxa", 0).is_empty(), "one edit away: not at distance 0");
         assert_eq!(ids("alpxa", 1), vec![1, 2, 3, 6]);
-        // the query syntax: `~` is 1, `~0` is not an operator
-        let parsed = |q: &str| hebrew_fts::tokenize_query(q, false);
-        assert!(matches!(&parsed("alpxa~")[0], hebrew_fts::QueryToken::Word { term: Some(hebrew_fts::QueryTerm::Fuzzy { distance: 1, .. }), .. }));
-        assert!(!parsed("alpxa~0").iter().any(|t| matches!(t, hebrew_fts::QueryToken::Word { term: Some(hebrew_fts::QueryTerm::Fuzzy { .. }), .. })));
     }
 
     /// The text side of the adjacency boost runs tantivy's phrase scorer on

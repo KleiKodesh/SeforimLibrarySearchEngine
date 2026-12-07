@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:seforim_search/seforim_search.dart';
 import 'package:test/test.dart';
 
+import 'support/fts_terms.dart';
+
 String? _nativePath() {
   final env = Platform.environment['SEFORIM_SEARCH_NATIVE'];
   if (env != null) return env;
@@ -51,16 +53,16 @@ void main() {
   }
 
   test('substring: every term containing the fragment, restricted to the ranges', () {
-    expect(ids(SearchOptions('fgh', substring: true, declineOverCap: true)), [11, 12, 13, 14, 15]);
-    expect(ids(SearchOptions('fgh', substring: true, positionRanges: [(4, 9), (1, 2)])), [11, 12, 14, 15]);
-    expect(ids(SearchOptions('omega', positionRanges: [(0, 3)])), [13]);
-    expect(ids(SearchOptions('omega', positionRanges: [])), isEmpty);
+    expect(ids(SearchOptions(terms: ftsTerms('fgh'), substring: true, declineOverCap: true)), [11, 12, 13, 14, 15]);
+    expect(ids(SearchOptions(terms: ftsTerms('fgh'), substring: true, positionRanges: [(4, 9), (1, 2)])), [11, 12, 14, 15]);
+    expect(ids(SearchOptions(terms: ftsTerms('omega'), positionRanges: [(0, 3)])), [13]);
+    expect(ids(SearchOptions(terms: ftsTerms('omega'), positionRanges: [])), isEmpty);
   });
 
   test('declined: no indexable term, or over the cap', () {
-    expect(ids(SearchOptions('!!!', substring: true)), isNull);
-    expect(ids(SearchOptions('fgh', substring: true, declineOverCap: true, maxExpandedTerms: 4)), isNull);
-    final s = index.search(SearchOptions('fgh', substring: true, maxExpandedTerms: 4));
+    expect(ids(SearchOptions(terms: ftsTerms('!!!'), substring: true)), isNull);
+    expect(ids(SearchOptions(terms: ftsTerms('fgh'), substring: true, declineOverCap: true, maxExpandedTerms: 4)), isNull);
+    final s = index.search(SearchOptions(terms: ftsTerms('fgh'), substring: true, maxExpandedTerms: 4));
     expect(s.info().truncated && !s.info().declined, isTrue);
     s.close();
   });

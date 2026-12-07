@@ -7,7 +7,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 // Every word reaching these generators is a normalized query word
-// (`tokenize_query` folds each geresh / gershayim form to `'` / `"`), so the
+// (`word_terms` folds each geresh / gershayim form to `'` / `"`), so the
 // term quotes are the only quotes it can hold (test
 // `query_words_hold_only_term_quotes`).
 use crate::chars::is_term_quote;
@@ -375,15 +375,16 @@ mod tests {
 
     #[test]
     fn query_words_hold_only_term_quotes() {
-        use crate::{tokenize_query, QueryTerm, QueryToken};
+        use crate::{word_terms, QueryTerm, WordKind};
         // geresh / gershayim in every typed form: ASCII, Hebrew punctuation,
         // typographic quotes
         let q = "\u{05D0}\u{05F3}\u{05D1} \u{05D2}\u{05F4}\u{05D3} \u{05D4}\u{2019}\u{05D5} \u{05D6}\u{201D}\u{05D7}";
         for keep_marks in [false, true] {
-            let words: Vec<String> = tokenize_query(q, keep_marks)
-                .into_iter()
+            let words: Vec<String> = q
+                .split(' ')
+                .flat_map(|w| word_terms(w, WordKind::Plain, keep_marks))
                 .filter_map(|t| match t {
-                    QueryToken::Word { term: Some(QueryTerm::Word(w)), .. } => Some(w),
+                    Some(QueryTerm::Word(w)) => Some(w),
                     _ => None,
                 })
                 .collect();

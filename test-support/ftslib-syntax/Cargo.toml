@@ -1,0 +1,12 @@
+[package]
+name = "ftslib-syntax"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "Test support only: FtsLib's query syntax parsed into the engine's words + flags (appendix H). Not part of the library API."
+license = "MIT"
+publish = false
+
+[dependencies]
+seforim-engine = { path = "../../seforim-engine" }
+hebrew-fts = { path = "../../hebrew-fts" }

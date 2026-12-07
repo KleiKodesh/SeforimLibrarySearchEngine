@@ -346,6 +346,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ftslib-syntax"
+version = "0.1.0"
+dependencies = [
+ "hebrew-fts",
+ "seforim-engine",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -820,6 +828,7 @@ name = "seforim-engine"
 version = "0.1.0"
 dependencies = [
  "fs4",
+ "ftslib-syntax",
  "hebrew-fts",
  "libc",
  "lru",

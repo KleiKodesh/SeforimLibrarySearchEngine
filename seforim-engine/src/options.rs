@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 
 use hebrew_fts::walk::required_marks_form;
-use hebrew_fts::{tokenize_query, QueryTerm, QueryToken, DEFAULT_CONTEXT_WORDS};
+use hebrew_fts::{tokenize_query, QueryTerm, QueryToken, WordKind, DEFAULT_CONTEXT_WORDS};
 use serde::{Deserialize, Serialize};
 
 use crate::relevance::ResultsOrder;
@@ -28,9 +28,21 @@ pub(crate) const LEXICAL_FUZZY_PHRASE_SLOP: u32 = 1;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SearchOptions {
-    /// FtsLib syntax: words AND-ed; `a | b` one slot; `*` `?` wildcard;
-    /// `word~N` fuzzy (N ≤ 2); `%word` / `word%` FtsLib's grammar tables.
+    /// TRANSITIONAL (appendix H): FtsLib syntax: words AND-ed; `a | b` one
+    /// slot; `*` `?` wildcard; `word~N` fuzzy (N ≤ 2); `%word` / `word%`
+    /// FtsLib's grammar tables. Set this or `terms`, never both.
     pub query: String,
+    /// The words of the search with their flags (appendix H): no query
+    /// syntax is read. Each entry is one typed word (its place = the index
+    /// [`ProximitySpec`] gaps count by); its flags override the word options
+    /// below. Words with `exclude` form the negative query. Set this or
+    /// `query`, never both (an error otherwise).
+    pub terms: Vec<WordSpec>,
+    /// A line regex (a pattern crossing spaces, or with `^` / `$` / `\b`),
+    /// the flag form of the wrapped query Otzaria's user regex reads as its
+    /// Line kind: not a library search (the search rejects it, see
+    /// `SearchRequest::line_regex`); it runs in one book's text.
+    pub line_regex: Option<String>,
 
     // ── Word options: every word, unless `words` overrides ──
     /// קידומות דקדוקיות.
@@ -188,6 +200,8 @@ impl Default for SearchOptions {
     fn default() -> Self {
         SearchOptions {
             query: String::new(),
+            terms: Vec::new(),
+            line_regex: None,
             grammar_prefixes: false,
             grammar_suffixes: false,
             aramaic_prefixes: false,
@@ -264,22 +278,25 @@ pub struct WordOptions {
     pub suffix_max_letters: Option<u32>,
     pub part_of_word_max_letters: Option<u32>,
     pub grammar_prefix_max_letters: Option<u32>,
-    /// Extra words for this word's slot (Otzaria's alternativeWords), each
-    /// in the query syntax, searched with this word's options.
-    pub alternatives: Vec<String>,
+    /// Extra words for this word's slot (Otzaria's alternativeWords),
+    /// searched with this word's options. A string is in the query syntax on
+    /// the `query` path and a plain word on the `terms` path; a [`WordSpec`]
+    /// object takes this word's options with its own overrides and its own
+    /// kind (wildcard, `%`, regex, fuzzy distance: never inherited).
+    pub alternatives: Vec<WordForm>,
     /// Extra words searched as `alternatives` but never marked in the
     /// snippet, unless a marked word of the search matched the same term
     /// (Otzaria's dictionary forms of a blacklisted lemma: searched, not
     /// highlighted).
-    pub unmarked_alternatives: Vec<String>,
+    pub unmarked_alternatives: Vec<WordForm>,
     /// The word's dictionary forms (Otzaria's MagicDictionary recall forms,
     /// read by the host): each an exact word in the word's slot (its
     /// spelling with quotes inserted included, as Otzaria's spelling
     /// terms), scored in Otzaria's lexical tier under relevance order.
-    pub lexical_forms: Vec<String>,
+    pub lexical_forms: Vec<WordForm>,
     /// Dictionary forms of a blacklisted lemma: as `lexical_forms`, but not
     /// marked (see `unmarked_alternatives`).
-    pub unmarked_lexical_forms: Vec<String>,
+    pub unmarked_lexical_forms: Vec<WordForm>,
     /// This word's own expansion cap (its walk / wildcard / fuzzy terms),
     /// instead of the request's `max_expanded_terms` (0 = uncapped).
     pub max_expanded_terms: Option<usize>,
@@ -289,6 +306,87 @@ pub struct WordOptions {
     /// quotes zero-width, or its quote-free form; no spelling variants. None:
     /// the word as typed (its own `~N`, if any).
     pub fuzzy_distance: Option<u8>,
+
+    // ── Word kind and role (appendix H; read on the `terms` path only) ──
+    /// A `*` / `?` pattern searched instead of the word's text (FtsLib's
+    /// wildcard): a sub-word holding `*` / `?` is a wildcard, the others
+    /// literals. The word's options apply as on the query path: a wildcard
+    /// sub-word reads the quote, nikud / te'amim and ktiv options (and the
+    /// cap); a literal sub-word all of them.
+    pub wildcard: Option<String>,
+    /// FtsLib's grammar tables (`%word` / `word%`).
+    pub ftslib_grammar: Option<FtsLibGrammar>,
+    /// One word's regex (Otzaria's user regex, word kind), without slashes.
+    pub regex: Option<String>,
+    /// The word is a negative word: lines holding it are dropped. It keeps
+    /// its own flags; the search's `exclude` distance / phrase / same-section
+    /// fields still apply to the negative words.
+    pub exclude: Option<bool>,
+    /// Phrase group id: the words with the same id are one quoted phrase
+    /// (Otzaria's quoted phrase: searched as written, adjacent, in order).
+    pub phrase: Option<u32>,
+    /// Up to N words between this word and the next one, in typed order (0 =
+    /// adjacent). When any word sets it the words keep their typed order and
+    /// a pair without it has no word limit ([`ProximitySpec::NO_LIMIT`]).
+    /// Not with `proximity`; not on the last positive word or a negative word.
+    pub gap_to_next: Option<u32>,
+}
+
+/// FtsLib's grammar tables for one word: prefixes (`%word`) and / or
+/// suffixes (`word%`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FtsLibGrammar {
+    pub prefixes: bool,
+    pub suffixes: bool,
+}
+
+/// One word of [`SearchOptions::terms`]: its text and its flags.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WordSpec {
+    pub text: String,
+    #[serde(flatten)]
+    pub options: WordOptions,
+}
+
+impl WordSpec {
+    /// A word with no flags.
+    pub fn new(text: impl Into<String>) -> Self {
+        WordSpec { text: text.into(), options: WordOptions::default() }
+    }
+}
+
+/// An alternative word or dictionary form: a string, or a word with its own
+/// flags (JSON: `"word"` or `{"text": "word", ...}`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum WordForm {
+    Text(String),
+    Word(Box<WordSpec>),
+}
+
+impl From<&str> for WordForm {
+    fn from(s: &str) -> Self {
+        WordForm::Text(s.to_string())
+    }
+}
+
+impl From<String> for WordForm {
+    fn from(s: String) -> Self {
+        WordForm::Text(s)
+    }
+}
+
+impl From<&String> for WordForm {
+    fn from(s: &String) -> Self {
+        WordForm::Text(s.clone())
+    }
+}
+
+impl From<WordSpec> for WordForm {
+    fn from(w: WordSpec) -> Self {
+        WordForm::Word(Box::new(w))
+    }
 }
 
 /// Otzaria's plain `distance` and `any_order` under the query's rule
@@ -382,23 +480,151 @@ impl SearchOptions {
     /// flags to both builds).
     pub fn to_request(&self, keep_marks: bool) -> Result<SearchRequest> {
         // Otzaria's limit ("fuzzy distance is limited to 2"), refused as it does
-        let words = self.words.values().chain(self.exclude.iter().flat_map(|e| e.words.values()));
-        if let Some(d) = words.filter_map(|w| w.fuzzy_distance).find(|&d| d > hebrew_fts::query_parser::MAX_FUZZY_DISTANCE) {
+        let mut words: Vec<&WordOptions> =
+            self.words.values().chain(self.exclude.iter().flat_map(|e| e.words.values())).collect();
+        fn nested<'w>(w: &'w WordOptions, out: &mut Vec<&'w WordOptions>) {
+            out.push(w);
+            for f in w.alternatives.iter().chain(&w.unmarked_alternatives) {
+                if let WordForm::Word(spec) = f {
+                    nested(&spec.options, out);
+                }
+            }
+        }
+        for t in &self.terms {
+            nested(&t.options, &mut words);
+        }
+        if let Some(d) =
+            words.iter().filter_map(|w| w.fuzzy_distance).find(|&d| d > hebrew_fts::query_parser::MAX_FUZZY_DISTANCE)
+        {
             return Err(Error::Unsupported(format!("fuzzy distance is limited to 0..=2, got {d}")));
         }
-        let mut request = self.to_request_inner(keep_marks)?;
+        let with_terms;
+        let this = if self.terms.is_empty() {
+            self
+        } else {
+            with_terms = self.terms_options()?;
+            &with_terms
+        };
+        let mut request = this.to_request_inner(keep_marks)?;
         request.sources = self.sources;
         request.path_prefixes = self.path_prefixes.clone();
         request.with_scores = self.with_scores;
         Ok(request)
     }
 
+    /// The positive words of `terms` (those without `exclude`).
+    fn positive_terms(&self) -> Vec<&WordSpec> {
+        self.terms.iter().filter(|t| t.options.exclude != Some(true)).collect()
+    }
+
+    /// The negative words of `terms`.
+    fn negative_terms(&self) -> Vec<&WordSpec> {
+        self.terms.iter().filter(|t| t.options.exclude == Some(true)).collect()
+    }
+
+    /// `self` (with `terms`) checked, its `gap_to_next` flags as a
+    /// `proximity` and an `exclude` set when a word is negative.
+    fn terms_options(&self) -> Result<SearchOptions> {
+        let invalid = |m: String| Error::Tantivy(tantivy::TantivyError::InvalidArgument(m));
+        if !self.query.is_empty() {
+            return Err(invalid("set `query` or `terms`, not both".into()));
+        }
+        if self.user_regex {
+            return Err(invalid("`user_regex` reads the query string: with `terms`, set `regex` on the word".into()));
+        }
+        if !self.words.is_empty() {
+            return Err(invalid("`words` overrides words of `query`: with `terms`, set the flags on the word".into()));
+        }
+        if self.exclude.as_ref().is_some_and(|e| !e.query.is_empty() || !e.words.is_empty()) {
+            return Err(invalid("with `terms`, a negative word is a word with `exclude` (not `exclude.query` / `exclude.words`)".into()));
+        }
+        fn regexes<'w>(w: &'w WordSpec, out: &mut Vec<&'w str>) {
+            out.extend(w.options.regex.as_deref());
+            for f in w.options.alternatives.iter().chain(&w.options.unmarked_alternatives) {
+                if let WordForm::Word(spec) = f {
+                    regexes(spec, out);
+                }
+            }
+        }
+        let mut patterns = Vec::new();
+        for t in &self.terms {
+            regexes(t, &mut patterns);
+        }
+        for p in patterns {
+            word_regex(p)?;
+        }
+        if self.terms.iter().any(|t| t.options.regex.is_some() && t.options.phrase.is_some()) {
+            return Err(invalid("a `regex` word cannot be part of a `phrase` (a phrase's words are literal)".into()));
+        }
+        let positive = self.positive_terms();
+        let negative = self.negative_terms();
+        if negative.iter().any(|t| t.options.gap_to_next.is_some()) {
+            return Err(invalid("a negative word takes no `gap_to_next`".into()));
+        }
+        let mut out = self.clone();
+        if positive.iter().any(|t| t.options.gap_to_next.is_some()) {
+            if self.proximity.is_some() {
+                return Err(invalid("set `proximity` or `gap_to_next`, not both".into()));
+            }
+            if positive.last().is_some_and(|t| t.options.gap_to_next.is_some()) {
+                return Err(invalid("the last word takes no `gap_to_next`".into()));
+            }
+            let gaps: Vec<u32> = positive[..positive.len() - 1]
+                .iter()
+                .map(|t| t.options.gap_to_next.unwrap_or(ProximitySpec::NO_LIMIT))
+                .collect();
+            out.proximity = Some(ProximitySpec::Ordered { gaps });
+        }
+        if !negative.is_empty() && out.exclude.is_none() {
+            out.exclude = Some(ExcludeOptions::default());
+        }
+        Ok(out)
+    }
+
+    /// The quoted phrases of `terms`' positive words: by `phrase` id, in the
+    /// order each id first appears, as positive-word indexes.
+    fn term_phrases(&self) -> Vec<Vec<usize>> {
+        let mut ids: Vec<u32> = Vec::new();
+        let mut out: Vec<Vec<usize>> = Vec::new();
+        for (i, t) in self.positive_terms().iter().enumerate() {
+            if let Some(id) = t.options.phrase {
+                match ids.iter().position(|&x| x == id) {
+                    Some(k) => out[k].push(i),
+                    None => {
+                        ids.push(id);
+                        out.push(vec![i]);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     fn to_request_inner(&self, keep_marks: bool) -> Result<SearchRequest> {
+        if let Some(pattern) = &self.line_regex {
+            // a line regex is not a library search (see `SearchRequest::line_regex`)
+            return Ok(SearchRequest {
+                line_regex: Some(pattern.clone()),
+                context_words: self.context_words,
+                books: self.books.clone(),
+                position_ranges: self.position_ranges.clone(),
+                skip_positions: self.skip_positions.clone(),
+                after_position: self.after_position,
+                resume_stamp: self.resume_stamp.clone(),
+                max_expanded_terms: self.max_expanded_terms,
+                ..Default::default()
+            });
+        }
         // FtsLib's substring query: one slot per indexer term of every word.
         if self.substring {
             let _ = keep_marks; // a fragment's marks are stripped (the sidecar's text is mark-free)
             let mut groups = Vec::new();
-            for word in self.query.split_whitespace() {
+            let texts: Vec<&str> = if self.terms.is_empty() {
+                self.query.split_whitespace().collect()
+            } else {
+                self.positive_terms().iter().flat_map(|t| t.text.split_whitespace()).collect()
+            };
+            for word in texts {
                 let mut fragments = Vec::new();
                 hebrew_fts::scanner::scan(word, |term, span| {
                     if hebrew_fts::chars::is_indexable_len(span.term_bytes) {
@@ -432,7 +658,7 @@ impl SearchOptions {
         // its own: no word options, negative query or grouping. Each word
         // is a term set; several are AND-ed (distance options apply). An
         // invalid pattern is searched as plain text, as Otzaria's app does.
-        if self.user_regex && hebrew_fts::user_regex::is_wrapped(&self.query) {
+        if self.terms.is_empty() && self.user_regex && hebrew_fts::user_regex::is_wrapped(&self.query) {
             match hebrew_fts::user_regex::parse(&self.query) {
                 Ok(re) => {
                     // Each word its own regex walk, AND-ed like plain words
@@ -493,24 +719,31 @@ impl SearchOptions {
         }
         let global = self.global();
         let global_vocalized = global.match_nikud || global.match_teamim;
+        let positive = self.positive_terms();
         let vocalized = global_vocalized
             || self
                 .words
                 .values()
+                .chain(positive.iter().map(|t| &t.options))
                 .any(|w| w.match_nikud == Some(true) || w.match_teamim == Some(true));
         // Quoted phrases (Otzaria's rule, see `hebrew_fts::quoted_phrases`):
         // their words are searched as written. In Otzaria's lexical fuzzy
         // mode (`lexical_fuzzy`) a quoted word keeps its own slot (fuzzy,
         // dictionary forms) and the phrase allows one word between
         // neighbours (its `lexical_fuzzy_phrase_query`, slop 1).
-        let quoted = hebrew_fts::quoted_phrases(&self.query);
+        let quoted = if self.terms.is_empty() { hebrew_fts::quoted_phrases(&self.query) } else { self.term_phrases() };
         let fuzzy_phrases = self.lexical_fuzzy;
         let phrase_gap: u32 = if fuzzy_phrases { LEXICAL_FUZZY_PHRASE_SLOP } else { 0 };
         let literal: Vec<usize> = if fuzzy_phrases { Vec::new() } else { quoted.iter().flatten().copied().collect() };
-        let main = slots_with(&self.query, keep_marks, &literal, |i| match self.words.get(&i) {
-            Some(w) => (w.apply(global), Some(w)),
-            None => (global, None),
-        });
+        let words = if self.terms.is_empty() {
+            typed_from_query(&self.query, keep_marks, |i| match self.words.get(&i) {
+                Some(w) => (w.apply(global), Some(w)),
+                None => (global, None),
+            })
+        } else {
+            typed_from_specs(&positive, global, keep_marks)
+        };
+        let main = lower_words(words, keep_marks, &literal);
         // One phrase holding every word that searches: Otzaria's literal
         // phrase search (`searchLiteralPhrase`, adjacent lines included):
         // the words adjacent and in order, the user's distance, order and
@@ -613,10 +846,15 @@ impl SearchOptions {
             Some(e) => {
                 // per word, exactly as the positive words: the global
                 // options are the default, `e.words` the word's own
-                let ex = slots(&e.query, keep_marks, |i| match e.words.get(&i) {
-                    Some(w) => (w.apply(global), Some(w)),
-                    None => (global, None),
-                });
+                let negative = self.negative_terms();
+                let ex = if self.terms.is_empty() {
+                    slots(&e.query, keep_marks, |i| match e.words.get(&i) {
+                        Some(w) => (w.apply(global), Some(w)),
+                        None => (global, None),
+                    })
+                } else {
+                    lower_words(typed_from_specs(&negative, global, keep_marks), keep_marks, &[])
+                };
                 // No rule of its own: the positive query's (Otzaria's
                 // `negativeDistance ?? distance` with the query's any order;
                 // its negative custom spacing defaults to none).
@@ -655,7 +893,10 @@ impl SearchOptions {
                     phrase_alternatives: phrases(&e.phrase_alternatives, keep_marks),
                     // Otzaria: `voc.or(options_vocalized_flags(negative_search_options))`
                     vocalized: global_vocalized
-                        || e.words.values().any(|w| w.match_nikud == Some(true) || w.match_teamim == Some(true)),
+                        || e.words
+                            .values()
+                            .chain(negative.iter().map(|t| &t.options))
+                            .any(|w| w.match_nikud == Some(true) || w.match_teamim == Some(true)),
                     same_section: e.same_section,
                 })
             }
@@ -878,8 +1119,8 @@ fn literal_term(t: QueryTerm, keep_marks: bool) -> QueryTerm {
         other => return other,
     };
     // re-read as a plain word (its length decides whether it is indexed)
-    match tokenize_query(&word, keep_marks).into_iter().next() {
-        Some(QueryToken::Word { term: Some(t @ (QueryTerm::Word(_) | QueryTerm::Unindexed(_))), .. }) => t,
+    match hebrew_fts::word_terms(&word, WordKind::Plain, keep_marks).into_iter().next() {
+        Some(Some(t @ (QueryTerm::Word(_) | QueryTerm::Unindexed(_)))) => t,
         _ => QueryTerm::Word(word),
     }
 }
@@ -1058,29 +1299,231 @@ fn inherited_proximity(p: &ProximitySpec, typed: usize) -> Option<ProximitySpec>
     }
 }
 
-/// FtsLib's grouping of the tokens (`QueryParser.Parse`): a `|` joins its
-/// neighbours into one OR slot; a word that cannot search is skipped
-/// without breaking a pending `|`. `word(i)` gives typed word i's options
-/// and alternatives, which go to every sub-word cut from it; the
-/// alternatives join the sub-word's slot (and stand for the word when it
-/// cannot search itself); the unmarked alternatives too, each as a
-/// [`GroupSpec::Unmarked`] member.
-fn slots<'a>(query: &str, keep_marks: bool, word: impl Fn(usize) -> (WalkOptionsSpec, Option<&'a WordOptions>)) -> Slots {
-    slots_with(query, keep_marks, &[], word)
+/// What one sub-word or alternative searches before its options apply.
+#[derive(Debug, Clone)]
+enum Term {
+    Query(QueryTerm),
+    Regex(String),
 }
 
-/// [`slots`], with the typed words in `literal` (a quoted phrase's words)
-/// searched as written: the word itself, its operators (`*` `?` `~N` `%`)
-/// dropped, no alternatives, and of its options only the base word model's
-/// (quotes, nikud / te'amim).
-fn slots_with<'a>(
+/// An alternative of a typed word, resolved: its terms, options and fuzzy
+/// distance (a string alternative takes its word's; a [`WordSpec`] its own).
+#[derive(Debug, Clone)]
+struct Alt {
+    terms: Vec<Term>,
+    options: WalkOptionsSpec,
+    fuzzy: Option<u8>,
+    unmarked: bool,
+}
+
+/// One typed word, resolved for [`lower_words`], the ONE lowering both the
+/// `query` path and the `terms` path go through.
+#[derive(Debug, Clone)]
+struct Typed {
+    /// Its sub-words (the word rule's cuts); None = a piece that cannot
+    /// search (its alternatives still stand for it). No searching term: the
+    /// engine drops the word, which still takes its typed place.
+    terms: Vec<Option<Term>>,
+    options: WalkOptionsSpec,
+    /// A `|` before it (query syntax): its first searching sub-word joins
+    /// the previous slot.
+    joins_previous: bool,
+    alternatives: Vec<Alt>,
+    /// Dictionary forms: one plain word each, and whether it is marked.
+    forms: Vec<(String, bool)>,
+    cap: Option<usize>,
+    fuzzy: Option<u8>,
+}
+
+impl Typed {
+    fn bare(terms: Vec<Option<Term>>, options: WalkOptionsSpec) -> Self {
+        Typed { terms, options, joins_previous: false, alternatives: Vec::new(), forms: Vec::new(), cap: None, fuzzy: None }
+    }
+}
+
+/// How the strings of a word (alternatives, forms) are read: in the query
+/// syntax (the transitional `query` path) or as plain words (`terms`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Strings {
+    Syntax,
+    Plain,
+}
+
+/// The searching terms of a string alternative / form.
+fn string_terms(text: &str, strings: Strings, keep_marks: bool) -> Vec<QueryTerm> {
+    match strings {
+        Strings::Syntax => tokenize_query(text, keep_marks)
+            .into_iter()
+            .filter_map(|t| match t {
+                QueryToken::Word { term, .. } => term,
+                QueryToken::Pipe => None,
+            })
+            .collect(),
+        Strings::Plain => hebrew_fts::word_terms(text, WordKind::Plain, keep_marks).into_iter().flatten().collect(),
+    }
+}
+
+/// A [`WordSpec`]'s own terms by its kind flags (no syntax read).
+fn spec_terms(spec: &WordSpec, keep_marks: bool) -> Vec<Term> {
+    let o = &spec.options;
+    if let Some(re) = &o.regex {
+        // checked by `terms_options`: one word's pattern
+        return vec![Term::Regex(word_regex(re).unwrap_or_else(|_| re.clone()))];
+    }
+    let (text, kind) = match (&o.wildcard, o.ftslib_grammar) {
+        (Some(p), _) => (p.as_str(), WordKind::Wildcard),
+        (None, Some(g)) if g.prefixes || g.suffixes => {
+            (spec.text.as_str(), WordKind::Grammar { prefixes: g.prefixes, suffixes: g.suffixes })
+        }
+        _ => (spec.text.as_str(), WordKind::Plain),
+    };
+    hebrew_fts::word_terms(text, kind, keep_marks).into_iter().flatten().map(Term::Query).collect()
+}
+
+/// One word's regex (no slashes) as the engine's term pattern (Otzaria's
+/// user regex rules: folded, case-insensitive). Errors when it is invalid
+/// or not one word.
+fn word_regex(pattern: &str) -> Result<String> {
+    match hebrew_fts::user_regex::parse(&format!("/{pattern}/")) {
+        Ok(re) if re.words.len() == 1 => Ok(re.words.into_iter().next().unwrap_or_default()),
+        Ok(_) | Err(hebrew_fts::UserRegexError::LineKind) => Err(Error::Unsupported(format!(
+            "a word's regex matches one word (several words: several words; a line pattern: `line_regex`): {pattern:?}"
+        ))),
+        Err(e) => Err(Error::Unsupported(format!("invalid regex {pattern:?}: {e}"))),
+    }
+}
+
+/// A word's string or [`WordSpec`] alternatives (and unmarked ones),
+/// resolved against the word's options `o` and fuzzy distance.
+fn alternatives_of(w: &WordOptions, o: WalkOptionsSpec, strings: Strings, keep_marks: bool) -> Vec<Alt> {
+    let mut out = Vec::new();
+    for (list, unmarked) in [(&w.alternatives, false), (&w.unmarked_alternatives, true)] {
+        for form in list {
+            out.push(match form {
+                WordForm::Text(t) => Alt {
+                    terms: string_terms(t, strings, keep_marks).into_iter().map(Term::Query).collect(),
+                    options: o,
+                    // (as before: the word's fuzzy distance reaches its marked alternatives only)
+                    fuzzy: if unmarked { None } else { w.fuzzy_distance },
+                    unmarked,
+                },
+                WordForm::Word(spec) => Alt {
+                    terms: spec_terms(spec, keep_marks),
+                    options: spec.options.apply(o),
+                    fuzzy: if unmarked { None } else { spec.options.fuzzy_distance },
+                    unmarked,
+                },
+            });
+        }
+    }
+    out
+}
+
+/// A word's dictionary forms: each one index term (Otzaria's
+/// to_index_term): a form of several words, or that is no plain word, is
+/// not a form.
+fn forms_of(w: &WordOptions, strings: Strings, keep_marks: bool) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    for (list, marked) in [(&w.lexical_forms, true), (&w.unmarked_lexical_forms, false)] {
+        for form in list {
+            let terms = match form {
+                WordForm::Text(t) if strings == Strings::Syntax => {
+                    let mut tokens = tokenize_query(t, keep_marks).into_iter();
+                    match (tokens.next(), tokens.next()) {
+                        (Some(QueryToken::Word { term: Some(t), .. }), None) => vec![t],
+                        _ => Vec::new(),
+                    }
+                }
+                WordForm::Text(t) => string_terms(t, strings, keep_marks),
+                WordForm::Word(spec) => hebrew_fts::word_terms(&spec.text, WordKind::Plain, keep_marks).into_iter().flatten().collect(),
+            };
+            if let [QueryTerm::Word(word)] = terms.as_slice() {
+                out.push((word.clone(), marked));
+            }
+        }
+    }
+    out
+}
+
+/// The typed words of a query string (the transitional `query` path):
+/// [`tokenize_query`]'s tokens by typed word, `word(i)` giving typed word
+/// i's options and overrides.
+fn typed_from_query<'a>(
     query: &str,
     keep_marks: bool,
-    literal: &[usize],
     word: impl Fn(usize) -> (WalkOptionsSpec, Option<&'a WordOptions>),
-) -> Slots {
+) -> Vec<Typed> {
+    let mut out: Vec<Typed> = Vec::new();
+    let mut pipe = false;
+    for token in tokenize_query(query, keep_marks) {
+        let (index, term) = match token {
+            QueryToken::Pipe => {
+                pipe = true;
+                continue;
+            }
+            QueryToken::Word { index, term } => (index, term),
+        };
+        while out.len() <= index {
+            let i = out.len();
+            let (o, w) = word(i);
+            let mut t = Typed::bare(Vec::new(), o);
+            t.joins_previous = std::mem::take(&mut pipe);
+            if let Some(w) = w {
+                t.alternatives = alternatives_of(w, o, Strings::Syntax, keep_marks);
+                t.forms = forms_of(w, Strings::Syntax, keep_marks);
+                t.cap = w.max_expanded_terms;
+                t.fuzzy = w.fuzzy_distance;
+            }
+            out.push(t);
+        }
+        out[index].terms.push(term.map(Term::Query));
+    }
+    out
+}
+
+/// The typed words of `terms` (no syntax read), `global` the default
+/// options.
+fn typed_from_specs(specs: &[&WordSpec], global: WalkOptionsSpec, keep_marks: bool) -> Vec<Typed> {
+    specs
+        .iter()
+        .map(|spec| {
+            let w = &spec.options;
+            let o = w.apply(global);
+            let mut terms: Vec<Option<Term>> = spec_terms(spec, keep_marks).into_iter().map(Some).collect();
+            if terms.is_empty() {
+                terms.push(None);
+            }
+            Typed {
+                terms,
+                options: o,
+                joins_previous: false,
+                alternatives: alternatives_of(w, o, Strings::Plain, keep_marks),
+                forms: forms_of(w, Strings::Plain, keep_marks),
+                cap: w.max_expanded_terms,
+                fuzzy: w.fuzzy_distance,
+            }
+        })
+        .collect()
+}
+
+/// The slots of a query string with `word(i)` per typed word.
+fn slots<'a>(query: &str, keep_marks: bool, word: impl Fn(usize) -> (WalkOptionsSpec, Option<&'a WordOptions>)) -> Slots {
+    lower_words(typed_from_query(query, keep_marks, word), keep_marks, &[])
+}
+
+/// The ONE lowering, typed words to slots: FtsLib's grouping
+/// (`QueryParser.Parse`): a `|` joins its neighbours into one OR slot; a
+/// word that cannot search is skipped without breaking a pending `|`. A
+/// typed word's options and alternatives go to every sub-word cut from it;
+/// the alternatives join the sub-word's slot (and stand for the word when it
+/// cannot search itself); the unmarked alternatives too, each as a
+/// [`GroupSpec::Unmarked`] member. The typed words in `literal` (a quoted
+/// phrase's words) are searched as written: the word itself, its operators
+/// (`*` `?` `~N` `%`) dropped, no alternatives, and of its options only the
+/// base word model's (quotes, nikud / te'amim).
+fn lower_words(words: Vec<Typed>, keep_marks: bool, literal: &[usize]) -> Slots {
     let mut groups = Vec::new();
-    let mut typed: Vec<Option<(usize, usize)>> = Vec::new();
+    let mut typed: Vec<Option<(usize, usize)>> = vec![None; words.len()];
     let mut pending: Vec<GroupSpec> = Vec::new();
     let mut last_was_pipe = false;
     let flush = |pending: &mut Vec<GroupSpec>, groups: &mut Vec<GroupSpec>| match pending.len() {
@@ -1088,89 +1531,92 @@ fn slots_with<'a>(
         1 => groups.push(pending.pop().unwrap()),
         _ => groups.push(GroupSpec::Any { alternatives: std::mem::take(pending) }),
     };
-    for token in tokenize_query(query, keep_marks) {
-        let (index, term) = match token {
-            QueryToken::Pipe => {
-                last_was_pipe = true;
-                continue;
-            }
-            QueryToken::Word { index, term } => (index, term),
-        };
-        if typed.len() <= index {
-            typed.resize(index + 1, None);
+    for (index, word) in words.into_iter().enumerate() {
+        if word.joins_previous {
+            last_was_pipe = true;
         }
-        let (o, w) = word(index);
-        let (o, w, term) = if literal.contains(&index) {
-            (exact_options(o), None, term.map(|t| literal_term(t, keep_marks)))
-        } else {
-            (o, w, term)
-        };
-        let none: &[String] = &[];
-        let alternatives = w.map_or(none, |w| w.alternatives.as_slice());
-        let unmarked = w.map_or(none, |w| w.unmarked_alternatives.as_slice());
-        let cap = w.and_then(|w| w.max_expanded_terms);
-        let fuzzy = w.and_then(|w| w.fuzzy_distance);
-        let as_fuzzy = |t: QueryTerm| match (fuzzy, t) {
-            (Some(distance), QueryTerm::Word(word) | QueryTerm::Fuzzy { word, .. }) => {
-                QueryTerm::Fuzzy { word, distance }
+        let word = if literal.contains(&index) {
+            Typed {
+                terms: word
+                    .terms
+                    .into_iter()
+                    .map(|t| match t {
+                        Some(Term::Query(q)) => Some(Term::Query(literal_term(q, keep_marks))),
+                        r => r,
+                    })
+                    .collect(),
+                ..Typed::bare(Vec::new(), exact_options(word.options))
             }
+        } else {
+            word
+        };
+        let o = word.options;
+        let as_fuzzy = |fuzzy: Option<u8>, t: QueryTerm| match (fuzzy, t) {
+            (Some(distance), QueryTerm::Word(word) | QueryTerm::Fuzzy { word, .. }) => QueryTerm::Fuzzy { word, distance },
             (_, t) => t,
         };
-        let mut members: Vec<GroupSpec> = term
-            .into_iter()
-            .map(as_fuzzy)
-            .map(|t| match cap {
-                Some(cap) => GroupSpec::Capped { group: Box::new(group(t, o)), cap },
-                None => group(t, o),
-            })
-            .collect();
-        for alt in alternatives {
-            for t in tokenize_query(alt, keep_marks) {
-                if let QueryToken::Word { term: Some(t), .. } = t {
-                    members.push(group(as_fuzzy(t), o));
-                }
+        let member = |t: &Term, o: WalkOptionsSpec, fuzzy: Option<u8>| match t {
+            Term::Query(q) => group(as_fuzzy(fuzzy, q.clone()), o),
+            Term::Regex(pattern) => GroupSpec::Regex { pattern: pattern.clone() },
+        };
+        for term in &word.terms {
+            let mut members: Vec<GroupSpec> = term
+                .iter()
+                .map(|t| match word.cap {
+                    Some(cap) => GroupSpec::Capped { group: Box::new(member(t, o, word.fuzzy)), cap },
+                    None => member(t, o, word.fuzzy),
+                })
+                .collect();
+            add_alternatives(&mut members, &word, &member);
+            if members.is_empty() {
+                continue;
             }
+            push_slot(&mut members, index, &mut typed, &mut pending, &mut groups, &mut last_was_pipe, &flush);
         }
-        for alt in unmarked {
-            for t in tokenize_query(alt, keep_marks) {
-                if let QueryToken::Word { term: Some(t), .. } = t {
-                    members.push(GroupSpec::Unmarked { group: Box::new(group(t, o)) });
-                }
-            }
-        }
-        // dictionary forms: exact words (Otzaria's spelling terms of each form)
-        let forms = w.map_or(none, |w| w.lexical_forms.as_slice());
-        let unmarked_forms = w.map_or(none, |w| w.unmarked_lexical_forms.as_slice());
-        for (list, marked) in [(forms, true), (unmarked_forms, false)] {
-            for form in list {
-                // one index term (Otzaria's to_index_term): a form of several
-                // words, or that is no plain word, is not a form
-                let mut tokens = tokenize_query(form, keep_marks).into_iter();
-                if let (Some(QueryToken::Word { term: Some(QueryTerm::Word(word)), .. }), None) = (tokens.next(), tokens.next()) {
-                    let g = GroupSpec::Word { word, options: exact_options(o) };
-                    let g = if marked { g } else { GroupSpec::Unmarked { group: Box::new(g) } };
-                    members.push(GroupSpec::Lexical { group: Box::new(g) });
-                }
-            }
-        }
-        if members.is_empty() {
-            continue;
-        }
-        if !last_was_pipe {
-            flush(&mut pending, &mut groups);
-        }
-        // the slot `pending` becomes
-        let slot = groups.len();
-        typed[index] = Some(match typed[index] {
-            Some((first, _)) => (first, slot),
-            None => (slot, slot),
-        });
-        pending.extend(members);
-        last_was_pipe = false;
     }
     flush(&mut pending, &mut groups);
     Slots { groups, typed }
 }
+
+/// A typed word's alternatives and dictionary forms, as members of a slot.
+fn add_alternatives(members: &mut Vec<GroupSpec>, word: &Typed, member: &dyn Fn(&Term, WalkOptionsSpec, Option<u8>) -> GroupSpec) {
+    for alt in &word.alternatives {
+        for t in &alt.terms {
+            let g = member(t, alt.options, alt.fuzzy);
+            members.push(if alt.unmarked { GroupSpec::Unmarked { group: Box::new(g) } } else { g });
+        }
+    }
+    // dictionary forms: exact words (Otzaria's spelling terms of each form)
+    for (word_text, marked) in &word.forms {
+        let g = GroupSpec::Word { word: word_text.clone(), options: exact_options(word.options) };
+        let g = if *marked { g } else { GroupSpec::Unmarked { group: Box::new(g) } };
+        members.push(GroupSpec::Lexical { group: Box::new(g) });
+    }
+}
+
+/// Adds one sub-word's members as a slot (or to the pending `|` slot).
+fn push_slot(
+    members: &mut Vec<GroupSpec>,
+    index: usize,
+    typed: &mut [Option<(usize, usize)>],
+    pending: &mut Vec<GroupSpec>,
+    groups: &mut Vec<GroupSpec>,
+    last_was_pipe: &mut bool,
+    flush: &dyn Fn(&mut Vec<GroupSpec>, &mut Vec<GroupSpec>),
+) {
+    if !*last_was_pipe {
+        flush(pending, groups);
+    }
+    // the slot `pending` becomes
+    let slot = groups.len();
+    typed[index] = Some(match typed[index] {
+        Some((first, _)) => (first, slot),
+        None => (slot, slot),
+    });
+    pending.append(members);
+    *last_was_pipe = false;
+}
+
 
 #[cfg(test)]
 mod tests {

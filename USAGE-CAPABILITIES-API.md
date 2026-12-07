@@ -26,14 +26,15 @@ Per word:
 - **Prefix / suffix / infix wildcard**: `advanced_prefixes`, `advanced_suffixes`,
   `part_of_word`. Word start uses the FST; word end / inside uses the FM index (the FST
   cannot start from the middle of a word).
-- **Optional / any single letter**: syntax today (`?`). Needs a flag.
+- **Optional / any single letter**: `wildcard` (a `*` / `?` pattern; flag since ABI 47).
 - **Fuzzy**: `fuzzy_distance` 0..2 = number of typos; two swapped letters = one typo. Goes
   through the FST walk (Levenshtein DFA; done, appendix A).
 - **Grammatical prefixes / suffixes**: see the prefix / suffix / infix flags below.
 - **Or-words**: `alternatives` (other words for the same slot, each with this word's flags).
 - **Own cap**: `max_expanded_terms` per word.
 - **Exclude**: a flag on the word; lines with it are dropped. The word keeps all its own
-  flags. Today a separate syntax string (`ExcludeOptions.query`); to move (appendix H).
+  flags. `exclude: true` on a word of `terms` (ABI 47); `ExcludeOptions.query` is the
+  transitional query-path form.
 - **Match nikud / te'amim**: off (default) = marks don't count; on = typed marks must match
   (needs a keep-marks index).
 - **Ignore quotes** (geresh / gershayim).
@@ -183,8 +184,10 @@ grouping, sorting by word distance for display, highlighting; downloads, setting
   it no limit; syntax wins over flags; errors for `>N` at start / end, `>` without a number,
   `>N >M`; a negative word takes no gap. Tests: `a >1 b`, `a >1 b >5 c`, `a b >2 c`, `>3 a`,
   `a >x b`, mixed with `*` / `~`.
-- Open decisions: typed order only, or any order (e.g. `a <>2 b`); `>N` = up to N words
-  between, or N positions apart (Otzaria's gap).
+- Decided (2026-12-07, appendix H step 1): flag `gap_to_next` = up to N words BETWEEN this
+  word and the next, in typed order (0 = adjacent). When any word sets it, all words keep
+  their typed order; a pair without it has no word limit (`ProximitySpec::NO_LIMIT` =
+  u32::MAX in the ordered gaps). Any order (`a <>2 b`) stays open.
 
 ## Appendix C: divine names audit (done 2026-12-07)
 
@@ -269,3 +272,11 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
   library; each app's UI parses its own syntax; C ABI / Dart / C# JSON shape changes -> ABI
   bump; README: API = flags only.
 - Decided (user, 2026-12-05): the library exposes flags only; parsing is fully the app's.
+- Progress: step 1 of 5 done (2026-12-07, ABI 47, additive): `SearchOptions.terms`
+  (`WordSpec` = text + flags: `wildcard`, `ftslib_grammar`, `regex`, `exclude`, `phrase`,
+  `gap_to_next`, alternatives / forms as words) and `line_regex`, beside the transitional
+  `query`; one lowering for both; test-only crate `test-support/ftslib-syntax` (`terms(q)`,
+  still on the engine's tokenizer); `tests/terms_equivalence.rs`: every parity query lowers
+  alike. Decided (2026-12-07): a host with FtsLib syntax keeps `*word` / `word*` / `*word*`
+  as FtsLib wildcards (`terms(q)`, KitveiHakodesh parity); `terms_with_flags` is the
+  Otzaria-style mapping to `advanced_prefixes` / `advanced_suffixes` / `part_of_word`. Next: hosts send `terms`, then the parser leaves the engine.

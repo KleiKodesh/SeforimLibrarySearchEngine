@@ -1372,11 +1372,33 @@ way: every query, collector and statistic sees one index with more segments.
     DB logic in the engine, and no second locate).
   - It keeps the term table.
 - **Search API: one `SearchOptions` object** (Rust `LineIndex::search_options`,
-  C ABI `se_search` with a JSON that has `"query"`, C# `SeforimIndex.Search(SearchOptions)`,
+  C ABI `se_search` with a JSON that has `"terms"` or `"query"`, C# `SeforimIndex.Search(SearchOptions)`,
   Dart `SeforimIndex.search(SearchOptions)`; same field names in each
   language's casing). Callers never build walks or slot kinds: the engine
   parses the query and builds one walk per word with all its options.
-  - `query`: FtsLib syntax (`*` `?` `%` `~N` `|` stay in the string).
+  - `terms` (appendix H, ABI 47): the request = words + flags, no syntax.
+    Each entry `{"text": "...", <word flags>}` is one typed word (its place
+    is what proximity gaps count by); its flags are the `WordOptions` below
+    plus the word's kind and role: `wildcard` (a `*` / `?` pattern),
+    `ftslib_grammar` (`{"prefixes":true,"suffixes":false}`, FtsLib's `%`),
+    `regex` (one word's pattern, no slashes; several words = several words),
+    `fuzzy_distance`, `exclude` (a negative word with its own flags; the
+    search's `exclude` distance / phrase / same-section fields still apply),
+    `phrase` (words with one id = one quoted phrase), `gap_to_next` (up to N
+    words between this word and the next, typed order, 0 = adjacent; when any
+    word sets it the words keep their typed order and a pair without it has
+    no word limit, `ProximitySpec::NO_LIMIT`; not with `proximity`).
+    `alternatives` / `unmarked_alternatives` / `lexical_forms` /
+    `unmarked_lexical_forms` take strings (plain words) or word objects (this
+    word's options + their own overrides; kind flags never inherited).
+    Search-level `line_regex` = the line kind of the user regex (rejected in
+    library search). `terms` and `query` are never both set (an error). Both
+    paths go through ONE lowering (`options.rs` `lower_words`); test queries
+    keep FtsLib syntax through the test-only crate `test-support/ftslib-syntax`
+    (`terms(q)`: edge stars stay FtsLib wildcards, the form for hosts with FtsLib syntax and KitveiHakodesh parity; `terms_with_flags(q)`: Otzaria-style, edge stars as `advanced_prefixes` / `advanced_suffixes` / `part_of_word`), and `tests/terms_equivalence.rs` checks every parity query
+    lowers alike on both paths.
+  - `query` (TRANSITIONAL, leaves the API in appendix H step 5): FtsLib
+    syntax (`*` `?` `%` `~N` `|` stay in the string).
     Quoted phrases (issue #2 H57, Otzaria's `smartSearchQuotedPhrases`
     rule, `hebrew_fts::quoted_phrases`): `"`, gershayim and the typographic
     double quotes open / close a phrase, unless the quote stands between two

@@ -51,7 +51,7 @@ pub use hebrew_fts::word_rule::keep_second_of_paired_readings as reduce_paired_r
 pub use hebrew_fts::user_regex::classify as user_regex_kind;
 pub use user_docs::{DocInfo, DocLine, LineSource, Sources, USER_ID_BASE};
 pub use index::{IndexOptions, LineDoc, LineIndex, LineWriter, LINE_FLAG_NO_CROSS};
-pub use options::{ExcludeOptions, PhraseOptions, ProximityBase, SearchOptions, WordMatchSpec, WordOptions};
+pub use options::{ExcludeOptions, FtsLibGrammar, PhraseOptions, ProximityBase, SearchOptions, WordForm, WordMatchSpec, WordOptions, WordSpec};
 pub use fm_sidecar::NOTICE_FM_SIDECAR_UNUSABLE;
 pub use resort::{ResortProgressFn, ResortStage};
 pub use relevance::{ResultsOrder, NOTICE_RELEVANCE_NEEDS_POSITIONS};
@@ -2757,5 +2757,40 @@ mod tests {
             };
             assert_eq!(scope_ids(index, &o, texts), vec![2, 3, 6], "positions={positions}");
         });
+    }
+
+    /// Appendix H: words + flags end to end. `a >1 b`: b after a with at
+    /// most one word between; a pair without a gap has no limit (order kept);
+    /// a negative word with its own wildcard drops its lines.
+    #[test]
+    fn terms_with_flags_search() {
+        let (a, b, c, x) = ("\u{05D0}\u{05D1}", "\u{05D2}\u{05D3}", "\u{05D4}\u{05D5}", "\u{05D6}\u{05D7}");
+        let texts = [
+            format!("{a} {x} {b}"),             // 1
+            format!("{a} {b} {c}"),             // 2
+            format!("{b} {a}"),                 // 3
+            format!("{a} {x} {x} {b}"),         // 4
+            format!("{a} {b} {x} {x} {x} {c}"), // 5
+            format!("{a} {b} {x}\u{05D8}"),     // 6
+        ];
+        let lines: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| line(i as u64 + 1, i as u64, 1, t)).collect();
+        let dir = tempfile::tempdir().unwrap();
+        let index = build(dir.path(), IndexOptions::default(), &lines);
+        let ids = |terms: Vec<WordSpec>| -> Vec<u64> {
+            let r = index.search_options(&SearchOptions { terms, ..Default::default() }).unwrap();
+            r.hits.iter().map(|h| h.line_id).collect()
+        };
+        let w = |t: &str, gap: Option<u32>| {
+            let mut s = WordSpec::new(t);
+            s.options.gap_to_next = gap;
+            s
+        };
+        assert_eq!(ids(vec![w(a, Some(1)), w(b, None)]), [1, 2, 5, 6]);
+        assert_eq!(ids(vec![w(a, None), w(b, Some(0)), w(c, None)]), [2]);
+        assert_eq!(ids(vec![w(a, None), w(b, None), w(c, None)]), [2, 5]);
+        let mut neg = WordSpec::new(x);
+        neg.options.exclude = Some(true);
+        neg.options.wildcard = Some(format!("{x}*"));
+        assert_eq!(ids(vec![w(a, None), w(b, None), neg]), [2, 3]);
     }
 }

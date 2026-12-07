@@ -217,11 +217,54 @@ fn parse_piece(raw: &str, keep_marks: bool) -> Vec<Option<QueryTerm>> {
         }
     }
 
-    let plain = Normalizer { keep_marks: false, wildcards: true };
-    let marked = Normalizer { keep_marks: true, wildcards: true };
+    piece_terms(text, fuzzy, prefixes || suffixes, prefixes, suffixes, true, keep_marks)
+}
+
+/// How one word given as flags ([`word_terms`]) searches: a plain literal, a
+/// `*` / `?` pattern, or FtsLib's grammar tables (`%`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordKind {
+    Plain,
+    Wildcard,
+    Grammar { prefixes: bool, suffixes: bool },
+}
+
+/// The terms of ONE word given with its kind as a flag (no query syntax: no
+/// operator in `text` is read, no `|` or whitespace split). The word rule
+/// cuts it into sub-words exactly as [`tokenize_query`] cuts a typed word
+/// (maqaf, punctuation; a sub-word with no letter is skipped); a sub-word
+/// too long to be indexed is [`QueryTerm::Unindexed`]. `Wildcard`: a
+/// sub-word holding `*` / `?` is a wildcard, the others literals (as the
+/// syntax's `a-b*`). The paired-reading reduction is the host's text helper,
+/// not applied here. Empty when nothing can search.
+pub fn word_terms(text: &str, kind: WordKind, keep_marks: bool) -> Vec<Option<QueryTerm>> {
+    let wildcards = kind == WordKind::Wildcard;
+    let (grammar, prefixes, suffixes) = match kind {
+        WordKind::Grammar { prefixes, suffixes } => (true, prefixes, suffixes),
+        _ => (false, false, false),
+    };
+    let mut out = Vec::new();
+    for piece in text.split(|c: char| !is_piece_char(c)).filter(|t| !t.is_empty()) {
+        out.extend(piece_terms(piece, None, grammar, prefixes, suffixes, wildcards, keep_marks).into_iter().flatten().map(Some));
+    }
+    out
+}
+
+/// The words of one piece with its operators already read.
+fn piece_terms(
+    text: &str,
+    fuzzy: Option<u8>,
+    grammar: bool,
+    prefixes: bool,
+    suffixes: bool,
+    wildcards: bool,
+    keep_marks: bool,
+) -> Vec<Option<QueryTerm>> {
+    let plain = Normalizer { keep_marks: false, wildcards };
+    let marked = Normalizer { keep_marks: true, wildcards };
     let mut out = Vec::new();
     let mut pos = 0;
-    while let Some((s, e)) = next_token_boundaries(text, pos, true) {
+    while let Some((s, e)) = next_token_boundaries(text, pos, wildcards) {
         pos = e;
         let word = &text[s..e];
         let normalised = plain.normalize(word).text;
@@ -235,11 +278,11 @@ fn parse_piece(raw: &str, keep_marks: bool) -> Vec<Option<QueryTerm>> {
                 normalised.clone()
             }
         };
-        if normalised.contains(['*', '?']) {
+        if wildcards && normalised.contains(['*', '?']) {
             out.push(Some(QueryTerm::Wildcard(with_marks())));
         } else if let Some(distance) = fuzzy {
             out.push(Some(QueryTerm::Fuzzy { word: with_marks(), distance }));
-        } else if prefixes || suffixes {
+        } else if grammar {
             out.push(Some(QueryTerm::Grammar { word: normalised, prefixes, suffixes }));
         } else {
             let searched = if keep_marks { marked.normalize(word) } else { plain.normalize(word) };

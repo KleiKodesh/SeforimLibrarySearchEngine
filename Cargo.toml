@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["hebrew-fts", "seforim-engine", "engine-ffi", "seforim-vectors"]
+members = ["hebrew-fts", "seforim-engine", "engine-ffi", "seforim-vectors", "test-support/ftslib-syntax"]
 # tantivy/ is a separate workspace (our fork); members depend on it by path.
 exclude = ["tantivy"]
 

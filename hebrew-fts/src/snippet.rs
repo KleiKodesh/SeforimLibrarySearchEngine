@@ -1761,7 +1761,7 @@ fn occurrence_marks(
             sc.bwd.clear();
             sc.bwd.resize(k * w, false);
             let in_g = |t: usize, g: usize| groups_of(t).contains(&g);
-            let reach = |g: usize| gaps.get(g).map_or(0, |&x| x as usize + 1);
+            let reach = |g: usize| gaps.get(g).map_or(0, |&x| (x as usize).saturating_add(1));
             for t in s..=e {
                 if in_g(t, 0) && brk.is_none_or(|b| t < b) {
                     sc.fwd[t - s] = true;

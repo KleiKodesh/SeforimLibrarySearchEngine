@@ -327,6 +327,11 @@ pub enum ProximitySpec {
 }
 
 impl ProximitySpec {
+    /// An `Ordered` gap with no word limit (the pair keeps its order only):
+    /// what a word without `gap_to_next` gives its pair when another word
+    /// sets one. The span query and the locators saturate on it.
+    pub const NO_LIMIT: u32 = u32::MAX;
+
     /// The locator's rule for `group_count` groups. Errors when `gaps` does
     /// not have one entry per consecutive pair.
     fn resolve(&self, group_count: usize) -> Result<Proximity> {

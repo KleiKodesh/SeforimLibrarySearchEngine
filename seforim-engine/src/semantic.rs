@@ -716,7 +716,7 @@ impl LineIndex {
             if zero || !alternatives.is_empty() {
                 overrides.insert(
                     i,
-                    crate::WordOptions { alternatives, fuzzy_distance: zero.then_some(0), ..Default::default() },
+                    crate::WordOptions { alternatives: alternatives.into_iter().map(crate::WordForm::Text).collect(), fuzzy_distance: zero.then_some(0), ..Default::default() },
                 );
             }
         }

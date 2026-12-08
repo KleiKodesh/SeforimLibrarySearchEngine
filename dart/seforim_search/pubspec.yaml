@@ -1,6 +1,6 @@
 name: seforim_search
 description: Dart binding (dart:ffi) for the seforim_search_native Hebrew full-text engine.
-version: 0.2.0
+version: 0.3.0
 publish_to: none
 
 environment:

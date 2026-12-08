@@ -40,6 +40,10 @@ const ALIGN: usize = 4096;
 const NPROBES: [usize; 6] = [16, 32, 64, 128, 256, 4096];
 /// Queries timed on one thread / read cold for the exhaustive probe (slow).
 const SUBSET: usize = 20;
+/// Rerank: compact candidates per query rescored with the full decoded vector (dot, as the
+/// exact scan's float path), for these nprobe values and candidate depths.
+const RERANK_NPROBES: [usize; 3] = [64, 128, 256];
+const RERANK_DEPTHS: [usize; 2] = [500, 1000];
 
 type R<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -579,6 +583,10 @@ fn probes(shx: &Shx, lut: &Lut, nprobe: usize) -> Vec<usize> {
 }
 
 fn warm_search(shx: &Shx, q: &[f32], nprobe: usize, par: bool) -> Vec<u32> {
+    warm_search_depth(shx, q, nprobe, par, TOP)
+}
+
+fn warm_search_depth(shx: &Shx, q: &[f32], nprobe: usize, par: bool, depth: usize) -> Vec<u32> {
     let lut = lut(q);
     let ps = probes(shx, &lut, nprobe);
     let run = |c: usize, mut top: Top| {
@@ -588,21 +596,25 @@ fn warm_search(shx: &Shx, q: &[f32], nprobe: usize, par: bool) -> Vec<u32> {
         top
     };
     let top = if par {
-        ps.par_iter().fold(|| Top::new(TOP), |t, &c| run(c, t)).reduce(|| Top::new(TOP), Top::merge)
+        ps.par_iter().fold(|| Top::new(depth), |t, &c| run(c, t)).reduce(|| Top::new(depth), Top::merge)
     } else {
-        ps.iter().fold(Top::new(TOP), |t, &c| run(c, t))
+        ps.iter().fold(Top::new(depth), |t, &c| run(c, t))
     };
     top.sorted().into_iter().map(|h| h.slot).collect()
 }
 
 /// The probed clusters read with unbuffered aligned reads (no page cache); centroids and directory in memory.
 fn cold_search(shx: &Shx, file: &File, q: &[f32], nprobe: usize) -> (Vec<u32>, u64) {
+    cold_search_depth(shx, file, q, nprobe, TOP)
+}
+
+fn cold_search_depth(shx: &Shx, file: &File, q: &[f32], nprobe: usize, depth: usize) -> (Vec<u32>, u64) {
     let lut = lut(q);
     let ps = probes(shx, &lut, nprobe);
     let (top, bytes) = ps
         .par_iter()
         .fold(
-            || (Top::new(TOP), 0u64),
+            || (Top::new(depth), 0u64),
             |(mut top, bytes), &c| {
                 let (off, n) = shx.dir[c];
                 let len = align_up(n * (HB + 4));
@@ -616,8 +628,47 @@ fn cold_search(shx: &Shx, file: &File, q: &[f32], nprobe: usize) -> (Vec<u32>, u
                 (top, bytes + len as u64)
             },
         )
-        .reduce(|| (Top::new(TOP), 0), |a, b| (a.0.merge(b.0), a.1 + b.1));
+        .reduce(|| (Top::new(depth), 0), |a, b| (a.0.merge(b.0), a.1 + b.1));
     (top.sorted().into_iter().map(|h| h.slot).collect(), bytes)
+}
+
+/// The candidates rescored with their full decoded vectors (dot with the float query); top 100.
+fn rerank(f: &OxvFile, q: &[f32], cands: &[u32], par: bool) -> Vec<u32> {
+    let sc = |&s: &u32| Hit { score: f.vector(s).iter().zip(q).map(|(a, b)| a * b).sum(), slot: s };
+    let top = if par {
+        cands.par_iter().fold(|| Top::new(TOP), |mut t, s| { t.push(sc(s)); t }).reduce(|| Top::new(TOP), Top::merge)
+    } else {
+        cands.iter().fold(Top::new(TOP), |mut t, s| { t.push(sc(s)); t })
+    };
+    top.sorted().into_iter().map(|h| h.slot).collect()
+}
+
+/// Cold rerank I/O: the 4 KiB pages holding each candidate's vector (and scale) read
+/// unbuffered from the oxv, distinct pages once; returns bytes read. The scores are then
+/// computed from the mapping (same bytes), so decode cost matches the warm path.
+fn cold_pages(f: &OxvFile, file: &File, cands: &[u32]) -> u64 {
+    let mut pages: Vec<u64> = Vec::with_capacity(cands.len() * 2);
+    for &s in cands {
+        let (off, len, scale) = f.slot_vector_location(s);
+        let mut p = off / ALIGN as u64;
+        while p * (ALIGN as u64) < off + len as u64 {
+            pages.push(p);
+            p += 1;
+        }
+        if let Some(so) = scale {
+            pages.push(so / ALIGN as u64);
+        }
+    }
+    pages.sort_unstable();
+    pages.dedup();
+    pages
+        .par_iter()
+        .map(|&p| {
+            let mut buf = Aligned::new(ALIGN);
+            read_at(file, buf.buf(), p * ALIGN as u64).expect("unbuffered read");
+            ALIGN as u64
+        })
+        .sum()
 }
 
 struct Row {
@@ -704,6 +755,7 @@ fn search(queries: &[Query], meta: &HashMap<u64, (String, u32)>, out: &Path, oxv
     let kinds = [(0u8, "short (first 5 words)"), (1u8, "full line")];
     let mut rows: Vec<(u8, Row)> = Vec::new();
     let mut lists64: HashMap<usize, Vec<u32>> = HashMap::new();
+    let mut lists_rr: HashMap<usize, Vec<u32>> = HashMap::new();
     for (kind, _) in kinds {
         let idx: Vec<usize> = (0..queries.len()).filter(|&i| queries[i].kind == kind).collect();
         // exact row
@@ -747,6 +799,61 @@ fn search(queries: &[Query], meta: &HashMap<u64, (String, u32)>, out: &Path, oxv
         }
     }
 
+    // rerank pass (oxv mapped only now, after the compact timings)
+    {
+        let fx = match oxv {
+            Some(p) => OxvFile::open(p)?,
+            None => return Err("search needs --oxv for the rerank rows".into()),
+        };
+        let oxv_unbuf = open_unbuffered(oxv.unwrap())?;
+        for (kind, _) in kinds {
+            let idx: Vec<usize> = (0..queries.len()).filter(|&i| queries[i].kind == kind).collect();
+            for &np in &RERANK_NPROBES {
+                for &depth in &RERANK_DEPTHS {
+                    let np = np.min(k);
+                    let mut r = Row { name: format!("compact nprobe {np} + rerank {depth}"), r10: 0.0, r100: 0.0, own: [0; 4], warm: vec![], one: vec![], cold: vec![], bytes: 0.0 };
+                    let mut bytes = Vec::new();
+                    for &i in &idx {
+                        let q = &queries[i].v;
+                        // warm-up: this query's clusters and candidate pages
+                        let c = pool.install(|| warm_search_depth(&shx, q, np, true, depth));
+                        pool.install(|| rerank(&fx, q, &c, true));
+                        let t = Instant::now();
+                        let list = pool.install(|| {
+                            let c = warm_search_depth(&shx, q, np, true, depth);
+                            rerank(&fx, q, &c, true)
+                        });
+                        r.warm.push(ms_since(t));
+                        let t = Instant::now();
+                        let c1 = warm_search_depth(&shx, q, np, false, depth);
+                        rerank(&fx, q, &c1, false);
+                        r.one.push(ms_since(t));
+                        let t = Instant::now();
+                        let b = pool.install(|| {
+                            let (c, b1) = cold_search_depth(&shx, &unbuf, q, np, depth);
+                            let b2 = cold_pages(&fx, &oxv_unbuf, &c);
+                            rerank(&fx, q, &c, true);
+                            b1 + b2
+                        });
+                        r.cold.push(ms_since(t));
+                        bytes.push(b as f64);
+                        r.r10 += recall(&list, &exact[i].0, 10);
+                        r.r100 += recall(&list, &exact[i].0, 100);
+                        tally(&mut r.own, &list, own.get(&queries[i].line));
+                        if np == 128 && depth == 1000 {
+                            lists_rr.insert(i, list);
+                        }
+                    }
+                    r.r10 /= idx.len().max(1) as f64;
+                    r.r100 /= idx.len().max(1) as f64;
+                    r.bytes = mean(&bytes);
+                    rows.push((kind, r));
+                }
+            }
+        }
+    }
+    println!("rerank rows: candidates = compact top {RERANK_DEPTHS:?} rescored by dot(float query, decoded oxv vector), top 100 kept; cold adds unbuffered 4 KiB page reads of each candidate's vector (+ scale) from the oxv");
+
     // tables
     println!();
     println!("== compact file {:.1} MB vs oxv {:.1} MB ({:.1}%); build total {} (decode+sign {}, k-means {}, assign {}, write {})", fsize / 1_048_576.0, oxv_size / 1_048_576.0, 100.0 * fsize / oxv_size, fmt_ms(bm[1]), fmt_ms(bm[2]), fmt_ms(bm[3]), fmt_ms(bm[4]), fmt_ms(bm[5]));
@@ -784,7 +891,7 @@ fn search(queries: &[Query], meta: &HashMap<u64, (String, u32)>, out: &Path, oxv
 
     // side by side
     println!();
-    println!("== side by side, top 10 (slot = book:hint/window), exact vs compact nprobe 64; * = in the other list's top 10");
+    println!("== side by side, top 10 (slot = book:hint/window), exact vs compact nprobe 64 vs compact nprobe 128 + rerank 1000; * = in exact's top 10 (exact: in compact's)");
     // slot labels read after every timing (the oxv opened only now)
     let f = match oxv {
         Some(p) => Some(OxvFile::open(p)?),
@@ -796,14 +903,16 @@ fn search(queries: &[Query], meta: &HashMap<u64, (String, u32)>, out: &Path, oxv
         let q = &queries[i];
         let e: Vec<u32> = exact[i].0.iter().take(10).copied().collect();
         let c: Vec<u32> = lists64.get(&i).map(|l| l.iter().take(10).copied().collect()).unwrap_or_default();
+        let rr: Vec<u32> = lists_rr.get(&i).map(|l| l.iter().take(10).copied().collect()).unwrap_or_default();
         let ov = e.iter().filter(|s| c.contains(s)).count();
-        println!("query line {} ({}), overlap {ov}/10, own slots {:?}", q.line, if q.kind == 0 { "short" } else { "full" }, own.get(&q.line).cloned().unwrap_or_default());
+        let ov2 = e.iter().filter(|s| rr.contains(s)).count();
+        println!("query line {} ({}), overlap {ov}/10, rerank overlap {ov2}/10, own slots {:?}", q.line, if q.kind == 0 { "short" } else { "full" }, own.get(&q.line).cloned().unwrap_or_default());
         for r in 0..10 {
             let cell = |l: &[u32], other: &[u32]| match l.get(r) {
                 Some(s) => format!("{}{} {}", if other.contains(s) { "*" } else { " " }, s, label(*s)),
                 None => "-".into(),
             };
-            println!("  {:>2}. exact {:<36} compact {}", r + 1, cell(&e, &c), cell(&c, &e));
+            println!("  {:>2}. exact {:<36} compact {:<36} rerank {}", r + 1, cell(&e, &c), cell(&c, &e), cell(&rr, &e));
         }
     }
     Ok(())

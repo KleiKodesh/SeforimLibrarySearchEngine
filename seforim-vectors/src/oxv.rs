@@ -761,6 +761,16 @@ impl OxvFile {
         out
     }
 
+    /// Byte offset and length of `slot`'s encoded vector in the file, and its scale's
+    /// offset (codecs with one). For the hash-set measurement example only
+    /// (`examples/hash_eval.rs`, cold rerank reads).
+    #[doc(hidden)]
+    pub fn slot_vector_location(&self, slot: u32) -> (u64, usize, Option<u64>) {
+        let n = self.codec.bytes_per_vector(self.dims);
+        let at = self.vectors.start + slot as usize * n;
+        (at as u64, n, self.scales.as_ref().map(|r| (r.start + slot as usize * 4) as u64))
+    }
+
     /// A slot's primary record as stored: (book name, line hint, window). For
     /// the hash-set measurement example only (`examples/hash_eval.rs`); not a
     /// resolution (no key check, extras and occurrences not read).

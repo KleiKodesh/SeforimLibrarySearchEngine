@@ -1,0 +1,63 @@
+# Cold start: first searches with the index's files out of the OS page cache, without and with
+# tantivy's PageWarmer (seforim-engine/examples/cold_start_bench.rs). The page cache is cleared
+# before every run (linux: drop_caches, macos: purge, windows: the example's `purge`, RAMMap's
+# empty standby list), cold and warm alternating, 3 rounds each.
+# Results are printed into the job log and the job summary.
+name: coldstart
+
+on:
+  workflow_dispatch:
+    inputs:
+      lines:
+        description: lines in the synthetic index
+        default: "4000000"
+  push:
+    branches: ["claude/**"]
+    paths:
+      - .github/workflows/coldstart.yml
+      - seforim-engine/examples/cold_start_bench.rs
+
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run: { shell: bash }
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: Swatinem/rust-cache@v2
+      - name: build the bench
+        run: cargo build --release -p seforim-engine --example cold_start_bench 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
+      - name: build the index
+        run: |
+          target/release/examples/cold_start_bench build "$RUNNER_TEMP/idx" "${{ inputs.lines || '4000000' }}" 2>&1 | tee index.log
+          exit ${PIPESTATUS[0]}
+      - name: cold vs warm
+        run: |
+          drop() {
+            sync
+            case "$RUNNER_OS" in
+              Linux) sudo sh -c 'echo 3 > /proc/sys/vm/drop_caches' ;;
+              macOS) sudo purge ;;
+              Windows) ;; # `run` drops the cache itself (evict)
+            esac
+          }
+          {
+            echo '```'
+            for round in 1 2 3; do
+              for mode in cold warm; do
+                drop
+                echo "== round $round $mode"
+                target/release/examples/cold_start_bench run "$RUNNER_TEMP/idx" $mode || exit 1
+              done
+            done
+            echo '```'
+          } 2>&1 | tee runs.log
+          status=${PIPESTATUS[0]}
+          { echo "## ${{ matrix.os }}"; cat index.log; cat runs.log; } >> "$GITHUB_STEP_SUMMARY"
+          exit $status

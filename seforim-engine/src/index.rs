@@ -374,6 +374,8 @@ pub struct LineIndex {
     /// on the first book-filtered scan and kept for that segment (see
     /// `LineIndex::scope_doc_ranges`).
     pub(crate) book_docs: std::sync::Mutex<Option<(tantivy::index::SegmentId, crate::search::BookDocs)>>,
+    /// The reader's page warmer (it holds only a weak reference): see [`page_warmer`].
+    _page_warmer: Option<std::sync::Arc<dyn tantivy::Warmer>>,
 }
 
 impl Drop for LineIndex {
@@ -425,12 +427,18 @@ impl LineIndex {
         let index = Index::create(crate::build_memory::open(dir)?, schema, settings)?;
         hebrew_fts::register_hebrew_tokenizer(index.tokenizers());
         spec.save(dir)?;
-        Self::wrap(index, fields, options, dir)
+        Self::wrap(index, fields, options, dir, false)
     }
 
-    fn wrap(index: Index, fields: LineFields, options: IndexOptions, dir: &Path) -> Result<LineIndex> {
+    /// `warm`: the reader warms the files a first search reads into the OS
+    /// page cache after every open and reload, on a background thread (see
+    /// [`page_warmer`]); off for a new index being built.
+    fn wrap(index: Index, fields: LineFields, options: IndexOptions, dir: &Path, warm: bool) -> Result<LineIndex> {
+        let fm: std::sync::Arc<crate::fm_sidecar::FmCache> = Default::default();
+        let page_warmer = warm.then(|| page_warmer(fm.clone(), dir.to_path_buf(), fields.text));
+        let warmers = page_warmer.iter().map(std::sync::Arc::downgrade).collect();
         let reader = SharedReader {
-            reader: index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?,
+            reader: index.reader_builder().reload_policy(ReloadPolicy::Manual).warmers(warmers).try_into()?,
             pending: Default::default(),
             live: Default::default(),
             switch: Default::default(),
@@ -443,7 +451,7 @@ impl LineIndex {
             fields,
             options,
             dir: dir.to_path_buf(),
-            fm: Default::default(),
+            fm,
             // unit tests opt in (`set_fm_auto_repair`), so a test that
             // checks a missing sidecar is not raced by a background build
             fm_repair: std::sync::Arc::new(crate::fm_sidecar::Repair::new(!cfg!(test))),
@@ -461,11 +469,24 @@ impl LineIndex {
             rules: Default::default(),
             group_resolver: Default::default(),
             book_docs: Default::default(),
+            _page_warmer: page_warmer,
         })
     }
 
     /// Opens an existing index.
     pub fn open(dir: &Path) -> Result<LineIndex> {
+        // unit tests warm explicitly (`test_only_open_warm`): a background
+        // sidecar open would race the tests that count the cache's opens
+        Self::open_with(dir, !cfg!(test))
+    }
+
+    /// TEST ONLY: [`Self::open`] with the reader's page warmer on.
+    #[cfg(test)]
+    pub(crate) fn test_only_open_warm(dir: &Path) -> Result<LineIndex> {
+        Self::open_with(dir, true)
+    }
+
+    fn open_with(dir: &Path, warm: bool) -> Result<LineIndex> {
         let spec = SchemaSpec::load(dir)?.ok_or_else(|| {
             crate::Error::Unsupported("the index has no schema spec (built by an older engine): rebuild it".into())
         })?;
@@ -492,7 +513,7 @@ impl LineIndex {
                 )));
             }
         }
-        let index = Self::wrap(index, fields, options, dir)?;
+        let index = Self::wrap(index, fields, options, dir, warm)?;
         // issue #29: an update's merge that did not finish (the process
         // ended) restarts in the background (unit tests start it explicitly)
         // (best effort: a read-only or locked index still opens for search)
@@ -2123,6 +2144,60 @@ fn join_payload(host: Option<&str>, sections: &std::collections::BTreeMap<String
     }
     let w = Payload { host: host.map(str::to_string), sections: sections.clone() };
     Some(format!("{PAYLOAD_PREFIX}{}", serde_json::to_string(&w).expect("payload serializes")))
+}
+
+/// The warmer an opened index's reader runs after every open and reload, for
+/// each segment it has not warmed yet, on a background thread: tantivy's
+/// [`tantivy::PageWarmer`] reads every page of the term dictionaries, fast
+/// fields and field norms, then the FM sidecar is opened through the index's
+/// own cache (its one mapping, which a sidecar rebuild releases before it
+/// replaces the file) and its pages read. So the first search after app start
+/// waits on no page fault. Postings and positions are left to the search (the
+/// whole index).
+fn page_warmer(fm: std::sync::Arc<crate::fm_sidecar::FmCache>, dir: PathBuf, text: Field) -> std::sync::Arc<dyn tantivy::Warmer> {
+    std::sync::Arc::new(LineWarmer {
+        pages: tantivy::PageWarmer::new(tantivy::PageWarmer::dictionary_components()),
+        fm,
+        dir,
+        text,
+        fm_warmed: Default::default(),
+    })
+}
+
+struct LineWarmer {
+    pages: tantivy::PageWarmer,
+    fm: std::sync::Arc<crate::fm_sidecar::FmCache>,
+    dir: PathBuf,
+    text: Field,
+    /// The segment whose sidecar was warmed last (warmed once per segment).
+    fm_warmed: std::sync::Mutex<Option<tantivy::index::SegmentId>>,
+}
+
+impl tantivy::Warmer for LineWarmer {
+    fn warm(&self, searcher: &Searcher) -> tantivy::Result<()> {
+        self.pages.warm(searcher)?;
+        let segment = match searcher.segment_readers() {
+            [segment] => segment.segment_id(),
+            _ => return Ok(()),
+        };
+        if self.fm_warmed.lock().unwrap_or_else(|e| e.into_inner()).replace(segment) != Some(segment) {
+            let (fm, dir, text, searcher) = (self.fm.clone(), self.dir.clone(), self.text, searcher.clone());
+            let _ = std::thread::Builder::new().name("seforim-fm-warmer".into()).spawn(move || {
+                if let Some(fm) = fm.get(&dir, &searcher, text) {
+                    let mut sum = 0u8;
+                    for page in fm.bytes().chunks(4096) {
+                        sum = sum.wrapping_add(page[0]);
+                    }
+                    std::hint::black_box(sum);
+                }
+            });
+        }
+        Ok(())
+    }
+
+    fn garbage_collect(&self, live: &[&tantivy::SearcherGeneration]) {
+        self.pages.garbage_collect(live);
+    }
 }
 
 #[cfg(test)]

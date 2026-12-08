@@ -303,6 +303,32 @@ namespace SeforimSearch.Engine.Native
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern DocsIndexHandle se_docs_create(byte* dir, UIntPtr dirLen, byte* spec, UIntPtr specLen);
 
+        // ── Otzaria's vector set and semantic search (engine-ffi, feature otzaria) ──
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_vectors_open(IndexHandle index, byte* path, UIntPtr pathLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_vectors_close(IndexHandle index);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_vectors_library_changed(IndexHandle index);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_vectors_info(IndexHandle index);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_vectors_add_rows(IndexHandle index, ulong* lineIds, UIntPtr count, byte* content, UIntPtr contentLen, ulong* offsets, byte* notes, UIntPtr notesLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_semantic_search(IndexHandle index, float* query, UIntPtr dims, byte* options, UIntPtr optionsLen, IntPtr token);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_vectors_install(byte* setDir, UIntPtr setDirLen, byte* segment, UIntPtr segmentLen, byte* manifest, UIntPtr manifestLen,
+                                                       byte* publishedSha256, UIntPtr publishedLen, byte* modelJson, UIntPtr modelJsonLen, IntPtr token);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_writer_book_chunk_keys(WriterHandle writer, ulong* lineIds, UIntPtr count, byte* content, UIntPtr contentLen, ulong* offsets, byte* notes, UIntPtr notesLen);
+
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern KnnSetHandle se_knn_open(byte* dir, UIntPtr dirLen, byte* request, UIntPtr requestLen);
 

@@ -24,6 +24,8 @@ use rayon::prelude::*;
 
 use crate::{Error, Result};
 
+mod hnsw;
+
 const CODEC_MAGIC: u32 = 0x3fd7_6c17;
 const FOOTER_MAGIC: u32 = !CODEC_MAGIC;
 const FOOTER_LEN: usize = 16;
@@ -709,6 +711,12 @@ struct VectorField {
     /// Per ord: the host's id and group (stored long fields).
     ids: Vec<i64>,
     groups: Vec<i64>,
+    /// Per ord: the Lucene doc (ties between equal scores go to the lower doc).
+    docs: Vec<u32>,
+    /// Group -> its ords, ascending (filters read only their groups).
+    by_group: HashMap<i64, Vec<u32>>,
+    /// The field's HNSW graph and its `.vex` file, when the index has one.
+    graph: Option<(hnsw::Graph, std::sync::Arc<Mmap>)>,
 }
 
 /// Facts about an opened set.
@@ -736,6 +744,8 @@ pub struct LuceneHit {
 
 /// A Lucene index of byte vectors, opened read-only.
 pub struct LuceneVectorSet {
+    /// Docs of each group over the whole segment (Lucene's filter cost).
+    docs_per_group: HashMap<i64, usize>,
     dims: usize,
     fields: Vec<VectorField>,
     documents: u32,
@@ -768,6 +778,7 @@ impl LuceneVectorSet {
 
         let prefix = format!("{}_", commit.segment);
         let mut found: HashMap<String, (FieldEntry, std::sync::Arc<Mmap>)> = HashMap::new();
+        let mut graphs_by_number = HashMap::new();
         for e in std::fs::read_dir(dir)? {
             let name = e?.file_name().to_string_lossy().into_owned();
             let Some(stem) = name.strip_suffix(".vemf") else {
@@ -787,6 +798,17 @@ impl LuceneVectorSet {
                 suffix,
             )?;
             let data = std::sync::Arc::new(data);
+            let vem = dir.join(format!("{stem}.vem"));
+            if vem.exists() {
+                let (graphs, version) = hnsw::read_graph_meta(&read_small(&vem)?, suffix, &commit.id)?;
+                let vex = map(&dir.join(format!("{stem}.vex")))?;
+                check_footer(&vex, false)?;
+                In::new(&vex).index_header("Lucene99HnswVectorsFormatIndex", version, version, Some(&commit.id), suffix)?;
+                let vex = std::sync::Arc::new(vex);
+                for g in graphs {
+                    graphs_by_number.insert(g.number, (g.graph, vex.clone()));
+                }
+            }
             for f in read_vector_meta(&meta, suffix, &commit)? {
                 if let Some(n) = names.get(&f.number) {
                     found.insert(n.clone(), (f, data.clone()));
@@ -825,13 +847,30 @@ impl LuceneVectorSet {
                 offset: f.data_offset as usize,
                 similarity: f.similarity,
                 ids,
+                by_group: {
+                    let mut m: HashMap<i64, Vec<u32>> = HashMap::new();
+                    for (ord, g) in groups.iter().enumerate() {
+                        m.entry(*g).or_default().push(ord as u32);
+                    }
+                    m
+                },
                 groups,
+                graph: match graphs_by_number.remove(&f.number) {
+                    Some((g, _)) if g.size() != docs.len() => return Err(bad(format!("graph of {name} does not match its vectors"))),
+                    g => g,
+                },
+                docs,
             });
         }
         if dims == 0 {
             return Err(bad("no vectors"));
         }
+        let mut docs_per_group: HashMap<i64, usize> = HashMap::new();
+        for g in &stored[1] {
+            *docs_per_group.entry(*g).or_default() += 1;
+        }
         Ok(LuceneVectorSet {
+            docs_per_group,
             dims,
             fields,
             documents,
@@ -973,6 +1012,293 @@ impl LuceneVectorSet {
     }
 }
 
+/// `OnnxEmbeddingProvider.quantizeInt8` (Pardes): `round(v * 127 / max|v|)`
+/// in float, Java's `roundToInt` (half up), clamped to -128..=127.
+pub fn quantize_int8(v: &[f32]) -> Vec<i8> {
+    let max = v.iter().fold(0f32, |m, x| if x.abs() > m { x.abs() } else { m });
+    if max == 0.0 {
+        return vec![0; v.len()];
+    }
+    v.iter()
+        .map(|x| {
+            let q = (x * 127f32 / max) as f64;
+            ((q + 0.5).floor().clamp(-128.0, 127.0)) as i8
+        })
+        .collect()
+}
+
+/// Lucene's byte cosine (`VectorUtil.cosine`) as the score `(1 + cos) / 2`.
+#[inline]
+fn lucene_cosine_score(q: &[i8], row: &[u8]) -> f32 {
+    let (mut sum, mut n1, mut n2) = (0i32, 0i32, 0i32);
+    for (a, b) in q.iter().zip(row) {
+        let (a, b) = (*a as i32, *b as i8 as i32);
+        sum += a * b;
+        n1 += a * a;
+        n2 += b * b;
+    }
+    let cos = (sum as f64 / ((n1 as f64) * (n2 as f64)).sqrt()) as f32;
+    (1f32 + cos) / 2f32
+}
+
+struct FieldScorer<'a> {
+    q: &'a [i8],
+    rows: &'a [u8],
+    dims: usize,
+    docs: &'a [u32],
+}
+
+impl hnsw::Scorer for FieldScorer<'_> {
+    fn score(&self, ord: u32) -> f32 {
+        let at = ord as usize * self.dims;
+        lucene_cosine_score(self.q, &self.rows[at..at + self.dims])
+    }
+    fn doc(&self, ord: u32) -> u32 {
+        self.docs[ord as usize]
+    }
+}
+
+/// `java.util.PriorityQueue` with a comparator: the same array, so its
+/// iteration order is Java's (Pardes sorts it stably).
+struct JavaPq<T, F: Fn(&T, &T) -> std::cmp::Ordering> {
+    q: Vec<T>,
+    cmp: F,
+}
+
+impl<T: Copy, F: Fn(&T, &T) -> std::cmp::Ordering> JavaPq<T, F> {
+    fn offer(&mut self, x: T) {
+        let mut k = self.q.len();
+        self.q.push(x);
+        while k > 0 {
+            let parent = (k - 1) >> 1;
+            let e = self.q[parent];
+            if (self.cmp)(&x, &e) != std::cmp::Ordering::Less {
+                break;
+            }
+            self.q[k] = e;
+            k = parent;
+        }
+        self.q[k] = x;
+    }
+    fn poll(&mut self) -> Option<T> {
+        let n = self.q.len();
+        if n == 0 {
+            return None;
+        }
+        let result = self.q[0];
+        let x = self.q.pop().unwrap();
+        let n = n - 1;
+        if n > 0 {
+            let mut k = 0;
+            let half = n >> 1;
+            while k < half {
+                let mut child = 2 * k + 1;
+                let right = child + 1;
+                if right < n && (self.cmp)(&self.q[child], &self.q[right]) == std::cmp::Ordering::Greater {
+                    child = right;
+                }
+                if (self.cmp)(&x, &self.q[child]) != std::cmp::Ordering::Greater {
+                    break;
+                }
+                self.q[k] = self.q[child];
+                k = child;
+            }
+            self.q[k] = x;
+        }
+        Some(result)
+    }
+}
+
+/// Java's `HashMap<Integer, _>` iteration order for keys inserted in
+/// `order`: by bucket of the final table, then insertion order.
+fn java_hashmap_order(keys: &[u32]) -> Vec<usize> {
+    let mut cap = 16usize;
+    while keys.len() > cap * 3 / 4 {
+        cap *= 2;
+    }
+    let mut idx: Vec<usize> = (0..keys.len()).collect();
+    idx.sort_by_key(|&i| {
+        let h = keys[i] as i32;
+        let hash = (h ^ ((h as u32) >> 16) as i32) as u32 as usize;
+        (hash & (cap - 1), i)
+    });
+    idx
+}
+
+/// Options of [`LuceneVectorSet::search_knn`].
+#[derive(Clone, Debug, Default)]
+pub struct KnnOptions {
+    /// Results wanted (Pardes: 150).
+    pub k: usize,
+    /// Indexes of the fields to search (order of `open`); empty: all.
+    pub fields: Vec<usize>,
+    /// Only vectors of these groups (Pardes: books); None: all.
+    pub groups: Option<std::collections::HashSet<i64>>,
+    /// A filter keeping at most `min(exact_limit, vectors / exact_share)` of
+    /// a field's vectors is scored exhaustively (Pardes: 100,000 and 8).
+    pub exact_limit: usize,
+    pub exact_share: usize,
+}
+
+/// The result of [`LuceneVectorSet::search_knn`].
+#[derive(Clone, Debug, Default)]
+pub struct KnnResult {
+    /// Best first; `score` is Lucene's `(1 + cos) / 2`.
+    pub hits: Vec<LuceneHit>,
+    /// A field's graph walk returned fewer than `k` (unfiltered: the short
+    /// list is kept, as Pardes does without seeds).
+    pub short: bool,
+}
+
+impl LuceneVectorSet {
+    /// Pardes's dense search (`IndependentSemanticSearch.search`) over the
+    /// stored HNSW graphs: per field Lucene's `searchNearestVectors` (or the
+    /// exhaustive pass for a small filter), then the best score per doc
+    /// over the fields, the top `k`, ordered as Pardes orders them.
+    pub fn search_knn(&self, query: &[i8], options: &KnnOptions) -> Result<KnnResult> {
+        if query.len() != self.dims {
+            return Err(Error::Invalid(format!("query has {} dims, the set {}", query.len(), self.dims)));
+        }
+        if query.iter().all(|v| *v == 0) {
+            return Err(Error::Invalid("a zero query vector".into()));
+        }
+        let k = options.k;
+        let mut result = KnnResult::default();
+        if k == 0 {
+            return Ok(result);
+        }
+        let fields: Vec<usize> = if options.fields.is_empty() { (0..self.fields.len()).collect() } else { options.fields.clone() };
+        // doc -> best score, in Java HashMap insertion order
+        let mut order: Vec<u32> = Vec::new();
+        let mut best: HashMap<u32, (f32, usize, usize)> = HashMap::new();
+        for &fi in &fields {
+            let f = self.fields.get(fi).ok_or_else(|| Error::Invalid(format!("no field {fi}")))?;
+            let rows = &f.data[f.offset..f.offset + f.ids.len() * self.dims];
+            let scorer = FieldScorer { q: query, rows, dims: self.dims, docs: &f.docs };
+            // the filter's ords, ascending, and a bitset of them
+            let kept: Option<(Vec<u32>, Vec<u64>)> = options.groups.as_ref().map(|groups| {
+                let mut ords: Vec<u32> = groups.iter().filter_map(|g| f.by_group.get(g)).flatten().copied().collect();
+                ords.sort_unstable();
+                let mut bits = vec![0u64; f.ids.len().div_ceil(64)];
+                for o in &ords {
+                    bits[(*o / 64) as usize] |= 1 << (o % 64);
+                }
+                (ords, bits)
+            });
+            let keep = |ord: u32| kept.as_ref().is_none_or(|(_, b)| b[(ord / 64) as usize] & (1 << (ord % 64)) != 0);
+            let found: Vec<(u32, f32)> = 'field: {
+                if let Some((ords, _)) = &kept {
+                    let limit = options.exact_limit.min(f.ids.len() / options.exact_share.max(1));
+                    if ords.len() <= limit {
+                        break 'field exact(&scorer, ords, k);
+                    }
+                }
+                // AcceptDocs.cost(): the filter's docs over the segment, any field
+                let cost = options.groups.as_ref().map(|g| g.iter().filter_map(|x| self.docs_per_group.get(x)).sum());
+                let walked = walk(f, &scorer, kept.as_ref().map(|_| &keep as &dyn Fn(u32) -> bool), cost, k, self.documents)?;
+                if walked.len() >= k {
+                    break 'field walked;
+                }
+                result.short = true;
+                if let Some((ords, _)) = &kept {
+                    break 'field exact(&scorer, ords, k);
+                }
+                walked
+            };
+            for (doc, score) in found {
+                let ord = f.docs.binary_search(&doc).map_err(|_| bad("doc without a vector"))?;
+                match best.get_mut(&doc) {
+                    Some(e) => {
+                        if score > e.0 {
+                            *e = (score, fi, ord);
+                        }
+                    }
+                    None => {
+                        order.push(doc);
+                        best.insert(doc, (score, fi, ord));
+                    }
+                }
+            }
+        }
+        let mut entries: Vec<u32> = java_hashmap_order(&order).into_iter().map(|i| order[i]).collect();
+        entries.sort_by(|a, b| best[b].0.total_cmp(&best[a].0)); // stable, as sortedByDescending
+        entries.truncate(k);
+        let mut seen = std::collections::HashSet::new();
+        result.hits = entries
+            .into_iter()
+            .filter(|doc| {
+                let (_, fi, ord) = best[doc];
+                seen.insert(self.fields[fi].ids[ord]) // Pardes's seenLineIds
+            })
+            .map(|doc| {
+                let (score, fi, ord) = best[&doc];
+                let f = &self.fields[fi];
+                LuceneHit { id: f.ids[ord], group: f.groups[ord], score, field: fi as u16 }
+            })
+            .collect();
+        Ok(result)
+    }
+}
+
+/// `LeafReader.searchNearestVectors` -> `Lucene99HnswVectorsReader.search`.
+fn walk(f: &VectorField, scorer: &FieldScorer, accept: Option<&dyn Fn(u32) -> bool>, cost: Option<usize>, k: usize, max_doc: u32) -> Result<Vec<(u32, f32)>> {
+    let n = f.ids.len();
+    let k = k.min(n);
+    if k == 0 {
+        return Ok(Vec::new());
+    }
+    let mut top = hnsw::TopK::new(k);
+    let graph_size = if f.graph.is_some() { n } else { 0 };
+    // AcceptDocs cost: live docs -> maxDoc; a filter -> its doc count
+    let cost = cost.unwrap_or(max_doc as usize);
+    let filtered = cost.min(graph_size);
+    let do_hnsw = k < n && graph_size > 0 && hnsw::expected_visited(k, graph_size) < filtered;
+    if do_hnsw {
+        let (g, vex) = f.graph.as_ref().unwrap();
+        hnsw::search(g, vex, scorer, accept, &mut top)?;
+    } else {
+        use hnsw::Scorer;
+        for ord in 0..n as u32 {
+            if accept.is_none_or(|a| a(ord)) {
+                top.collect(scorer.doc(ord), scorer.score(ord));
+            }
+        }
+    }
+    Ok(top.into_sorted())
+}
+
+/// Pardes's `exactSearch`: every kept vector scored, its PriorityQueue
+/// (worst first: lower score, then higher doc) kept as Java keeps it.
+fn exact(scorer: &FieldScorer, ords: &[u32], k: usize) -> Vec<(u32, f32)> {
+    use hnsw::Scorer;
+    let cmp = |a: &(u32, f32), b: &(u32, f32)| {
+        // Kotlin compareBy { score } on boxed Float: Float.compare
+        java_float_cmp(a.1, b.1).then(b.0.cmp(&a.0))
+    };
+    let mut pq = JavaPq { q: Vec::with_capacity(k + 1), cmp };
+    for &ord in ords {
+        let s = scorer.score(ord);
+        let doc = scorer.doc(ord);
+        if pq.q.len() < k {
+            pq.offer((doc, s));
+        } else if s > pq.q[0].1 {
+            pq.poll();
+            pq.offer((doc, s));
+        }
+    }
+    let mut v = pq.q;
+    v.sort_by(|a, b| java_float_cmp(b.1, a.1)); // stable, sortedByDescending
+    v
+}
+
+/// `Float.compare`.
+fn java_float_cmp(a: f32, b: f32) -> std::cmp::Ordering {
+    a.partial_cmp(&b).unwrap_or_else(|| a.is_nan().cmp(&b.is_nan())).then_with(|| {
+        let (x, y) = (a.to_bits() as i32, b.to_bits() as i32);
+        if a == b { x.cmp(&y) } else { std::cmp::Ordering::Equal }
+    })
+}
+
 fn trim(v: &mut Vec<(f32, u16, u32)>, top: usize) {
     v.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
     v.truncate(top);
@@ -1055,6 +1381,63 @@ mod lucene_tests {
         let q = [1i8, -2, 3];
         let row = [255u8, 2, 0]; // -1, 2, 0
         assert_eq!(dot_norm(&q, &row), (-1 - 4, 1 + 4));
+    }
+
+    /// Pardes's search compared with Lucene's (a reference file of
+    /// `query mode line_id score` lines from `Ref.java`).
+    #[test]
+    fn knn_matches_lucene_if_given() {
+        let (Ok(dir), Ok(probe), Ok(reference)) =
+            (std::env::var("SEFORIM_LUCENE_TEST_DIR"), std::env::var("SEFORIM_LUCENE_PROBE"), std::env::var("SEFORIM_LUCENE_REF"))
+        else {
+            return;
+        };
+        let set = LuceneVectorSet::open(Path::new(&dir), &["vec", "vec_base"], "line_id", "book_id").unwrap();
+        let b = std::fs::read(probe).unwrap();
+        let dims = u32::from_le_bytes(b[4..8].try_into().unwrap()) as usize;
+        let mut want: HashMap<(usize, String), Vec<(i64, u32)>> = HashMap::new();
+        for line in std::fs::read_to_string(reference).unwrap().lines() {
+            let p: Vec<&str> = line.split(' ').collect();
+            want.entry((p[0].parse().unwrap(), p[1].to_string())).or_default().push((p[2].parse().unwrap(), p[3].parse::<f32>().unwrap().to_bits()));
+        }
+        let queries = want.keys().map(|k| k.0).max().unwrap() + 1;
+        let large: std::collections::HashSet<i64> = (0..9000).filter(|i| i % 3 == 0).collect();
+        let small: std::collections::HashSet<i64> = (100..120).collect();
+        let (mut same, mut total, mut ms) = (0, 0, Vec::new());
+        for qi in 0..queries {
+            let at = 8 + qi * (8 + dims * 4);
+            let f: Vec<f32> = b[at + 8..at + 8 + dims * 4].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+            let q = quantize_int8(&f);
+            for mode in ["all", "base", "large", "small"] {
+                let o = KnnOptions {
+                    k: 150,
+                    fields: if mode == "base" { vec![1] } else { vec![] },
+                    groups: match mode { "large" => Some(large.clone()), "small" => Some(small.clone()), _ => None },
+                    exact_limit: 100_000,
+                    exact_share: 8,
+                };
+                let t = std::time::Instant::now();
+                let got = set.search_knn(&q, &o).unwrap();
+                ms.push((mode, t.elapsed().as_secs_f64() * 1000.0));
+                let got: Vec<(i64, u32)> = got.hits.iter().map(|h| (h.id, h.score.to_bits())).collect();
+                total += 1;
+                if got == want[&(qi, mode.to_string())] {
+                    same += 1;
+                } else {
+                    let w = &want[&(qi, mode.to_string())];
+                    let common = got.iter().filter(|g| w.contains(g)).count();
+                    eprintln!("differs: query {qi} {mode}: {} vs {} hits, {common} in common", got.len(), w.len());
+                }
+            }
+        }
+        for mode in ["all", "base", "large", "small"] {
+            let v: Vec<f64> = ms.iter().filter(|m| m.0 == mode).map(|m| m.1).collect();
+            let mut s = v.clone();
+            s.sort_by(f64::total_cmp);
+            eprintln!("{mode}: median {:.1} ms, max {:.1} ms", s[s.len() / 2], s[s.len() - 1]);
+        }
+        eprintln!("identical result lists: {same} / {total}");
+        assert_eq!(same, total);
     }
 
     /// Runs on a real index when `SEFORIM_LUCENE_TEST_DIR` names one (CI).

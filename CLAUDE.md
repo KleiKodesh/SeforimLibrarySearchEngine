@@ -205,8 +205,9 @@ in one or two lines. Remove entries that turn out to be wrong.
   2026-11-16; KHS reaches it through FtsLib.Tantivy and its folder indexes; verify in KHS's
   CSharpBackend + vue-frontend before adding/removing), e.g. full-text search (search, stream, group
   terms, locate, counts, index build / update), the user index set (issue #44, user 2026-12-01)
-  and the opt-in per-hit BM25 score `with_scores` (folder search, user 2026-12-01). Not in C#
-  (deleted, not hidden): semantic / vectors / Meivin, downloader, user regex, relevance / generation ORDER (KHS sorts by word distance in Vue), all-matches
+  and the opt-in per-hit BM25 score `with_scores` (folder search, user 2026-12-01), and semantic
+  search over a Lucene vector index (`VectorKnnIndex`, ABI 53: Pardes's pack, user 2026-12-08). Not in C#
+  (deleted, not hidden): Otzaria's `.oxv` semantic / hybrid / Meivin, downloader, user regex, relevance / generation ORDER (KHS sorts by word distance in Vue), all-matches
   mode / TextMatcher. The C ABI and Dart keep them; `NativeAbi.Expected` stays in sync.
 - **Commit as you go**, one commit per finished step, without waiting to be asked;
   tests green first.

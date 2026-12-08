@@ -304,6 +304,21 @@ namespace SeforimSearch.Engine.Native
         public static extern DocsIndexHandle se_docs_create(byte* dir, UIntPtr dirLen, byte* spec, UIntPtr specLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern KnnSetHandle se_knn_open(byte* dir, UIntPtr dirLen, byte* request, UIntPtr requestLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void se_knn_close(IntPtr set);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_knn_info(KnnSetHandle set);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern long se_knn_prefetch(KnnSetHandle set);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_knn_search(KnnSetHandle set, float* query, UIntPtr dims, byte* request, UIntPtr requestLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern DocsIndexHandle se_docs_open(byte* dir, UIntPtr dirLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

@@ -882,6 +882,40 @@ impl LuceneVectorSet {
         self.dims
     }
 
+    /// Reads every page of the graphs and vectors once, so the first
+    /// searches do not wait on the disk (run it on a background thread
+    /// after `open`; searches may run meanwhile). Returns the bytes touched.
+    pub fn prefetch(&self, cancel: Option<&AtomicBool>) -> u64 {
+        let mut maps: Vec<&Mmap> = Vec::new();
+        for f in &self.fields {
+            if let Some((_, vex)) = &f.graph {
+                if !maps.iter().any(|m| std::ptr::eq(*m, &**vex)) {
+                    maps.push(vex);
+                }
+            }
+        }
+        for f in &self.fields {
+            if !maps.iter().any(|m| std::ptr::eq(*m, &*f.data)) {
+                maps.push(&f.data);
+            }
+        }
+        let mut sum = 0u64;
+        let mut touched = 0u64;
+        for m in maps {
+            for chunk in m.chunks(1 << 20) {
+                if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                    return touched;
+                }
+                for page in chunk.chunks(4096) {
+                    sum = sum.wrapping_add(page[0] as u64);
+                }
+                touched += chunk.len() as u64;
+            }
+        }
+        std::hint::black_box(sum);
+        touched
+    }
+
     pub fn info(&self) -> LuceneSetInfo {
         LuceneSetInfo {
             dims: self.dims,

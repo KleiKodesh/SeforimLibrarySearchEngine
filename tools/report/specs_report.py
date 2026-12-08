@@ -171,6 +171,7 @@ md.append(f"""## Engines compared
 | Hits decided from positions during the search, streamed in batches (issue #21): exact totals with no text, word-tightest window | done |
 | Non-blocking search in the packages (Dart worker isolate `SearchWorker`, also serving the index writer (#38), C# `SearchAsync` / `IAsyncEnumerable` batches) | done |
 | Release rebuildable caches without closing the index (`releaseMemory`, #40) | done |
+| Warm-up without searching: hot index files into the OS page cache (`warmUp`) | done |
 | Packaging (issue #17): C ABI version check at load (`se_abi_version`), Dart Native Assets hook (SHA-256 pinned prebuilt download / cargo / local file), NuGet RIDs win/linux/osx x64+arm64, release workflow + sync check | done |
 | Resume after a catalog position (FtsLib's `afterPosition`; C# demo `PositionOfLine`, Core's `StreamSearch` with `Restarted`) | done |
 | User regex `/.../` (word kind, several words AND-ed; the line kind only in a book's text, rejected in library search) | done |

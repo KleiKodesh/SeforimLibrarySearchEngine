@@ -19,6 +19,7 @@ pub mod experiments;
 pub mod fm_expand;
 pub mod fm_index;
 pub mod fm_sidecar;
+pub mod warm;
 #[cfg(test)]
 mod fm_equivalence_tests;
 #[cfg(test)]

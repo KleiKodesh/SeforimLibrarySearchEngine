@@ -342,6 +342,17 @@ final class SeforimIndex implements Finalizable {
     if (_n.indexReleaseMemory(handle) != 0) throw _n.error();
   }
 
+  /// Warms the index up without searching: reads every page of the files a
+  /// first search touches (term dictionaries, fast fields, field norms, FM
+  /// sidecar; with [postings] also postings and positions), so the OS caches
+  /// them and the first search reads no disk. Run it on a worker at app
+  /// start. Changes nothing; safe while searches run. Returns the bytes read.
+  int warmUp({bool postings = false}) {
+    final bytes = _n.indexWarmUp(handle, postings ? 1 : 0);
+    if (bytes < 0) throw _n.error();
+    return bytes;
+  }
+
   /// Starts the background full merge after an update (issue #29): its own
   /// thread at background priority merges every segment into one and
   /// rebuilds the FM sidecar; searches go on and switch to the merged

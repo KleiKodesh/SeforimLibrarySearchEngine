@@ -128,6 +128,9 @@ namespace SeforimSearch.Engine.Native
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern int se_index_release_memory(IndexHandle index);
 
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern long se_index_warm_up(IndexHandle index, int postings);
+
         // ── Writer ──
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern WriterHandle se_writer_open(IndexHandle index, UIntPtr heapBytes, UIntPtr numThreads);

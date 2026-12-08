@@ -362,6 +362,26 @@ fn a_broken_sidecar_is_remembered_until_the_file_changes() {
 }
 
 #[test]
+fn an_opened_index_warms_its_sidecar_without_a_search() {
+    let lines = corpus();
+    let (dir, index) = index_over(&lines, false);
+    assert!(index.build_fm_sidecar().unwrap());
+    drop(index);
+    let index = LineIndex::test_only_open_warm(dir.path()).unwrap();
+    // the reader's warmer opens the sidecar on its own thread
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while index.fm.test_only_opens.load(Ordering::Relaxed) == 0 && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(index.fm.test_only_opens.load(Ordering::Relaxed), 1);
+    // a reload of the same segment warms nothing again; searches use the cached sidecar
+    index.reload().unwrap();
+    let r = index.search_options(&crate::test_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED])))).unwrap();
+    assert!(r.notices().is_empty());
+    assert_eq!(index.fm.test_only_opens.load(Ordering::Relaxed), 1);
+}
+
+#[test]
 fn cancel_stops_an_fm_expansion() {
     let lines = corpus();
     let (_dir, index) = index_over(&lines, false);

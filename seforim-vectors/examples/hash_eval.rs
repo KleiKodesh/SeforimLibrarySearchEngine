@@ -182,16 +182,10 @@ fn open_unbuffered(path: &Path) -> R<File> {
 
 #[cfg(windows)]
 fn read_at(f: &File, buf: &mut [u8], off: u64) -> std::io::Result<usize> {
+    // ONE call: an unbuffered handle needs an aligned offset, length and buffer, and a
+    // short read at end of file must not be followed by a read at an unaligned offset
     use std::os::windows::fs::FileExt;
-    let mut done = 0;
-    while done < buf.len() {
-        let n = f.seek_read(&mut buf[done..], off + done as u64)?;
-        if n == 0 {
-            break;
-        }
-        done += n;
-    }
-    Ok(done)
+    f.seek_read(buf, off)
 }
 
 #[cfg(not(windows))]

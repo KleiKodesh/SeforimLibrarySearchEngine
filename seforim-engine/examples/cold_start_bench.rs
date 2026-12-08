@@ -92,7 +92,10 @@ fn evict(dir: &Path) {
         let _ = dir;
         windows_purge::purge_standby_list();
     }
-    #[cfg(unix)]
+    // macOS has no posix_fadvise: the workflow runs `sudo purge` instead
+    #[cfg(all(unix, not(target_os = "linux")))]
+    let _ = dir;
+    #[cfg(target_os = "linux")]
     for entry in std::fs::read_dir(dir).unwrap().flatten() {
         use std::os::unix::io::AsRawFd;
         if let Ok(file) = std::fs::File::open(entry.path()) {

@@ -839,47 +839,6 @@ impl LineIndex {
         self.reader.reload()
     }
 
-    /// Warms the index up without searching: opens the segment readers and the
-    /// FM sidecar and reads every page of the files a search touches first
-    /// (term dictionaries, fast fields, field norms, FM sidecar), so the OS
-    /// keeps them in its page cache and the first search reads no disk. With
-    /// `postings`, also the postings and positions (much larger: the whole
-    /// index). Peer indexes included. Changes nothing; safe while searches
-    /// run. Returns the bytes read.
-    pub fn warm_up(&self, postings: bool) -> Result<u64> {
-        let mut total = 0;
-        for index in std::iter::once(self).chain(self.peers().iter().map(|p| p.as_ref())) {
-            total += index.warm_up_own(postings)?;
-        }
-        Ok(total)
-    }
-
-    fn warm_up_own(&self, postings: bool) -> Result<u64> {
-        use tantivy::directory::Directory as _;
-        use tantivy::index::SegmentComponent as C;
-        let searcher = self.reader.searcher();
-        let mut components = vec![C::Terms, C::FastFields, C::FieldNorms];
-        if postings {
-            components.extend([C::Postings, C::Positions]);
-        }
-        let directory = self.index.directory();
-        let mut total = 0;
-        for meta in self.index.searchable_segment_metas()? {
-            for component in &components {
-                let path = meta.relative_path(component.clone());
-                // a file gone (a merge published meanwhile) or absent (no
-                // positions) is skipped: warm-up never fails a running app
-                let Ok(file) = directory.open_read(&path) else { continue };
-                let Ok(bytes) = file.read_bytes() else { continue };
-                total += crate::warm::touch_pages(bytes.as_slice());
-            }
-        }
-        if let Some(fm) = self.fm.get(&self.dir, &searcher, self.fields.text) {
-            total += crate::warm::touch_pages(fm.bytes());
-        }
-        Ok(total)
-    }
-
     /// The text field.
     pub fn text_field(&self) -> Field {
         self.fields.text

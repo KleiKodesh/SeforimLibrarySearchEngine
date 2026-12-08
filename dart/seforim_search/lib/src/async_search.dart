@@ -291,10 +291,6 @@ final class SearchWorker {
   /// [SeforimIndex.releaseMemory] on the worker (issue #40).
   Future<void> releaseMemory() => _call('index', 'releaseMemory');
 
-  /// [SeforimIndex.warmUp] on the worker: call it right after opening, so the
-  /// first search reads no disk.
-  Future<int> warmUp({bool postings = false}) => _call('index', 'warmUp', postings);
-
   /// [SeforimIndex.numLines] on the worker.
   Future<int> numLines() => _call('index', 'numLines');
 
@@ -942,8 +938,6 @@ void _workerMain((SendPort, String, String?) args) {
               index.reload();
             case 'releaseMemory':
               index.releaseMemory();
-            case 'warmUp':
-              value = index.warmUp(postings: b as bool);
             case 'numLines':
               value = index.numLines;
             case 'info':

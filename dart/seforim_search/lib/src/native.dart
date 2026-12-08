@@ -41,7 +41,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (engine-ffi `SE_ABI_VERSION`;
 /// `tools/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 53;
+const int seforimAbiVersion = 52;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -120,8 +120,6 @@ final class SeforimNative {
             'se_index_reload'),
         indexReleaseMemory = lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>(
             'se_index_release_memory'),
-        indexWarmUp = lib.lookupFunction<Int64 Function(Pointer<Void>, Int32), int Function(Pointer<Void>, int)>(
-            'se_index_warm_up'),
         writerOpen = lib.lookupFunction<Pointer<Void> Function(Pointer<Void>, Size, Size),
             Pointer<Void> Function(Pointer<Void>, int, int)>('se_writer_open'),
         writerOpenEx = lib.lookupFunction<
@@ -349,7 +347,6 @@ final class SeforimNative {
   final int Function(Pointer<Void>) indexNumLines;
   final int Function(Pointer<Void>) indexReload;
   final int Function(Pointer<Void>) indexReleaseMemory;
-  final int Function(Pointer<Void>, int) indexWarmUp;
   final Pointer<Void> Function(Pointer<Void>, int, int) writerOpen;
   final Pointer<Void> Function(Pointer<Void>, int, int, int) writerOpenEx;
   final int Function(Pointer<Void>) writerMemoryBudget;

@@ -721,9 +721,8 @@ impl FmIndex {
         self.term_count
     }
 
-    /// The sidecar's bytes (a file mapping when opened from disk).
     #[inline]
-    pub fn bytes(&self) -> &[u8] {
+    fn bytes(&self) -> &[u8] {
         (*self.data).as_ref()
     }
 

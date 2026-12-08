@@ -173,18 +173,6 @@ namespace SeforimSearch.Engine
                 throw new SeforimEngineException(Interop.LastError());
         }
 
-        /// <summary>Warms the index up without searching: reads every page of the files a first
-        /// search touches (term dictionaries, fast fields, field norms, FM sidecar; with
-        /// <paramref name="postings"/> also postings and positions), so the OS caches them and the
-        /// first search reads no disk. Call it on a background thread at app start. Changes
-        /// nothing; safe while searches run. Returns the bytes read.</summary>
-        public long WarmUp(bool postings = false)
-        {
-            long bytes = NativeMethods.se_index_warm_up(_handle, postings ? 1 : 0);
-            if (bytes < 0) throw new SeforimEngineException(Interop.LastError());
-            return bytes;
-        }
-
         /// <summary>Starts the background full merge after an update (issue #29): its own thread
         /// at background priority merges every segment into one and rebuilds the FM sidecar;
         /// searches go on and switch to the merged segment when it is published. <paramref name="bookOrder"/>

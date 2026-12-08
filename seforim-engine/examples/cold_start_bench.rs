@@ -12,6 +12,10 @@
 //! cache (unix `posix_fadvise(DONTNEED)`; run each mode in its own process),
 //! then opens the bare tantivy index with no warmer (`cold`) or warms it with
 //! `tantivy::warm_pages` first (`warm`), and times term lookups and walks.
+//!
+//! On Windows the whole file cache is dropped instead: the modified pages are
+//! flushed and the standby list emptied (`NtSetSystemInformation`, as RAMMap's
+//! "Empty Standby List"; needs an elevated process). `purge` does only that.
 
 use std::path::Path;
 use std::time::Instant;
@@ -83,8 +87,11 @@ fn ms(t: Instant) -> String {
 
 /// Drops every file of `dir` from the page cache (clean pages only).
 fn evict(dir: &Path) {
-    #[cfg(not(unix))]
-    eprintln!("note: no eviction on this OS: 'cold' is whatever the page cache holds ({})", dir.display());
+    #[cfg(windows)]
+    {
+        let _ = dir;
+        windows_purge::purge_standby_list();
+    }
     #[cfg(unix)]
     for entry in std::fs::read_dir(dir).unwrap().flatten() {
         use std::os::unix::io::AsRawFd;
@@ -128,7 +135,88 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("build") => build(Path::new(&args[1]), args[2].parse().unwrap()),
+        Some("purge") => {
+            #[cfg(windows)]
+            windows_purge::purge_standby_list();
+        }
         Some("run") => run(Path::new(&args[1]), args[2] == "warm"),
-        _ => eprintln!("usage: build <dir> <lines> | run <dir> cold|warm"),
+        _ => eprintln!("usage: build <dir> <lines> | run <dir> cold|warm | purge (windows)"),
+    }
+}
+
+/// Windows: flush the modified page list and empty the standby list, so file
+/// pages are read from disk again (RAMMap's "Empty Standby List").
+#[cfg(windows)]
+mod windows_purge {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct Luid {
+        low: u32,
+        high: i32,
+    }
+    #[repr(C)]
+    struct TokenPrivileges {
+        count: u32,
+        luid: Luid,
+        attributes: u32,
+    }
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+        fn LookupPrivilegeValueW(system: *const u16, name: *const u16, luid: *mut Luid) -> i32;
+        fn AdjustTokenPrivileges(
+            token: *mut c_void,
+            disable_all: i32,
+            new: *const TokenPrivileges,
+            len: u32,
+            old: *mut c_void,
+            ret_len: *mut u32,
+        ) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn GetLastError() -> u32;
+    }
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtSetSystemInformation(class: i32, info: *const c_void, len: u32) -> i32;
+    }
+
+    const TOKEN_ADJUST_PRIVILEGES: u32 = 0x20;
+    const TOKEN_QUERY: u32 = 0x8;
+    const SE_PRIVILEGE_ENABLED: u32 = 2;
+    const SYSTEM_MEMORY_LIST_INFORMATION: i32 = 80;
+    const MEMORY_FLUSH_MODIFIED_LIST: u32 = 3;
+    const MEMORY_PURGE_STANDBY_LIST: u32 = 4;
+
+    fn enable(privilege: &str) -> bool {
+        let name: Vec<u16> = privilege.encode_utf16().chain(Some(0)).collect();
+        unsafe {
+            let mut token = std::ptr::null_mut();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token) == 0 {
+                return false;
+            }
+            let mut luid = Luid { low: 0, high: 0 };
+            if LookupPrivilegeValueW(std::ptr::null(), name.as_ptr(), &mut luid) == 0 {
+                return false;
+            }
+            let tp = TokenPrivileges { count: 1, luid, attributes: SE_PRIVILEGE_ENABLED };
+            AdjustTokenPrivileges(token, 0, &tp, 0, std::ptr::null_mut(), std::ptr::null_mut()) != 0
+                && GetLastError() == 0
+        }
+    }
+
+    pub fn purge_standby_list() {
+        assert!(enable("SeProfileSingleProcessPrivilege"), "cannot enable SeProfileSingleProcessPrivilege (run elevated)");
+        for (name, command) in [("flush modified", MEMORY_FLUSH_MODIFIED_LIST), ("purge standby", MEMORY_PURGE_STANDBY_LIST)] {
+            let status = unsafe {
+                NtSetSystemInformation(SYSTEM_MEMORY_LIST_INFORMATION, &command as *const u32 as *const c_void, 4)
+            };
+            assert!(status >= 0, "{name}: NTSTATUS {status:#x}");
+        }
+        eprintln!("file cache dropped (modified list flushed, standby list emptied)");
     }
 }

@@ -519,6 +519,15 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
 - **The real seforim.db for sessions:** KHS prerelease `seforim-db-mirror` (workflow
   `seforim-db-mirror.yml`); download with `gh api` (REST; `gh release` uses blocked GraphQL).
 
+- **Cold first search = tantivy's mmap + FST layout, not our app** (user, 2026-12-08). FST nodes are
+  written bottom-up with the root last (tantivy-fst `build.rs`), so one lookup jumps a page per key byte
+  on a cold cache; FTS5 does one B-tree probe and reads one doclist (`fts5SegIterSeekInit`, no mmap by
+  default). tantivy's own `warm_*` functions do nothing on a local mmap (`OwnedBytes::read_bytes_async`
+  only slices). Fix: our tantivy's `PageWarmer`, on by `LineIndex::open`; no host API (user: native, no
+  dummy search). Don't blame host code for this, answer from source, never guess.
+- `cargo fmt` at the workspace root reformats thousands of lines (the repo is not stable-rustfmt clean):
+  format only the files you touched (`rustfmt --edition 2021 <file>`).
+
 ## Open decisions / next
 
 - **User's goal: every search feature Otzaria's current engine has that we lack gets

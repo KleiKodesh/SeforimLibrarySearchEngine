@@ -71,6 +71,48 @@ Slot ids; `*` = also in the other list's top 10.
 - One build log line prints the oxv as 2377 MB, elsewhere 2017.2 MB; not reconciled.
 - Reranking the compact candidates with the full vectors was not measured.
 
+## Rerank with full vectors (run 48081436148)
+
+Run: https://github.com/KleiKodesh/SeforimLibrarySearchEngine/actions/runs/48081436148 (2026-12-08, success). The compact search keeps its top 500 or 1000 candidates; each is rescored by dot(float query, decoded oxv vector) and the top 100 kept. Warm = oxv mapped and the candidate pages in the page cache. Cold = unbuffered reads of the probed clusters, plus the 4 KiB oxv pages holding each candidate's vector and scale (distinct pages once); the scores are then computed from the mapped copy of those same bytes. The baseline and compact rows of this run match the first run within noise (exact warm 109.0 ms, exact cold 0.09 min).
+
+Short queries (first 5 words), 200 queries:
+
+| method | recall@10 | recall@100 | own rank 1 | own in top10 | own in top100 | warm mean | warm p95 | 1-thread mean | 1-thread p95 | cold mean | cold p95 | MB read/query |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| exact scan (oxv) | 1.000 | 1.000 | 11.8% | 18.8% | 28.8% | 109.0 ms | 137.6 ms | 188.5 ms | 199.3 ms | 0.09 min | 0.09 min | 2017.2 |
+| compact nprobe 64 (no rerank) | 0.512 | 0.509 | 11.2% | 17.6% | 22.9% | 2.1 ms | 2.9 ms | 3.2 ms | 4.0 ms | 26.7 ms | 29.8 ms | 5.4 |
+| nprobe 64 + rerank 500 | 0.887 | 0.764 | 11.8% | 17.6% | 25.3% | 20.1 ms | 22.6 ms | 36.2 ms | 37.0 ms | 185.1 ms | 224.4 ms | 8.4 |
+| nprobe 64 + rerank 1000 | 0.890 | 0.808 | 11.8% | 18.2% | 25.9% | 37.3 ms | 41.6 ms | 68.4 ms | 70.1 ms | 328.5 ms | 395.5 ms | 11.0 |
+| nprobe 128 + rerank 500 | 0.934 | 0.819 | 11.8% | 17.6% | 25.3% | 21.4 ms | 25.5 ms | 38.4 ms | 39.4 ms | 210.9 ms | 246.8 ms | 13.5 |
+| nprobe 128 + rerank 1000 | 0.939 | 0.872 | 11.8% | 18.2% | 25.3% | 39.4 ms | 43.9 ms | 71.0 ms | 73.1 ms | 353.3 ms | 421.1 ms | 16.2 |
+| nprobe 256 + rerank 500 | 0.963 | 0.851 | 11.8% | 17.6% | 26.5% | 24.4 ms | 28.0 ms | 43.9 ms | 45.5 ms | 258.6 ms | 305.0 ms | 23.7 |
+| nprobe 256 + rerank 1000 | 0.969 | 0.911 | 11.8% | 18.2% | 26.5% | 42.7 ms | 48.5 ms | 76.4 ms | 78.1 ms | 397.5 ms | 462.4 ms | 26.3 |
+
+Full-line queries, 200 queries:
+
+| method | recall@10 | recall@100 | own rank 1 | own in top10 | own in top100 | warm mean | warm p95 | 1-thread mean | 1-thread p95 | cold mean | cold p95 | MB read/query |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| exact scan (oxv) | 1.000 | 1.000 | 87.1% | 87.6% | 87.6% | 108.7 ms | 137.2 ms | 188.5 ms | 199.3 ms | 0.09 min | 0.09 min | 2017.2 |
+| compact nprobe 64 (no rerank) | 0.588 | 0.551 | 86.5% | 87.6% | 87.6% | 2.2 ms | 3.0 ms | 3.5 ms | 4.2 ms | 26.1 ms | 30.8 ms | 5.9 |
+| nprobe 64 + rerank 500 | 0.951 | 0.846 | 87.1% | 87.6% | 87.6% | 19.7 ms | 21.8 ms | 35.7 ms | 36.6 ms | 168.1 ms | 208.3 ms | 8.5 |
+| nprobe 64 + rerank 1000 | 0.954 | 0.889 | 87.1% | 87.6% | 87.6% | 37.4 ms | 42.6 ms | 68.1 ms | 69.2 ms | 294.8 ms | 369.7 ms | 10.8 |
+| nprobe 128 + rerank 500 | 0.972 | 0.876 | 87.1% | 87.6% | 87.6% | 21.6 ms | 24.5 ms | 38.8 ms | 40.1 ms | 192.8 ms | 232.6 ms | 14.1 |
+| nprobe 128 + rerank 1000 | 0.976 | 0.925 | 87.1% | 87.6% | 87.6% | 39.4 ms | 44.2 ms | 71.3 ms | 73.1 ms | 328.3 ms | 411.0 ms | 16.4 |
+| nprobe 256 + rerank 500 | 0.982 | 0.892 | 87.1% | 87.6% | 87.6% | 25.0 ms | 29.2 ms | 44.6 ms | 46.8 ms | 248.1 ms | 289.7 ms | 25.0 |
+| nprobe 256 + rerank 1000 | 0.988 | 0.946 | 87.1% | 87.6% | 87.6% | 43.0 ms | 47.8 ms | 77.2 ms | 80.1 ms | 372.6 ms | 453.5 ms | 27.2 |
+
+Top-10 overlap with exact on the 5 samples (compact nprobe 64 / nprobe 128 + rerank 1000): short 8177005 5 / 10, short 364789 2 / 9, short 8541794 1 / 10, full 8177005 4 / 10, full 364789 5 / 10.
+
+Peak working set, search step with rerank (compact file + oxv mapped): 960 MB.
+
+Findings:
+- Rerank fixes recall: nprobe 128 + rerank 500 gives recall@10 0.93 (short) / 0.97 (full) at about 21 ms warm, 5x faster than the exact scan; nprobe 256 + rerank 1000 reaches 0.97 / 0.99. Own-line rank 1 returns to the exact scan's value.
+- Rerank cost scales with depth (about 18 ms warm per 500 candidates on 2 threads, mostly decode); nprobe adds little.
+- Cold, rerank costs 170-400 ms: one random 4 KiB read per candidate dominates. The oxv must also stay on disk (2017 MB) beside the 358 MB hash file, so rerank brings back the disk footprint the compact file was meant to remove.
+- Approximated: cold scores computed from the mapped bytes after the unbuffered reads (I/O timed, decode not repeated from the read buffers); the rerank score is a float dot over the decoded vector, while the exact scan scores the quantized query against the codes, so small rank differences are possible (recall at depth 1000 on nprobe 256 is 0.99, not 1.0).
+
+Commit for this run: hasheval: full-vector rerank of compact candidates (nprobe 64/128/256, depth 500/1000; warm, 1-thread, cold).
+
 ## Commits
 
 - 8309b64 hasheval: CI prototype measurement (earlier)

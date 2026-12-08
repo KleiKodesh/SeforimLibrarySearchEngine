@@ -628,6 +628,51 @@ mod tests {
         }
     }
 
+    /// `try_hit_positions`: per asked line, the matched token positions of
+    /// its best window, read from the positions with no text: they span
+    /// exactly the word-level descriptor the search decided, for every
+    /// request shape; an adjacent ordered pair gives its two positions.
+    #[test]
+    fn hit_positions_span_the_word_window() {
+        let lines = corpus(7, 400);
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions { positions: true, keep_marks: false }).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        for l in &lines {
+            w.add(l).unwrap();
+        }
+        let extra = format!("{} {} {} {} {}", W[0], W[1], W[2], W[1], W[2]);
+        w.add(&LineDoc { line_id: 9000, position: 9000, book_id: 99, text: extra, scope_key: None, no_cross: false, extra: Vec::new() })
+            .unwrap();
+        w.commit(None).unwrap();
+        let mut checked = 0;
+        for json in requests() {
+            let asked = format!("{},\"word_windows\":true}}", &json[..json.len() - 1]);
+            let request: SearchRequest = serde_json::from_str(&asked).unwrap();
+            let Ok(mut r) = index.search(&request) else { continue };
+            let windows = r.word_windows(0, r.hits.len()).to_vec();
+            let ids: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
+            let got = r.session.try_hit_positions(&ids).unwrap();
+            for ((id, w), p) in ids.iter().zip(&windows).zip(got) {
+                if !w.is_some() {
+                    continue;
+                }
+                let p = p.unwrap_or_else(|| panic!("{} line {id}: none", json.escape_unicode()));
+                assert_eq!((p[0], *p.last().unwrap()), (w.left, w.right), "{} line {id}", json.escape_unicode());
+                assert!(p.windows(2).all(|x| x[0] < x[1]));
+                checked += 1;
+            }
+        }
+        assert!(checked > 200, "too few hits checked: {checked}");
+        // an adjacent ordered pair: the first occurrence's two words only
+        let pair = format!(
+            "{{\"groups\":[{{\"kind\":\"word\",\"word\":\"{}\"}},{{\"kind\":\"word\",\"word\":\"{}\"}}],\"require_ordered\":true,\"max_word_distance\":0}}",
+            W[1], W[2]
+        );
+        let mut r = index.search(&serde_json::from_str::<SearchRequest>(&pair).unwrap()).unwrap();
+        assert_eq!(r.session.try_hit_positions(&[9000, 123_456_789]).unwrap(), vec![Some(vec![1, 2]), None]);
+    }
+
     /// Issue #21: a paired reading's two readings share one position, so on
     /// an index with positions they never fill two groups of an any-order
     /// proximity: the span query and the locator (word rule) agree. An

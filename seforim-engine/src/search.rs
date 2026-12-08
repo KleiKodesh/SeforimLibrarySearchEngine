@@ -1248,6 +1248,70 @@ impl SnippetSession {
         self.try_locate_lines(hits).unwrap_or_else(|_| vec![None; n])
     }
 
+    /// The token positions of the matched words that form each line's match,
+    /// read from the index positions with no text (lazy: only the lines
+    /// asked; nothing is computed during the search). A position is the
+    /// 0-based ordinal of a token in the line's indexed text as the index
+    /// tokenizer counts them (every word the tokenizer emits, the first one
+    /// 0), the same numbering as [`WordWindow`] and the postings.
+    ///
+    /// Each entry is the sorted, distinct positions of the matched tokens of
+    /// the line's best window (the window the snippets pick, tightest in
+    /// word positions): for a phrase / near / distance / ordered match only
+    /// the occurrences that form it; for a single-group query the one
+    /// occurrence the window chose. Wildcard, prefix, fuzzy and expansion
+    /// words count by the index terms their walks matched (the session's
+    /// matched terms), like the snippet marks. The way of matching is the
+    /// first that passes (main query, then phrase alternatives); negatives
+    /// are not re-checked (the line is a hit already).
+    ///
+    /// None: the line is not in the index, no way of matching passes on its
+    /// positions, or the match exists only across a line break (a
+    /// cross-line hit: no in-line window). Err(Unsupported): the index has
+    /// no positions.
+    pub fn try_hit_positions(&mut self, line_ids: &[u64]) -> Result<Vec<Option<Vec<u32>>>> {
+        if self.matchers.is_empty() || line_ids.is_empty() {
+            // nothing can match (no positions are read)
+            return Ok(vec![None; line_ids.len()]);
+        }
+        let Some(source) = self.positions.as_mut() else {
+            return Err(Error::Unsupported("hit positions need an index with positions".into()));
+        };
+        let lines: Vec<(u64, Option<usize>)> = line_ids.iter().map(|&id| (id, None)).collect();
+        let docs = source.docs_of(&lines)?;
+        let occurrences = source.occurrences(&docs)?;
+        let maps = source.matcher_maps.clone();
+        let mut out = Vec::with_capacity(line_ids.len());
+        for (doc, o) in docs.iter().zip(&occurrences) {
+            CancelToken::check(self.cancel.as_ref())?;
+            if doc.is_none() || o.is_empty() {
+                out.push(None);
+                continue;
+            }
+            self.locator.tokenize_occurrences(o);
+            let mut found = None;
+            for (i, m) in self.matchers.iter().enumerate() {
+                let map = maps.get(i).map_or(&[][..], |m| m.as_slice());
+                if let Some(s) = m.locate(&mut self.locator, false, map) {
+                    // after tokenize_occurrences a mark's start IS its word position
+                    let window = self.locator.last_window_positions();
+                    let mut p: Vec<u32> = s
+                        .marks
+                        .chunks_exact(3)
+                        .map(|c| c[0])
+                        .filter(|&pos| window.is_none_or(|(l, r)| (l..=r).contains(&(pos as usize))))
+                        .collect();
+                    p.sort_unstable();
+                    p.dedup();
+                    found = Some(p);
+                    break;
+                }
+            }
+            out.push(found);
+        }
+        Ok(out)
+    }
+
     /// Each hit's (segment, doc), aligned with the hits (positions index).
     fn set_hit_docs(&mut self, hits: &[PlacedHit], docs: Vec<(u32, DocId)>) {
         if let Some(p) = self.positions.as_mut() {

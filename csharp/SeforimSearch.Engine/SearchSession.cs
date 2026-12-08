@@ -99,6 +99,47 @@ namespace SeforimSearch.Engine
             return hits;
         }
 
+        /// <summary>
+        /// The token positions of the matched words that form each listed line's match,
+        /// read from the index positions with no text. Lazy: computed only for the lines
+        /// asked (e.g. the visible rows); costs nothing for <see cref="GetHits"/> or for
+        /// searches that never call it. Needs an index with positions
+        /// (<see cref="SearchOptions"/>.Positions, on by default); otherwise throws.
+        /// <para>A position is the 0-based ordinal of a token in the line's indexed text
+        /// as the index tokenizer counts them: every word the tokenizer emits, in order,
+        /// the first one 0 (the numbering of the postings and of <see cref="WordWindow"/>).
+        /// Map it to the page's words by tokenizing the same text the same way.</para>
+        /// <para>Each entry holds the sorted, distinct positions of the matched tokens of
+        /// the line's best window (the one the snippet picks, tightest in words): for a
+        /// phrase / near / distance / ordered match only the occurrences that form it; for a
+        /// one-word query the single occurrence chosen. Wildcard, prefix, fuzzy and
+        /// expansion words count by the index terms their walks matched. The first way of
+        /// matching that passes wins (main query, then phrase alternatives).</para>
+        /// <para>Null entry: the line is not in the index, or its match exists only across
+        /// a line break (a cross-line hit has no in-line window).</para>
+        /// </summary>
+        public int[]?[] HitPositions(IReadOnlyList<long> lineIds)
+        {
+            int n = lineIds.Count;
+            var results = new int[]?[n];
+            if (n == 0) return results;
+            var ids = new ulong[n];
+            for (int i = 0; i < n; i++) ids[i] = (ulong)lineIds[i];
+            uint[] data;
+            fixed (ulong* ip = ids)
+                data = Interop.TakeBuffer(NativeMethods.se_search_hit_positions(_handle, ip, (UIntPtr)n));
+            int at = 0;
+            for (int i = 0; i < n; i++)
+            {
+                uint count = data[at++];
+                if (count == uint.MaxValue) continue;
+                var p = new int[count];
+                for (int k = 0; k < p.Length; k++) p[k] = (int)data[at++];
+                results[i] = p;
+            }
+            return results;
+        }
+
         /// <summary>Every hit, in the search's order (a streamed search's hits as they
         /// arrive, waiting for each page).</summary>
         public IEnumerable<PlacedHit> AllHits(int pageSize = 4096)

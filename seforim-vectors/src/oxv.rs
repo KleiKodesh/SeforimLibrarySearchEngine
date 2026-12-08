@@ -761,6 +761,14 @@ impl OxvFile {
         out
     }
 
+    /// A slot's primary record as stored: (book name, line hint, window). For
+    /// the hash-set measurement example only (`examples/hash_eval.rs`); not a
+    /// resolution (no key check, extras and occurrences not read).
+    #[doc(hidden)]
+    pub fn slot_record(&self, slot: u32) -> (&str, u32, u8) {
+        (&self.books[self.book_of_slot(slot)].name, self.hint(slot), self.slot_window(slot))
+    }
+
     /// What the file holds.
     pub fn info(&self) -> OxvInfo {
         let books = (0..self.books.len())

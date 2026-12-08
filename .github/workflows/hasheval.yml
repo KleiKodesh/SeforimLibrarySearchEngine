@@ -1,0 +1,130 @@
+# Prototype measurement (manual) for docs/SEMANTIC-HASH-PLAN.md: the current semantic search
+# (Otzaria's exact scan over its rot192-i8i4 .oxv base) versus a compact file of 256-bit sign
+# hashes in IVF clusters (k 4096) scored asymmetrically, nprobe swept. Not the production
+# feature. Queries: random seforim.db lines (as vectors.yml picks them) embedded with the Meivin
+# query model, each as its first words (short) and as the full line. Everything is printed into
+# the job log (artifact downloads are blocked on the user's network).
+name: hasheval
+
+on:
+  workflow_dispatch:
+    inputs:
+      db_tag:
+        description: seforim.db release of the vector release (library version must match)
+        default: v38-20261112163847
+      vectors_tag:
+        description: Otzaria/SeforimLibrary vector release, rot192-i8i4 codec
+        default: vectors-qa491-windows-v38-20261112163847
+      model_tag:
+        description: Otzaria/otzaria-semantic-search model release (query model, family QA491)
+        default: model-meivin-qa491-int8-v1
+      lines:
+        description: random lines used as queries (each gives a short and a full query)
+        default: "200"
+      words:
+        description: words in a short query
+        default: "5"
+
+env:
+  OUT: C:/bench
+  PYTHONUTF8: "1"
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  db:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: C:/bench/data/seforim-schema7.db.zst
+          key: seforim-db-${{ inputs.db_tag }}
+      - name: download seforim.db
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > tools/bench/bench.local.env
+          tools/bench/run-all.sh --steps db
+          rm -f /c/bench/data/seforim.db
+
+  eval:
+    needs: db
+    runs-on: windows-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: ./.github/actions/fullrun-setup
+        with: { db_tag: "${{ inputs.db_tag }}" }
+      - name: runner
+        shell: bash
+        run: |
+          nproc; wmic computersystem get TotalPhysicalMemory 2>/dev/null || true; df -h /c /d | cat
+      - name: seforim.db + native engine (for the Dart demo)
+        shell: bash
+        run: |
+          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\nTOOLS="engine"\n' "${{ inputs.db_tag }}" > tools/bench/bench.local.env
+          set -o pipefail
+          mkdir -p C:/bench/logs
+          tools/bench/run-all.sh --steps detect,db,build-tools 2>&1 | sed 's/[^ -~]/?/g' | tee C:/bench/logs/build.log
+      - name: hash_eval example (release, target-cpu native)
+        shell: bash
+        run: |
+          set -o pipefail
+          RUSTFLAGS="-C target-cpu=native" cargo build --release -p seforim-vectors --example hash_eval --target-dir target/hasheval 2>&1 | sed 's/[^ -~]/?/g' | tee C:/bench/logs/hasheval-cargo.log
+          ls -l target/hasheval/release/examples/hash_eval.exe
+      - name: download + expand the vector release, download the query model
+        shell: bash
+        run: |
+          mkdir -p D:/vectors C:/bench/model
+          t0=$(date +%s)
+          gh release download "${{ inputs.vectors_tag }}" -R Otzaria/SeforimLibrary -D D:/vectors -p "*base.oxv.zst" -p "*base.manifest.json"
+          echo "download: $(( $(date +%s) - t0 )) s wall"
+          zst=$(ls D:/vectors/*base.oxv.zst | head -1)
+          python -I -c "import sys,shutil; from compression import zstd; shutil.copyfileobj(zstd.open(sys.argv[1]), open(sys.argv[2],'wb'), 1<<24)" "$zst" D:/vectors/base.oxv
+          test -s D:/vectors/base.oxv
+          rm -f "$zst"; ls -l D:/vectors
+          gh release download "${{ inputs.model_tag }}" -R Otzaria/otzaria-semantic-search -D C:/bench/model -p query.int8.onnx -p tokenizer.json -p model.json -p INFERENCE_CONTRACT.json
+          ls -l C:/bench/model
+      - uses: dart-lang/setup-dart@v1
+      - name: Dart demo + onnxruntime 1.28.0
+        shell: bash
+        run: |
+          (cd dart/otzaria_demo && dart pub get)
+          mkdir -p C:/bench/ort
+          curl -sSL -o C:/bench/ort/ort.zip https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/1.28.0
+          python -I -c "import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); open(sys.argv[2],'wb').write(z.read('runtimes/win-x64/native/onnxruntime.dll'))" C:/bench/ort/ort.zip C:/bench/ort/onnxruntime.dll
+      - name: query vectors (Meivin query model; short + full form per line)
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p D:/hasheval
+          lines=$(python -I -c "import sqlite3;c=sqlite3.connect('file:C:/bench/data/seforim.db?mode=ro',uri=True);print(','.join(str(r[0]) for r in c.execute('select id from line order by (id * 2654435761) % 4294967296 limit ${{ inputs.lines }}')))")
+          python -I -c "import sqlite3,sys;c=sqlite3.connect('file:C:/bench/data/seforim.db?mode=ro',uri=True);ids=sys.argv[1];open(sys.argv[2],'w').write(''.join(f'{a},{b},{x}\n' for a,b,x in c.execute(f'select id, bookId, lineIndex from line where id in ({ids})')))" "$lines" D:/hasheval/meta.csv
+          wc -l D:/hasheval/meta.csv
+          dart run dart/otzaria_demo/bin/embed_queries.dart --db C:/bench/data/seforim.db --native target/release/seforim_search_native.dll --ort C:/bench/ort/onnxruntime.dll --model C:/bench/model --lines "$lines" --words ${{ inputs.words }} --out D:/hasheval/queries.bin 2>&1 | sed 's/[^ -~]/?/g'
+          ls -l D:/hasheval
+      - name: build (exact scan baseline + compact file)
+        shell: bash
+        run: |
+          set -o pipefail
+          target/hasheval/release/examples/hash_eval.exe build --oxv D:/vectors/base.oxv --queries D:/hasheval/queries.bin --meta D:/hasheval/meta.csv --out D:/hasheval 2>&1 | sed 's/[^ -~]/?/g' | tee C:/bench/logs/hasheval-build.log
+          echo "exit ${PIPESTATUS[0]}"
+      - name: search (compact nprobe sweep) + tables
+        shell: bash
+        run: |
+          set -o pipefail
+          target/hasheval/release/examples/hash_eval.exe search --oxv D:/vectors/base.oxv --queries D:/hasheval/queries.bin --meta D:/hasheval/meta.csv --out D:/hasheval 2>&1 | sed 's/[^ -~]/?/g' | tee C:/bench/logs/hasheval-search.log
+          echo "exit ${PIPESTATUS[0]}"
+      - name: result files
+        if: always()
+        shell: bash
+        run: |
+          cd D:/hasheval || exit 0
+          ls -l
+          for f in exact-meta.txt build-meta.txt own.txt meta.csv; do echo "== $f"; cat "$f" 2>/dev/null | sed 's/[^ -~]/?/g'; done
+          echo "== logs"; cat C:/bench/logs/hasheval-build.log C:/bench/logs/hasheval-search.log 2>/dev/null

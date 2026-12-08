@@ -2532,6 +2532,19 @@ per-line bitmaps): finishing locates it from its two lines. A text that
 disagrees with the positions (the line changed since indexing) finishes as
 no snippet. Off (default): nothing kept, nothing costs.
 
+**Matched word positions of chosen hits** (ABI 54; C ABI `se_search_hit_positions`,
+C# `SearchSession.HitPositions(lineIds)`, Rust `SnippetSession::try_hit_positions`):
+lazy, for the hits a host shows (e.g. a PDF page strip boxing the exact words); the
+search itself does nothing new. Per line: the sorted, distinct 0-based token
+positions (the index tokenizer's numbering, as the postings and `WordWindow`) of the
+matched words inside the line's best (word-tightest) window, read from the postings
+of the asked lines only. Phrase / distance / ordered queries give only the
+occurrences forming the match; a one-word query the window's one occurrence;
+wildcard / prefix / fuzzy / expansion words count through the terms their walks
+matched; phrase alternatives: the first way of matching that succeeds. Null for a
+line not in the index or a match only across a line break. Throws on an index
+without positions. Test `positioned::tests::hit_positions_span_the_word_window`.
+
 Cross-line matching on an index with positions decides every candidate pair
 on the joined positions (`cross_line.rs`: `L` up to its last content word,
 `L + 1` from its first content word, from the `line_last` / `line_first`

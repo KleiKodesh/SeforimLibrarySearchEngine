@@ -325,6 +325,7 @@ struct SegmentColumns {
     line_hash: Option<Column<u64>>,
     line_check: Option<Column<u64>>,
     text_hash: Option<Column<u64>>,
+    window_keys: Option<Column<u64>>,
 }
 
 /// The resolver over one searcher of the index (Otzaria's `LiveResolver`).
@@ -334,6 +335,9 @@ pub(crate) struct LiveResolver<'a> {
     generation: u64,
     /// Whether the column keys this recipe; otherwise keys are recomputed.
     column: bool,
+    /// Whether the index holds every line's windows past the first (`window_keys`, written
+    /// with the column): a window hit's line is found without reading its text.
+    windows: bool,
     columns: Vec<SegmentColumns>,
     cache: &'a Mutex<ResolverCache>,
     /// Rows a text check needed and the cache did not hold.
@@ -402,10 +406,21 @@ impl<'a> LiveResolver<'a> {
                     text_hash: fast
                         .column_opt::<u64>(crate::semantic::TEXT_HASH_FIELD)
                         .map_err(err)?,
+                    window_keys: fast
+                        .column_opt::<u64>(crate::semantic::WINDOW_KEYS_FIELD)
+                        .map_err(err)?,
                 })
             })
-            .collect::<seforim_vectors::Result<_>>()?;
+            .collect::<seforim_vectors::Result<Vec<SegmentColumns>>>()?;
+        // windows past the first from the index (written with the column): no text read
+        // (a segment without the column holds no line with windows past the first)
+        let windows = column
+            && searcher
+                .schema()
+                .get_field(crate::semantic::WINDOW_KEYS_FIELD)
+                .is_ok();
         Ok(Self {
+            windows,
             generation: hasher.finish(),
             searcher,
             chunker,
@@ -627,6 +642,14 @@ impl<'a> LiveResolver<'a> {
     /// Which window past the first of the line at `position` holds `key`
     /// (`window_of`); None when none does or its row is not here yet.
     fn window_of(&self, book: &BookLines, position: usize, key: ChunkKey) -> Option<u8> {
+        // the column (pieces past 255 have none written: their text is read)
+        if let (true, Ok(piece)) = (self.windows, u8::try_from(book.subs[position])) {
+            let doc = book.docs[position];
+            let column = self.columns[doc.segment_ord as usize].window_keys.as_ref()?;
+            return column
+                .values_for_doc(doc.doc_id)
+                .find_map(|v| seforim_vectors::chunker::window_in_column(v, key, piece));
+        }
         let texts = self.texts(book, position..position + 1)?;
         let refs = [LineRef {
             text: &texts[0].0,
@@ -764,12 +787,14 @@ impl<'a> LiveResolver<'a> {
                 .take(2 * RECOMPUTE_REACH + 1)
                 .filter(|&p| !taken.contains(&place(p)))
                 .collect();
-            // ask for the whole reach at once: one round to the host
-            let _ = self.texts(
+            // ask for the whole reach at once: one round to the host (none with the window column)
+            if !self.windows {
+                let _ = self.texts(
                 book,
-                near.iter().copied().min().unwrap_or(0)
-                    ..near.iter().copied().max().map_or(0, |m| m + 1),
-            );
+                    near.iter().copied().min().unwrap_or(0)
+                        ..near.iter().copied().max().map_or(0, |m| m + 1),
+                );
+            }
             return near
                 .into_iter()
                 .filter_map(|p| self.window_of(book, p, key).map(|w| (p, w)))
@@ -905,7 +930,7 @@ impl<'a> LiveResolver<'a> {
                 let Some(p) = book.position(record.hint) else {
                     continue;
                 };
-                if record.window > 0 && record.window != ALIAS_WINDOW {
+                if record.window > 0 && record.window != ALIAS_WINDOW && !self.windows {
                     let start = p.saturating_sub(RECOMPUTE_REACH);
                     let _ = self.texts(book, start..(p + RECOMPUTE_REACH + 1).min(book.docs.len()));
                 } else if !self.column {

@@ -18,7 +18,7 @@ use std::path::Path;
 
 use crate::engine::{ExtraKind, ExtraSink, LineDoc, LineHook, LineIndex, LineWriter, Result};
 use crate::semantic::{
-    CHUNK_KEYS_FILE, CHUNK_KEY_FIELD, LINE_CHECK_FIELD, LINE_HASH_FIELD, TEXT_HASH_FIELD,
+    CHUNK_KEYS_FILE, CHUNK_KEY_FIELD, LINE_CHECK_FIELD, LINE_HASH_FIELD, TEXT_HASH_FIELD, WINDOW_KEYS_FIELD,
 };
 use seforim_vectors::chunker::{BookNote, LineColumns};
 use tantivy::schema::Field;
@@ -29,6 +29,7 @@ pub struct ChunkColumns {
     line_hash: Option<Field>,
     text_hash: Option<Field>,
     line_check: Option<Field>,
+    window_keys: Option<Field>,
     /// Per piece columns and the book's text hash, by line id.
     stash: HashMap<u64, (Vec<LineColumns>, Option<u64>)>,
     /// Keys were set: the commit records the recipe.
@@ -44,6 +45,7 @@ impl ChunkColumns {
             line_hash: f(LINE_HASH_FIELD)?,
             text_hash: f(TEXT_HASH_FIELD)?,
             line_check: f(LINE_CHECK_FIELD)?,
+            window_keys: f(WINDOW_KEYS_FIELD)?,
             stash: HashMap::new(),
             set: false,
         };
@@ -68,6 +70,11 @@ impl LineHook for ChunkColumns {
                     }
                     if let Some(field) = self.line_check {
                         out.add_u64(field, u64::from(c.line_check));
+                    }
+                    if let Some(field) = self.window_keys {
+                        for &v in &c.window_keys {
+                            out.add_u64(field, v);
+                        }
                     }
                 }
                 if let (Some(field), Some(hash)) = (self.text_hash, text_hash) {
@@ -184,6 +191,7 @@ pub fn test_chunk_keys(writer: &mut LineWriter, line_id: u64, values: Vec<u64>) 
                     chunk_key: v,
                     line_hash: 0,
                     line_check: 0,
+                    window_keys: Vec::new(),
                 })
                 .collect(),
             None,

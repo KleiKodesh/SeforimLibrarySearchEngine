@@ -819,17 +819,52 @@ pub fn book_line_columns(rows: &[&[u8]], notes: &[BookNote]) -> Vec<Vec<LineColu
     let mut out: Vec<Vec<LineColumns>> = vec![Vec::new(); rows.len()];
     for (index, line) in lines.iter().enumerate() {
         let value = chunker.embedded_text(&refs, index).map_or(0, |t| ChunkKey::of(&t).column_value());
-        out[line.row].push(LineColumns { chunk_key: value, line_hash: line_dedup_hash(&line.text), line_check: line.check });
+        let piece = out[line.row].len();
+        let window_keys = if piece <= u8::MAX as usize {
+            let own = [LineRef { text: &line.text, section: 0 }];
+            chunker
+                .window_keys(&own, 0)
+                .into_iter()
+                .filter(|&(w, _)| w > 0)
+                .map(|(w, k)| window_column_value(k, piece as u8, w))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        out[line.row].push(LineColumns {
+            chunk_key: value,
+            line_hash: line_dedup_hash(&line.text),
+            line_check: line.check,
+            window_keys,
+        });
     }
     out
 }
 
-/// One Otzaria line's columns: `chunkKey` value, `lineHash`, `lineCheck`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A `window_keys` column value: the window key's top 48 bits of its `column_value`, the
+/// row's newline piece (8 bits) and the window past the first (8 bits). Written at index
+/// build for every window past a line's first (the windows depend on the line's own text
+/// only: `window_keys` of the line alone, section 0), so a search finds a window's line
+/// from the column and never reads the text.
+pub fn window_column_value(key: ChunkKey, piece: u8, window: u8) -> u64 {
+    (key.column_value() & !0xFFFF) | (u64::from(piece) << 8) | u64::from(window)
+}
+
+/// The window of `piece` that a `window_keys` column value holds for `key`, if any.
+/// Matched on the key's top 48 bits within one line's piece (a false match there is ~2^-48).
+pub fn window_in_column(value: u64, key: ChunkKey, piece: u8) -> Option<u8> {
+    let window = (value & 0xFF) as u8;
+    (value & !0xFFFF == key.column_value() & !0xFFFF && (value >> 8) as u8 == piece && window > 0).then_some(window)
+}
+
+/// One Otzaria line's columns: `chunkKey` value, `lineHash`, `lineCheck`, and the
+/// [`window_column_value`] of each window past its first.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineColumns {
     pub chunk_key: u64,
     pub line_hash: u64,
     pub line_check: u32,
+    pub window_keys: Vec<u64>,
 }
 
 /// search_engine.rs `add_text_book_impl` with semantic_keys.rs `column_values`: each

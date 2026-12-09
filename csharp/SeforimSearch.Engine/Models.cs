@@ -49,7 +49,7 @@ namespace SeforimSearch.Engine
                 .Field("positions", Positions).Field("tokenizer", KeepMarks ? "hebrew_marked" : "hebrew").End();
             if (KeepMarks) Number(w, "marked", indexed: true, fast: false);
             foreach (string name in new[] { "line_first", "line_last", "line_flags", "section_id",
-                         "chunk_key", "line_hash", "text_hash", "line_check" })
+                         "chunk_key", "line_hash", "text_hash", "line_check", "window_keys" })
                 Number(w, name, indexed: false, fast: true);
             w.End().Name("roles").BeginObject()
                 .Field("key", "line_id").Field("sort", "position").Field("group", "book_id").Field("text", "text")

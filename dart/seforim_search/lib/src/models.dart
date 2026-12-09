@@ -37,7 +37,7 @@ class IndexOptions {
           if (keepMarks) number('marked', indexed: true, fast: false),
           for (final name in const [
             'line_first', 'line_last', 'line_flags', 'section_id',
-            'chunk_key', 'line_hash', 'text_hash', 'line_check',
+            'chunk_key', 'line_hash', 'text_hash', 'line_check', 'window_keys',
           ])
             number(name),
         ],

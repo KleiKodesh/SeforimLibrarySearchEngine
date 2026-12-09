@@ -409,13 +409,16 @@ pub const CHUNK_KEY_FIELD: &str = "chunk_key";
 pub const LINE_HASH_FIELD: &str = "line_hash";
 pub const TEXT_HASH_FIELD: &str = "text_hash";
 pub const LINE_CHECK_FIELD: &str = "line_check";
+/// Every window past a line's first: [`seforim_vectors::chunker::window_column_value`]
+/// (so a window hit is resolved without reading the line's text).
+pub const WINDOW_KEYS_FIELD: &str = "window_keys";
 
 /// The engine's sample line schema plus the semantic columns above, for
 /// tests and examples (Otzaria's line profile declares the same columns).
 #[doc(hidden)]
 pub fn sample_line_spec(positions: bool, keep_marks: bool) -> crate::engine::schema::SchemaSpec {
     let mut spec = crate::engine::schema::sample_line_spec(positions, keep_marks);
-    for name in [CHUNK_KEY_FIELD, LINE_HASH_FIELD, TEXT_HASH_FIELD, LINE_CHECK_FIELD] {
+    for name in [CHUNK_KEY_FIELD, LINE_HASH_FIELD, TEXT_HASH_FIELD, LINE_CHECK_FIELD, WINDOW_KEYS_FIELD] {
         spec.fields.push(crate::engine::schema::FieldSpec {
             name: name.to_string(),
             field_type: crate::engine::schema::FieldType::U64,
@@ -716,15 +719,23 @@ mod tests {
     /// chunk keys, a set holding window 1 of the line `target` (its book_lines
     /// ordinal), keyed as Otzaria keys it from the WHOLE book; the hit's line
     /// and the window-1 key the line has when its row is read alone.
+    /// `windows`: the index has the `window_keys` column (no row is asked for);
+    /// without it the whole book is asked for in one round.
     fn whole_book_case(
         tmp: &Path,
         rows: &[&[u8]],
         notes: &[seforim_vectors::chunker::BookNote],
         target: usize,
+        windows: bool,
     ) -> (Option<u64>, u64, u64) {
         use seforim_vectors::chunker::{book_lines, row_lines, Chunker, LineRef};
         use seforim_vectors::oxv::{TestBook, TestCodec, TestSegment, TestSlot};
-        let index = crate::semantic::create_sample(&tmp.join("index"), IndexOptions::default()).unwrap();
+        let options = IndexOptions::default();
+        let mut spec = crate::semantic::sample_line_spec(options.positions, options.keep_marks);
+        if !windows {
+            spec.fields.retain(|f| f.name != crate::semantic::WINDOW_KEYS_FIELD);
+        }
+        let index = crate::engine::LineIndex::create(&tmp.join("index"), &spec).unwrap();
         let ids: Vec<u64> = (0..rows.len() as u64).map(|i| 300 + i).collect();
         {
             let mut w = index.writer(50_000_000, 1).unwrap();
@@ -804,6 +815,7 @@ mod tests {
             if r.need_rows.is_empty() {
                 break r.hits.first().map(|h| h.line_id);
             }
+            assert!(!windows, "the window column: no row is asked for");
             rounds += 1;
             assert!(rounds < 3, "one round of host rows");
             let mut need = r.need_rows.clone();
@@ -839,7 +851,6 @@ mod tests {
     fn a_line_is_read_from_its_whole_book() {
         let long = long_line();
         // the note: lineIndex 1 (the long row) lands on row 0's second piece
-        let tmp = tempfile::tempdir().unwrap();
         let note = seforim_vectors::chunker::BookNote {
             line_index: 1,
             char_pos: -1,
@@ -847,14 +858,19 @@ mod tests {
             body: "a note body of several words".into(),
         };
         let rows: [&[u8]; 2] = [b"first piece\nsecond piece", long.as_bytes()];
-        let (hit, whole, alone) = whole_book_case(tmp.path(), &rows, &[note], 2);
-        assert_ne!(whole, alone, "the case must tell the two reads apart");
-        assert_eq!(hit, Some(301));
+        for windows in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (hit, whole, alone) = whole_book_case(tmp.path(), &rows, &[note.clone()], 2, windows);
+            assert_ne!(whole, alone, "the case must tell the two reads apart");
+            assert_eq!(hit, Some(301));
+        }
         // the BOM: first row long with a BOM, a later row holds `data:`
         let tmp = tempfile::tempdir().unwrap();
         let first = [b"\xEF\xBB\xBF".as_slice(), long.as_bytes()].concat();
         let rows: [&[u8]; 2] = [&first, b"see data:x here"];
-        let (hit, whole, alone) = whole_book_case(tmp.path(), &rows, &[], 0);
+        let (hit, whole, alone) = whole_book_case(tmp.path(), &rows, &[], 0, false);
+        let windows_tmp = tempfile::tempdir().unwrap();
+        assert_eq!(whole_book_case(windows_tmp.path(), &rows, &[], 0, true).0, hit);
         // the line's text loses the BOM only with the book's `data:` row; no key sees it
         // (the embedded text is trimmed of U+FEFF, as JavaScript's trim)
         assert_eq!(whole, alone);
@@ -903,7 +919,7 @@ mod tests {
         );
         assert_eq!((r.hits[0].line_id, r.hits[0].book_id), (3, 20));
         assert!((r.hits[0].score - 1.0).abs() < 1e-5);
-        // a second window: its row asked for first (no column holds it), then 0.04 off, chunk 1
+        // a second window: found by the window_keys column at once (no row asked for), 0.04 off, chunk 1
         let first = index
             .semantic_search(
                 &axis(5),
@@ -915,7 +931,7 @@ mod tests {
             )
             .unwrap();
         assert!(
-            first.hits.is_empty() && first.need_rows.contains(&4),
+            first.need_rows.is_empty() && first.hits.first().map(|h| h.line_id) == Some(4),
             "{first:?}"
         );
         let r = sem(

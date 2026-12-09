@@ -2863,7 +2863,11 @@ vectors and resolves them as Otzaria's `resolve` does: every record at its hint 
 column; a book where it is not searched once, nearest the hint first; a book's other lines
 of the text (`repeats_of`); a hit found in none of its books looked for in one pass over
 the whole column (places kept per generation); an alias by its anchor; a window past the
-first (no column holds it) from the line's text within 16 lines. A line's text is read from
+first by the index's **`window_keys` column** (every window past a line's first, written with
+`chunk_key` at build: `chunker::window_column_value` = the window key's top 48 bits, the row's
+newline piece, the window), so a window hit reads no text and no row is asked of the host;
+an index without that column (built before it) recomputes the window from the line's text
+within 16 lines. A line's text (no window column, or the Otzaria-compat checks) is read from
 its WHOLE book as Otzaria's indexing read it (`chunker::book_lines` over every row + note of
 the book: a note placed by an earlier `\n` row, the first row's BOM dropped only when a
 `data:` is in the book). Caches per generation of the index: books (4,096 / 2M lines), prepared

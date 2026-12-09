@@ -75,8 +75,16 @@ pub fn round_trip(msgpack: bool) {
         let line = |n: u64| ((book as u64 - se_user_id_base()) << 22) + se_user_id_base() + n;
         let doc2 = enc(msgpack, &json!({"path": "c:/b.pdf", "lines": [{"text": "delta", "locator": 1}]}));
         assert!(se_writer_put_document(w, doc2.as_ptr(), doc2.len()) >= 0);
-        let keys = enc(msgpack, &json!(["c:/b.pdf", "c:/none"]));
-        assert_eq!(se_writer_delete_documents(w, keys.as_ptr(), keys.len()), 1);
+        // ABI 55: a document streamed in batches (deleted with b.pdf below)
+        let begin = enc(msgpack, &json!({"path": "c:/s.pdf", "stamp": "h3", "store_text": false}));
+        assert!(se_writer_doc_begin(w, begin.as_ptr(), begin.len()) >= 0, "{:?}", CStr::from_ptr(se_last_error()));
+        let b1 = enc(msgpack, &json!([{"text": "zeta", "locator": 1}]));
+        let b2 = enc(msgpack, &json!([{"text": "eta", "locator": 1, "scope_key": 0}]));
+        assert_eq!(se_writer_doc_lines(w, b1.as_ptr(), b1.len()), 1);
+        assert_eq!(se_writer_doc_lines(w, b2.as_ptr(), b2.len()), 2);
+        assert_eq!(se_writer_doc_end(w), 2);
+        let keys = enc(msgpack, &json!(["c:/b.pdf", "c:/s.pdf", "c:/none"]));
+        assert_eq!(se_writer_delete_documents(w, keys.as_ptr(), keys.len()), 2);
         assert_eq!(se_writer_commit(w, ptr::null(), 0), 0);
         se_writer_close(w);
         assert_eq!(se_index_attach_user(lib, user), 0);

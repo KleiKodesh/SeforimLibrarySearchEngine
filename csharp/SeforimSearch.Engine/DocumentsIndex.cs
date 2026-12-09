@@ -208,6 +208,21 @@ namespace SeforimSearch.Engine
             return AddWire(w.End().ToBytes());
         }
 
+        /// <summary>As <see cref="Add(string)"/>, from a compact <see cref="DocumentBatch"/>
+        /// (each distinct string sent once): the same documents index alike, with far less to
+        /// write and decode. The batch is left as is (call its Clear to reuse it).</summary>
+        public long Add(DocumentBatch batch)
+        {
+            if (batch == null) throw new ArgumentNullException(nameof(batch));
+            byte[] bytes = batch.ToBytes();
+            fixed (byte* b = bytes)
+            {
+                long added = NativeMethods.se_docs_writer_add_batch(_handle, b, (UIntPtr)bytes.Length);
+                if (added < 0) throw Interop.Fail(Interop.LastError());
+                return added;
+            }
+        }
+
         private long AddWire(byte[] docs)
         {
             fixed (byte* d = docs)

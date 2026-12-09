@@ -117,6 +117,12 @@ data is copied into host buffers. C#: `SeforimSearch.Engine/DocumentsIndex.cs`
 (`DocumentsIndex`, `DocumentsWriter`, `DocumentMatches`; specs, documents and
 queries as JSON text). Dart: `seforim_search/lib/src/documents.dart` (the same
 three classes; specs, documents and queries as maps).
+Compact batch (ABI 56, `seforim-engine/src/documents/batch.rs`): `se_docs_writer_add_batch`
+takes documents in a binary layout where each distinct string (field names, stored texts,
+tokens) is sent once per batch and numbers are varints; it decodes into the same values as
+the wire documents and indexes them through the same path (test
+`batch_and_wire_documents_index_alike`). C#: `DocumentBatch` + `DocumentsWriter.Add(DocumentBatch)`
+(KitveiHakodesh's catalog index: 3.4 GB of wire documents per full build before). Not in Dart.
 
 ### Step 2 (built): the line index runs on the host's schema
 
@@ -2713,6 +2719,15 @@ or file formats is in the engine: the host extracts the text and feeds lines.
   stored). The registry (path -> number, stamp, locators, stored flag) is in
   the user index's commit payload (section `user_docs`), so it lands atomically
   with the lines. All of it is the `user-docs` crate (stage 7).
+- **Streamed put** (ABI 55): `begin_document(path, stamp, store_text)` ->
+  book id, `add_document_lines(batch)` (indexes and `scope_key` continue over
+  the whole document), `end_document()`; the same result as one
+  `put_document`, which now runs as begin + lines + end. One open document per
+  writer: a begin, put, delete or commit while one is open is an error, lines
+  or end without one too; a rollback drops it. C ABI `se_writer_doc_begin` /
+  `se_writer_doc_lines` / `se_writer_doc_end`; C# `BeginDocument` /
+  `AddDocumentLines` / `EndDocument`, Dart `beginDocument` / `addDocumentLines`
+  / `endDocument` (the `ScopeKeys` state carries over between batches).
 - **Path field:** every line carries its path as an indexed `path` FACET
   (each ancestor folder is a term of the line, so a folder is one term query;
   schema = the library's + `doc_text` + `path`, in that order). The folder

@@ -265,28 +265,86 @@ namespace SeforimSearch.Engine
         public long PutDocument(string path, string stamp, IReadOnlyList<UserDocumentLine> lines, bool storeText = true)
         {
             var w = new WireWriter();
-            w.BeginObject().Field("path", path).Field("stamp", stamp ?? "").Field("store_text", storeText).Name("lines").BeginArray();
-            // scopes (C ABI 49): the ScopeKeys rule within this one document (line indexes as ids, the
-            // document as one group, nothing committed before it) and a new scope wherever the host's
-            // section changes; the wire value is the index of the line opening the scope
-            var scopes = new ScopeKeys(_ => null, (_, __) => null);
-            for (int i = 0; i < lines.Count; i++)
-            {
-                var l = lines[i];
-                bool sectionChange = i > 0 && l.SectionId != lines[i - 1].SectionId;
-                long scope = scopes.Next(i, 0, i, l.Text, null, sectionChange ? i : (long?)null);
-                scopes.Accept();
-                w.BeginObject().Field("text", l.Text ?? "").Field("locator", l.Locator);
-                if (scope != i) w.Field("scope_key", scope);
-                if (l.NoCross) w.Field("no_cross", true);
-                w.End();
-            }
-            byte[] json = w.End().End().ToBytes();
+            w.BeginObject().Field("path", path).Field("stamp", stamp ?? "").Field("store_text", storeText).Name("lines");
+            new DocumentScopes().Write(w, lines);
+            byte[] json = w.End().ToBytes();
             fixed (byte* j = json)
             {
                 long r = NativeMethods.se_writer_put_document(_handle, j, (UIntPtr)json.Length);
                 if (r < 0) throw new SeforimEngineException(Interop.LastError());
                 return r;
+            }
+        }
+
+        private DocumentScopes? _openDocument;
+
+        /// <summary>Begins a STREAMED put of the document at <paramref name="path"/> (C ABI 55): the same result
+        /// as <see cref="PutDocument"/>, its lines fed by <see cref="AddDocumentLines"/> in batches and closed by
+        /// <see cref="EndDocument"/>, so no call holds the whole document. The old lines of the path are deleted
+        /// here. One open document per writer: a begin, put, delete or commit while one is open throws
+        /// (<see cref="Rollback"/> drops it). Returns the internal book id.</summary>
+        public long BeginDocument(string path, string stamp, bool storeText = true)
+        {
+            byte[] json = new WireWriter().BeginObject().Field("path", path).Field("stamp", stamp ?? "").Field("store_text", storeText).End().ToBytes();
+            long r;
+            fixed (byte* j = json) r = NativeMethods.se_writer_doc_begin(_handle, j, (UIntPtr)json.Length);
+            if (r < 0) throw new SeforimEngineException(Interop.LastError());
+            _openDocument = new DocumentScopes();
+            return r;
+        }
+
+        /// <summary>Adds the next lines of the open document. Line indexes and the scope rule (a new scope where
+        /// <see cref="UserDocumentLine.SectionId"/> changes, also against the previous batch's last line) carry
+        /// over from batch to batch. Returns the document's line count so far. A refused batch adds no line,
+        /// but the scope state has moved on: <see cref="Rollback"/>.</summary>
+        public long AddDocumentLines(IReadOnlyList<UserDocumentLine> batch)
+        {
+            var scopes = _openDocument ?? throw new InvalidOperationException("no open document: BeginDocument first");
+            var w = new WireWriter();
+            scopes.Write(w, batch);
+            byte[] json = w.ToBytes();
+            long r;
+            fixed (byte* j = json) r = NativeMethods.se_writer_doc_lines(_handle, j, (UIntPtr)json.Length);
+            if (r < 0) throw new SeforimEngineException(Interop.LastError());
+            return r;
+        }
+
+        /// <summary>Ends the open document (visible after <see cref="Commit"/>); returns its line count.</summary>
+        public long EndDocument()
+        {
+            long r = NativeMethods.se_writer_doc_end(_handle);
+            if (r < 0) throw new SeforimEngineException(Interop.LastError());
+            _openDocument = null;
+            return r;
+        }
+
+        /// <summary>A document's lines in their wire form, batch after batch. Scopes (C ABI 49): the ScopeKeys
+        /// rule within this one document (line indexes as ids, the document as one group, nothing committed
+        /// before it) and a new scope wherever the host's section changes; the wire value is the index of the
+        /// line opening the scope.</summary>
+        private sealed class DocumentScopes
+        {
+            private readonly ScopeKeys _scopes = new ScopeKeys(_ => null, (_, __) => null);
+            private long _next;
+            private long? _lastSection;
+
+            /// <summary>Writes <paramref name="lines"/> as one JSON array.</summary>
+            public void Write(WireWriter w, IReadOnlyList<UserDocumentLine> lines)
+            {
+                w.BeginArray();
+                foreach (var l in lines)
+                {
+                    long i = _next++;
+                    bool sectionChange = i > 0 && l.SectionId != _lastSection;
+                    _lastSection = l.SectionId;
+                    long scope = _scopes.Next(i, 0, i, l.Text, null, sectionChange ? i : (long?)null);
+                    _scopes.Accept();
+                    w.BeginObject().Field("text", l.Text ?? "").Field("locator", l.Locator);
+                    if (scope != i) w.Field("scope_key", scope);
+                    if (l.NoCross) w.Field("no_cross", true);
+                    w.End();
+                }
+                w.End();
             }
         }
 

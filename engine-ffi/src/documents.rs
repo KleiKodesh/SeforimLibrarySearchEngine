@@ -120,6 +120,23 @@ pub unsafe extern "C" fn se_docs_writer_add(writer: *mut DocWriter, docs_json: *
     })
 }
 
+/// Adds a compact binary batch of documents (layout: seforim-engine
+/// `documents::batch`): each distinct string once, field names once, numbers as
+/// varints; indexed exactly as the same documents through `se_docs_writer_add`.
+/// Returns how many were added, or -1 on error (the documents before the failing
+/// one stay added until a rollback).
+///
+/// # Safety
+/// `writer` must be a live documents writer; `batch` valid for `batch_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_writer_add_batch(writer: *mut DocWriter, batch: *const u8, batch_len: usize) -> i64 {
+    guard(-1, || {
+        let writer = writer.as_mut().ok_or("null writer")?;
+        let bytes: &[u8] = if batch.is_null() || batch_len == 0 { &[] } else { std::slice::from_raw_parts(batch, batch_len) };
+        Ok(writer.add_batch(bytes).map_err(err)? as i64)
+    })
+}
+
 /// Deletes every document matching the query tree `query_json` (see
 /// `se_docs_search`); `{"type":"all"}` deletes everything. 0 / -1.
 ///

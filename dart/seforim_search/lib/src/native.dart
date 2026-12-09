@@ -41,7 +41,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (engine-ffi `SE_ABI_VERSION`;
 /// `tools/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 54;
+const int seforimAbiVersion = 56;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -487,6 +487,14 @@ final class SeforimNative {
   late final int Function(Pointer<Void>, Pointer<Uint8>, int) writerPutDocument = lib.lookupFunction<
       Int64 Function(Pointer<Void>, Pointer<Uint8>, Size),
       int Function(Pointer<Void>, Pointer<Uint8>, int)>('se_writer_put_document');
+  late final int Function(Pointer<Void>, Pointer<Uint8>, int) writerDocBegin = lib.lookupFunction<
+      Int64 Function(Pointer<Void>, Pointer<Uint8>, Size),
+      int Function(Pointer<Void>, Pointer<Uint8>, int)>('se_writer_doc_begin');
+  late final int Function(Pointer<Void>, Pointer<Uint8>, int) writerDocLines = lib.lookupFunction<
+      Int64 Function(Pointer<Void>, Pointer<Uint8>, Size),
+      int Function(Pointer<Void>, Pointer<Uint8>, int)>('se_writer_doc_lines');
+  late final int Function(Pointer<Void>) writerDocEnd =
+      lib.lookupFunction<Int64 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_writer_doc_end');
   late final int Function(Pointer<Void>, Pointer<Uint8>, int) writerDeleteDocuments = lib.lookupFunction<
       Int64 Function(Pointer<Void>, Pointer<Uint8>, Size),
       int Function(Pointer<Void>, Pointer<Uint8>, int)>('se_writer_delete_documents');

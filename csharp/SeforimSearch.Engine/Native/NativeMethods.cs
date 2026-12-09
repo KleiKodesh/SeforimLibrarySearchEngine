@@ -77,6 +77,15 @@ namespace SeforimSearch.Engine.Native
         public static extern long se_writer_put_document(WriterHandle writer, byte* json, UIntPtr jsonLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern long se_writer_doc_begin(WriterHandle writer, byte* json, UIntPtr jsonLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern long se_writer_doc_lines(WriterHandle writer, byte* json, UIntPtr jsonLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern long se_writer_doc_end(WriterHandle writer);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern long se_writer_delete_documents(WriterHandle writer, byte* json, UIntPtr jsonLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -364,6 +373,9 @@ namespace SeforimSearch.Engine.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern long se_docs_writer_add(DocsWriterHandle writer, byte* docs, UIntPtr docsLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern long se_docs_writer_add_batch(DocsWriterHandle writer, byte* batch, UIntPtr batchLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern int se_docs_writer_delete(DocsWriterHandle writer, byte* query, UIntPtr queryLen);

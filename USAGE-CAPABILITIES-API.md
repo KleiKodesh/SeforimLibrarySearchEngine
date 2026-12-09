@@ -127,6 +127,9 @@ Only in chosen books; word distance; in order; Otzaria proximity; cross-line; sa
 - Snippets: the app gives line texts; the engine returns where to cut and what to highlight
   (offsets, no HTML). A short line: the app adds 2 lines before and after.
 - Find all matches / find in an open book.
+- Hit positions (index with positions, ABI 54, `se_search_hit_positions`, C# `SearchSession.HitPositions`): for chosen
+  hits of a session, the 0-based word positions of the matched words in each hit's best window, from the postings, no
+  text. The host marks those words in its own copy of the line (e.g. boxes them on a PDF page). Not in Dart yet.
 
 ### Index
 

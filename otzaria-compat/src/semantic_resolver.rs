@@ -352,6 +352,19 @@ pub(crate) struct LiveResolver<'a> {
     rejected: Mutex<HashSet<(DocAddress, u32)>>,
 }
 
+/// No book's line list stays in memory between searches (user's decision, 2026-12-09: no
+/// heavy caches): when a search is done its books' line lists are let go (read from the index
+/// again by the next search). Texts read from host rows are kept as before: only an index
+/// without the `window_keys` column, or the Otzaria-compat checks, read any.
+impl Drop for LiveResolver<'_> {
+    fn drop(&mut self) {
+        let mut guard = self.lock();
+        let cache = guard.at(self.generation);
+        cache.lines = None;
+        cache.book_lines = 0;
+    }
+}
+
 fn err(e: impl std::fmt::Display) -> seforim_vectors::Error {
     seforim_vectors::Error::Invalid(format!("live index: {e}"))
 }

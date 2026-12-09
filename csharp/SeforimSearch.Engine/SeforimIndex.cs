@@ -497,7 +497,7 @@ namespace SeforimSearch.Engine
         {
             // also when it failed: the queued lines are gone either way
             try { Interop.Check(NativeMethods.se_writer_rollback(_handle)); }
-            finally { _scopeKeys.Reset(); }
+            finally { _scopeKeys.Reset(); _openDocument = null; }
         }
 
         /// <summary>Commits pending adds and deletes (keeping the last payload), merges

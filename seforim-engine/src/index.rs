@@ -1619,6 +1619,9 @@ impl LineWriter {
         // even when the calling thread opted into background mode
         let _normal = tantivy::indexer::NormalPrioritySection::enter();
         let started = self.timing.as_ref().map(|_| std::time::Instant::now());
+        for state in &self.states {
+            state.before_commit()?;
+        }
         // the sections of the last commit, overlaid with this writer's states'
         let mut sections = split_payload(self.writer.index().load_metas()?.payload)?.sections;
         for state in &self.states {
@@ -2109,6 +2112,11 @@ pub trait WriterState: std::any::Any + Send {
     /// (None: keep the committed one).
     fn payload_section(&self) -> Option<(String, String)> {
         None
+    }
+    /// Before a commit: an error refuses the commit (nothing is written,
+    /// the queued changes stay queued), e.g. a state that is half done.
+    fn before_commit(&self) -> Result<()> {
+        Ok(())
     }
     /// After the commit is durable.
     fn after_commit(&mut self) {}

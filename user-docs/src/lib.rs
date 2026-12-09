@@ -423,9 +423,27 @@ struct DocsState {
     reg: Registry,
     /// The committed registry, for the pool after a rollback.
     committed: Registry,
+    /// The document being streamed (begin_document .. end_document).
+    open: Option<OpenDoc>,
+}
+
+/// A document streamed in batches: its registry entry is already recorded
+/// (its number and old lines settled by `begin_document`); each batch adds
+/// lines and extends the entry's line count and locator runs.
+struct OpenDoc {
+    path: String,
+    no: u64,
+    facet: String,
+    store_text: bool,
 }
 
 impl WriterState for DocsState {
+    fn before_commit(&self) -> Result<()> {
+        match &self.open {
+            Some(d) => Err(Error::Unsupported(format!("the document {} is open: end_document before the commit", d.path))),
+            None => Ok(()),
+        }
+    }
     fn payload_section(&self) -> Option<(String, String)> {
         Some((SECTION.into(), serde_json::to_string(&self.reg).expect("registry serializes")))
     }
@@ -456,9 +474,33 @@ pub trait UserDocsWriter {
     /// Visible after `commit`, which writes the registry atomically with the
     /// lines. User index only.
     fn put_document_opts(&mut self, key: &str, stamp: &str, lines: &[DocLine], store_text: bool) -> Result<u64>;
+    /// Starts a STREAMED put of the document at `key` (same semantics as
+    /// [`Self::put_document_opts`], its lines fed by
+    /// [`Self::add_document_lines`] in batches and closed by
+    /// [`Self::end_document`]): the document's number is settled and its old
+    /// lines deleted here. Returns its book id. One open document per
+    /// writer: a begin, put, delete or commit while one is open is an error
+    /// (a rollback drops it with everything queued).
+    fn begin_document(&mut self, key: &str, stamp: &str, store_text: bool) -> Result<u64>;
+    /// Adds the next lines of the open document: their indexes continue
+    /// across batches, a `scope_key` is an index within the whole document
+    /// (at most the line's own). A batch is checked whole before any line is
+    /// added (an error adds none; the document stays open). Returns the
+    /// document's line count so far.
+    fn add_document_lines(&mut self, lines: &[DocLine]) -> Result<u64>;
+    /// Ends the open document (its registry entry is complete); returns its
+    /// line count. Visible after `commit`.
+    fn end_document(&mut self) -> Result<u64>;
     /// Deletes the user documents at these paths (unknown paths are
     /// skipped); returns how many were indexed. Visible after `commit`.
     fn delete_documents(&mut self, keys: &[String]) -> Result<usize>;
+}
+
+fn no_open_document(state: &DocsState) -> Result<()> {
+    match &state.open {
+        Some(d) => Err(Error::Unsupported(format!("the document {} is open: end_document first (one open document per writer)", d.path))),
+        None => Ok(()),
+    }
 }
 
 /// The writer's user columns and registry state (an error on a writer of
@@ -470,7 +512,7 @@ fn docs_state(w: &mut LineWriter) -> Result<&mut DocsState> {
             return Err(not_user());
         }
         let committed = parse_registry(w.committed_section(SECTION)?)?;
-        Ok(DocsState { uid: pool::uid_of(w.dir()), reg: committed.clone(), committed })
+        Ok(DocsState { uid: pool::uid_of(w.dir()), reg: committed.clone(), committed, open: None })
     })
 }
 
@@ -480,29 +522,58 @@ impl UserDocsWriter for LineWriter {
     }
 
     fn put_document_opts(&mut self, key: &str, stamp: &str, lines: &[DocLine], store_text: bool) -> Result<u64> {
-        if let Some((i, k)) = lines.iter().enumerate().find_map(|(i, l)| l.scope_key.filter(|&k| k > i as u64).map(|k| (i, k))) {
-            return Err(Error::Unsupported(format!(
-                "document line {i}: scope_key {k} is after the line (it is the index of the line opening its scope)"
-            )));
+        // checked before anything changes (a refused put leaves the index as it was)
+        check_line_count(lines.len() as u64)?;
+        check_scope_keys(lines, 0)?;
+        let book = self.begin_document(key, stamp, store_text)?;
+        if let Err(e) = self.add_document_lines(lines).and_then(|_| self.end_document()) {
+            // not left open: later puts, deletes and commits are not refused for it (a rollback drops what was queued)
+            if let Ok(state) = docs_state(self) {
+                state.open = None;
+            }
+            return Err(e);
         }
+        Ok(book)
+    }
+
+    fn begin_document(&mut self, key: &str, stamp: &str, store_text: bool) -> Result<u64> {
+        if self.extra_field(DOC_TEXT_FIELD, ExtraKind::Text)?.is_none() || self.extra_field(PATH_FIELD, ExtraKind::Facet)?.is_none() {
+            return Err(Error::Unsupported("documents go into a user index (user_docs::create), never into the library".into()));
+        }
+        let path = normalize_path(key);
+        let state = docs_state(self)?;
+        no_open_document(state)?;
+        let uid = state.uid;
+        let (no, old) = state.reg.put(&path, stamp, &[], store_text, &pool::taken)?;
+        state.open = Some(OpenDoc { path: path.clone(), no, facet: path_facet(&path), store_text });
+        if let Some(old) = old {
+            self.delete_book(USER_ID_BASE + old)?;
+        }
+        pool::add(uid, no, &path);
+        Ok(USER_ID_BASE + no)
+    }
+
+    fn add_document_lines(&mut self, lines: &[DocLine]) -> Result<u64> {
         let (Some(text_field), Some(path_field)) =
             (self.extra_field(DOC_TEXT_FIELD, ExtraKind::Text)?, self.extra_field(PATH_FIELD, ExtraKind::Facet)?)
         else {
             return Err(Error::Unsupported("documents go into a user index (user_docs::create), never into the library".into()));
         };
-        let path = normalize_path(key);
         let state = docs_state(self)?;
-        let uid = state.uid;
-        let (no, old) = state.reg.put(&path, stamp, lines, store_text, &pool::taken)?;
+        let Some(open) = state.open.as_ref() else {
+            return Err(Error::Unsupported("no open document: begin_document first".into()));
+        };
+        let (no, facet, store_text) = (open.no, open.facet.clone(), open.store_text);
+        let path = open.path.clone();
+        let entry = state.reg.docs.get(&path).expect("the open document's entry");
+        let first = entry.lines;
+        check_line_count(first + lines.len() as u64)?;
+        check_scope_keys(lines, first)?;
+        let total = first + lines.len() as u64;
         let book = USER_ID_BASE + no;
-        if let Some(old) = old {
-            self.delete_book(USER_ID_BASE + old)?;
-        }
-        pool::add(uid, no, &path);
-        let facet = path_facet(&path);
         // scopes: the host's value (the index of the line opening the scope)
         for (i, l) in lines.iter().enumerate() {
-            let id = line_id(no, i as u64);
+            let id = line_id(no, first + i as u64);
             let mut extra = vec![(path_field, ExtraValue::Facet(facet.clone()))];
             if store_text {
                 extra.push((text_field, ExtraValue::Text(l.text.clone())));
@@ -518,11 +589,30 @@ impl UserDocsWriter for LineWriter {
             };
             self.add(&doc)?;
         }
-        Ok(book)
+        // the registry counts the batch only once every line is queued: an engine error part way leaves it as it was
+        // (the lines already queued go with a rollback)
+        let entry = docs_state(self)?.reg.docs.get_mut(&path).expect("the open document's entry");
+        for (i, l) in lines.iter().enumerate() {
+            if entry.loc.last().is_none_or(|r| r.1 != l.locator) {
+                entry.loc.push((first + i as u64, l.locator));
+            }
+        }
+        entry.lines = total;
+        Ok(total)
+    }
+
+    fn end_document(&mut self) -> Result<u64> {
+        let state = docs_state(self)?;
+        let Some(open) = state.open.take() else {
+            return Err(Error::Unsupported("no open document: begin_document first".into()));
+        };
+        Ok(state.reg.docs[&open.path].lines)
     }
 
     fn delete_documents(&mut self, keys: &[String]) -> Result<usize> {
-        let docs = &mut docs_state(self)?.reg;
+        let state = docs_state(self)?;
+        no_open_document(state)?;
+        let docs = &mut state.reg;
         let mut gone = Vec::new();
         for k in keys {
             if let Some(no) = docs.remove(&normalize_path(k)) {
@@ -534,6 +624,28 @@ impl UserDocsWriter for LineWriter {
         }
         Ok(gone.len())
     }
+}
+
+/// A document holds fewer than `1 << USER_LINE_BITS` lines.
+fn check_line_count(lines: u64) -> Result<()> {
+    if lines >= 1 << USER_LINE_BITS {
+        return Err(Error::Unsupported(format!("a document has at most {} lines", (1u64 << USER_LINE_BITS) - 1)));
+    }
+    Ok(())
+}
+
+/// Each line's scope key is at most its own index in the document (the
+/// batch's first line has index `first`).
+fn check_scope_keys(lines: &[DocLine], first: u64) -> Result<()> {
+    for (i, l) in lines.iter().enumerate() {
+        let i = first + i as u64;
+        if let Some(k) = l.scope_key.filter(|&k| k > i) {
+            return Err(Error::Unsupported(format!(
+                "document line {i}: scope_key {k} is after the line (it is the index of the line opening its scope)"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// One line of a host document.
@@ -658,9 +770,7 @@ impl Registry {
         stored: bool,
         taken: &dyn Fn(u64, &str) -> bool,
     ) -> Result<(u64, Option<u64>)> {
-        if lines.len() as u64 >= 1 << USER_LINE_BITS {
-            return Err(Error::Unsupported(format!("a document has at most {} lines", (1u64 << USER_LINE_BITS) - 1)));
-        }
+        check_line_count(lines.len() as u64)?;
         if path.is_empty() {
             return Err(Error::Unsupported("a document needs a path".into()));
         }
@@ -781,6 +891,81 @@ mod tests {
         let got: Vec<_> = (0..4).map(|i| ix.scope_of(id(i)).unwrap()).collect();
         assert_eq!(got, vec![Some(id(0)), Some(id(0)), Some(id(0)), Some(id(3))]);
         assert!(ix.documents().unwrap().iter().all(|d| d.key != "c:/bad"));
+    }
+
+    /// A document streamed in three batches equals the same document put in
+    /// one call: line ids, scope keys, locator runs, documents info, hits.
+    #[test]
+    fn a_streamed_document_equals_a_one_call_put() {
+        let line = |text: &str, locator: u64, scope_key: Option<u64>| DocLine { text: text.into(), locator, scope_key, ..Default::default() };
+        let docs = [
+            line("head alpha", 1, None),
+            line("beta", 1, Some(0)),
+            line("gamma alpha", 2, Some(0)),
+            line("delta", 2, Some(3)),
+            line("alpha epsilon", 2, Some(3)),
+            line("zeta", 5, None),
+            line("eta alpha", 5, Some(5)),
+        ];
+        let build = |streamed: bool| {
+            let dir = tempfile::tempdir().unwrap();
+            let ix = create_sample(dir.path(), IndexOptions::default()).unwrap();
+            let mut w = ix.writer(50_000_000, 1).unwrap();
+            let book = if streamed {
+                let book = w.begin_document("c:/f/d.pdf", "s1", false).unwrap();
+                assert_eq!(w.add_document_lines(&docs[..2]).unwrap(), 2);
+                assert_eq!(w.add_document_lines(&docs[2..5]).unwrap(), 5);
+                assert_eq!(w.add_document_lines(&docs[5..]).unwrap(), 7);
+                assert_eq!(w.end_document().unwrap(), 7);
+                book
+            } else {
+                w.put_document_opts("c:/f/d.pdf", "s1", &docs, false).unwrap()
+            };
+            w.commit(None).unwrap();
+            let ids: Vec<u64> = (0..7).map(|i| line_id(book - USER_ID_BASE, i)).collect();
+            let scopes: Vec<_> = ids.iter().map(|&id| ix.scope_of(id).unwrap()).collect();
+            let sources = ix.line_sources(&ids).unwrap();
+            let hits = ids_of(&ix);
+            (book, scopes, sources, ix.documents().unwrap(), hits, dir)
+        };
+        fn ids_of(ix: &LineIndex) -> Vec<u64> {
+            ix.search(&SearchRequest { groups: vec![word("alpha")], ..Default::default() }).unwrap().hits.iter().map(|h| h.line_id).collect()
+        }
+        let (a, b) = (build(false), build(true));
+        assert_eq!((a.0, &a.1, &a.2, &a.3, &a.4), (b.0, &b.1, &b.2, &b.3, &b.4));
+        assert_eq!(a.4.len(), 4);
+        assert_eq!(a.3[0].lines, 7);
+        assert_eq!(a.2.iter().map(|s| s.as_ref().unwrap().locator).collect::<Vec<_>>(), vec![1, 1, 2, 2, 2, 5, 5]);
+    }
+
+    /// Streaming misuse gives clear errors; a refused batch adds nothing.
+    #[test]
+    fn streamed_document_misuse_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let ix = create_sample(dir.path(), IndexOptions::default()).unwrap();
+        let mut w = ix.writer(50_000_000, 1).unwrap();
+        let line = |text: &str, scope_key: Option<u64>| DocLine { text: text.into(), scope_key, ..Default::default() };
+        let msg = |e: Error| e.to_string();
+        assert!(msg(w.add_document_lines(&[line("a", None)]).unwrap_err()).contains("no open document"));
+        assert!(msg(w.end_document().unwrap_err()).contains("no open document"));
+        w.begin_document("c:/a", "s", true).unwrap();
+        assert!(msg(w.begin_document("c:/b", "s", true).unwrap_err()).contains("is open"));
+        assert!(msg(w.put_document("c:/b", "s", &[line("x", None)]).unwrap_err()).contains("is open"));
+        assert!(msg(w.delete_documents(&["c:/a".into()]).unwrap_err()).contains("is open"));
+        assert!(msg(w.commit(None).unwrap_err()).contains("is open"));
+        w.add_document_lines(&[line("a", None), line("b", Some(0))]).unwrap();
+        // the scope key is checked against the running index (the batch starts at line 2)
+        assert!(msg(w.add_document_lines(&[line("c", Some(2)), line("d", Some(4))]).unwrap_err()).contains("line 3"));
+        assert_eq!(w.add_document_lines(&[line("c", Some(1)), line("d", Some(3))]).unwrap(), 4);
+        assert_eq!(w.end_document().unwrap(), 4);
+        w.commit(None).unwrap();
+        assert_eq!(ix.documents().unwrap().iter().map(|d| (d.key.as_str(), d.lines)).collect::<Vec<_>>(), vec![("c:/a", 4)]);
+        // a rollback drops an open document with everything queued
+        w.begin_document("c:/z", "s", true).unwrap();
+        w.rollback().unwrap();
+        assert!(msg(w.end_document().unwrap_err()).contains("no open document"));
+        w.commit(None).unwrap();
+        assert_eq!(ix.documents().unwrap().len(), 1);
     }
 
     /// A user index of the layout before stage 7 is refused (rebuild), never

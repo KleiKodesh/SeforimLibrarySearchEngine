@@ -138,6 +138,9 @@ Only in chosen books; word distance; in order; Otzaria proximity; cross-line; sa
 - Only what search needs, no text (text stays in seforim.db).
 - Update one book without a rebuild.
 - User index: the user's own documents outside the library.
+- Streamed document put (ABI 55, `se_writer_doc_begin` / `_lines` / `_end`, C# `BeginDocument` /
+  `AddDocumentLines` / `EndDocument`, Dart `beginDocument` / `addDocumentLines` / `endDocument`): a
+  document's lines fed in batches, same result as one put; one open document per writer.
 
 ### Semantic
 

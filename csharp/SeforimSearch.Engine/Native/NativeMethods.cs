@@ -77,6 +77,15 @@ namespace SeforimSearch.Engine.Native
         public static extern long se_writer_put_document(WriterHandle writer, byte* json, UIntPtr jsonLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern long se_writer_doc_begin(WriterHandle writer, byte* json, UIntPtr jsonLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern long se_writer_doc_lines(WriterHandle writer, byte* json, UIntPtr jsonLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern long se_writer_doc_end(WriterHandle writer);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern long se_writer_delete_documents(WriterHandle writer, byte* json, UIntPtr jsonLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

@@ -614,6 +614,46 @@ final class IndexWriter implements Finalizable {
     });
   }
 
+  DocumentLinesEncoder? _openDocument;
+
+  /// Begins a STREAMED put of the user document [key] (C ABI 55): the same
+  /// result as [putDocument], its lines fed by [addDocumentLines] in batches
+  /// and closed by [endDocument]. One open document per writer: a begin,
+  /// put, delete or commit while one is open throws. Returns the book id.
+  int beginDocument(String key, String stamp) {
+    final json = jsonEncode({'path': key, 'stamp': stamp});
+    final r = using((a) {
+      final (j, jl) = utf8Native(json, a);
+      return _n.writerDocBegin(_h, j, jl);
+    });
+    if (r < 0) _n.checkStatus(-1);
+    _openDocument = DocumentLinesEncoder();
+    return r;
+  }
+
+  /// Adds the next lines of the open document (scope keys carry on from
+  /// the previous batch); returns the document's line count so far. A
+  /// refused batch adds no line, but the scope state has moved on: [rollback].
+  int addDocumentLines(List<UserDocumentLine> lines) {
+    final enc = _openDocument;
+    if (enc == null) throw StateError('no open document: beginDocument first');
+    final json = jsonEncode(enc.add(lines));
+    final r = using((a) {
+      final (j, jl) = utf8Native(json, a);
+      return _n.writerDocLines(_h, j, jl);
+    });
+    if (r < 0) _n.checkStatus(-1);
+    return r;
+  }
+
+  /// Ends the open document (visible after [commit]); returns its line count.
+  int endDocument() {
+    final r = _n.writerDocEnd(_h);
+    if (r < 0) _n.checkStatus(-1);
+    _openDocument = null;
+    return r;
+  }
+
   /// Deletes the user documents with these keys (unknown keys skipped);
   /// returns how many were indexed. Visible after [commit].
   int deleteDocuments(List<String> keys) {
@@ -652,6 +692,7 @@ final class IndexWriter implements Finalizable {
       _n.checkStatus(_n.writerRollback(_h));
     } finally {
       _scopes.reset();
+      _openDocument = null;
     }
   }
 

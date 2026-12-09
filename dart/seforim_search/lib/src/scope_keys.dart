@@ -131,14 +131,26 @@ final class _Undo {
 /// as one group, nothing committed before it), and a new scope wherever the
 /// line's [UserDocumentLine.sectionId] changes (a PDF page). The engine
 /// stores the opening line's id as the key (C ABI 49).
-List<Map<String, Object?>> documentLinesJson(List<UserDocumentLine> lines) {
-  final rule = ScopeKeyRule(committedScopeOf: (_) => null, committedScopeBefore: (_, __) => null);
-  final out = <Map<String, Object?>>[];
-  for (var i = 0; i < lines.length; i++) {
-    final l = lines[i];
-    final pageChange = i > 0 && l.sectionId != lines[i - 1].sectionId;
-    final key = rule.next(i, 0, i, l.text, given: pageChange ? i : null);
-    out.add(l.toJson(scopeKey: key == i ? null : key));
+List<Map<String, Object?>> documentLinesJson(List<UserDocumentLine> lines) => DocumentLinesEncoder().add(lines);
+
+/// [documentLinesJson] over a document fed in batches (C ABI 55 streamed
+/// put): line indexes, the rule's state and the section of the previous
+/// line carry over from one batch to the next.
+class DocumentLinesEncoder {
+  final _rule = ScopeKeyRule(committedScopeOf: (_) => null, committedScopeBefore: (_, __) => null);
+  int _next = 0;
+  int? _lastSection;
+
+  /// The next batch's lines in their wire form.
+  List<Map<String, Object?>> add(List<UserDocumentLine> lines) {
+    final out = <Map<String, Object?>>[];
+    for (final l in lines) {
+      final i = _next++;
+      final pageChange = i > 0 && l.sectionId != _lastSection;
+      _lastSection = l.sectionId;
+      final key = _rule.next(i, 0, i, l.text, given: pageChange ? i : null);
+      out.add(l.toJson(scopeKey: key == i ? null : key));
+    }
+    return out;
   }
-  return out;
 }

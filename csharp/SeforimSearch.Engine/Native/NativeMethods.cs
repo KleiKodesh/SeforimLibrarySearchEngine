@@ -375,6 +375,9 @@ namespace SeforimSearch.Engine.Native
         public static extern long se_docs_writer_add(DocsWriterHandle writer, byte* docs, UIntPtr docsLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern long se_docs_writer_add_batch(DocsWriterHandle writer, byte* batch, UIntPtr batchLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern int se_docs_writer_delete(DocsWriterHandle writer, byte* query, UIntPtr queryLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

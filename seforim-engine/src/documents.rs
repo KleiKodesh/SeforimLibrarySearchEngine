@@ -26,6 +26,8 @@ use crate::schema::{FieldSpec, FieldType, ResolvedSchema, SchemaSpec};
 use crate::search::CancelToken;
 use crate::{Error, Result};
 
+mod batch;
+
 fn bad<T>(message: impl Into<String>) -> Result<T> {
     Err(Error::Unsupported(message.into()))
 }
@@ -1248,6 +1250,68 @@ mod tests {
         match &index.search(&query, &request).unwrap().columns[0] {
             ColumnValues::Numbers(values) => values.rows().iter().map(|v| v[0]).collect(),
             other => panic!("{other:?}"),
+        }
+    }
+
+    /// The same documents added as a compact batch and as wire documents index alike.
+    #[test]
+    fn batch_and_wire_documents_index_alike() {
+        use batch::encode::{batch, V};
+        let wire_dir = tempfile::tempdir().unwrap();
+        let wire = DocIndex::create(wire_dir.path(), SchemaSpec::from_json(SPEC).unwrap()).unwrap();
+        {
+            let mut w = wire.writer(20_000_000, 1).unwrap();
+            w.add(&json!({"id":3,"ord":30,"delta":-5,"path":"c:\\books\\gamma.pdf","tags":["red","blue"],
+                "seq":"one two one","where":"/lib/a","host":{"text":"x","tokens":[{"text":"k1"},{"text":"k2"},{"text":"k1"}]}}))
+                .unwrap();
+            w.add(&json!({"id":1,"ord":10,"path":"c:\\books\\alpha.txt","tags":"red","seq":"two three","where":"/lib/b"}))
+                .unwrap();
+            w.commit(None).unwrap();
+        }
+        let batch_dir = tempfile::tempdir().unwrap();
+        let batched = DocIndex::create(batch_dir.path(), SchemaSpec::from_json(SPEC).unwrap()).unwrap();
+        {
+            let mut w = batched.writer(20_000_000, 1).unwrap();
+            let bytes = batch(&[
+                vec![
+                    ("id", V::U(3)),
+                    ("ord", V::U(30)),
+                    ("delta", V::I(-5)),
+                    ("path", V::S("c:\\books\\gamma.pdf")),
+                    ("tags", V::S("red")),
+                    ("tags", V::S("blue")),
+                    ("seq", V::S("one two one")),
+                    ("where", V::S("/lib/a")),
+                    ("host", V::T("x", &["k1", "k2", "k1"])),
+                ],
+                vec![
+                    ("id", V::U(1)),
+                    ("ord", V::U(10)),
+                    ("path", V::S("c:\\books\\alpha.txt")),
+                    ("tags", V::S("red")),
+                    ("seq", V::S("two three")),
+                    ("where", V::S("/lib/b")),
+                ],
+            ]);
+            assert_eq!(w.add_batch(&bytes).unwrap(), 2);
+            w.commit(None).unwrap();
+            // a damaged batch is refused and adds nothing (decoded whole before any add)
+            assert!(w.add_batch(&bytes[..bytes.len() - 1]).is_err());
+            assert!(w.add_batch(b"XXXX").is_err());
+            w.commit(None).unwrap();
+        }
+        assert_eq!(wire.num_docs(), batched.num_docs());
+        for q in [
+            json!({"type":"all"}),
+            json!({"type":"term","field":"tags","value":"blue"}),
+            json!({"type":"term","field":"tags","value":"red"}),
+            json!({"type":"term","field":"where","value":"/lib"}),
+            json!({"type":"range","field":"delta","max":0}),
+            json!({"type":"prefix","field":"path","value":"c:\\books\\g"}),
+            json!({"type":"term","field":"seq","value":"one"}),
+            json!({"type":"term","field":"host","value":"k2"}),
+        ] {
+            assert_eq!(ids(&wire, q.clone()), ids(&batched, q.clone()), "{q}");
         }
     }
 

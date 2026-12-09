@@ -117,6 +117,12 @@ data is copied into host buffers. C#: `SeforimSearch.Engine/DocumentsIndex.cs`
 (`DocumentsIndex`, `DocumentsWriter`, `DocumentMatches`; specs, documents and
 queries as JSON text). Dart: `seforim_search/lib/src/documents.dart` (the same
 three classes; specs, documents and queries as maps).
+Compact batch (ABI 56, `seforim-engine/src/documents/batch.rs`): `se_docs_writer_add_batch`
+takes documents in a binary layout where each distinct string (field names, stored texts,
+tokens) is sent once per batch and numbers are varints; it decodes into the same values as
+the wire documents and indexes them through the same path (test
+`batch_and_wire_documents_index_alike`). C#: `DocumentBatch` + `DocumentsWriter.Add(DocumentBatch)`
+(KitveiHakodesh's catalog index: 3.4 GB of wire documents per full build before). Not in Dart.
 
 ### Step 2 (built): the line index runs on the host's schema
 

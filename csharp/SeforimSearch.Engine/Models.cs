@@ -36,6 +36,20 @@ namespace SeforimSearch.Engine
         /// mark-stripped index's.</summary>
         public bool KeepMarks { get; set; }
 
+        /// <summary>The line columns after the text field, in order (part of the index format).</summary>
+        private static readonly string[] LineColumns = { "line_first", "line_last", "line_flags", "section_id",
+            "chunk_key", "line_hash", "text_hash", "line_check", "window_keys" };
+
+        /// <summary>The declared fields' names in order (what <see cref="ToWire"/> declares): an index whose stored
+        /// fields do not start with these was built from an older schema.</summary>
+        internal List<string> FieldNames()
+        {
+            var names = new List<string> { "line_id", "position", "book_id", "text" };
+            if (KeepMarks) names.Add("marked");
+            names.AddRange(LineColumns);
+            return names;
+        }
+
         /// <summary>The line index's schema: the engine holds no field names, so this package
         /// declares them (the line profile) and tells the engine which field plays which role.
         /// The field order is part of the index format.</summary>
@@ -48,8 +62,7 @@ namespace SeforimSearch.Engine
             w.BeginObject().Field("name", "text").Field("type", "text").Field("indexed", true)
                 .Field("positions", Positions).Field("tokenizer", KeepMarks ? "hebrew_marked" : "hebrew").End();
             if (KeepMarks) Number(w, "marked", indexed: true, fast: false);
-            foreach (string name in new[] { "line_first", "line_last", "line_flags", "section_id",
-                         "chunk_key", "line_hash", "text_hash", "line_check", "window_keys" })
+            foreach (string name in LineColumns)
                 Number(w, name, indexed: false, fast: true);
             w.End().Name("roles").BeginObject()
                 .Field("key", "line_id").Field("sort", "position").Field("group", "book_id").Field("text", "text")

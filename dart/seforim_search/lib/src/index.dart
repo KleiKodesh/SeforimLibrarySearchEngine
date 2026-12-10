@@ -150,13 +150,36 @@ final class SeforimIndex implements Finalizable {
   /// library's) in its place. `rebuilt` true: the index is new and empty, so
   /// [documents] is empty and the host feeds every document again (a
   /// stamp-based sync re-puts them all).
+  ///
+  /// An index whose stored schema (`schema_spec.json` beside it) does not start
+  /// with the fields [options] declares now (built before a column such as
+  /// `window_keys` was added: it would open, but could not be searched
+  /// together with an index built now) is rebuilt too.
   static (SeforimIndex, bool rebuilt) openUserOrRebuild(String directory, IndexOptions options) {
+    if (!_hasFieldsOf(directory, options)) return (createUser(directory, options), true);
     try {
       return (openUser(directory), false);
     } catch (e) {
       if (!isIndexNeedsRebuild(e)) rethrow;
       return (createUser(directory, options), true);
     }
+  }
+
+  /// The stored schema's field names start with those [options] declares, in
+  /// order; an index without the file is left to [openUser] to judge.
+  static bool _hasFieldsOf(String directory, IndexOptions options) {
+    final file = File('$directory${Platform.pathSeparator}schema_spec.json');
+    if (!file.existsSync()) return true;
+    List<String> names(Object? schema) => [
+          for (final f in ((schema as Map)['fields'] as List)) (f as Map)['name'] as String,
+        ];
+    final stored = names(jsonDecode(file.readAsStringSync()));
+    final wanted = names(options.toJson()['schema']);
+    if (stored.length < wanted.length) return false;
+    for (var i = 0; i < wanted.length; i++) {
+      if (stored[i] != wanted[i]) return false;
+    }
+    return true;
   }
 
   static SeforimIndex openUser(String directory) {

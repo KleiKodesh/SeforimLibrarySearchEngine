@@ -104,15 +104,23 @@ namespace SeforimSearch.Engine
                 return new UserSpaceIndex(Interop.Check(NativeMethods.se_user_index_open(d, (UIntPtr)dir.Length)));
         }
 
-        /// <summary><see cref="Open"/>, or, when the index has an older layout the engine no longer
-        /// reads (<see cref="SeforimEngineException.NeedsRebuild"/>), <see cref="Create"/> with
-        /// <paramref name="options"/> (the library's) in its place. <paramref name="rebuilt"/> true: the
-        /// index is new and empty (no documents), so the host feeds every document again.</summary>
+        /// <summary><see cref="Open"/>, or, when the index has an older layout - one the engine no longer
+        /// reads (<see cref="SeforimEngineException.NeedsRebuild"/>), or one whose stored fields do not
+        /// start with the fields <paramref name="options"/> declares now (an index built before a field
+        /// was added to the line schema: it still opens, but cannot be searched together with one built
+        /// now) - <see cref="Create"/> with <paramref name="options"/> (the library's) in its place.
+        /// <paramref name="rebuilt"/> true: the index is new and empty (no documents), so the host feeds
+        /// every document again.</summary>
         public static UserSpaceIndex OpenOrRebuild(string directory, IndexOptions options, out bool rebuilt)
         {
+            rebuilt = false;
+            if (!HasFieldsOf(directory, options))
+            {
+                rebuilt = true;
+                return Create(directory, options);
+            }
             try
             {
-                rebuilt = false;
                 return Open(directory);
             }
             catch (SeforimEngineException e) when (e.NeedsRebuild)
@@ -120,6 +128,31 @@ namespace SeforimSearch.Engine
                 rebuilt = true;
                 return Create(directory, options);
             }
+        }
+
+        /// <summary>The index's stored schema (<c>schema_spec.json</c> beside it) starts with the fields
+        /// <paramref name="options"/> declares, in order (a user index adds its own after them). Names only:
+        /// a new column changes them (and <see cref="IndexOptions.KeepMarks"/> adds <c>marked</c>). An index
+        /// without the file is left to <see cref="Open"/> to judge.</summary>
+        private static bool HasFieldsOf(string directory, IndexOptions options)
+        {
+            string file = System.IO.Path.Combine(directory, "schema_spec.json");
+            if (!System.IO.File.Exists(file)) return true;
+            List<string> stored = FieldNames(System.IO.File.ReadAllText(file));
+            List<string> wanted = options.FieldNames();
+            if (stored.Count < wanted.Count) return false;
+            for (int i = 0; i < wanted.Count; i++)
+                if (!string.Equals(stored[i], wanted[i], StringComparison.Ordinal)) return false;
+            return true;
+        }
+
+        /// <summary>The declared fields' names, in order (each field object's <c>"name"</c>).</summary>
+        private static List<string> FieldNames(string schemaJson)
+        {
+            var names = new List<string>();
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(schemaJson, "\"name\"\\s*:\\s*\"([^\"]*)\""))
+                names.Add(m.Groups[1].Value);
+            return names;
         }
 
         /// <summary>The path in its stored form: <c>\</c> becomes <c>/</c>, empty segments are dropped, case is kept.

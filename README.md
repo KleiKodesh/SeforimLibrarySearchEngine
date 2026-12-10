@@ -218,7 +218,10 @@ index fresh and feeds its documents again. The packages do it: Dart
 `SeforimIndex.openUserOrRebuild` (and `SearchWorker.openUserIndex` / `SeforimLibrary.openUserIndex`,
 which return `true` when they rebuilt; `isIndexNeedsRebuild`, `indexNeedsRebuildPrefix`), C#
 `UserSpaceIndex.OpenOrRebuild(dir, options, out rebuilt)` (`SeforimEngineException.NeedsRebuild`).
-A rebuilt index has no documents, so a stamp-based sync re-puts every file.
+A rebuilt index has no documents, so a stamp-based sync re-puts every file. Both packages also
+rebuild a user index whose stored `schema_spec.json` field names do not start with the fields the
+host's `IndexOptions` declares now (built before a line column such as `window_keys` was added: it
+would open, but `attach_peers` refuses it beside an index built now).
 Stage 8 (C ABI 50): relevance parameters. The relevance order is a named scoring capability
 whose constants are host parameters: search option `relevance_params` (Rust
 `relevance::RelevanceParams`, Dart `RelevanceParams`; not in C#, which has no relevance order)

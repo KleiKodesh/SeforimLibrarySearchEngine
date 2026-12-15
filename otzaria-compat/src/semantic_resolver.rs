@@ -43,6 +43,13 @@
 //! the first row's BOM dropped when a `data:` is anywhere in the book come out
 //! as Otzaria's. The host gives the book's rows in one `need_rows` round; the
 //! prepared book is kept for the generation.
+//!
+//! **A recipe the index has no keys of** (Daas, Pardes) checks every hit by its text, so a
+//! whole-book read would ask for hundreds of thousands of rows a search. There a row is
+//! prepared alone (`row_texts`: the same text, [`seforim_vectors::chunker::book_lines_from`]):
+//! first the line at each hint with its short-line context, the reach only for a line that
+//! is not there. A book with a row of several lines, or a first row with a BOM, is still
+//! read whole. These rows are let go when the search is done.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::num::NonZeroUsize;
@@ -99,6 +106,18 @@ pub struct HostRow {
 /// the text and its section (headings counted from the book's start).
 type BookTexts = Arc<HashMap<(u64, u32), (String, u64, u32)>>;
 
+/// A row prepared alone: its text, whether it opens a section, its check.
+type RowText = (String, bool, u32);
+
+/// What [`LiveResolver::row_texts`] found.
+enum RowTexts {
+    Texts(Vec<(String, u64, u32)>),
+    /// Rows not here yet, asked of the host.
+    Missing,
+    /// A row only its whole book's read prepares.
+    WholeBook,
+}
+
 /// What a resolver remembers from one search to the next, for one generation
 /// of the index (Otzaria's `ResolverCache`).
 #[derive(Default)]
@@ -112,6 +131,9 @@ pub(crate) struct ResolverCache {
     /// Host rows given since the last resolution, by line id, until their
     /// book is prepared.
     pending: HashMap<u64, HostRow>,
+    /// Rows prepared alone for the search under way, by line id (None: the whole
+    /// book's read prepares it).
+    rows: HashMap<u64, Option<RowText>>,
     moved: Option<LruCache<u64, Arc<[(DocAddress, u32)]>>>,
     /// Otzaria-compat: the most recent filters' plans (`None`: backed off
     /// past the window budget), by view and filter.
@@ -207,6 +229,12 @@ impl ResolverCache {
             .get_or_insert_with(|| LruCache::new(NonZeroUsize::new(PLAN_CACHE).unwrap()))
     }
 
+    /// The search is done: its rows prepared alone are let go. Not done by `resolve`: a hybrid
+    /// step resolves twice, and what one took the other may need when the step is asked again.
+    pub(crate) fn search_done(&mut self) {
+        self.rows = HashMap::new();
+    }
+
     /// Lets go of every plan (the view they were made with is let go).
     pub(crate) fn forget_plans(&mut self) {
         self.plans = None;
@@ -220,6 +248,7 @@ impl ResolverCache {
         self.texts = None;
         self.text_lines = 0;
         self.pending.clear();
+        self.rows.clear();
     }
 }
 
@@ -240,6 +269,8 @@ struct BookLines {
     hashes: Vec<u64>,
     /// Each position's `line_check` (None: not written).
     checks: Vec<Option<u32>>,
+    /// Every row is known to hold one line: a position is its row's ordinal.
+    single: bool,
     repeats: std::sync::OnceLock<HashMap<u64, Box<[u32]>>>,
     anchors: std::sync::OnceLock<Vec<(u64, u32)>>,
 }
@@ -338,6 +369,9 @@ pub(crate) struct LiveResolver<'a> {
     /// Whether the index holds every line's windows past the first (`window_keys`, written
     /// with the column): a window hit's line is found without reading its text.
     windows: bool,
+    /// Whether texts are read row by row (`row_texts`): every hit of a recipe the column does
+    /// not key is checked by its text.
+    by_row: bool,
     columns: Vec<SegmentColumns>,
     cache: &'a Mutex<ResolverCache>,
     /// Rows a text check needed and the cache did not hold.
@@ -435,8 +469,11 @@ impl<'a> LiveResolver<'a> {
                 .schema()
                 .get_field(crate::semantic::WINDOW_KEYS_FIELD)
                 .is_ok();
+        // (under the production normalization `KeySpan` compares sections across reads)
+        let by_row = !column && chunking.normalization_version != production.normalization_version;
         Ok(Self {
             windows,
+            by_row,
             generation: hasher.finish(),
             searcher,
             chunker,
@@ -531,6 +568,7 @@ impl<'a> LiveResolver<'a> {
             values: Vec::new(),
             hashes: Vec::new(),
             checks: Vec::new(),
+            single: true,
             repeats: Default::default(),
             anchors: Default::default(),
         };
@@ -553,6 +591,7 @@ impl<'a> LiveResolver<'a> {
                 .map(|c| c.values_for_doc(address.doc_id).collect())
                 .unwrap_or_default();
             let pieces = values.len().max(1);
+            lines.single &= values.len() == 1;
             for sub in 0..pieces {
                 lines.docs.push(address);
                 lines.subs.push(sub as u32);
@@ -574,14 +613,21 @@ impl<'a> LiveResolver<'a> {
         book.values[position].filter(|&v| v != 0)
     }
 
-    /// The texts of `book`'s positions `range` (text, section), read from the
-    /// whole book; a book not prepared yet has every row recorded for the host
-    /// and None returned.
+    /// The texts of `book`'s positions `range` (text, section, check), read from the
+    /// whole book, or row by row (`by_row`; sections then counted from the range's
+    /// start); rows not here yet are recorded for the host and None returned.
     fn texts(
         &self,
         book: &BookLines,
         range: std::ops::Range<usize>,
     ) -> Option<Vec<(String, u64, u32)>> {
+        if self.by_row && book.single {
+            match self.row_texts(book, range.clone()) {
+                RowTexts::Texts(texts) => return Some(texts),
+                RowTexts::Missing => return None,
+                RowTexts::WholeBook => {}
+            }
+        }
         let texts = self.book_texts(book)?;
         Some(
             range
@@ -593,6 +639,57 @@ impl<'a> LiveResolver<'a> {
                 })
                 .collect(),
         )
+    }
+
+    /// The texts of `range` from its own rows, each prepared alone. Every row of the book
+    /// holds one line (`single`), so a row's position is its line in the book.
+    fn row_texts(&self, book: &BookLines, range: std::ops::Range<usize>) -> RowTexts {
+        let mut guard = self.lock();
+        let cache = guard.at(self.generation);
+        let mut missing = Vec::new();
+        for p in range.clone() {
+            let id = book.line_ids[p];
+            if cache.rows.contains_key(&id) {
+                continue;
+            }
+            let Some(row) = cache.pending.remove(&id) else {
+                missing.push(id);
+                continue;
+            };
+            let prepared = if p == 0 && row.raw.starts_with(&[0xEF, 0xBB, 0xBF]) {
+                None
+            } else {
+                seforim_vectors::chunker::book_lines_from(&[&row.raw], &row.notes, p as i64)
+                    .into_iter()
+                    .next()
+                    .map(|l| (l.text, l.section > 0, l.check))
+            };
+            cache.rows.insert(id, prepared);
+        }
+        if !missing.is_empty() {
+            drop(guard);
+            self.missing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend(missing);
+            return RowTexts::Missing;
+        }
+        let mut section = 0;
+        let mut texts = Vec::with_capacity(range.len());
+        for p in range {
+            let Some((text, heading, check)) = &cache.rows[&book.line_ids[p]] else {
+                return RowTexts::WholeBook;
+            };
+            section += u64::from(*heading);
+            texts.push((text.clone(), section, *check));
+        }
+        RowTexts::Texts(texts)
+    }
+
+    /// The positions whose rows the key at `position` is computed from (`key_at`).
+    fn key_rows(&self, book: &BookLines, position: usize) -> std::ops::Range<usize> {
+        let reach = self.chunker.config().context_window_lines;
+        position.saturating_sub(reach)..(position + reach + 1).min(book.docs.len())
     }
 
     /// `book`'s prepared lines: from the cache, or prepared from the host rows
@@ -639,10 +736,9 @@ impl<'a> LiveResolver<'a> {
     /// The window-0 key of the line at `position`, recomputed from its text and
     /// its neighbours' within the recipe's context (`key_at`).
     fn key_at(&self, book: &BookLines, position: usize) -> Option<ChunkKey> {
-        let reach = self.chunker.config().context_window_lines;
-        let start = position.saturating_sub(reach);
-        let end = (position + reach + 1).min(book.docs.len());
-        let texts = self.texts(book, start..end)?;
+        let rows = self.key_rows(book, position);
+        let start = rows.start;
+        let texts = self.texts(book, rows)?;
         let refs: Vec<LineRef<'_>> = texts
             .iter()
             .map(|(text, section, _)| LineRef {
@@ -934,7 +1030,7 @@ impl<'a> LiveResolver<'a> {
             .collect();
         if self.compat {
             // Otzaria-compat reads every hit's line (re-check, stale check): one round
-            for book in books.values() {
+            for book in books.values().filter(|b| !(self.by_row && b.single)) {
                 let _ = self.book_texts(book);
             }
         }
@@ -946,7 +1042,16 @@ impl<'a> LiveResolver<'a> {
                 let Some(p) = book.position(record.hint) else {
                     continue;
                 };
-                if record.window > 0 && record.window != ALIAS_WINDOW && !self.windows {
+                if self.by_row && book.single {
+                    // the line at the hint alone: most are there
+                    let past_first = record.window > 0 && record.window != ALIAS_WINDOW;
+                    let rows = if past_first {
+                        p..p + 1
+                    } else {
+                        self.key_rows(book, p)
+                    };
+                    let _ = self.texts(book, rows);
+                } else if record.window > 0 && record.window != ALIAS_WINDOW && !self.windows {
                     let start = p.saturating_sub(RECOMPUTE_REACH);
                     let _ = self.texts(book, start..(p + RECOMPUTE_REACH + 1).min(book.docs.len()));
                 } else if !self.column {
@@ -1070,6 +1175,14 @@ impl CandidateResolver for LiveResolver<'_> {
         let cancelled = || cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
         let admitted = |name: &str| books.is_none_or(|b| b.contains(name));
         let loaded = self.prefetch(hits, &admitted);
+        if self.by_row {
+            // the lines at the hints first: without them every hit would look moved, and ask
+            // for its whole reach
+            let missing = self.take_missing();
+            if !missing.is_empty() {
+                return Ok(Resolution::NeedRows(missing));
+            }
+        }
         let book = |name: &str| loaded.get(name).cloned().or_else(|| self.book(name));
         let filter_ids: Option<Vec<u64>> = books.map(ids_of);
         let plan = self.plan_for(filter_ids.as_deref());
@@ -1451,8 +1564,9 @@ impl ResolverCache {
     pub(crate) fn add_rows(&mut self, generation: u64, rows: Vec<HostRow>) {
         let cache = self.at(generation);
         // bounded: rows no book took are let go before they pile up
-        if cache.pending.len() + rows.len() > PENDING_ROWS {
+        if cache.pending.len() + cache.rows.len() + rows.len() > PENDING_ROWS {
             cache.pending.clear();
+            cache.rows.clear();
         }
         for row in rows {
             cache.pending.insert(row.line_id, row);
@@ -1525,6 +1639,12 @@ impl LiveResolver<'_> {
         let mut span: Option<KeySpan> = None;
         let mut found = Vec::new();
         let mut later = Vec::new();
+        if self.by_row && book.single {
+            // the rows of every candidate the budget can reach, in one round
+            for &other in positions.iter().take(limit + *budget + 1) {
+                let _ = self.texts(book, self.key_rows(book, other as usize));
+            }
+        }
         for &other in positions {
             if found.len() == limit {
                 break;
@@ -1533,7 +1653,7 @@ impl LiveResolver<'_> {
             if other == position || taken.contains(&(book.docs[other], book.subs[other])) {
                 continue;
             }
-            if let Some(span) = &span {
+            if let Some(span) = span.as_ref().filter(|s| **s != KeySpan::ANY) {
                 if let Some(window) = self.window_hashes(book, other) {
                     if !span.admits(&window) {
                         continue;
@@ -3095,6 +3215,134 @@ mod tests {
         let mut ids: Vec<u64> = found.hits.iter().map(|h| h.line_id).collect();
         ids.sort_unstable();
         assert_eq!(ids, vec![51, 53]);
+    }
+
+    /// A recipe the index has no keys of (Daas): the hits are found from the rows around
+    /// their hints alone (never the whole book), with the keys a whole-book read gives.
+    #[test]
+    fn a_recipe_without_the_column_reads_only_the_rows_around_the_hints() {
+        use super::{LiveResolver, VectorHit};
+        use seforim_vectors::chunker::{book_lines, BookNote, BookLine, Chunker, ChunkerConfig, LineRef};
+        use seforim_vectors::scan::RecordRef;
+        use seforim_vectors::set::{CandidateResolver, LineSearch, Resolution};
+
+        let long = (0..200).map(|i| format!("word{i}")).collect::<Vec<_>>().join(" ");
+        let texts: Vec<String> = (0..400)
+            .map(|i| match i {
+                99 => "<h2>Chapter</h2>".into(),
+                100 => "short one".into(),
+                150 => long.clone(),
+                _ => format!("line number {i} that is long enough to stand alone"),
+            })
+            .collect();
+        // a note in the text of line 51, its database lineIndex
+        let note = BookNote {
+            line_index: 51,
+            char_pos: -1,
+            has_marker: false,
+            body: "the body of a note".into(),
+        };
+        for (multi, bom) in [(false, false), (true, false), (false, true)] {
+            let mut texts = texts.clone();
+            if bom {
+                // a first row with a BOM: the whole book's read prepares it
+                texts[0].insert(0, '\u{FEFF}');
+            }
+            if multi {
+                // a row of two lines: this book is read whole
+                texts[390] = "one half of the row\nthe other half of the row".into();
+            }
+            let book: Vec<(u64, &str)> = texts
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (1000 + i as u64, t.as_str()))
+                .collect();
+            let tmp = tempfile::tempdir().unwrap();
+            let index = index(tmp.path(), &[(5, book)]);
+
+            let raw: Vec<&[u8]> = texts.iter().map(|t| t.as_bytes()).collect();
+            let lines = book_lines(&raw, std::slice::from_ref(&note));
+            let refs: Vec<LineRef<'_>> = lines.iter().map(BookLine::as_ref).collect();
+            let chunker = Chunker::new(ChunkerConfig::daas_p256()).unwrap();
+            let hit = |line: usize, window: usize, hint: u32| {
+                let (w, key) = chunker.window_keys(&refs, line)[window];
+                VectorHit {
+                    window_penalty: 0.0,
+                    applied_penalty: 0.0,
+                    score: 1.0,
+                    key: key.0,
+                    records: vec![RecordRef {
+                        book: "id:5".into(),
+                        hint,
+                        window: w,
+                        anchor: None,
+                    }],
+                    window: w,
+                    seg: 0,
+                    slot: 0,
+                }
+            };
+            let at_hints = vec![hit(100, 0, 100), hit(51, 0, 51), hit(150, 1, 150), hit(0, 0, 0)];
+            let mut moved = at_hints.clone();
+            moved.push(hit(205, 0, 200));
+            for (hits, want, rounds, most) in [
+                (at_hints, vec![1000, 1051, 1100, 1150], 1, 14),
+                (moved, vec![1000, 1051, 1100, 1150, 1205], 2, 14 + 5 + 37),
+            ] {
+                let cache = std::sync::Mutex::new(ResolverCache::default());
+                let (mut asked, mut round) = (0, 0);
+                let found = loop {
+                    let resolver = LiveResolver::new(
+                        index.searcher(),
+                        index.fields(),
+                        ChunkerConfig::daas_p256(),
+                        Some(ChunkerConfig::production().identity()),
+                        &cache,
+                    )
+                    .unwrap();
+                    match resolver.resolve(&hits, None, &LineSearch::default(), None).unwrap() {
+                        Resolution::Lines { lines, .. } => break lines,
+                        Resolution::NeedRows(ids) => {
+                            round += 1;
+                            assert!(round < 8, "the resolver kept asking for rows");
+                            asked += ids.len();
+                            let rows = ids
+                                .iter()
+                                .map(|&id| HostRow {
+                                    line_id: id,
+                                    raw: texts[(id - 1000) as usize].as_bytes().to_vec(),
+                                    notes: if id == 1051 { vec![note.clone()] } else { vec![] },
+                                })
+                                .collect();
+                            cache.lock().unwrap().add_rows(resolver.generation(), rows);
+                        }
+                    }
+                };
+                let mut ids: Vec<u64> = found.iter().map(|l| l.line_id).collect();
+                ids.sort_unstable();
+                assert_eq!(ids, want, "multi {multi}, bom {bom}");
+                if multi {
+                    assert_eq!((round, asked), (1, 400));
+                } else if !bom {
+                    assert_eq!(round, rounds);
+                    assert!(asked <= most, "{asked} rows asked");
+                }
+                // a step asked again (a hybrid's second query lacked rows) asks for none again
+                let again = LiveResolver::new(
+                    index.searcher(),
+                    index.fields(),
+                    ChunkerConfig::daas_p256(),
+                    Some(ChunkerConfig::production().identity()),
+                    &cache,
+                )
+                .unwrap()
+                .resolve(&hits, None, &LineSearch::default(), None)
+                .unwrap();
+                assert!(matches!(again, Resolution::Lines { .. }));
+                cache.lock().unwrap().search_done();
+                assert!(cache.lock().unwrap().rows.is_empty());
+            }
+        }
     }
 
     /// Decision c: a user document (an attached user index's PDF) is never

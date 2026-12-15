@@ -2888,7 +2888,12 @@ an index without that column (built before it) recomputes the window from the li
 within 16 lines. A line's text (no window column, or the Otzaria-compat checks) is read from
 its WHOLE book as Otzaria's indexing read it (`chunker::book_lines` over every row + note of
 the book: a note placed by an earlier `\n` row, the first row's BOM dropped only when a
-`data:` is in the book). Caches per generation of the index: books (4,096 / 2M lines), prepared
+`data:` is in the book). **Daas and Pardes vectors** (the index has no keys of their recipes) check every hit by its
+text: there a row is prepared alone (`chunker::book_lines_from`, the same text; `row_texts`), so a
+search asks first only for the line at each hint (with its 2 neighbours on each side for a
+first window), and for the lines within 16 only where the text is not at its hint; a book with
+a row of several lines, or whose first row starts with a BOM, is still read whole. These rows
+are let go when the search (a hybrid: its session) is done. Caches per generation of the index: books (4,096 / 2M lines), prepared
 book texts (4,096 books / 2M lines), the whole-column places (1,024);
 books read in parallel (rayon). Then one result per line at its best occurrence (score +
 applied penalty - the record's penalty), best first, at most `k`; records resolving to no

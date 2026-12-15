@@ -273,7 +273,10 @@ impl SemanticIndex for LineIndex {
             .search_lines(query, &resolver, options, flag.as_deref())
             .map_err(map_err)?
         {
-            Resolved::Done(r) => r,
+            Resolved::Done(r) => {
+                cache.lock().unwrap_or_else(|e| e.into_inner()).search_done();
+                r
+            }
             Resolved::NeedRows(need_rows) => {
                 return Ok(SemanticResult {
                     need_rows,
@@ -465,6 +468,16 @@ impl ResolverSide {
             self.column_identity,
             &self.cache,
         )
+    }
+}
+
+/// The session's pages are done: so are the rows they were read from.
+impl Drop for ResolverSide {
+    fn drop(&mut self) {
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .search_done();
     }
 }
 

@@ -108,6 +108,31 @@ fn footnotes_are_put_back() {
     assert_eq!(lines[0].text, "word 1 note more");
 }
 
+/// A row prepared alone (`book_lines_from` at its line) is the row of its whole book.
+#[test]
+fn a_row_alone_is_the_row_of_its_book() {
+    let payload = format!("a data:{} b", "A".repeat(64));
+    let rows: Vec<&[u8]> = vec![
+        b"first row",
+        b"<h1>Title</h1>",
+        b"word<sup class=\"footnote-marker\">1</sup> more",
+        payload.as_bytes(),
+        b"",
+        b"last \xFF row",
+    ];
+    let note = |line_index, body: &str| BookNote { line_index, char_pos: -1, has_marker: true, body: body.into() };
+    let notes = vec![note(2, "note"), note(5, "another")];
+    let whole = book_lines(&rows, &notes);
+    assert_eq!(whole.len(), rows.len());
+    for (i, row) in rows.iter().enumerate() {
+        let own: Vec<BookNote> = notes.iter().filter(|n| n.line_index == i as i64).cloned().collect();
+        let alone = book_lines_from(&[row], &own, i as i64);
+        assert_eq!(alone.len(), 1);
+        assert_eq!((&alone[0].text, alone[0].check), (&whole[i].text, whole[i].check), "row {i}");
+        assert_eq!(alone[0].section, u64::from(i == 1));
+    }
+}
+
 #[test]
 fn data_uris_are_stripped() {
     let payload = "A".repeat(64);

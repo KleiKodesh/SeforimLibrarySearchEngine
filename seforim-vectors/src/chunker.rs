@@ -898,12 +898,20 @@ const BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
 /// and section rule of search_engine.rs `prepare_text_book_fast` (lines 8858, 8910):
 /// rows joined with `\n` and split again, so a row holding `\n` gives several lines.
 pub fn book_lines(rows: &[&[u8]], notes: &[BookNote]) -> Vec<BookLine> {
+    book_lines_from(rows, notes, 0)
+}
+
+/// [`book_lines`] of rows further in their book: `rows[0]` is at book line `first_line`
+/// (the lines of every row before it counted). The texts and checks are those of the whole
+/// book, but for a book's first row that starts with a BOM (what becomes of it depends on
+/// the rest of the book); sections are counted from `rows[0]`.
+pub fn book_lines_from(rows: &[&[u8]], notes: &[BookNote], first_line: i64) -> Vec<BookLine> {
     let has_notes = !notes.is_empty();
     let mut next_note = 0usize;
     let mut text = String::new();
     let mut first_row_bom = false;
     let mut has_data_uri = false;
-    let mut text_line = 0i64;
+    let mut text_line = first_line;
     // Where each row starts in `text`, to map lines back to rows.
     let mut row_of_line: Vec<(usize, usize)> = Vec::new();
     for (r, &raw_bytes) in rows.iter().enumerate() {
@@ -913,7 +921,7 @@ pub fn book_lines(rows: &[&[u8]], notes: &[BookNote]) -> Vec<BookLine> {
         let mut bytes: std::borrow::Cow<[u8]> = raw_bytes.into();
         if has_notes {
             let raw = String::from_utf8_lossy(raw_bytes);
-            let row_text: &str = if r == 0 { raw.strip_prefix('\u{FEFF}').unwrap_or(&raw) } else { &raw };
+            let row_text: &str = if r == 0 && first_line == 0 { raw.strip_prefix('\u{FEFF}').unwrap_or(&raw) } else { &raw };
             let next_line = text_line + 1 + row_text.matches('\n').count() as i64;
             let mut book_notes: HashMap<i64, Vec<NoteRef>> = HashMap::new();
             while next_note < notes.len() && notes[next_note].line_index < next_line {
@@ -941,7 +949,7 @@ pub fn book_lines(rows: &[&[u8]], notes: &[BookNote]) -> Vec<BookLine> {
         if bytes.windows(5).any(|w| w == b"data:") {
             has_data_uri = true;
         }
-        first_row_bom |= r == 0 && bytes.starts_with(BOM);
+        first_row_bom |= r == 0 && first_line == 0 && bytes.starts_with(BOM);
         let prepared = strip_data_uris_for_index(&String::from_utf8_lossy(&bytes));
         for sub in 0..=prepared.matches('\n').count() {
             row_of_line.push((r, sub));

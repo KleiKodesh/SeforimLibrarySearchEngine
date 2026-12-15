@@ -23,6 +23,7 @@
 //! `inline_notes.rs`, `hebrew_query.rs`, `api/search_engine.rs`). Each item
 //! cites the function it ports.
 
+use unicode_normalization::UnicodeNormalization;
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -117,8 +118,12 @@ impl ChunkerConfig {
         }
     }
 
-    /// chunker.rs `ChunkerConfig::anchor`: the same recipe without windows.
+    /// chunker.rs `ChunkerConfig::anchor`: the same recipe without windows. Version 3 is its
+    /// own anchor: its first window and short-line context differ from versions 1 and 2.
     pub fn anchor(&self) -> Self {
+        if self.chunking_version == 3 {
+            return self.clone();
+        }
         Self {
             chunking_version: 1,
             window_chars: 0,
@@ -161,11 +166,23 @@ impl ChunkerConfig {
         Self { embedding_text_version: 3, normalization_version: 2, ..Self::production() }
     }
 
-    /// semantic_keys.rs `keyed_chunkings`: production, its anchor, pardes.
-    pub fn keyed() -> [Self; 3] {
+    /// semantic_keys.rs `daas_p256_chunking`: complete windows (version 3), embedding text 3
+    /// (no passage prefix) and normalization 4 (daas-clean-1).
+    pub fn daas_p256() -> Self {
+        Self {
+            chunking_version: 3,
+            embedding_text_version: 3,
+            normalization_version: 4,
+            max_windows_per_line: 255,
+            ..Self::production()
+        }
+    }
+
+    /// semantic_keys.rs `keyed_chunkings`: production, its anchor, pardes, daas.
+    pub fn keyed() -> [Self; 4] {
         let production = Self::production();
         let anchor = production.anchor();
-        [production, anchor, Self::pardes()]
+        [production, anchor, Self::pardes(), Self::daas_p256()]
     }
 
     /// semantic_keys.rs `keyed_chunking`: the one of [`Self::keyed`] whose identity is
@@ -202,9 +219,9 @@ pub struct UnsupportedRecipe(pub String);
 
 impl Chunker {
     /// chunker.rs `Chunker::new` with `check_windows`: recipe.rs embedding text
-    /// versions 1, 2, 3 and normalization versions 1, 2.
+    /// versions 1, 2, 3 and normalization versions 1, 2, 4.
     pub fn new(config: ChunkerConfig) -> Result<Self, UnsupportedRecipe> {
-        if !matches!(config.embedding_text_version, 1..=3) || !matches!(config.normalization_version, 1 | 2) {
+        if !matches!(config.embedding_text_version, 1..=3) || !matches!(config.normalization_version, 1 | 2 | 4) {
             return Err(UnsupportedRecipe(format!(
                 "embedding text {} / normalization {} not implemented",
                 config.embedding_text_version, config.normalization_version
@@ -213,7 +230,7 @@ impl Chunker {
         let windows = [config.window_chars, config.window_overlap_chars, config.max_windows_per_line];
         match config.chunking_version {
             1 if windows.iter().all(|&w| w == 0) => {}
-            2 if windows.iter().all(|&w| w > 0)
+            2 | 3 if windows.iter().all(|&w| w > 0)
                 && config.window_overlap_chars * 2 < config.window_chars
                 && config.max_windows_per_line <= 255 => {}
             v => return Err(UnsupportedRecipe(format!("chunking version {v} / windows {windows:?}"))),
@@ -243,7 +260,7 @@ impl Chunker {
         } else {
             text
         };
-        let truncated = truncate_to_chars(embedding_text.trim(), self.config.max_chunk_chars);
+        let truncated = self.capped(embedding_text.trim());
         let normalized = self.normalize(truncated);
         if normalized.trim().is_empty() {
             return None;
@@ -251,7 +268,7 @@ impl Chunker {
         Some(self.passage_text(&normalized))
     }
 
-    /// chunker.rs `Chunker::windows_of`: window 0, then (version 2) the windows of a
+    /// chunker.rs `Chunker::windows_of`: window 0, then (versions 2 and 3) the windows of a
     /// long line standing alone, a repeated key recorded once.
     pub fn embedded_windows(&self, lines: &[LineRef<'_>], index: usize) -> Vec<EmbeddedWindow> {
         let Some(first) = self.embedded_text(lines, index) else {
@@ -261,10 +278,14 @@ impl Chunker {
         let n = text.chars().count();
         let mut out = vec![EmbeddedWindow {
             ordinal: 0,
-            chars: 0..n.min(self.config.max_chunk_chars) as u32,
+            chars: 0..if n < self.config.min_meaningful_chars {
+                n.min(self.config.max_chunk_chars)
+            } else {
+                self.capped(text).chars().count()
+            } as u32,
             text: first,
         }];
-        if self.config.chunking_version != 2
+        if self.config.chunking_version == 1
             || n < self.config.min_meaningful_chars
             || n <= self.config.max_chunk_chars
         {
@@ -272,7 +293,8 @@ impl Chunker {
         }
         let chars: Vec<char> = text.chars().collect();
         let mut keys = vec![ChunkKey::of(&out[0].text)];
-        let spans = window_spans(
+        let spans_of = if self.complete() { complete_window_spans } else { window_spans };
+        let spans = spans_of(
             &chars,
             self.config.max_chunk_chars,
             self.config.window_chars,
@@ -330,6 +352,10 @@ impl Chunker {
             // short_line_windows: `context_window` (production reach), none of one line.
             if let Some(range) = context_window(texts.len(), index, &section) {
                 if range.start() != range.end() {
+                    if self.complete() {
+                        let anchor = index - range.start();
+                        return Some(collapse_whitespace(&balanced_context_text(&texts[range], anchor, self.config.max_chunk_chars)));
+                    }
                     let joined = texts[range].join(" ");
                     return Some(collapse_whitespace(truncate_to_chars(joined.trim(), self.config.max_chunk_chars)));
                 }
@@ -369,15 +395,35 @@ impl Chunker {
             }
             end += 1;
         }
-        lines[start..=end].iter().map(|l| l.text).collect::<Vec<_>>().join(" ")
+        let texts: Vec<&str> = lines[start..=end].iter().map(|l| l.text).collect();
+        if self.complete() {
+            return balanced_context_text(&texts, index - start, self.config.max_chunk_chars);
+        }
+        texts.join(" ")
+    }
+
+    /// chunker.rs `ChunkingAlgorithm::CompleteAnchoredLineWindows` (version 3).
+    fn complete(&self) -> bool {
+        self.config.chunking_version == 3
+    }
+
+    /// The text under `max_chunk_chars`: cut between words in version 3, at the character before it.
+    fn capped<'a>(&self, text: &'a str) -> &'a str {
+        if !self.complete() {
+            return truncate_to_chars(text, self.config.max_chunk_chars);
+        }
+        let chars: Vec<char> = text.chars().collect();
+        truncate_to_chars(text, word_prefix_end(&chars, self.config.max_chunk_chars))
     }
 }
 
 impl Chunker {
-    /// recipe.rs `TextNormalizationRecipe::apply`: 1 = as supplied, 2 = pardes-clean-1.
+    /// recipe.rs `TextNormalizationRecipe::apply`: 1 = as supplied, 2 = pardes-clean-1,
+    /// 4 = daas-clean-1.
     fn normalize<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
         match self.config.normalization_version {
             2 => std::borrow::Cow::Owned(pardes_clean(text)),
+            4 => std::borrow::Cow::Owned(daas_clean(text)),
             _ => std::borrow::Cow::Borrowed(text),
         }
     }
@@ -390,6 +436,59 @@ impl Chunker {
             _ => text.to_string(),
         }
     }
+}
+
+/// daas_clean.rs `clean` (normalization version 4), the published Daas cleaning: tags become
+/// spaces (`<[^>]+>`), NFKC, U+0591..U+05C7 removed (the maqaf too), whitespace runs one space,
+/// gershayim / geresh ASCII quotes. Entities stay as they are.
+pub fn daas_clean(text: &str) -> String {
+    let mut no_tags = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find('<') {
+        no_tags.push_str(&rest[..i]);
+        // `+` in <[^>]+> means <> itself is NOT a match. A following '<' is
+        // allowed in the class, so <<x> and <><x> follow Python's greedy search.
+        match rest[i + 1..].find('>') {
+            Some(j) if j > 0 => {
+                no_tags.push(' ');
+                rest = &rest[i + j + 2..];
+            }
+            None => {
+                // No later '<' can begin a match either: each would need a
+                // closing '>' in this same suffix. Copy it once instead of
+                // searching it again for every unmatched '<' (quadratic).
+                no_tags.push_str(&rest[i..]);
+                rest = "";
+                break;
+            }
+            _ => {
+                no_tags.push('<');
+                rest = &rest[i + 1..];
+            }
+        }
+    }
+    no_tags.push_str(rest);
+    let mut out = String::with_capacity(no_tags.len());
+    let mut whitespace = false;
+    for c in no_tags.nfkc() {
+        if ('\u{0591}'..='\u{05c7}').contains(&c) {
+            continue;
+        }
+        if c.is_whitespace() || ('\u{001c}'..='\u{001f}').contains(&c) {
+            whitespace = !out.is_empty();
+            continue;
+        }
+        if whitespace {
+            out.push(' ');
+            whitespace = false;
+        }
+        out.push(match c {
+            '״' => '"',
+            '׳' => '\'',
+            _ => c,
+        });
+    }
+    out
 }
 
 /// pardes_clean.rs `space`.
@@ -574,6 +673,162 @@ fn window_spans(chars: &[char], first: usize, length: usize, overlap: usize, max
         out.push((start, end));
     }
     out
+}
+
+/// chunker.rs `word_prefix_end`.
+///
+/// End a prefix at whitespace when a word fits. An individual word longer than
+/// the cap must still be split to guarantee progress and bound every model input.
+fn word_prefix_end(chars: &[char], cap: usize) -> usize {
+    if chars.len() <= cap {
+        return chars.len();
+    }
+    if cap == 0 {
+        return 0;
+    }
+    if chars[cap].is_whitespace() || chars[cap - 1].is_whitespace() {
+        return cap;
+    }
+    (1..cap)
+        .rev()
+        .find(|&at| chars[at].is_whitespace())
+        .unwrap_or(cap)
+}
+
+/// chunker.rs `complete_window_spans`.
+///
+/// Version 3's sequential, gap-free windows. Their configured bound is checked
+/// by the sidecar (`validate_book_coverage`) before an authoritative build is accepted.
+fn complete_window_spans(
+    chars: &[char],
+    first: usize,
+    length: usize,
+    overlap: usize,
+    max_windows: usize,
+) -> Vec<(usize, usize)> {
+    let initial = complete_spans_with_overlap(chars, first, length, overlap, max_windows);
+    if initial.last().is_some_and(|(_, end)| *end >= chars.len()) || max_windows <= 1 {
+        return initial;
+    }
+    let first_end = word_prefix_end(chars, first);
+    let capacity = first_end.saturating_add(length.saturating_mul(max_windows - 1));
+    if chars.len() > capacity {
+        return initial;
+    }
+    // Spend overlap only when the whole line still fits. The first attempt preserves
+    // the measured overlap; very long lines reduce it instead of dropping their tail.
+    let reduced = overlap.min((capacity - chars.len()) / (max_windows - 1));
+    let adapted = complete_spans_with_overlap(chars, first, length, reduced, max_windows);
+    if adapted.last().is_some_and(|(_, end)| *end >= chars.len()) {
+        return adapted;
+    }
+    // Word-boundary snapping can consume the remaining slack. Keep a boundary when
+    // possible, but spend the available cap when necessary to fit the remaining text.
+    let mut out = vec![(0, first_end)];
+    while let Some(&(_, start)) = out.last() {
+        if start >= chars.len() || out.len() >= max_windows {
+            break;
+        }
+        let remaining = max_windows - out.len();
+        let minimum_end = chars
+            .len()
+            .saturating_sub(length.saturating_mul(remaining - 1));
+        let natural_end = start + word_prefix_end(&chars[start..], length);
+        let end = if natural_end >= minimum_end && natural_end > start {
+            natural_end
+        } else {
+            start.saturating_add(length).min(chars.len())
+        };
+        out.push((start, end));
+    }
+    out
+}
+
+/// chunker.rs `complete_spans_with_overlap`.
+fn complete_spans_with_overlap(
+    chars: &[char],
+    first: usize,
+    length: usize,
+    overlap: usize,
+    max_windows: usize,
+) -> Vec<(usize, usize)> {
+    let mut out = vec![(0, word_prefix_end(chars, first))];
+    while let Some(&(previous_start, previous_end)) = out.last() {
+        if previous_end >= chars.len() || out.len() >= max_windows {
+            break;
+        }
+        let mut start = previous_end.saturating_sub(overlap).max(previous_start + 1);
+        if start > 0 && !chars[start - 1].is_whitespace() {
+            if let Some(space) = (start..previous_end).find(|&at| chars[at].is_whitespace()) {
+                start = space + 1;
+            }
+        }
+        // A very long word following a short prefix must move beyond the previous
+        // endpoint even when its nearest whitespace lies in the overlap itself.
+        let mut end = start + word_prefix_end(&chars[start..], length);
+        if end <= previous_end {
+            start = previous_end;
+            end = start + word_prefix_end(&chars[start..], length);
+        }
+        if end <= previous_end {
+            break;
+        }
+        out.push((start, end));
+    }
+    out
+}
+
+/// chunker.rs `balanced_context_text`.
+///
+/// Keep the full anchor, spending the remaining character budget on the nearest
+/// text on either side. Reading order is preserved; preceding context is kept from
+/// its end, following context from its beginning.
+fn balanced_context_text(lines: &[&str], anchor: usize, cap: usize) -> String {
+    let center = lines[anchor].trim();
+    let center_len = center.chars().count();
+    if center_len >= cap {
+        let chars: Vec<char> = center.chars().collect();
+        return chars[..word_prefix_end(&chars, cap)].iter().collect();
+    }
+    let before: Vec<char> = lines[..anchor].join(" ").trim().chars().collect();
+    let after: Vec<char> = lines[anchor + 1..].join(" ").trim().chars().collect();
+    let remaining = cap - center_len;
+    let preceding = |budget: usize| -> String {
+        if budget <= 1 || before.is_empty() {
+            return String::new();
+        }
+        let mut start = before.len().saturating_sub(budget - 1);
+        if start > 0 && !before[start - 1].is_whitespace() {
+            if let Some(space) = (start..before.len()).find(|&i| before[i].is_whitespace()) {
+                start = space + 1;
+            }
+        }
+        before[start..]
+            .iter()
+            .collect::<String>()
+            .trim()
+            .to_string()
+    };
+    let following = |budget: usize| -> String {
+        if budget <= 1 || after.is_empty() {
+            return String::new();
+        }
+        after[..word_prefix_end(&after, budget - 1)]
+            .iter()
+            .collect::<String>()
+            .trim()
+            .to_string()
+    };
+    let cost = |text: &str| text.chars().count() + usize::from(!text.is_empty());
+    let mut left = preceding(remaining / 2);
+    let mut right = following(remaining - cost(&left));
+    left = preceding(remaining - cost(&right));
+    right = following(remaining - cost(&left));
+    [left.as_str(), center, right.as_str()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 // ---------------------------------------------------------------------------

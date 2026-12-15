@@ -211,7 +211,7 @@ fn pardes_identity_is_the_published_one() {
     assert_eq!(pardes.identity(), 13_334_152_532_150_206_612);
     assert_eq!(
         ChunkerConfig::keyed().map(|c| c.identity()),
-        [320_260_894_818_558_297, 2_685_558_872_390_372_738, 13_334_152_532_150_206_612]
+        [320_260_894_818_558_297, 2_685_558_872_390_372_738, 13_334_152_532_150_206_612, 5_649_720_201_833_056_504]
     );
     assert_eq!(ChunkerConfig::by_identity(13_334_152_532_150_206_612), Some(pardes.clone()));
     assert_eq!(ChunkerConfig::by_identity(pardes.anchor().identity()), None);
@@ -300,4 +300,66 @@ y"], &[]);
     let bom = |rows: &[&[u8]]| book_line_columns(rows, &[])[0][0].line_check;
     assert_eq!(bom(&[b"\xEF\xBB\xBFab", b"c"]), crc32fast::hash(b"\xEF\xBB\xBFab"));
     assert_eq!(bom(&[b"\xEF\xBB\xBFab", b"data:c"]), crc32fast::hash(b"ab"));
+}
+
+/// daas_clean.rs `matches_python_reference_cases` (the sidecar's own cases file).
+#[test]
+fn daas_clean_matches_python_reference_cases() {
+    let cases: Vec<(String, String)> = serde_json::from_str(include_str!("../tests/data/daas_clean_cases.json")).unwrap();
+    assert!(!cases.is_empty());
+    for (input, expected) in cases {
+        assert_eq!(daas_clean(&input), expected, "{input:?}");
+    }
+}
+
+/// chunker.rs `complete_context_keeps_anchor_and_nearest_neighbours`.
+#[test]
+fn daas_context_keeps_anchor_and_nearest_neighbours() {
+    let before = format!("{} near before", "far ".repeat(150));
+    let after = format!("near after {}", "far ".repeat(150));
+    let texts = [("outside", 0), (before.as_str(), 1), ("anchor line", 1), (after.as_str(), 1), ("outside", 2)];
+    let lines: Vec<LineRef<'_>> = texts.iter().map(|&(text, section)| LineRef { text, section }).collect();
+    let chunker = Chunker::new(ChunkerConfig::daas_p256()).unwrap();
+    let text = chunker.embedded_text(&lines, 2).unwrap();
+    assert!(text.contains("near before anchor line near after") && !text.contains("outside"), "{text}");
+    assert!((480..=512).contains(&text.chars().count()), "{}", text.chars().count());
+}
+
+/// chunker.rs `complete_windows_cover_tail_and_keep_word_boundaries`.
+#[test]
+fn daas_windows_cover_the_tail_between_words() {
+    let text = (0..3000).map(|i| format!("word{i:04}")).collect::<Vec<_>>().join(" ");
+    let chunker = Chunker::new(ChunkerConfig::daas_p256()).unwrap();
+    let lines = [LineRef { text: &text, section: 1 }];
+    let windows = chunker.embedded_windows(&lines, 0);
+    assert!(windows.len() > 6);
+    let chars: Vec<char> = text.chars().collect();
+    assert_eq!(windows.last().unwrap().chars.end as usize, chars.len());
+    for w in &windows {
+        let (start, end) = (w.chars.start as usize, w.chars.end as usize);
+        assert!(end - start <= 512);
+        assert!(start == 0 || chars[start - 1].is_whitespace());
+        assert!(end == chars.len() || chars[end].is_whitespace());
+        assert_eq!(w.text, chars[start..end].iter().collect::<String>().trim());
+    }
+    assert!(windows.windows(2).all(|p| p[1].chars.start <= p[0].chars.end));
+}
+
+/// chunker.rs `complete_spans_reduce_overlap_for_real_library_sized_lines` and
+/// `complete_spans_progress_with_long_words_and_unicode_whitespace`.
+#[test]
+fn complete_spans_reach_the_end_of_very_long_lines() {
+    for n in [103_605, 130_000] {
+        let chars: Vec<char> = (0..n).map(|i| if i % 7 == 6 { ' ' } else { 'a' }).collect();
+        let spans = complete_window_spans(&chars, 512, 512, 128, 255);
+        assert_eq!(spans.last().unwrap().1, n);
+        assert!(spans.len() <= 255 && spans.iter().all(|(start, end)| end - start <= 512));
+        assert!(spans.windows(2).all(|pair| pair[1].0 <= pair[0].1));
+    }
+    for text in ["a".repeat(5000), format!("ab {} c", "a".repeat(1000)), "ab\tab\u{00a0}ab\n".repeat(300)] {
+        let chars: Vec<char> = text.chars().collect();
+        let spans = complete_window_spans(&chars, 31, 29, 7, 255);
+        assert_eq!(spans.last().unwrap().1, chars.len());
+        assert!(spans.windows(2).all(|p| p[1].0 <= p[0].1 && p[1].1 > p[0].1));
+    }
 }

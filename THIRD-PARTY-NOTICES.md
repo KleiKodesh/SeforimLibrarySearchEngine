@@ -11,7 +11,7 @@ The modified tantivy copy (`tantivy/`, MIT) is part of this repository's workspa
 
 | License | Crates |
 | --- | ---: |
-| (MIT OR Apache-2.0) AND Unicode-3.0 | 1 |
+| (MIT OR Apache-2.0) AND Unicode-3.0 | 2 |
 | Apache-2.0 | 3 |
 | Apache-2.0 / MIT | 1 |
 | Apache-2.0 / MIT / MPL-2.0 | 1 |
@@ -26,6 +26,7 @@ The modified tantivy copy (`tantivy/`, MIT) is part of this repository's workspa
 | Unlicense OR MIT | 3 |
 | Unlicense/MIT | 2 |
 | Zlib | 1 |
+| Zlib OR Apache-2.0 OR MIT | 1 |
 | zlib-acknowledgement OR MIT | 1 |
 
 ## Crates
@@ -156,12 +157,14 @@ The modified tantivy copy (`tantivy/`, MIT) is part of this repository's workspa
 | time | 0.3.55 | MIT OR Apache-2.0 | https://github.com/time-rs/time |
 | time-core | 0.1.9 | MIT OR Apache-2.0 | https://github.com/time-rs/time |
 | time-macros | 0.2.32 | MIT OR Apache-2.0 | https://github.com/time-rs/time |
+| tinyvec | 1.13.3 | Zlib OR Apache-2.0 OR MIT | https://github.com/Lokathor/tinyvec |
 | typeid | 1.0.3 | MIT OR Apache-2.0 | https://github.com/dtolnay/typeid |
 | typenum | 1.20.1 | MIT OR Apache-2.0 | https://github.com/paholg/typenum |
 | typetag | 0.2.23 | MIT OR Apache-2.0 | https://github.com/dtolnay/typetag |
 | typetag-impl | 0.2.23 | MIT OR Apache-2.0 | https://github.com/dtolnay/typetag |
 | unicode-general-category | 1.1.0 | Apache-2.0 | https://github.com/yeslogic/unicode-general-category |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | https://github.com/dtolnay/unicode-ident |
+| unicode-normalization | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | https://github.com/unicode-rs/unicode-normalization |
 | unicode-segmentation | 1.13.3 | MIT OR Apache-2.0 | https://github.com/unicode-rs/unicode-segmentation |
 | unwrap-infallible | 1.0.0 | MIT OR Apache-2.0 | https://github.com/mzabaluev/unwrap-infallible |
 | utf8-ranges | 1.0.5 | Unlicense/MIT | https://github.com/BurntSushi/utf8-ranges |

@@ -384,7 +384,10 @@ impl<'a> LiveResolver<'a> {
         let mut geometry = chunking.clone();
         geometry.embedding_text_version = production.embedding_text_version;
         geometry.normalization_version = production.normalization_version;
-        if geometry != production && geometry != production.anchor() {
+        if geometry != production
+            && geometry != production.anchor()
+            && chunking != ChunkerConfig::daas_p256()
+        {
             return Err(err(
                 "the live resolver does not support this chunk geometry",
             ));

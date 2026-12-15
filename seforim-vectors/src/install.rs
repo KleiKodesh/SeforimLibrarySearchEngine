@@ -401,7 +401,7 @@ fn check_header(m: &ReleaseManifest, seg: &OxvFile) -> Result<()> {
 }
 
 /// versioning.rs `IdentityField::ALL`: (path, JSON pointer).
-const IDENTITY_FIELDS: [(&str, &str); 15] = [
+const IDENTITY_FIELDS: [(&str, &str); 16] = [
     ("text.line_text_version", "/text/line_text_version"),
     ("text.key_version", "/text/key_version"),
     ("model.family_id", "/model/family_id"),
@@ -417,19 +417,24 @@ const IDENTITY_FIELDS: [(&str, &str); 15] = [
     ("store.backend_id", "/store/backend_id"),
     ("store.store_format_version", "/store/store_format_version"),
     ("store.vector_precision", "/store/vector_precision"),
+    ("store.vector_normalization", "/store/vector_normalization"),
 ];
 
+/// versioning.rs `VectorNormalization`: the one build-side norm policy there is. The stored
+/// scales carry it, so a scan reads such a segment as any other of its codec.
+const SOURCE_NORM_POLICY: &str = "rot-head-source-norm-v1";
+
 /// versioning.rs `IndexVersion::value`: a field's canonical text (None: an
-/// absent `query_max_tokens`, which the digests skip).
+/// absent `query_max_tokens` or `vector_normalization`, which the digests skip).
 fn identity_value(identity: &Value, path: &str, pointer: &str) -> Result<Option<String>> {
     let v = identity.pointer(pointer);
-    if path == "model.query_max_tokens" && v.is_none_or(Value::is_null) {
+    if matches!(path, "model.query_max_tokens" | "store.vector_normalization") && v.is_none_or(Value::is_null) {
         return Ok(None);
     }
     let missing = || fail(Kind::Corrupt, format!("its identity has no {path} of the type the sidecar reads"));
     let text = matches!(
         path,
-        "model.family_id" | "model.tokenizer_checksum" | "model.pooling" | "store.backend_id" | "store.vector_precision"
+        "model.family_id" | "model.tokenizer_checksum" | "model.pooling" | "store.backend_id" | "store.vector_precision" | "store.vector_normalization"
     );
     Ok(Some(match v.ok_or_else(missing)? {
         Value::String(s) if text => s.clone(),
@@ -574,6 +579,12 @@ fn parse_manifest(json: &str) -> Result<ReleaseManifest> {
     }
     if m.segment_id.len() != 32 || !m.segment_id.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {
         return Err(fail(Kind::Corrupt, "a segment id is 32 lowercase hex digits"));
+    }
+    if let Some(policy) = m.identity.pointer("/store/vector_normalization").filter(|v| !v.is_null()) {
+        let precision = m.identity.pointer("/store/vector_precision").and_then(Value::as_str);
+        if policy.as_str() != Some(SOURCE_NORM_POLICY) || precision != Some("rot192-i8i4") {
+            return Err(fail(Kind::Incompatible, format!("vector normalization {policy} is not one this build reads")));
+        }
     }
     let digest = identity_digest(&m.identity)?;
     if digest != m.identity_digest {

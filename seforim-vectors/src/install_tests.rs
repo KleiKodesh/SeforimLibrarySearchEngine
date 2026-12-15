@@ -577,3 +577,15 @@ fn a_zstd_segment_is_expanded_into_incoming_and_installed() {
     assert_eq!(error_kind(&e), Some(Kind::Corrupt), "{e}");
     assert_eq!(fs::read_dir(tmp.path().join("v2/incoming")).unwrap().count(), 0);
 }
+
+/// Otzaria's published Daas release manifest (v43): its identity and package digests are
+/// recomputed, so a field this build did not know would fail here.
+#[test]
+fn the_published_daas_manifest_is_read() {
+    let json = include_str!("../tests/data/daas_v43_manifest.json");
+    let m = super::parse_manifest(json).unwrap();
+    assert_eq!(m.identity_digest, "bda2b58a580d1122ce519806aaf63b225ee907fc56fe4bb482321d7c71a898a8");
+    let future = json.replace("\"vector_normalization\": \"rot-head-source-norm-v1\"", "\"vector_normalization\": \"future\"");
+    assert_ne!(future, json);
+    assert!(super::parse_manifest(&future).is_err());
+}

@@ -2424,6 +2424,30 @@ machine): Dart 22.9 ms, the old Rust prepared matcher 62.5 ms. The default
 best-window locate is unchanged (`locate_bench` before/after, alternated:
 full locate 38.7 vs 39.0 µs per 2.2 KB line, within noise).
 
+## Autocomplete (Rust only so far)
+
+`LineIndex::completion` (`seforim-engine/src/complete.rs`): the words that
+follow what the user is typing, offered only when one continuation is left.
+A search mode over the same index: no format change, no second index, and no
+positions needed.
+
+- **Query:** the last typed words, the last one as a prefix. The phrase may
+  start at any of the last 8 words; the longest start is tried first.
+- **Ranks:** the host gives the places to look, in order (the open book, its
+  commentaries, base books from the most basic down, everything). The first
+  rank that holds the phrase decides.
+- **Killed early:** past `line_limit` candidate lines the match stops inside
+  the intersection (`TooMany`). It goes on from there as the user types;
+  deleting a letter returns to the step before. `work_limit` bounds one call
+  (`Paused`: call again to go on).
+- **Texts:** under the limit the step is `NeedTexts`; the host feeds those
+  lines (`add_texts`) and the words are checked there, adjacent and in order.
+- **Limits:** a phrase is matched within one line. State is in memory only, as
+  long as the session lives. Not in the C ABI yet (no C# / Dart).
+
+The `completion` workflow times every typed letter on the full library and
+counts right and wrong suggestions (`tools/bench/completion_bench.py`).
+
 ## Snippet-locate speed
 
 The host loop that reads every hit spends most of its engine time locating

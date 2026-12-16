@@ -633,6 +633,11 @@ pub struct TextToken {
 }
 
 impl TextToken {
+    /// Bytes of the normalized word, as an index term would have.
+    pub fn norm_bytes(&self) -> usize {
+        self.norm_len
+    }
+
     /// A token standing for an index position only (no text): the
     /// cross-line check on an index with positions runs the locator's rules
     /// over the postings' positions. Raw offsets are the position itself.

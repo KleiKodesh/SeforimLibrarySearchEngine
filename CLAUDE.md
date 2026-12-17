@@ -25,7 +25,7 @@ in one or two lines. Remove entries that turn out to be wrong.
   can move to its own repo later (one native DLL still). `semantic/seforim-vectors`, `semantic/otzaria-semantic`
   (moved out of otzaria-compat: chunk columns, resolver, semantic search, hybrid, passage highlights),
   `semantic/supported-models.json` + the daily `model-watch.yml` (issue per unsupported model). New semantic
-  code goes there, never into the core crates; the semantic FFI glue in engine-ffi is still to move.
+  code goes there, never into the core crates. The semantic C ABI is `semantic/ffi/` (engine-ffi `#[path]` modules).
 
 - **`USAGE-CAPABILITIES-API.md` IS THE GOVERNING DESIGN** (user, 2026-12-07: "usage, capability
   and api are paramount"). Rust = capabilities, bindings = API only, apps = usage. The engine

@@ -11,7 +11,8 @@ use otzaria_semantic::semantic_highlight::{self, PASSAGE_SNIPPET_BYTES};
 use seforim_vectors::chunker::{Chunker, ChunkerConfig, LineRef};
 use seforim_vectors::coverage::{CoverageCounter, HostLiveKeys};
 
-use crate::{book_notes_arg, book_rows_arg, guard, in_value, install_err, out_value, str_arg, CancelToken};
+use crate::semantic_vectors::install_err;
+use crate::{book_notes_arg, book_rows_arg, guard, in_value, out_value, str_arg, CancelToken};
 
 /// A short line's context: its book's lines around it, with their sections.
 #[derive(serde::Deserialize)]

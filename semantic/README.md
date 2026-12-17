@@ -9,5 +9,7 @@ pack) and Zayit (Lucene vectors in its library bundle).
   [model watch](../.github/workflows/model-watch.yml) opens an issue (label `unsupported-model`) when a source
   publishes something outside it.
 
-Still elsewhere, to be moved here: the semantic parts of `otzaria-compat` (resolver, chunk columns, hybrid
-fusion, passage highlights) and the semantic FFI glue in `engine-ffi`.
+- `otzaria-semantic/`: semantic search over the engine's line index (chunk-recipe columns, the lazy resolver,
+  semantic-only search, Otzaria's hybrid session, passage highlights).
+- `ffi/`: the semantic C ABI (`se_vectors_*`, `se_semantic_search`, `se_hybrid_*`, `se_oxv_*`, `se_knn_*`,
+  passage marks, chunk keys), compiled into engine-ffi through `#[path]` modules: one native library.

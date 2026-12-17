@@ -1,6 +1,6 @@
 """Compares two embed dumps (JSON lines: query, ids, vector): token ids exactly, vectors by max abs difference
 and cosine. Prints counts only (no query text). Exit 1 on any id mismatch or a vector over the tolerance.
-Usage: compare_embeds.py <a.jsonl|a.json> <b.jsonl|b.json> [tolerance=1e-4]
+Usage: compare_embeds.py <a.jsonl|a.json> <b.jsonl|b.json> [tolerance=1e-4 | cos:<min cosine>]
        compare_embeds.py queries <ref.json> <out.txt>   (the reference's queries, one per line)"""
 import json
 import math
@@ -18,7 +18,10 @@ if sys.argv[1] == "queries":
         f.write("\n".join(x["query"] for x in load(sys.argv[2])) + "\n")
     sys.exit(0)
 a, b = load(sys.argv[1]), load(sys.argv[2])
-tol = float(sys.argv[3]) if len(sys.argv) > 3 else 1e-4
+# a tolerance "cos:<min>" checks the cosine instead (a reference made on other CPU kernels, e.g. Pardes's)
+arg = sys.argv[3] if len(sys.argv) > 3 else "1e-4"
+min_cos = float(arg[4:]) if arg.startswith("cos:") else None
+tol = float("inf") if min_cos is not None else float(arg)
 if len(a) != len(b):
     sys.exit(f"query counts differ: {len(a)} vs {len(b)}")
 id_bad, vec_bad, worst, worst_cos = [], [], 0.0, 1.0
@@ -38,9 +41,9 @@ for i, (x, y) in enumerate(zip(a, b)):
     nb = math.sqrt(sum(q * q for q in vb)) or 1.0
     cos = dot / (na * nb)
     worst, worst_cos = max(worst, d), min(worst_cos, cos)
-    if d > tol:
+    if d > tol or (min_cos is not None and cos < min_cos):
         vec_bad.append((i, f"max diff {d:.3g}, cosine {cos:.6f}"))
-print(f"{len(a)} queries: ids differ in {len(id_bad)}, vectors over {tol:g} in {len(vec_bad)}; "
+print(f"{len(a)} queries: ids differ in {len(id_bad)}, vectors over {arg} in {len(vec_bad)}; "
       f"worst max diff {worst:.3g}, worst cosine {worst_cos:.7f}")
 for i, la, lb, k in id_bad[:10]:
     print(f"  ids, query #{i}: lengths {la} / {lb}, first difference at token {k}")

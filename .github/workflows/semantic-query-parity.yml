@@ -77,6 +77,6 @@ jobs:
           python semantic/semantic-query/tools/pardes_model.py ref $T/queries.txt $T/token-ids.txt $T/vectors.f32 "$O/pardes-ref.jsonl"
           "$RUST" "$ORT" "$M/pardes-model" - $T/queries.txt "$O/rust-pardes.jsonl"
           "$CS" embed-dump "$M/pardes-model" - $T/queries.txt "$O/cs-pardes.jsonl"
-          check "pardes: rust vs pardes's reference" $CMP "$O/pardes-ref.jsonl" "$O/rust-pardes.jsonl"
+          check "pardes: rust vs pardes's reference (cosine: int8 kernels differ by CPU, as SemanticSearchCheck)" $CMP "$O/pardes-ref.jsonl" "$O/rust-pardes.jsonl" cos:0.99
           check "pardes: rust vs c#" $CMP "$O/cs-pardes.jsonl" "$O/rust-pardes.jsonl"
           exit $fail

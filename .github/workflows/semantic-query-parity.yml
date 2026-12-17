@@ -115,9 +115,9 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-latest, ort: runtimes/linux-x64/native/libonnxruntime.so, exe: "" }
-          - { os: ubuntu-24.04-arm, ort: runtimes/linux-arm64/native/libonnxruntime.so, exe: "" }
-          - { os: macos-latest, ort: runtimes/osx-arm64/native/libonnxruntime.dylib, exe: "" }
-          - { os: windows-11-arm, ort: runtimes/win-arm64/native/onnxruntime.dll, exe: .exe }
+          - { os: ubuntu-24.04-arm, ort: runtimes/linux-arm64/native/libonnxruntime.so, exe: "", pcos: "0.98" }
+          - { os: macos-latest, ort: runtimes/osx-arm64/native/libonnxruntime.dylib, exe: "", pcos: "0.98" }
+          - { os: windows-11-arm, ort: runtimes/win-arm64/native/onnxruntime.dll, exe: .exe, pcos: "0.98" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -176,7 +176,8 @@ jobs:
           # Pardes (pack 8) queries: Rust vs Pardes's published reference, and its C ABI test
           python semantic/semantic-query/tools/pardes_model.py ref $T/queries.txt $T/token-ids.txt $T/vectors.f32 "$O/pardes-ref.jsonl"
           "$RUST" "$ORT" "$M/pardes-model" - $T/queries.txt "$O/rust-pardes.jsonl"
-          check "pardes queries: rust vs pardes's reference (cosine)" $CMP "$O/pardes-ref.jsonl" "$O/rust-pardes.jsonl" cos:0.99
+          # Pardes's graph is int8: ARM64 int8 kernels round differently (Linux arm64 run 50172981173: worst cosine 0.986; Windows arm64: 0.9835; ids equal)
+          check "pardes queries: rust vs pardes's reference (cosine ${{ matrix.pcos || '0.99' }})" $CMP "$O/pardes-ref.jsonl" "$O/rust-pardes.jsonl" cos:${{ matrix.pcos || '0.99' }}
           SEFORIM_TEST_ORT="$ORT" SEFORIM_TEST_QUERY_MODEL="$M/pardes-model" SEFORIM_TEST_QUERY_GRAPH="" check "c abi: pardes" cargo test --release -p engine-ffi --test query_model -q
           # Short and long (past the caps) passages, ASCII test lines built here
           python -c "import sys; w=['shabbat','tefillin','kiddush','eruv','sukkah','mezuzah','tzitzit','kashrut']; L=[' '.join(w[i:]+w[:i]) for i in range(len(w))]; open(sys.argv[1],'w').write(chr(10).join(L+[' '.join(L*40)])+chr(10))" "$O/passages.txt"

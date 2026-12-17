@@ -2,7 +2,8 @@
 //!
 //! - [`otzaria_query`]: Otzaria's model folder (`model.json`, `tokenizer.json`, the graph), as Otzaria embeds a
 //!   query (recipe.rs + onnx_backend.rs): normalization and role prefix of model.json, truncation to
-//!   `query_max_tokens`, the first output L2-normalized in f32.
+//!   `query_max_tokens`, the first output L2-normalized in f32; and a stored passage (Otzaria's passage role:
+//!   passage recipe, `max_tokens`, the FP32 document graph of a role-capped model), one text or a batch.
 //! - [`pardes_query`]: Pardes's model folder (`pardes-model.json`): `pardes-clean-1`, the query prefix, the named
 //!   output; format 2 joins several models through a projection (Pardes's JointEmbeddingProvider.kt).
 //!
@@ -35,6 +36,24 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub(crate) fn err<E: std::fmt::Display>(context: &str) -> impl FnOnce(E) -> Error + '_ {
     move |e| Error(format!("{context}: {e}"))
 }
+
+/// What a text is embedded as: a search query, or a stored passage (Otzaria's `semanticEmbed(texts, asPassage)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Query,
+    Passage,
+}
+
+/// Otzaria's `QueryTokenCounts`: each text's tokens as a query before the cap (0 = no text once normalized),
+/// the cap, and the tokens the query recipe adds by itself.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct QueryTokenCounts {
+    pub counts: Vec<u32>,
+    pub query_max_tokens: u32,
+    pub overhead_tokens: u32,
+}
+
+const PARDES_QUERIES_ONLY: &str = "a Pardes model folder embeds queries only (Pardes ships its passage vectors)";
 
 /// A query model of any source, opened from its folder.
 pub enum QueryModel {
@@ -69,6 +88,39 @@ impl QueryModel {
         match self {
             Self::Otzaria(m) => m.query_tokens(query),
             Self::Pardes(m) => m.query_tokens(query),
+        }
+    }
+
+    /// Each text's vector in `role`, in order (one model run per text: no padding, so a text's vector does not
+    /// depend on its batch). Queries go through [`Self::embed`] (and its cache); passages are Otzaria models only.
+    pub fn embed_batch(&self, texts: &[&str], role: Role) -> Result<Vec<Vec<f32>>> {
+        texts
+            .iter()
+            .map(|t| match (self, role) {
+                (_, Role::Query) => self.embed(t),
+                (Self::Otzaria(m), Role::Passage) => m.embed_passage(t),
+                (Self::Pardes(_), Role::Passage) => Err(Error(PARDES_QUERIES_ONLY.into())),
+            })
+            .collect()
+    }
+
+    /// Each text's token ids in `role`, in order.
+    pub fn tokens_batch(&self, texts: &[&str], role: Role) -> Result<Vec<Vec<i64>>> {
+        texts
+            .iter()
+            .map(|t| match (self, role) {
+                (_, Role::Query) => self.query_tokens(t),
+                (Self::Otzaria(m), Role::Passage) => m.passage_tokens(t),
+                (Self::Pardes(_), Role::Passage) => Err(Error(PARDES_QUERIES_ONLY.into())),
+            })
+            .collect()
+    }
+
+    /// Otzaria's `semanticQueryTokens`: see [`QueryTokenCounts`]. Otzaria models only.
+    pub fn query_token_counts(&self, texts: &[&str]) -> Result<QueryTokenCounts> {
+        match self {
+            Self::Otzaria(m) => m.query_token_counts(texts),
+            Self::Pardes(_) => Err(Error("query token counts: Otzaria model folders only".into())),
         }
     }
 

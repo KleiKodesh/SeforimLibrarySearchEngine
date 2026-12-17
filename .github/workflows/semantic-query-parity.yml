@@ -1,7 +1,9 @@
 name: semantic-query-parity
 # The engine's Rust query model (semantic/semantic-query) against today's C# embedders (KitveiHakodesh's
 # SemanticSearchCheck embed-dump) and the makers' own references, for each source's model: token ids exactly,
-# vectors within 1e-4. Results are printed to the log (counts only, no query text).
+# vectors within 1e-4. Passages (Otzaria's passage role): Rust vs a reference built from each model's published
+# contract (tools/passage_reference.py; Otzaria publishes no passage encoder of its own). Results are printed to the
+# log (counts only, no query text).
 on:
   workflow_dispatch:
     inputs:
@@ -10,7 +12,7 @@ on:
         default: master
   push:
     branches: [master]
-    paths: ["semantic/semantic-query/**", "semantic/seforim-vectors/src/chunker.rs", ".github/workflows/semantic-query-parity.yml"]
+    paths: ["semantic/semantic-query/**", "semantic/ffi/query.rs", "engine-ffi/tests/query_model.rs", "semantic/seforim-vectors/src/chunker.rs", ".github/workflows/semantic-query-parity.yml"]
 
 jobs:
   parity:
@@ -46,7 +48,7 @@ jobs:
           dotnet build kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo -v q 2>&1 | tail -3
           echo "c# build: $((SECONDS-start)) s"; start=$SECONDS
           M="$RUNNER_TEMP/models"; mkdir -p "$M/meivin" "$M/daas"
-          gh release download model-meivin-qa491-int8-v1 -R Otzaria/otzaria-semantic-search -D "$M/meivin" -p query.int8.onnx -p model.json -p tokenizer.json
+          gh release download model-meivin-qa491-int8-v1 -R Otzaria/otzaria-semantic-search -D "$M/meivin" -p query.int8.onnx -p document.fp32.onnx -p INFERENCE_CONTRACT.json -p model.json -p tokenizer.json
           gh release download model-daas-p256-e4l8-v2 -R Otzaria/otzaria-semantic-search -D "$M/daas" -p model.onnx -p model.json -p tokenizer.json -p query_contract.json -p query_encoder.py
           python -m pip install --quiet zstandard onnxruntime "tokenizers<1" numpy
           python semantic/semantic-query/tools/pardes_model.py fetch "$PARDES_PACK" "$M"
@@ -73,10 +75,25 @@ jobs:
           "$CS" embed-dump "$M/daas" model.onnx "$O/daas-queries.txt" "$O/cs-daas.jsonl"
           check "daas: rust vs otzaria's encoder" $CMP "$O/daas-ref.json" "$O/rust-daas.jsonl"
           check "daas: rust vs c#" $CMP "$O/cs-daas.jsonl" "$O/rust-daas.jsonl"
+          # Passages (Otzaria's semanticEmbed asPassage): each test line, plus lines joined by 12 (past the caps)
+          python -c "import sys; L=[l.strip() for l in open(sys.argv[1],encoding='utf-8') if l.strip()]; open(sys.argv[2],'w',encoding='utf-8').write(chr(10).join(L+[' '.join(L[i:i+12]) for i in range(0,len(L),12)])+chr(10))" $T/queries.txt "$O/passages.txt"
+          PREF="python semantic/semantic-query/tools/passage_reference.py"
+          $PREF meivin "$M/meivin" "$O/passages.txt" "$O/ref-meivin-p.jsonl"
+          "$RUST" "$ORT" "$M/meivin" query.int8.onnx "$O/passages.txt" "$O/rust-meivin-p.jsonl" passage
+          check "meivin passages: rust vs the inference contract (document.fp32.onnx)" $CMP "$O/ref-meivin-p.jsonl" "$O/rust-meivin-p.jsonl"
+          $PREF daas "$M/daas" "$O/passages.txt" "$O/ref-daas-p.jsonl"
+          "$RUST" "$ORT" "$M/daas" model.onnx "$O/passages.txt" "$O/rust-daas-p.jsonl" passage
+          check "daas passages: rust vs the published cleaner, cap 512" $CMP "$O/ref-daas-p.jsonl" "$O/rust-daas-p.jsonl"
           # Pardes (pack 8): Rust vs Pardes's published reference, and vs C#
           python semantic/semantic-query/tools/pardes_model.py ref $T/queries.txt $T/token-ids.txt $T/vectors.f32 "$O/pardes-ref.jsonl"
           "$RUST" "$ORT" "$M/pardes-model" - $T/queries.txt "$O/rust-pardes.jsonl"
           "$CS" embed-dump "$M/pardes-model" - $T/queries.txt "$O/cs-pardes.jsonl"
           check "pardes: rust vs pardes's reference (cosine: int8 kernels differ by CPU, as SemanticSearchCheck)" $CMP "$O/pardes-ref.jsonl" "$O/rust-pardes.jsonl" cos:0.99
           check "pardes: rust vs c#" $CMP "$O/cs-pardes.jsonl" "$O/rust-pardes.jsonl"
+          # The C ABI on real models (se_query_* incl. batch / passage / token counts)
+          export SEFORIM_TEST_ORT="$ORT"
+          for spec in "meivin query.int8.onnx" "daas model.onnx" "pardes-model -"; do
+            set -- $spec; g=$2; [ "$g" = "-" ] && g=""
+            SEFORIM_TEST_QUERY_MODEL="$M/$1" SEFORIM_TEST_QUERY_GRAPH="$g" check "c abi: $1" cargo test --release -p engine-ffi --test query_model -q
+          done
           exit $fail

@@ -9,7 +9,7 @@ use std::ptr;
 
 use semantic_query::QueryModel;
 
-use crate::{err, guard, out_value, str_arg};
+use crate::{err, guard, in_value, out_value, str_arg};
 
 /// Loads ONNX Runtime from `path` (the host's onnxruntime library), once per
 /// process. Returns 0, or -1 on error.
@@ -86,5 +86,77 @@ pub unsafe extern "C" fn se_query_tokens(model: *const QueryModel, query: *const
     guard(ptr::null_mut(), || {
         let model = model.as_ref().ok_or("null model")?;
         out_value(&model.query_tokens(&str_arg(query, query_len)?).map_err(err)?)
+    })
+}
+
+fn role(as_passage: i32) -> Result<semantic_query::Role, String> {
+    match as_passage {
+        0 => Ok(semantic_query::Role::Query),
+        1 => Ok(semantic_query::Role::Passage),
+        r => Err(format!("role {r}: 0 = query, 1 = passage")),
+    }
+}
+
+/// Embeds every text of `texts` (a JSON array of strings, or MessagePack in
+/// that wire format) as a query (`as_passage` 0) or a stored passage (1, as
+/// Otzaria embeds passages: its passage recipe, `max_tokens`, the FP32
+/// document graph of a role-capped model), into `out` row after row
+/// (`out_len` floats, at least texts x dims). Returns the number of vectors,
+/// or -1 on error (nothing written then).
+///
+/// # Safety
+/// `model` live, `texts` valid for `texts_len`, `out` for `out_len` floats.
+#[no_mangle]
+pub unsafe extern "C" fn se_query_embed_batch(model: *const QueryModel, texts: *const u8, texts_len: usize, as_passage: i32, out: *mut f32, out_len: usize) -> i64 {
+    guard(-1, || {
+        let model = model.as_ref().ok_or("null model")?;
+        let texts: Vec<String> = in_value(texts, texts_len)?;
+        let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+        let dims = model.dimension();
+        if refs.len().checked_mul(dims).map_or(true, |need| out_len < need) || (out.is_null() && !refs.is_empty()) {
+            return Err(format!("output holds {out_len} floats, {} vectors of {dims} need more", refs.len()));
+        }
+        let vectors = model.embed_batch(&refs, role(as_passage)?).map_err(err)?;
+        for (i, v) in vectors.iter().enumerate() {
+            if v.len() != dims {
+                return Err(format!("vector {i} has {} values, expected {dims}", v.len()));
+            }
+        }
+        for (i, v) in vectors.iter().enumerate() {
+            ptr::copy_nonoverlapping(v.as_ptr(), out.add(i * dims), dims);
+        }
+        Ok(vectors.len() as i64)
+    })
+}
+
+/// The token ids the model runs for each of `texts` (JSON array of strings)
+/// in a role (`as_passage` 0 = query, 1 = passage): an array of arrays.
+///
+/// # Safety
+/// `model` live, `texts` valid for `texts_len`.
+#[no_mangle]
+pub unsafe extern "C" fn se_query_tokens_batch(model: *const QueryModel, texts: *const u8, texts_len: usize, as_passage: i32) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        let model = model.as_ref().ok_or("null model")?;
+        let texts: Vec<String> = in_value(texts, texts_len)?;
+        let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+        out_value(&model.tokens_batch(&refs, role(as_passage)?).map_err(err)?)
+    })
+}
+
+/// Otzaria's `semanticQueryTokens`: for `texts` (JSON array of strings)
+/// `{"counts": [...], "query_max_tokens": n, "overhead_tokens": n}`: each
+/// text's tokens as a query before the cap (0 = no text once normalized).
+/// Otzaria model folders only.
+///
+/// # Safety
+/// `model` live, `texts` valid for `texts_len`.
+#[no_mangle]
+pub unsafe extern "C" fn se_query_token_counts(model: *const QueryModel, texts: *const u8, texts_len: usize) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        let model = model.as_ref().ok_or("null model")?;
+        let texts: Vec<String> = in_value(texts, texts_len)?;
+        let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+        out_value(&model.query_token_counts(&refs).map_err(err)?)
     })
 }

@@ -14,16 +14,20 @@ pub struct QueryTokenizer {
 
 impl QueryTokenizer {
     pub fn open(path: &Path, max_tokens: usize) -> Result<Self> {
+        Self::open_capped(path, Some(max_tokens))
+    }
+
+    /// `None` = no truncation: the whole text's ids (token counts).
+    pub fn open_capped(path: &Path, max_tokens: Option<usize>) -> Result<Self> {
         let mut inner = Tokenizer::from_file(path).map_err(err(&path.display().to_string()))?;
         inner.with_padding(None);
-        inner
-            .with_truncation(Some(TruncationParams {
-                max_length: max_tokens,
-                strategy: TruncationStrategy::LongestFirst,
-                direction: TruncationDirection::Right,
-                stride: 0,
-            }))
-            .map_err(err("tokenizer truncation"))?;
+        let truncation = max_tokens.map(|max_length| TruncationParams {
+            max_length,
+            strategy: TruncationStrategy::LongestFirst,
+            direction: TruncationDirection::Right,
+            stride: 0,
+        });
+        inner.with_truncation(truncation).map_err(err("tokenizer truncation"))?;
         Ok(Self { inner })
     }
 

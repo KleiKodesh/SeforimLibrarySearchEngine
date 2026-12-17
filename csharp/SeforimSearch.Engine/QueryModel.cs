@@ -5,7 +5,7 @@ using SeforimSearch.Engine.Native;
 
 namespace SeforimSearch.Engine
 {
-    /// <summary>The semantic query model (ABI 57): a model folder with Otzaria's <c>model.json</c>
+    /// <summary>The semantic query model (ABI 58; queries only here, the passage role and batches are bound in Dart): a model folder with Otzaria's <c>model.json</c>
     /// or Pardes's <c>pardes-model.json</c>, its tokenizer and ONNX graph, turned into a query
     /// vector for <see cref="VectorKnnIndex.Search"/> or Otzaria's vector set. Thread-safe.</summary>
     public sealed unsafe class QueryModel : IDisposable

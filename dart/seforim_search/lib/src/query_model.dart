@@ -1,4 +1,4 @@
-// The semantic query model (ABI 57, `se_query_*`): a model folder with Otzaria's
+// The semantic query model (ABI 58, `se_query_*`): a model folder with Otzaria's
 // model.json or Pardes's pardes-model.json, its tokenizer and ONNX graph, turned
 // into a query vector in the engine (Rust), for any host.
 
@@ -75,6 +75,52 @@ final class QueryModel implements Finalizable {
     });
   }
 
+  /// Each of [texts] embedded as a query, or with [asPassage] as a stored
+  /// passage (Otzaria's `semanticEmbed(texts, asPassage)`: its passage recipe,
+  /// `max_tokens`, and the FP32 `document.fp32.onnx` beside the query graph of
+  /// a role-capped model). One vector per text, in order. Passages need an
+  /// Otzaria model folder.
+  List<Float32List> embedBatch(List<String> texts, {bool asPassage = false}) {
+    if (texts.isEmpty) return const [];
+    final n = SeforimNative.instance;
+    return using((al) {
+      final (t, tl) = utf8Native(jsonEncode(texts), al);
+      final total = texts.length * dimension;
+      final out = al<Float>(total);
+      final count = n.queryEmbedBatch(_live, t, tl, asPassage ? 1 : 0, out, total);
+      if (count < 0) throw n.error();
+      final all = out.asTypedList(count * dimension);
+      return [
+        for (var i = 0; i < count; i++) Float32List.fromList(all.sublist(i * dimension, (i + 1) * dimension)),
+      ];
+    });
+  }
+
+  /// The token ids the model runs for each of [texts] in its role.
+  List<List<int>> tokensBatch(List<String> texts, {bool asPassage = false}) {
+    final n = SeforimNative.instance;
+    return using((al) {
+      final (t, tl) = utf8Native(jsonEncode(texts), al);
+      final raw = jsonDecode(n.takeString(n.queryTokensBatch(_live, t, tl, asPassage ? 1 : 0))) as List;
+      return [for (final ids in raw) (ids as List).cast<int>()];
+    });
+  }
+
+  /// Otzaria's `semanticQueryTokens`: each text's tokens as a query before
+  /// the cap (0 = no text once normalized). Otzaria model folders only.
+  QueryTokenCounts queryTokenCounts(List<String> texts) {
+    final n = SeforimNative.instance;
+    return using((al) {
+      final (t, tl) = utf8Native(jsonEncode(texts), al);
+      final m = jsonDecode(n.takeString(n.queryTokenCounts(_live, t, tl))) as Map<String, dynamic>;
+      return QueryTokenCounts(
+        counts: (m['counts'] as List).cast<int>(),
+        queryMaxTokens: m['query_max_tokens'] as int,
+        overheadTokens: m['overhead_tokens'] as int,
+      );
+    });
+  }
+
   /// Frees the native model now.
   void close() {
     if (_handle == nullptr) return;
@@ -83,4 +129,15 @@ final class QueryModel implements Finalizable {
     n.queryModelClose(_handle);
     _handle = nullptr;
   }
+}
+
+/// Token counts of texts as queries (Otzaria's `QueryTokenCounts`): a text
+/// whose count is at most [queryMaxTokens] is embedded whole; [overheadTokens]
+/// are what the query recipe adds by itself.
+final class QueryTokenCounts {
+  const QueryTokenCounts({required this.counts, required this.queryMaxTokens, required this.overheadTokens});
+
+  final List<int> counts;
+  final int queryMaxTokens;
+  final int overheadTokens;
 }

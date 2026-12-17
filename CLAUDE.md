@@ -26,6 +26,9 @@ in one or two lines. Remove entries that turn out to be wrong.
   (moved out of otzaria-compat: chunk columns, resolver, semantic search, hybrid, passage highlights),
   `semantic/supported-models.json` + the daily `model-watch.yml` (issue per unsupported model). New semantic
   code goes there, never into the core crates. The semantic C ABI is `semantic/ffi/` (engine-ffi `#[path]` modules).
+  It must also serve Otzaria itself when Otzaria migrates to this engine (user, 2026-12-17): generic API, Dart
+  as complete as C#, Otzaria's own flows (catalog model switching, recipes, install / deltas), all desktop OSes: a drop-in
+  replacement for what Otzaria uses today, exact same functionality and usage.
 
 - **`USAGE-CAPABILITIES-API.md` IS THE GOVERNING DESIGN** (user, 2026-12-07: "usage, capability
   and api are paramount"). Rust = capabilities, bindings = API only, apps = usage. The engine

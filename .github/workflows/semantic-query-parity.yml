@@ -1,0 +1,82 @@
+name: semantic-query-parity
+# The engine's Rust query model (semantic/semantic-query) against today's C# embedders (KitveiHakodesh's
+# SemanticSearchCheck embed-dump) and the makers' own references, for each source's model: token ids exactly,
+# vectors within 1e-4. Results are printed to the log (counts only, no query text).
+on:
+  workflow_dispatch:
+    inputs:
+      kkp_ref:
+        description: "KleiKodeshProject ref for the C# side"
+        default: master
+  push:
+    branches: [master]
+    paths: ["semantic/semantic-query/**", "semantic/seforim-vectors/src/chunker.rs", ".github/workflows/semantic-query-parity.yml"]
+
+jobs:
+  parity:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: "1"
+      GH_TOKEN: ${{ github.token }}
+      PARDES_PACK: https://github.com/efrul/Pardes/releases/download/semantic-8-v3-20261012193827/pardes-semantic.tar.zst
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init tantivy
+      - name: KitveiHakodesh checkout (C# embedders, onnxruntime.dll, test queries)
+        uses: actions/checkout@v4
+        with:
+          repository: KleiKodesh/KleiKodeshProject
+          ref: ${{ inputs.kkp_ref || 'master' }}
+          path: kkp
+          sparse-checkout: KitveiHakodesh
+      - name: KitveiHakodesh submodules Core needs
+        shell: bash
+        run: |
+          git -C kkp submodule update --init --recursive KitveiHakodesh/FastDocView
+          git -C kkp submodule update --init KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
+      - uses: Swatinem/rust-cache@v2
+      - name: Build (Rust dump, C# dump) and fetch the models
+        shell: bash
+        run: |
+          set -e
+          start=$SECONDS
+          cargo build --release -p semantic-query --example embed_dump 2>&1 | tail -3
+          echo "rust build: $((SECONDS-start)) s"; start=$SECONDS
+          dotnet build kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo -v q 2>&1 | tail -3
+          echo "c# build: $((SECONDS-start)) s"; start=$SECONDS
+          M="$RUNNER_TEMP/models"; mkdir -p "$M/meivin" "$M/daas"
+          gh release download model-meivin-qa491-int8-v1 -R Otzaria/otzaria-semantic-search -D "$M/meivin" -p query.int8.onnx -p model.json -p tokenizer.json
+          gh release download model-daas-p256-e4l8-v2 -R Otzaria/otzaria-semantic-search -D "$M/daas" -p model.onnx -p model.json -p tokenizer.json -p query_contract.json -p query_encoder.py
+          python -m pip install --quiet zstandard onnxruntime "tokenizers<1" numpy
+          python semantic/semantic-query/tools/pardes_model.py fetch "$PARDES_PACK" "$M"
+          echo "models: $((SECONDS-start)) s"
+      - name: Compare
+        shell: bash
+        run: |
+          M="$RUNNER_TEMP/models"; O="$RUNNER_TEMP/out"; mkdir -p "$O"
+          T=kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata
+          ORT="$PWD/kkp/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/OnnxRuntime/onnxruntime.dll"
+          RUST=target/release/examples/embed_dump.exe
+          CS=$(find kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -name SemanticSearchCheck.exe | head -1)
+          CMP="python semantic/semantic-query/tools/compare_embeds.py"
+          fail=0
+          check() { echo "== $1"; shift; "$@" || fail=1; }
+          # Meivin (Otzaria): Rust vs C#
+          "$RUST" "$ORT" "$M/meivin" query.int8.onnx $T/queries.txt "$O/rust-meivin.jsonl"
+          "$CS" embed-dump "$M/meivin" query.int8.onnx $T/queries.txt "$O/cs-meivin.jsonl"
+          check "meivin: rust vs c#" $CMP "$O/cs-meivin.jsonl" "$O/rust-meivin.jsonl"
+          # Daas (Otzaria): Rust vs Otzaria's own query_encoder.py, and vs C#
+          python kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck/daas_reference.py "$M/daas" $T/queries.txt "$O/daas-ref.json"
+          $CMP queries "$O/daas-ref.json" "$O/daas-queries.txt"
+          "$RUST" "$ORT" "$M/daas" model.onnx "$O/daas-queries.txt" "$O/rust-daas.jsonl"
+          "$CS" embed-dump "$M/daas" model.onnx "$O/daas-queries.txt" "$O/cs-daas.jsonl"
+          check "daas: rust vs otzaria's encoder" $CMP "$O/daas-ref.json" "$O/rust-daas.jsonl"
+          check "daas: rust vs c#" $CMP "$O/cs-daas.jsonl" "$O/rust-daas.jsonl"
+          # Pardes (pack 8): Rust vs Pardes's published reference, and vs C#
+          python semantic/semantic-query/tools/pardes_model.py ref $T/queries.txt $T/token-ids.txt $T/vectors.f32 "$O/pardes-ref.jsonl"
+          "$RUST" "$ORT" "$M/pardes-model" - $T/queries.txt "$O/rust-pardes.jsonl"
+          "$CS" embed-dump "$M/pardes-model" - $T/queries.txt "$O/cs-pardes.jsonl"
+          check "pardes: rust vs pardes's reference" $CMP "$O/pardes-ref.jsonl" "$O/rust-pardes.jsonl"
+          check "pardes: rust vs c#" $CMP "$O/cs-pardes.jsonl" "$O/rust-pardes.jsonl"
+          exit $fail

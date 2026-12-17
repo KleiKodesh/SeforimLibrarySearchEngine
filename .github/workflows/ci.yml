@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: git submodule update --init tantivy
+      - run: git submodule update --init tantivy seforim-vectors
       - run: python3 -I -X utf8 tools/release/check_sync.py
       - run: python3 -I -X utf8 tools/release/third_party.py --check
       - run: cargo build --release --locked -p engine-ffi
@@ -26,7 +26,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - run: git submodule update --init tantivy
+      - run: git submodule update --init tantivy seforim-vectors
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked -p seforim-engine --lib
       # the C ABI round trip in both wire formats (JSON default, MessagePack opt-in; ABI 39; se_writer_refresh, ABI 41)
@@ -47,7 +47,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - run: git submodule update --init tantivy
+      - run: git submodule update --init tantivy seforim-vectors
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: tantivy }
       - name: cargo test --lib (${{ matrix.features || 'default features' }})
@@ -61,7 +61,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - run: git submodule update --init tantivy
+      - run: git submodule update --init tantivy seforim-vectors
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: '10.0.x' }

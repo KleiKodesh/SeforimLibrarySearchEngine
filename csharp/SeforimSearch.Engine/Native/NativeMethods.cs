@@ -339,6 +339,12 @@ namespace SeforimSearch.Engine.Native
                                                        byte* publishedSha256, UIntPtr publishedLen, byte* modelJson, UIntPtr modelJsonLen, IntPtr token);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_vectors_compact(byte* setDir, UIntPtr setDirLen, byte* policyJson, UIntPtr policyJsonLen, IntPtr token, IntPtr live);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_vectors_dir_info(byte* dir, UIntPtr dirLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern int se_writer_book_chunk_keys(WriterHandle writer, ulong* lineIds, UIntPtr count, byte* content, UIntPtr contentLen, ulong* offsets, byte* notes, UIntPtr notesLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

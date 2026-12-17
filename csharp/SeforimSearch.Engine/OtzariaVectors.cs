@@ -145,6 +145,35 @@ namespace SeforimSearch.Engine
             finally { token?.Dispose(); }
         }
 
+        /// <summary>Compacts the vector set at <paramref name="setDir"/> when the policy asks, as Otzaria's
+        /// sidecar does after deltas. <paramref name="policyJson"/>: null = the sidecar's defaults. Records
+        /// are kept as they are (no live library). Returns the report JSON.</summary>
+        public static string CompactVectors(string setDir, string? policyJson, System.Threading.CancellationToken ct = default)
+        {
+            NativeAbi.EnsureLoaded();
+            byte[] d = Interop.ToUtf8(setDir), p = Interop.ToUtf8(policyJson ?? "");
+            CancelTokenHandle? token = ct.CanBeCanceled ? NativeMethods.se_cancel_token_new() : null;
+            try
+            {
+                using var registration = token is null ? default
+                    : ct.Register(s => NativeMethods.se_cancel_token_cancel(((CancelTokenHandle)s!).DangerousGetHandle()), token);
+                fixed (byte* dp = d) fixed (byte* pp = p)
+                    return DocsWire.ToJson(Wire.Take(NativeMethods.se_vectors_compact(dp, (UIntPtr)d.Length, pp, (UIntPtr)p.Length,
+                        token?.DangerousGetHandle() ?? IntPtr.Zero, IntPtr.Zero), true));
+            }
+            finally { token?.Dispose(); }
+        }
+
+        /// <summary>The installed set's info JSON (identity, library version, segments, needs_compaction),
+        /// read from the directory without opening it.</summary>
+        public static string VectorsDirInfo(string setDir)
+        {
+            NativeAbi.EnsureLoaded();
+            byte[] d = Interop.ToUtf8(setDir);
+            fixed (byte* dp = d)
+                return DocsWire.ToJson(Wire.Take(NativeMethods.se_vectors_dir_info(dp, (UIntPtr)d.Length), true));
+        }
+
         internal delegate int RowCall(ulong* ids, UIntPtr count, byte* content, UIntPtr contentLen, ulong* offsets, byte* notes, UIntPtr notesLen);
 
         /// <summary>Packs rows as the engine's row calls read them and makes the call.</summary>

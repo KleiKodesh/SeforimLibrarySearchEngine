@@ -34,6 +34,7 @@ use std::sync::Arc;
 use hebrew_fts::scanner::TextTokens;
 use hebrew_fts::wildcard::{WildcardAutomaton, WildcardPattern};
 use serde::{Deserialize, Serialize};
+use tantivy::columnar::Column;
 use tantivy::postings::{SegmentPostings, TermInfo};
 use tantivy::schema::IndexRecordOption;
 use tantivy::{DocId, DocSet, InvertedIndexReader, Searcher, TERMINATED};
@@ -128,18 +129,23 @@ struct Phrase {
     prefix: String,
 }
 
+fn letters(word: &str) -> impl Iterator<Item = char> + '_ {
+    word.chars().filter(|&c| !hebrew_fts::chars::is_term_quote(c))
+}
+
 fn quote_free(word: &str) -> String {
-    word.chars().filter(|&c| !hebrew_fts::chars::is_term_quote(c)).collect()
+    letters(word).collect()
 }
 
 /// A finished word against a word of a text: as typed, or the text's word has
 /// quotes the user left out.
 fn is_word(typed: &str, found: &str) -> bool {
-    typed == found || quote_free(found) == typed
+    typed == found || letters(found).eq(typed.chars())
 }
 
 fn starts(typed: &str, found: &str) -> bool {
-    quote_free(found).starts_with(&quote_free(typed))
+    let mut found = letters(found);
+    letters(typed).all(|c| found.next() == Some(c))
 }
 
 impl Phrase {
@@ -340,6 +346,14 @@ impl LineWords {
     }
 }
 
+/// One segment's columns. Opening one reads its whole block list (a
+/// millisecond on the full library), so a run opens each once.
+struct Columns {
+    position: Column<u64>,
+    line: Column<u64>,
+    book: Column<u64>,
+}
+
 /// The terms of one word in one segment; None: too many to open.
 type Terms = Option<Arc<Vec<TermInfo>>>;
 
@@ -351,6 +365,7 @@ pub struct CompletionSession {
     scopes: Vec<Option<Arc<HitScope>>>,
     /// Per segment, each rank's doc ranges, read once.
     ranges: HashMap<usize, Arc<Vec<Vec<(DocId, DocId)>>>>,
+    columns: HashMap<usize, Arc<Columns>>,
     /// By (segment, word, half typed).
     terms: HashMap<(usize, String, bool), Terms>,
     /// By the anchor's word index in the typed text.
@@ -532,12 +547,8 @@ impl CompletionSession {
             };
             let Some(mut slots) = slots else { continue };
             let alive = segment.alive_bitset();
-            let filter = match &self.scopes[rank] {
-                Some(scope) => Some((
-                    scope.clone(),
-                    crate::index::fast_u64(segment, index.fields.book_id)?,
-                    crate::index::fast_u64(segment, index.fields.position)?,
-                )),
+            let filter = match self.scopes[rank].clone() {
+                Some(scope) => Some((scope, self.columns_of(index, ord)?)),
                 None => None,
             };
             let before = *work;
@@ -569,8 +580,8 @@ impl CompletionSession {
                         continue 'docs;
                     }
                 }
-                let admitted = filter.as_ref().is_none_or(|(scope, books, places)| {
-                    scope.admits(books.first(target).unwrap_or(0), places.first(target).unwrap_or(0))
+                let admitted = filter.as_ref().is_none_or(|(scope, columns)| {
+                    scope.admits(columns.book.first(target).unwrap_or(0), columns.position.first(target).unwrap_or(0))
                 });
                 if admitted && alive.is_none_or(|a| a.is_alive(target)) {
                     kept.push((ord, target));
@@ -584,10 +595,8 @@ impl CompletionSession {
         // catalog order across segments: the first place is the one offered
         let mut lines: Vec<(u64, u64)> = Vec::with_capacity(kept.len());
         for (ord, doc) in kept {
-            let segment = &segments[ord];
-            let position = crate::index::fast_u64(segment, index.fields.position)?.first(doc).unwrap_or(0);
-            let line = crate::index::fast_u64(segment, index.fields.line_id)?.first(doc).unwrap_or(0);
-            lines.push((position, line));
+            let columns = self.columns_of(index, ord)?;
+            lines.push((columns.position.first(doc).unwrap_or(0), columns.line.first(doc).unwrap_or(0)));
         }
         lines.sort_unstable();
         Ok((RankState::Lines(lines.into_iter().map(|l| l.1).collect()), false))
@@ -628,6 +637,21 @@ impl CompletionSession {
             slots.push(if postings.len() == 1 { Slot::One(postings.remove(0)) } else { Slot::Many(WindowUnion::new(postings)) });
         }
         Ok(Some(slots))
+    }
+
+    fn columns_of(&mut self, index: &LineIndex, ord: usize) -> Result<Arc<Columns>> {
+        if let Some(c) = self.columns.get(&ord) {
+            return Ok(c.clone());
+        }
+        let segment = self.searcher.segment_reader(ord as u32);
+        let open = |field| crate::index::fast_u64(segment, field);
+        let columns = Arc::new(Columns {
+            position: open(index.fields.position)?,
+            line: open(index.fields.line_id)?,
+            book: open(index.fields.book_id)?,
+        });
+        self.columns.insert(ord, columns.clone());
+        Ok(columns)
     }
 
     fn ranges_of(&mut self, index: &LineIndex, ord: usize) -> Result<Arc<Vec<Vec<(DocId, DocId)>>>> {
@@ -761,6 +785,7 @@ impl LineIndex {
             scopes: options.ranks.iter().map(|r| HitScope::new(r.books.as_deref(), r.position_ranges.as_deref())).collect(),
             options,
             ranges: HashMap::new(),
+            columns: HashMap::new(),
             anchors: Default::default(),
             texts: HashMap::new(),
             terms: HashMap::new(),

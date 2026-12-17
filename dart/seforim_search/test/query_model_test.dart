@@ -3,7 +3,7 @@
 // folder: SEFORIM_TEST_ORT = the onnxruntime library, SEFORIM_TEST_QUERY_MODEL
 // = the folder (model.json, tokenizer.json, the graphs; for Meivin also
 // document.fp32.onnx), SEFORIM_TEST_QUERY_GRAPH = the query graph. Skipped
-// when unset.
+// when unset, unless SEFORIM_TEST_REQUIRE is set (CI): then it fails.
 import 'dart:convert';
 import 'dart:io';
 
@@ -29,6 +29,12 @@ void main() {
   final graph = env['SEFORIM_TEST_QUERY_GRAPH'];
   final native = _nativePath();
   final ready = ort != null && dir != null && graph != null && graph.isNotEmpty && native != null;
+  // CI sets SEFORIM_TEST_REQUIRE so a missing model or library fails instead of skipping.
+  if (env['SEFORIM_TEST_REQUIRE'] != null && !ready) {
+    test('query model test inputs present', () => fail('SEFORIM_TEST_REQUIRE set but inputs missing: '
+        'ort=$ort model=$dir graph=$graph native=${native ?? 'no target/release/${SeforimNative.defaultFileName}'}'));
+    return;
+  }
 
   test('query and passage roles, batch, token counts', () {
     SeforimNative.load(native!);

@@ -12,7 +12,7 @@ on:
         default: master
   push:
     branches: [master]
-    paths: ["semantic/semantic-query/**", "semantic/ffi/query.rs", "engine-ffi/tests/query_model.rs", "semantic/seforim-vectors/src/chunker.rs", ".github/workflows/semantic-query-parity.yml"]
+    paths: ["semantic/semantic-query/**", "semantic/ffi/query.rs", "engine-ffi/tests/query_model.rs", "dart/seforim_search/test/query_model_test.dart", "dart/seforim_search/lib/**", "dart/seforim_search/pubspec.yaml", "engine-ffi/src/**", "semantic/ffi/**", "semantic/seforim-vectors/src/chunker.rs", ".github/workflows/semantic-query-parity.yml"]
 
 jobs:
   parity:
@@ -38,12 +38,15 @@ jobs:
           git -C kkp submodule update --init --recursive KitveiHakodesh/FastDocView
           git -C kkp submodule update --init KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
       - uses: Swatinem/rust-cache@v2
+      - uses: dart-lang/setup-dart@v1
       - name: Build (Rust dump, C# dump) and fetch the models
         shell: bash
         run: |
           set -e
           start=$SECONDS
           cargo build --release -p semantic-query --example embed_dump 2>&1 | tail -3
+          cargo build --release -p engine-ffi 2>&1 | tail -3
+          (cd dart/seforim_search && dart pub get >/dev/null)
           echo "rust build: $((SECONDS-start)) s"; start=$SECONDS
           dotnet build kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo -v q 2>&1 | tail -3
           echo "c# build: $((SECONDS-start)) s"; start=$SECONDS
@@ -95,5 +98,71 @@ jobs:
           for spec in "meivin query.int8.onnx" "daas model.onnx" "pardes-model -"; do
             set -- $spec; g=$2; [ "$g" = "-" ] && g=""
             SEFORIM_TEST_QUERY_MODEL="$M/$1" SEFORIM_TEST_QUERY_GRAPH="$g" check "c abi: $1" cargo test --release -p engine-ffi --test query_model -q
+          done
+          # Dart QueryModel on real models (Pardes has no passage role: its graph is "" and the test skips)
+          for spec in "meivin query.int8.onnx" "daas model.onnx"; do
+            set -- $spec
+            echo "== dart: $1"; (cd dart/seforim_search && SEFORIM_TEST_REQUIRE=1 SEFORIM_TEST_QUERY_MODEL="$M/$1" SEFORIM_TEST_QUERY_GRAPH="$2" dart test test/query_model_test.dart -r expanded) || fail=1
+          done
+          exit $fail
+
+  # Linux and macOS: Otzaria's passage role, the C ABI and the Dart QueryModel on Meivin and Daas, with
+  # Microsoft's onnxruntime 1.28.0 for the platform (the C# side and Pardes run on Windows above).
+  posix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, ort: runtimes/linux-x64/native/libonnxruntime.so }
+          - { os: macos-latest, ort: runtimes/osx-arm64/native/libonnxruntime.dylib }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init tantivy
+      - uses: Swatinem/rust-cache@v2
+      - uses: dart-lang/setup-dart@v1
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Build, models, onnxruntime
+        shell: bash
+        run: |
+          set -e
+          start=$SECONDS
+          cargo build --release -p semantic-query --example embed_dump 2>&1 | tail -3
+          cargo build --release -p engine-ffi 2>&1 | tail -3
+          (cd dart/seforim_search && dart pub get >/dev/null)
+          echo "build: $((SECONDS-start)) s"; start=$SECONDS
+          M="$RUNNER_TEMP/models"; mkdir -p "$M/meivin" "$M/daas" "$RUNNER_TEMP/ort"
+          gh release download model-meivin-qa491-int8-v1 -R Otzaria/otzaria-semantic-search -D "$M/meivin" -p query.int8.onnx -p document.fp32.onnx -p INFERENCE_CONTRACT.json -p model.json -p tokenizer.json
+          gh release download model-daas-p256-e4l8-v2 -R Otzaria/otzaria-semantic-search -D "$M/daas" -p model.onnx -p model.json -p tokenizer.json -p query_contract.json -p query_encoder.py
+          python -m pip install --quiet onnxruntime "tokenizers<1" numpy
+          curl -sSL -o "$RUNNER_TEMP/ort/ort.zip" https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/1.28.0
+          python -I -c "import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); open(sys.argv[3],'wb').write(z.read(sys.argv[2]))" "$RUNNER_TEMP/ort/ort.zip" "${{ matrix.ort }}" "$RUNNER_TEMP/ort/$(basename ${{ matrix.ort }})"
+          echo "models + ort: $((SECONDS-start)) s"
+      - name: Compare
+        shell: bash
+        run: |
+          set +e
+          M="$RUNNER_TEMP/models"; O="$RUNNER_TEMP/out"; mkdir -p "$O"
+          ORT="$RUNNER_TEMP/ort/$(basename ${{ matrix.ort }})"
+          RUST=target/release/examples/embed_dump
+          CMP="python semantic/semantic-query/tools/compare_embeds.py"
+          PREF="python semantic/semantic-query/tools/passage_reference.py"
+          fail=0
+          check() { echo "== $1"; shift; "$@" || fail=1; }
+          # Short and long (past the caps) passages, ASCII test lines built here
+          python -c "import sys; w=['shabbat','tefillin','kiddush','eruv','sukkah','mezuzah','tzitzit','kashrut']; L=[' '.join(w[i:]+w[:i]) for i in range(len(w))]; open(sys.argv[1],'w').write(chr(10).join(L+[' '.join(L*40)])+chr(10))" "$O/passages.txt"
+          for spec in "meivin query.int8.onnx" "daas model.onnx"; do
+            set -- $spec
+            check "$1 passage reference" $PREF $1 "$M/$1" "$O/passages.txt" "$O/ref-$1-p.jsonl"
+            check "$1 rust passages" "$RUST" "$ORT" "$M/$1" $2 "$O/passages.txt" "$O/rust-$1-p.jsonl" passage
+            check "$1 passages: rust vs the published contract" $CMP "$O/ref-$1-p.jsonl" "$O/rust-$1-p.jsonl"
+            export SEFORIM_TEST_ORT="$ORT" SEFORIM_TEST_QUERY_MODEL="$M/$1" SEFORIM_TEST_QUERY_GRAPH="$2"
+            check "c abi: $1" cargo test --release -p engine-ffi --test query_model -q
+            echo "== dart: $1"; (cd dart/seforim_search && SEFORIM_TEST_REQUIRE=1 dart test test/query_model_test.dart -r expanded) || fail=1
           done
           exit $fail

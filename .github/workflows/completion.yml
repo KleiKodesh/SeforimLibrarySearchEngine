@@ -13,7 +13,7 @@ on:
         default: v37-20261105163520
       limits:
         description: line limits to compare
-        default: "50,200,1000"
+        default: "50"
       quotes:
         description: quotes typed per group
         default: "150"
@@ -70,7 +70,7 @@ jobs:
         shell: bash
         run: |
           python -X utf8 tools/bench/completion_bench.py target/release/examples/completion_bench.exe C:/bench/indexes/ours-nopos \
-            "$(python -I tools/bench/get_db.py C:/bench/data --find-only | tail -n1)" C:/bench/completion.json "${{ inputs.limits || '50,200,1000' }}" "${{ inputs.quotes || '150' }}"
+            "$(python -I tools/bench/get_db.py C:/bench/data --find-only | tail -n1)" C:/bench/completion.json "${{ inputs.limits || '50' }}" "${{ inputs.quotes || '150' }}"
       - if: always()
         uses: actions/upload-artifact@v4
         with:

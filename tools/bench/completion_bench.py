@@ -100,11 +100,14 @@ def main(exe, index, db, out, limits="50,200,1000", quotes="150"):
         while len(groups[name]) < int(quotes) and tries < 50 * int(quotes):
             tries += 1
             rows = con.execute("select id from line where bookId = ?", (rng.choice(ids),)).fetchall()
-            words = engine.ask(tokens=texts.get(rng.choice(rows)[0]) or "") if rows else []
+            line = rng.choice(rows)[0] if rows else None
+            words = engine.ask(tokens=texts.get(line) or "") if rows else []
             if len(words) >= 8:
                 at = rng.randrange(len(words) - 7)
-                groups[name].append(words[at:at + 14])
-    groups["common"] = [c.split() for c in COMMON]
+                groups[name].append((f"{line}@{at}", words[at:at + 14]))
+    groups["common"] = [(f"common{i}", c.split()) for i, c in enumerate(COMMON)]
+    # every wrong suggestion and the slowest letters, by line id and word (the log holds no library text)
+    cases = open(Path(out).with_suffix(".cases.txt"), "w", encoding="utf-8")
 
     result = []
     for limit in map(int, limits.split(",")):
@@ -112,7 +115,7 @@ def main(exe, index, db, out, limits="50,200,1000", quotes="150"):
         print("group        quotes letters | engine ms mean    p50    p95    p99    max | texts ms p95   max | lines p95  max | suggested  right  wrong | words typed p50 p90 | too many % paused %")
         for name, phrases in groups.items():
             ms, dbms, lines, first, right, killed, paused, slowest = [], [], [], [], 0, 0, 0, (0, "")
-            for words in phrases:
+            for quote, words in phrases:
                 engine.ask(open={"ranks": ranks, "line_limit": limit})
                 done = False
                 typed = words if name == "common" else words[:6]
@@ -128,13 +131,20 @@ def main(exe, index, db, out, limits="50,200,1000", quotes="150"):
                         paused += step["kind"] == "paused"
                         if e > slowest[0]:
                             slowest = (e, f"word {k + 1} letter {cut} {step['kind']}")
+                        if e > 5:
+                            print(f"SLOW limit={limit} {name} quote={quote} word={k + 1} letter={cut} ms={e:.1f} lines={n} step={step['kind']}", file=cases)
                         if step["kind"] == "found" and not done:
                             done = True
                             first.append(k + cut / (len(word) + 1))
                             offered = step["completion"]["words"]
                             real = words[k if half else k + 1:]
                             # a one-word offer ends the half-typed word; a longer one is judged by its first two words
-                            right += all(clean(a) == clean(b) for a, b in zip(offered[:2], real))
+                            ok = all(clean(a) == clean(b) for a, b in zip(offered[:2], real))
+                            right += ok
+                            if not ok and name != "common":
+                                c = step["completion"]
+                                print(f"WRONG limit={limit} {name} quote={quote} word={k + 1} letter={cut} offered_line={c['line_id']}"
+                                      f" rank={c['rank']} places={c['places']} offered_words={len(offered)}", file=cases)
             # the common openings have no known continuation: right / wrong says nothing there
             row = dict(limit=limit, group=name, quotes=len(phrases), letters=len(ms), mean=sum(ms) / len(ms), paused=100 * paused / len(ms), p50=pct(ms, .5), p95=pct(ms, .95), p99=pct(ms, .99),
                        max=max(ms), db95=pct(dbms, .95), dbmax=max(dbms), lines95=pct(lines, .95), linesmax=max(lines),
@@ -144,6 +154,9 @@ def main(exe, index, db, out, limits="50,200,1000", quotes="150"):
                   " {suggested:>9} {right:>6} {0:>6} | {words50:>15.1f} {words90:>3.1f} | {killed:>9.1f} {paused:>7.1f}  slowest: {slowest}".format(
                 "n/a" if name == "common" else row["suggested"] - row["right"], **{**row, "right": "n/a" if name == "common" else right}), flush=True)
             Path(out).write_text(json.dumps(result, indent=1), encoding="utf-8")
+            cases.flush()
+    cases.close()
+    print(Path(out).with_suffix(".cases.txt").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

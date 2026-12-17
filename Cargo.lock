@@ -416,6 +416,7 @@ dependencies = [
  "rmp-serde",
  "seforim-engine",
  "seforim-vectors",
+ "semantic-query",
  "serde",
  "serde_json",
  "user-docs",

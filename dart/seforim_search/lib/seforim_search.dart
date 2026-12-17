@@ -14,6 +14,7 @@ export 'src/async_search.dart';
 export 'src/semantic.dart' hide hybridStep, hybridPageFromJson, hybridWindowFromJson;
 export 'src/semantic_passages.dart';
 export 'src/vector_set.dart';
+export 'src/query_model.dart';
 export 'src/meivin_embedder.dart';
 export 'src/meivin_tokenizer.dart';
 export 'src/otzaria_text.dart';

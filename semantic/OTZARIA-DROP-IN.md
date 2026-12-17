@@ -21,7 +21,7 @@ macOS arm64 14+; not Android / iOS. ONNX Runtime runs inside the engine: the app
 
 | # | Otzaria call today | Ours | Status |
 |---|---|---|---|
-| 1 | `openSemanticArtifact(vectorsDir, modelPath, identityJson, onnxRuntimePath)`: vectors + query model in one call; `semanticEmbed(texts, asPassage)` (batch, passage role); `semanticQueryTokens(texts)` | `se_vectors_open`; query model = `semantic/semantic-query` (Rust, no C ABI / Dart yet); Dart `MeivinEmbedder` | partial: add the C ABI + Dart for semantic-query, passage role, batch |
+| 1 | `openSemanticArtifact(vectorsDir, modelPath, identityJson, onnxRuntimePath)`: vectors + query model in one call; `semanticEmbed(texts, asPassage)` (batch, passage role); `semanticQueryTokens(texts)` | `se_vectors_open`; query model = `semantic/semantic-query`, C ABI `se_query_*` (ABI 57), C# / Dart `QueryModel` (queries) | partial: passage role, batch |
 | 2 | `searchSemanticWithLexicalCount(query, facets, limit, offset, lexicalMode, fuzzyMaxDistance, retrievalMode, grouping, matchNikud, matchTaamim, ranking, votes, paginationSessionId, order)`; `endSemanticSession(id)` | `se_hybrid_open/page/window`, Dart `HybridSession` | partial: `votes`, `order`, `lexicalCount`, general `facets`, engine-side `grouping`, string session ids |
 | 3 | `semanticNearest(input)` | none (only `se_knn_search`, Pardes Lucene) | missing |
 | 4 | `semanticCoveredBooks` + `coveredBooksStamp`; `retirePreviousOpenedSemanticGeneration`; `semanticStatus` / `disableSemantic` state model; `compactSemanticVectors` in Dart | coverage is host-fed per book; `se_vectors_info` / `se_vectors_close`; `se_vectors_compact` (C#) | missing / partial |

@@ -41,7 +41,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (engine-ffi `SE_ABI_VERSION`;
 /// `tools/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 56;
+const int seforimAbiVersion = 57;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -225,6 +225,17 @@ final class SeforimNative {
         vectorsOpen = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, Size),
             Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int)>('se_vectors_open'),
         vectorsClose = lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_vectors_close'),
+        queryRuntimeInit = lib.lookupFunction<Int32 Function(Pointer<Uint8>, Size), int Function(Pointer<Uint8>, int)>(
+            'se_query_runtime_init'),
+        queryModelOpen = lib.lookupFunction<Pointer<Void> Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size),
+            Pointer<Void> Function(Pointer<Uint8>, int, Pointer<Uint8>, int)>('se_query_model_open'),
+        queryModelClose = lib.lookupFunction<_CloseC, _CloseD>('se_query_model_close'),
+        queryModelFinalizer = NativeFinalizer(lib.lookup<NativeFunction<_CloseC>>('se_query_model_close').cast()),
+        queryModelDims = lib.lookupFunction<Int64 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_query_model_dims'),
+        queryEmbed = lib.lookupFunction<Int64 Function(Pointer<Void>, Pointer<Uint8>, Size, Pointer<Float>, Size),
+            int Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Float>, int)>('se_query_embed'),
+        queryTokens = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, Size),
+            Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int)>('se_query_tokens'),
         vectorsLibraryChanged =
             lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_vectors_library_changed'),
         vectorsAddRows = lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Uint64>, Size, Pointer<Uint8>, Size, Pointer<Uint64>, Pointer<Uint8>, Size),
@@ -397,6 +408,13 @@ final class SeforimNative {
   final int Function(Pointer<Void>, int, int) searchStreamPull;
   final Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int) vectorsOpen;
   final int Function(Pointer<Void>) vectorsClose;
+  final int Function(Pointer<Uint8>, int) queryRuntimeInit;
+  final Pointer<Void> Function(Pointer<Uint8>, int, Pointer<Uint8>, int) queryModelOpen;
+  final void Function(Pointer<Void>) queryModelClose;
+  final NativeFinalizer queryModelFinalizer;
+  final int Function(Pointer<Void>) queryModelDims;
+  final int Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Float>, int) queryEmbed;
+  final Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int) queryTokens;
 
   /// `se_vectors_library_changed`.
   final int Function(Pointer<Void>) vectorsLibraryChanged;

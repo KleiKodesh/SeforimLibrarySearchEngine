@@ -11,5 +11,8 @@ pack) and Zayit (Lucene vectors in its library bundle).
 
 - `otzaria-semantic/`: semantic search over the engine's line index (chunk-recipe columns, the lazy resolver,
   semantic-only search, Otzaria's hybrid session, passage highlights).
-- `ffi/`: the semantic C ABI (`se_vectors_*`, `se_semantic_search`, `se_hybrid_*`, `se_oxv_*`, `se_knn_*`,
+- `semantic-query/`: the query model (Otzaria's model.json recipes, Pardes's pardes-model.json incl. joint
+  models): tokenizer + ONNX Runtime (loaded from the host's library) -> query vector. C ABI `se_query_*`
+  (ABI 57), C# `QueryModel`, Dart `QueryModel`. Parity: `semantic-query-parity.yml`.
+- `ffi/`: the semantic C ABI (`se_vectors_*`, `se_semantic_search`, `se_hybrid_*`, `se_oxv_*`, `se_knn_*`, `se_query_*`,
   passage marks, chunk keys), compiled into engine-ffi through `#[path]` modules: one native library.

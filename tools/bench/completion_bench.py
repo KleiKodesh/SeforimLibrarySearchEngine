@@ -57,7 +57,7 @@ def read_texts(texts, ids):
         if row[0] >= NOTES:
             note = texts.db.execute("select body from line_note where lineId = ? and noteIndex = ?",
                                     ((row[0] - NOTES) >> 16, row[0] & 0xFFFF)).fetchone()
-            row[1] = note and note[0]
+            row[1] = note and texts.decode(note[0])  # compressed as the lines are
     return rows
 
 

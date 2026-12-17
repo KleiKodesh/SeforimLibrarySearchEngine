@@ -7,8 +7,8 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use super::smart_query;
-use super::unicode_alnum::is_alphanumeric;
+use crate::text::smart_query;
+use crate::text::unicode_alnum::is_alphanumeric;
 
 /// A line of this many words or fewer is shown whole already: nothing to point at.
 pub const SHORT_LINE_WORDS: usize = 12;

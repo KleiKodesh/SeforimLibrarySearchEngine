@@ -21,7 +21,7 @@ String? _nativePath() {
 String _repoRoot() {
   var dir = Directory.current;
   for (var i = 0; i < 5; i++) {
-    if (File('${dir.path}/Cargo.toml').existsSync() && Directory('${dir.path}/seforim-vectors').existsSync()) {
+    if (File('${dir.path}/Cargo.toml').existsSync() && Directory('${dir.path}/semantic/seforim-vectors').existsSync()) {
       return dir.path;
     }
     dir = dir.parent;
@@ -86,7 +86,7 @@ void main() {
       () => VectorCoverageCounter.open('${tmp.path}/none'),
       throwsA(isA<SeforimEngineException>().having((e) => vectorInstallErrorKind(e), 'kind', 'missing')),
     );
-    final fixtures = '${_repoRoot()}/seforim-vectors/tests/data/install';
+    final fixtures = '${_repoRoot()}/semantic/seforim-vectors/tests/data/install';
     final dir = '${tmp.path}/set';
     for (final name in ['base-v1', 'delta-v1-v2']) {
       final seg = '${tmp.path}/$name.oxv';

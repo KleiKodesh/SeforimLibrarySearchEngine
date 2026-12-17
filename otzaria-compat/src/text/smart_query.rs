@@ -42,7 +42,7 @@ pub(crate) fn alternative(word: &str) -> Option<String> {
     ))
 }
 
-pub(crate) fn alternatives(word: &str) -> Vec<String> {
+pub fn alternatives(word: &str) -> Vec<String> {
     std::iter::once(word.to_string())
         .chain(alternative(word))
         .collect()
@@ -67,7 +67,7 @@ pub(crate) fn vocalized_pattern(word: &str, voc: &VocalizedFlags) -> String {
 }
 
 /// Semantic scoring uses this copy; session keys and lexical queries retain the input.
-pub(crate) fn canonical(query: &str) -> Cow<'_, str> {
+pub fn canonical(query: &str) -> Cow<'_, str> {
     let replacements: Vec<_> = hebrew_query::query_word_spans(query)
         .into_iter()
         .filter_map(|(word, start, end)| alternative(&word).map(|word| (word, start, end)))
@@ -82,7 +82,7 @@ pub(crate) fn canonical(query: &str) -> Cow<'_, str> {
     Cow::Owned(String::from_utf16(&units).expect("query word spans preserve UTF-16 boundaries"))
 }
 
-pub(crate) fn display_tokens(query: &str) -> Vec<String> {
+pub fn display_tokens(query: &str) -> Vec<String> {
     // Match the index's `hebrew_query` analyzer without opening an index. In
     // particular, keep both qere/ketiv terms and remove the same long tokens.
     let mut analyzer =

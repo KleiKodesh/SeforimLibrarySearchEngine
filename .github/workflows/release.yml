@@ -41,7 +41,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: git submodule update --init tantivy seforim-vectors
+      - run: git submodule update --init tantivy
       - run: rustup target add ${{ matrix.triple }}
       - name: build
         shell: bash
@@ -75,7 +75,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: git submodule update --init tantivy seforim-vectors
+      - run: git submodule update --init tantivy
       - run: rustup target add ${{ matrix.triple }}
       - name: build (android)
         if: startsWith(matrix.name, 'android')

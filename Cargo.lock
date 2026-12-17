@@ -272,6 +272,7 @@ dependencies = [
  "ftslib-syntax",
  "hebrew-fts",
  "otzaria-compat",
+ "otzaria-semantic",
  "rmp-serde",
  "seforim-engine",
  "seforim-vectors",
@@ -636,6 +637,28 @@ dependencies = [
  "hebrew-fts",
  "lru",
  "once_cell",
+ "rayon",
+ "regex",
+ "seforim-engine",
+ "seforim-vectors",
+ "serde",
+ "serde_json",
+ "tantivy",
+ "tempfile",
+ "unicode-general-category",
+ "unicode-segmentation",
+ "user-docs",
+]
+
+[[package]]
+name = "otzaria-semantic"
+version = "0.1.0"
+dependencies = [
+ "ftslib-syntax",
+ "hebrew-fts",
+ "lru",
+ "once_cell",
+ "otzaria-compat",
  "rayon",
  "regex",
  "seforim-engine",

@@ -15,9 +15,9 @@ pub(crate) mod hebrew_query;
 pub(crate) mod hebrew_tokenizer;
 pub(crate) mod highlight_matcher;
 pub(crate) mod inline_notes;
-pub mod semantic_highlight;
-pub(crate) mod smart_query;
-mod unicode_alnum;
+
+pub mod smart_query;
+pub mod unicode_alnum;
 
 /// otzaria_search_engine `api::search_engine::MAX_TOKEN_BYTES`.
 pub(crate) const MAX_TOKEN_BYTES: usize = 128;

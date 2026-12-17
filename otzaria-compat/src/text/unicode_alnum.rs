@@ -868,7 +868,7 @@ static ALNUM: &[(u32, u32)] = &[
 ];
 
 /// The 7.2.0 binary's `c.is_alphanumeric()`.
-pub(crate) fn is_alphanumeric(c: char) -> bool {
+pub fn is_alphanumeric(c: char) -> bool {
     let cp = c as u32;
     match ALNUM.binary_search_by(|&(start, end)| {
         if end < cp {

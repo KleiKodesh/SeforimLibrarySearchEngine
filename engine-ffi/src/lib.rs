@@ -43,7 +43,7 @@
 // se_semantic_search / se_hybrid_* symbols stay and answer "built without the
 // otzaria feature" (se_hybrid_open returns null with that error).
 #[cfg(feature = "otzaria")]
-use otzaria_compat::semantic::{HostRow, HybridOptions, HybridRows, HybridSession, HybridStep, HybridWindowStep, SemanticIndex, SemanticOptions};
+use otzaria_semantic::semantic::{HostRow, HybridOptions, HybridRows, HybridSession, HybridStep, HybridWindowStep, SemanticIndex, SemanticOptions};
 #[cfg(not(feature = "otzaria"))]
 use semantic_off::{HostRow, HybridOptions, HybridRows, HybridSession, HybridStep, HybridWindowStep, SemanticIndex, SemanticOptions};
 #[cfg(not(feature = "otzaria"))]
@@ -894,7 +894,7 @@ pub unsafe extern "C" fn se_writer_open_ex(
 /// Otzaria's line hashes (feature `otzaria`; without it: an error).
 fn line_hashes(index: &LineIndex, ids: &[u64]) -> Result<Vec<u64>, String> {
     #[cfg(feature = "otzaria")]
-    return otzaria_compat::line_hashes(index, ids).map_err(err);
+    return otzaria_semantic::line_hashes(index, ids).map_err(err);
     #[cfg(not(feature = "otzaria"))]
     Err(format!("built without the otzaria feature ({} ids, {})", ids.len(), index.is_user_index()))
 }
@@ -903,7 +903,7 @@ fn line_hashes(index: &LineIndex, ids: &[u64]) -> Result<Vec<u64>, String> {
 /// chunk-recipe columns, when the schema declares them).
 fn with_app_rules(mut writer: LineWriter) -> Result<LineWriter, String> {
     #[cfg(feature = "otzaria")]
-    otzaria_compat::install(&mut writer).map_err(err)?;
+    otzaria_semantic::install(&mut writer).map_err(err)?;
     #[cfg(not(feature = "otzaria"))]
     let _ = &mut writer;
     Ok(writer)
@@ -1148,7 +1148,7 @@ pub unsafe extern "C" fn se_writer_book_chunk_keys(
         let rows = book_rows_arg(content, content_len, offsets, row_count)?;
         let notes = book_notes_arg(notes_json, notes_len)?;
         #[cfg(feature = "otzaria")]
-        otzaria_compat::set_book_chunk_keys(writer, ids, &rows, &notes).map_err(err)?;
+        otzaria_semantic::set_book_chunk_keys(writer, ids, &rows, &notes).map_err(err)?;
         #[cfg(not(feature = "otzaria"))]
         return Err(format!("built without the otzaria feature ({} rows, {} notes, {:p})", rows.len(), notes.len(), writer));
         #[cfg(feature = "otzaria")]
@@ -2807,7 +2807,7 @@ mod tests {
     /// columns when Otzaria's usage is built in).
     fn sample_options() -> String {
         #[cfg(feature = "otzaria")]
-        let spec = otzaria_compat::semantic::sample_line_spec(true, false);
+        let spec = otzaria_semantic::semantic::sample_line_spec(true, false);
         #[cfg(not(feature = "otzaria"))]
         let spec = seforim_engine::schema::sample_line_spec(true, false);
         format!(r#"{{"schema":{}}}"#, spec.to_json())
@@ -3354,7 +3354,7 @@ mod tests {
     /// delta without a base are refused; a null manifest of length 0 is "none".
     #[test]
     fn vector_set_install_through_c_abi() {
-        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../seforim-vectors/tests/data/install");
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../semantic/seforim-vectors/tests/data/install");
         let tmp = std::env::temp_dir().join(format!("se_ffi_install_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();

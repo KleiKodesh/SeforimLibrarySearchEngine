@@ -9,7 +9,7 @@ import 'package:test/test.dart';
 
 String _repoRoot() {
   var dir = Directory.current;
-  while (!Directory('${dir.path}/seforim-vectors').existsSync()) {
+  while (!Directory('${dir.path}/semantic/seforim-vectors').existsSync()) {
     dir = dir.parent;
   }
   return dir.path;
@@ -35,7 +35,7 @@ void main() {
 
   // Fixtures written by seforim-vectors (install_tests.rs): base v1, deltas v1-v2
   // and v2-v3, base v3; real segments with block CRCs, ids and manifests.
-  final fixtures = '${_repoRoot()}/seforim-vectors/tests/data/install';
+  final fixtures = '${_repoRoot()}/semantic/seforim-vectors/tests/data/install';
   String manifestOf(String name) => File('$fixtures/$name.manifest.json').readAsStringSync();
 
   test('.del encoding equals the sidecar (CRC of an empty 10043833-slot set)', () {

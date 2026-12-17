@@ -7,7 +7,7 @@ use std::ffi::c_char;
 use std::path::Path;
 use std::ptr;
 
-use otzaria_compat::text::semantic_highlight::{self, PASSAGE_SNIPPET_BYTES};
+use otzaria_semantic::semantic_highlight::{self, PASSAGE_SNIPPET_BYTES};
 use seforim_vectors::chunker::{Chunker, ChunkerConfig, LineRef};
 use seforim_vectors::coverage::{CoverageCounter, HostLiveKeys};
 

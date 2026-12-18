@@ -12,7 +12,7 @@ on:
         default: master
   push:
     branches: [master]
-    paths: ["semantic/semantic-query/**", "semantic/ffi/query.rs", "engine-ffi/tests/query_model.rs", "dart/seforim_search/test/query_model_test.dart", "dart/seforim_search/lib/**", "dart/seforim_search/pubspec.yaml", "engine-ffi/src/**", "semantic/ffi/**", "semantic/seforim-vectors/**", "semantic/otzaria-semantic/**", ".github/workflows/semantic-query-parity.yml"]
+    paths: ["semantic/semantic-query/**", "semantic/ffi/query.rs", "engine-ffi/tests/query_model.rs", "dart/seforim_search/test/query_model_test.dart", "dart/seforim_search/test/otzaria_backend_test.dart", "dart/seforim_search/lib/**", "dart/seforim_search/pubspec.yaml", "engine-ffi/src/**", "semantic/ffi/**", "semantic/seforim-vectors/**", "semantic/otzaria-semantic/**", ".github/workflows/semantic-query-parity.yml"]
 
 jobs:
   parity:
@@ -114,7 +114,7 @@ jobs:
           # Dart QueryModel on real models (Pardes has no passage role: its graph is "" and the test skips)
           for spec in "meivin query.int8.onnx" "daas model.onnx"; do
             set -- $spec
-            echo "== dart: $1"; (cd dart/seforim_search && SEFORIM_TEST_REQUIRE=1 SEFORIM_TEST_ARTIFACT_SET="$O/artifact-$1" SEFORIM_TEST_QUERY_MODEL="$M/$1" SEFORIM_TEST_QUERY_GRAPH="$2" dart test test/query_model_test.dart -r expanded) || fail=1
+            echo "== dart: $1"; (cd dart/seforim_search && SEFORIM_TEST_REQUIRE=1 SEFORIM_TEST_ARTIFACT_SET="$O/artifact-$1" SEFORIM_TEST_QUERY_MODEL="$M/$1" SEFORIM_TEST_QUERY_GRAPH="$2" dart test test/query_model_test.dart test/otzaria_backend_test.dart -r expanded) || fail=1
           done
           exit $fail
 

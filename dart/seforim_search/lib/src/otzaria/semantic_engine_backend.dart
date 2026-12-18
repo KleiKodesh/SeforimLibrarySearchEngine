@@ -1,0 +1,445 @@
+/// Otzaria's `SemanticEngineBackend` contract, and its implementation on this
+/// engine: a host written against Otzaria's backend switches by changing its
+/// import. Every method throws [SemanticFailure] when it fails; a cancelled
+/// [SemanticCancelHandle] ends it with [SemanticFailureKind.cancelled].
+library;
+
+import 'dart:io';
+import 'dart:typed_data';
+
+import '../index.dart';
+import '../native.dart';
+import '../query_model.dart';
+import '../semantic.dart';
+import '../semantic_artifact.dart';
+import '../semantic_passages.dart';
+import '../vector_set.dart';
+import 'semantic_engine_models.dart';
+import 'semantic_failure.dart';
+
+/// A hybrid or semantic-only search (the fields of Otzaria's
+/// `SemanticSearchRequest` this engine runs).
+class SemanticSearchRequest {
+  const SemanticSearchRequest({
+    required this.query,
+    this.limit = 20,
+    this.offset = 0,
+    this.retrievalMode = HybridRetrieval.hybrid,
+    this.lexicalMode = HybridLexicalMode.fuzzy,
+    this.fuzzyMaxDistance = 0,
+    this.matchNikud = false,
+    this.matchTaamim = false,
+    this.books,
+    this.foundationalBooks,
+    this.paginationSessionId,
+  });
+  final String query;
+  final int limit, offset, fuzzyMaxDistance;
+  final HybridRetrieval retrievalMode;
+  final HybridLexicalMode lexicalMode;
+  final bool matchNikud, matchTaamim;
+
+  /// Only these books (book ids); null = all.
+  final List<int>? books;
+
+  /// The host's foundational books (Otzaria's `/base` facet).
+  final List<int>? foundationalBooks;
+
+  /// Pages of one result list share this id (closed by `endResultSession`);
+  /// null = a one-off search.
+  final String? paginationSessionId;
+}
+
+/// A search page, and the failure kind when the engine fell back (lexical only).
+class SemanticSearchOutcome {
+  const SemanticSearchOutcome({required this.response, this.fallbackKind});
+  final HybridPage response;
+  final SemanticFailureKind? fallbackKind;
+}
+
+/// Token counts of query texts, with the length at which a query is cut.
+class SemanticQueryTokens {
+  const SemanticQueryTokens({required this.counts, required this.queryMaxTokens, required this.overheadTokens});
+  final List<int> counts;
+  final int queryMaxTokens, overheadTokens;
+}
+
+/// One embedded batch.
+class SemanticEmbeddingBatch {
+  const SemanticEmbeddingBatch({required this.vectors, required this.dimension});
+  final List<Float32List> vectors;
+  final int dimension;
+}
+
+/// Otzaria's backend contract (its `semantic_engine_backend.dart`).
+abstract interface class SemanticEngineBackend {
+  /// Whether long-line windows resolve; without it a windowed family is neither opened nor downloaded.
+  bool get supportsLongLineWindows;
+
+  /// The session's state; never throws for "no session".
+  Future<SemanticBackendStatus> status();
+
+  /// What [vectorsDir] holds; [SemanticVectorsSummary.absent] when nothing.
+  Future<SemanticVectorsSummary> vectorsInfo(String vectorsDir);
+
+  /// Installs a release segment atomically: a failure or cancel keeps the previous set.
+  /// The release must be of [SemanticInstallRequest.modelIdentityJson] (empty = not checked).
+  Future<SemanticInstallSummary> installVectors(SemanticInstallRequest request, {required SemanticCancelHandle cancel});
+
+  /// Full integrity check of the set (reads all of it).
+  Future<void> verifyVectors(String vectorsDir, {required SemanticCancelHandle cancel});
+
+  /// How many of the open index's lines the set covers.
+  Future<SemanticCoverageSummary> coverage(String vectorsDir, {required SemanticCancelHandle cancel});
+
+  /// A cheap stamp of a sound generation; null when a cached result cannot be validated.
+  Future<String?> coveredBooksStamp(String vectorsDir);
+
+  /// The open index's books that have vectors in the set.
+  Future<SemanticCoveredBooksSummary> coveredBooks(String vectorsDir, {required SemanticCancelHandle cancel});
+
+  /// Opens the set and the model; returns the state after.
+  Future<SemanticBackendStatus> open(SemanticOpenRequest request);
+
+  /// Compacts the set into one segment when the policy asks (needed only with deltas).
+  Future<void> compactVectors(String vectorsDir, {int? liveLibraryVersion, required SemanticCancelHandle cancel});
+
+  /// Drops the backup generation only when the session serves the whole live one.
+  Future<bool> retirePreviousGeneration(String vectorsDir, {required SemanticCancelHandle cancel});
+
+  /// Closes the session.
+  Future<void> disable();
+
+  /// Releases one result list, leaving the model and other lists open.
+  Future<void> endResultSession(String id);
+
+  /// A hybrid or semantic search; [ranking] null = the engine's ranking.
+  Future<SemanticSearchOutcome> search(SemanticSearchRequest request,
+      {required SemanticCancelHandle cancel, SemanticRankingConfig? ranking});
+
+  /// Marks in each target's line the passage closest to [query]; one answer per target, in order.
+  Future<List<PassageHighlight>> passageHighlights(String query, List<PassageTarget> targets,
+      {required SemanticCancelHandle cancel});
+
+  /// Token counts of [texts] as queries.
+  Future<SemanticQueryTokens> queryTokens(List<String> texts);
+
+  /// Embeds [texts] with the open model, as queries or passages.
+  Future<SemanticEmbeddingBatch> embed(List<String> texts,
+      {required bool asPassage, required SemanticCancelHandle cancel});
+}
+
+/// Feeds the open library's books to a coverage counter (the engine's coverage is host-fed).
+typedef SemanticCoverageFeed = Future<void> Function(VectorCoverageCounter counter, SemanticCancelHandle cancel);
+
+/// The backend on this engine over one open [SeforimIndex].
+class SeforimSemanticEngineBackend implements SemanticEngineBackend {
+  SeforimSemanticEngineBackend(this.index,
+      {this.coverageFeed, this.texts, this.rows, this.liveKeys, this.supportsLongLineWindows = true});
+
+  final SeforimIndex index;
+
+  /// Feeds the host's books for [coverage]; null = coverage is not available.
+  final SemanticCoverageFeed? coverageFeed;
+
+  /// Row texts for indexes without positions (see [HybridSession.page]).
+  final Map<int, Uint8List> Function(List<int> lineIds)? texts;
+
+  /// Host rows the semantic side asks for (windows).
+  final List<SemanticRow> Function(List<int> lineIds)? rows;
+
+  /// The live library's keys for a compaction that re-anchors records ([compactVectorSet]).
+  final VectorLiveKeys Function(String vectorsDir, int libraryVersion)? liveKeys;
+
+  @override
+  final bool supportsLongLineWindows;
+
+  SemanticArtifact? _artifact;
+  String? _lastError;
+  SemanticFailureKind? _lastErrorKind;
+  final Map<String, HybridSession> _sessions = {};
+
+  /// The open query model (null before [open]).
+  QueryModel? get model => _artifact?.model;
+
+  @override
+  Future<SemanticBackendStatus> status() async {
+    final a = _artifact;
+    if (a == null) {
+      return SemanticBackendStatus(
+          state: SemanticBackendState.notConfigured,
+          rawState: 'notConfigured',
+          errorKind: _lastErrorKind ?? SemanticFailureKind.notConfigured,
+          lastError: _lastError ?? 'semantic sidecar has not been configured');
+    }
+    final s = SemanticStatus.of(index.vectorInfo(), modelLoaded: true);
+    return SemanticBackendStatus(
+      state: s.state == SemanticState.ready ? SemanticBackendState.ready : SemanticBackendState.other,
+      rawState: s.state.name,
+      errorKind: s.errorKind == null ? null : SemanticFailureKind.fromEngineName(s.errorKind!),
+      lastError: s.lastError,
+      vectorsLibraryVersion: s.vectorsLibraryVersion,
+      vectorSegments: s.vectorSegments,
+      needsCompaction: s.needsCompaction,
+    );
+  }
+
+  @override
+  Future<SemanticVectorsSummary> vectorsInfo(String vectorsDir) async {
+    final VectorsDirInfo d;
+    try {
+      d = readVectorsDirInfo(vectorsDir);
+    } catch (e) {
+      throw mapEngineError(e);
+    }
+    if (!d.present) return SemanticVectorsSummary.absent;
+    return SemanticVectorsSummary(
+      present: true,
+      identityDigest: d.identityDigest,
+      modelFamilyId: d.modelFamilyId,
+      libraryVersion: d.libraryVersion,
+      libraryReleaseTag: d.libraryReleaseTag,
+      generation: d.generation,
+      segments: [
+        for (final s in d.segments)
+          SemanticSegmentSummary(
+              id: s.id,
+              kind: s.kind,
+              fromLibraryVersion: s.fromLibraryVersion,
+              toLibraryVersion: s.toLibraryVersion,
+              sizeBytes: s.size)
+      ],
+      bytesOnDisk: d.bytesOnDisk,
+      needsCompaction: d.needsCompaction,
+      recoveredFromPrevious: d.recoveredFromPrevious,
+    );
+  }
+
+  @override
+  Future<SemanticInstallSummary> installVectors(SemanticInstallRequest request,
+      {required SemanticCancelHandle cancel}) async {
+    return _withToken(cancel, (token) async {
+      final r = await VectorSetWriter(request.vectorsDir).install(request.segmentPath, request.manifestJson,
+          publishedManifestSha256: request.publishedManifestSha256,
+          expectedModelJson: request.modelIdentityJson.isEmpty ? null : request.modelIdentityJson,
+          cancel: token);
+      return SemanticInstallSummary(
+          kind: r.kind,
+          libraryVersion: r.libraryVersion,
+          segments: r.segments,
+          bytesOnDisk: r.bytesOnDisk,
+          needsCompaction: r.needsCompaction,
+          alreadyApplied: r.alreadyApplied);
+    });
+  }
+
+  @override
+  Future<void> verifyVectors(String vectorsDir, {required SemanticCancelHandle cancel}) async {
+    final set = VectorSetWriter(vectorsDir).currentSet();
+    if (set == null) throw const SemanticFailure(SemanticFailureKind.artifactMissing, 'no vector set installed');
+    await _withToken(cancel, (token) async {
+      for (final s in (set['segments'] as List).cast<Map<String, dynamic>>()) {
+        final file = '$vectorsDir/${s['file']}';
+        final manifest = File('$vectorsDir/segments/${s['id']}.package.json');
+        verifyOxv(file, manifestJson: manifest.existsSync() ? manifest.readAsStringSync() : null, cancel: token);
+      }
+    });
+  }
+
+  @override
+  Future<SemanticCoverageSummary> coverage(String vectorsDir, {required SemanticCancelHandle cancel}) async {
+    final feed = coverageFeed;
+    if (feed == null) {
+      throw const SemanticFailure(SemanticFailureKind.featureNotInBuild, 'coverage needs the host library feed');
+    }
+    final counter = _call(() => VectorCoverageCounter.open(vectorsDir));
+    try {
+      await feed(counter, cancel);
+      cancel.throwIfCancelled();
+      final c = _call(counter.result);
+      return SemanticCoverageSummary(
+          liveKeyedLines: c.liveKeyedLines,
+          coveredLines: c.coveredLines,
+          booksLive: c.booksLive,
+          booksCovered: c.booksCovered,
+          vectorsLibraryVersion: c.vectorsLibraryVersion,
+          ratio: c.ratio);
+    } finally {
+      counter.dispose();
+    }
+  }
+
+  // Drop-in gap 4 (covered-books list and its stamp, retiring the backup
+  // generation) is not in the engine yet: these report it as not built.
+  @override
+  Future<String?> coveredBooksStamp(String vectorsDir) async => null;
+
+  @override
+  Future<SemanticCoveredBooksSummary> coveredBooks(String vectorsDir, {required SemanticCancelHandle cancel}) =>
+      Future.error(const SemanticFailure(SemanticFailureKind.featureNotInBuild, 'covered books: drop-in gap 4'));
+
+  @override
+  Future<bool> retirePreviousGeneration(String vectorsDir, {required SemanticCancelHandle cancel}) =>
+      Future.error(const SemanticFailure(SemanticFailureKind.featureNotInBuild, 'retire generation: drop-in gap 4'));
+
+  @override
+  Future<SemanticBackendStatus> open(SemanticOpenRequest request) async {
+    await disable();
+    try {
+      _artifact = index.openSemanticArtifact(request.vectorsDir, request.modelPath, request.modelIdentityJson,
+          onnxRuntimePath: request.onnxRuntimePath);
+      _lastError = null;
+      _lastErrorKind = null;
+    } catch (e) {
+      final f = mapEngineError(e);
+      _lastError = f.message;
+      _lastErrorKind = f.kind;
+      throw f;
+    }
+    return status();
+  }
+
+  @override
+  Future<void> compactVectors(String vectorsDir, {int? liveLibraryVersion, required SemanticCancelHandle cancel}) async {
+    final make = liveKeys;
+    final live = liveLibraryVersion == null || make == null ? null : _call(() => make(vectorsDir, liveLibraryVersion));
+    try {
+      await _withToken(cancel, (token) async => compactVectorSet(vectorsDir, cancel: token, live: live));
+    } finally {
+      live?.dispose();
+    }
+    if (_artifact != null && _artifact!.vectors.path == vectorsDir) _call(() => index.openVectors(vectorsDir));
+  }
+
+  @override
+  Future<void> disable() async {
+    for (final s in _sessions.values) {
+      s.close();
+    }
+    _sessions.clear();
+    _artifact?.close();
+    _artifact = null;
+  }
+
+  @override
+  Future<void> endResultSession(String id) async => _sessions.remove(id)?.close();
+
+  @override
+  Future<SemanticSearchOutcome> search(SemanticSearchRequest request,
+      {required SemanticCancelHandle cancel, SemanticRankingConfig? ranking}) async {
+    final id = request.paginationSessionId;
+    HybridSession? session = id == null ? null : _sessions[id];
+    if (session == null) {
+      final m = model;
+      final vector = m == null || request.retrievalMode == HybridRetrieval.lexicalOnly
+          ? Float32List(0)
+          : _call(() => m.embed(request.query));
+      session = _call<HybridSession>(() => index.hybridSession(
+          request.query,
+          vector,
+          HybridOptions(
+              books: request.books,
+              foundationalBooks: request.foundationalBooks,
+              ranking: ranking?.toEngineProfile() ?? const {},
+              retrieval: request.retrievalMode,
+              lexicalMode: request.lexicalMode,
+              fuzzyMaxDistance: request.fuzzyMaxDistance,
+              matchNikud: request.matchNikud,
+              matchTeamim: request.matchTaamim)));
+      if (id != null) _sessions[id] = session;
+    }
+    final s = session;
+    try {
+      final page = await _withToken(
+          cancel, (token) async => s.page(request.offset, request.limit, texts: texts, rows: rows, cancel: token));
+      return SemanticSearchOutcome(
+          response: page, fallbackKind: model == null ? SemanticFailureKind.notConfigured : null);
+    } finally {
+      if (id == null) s.close();
+    }
+  }
+
+  @override
+  Future<List<PassageHighlight>> passageHighlights(String query, List<PassageTarget> targets,
+      {required SemanticCancelHandle cancel}) async {
+    final m = model;
+    if (m == null) throw const SemanticFailure(SemanticFailureKind.notConfigured, 'no model open');
+    final chunking = _call(() => readVectorsDirInfo(_artifact!.vectors.path)).chunkingIdentity;
+    final plan = planPassageHighlights(query, targets, chunkingIdentity: chunking == 0 ? null : chunking);
+    if (!plan.needsQueryVector) return markPassageHighlights(query, plan, null, const []);
+    cancel.throwIfCancelled();
+    final q = _call(() => m.embed(plan.queryText));
+    final vectors = <List<Float32List>>[];
+    for (final line in plan.lines) {
+      cancel.throwIfCancelled();
+      vectors.add(line.clauses.isEmpty ? <Float32List>[] : _call(() => m.embedBatch(line.clauses, asPassage: true)));
+    }
+    return markPassageHighlights(query, plan, q, vectors);
+  }
+
+  @override
+  Future<SemanticQueryTokens> queryTokens(List<String> texts) async {
+    final m = model;
+    if (m == null) throw const SemanticFailure(SemanticFailureKind.notConfigured, 'no model open');
+    final c = _call(() => m.queryTokenCounts(texts));
+    return SemanticQueryTokens(counts: c.counts, queryMaxTokens: c.queryMaxTokens, overheadTokens: c.overheadTokens);
+  }
+
+  @override
+  Future<SemanticEmbeddingBatch> embed(List<String> texts,
+      {required bool asPassage, required SemanticCancelHandle cancel}) async {
+    final m = model;
+    if (m == null) throw const SemanticFailure(SemanticFailureKind.notConfigured, 'no model open');
+    cancel.throwIfCancelled();
+    return SemanticEmbeddingBatch(
+        vectors: _call(() => m.embedBatch(texts, asPassage: asPassage)), dimension: m.dimension);
+  }
+
+  static T _call<T>(T Function() f) {
+    try {
+      return f();
+    } catch (e) {
+      throw mapEngineError(e);
+    }
+  }
+
+  /// Runs [f] with an engine token cancelled by [cancel]; errors become [SemanticFailure].
+  static Future<T> _withToken<T>(SemanticCancelHandle cancel, Future<T> Function(SearchCancelToken token) f) async {
+    cancel.throwIfCancelled();
+    final token = SearchCancelToken();
+    final remove = cancel.onCancel(token.cancel);
+    try {
+      return await f(token);
+    } catch (e) {
+      throw mapEngineError(e);
+    } finally {
+      remove();
+    }
+  }
+}
+
+/// An engine error as a [SemanticFailure] (install error kinds, cancellation,
+/// identity mismatches); anything else is [SemanticFailureKind.internal].
+SemanticFailure mapEngineError(Object e) {
+  if (e is SemanticFailure) return e;
+  if (e is SearchCancelledException) return const SemanticFailure(SemanticFailureKind.cancelled);
+  if (e is SeforimEngineException) {
+    final m = e.message;
+    final field = RegExp(r'model identity mismatch \(([^)]+)\)').firstMatch(m)?.group(1);
+    if (field != null) return SemanticFailure(SemanticFailureKind.modelIdentityMismatch, m, field);
+    final kind = switch (vectorInstallErrorKind(e)) {
+      'missing' => SemanticFailureKind.artifactMissing,
+      'corrupt' => SemanticFailureKind.artifactCorrupt,
+      'incompatible' => SemanticFailureKind.artifactIncompatible,
+      'not_published' => SemanticFailureKind.artifactNotPublished,
+      'busy' => SemanticFailureKind.vectorsBusy,
+      'no_space' => SemanticFailureKind.insufficientDiskSpace,
+      'invalid' => SemanticFailureKind.invalidInput,
+      _ => SemanticFailureKind.internal,
+    };
+    // An install / open of a release made with another model names the field that differs.
+    return SemanticFailure(kind, m, RegExp(r'not of the query model: ([a-z_.]+)').firstMatch(m)?.group(1));
+  }
+  if (e is FileSystemException) return SemanticFailure(SemanticFailureKind.artifactMissing, '$e');
+  return SemanticFailure(SemanticFailureKind.internal, '$e');
+}

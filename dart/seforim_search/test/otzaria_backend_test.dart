@@ -179,5 +179,8 @@ void main() {
     final after = await backend.status();
     expect(after.state, SemanticBackendState.notConfigured);
     expect(after.errorKind, SemanticFailureKind.modelIdentityMismatch);
-  }, skip: real ? false : (require ? false : 'set SEFORIM_TEST_ORT, SEFORIM_TEST_QUERY_MODEL, SEFORIM_TEST_QUERY_GRAPH, SEFORIM_TEST_ARTIFACT_SET'));
+  }, skip: real
+          ? false
+          : 'set SEFORIM_TEST_ORT, SEFORIM_TEST_QUERY_MODEL, SEFORIM_TEST_QUERY_GRAPH, SEFORIM_TEST_ARTIFACT_SET '
+              '(semantic-query-parity sets them; its query_model_test fails when they are missing)');
 }

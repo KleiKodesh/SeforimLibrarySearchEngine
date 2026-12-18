@@ -25,6 +25,11 @@ on:
     paths: ["semantic/**", "engine-ffi/src/**", "engine-ffi/tests/live_pardes.rs", "dart/seforim_search/lib/**",
             "dart/otzaria_demo/**", ".github/workflows/semantic-live.yml"]
 
+# Heavy (about 10 GB of downloads per leg): one run at a time; pushes meanwhile leave only the newest one waiting.
+concurrency:
+  group: semantic-live
+  cancel-in-progress: false
+
 jobs:
   otzaria:
     strategy:
@@ -128,8 +133,7 @@ jobs:
           dart run dart/otzaria_demo/bin/otzaria_demo.dart semantic-live "$W/index" --db "$W/seforim.db" --native "target/release/${{ matrix.lib }}" \
             --vectors "$W/set" --segment "$W/set/incoming/base.oxv.zst" --manifest "$W/base.manifest.json" \
             --graph "$LIVE_GRAPH" --identity "$W/model/identity.json" --ort "$W/ort/$(basename ${{ matrix.ort }})" \
-            --queries "$W/queries.txt" --lines ${{ matrix.lines || 40 }} --threads ${{ matrix.threads || 0 }} 2>&1 | sed 's/[^ -~]/?/g'
-          exit ${PIPESTATUS[0]}
+            --queries "$W/queries.txt" --lines ${{ matrix.lines || 40 }} --threads ${{ matrix.threads || 0 }}
 
   pardes:
     strategy:

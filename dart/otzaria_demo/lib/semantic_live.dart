@@ -58,6 +58,8 @@ int semanticLiveCommand(SeforimDb db, String indexDir,
         final plain = _plain(db.lineTexts([id])[id] ?? '');
         if (plain.length < 60 || plain.length > 250) continue;
         asked++;
+        // progress (a slow runner shows where the time goes)
+        if (asked % 10 == 1) stdout.writeln('  line $asked at ${sw.elapsed.inSeconds} s');
         final q = artifact.model.embed(plain);
         final r = index.semanticSearch(q, SemanticOptions(k: 50, threads: threads), null, null, db.semanticRows);
         // The same words may stand in several books: a hit with the same text counts.
@@ -94,6 +96,7 @@ int semanticLiveCommand(SeforimDb db, String indexDir,
         ];
         var empty = 0, hybridEmpty = 0, exactNoMatch = 0;
         final times = <int>[];
+        stdout.writeln('  queries from ${sw.elapsed.inSeconds} s');
         for (final query in queries) {
           final t = Stopwatch()..start();
           final q = artifact.model.embed(query);

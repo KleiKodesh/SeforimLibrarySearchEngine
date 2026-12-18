@@ -12,7 +12,7 @@ on:
         default: master
   push:
     branches: [master]
-    paths: ["semantic/semantic-query/**", "semantic/ffi/query.rs", "engine-ffi/tests/query_model.rs", "dart/seforim_search/test/query_model_test.dart", "dart/seforim_search/lib/**", "dart/seforim_search/pubspec.yaml", "engine-ffi/src/**", "semantic/ffi/**", "semantic/seforim-vectors/src/chunker.rs", ".github/workflows/semantic-query-parity.yml"]
+    paths: ["semantic/semantic-query/**", "semantic/ffi/query.rs", "engine-ffi/tests/query_model.rs", "dart/seforim_search/test/query_model_test.dart", "dart/seforim_search/lib/**", "dart/seforim_search/pubspec.yaml", "engine-ffi/src/**", "semantic/ffi/**", "semantic/seforim-vectors/**", "semantic/otzaria-semantic/**", ".github/workflows/semantic-query-parity.yml"]
 
 jobs:
   parity:
@@ -76,6 +76,7 @@ jobs:
           CMP="python semantic/semantic-query/tools/compare_embeds.py"
           fail=0
           check() { echo "== $1"; shift; "$@" || fail=1; }
+          check "rust semantic crates: all unit and integration tests (semantic-query, seforim-vectors, otzaria-semantic)" env SEFORIM_TEST_ORT="$ORT" cargo test --release -p semantic-query -p seforim-vectors -p otzaria-semantic
           # Meivin (Otzaria): Rust vs C#
           "$RUST" "$ORT" "$M/meivin" query.int8.onnx $T/queries.txt "$O/rust-meivin.jsonl"
           "$CS" embed-dump "$M/meivin" query.int8.onnx $T/queries.txt "$O/cs-meivin.jsonl"
@@ -183,6 +184,7 @@ jobs:
           PREF="python semantic/semantic-query/tools/passage_reference.py"
           fail=0
           check() { echo "== $1"; shift; "$@" || fail=1; }
+          check "rust semantic crates: all unit and integration tests (semantic-query, seforim-vectors, otzaria-semantic)" env SEFORIM_TEST_ORT="$ORT" cargo test --release -p semantic-query -p seforim-vectors -p otzaria-semantic
           # Daas queries: Rust vs Otzaria's own query_encoder.py
           python kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck/daas_reference.py "$M/daas" $T/queries.txt "$O/daas-ref.json"
           $CMP queries "$O/daas-ref.json" "$O/daas-queries.txt"

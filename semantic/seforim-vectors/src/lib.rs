@@ -23,6 +23,7 @@ pub mod fusion;
 pub mod install;
 pub mod kernel;
 pub mod lucene;
+pub mod model_package;
 pub mod moves;
 pub mod oxv;
 pub mod scan;

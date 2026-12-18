@@ -542,8 +542,10 @@ fn recover(dir: &Path) -> Result<()> {
 /// query model's model.json (as Otzaria's app passes `modelIdentityJson`). Each
 /// identity field it names must be equal; its query packages must all be ones the
 /// release accepts (membership, by checksum). `family_id` and `chunking_identity`
-/// are required.
-fn check_expected_model(identity: &Value, model_json: &str) -> Result<()> {
+/// are required. With `loaded` (opening: the checksum of the one query package the
+/// installation loaded) `query_packages` is instead that package's membership in both the
+/// release's and model.json's lists, as Otzaria's open compares it.
+pub(crate) fn check_expected_model(identity: &Value, model_json: &str, loaded: Option<&str>) -> Result<()> {
     let expected: Value = serde_json::from_str(model_json).map_err(|e| fail(Kind::Invalid, format!("model.json: {e}")))?;
     let mut mismatches = Vec::new();
     for (path, _) in IDENTITY_FIELDS {
@@ -554,7 +556,12 @@ fn check_expected_model(identity: &Value, model_json: &str) -> Result<()> {
         }
         let Some(wanted) = wanted.filter(|w| !w.is_null()) else { continue };
         let artifact = identity.pointer(&format!("/model/{key}"));
-        let agrees = if key == "query_packages" {
+        let checksums = |v: Option<&Value>| -> Vec<String> {
+            v.and_then(Value::as_array).map(|a| a.iter().filter_map(|p| p.get("checksum")?.as_str().map(str::to_string)).collect()).unwrap_or_default()
+        };
+        let agrees = if let (true, Some(loaded)) = (key == "query_packages", loaded) {
+            checksums(artifact).iter().any(|c| c.eq_ignore_ascii_case(loaded)) && checksums(Some(wanted)).iter().any(|c| c.eq_ignore_ascii_case(loaded))
+        } else if key == "query_packages" {
             let accepted: Vec<&Value> = artifact.and_then(Value::as_array).map(|a| a.iter().filter_map(|p| p.get("checksum")).collect()).unwrap_or_default();
             wanted.as_array().is_some_and(|w| w.iter().all(|p| p.get("checksum").is_some_and(|c| accepted.contains(&c))))
         } else {
@@ -1061,7 +1068,7 @@ fn install_locked(dir: &Path, segment: &Path, manifest_json: &str, opts: &Instal
     }
     let m = parse_manifest(manifest_json)?;
     if let Some(model) = opts.expected_model_json {
-        check_expected_model(&m.identity, model)?;
+        check_expected_model(&m.identity, model, None)?;
     }
 
     // The generation it goes on (CURRENT, else PREVIOUS, as the set opens).

@@ -66,7 +66,8 @@ impl OtzariaQueryModel {
         let tokenizer = QueryTokenizer::open(&tokenizer_path, query_max_tokens as usize)?;
         let passage_tokenizer = QueryTokenizer::open(&tokenizer_path, max_tokens as usize)?;
         let uncapped_tokenizer = QueryTokenizer::open_capped(&tokenizer_path, None)?;
-        let runner = Arc::new(OnnxRunner::open(&dir.join(graph), None)?);
+        // Otzaria (embedding.rs `for_text_recipe`): text recipe 3 runs with KleidiAI off on every CPU.
+        let runner = Arc::new(OnnxRunner::open(&dir.join(graph), None, true, text_version == 3)?);
         let separate_passage = role_capped.is_some() && text_version != 3 && graph != PASSAGE_GRAPH;
         Ok(Self {
             runner,
@@ -143,7 +144,7 @@ impl OtzariaQueryModel {
         if let Some(r) = slot.as_ref() {
             return Ok(r.clone());
         }
-        let r = Arc::new(OnnxRunner::open(graph, None)?);
+        let r = Arc::new(OnnxRunner::open(graph, None, true, self.text_version == 3)?);
         *slot = Some(r.clone());
         Ok(r)
     }

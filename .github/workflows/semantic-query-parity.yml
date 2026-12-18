@@ -37,6 +37,9 @@ jobs:
         run: |
           git -C kkp submodule update --init --recursive KitveiHakodesh/FastDocView
           git -C kkp submodule update --init KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
+          # The C# side builds against this commit's engine (its C# package and ABI), not the app's pin.
+          git -C kkp/KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine fetch -q --depth 1 origin "$GITHUB_SHA"
+          git -C kkp/KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine checkout -q FETCH_HEAD
       - uses: Swatinem/rust-cache@v2
       - uses: dart-lang/setup-dart@v1
       - name: Build (Rust dump, C# dump) and fetch the models
@@ -48,11 +51,17 @@ jobs:
           cargo build --release -p engine-ffi 2>&1 | tail -3
           (cd dart/seforim_search && dart pub get >/dev/null)
           echo "rust build: $((SECONDS-start)) s"; start=$SECONDS
-          dotnet build kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo -v q 2>&1 | tail -3
+          dotnet build kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo -v q -p:SeforimFetchPrebuiltNative=false 2>&1 | tail -3
+          # ... and runs this commit's native library, built above.
+          cp -v target/release/seforim_search_native.dll "$(dirname "$(find kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -name SemanticSearchCheck.exe | head -1)")/"
           echo "c# build: $((SECONDS-start)) s"; start=$SECONDS
           M="$RUNNER_TEMP/models"; mkdir -p "$M/meivin" "$M/daas"
           gh release download model-meivin-qa491-int8-v1 -R Otzaria/otzaria-semantic-search -D "$M/meivin" -p query.int8.onnx -p document.fp32.onnx -p INFERENCE_CONTRACT.json -p model.json -p tokenizer.json
           gh release download model-daas-p256-e4l8-v2 -R Otzaria/otzaria-semantic-search -D "$M/daas" -p model.onnx -p model.json -p tokenizer.json -p query_contract.json -p query_encoder.py
+          # Otzaria's own golden vectors (its Python onnxruntime reference) and the model they are of
+          mkdir -p "$M/round2"
+          gh release download model-meivin-round2-int8-v1 -R Otzaria/otzaria-semantic-search -D "$M/round2" -p seforim-embed-round2-int8.onnx -p model.json -p tokenizer.json
+          gh api repos/Otzaria/otzaria-semantic-search/contents/tests/data/onnx_golden_vectors_int8.json -H "Accept: application/vnd.github.raw" > "$M/round2/golden-int8.json"
           python -m pip install --quiet zstandard onnxruntime "tokenizers<1" numpy
           python semantic/semantic-query/tools/pardes_model.py fetch "$PARDES_PACK" "$M"
           echo "models: $((SECONDS-start)) s"
@@ -93,16 +102,18 @@ jobs:
           "$CS" embed-dump "$M/pardes-model" - $T/queries.txt "$O/cs-pardes.jsonl"
           check "pardes: rust vs pardes's reference (cosine: int8 kernels differ by CPU, as SemanticSearchCheck)" $CMP "$O/pardes-ref.jsonl" "$O/rust-pardes.jsonl" cos:0.99
           check "pardes: rust vs c#" $CMP "$O/cs-pardes.jsonl" "$O/rust-pardes.jsonl"
+          # Otzaria's own reference: its golden passage and query vectors (generate_onnx_golden_vectors.py)
+          SEFORIM_TEST_OTZARIA_GOLDEN="$M/round2/golden-int8.json" SEFORIM_TEST_OTZARIA_GOLDEN_MODEL="$M/round2" SEFORIM_TEST_ORT="$ORT" check "passages and queries: rust vs otzaria's golden vectors (meivin round 2 int8)" cargo test --release -p semantic-query --test otzaria_golden -q -- --nocapture
           # The C ABI on real models (se_query_* incl. batch / passage / token counts)
           export SEFORIM_TEST_ORT="$ORT"
           for spec in "meivin query.int8.onnx" "daas model.onnx" "pardes-model -"; do
             set -- $spec; g=$2; [ "$g" = "-" ] && g=""
-            SEFORIM_TEST_QUERY_MODEL="$M/$1" SEFORIM_TEST_QUERY_GRAPH="$g" check "c abi: $1" cargo test --release -p engine-ffi --test query_model -q
+            SEFORIM_TEST_ARTIFACT_OUT="$O/artifact-$1" SEFORIM_TEST_QUERY_MODEL="$M/$1" SEFORIM_TEST_QUERY_GRAPH="$g" check "c abi: $1" cargo test --release -p engine-ffi --test query_model -q
           done
           # Dart QueryModel on real models (Pardes has no passage role: its graph is "" and the test skips)
           for spec in "meivin query.int8.onnx" "daas model.onnx"; do
             set -- $spec
-            echo "== dart: $1"; (cd dart/seforim_search && SEFORIM_TEST_REQUIRE=1 SEFORIM_TEST_QUERY_MODEL="$M/$1" SEFORIM_TEST_QUERY_GRAPH="$2" dart test test/query_model_test.dart -r expanded) || fail=1
+            echo "== dart: $1"; (cd dart/seforim_search && SEFORIM_TEST_REQUIRE=1 SEFORIM_TEST_ARTIFACT_SET="$O/artifact-$1" SEFORIM_TEST_QUERY_MODEL="$M/$1" SEFORIM_TEST_QUERY_GRAPH="$2" dart test test/query_model_test.dart -r expanded) || fail=1
           done
           exit $fail
 
@@ -151,6 +162,10 @@ jobs:
           M="$RUNNER_TEMP/models"; mkdir -p "$M/meivin" "$M/daas" "$RUNNER_TEMP/ort"
           gh release download model-meivin-qa491-int8-v1 -R Otzaria/otzaria-semantic-search -D "$M/meivin" -p query.int8.onnx -p document.fp32.onnx -p INFERENCE_CONTRACT.json -p model.json -p tokenizer.json
           gh release download model-daas-p256-e4l8-v2 -R Otzaria/otzaria-semantic-search -D "$M/daas" -p model.onnx -p model.json -p tokenizer.json -p query_contract.json -p query_encoder.py
+          # Otzaria's own golden vectors (its Python onnxruntime reference) and the model they are of
+          mkdir -p "$M/round2"
+          gh release download model-meivin-round2-int8-v1 -R Otzaria/otzaria-semantic-search -D "$M/round2" -p seforim-embed-round2-int8.onnx -p model.json -p tokenizer.json
+          gh api repos/Otzaria/otzaria-semantic-search/contents/tests/data/onnx_golden_vectors_int8.json -H "Accept: application/vnd.github.raw" > "$M/round2/golden-int8.json"
           python -m pip install --quiet zstandard onnxruntime "tokenizers<1" numpy
           python semantic/semantic-query/tools/pardes_model.py fetch "$PARDES_PACK" "$M"
           curl -sSL -o "$RUNNER_TEMP/ort/ort.zip" https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/1.28.0
@@ -179,6 +194,7 @@ jobs:
           # Pardes's graph is int8: ARM64 int8 kernels round differently (Linux arm64 run 50172981173: worst cosine 0.986; Windows arm64: 0.9835; ids equal)
           check "pardes queries: rust vs pardes's reference (cosine ${{ matrix.pcos || '0.99' }})" $CMP "$O/pardes-ref.jsonl" "$O/rust-pardes.jsonl" cos:${{ matrix.pcos || '0.99' }}
           SEFORIM_TEST_ORT="$ORT" SEFORIM_TEST_QUERY_MODEL="$M/pardes-model" SEFORIM_TEST_QUERY_GRAPH="" check "c abi: pardes" cargo test --release -p engine-ffi --test query_model -q
+          SEFORIM_TEST_OTZARIA_GOLDEN="$M/round2/golden-int8.json" SEFORIM_TEST_OTZARIA_GOLDEN_MODEL="$M/round2" SEFORIM_TEST_OTZARIA_GOLDEN_MIN_COS="${{ matrix.gcos }}" SEFORIM_TEST_ORT="$ORT" check "passages and queries: rust vs otzaria's golden vectors (meivin round 2 int8, cosine ${{ matrix.gcos || '0.995' }})" cargo test --release -p semantic-query --test otzaria_golden -q -- --nocapture
           # Short and long (past the caps) passages, ASCII test lines built here
           python -c "import sys; w=['shabbat','tefillin','kiddush','eruv','sukkah','mezuzah','tzitzit','kashrut']; L=[' '.join(w[i:]+w[:i]) for i in range(len(w))]; open(sys.argv[1],'w').write(chr(10).join(L+[' '.join(L*40)])+chr(10))" "$O/passages.txt"
           for spec in "meivin query.int8.onnx" "daas model.onnx"; do
@@ -186,7 +202,7 @@ jobs:
             check "$1 passage reference" $PREF $1 "$M/$1" "$O/passages.txt" "$O/ref-$1-p.jsonl"
             check "$1 rust passages" "$RUST" "$ORT" "$M/$1" $2 "$O/passages.txt" "$O/rust-$1-p.jsonl" passage
             check "$1 passages: rust vs the published contract" $CMP "$O/ref-$1-p.jsonl" "$O/rust-$1-p.jsonl"
-            export SEFORIM_TEST_ORT="$ORT" SEFORIM_TEST_QUERY_MODEL="$M/$1" SEFORIM_TEST_QUERY_GRAPH="$2"
+            export SEFORIM_TEST_ORT="$ORT" SEFORIM_TEST_QUERY_MODEL="$M/$1" SEFORIM_TEST_QUERY_GRAPH="$2" SEFORIM_TEST_ARTIFACT_OUT="$O/artifact-$1" SEFORIM_TEST_ARTIFACT_SET="$O/artifact-$1"
             check "c abi: $1" cargo test --release -p engine-ffi --test query_model -q
             echo "== dart: $1"; (cd dart/seforim_search && SEFORIM_TEST_REQUIRE=1 dart test test/query_model_test.dart -r expanded) || fail=1
           done

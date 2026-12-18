@@ -282,6 +282,8 @@ pub struct SegmentSet {
     files: Vec<String>,
     /// The model's `chunking_identity` from set.json (None: a single `.oxv`).
     chunking: Option<u64>,
+    /// The set's identity from set.json (None: a single `.oxv`).
+    identity: Option<serde_json::Value>,
 }
 
 impl SegmentSet {
@@ -308,6 +310,7 @@ impl SegmentSet {
                 files: vec![path.to_string_lossy().into_owned()],
                 segments: vec![segment],
                 chunking: None,
+                identity: None,
             });
         }
         let current = read_pointer(path, CURRENT);
@@ -406,6 +409,7 @@ impl SegmentSet {
             reverse,
             files,
             chunking: doc.identity.pointer("/model/chunking_identity").and_then(|v| v.as_u64()),
+            identity: Some(doc.identity),
         })
     }
 
@@ -426,6 +430,12 @@ impl SegmentSet {
     pub fn is_live(&self, seg: u16, slot: u32) -> bool {
         self.segments.get(seg as usize).is_some_and(|s| slot < s.slot_count())
             && self.deleted[seg as usize].get(slot as usize / 64).is_none_or(|w| w & (1 << (slot % 64)) == 0)
+    }
+
+    /// The set's identity as set.json holds it (the release's `identity`); None for a
+    /// single `.oxv` opened alone.
+    pub fn identity(&self) -> Option<&serde_json::Value> {
+        self.identity.as_ref()
     }
 
     /// The set's chunking identity (model.json `chunking_identity`, from set.json).

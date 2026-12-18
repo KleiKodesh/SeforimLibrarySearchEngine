@@ -79,3 +79,56 @@ fn query_model_through_c_abi() {
         se_query_model_close(model);
     }
 }
+
+/// Otzaria's `openSemanticArtifact` identity check on a real model (Otzaria's model.json,
+/// SEFORIM_TEST_QUERY_GRAPH set): the graph's package checksum, computed here, is one
+/// Otzaria published in model.json `query_packages`; a set of the model's identity and
+/// width passes, a tampered identity or width fails. SEFORIM_TEST_ARTIFACT_OUT (optional):
+/// the passing set is left there for the Dart test.
+#[test]
+fn semantic_artifact_check_on_a_real_model() {
+    let (Ok(_), Ok(dir), Ok(graph)) =
+        (std::env::var("SEFORIM_TEST_ORT"), std::env::var("SEFORIM_TEST_QUERY_MODEL"), std::env::var("SEFORIM_TEST_QUERY_GRAPH"))
+    else {
+        eprintln!("skipped: SEFORIM_TEST_ORT / SEFORIM_TEST_QUERY_MODEL / SEFORIM_TEST_QUERY_GRAPH unset");
+        return;
+    };
+    if graph.is_empty() {
+        eprintln!("skipped: Pardes has no Otzaria model identity");
+        return;
+    }
+    let dir = std::path::PathBuf::from(dir);
+    let graph_path = dir.join(&graph);
+    let model_text = std::fs::read_to_string(dir.join("model.json")).unwrap();
+    let model: serde_json::Value = serde_json::from_str(&model_text).unwrap();
+    let package = seforim_vectors::model_package::package_checksum(&graph_path).unwrap();
+    let published: Vec<&str> = model["query_packages"].as_array().unwrap().iter().filter_map(|p| p["checksum"].as_str()).collect();
+    assert!(published.contains(&package.checksum.as_str()), "{} not in {published:?}\n{}", package.checksum, package.manifest);
+    let dims = model["embedding_dim"].as_u64().unwrap() as usize;
+    let identity = serde_json::json!({"text": {"line_text_version": 1, "key_version": 1}, "model": model,
+        "store": {"backend_id": "otzaria-oxv", "store_format_version": 3, "vector_precision": "i8-sym-vec"}});
+    let tmp = tempfile_dir();
+    let set = match std::env::var("SEFORIM_TEST_ARTIFACT_OUT") {
+        Ok(out) if !out.is_empty() => std::path::PathBuf::from(out),
+        _ => tmp.join("vectors"),
+    };
+    let _ = std::fs::remove_dir_all(&set);
+    seforim_vectors::model_package::write_test_artifact_set(&set, dims, &identity).unwrap();
+    let check = |model_json: &str, d: u64| unsafe {
+        let s = set.to_str().unwrap();
+        let g = graph_path.to_str().unwrap();
+        se_semantic_artifact_check(s.as_ptr(), s.len(), model_json.as_ptr(), model_json.len(), g.as_ptr(), g.len(), d)
+    };
+    assert_eq!(check(&model_text, dims as u64), 0);
+    assert_eq!(check(&model_text, dims as u64 + 1), -1);
+    let mut other = model.clone();
+    other["family_id"] = "another".into();
+    assert_eq!(check(&other.to_string(), dims as u64), -1);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+fn tempfile_dir() -> std::path::PathBuf {
+    let p = std::env::temp_dir().join(format!("se_artifact_{}", std::process::id()));
+    std::fs::create_dir_all(&p).unwrap();
+    p
+}

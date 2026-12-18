@@ -75,7 +75,7 @@ impl PardesQueryModel {
             let max_tokens = m.get("queryMaxTokens").and_then(Value::as_u64).unwrap_or(128) as usize;
             let file = |k: &str| m.get(k).and_then(Value::as_str).map(|f| dir.join(f)).ok_or_else(|| Error(format!("{MANIFEST_FILE}: no {k}")));
             let tokenizer = QueryTokenizer::open(&file("tokenizer")?, max_tokens)?;
-            let runner = OnnxRunner::open(&file("onnx")?, Some(&s("output", "sentence_embedding")))?;
+            let runner = OnnxRunner::open(&file("onnx")?, Some(&s("output", "sentence_embedding")), false, false)?;
             Kind::Single { runner, tokenizer, prefix: s("queryPrefix", "") }
         };
         Ok(Self { kind, id, dimension, last: LastQuery::default() })

@@ -71,26 +71,44 @@ void main() {
     expect(counts.overheadTokens, greaterThanOrEqualTo(2));
   }, skip: ready ? false : 'set SEFORIM_TEST_ORT, SEFORIM_TEST_QUERY_MODEL, SEFORIM_TEST_QUERY_GRAPH (and build engine-ffi release)');
 
-  test('openSemanticArtifact: one call, nothing left open on failure', () {
+  test('openSemanticArtifact: Otzaria\'s identity check, nothing left open on failure', () {
     SeforimNative.load(native!);
     final tmp = Directory.systemTemp.createTempSync('se_dart_artifact_');
     addTearDown(() => tmp.deleteSync(recursive: true));
     final index = SeforimIndex.create(tmp.path);
     addTearDown(index.close);
-    final oxv = _fixture();
-    // The fixture holds 8 dims; no real model gives 8, so the call fails and closes both halves.
-    expect(
-        () => index.openSemanticArtifact(oxv, dir!, graph: graph, onnxRuntimePath: ort),
-        throwsA(isA<SeforimEngineException>().having((e) => e.message, 'message', contains('holds 8'))));
+    final modelPath = '${dir!}/${graph!}';
+    final identity = File('$dir/model.json').readAsStringSync();
+    // A single .oxv carries no identity (Otzaria opens set directories): refused, nothing left open.
+    expect(() => index.openSemanticArtifact(_fixture(), modelPath, identity, onnxRuntimePath: ort),
+        throwsA(isA<SeforimEngineException>().having((e) => e.message, 'message', contains('[invalid]'))));
     expect(index.vectorInfo(), isNull, reason: 'no set left open');
-    // A missing model folder fails before the set is opened.
-    expect(() => index.openSemanticArtifact(oxv, '${tmp.path}/no-model', graph: graph), throwsA(isA<SeforimEngineException>()));
+    // A missing graph fails before the set is opened.
+    expect(() => index.openSemanticArtifact(_fixture(), '${tmp.path}/no-model/x.onnx', identity), throwsA(isA<SeforimEngineException>()));
     expect(index.vectorInfo(), isNull, reason: 'no set left open');
-    // The halves still open on their own after the failures.
-    expect(index.openVectors(oxv).dims, 8);
-    expect(index.vectorInfo()?.dims, 8);
-    final model = QueryModel.open(dir!, graph: graph);
-    model.close();
+
+    // The success path: a set of this model's identity and width (written by the C ABI test,
+    // SEFORIM_TEST_ARTIFACT_SET), opened with the real model.
+    final setDir = env['SEFORIM_TEST_ARTIFACT_SET'];
+    if (setDir == null || !Directory(setDir).existsSync()) {
+      if (env['SEFORIM_TEST_REQUIRE'] != null) fail('SEFORIM_TEST_ARTIFACT_SET unset or missing');
+      markTestSkipped('success path: set SEFORIM_TEST_ARTIFACT_SET (engine-ffi query_model test, SEFORIM_TEST_ARTIFACT_OUT)');
+      return;
+    }
+    final artifact = index.openSemanticArtifact(setDir, modelPath, identity, onnxRuntimePath: ort);
+    final dims = (jsonDecode(identity) as Map<String, dynamic>)['embedding_dim'] as int;
+    expect(artifact.model.dimension, dims);
+    expect(artifact.vectors.dims, dims);
+    expect(index.vectorInfo()?.dims, dims);
+    expect(artifact.model.embed('shabbat').length, dims);
+    artifact.close();
+    expect(index.vectorInfo(), isNull, reason: 'close forgets the set');
+
+    // A tampered identity (another family) is a model identity mismatch; nothing is left open.
+    final other = (jsonDecode(identity) as Map<String, dynamic>)..['family_id'] = 'another';
+    expect(() => index.openSemanticArtifact(setDir, modelPath, jsonEncode(other)),
+        throwsA(isA<SeforimEngineException>().having((e) => e.message, 'message', contains('model identity mismatch'))));
+    expect(index.vectorInfo(), isNull, reason: 'no set left open');
   }, skip: ready ? false : 'set SEFORIM_TEST_ORT, SEFORIM_TEST_QUERY_MODEL, SEFORIM_TEST_QUERY_GRAPH (and build engine-ffi release)');
 }
 

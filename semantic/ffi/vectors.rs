@@ -110,6 +110,40 @@ pub unsafe extern "C" fn se_vectors_close(index: *const LineIndex) -> i32 {
     })
 }
 
+/// Otzaria's `openSemanticArtifact` identity check, before the set is opened: the vector
+/// set directory `set_dir` (as `se_vectors_open`), the model identity `model_json` (the
+/// model's `model.json` text, Otzaria's `modelIdentityJson`), the ONNX graph `graph_path`
+/// the query model loaded (`tokenizer.json` beside it) and that model's vector length
+/// `dims` (`se_query_model_dims`). Every identity field of model.json must equal the
+/// set's; the graph's `otzaria-onnx-package-v1` checksum must be in both `query_packages`
+/// lists; tokenizer.json's SHA-256 must be `tokenizer_checksum`; `dims` must be
+/// `embedding_dim` and the set's width; the recipe fields of the model.json beside the
+/// graph must equal model_json's. 0, or -1 with the error (`vector install
+/// [incompatible]: model identity mismatch (<field>): ...`, `[invalid]` for bad input,
+/// a single `.oxv`, or an unreadable package).
+///
+/// # Safety
+/// The strings valid UTF-8 for their lengths.
+#[no_mangle]
+pub unsafe extern "C" fn se_semantic_artifact_check(
+    set_dir: *const u8,
+    set_dir_len: usize,
+    model_json: *const u8,
+    model_json_len: usize,
+    graph_path: *const u8,
+    graph_path_len: usize,
+    dims: u64,
+) -> i32 {
+    guard(-1, || {
+        let dir = str_arg(set_dir, set_dir_len)?;
+        let model = str_arg(model_json, model_json_len)?;
+        let graph = str_arg(graph_path, graph_path_len)?;
+        let set = seforim_vectors::set::SegmentSet::open(std::path::Path::new(dir)).map_err(install_err)?;
+        seforim_vectors::model_package::check_artifact(&set, model, std::path::Path::new(graph), dims as usize).map_err(install_err)?;
+        Ok(0)
+    })
+}
+
 /// The host's library database changed (call after every write to it): the
 /// semantic resolver lets go of every text it read from it (Otzaria keys
 /// those per state of the library database). 0, or -1 on error.

@@ -33,8 +33,14 @@ pub struct OnnxRunner {
 }
 
 impl OnnxRunner {
-    /// Opens `graph`; `output` names the output to read (None = the first one).
-    pub fn open(graph: &Path, output: Option<&str>) -> Result<Self> {
+    /// Opens `graph`; `output` names the output to read (None = the first one). `otzaria`: as Otzaria's
+    /// `onnx_backend.rs` sessions, on x86-64 `session.x64quantprecision` = 1, so an int8 graph's
+    /// products are exact (the AVX2 / AVX-512 kernels without VNNI otherwise clamp them in 16 bits and move
+    /// every vector, to cosine 0.98; on VNNI CPUs the products are exact either way and the vectors the same;
+    /// no effect on fp32 graphs or other CPUs; Pardes's own models keep the runtime's default, as Pardes runs them).
+    /// `disable_kleidiai` (Otzaria: text recipe version 3) turns
+    /// ARM's KleidiAI per-token int8 kernels off (`mlas.disable_kleidiai`).
+    pub fn open(graph: &Path, output: Option<&str>, otzaria: bool, disable_kleidiai: bool) -> Result<Self> {
         let env = match RUNTIME.get() {
             Some(Ok(env)) => env,
             Some(Err(e)) => return Err(Error(e.clone())),
@@ -44,8 +50,14 @@ impl OnnxRunner {
             return Err(Error(format!("model file missing: {}", graph.display())));
         }
         let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
-        let session = Session::builder(env)
-            .map_err(err("session"))?
+        let mut builder = Session::builder(env).map_err(err("session"))?;
+        if otzaria && cfg!(target_arch = "x86_64") {
+            builder = builder.with_config_entry("session.x64quantprecision", "1").map_err(err("session options"))?;
+        }
+        if disable_kleidiai {
+            builder = builder.with_config_entry("mlas.disable_kleidiai", "1").map_err(err("session options"))?;
+        }
+        let session = builder
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(err("session options"))?
             .with_intra_threads((threads / 2).clamp(1, 4))

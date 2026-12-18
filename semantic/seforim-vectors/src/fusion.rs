@@ -691,3 +691,60 @@ mod tests {
         assert!(RankingProfile { candidate_window_multiplier: 11.0, ..Default::default() }.validate().is_err());
     }
 }
+
+/// Otzaria's `VOTE_RELEVANT_WEIGHT` (otzaria_search_engine 7.6.1).
+pub const VOTE_RELEVANT_WEIGHT: f32 = 1.0;
+/// Otzaria's `VOTE_IRRELEVANT_WEIGHT`.
+pub const VOTE_IRRELEVANT_WEIGHT: f32 = 0.3;
+
+/// Otzaria's `moved_query` (Rocchio, its votes): `query` plus [`VOTE_RELEVANT_WEIGHT`] times
+/// the mean of `relevant`, minus [`VOTE_IRRELEVANT_WEIGHT`] times the mean of `irrelevant`,
+/// each vector at unit length, the sum at unit length. None with no votes, or when the sum
+/// vanishes. The vectors are the voted lines' passage embeddings.
+pub fn moved_query(query: &[f32], relevant: &[&[f32]], irrelevant: &[&[f32]]) -> Option<Vec<f32>> {
+    if relevant.is_empty() && irrelevant.is_empty() {
+        return None;
+    }
+    let norm = |vector: &[f32]| vector.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let query_norm = norm(query).max(f32::EPSILON);
+    let mut moved: Vec<f32> = query.iter().map(|x| x / query_norm).collect();
+    for (weight, group) in [(VOTE_RELEVANT_WEIGHT, relevant), (-VOTE_IRRELEVANT_WEIGHT, irrelevant)] {
+        let share = weight / group.len().max(1) as f32;
+        for vector in group {
+            let scale = share / norm(vector).max(f32::EPSILON);
+            for (sum, x) in moved.iter_mut().zip(*vector) {
+                *sum += scale * x;
+            }
+        }
+    }
+    let moved_norm = norm(&moved);
+    (moved_norm > f32::EPSILON).then(|| {
+        for value in &mut moved {
+            *value /= moved_norm;
+        }
+        moved
+    })
+}
+
+#[cfg(test)]
+mod moved_query_tests {
+    use super::*;
+
+    #[test]
+    fn moved_query_is_otzarias_rocchio() {
+        assert_eq!(moved_query(&[1.0, 0.0], &[], &[]), None);
+        // (1, 0) + 1.0 * (0, 1): (1, 1) / sqrt 2
+        let m = moved_query(&[2.0, 0.0], &[&[0.0, 3.0]], &[]).unwrap();
+        assert!((m[0] - 0.70710677).abs() < 1e-6 && (m[1] - 0.70710677).abs() < 1e-6);
+        // two relevant share the weight; an irrelevant one pulls away at 0.3
+        let m = moved_query(&[1.0, 0.0, 0.0], &[&[0.0, 1.0, 0.0], &[0.0, 0.0, 1.0]], &[&[1.0, 0.0, 0.0]]).unwrap();
+        let raw = [0.7f32, 0.5, 0.5];
+        let n = raw.iter().map(|x| x * x).sum::<f32>().sqrt();
+        for (a, b) in m.iter().zip(raw) {
+            assert!((a - b / n).abs() < 1e-6, "{m:?}");
+        }
+        // a sum that vanishes: none
+        assert_eq!(moved_query(&[1.0, 0.0], &[], &[&[1.0, 0.0], &[1.0, 0.0]]).map(|_| ()), Some(()));
+        assert_eq!(moved_query(&[0.0, 0.0], &[], &[&[0.0, 0.0]]), None);
+    }
+}

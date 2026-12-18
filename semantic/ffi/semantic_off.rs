@@ -14,6 +14,8 @@ const OFF: &str = "built without the otzaria feature (semantic search)";
 pub type SemanticOptions = serde_json::Value;
 /// The options JSON, read and dropped.
 pub type HybridOptions = serde_json::Value;
+/// The options JSON, read and dropped.
+pub type NearestOptions = serde_json::Value;
 
 /// A host row (as otzaria-compat's), read and dropped.
 #[allow(dead_code)]
@@ -48,6 +50,9 @@ impl HybridSession {
     pub fn add_texts(&mut self, _texts: impl IntoIterator<Item = (u64, String)>) {
         match *self {}
     }
+    pub fn set_vector(&mut self, _vector: &[f32]) -> Result<()> {
+        match *self {}
+    }
 }
 
 pub trait SemanticIndex {
@@ -60,6 +65,7 @@ pub trait SemanticIndex {
     }
     fn semantic_search(&self, query: &[f32], options: &SemanticOptions, cancel: Option<&CancelToken>) -> Result<()>;
     fn hybrid(&self, query: &str, vector: &[f32], options: HybridOptions) -> Result<HybridSession>;
+    fn semantic_nearest(&self, points: &[Vec<f32>], options: &NearestOptions, cancel: Option<&CancelToken>) -> Result<()>;
 }
 
 impl SemanticIndex for LineIndex {
@@ -74,6 +80,9 @@ impl SemanticIndex for LineIndex {
     }
     fn hybrid(&self, query: &str, vector: &[f32], _options: HybridOptions) -> Result<HybridSession> {
         Err(Error::Unsupported(format!("{OFF}: hybrid search ({} bytes, {} dims)", query.len(), vector.len())))
+    }
+    fn semantic_nearest(&self, points: &[Vec<f32>], _options: &NearestOptions, _cancel: Option<&CancelToken>) -> Result<()> {
+        Err(Error::Unsupported(format!("{OFF}: nearest ({} points)", points.len())))
     }
 }
 

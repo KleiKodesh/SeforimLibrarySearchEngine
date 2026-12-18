@@ -116,6 +116,69 @@ void main() {
     index.close();
   });
 
+  test("Otzaria's semanticNearest, votes on a session, lexicalCount, string session ids", () {
+    final index = SeforimIndex.open(tmp.path);
+    index.openVectors(oxv);
+    // per point: one list each; a vector not of unit length is scaled
+    final pp = index.semanticNearestVectors([Float32List(8)..[1] = 3, axis(4)],
+        const SemanticNearestOptions(topK: 1, pool: SemanticPool.perPoint));
+    expect(pp.hits, isEmpty);
+    expect([for (final l in pp.perPoint) l.first.lineId], [101, 103]);
+    expect(pp.perPoint[0].first.score, closeTo(1, 1e-5));
+    // best, rescored: each line's point and every point's score
+    final b = index.semanticNearestVectors([axis(1), axis(4)], const SemanticNearestOptions(topK: 1, rescore: true));
+    final byLine = {for (final h in b.hits) h.lineId: h};
+    expect(byLine[101]!.point, 0);
+    expect(byLine[103]!.point, 1);
+    expect(byLine[101]!.pointScores.map((s) => s!.round()), [1, 0]);
+    // exclusions, min score, the book filter, Otzaria's input checks
+    final ex = index.semanticNearestVectors([axis(1)],
+        const SemanticNearestOptions(topK: 5, exclude: [SemanticLineSpan(3, 101, 101)], minScore: -1));
+    expect(ex.hits.map((h) => h.lineId), isNot(contains(101)));
+    expect(index.semanticNearestVectors([axis(1)], const SemanticNearestOptions(books: [9])).hits, isEmpty);
+    expect(() => index.semanticNearestVectors([axis(1)], const SemanticNearestOptions(topK: 0)),
+        throwsA(isA<SeforimEngineException>()));
+    expect(() => index.semanticNearestVectors([axis(1)], const SemanticNearestOptions(books: [])),
+        throwsA(isA<SeforimEngineException>()));
+
+    // Otzaria's Rocchio: query + mean relevant - 0.3 mean irrelevant, at unit length
+    final m = movedQuery(axis(1), [axis(4)], [])!;
+    expect(m[1], closeTo(0.70710677, 1e-6));
+    expect(m[4], closeTo(0.70710677, 1e-6));
+    expect(movedQuery(axis(1), [], []), isNull);
+
+    // votes on a session: the shown page stays, the rest is ranked again
+    final s = index.hybridSession('zzz', axis(1), const HybridOptions(retrieval: HybridRetrieval.semanticOnly));
+    final first = s.page(0, 1).hits.single.lineId;
+    s.setVector(movedQuery(axis(1), [axis(4)], [])!);
+    final after = s.page(0, 10).hits.map((h) => h.lineId).toList();
+    expect(after.first, first);
+    expect(after[1], 103);
+    s.close();
+
+    // lexicalCount: false skips a semantic-only search's lexical count
+    final skip = index.hybridSession(
+        'first', axis(1), const HybridOptions(retrieval: HybridRetrieval.semanticOnly, lexicalCount: false));
+    final sp = skip.page(0, 10);
+    expect((sp.lexicalTotal, sp.meta.lexicalCountSkipped), (0, true));
+    skip.close();
+
+    // string session ids: one session per id; a changed vector re-ranks, end lets go
+    final sessions = SemanticSessions(index);
+    const so = HybridOptions(retrieval: HybridRetrieval.semanticOnly);
+    final p1 = sessions.page('a', 'zzz', axis(1), so, 0, 1);
+    final p2 = sessions.page('a', 'zzz', movedQuery(axis(1), [axis(4)], [])!, so, 0, 10);
+    expect(p2.hits.first.lineId, p1.hits.single.lineId);
+    expect(p2.hits[1].lineId, 103);
+    final other = sessions.page('b', 'zzz', axis(4), so, 0, 1);
+    expect(other.hits.single.lineId, 103);
+    sessions.end('a');
+    expect(sessions.page('a', 'zzz', axis(4), so, 0, 1).hits.single.lineId, 103);
+    sessions.close();
+    index.closeVectors();
+    index.close();
+  });
+
   test('a per-book update rewrites the chunk keys: a changed line no longer holds its vector', () {
     final dir = Directory('${tmp.path}_upd')..createSync();
     try {

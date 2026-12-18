@@ -1534,6 +1534,7 @@ impl CandidateResolver for LiveResolver<'_> {
                 score: score(f),
                 chunk: chunk_of_window(f.window),
                 stale,
+                hit: f.hit as u32,
             })
             .collect();
         let stale = stale.iter().filter(|&&s| s).count() as u64;

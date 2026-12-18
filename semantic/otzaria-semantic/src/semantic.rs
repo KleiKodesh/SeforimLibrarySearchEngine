@@ -168,6 +168,15 @@ pub trait SemanticIndex {
     /// with the open vector set as its semantic side (none: Otzaria's lexical
     /// fallback).
     fn hybrid(&self, query: &str, vector: &[f32], options: HybridOptions) -> Result<HybridSession>;
+    /// Otzaria's `semantic_nearest` ([`crate::nearest`]): the lines nearest to `points`
+    /// (vectors of the set's width, scaled to unit length here). No set: an error, as
+    /// Otzaria's `NotConfigured`. `need_rows` set: give the rows, then ask again.
+    fn semantic_nearest(
+        &self,
+        points: &[Vec<f32>],
+        options: &crate::nearest::NearestOptions,
+        cancel: Option<&CancelToken>,
+    ) -> Result<crate::nearest::NearestResult>;
 }
 
 impl SemanticIndex for LineIndex {
@@ -327,6 +336,48 @@ impl SemanticIndex for LineIndex {
             None => None,
         };
         crate::hybrid::hybrid_session(self, query, vector, options, side)
+    }
+
+    fn semantic_nearest(
+        &self,
+        points: &[Vec<f32>],
+        options: &crate::nearest::NearestOptions,
+        cancel: Option<&CancelToken>,
+    ) -> Result<crate::nearest::NearestResult> {
+        let Some((set, cache)) = vector_set(self)? else {
+            return Err(Error::Unsupported(
+                "semantic_nearest reads an open vector set; none is open".into(),
+            ));
+        };
+        let points = crate::nearest::check(points, set.dims(), options).map_err(map_err)?;
+        let flag = cancel.map(|c| c.flag());
+        let mut resolver = live_resolver(self, &set, &cache)?;
+        if options.otzaria_compat {
+            resolver = resolver.with_compat(Some(set_view(self, &set)));
+            if let Some(need_rows) = resolver
+                .plan(options.books.as_deref(), flag.as_deref())
+                .map_err(map_err)?
+            {
+                return Ok(crate::nearest::NearestResult {
+                    need_rows,
+                    generation: set.generation(),
+                    ..Default::default()
+                });
+            }
+        }
+        match crate::nearest::run(&set, &resolver, &points, options, flag.as_deref())
+            .map_err(map_err)?
+        {
+            Ok(r) => {
+                cache.lock().unwrap_or_else(|e| e.into_inner()).search_done();
+                Ok(r)
+            }
+            Err(need_rows) => Ok(crate::nearest::NearestResult {
+                need_rows,
+                generation: set.generation(),
+                ..Default::default()
+            }),
+        }
     }
 }
 
@@ -521,6 +572,10 @@ impl SemanticSide for ResolverSide {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+
+    fn forget_scans(&mut self) {
+        self.scans.clear();
     }
 }
 
@@ -892,6 +947,141 @@ mod tests {
             seforim_vectors::chunker::book_lines(&rows, &[])[0].text,
             seforim_vectors::chunker::book_lines(&rows[..1], &[])[0].text
         );
+    }
+
+
+    /// A nearest search, the rows given from [`rows`] when the resolver asks.
+    fn nearest(
+        index: &LineIndex,
+        points: &[Vec<f32>],
+        opts: &crate::nearest::NearestOptions,
+    ) -> crate::nearest::NearestResult {
+        loop {
+            let r = index.semantic_nearest(points, opts, None).unwrap();
+            if r.need_rows.is_empty() {
+                return r;
+            }
+            index
+                .add_semantic_rows(host_rows(&r.need_rows, &rows()))
+                .unwrap();
+        }
+    }
+
+    fn mix(parts: &[(usize, f32)]) -> Vec<f32> {
+        let mut v = vec![0.0f32; 8];
+        for &(a, x) in parts {
+            v[a] = x;
+        }
+        v
+    }
+
+    /// Otzaria's `semantic_nearest` (otzaria_search_engine 7.6.1): its limits, pools,
+    /// rescoring, exclusions, min score and window penalty.
+    #[test]
+    fn semantic_nearest_is_otzarias() {
+        use crate::nearest::{LineSpan, NearestOptions, NearestPool};
+        let tmp = tempfile::tempdir().unwrap();
+        let bare =
+            crate::semantic::create_sample(&tmp.path().join("bare"), IndexOptions::default()).unwrap();
+        assert!(bare
+            .semantic_nearest(&[axis(1)], &NearestOptions::default(), None)
+            .is_err());
+        let index = index_with_vectors(tmp.path());
+        let top1 = NearestOptions {
+            top_k: 1,
+            ..Default::default()
+        };
+        // Otzaria's input checks
+        for (points, opts) in [
+            (vec![], top1.clone()),
+            (vec![axis(1); 65], top1.clone()),
+            (vec![axis(1)], NearestOptions { top_k: 0, ..Default::default() }),
+            (vec![axis(1)], NearestOptions { top_k: 2_001, ..Default::default() }),
+            (vec![axis(1)], NearestOptions { max_candidates: 0, ..Default::default() }),
+            (vec![axis(1)], NearestOptions { max_candidates: 5_001, ..Default::default() }),
+            (vec![axis(1)], NearestOptions { books: Some(vec![]), ..Default::default() }),
+            (vec![vec![1.0; 7]], top1.clone()),
+            (vec![vec![0.0; 8]], top1.clone()),
+            (vec![mix(&[(1, f32::NAN)])], top1.clone()),
+        ] {
+            assert!(index.semantic_nearest(&points, &opts, None).is_err(), "{points:?} {opts:?}");
+        }
+        // per point: one list each, in the points' order; a vector not of unit length is scaled
+        let r = nearest(
+            &index,
+            &[mix(&[(3, 2.0)]), axis(1)],
+            &NearestOptions { pool: NearestPool::PerPoint, ..top1.clone() },
+        );
+        assert!(r.hits.is_empty() && !r.truncated);
+        let lists: Vec<Vec<(u64, u32)>> = r
+            .per_point
+            .iter()
+            .map(|l| l.iter().map(|h| (h.line_id, h.point)).collect())
+            .collect();
+        // line 1's vector also resolves to line 2 (the two short lines share one chunk
+        // key): one vector, several lines, as Otzaria's resolver returns them
+        assert_eq!(lists, vec![vec![(3, 0)], vec![(1, 1), (2, 1)]]);
+        assert_eq!(r.unresolved, 0);
+        assert!((r.per_point[0][0].score - 1.0).abs() < 1e-5);
+        // best: one pool, rescored; every point's score with rescore
+        let r = nearest(
+            &index,
+            &[axis(3), axis(1)],
+            &NearestOptions { rescore: true, ..top1.clone() },
+        );
+        let got: Vec<(u64, u32)> = r.hits.iter().map(|h| (h.line_id, h.point)).collect();
+        assert_eq!(got.len(), 3);
+        assert!(got.contains(&(3, 0)) && got.contains(&(1, 1)) && got.contains(&(2, 1)), "{got:?}");
+        for h in &r.hits {
+            let want = if h.line_id == 3 { [1.0, 0.0] } else { [0.0, 1.0] };
+            let scores: Vec<f32> = h.point_scores.iter().map(|s| s.unwrap()).collect();
+            assert!((scores[0] - want[0]).abs() < 1e-5 && (scores[1] - want[1]).abs() < 1e-5, "{h:?}");
+        }
+        // a point that missed a vector's top-k still scores it best: line 4, found by point
+        // 0 alone, is point 1's
+        let p0 = mix(&[(4, 0.6), (1, 0.55), (2, 0.58)]);
+        let p1 = mix(&[(3, 0.7), (4, 0.69)]);
+        let r = nearest(&index, &[p0.clone(), p1.clone()], &top1);
+        let line4 = r.hits.iter().find(|h| h.line_id == 4).expect("line 4");
+        let unit = |v: &[f32]| v[4] / v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        assert_eq!(line4.point, 1);
+        assert!((line4.score - unit(&p1)).abs() < 1e-4, "{line4:?}");
+        assert!(line4.point_scores.is_empty());
+        // without rescoring across points (one point): its own score
+        let r = nearest(&index, &[p0.clone()], &top1);
+        assert!((r.hits[0].score - unit(&p0)).abs() < 1e-4);
+        // the pool cut to max_candidates, best first
+        let r = nearest(
+            &index,
+            &[axis(3), mix(&[(1, 0.9), (2, 0.1)])],
+            &NearestOptions { max_candidates: 1, ..top1.clone() },
+        );
+        assert!(r.truncated);
+        assert_eq!(r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), vec![3]);
+        // excluded spans and min_score drop lines after resolution
+        let all = NearestOptions { top_k: 5, ..Default::default() };
+        let q = mix(&[(3, 0.8), (4, 0.6)]);
+        let r = nearest(&index, &[q.clone()], &all);
+        assert_eq!(r.hits.iter().map(|h| h.line_id).take(2).collect::<Vec<_>>(), vec![3, 4]);
+        let r = nearest(
+            &index,
+            &[q.clone()],
+            &NearestOptions {
+                exclude: vec![LineSpan { book_id: 20, from_line: 3, to_line: 3 }],
+                min_score: Some(0.5),
+                ..all.clone()
+            },
+        );
+        assert_eq!(r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), vec![4]);
+        // the book filter
+        let r = nearest(&index, &[q], &NearestOptions { books: Some(vec![10]), ..all.clone() });
+        assert!(r.hits.iter().all(|h| h.book_id == 10) && !r.hits.is_empty());
+        // a line's second window: the window penalty, in its score and point_scores
+        let r = nearest(&index, &[axis(5)], &NearestOptions { rescore: true, ..top1.clone() });
+        assert_eq!((r.hits[0].line_id, r.hits[0].matched_window), (4, 1));
+        assert!((r.hits[0].score - 0.96).abs() < 1e-5);
+        assert!((r.hits[0].point_scores[0].unwrap() - 0.96).abs() < 1e-5);
+        assert_eq!(r.unresolved, 0);
     }
 
     #[test]
@@ -1396,6 +1586,88 @@ mod tests {
     /// The retrieval modes (Otzaria's coordinator `fuse`): semantic only
     /// discards the lexical candidates (counted once), lexical only runs no
     /// scan; a failed semantic side degrades hybrid to lexical only.
+    /// Otzaria's `lexical_count: false` (`search_semantic_with_lexical_count`): a
+    /// semantic-only search skips its lexical count (with and without a vector set);
+    /// other modes count regardless.
+    #[test]
+    fn hybrid_lexical_count_skipped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let index = index_with_vectors(tmp.path());
+        let skip = |retrieval| HybridOptions {
+            retrieval,
+            lexical_count: false,
+            ..Default::default()
+        };
+        let p = page(
+            &mut index.hybrid("alpha", &axis(3), skip(RetrievalMode::SemanticOnly)).unwrap(),
+            0,
+            10,
+            &[],
+        );
+        assert_eq!(p.hits[0].line_id, 3);
+        assert_eq!((p.meta.lexical_total, p.meta.lexical_count_skipped), (0, true));
+        let p = page(
+            &mut index.hybrid("alpha", &axis(3), opts(RetrievalMode::SemanticOnly)).unwrap(),
+            0,
+            10,
+            &[],
+        );
+        assert_eq!((p.meta.lexical_total, p.meta.lexical_count_skipped), (2, false));
+        let p = page(
+            &mut index.hybrid("alpha", &axis(3), skip(RetrievalMode::Hybrid)).unwrap(),
+            0,
+            10,
+            &[],
+        );
+        assert_eq!((p.meta.lexical_total, p.meta.lexical_count_skipped), (2, false));
+        // the fallback (no set): count 0, skipped
+        let bare =
+            crate::semantic::create_sample(&tmp.path().join("bare"), IndexOptions::default()).unwrap();
+        let p = page(
+            &mut bare.hybrid("alpha", &[], skip(RetrievalMode::SemanticOnly)).unwrap(),
+            0,
+            10,
+            &[],
+        );
+        assert!(p.hits.is_empty() && p.exhausted);
+        assert_eq!((p.meta.lexical_total, p.meta.lexical_count_skipped), (0, true));
+    }
+
+    /// Otzaria's changed votes on a session: shown results keep their places, the
+    /// rest are ranked again for the moved query.
+    #[test]
+    fn hybrid_set_vector_reranks_unshown() {
+        let tmp = tempfile::tempdir().unwrap();
+        let index = index_with_vectors(tmp.path());
+        let mut s = index
+            .hybrid("zzz", &axis(3), opts(RetrievalMode::SemanticOnly))
+            .unwrap();
+        let first = page(&mut s, 0, 1, &[]);
+        assert_eq!(first.hits[0].line_id, 3);
+        // same vector: nothing changes
+        s.set_vector(&axis(3)).unwrap();
+        // moved toward line 1 (Otzaria's Rocchio): line 3 stays first, line 1 leads the rest
+        let moved = fusion::moved_query(&axis(3), &[&axis(1)], &[]).unwrap();
+        s.set_vector(&moved).unwrap();
+        let p = page(&mut s, 0, 10, &[]);
+        let ids: Vec<u64> = p.hits.iter().map(|h| h.line_id).collect();
+        assert_eq!(ids[0], 3, "{ids:?}");
+        assert!(matches!(ids[1], 1 | 2), "{ids:?}");
+        // shown results stay where they were: a page asked again is the same page
+        let shown = page(&mut s, 1, 1, &[]);
+        assert_eq!(shown.hits[0].line_id, ids[1]);
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), ids.len(), "each line once: {ids:?}");
+        // a session without a page yet just takes the vector
+        let mut fresh = index
+            .hybrid("zzz", &axis(3), opts(RetrievalMode::SemanticOnly))
+            .unwrap();
+        fresh.set_vector(&axis(1)).unwrap();
+        assert!(matches!(page(&mut fresh, 0, 1, &[]).hits[0].line_id, 1 | 2));
+    }
+
     #[test]
     fn hybrid_retrieval_modes() {
         let tmp = tempfile::tempdir().unwrap();

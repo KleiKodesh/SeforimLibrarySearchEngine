@@ -326,7 +326,14 @@ final class HybridOptions {
       this.fuzzyMaxDistance = 1,
       this.matchNikud = false,
       this.matchTeamim = false,
-      this.otzariaCompat = false});
+      this.otzariaCompat = false,
+      this.lexicalCount = true});
+
+  /// Otzaria's `lexicalCount` (`searchSemanticWithLexicalCount`): false lets a
+  /// semantic-only search skip its corpus-wide lexical count
+  /// ([HybridMeta.lexicalCountSkipped], [HybridMeta.lexicalTotal] 0). Other
+  /// modes count regardless.
+  final bool lexicalCount;
 
   /// Otzaria's retrieval mode: semantic only discards the lexical candidates
   /// (counted once), lexical only runs no vector scan.
@@ -385,6 +392,7 @@ final class HybridOptions {
         'match_nikud': matchNikud,
         'match_teamim': matchTeamim,
         'otzaria_compat': otzariaCompat,
+        'lexical_count': lexicalCount,
       };
 }
 
@@ -402,7 +410,12 @@ final class HybridMeta {
       this.fallbackKind,
       this.candidateWindowTruncated,
       this.staleDropped,
-      [this.unverified = 0]);
+      [this.unverified = 0,
+      this.lexicalCountSkipped = false]);
+
+  /// Otzaria's `lexicalCountSkipped`: a semantic-only search asked without
+  /// [HybridOptions.lexicalCount] has not counted its lexical side.
+  final bool lexicalCountSkipped;
 
   /// Lines the lexical query matches.
   final int lexicalTotal;
@@ -446,7 +459,8 @@ final class HybridMeta {
       j['fallback_kind'] as String?,
       j['candidate_window_truncated'] as bool,
       j['stale_dropped'] as int,
-      j['unverified'] as int? ?? 0);
+      j['unverified'] as int? ?? 0,
+      j['lexical_count_skipped'] as bool? ?? false);
 }
 
 /// One fused window ([HybridSession.window]): every result of the window in
@@ -574,6 +588,21 @@ final class HybridSession {
       }
       if (n.hybridAddTexts(_h, idp, ids.length, content, total, offsets) != 0) throw n.error();
     });
+  }
+
+  /// Otzaria's changed votes on this session: it searches on with [vector]
+  /// (the query moved by the votes, [movedQuery]; empty = a failed semantic
+  /// side). Results already served by a page keep their places; the rest are
+  /// ranked again by the next page. The same vector changes nothing.
+  void setVector(Float32List vector) {
+    final n = SeforimNative.instance;
+    if (_h == nullptr) throw StateError('HybridSession is closed');
+    final rc = using((al) {
+      final v = al<Float>(vector.isEmpty ? 1 : vector.length);
+      v.asTypedList(vector.length).setAll(0, vector);
+      return n.hybridSetVector(_h, v, vector.length);
+    });
+    if (rc != 0) throw n.error();
   }
 
   void close() {

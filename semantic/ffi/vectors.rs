@@ -490,6 +490,102 @@ pub unsafe extern "C" fn se_hybrid_add_rows(
     })
 }
 
+/// Otzaria's changed votes on a hybrid session: it searches on with `vector`
+/// (`dims` floats, the query moved by the votes, `se_semantic_moved_query`; 0 dims = a
+/// failed semantic side). Results already served by a page keep their places;
+/// the rest are ranked again by the next page. The same vector: no change. 0, or -1.
+///
+/// # Safety
+/// `session` from `se_hybrid_open`; `vector` valid for `dims` floats.
+#[no_mangle]
+pub unsafe extern "C" fn se_hybrid_set_vector(session: *mut HybridSession, vector: *const f32, dims: usize) -> i32 {
+    guard(-1, || {
+        let session = session.as_mut().ok_or("null session")?;
+        let vector = slice_arg(vector, dims, "vector")?;
+        session.set_vector(vector).map_err(err)?;
+        Ok(0)
+    })
+}
+
+/// Otzaria's votes (Rocchio, `moved_query`): `query` (`dims` floats) plus 1.0 times the
+/// mean of the `relevant_count` relevant vectors, minus 0.3 times the mean of the
+/// `irrelevant_count` irrelevant ones (each `dims` floats, back to back: the voted
+/// lines' passage embeddings), every vector at unit length, the sum at unit length,
+/// written to `out` (`dims` floats). 1 written, 0 none (no votes, or the sum vanishes),
+/// -1 on error.
+///
+/// # Safety
+/// `query` and `out` valid for `dims` floats; `relevant` for `relevant_count * dims`,
+/// `irrelevant` for `irrelevant_count * dims` (null with a count of 0).
+#[no_mangle]
+pub unsafe extern "C" fn se_semantic_moved_query(
+    query: *const f32,
+    dims: usize,
+    relevant: *const f32,
+    relevant_count: usize,
+    irrelevant: *const f32,
+    irrelevant_count: usize,
+    out: *mut f32,
+) -> i32 {
+    guard(-1, || {
+        if dims == 0 || out.is_null() {
+            return Err("a query of 0 dims, or no output".into());
+        }
+        let query = slice_arg(query, dims, "query")?;
+        let rel = slice_arg(relevant, relevant_count.checked_mul(dims).ok_or("too many votes")?, "relevant")?;
+        let irr = slice_arg(irrelevant, irrelevant_count.checked_mul(dims).ok_or("too many votes")?, "irrelevant")?;
+        let rel: Vec<&[f32]> = rel.chunks_exact(dims).collect();
+        let irr: Vec<&[f32]> = irr.chunks_exact(dims).collect();
+        match seforim_vectors::fusion::moved_query(query, &rel, &irr) {
+            Some(moved) => {
+                std::slice::from_raw_parts_mut(out, dims).copy_from_slice(&moved);
+                Ok(1)
+            }
+            None => Ok(0),
+        }
+    })
+}
+
+/// Otzaria's `semanticNearest` over the open vector set: the lines nearest to `count`
+/// points (`points`: `count * dims` floats back to back, each a vector of the set's
+/// width, scaled to unit length here; the host embeds a text point with its query
+/// model first). `options_json` (may be empty): `{"top_k":1..2000 (10),
+/// "books":[..]|null (an empty list is refused),"exclude":[{"book_id","from_line",
+/// "to_line"}] (host line ids, inclusive),"min_score":x|null,"pool":"best"|"per_point",
+/// "max_candidates":1..5000 (1000; best only),"rescore":bool (best only),"threads":0,
+/// "window_penalty":0.04,"alias_penalty":0.04,"otzaria_compat":false}`. Returns JSON
+/// `{"hits":[{"line_id","book_id","score","point","matched_window","point_scores":[x|null]
+/// (with rescore)}],"per_point":[[..hits..]],"generation":N,"unresolved":N,
+/// "truncated":bool}` or `{"need_rows":[line ids],..}` (give them with
+/// `se_vectors_add_rows` and ask again). Null on error (no set open, Otzaria's input
+/// limits). `token` null or live.
+///
+/// # Safety
+/// `index` live; `points` valid for `count * dims` floats; `options_json` valid for
+/// `options_len`; `token` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn se_semantic_nearest(
+    index: *const LineIndex,
+    points: *const f32,
+    count: usize,
+    dims: usize,
+    options_json: *const u8,
+    options_len: usize,
+    token: *const CancelToken,
+) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        let index = index.as_ref().ok_or("null index")?;
+        if dims == 0 {
+            return Err("points of 0 dims".into());
+        }
+        let flat = slice_arg(points, count.checked_mul(dims).ok_or("too many points")?, "points")?;
+        let points: Vec<Vec<f32>> = flat.chunks_exact(dims).map(<[f32]>::to_vec).collect();
+        let options: NearestOptions = in_value_or_default(options_json, options_len)?;
+        let result = index.semantic_nearest(&points, &options, token.as_ref()).map_err(err)?;
+        Ok(out_value(&result)?)
+    })
+}
+
 /// Frees a hybrid session (null is a no-op).
 ///
 /// # Safety

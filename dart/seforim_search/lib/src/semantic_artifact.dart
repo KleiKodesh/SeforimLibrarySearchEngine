@@ -11,8 +11,10 @@ import 'semantic.dart';
 /// `openSemanticArtifact`): [vectors] is the index's open set, [model] embeds
 /// its queries and passages. [close] releases both.
 final class SemanticArtifact {
-  SemanticArtifact._(this._index, this.vectors, this.model);
-  final SeforimIndex _index;
+  SemanticArtifact._(this.index, this.vectors, this.model);
+
+  /// The index the vector set is open on.
+  final SeforimIndex index;
 
   /// The open vector set.
   final VectorSetInfo vectors;
@@ -23,7 +25,7 @@ final class SemanticArtifact {
   /// Forgets the vector set and closes the model.
   void close() {
     model.close();
-    _index.closeVectors();
+    index.closeVectors();
   }
 }
 

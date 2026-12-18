@@ -166,6 +166,12 @@ impl ScannedLines {
         &self.hits
     }
 
+    /// The same scan's filter and counts over other vectors (`hits`, e.g. a
+    /// pool of several scans), to resolve them as this scan resolves its own.
+    pub fn with_hits(&self, hits: Vec<scan::VectorHit>) -> ScannedLines {
+        ScannedLines { hits, books: self.books.clone(), result: self.result.clone() }
+    }
+
     /// The lines (cut to `options.k` when `cut`), or the rows to fetch first.
     pub fn resolve(&self, resolver: &dyn CandidateResolver, options: &LineSearch, cut: bool, cancel: Option<&AtomicBool>) -> Result<Resolved> {
         let mut result = self.result.clone();
@@ -244,6 +250,10 @@ pub struct LineHit {
     /// indexed from (Otzaria's `TextStatus::Stale`); always false otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stale: bool,
+    /// The index of the scanned vector ([`ScannedLines::hits`]) that resolved
+    /// the line (not serialized).
+    #[serde(skip)]
+    pub hit: u32,
 }
 
 /// A line search's hits and counts.
@@ -528,6 +538,28 @@ impl SegmentSet {
             .collect();
         let set = ScanSet { segments: &views, reverse_links: &self.reverse };
         scan::scan(&set, &prepared, request, also, penalties, cancel)
+    }
+
+    /// Each of `slots` scored for each of `queries` (unit vectors of the set's
+    /// width) as the scan scores it, before any occurrence penalty: one row
+    /// per query, None where the slot is gone or holds other text (Otzaria's
+    /// `score_selected_slots_many`).
+    pub fn score_slots(&self, queries: &[&[f32]], slots: &[scan::SlotRef], cancel: Option<&AtomicBool>) -> Result<Vec<Vec<Option<f32>>>> {
+        let views: Vec<ScanSegment<'_>> = self
+            .segments
+            .iter()
+            .zip(&self.deleted)
+            .zip(&self.links)
+            .map(|((segment, deleted), links)| ScanSegment { segment, deleted, links })
+            .collect();
+        let set = ScanSet { segments: &views, reverse_links: &self.reverse };
+        queries
+            .iter()
+            .map(|query| {
+                let prepared = PreparedQuery::new(query, self.segments[0].codec(), self.dims())?;
+                scan::score_slots(&set, &prepared, slots, cancel)
+            })
+            .collect()
     }
 
     /// Semantic search by line: the scan's top `k` vectors (admitted books only,

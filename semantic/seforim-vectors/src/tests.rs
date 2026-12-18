@@ -197,7 +197,7 @@ impl set::CandidateResolver for HintMap {
         let mut at: std::collections::HashMap<u64, usize> = Default::default();
         let mut lines: Vec<set::LineHit> = Vec::new();
         let mut unresolved = 0;
-        for hit in hits {
+        for (index, hit) in hits.iter().enumerate() {
             for r in &hit.records {
                 if books.is_some_and(|n| !n.contains(&r.book)) {
                     continue;
@@ -216,7 +216,7 @@ impl set::CandidateResolver for HintMap {
                     _ => hit.window_penalty,
                 };
                 let score = hit.score + hit.applied_penalty - penalty;
-                let line = set::LineHit { line_id, book_id: *book_id, score, chunk: oxv::chunk_of_window(r.window), stale: false };
+                let line = set::LineHit { line_id, book_id: *book_id, score, chunk: oxv::chunk_of_window(r.window), stale: false, hit: index as u32 };
                 match at.get(&line_id) {
                     Some(&i) if lines[i].score >= score => {}
                     Some(&i) => lines[i] = line,

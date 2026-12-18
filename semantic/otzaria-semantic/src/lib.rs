@@ -11,6 +11,8 @@ pub(crate) use seforim_engine as engine;
 pub mod chunk_columns;
 /// Otzaria's hybrid session (fusion, retrieval modes, lexical fallback).
 pub mod hybrid;
+/// Otzaria's `semantic_nearest`: the lines nearest to one or more points.
+pub mod nearest;
 /// Semantic search over Otzaria's vector set.
 pub mod semantic;
 pub(crate) mod semantic_moves;

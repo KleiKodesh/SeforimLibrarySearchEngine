@@ -140,6 +140,10 @@ pub struct HybridOptions {
     /// search down and solves staleness that belongs to the update logic, not
     /// the search engine.
     pub otzaria_compat: bool,
+    /// Otzaria's `lexical_count` (`search_semantic_with_lexical_count`, default true):
+    /// false lets a semantic-only search skip its corpus-wide lexical count; the meta then
+    /// has `lexical_count_skipped` and `lexical_total` 0. Other modes count regardless.
+    pub lexical_count: bool,
 }
 
 impl Default for HybridOptions {
@@ -155,6 +159,7 @@ impl Default for HybridOptions {
             match_nikud: false,
             match_teamim: false,
             otzaria_compat: false,
+            lexical_count: true,
         }
     }
 }
@@ -193,6 +198,10 @@ pub struct HybridMeta {
     /// no longer holds the text the vector was embedded from.
     #[serde(default)]
     pub unverified: u32,
+    /// Otzaria's `lexical_count_skipped`: a semantic-only search asked without
+    /// [`HybridOptions::lexical_count`] has not counted its lexical side.
+    #[serde(default)]
+    pub lexical_count_skipped: bool,
 }
 
 /// One page of a hybrid session.
@@ -279,6 +288,8 @@ pub trait SemanticSide: Send {
     ) -> std::result::Result<std::result::Result<LineResult, Vec<u64>>, seforim_vectors::Error>;
     /// `self` as `Any`, for the caller to reach its own type.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
+    /// The query vector changed: scans kept for an earlier vector are let go.
+    fn forget_scans(&mut self) {}
 }
 
 /// Otzaria's hybrid search session (`search_semantic` with a session and
@@ -326,6 +337,13 @@ pub struct HybridSession {
     lexical_counted: bool,
     /// The fallback's ranked lexical lines (no vector set), once computed.
     fallback: Option<(Vec<Candidate>, u64, bool)>,
+    /// Results served by a page so far (Otzaria's `shown`): they keep their places.
+    shown: usize,
+    /// Lines dropped as stale, never shown (kept out of a re-ranking).
+    dropped: std::collections::HashSet<u64>,
+    /// The query vector changed ([`HybridSession::set_vector`]): the next page fuses the
+    /// current window again before it grows.
+    revote: bool,
 }
 
 /// Otzaria's `smart_query::alternative` (the app's `holyNameForPlaceholderWord`):
@@ -523,6 +541,9 @@ pub fn hybrid_session(
         capped_request: None,
         lexical_counted: false,
         fallback: None,
+        shown: 0,
+        dropped: Default::default(),
+        revote: false,
     })
 }
 
@@ -620,6 +641,36 @@ impl HybridSession {
         self.texts.extend(texts);
     }
 
+    /// Otzaria's changed votes (`search_semantic` with other `votes` on the same session):
+    /// the session searches on with `vector` (the query moved by the votes,
+    /// [`fusion::moved_query`]; normalized here; empty = the semantic side fails, as at
+    /// open). The results pages showed keep their places; the ones not shown yet are
+    /// ranked again: the next page fuses the current window anew, then grows it as needed.
+    /// The same vector as before changes nothing.
+    pub fn set_vector(&mut self, vector: &[f32]) -> Result<()> {
+        let vector = if vector.is_empty() {
+            Vec::new()
+        } else {
+            seforim_vectors::normalized(vector).map_err(map_err)?
+        };
+        if vector == self.vector {
+            return Ok(());
+        }
+        self.vector = vector;
+        // the semantic side's kept scans were of the old vector
+        if let Some(side) = self.semantic.as_mut() {
+            side.forget_scans();
+        }
+        if self.semantic.is_some() && self.window > 0 {
+            self.entries.truncate(self.shown);
+            self.held = self.entries.iter().map(|f| f.line_id).collect();
+            self.held.extend(self.dropped.iter().copied());
+            self.exhausted = false;
+            self.revote = true;
+        }
+        Ok(())
+    }
+
     /// The semantic side the session was opened with (for the host rows it
     /// asked for, [`HybridStep::NeedRows`]: the caller downcasts it to its own
     /// type, [`SemanticSide::as_any_mut`]).
@@ -650,14 +701,21 @@ impl HybridSession {
             return self.fallback_page(offset, limit, cancel);
         }
         let wanted = offset as usize + limit as usize + 1;
-        while self.entries.len() < wanted && !self.exhausted {
+        while self.revote || (self.entries.len() < wanted && !self.exhausted) {
             if cancel.is_some_and(|c| c.is_cancelled()) {
                 return Err(Error::Cancelled);
             }
-            let requested = (u64::from(offset) + u64::from(limit))
-                .saturating_mul(2)
-                .saturating_add(1)
-                .max(u64::from(self.window).saturating_mul(2));
+            // after a vote, the fused depth first (Otzaria's `revote`); wider only when the
+            // new ranking cannot fill the page there
+            let requested = if self.revote {
+                u64::from(self.window)
+            } else {
+                (u64::from(offset) + u64::from(limit))
+                    .saturating_mul(2)
+                    .saturating_add(1)
+                    .max(u64::from(self.window).saturating_mul(2))
+            };
+            self.revote = false;
             let window = requested.min(u64::from(MAX_HYBRID_WINDOW)) as u32;
             let raw = match self.expand(window, cancel)? {
                 Ok(raw) => raw,
@@ -674,6 +732,7 @@ impl HybridSession {
                 // stale: held, so it is counted once, never shown
                 if raw.stale.contains(&f.line_id) {
                     self.meta.stale_dropped = self.meta.stale_dropped.saturating_add(1);
+                    self.dropped.insert(f.line_id);
                     continue;
                 }
                 self.entries.push(f);
@@ -683,6 +742,9 @@ impl HybridSession {
         }
         let start = (offset as usize).min(self.entries.len());
         let end = (start + limit as usize).min(self.entries.len());
+        if start < end {
+            self.shown = self.shown.max(end);
+        }
         Ok(HybridStep::Page(HybridPage {
             hits: self.entries[start..end].to_vec(),
             more: self.entries.len() > end,
@@ -711,6 +773,19 @@ impl HybridSession {
         let asked = window;
         let capped = window > MAX_HYBRID_WINDOW;
         let window = window.min(MAX_HYBRID_WINDOW);
+        if self.semantic.is_none() && self.skipped_count() {
+            return Ok(HybridWindowStep::Window(HybridWindow {
+                hits: Vec::new(),
+                window,
+                lexical_done: true,
+                semantic_done: true,
+                fused_count: 0,
+                meta: HybridMeta {
+                    lexical_count_skipped: true,
+                    ..self.fallback_meta(0, false)
+                },
+            }));
+        }
         if self.semantic.is_none() {
             let (all, total, truncated) = match self.fallback_ranked(cancel)? {
                 Ok(r) => r,
@@ -777,6 +852,8 @@ impl HybridSession {
             fallback_kind: self.failure.as_ref().map(|_| "query_failed"),
             candidate_window_truncated: self.capped_request.is_some(),
             counts_are_exact: false,
+            lexical_count_skipped: self.options.retrieval == RetrievalMode::SemanticOnly
+                && !self.lexical_counted,
             ..self.meta.clone()
         }
     }
@@ -985,7 +1062,14 @@ impl HybridSession {
             candidate_window_truncated: false,
             stale_dropped: 0,
             unverified: 0,
+            lexical_count_skipped: false,
         }
+    }
+
+    /// The fallback of a semantic-only search asked without a lexical count: nothing
+    /// counted (Otzaria's count 0, `lexical_count_skipped`).
+    fn skipped_count(&self) -> bool {
+        self.options.retrieval == RetrievalMode::SemanticOnly && !self.options.lexical_count
     }
 
     /// otzaria_search_engine `semantic_lexical_fallback_response`: no vector
@@ -998,6 +1082,18 @@ impl HybridSession {
         limit: u32,
         cancel: Option<&CancelToken>,
     ) -> Result<HybridStep> {
+        if self.skipped_count() {
+            return Ok(HybridStep::Page(HybridPage {
+                hits: Vec::new(),
+                more: false,
+                window: 0,
+                exhausted: true,
+                meta: HybridMeta {
+                    lexical_count_skipped: true,
+                    ..self.fallback_meta(0, false)
+                },
+            }));
+        }
         let (all, total, truncated) = match self.fallback_ranked(cancel)? {
             Ok(r) => r,
             Err(need) => return Ok(HybridStep::NeedTexts(need)),
@@ -1043,7 +1139,7 @@ impl HybridSession {
         let books = books.as_deref();
         // the lexical phase: semantic only discards the candidates and counts once a session
         let (candidates, lexical) = if requested == RetrievalMode::SemanticOnly {
-            if self.lexical_counted {
+            if self.lexical_counted || !self.options.lexical_count {
                 (Vec::new(), None)
             } else {
                 match self.lexical_window(1)? {

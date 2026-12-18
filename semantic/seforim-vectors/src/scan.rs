@@ -748,3 +748,62 @@ fn finish_records(records: &mut Vec<RecordRef>, books: Option<&BookSet>, penalti
     ranked.sort_by_key(|(rank, _)| *rank);
     records.extend(ranked.into_iter().take(MAX_RECORDS_PER_HIT).map(|(_, r)| r));
 }
+
+/// Each slot of `slots` scored for `query` as the scan scores it, before any
+/// occurrence penalty (Otzaria's `score_slots` / `score_selected_slots_many`,
+/// which `semantic_nearest` rescores its pool with); None for a slot that is
+/// out of range, deleted, or no longer holds its key's text.
+pub(crate) fn score_slots(set: &ScanSet<'_>, query: &PreparedQuery, slots: &[SlotRef], cancel: Option<&AtomicBool>) -> Result<Vec<Option<f32>>> {
+    checkpoint(cancel)?;
+    match query {
+        PreparedQuery::Int8 { q16, inv_scale } => score_with(set, &Int8 { q16, inv_scale: *inv_scale, kernel: select().0 }, slots, cancel),
+        PreparedQuery::Int8PerVector { q16, inv_scale } => {
+            score_with(set, &Int8PerVector { q16, inv_scale: *inv_scale, kernel: select().0 }, slots, cancel)
+        }
+        PreparedQuery::Rotated { head, inv_head, tail_lo, tail_hi, inv_tail, constant, .. } => score_with(
+            set,
+            &Rotated {
+                head,
+                inv_head: *inv_head,
+                tail_lo,
+                tail_hi,
+                inv_tail: *inv_tail,
+                constant: *constant,
+                dot: select().0,
+                nibbles: select_nibbles().0,
+            },
+            slots,
+            cancel,
+        ),
+        PreparedQuery::Float { q } => score_with(set, &Float { q }, slots, cancel),
+    }
+}
+
+fn score_with(set: &ScanSet<'_>, scorer: &impl Scorer, slots: &[SlotRef], cancel: Option<&AtomicBool>) -> Result<Vec<Option<f32>>> {
+    let mut out = Vec::with_capacity(slots.len());
+    for (visited, wanted) in slots.iter().enumerate() {
+        if visited % SCAN_CHECK_INTERVAL == 0 {
+            checkpoint(cancel)?;
+        }
+        let Some(segment) = set.segments.get(wanted.seg as usize) else {
+            out.push(None);
+            continue;
+        };
+        if wanted.slot >= segment.segment.slot_count()
+            || segment.is_deleted(wanted.slot)
+            || !crate::chunker::ChunkKey(segment.segment.key(wanted.slot)).same_text(crate::chunker::ChunkKey(wanted.key))
+        {
+            out.push(None);
+            continue;
+        }
+        let width = segment.segment.codec().bytes_per_vector(segment.segment.dims());
+        let start = wanted.slot as usize * width;
+        let vector = &segment.segment.vector_bytes()[start..start + width];
+        let scale = segment
+            .segment
+            .vector_scale_bytes()
+            .map_or(1.0, |s| f32::from_le_bytes(s[wanted.slot as usize * 4..wanted.slot as usize * 4 + 4].try_into().unwrap()));
+        out.push(Some(scorer.score(scorer.rank(vector, scale))));
+    }
+    Ok(out)
+}

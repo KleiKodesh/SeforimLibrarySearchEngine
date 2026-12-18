@@ -11,7 +11,8 @@ OTZARIA-DROP-IN.md).
   publishes something outside it.
 
 - `otzaria-semantic/`: semantic search over the engine's line index (chunk-recipe columns, the lazy resolver,
-  semantic-only search, Otzaria's hybrid session, passage highlights).
+  semantic-only search, Otzaria's hybrid session with its votes and `lexical_count`, Otzaria's `semanticNearest`
+  (`nearest.rs`), passage highlights).
 - `semantic-query/`: the query model (Otzaria's model.json recipes, Pardes's pardes-model.json incl. joint
   models): tokenizer + ONNX Runtime (loaded from the host's library) -> query vector. C ABI `se_query_*`
   (ABI 59: queries, Otzaria's passage role, batches, query token counts; `se_semantic_artifact_check`, Otzaria's open-time identity check), C# `QueryModel` (queries), Dart `QueryModel` (all) and `openSemanticArtifact(vectorsDir, modelPath, modelIdentityJson, onnxRuntimePath:)` (vector set + model in one call, Otzaria's signature and identity check: every model.json identity field equal to the set's, the graph's `otzaria-onnx-package-v1` checksum among `query_packages` (`seforim-vectors` `model_package`), tokenizer and dims). Sessions as Otzaria's: `session.x64quantprecision` = 1 on x86-64 for Otzaria models (exact int8 products; without it AVX2 CPUs moved Meivin int8 vectors to cosine 0.987), KleidiAI off for text recipe 3. Parity: `semantic-query-parity.yml`, including Otzaria's own golden passage and query vectors (`semantic-query/tests/otzaria_golden.rs`, Meivin Round 2 int8).

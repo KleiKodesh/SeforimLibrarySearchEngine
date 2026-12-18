@@ -17,3 +17,8 @@ OTZARIA-DROP-IN.md).
   (ABI 59: queries, Otzaria's passage role, batches, query token counts; `se_semantic_artifact_check`, Otzaria's open-time identity check), C# `QueryModel` (queries), Dart `QueryModel` (all) and `openSemanticArtifact(vectorsDir, modelPath, modelIdentityJson, onnxRuntimePath:)` (vector set + model in one call, Otzaria's signature and identity check: every model.json identity field equal to the set's, the graph's `otzaria-onnx-package-v1` checksum among `query_packages` (`seforim-vectors` `model_package`), tokenizer and dims). Sessions as Otzaria's: `session.x64quantprecision` = 1 on x86-64 for Otzaria models (exact int8 products; without it AVX2 CPUs moved Meivin int8 vectors to cosine 0.987), KleidiAI off for text recipe 3. Parity: `semantic-query-parity.yml`, including Otzaria's own golden passage and query vectors (`semantic-query/tests/otzaria_golden.rs`, Meivin Round 2 int8).
 - `ffi/`: the semantic C ABI (`se_vectors_*`, `se_semantic_search`, `se_hybrid_*`, `se_oxv_*`, `se_knn_*`, `se_query_*`,
   passage marks, chunk keys), compiled into engine-ffi through `#[path]` modules: one native library.
+- Live end to end: [`semantic-live.yml`](../.github/workflows/semantic-live.yml) (weekly, on changes, dispatch) on
+  Windows x64, Linux x64, macOS arm64, all real downloads: Otzaria's library, the catalog's recommended model and
+  its newest vector release, installed and opened as Otzaria does (`openSemanticArtifact`), library lines must find
+  themselves in semantic / hybrid search (Dart demo `semantic-live`); Pardes's pack 8 through the C ABI against
+  KitveiHakodesh's reference hits (`engine-ffi/tests/live_pardes.rs`). Zayit ships no vectors of its own.

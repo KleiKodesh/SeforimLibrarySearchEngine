@@ -1,6 +1,7 @@
 """Small helpers for the query-model parity workflow (semantic-query-parity.yml).
 
   pardes_model.py fetch <url> <out dir>   streams Pardes's pack (.tar.zst) and keeps only pardes-model/
+  pardes_model.py fetch-all <url> <out dir>  streams the whole pack (pardes-model/ and pardes.vec.lucene/; semantic-live.yml)
   pardes_model.py ref <queries.txt> <token-ids.txt> <vectors.f32> <out.jsonl>
                                            Pardes's published reference as an embed dump (query, ids, vector)
 """
@@ -11,7 +12,7 @@ import tarfile
 import urllib.request
 
 
-def fetch(url, out):
+def fetch(url, out, everything=False):
     import zstandard  # pip install zstandard
 
     req = urllib.request.Request(url, headers={"User-Agent": "semantic-query-parity"})
@@ -21,12 +22,12 @@ def fetch(url, out):
         with tarfile.open(fileobj=stream, mode="r|") as tar:
             for m in tar:
                 name = m.name.lstrip("./")
-                if name.startswith("pardes-model/") or name == "pardes-model":
+                if everything or name.startswith("pardes-model/") or name == "pardes-model":
                     tar.extract(m, out, filter="data")
                     kept += 1
                 elif kept and not name.startswith("pardes-model"):
                     pass  # the vector index follows; keep reading only if the model may come later
-    print(f"{kept} entries of pardes-model extracted")
+    print(f"{kept} entries {'of the pack' if everything else 'of pardes-model'} extracted")
     if not kept:
         sys.exit("no pardes-model in the pack")
 
@@ -46,4 +47,4 @@ def ref(queries, ids_file, vectors_file, out):
 
 
 if __name__ == "__main__":
-    {"fetch": fetch, "ref": ref}[sys.argv[1]](*sys.argv[2:])
+    {"fetch": fetch, "fetch-all": lambda url, out: fetch(url, out, True), "ref": ref}[sys.argv[1]](*sys.argv[2:])

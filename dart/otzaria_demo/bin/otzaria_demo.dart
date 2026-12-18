@@ -9,6 +9,7 @@ import 'package:otzaria_demo/facets.dart';
 import 'package:otzaria_demo/grouping.dart';
 import 'package:otzaria_demo/snippet_texts.dart';
 import 'package:otzaria_demo/semantic_commands.dart';
+import 'package:otzaria_demo/semantic_live.dart';
 import 'package:seforim_search/seforim_search.dart' hide splitQueryWords;
 
 const _usage = '''
@@ -18,6 +19,11 @@ otzaria_demo semantic-search <index dir> --vectors <set dir | file.oxv> (--line 
                     [--query-file utf8.txt] (instead of --query: shells can mangle Hebrew arguments)
                     Otzaria's vector set opened read-only, hits resolved lazily by the index's chunk keys;
                     query embedded with Otzaria's Meivin model (default model dir: Otzaria's install)
+otzaria_demo semantic-live <index dir> --vectors <set dir> --graph <model.onnx> --identity <model.json> --ort <onnxruntime>
+                    [--queries utf8.txt] [--lines 40] [--segment release.oxv.zst --manifest its.manifest.json]
+                    (--segment: installs Otzaria's release into the set folder first, through the engine)
+                    live check (semantic-live.yml): Otzaria's openSemanticArtifact, library lines must find
+                    themselves (semantic, hybrid, hybrid semantic-only), every query gets hits; exit 1 on failure
 otzaria_demo search [--db path] [--index dir] [options] <query>
 otzaria_demo update [--db path] [--index dir] [--wait] [--watch]
                     per-book update by book.contentHash, then the background merge
@@ -62,7 +68,7 @@ Map<String, String?> _parse(List<String> args, List<String> rest) {
     'distance', 'fuzzy-distance', 'book', 'limit', 'offset', 'pages', 'context', 'native', 'zstd', 'spacing', 'match',
     'match-count', 'exclude', 'exclude-scope', 'exclude-options', 'dictionary', 'acronyms', 'group', 'group-scan',
     'order', 'scope', 'lexical', 'max-books', 'books', 'k', 'ort', 'model', 'query-file', 'vectors', 'line', //
-    'lines', 'query', 'threads', 'repeat', 'chunking-identity', 'report',
+    'lines', 'query', 'threads', 'repeat', 'chunking-identity', 'report', 'graph', 'identity', 'queries', 'segment', 'manifest',
   };
   for (var i = 0; i < args.length; i++) {
     final a = args[i];
@@ -133,6 +139,22 @@ Future<void> main(List<String> args) async {
             threads: _int(o, 'threads') ?? 0,
             hybrid: o.containsKey('hybrid'),
             repeat: _int(o, 'repeat') ?? 1);
+      case 'semantic-live'
+          when rest.length == 1 &&
+              o['vectors'] != null &&
+              o['graph'] != null &&
+              o['identity'] != null &&
+              o['ort'] != null:
+        final failed = semanticLiveCommand(db, rest[0],
+            vectorsDir: o['vectors']!,
+            modelGraph: o['graph']!,
+            identityJson: File(o['identity']!).readAsStringSync(),
+            ortLibrary: o['ort']!,
+            queriesFile: o['queries'],
+            segment: o['segment'],
+            manifestJson: o['manifest'] == null ? null : File(o['manifest']!).readAsStringSync(),
+            lines: _int(o, 'lines') ?? 40);
+        exitCode = failed == 0 ? 0 : 1;
       default:
         stdout.write(_usage);
         exit(64);

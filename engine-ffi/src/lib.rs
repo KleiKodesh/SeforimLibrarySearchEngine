@@ -57,6 +57,7 @@ mod knn;
 mod semantic_vectors;
 #[path = "../../semantic/ffi/query.rs"]
 mod semantic_query_ffi;
+pub use knn::*;
 pub use semantic_query_ffi::*;
 pub use semantic_vectors::*;
 pub use documents::*;

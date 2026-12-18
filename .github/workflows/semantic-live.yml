@@ -33,7 +33,9 @@ jobs:
         include:
           - { os: windows-latest, ort: runtimes/win-x64/native/onnxruntime.dll, lib: seforim_search_native.dll }
           - { os: ubuntu-latest, ort: runtimes/linux-x64/native/libonnxruntime.so, lib: libseforim_search_native.so }
-          - { os: macos-latest, ort: runtimes/osx-arm64/native/libonnxruntime.dylib, lib: libseforim_search_native.dylib }
+          # macOS runners (3 cores, 7 GB): the 3.3 GB set and 4 GB library do not stay in memory, each full scan
+          # reads from disk (run 50256113839: over 45 min for 40 lines + 64 queries): a smaller sample, every core.
+          - { os: macos-latest, ort: runtimes/osx-arm64/native/libonnxruntime.dylib, lib: libseforim_search_native.dylib, lines: 20, queries: 16, threads: 3 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     env:
@@ -122,10 +124,11 @@ jobs:
         timeout-minutes: 60
         run: |
           W="$RUNNER_TEMP/live"
+          head -n ${{ matrix.queries || 64 }} kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt > "$W/queries.txt"
           dart run dart/otzaria_demo/bin/otzaria_demo.dart semantic-live "$W/index" --db "$W/seforim.db" --native "target/release/${{ matrix.lib }}" \
             --vectors "$W/set" --segment "$W/set/incoming/base.oxv.zst" --manifest "$W/base.manifest.json" \
             --graph "$LIVE_GRAPH" --identity "$W/model/identity.json" --ort "$W/ort/$(basename ${{ matrix.ort }})" \
-            --queries kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt 2>&1 | sed 's/[^ -~]/?/g'
+            --queries "$W/queries.txt" --lines ${{ matrix.lines || 40 }} --threads ${{ matrix.threads || 0 }} 2>&1 | sed 's/[^ -~]/?/g'
           exit ${PIPESTATUS[0]}
 
   pardes:

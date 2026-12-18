@@ -22,7 +22,8 @@ int semanticLiveCommand(SeforimDb db, String indexDir,
     String? queriesFile,
     String? segment,
     String? manifestJson,
-    int lines = 40}) {
+    int lines = 40,
+    int threads = 0}) {
   var failures = 0;
   void fail(String what) {
     failures++;
@@ -58,7 +59,7 @@ int semanticLiveCommand(SeforimDb db, String indexDir,
         if (plain.length < 60 || plain.length > 250) continue;
         asked++;
         final q = artifact.model.embed(plain);
-        final r = index.semanticSearch(q, const SemanticOptions(k: 50), null, null, db.semanticRows);
+        final r = index.semanticSearch(q, SemanticOptions(k: 50, threads: threads), null, null, db.semanticRows);
         // The same words may stand in several books: a hit with the same text counts.
         final texts = db.lineTexts([for (final h in r.hits) h.lineId]);
         bool own(int lineId) => lineId == id || _plain(texts[lineId] ?? '') == plain;
@@ -66,7 +67,7 @@ int semanticLiveCommand(SeforimDb db, String indexDir,
         if (rank == 0) first++;
         if (rank >= 0 && rank < 10) top10++;
         for (final retrieval in [HybridRetrieval.hybrid, HybridRetrieval.semanticOnly]) {
-          final h = index.hybridSession(plain, q, HybridOptions(retrieval: retrieval));
+          final h = index.hybridSession(plain, q, HybridOptions(retrieval: retrieval, threads: threads));
           try {
             final page = h.page(0, 10, texts: (ids) => db.rawContents(ids), rows: db.semanticRows);
             final pageTexts = db.lineTexts([for (final f in page.hits) f.lineId]);
@@ -96,10 +97,10 @@ int semanticLiveCommand(SeforimDb db, String indexDir,
         for (final query in queries) {
           final t = Stopwatch()..start();
           final q = artifact.model.embed(query);
-          final r = index.semanticSearch(q, const SemanticOptions(k: 10), null, null, db.semanticRows);
+          final r = index.semanticSearch(q, SemanticOptions(k: 10, threads: threads), null, null, db.semanticRows);
           times.add(t.elapsedMilliseconds);
           if (r.hits.isEmpty) empty++;
-          final h = index.hybridSession(query, q, const HybridOptions());
+          final h = index.hybridSession(query, q, HybridOptions(threads: threads));
           try {
             final page = h.page(0, 10, texts: (ids) => db.rawContents(ids), rows: db.semanticRows);
             if (page.hits.isEmpty) {

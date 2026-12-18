@@ -20,7 +20,7 @@ otzaria_demo semantic-search <index dir> --vectors <set dir | file.oxv> (--line 
                     Otzaria's vector set opened read-only, hits resolved lazily by the index's chunk keys;
                     query embedded with Otzaria's Meivin model (default model dir: Otzaria's install)
 otzaria_demo semantic-live <index dir> --vectors <set dir> --graph <model.onnx> --identity <model.json> --ort <onnxruntime>
-                    [--queries utf8.txt] [--lines 40] [--segment release.oxv.zst --manifest its.manifest.json]
+                    [--queries utf8.txt] [--lines 40] [--threads N] [--segment release.oxv.zst --manifest its.manifest.json]
                     (--segment: installs Otzaria's release into the set folder first, through the engine)
                     live check (semantic-live.yml): Otzaria's openSemanticArtifact, library lines must find
                     themselves (semantic, hybrid, hybrid semantic-only), every query gets hits; exit 1 on failure
@@ -153,7 +153,8 @@ Future<void> main(List<String> args) async {
             queriesFile: o['queries'],
             segment: o['segment'],
             manifestJson: o['manifest'] == null ? null : File(o['manifest']!).readAsStringSync(),
-            lines: _int(o, 'lines') ?? 40);
+            lines: _int(o, 'lines') ?? 40,
+            threads: _int(o, 'threads') ?? 0);
         exitCode = failed == 0 ? 0 : 1;
       default:
         stdout.write(_usage);

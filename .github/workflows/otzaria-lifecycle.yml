@@ -2,7 +2,8 @@ name: otzaria-lifecycle
 # Dart's Otzaria-shaped semantic layer (package:seforim_search/otzaria_semantic.dart): the lifecycle
 # tests on local fixtures (catalog, release locator against a fake GitHub, downloads, staged import,
 # model install / switch, deltas, update frequency), the backend on the native library (installs,
-# verify, compaction, failure kinds), then the live network checks against the real GitHub (Otzaria's
+# verify, compaction, failure kinds; drop-in gap 4: covered books, retiring the fallback generation,
+# status / disable), then the live network checks against the real GitHub (Otzaria's
 # catalog at dev's head, model files with their SHA-256, vector releases of recent library versions
 # and their delta chains). Results are printed to the log.
 on:
@@ -11,7 +12,7 @@ on:
     - cron: "17 3 * * 0"
   push:
     branches: [master]
-    paths: ["dart/seforim_search/lib/**", "dart/seforim_search/test/otzaria_*", "dart/seforim_search/pubspec.yaml", "semantic/seforim-vectors/src/install.rs", "semantic/ffi/**", ".github/workflows/otzaria-lifecycle.yml"]
+    paths: ["dart/seforim_search/lib/**", "dart/seforim_search/test/otzaria_*", "dart/seforim_search/test/semantic_lifecycle_test.dart", "semantic/seforim-vectors/src/retire.rs", "semantic/seforim-vectors/src/coverage.rs", "semantic/seforim-vectors/src/compact.rs", "dart/seforim_search/pubspec.yaml", "semantic/seforim-vectors/src/install.rs", "semantic/ffi/**", ".github/workflows/otzaria-lifecycle.yml"]
 
 jobs:
   lifecycle:
@@ -31,10 +32,10 @@ jobs:
           cargo build --release -p engine-ffi 2>&1 | tail -3
           (cd dart/seforim_search && dart pub get >/dev/null)
           echo "build: $((SECONDS-start)) s"
-      - name: Lifecycle and backend tests (local fixtures)
+      - name: Lifecycle, backend and gap-4 tests (local fixtures)
         timeout-minutes: 15
         working-directory: dart/seforim_search
-        run: SEFORIM_TEST_REQUIRE=1 dart test test/otzaria_lifecycle_test.dart test/otzaria_response_test.dart test/otzaria_backend_test.dart -r expanded 2>&1 | tail -60
+        run: SEFORIM_TEST_REQUIRE=1 dart test test/otzaria_lifecycle_test.dart test/otzaria_response_test.dart test/otzaria_backend_test.dart test/semantic_lifecycle_test.dart -r expanded 2>&1 | tail -60
         shell: bash -o pipefail {0}
       - name: Live network checks (real GitHub)
         timeout-minutes: 10

@@ -164,8 +164,13 @@ void main() {
     expect(q.dimension, dims);
     expect(q.vectors, hasLength(2));
     expect(q.vectors.first, hasLength(dims));
-    final p = await backend.embed(['a passage'], asPassage: true, cancel: SemanticCancelHandle());
-    expect(p.vectors.single, hasLength(dims));
+    // Meivin's passages run on document.fp32.onnx: an install with the query graph only reports it missing.
+    final passage = backend.embed(['a passage'], asPassage: true, cancel: SemanticCancelHandle());
+    if (graph == 'query.int8.onnx' && !File('$dir/document.fp32.onnx').existsSync()) {
+      await expectLater(passage, failsWith(SemanticFailureKind.modelMissing));
+    } else {
+      expect((await passage).vectors.single, hasLength(dims));
+    }
     final t = await backend.queryTokens(['shabbat', 'a b c d']);
     expect(t.counts, hasLength(2));
     expect(t.queryMaxTokens, greaterThan(0));

@@ -194,7 +194,16 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
           errorKind: _lastErrorKind ?? SemanticFailureKind.notConfigured,
           lastError: _lastError ?? 'semantic sidecar has not been configured');
     }
-    final s = SemanticStatus.of(index.vectorInfo(), modelLoaded: true);
+    final info = _call(index.vectorInfo);
+    // The model family comes from the set directory's small files; a set those do not
+    // describe (one the open accepted) reports no family rather than failing the status.
+    VectorsDirInfo dir;
+    try {
+      dir = info == null ? const VectorsDirInfo({'present': false}) : readVectorsDirInfo(info.path);
+    } on SeforimEngineException {
+      dir = const VectorsDirInfo({'present': false});
+    }
+    final s = SemanticStatus.of(info, modelLoaded: true, dirInfo: dir);
     return SemanticBackendStatus(
       state: s.state == SemanticState.ready ? SemanticBackendState.ready : SemanticBackendState.other,
       rawState: s.state.name,
@@ -512,6 +521,7 @@ SemanticFailure mapEngineError(Object e) {
     final m = e.message;
     final field = RegExp(r'model identity mismatch \(([^)]+)\)').firstMatch(m)?.group(1);
     if (field != null) return SemanticFailure(SemanticFailureKind.modelIdentityMismatch, m, field);
+    if (m.contains('model file missing')) return SemanticFailure(SemanticFailureKind.modelMissing, m);
     final kind = switch (vectorInstallErrorKind(e)) {
       'missing' => SemanticFailureKind.artifactMissing,
       'corrupt' => SemanticFailureKind.artifactCorrupt,

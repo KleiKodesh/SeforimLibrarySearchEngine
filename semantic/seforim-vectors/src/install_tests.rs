@@ -589,3 +589,74 @@ fn the_published_daas_manifest_is_read() {
     assert_ne!(future, json);
     assert!(super::parse_manifest(&future).is_err());
 }
+
+#[test]
+fn retiring_gives_up_previous_once_current_verifies() {
+    use super::retire::{retire_previous, retire_previous_for_open_generation};
+    use std::sync::atomic::AtomicBool;
+    let tmp = tempfile::tempdir().unwrap();
+    assert_eq!(error_kind(&retire_previous(&tmp.path().join("none"), None).unwrap_err()), Some(Kind::Missing));
+    let empty = tmp.path().join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    assert_eq!(error_kind(&retire_previous(&empty, None).unwrap_err()), Some(Kind::Missing));
+    let dir = installed(&tmp.path().join("a"));
+    let key = super::generation_set_key(&dir, 2).unwrap();
+    // CURRENT is gen 2 (base + delta), PREVIOUS gen 1 (the base)
+    let r = retire_previous_for_open_generation(&dir, 1, None).unwrap();
+    assert_eq!((r.generation, r.retired, r.retired_generation, r.bytes_freed), (2, false, None, 0));
+    assert!(dir.join("PREVIOUS").exists());
+    let cancel = AtomicBool::new(true);
+    assert!(matches!(retire_previous(&dir, Some(&cancel)), Err(crate::Error::Cancelled)));
+    assert!(dir.join("PREVIOUS").exists() && dir.join("gen-000001").exists());
+    // the lock held by an install: busy after waiting, nothing changed
+    let held = super::SetLock::take(&dir).unwrap();
+    assert_eq!(error_kind(&retire_previous(&dir, None).unwrap_err()), Some(Kind::Busy));
+    drop(held);
+    assert!(dir.join("PREVIOUS").exists());
+    let gen1: u64 = fs::read_dir(dir.join("gen-000001")).unwrap().map(|e| e.unwrap().metadata().unwrap().len()).sum();
+    let r = retire_previous_for_open_generation(&dir, 2, None).unwrap();
+    assert_eq!((r.generation, r.retired, r.retired_generation, r.bytes_freed), (2, true, Some(1), gen1));
+    assert!(!dir.join("PREVIOUS").exists() && !dir.join("gen-000001").exists());
+    // the segments CURRENT names stay, and what it serves (the covered-books key) is the same
+    assert_eq!(SegmentSet::open(&dir).unwrap().generation(), 2);
+    assert_eq!(super::generation_set_key(&dir, 2).unwrap(), key);
+    // nothing left to retire
+    let r = retire_previous(&dir, None).unwrap();
+    assert_eq!((r.generation, r.retired, r.retired_generation), (2, false, None));
+
+    // a damaged live generation: refused, and the fallback is kept
+    let dir = installed(&tmp.path().join("b"));
+    let path = dir.join(format!("segments/{}.oxv", "22".repeat(16)));
+    let mut bytes = fs::read(&path).unwrap();
+    let at = (0..u32::from_le_bytes(bytes[28..32].try_into().unwrap()) as usize)
+        .map(|i| 224 + i * 40)
+        .find(|&at| u16::from_le_bytes([bytes[at], bytes[at + 1]]) == 0x0012)
+        .map(|at| u64::from_le_bytes(bytes[at + 8..at + 16].try_into().unwrap()) as usize)
+        .unwrap();
+    bytes[at] ^= 0x40;
+    fs::write(&path, bytes).unwrap();
+    assert_eq!(error_kind(&retire_previous(&dir, None).unwrap_err()), Some(Kind::Corrupt));
+    assert!(dir.join("PREVIOUS").exists() && dir.join("gen-000001").exists());
+    // only PREVIOUS: the live generation does not open, so nothing is retired
+    fs::remove_file(dir.join("CURRENT")).unwrap();
+    assert_eq!(error_kind(&retire_previous(&dir, None).unwrap_err()), Some(Kind::Corrupt));
+    assert!(dir.join("PREVIOUS").exists());
+}
+
+#[test]
+fn a_compaction_policy_out_of_range_is_refused_before_anything_is_read() {
+    use super::compact::{compact, CompactionPolicy};
+    let tmp = tempfile::tempdir().unwrap();
+    let none = tmp.path().join("none");
+    for policy in [
+        CompactionPolicy { max_delta_ratio: -0.1, ..Default::default() },
+        CompactionPolicy { max_dead_ratio: f64::NAN, ..Default::default() },
+        CompactionPolicy { min_free_space_factor: 0.5, ..Default::default() },
+    ] {
+        let e = compact(&none, &policy, None, None).unwrap_err();
+        assert_eq!(error_kind(&e), Some(Kind::Invalid));
+        assert!(e.to_string().contains("policy."), "{e}");
+    }
+    assert!(!none.exists());
+    assert!(CompactionPolicy::default().check().is_ok());
+}

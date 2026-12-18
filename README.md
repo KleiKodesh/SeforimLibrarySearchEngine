@@ -162,8 +162,9 @@ declares any of `chunk_key` / `line_hash` / `text_hash` / `line_check`),
 the Otzaria side. Stage 3 (no ABI change): Otzaria's text and query helpers
 (`otzaria_compat::text`, formerly `hebrew_fts::otzaria`) and their C ABI glue (`se_text_helper`,
 `se_matcher_*`, `se_book_content_fingerprint`, `se_passage_*`, `se_vectors_coverage_*`,
-`se_vectors_book_lines`, `se_vectors_dir_info`, `se_live_keys_*`): built with the `otzaria`
-feature only, so a `--no-default-features` library exports none of these 18 symbols.
+`se_vectors_book_lines`, `se_vectors_dir_info`, `se_live_keys_*`; later `se_vectors_covered_books`,
+`se_vectors_retire_previous`): built with the `otzaria` feature only, so a `--no-default-features`
+library exports none of them.
 Stage 4 (no ABI change): the semantic resolver (`otzaria_semantic::semantic_resolver`,
 `semantic_moves`) and semantic-only search (`otzaria_semantic::semantic`: `SemanticIndex`
 = `open_vectors` / `close_vectors` / `semantic_library_changed` / `add_semantic_rows` /
@@ -3200,8 +3201,9 @@ cancellation (the host stops between its calls). Tests: the old engine's own uni
 verbatim. `semanticVectorsInfo` = `se_vectors_dir_info` / Dart `readVectorsDirInfo`
 (segment_set::info from set.json alone: CURRENT, else PREVIOUS when CURRENT does not read
 or a scrub's `.corrupt` verdict condemns it; a version-1 artifact refused; the default
-compaction policy's flag). `semanticCoverage` = `se_vectors_coverage_open` (every slot key
-and alias key of the set) + `_add_book` per live book (the host's lines and one section per
+compaction policy's flag). `semanticCoverage` = `se_vectors_coverage_open` (as otzaria_search_engine 7.6.1: the key
+of every live slot of the generation the set serves, a slot a later delta deleted covering
+nothing, and the own key of every alias row whose vector's key is live) + `_add_book` per live book (the host's lines and one section per
 line, required as Otzaria's `sectionId`: the heading count, `BookLine::section`; each line's
 key with the set's recipe; a recipe this build lacks is refused `incompatible`)
 + `_result` / Dart `VectorCoverageCounter`
@@ -3212,10 +3214,38 @@ newlines, notes put back, heading-count sections) = `se_vectors_book_lines` / Da
 `vectorBookLines`: the host reads a short hit's context from them. The embedded window text
 Otzaria shows in place of a hit's line (`embedded_window_texts`: a short line's section
 context, a long line's matched window past its first) = `se_passage_window_texts` / Dart
-`passageWindowTexts` (null where the line itself is shown). `semanticStatus` = Dart
-`SemanticStatus.of(vectorInfo, modelLoaded:)` (Otzaria's status of a session over an
+`passageWindowTexts` (null where the line itself is shown). `semanticCoveredBooks` (ABI 61)
+= the same count with each book fed under its name (Otzaria: the index `filePath`; coverage
+book JSON `name`, `se_vectors_coverage_add_named_book_rows`; Dart `addBook(filePath:)`,
+`addBookRows(rows, notes, filePath)`), read with `se_vectors_covered_books` / Dart
+`coveredBooks()` or `semanticCoveredBooks(vectorsDir, (counter) {...})`: `file_paths` (the
+covered named books, sorted, distinct; a copy of a covered text under another name is covered
+too), `set_key` (Otzaria's cache key: identity digest, then `:<sha256>/<dead slots>` per
+segment of the generation read: changes with an install, a compaction or a fallback, not with
+retiring `PREVIOUS`; the host recomputes after its library changes too), `generation`,
+`vectors_library_version`, `recovered_from_previous`; `se_vectors_dir_info` / Dart
+`VectorsDirInfo.setKey` gives the same key from set.json alone (Otzaria's app
+`coveredBooksStamp`). `retirePreviousSemanticGeneration` /
+`retirePreviousOpenedSemanticGeneration` = `se_vectors_retire_previous(dir, opened_generation,
+token)` (`seforim_vectors::install::retire`): under the set's lock, waited for up to a second
+as Otzaria's `SET_LOCK_WAIT`, `CURRENT` opened and every block verified, then `PREVIOUS` and
+the files only it named removed; report `generation`, `retired`, `retired_generation`,
+`bytes_freed`; refusals change nothing: `missing`, `corrupt` (the live generation does not
+open: the fallback is kept), `busy`, cancelled; with `opened_generation` >= 0 only when
+`CURRENT` is that generation. Dart `retirePreviousVectorGeneration(dir)` and, on an index,
+`retirePreviousSemanticGeneration(dir)` (the index, when it served the fallback, opens the
+live generation) and `retirePreviousOpenedSemanticGeneration(dir)`
+(`SemanticNotConfiguredException` when the index serves no set there). `semanticStatus` =
+Dart `SemanticStatus.of(vectorInfo, modelLoaded:)` (Otzaria's status of a session over an
 installed set, library version / segments / compaction flag from the open generation;
-`notConfigured` without one).
+`notConfigured` without one), on an index `index.semanticStatus()` (`modelLoaded` = an
+artifact of `openSemanticArtifact` is open); `disableSemantic()` closes the artifact's model
+and the set (files untouched). One artifact per index, as Otzaria's one session per engine:
+`openSemanticArtifact` again with the same inputs returns it, other inputs throw
+`SemanticSessionConflictException`. `compactSemanticVectors(dir, policy:, live:, cancel:)` on
+an index = `compactVectorSet`, the index then following the set onto the compacted
+generation; a policy out of range (a ratio not a finite number from 0, a free-space factor
+under 1) is refused `invalid` naming `policy.<option>`, as Otzaria's.
 
 **Query embedding (Dart package).** The Meivin model stays in the host, never in
 the engine: `package:seforim_search` exports `MeivinEmbedder` (ONNX Runtime C API

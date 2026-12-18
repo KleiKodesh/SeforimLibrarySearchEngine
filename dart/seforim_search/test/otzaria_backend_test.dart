@@ -125,7 +125,12 @@ void main() {
         failsWith(SemanticFailureKind.featureNotInBuild));
     await expectLater(backend.coverage(vectors, cancel: SemanticCancelHandle()),
         failsWith(SemanticFailureKind.featureNotInBuild));
-    expect(await backend.coveredBooksStamp(vectors), isNull);
+    // the stamp is the live generation's set key, from set.json alone; nothing installed: null
+    expect(await backend.coveredBooksStamp(vectors), readVectorsDirInfo(vectors).setKey);
+    expect(await backend.coveredBooksStamp(vectors), startsWith(readVectorsDirInfo(vectors).identityDigest));
+    expect(await backend.coveredBooksStamp('${tmp.path}/none'), isNull);
+    await expectLater(backend.retirePreviousGeneration(vectors, cancel: SemanticCancelHandle()),
+        failsWith(SemanticFailureKind.notConfigured));
     await expectLater(backend.queryTokens(['x']), failsWith(SemanticFailureKind.notConfigured));
   });
 

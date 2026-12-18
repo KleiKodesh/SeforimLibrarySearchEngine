@@ -5,7 +5,8 @@ move to its own repo later. Sources: Otzaria (`.oxv` vector sets, its query mode
 pack) and Zayit (planned: its vectors are not published yet; a Zayit library uses the Pardes pack, see
 OTZARIA-DROP-IN.md).
 
-- `seforim-vectors/`: vector sets (`.oxv`, Lucene/HNSW), the exact scan, install, chunker, fusion.
+- `seforim-vectors/`: vector sets (`.oxv`, Lucene/HNSW), the exact scan, install, compaction, retiring the
+  fallback generation, coverage and covered books (with Otzaria's set key), chunker, fusion.
 - `supported-models.json`: the models, recipes and formats the engine runs. The daily
   [model watch](../.github/workflows/model-watch.yml) opens an issue (label `unsupported-model`) when a source
   publishes something outside it.

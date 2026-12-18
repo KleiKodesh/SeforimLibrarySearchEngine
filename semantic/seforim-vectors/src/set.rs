@@ -436,6 +436,16 @@ impl SegmentSet {
         self.generation
     }
 
+    /// CURRENT's generation did not open and PREVIOUS's was opened instead.
+    pub fn recovered(&self) -> bool {
+        self.recovered
+    }
+
+    /// The library version the set stands at.
+    pub fn library_version(&self) -> u32 {
+        self.library_version
+    }
+
     /// segment_set/mod.rs `is_live`.
     pub fn is_live(&self, seg: u16, slot: u32) -> bool {
         self.segments.get(seg as usize).is_some_and(|s| slot < s.slot_count())

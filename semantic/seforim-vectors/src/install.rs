@@ -779,12 +779,28 @@ pub(crate) fn dir_info(dir: &Path) -> Result<crate::coverage::VectorsDirInfo> {
         segments,
         recovered_from_previous: recovered,
         chunking_identity: d.identity.pointer("/model/chunking_identity").and_then(|v| v.as_u64()).unwrap_or(0),
+        set_key: set_key_of(&d),
     })
 }
 
-/// The segment files (relative to `dir`) of the generation [`dir_info`] reads.
-pub(crate) fn live_segment_files(dir: &Path) -> Result<Vec<String>> {
-    Ok(readable_generation(dir)?.map_or_else(Vec::new, |(d, _)| d.segments.into_iter().map(|s| s.file).collect()))
+/// Otzaria's `SemanticCoveredBooks::set_key` of generation `generation` (the one a reader
+/// opened): the identity digest, then `:<sha256>/<dead slots>` per segment. None when no
+/// pointer names that generation any more, or its set.json does not read.
+pub(crate) fn generation_set_key(dir: &Path, generation: u64) -> Option<String> {
+    let d = ["CURRENT", "PREVIOUS"]
+        .iter()
+        .filter_map(|n| read_pointer(dir, n).ok().flatten())
+        .filter(|p| p.generation == generation)
+        .find_map(|p| read_generation(dir, &p))?;
+    Some(set_key_of(&d))
+}
+
+fn set_key_of(d: &SetDocument) -> String {
+    let mut key = d.identity_digest.clone();
+    for s in &d.segments {
+        key.push_str(&format!(":{}/{}", s.sha256, s.del.count));
+    }
+    key
 }
 
 fn gen_dir(generation: u64) -> String {
@@ -1386,6 +1402,9 @@ fn utc_timestamp(t: std::time::SystemTime) -> String {
 
 #[path = "compact.rs"]
 pub mod compact;
+
+#[path = "retire.rs"]
+pub mod retire;
 
 #[cfg(test)]
 #[path = "install_tests.rs"]

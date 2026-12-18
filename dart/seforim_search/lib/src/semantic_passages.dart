@@ -227,6 +227,10 @@ final class VectorsDirInfo {
   int get slotsDead => json['slots_dead'] as int;
   int get bytesOnDisk => json['bytes_on_disk'] as int;
   bool get needsCompaction => json['needs_compaction'] as bool;
+
+  /// The live generation's [SemanticCoveredBooks.setKey], from set.json alone: a cheap stamp
+  /// that validates a cached covered-books answer (Otzaria's `coveredBooksStamp`).
+  String get setKey => json['set_key'] as String? ?? '';
   bool get recoveredFromPrevious => json['recovered_from_previous'] as bool;
 
   /// The set's recipe (`identity.model.chunking_identity`), 0 when absent.
@@ -263,6 +267,54 @@ final class VectorCoverage {
   final double ratio;
 }
 
+/// Otzaria's `SemanticCoveredBooks` ([VectorCoverageCounter.coveredBooks],
+/// [semanticCoveredBooks]).
+final class SemanticCoveredBooks {
+  const SemanticCoveredBooks(
+      this.filePaths, this.setKey, this.generation, this.vectorsLibraryVersion, this.recoveredFromPrevious);
+
+  /// Every book (its `filePath`) with a live line whose text the set holds a vector for,
+  /// sorted and distinct. A copy of a covered book's text is covered too: vectors are keyed
+  /// by text, not by book.
+  final List<String> filePaths;
+
+  /// Opaque, compare for equality only: changes exactly when the vectors the set serves
+  /// change (an install, a compaction, a fallback to `PREVIOUS`; not retiring `PREVIOUS`).
+  /// It says nothing of the library: recompute after the library changes too.
+  final String setKey;
+
+  /// The live generation (no cache key: a fallback goes back to an older one).
+  final int generation;
+  final int vectorsLibraryVersion;
+
+  /// `CURRENT` did not open and the answer is for `PREVIOUS`.
+  final bool recoveredFromPrevious;
+
+  factory SemanticCoveredBooks.fromJson(Map<String, dynamic> j) => SemanticCoveredBooks(
+      [for (final p in j['file_paths'] as List) p as String],
+      j['set_key'] as String,
+      j['generation'] as int,
+      j['vectors_library_version'] as int,
+      j['recovered_from_previous'] as bool);
+}
+
+/// Otzaria's `semanticCoveredBooks(vectorsDir)`, fed by the host: [books] calls `add` once
+/// per live book of the library (a [VectorCoverageCounter] opened on [vectorsDir]; feed each
+/// with its `filePath`), then the answer is read. Same cost as Otzaria's (every key of the
+/// set read, one pass over the library): run it off the UI thread and cache the answer by
+/// [SemanticCoveredBooks.setKey] and the library's state. Throws as
+/// [VectorCoverageCounter.open].
+SemanticCoveredBooks semanticCoveredBooks(String vectorsDir, void Function(VectorCoverageCounter counter) books,
+    {SearchCancelToken? cancel}) {
+  final counter = VectorCoverageCounter.open(vectorsDir, cancel: cancel);
+  try {
+    books(counter);
+    return counter.coveredBooks();
+  } finally {
+    counter.dispose();
+  }
+}
+
 /// Otzaria's `semanticCoverage`, fed by the host: [open] reads every key of the set, then
 /// [addBook] takes each live book's lines in order (with their section ids, one per line:
 /// Otzaria's heading-count sections; no PDF), [result]
@@ -296,11 +348,14 @@ final class VectorCoverageCounter {
     return VectorCoverageCounter._(h);
   }
 
-  void addBook(List<String> lines, List<int> sections) {
+  /// [filePath] (optional): the book's name (Otzaria: its index `filePath`), listed by
+  /// [coveredBooks] when one of its lines is covered.
+  void addBook(List<String> lines, List<int> sections, {String? filePath}) {
     final n = SeforimNative.instance;
     if (_handle == nullptr) throw StateError('VectorCoverageCounter is disposed');
     final rc = using((al) {
-      final (p, pl) = utf8Native(jsonEncode({'lines': lines, 'sections': sections}), al);
+      final (p, pl) = utf8Native(
+          jsonEncode({'lines': lines, 'sections': sections, if (filePath != null) 'name': filePath}), al);
       return n.coverageAddBook(_handle, p, pl);
     });
     if (rc != 0) throw n.error();
@@ -310,13 +365,16 @@ final class VectorCoverageCounter {
   /// order, NULL as empty) and its `line_note` rows (`lineIndex, noteIndex` order), as
   /// [IndexWriter.setBookChunkKeys] takes them: the engine rebuilds the lines as Otzaria
   /// indexes them (a row holding a newline gives several lines, heading-count sections).
-  void addBookRows(List<Uint8List> rows, [List<VectorBookNote> notes = const []]) {
+  /// [filePath] as for [addBook].
+  void addBookRows(List<Uint8List> rows, [List<VectorBookNote> notes = const [], String? filePath]) {
     final n = SeforimNative.instance;
     if (_handle == nullptr) throw StateError('VectorCoverageCounter is disposed');
     final rc = using((al) {
       final (content, total, offsets) = _packRows(rows, al);
       final (j, jl) = utf8Native(jsonEncode([for (final t in notes) t.toJson()]), al);
-      return n.coverageAddBookRows(_handle, rows.length, content, total, offsets, j, jl);
+      if (filePath == null) return n.coverageAddBookRows(_handle, rows.length, content, total, offsets, j, jl);
+      final (f, fl) = utf8Native(filePath, al);
+      return n.coverageAddNamedBookRows(_handle, f, fl, rows.length, content, total, offsets, j, jl);
     });
     if (rc != 0) throw n.error();
   }
@@ -333,6 +391,14 @@ final class VectorCoverageCounter {
       j['vectors_library_version'] as int,
       (j['ratio'] as num).toDouble(),
     );
+  }
+
+  /// Otzaria's `semanticCoveredBooks`: the books fed with a [filePath] so far that have a
+  /// covered line, and the set's state the answer is for ([SemanticCoveredBooks.setKey]).
+  SemanticCoveredBooks coveredBooks() {
+    final n = SeforimNative.instance;
+    if (_handle == nullptr) throw StateError('VectorCoverageCounter is disposed');
+    return SemanticCoveredBooks.fromJson(jsonDecode(n.takeString(n.coveredBooks(_handle))) as Map<String, dynamic>);
   }
 
   void dispose() {

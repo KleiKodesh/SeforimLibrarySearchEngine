@@ -12,6 +12,7 @@ import '../native.dart';
 import '../query_model.dart';
 import '../semantic.dart';
 import '../semantic_artifact.dart';
+import '../semantic_lifecycle.dart';
 import '../semantic_nearest.dart';
 import '../semantic_passages.dart';
 import '../vector_set.dart';
@@ -290,18 +291,49 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
     }
   }
 
-  // Drop-in gap 4 (covered-books list and its stamp, retiring the backup
-  // generation) is not in the engine yet: these report it as not built.
+  /// The live generation's set key from set.json alone ([VectorsDirInfo.setKey], equal to
+  /// [coveredBooks]' `setKey` for the same generation); null when nothing is installed or the
+  /// set's small files do not read.
   @override
-  Future<String?> coveredBooksStamp(String vectorsDir) async => null;
+  Future<String?> coveredBooksStamp(String vectorsDir) async {
+    try {
+      final d = readVectorsDirInfo(vectorsDir);
+      return d.present && d.setKey.isNotEmpty ? d.setKey : null;
+    } on SeforimEngineException {
+      return null;
+    }
+  }
 
+  /// Otzaria's `semanticCoveredBooks`: the host's [coverageFeed] feeds every live book (with
+  /// its `filePath`, `addBook(filePath:)` / `addBookRows(rows, notes, filePath)`).
   @override
-  Future<SemanticCoveredBooksSummary> coveredBooks(String vectorsDir, {required SemanticCancelHandle cancel}) =>
-      Future.error(const SemanticFailure(SemanticFailureKind.featureNotInBuild, 'covered books: drop-in gap 4'));
+  Future<SemanticCoveredBooksSummary> coveredBooks(String vectorsDir, {required SemanticCancelHandle cancel}) async {
+    final feed = coverageFeed;
+    if (feed == null) {
+      throw const SemanticFailure(SemanticFailureKind.featureNotInBuild, 'covered books need the host library feed');
+    }
+    final counter = _call(() => VectorCoverageCounter.open(vectorsDir));
+    try {
+      await feed(counter, cancel);
+      cancel.throwIfCancelled();
+      final c = _call(counter.coveredBooks);
+      return SemanticCoveredBooksSummary(
+          filePaths: c.filePaths, setKey: c.setKey, recoveredFromPrevious: c.recoveredFromPrevious);
+    } finally {
+      counter.dispose();
+    }
+  }
 
+  /// Otzaria's `retirePreviousOpenedSemanticGeneration`: only when this session serves the
+  /// set's live generation; `notConfigured` without a session on [vectorsDir].
   @override
-  Future<bool> retirePreviousGeneration(String vectorsDir, {required SemanticCancelHandle cancel}) =>
-      Future.error(const SemanticFailure(SemanticFailureKind.featureNotInBuild, 'retire generation: drop-in gap 4'));
+  Future<bool> retirePreviousGeneration(String vectorsDir, {required SemanticCancelHandle cancel}) async {
+    final open = index.vectorInfo();
+    if (open == null || !sameVectorsDir(open.path, vectorsDir)) {
+      throw SemanticFailure(SemanticFailureKind.notConfigured, 'no open vector set at $vectorsDir');
+    }
+    return _withToken(cancel, (token) async => index.retirePreviousOpenedSemanticGeneration(vectorsDir, cancel: token).retired);
+  }
 
   @override
   Future<SemanticBackendStatus> open(SemanticOpenRequest request) async {
@@ -325,11 +357,11 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
     final make = liveKeys;
     final live = liveLibraryVersion == null || make == null ? null : _call(() => make(vectorsDir, liveLibraryVersion));
     try {
-      await _withToken(cancel, (token) async => compactVectorSet(vectorsDir, cancel: token, live: live));
+      // The index follows the set onto the compacted generation when it serves it.
+      await _withToken(cancel, (token) async => index.compactSemanticVectors(vectorsDir, cancel: token, live: live));
     } finally {
       live?.dispose();
     }
-    if (_artifact != null && _artifact!.vectors.path == vectorsDir) _call(() => index.openVectors(vectorsDir));
   }
 
   @override

@@ -3,7 +3,7 @@
 //! `semantic_coverage` = `LiveResolver::coverage` on recomputed keys). No database here: the
 //! host feeds every book's lines; the engine computes each line's key with the set's recipe.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::chunker::{book_lines, BookNote, ChunkKey, Chunker, ChunkerConfig, LineRef};
 use crate::install::{self, Kind};
-use crate::oxv::OxvFile;
+use crate::set::SegmentSet;
 use crate::{Error, Result};
 
 /// One segment of [`VectorsDirInfo`] (Otzaria `SemanticSegmentInfo`).
@@ -48,6 +48,10 @@ pub struct VectorsDirInfo {
     /// The set's chunking identity (`identity.model.chunking_identity`), 0 when absent.
     #[serde(default)]
     pub chunking_identity: u64,
+    /// The generation's [`CoveredBooks::set_key`], from set.json alone: a cheap stamp to
+    /// validate a cached covered-books answer (Otzaria's app `coveredBooksStamp`).
+    #[serde(default)]
+    pub set_key: String,
 }
 
 /// segment_set::info: the generation CURRENT names (one condemned by a scrub's verdict
@@ -74,13 +78,40 @@ pub struct Coverage {
     pub ratio: f64,
 }
 
-/// `semantic_coverage`, fed book by book: [`CoverageCounter::open`] reads every key the set
-/// holds (every slot of every segment, dead or not, and every alias row's own key), then
-/// [`CoverageCounter::add_book`] takes each live book's lines in order (a PDF's not at all).
+/// Otzaria's `SemanticCoveredBooks` ([`CoverageCounter::covered_books`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct CoveredBooks {
+    /// The name (Otzaria: index `filePath`) of every book fed with one
+    /// ([`CoverageCounter::add_named_book`]) that has a live line whose text the set holds a
+    /// vector for; sorted and distinct.
+    pub file_paths: Vec<String>,
+    /// What the answer depends on in the set, opaque, compare for equality only: the identity
+    /// digest, then `:<sha256>/<dead slots>` per segment of the generation read. It changes
+    /// when the vectors served change (an install, a compaction, a fallback to PREVIOUS) and
+    /// not otherwise (retiring PREVIOUS keeps it). It says nothing of the host's library:
+    /// recompute after the library changes too.
+    pub set_key: String,
+    /// The generation read (no cache key: a fallback goes back to an older one).
+    pub generation: u64,
+    pub vectors_library_version: u32,
+    /// CURRENT's generation did not open and PREVIOUS's was read.
+    pub recovered_from_previous: bool,
+}
+
+/// `semantic_coverage` / `semantic_covered_books` (otzaria_search_engine 7.6.1
+/// `coverage_of_set`), fed book by book: [`CoverageCounter::open`] reads every key of the
+/// generation the set serves that a live vector holds (a slot a later delta deleted covers
+/// nothing), and the own key of every alias row whose vector's key is among them; then
+/// [`CoverageCounter::add_book`] / [`CoverageCounter::add_named_book`] take each live book's
+/// lines in order (a PDF's not at all).
 pub struct CoverageCounter {
     keys: Vec<u64>,
     chunker: Chunker,
     coverage: Coverage,
+    covered: BTreeSet<String>,
+    set_key: String,
+    generation: u64,
+    recovered: bool,
 }
 
 impl CoverageCounter {
@@ -93,35 +124,71 @@ impl CoverageCounter {
                 dir.display()
             )));
         }
+        // A reader: no lock, so an install never waits for it. An install's garbage
+        // collection can remove the generation mid-open: open once more (as Otzaria).
+        // Installs that move both pointers past the opened generation before its key is read
+        // leave no pointer naming it: open again; still so, the set is busy, not damaged.
+        let mut attempt = 0;
+        let (set, set_key) = loop {
+            let set = SegmentSet::open(dir).or_else(|_| SegmentSet::open(dir))?;
+            if let Some(key) = install::generation_set_key(dir, set.generation()) {
+                break (set, key);
+            }
+            attempt += 1;
+            if attempt == 3 {
+                return Err(Error::Format(format!(
+                    "vector install [{}]: generation {} of {} was replaced while it was read; try again once the install has finished",
+                    Kind::Busy.tag(),
+                    set.generation(),
+                    dir.display()
+                )));
+            }
+        };
+        let chunking = set.chunking_identity().unwrap_or(info.chunking_identity);
         let mut keys = Vec::new();
-        for segment in install::live_segment_files(dir)? {
+        let (segments, _, _) = set.parts();
+        for (seg, opened) in segments.iter().enumerate() {
             if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
                 return Err(Error::Cancelled);
             }
-            let opened = OxvFile::open(&dir.join(&segment))?;
-            keys.extend((0..opened.slot_count()).map(|slot| ChunkKey(opened.key(slot)).column_value()));
-            keys.extend(opened.alias_anchors().into_iter().map(|key| ChunkKey(key).column_value()));
+            keys.extend((0..opened.slot_count()).filter(|&slot| set.is_live(seg as u16, slot)).map(|slot| ChunkKey(opened.key(slot)).column_value()));
         }
         keys.sort_unstable();
         keys.dedup();
-        let config = ChunkerConfig::by_identity(info.chunking_identity).ok_or_else(|| {
+        let mut aliases = Vec::new();
+        for opened in segments {
+            aliases.extend(
+                opened
+                    .occurrence_rows_iter()
+                    .filter(|(key, alias, _)| *alias && keys.binary_search(&ChunkKey(*key).column_value()).is_ok())
+                    .map(|(_, _, anchor)| ChunkKey(anchor).column_value()),
+            );
+        }
+        keys.extend(aliases);
+        keys.sort_unstable();
+        keys.dedup();
+        let config = ChunkerConfig::by_identity(chunking).ok_or_else(|| {
             Error::Format(format!(
                 "vector install [{}]: the set's chunking identity {} is not a recipe this build implements",
                 Kind::Incompatible.tag(),
-                info.chunking_identity
+                chunking
             ))
         })?;
         let chunker = Chunker::new(config).map_err(|e| Error::Invalid(e.0))?;
         Ok(CoverageCounter {
             keys,
             chunker,
-            coverage: Coverage { vectors_library_version: info.library_version, ..Default::default() },
+            coverage: Coverage { vectors_library_version: set.library_version(), ..Default::default() },
+            covered: BTreeSet::new(),
+            set_key,
+            generation: set.generation(),
+            recovered: set.recovered(),
         })
     }
 
     /// One book's lines, in order, each with its section (its key is the recipe's window-0
-    /// key, short lines with their section context).
-    pub fn add_book(&mut self, lines: &[LineRef<'_>]) {
+    /// key, short lines with their section context). Returns whether a line is covered.
+    pub fn add_book(&mut self, lines: &[LineRef<'_>]) -> bool {
         let (mut keyed, mut covered) = (false, false);
         for index in 0..lines.len() {
             let Some(text) = self.chunker.embedded_text(lines, index) else { continue };
@@ -135,15 +202,42 @@ impl CoverageCounter {
         }
         self.coverage.books_live += u32::from(keyed);
         self.coverage.books_covered += u32::from(covered);
+        covered
+    }
+
+    /// [`Self::add_book`] for the book named `name` (Otzaria: its index `filePath`), listed
+    /// by [`Self::covered_books`] when a line is covered.
+    pub fn add_named_book(&mut self, name: &str, lines: &[LineRef<'_>]) -> bool {
+        let covered = self.add_book(lines);
+        if covered {
+            self.covered.insert(name.to_string());
+        }
+        covered
     }
 
     /// One book from its raw rows and notes (`lineIndex, id` order, notes in `lineIndex,
     /// noteIndex` order): its lines rebuilt as Otzaria indexes them ([`book_lines`]: a row
-    /// holding a newline gives several lines, heading-count sections), then [`Self::add_book`].
-    pub fn add_book_rows(&mut self, rows: &[&[u8]], notes: &[BookNote]) {
+    /// holding a newline gives several lines, heading-count sections), then [`Self::add_book`]
+    /// (or [`Self::add_named_book`] with `name`).
+    pub fn add_book_rows(&mut self, name: Option<&str>, rows: &[&[u8]], notes: &[BookNote]) -> bool {
         let lines = book_lines(rows, notes);
         let refs: Vec<LineRef<'_>> = lines.iter().map(|l| l.as_ref()).collect();
-        self.add_book(&refs);
+        match name {
+            Some(name) => self.add_named_book(name, &refs),
+            None => self.add_book(&refs),
+        }
+    }
+
+    /// Otzaria's `semanticCoveredBooks`: the covered books fed so far by name, and the set's
+    /// state the answer is for.
+    pub fn covered_books(&self) -> CoveredBooks {
+        CoveredBooks {
+            file_paths: self.covered.iter().cloned().collect(),
+            set_key: self.set_key.clone(),
+            generation: self.generation,
+            vectors_library_version: self.coverage.vectors_library_version,
+            recovered_from_previous: self.recovered,
+        }
     }
 
     pub fn result(&self) -> Coverage {
@@ -234,6 +328,11 @@ mod tests {
     /// A set of one base segment holding `keys`, its set.json given the production recipe's
     /// identity and model family `fam`.
     fn set_with(dir: &Path, keys: &[u64]) {
+        set_with_aliases(dir, keys, &[]);
+    }
+
+    /// [`set_with`], plus alias occurrence rows `(vector key, hint, own key)` in book 0.
+    fn set_with_aliases(dir: &Path, keys: &[u64], aliases: &[(u64, u32, u64)]) {
         let tmp = dir.with_extension("seg");
         let seg = TestSegment {
             dims: 4,
@@ -247,10 +346,11 @@ mod tests {
                 slots: keys.iter().enumerate().map(|(i, &key)| TestSlot { key, hint: i as u32, window: 0, vector: vec![1.0, 0.0, 0.0, 0.0] }).collect(),
                 ..Default::default()
             }],
-            occurrences: vec![],
+            occurrences: aliases.iter().map(|&(key, hint, _)| (key, 0, hint, 0, true)).collect(),
             tombstones: vec![],
         };
-        oxv::write_segment(&tmp, &seg).unwrap();
+        let anchors = aliases.iter().map(|&(key, hint, own)| ((key, 0, hint), own)).collect();
+        oxv::write_segment_anchored(&tmp, &seg, &anchors).unwrap();
         crate::set::write_test_set(dir, 3, &[(&tmp, vec![0], None)]).unwrap();
         let set = dir.join("gen-000003").join("set.json");
         let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&set).unwrap()).unwrap();
@@ -277,6 +377,7 @@ mod tests {
         assert_eq!((info.segments.len(), info.slots_live, info.slots_dead), (1, 2, 1));
         assert_eq!(info.segments[0].kind, "base");
         assert_eq!(info.chunking_identity, ChunkerConfig::production().identity());
+        assert_eq!(info.set_key, "ab:cd/1");
         // dead over 5 % of the slots: the sidecar's default policy compacts it
         assert!(info.needs_compaction);
         // a verdict on the bytes the generation names passes; one that does not read as a
@@ -314,18 +415,42 @@ mod tests {
         let key = |i: usize| ChunkKey::of(&chunker.embedded_text(&book, i).unwrap()).column_value();
         let dir = tmp.path().join("set");
         assert_eq!(install::error_kind(&CoverageCounter::open(&dir, None).err().unwrap()), Some(Kind::Missing));
-        set_with(&dir, &[key(0), key(2), 99]);
+        // slot 0 is dead (set_with): its key covers nothing, as a search returns nothing from it
+        set_with(&dir, &[key(3), key(0), key(2), 99]);
         let mut c = CoverageCounter::open(&dir, None).unwrap();
-        c.add_book(&book);
-        c.add_book(&[LineRef { text: "nothing here is stored anywhere", section: 0 }]);
-        c.add_book(&[LineRef { text: "abc", section: 0 }]);
+        assert!(c.add_named_book("b/one.txt", &book));
+        assert!(!c.add_named_book("b/none.txt", &[LineRef { text: "nothing here is stored anywhere", section: 0 }]));
+        assert!(!c.add_book(&[LineRef { text: "abc", section: 0 }]));
+        // the same text under another name is covered too: vectors are keyed by text
+        assert!(c.add_named_book("a/copy.txt", &book[..1]));
         let r = c.result();
         // "abc" is under min_embeddable_chars: no key; the short line keys with its context
-        assert_eq!((r.live_keyed_lines, r.covered_lines, r.books_live, r.books_covered), (4, 2, 2, 1));
+        assert_eq!((r.live_keyed_lines, r.covered_lines, r.books_live, r.books_covered), (5, 3, 3, 2));
         assert_eq!(r.vectors_library_version, 5);
-        assert_eq!(r.ratio, 0.5);
+        assert_eq!(r.ratio, 0.6);
+        let covered = c.covered_books();
+        assert_eq!(covered.file_paths, vec!["a/copy.txt".to_string(), "b/one.txt".to_string()]);
+        assert_eq!((covered.generation, covered.vectors_library_version, covered.recovered_from_previous), (3, 5, false));
+        // the identity digest, then sha256 / dead slots per segment (set_with writes "ab", "cd")
+        assert_eq!(covered.set_key, "ab:cd/1");
         let cancel = AtomicBool::new(true);
         assert!(matches!(CoverageCounter::open(&dir, Some(&cancel)), Err(Error::Cancelled)));
+    }
+
+    #[test]
+    fn an_alias_covers_its_short_line_only_through_a_live_vector() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chunker = Chunker::production();
+        let lines = ["alpha beta gamma delta epsilon zeta", "eta theta iota kappa lambda mu nu xi", "omicron pi rho sigma tau upsilon"];
+        let book: Vec<LineRef<'_>> = lines.iter().map(|text| LineRef { text, section: 1 }).collect();
+        let key = |i: usize| ChunkKey::of(&chunker.embedded_text(&book, i).unwrap()).column_value();
+        let dir = tmp.path().join("set");
+        // slot 0 (dead) and slot 1 (live) each lend their vector to an alias row: the alias of
+        // the live vector covers its own line, the dead one's does not
+        set_with_aliases(&dir, &[key(0) ^ 1, key(0) ^ 2], &[(key(0) ^ 1, 7, key(1)), (key(0) ^ 2, 8, key(2))]);
+        let mut c = CoverageCounter::open(&dir, None).unwrap();
+        assert!(!c.add_book(&book[1..2]));
+        assert!(c.add_book(&book[2..3]));
     }
 
     #[test]
@@ -341,9 +466,10 @@ short line", b"eta theta iota kappa lambda mu nu xi"];
         let chunker = Chunker::production();
         let key = |i: usize| ChunkKey::of(&chunker.embedded_text(&refs, i).unwrap()).column_value();
         let dir = tmp.path().join("set");
-        set_with(&dir, &[key(1), key(2)]);
+        set_with(&dir, &[0xdead, key(1), key(2)]);
         let mut by_rows = CoverageCounter::open(&dir, None).unwrap();
-        by_rows.add_book_rows(&rows, &notes);
+        by_rows.add_book_rows(Some("r"), &rows, &notes);
+        assert_eq!(by_rows.covered_books().file_paths, vec!["r".to_string()]);
         let mut by_lines = CoverageCounter::open(&dir, None).unwrap();
         by_lines.add_book(&refs);
         assert_eq!(by_rows.result(), by_lines.result());

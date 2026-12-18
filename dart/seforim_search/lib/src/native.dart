@@ -41,7 +41,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (engine-ffi `SE_ABI_VERSION`;
 /// `tools/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 60;
+const int seforimAbiVersion = 61;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -278,6 +278,14 @@ final class SeforimNative {
             Pointer<Utf8> Function(Pointer<Void>)>('se_vectors_coverage_result'),
         coverageFree = lib.lookupFunction<Void Function(Pointer<Void>), void Function(Pointer<Void>)>(
             'se_vectors_coverage_free'),
+        coverageAddNamedBookRows = lib.lookupFunction<
+            Int32 Function(Pointer<Void>, Pointer<Uint8>, Size, Size, Pointer<Uint8>, Size, Pointer<Uint64>, Pointer<Uint8>, Size),
+            int Function(Pointer<Void>, Pointer<Uint8>, int, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>,
+                int)>('se_vectors_coverage_add_named_book_rows'),
+        coveredBooks = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>),
+            Pointer<Utf8> Function(Pointer<Void>)>('se_vectors_covered_books'),
+        vectorsRetirePrevious = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Uint8>, Size, Int64, Pointer<Void>),
+            Pointer<Utf8> Function(Pointer<Uint8>, int, int, Pointer<Void>)>('se_vectors_retire_previous'),
         oxvVerify = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size, Pointer<Void>),
             Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Void>)>('se_oxv_verify'),
         vectorsInstall = lib.lookupFunction<
@@ -458,6 +466,10 @@ final class SeforimNative {
   final Pointer<Utf8> Function(int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int) vectorsBookLines;
   final Pointer<Utf8> Function(Pointer<Void>) coverageResult;
   final void Function(Pointer<Void>) coverageFree;
+  final int Function(Pointer<Void>, Pointer<Uint8>, int, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int)
+      coverageAddNamedBookRows;
+  final Pointer<Utf8> Function(Pointer<Void>) coveredBooks;
+  final Pointer<Utf8> Function(Pointer<Uint8>, int, int, Pointer<Void>) vectorsRetirePrevious;
   final Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Void>) oxvVerify;
   final Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>, int,
       Pointer<Uint8>, int, Pointer<Void>) vectorsInstall;

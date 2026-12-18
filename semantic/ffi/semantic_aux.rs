@@ -10,6 +10,7 @@ use std::ptr;
 use otzaria_semantic::semantic_highlight::{self, PASSAGE_SNIPPET_BYTES};
 use seforim_vectors::chunker::{Chunker, ChunkerConfig, LineRef};
 use seforim_vectors::coverage::{CoverageCounter, HostLiveKeys};
+use seforim_vectors::install::retire;
 
 use crate::semantic_vectors::install_err;
 use crate::{book_notes_arg, book_rows_arg, guard, in_value, out_value, str_arg, CancelToken};
@@ -215,10 +216,14 @@ pub unsafe extern "C" fn se_vectors_coverage_open(dir: *const u8, dir_len: usize
 struct CoverageBook {
     lines: Vec<String>,
     sections: Vec<u64>,
+    #[serde(default)]
+    name: Option<String>,
 }
 
-/// One book's lines in order, `{"lines": [..], "sections": [..]}` (one section per line,
-/// required: Otzaria's heading-count sections). 0, -1 on error.
+/// One book's lines in order, `{"lines": [..], "sections": [..], "name": ".."}` (one section
+/// per line, required: Otzaria's heading-count sections; `name` optional: the book's name
+/// (Otzaria: its index `filePath`), listed by [`se_vectors_covered_books`] when a line is
+/// covered). 0, -1 on error.
 ///
 /// # Safety
 /// `counter` from [`se_vectors_coverage_open`]; `book_json` valid UTF-8 for `len` bytes.
@@ -233,7 +238,10 @@ pub unsafe extern "C" fn se_vectors_coverage_add_book(counter: *mut CoverageCoun
             return Err(format!("coverage book: {} section(s) for {} line(s); every line needs its section", book.sections.len(), book.lines.len()));
         }
         let lines: Vec<LineRef<'_>> = book.lines.iter().zip(&book.sections).map(|(text, &section)| LineRef { text, section }).collect();
-        counter.add_book(&lines);
+        match &book.name {
+            Some(name) => counter.add_named_book(name, &lines),
+            None => counter.add_book(&lines),
+        };
         Ok(0)
     })
 }
@@ -261,8 +269,77 @@ pub unsafe extern "C" fn se_vectors_coverage_add_book_rows(
         let counter = counter.as_mut().ok_or_else(|| "null coverage counter".to_string())?;
         let rows = book_rows_arg(content, content_len, offsets, row_count)?;
         let notes = book_notes_arg(notes_json, notes_len)?;
-        counter.add_book_rows(&rows, &notes);
+        counter.add_book_rows(None, &rows, &notes);
         Ok(0)
+    })
+}
+
+/// [`se_vectors_coverage_add_book_rows`] for the book named `name` (Otzaria: its index
+/// `filePath`), listed by [`se_vectors_covered_books`] when a line is covered. 0, -1 on error.
+///
+/// # Safety
+/// As [`se_vectors_coverage_add_book_rows`]; `name` valid UTF-8 for `name_len`.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn se_vectors_coverage_add_named_book_rows(
+    counter: *mut CoverageCounter,
+    name: *const u8,
+    name_len: usize,
+    row_count: usize,
+    content: *const u8,
+    content_len: usize,
+    offsets: *const u64,
+    notes_json: *const u8,
+    notes_len: usize,
+) -> i32 {
+    guard(-1, || {
+        let counter = counter.as_mut().ok_or_else(|| "null coverage counter".to_string())?;
+        let name = str_arg(name, name_len)?;
+        let rows = book_rows_arg(content, content_len, offsets, row_count)?;
+        let notes = book_notes_arg(notes_json, notes_len)?;
+        counter.add_book_rows(Some(name), &rows, &notes);
+        Ok(0)
+    })
+}
+
+/// Otzaria's `semanticCoveredBooks` from a coverage count: JSON `{"file_paths": [..] (the
+/// named books fed so far with a covered line, sorted and distinct), "set_key" (opaque:
+/// compare for equality; changes exactly when the vectors served change), "generation",
+/// "vectors_library_version", "recovered_from_previous"}`. Null on error.
+///
+/// # Safety
+/// `counter` from [`se_vectors_coverage_open`].
+#[no_mangle]
+pub unsafe extern "C" fn se_vectors_covered_books(counter: *const CoverageCounter) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        let counter = counter.as_ref().ok_or_else(|| "null coverage counter".to_string())?;
+        Ok(out_value(&counter.covered_books())?)
+    })
+}
+
+/// Otzaria's `retirePreviousSemanticGeneration` (`opened_generation` < 0) and
+/// `retirePreviousOpenedSemanticGeneration` (`opened_generation` = the generation the host's
+/// session serves: only when `CURRENT` is that one): under the set's lock (waited for up to a
+/// second), `CURRENT` is opened and every block verified, then `PREVIOUS` and the files only
+/// it named are removed. JSON `{"generation", "retired", "retired_generation" (null when
+/// none or unreadable), "bytes_freed"}`; null on error, tagged `vector install [missing]`
+/// (nothing installed), `[corrupt]` (the live generation does not open: the fallback is
+/// kept), `[busy]` (an install or compaction runs); `token` cancels before anything is
+/// removed. An index that served `PREVIOUS` opens the set again (`se_vectors_open`).
+///
+/// # Safety
+/// `dir` valid UTF-8 for `dir_len` bytes; `token` null or a live cancel token.
+#[no_mangle]
+pub unsafe extern "C" fn se_vectors_retire_previous(dir: *const u8, dir_len: usize, opened_generation: i64, token: *const CancelToken) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        let dir = Path::new(str_arg(dir, dir_len)?);
+        let flag = token.as_ref().map(|t| t.flag());
+        let r = match u64::try_from(opened_generation) {
+            Ok(g) => retire::retire_previous_for_open_generation(dir, g, flag.as_deref()),
+            Err(_) => retire::retire_previous(dir, flag.as_deref()),
+        }
+        .map_err(install_err)?;
+        Ok(out_value(&r)?)
     })
 }
 

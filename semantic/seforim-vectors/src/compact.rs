@@ -68,6 +68,24 @@ impl Default for CompactionPolicy {
 }
 
 impl CompactionPolicy {
+    /// otzaria_search_engine `compaction_policy`: a ratio is a finite number from 0, the
+    /// free-space factor one from 1; otherwise `invalid`, naming `policy.<option>`.
+    pub fn check(&self) -> Result<()> {
+        for (name, value) in [("max_delta_ratio", self.max_delta_ratio), ("max_dead_ratio", self.max_dead_ratio)] {
+            if !(value.is_finite() && value >= 0.0) {
+                return Err(fail(Kind::Invalid, format!("policy.{name}: {value}, and a ratio is a finite number from 0")));
+            }
+        }
+        let factor = self.min_free_space_factor;
+        if !(factor.is_finite() && factor >= 1.0) {
+            return Err(fail(
+                Kind::Invalid,
+                format!("policy.min_free_space_factor: {factor}, and a compaction needs at least its output's size free: a finite number from 1"),
+            ));
+        }
+        Ok(())
+    }
+
     /// compact.rs `wants`: why this policy would compact a set of these segment sizes
     /// (base first) and live / dead slots, or None.
     pub fn wants(&self, sizes: &[u64], slots_live: u64, slots_dead: u64) -> Option<String> {
@@ -213,6 +231,7 @@ fn sort_records(records: &mut [(Key, RecordRef)]) {
 /// leaves the set as it was.
 pub fn compact(dir: &Path, policy: &CompactionPolicy, live: Option<&dyn LiveKeySource>, cancel: Option<&AtomicBool>) -> Result<CompactionReport> {
     let started = Instant::now();
+    policy.check()?;
     let _lock = SetLock::take(dir)?;
     recover(dir)?;
     let r = compact_locked(dir, policy, live, cancel, started);

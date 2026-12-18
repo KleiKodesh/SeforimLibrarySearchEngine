@@ -201,6 +201,18 @@ void main() {
             votes: [SemanticVoteText(1, 'a passage', relevant: true)]),
         cancel: SemanticCancelHandle());
     expect(voted.response.hits, isEmpty);
+    // the voted line's embedding is kept (Otzaria's vote-embedding cache)
+    expect(backend.voteEmbeddingsCached, 1);
+    // a later page turns the count on, on the same list
+    final counted = await backend.search(
+        const SemanticSearchRequest(
+            query: 'shabbat',
+            retrievalMode: HybridRetrieval.semanticOnly,
+            paginationSessionId: 's2',
+            votes: [SemanticVoteText(1, 'a passage', relevant: true)]),
+        cancel: SemanticCancelHandle());
+    expect(counted.response.meta.lexicalCountSkipped, isFalse);
+    expect(backend.voteEmbeddingsCached, 1);
     await backend.endResultSession('s2');
 
     final other = (jsonDecode(identity) as Map<String, dynamic>)..['family_id'] = 'another';

@@ -684,6 +684,11 @@ mod tests {
     /// (0, 1, a second window of ordinal 1 on axis 5), keyed by the lines' real
     /// keys (production recipe).
     fn index_with_vectors(tmp: &Path) -> LineIndex {
+        index_with_vectors_scoped(tmp, |_| None)
+    }
+
+    /// [`index_with_vectors`] with each line's scope key from `scope` (its section).
+    fn index_with_vectors_scoped(tmp: &Path, scope: impl Fn(u64) -> Option<u64>) -> LineIndex {
         use seforim_vectors::oxv::{TestBook, TestCodec, TestSegment, TestSlot};
         let index = crate::semantic::create_sample(&tmp.join("index"), IndexOptions::default()).unwrap();
         let rows = rows();
@@ -701,7 +706,7 @@ mod tests {
                         position,
                         book_id: book,
                         text: text.clone(),
-                        scope_key: None,
+                        scope_key: scope(*id),
                         no_cross: false,
                         extra: Vec::new(),
                     })
@@ -1486,7 +1491,7 @@ mod tests {
             p0.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(),
             vec![1]
         );
-        let h = p0.hits[0];
+        let h = p0.hits[0].clone();
         assert_eq!(
             (h.fused, h.lexical, h.semantic, h.source, h.position),
             (1.0, None, None, "lexical", Some(0))
@@ -1631,6 +1636,256 @@ mod tests {
         );
         assert!(p.hits.is_empty() && p.exhausted);
         assert_eq!((p.meta.lexical_total, p.meta.lexical_count_skipped), (0, true));
+    }
+
+    /// Otzaria 7.6.1's per-page `lexicalCount`: a later page of a semantic-only session that
+    /// skipped its count turns it on and counts (once).
+    #[test]
+    fn hybrid_later_page_turns_the_count_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let index = index_with_vectors(tmp.path());
+        let mut s = index
+            .hybrid(
+                "alpha",
+                &axis(3),
+                HybridOptions {
+                    retrieval: RetrievalMode::SemanticOnly,
+                    lexical_count: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let p = page(&mut s, 0, 1, &[]);
+        assert_eq!((p.meta.lexical_total, p.meta.lexical_count_skipped), (0, true));
+        s.set_lexical_count(true);
+        let p = page(&mut s, 1, 1, &[]);
+        assert_eq!((p.meta.lexical_total, p.meta.lexical_count_skipped), (2, false));
+        // counted once: turning it off again keeps the count
+        s.set_lexical_count(false);
+        let p = page(&mut s, 0, 1, &[]);
+        assert_eq!((p.meta.lexical_total, p.meta.lexical_count_skipped), (2, false));
+    }
+
+    /// Otzaria's `grouping: SameSection` (grouping.rs `group_by_section` on the fused list,
+    /// then cut to the window; a group shown once per session): lines 1 and 2 share a
+    /// section, line 1 (the best) stands for it with line 2 its sibling.
+    #[test]
+    fn hybrid_grouping_same_section() {
+        let tmp = tempfile::tempdir().unwrap();
+        let index = index_with_vectors_scoped(tmp.path(), |id| (id <= 2).then_some(1));
+        let grouped = |limit| {
+            let mut s = index
+                .hybrid(
+                    "zzz",
+                    &axis(1),
+                    HybridOptions {
+                        retrieval: RetrievalMode::SemanticOnly,
+                        grouping: Some(Grouping::SameSection),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let mut all = Vec::new();
+            let mut offset = 0;
+            loop {
+                let p = page(&mut s, offset, limit, &[]);
+                all.extend(p.hits.clone());
+                offset += limit;
+                if !p.more {
+                    return all;
+                }
+            }
+        };
+        for limit in [1, 10] {
+            let hits = grouped(limit);
+            let ids: Vec<u64> = hits.iter().map(|h| h.line_id).collect();
+            assert_eq!(ids[0], 1, "limit {limit}: {ids:?}");
+            assert!(!ids.contains(&2), "the sibling is never a result: {ids:?}");
+            let mut rest = ids[1..].to_vec();
+            rest.sort_unstable();
+            assert_eq!(rest, vec![3, 4], "limit {limit}: {ids:?}");
+            assert_eq!(hits[0].merged_count, 2);
+            assert_eq!(
+                hits[0].merged,
+                vec![GroupSibling {
+                    line_id: 2,
+                    book_id: 10
+                }]
+            );
+            assert!(hits[1..].iter().all(|h| h.merged_count == 1 && h.merged.is_empty()));
+        }
+        // without grouping every line is a result
+        let mut s = index
+            .hybrid("zzz", &axis(1), opts(RetrievalMode::SemanticOnly))
+            .unwrap();
+        assert_eq!(page(&mut s, 0, 10, &[]).hits.len(), 4);
+    }
+
+    /// Otzaria's `grouping: IdenticalText` keys on the index's `line_hash` column (equal
+    /// texts, one result; a line without a hash never grouped). Here in the lexical
+    /// fallback (no vector set), which groups as Otzaria's lexical search does.
+    #[test]
+    fn hybrid_grouping_identical_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        let index =
+            crate::semantic::create_sample(&tmp.path().join("i"), IndexOptions::default()).unwrap();
+        // long enough for a line hash (a short line has none), as Otzaria signs lines
+        let heb: String = (0..14).map(|i| char::from_u32(0x05D0 + i).unwrap()).collect();
+        let a = format!("{heb} alpha line of text that is long enough");
+        let b = format!("{heb} alpha other words that make it long too");
+        let lines = [(1u64, 10u64, a.as_str()), (2, 10, b.as_str()), (3, 20, a.as_str())];
+        {
+            let mut w = index.writer(50_000_000, 1).unwrap();
+            for (book, ids) in [(10u64, vec![1u64, 2]), (20, vec![3])] {
+                let raw: Vec<&[u8]> = ids
+                    .iter()
+                    .map(|id| lines.iter().find(|l| l.0 == *id).unwrap().2.as_bytes())
+                    .collect();
+                crate::chunk_columns::set_book_chunk_keys(&mut w, &ids, &raw, &[]).unwrap();
+                for id in ids {
+                    let text = lines.iter().find(|l| l.0 == id).unwrap().2;
+                    w.add(&LineDoc {
+                        line_id: id,
+                        position: id,
+                        book_id: book,
+                        text: text.to_string(),
+                        scope_key: None,
+                        no_cross: false,
+                        extra: Vec::new(),
+                    })
+                    .unwrap();
+                }
+            }
+            w.commit(None).unwrap();
+        }
+        let hashes = crate::chunk_columns::line_hashes(&index, &[1, 2, 3]).unwrap();
+        assert!(hashes[0] != 0 && hashes[0] == hashes[2] && hashes[1] != hashes[0], "{hashes:?}");
+        let mut s = index
+            .hybrid(
+                "alpha",
+                &[],
+                HybridOptions {
+                    grouping: Some(Grouping::IdenticalText),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let p = page(&mut s, 0, 10, &[]);
+        let ids: Vec<u64> = p.hits.iter().map(|h| h.line_id).collect();
+        assert_eq!(ids.len(), 2, "{ids:?}");
+        let pair = p.hits.iter().find(|h| h.merged_count == 2).expect("lines 1 and 3 grouped");
+        assert!(matches!(pair.line_id, 1 | 3));
+        assert_eq!(pair.merged.len(), 1);
+        assert!(ids.contains(&2));
+        assert!(!p.more);
+    }
+
+    /// Otzaria's `order: catalogue / generation` on a hybrid search: the whole set
+    /// collected, then ordered by the book's rank and the line; a vote restarts it; the
+    /// ranks are required.
+    #[test]
+    fn hybrid_order_by_book_rank() {
+        let tmp = tempfile::tempdir().unwrap();
+        let index = index_with_vectors(tmp.path());
+        let ordered = |order| HybridOptions {
+            retrieval: RetrievalMode::SemanticOnly,
+            order,
+            book_ranks: Some(vec![(20, 0), (10, 1)]),
+            ..Default::default()
+        };
+        for order in [HybridOrder::Catalogue, HybridOrder::Generation] {
+            let mut s = index.hybrid("zzz", &axis(1), ordered(order)).unwrap();
+            let first = page(&mut s, 0, 1, &[]);
+            assert!(first.exhausted && first.more);
+            let p = page(&mut s, 0, 10, &[]);
+            let ids: Vec<u64> = p.hits.iter().map(|h| h.line_id).collect();
+            assert_eq!(ids, vec![3, 4, 1, 2], "{order:?}");
+            assert_eq!(first.hits[0].line_id, 3);
+            // a vote restarts the ordered list (still in book order)
+            s.set_vector(&axis(3)).unwrap();
+            let p = page(&mut s, 0, 10, &[]);
+            assert_eq!(p.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), vec![3, 4, 1, 2]);
+        }
+        // relevance: line 1 first
+        let mut s = index.hybrid("zzz", &axis(1), ordered(HybridOrder::Relevance)).unwrap();
+        assert_eq!(page(&mut s, 0, 10, &[]).hits[0].line_id, 1);
+        // the ordered fallback (no set): book 20's line first
+        let mut s = index.hybrid("alpha", &axis(1), ordered(HybridOrder::Catalogue)).unwrap();
+        let _ = page(&mut s, 0, 1, &[]);
+        let bare =
+            crate::semantic::create_sample(&tmp.path().join("bare"), IndexOptions::default()).unwrap();
+        {
+            let mut w = bare.writer(50_000_000, 1).unwrap();
+            for (position, (id, book)) in [(1u64, 10u64), (2, 20)].iter().enumerate() {
+                w.add(&LineDoc {
+                    line_id: *id,
+                    position: position as u64,
+                    book_id: *book,
+                    text: "alpha".into(),
+                    scope_key: None,
+                    no_cross: false,
+                    extra: Vec::new(),
+                })
+                .unwrap();
+            }
+            w.commit(None).unwrap();
+        }
+        let mut s = bare
+            .hybrid(
+                "alpha",
+                &[],
+                HybridOptions {
+                    order: HybridOrder::Catalogue,
+                    book_ranks: Some(vec![(20, 0), (10, 1)]),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            page(&mut s, 0, 10, &[]).hits.iter().map(|h| h.line_id).collect::<Vec<_>>(),
+            vec![2, 1]
+        );
+        // the ranks are required
+        assert!(index
+            .hybrid(
+                "zzz",
+                &axis(1),
+                HybridOptions {
+                    order: HybridOrder::Catalogue,
+                    ..Default::default()
+                }
+            )
+            .is_err());
+    }
+
+    /// Otzaria's metadata ranker's signal (per book, from the host) is added to a semantic
+    /// candidate only under `metadata_ranking_enabled` with weighted fusion.
+    #[test]
+    fn hybrid_metadata_bonus() {
+        let tmp = tempfile::tempdir().unwrap();
+        let index = index_with_vectors(tmp.path());
+        let run = |enabled: bool, strategy: fusion::FusionStrategy| {
+            let mut s = index
+                .hybrid(
+                    "zzz",
+                    &axis(1),
+                    HybridOptions {
+                        retrieval: RetrievalMode::SemanticOnly,
+                        ranking: fusion::RankingProfile {
+                            fusion_strategy: strategy,
+                            metadata_ranking_enabled: enabled,
+                            ..Default::default()
+                        },
+                        metadata_bonus: Some(vec![(20, 2.0)]),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            page(&mut s, 0, 10, &[]).hits[0].book_id
+        };
+        assert_eq!(run(true, fusion::FusionStrategy::Weighted), 20);
+        assert_eq!(run(false, fusion::FusionStrategy::Weighted), 10);
+        assert_eq!(run(true, fusion::FusionStrategy::Rrf { k: 60 }), 10);
     }
 
     /// Otzaria's changed votes on a session: shown results keep their places, the

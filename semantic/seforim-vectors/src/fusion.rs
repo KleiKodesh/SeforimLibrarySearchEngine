@@ -414,6 +414,11 @@ pub struct Semantic {
     pub section_id: u64,
     pub line_hash: u64,
     pub foundational: bool,
+    /// Otzaria's metadata ranker's signal for the line's book (`MetadataRanker::compute_signal`
+    /// total: primary source, era affinity, category match; the host computes it from the
+    /// book's path and facets and the query's facets). Added only under
+    /// `metadata_ranking_enabled` with weighted fusion, as Otzaria adds it.
+    pub metadata_bonus: f32,
 }
 
 /// One fused result (Otzaria's `FusedCandidate`, what ranking reads).
@@ -451,9 +456,8 @@ fn best_first(a: &Fused, b: &Fused) -> Ordering {
 
 /// coordinator.rs `fuse_candidates`, step for step (lines merged by line id;
 /// Otzaria merges by (file path, line id): a line id is unique here). The
-/// metadata ranker's bonus is 0: its primary-source keywords never match a
-/// library book's path (`id:<n>`) and its era / category signals read query
-/// facets, which a book-id filter does not have.
+/// metadata ranker's bonus is each semantic candidate's `metadata_bonus`
+/// (the host computes it from the book's path and facets).
 pub fn fuse_candidates(lexical: Vec<Lexical>, semantic: Vec<Semantic>, alpha: f32, mode: Mode, profile: &RankingProfile, features: &QueryFeatures) -> Vec<Fused> {
     // each line once, at its best score and that score's rank
     let mut lex_by: HashMap<u64, (usize, Lexical)> = HashMap::new();
@@ -526,7 +530,7 @@ pub fn fuse_candidates(lexical: Vec<Lexical>, semantic: Vec<Semantic>, alpha: f3
             continue;
         }
         let contribution = rrf_k.map(|k| 1.0 / (k as f32 + semantic_rank as f32 + 1.0)).unwrap_or((1.0 - alpha) * normalized);
-        let metadata_bonus = 0.0;
+        let metadata_bonus = if profile.metadata_ranking_enabled && rrf_k.is_none() { c.metadata_bonus } else { 0.0 };
         match at.get(&c.line_id) {
             Some(&i) => {
                 let e = &mut out[i];
@@ -598,7 +602,7 @@ mod tests {
         Lexical { line_id, book_id: 1, bm25, section_id: line_id, line_hash: 0, text: String::new(), foundational: false }
     }
     fn sem(line_id: u64, score: f32) -> Semantic {
-        Semantic { line_id, book_id: 1, score, section_id: line_id, line_hash: 0, foundational: false }
+        Semantic { line_id, book_id: 1, score, section_id: line_id, line_hash: 0, foundational: false, metadata_bonus: 0.0 }
     }
     fn ids(f: &[Fused]) -> Vec<u64> {
         f.iter().map(|e| e.line_id).collect()

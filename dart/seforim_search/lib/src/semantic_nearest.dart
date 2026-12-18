@@ -93,6 +93,19 @@ final class SemanticNearestOptions {
         'alias_penalty': aliasPenalty,
         'otzaria_compat': otzariaCompat,
       };
+  /// These options with [books] instead (a facet filter mapped to books).
+  SemanticNearestOptions withBooks(List<int>? books) => SemanticNearestOptions(
+      topK: topK,
+      books: books,
+      exclude: exclude,
+      minScore: minScore,
+      pool: pool,
+      maxCandidates: maxCandidates,
+      rescore: rescore,
+      threads: threads,
+      windowPenalty: windowPenalty,
+      aliasPenalty: aliasPenalty,
+      otzariaCompat: otzariaCompat);
 }
 
 /// One line a nearest search found (Otzaria's `SemanticNearestHit`; title,
@@ -179,31 +192,106 @@ extension SemanticNearestIndex on SeforimIndex {
       [SemanticNearestOptions options = const SemanticNearestOptions(),
       SearchCancelToken? cancel,
       List<SemanticRow> Function(List<int> lineIds)? rows]) {
-    final n = SeforimNative.instance;
-    final dims = points.isEmpty ? 0 : points.first.length;
     while (true) {
-      final text = using((al) {
-        final p = al<Float>(points.isEmpty || dims == 0 ? 1 : points.length * dims);
-        final t = p.asTypedList(points.length * dims);
-        for (final (i, v) in points.indexed) {
-          if (v.length != dims) throw ArgumentError('point $i: ${v.length} dims, point 0 has $dims');
-          t.setAll(i * dims, v);
-        }
-        final (j, jl) = utf8Native(jsonEncode(options.toJson()), al);
-        return n.takeString(n.semanticNearest(handle, p, points.length, dims, j, jl, cancel?.handle ?? nullptr));
-      });
-      final j = jsonDecode(text) as Map<String, dynamic>;
+      final j = semanticNearestStep(points, options, cancel);
       final need = (j['need_rows'] as List?) ?? const [];
       if (need.isNotEmpty) {
         if (rows == null) throw StateError('the nearest search needs host rows: pass rows');
         addSemanticRows(rows([for (final e in need) e as int]));
         continue;
       }
-      List<SemanticNearestHit> hits(List l) => [for (final h in l) SemanticNearestHit.fromJson(h as Map<String, dynamic>)];
-      return SemanticNearestResponse(hits(j['hits'] as List), [for (final l in j['per_point'] as List) hits(l as List)],
-          j['generation'] as int, j['unresolved'] as int, j['truncated'] as bool);
+      return semanticNearestResponseFromJson(j);
     }
   }
+
+  /// One step of [semanticNearestVectors]: the answer's JSON, which holds
+  /// `need_rows` when host rows are needed first ([SearchWorker.semanticNearest]
+  /// asks them on the calling isolate). [cancelAddress]: a token's address
+  /// (the worker's form of [cancel]).
+  Map<String, dynamic> semanticNearestStep(List<Float32List> points, SemanticNearestOptions options,
+      [SearchCancelToken? cancel, int? cancelAddress]) {
+    final n = SeforimNative.instance;
+    final dims = points.isEmpty ? 0 : points.first.length;
+    final text = using((al) {
+      final p = al<Float>(points.isEmpty || dims == 0 ? 1 : points.length * dims);
+      final t = p.asTypedList(points.length * dims);
+      for (final (i, v) in points.indexed) {
+        if (v.length != dims) throw ArgumentError('point $i: ${v.length} dims, point 0 has $dims');
+        t.setAll(i * dims, v);
+      }
+      final (j, jl) = utf8Native(jsonEncode(options.toJson()), al);
+      final token = cancel?.handle ?? (cancelAddress == null ? nullptr : Pointer<Void>.fromAddress(cancelAddress));
+      return n.takeString(n.semanticNearest(handle, p, points.length, dims, j, jl, token));
+    });
+    return jsonDecode(text) as Map<String, dynamic>;
+  }
+}
+
+/// A [SemanticNearestResponse] from `se_semantic_nearest`'s JSON (no `need_rows`).
+SemanticNearestResponse semanticNearestResponseFromJson(Map<String, dynamic> j) {
+  List<SemanticNearestHit> hits(List l) => [for (final h in l) SemanticNearestHit.fromJson(h as Map<String, dynamic>)];
+  return SemanticNearestResponse(hits(j['hits'] as List), [for (final l in j['per_point'] as List) hits(l as List)],
+      j['generation'] as int, j['unresolved'] as int, j['truncated'] as bool);
+}
+
+/// The vote embeddings an artifact keeps (Otzaria's `vote_embeddings`: an LRU of
+/// 256 passage vectors, keyed by the voted line; here by the line and its text,
+/// so a changed line is embedded again).
+final _voteCaches = Expando<_VoteCache>('voteEmbeddings');
+
+final class _VoteCache {
+  static const capacity = 256;
+  final _entries = <(int, String), Float32List>{};
+
+  Float32List? get((int, String) key) {
+    final v = _entries.remove(key);
+    if (v != null) _entries[key] = v; // most recently used last
+    return v;
+  }
+
+  void put((int, String) key, Float32List v) {
+    _entries.remove(key);
+    _entries[key] = v;
+    while (_entries.length > capacity) {
+      _entries.remove(_entries.keys.first);
+    }
+  }
+
+  int get length => _entries.length;
+}
+
+/// Otzaria's metadata ranker's signal for one book (`MetadataRanker::compute_signal`
+/// with its default config, read from otzaria-semantic-search): 0.03 when the book's
+/// path names a primary source (Tanakh, Torah, Mishnah, Talmud, in Hebrew or as
+/// `tanach` / `mishna` / `talmud`, case ignored), plus 0.02 when a query facet of the
+/// `era` dimension matches one of the book's facets, plus 0.02 when a query facet of
+/// no dimension (not `author` / `era` / `base`) matches one (and both lists are
+/// non-empty). A facet matches a query facet equal to it or a parent of it (`/a`
+/// matches `/a/b`). For [HybridOptions.metadataBonus].
+double otzariaMetadataSignal(String bookPath, List<String> bookFacets, List<String> queryFacets) {
+  const primary = [
+    '\u05EA\u05E0"\u05DA',
+    '\u05EA\u05D5\u05E8\u05D4',
+    '\u05DE\u05E9\u05E0\u05D4',
+    '\u05EA\u05DC\u05DE\u05D5\u05D3',
+    'tanach',
+    'mishna',
+    'talmud',
+  ];
+  final path = bookPath.toLowerCase();
+  var total = primary.any(path.contains) ? 0.03 : 0.0;
+  String? dimension(String facet) {
+    final first = facet.replaceFirst(RegExp('^/+'), '').split('/').first;
+    return const ['author', 'era', 'base'].contains(first) ? first : null;
+  }
+
+  bool matches(String value, String query) => value == query || (value.startsWith(query) && value.length > query.length && value[query.length] == '/');
+  bool anyMatch(Iterable<String> queries) => queries.any((q) => bookFacets.any((v) => matches(v, q)));
+  if (anyMatch(queryFacets.where((f) => dimension(f) == 'era'))) total += 0.02;
+  if (queryFacets.isNotEmpty && bookFacets.isNotEmpty && anyMatch(queryFacets.where((f) => dimension(f) == null))) {
+    total += 0.02;
+  }
+  return total;
 }
 
 extension SemanticArtifactSearch on SemanticArtifact {
@@ -245,11 +333,24 @@ extension SemanticArtifactSearch on SemanticArtifact {
     final q = model.embed(query);
     final voted = [for (final v in votes) if (v.text.trim().isNotEmpty) v];
     if (voted.isEmpty) return q;
-    final vectors = model.embedBatch([for (final v in voted) v.text], asPassage: true);
-    final relevant = [for (final (i, v) in voted.indexed) if (v.relevant) vectors[i]];
-    final irrelevant = [for (final (i, v) in voted.indexed) if (!v.relevant) vectors[i]];
+    // Otzaria's vote-embedding cache: a line voted before is not embedded again
+    final cache = _voteCaches[this] ??= _VoteCache();
+    final vectors = List<Float32List?>.generate(voted.length, (i) => cache.get((voted[i].lineId, voted[i].text)));
+    final missing = [for (var i = 0; i < voted.length; i++) if (vectors[i] == null) i];
+    if (missing.isNotEmpty) {
+      final embedded = model.embedBatch([for (final i in missing) voted[i].text], asPassage: true);
+      for (final (k, i) in missing.indexed) {
+        vectors[i] = embedded[k];
+        cache.put((voted[i].lineId, voted[i].text), embedded[k]);
+      }
+    }
+    final relevant = [for (final (i, v) in voted.indexed) if (v.relevant) vectors[i]!];
+    final irrelevant = [for (final (i, v) in voted.indexed) if (!v.relevant) vectors[i]!];
     return movedQuery(q, relevant, irrelevant) ?? q;
   }
+
+  /// The vote embeddings this artifact keeps ([votedQuery]; at most 256).
+  int get voteEmbeddingsCached => _voteCaches[this]?.length ?? 0;
 }
 
 /// A user's mark on a line (Otzaria's `SemanticVote`), with the line's plain
@@ -265,7 +366,9 @@ final class SemanticVoteText {
 /// with an id, `endSemanticSession(id)`): one hybrid session per id, reused by
 /// every page of that list while its query, options and vector stay the same;
 /// a changed query vector (votes) re-ranks what was not shown yet
-/// ([HybridSession.setVector]); other changes start the list afresh.
+/// ([HybridSession.setVector]; an ordered list restarts), a page's
+/// [HybridOptions.lexicalCount] may turn the count on
+/// ([HybridSession.setLexicalCount]); other changes start the list afresh.
 final class SemanticSessions {
   SemanticSessions(this._index);
   final SeforimIndex _index;
@@ -277,7 +380,8 @@ final class SemanticSessions {
       {Map<int, Uint8List> Function(List<int> lineIds)? texts,
       List<SemanticRow> Function(List<int> lineIds)? rows,
       SearchCancelToken? cancel}) {
-    final key = '$query\u0000${jsonEncode(options.toJson())}';
+    // a later page may turn the lexical count on (Otzaria's per-page lexicalCount)
+    final key = '$query\u0000${jsonEncode({...options.toJson(), 'lexical_count': null})}';
     var held = _sessions[sessionId];
     if (held != null && held.$1 != key) {
       held.$2.close();
@@ -291,6 +395,7 @@ final class SemanticSessions {
       held = (key, held.$2, Float32List.fromList(vector));
       _sessions[sessionId] = held;
     }
+    held.$2.setLexicalCount(options.lexicalCount);
     return held.$2.page(offset, limit, texts: texts, rows: rows, cancel: cancel);
   }
 

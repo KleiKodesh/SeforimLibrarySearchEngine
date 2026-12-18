@@ -4,6 +4,8 @@
 /// [SemanticCancelHandle] ends it with [SemanticFailureKind.cancelled].
 library;
 
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -36,6 +38,9 @@ class SemanticSearchRequest {
     this.paginationSessionId,
     this.votes = const [],
     this.lexicalCount = true,
+    this.facets = const [],
+    this.grouping,
+    this.order = HybridOrder.relevance,
   });
   final String query;
   final int limit, offset, fuzzyMaxDistance;
@@ -60,9 +65,36 @@ class SemanticSearchRequest {
   final List<SemanticVoteText> votes;
 
   /// Otzaria's `lexicalCount`: false lets a semantic-only search skip its
-  /// lexical count ([HybridMeta.lexicalCountSkipped]).
+  /// lexical count ([HybridMeta.lexicalCountSkipped]); a later page of the
+  /// same list may turn it on (it then counts, once).
   final bool lexicalCount;
+
+  /// Otzaria's `facets` (category paths such as `/base`): the search is
+  /// limited to the books the host's [SemanticFacetBooks] gives for them
+  /// (with [books], their intersection); with metadata ranking on
+  /// (`metadata_ranking_enabled`), they also feed the era / category signals
+  /// ([SemanticBookMetadata]).
+  final List<String> facets;
+
+  /// Otzaria's `grouping` (null: every line its own result).
+  final HybridGrouping? grouping;
+
+  /// Otzaria's `order`: catalogue / generation order the whole set by the
+  /// book ranks the host's [SemanticBookRanks] gives.
+  final HybridOrder order;
 }
+
+/// The books of Otzaria's facet filter for [facets] (the host's catalog decides
+/// which books a facet path holds, as Otzaria's index facets do).
+typedef SemanticFacetBooks = FutureOr<List<int>> Function(List<String> facets);
+
+/// Each book's rank for [order] (book id -> rank: the host's catalogue or
+/// generation table, Otzaria's book order mapping).
+typedef SemanticBookRanks = FutureOr<Map<int, int>> Function(HybridOrder order);
+
+/// Each book's path and facets, for Otzaria's metadata ranker
+/// ([otzariaMetadataSignal]); only read when the ranking turns it on.
+typedef SemanticBookMetadata = FutureOr<Map<int, (String, List<String>)>> Function();
 
 /// A search page, and the failure kind when the engine fell back (lexical only).
 class SemanticSearchOutcome {
@@ -144,8 +176,10 @@ abstract interface class SemanticEngineBackend {
 
   /// Otzaria's `semanticNearest`: the lines nearest to [points] (texts
   /// embedded by the open model, or vectors).
+  /// [facets]: Otzaria's facet filter, as the host maps it to books (with
+  /// [SemanticNearestOptions.books], their intersection).
   Future<SemanticNearestResponse> nearest(List<SemanticPoint> points, SemanticNearestOptions options,
-      {required SemanticCancelHandle cancel});
+      {required SemanticCancelHandle cancel, List<String> facets = const []});
 }
 
 /// Feeds the open library's books to a coverage counter (the engine's coverage is host-fed).
@@ -154,7 +188,25 @@ typedef SemanticCoverageFeed = Future<void> Function(VectorCoverageCounter count
 /// The backend on this engine over one open [SeforimIndex].
 class SeforimSemanticEngineBackend implements SemanticEngineBackend {
   SeforimSemanticEngineBackend(this.index,
-      {this.coverageFeed, this.texts, this.rows, this.liveKeys, this.supportsLongLineWindows = true});
+      {this.coverageFeed,
+      this.texts,
+      this.rows,
+      this.liveKeys,
+      this.supportsLongLineWindows = true,
+      this.facetBooks,
+      this.bookRanks,
+      this.bookMetadata});
+
+  /// Maps Otzaria's facets to books ([SemanticSearchRequest.facets]); null =
+  /// a request with facets is refused.
+  final SemanticFacetBooks? facetBooks;
+
+  /// The book ranks of the catalogue / generation order; null = those orders
+  /// are refused.
+  final SemanticBookRanks? bookRanks;
+
+  /// Books' paths and facets for the metadata ranker; null = its signal is 0.
+  final SemanticBookMetadata? bookMetadata;
 
   final SeforimIndex index;
 
@@ -181,8 +233,14 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
   /// Each session's votes, to tell when they change.
   final Map<String, List<SemanticVoteText>> _sessionVotes = {};
 
+  /// Each session's request key (query and options): another key starts the list afresh.
+  final Map<String, String> _sessionKeys = {};
+
   /// The open query model (null before [open]).
   QueryModel? get model => _artifact?.model;
+
+  /// Vote embeddings kept for later searches (Otzaria's vote-embedding cache, at most 256).
+  int get voteEmbeddingsCached => _artifact?.voteEmbeddingsCached ?? 0;
 
   @override
   Future<SemanticBackendStatus> status() async {
@@ -380,6 +438,7 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
     }
     _sessions.clear();
     _sessionVotes.clear();
+    _sessionKeys.clear();
     _artifact?.close();
     _artifact = null;
   }
@@ -387,6 +446,7 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
   @override
   Future<void> endResultSession(String id) async {
     _sessionVotes.remove(id);
+    _sessionKeys.remove(id);
     _sessions.remove(id)?.close();
   }
 
@@ -394,40 +454,60 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
   Future<SemanticSearchOutcome> search(SemanticSearchRequest request,
       {required SemanticCancelHandle cancel, SemanticRankingConfig? ranking}) async {
     final id = request.paginationSessionId;
+    final profile = ranking?.toEngineProfile() ?? const <String, Object?>{};
+    // Otzaria keys a session by its query, options and page size (not its votes or its count)
+    final key = jsonEncode([
+      request.query,
+      request.retrievalMode.json,
+      request.lexicalMode.name,
+      request.fuzzyMaxDistance,
+      request.matchNikud,
+      request.matchTaamim,
+      request.books,
+      request.foundationalBooks,
+      [...request.facets]..sort(),
+      request.grouping?.json,
+      request.order.json,
+      profile,
+      request.limit,
+    ]);
     HybridSession? session = id == null ? null : _sessions[id];
+    if (session != null && _sessionKeys[id] != key) {
+      session.close();
+      _sessions.remove(id);
+      _sessionVotes.remove(id);
+      session = null;
+    }
     final artifact = _artifact;
+    final votes = _normalVotes(request.votes);
     Float32List queryVector() => artifact == null || request.retrievalMode == HybridRetrieval.lexicalOnly
         ? Float32List(0)
-        : _call(() => artifact.votedQuery(request.query, request.votes));
-    if (session != null && id != null && !_sameVotes(_sessionVotes[id] ?? const [], request.votes)) {
+        : _call(() => artifact.votedQuery(request.query, votes));
+    if (session != null && id != null && !_sameVotes(_sessionVotes[id] ?? const [], votes)) {
       // Otzaria's changed votes: the shown results stay, the rest are ranked again
+      // (an ordered list restarts)
       final s = session;
       final v = queryVector();
       _call(() => s.setVector(v));
-      _sessionVotes[id] = List.of(request.votes);
+      _sessionVotes[id] = votes;
     }
     if (session == null) {
       final vector = queryVector();
-      session = _call<HybridSession>(() => index.hybridSession(
-          request.query,
-          vector,
-          HybridOptions(
-              books: request.books,
-              foundationalBooks: request.foundationalBooks,
-              ranking: ranking?.toEngineProfile() ?? const {},
-              retrieval: request.retrievalMode,
-              lexicalMode: request.lexicalMode,
-              fuzzyMaxDistance: request.fuzzyMaxDistance,
-              matchNikud: request.matchNikud,
-              matchTeamim: request.matchTaamim,
-              lexicalCount: request.lexicalCount)));
+      final options = await _hybridOptions(request, profile);
+      // another page of this list may have opened it while the host's providers ran
+      final opened = id == null ? null : _sessions[id];
+      if (opened != null && _sessionKeys[id] == key) return search(request, cancel: cancel, ranking: ranking);
+      session = _call<HybridSession>(() => index.hybridSession(request.query, vector, options));
       if (id != null) {
+        _sessions.remove(id)?.close();
         _sessions[id] = session;
-        _sessionVotes[id] = List.of(request.votes);
+        _sessionVotes[id] = votes;
+        _sessionKeys[id] = key;
       }
     }
     final s = session;
     try {
+      _call(() => s.setLexicalCount(request.lexicalCount));
       final page = await _withToken(
           cancel, (token) async => s.page(request.offset, request.limit, texts: texts, rows: rows, cancel: token));
       return SemanticSearchOutcome(
@@ -435,6 +515,62 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
     } finally {
       if (id == null) s.close();
     }
+  }
+
+  /// The engine options of [request]: its facets mapped to books, the order's
+  /// book ranks and the metadata ranker's signal per book from the host.
+  Future<HybridOptions> _hybridOptions(SemanticSearchRequest request, Map<String, Object?> profile) async {
+    final books = await _booksOf(request.books, request.facets);
+    Map<int, int>? ranks;
+    if (request.order != HybridOrder.relevance) {
+      final provider = bookRanks ??
+          (throw SemanticFailure(SemanticFailureKind.invalidInput, 'the ${request.order.name} order needs the host\'s book ranks'));
+      ranks = await provider(request.order);
+    }
+    Map<int, double>? metadata;
+    final metadataOn = profile['metadata_ranking_enabled'] == true;
+    final provider = bookMetadata;
+    if (metadataOn && provider != null) {
+      final meta = await provider();
+      metadata = {
+        for (final e in meta.entries)
+          if (otzariaMetadataSignal(e.value.$1, e.value.$2, request.facets) case final b when b != 0) e.key: b
+      };
+    }
+    return HybridOptions(
+        books: books,
+        foundationalBooks: request.foundationalBooks,
+        ranking: profile,
+        retrieval: request.retrievalMode,
+        lexicalMode: request.lexicalMode,
+        fuzzyMaxDistance: request.fuzzyMaxDistance,
+        matchNikud: request.matchNikud,
+        matchTeamim: request.matchTaamim,
+        lexicalCount: request.lexicalCount,
+        grouping: request.grouping,
+        order: request.order,
+        bookRanks: ranks,
+        metadataBonus: metadata);
+  }
+
+  /// [books] limited to the books of [facets] (none: [books] as given).
+  Future<List<int>?> _booksOf(List<int>? books, List<String> facets) async {
+    if (facets.isEmpty) return books;
+    final provider = facetBooks ??
+        (throw const SemanticFailure(SemanticFailureKind.invalidInput, 'facets need the host\'s facet mapping'));
+    final inFacets = await provider(facets);
+    if (books == null) return inFacets;
+    final keep = books.toSet();
+    return [for (final b in inFacets) if (keep.contains(b)) b];
+  }
+
+  /// Otzaria's vote list: one mark per line (the last one given), by line.
+  static List<SemanticVoteText> _normalVotes(List<SemanticVoteText> votes) {
+    final byLine = <int, SemanticVoteText>{};
+    for (final v in votes) {
+      byLine[v.lineId] = v;
+    }
+    return [for (final id in byLine.keys.toList()..sort()) byLine[id]!];
   }
 
   @override
@@ -475,10 +611,12 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
 
   @override
   Future<SemanticNearestResponse> nearest(List<SemanticPoint> points, SemanticNearestOptions options,
-      {required SemanticCancelHandle cancel}) async {
+      {required SemanticCancelHandle cancel, List<String> facets = const []}) async {
     final artifact = _artifact;
     if (artifact == null) throw const SemanticFailure(SemanticFailureKind.notConfigured, 'no model open');
-    return _withToken(cancel, (token) async => artifact.semanticNearest(points, options, token, rows));
+    final books = await _booksOf(options.books, facets);
+    final o = facets.isEmpty ? options : options.withBooks(books);
+    return _withToken(cancel, (token) async => artifact.semanticNearest(points, o, token, rows));
   }
 
   static bool _sameVotes(List<SemanticVoteText> a, List<SemanticVoteText> b) {

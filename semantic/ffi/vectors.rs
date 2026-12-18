@@ -339,7 +339,16 @@ pub unsafe extern "C" fn se_semantic_search(
 /// `"section_coverage_bonus"`, `"duplicate_penalty"`, `"metadata_ranking_enabled"`,
 /// `"candidate_window_multiplier"`, `"foundational_bonus"`,
 /// `"foundational_candidate_share"`, `"window_penalty"`, `"alias_penalty"` (out of
-/// range: an error, as Otzaria's `validate`). Pages come from
+/// range: an error, as Otzaria's `validate`). Otzaria 7.6.1's `grouping`:
+/// `"grouping":"same_section"|"identical_text"|null` (one result per book + section, or
+/// per line text: the index's `line_hash` column, else the line texts via `need_texts`;
+/// a page hit then carries `merged_count` and `merged` = up to 10 `{"line_id","book_id"}`);
+/// `"order":"relevance"|"catalogue"|"generation"` with `"book_ranks":[[book_id, rank],..]`
+/// (required by the last two: the whole result set is collected, then ordered by book
+/// rank, book, line); `"metadata_bonus":[[book_id, bonus],..]` (Otzaria's metadata
+/// ranker's signal per book, added to semantic candidates under the profile's
+/// `metadata_ranking_enabled` with weighted fusion); `"lexical_count"` (ABI 60; a later
+/// page turns it on with `se_hybrid_set_lexical_count`). Pages come from
 /// `se_hybrid_page`; free with `se_hybrid_close`. Null on error.
 ///
 /// # Safety
@@ -370,7 +379,7 @@ pub unsafe extern "C" fn se_hybrid_open(
 /// page: `max(2 * (offset + limit) + 1, 2 * window)`, at most 10,000).
 /// Returns JSON `{"hits":[{"line_id","book_id","position":N|null,"fused",
 /// "lexical":x|null,"semantic":x|null,"source":"lexical"|"semantic"|"both",
-/// "matched_window":N,"section_id":N}],"more":bool,"window":N,"exhausted":bool,
+/// "matched_window":N,"section_id":N,"merged_count":N,"merged":[..]}],"more":bool,"window":N,"exhausted":bool,
 /// "lexical_total":N,"lexical_truncated":bool,"total_count":N,"counts_are_exact":bool,
 /// "requested_mode":M,"executed_mode":M,"semantic_available":bool,
 /// "fallback_reason":s|null,"fallback_kind":"not_configured"|"query_failed"|null,
@@ -503,6 +512,21 @@ pub unsafe extern "C" fn se_hybrid_set_vector(session: *mut HybridSession, vecto
         let session = session.as_mut().ok_or("null session")?;
         let vector = slice_arg(vector, dims, "vector")?;
         session.set_vector(vector).map_err(err)?;
+        Ok(0)
+    })
+}
+
+/// Otzaria's per-page `lexicalCount` on a hybrid session: `on` != 0 lets the next page
+/// of a semantic-only session that skipped its lexical count count it (once a session),
+/// as a later page of Otzaria's `searchSemanticWithLexicalCount` does. 0, or -1.
+///
+/// # Safety
+/// `session` from `se_hybrid_open`.
+#[no_mangle]
+pub unsafe extern "C" fn se_hybrid_set_lexical_count(session: *mut HybridSession, on: i32) -> i32 {
+    guard(-1, || {
+        let session = session.as_mut().ok_or("null session")?;
+        session.set_lexical_count(on != 0);
         Ok(0)
     })
 }

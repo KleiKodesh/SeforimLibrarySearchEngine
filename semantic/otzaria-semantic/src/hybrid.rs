@@ -37,7 +37,7 @@ pub struct SemanticHit {
 }
 
 /// One hybrid result.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FusedHit {
     pub line_id: u64,
     pub book_id: u64,
@@ -66,6 +66,66 @@ pub struct FusedHit {
     /// was indexed from (Otzaria's `TextStatus::Stale`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stale: bool,
+    /// Under [`HybridOptions::grouping`]: the lines of the result's group
+    /// (itself included; Otzaria's `merged_count`, the real size even when
+    /// `merged` is cut) in the window that admitted it; lines of the group a
+    /// wider window finds later are held, not added (as Otzaria's session).
+    /// 1 without grouping.
+    #[serde(default = "one")]
+    pub merged_count: u32,
+    /// The other lines of the group, best first, at most
+    /// [`MAX_GROUP_SIBLINGS`] (Otzaria's `merged`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged: Vec<GroupSibling>,
+}
+
+/// A line grouped under a result ([`FusedHit::merged`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupSibling {
+    pub line_id: u64,
+    pub book_id: u64,
+}
+
+fn one() -> u32 {
+    1
+}
+
+/// Otzaria's `MAX_SIBLINGS_PER_GROUP` (grouping.rs): the siblings a grouped
+/// result lists.
+pub const MAX_GROUP_SIBLINGS: usize = 10;
+
+/// Otzaria's `SemanticGroupingMode`: JSON `"same_section"` / `"identical_text"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Grouping {
+    /// One result per (book, section): the best line, the others its siblings.
+    SameSection,
+    /// One result per line text (the index's `line_hash` column when it has
+    /// one, else the hash of the line's plain text; a line without one is
+    /// never grouped).
+    IdenticalText,
+}
+
+/// Otzaria's `ResultsOrder` of a hybrid search: JSON `"relevance"`,
+/// `"catalogue"`, `"generation"`. Catalogue and generation collect the whole
+/// result set (every window up to exhaustion or [`MAX_HYBRID_WINDOW`]) before
+/// a page is shown, then order it by the book's rank
+/// ([`HybridOptions::book_ranks`], the host's catalogue or generation table)
+/// and the line.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HybridOrder {
+    #[default]
+    Relevance,
+    Catalogue,
+    Generation,
+}
+
+/// A result's group key (Otzaria's `GroupKey`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum GroupKey {
+    Section(u64, u64),
+    Text(u64),
 }
 
 fn map_err(e: seforim_vectors::Error) -> Error {
@@ -143,7 +203,20 @@ pub struct HybridOptions {
     /// Otzaria's `lexical_count` (`search_semantic_with_lexical_count`, default true):
     /// false lets a semantic-only search skip its corpus-wide lexical count; the meta then
     /// has `lexical_count_skipped` and `lexical_total` 0. Other modes count regardless.
+    /// A later page may turn it on ([`HybridSession::set_lexical_count`]).
     pub lexical_count: bool,
+    /// Otzaria's `grouping` (None: every line its own result).
+    pub grouping: Option<Grouping>,
+    /// Otzaria's `order` (default relevance).
+    pub order: HybridOrder,
+    /// Each book's rank for [`HybridOrder::Catalogue`] / [`HybridOrder::Generation`]
+    /// (`[[book_id, rank], ..]`, the host's table for that order; a book not listed
+    /// comes after every listed one). Required by those orders.
+    pub book_ranks: Option<Vec<(u64, u64)>>,
+    /// Otzaria's metadata ranker's signal per book (`[[book_id, bonus], ..]`, see
+    /// `fusion::Semantic::metadata_bonus`); added to a semantic candidate under the
+    /// profile's `metadata_ranking_enabled` with weighted fusion. A book not listed: 0.
+    pub metadata_bonus: Option<Vec<(u64, f32)>>,
 }
 
 impl Default for HybridOptions {
@@ -160,6 +233,10 @@ impl Default for HybridOptions {
             match_teamim: false,
             otzaria_compat: false,
             lexical_count: true,
+            grouping: None,
+            order: HybridOrder::Relevance,
+            book_ranks: None,
+            metadata_bonus: None,
         }
     }
 }
@@ -344,6 +421,16 @@ pub struct HybridSession {
     /// The query vector changed ([`HybridSession::set_vector`]): the next page fuses the
     /// current window again before it grows.
     revote: bool,
+    /// Groups of stale results (kept out of a re-ranking).
+    dropped_groups: std::collections::HashSet<GroupKey>,
+    /// Groups the session holds (grouping: a group is shown once).
+    held_groups: std::collections::HashSet<GroupKey>,
+    /// Each entry's group key (parallel to `entries`).
+    entry_groups: Vec<Option<GroupKey>>,
+    /// Catalogue / generation order: the whole set was collected and ordered.
+    ordered: bool,
+    /// The book ranks of the order.
+    ranks: std::collections::HashMap<u64, u64>,
 }
 
 /// Otzaria's `smart_query::alternative` (the app's `holyNameForPlaceholderWord`):
@@ -488,6 +575,21 @@ pub fn hybrid_session(
     semantic: Option<Box<dyn SemanticSide>>,
 ) -> Result<HybridSession> {
     options.ranking.validate().map_err(Error::Unsupported)?;
+    let ranks: std::collections::HashMap<u64, u64> = match options.order {
+        HybridOrder::Relevance => Default::default(),
+        HybridOrder::Catalogue | HybridOrder::Generation => options
+            .book_ranks
+            .as_ref()
+            .ok_or_else(|| {
+                Error::Unsupported(
+                    "the catalogue and generation orders need the books' ranks (book_ranks)"
+                        .into(),
+                )
+            })?
+            .iter()
+            .copied()
+            .collect(),
+    };
     let vector = if vector.is_empty()
         || (vector
             .iter()
@@ -544,6 +646,11 @@ pub fn hybrid_session(
         shown: 0,
         dropped: Default::default(),
         revote: false,
+        dropped_groups: Default::default(),
+        held_groups: Default::default(),
+        entry_groups: Vec::new(),
+        ordered: false,
+        ranks,
     })
 }
 
@@ -628,6 +735,8 @@ fn fuzzy_lexical(index: &LineIndex, query: &str, options: &HybridOptions) -> Res
 /// fusion's results before admission).
 struct RawWindow {
     hits: Vec<FusedHit>,
+    /// Each hit's group key (grouping only; parallel to `hits`).
+    groups: Vec<Option<GroupKey>>,
     stale: std::collections::HashSet<u64>,
     lexical_done: bool,
     semantic_done: bool,
@@ -661,14 +770,75 @@ impl HybridSession {
         if let Some(side) = self.semantic.as_mut() {
             side.forget_scans();
         }
-        if self.semantic.is_some() && self.window > 0 {
+        if self.semantic.is_some() && self.options.order != HybridOrder::Relevance {
+            // an ordered list restarts: a vote can change which lines belong to the whole
+            // ordered set (Otzaria keys an ordered session by its votes)
+            self.entries.clear();
+            self.entry_groups.clear();
+            self.held.clear();
+            self.held_groups.clear();
+            self.dropped.clear();
+            self.meta.stale_dropped = 0;
+            self.shown = 0;
+            self.window = 0;
+            self.exhausted = false;
+            self.ordered = false;
+            self.capped_request = None;
+        } else if self.semantic.is_some() && self.window > 0 {
             self.entries.truncate(self.shown);
-            self.held = self.entries.iter().map(|f| f.line_id).collect();
+            self.entry_groups.truncate(self.shown);
+            self.held = self
+                .entries
+                .iter()
+                .flat_map(|f| std::iter::once(f.line_id).chain(f.merged.iter().map(|m| m.line_id)))
+                .collect();
             self.held.extend(self.dropped.iter().copied());
+            self.held_groups = self.entry_groups.iter().flatten().copied().collect();
+            self.held_groups.extend(self.dropped_groups.iter().copied());
             self.exhausted = false;
             self.revote = true;
         }
         Ok(())
+    }
+
+    /// Otzaria's per-page `lexicalCount`: turned on by a later page of a semantic-only
+    /// session that skipped its count, that page counts the lexical side (once a
+    /// session). Turning it off after the count changes nothing.
+    pub fn set_lexical_count(&mut self, on: bool) {
+        self.options.lexical_count = on;
+    }
+
+    /// Takes a window's hit into the session unless it, a line grouped under it or its
+    /// group is held already (Otzaria's `admits` + `take`); a stale hit is held and
+    /// counted, never shown.
+    fn admit(&mut self, f: FusedHit, group: Option<GroupKey>, stale: bool) {
+        if self.held.contains(&f.line_id) || group.is_some_and(|g| self.held_groups.contains(&g)) {
+            return;
+        }
+        self.held.insert(f.line_id);
+        self.held.extend(f.merged.iter().map(|m| m.line_id));
+        if let Some(g) = group {
+            self.held_groups.insert(g);
+        }
+        if stale {
+            self.meta.stale_dropped = self.meta.stale_dropped.saturating_add(1);
+            self.dropped.insert(f.line_id);
+            self.dropped.extend(f.merged.iter().map(|m| m.line_id));
+            self.dropped_groups.extend(group);
+            return;
+        }
+        self.entries.push(f);
+        self.entry_groups.push(group);
+    }
+
+    /// The sort key of a result under the catalogue / generation order: its book's rank
+    /// (a book not ranked last), the book, the line.
+    fn order_key(&self, f: &FusedHit) -> (u64, u64, u64) {
+        (
+            self.ranks.get(&f.book_id).copied().unwrap_or(u64::MAX),
+            f.book_id,
+            f.line_id,
+        )
     }
 
     /// The semantic side the session was opened with (for the host rows it
@@ -701,6 +871,65 @@ impl HybridSession {
             return self.fallback_page(offset, limit, cancel);
         }
         let wanted = offset as usize + limit as usize + 1;
+        if self.options.order != HybridOrder::Relevance && !self.ordered {
+            // Otzaria's ordered session: no page before the whole set is collected; each
+            // wider window replaces the last one's results, then the set is ordered once
+            loop {
+                if cancel.is_some_and(|c| c.is_cancelled()) {
+                    return Err(Error::Cancelled);
+                }
+                let requested = (u64::from(offset) + u64::from(limit))
+                    .saturating_mul(2)
+                    .saturating_add(1)
+                    .max(u64::from(self.window).saturating_mul(2));
+                let window = requested.min(u64::from(MAX_HYBRID_WINDOW)) as u32;
+                let raw = match self.expand(window, cancel)? {
+                    Ok(raw) => raw,
+                    Err(Need::Texts(need)) => return Ok(HybridStep::NeedTexts(need)),
+                    Err(Need::Rows(need)) => return Ok(HybridStep::NeedRows(need)),
+                };
+                if requested > u64::from(MAX_HYBRID_WINDOW) {
+                    self.capped_request = Some(requested);
+                }
+                self.entries.clear();
+                self.entry_groups.clear();
+                self.held.clear();
+                self.held_groups.clear();
+                self.dropped.clear();
+                self.dropped_groups.clear();
+                self.meta.stale_dropped = 0;
+                let RawWindow {
+                    hits,
+                    groups,
+                    stale,
+                    exhausted,
+                    ..
+                } = raw;
+                let mut groups = groups.into_iter();
+                for f in hits {
+                    let g = groups.next().flatten();
+                    let is_stale = stale.contains(&f.line_id);
+                    self.admit(f, g, is_stale);
+                }
+                self.window = window;
+                self.exhausted = exhausted;
+                if exhausted {
+                    break;
+                }
+            }
+            let mut order: Vec<usize> = (0..self.entries.len()).collect();
+            order.sort_by_key(|&i| self.order_key(&self.entries[i]));
+            let entries = std::mem::take(&mut self.entries);
+            let groups = std::mem::take(&mut self.entry_groups);
+            let mut slots: Vec<Option<(FusedHit, Option<GroupKey>)>> =
+                entries.into_iter().zip(groups).map(Some).collect();
+            for i in order {
+                let (f, g) = slots[i].take().expect("each slot once");
+                self.entries.push(f);
+                self.entry_groups.push(g);
+            }
+            self.ordered = true;
+        }
         while self.revote || (self.entries.len() < wanted && !self.exhausted) {
             if cancel.is_some_and(|c| c.is_cancelled()) {
                 return Err(Error::Cancelled);
@@ -725,20 +954,37 @@ impl HybridSession {
             if requested > u64::from(MAX_HYBRID_WINDOW) {
                 self.capped_request = Some(requested);
             }
-            for f in raw.hits {
-                if !self.held.insert(f.line_id) {
-                    continue;
-                }
+            let RawWindow {
+                hits,
+                groups,
+                stale,
+                exhausted,
+                ..
+            } = raw;
+            let mut groups = groups.into_iter();
+            for f in hits {
+                let g = groups.next().flatten();
                 // stale: held, so it is counted once, never shown
-                if raw.stale.contains(&f.line_id) {
-                    self.meta.stale_dropped = self.meta.stale_dropped.saturating_add(1);
-                    self.dropped.insert(f.line_id);
-                    continue;
-                }
-                self.entries.push(f);
+                let is_stale = stale.contains(&f.line_id);
+                self.admit(f, g, is_stale);
             }
             self.window = window;
-            self.exhausted = raw.exhausted;
+            self.exhausted = exhausted;
+        }
+        // a later page turned the count on (Otzaria: a semantic-only page served from a
+        // session whose earlier pages skipped it counts now)
+        if self.options.retrieval == RetrievalMode::SemanticOnly
+            && self.options.lexical_count
+            && !self.lexical_counted
+        {
+            match self.lexical_window(1)? {
+                Ok((_, total, truncated)) => {
+                    self.meta.lexical_total = total;
+                    self.meta.lexical_truncated = truncated;
+                    self.lexical_counted = true;
+                }
+                Err(need) => return Ok(HybridStep::NeedTexts(need)),
+            }
         }
         let start = (offset as usize).min(self.entries.len());
         let end = (start + limit as usize).min(self.entries.len());
@@ -758,7 +1004,10 @@ impl HybridSession {
     /// [`MAX_HYBRID_WINDOW`]), independent of the pages: for a host that
     /// groups the results itself (Otzaria's grouping counts its window in
     /// groups; see [`HybridWindow`]). Without a vector set: the fallback's
-    /// ranked lexical lines (fused = 1 / rank). It updates the session's
+    /// ranked lexical lines (fused = 1 / rank; no grouping or order there).
+    /// With a set, the window is grouped under [`HybridOptions::grouping`]
+    /// (fused_count counts groups); [`HybridOptions::order`] applies to pages
+    /// only. It updates the session's
     /// state (counts, mode, the cap note) as a page's window does: use either
     /// `window` or `page` on one session, not both. Its `stale_dropped` is
     /// this window's count (a page's is the session's).
@@ -1108,6 +1357,29 @@ impl HybridSession {
                 meta,
             }));
         }
+        if self.options.grouping.is_some() || self.options.order != HybridOrder::Relevance {
+            let arranged = match self.fallback_arranged(&all)? {
+                Ok(a) => a,
+                Err(need) => return Ok(HybridStep::NeedTexts(need)),
+            };
+            let start = (offset as usize).min(arranged.len());
+            let end = (start + limit as usize).min(arranged.len());
+            let hits: Vec<FusedHit> = arranged[start..end]
+                .iter()
+                .enumerate()
+                .map(|(rank, f)| FusedHit {
+                    fused: 1.0 / (rank.saturating_add(1) as f32),
+                    ..f.clone()
+                })
+                .collect();
+            return Ok(HybridStep::Page(HybridPage {
+                hits,
+                more: arranged.len() > end,
+                window: 0,
+                exhausted: true,
+                meta,
+            }));
+        }
         let start = (offset as usize).min(all.len());
         let end = (start + limit as usize).min(all.len());
         let hits: Vec<FusedHit> = all[start..end]
@@ -1123,6 +1395,62 @@ impl HybridSession {
             exhausted: true,
             meta,
         }))
+    }
+
+    /// The fallback's lexical lines grouped ([`HybridOptions::grouping`], in relevance
+    /// order: a group's best line stands for it) and ordered ([`HybridOptions::order`]:
+    /// the results by their book's rank and line), as Otzaria's lexical search groups and
+    /// orders them; Err = the line texts identical-text grouping needs (an index without
+    /// a `line_hash` column).
+    fn fallback_arranged(
+        &self,
+        all: &[Candidate],
+    ) -> Result<std::result::Result<Vec<FusedHit>, Vec<u64>>> {
+        let hits: Vec<FusedHit> = all
+            .iter()
+            .enumerate()
+            .map(|(rank, c)| fallback_hit(c, rank))
+            .collect();
+        let mut hits = match self.options.grouping {
+            None => hits,
+            Some(Grouping::SameSection) => {
+                group_hits(hits, |f| Some(GroupKey::Section(f.book_id, f.section_id))).0
+            }
+            Some(Grouping::IdenticalText) => {
+                let ids: Vec<u64> = all.iter().map(|c| c.line_id).collect();
+                let hashes = match self
+                    .source
+                    .first_u64_of(crate::semantic::LINE_HASH_FIELD, &ids)?
+                {
+                    Some(h) => h,
+                    None => {
+                        let need: Vec<u64> = ids
+                            .iter()
+                            .copied()
+                            .filter(|id| !self.texts.contains_key(id))
+                            .collect();
+                        if !need.is_empty() {
+                            return Ok(Err(need));
+                        }
+                        ids.iter()
+                            .map(|&id| {
+                                let text = self.texts.get(&id).map(|t| strip_tags(t)).unwrap_or_default();
+                                (id, line_hash(&text))
+                            })
+                            .collect()
+                    }
+                };
+                group_hits(hits, |f| {
+                    let h = hashes.get(&f.line_id).copied().unwrap_or(0);
+                    (h != 0).then_some(GroupKey::Text(h))
+                })
+                .0
+            }
+        };
+        if self.options.order != HybridOrder::Relevance {
+            hits.sort_by_key(|f| self.order_key(f));
+        }
+        Ok(Ok(hits))
     }
 
     /// One window fused (otzaria_search_engine `expand_semantic_session` +
@@ -1262,9 +1590,22 @@ impl HybridSession {
             && (profile.phrase_match_bonus > 0.0
                 || profile.rare_term_bonus > 0.0
                 || profile.duplicate_penalty > 0.0);
-        if want_text {
+        // identical-text grouping keys on the index's line_hash column, else on the texts
+        let identical = self.options.grouping == Some(Grouping::IdenticalText);
+        let column_hashes = if identical {
+            let mut ids: Vec<u64> = candidates.iter().map(|c| c.line_id).collect();
+            ids.extend(semantic.iter().map(|h| h.line_id));
+            ids.sort_unstable();
+            ids.dedup();
+            self.source
+                .first_u64_of(crate::semantic::LINE_HASH_FIELD, &ids)?
+        } else {
+            None
+        };
+        let hash_texts = identical && column_hashes.is_none();
+        if want_text || hash_texts {
             let mut need: Vec<u64> = candidates.iter().map(|c| c.line_id).collect();
-            if profile.duplicate_penalty > 0.0 {
+            if profile.duplicate_penalty > 0.0 || hash_texts {
                 need.extend(semantic.iter().map(|h| h.line_id));
             }
             need.retain(|id| !self.texts.contains_key(id));
@@ -1324,6 +1665,13 @@ impl HybridSession {
                 })
                 .collect()
         };
+        let metadata: std::collections::HashMap<u64, f32> = self
+            .options
+            .metadata_bonus
+            .iter()
+            .flatten()
+            .copied()
+            .collect();
         let sem: Vec<fusion::Semantic> = semantic
             .iter()
             .map(|h| fusion::Semantic {
@@ -1337,14 +1685,11 @@ impl HybridSession {
                 },
                 line_hash: hash(h.line_id),
                 foundational: foundational.contains(&h.book_id),
+                metadata_bonus: metadata.get(&h.book_id).copied().unwrap_or(0.0),
             })
             .collect();
-        let mut fused =
+        let fused =
             fusion::fuse_candidates(lex, sem, alpha, fusion_mode, &profile, &self.features);
-        let fused_count = fused.len();
-        fused.truncate(window as usize);
-        let exhausted = (lexical_done && semantic_done && fused_count <= window as usize)
-            || window >= MAX_HYBRID_WINDOW;
         let places: std::collections::HashMap<u64, (u64, u64)> = candidates
             .iter()
             .map(|c| (c.line_id, (c.position, c.section_id)))
@@ -1360,7 +1705,7 @@ impl HybridSession {
             .map(|h| h.line_id)
             .collect();
         let mut stale = std::collections::HashSet::new();
-        let hits = fused
+        let all: Vec<FusedHit> = fused
             .into_iter()
             .map(|f| {
                 let lexical_place = if mode == RetrievalMode::SemanticOnly {
@@ -1389,9 +1734,41 @@ impl HybridSession {
                         .or_else(|| sections.get(&f.line_id).copied())
                         .unwrap_or(0),
                     stale: text_stale.contains(&f.line_id),
+                    merged_count: 1,
+                    merged: Vec::new(),
                 }
             })
             .collect();
+        // grouping (Otzaria's `group_results` on the whole fused list, then cut to the
+        // window): the fused order is best first, so a group's first line is its
+        // representative and the groups keep their representatives' order
+        let (mut hits, mut groups) = match self.options.grouping {
+            None => (all, Vec::new()),
+            Some(grouping) => {
+                let key = |f: &FusedHit| -> Option<GroupKey> {
+                    // a stale line (not in the index) has no section: never grouped
+                    if stale.contains(&f.line_id) {
+                        return None;
+                    }
+                    match grouping {
+                        Grouping::SameSection => Some(GroupKey::Section(f.book_id, f.section_id)),
+                        Grouping::IdenticalText => {
+                            let h = match &column_hashes {
+                                Some(c) => c.get(&f.line_id).copied().unwrap_or(0),
+                                None => line_hash(&plain(f.line_id)),
+                            };
+                            (h != 0).then_some(GroupKey::Text(h))
+                        }
+                    }
+                };
+                group_hits(all, key)
+            }
+        };
+        let fused_count = hits.len();
+        hits.truncate(window as usize);
+        groups.truncate(window as usize);
+        let exhausted = (lexical_done && semantic_done && fused_count <= window as usize)
+            || window >= MAX_HYBRID_WINDOW;
         // absorb (Otzaria's SessionState::absorb)
         if let Some((total, truncated)) = lexical {
             self.meta.lexical_total = total;
@@ -1404,6 +1781,7 @@ impl HybridSession {
         self.failure = failure;
         Ok(Ok(RawWindow {
             hits,
+            groups,
             stale,
             lexical_done,
             semantic_done,
@@ -1427,7 +1805,42 @@ fn fallback_hit(c: &Candidate, rank: usize) -> FusedHit {
         matched_window: 0,
         section_id: c.section_id,
         stale: false,
+        merged_count: 1,
+        merged: Vec::new(),
     }
+}
+
+/// Otzaria's `group_results` over hits already best first: each key's first
+/// hit is its group's result, the later ones its siblings (counted, the first
+/// [`MAX_GROUP_SIBLINGS`] listed); a hit without a key is a group of its own.
+/// Returns the results and their keys.
+fn group_hits(
+    all: Vec<FusedHit>,
+    key: impl Fn(&FusedHit) -> Option<GroupKey>,
+) -> (Vec<FusedHit>, Vec<Option<GroupKey>>) {
+    let mut out: Vec<FusedHit> = Vec::new();
+    let mut keys: Vec<Option<GroupKey>> = Vec::new();
+    let mut at: std::collections::HashMap<GroupKey, usize> = Default::default();
+    for f in all {
+        let k = key(&f);
+        if let Some(k) = k {
+            if let Some(&i) = at.get(&k) {
+                let g = &mut out[i];
+                g.merged_count = g.merged_count.saturating_add(1);
+                if g.merged.len() < MAX_GROUP_SIBLINGS {
+                    g.merged.push(GroupSibling {
+                        line_id: f.line_id,
+                        book_id: f.book_id,
+                    });
+                }
+                continue;
+            }
+            at.insert(k, out.len());
+        }
+        out.push(f);
+        keys.push(k);
+    }
+    (out, keys)
 }
 
 /// The line's plain text for the profile's text bonuses (Otzaria reads the
@@ -1504,5 +1917,34 @@ mod tests {
         assert!(holds("alpha gamma beta", &w("alpha", "beta"), 1));
         assert!(!holds("alpha gamma delta beta", &w("alpha", "beta"), 1));
         assert!(!holds("alpha", &w("alpha", "beta"), 1));
+    }
+
+    /// Otzaria's grouping.rs: the best line of a group stands for it, the group's real
+    /// size is counted while its sibling list is capped at 10, a line without a key is a
+    /// group of its own, and groups keep their representatives' order.
+    #[test]
+    fn group_hits_is_otzarias_grouping() {
+        let hit = |line_id: u64, section_id: u64| super::FusedHit {
+            line_id,
+            book_id: 1,
+            position: None,
+            fused: 1.0 / line_id as f32,
+            lexical: None,
+            semantic: None,
+            source: "semantic",
+            matched_window: 0,
+            section_id,
+            stale: false,
+            merged_count: 1,
+            merged: Vec::new(),
+        };
+        let mut all: Vec<super::FusedHit> = (1..=25).map(|i| hit(i, 7)).collect();
+        all.insert(1, hit(100, 0));
+        let key = |f: &super::FusedHit| (f.section_id != 0).then_some(super::GroupKey::Section(f.book_id, f.section_id));
+        let (out, keys) = super::group_hits(all, key);
+        assert_eq!(out.iter().map(|f| f.line_id).collect::<Vec<_>>(), vec![1, 100]);
+        assert_eq!((out[0].merged_count, out[0].merged.len()), (25, super::MAX_GROUP_SIBLINGS));
+        assert_eq!(out[0].merged[0].line_id, 2);
+        assert_eq!((out[1].merged_count, keys[1]), (1, None));
     }
 }

@@ -13,6 +13,7 @@ import 'vector_set.dart'
     show compactVectorSet, installVectorSegment, verifyOxv, VectorCompactionPolicy, VectorCompactionReport, VectorInstallReport;
 import 'native.dart';
 import 'semantic.dart';
+import 'semantic_nearest.dart';
 import 'semantic_passages.dart';
 import 'session.dart';
 
@@ -140,6 +141,43 @@ final class SearchWorker {
       if (r.needRows.isEmpty) return r;
       if (rows == null) throw StateError('the semantic search needs host rows: pass rows');
       await addSemanticRows(await rows(r.needRows));
+    }
+  }
+
+  /// Otzaria's `semanticNearest` on the worker ([SemanticNearestIndex.semanticNearestVectors]):
+  /// text points are embedded by the worker's embedders ([loadEmbedder]: a query by the
+  /// query model, a passage by the passage embedder when one is loaded); [rows] reads the
+  /// host rows a window check needs, on this isolate, as [semanticSearch] does.
+  Future<SemanticNearestResponse> semanticNearest(List<SemanticPoint> points,
+      [SemanticNearestOptions options = const SemanticNearestOptions(),
+      SearchCancelToken? cancel,
+      SemanticRows? rows]) async {
+    final SearchCancelToken? c = cancel;
+    for (final (i, p) in points.indexed) {
+      if ((p.text == null) == (p.vector == null)) {
+        throw ArgumentError('point $i: a point is a text or a vector, exactly one of them');
+      }
+    }
+    final vectors = List<Float32List?>.generate(points.length, (i) => points[i].vector);
+    for (final asPassage in [false, true]) {
+      final at = [
+        for (final (i, p) in points.indexed)
+          if (p.text != null && p.asPassage == asPassage) i
+      ];
+      if (at.isEmpty) continue;
+      final texts = [for (final i in at) points[i].text!];
+      final embedded = asPassage ? await embedPassages(texts) : await embedQueries(texts);
+      for (final (k, i) in at.indexed) {
+        vectors[i] = embedded[k];
+      }
+    }
+    final ready = [for (final v in vectors) v!];
+    while (true) {
+      final j = jsonDecode(await _call<String>('semanticNearest', ready, options, c?.address)) as Map<String, dynamic>;
+      final need = (j['need_rows'] as List?) ?? const [];
+      if (need.isEmpty) return semanticNearestResponseFromJson(j);
+      if (rows == null) throw StateError('the nearest search needs host rows: pass rows');
+      await addSemanticRows(await rows([for (final e in need) e as int]));
     }
   }
 
@@ -553,6 +591,12 @@ final class AsyncHybridSession {
   /// [HybridSession.addRows] on the worker.
   Future<void> addRows(List<SemanticRow> rows) => _call('addRows', rows);
 
+  /// [HybridSession.setVector] on the worker (Otzaria's changed votes).
+  Future<void> setVector(Float32List vector) => _call('setVector', vector);
+
+  /// [HybridSession.setLexicalCount] on the worker (Otzaria's per-page `lexicalCount`).
+  Future<void> setLexicalCount(bool on) => _call('setLexicalCount', on);
+
   /// [HybridSession.addTexts] on the worker (texts given ahead of a step).
   Future<void> addTexts(List<int> ids, Map<int, Uint8List> texts) => _call('addTexts', ids, texts);
 
@@ -767,6 +811,9 @@ void _workerMain((SendPort, String, String?) args) {
           value = index.semanticSearchStep(query, options, null, c as int?);
         case 'addSemanticRows':
           index.addSemanticRows((a as List).cast<SemanticRow>());
+        case 'semanticNearest':
+          value = jsonEncode(
+              index.semanticNearestStep((a as List).cast<Float32List>(), b as SemanticNearestOptions, null, c as int?));
         case 'semanticLibraryChanged':
           index.semanticLibraryChanged();
         case 'openVectors':
@@ -811,6 +858,10 @@ void _workerMain((SendPort, String, String?) args) {
               h.addTexts((x as List).cast<int>(), (y as Map).cast<int, Uint8List>());
             case 'addRows':
               h.addRows((x as List).cast<SemanticRow>());
+            case 'setVector':
+              h.setVector(x as Float32List);
+            case 'setLexicalCount':
+              h.setLexicalCount(x as bool);
             case 'close':
               hybrids.remove(hid);
               h.close();

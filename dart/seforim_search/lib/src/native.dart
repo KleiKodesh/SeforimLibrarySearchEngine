@@ -41,7 +41,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (engine-ffi `SE_ABI_VERSION`;
 /// `tools/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 61;
+const int seforimAbiVersion = 62;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -325,6 +325,8 @@ final class SeforimNative {
         hybridClose = lib.lookupFunction<_CloseC, _CloseD>('se_hybrid_close'),
         hybridSetVector = lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Float>, Size),
             int Function(Pointer<Void>, Pointer<Float>, int)>('se_hybrid_set_vector'),
+        hybridSetLexicalCount = lib.lookupFunction<Int32 Function(Pointer<Void>, Int32), int Function(Pointer<Void>, int)>(
+            'se_hybrid_set_lexical_count'),
         semanticMovedQuery = lib.lookupFunction<
             Int32 Function(Pointer<Float>, Size, Pointer<Float>, Size, Pointer<Float>, Size, Pointer<Float>),
             int Function(Pointer<Float>, int, Pointer<Float>, int, Pointer<Float>, int, Pointer<Float>)>(
@@ -487,6 +489,7 @@ final class SeforimNative {
   final int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int) hybridAddRows;
   final void Function(Pointer<Void>) hybridClose;
   final int Function(Pointer<Void>, Pointer<Float>, int) hybridSetVector;
+  final int Function(Pointer<Void>, int) hybridSetLexicalCount;
   final int Function(Pointer<Float>, int, Pointer<Float>, int, Pointer<Float>, int, Pointer<Float>) semanticMovedQuery;
   final Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int, int, Pointer<Uint8>, int, Pointer<Void>)
       semanticNearest;

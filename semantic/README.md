@@ -12,7 +12,7 @@ OTZARIA-DROP-IN.md).
   publishes something outside it.
 
 - `otzaria-semantic/`: semantic search over the engine's line index (chunk-recipe columns, the lazy resolver,
-  semantic-only search, Otzaria's hybrid session with its votes and `lexical_count`, Otzaria's `semanticNearest`
+  semantic-only search, Otzaria's hybrid session with its votes, `lexical_count` (per page), `grouping`, `order` (catalogue / generation) and metadata bonus, Otzaria's `semanticNearest`
   (`nearest.rs`), passage highlights).
 - `semantic-query/`: the query model (Otzaria's model.json recipes, Pardes's pardes-model.json incl. joint
   models): tokenizer + ONNX Runtime (loaded from the host's library) -> query vector. C ABI `se_query_*`

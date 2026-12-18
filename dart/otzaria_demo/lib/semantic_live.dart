@@ -91,7 +91,7 @@ int semanticLiveCommand(SeforimDb db, String indexDir,
           for (final l in File(queriesFile).readAsLinesSync())
             if (l.trim().isNotEmpty) l.trim()
         ];
-        var empty = 0, hybridEmpty = 0;
+        var empty = 0, hybridEmpty = 0, exactNoMatch = 0;
         final times = <int>[];
         for (final query in queries) {
           final t = Stopwatch()..start();
@@ -101,13 +101,24 @@ int semanticLiveCommand(SeforimDb db, String indexDir,
           if (r.hits.isEmpty) empty++;
           final h = index.hybridSession(query, q, const HybridOptions());
           try {
-            if (h.page(0, 10, texts: (ids) => db.rawContents(ids), rows: db.semanticRows).hits.isEmpty) hybridEmpty++;
+            final page = h.page(0, 10, texts: (ids) => db.rawContents(ids), rows: db.semanticRows);
+            if (page.hits.isEmpty) {
+              // Otzaria's rule: a query that is one quotation is exact, the semantic side is skipped (it runs
+              // lexical only), so no lexical match means no hits. Anything else must have hits.
+              final m = page.meta;
+              if (m.executedMode == HybridRetrieval.lexicalOnly && m.lexicalTotal == 0 && m.fallbackKind == null) {
+                exactNoMatch++;
+              } else {
+                hybridEmpty++;
+              }
+            }
           } finally {
             h.close();
           }
         }
         times.sort();
-        stdout.writeln('${queries.length} queries: $empty without semantic hits, $hybridEmpty without hybrid hits; '
+        stdout.writeln('${queries.length} queries: $empty without semantic hits, $hybridEmpty without hybrid hits '
+            '($exactNoMatch exact queries without a lexical match, as Otzaria); '
             'embed + search median ${times[times.length ~/ 2]} ms, slowest ${times.last} ms');
         if (empty > 0) fail('$empty queries with no semantic hits');
         if (hybridEmpty > 0) fail('$hybridEmpty queries with no hybrid hits');

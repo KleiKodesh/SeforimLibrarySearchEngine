@@ -170,6 +170,29 @@ void main() {
     expect(page.response.hits, isEmpty, reason: 'the test index is empty');
     await backend.endResultSession('s1');
 
+    // Otzaria's semanticNearest: text points embedded by the model (query and passage role)
+    final near = await backend.nearest(
+        const [SemanticPoint.text('shabbat'), SemanticPoint.text('a passage', asPassage: true)],
+        const SemanticNearestOptions(topK: 3, rescore: true),
+        cancel: SemanticCancelHandle());
+    expect(near.hits, isEmpty, reason: 'the test index is empty');
+    expect(near.unresolved, greaterThan(0), reason: 'the scan found vectors no line holds');
+    // lexicalCount and votes on a session
+    const base = SemanticSearchRequest(
+        query: 'shabbat', retrievalMode: HybridRetrieval.semanticOnly, paginationSessionId: 's2', lexicalCount: false);
+    final skipped = await backend.search(base, cancel: SemanticCancelHandle());
+    expect((skipped.response.meta.lexicalCountSkipped, skipped.response.lexicalTotal), (true, 0));
+    final voted = await backend.search(
+        const SemanticSearchRequest(
+            query: 'shabbat',
+            retrievalMode: HybridRetrieval.semanticOnly,
+            paginationSessionId: 's2',
+            lexicalCount: false,
+            votes: [SemanticVoteText(1, 'a passage', relevant: true)]),
+        cancel: SemanticCancelHandle());
+    expect(voted.response.hits, isEmpty);
+    await backend.endResultSession('s2');
+
     final other = (jsonDecode(identity) as Map<String, dynamic>)..['family_id'] = 'another';
     await expectLater(
         backend.open(SemanticOpenRequest(vectorsDir: setDir, modelPath: modelPath, modelIdentityJson: jsonEncode(other))),

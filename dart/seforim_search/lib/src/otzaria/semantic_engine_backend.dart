@@ -12,6 +12,7 @@ import '../native.dart';
 import '../query_model.dart';
 import '../semantic.dart';
 import '../semantic_artifact.dart';
+import '../semantic_nearest.dart';
 import '../semantic_passages.dart';
 import '../vector_set.dart';
 import 'semantic_engine_models.dart';
@@ -32,6 +33,8 @@ class SemanticSearchRequest {
     this.books,
     this.foundationalBooks,
     this.paginationSessionId,
+    this.votes = const [],
+    this.lexicalCount = true,
   });
   final String query;
   final int limit, offset, fuzzyMaxDistance;
@@ -48,6 +51,16 @@ class SemanticSearchRequest {
   /// Pages of one result list share this id (closed by `endResultSession`);
   /// null = a one-off search.
   final String? paginationSessionId;
+
+  /// Otzaria's `votes`: the user's marks on lines, with each line's plain text
+  /// (the host reads it). The search runs with the query moved toward the
+  /// relevant ones ([SemanticArtifactSearch.votedQuery]); when they change on
+  /// a session, the results not shown yet are ranked again.
+  final List<SemanticVoteText> votes;
+
+  /// Otzaria's `lexicalCount`: false lets a semantic-only search skip its
+  /// lexical count ([HybridMeta.lexicalCountSkipped]).
+  final bool lexicalCount;
 }
 
 /// A search page, and the failure kind when the engine fell back (lexical only).
@@ -127,6 +140,11 @@ abstract interface class SemanticEngineBackend {
   /// Embeds [texts] with the open model, as queries or passages.
   Future<SemanticEmbeddingBatch> embed(List<String> texts,
       {required bool asPassage, required SemanticCancelHandle cancel});
+
+  /// Otzaria's `semanticNearest`: the lines nearest to [points] (texts
+  /// embedded by the open model, or vectors).
+  Future<SemanticNearestResponse> nearest(List<SemanticPoint> points, SemanticNearestOptions options,
+      {required SemanticCancelHandle cancel});
 }
 
 /// Feeds the open library's books to a coverage counter (the engine's coverage is host-fed).
@@ -158,6 +176,9 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
   String? _lastError;
   SemanticFailureKind? _lastErrorKind;
   final Map<String, HybridSession> _sessions = {};
+
+  /// Each session's votes, to tell when they change.
+  final Map<String, List<SemanticVoteText>> _sessionVotes = {};
 
   /// The open query model (null before [open]).
   QueryModel? get model => _artifact?.model;
@@ -317,23 +338,35 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
       s.close();
     }
     _sessions.clear();
+    _sessionVotes.clear();
     _artifact?.close();
     _artifact = null;
   }
 
   @override
-  Future<void> endResultSession(String id) async => _sessions.remove(id)?.close();
+  Future<void> endResultSession(String id) async {
+    _sessionVotes.remove(id);
+    _sessions.remove(id)?.close();
+  }
 
   @override
   Future<SemanticSearchOutcome> search(SemanticSearchRequest request,
       {required SemanticCancelHandle cancel, SemanticRankingConfig? ranking}) async {
     final id = request.paginationSessionId;
     HybridSession? session = id == null ? null : _sessions[id];
+    final artifact = _artifact;
+    Float32List queryVector() => artifact == null || request.retrievalMode == HybridRetrieval.lexicalOnly
+        ? Float32List(0)
+        : _call(() => artifact.votedQuery(request.query, request.votes));
+    if (session != null && id != null && !_sameVotes(_sessionVotes[id] ?? const [], request.votes)) {
+      // Otzaria's changed votes: the shown results stay, the rest are ranked again
+      final s = session;
+      final v = queryVector();
+      _call(() => s.setVector(v));
+      _sessionVotes[id] = List.of(request.votes);
+    }
     if (session == null) {
-      final m = model;
-      final vector = m == null || request.retrievalMode == HybridRetrieval.lexicalOnly
-          ? Float32List(0)
-          : _call(() => m.embed(request.query));
+      final vector = queryVector();
       session = _call<HybridSession>(() => index.hybridSession(
           request.query,
           vector,
@@ -345,8 +378,12 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
               lexicalMode: request.lexicalMode,
               fuzzyMaxDistance: request.fuzzyMaxDistance,
               matchNikud: request.matchNikud,
-              matchTeamim: request.matchTaamim)));
-      if (id != null) _sessions[id] = session;
+              matchTeamim: request.matchTaamim,
+              lexicalCount: request.lexicalCount)));
+      if (id != null) {
+        _sessions[id] = session;
+        _sessionVotes[id] = List.of(request.votes);
+      }
     }
     final s = session;
     try {
@@ -393,6 +430,22 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
     cancel.throwIfCancelled();
     return SemanticEmbeddingBatch(
         vectors: _call(() => m.embedBatch(texts, asPassage: asPassage)), dimension: m.dimension);
+  }
+
+  @override
+  Future<SemanticNearestResponse> nearest(List<SemanticPoint> points, SemanticNearestOptions options,
+      {required SemanticCancelHandle cancel}) async {
+    final artifact = _artifact;
+    if (artifact == null) throw const SemanticFailure(SemanticFailureKind.notConfigured, 'no model open');
+    return _withToken(cancel, (token) async => artifact.semanticNearest(points, options, token, rows));
+  }
+
+  static bool _sameVotes(List<SemanticVoteText> a, List<SemanticVoteText> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].lineId != b[i].lineId || a[i].relevant != b[i].relevant || a[i].text != b[i].text) return false;
+    }
+    return true;
   }
 
   static T _call<T>(T Function() f) {

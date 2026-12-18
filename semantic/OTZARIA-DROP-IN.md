@@ -33,3 +33,14 @@ Already the same (fields not yet diffed one by one): `semanticVectorsInfo`, `ins
 delta, cancel), `verifySemanticVectors`, semantic-only search (with `otzariaCompat`), ranking options
 (`seforim_vectors::fusion`), `semanticPassageHighlights`, cancellation.
 Not ours to build (app plumbing): plugin API, search history, BLoCs / UI.
+
+## Zayit (tandem only, open)
+
+Zayit's own dense search (its `HybridSearchEngine` add-on) is not supported, because nothing of it is public to
+read or test against (checked 2026-12-18): the newest SeforimLibrary release (v3-20261012193827, bundle manifest
+`formatVersion` 1) and Zayit v0.6.14 ship no vectors and no model; Zayit's model is in a private package
+(`io.github.kdroidfilter:seforim-semantic`, the int8 model inside its jar), and the "v5" bundle with vectors is
+built from private releases and not published. Until then a Zayit library is searched with the Pardes pack (same
+SeforimLibrary line ids). The model watch (`check_zayit`) opens an issue when a Zayit release ships a model or
+vectors; support goes in here then. Not to be confused with `ArieLLL123/judaic-semantic-round2-onnx-zayit`, a model
+family in Otzaria's catalog: that one is an Otzaria model, switched to like any catalog model.

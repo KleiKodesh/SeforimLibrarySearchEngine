@@ -2,7 +2,8 @@
 
 All of the engine's semantic (meaning-based) search lives here, apart from the full-text engine, so it can
 move to its own repo later. Sources: Otzaria (`.oxv` vector sets, its query models), Pardes (Lucene vector
-pack) and Zayit (Lucene vectors in its library bundle).
+pack) and Zayit (planned: its vectors are not published yet; a Zayit library uses the Pardes pack, see
+OTZARIA-DROP-IN.md).
 
 - `seforim-vectors/`: vector sets (`.oxv`, Lucene/HNSW), the exact scan, install, chunker, fusion.
 - `supported-models.json`: the models, recipes and formats the engine runs. The daily

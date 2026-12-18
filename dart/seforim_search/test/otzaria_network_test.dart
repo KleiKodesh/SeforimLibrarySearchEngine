@@ -74,6 +74,18 @@ void main() {
     expect(id.packageFor(SemanticQuantization.int8), isNotNull);
   }, skip: on ? false : 'set SEFORIM_TEST_NETWORK=1', timeout: const Timeout(Duration(minutes: 3)));
 
+  test('Meivin tokenizer.json.zip: the published zip extracts to the published tokenizer', () async {
+    final r = kMeivinModelReleases[SemanticQuantization.int8]!;
+    final z = r.tokenizer.zipped!;
+    final dl = httpSemanticFileDownloader(clientFactory: client);
+    final archive = '${tmp.path}/${z.name}';
+    await dl(url: r.urlOf(z), destPath: archive, resumeIdentity: z.sha256, expectedSize: z.size, expectedSha256: z.sha256);
+    final dest = '${tmp.path}/${r.tokenizer.name}';
+    expect(await extractSingleZipEntry(archive, r.tokenizer.name, r.tokenizer.size, dest), isTrue);
+    expect(await semanticFileSha256(dest), r.tokenizer.sha256);
+    print('tokenizer.json.zip: ${z.size} bytes -> ${r.tokenizer.size} bytes, sha256 ok');
+  }, skip: on ? false : 'set SEFORIM_TEST_NETWORK=1', timeout: const Timeout(Duration(minutes: 3)));
+
   test('vector releases of recent library versions: located, digests checked, delta chains looked up', () async {
     final r = await client().get(Uri.parse('${SemanticVectorsReleaseLocator.defaultApiBase}/releases?per_page=100'),
         headers: {'Accept': 'application/vnd.github+json'});

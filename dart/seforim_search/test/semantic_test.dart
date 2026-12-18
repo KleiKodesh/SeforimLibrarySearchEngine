@@ -262,10 +262,10 @@ void main() {
     final backend = SeforimSemanticEngineBackend(index, facetBooks: (f) => f.contains('/x') ? [9] : [3], bookRanks: (o) => ranks);
     final faceted = await backend.search(const SemanticSearchRequest(query: 'first', facets: ['/x']),
         cancel: SemanticCancelHandle());
-    expect(faceted.response.hits.map((h) => h.lineId), [200]);
+    expect(faceted.response.results.map((h) => h.hit.lineId), [200]);
     final ordered = await backend.search(const SemanticSearchRequest(query: 'first', order: HybridOrder.catalogue),
         cancel: SemanticCancelHandle());
-    expect(ordered.response.hits.first.lineId, 200);
+    expect(ordered.response.results.first.hit.lineId, 200);
     final bare = SeforimSemanticEngineBackend(index);
     await expectLater(
         bare.search(const SemanticSearchRequest(query: 'first', facets: ['/x']), cancel: SemanticCancelHandle()),

@@ -13,13 +13,50 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'semantic_catalog.dart';
+import 'semantic_disk.dart';
 import 'semantic_download.dart';
 import 'semantic_engine_models.dart';
 import 'semantic_failure.dart';
 import 'semantic_models.dart';
 import 'semantic_release_locator.dart';
+import 'semantic_zip.dart';
 
 String _join(String a, String b) => '$a${Platform.pathSeparator}$b';
+
+/// Model folders of Otzaria's earlier versions; removed once the current model
+/// is installed and checked (only when the host owns the data, see
+/// [SemanticLifecycle.ownsModels]).
+const List<String> kLegacySemanticModelFolderNames = [
+  'meivin-round2-onnx',
+  'pardes107-onnx',
+  'pardes107-windows-onnx',
+];
+
+/// Bytes of [dest] the downloader already holds under [resumeIdentity]
+/// (`<dest>.part` with a matching `<dest>.part.id`), at most [size].
+Future<int> semanticResumedBytes(String dest, String resumeIdentity, int size) async {
+  final part = File('$dest.part'), id = File('$dest.part.id');
+  if (!await part.exists() || !await id.exists() || await id.readAsString() != resumeIdentity) return 0;
+  return (await part.length()).clamp(0, size);
+}
+
+Future<void> _deleteIfThere(String path) async {
+  final f = File(path);
+  if (await f.exists()) await f.delete();
+}
+
+/// Reads the free space of a folder's volume ([semanticDiskSpace] by default).
+typedef SemanticDiskSpaceReader = Future<SemanticDiskSpace> Function(String path);
+
+/// Throws `insufficientDiskSpace` when [needed] bytes do not fit on [dir]'s volume.
+Future<void> ensureSemanticDiskSpace(SemanticDiskSpaceReader read, String dir, int needed) async {
+  final info = await read(dir);
+  if (info.freeBytes < 0 || needed <= 0) return;
+  if (info.freeBytes < needed) {
+    throw SemanticFailure(
+        SemanticFailureKind.insufficientDiskSpace, 'needs $needed bytes, ${info.freeBytes} free');
+  }
+}
 
 /// The folders of one semantic installation. [root] holds `vectors/`,
 /// `vectors-download/` and `semantic-import/`; [modelsDirectory] the model
@@ -82,9 +119,11 @@ class SemanticModelTarget {
 /// the graph + tokenizer against the identity's query package, then swapped in
 /// whole), or checks an installed one.
 class SemanticModelInstaller {
-  SemanticModelInstaller(this.paths, this.download);
+  SemanticModelInstaller(this.paths, this.download, {SemanticDiskSpaceReader? diskSpace})
+      : diskSpace = diskSpace ?? semanticDiskSpace;
   final SemanticPaths paths;
   final SemanticFileDownloader download;
+  final SemanticDiskSpaceReader diskSpace;
 
   String folderOf(SemanticModelTarget t) => paths.modelDirectory(t.folder);
   String graphPathOf(SemanticModelTarget t) => _join(folderOf(t), t.release.graph.name);
@@ -120,25 +159,32 @@ class SemanticModelInstaller {
     final total = files.fold<int>(0, (s, f) => s + f.size);
     final staging = Directory('${folderOf(t)}.download');
     await staging.create(recursive: true);
+    bool cancelled() => cancel?.isCancelled ?? false;
+    final reuse = <String>{};
+    var needed = 0;
+    for (final f in files) {
+      final existing = File(_join(folderOf(t), f.name));
+      if (await existing.exists() &&
+          await existing.length() == f.size &&
+          await semanticFileSha256(existing.path, isCancelled: cancelled) == f.sha256) {
+        reuse.add(f.name);
+        needed += f.size; // copied into staging
+      } else {
+        final dest = _join(staging.path, f.name);
+        needed += f.size - await semanticResumedBytes(dest, _resumeId(t.release, f), f.size);
+      }
+    }
+    await ensureSemanticDiskSpace(diskSpace, staging.path, needed);
     var done = 0;
     for (final f in files) {
       cancel?.throwIfCancelled();
       final existing = File(_join(folderOf(t), f.name));
       final dest = _join(staging.path, f.name);
-      if (await existing.exists() &&
-          await existing.length() == f.size &&
-          await semanticFileSha256(existing.path, isCancelled: () => cancel?.isCancelled ?? false) == f.sha256) {
+      if (reuse.contains(f.name)) {
         await existing.copy(dest);
       } else {
         final base = done;
-        await download(
-            url: t.release.urlOf(f),
-            destPath: dest,
-            resumeIdentity: '${t.release.urlOf(f)}#${f.sha256}',
-            expectedSize: f.size,
-            expectedSha256: f.sha256,
-            onProgress: (r, _) => onProgress?.call(base + r, total),
-            isCancelled: () => cancel?.isCancelled ?? false);
+        await _fetch(t.release, f, dest, (r) => onProgress?.call(base + r, total), cancelled);
       }
       done += f.size;
       onProgress?.call(done, total);
@@ -152,6 +198,107 @@ class SemanticModelInstaller {
     }
     await _swapIn(staging, Directory(folderOf(t)));
     return identityJson;
+  }
+
+  /// Downloads [f]; when that fails and the release publishes a zip of it
+  /// (Otzaria's `tokenizer.json.zip`), the zip is downloaded and its one entry
+  /// extracted and checked by size and SHA-256 instead.
+  static String _resumeId(SemanticModelRelease release, SemanticModelFile f) => '${release.urlOf(f)}#${f.sha256}';
+
+  Future<void> _fetch(SemanticModelRelease release, SemanticModelFile f, String dest, void Function(int) progress,
+      bool Function() cancelled) async {
+    try {
+      await download(
+          url: release.urlOf(f),
+          destPath: dest,
+          resumeIdentity: _resumeId(release, f),
+          expectedSize: f.size,
+          expectedSha256: f.sha256,
+          onProgress: (r, _) => progress(r),
+          isCancelled: cancelled);
+      return;
+    } catch (e) {
+      final zipped = f.zipped;
+      if (zipped == null || cancelled() || (e is SemanticFailure && e.kind == SemanticFailureKind.cancelled)) rethrow;
+      for (final p in [dest, '$dest.part', '$dest.part.id']) {
+        await _deleteIfThere(p);
+      }
+      try {
+        await _fetchZipped(release, f, zipped, dest, progress, cancelled);
+      } on SemanticFailure catch (z) {
+        // as Otzaria: the zip's failure is thrown; the plain file's is kept in its message
+        if (z.kind == SemanticFailureKind.cancelled) rethrow;
+        throw SemanticFailure(z.kind, '${z.message} (after ${f.name}: $e)'.trim(), z.field);
+      }
+    }
+  }
+
+  Future<void> _fetchZipped(SemanticModelRelease release, SemanticModelFile f, SemanticModelFile zipped, String dest,
+      void Function(int) progress, bool Function() cancelled) async {
+    final partial = File(dest);
+    final archive = '$dest.zip.part';
+    try {
+      await download(
+          url: release.urlOf(zipped),
+          destPath: archive,
+          resumeIdentity: '${release.urlOf(zipped)}#${zipped.sha256}',
+          expectedSize: zipped.size,
+          expectedSha256: zipped.sha256,
+          onProgress: (r, _) => progress(r),
+          isCancelled: cancelled);
+      if (!await extractSingleZipEntry(archive, f.name, f.size, dest) ||
+          await semanticFileSha256(dest, isCancelled: cancelled) != f.sha256) {
+        if (await partial.exists()) await partial.delete();
+        throw SemanticFailure(
+            SemanticFailureKind.checksumMismatch, '${zipped.name} does not hold the published ${f.name}');
+      }
+    } finally {
+      for (final p in [archive, '$archive.part', '$archive.part.id']) {
+        await _deleteIfThere(p);
+      }
+    }
+  }
+
+  /// Removes Otzaria's earlier model folders ([kLegacySemanticModelFolderNames])
+  /// once [t] is installed and its graph and tokenizer check out by SHA-256. A
+  /// folder is removed only when it holds nothing but model files (no user
+  /// data, no vector set). Returns the folders removed.
+  Future<List<String>> removeLegacyModels(SemanticModelTarget t, {SemanticCancelHandle? cancel}) async {
+    bool cancelled() => cancel?.isCancelled ?? false;
+    final owned = <Directory>[];
+    for (final name in kLegacySemanticModelFolderNames) {
+      if (name == t.folder) continue;
+      final d = Directory(paths.modelDirectory(name));
+      if (await d.exists() && await _onlyModelFiles(d)) owned.add(d);
+    }
+    if (owned.isEmpty || cancelled() || !await isInstalled(t)) return const [];
+    for (final f in [t.release.graph, t.release.tokenizer]) {
+      if (cancelled() || await semanticFileSha256(_join(folderOf(t), f.name), isCancelled: cancelled) != f.sha256) {
+        return const [];
+      }
+    }
+    final removed = <String>[];
+    for (final d in owned) {
+      if (cancelled()) break;
+      try {
+        await d.delete(recursive: true);
+        removed.add(d.path);
+      } on FileSystemException {
+        // in use: left for the next install
+      }
+    }
+    return removed;
+  }
+
+  static final _modelFileName = RegExp(r'^(.*\.onnx(\.data)?|tokenizer\.json(\.zip)?|model\.json|LICENSE.*|NOTICE.*|.*\.part|.*\.part\.id)$');
+
+  static Future<bool> _onlyModelFiles(Directory d) async {
+    await for (final e in d.list(followLinks: false)) {
+      if (e is! File) return false;
+      final name = e.uri.pathSegments.last;
+      if (!_modelFileName.hasMatch(name)) return false;
+    }
+    return true;
   }
 
   /// Replaces [target] with [staging]: the old folder is renamed aside first, so a
@@ -196,7 +343,14 @@ class SemanticVectorsPlan {
 /// Brings a vectors directory to a library version.
 class SemanticVectorsUpdater {
   SemanticVectorsUpdater(
-      {required this.paths, required this.locator, required this.download, required this.installSegment, this.staged});
+      {required this.paths,
+      required this.locator,
+      required this.download,
+      required this.installSegment,
+      this.staged,
+      SemanticDiskSpaceReader? diskSpace})
+      : diskSpace = diskSpace ?? semanticDiskSpace;
+  final SemanticDiskSpaceReader diskSpace;
   final SemanticPaths paths;
   final SemanticVectorsReleaseLocator locator;
   final SemanticFileDownloader download;
@@ -243,6 +397,8 @@ class SemanticVectorsUpdater {
       void Function(int received, int total)? onProgress}) async {
     final out = <SemanticInstallSummary>[];
     final total = plan.downloadSize;
+    await Directory(paths.vectorsDownloadDirectory).create(recursive: true);
+    await ensureSemanticDiskSpace(diskSpace, paths.vectorsDownloadDirectory, await _needed(plan));
     var done = 0;
     for (final step in plan.steps) {
       cancel.throwIfCancelled();
@@ -255,7 +411,7 @@ class SemanticVectorsUpdater {
         await download(
             url: f.downloadUrl,
             destPath: dest,
-            resumeIdentity: '${step.releaseTag}/${f.name}#${f.sha256}',
+            resumeIdentity: _resumeId(step, f),
             expectedSize: f.size,
             expectedSha256: f.sha256,
             onProgress: (r, _) => onProgress?.call(base + r, total),
@@ -280,6 +436,29 @@ class SemanticVectorsUpdater {
     }
     return out;
   }
+
+  /// Bytes the plan needs on disk at its peak: every step's segment stays
+  /// installed, while a step's downloads (and their joined copy, for a split
+  /// segment) are removed after it; resumed bytes already on disk count.
+  Future<int> _needed(SemanticVectorsPlan plan) async {
+    var installed = 0, peak = 0;
+    for (final step in plan.steps) {
+      var downloads = 0, sum = 0;
+      for (final f in step.files) {
+        final dest = _join(paths.vectorsDownloadDirectory, f.name);
+        downloads += f.size - await semanticResumedBytes(dest, _resumeId(step, f), f.size);
+        sum += f.size;
+      }
+      final joined = step.files.length > 1 ? sum : 0;
+      final need = installed + downloads + joined + step.segmentUncompressedSize;
+      if (need > peak) peak = need;
+      installed += step.segmentUncompressedSize;
+    }
+    return peak;
+  }
+
+  static String _resumeId(SemanticVectorsRelease step, SemanticVectorsFile f) =>
+      '${step.releaseTag}/${f.name}#${f.sha256}';
 
   static Future<String> _joinParts(List<String> parts, String dest) async {
     final sink = File(dest).openWrite();
@@ -371,8 +550,32 @@ class SemanticLifecycle {
       required this.models,
       required this.vectors,
       required this.vectorsInfo,
+      this.consentGranted,
+      required this.ownsModels,
       DateTime Function()? clock})
       : _now = clock ?? DateTime.now;
+
+  /// Otzaria's consent: false stops every download and install with
+  /// `consentRequired` (checked before each step). Null = no consent asked.
+  final bool Function()? consentGranted;
+
+  /// Whether the models folder is this host's (standalone, or Otzaria itself):
+  /// then the legacy model folders are removed after an install. A tandem host
+  /// using another app's folders passes false and never deletes there. Required:
+  /// deleting in a folder is always the host's explicit choice.
+  final bool ownsModels;
+
+  /// The legacy model folders go only once the installed vectors are of [target]
+  /// (after its vectors are installed or found up to date), and only when the
+  /// host owns the models folder.
+  Future<void> _removeLegacy(SemanticModelTarget target, SemanticCancelHandle cancel) async {
+    if (ownsModels && !cancel.isCancelled) await models.removeLegacyModels(target, cancel: cancel);
+  }
+
+  void _checkConsent() {
+    final c = consentGranted;
+    if (c != null && !c()) throw const SemanticFailure(SemanticFailureKind.consentRequired);
+  }
   final SemanticPaths paths;
   final SemanticModelInstaller models;
   final SemanticVectorsUpdater vectors;
@@ -390,9 +593,11 @@ class SemanticLifecycle {
       bool offline = false,
       required SemanticCancelHandle cancel,
       void Function(int received, int total)? onProgress}) async {
+    _checkConsent();
     final settings = await SemanticSettings.load(paths.settingsFile);
     final identityJson = target.vectorsIdentityJson ?? await models.install(target, cancel: cancel);
     if (target.vectorsIdentityJson != null) await models.install(target, cancel: cancel);
+    _checkConsent();
     final identity = SemanticModelIdentity.parse(identityJson);
     final installed = await vectorsInfo(paths.vectorsDirectory);
     final sameModel = installed.present && installed.modelFamilyId == identity.familyId;
@@ -411,12 +616,15 @@ class SemanticLifecycle {
     if (plan == null) return SemanticUpdateResult(identityJson: identityJson, installs: const [], skipped: 'notPublished');
     if (plan.steps.isEmpty) {
       await settings.copyWith(modelFolder: target.folder, quantization: target.quantization).save(paths.settingsFile);
+      await _removeLegacy(target, cancel);
       return SemanticUpdateResult(identityJson: identityJson, installs: const [], skipped: 'upToDate');
     }
+    _checkConsent();
     final installs = await vectors.apply(plan, modelIdentityJson: identityJson, cancel: cancel, onProgress: onProgress);
     await settings
         .copyWith(modelFolder: target.folder, quantization: target.quantization, lastUpdate: _now())
         .save(paths.settingsFile);
+    await _removeLegacy(target, cancel);
     return SemanticUpdateResult(identityJson: identityJson, installs: installs, skipped: null);
   }
 

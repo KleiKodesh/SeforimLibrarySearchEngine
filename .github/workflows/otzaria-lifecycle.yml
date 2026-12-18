@@ -34,7 +34,7 @@ jobs:
       - name: Lifecycle and backend tests (local fixtures)
         timeout-minutes: 15
         working-directory: dart/seforim_search
-        run: SEFORIM_TEST_REQUIRE=1 dart test test/otzaria_lifecycle_test.dart test/otzaria_backend_test.dart -r expanded 2>&1 | tail -60
+        run: SEFORIM_TEST_REQUIRE=1 dart test test/otzaria_lifecycle_test.dart test/otzaria_response_test.dart test/otzaria_backend_test.dart -r expanded 2>&1 | tail -60
         shell: bash -o pipefail {0}
       - name: Live network checks (real GitHub)
         timeout-minutes: 10

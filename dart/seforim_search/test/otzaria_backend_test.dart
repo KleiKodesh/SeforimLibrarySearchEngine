@@ -177,7 +177,7 @@ void main() {
     final page = await backend.search(
         const SemanticSearchRequest(query: 'shabbat', retrievalMode: HybridRetrieval.lexicalOnly, paginationSessionId: 's1'),
         cancel: SemanticCancelHandle());
-    expect(page.response.hits, isEmpty, reason: 'the test index is empty');
+    expect(page.response.results, isEmpty, reason: 'the test index is empty');
     await backend.endResultSession('s1');
 
     // Otzaria's semanticNearest: text points embedded by the model (query and passage role)
@@ -191,7 +191,7 @@ void main() {
     const base = SemanticSearchRequest(
         query: 'shabbat', retrievalMode: HybridRetrieval.semanticOnly, paginationSessionId: 's2', lexicalCount: false);
     final skipped = await backend.search(base, cancel: SemanticCancelHandle());
-    expect((skipped.response.meta.lexicalCountSkipped, skipped.response.lexicalTotal), (true, 0));
+    expect((skipped.response.lexicalCountSkipped, skipped.response.lexicalTotalCount), (true, 0));
     final voted = await backend.search(
         const SemanticSearchRequest(
             query: 'shabbat',
@@ -200,7 +200,7 @@ void main() {
             lexicalCount: false,
             votes: [SemanticVoteText(1, 'a passage', relevant: true)]),
         cancel: SemanticCancelHandle());
-    expect(voted.response.hits, isEmpty);
+    expect(voted.response.results, isEmpty);
     // the voted line's embedding is kept (Otzaria's vote-embedding cache)
     expect(backend.voteEmbeddingsCached, 1);
     // a later page turns the count on, on the same list
@@ -211,7 +211,7 @@ void main() {
             paginationSessionId: 's2',
             votes: [SemanticVoteText(1, 'a passage', relevant: true)]),
         cancel: SemanticCancelHandle());
-    expect(counted.response.meta.lexicalCountSkipped, isFalse);
+    expect(counted.response.lexicalCountSkipped, isFalse);
     expect(backend.voteEmbeddingsCached, 1);
     await backend.endResultSession('s2');
 

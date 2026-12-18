@@ -13,3 +13,6 @@ export 'src/otzaria/semantic_download.dart';
 export 'src/otzaria/semantic_engine_models.dart';
 export 'src/otzaria/semantic_lifecycle.dart';
 export 'src/otzaria/semantic_engine_backend.dart';
+export 'src/otzaria/semantic_search_response.dart';
+export 'src/otzaria/semantic_zip.dart';
+export 'src/otzaria/semantic_disk.dart';

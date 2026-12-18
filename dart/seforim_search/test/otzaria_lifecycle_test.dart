@@ -143,6 +143,35 @@ SemanticVectorsCandidate candidate(String prefix, {String family = 'test/Model-A
       chunkingIdentity: chunking,
     );
 
+/// A one-entry zip (no data descriptor), deflated or stored.
+List<int> zipOf(String name, List<int> data, {bool deflate = true}) {
+  final body = deflate ? ZLibEncoder(raw: true).convert(data) : data;
+  final n = name.codeUnits;
+  final crc = _crc32(data);
+  List<int> u16(int v) => [v & 255, v >> 8 & 255];
+  List<int> u32(int v) => [v & 255, v >> 8 & 255, v >> 16 & 255, v >> 24 & 255];
+  final method = deflate ? 8 : 0;
+  final local = [...u32(0x04034b50), ...u16(20), ...u16(0), ...u16(method), ...u16(0), ...u16(0), ...u32(crc),
+    ...u32(body.length), ...u32(data.length), ...u16(n.length), ...u16(0), ...n, ...body];
+  final central = [...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0), ...u16(method), ...u16(0), ...u16(0),
+    ...u32(crc), ...u32(body.length), ...u32(data.length), ...u16(n.length), ...u16(0), ...u16(0), ...u16(0),
+    ...u16(0), ...u32(0), ...u32(0), ...n];
+  final end = [...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(1), ...u16(1), ...u32(central.length),
+    ...u32(local.length), ...u16(0)];
+  return [...local, ...central, ...end];
+}
+
+int _crc32(List<int> data) {
+  var c = 0xffffffff;
+  for (final b in data) {
+    c ^= b;
+    for (var k = 0; k < 8; k++) {
+      c = c & 1 != 0 ? 0xedb88320 ^ (c >> 1) : c >> 1;
+    }
+  }
+  return c ^ 0xffffffff;
+}
+
 void main() {
   late Directory tmp;
   setUp(() => tmp = Directory.systemTemp.createTempSync('otz-life-'));
@@ -489,6 +518,7 @@ void main() {
           },
         ),
         vectorsInfo: (_) async => state,
+        ownsModels: true,
         clock: () => now ?? DateTime.utc(2026, 12, 1),
       );
     }
@@ -629,6 +659,200 @@ void main() {
       expect(SemanticQuantization.parse('fp32'), SemanticQuantization.fp32);
       expect(SemanticQuantization.parse('x'), SemanticQuantization.int8);
       expect(kPardesModelReleases[SemanticQuantization.int8]!.family, SemanticVectorsFamily.pardesWindows);
+    });
+  });
+
+  group('Otzaria install extras', () {
+    late SemanticCatalogProfile prof;
+    late SemanticPaths paths;
+    setUp(() {
+      prof = SemanticModelCatalog.parse(catalog([profile()])).preferred!;
+      paths = SemanticPaths(root: '${tmp.path}/root', modelsDirectory: '${tmp.path}/models');
+    });
+
+    SemanticModelTarget zippedTarget(List<int> zip) => SemanticModelTarget(
+        folder: 'zipped',
+        quantization: SemanticQuantization.int8,
+        release: SemanticModelRelease(
+            baseUrl: prof.release.baseUrl,
+            family: prof.family,
+            graph: prof.release.graph,
+            tokenizer: SemanticModelFile(
+                name: 'tokenizer.json',
+                size: tokenizerBytes.length,
+                sha256: sha(tokenizerBytes),
+                zipped: SemanticModelFile(name: 'tokenizer.json.zip', size: zip.length, sha256: sha(zip))),
+            identity: prof.release.identity,
+            license: prof.release.license));
+
+    SemanticFileDownloader server(Map<String, List<int>> files, List<String> asked) =>
+        ({required url, required destPath, required resumeIdentity, expectedSize, expectedSha256, onProgress, isCancelled}) async {
+          final name = Uri.parse(url).pathSegments.last;
+          asked.add(name);
+          final b = files[name];
+          if (b == null) throw const SemanticFailure(SemanticFailureKind.network, '404');
+          File(destPath)
+            ..parent.createSync(recursive: true)
+            ..writeAsBytesSync(b);
+        };
+
+    Map<String, List<int>> modelFiles() =>
+        {'model.onnx': graphBytes, 'model.json': bytes(prof.identity.rawJson), 'LICENSE': licenseBytes};
+
+    test('tokenizer.json.zip is used when the plain file fails (deflated and stored)', () async {
+      for (final deflate in [true, false]) {
+        final zip = zipOf('tokenizer.json', tokenizerBytes, deflate: deflate);
+        final asked = <String>[];
+        final t = zippedTarget(zip);
+        final installer = SemanticModelInstaller(paths, server({...modelFiles(), 'tokenizer.json.zip': zip}, asked));
+        await installer.install(t);
+        expect(asked, containsAllInOrder(['tokenizer.json', 'tokenizer.json.zip']));
+        expect(File('${paths.modelDirectory('zipped')}/tokenizer.json').readAsBytesSync(), tokenizerBytes);
+        expect(Directory(paths.modelDirectory('zipped.download')).existsSync(), isFalse);
+        Directory(paths.modelDirectory('zipped')).deleteSync(recursive: true);
+      }
+    });
+
+    test('a zip that does not hold the published file is a checksum mismatch', () async {
+      for (final zip in [
+        zipOf('other.json', tokenizerBytes),
+        zipOf('tokenizer.json', [...tokenizerBytes.take(tokenizerBytes.length - 1), 0]),
+        [1, 2, 3, 4],
+      ]) {
+        final installer =
+            SemanticModelInstaller(paths, server({...modelFiles(), 'tokenizer.json.zip': zip}, []));
+        await expectLater(installer.install(zippedTarget(zip)),
+            throwsA(isA<SemanticFailure>().having((f) => f.kind, 'kind', SemanticFailureKind.checksumMismatch)));
+        expect(Directory(paths.modelDirectory('zipped')).existsSync(), isFalse);
+      }
+    });
+
+    test('model and vectors downloads stop when the disk has no room', () async {
+      final installer = SemanticModelInstaller(paths, server({...modelFiles(), 'tokenizer.json': tokenizerBytes}, []),
+          diskSpace: (_) async => const SemanticDiskSpace(10));
+      await expectLater(installer.install(SemanticModelTarget.catalog(prof)),
+          throwsA(isA<SemanticFailure>().having((f) => f.kind, 'kind', SemanticFailureKind.insufficientDiskSpace)));
+      final roomy = SemanticModelInstaller(paths, server({...modelFiles(), 'tokenizer.json': tokenizerBytes}, []),
+          diskSpace: (_) async => SemanticDiskSpace.unknown);
+      await roomy.install(SemanticModelTarget.catalog(prof));
+      expect(await roomy.isInstalled(SemanticModelTarget.catalog(prof), verifyHashes: true), isTrue);
+      final real = await semanticDiskSpace(paths.root);
+      expect(real.freeBytes, greaterThan(0), reason: 'the platform reader works here');
+    });
+
+    test('legacy model folders are removed after a checked install, user files keep a folder', () async {
+      final target = SemanticModelTarget.catalog(prof);
+      final installer = SemanticModelInstaller(paths, server({...modelFiles(), 'tokenizer.json': tokenizerBytes}, []));
+      await installer.install(target);
+      for (final name in kLegacySemanticModelFolderNames) {
+        File('${paths.modelDirectory(name)}/model.onnx')
+          ..parent.createSync(recursive: true)
+          ..writeAsBytesSync([1]);
+      }
+      File('${paths.modelDirectory('pardes107-onnx')}/notes.txt').writeAsStringSync('mine');
+      final removed = await installer.removeLegacyModels(target);
+      expect(removed.map((p) => p.split(Platform.pathSeparator).last).toSet(),
+          {'meivin-round2-onnx', 'pardes107-windows-onnx'});
+      expect(Directory(paths.modelDirectory('pardes107-onnx')).existsSync(), isTrue);
+      // a damaged current model removes nothing
+      File(installer.graphPathOf(target)).writeAsBytesSync([...graphBytes.take(graphBytes.length - 1), 7]);
+      File('${paths.modelDirectory('meivin-round2-onnx')}/model.onnx')
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync([1]);
+      expect(await installer.removeLegacyModels(target), isEmpty);
+    });
+
+    test('no consent: the lifecycle downloads nothing', () async {
+      final asked = <String>[];
+      final download = server(modelFiles(), asked);
+      final life = SemanticLifecycle(
+          paths: paths,
+          models: SemanticModelInstaller(paths, download),
+          vectors: SemanticVectorsUpdater(
+              paths: paths,
+              locator: SemanticVectorsReleaseLocator(webBase: null),
+              download: download,
+              installSegment: (r, {required cancel}) => throw StateError('no install')),
+          vectorsInfo: (_) async => SemanticVectorsSummary.absent,
+          ownsModels: true,
+          consentGranted: () => false);
+      await expectLater(life.update(SemanticModelTarget.catalog(prof), 1, cancel: SemanticCancelHandle()),
+          throwsA(isA<SemanticFailure>().having((f) => f.kind, 'kind', SemanticFailureKind.consentRequired)));
+      expect(asked, isEmpty);
+    });
+
+    test('legacy folders stay when the vectors of the new model do not install', () async {
+      final download = server({...modelFiles(), 'tokenizer.json': tokenizerBytes}, []);
+      File('${paths.modelDirectory('meivin-round2-onnx')}/model.onnx')
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync([1]);
+      final life = SemanticLifecycle(
+          paths: paths,
+          models: SemanticModelInstaller(paths, download),
+          vectors: SemanticVectorsUpdater(
+              paths: paths,
+              locator: SemanticVectorsReleaseLocator(
+                  webBase: null, clientFactory: () => MockClient((_) async => http.Response('', 503))),
+              download: download,
+              installSegment: (r, {required cancel}) => throw StateError('no install')),
+          vectorsInfo: (_) async => SemanticVectorsSummary.absent,
+          ownsModels: true);
+      await expectLater(life.update(SemanticModelTarget.catalog(prof), 1, cancel: SemanticCancelHandle()),
+          throwsA(anything));
+      expect(Directory(paths.modelDirectory('meivin-round2-onnx')).existsSync(), isTrue);
+    });
+
+    test('disk need counts resumed bytes and the peak of a delta chain', () async {
+      final asked = <int>[];
+      final updater = SemanticVectorsUpdater(
+          paths: paths,
+          locator: SemanticVectorsReleaseLocator(webBase: null),
+          download: server({}, []),
+          installSegment: (r, {required cancel}) => throw StateError('no install'),
+          diskSpace: (_) async {
+            asked.add(1);
+            return const SemanticDiskSpace(0);
+          });
+      SemanticVectorsRelease step(String tag, int seg) => SemanticVectorsRelease(
+          libraryTag: 'v1-x',
+          releaseTag: tag,
+          kind: 'delta',
+          manifestJson: '{}',
+          publishedManifestSha256: null,
+          toLibraryVersion: 2,
+          fromLibraryVersion: 1,
+          segmentUncompressedSize: seg,
+          files: [SemanticVectorsFile(name: '$tag.seg', downloadUrl: 'u', sha256: 's', assetId: '1', size: 100)],
+          identityDigest: 'd',
+          modelFamilyId: 'f');
+      final a = step('a', 1000), b = step('b', 10);
+      Directory(paths.vectorsDownloadDirectory).createSync(recursive: true);
+      File('${paths.vectorsDownloadDirectory}/a.seg.part').writeAsBytesSync(List.filled(60, 0));
+      File('${paths.vectorsDownloadDirectory}/a.seg.part.id').writeAsStringSync('a/a.seg#s');
+      // peak: step a = 40 left + 1000; step b = 1000 installed + 100 + 10
+      await expectLater(updater.apply(SemanticVectorsPlan(a, [a, b]), modelIdentityJson: '{}', cancel: SemanticCancelHandle()),
+          throwsA(isA<SemanticFailure>().having((f) => f.message, 'message', 'needs 1110 bytes, 0 free')));
+      expect(asked, [1]);
+    });
+
+    test('a tandem host (ownsModels false) never removes legacy folders', () async {
+      final download = server({...modelFiles(), 'tokenizer.json': tokenizerBytes}, []);
+      File('${paths.modelDirectory('meivin-round2-onnx')}/model.onnx')
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync([1]);
+      final life = SemanticLifecycle(
+          paths: paths,
+          models: SemanticModelInstaller(paths, download),
+          vectors: SemanticVectorsUpdater(
+              paths: paths,
+              locator: SemanticVectorsReleaseLocator(
+                  webBase: null, clientFactory: () => MockClient((_) async => http.Response('[]', 200))),
+              download: download,
+              installSegment: (r, {required cancel}) => throw StateError('no install')),
+          vectorsInfo: (_) async => SemanticVectorsSummary.absent,
+          ownsModels: false);
+      await life.update(SemanticModelTarget.catalog(prof), 1, cancel: SemanticCancelHandle());
+      expect(Directory(paths.modelDirectory('meivin-round2-onnx')).existsSync(), isTrue);
     });
   });
 

@@ -20,6 +20,7 @@ import '../semantic_passages.dart';
 import '../vector_set.dart';
 import 'semantic_engine_models.dart';
 import 'semantic_failure.dart';
+import 'semantic_search_response.dart';
 
 /// A hybrid or semantic-only search (the fields of Otzaria's
 /// `SemanticSearchRequest` this engine runs).
@@ -96,10 +97,10 @@ typedef SemanticBookRanks = FutureOr<Map<int, int>> Function(HybridOrder order);
 /// ([otzariaMetadataSignal]); only read when the ranking turns it on.
 typedef SemanticBookMetadata = FutureOr<Map<int, (String, List<String>)>> Function();
 
-/// A search page, and the failure kind when the engine fell back (lexical only).
+/// A search page (Otzaria's envelope), and the failure kind when the engine fell back (lexical only).
 class SemanticSearchOutcome {
   const SemanticSearchOutcome({required this.response, this.fallbackKind});
-  final HybridPage response;
+  final SemanticSearchResponse response;
   final SemanticFailureKind? fallbackKind;
 }
 
@@ -195,7 +196,8 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
       this.supportsLongLineWindows = true,
       this.facetBooks,
       this.bookRanks,
-      this.bookMetadata});
+      this.bookMetadata,
+      this.displays});
 
   /// Maps Otzaria's facets to books ([SemanticSearchRequest.facets]); null =
   /// a request with facets is refused.
@@ -215,6 +217,11 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
 
   /// Row texts for indexes without positions (see [HybridSession.page]).
   final Map<int, Uint8List> Function(List<int> lineIds)? texts;
+
+  /// Each hit's title, reference and display HTML (Otzaria reads these from its
+  /// doc store; here the host reads them). Null: the escaped line from [texts],
+  /// or `unavailable` without [texts].
+  final SemanticResultDisplays? displays;
 
   /// Host rows the semantic side asks for (windows).
   final List<SemanticRow> Function(List<int> lineIds)? rows;
@@ -453,6 +460,7 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
   @override
   Future<SemanticSearchOutcome> search(SemanticSearchRequest request,
       {required SemanticCancelHandle cancel, SemanticRankingConfig? ranking}) async {
+    final watch = Stopwatch()..start();
     final id = request.paginationSessionId;
     final profile = ranking?.toEngineProfile() ?? const <String, Object?>{};
     // Otzaria keys a session by its query, options and page size (not its votes or its count)
@@ -478,6 +486,9 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
       _sessionVotes.remove(id);
       session = null;
     }
+    // Otzaria's sessionRestarted: a continuation whose session is gone starts over
+    final restarted = id != null && session == null && request.offset > 0;
+    final offset = restarted ? 0 : request.offset;
     final artifact = _artifact;
     final votes = _normalVotes(request.votes);
     Float32List queryVector() => artifact == null || request.retrievalMode == HybridRetrieval.lexicalOnly
@@ -509,9 +520,19 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
     try {
       _call(() => s.setLexicalCount(request.lexicalCount));
       final page = await _withToken(
-          cancel, (token) async => s.page(request.offset, request.limit, texts: texts, rows: rows, cancel: token));
+          cancel, (token) async => s.page(offset, request.limit, texts: texts, rows: rows, cancel: token));
+      final t = texts;
+      final shown = displays?.call(page.hits) ??
+          (t == null
+              ? List.filled(page.hits.length, SemanticResultDisplay.unavailable)
+              : semanticDisplaysFromTexts(page.hits, t));
+      final fallback = model == null && request.retrievalMode != HybridRetrieval.lexicalOnly
+          ? SemanticFailureKind.notConfigured
+          : null;
       return SemanticSearchOutcome(
-          response: page, fallbackKind: model == null ? SemanticFailureKind.notConfigured : null);
+          response: SemanticSearchResponse.fromPage(page,
+              displays: shown, elapsed: watch.elapsed, sessionRestarted: restarted, modelOpen: model != null),
+          fallbackKind: fallback);
     } finally {
       if (id == null) s.close();
     }

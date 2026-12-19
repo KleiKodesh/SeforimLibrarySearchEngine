@@ -46,11 +46,15 @@ namespace SeforimSearch.Demo
             var ranks = new CompletionOptions { Ranks = new[] { new CompletionRank { Books = new long[] { 1 } }, new CompletionRank() } };
             using (var s = index.Completion(ranks))
             {
-                var found = Type(s, "aa b");
+                var found = Type(s, "aa bb c");   // two finished words before a lookup
+                Check(Type(s, "aa b").Kind == CompletionStepKind.None, "one finished word: nothing looked up");
                 Check(found.Kind == CompletionStepKind.Found, "the first rank holds the phrase: " + found.Kind);
-                Check(string.Join(" ", found.Completion!.Words) == "bb cc dd", "book 1 decides: " + string.Join(" ", found.Completion.Words));
+                Check(string.Join(" ", found.Completion!.Words) == "cc dd", "book 1 decides: " + string.Join(" ", found.Completion.Words));
                 Check(found.Completion.LineId == 1 && found.Completion.Rank == 0 && found.Completion.Places == 1, "line 1, rank 0, one place");
-                Check(found.Completion.Utf16Start == 3 && found.Completion.Utf16End == 11, "offsets of the offered words in the line");
+                Check(found.Completion.Utf16Start == 6 && found.Completion.Utf16End == 11, "offsets of the offered words in the line");
+                var ranked = Type(s, "aa bb ");   // book 2 goes on differently: only the rank order picks book 1
+                Check(ranked.Kind == CompletionStepKind.Found && string.Join(" ", ranked.Completion!.Words) == "cc dd"
+                      && ranked.Completion.Rank == 0, "the first rank decides over a lower one: " + ranked.Kind);
                 Check(Type(s, "ee ff ").Kind == CompletionStepKind.Open, "two continuations show nothing");
                 Check(Type(s, "mm nn ").Kind == CompletionStepKind.Found, "one line, the whole library");
                 Check(Type(s, "qq rr ").Kind == CompletionStepKind.None, "a phrase that is nowhere");

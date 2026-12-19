@@ -99,24 +99,33 @@ def main(exe, index, db, out, limits="50,200,1000", quotes="150"):
         tries = 0
         while len(groups[name]) < int(quotes) and tries < 50 * int(quotes):
             tries += 1
-            rows = con.execute("select id from line where bookId = ?", (rng.choice(ids),)).fetchall()
+            book = rng.choice(ids)
+            rows = con.execute("select id from line where bookId = ?", (book,)).fetchall()
             line = rng.choice(rows)[0] if rows else None
             words = engine.ask(tokens=texts.get(line) or "") if rows else []
             if len(words) >= 8:
                 at = rng.randrange(len(words) - 7)
-                groups[name].append((f"{line}@{at}", words[at:at + 14]))
-    groups["common"] = [(f"common{i}", c.split()) for i, c in enumerate(COMMON)]
+                groups[name].append((f"{line}@{at}", words[at:at + 14], book))
+    groups["common"] = [(f"common{i}", c.split(), None) for i, c in enumerate(COMMON)]
+
+    def notebook_rank(book):
+        # typed in a notebook on the quote's own book: that book and its commentaries come first
+        if book is None:
+            return []
+        commentaries = [r[0] for r in con.execute(
+            "select distinct targetBookId from link where sourceBookId = ? and connectionTypeId in (1, 2)", (book,))]
+        return [{"books": [book, *commentaries]}]
     # every wrong suggestion and the slowest letters, by line id and word (the log holds no library text)
     cases = open(Path(out).with_suffix(".cases.txt"), "w", encoding="utf-8")
 
     result = []
-    for limit in map(int, limits.split(",")):
-        print(f"\n=== line limit {limit}")
+    for limit, notebook in [(int(x), m) for x in limits.split(",") for m in (True, False)]:
+        print(f"\n=== line limit {limit}, " + ("notebook on the quote's own book" if notebook else "no notebook (quoting another book)"))
         print("group        quotes letters | engine ms mean    p50    p95    p99    max | texts ms p95   max | lines p95  max | suggested  right  wrong | words typed p50 p90 | too many % paused %")
         for name, phrases in groups.items():
             ms, dbms, lines, first, right, killed, paused, slowest = [], [], [], [], 0, 0, 0, (0, "")
-            for quote, words in phrases:
-                engine.ask(open={"ranks": ranks, "line_limit": limit})
+            for quote, words, book in phrases:
+                engine.ask(open={"ranks": (notebook_rank(book) if notebook else [{"books": []}]) + ranks, "line_limit": limit})
                 done = False
                 typed = words if name == "common" else words[:6]
                 for k, word in enumerate(typed):
@@ -132,7 +141,7 @@ def main(exe, index, db, out, limits="50,200,1000", quotes="150"):
                         if e > slowest[0]:
                             slowest = (e, f"word {k + 1} letter {cut} {step['kind']}")
                         if e > 5:
-                            print(f"SLOW limit={limit} {name} quote={quote} word={k + 1} letter={cut} ms={e:.1f} lines={n} step={step['kind']}", file=cases)
+                            print(f"SLOW limit={limit} notebook={int(notebook)} {name} quote={quote} word={k + 1} letter={cut} ms={e:.1f} lines={n} step={step['kind']}", file=cases)
                         if step["kind"] == "found" and not done:
                             done = True
                             first.append(k + cut / (len(word) + 1))
@@ -143,10 +152,11 @@ def main(exe, index, db, out, limits="50,200,1000", quotes="150"):
                             right += ok
                             if not ok and name != "common":
                                 c = step["completion"]
-                                print(f"WRONG limit={limit} {name} quote={quote} word={k + 1} letter={cut} offered_line={c['line_id']}"
+                                # rank 0 is the notebook's book; the base ranks follow from 1
+                                print(f"WRONG limit={limit} notebook={int(notebook)} {name} quote={quote} word={k + 1} letter={cut} offered_line={c['line_id']}"
                                       f" rank={c['rank']} places={c['places']} offered_words={len(offered)}", file=cases)
             # the common openings have no known continuation: right / wrong says nothing there
-            row = dict(limit=limit, group=name, quotes=len(phrases), letters=len(ms), mean=sum(ms) / len(ms), paused=100 * paused / len(ms), p50=pct(ms, .5), p95=pct(ms, .95), p99=pct(ms, .99),
+            row = dict(limit=limit, notebook=notebook, group=name, quotes=len(phrases), letters=len(ms), mean=sum(ms) / len(ms), paused=100 * paused / len(ms), p50=pct(ms, .5), p95=pct(ms, .95), p99=pct(ms, .99),
                        max=max(ms), db95=pct(dbms, .95), dbmax=max(dbms), lines95=pct(lines, .95), linesmax=max(lines),
                        suggested=len(first), right=right, words50=pct(first, .5), words90=pct(first, .9), killed=100 * killed / len(ms), slowest=slowest[1])
             result.append(row)

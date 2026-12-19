@@ -305,6 +305,15 @@ final class SeforimNative {
         liveKeysFree = lib.lookupFunction<Void Function(Pointer<Void>), void Function(Pointer<Void>)>('se_live_keys_free'),
         vectorsInfo = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>),
             Pointer<Utf8> Function(Pointer<Void>)>('se_vectors_info'),
+        knnOpen = lib.lookupFunction<Pointer<Void> Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size),
+            Pointer<Void> Function(Pointer<Uint8>, int, Pointer<Uint8>, int)>('se_knn_open'),
+        knnClose = lib.lookupFunction<_CloseC, _CloseD>('se_knn_close'),
+        knnFinalizer = NativeFinalizer(lib.lookup<NativeFunction<_CloseC>>('se_knn_close').cast()),
+        knnPrefetch = lib.lookupFunction<Int64 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_knn_prefetch'),
+        knnInfo = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>), Pointer<Utf8> Function(Pointer<Void>)>(
+            'se_knn_info'),
+        knnSearch = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, Size, Pointer<Uint8>, Size),
+            Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int, Pointer<Uint8>, int)>('se_knn_search'),
         semanticSearch = lib.lookupFunction<
             Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, Size, Pointer<Uint8>, Size, Pointer<Void>),
             Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int, Pointer<Uint8>, int, Pointer<Void>)>(
@@ -481,6 +490,12 @@ final class SeforimNative {
       liveKeysAddBookRows;
   final void Function(Pointer<Void>) liveKeysFree;
   final Pointer<Utf8> Function(Pointer<Void>) vectorsInfo;
+  final Pointer<Void> Function(Pointer<Uint8>, int, Pointer<Uint8>, int) knnOpen;
+  final void Function(Pointer<Void>) knnClose;
+  final NativeFinalizer knnFinalizer;
+  final int Function(Pointer<Void>) knnPrefetch;
+  final Pointer<Utf8> Function(Pointer<Void>) knnInfo;
+  final Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int, Pointer<Uint8>, int) knnSearch;
   final Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int, Pointer<Uint8>, int, Pointer<Void>) semanticSearch;
   final Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Float>, int, Pointer<Uint8>, int) hybridOpen;
   final Pointer<Utf8> Function(Pointer<Void>, int, int, Pointer<Void>) hybridPage;

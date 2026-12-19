@@ -22,6 +22,7 @@ otzaria_demo semantic-search <index dir> --vectors <set dir | file.oxv> (--line 
 otzaria_demo semantic-live <index dir> --vectors <set dir> --graph <model.onnx> --identity <model.json> --ort <onnxruntime>
                     [--queries utf8.txt] [--lines 40] [--threads N] [--segment release.oxv.zst --manifest its.manifest.json]
                     (--segment: installs Otzaria's release into the set folder first, through the engine)
+                    [--replay out.json] (queries, vectors, hits, rows and texts for engine-ffi/tests/live_otzaria.rs)
                     live check (semantic-live.yml): Otzaria's openSemanticArtifact, library lines must find
                     themselves (semantic, hybrid, hybrid semantic-only), every query gets hits; exit 1 on failure
 otzaria_demo search [--db path] [--index dir] [options] <query>
@@ -154,7 +155,8 @@ Future<void> main(List<String> args) async {
             segment: o['segment'],
             manifestJson: o['manifest'] == null ? null : File(o['manifest']!).readAsStringSync(),
             lines: _int(o, 'lines') ?? 40,
-            threads: _int(o, 'threads') ?? 0);
+            threads: _int(o, 'threads') ?? 0,
+            replayFile: o['replay']);
         exitCode = failed == 0 ? 0 : 1;
       default:
         stdout.write(_usage);

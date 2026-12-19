@@ -3,13 +3,27 @@
 // check, C ABI, Rust), real queries embedded, then semantic and hybrid searches. Reference: library lines
 // as queries must find themselves (the vectors are Otzaria's own, embedded by Otzaria's passage encoder),
 // as KitveiHakodesh's SemanticSearchCheck checks the app. Prints counts only (no Hebrew in the log).
+// [replayFile]: every query, its vector, options and hits, and every row and text the engine asked
+// for, written as JSON for the same check straight through the C ABI from Rust
+// (engine-ffi/tests/live_otzaria.rs), which must give the same vectors and hits.
+
+import 'dart:convert';
 
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:seforim_search/seforim_search.dart';
 
 import 'seforim_db.dart';
+
+String _hex(Uint8List b) {
+  final sb = StringBuffer();
+  for (final x in b) {
+    sb.write(x.toRadixString(16).padLeft(2, '0'));
+  }
+  return sb.toString();
+}
 
 String _plain(String s) => s.replaceAll(RegExp(r'<[^>]*>'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
 
@@ -23,7 +37,8 @@ int semanticLiveCommand(SeforimDb db, String indexDir,
     String? segment,
     String? manifestJson,
     int lines = 40,
-    int threads = 0}) {
+    int threads = 0,
+    String? replayFile}) {
   var failures = 0;
   void fail(String what) {
     failures++;
@@ -39,6 +54,38 @@ int semanticLiveCommand(SeforimDb db, String indexDir,
         'slots ${r.slotsAdded}, ${r.bytesOnDisk >> 20} MB');
     if (r.slotsAdded == 0 && !r.alreadyApplied) fail('install added no vectors');
   }
+  // What the engine asked the host for and what it answered, for the Rust replay.
+  final rowBatches = <Map<String, Object?>>[];
+  final servedTexts = <String, String>{};
+  final asked = <Map<String, Object?>>[];
+  List<SemanticRow> rows(List<int> ids) {
+    final r = db.semanticRows(ids);
+    if (replayFile != null) {
+      rowBatches.add({
+        'ids': [for (final x in r) x.lineId],
+        'raw': [for (final x in r) _hex(x.raw)],
+        'notes': rowNotes(r),
+      });
+    }
+    return r;
+  }
+
+  Map<int, Uint8List> texts(List<int> ids) {
+    final t = db.rawContents(ids);
+    if (replayFile != null) {
+      for (final id in ids) {
+        servedTexts['$id'] = _hex(t[id] ?? Uint8List(0));
+      }
+    }
+    return t;
+  }
+
+  Map<String, Object?> record(String text, Float32List q) {
+    final m = <String, Object?>{'text': text, 'vector': [for (final x in q) x], 'hybrid': <Object?>[]};
+    if (replayFile != null) asked.add(m);
+    return m;
+  }
+
   final index = SeforimIndex.open(indexDir);
   try {
     final sw = Stopwatch()..start();
@@ -52,27 +99,38 @@ int semanticLiveCommand(SeforimDb db, String indexDir,
       // 1. Library lines as queries: semantic search, then Otzaria's hybrid session.
       final max = db.db.select('SELECT MAX(id) AS m FROM line').first['m'] as int;
       final random = Random(7);
-      var asked = 0, first = 0, top10 = 0, hybridTop10 = 0, semanticOnlyTop10 = 0;
-      for (var tries = 0; asked < lines && tries < 4000; tries++) {
+      var lineCount = 0, first = 0, top10 = 0, hybridTop10 = 0, semanticOnlyTop10 = 0;
+      for (var tries = 0; lineCount < lines && tries < 4000; tries++) {
         final id = 1 + random.nextInt(max - 1);
         final plain = _plain(db.lineTexts([id])[id] ?? '');
         if (plain.length < 60 || plain.length > 250) continue;
-        asked++;
+        lineCount++;
         // progress (a slow runner shows where the time goes)
-        if (asked % 10 == 1) stdout.writeln('  line $asked at ${sw.elapsed.inSeconds} s');
+        if (lineCount % 10 == 1) stdout.writeln('  line $lineCount at ${sw.elapsed.inSeconds} s');
         final q = artifact.model.embed(plain);
-        final r = index.semanticSearch(q, SemanticOptions(k: 50, threads: threads), null, null, db.semanticRows);
+        final rec = record(plain, q);
+        final options = SemanticOptions(k: 50, threads: threads);
+        final r = index.semanticSearch(q, options, null, null, rows);
+        rec['semantic'] = {'options': options.toJson(), 'ids': [for (final h in r.hits) h.lineId]};
+        final ownIds = <int>{};
         // The same words may stand in several books: a hit with the same text counts.
-        final texts = db.lineTexts([for (final h in r.hits) h.lineId]);
-        bool own(int lineId) => lineId == id || _plain(texts[lineId] ?? '') == plain;
+        final hitTexts = db.lineTexts([for (final h in r.hits) h.lineId]);
+        bool own(int lineId) => lineId == id || _plain(hitTexts[lineId] ?? '') == plain;
+        ownIds.addAll([for (final h in r.hits) if (own(h.lineId)) h.lineId]);
         final rank = r.hits.indexWhere((h) => own(h.lineId));
         if (rank == 0) first++;
         if (rank >= 0 && rank < 10) top10++;
         for (final retrieval in [HybridRetrieval.hybrid, HybridRetrieval.semanticOnly]) {
-          final h = index.hybridSession(plain, q, HybridOptions(retrieval: retrieval, threads: threads));
+          final hybridOptions = HybridOptions(retrieval: retrieval, threads: threads);
+          final h = index.hybridSession(plain, q, hybridOptions);
           try {
-            final page = h.page(0, 10, texts: (ids) => db.rawContents(ids), rows: db.semanticRows);
+            final page = h.page(0, 10, texts: texts, rows: rows);
+            (rec['hybrid'] as List).add({'options': hybridOptions.toJson(), 'ids': [for (final f in page.hits) f.lineId]});
             final pageTexts = db.lineTexts([for (final f in page.hits) f.lineId]);
+            ownIds.addAll([
+              for (final f in page.hits)
+                if (f.lineId == id || _plain(pageTexts[f.lineId] ?? '') == plain) f.lineId
+            ]);
             if (page.hits.any((f) => f.lineId == id || _plain(pageTexts[f.lineId] ?? '') == plain)) {
               retrieval == HybridRetrieval.hybrid ? hybridTop10++ : semanticOnlyTop10++;
             }
@@ -80,13 +138,14 @@ int semanticLiveCommand(SeforimDb db, String indexDir,
             h.close();
           }
         }
+        rec['own'] = ownIds.toList();
       }
-      stdout.writeln('own line: semantic first $first/$asked, top 10 $top10/$asked; '
-          'hybrid top 10 $hybridTop10/$asked; hybrid semantic-only top 10 $semanticOnlyTop10/$asked');
-      if (asked < lines) fail('only $asked library lines to ask');
-      if (top10 < asked * 8 ~/ 10) fail('lines do not find themselves (semantic)');
-      if (hybridTop10 < asked * 8 ~/ 10) fail('lines do not find themselves (hybrid)');
-      if (semanticOnlyTop10 < asked * 8 ~/ 10) fail('lines do not find themselves (hybrid, semantic only)');
+      stdout.writeln('own line: semantic first $first/$lineCount, top 10 $top10/$lineCount; '
+          'hybrid top 10 $hybridTop10/$lineCount; hybrid semantic-only top 10 $semanticOnlyTop10/$lineCount');
+      if (lineCount < lines) fail('only $lineCount library lines to ask');
+      if (top10 < lineCount * 8 ~/ 10) fail('lines do not find themselves (semantic)');
+      if (hybridTop10 < lineCount * 8 ~/ 10) fail('lines do not find themselves (hybrid)');
+      if (semanticOnlyTop10 < lineCount * 8 ~/ 10) fail('lines do not find themselves (hybrid, semantic only)');
 
       // 2. Real user queries (KitveiHakodesh's test queries): every one gets semantic hits and a hybrid page.
       if (queriesFile != null) {
@@ -100,12 +159,17 @@ int semanticLiveCommand(SeforimDb db, String indexDir,
         for (final query in queries) {
           final t = Stopwatch()..start();
           final q = artifact.model.embed(query);
-          final r = index.semanticSearch(q, SemanticOptions(k: 10, threads: threads), null, null, db.semanticRows);
+          final options = SemanticOptions(k: 10, threads: threads);
+          final r = index.semanticSearch(q, options, null, null, rows);
           times.add(t.elapsedMilliseconds);
+          final rec = record(query, q);
+          rec['semantic'] = {'options': options.toJson(), 'ids': [for (final h in r.hits) h.lineId]};
           if (r.hits.isEmpty) empty++;
-          final h = index.hybridSession(query, q, HybridOptions(threads: threads));
+          final hybridOptions = HybridOptions(threads: threads);
+          final h = index.hybridSession(query, q, hybridOptions);
           try {
-            final page = h.page(0, 10, texts: (ids) => db.rawContents(ids), rows: db.semanticRows);
+            final page = h.page(0, 10, texts: texts, rows: rows);
+            (rec['hybrid'] as List).add({'options': hybridOptions.toJson(), 'ids': [for (final f in page.hits) f.lineId]});
             if (page.hits.isEmpty) {
               // Otzaria's rule: a query that is one quotation is exact, the semantic side is skipped (it runs
               // lexical only), so no lexical match means no hits. Anything else must have hits.
@@ -132,6 +196,10 @@ int semanticLiveCommand(SeforimDb db, String indexDir,
     }
   } finally {
     index.close();
+  }
+  if (replayFile != null) {
+    File(replayFile).writeAsStringSync(jsonEncode({'rows': rowBatches, 'texts': servedTexts, 'queries': asked}));
+    stdout.writeln('replay: ${asked.length} queries, ${rowBatches.length} row batches, ${servedTexts.length} texts');
   }
   stdout.writeln(failures == 0 ? 'ALL OK' : '$failures FAILED');
   return failures;

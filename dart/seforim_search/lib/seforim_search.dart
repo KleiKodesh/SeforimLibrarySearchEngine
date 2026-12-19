@@ -15,6 +15,7 @@ export 'src/semantic.dart' hide hybridStep, hybridPageFromJson, hybridWindowFrom
 export 'src/semantic_passages.dart';
 export 'src/vector_set.dart';
 export 'src/query_model.dart';
+export 'src/vector_knn.dart';
 export 'src/semantic_artifact.dart' hide followArtifactVectors;
 export 'src/semantic_nearest.dart';
 export 'src/semantic_lifecycle.dart';

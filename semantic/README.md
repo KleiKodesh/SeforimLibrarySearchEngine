@@ -28,5 +28,8 @@ OTZARIA-DROP-IN.md).
 - Live end to end: [`semantic-live.yml`](../.github/workflows/semantic-live.yml) (weekly, on changes, dispatch) on
   Windows x64, Linux x64, macOS arm64, all real downloads: Otzaria's library, the catalog's recommended model and
   its newest vector release, installed and opened as Otzaria does (`openSemanticArtifact`), library lines must find
-  themselves in semantic / hybrid search (Dart demo `semantic-live`); Pardes's pack 8 through the C ABI against
-  KitveiHakodesh's reference hits (`engine-ffi/tests/live_pardes.rs`). Zayit ships no vectors of its own.
+  themselves in semantic / hybrid search (Dart demo `semantic-live`), then the same searches from Rust straight
+  through the C ABI from the Dart leg's replay (`engine-ffi/tests/live_otzaria.rs`: same query vectors, same
+  hits); Pardes's pack 8 against KitveiHakodesh's reference hits through the C ABI from Rust
+  (`engine-ffi/tests/live_pardes.rs`) and from Dart (`dart/seforim_search/test/live_pardes_test.dart`).
+  Zayit ships no vectors of its own (its library uses the Pardes pack).

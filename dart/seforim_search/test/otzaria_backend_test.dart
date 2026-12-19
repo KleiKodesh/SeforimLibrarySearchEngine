@@ -54,7 +54,8 @@ void main() {
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('se_otz_backend_');
     index = SeforimIndex.create('${tmp.path}/index');
-    backend = SeforimSemanticEngineBackend(index);
+    // Every facet maps to no book (the empty-facet nearest check).
+    backend = SeforimSemanticEngineBackend(index, facetBooks: (_) => const <int>[]);
   });
   tearDown(() async {
     await backend.disable();
@@ -187,6 +188,20 @@ void main() {
         cancel: SemanticCancelHandle());
     expect(near.hits, isEmpty, reason: 'the test index is empty');
     expect(near.unresolved, greaterThan(0), reason: 'the scan found vectors no line holds');
+    // Facets that match no book: Otzaria's filter admits nothing, an empty answer (not an error);
+    // the input is still checked, and an explicitly empty book list is still refused.
+    final none = await backend.nearest(const [SemanticPoint.text('shabbat')],
+        const SemanticNearestOptions(topK: 3, pool: SemanticPool.perPoint),
+        cancel: SemanticCancelHandle(), facets: const ['/none']);
+    expect((none.hits, none.perPoint, none.unresolved, none.truncated), (isEmpty, [isEmpty], 0, false));
+    await expectLater(
+        backend.nearest(const [SemanticPoint.text('shabbat')], const SemanticNearestOptions(topK: 0),
+            cancel: SemanticCancelHandle(), facets: const ['/none']),
+        failsWith(SemanticFailureKind.invalidInput));
+    await expectLater(
+        backend.nearest(const [SemanticPoint.text('shabbat')], const SemanticNearestOptions(books: []),
+            cancel: SemanticCancelHandle()),
+        failsWith(SemanticFailureKind.invalidInput));
     // lexicalCount and votes on a session
     const base = SemanticSearchRequest(
         query: 'shabbat', retrievalMode: HybridRetrieval.semanticOnly, paginationSessionId: 's2', lexicalCount: false);

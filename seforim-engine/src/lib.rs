@@ -14,6 +14,7 @@
 pub mod background_merge;
 pub mod base64;
 pub mod build_memory;
+pub mod complete;
 pub mod documents;
 pub mod experiments;
 pub mod fm_expand;
@@ -40,6 +41,7 @@ pub(crate) mod positioned;
 pub(crate) mod stream;
 pub mod search;
 
+pub use complete::{Completion, CompletionOptions, CompletionRank, CompletionSession, CompletionStep};
 pub use fm_index::FmIndex;
 /// Otzaria's `keep_second_of_paired_readings` (its query sanitizer): every
 /// paired reading `(X) [Y]` becomes ` Y `. The query parser runs it; hosts

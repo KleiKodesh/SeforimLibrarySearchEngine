@@ -465,5 +465,21 @@ namespace SeforimSearch.Engine.Native
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern IntPtr se_docs_terms(DocsIndexHandle index, byte* field, UIntPtr fieldLen,
                                                   byte* prefix, UIntPtr prefixLen, ulong limit);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern CompletionHandle se_completion_open(IndexHandle index, byte* options, UIntPtr optionsLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_completion_set_text(CompletionHandle session, byte* text, UIntPtr textLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_completion_add_texts(CompletionHandle session, ulong* lineIds, UIntPtr count, byte* content,
+                                                         UIntPtr contentLen, ulong* offsets, ulong* missing, UIntPtr missingCount);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_completion_next(CompletionHandle session, IndexHandle index, IntPtr token);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void se_completion_close(IntPtr session);
     }
 }

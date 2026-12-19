@@ -1,0 +1,78 @@
+# Autocomplete (seforim-engine/src/complete.rs) on the full library, on an index built as the app builds it
+# (no positions): time per typed letter, lines read, right and wrong suggestions, per line limit.
+# Prints the tables into the log (tools/bench/completion_bench.py).
+name: completion
+
+on:
+  push:
+    branches: [completion]
+  workflow_dispatch:
+    inputs:
+      db_tag:
+        description: Otzaria/SeforimLibrary release tag of seforim.db
+        default: v37-20261105163520
+      limits:
+        description: line limits to compare
+        default: "50"
+      quotes:
+        description: quotes typed per group
+        default: "150"
+
+env:
+  OUT: C:/bench
+  PYTHONUTF8: "1"
+
+jobs:
+  db:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: C:/bench/data/seforim-schema7.db.zst
+          key: seforim-db-${{ inputs.db_tag || 'v37-20261105163520' }}
+      - name: download seforim.db
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag || 'v37-20261105163520' }}" > tools/bench/bench.local.env
+          tools/bench/run-all.sh --steps db
+          rm -f /c/bench/data/seforim.db
+
+  completion:
+    needs: db
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: ./.github/actions/fullrun-setup
+        with: { db_tag: "${{ inputs.db_tag || 'v37-20261105163520' }}" }
+      - name: engine tests
+        timeout-minutes: 40
+        run: cargo test --release -p seforim-engine -p hebrew-fts
+      - name: index (as the app builds it, no positions)
+        timeout-minutes: 50
+        shell: bash
+        run: |
+          printf 'TOOLS="engine demo"\nINDEXES="nopos"\n' >> tools/bench/bench.local.env
+          mkdir -p /c/bench
+          tools/bench/run-all.sh --steps detect,db,build-tools,build-indexes
+      - name: build the bench
+        timeout-minutes: 20
+        run: cargo build --release -p seforim-engine --example completion_bench
+      - name: autocomplete
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          python -X utf8 tools/bench/completion_bench.py target/release/examples/completion_bench.exe C:/bench/indexes/ours-nopos \
+            "$(python -I tools/bench/get_db.py C:/bench/data --find-only | tail -n1)" C:/bench/completion.json "${{ inputs.limits || '50' }}" "${{ inputs.quotes || '150' }}"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: completion
+          path: C:/bench/completion.json

@@ -47,6 +47,8 @@ pub use query_terms::{word_terms, QueryTerm, WordKind};
 pub use scanner::{scan, scan_with, word_count, TextToken, TextTokens, WordSpan};
 pub use snippet::{MatchMode, Proximity, SnippetDescriptor, SnippetWindowLocator, DEFAULT_CONTEXT_WORDS, MARK_STRIDE};
 pub use set_automaton::SetAutomaton;
+/// The trait every dictionary walk of this crate implements.
+pub use tantivy_fst::Automaton;
 pub use user_regex::{HebrewRegexQuery, UserRegex, UserRegexError};
 pub use tokenizer::{register_hebrew_tokenizer, HebrewTokenizer, HEBREW_TOKENIZER_NAME};
 pub use marks::MarkFree;

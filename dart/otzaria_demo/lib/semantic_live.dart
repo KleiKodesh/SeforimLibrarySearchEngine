@@ -1,0 +1,138 @@
+// Live end-to-end check of Otzaria's semantic search on the engine (semantic-live.yml): Otzaria's real
+// library index, its vector set and query model opened with Otzaria's call (openSemanticArtifact: identity
+// check, C ABI, Rust), real queries embedded, then semantic and hybrid searches. Reference: library lines
+// as queries must find themselves (the vectors are Otzaria's own, embedded by Otzaria's passage encoder),
+// as KitveiHakodesh's SemanticSearchCheck checks the app. Prints counts only (no Hebrew in the log).
+
+import 'dart:io';
+import 'dart:math';
+
+import 'package:seforim_search/seforim_search.dart';
+
+import 'seforim_db.dart';
+
+String _plain(String s) => s.replaceAll(RegExp(r'<[^>]*>'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+
+/// Returns the number of failed checks (0 = all passed).
+int semanticLiveCommand(SeforimDb db, String indexDir,
+    {required String vectorsDir,
+    required String modelGraph,
+    required String identityJson,
+    required String ortLibrary,
+    String? queriesFile,
+    String? segment,
+    String? manifestJson,
+    int lines = 40,
+    int threads = 0}) {
+  var failures = 0;
+  void fail(String what) {
+    failures++;
+    stdout.writeln('FAIL $what');
+  }
+
+  // 0. Otzaria's release installed into the set folder through the engine, as Otzaria installs it:
+  // segment verified against its manifest, the release's model checked against the query model's model.json.
+  if (segment != null && manifestJson != null) {
+    final sw = Stopwatch()..start();
+    final r = installVectorSegment(vectorsDir, segment, manifestJson, expectedModelJson: identityJson);
+    stdout.writeln('install ${sw.elapsed.inSeconds} s: ${r.kind}, library ${r.libraryVersion}, generation ${r.generation}, '
+        'slots ${r.slotsAdded}, ${r.bytesOnDisk >> 20} MB');
+    if (r.slotsAdded == 0 && !r.alreadyApplied) fail('install added no vectors');
+  }
+  final index = SeforimIndex.open(indexDir);
+  try {
+    final sw = Stopwatch()..start();
+    final artifact = index.openSemanticArtifact(vectorsDir, modelGraph, identityJson, onnxRuntimePath: ortLibrary);
+    final v = artifact.vectors;
+    stdout.writeln('artifact open ${sw.elapsedMilliseconds} ms: set library ${v.libraryReleaseTag}, dims ${v.dims}, '
+        'slots ${v.slotsLive}, books mapped ${v.booksMapped}, unmapped ${v.booksUnmapped}; model dims ${artifact.model.dimension}');
+    if (v.booksMapped == 0) fail('no book of the set is in the index');
+    if (v.booksUnmapped > v.booksMapped ~/ 50) fail('${v.booksUnmapped} set books not in the index (library mismatch)');
+    try {
+      // 1. Library lines as queries: semantic search, then Otzaria's hybrid session.
+      final max = db.db.select('SELECT MAX(id) AS m FROM line').first['m'] as int;
+      final random = Random(7);
+      var asked = 0, first = 0, top10 = 0, hybridTop10 = 0, semanticOnlyTop10 = 0;
+      for (var tries = 0; asked < lines && tries < 4000; tries++) {
+        final id = 1 + random.nextInt(max - 1);
+        final plain = _plain(db.lineTexts([id])[id] ?? '');
+        if (plain.length < 60 || plain.length > 250) continue;
+        asked++;
+        // progress (a slow runner shows where the time goes)
+        if (asked % 10 == 1) stdout.writeln('  line $asked at ${sw.elapsed.inSeconds} s');
+        final q = artifact.model.embed(plain);
+        final r = index.semanticSearch(q, SemanticOptions(k: 50, threads: threads), null, null, db.semanticRows);
+        // The same words may stand in several books: a hit with the same text counts.
+        final texts = db.lineTexts([for (final h in r.hits) h.lineId]);
+        bool own(int lineId) => lineId == id || _plain(texts[lineId] ?? '') == plain;
+        final rank = r.hits.indexWhere((h) => own(h.lineId));
+        if (rank == 0) first++;
+        if (rank >= 0 && rank < 10) top10++;
+        for (final retrieval in [HybridRetrieval.hybrid, HybridRetrieval.semanticOnly]) {
+          final h = index.hybridSession(plain, q, HybridOptions(retrieval: retrieval, threads: threads));
+          try {
+            final page = h.page(0, 10, texts: (ids) => db.rawContents(ids), rows: db.semanticRows);
+            final pageTexts = db.lineTexts([for (final f in page.hits) f.lineId]);
+            if (page.hits.any((f) => f.lineId == id || _plain(pageTexts[f.lineId] ?? '') == plain)) {
+              retrieval == HybridRetrieval.hybrid ? hybridTop10++ : semanticOnlyTop10++;
+            }
+          } finally {
+            h.close();
+          }
+        }
+      }
+      stdout.writeln('own line: semantic first $first/$asked, top 10 $top10/$asked; '
+          'hybrid top 10 $hybridTop10/$asked; hybrid semantic-only top 10 $semanticOnlyTop10/$asked');
+      if (asked < lines) fail('only $asked library lines to ask');
+      if (top10 < asked * 8 ~/ 10) fail('lines do not find themselves (semantic)');
+      if (hybridTop10 < asked * 8 ~/ 10) fail('lines do not find themselves (hybrid)');
+      if (semanticOnlyTop10 < asked * 8 ~/ 10) fail('lines do not find themselves (hybrid, semantic only)');
+
+      // 2. Real user queries (KitveiHakodesh's test queries): every one gets semantic hits and a hybrid page.
+      if (queriesFile != null) {
+        final queries = [
+          for (final l in File(queriesFile).readAsLinesSync())
+            if (l.trim().isNotEmpty) l.trim()
+        ];
+        var empty = 0, hybridEmpty = 0, exactNoMatch = 0;
+        final times = <int>[];
+        stdout.writeln('  queries from ${sw.elapsed.inSeconds} s');
+        for (final query in queries) {
+          final t = Stopwatch()..start();
+          final q = artifact.model.embed(query);
+          final r = index.semanticSearch(q, SemanticOptions(k: 10, threads: threads), null, null, db.semanticRows);
+          times.add(t.elapsedMilliseconds);
+          if (r.hits.isEmpty) empty++;
+          final h = index.hybridSession(query, q, HybridOptions(threads: threads));
+          try {
+            final page = h.page(0, 10, texts: (ids) => db.rawContents(ids), rows: db.semanticRows);
+            if (page.hits.isEmpty) {
+              // Otzaria's rule: a query that is one quotation is exact, the semantic side is skipped (it runs
+              // lexical only), so no lexical match means no hits. Anything else must have hits.
+              final m = page.meta;
+              if (m.executedMode == HybridRetrieval.lexicalOnly && m.lexicalTotal == 0 && m.fallbackKind == null) {
+                exactNoMatch++;
+              } else {
+                hybridEmpty++;
+              }
+            }
+          } finally {
+            h.close();
+          }
+        }
+        times.sort();
+        stdout.writeln('${queries.length} queries: $empty without semantic hits, $hybridEmpty without hybrid hits '
+            '($exactNoMatch exact queries without a lexical match, as Otzaria); '
+            'embed + search median ${times[times.length ~/ 2]} ms, slowest ${times.last} ms');
+        if (empty > 0) fail('$empty queries with no semantic hits');
+        if (hybridEmpty > 0) fail('$hybridEmpty queries with no hybrid hits');
+      }
+    } finally {
+      artifact.close();
+    }
+  } finally {
+    index.close();
+  }
+  stdout.writeln(failures == 0 ? 'ALL OK' : '$failures FAILED');
+  return failures;
+}

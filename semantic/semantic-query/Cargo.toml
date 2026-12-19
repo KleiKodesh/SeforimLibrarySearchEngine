@@ -1,0 +1,18 @@
+[package]
+name = "semantic-query"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.92"
+description = "Query to vector for semantic search: the source's ONNX model with its settings and tokenizer (Otzaria's model.json, Pardes's pardes-model.json), run through a host-supplied ONNX Runtime."
+license = "MIT"
+
+[dependencies]
+seforim-vectors = { path = "../seforim-vectors" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The runtime is a shared library loaded at run time from the path the host gives (the app ships its own
+# onnxruntime.dll), never linked: no download at build time, no AVX2 code in the engine DLL, one runtime per
+# process. api-17 keeps the C API floor at ONNX Runtime 1.17; the app ships 1.28.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-17"] }
+# Token ids are the first parity gate. Pure Rust regex (fancy-regex), no C / C++ build.
+tokenizers = { version = "=0.23.2", default-features = false, features = ["fancy-regex"] }

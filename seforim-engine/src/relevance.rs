@@ -1440,6 +1440,18 @@ impl Bm25Source {
         let values = crate::index::column_values_in(&searcher, self.fields.line_id, field, lines)?;
         Ok(lines.iter().zip(values).filter_map(|(&id, v)| Some((id, v?.first().copied().unwrap_or(0)))).collect())
     }
+
+    /// Each line's first value of the u64 fast field `name` (a line the index
+    /// lacks is left out; one without a value: 0). None: the index has no
+    /// such field.
+    pub fn first_u64_of(&self, name: &str, lines: &[u64]) -> Result<Option<HashMap<u64, u64>>> {
+        let searcher = self.searcher()?;
+        let Ok(field) = searcher.schema().get_field(name) else {
+            return Ok(None);
+        };
+        let values = crate::index::column_values_in(&searcher, self.fields.line_id, field, lines)?;
+        Ok(Some(lines.iter().zip(values).filter_map(|(&id, v)| Some((id, v?.first().copied().unwrap_or(0)))).collect()))
+    }
 }
 
 impl crate::LineIndex {

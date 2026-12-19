@@ -314,6 +314,28 @@ enum HybridRetrieval {
 /// Otzaria's `SemanticLexicalMode`.
 enum HybridLexicalMode { exact, fuzzy }
 
+/// Otzaria's `SemanticGroupingMode`: one result per book + section, or per line
+/// text (the index's `line_hash` column, else the line texts); the others are
+/// the result's [FusedHit.merged].
+enum HybridGrouping {
+  sameSection('same_section'),
+  identicalText('identical_text');
+
+  const HybridGrouping(this.json);
+  final String json;
+}
+
+/// Otzaria's `ResultsOrder` of a hybrid search. [catalogue] / [generation]
+/// collect the whole result set first, then order it by the book's rank
+/// ([HybridOptions.bookRanks], the host's table for that order) and the line.
+enum HybridOrder {
+  relevance,
+  catalogue,
+  generation;
+
+  String get json => name;
+}
+
 /// A hybrid search request (Otzaria's hybrid session, issue #18).
 final class HybridOptions {
   const HybridOptions(
@@ -326,7 +348,34 @@ final class HybridOptions {
       this.fuzzyMaxDistance = 1,
       this.matchNikud = false,
       this.matchTeamim = false,
-      this.otzariaCompat = false});
+      this.otzariaCompat = false,
+      this.lexicalCount = true,
+      this.grouping,
+      this.order = HybridOrder.relevance,
+      this.bookRanks,
+      this.metadataBonus});
+
+  /// Otzaria's `grouping` (null: every line its own result).
+  final HybridGrouping? grouping;
+
+  /// Otzaria's `order`; [HybridOrder.catalogue] and [HybridOrder.generation]
+  /// need [bookRanks].
+  final HybridOrder order;
+
+  /// Each book's rank (book id -> rank, the host's catalogue or generation
+  /// table; a book not listed comes after every listed one).
+  final Map<int, int>? bookRanks;
+
+  /// Otzaria's metadata ranker's signal per book (book id -> bonus, see
+  /// [otzariaMetadataSignal]); added to a semantic candidate when the ranking
+  /// profile has `metadata_ranking_enabled` and weighted fusion.
+  final Map<int, double>? metadataBonus;
+
+  /// Otzaria's `lexicalCount` (`searchSemanticWithLexicalCount`): false lets a
+  /// semantic-only search skip its corpus-wide lexical count
+  /// ([HybridMeta.lexicalCountSkipped], [HybridMeta.lexicalTotal] 0). Other
+  /// modes count regardless.
+  final bool lexicalCount;
 
   /// Otzaria's retrieval mode: semantic only discards the lexical candidates
   /// (counted once), lexical only runs no vector scan.
@@ -385,6 +434,11 @@ final class HybridOptions {
         'match_nikud': matchNikud,
         'match_teamim': matchTeamim,
         'otzaria_compat': otzariaCompat,
+        'lexical_count': lexicalCount,
+        'grouping': grouping?.json,
+        'order': order.json,
+        'book_ranks': bookRanks == null ? null : [for (final e in bookRanks!.entries) [e.key, e.value]],
+        'metadata_bonus': metadataBonus == null ? null : [for (final e in metadataBonus!.entries) [e.key, e.value]],
       };
 }
 
@@ -402,7 +456,22 @@ final class HybridMeta {
       this.fallbackKind,
       this.candidateWindowTruncated,
       this.staleDropped,
-      [this.unverified = 0]);
+      [this.unverified = 0,
+      this.lexicalCountSkipped = false,
+      this.groupCount,
+      this.timings]);
+
+  /// Otzaria's `groupCount`: under [HybridOptions.grouping] the groups the
+  /// last window fused ([totalCount] then counts their lines); null without.
+  final int? groupCount;
+
+  /// Where this page's time went in the engine; null in the fallback without a
+  /// vector set (as Otzaria's).
+  final HybridTimings? timings;
+
+  /// Otzaria's `lexicalCountSkipped`: a semantic-only search asked without
+  /// [HybridOptions.lexicalCount] has not counted its lexical side.
+  final bool lexicalCountSkipped;
 
   /// Lines the lexical query matches.
   final int lexicalTotal;
@@ -446,7 +515,35 @@ final class HybridMeta {
       j['fallback_kind'] as String?,
       j['candidate_window_truncated'] as bool,
       j['stale_dropped'] as int,
-      j['unverified'] as int? ?? 0);
+      j['unverified'] as int? ?? 0,
+      j['lexical_count_skipped'] as bool? ?? false,
+      j['group_count'] as int?,
+      switch (j['timings']) { final Map<String, dynamic> t => HybridTimings.fromJson(t), _ => null });
+}
+
+/// The engine's stage timings of one hybrid page, in milliseconds (Otzaria's
+/// `SemanticTimings` fields): [scanMs] the vector search, [hydrateMs] the
+/// index lookup of the semantic lines, [embedMs] / [resolveMs] null (the query
+/// is embedded by the host; lines are resolved inside the scan), [totalMs] the
+/// stages' sum.
+final class HybridTimings {
+  const HybridTimings(this.expansions, this.lexicalMs, this.semanticMs, this.embedMs, this.scanMs, this.resolveMs,
+      this.fuseMs, this.hydrateMs, this.pageMs, this.totalMs);
+  final int expansions;
+  final double lexicalMs, semanticMs, fuseMs, hydrateMs, pageMs, totalMs;
+  final double? embedMs, scanMs, resolveMs;
+
+  factory HybridTimings.fromJson(Map<String, dynamic> j) => HybridTimings(
+      j['expansions'] as int,
+      (j['lexical_ms'] as num).toDouble(),
+      (j['semantic_ms'] as num).toDouble(),
+      (j['embed_ms'] as num?)?.toDouble(),
+      (j['scan_ms'] as num?)?.toDouble(),
+      (j['resolve_ms'] as num?)?.toDouble(),
+      (j['fuse_ms'] as num).toDouble(),
+      (j['hydrate_ms'] as num).toDouble(),
+      (j['page_ms'] as num).toDouble(),
+      (j['total_ms'] as num).toDouble());
 }
 
 /// One fused window ([HybridSession.window]): every result of the window in
@@ -576,6 +673,30 @@ final class HybridSession {
     });
   }
 
+  /// Otzaria's changed votes on this session: it searches on with [vector]
+  /// (the query moved by the votes, [movedQuery]; empty = a failed semantic
+  /// side). Results already served by a page keep their places; the rest are
+  /// ranked again by the next page. The same vector changes nothing.
+  void setVector(Float32List vector) {
+    final n = SeforimNative.instance;
+    if (_h == nullptr) throw StateError('HybridSession is closed');
+    final rc = using((al) {
+      final v = al<Float>(vector.isEmpty ? 1 : vector.length);
+      v.asTypedList(vector.length).setAll(0, vector);
+      return n.hybridSetVector(_h, v, vector.length);
+    });
+    if (rc != 0) throw n.error();
+  }
+
+  /// Otzaria's per-page `lexicalCount`: [on] lets the next page of a
+  /// semantic-only session that skipped its lexical count count it (once a
+  /// session), as a later page of `searchSemanticWithLexicalCount` does.
+  void setLexicalCount(bool on) {
+    final n = SeforimNative.instance;
+    if (_h == nullptr) throw StateError('HybridSession is closed');
+    if (n.hybridSetLexicalCount(_h, on ? 1 : 0) != 0) throw n.error();
+  }
+
   void close() {
     if (_h == nullptr) return;
     SeforimNative.instance.hybridClose(_h);
@@ -605,7 +726,20 @@ HybridWindow hybridWindowFromJson(Map<String, dynamic> j) => HybridWindow(
 /// One hybrid result.
 final class FusedHit {
   const FusedHit(this.lineId, this.bookId, this.position, this.fused, this.lexical, this.semantic, this.source,
-      [this.matchedWindow = 0, this.sectionId = 0, this.stale = false]);
+      [this.matchedWindow = 0,
+      this.sectionId = 0,
+      this.stale = false,
+      this.mergedCount = 1,
+      this.merged = const []]);
+
+  /// Under [HybridOptions.grouping]: the lines of the result's group, itself
+  /// included (Otzaria's `merged_count`, the real size even when [merged] is
+  /// cut); 1 without grouping.
+  final int mergedCount;
+
+  /// The group's other lines, best first, at most 10 (Otzaria's `merged`):
+  /// (line id, book id).
+  final List<(int, int)> merged;
 
   /// Otzaria-compat: the semantic line's current text is not the text it was
   /// indexed from (Otzaria's `TextStatus.stale`).
@@ -640,7 +774,12 @@ final class FusedHit {
       j['source'] as String,
       j['matched_window'] as int? ?? 0,
       j['section_id'] as int? ?? 0,
-      j['stale'] as bool? ?? false);
+      j['stale'] as bool? ?? false,
+      j['merged_count'] as int? ?? 1,
+      [
+        for (final m in (j['merged'] as List?) ?? const [])
+          ((m as Map<String, dynamic>)['line_id'] as int, m['book_id'] as int)
+      ]);
 }
 
 /// Semantic search on an index (issue #18), like Otzaria: the index opens

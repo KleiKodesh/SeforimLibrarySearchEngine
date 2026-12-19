@@ -41,7 +41,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (engine-ffi `SE_ABI_VERSION`;
 /// `tools/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 57;
+const int seforimAbiVersion = 64;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -225,6 +225,26 @@ final class SeforimNative {
         vectorsOpen = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, Size),
             Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int)>('se_vectors_open'),
         vectorsClose = lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_vectors_close'),
+        semanticArtifactCheck = lib.lookupFunction<
+            Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size, Pointer<Uint8>, Size, Uint64),
+            int Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>, int, int)>('se_semantic_artifact_check'),
+        queryRuntimeInit = lib.lookupFunction<Int32 Function(Pointer<Uint8>, Size), int Function(Pointer<Uint8>, int)>(
+            'se_query_runtime_init'),
+        queryModelOpen = lib.lookupFunction<Pointer<Void> Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size),
+            Pointer<Void> Function(Pointer<Uint8>, int, Pointer<Uint8>, int)>('se_query_model_open'),
+        queryModelClose = lib.lookupFunction<_CloseC, _CloseD>('se_query_model_close'),
+        queryModelFinalizer = NativeFinalizer(lib.lookup<NativeFunction<_CloseC>>('se_query_model_close').cast()),
+        queryModelDims = lib.lookupFunction<Int64 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_query_model_dims'),
+        queryEmbed = lib.lookupFunction<Int64 Function(Pointer<Void>, Pointer<Uint8>, Size, Pointer<Float>, Size),
+            int Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Float>, int)>('se_query_embed'),
+        queryTokens = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, Size),
+            Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int)>('se_query_tokens'),
+        queryEmbedBatch = lib.lookupFunction<Int64 Function(Pointer<Void>, Pointer<Uint8>, Size, Int32, Pointer<Float>, Size),
+            int Function(Pointer<Void>, Pointer<Uint8>, int, int, Pointer<Float>, int)>('se_query_embed_batch'),
+        queryTokensBatch = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, Size, Int32),
+            Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int, int)>('se_query_tokens_batch'),
+        queryTokenCounts = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, Size),
+            Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int)>('se_query_token_counts'),
         vectorsLibraryChanged =
             lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_vectors_library_changed'),
         vectorsAddRows = lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Uint64>, Size, Pointer<Uint8>, Size, Pointer<Uint64>, Pointer<Uint8>, Size),
@@ -258,6 +278,14 @@ final class SeforimNative {
             Pointer<Utf8> Function(Pointer<Void>)>('se_vectors_coverage_result'),
         coverageFree = lib.lookupFunction<Void Function(Pointer<Void>), void Function(Pointer<Void>)>(
             'se_vectors_coverage_free'),
+        coverageAddNamedBookRows = lib.lookupFunction<
+            Int32 Function(Pointer<Void>, Pointer<Uint8>, Size, Size, Pointer<Uint8>, Size, Pointer<Uint64>, Pointer<Uint8>, Size),
+            int Function(Pointer<Void>, Pointer<Uint8>, int, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>,
+                int)>('se_vectors_coverage_add_named_book_rows'),
+        coveredBooks = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>),
+            Pointer<Utf8> Function(Pointer<Void>)>('se_vectors_covered_books'),
+        vectorsRetirePrevious = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Uint8>, Size, Int64, Pointer<Void>),
+            Pointer<Utf8> Function(Pointer<Uint8>, int, int, Pointer<Void>)>('se_vectors_retire_previous'),
         oxvVerify = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size, Pointer<Void>),
             Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Void>)>('se_oxv_verify'),
         vectorsInstall = lib.lookupFunction<
@@ -295,6 +323,18 @@ final class SeforimNative {
         hybridAddRows = lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Uint64>, Size, Pointer<Uint8>, Size, Pointer<Uint64>, Pointer<Uint8>, Size),
             int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int)>('se_hybrid_add_rows'),
         hybridClose = lib.lookupFunction<_CloseC, _CloseD>('se_hybrid_close'),
+        hybridSetVector = lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Float>, Size),
+            int Function(Pointer<Void>, Pointer<Float>, int)>('se_hybrid_set_vector'),
+        hybridSetLexicalCount = lib.lookupFunction<Int32 Function(Pointer<Void>, Int32), int Function(Pointer<Void>, int)>(
+            'se_hybrid_set_lexical_count'),
+        semanticMovedQuery = lib.lookupFunction<
+            Int32 Function(Pointer<Float>, Size, Pointer<Float>, Size, Pointer<Float>, Size, Pointer<Float>),
+            int Function(Pointer<Float>, int, Pointer<Float>, int, Pointer<Float>, int, Pointer<Float>)>(
+            'se_semantic_moved_query'),
+        semanticNearest = lib.lookupFunction<
+            Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, Size, Size, Pointer<Uint8>, Size, Pointer<Void>),
+            Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int, int, Pointer<Uint8>, int, Pointer<Void>)>(
+            'se_semantic_nearest'),
         lastErrorCancelled = lib.lookupFunction<Int32 Function(), int Function()>('se_last_error_cancelled'),
         cancelTokenNew = lib.lookupFunction<Pointer<Void> Function(), Pointer<Void> Function()>('se_cancel_token_new'),
         cancelTokenCancel = lib.lookupFunction<_CloseC, _CloseD>('se_cancel_token_cancel'),
@@ -397,6 +437,17 @@ final class SeforimNative {
   final int Function(Pointer<Void>, int, int) searchStreamPull;
   final Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int) vectorsOpen;
   final int Function(Pointer<Void>) vectorsClose;
+  final int Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>, int, int) semanticArtifactCheck;
+  final int Function(Pointer<Uint8>, int) queryRuntimeInit;
+  final Pointer<Void> Function(Pointer<Uint8>, int, Pointer<Uint8>, int) queryModelOpen;
+  final void Function(Pointer<Void>) queryModelClose;
+  final NativeFinalizer queryModelFinalizer;
+  final int Function(Pointer<Void>) queryModelDims;
+  final int Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Float>, int) queryEmbed;
+  final Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int) queryTokens;
+  final int Function(Pointer<Void>, Pointer<Uint8>, int, int, Pointer<Float>, int) queryEmbedBatch;
+  final Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int, int) queryTokensBatch;
+  final Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int) queryTokenCounts;
 
   /// `se_vectors_library_changed`.
   final int Function(Pointer<Void>) vectorsLibraryChanged;
@@ -417,6 +468,10 @@ final class SeforimNative {
   final Pointer<Utf8> Function(int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int) vectorsBookLines;
   final Pointer<Utf8> Function(Pointer<Void>) coverageResult;
   final void Function(Pointer<Void>) coverageFree;
+  final int Function(Pointer<Void>, Pointer<Uint8>, int, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int)
+      coverageAddNamedBookRows;
+  final Pointer<Utf8> Function(Pointer<Void>) coveredBooks;
+  final Pointer<Utf8> Function(Pointer<Uint8>, int, int, Pointer<Void>) vectorsRetirePrevious;
   final Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Void>) oxvVerify;
   final Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>, int,
       Pointer<Uint8>, int, Pointer<Void>) vectorsInstall;
@@ -433,6 +488,11 @@ final class SeforimNative {
   final int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Uint8>, int, Pointer<Uint64>) hybridAddTexts;
   final int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int) hybridAddRows;
   final void Function(Pointer<Void>) hybridClose;
+  final int Function(Pointer<Void>, Pointer<Float>, int) hybridSetVector;
+  final int Function(Pointer<Void>, int) hybridSetLexicalCount;
+  final int Function(Pointer<Float>, int, Pointer<Float>, int, Pointer<Float>, int, Pointer<Float>) semanticMovedQuery;
+  final Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int, int, Pointer<Uint8>, int, Pointer<Void>)
+      semanticNearest;
   final int Function() lastErrorCancelled;
   final Pointer<Void> Function() cancelTokenNew;
   final void Function(Pointer<Void>) cancelTokenCancel;

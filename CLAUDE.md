@@ -21,6 +21,15 @@ in one or two lines. Remove entries that turn out to be wrong.
 
 ## The user's rules (stated explicitly, follow them)
 
+- **ALL SEMANTIC CODE LIVES IN `semantic/`** (user, 2026-12-17): kept apart from the full-text engine so it
+  can move to its own repo later (one native DLL still). `semantic/seforim-vectors`, `semantic/otzaria-semantic`
+  (moved out of otzaria-compat: chunk columns, resolver, semantic search, hybrid, passage highlights),
+  `semantic/supported-models.json` + the daily `model-watch.yml` (issue per unsupported model). New semantic
+  code goes there, never into the core crates. The semantic C ABI is `semantic/ffi/` (engine-ffi `#[path]` modules).
+  It must also serve Otzaria itself when Otzaria migrates to this engine (user, 2026-12-17): generic API, Dart
+  as complete as C#, Otzaria's own flows (catalog model switching, recipes, install / deltas), all desktop OSes: a drop-in
+  replacement for what Otzaria uses today, exact same functionality and usage.
+
 - **`USAGE-CAPABILITIES-API.md` IS THE GOVERNING DESIGN** (user, 2026-12-07: "usage, capability
   and api are paramount"). Rust = capabilities, bindings = API only, apps = usage. The engine
   takes words + flags, never syntax; each app parses its own syntax (decided 2026-12-05). Its
@@ -85,7 +94,7 @@ in one or two lines. Remove entries that turn out to be wrong.
   vector set is otzaria-compat's `VectorCache`, FFI handle unchanged) and the hybrid session's
   `SemanticSide` (None = lexical fallback). Without the feature the se_vectors_* symbols error.
   Stage 5 (2026-12-07, no ABI change): the hybrid session (fusion, retrieval modes, fallback,
-  placeholder alternatives, fuzzy lexical ranking) moved to `otzaria-compat/src/hybrid.rs`; the
+  placeholder alternatives, fuzzy lexical ranking) moved to `semantic/otzaria-semantic/src/hybrid.rs`; the
   core keeps the generic BM25 window `LineIndex::bm25_window` / `Bm25Source` over per-word
   spelling sets and no longer depends on seforim-vectors. Without the feature `se_hybrid_open`
   errors (null). Stage 6 (ABI 49): user-docs `put_document` lines carry `scope_key` (index of

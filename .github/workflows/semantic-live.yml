@@ -1,0 +1,187 @@
+name: semantic-live
+# Live end to end (user requirement): real downloads, real models and vector sets, real searches, no mocks,
+# on Windows x64, Linux x64 and macOS arm64. Results are printed to the log (counts only, no query text).
+#  otzaria: Otzaria's library (Otzaria/SeforimLibrary) of the newest vector release of the recommended model
+#           in Otzaria's catalog (assets/semantic/catalog.json); the model downloaded from the catalog and
+#           checked by its sha256; the engine index built from seforim.db (Dart demo); the release installed
+#           through the engine (manifest + model identity), opened with Otzaria's openSemanticArtifact; library
+#           lines must find themselves in semantic, hybrid and hybrid semantic-only search, and every test
+#           query gets hits. Path: Dart -> C ABI -> Rust.
+#  pardes:  Pardes's semantic pack (pack 8, the one KitveiHakodesh's reference hits are of) through the C ABI
+#           from Rust (engine-ffi/tests/live_pardes.rs): Pardes's reference query vectors must give the
+#           reference k-NN hits, the engine's own query vectors their top 10.
+#  Zayit:   no vectors of its own to download (semantic/supported-models.json: zayit models []); its library
+#           searches by meaning with the Pardes pack, covered by the pardes job.
+on:
+  workflow_dispatch:
+    inputs:
+      kkp_ref:
+        description: "KleiKodeshProject ref for the test queries and reference hits"
+        default: master
+  schedule:
+    - cron: "23 1 * * 0"
+  push:
+    branches: [master]
+    paths: ["semantic/**", "engine-ffi/src/**", "engine-ffi/tests/live_pardes.rs", "dart/seforim_search/lib/**",
+            "dart/otzaria_demo/**", ".github/workflows/semantic-live.yml"]
+
+# Heavy (about 10 GB of downloads per leg): one run at a time; pushes meanwhile leave only the newest one waiting.
+concurrency:
+  group: semantic-live
+  cancel-in-progress: false
+
+jobs:
+  otzaria:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, ort: runtimes/win-x64/native/onnxruntime.dll, lib: seforim_search_native.dll }
+          - { os: ubuntu-latest, ort: runtimes/linux-x64/native/libonnxruntime.so, lib: libseforim_search_native.so }
+          # macOS runners (3 cores, 7 GB): the 3.3 GB set and 4 GB library do not stay in memory, each full scan
+          # reads from disk (run 50256113839: over 45 min for 40 lines + 64 queries): a smaller sample, every core.
+          - { os: macos-latest, ort: runtimes/osx-arm64/native/libonnxruntime.dylib, lib: libseforim_search_native.dylib, lines: 20, queries: 16, threads: 3 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    env:
+      PYTHONUTF8: "1"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Disk space (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h / | tail -1
+      - uses: actions/checkout@v4
+      - run: git submodule update --init tantivy
+      - name: KitveiHakodesh test queries
+        uses: actions/checkout@v4
+        with:
+          repository: KleiKodesh/KleiKodeshProject
+          ref: ${{ inputs.kkp_ref || 'master' }}
+          path: kkp
+          sparse-checkout: KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: dart-lang/setup-dart@v1
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - name: libzstd (macOS)
+        if: runner.os == 'macOS'
+        run: brew list zstd >/dev/null 2>&1 || brew install zstd
+      - name: Build
+        shell: bash
+        run: |
+          set -e
+          start=$SECONDS
+          cargo build --release -p engine-ffi 2>&1 | tail -3
+          (cd dart/otzaria_demo && dart pub get >/dev/null)
+          echo "build: $((SECONDS-start)) s"
+      - name: Download (Otzaria's catalog, model, library, vectors; onnxruntime)
+        shell: bash
+        run: |
+          set -e
+          start=$SECONDS
+          W="$RUNNER_TEMP/live"; mkdir -p "$W/model" "$W/vectors" "$W/ort" "$W/set/incoming"
+          gh api repos/Otzaria/otzaria/contents/assets/semantic/catalog.json -H "Accept: application/vnd.github.raw" > "$W/catalog.json"
+          # The recommended profile: graph, tokenizer and model.json by the catalog's sha256, identity from the catalog
+          python -I - "$W/catalog.json" "$W/model" > "$W/profile.txt" <<'EOF'
+          import hashlib, json, sys, urllib.request
+          cat = json.load(open(sys.argv[1], encoding="utf-8"))
+          p = next(x for x in cat["profiles"] if x["id"] == cat["recommended"])
+          for key in ("graph", "tokenizer", "identity"):
+              f = p[key]
+              data = urllib.request.urlopen(urllib.request.Request(p["baseUrl"] + "/" + f["name"], headers={"User-Agent": "semantic-live"}), timeout=600).read()
+              if len(data) != f["size"] or hashlib.sha256(data).hexdigest() != f["sha256"]:
+                  sys.exit(f"{f['name']}: size or sha256 differs from the catalog")
+              open(f"{sys.argv[2]}/{f['name']}", "wb").write(data)
+          open(f"{sys.argv[2]}/identity.json", "w", encoding="utf-8").write(p["identityJson"])
+          print(p["id"], p["vectorReleasePrefix"], p["graph"]["name"])
+          EOF
+          read profile prefix graph < "$W/profile.txt"
+          echo "profile $profile, vectors $prefix*, graph $graph"
+          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=100" --jq '.[].tag_name' | grep -E "^${prefix}v[0-9]+-[0-9]{14}$" | sed -E "s/^${prefix}v([0-9]+)-.*/\1 &/" | sort -n | tail -1 | cut -d" " -f2)
+          lib=${tag#$prefix}
+          echo "vectors $tag, library $lib"
+          echo "LIVE_GRAPH=$W/model/$graph" >> $GITHUB_ENV
+          gh release download "$tag" -R Otzaria/SeforimLibrary -D "$W/vectors" -p "*base.oxv.zst.part-*" -p "*base.manifest.json"
+          # Into the set's incoming folder: the install moves it there instead of copying (disk)
+          cat $(ls "$W"/vectors/*base.oxv.zst.part-* | sort) > "$W/set/incoming/base.oxv.zst"; rm -f "$W"/vectors/*.part-*
+          mv "$W"/vectors/*base.manifest.json "$W/base.manifest.json"
+          gh release download "$lib" -R Otzaria/SeforimLibrary -D "$W" -p "seforim-schema7.db.zst.part-*"
+          cat $(ls "$W"/seforim-schema7.db.zst.part-* | sort) > "$W/seforim.db.zst"; rm -f "$W"/seforim-schema7.db.zst.part-*
+          python -I -c "import sys,shutil; from compression import zstd; shutil.copyfileobj(zstd.open(sys.argv[1]), open(sys.argv[2],'wb'), 1<<24)" "$W/seforim.db.zst" "$W/seforim.db"
+          rm -f "$W/seforim.db.zst"
+          curl -sSL -o "$W/ort/ort.zip" https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/1.28.0
+          python -I -c "import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); open(sys.argv[3],'wb').write(z.read(sys.argv[2]))" "$W/ort/ort.zip" "${{ matrix.ort }}" "$W/ort/$(basename ${{ matrix.ort }})"
+          ls -l "$W" "$W/model"
+          echo "downloads: $((SECONDS-start)) s"
+      - name: Index (the engine's, from Otzaria's seforim.db)
+        shell: bash
+        timeout-minutes: 90
+        run: |
+          W="$RUNNER_TEMP/live"; start=$SECONDS
+          dart run dart/otzaria_demo/bin/otzaria_demo.dart build --db "$W/seforim.db" --index "$W/index" --native "target/release/${{ matrix.lib }}" 2>&1 | sed 's/[^ -~]/?/g' | tail -15
+          test ${PIPESTATUS[0]} = 0
+          echo "index: $((SECONDS-start)) s"
+      - name: Install, open, search
+        shell: bash
+        timeout-minutes: 60
+        run: |
+          W="$RUNNER_TEMP/live"
+          head -n ${{ matrix.queries || 64 }} kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt > "$W/queries.txt"
+          dart run dart/otzaria_demo/bin/otzaria_demo.dart semantic-live "$W/index" --db "$W/seforim.db" --native "target/release/${{ matrix.lib }}" \
+            --vectors "$W/set" --segment "$W/set/incoming/base.oxv.zst" --manifest "$W/base.manifest.json" \
+            --graph "$LIVE_GRAPH" --identity "$W/model/identity.json" --ort "$W/ort/$(basename ${{ matrix.ort }})" \
+            --queries "$W/queries.txt" --lines ${{ matrix.lines || 40 }} --threads ${{ matrix.threads || 0 }}
+
+  pardes:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, ort: runtimes/win-x64/native/onnxruntime.dll }
+          - { os: ubuntu-latest, ort: runtimes/linux-x64/native/libonnxruntime.so }
+          - { os: macos-latest, ort: runtimes/osx-arm64/native/libonnxruntime.dylib }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: "1"
+      GH_TOKEN: ${{ github.token }}
+      PARDES_PACK: https://github.com/efrul/Pardes/releases/download/semantic-8-v3-20261012193827/pardes-semantic.tar.zst
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init tantivy
+      - name: KitveiHakodesh reference (queries, Pardes's query vectors, k-NN hits)
+        uses: actions/checkout@v4
+        with:
+          repository: KleiKodesh/KleiKodeshProject
+          ref: ${{ inputs.kkp_ref || 'master' }}
+          path: kkp
+          sparse-checkout: KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Pack and onnxruntime
+        shell: bash
+        run: |
+          set -e
+          start=$SECONDS
+          W="$RUNNER_TEMP/pardes"; mkdir -p "$W/pack" "$W/ort"
+          newest=$(gh api "repos/efrul/Pardes/releases?per_page=100" --jq '.[].tag_name' | grep -E '^semantic-[0-9]+-' | sort -t - -k2 -n | tail -1)
+          echo "newest pack: $newest (tested: pack 8, the reference's)"
+          python -m pip install --quiet zstandard
+          python semantic/semantic-query/tools/pardes_model.py fetch-all "$PARDES_PACK" "$W/pack"
+          ls "$W/pack"
+          curl -sSL -o "$W/ort/ort.zip" https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/1.28.0
+          python -I -c "import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); open(sys.argv[3],'wb').write(z.read(sys.argv[2]))" "$W/ort/ort.zip" "${{ matrix.ort }}" "$W/ort/$(basename ${{ matrix.ort }})"
+          echo "downloads: $((SECONDS-start)) s"
+      - name: Search (Rust, C ABI)
+        shell: bash
+        run: |
+          W="$RUNNER_TEMP/pardes"
+          SEFORIM_TEST_ORT="$W/ort/$(basename ${{ matrix.ort }})" SEFORIM_TEST_PARDES_PACK="$W/pack" \
+          SEFORIM_TEST_PARDES_REF="$GITHUB_WORKSPACE/kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata" \
+            cargo test --release -p engine-ffi --test live_pardes -- --nocapture 2>&1 | grep -v "^\s*Compiling"
+          exit ${PIPESTATUS[0]}

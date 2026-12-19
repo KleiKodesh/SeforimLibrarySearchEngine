@@ -1,0 +1,34 @@
+{
+  "_comment": "What this engine can search with. The model watcher (.github/workflows/model-watch.yml) opens an issue when Otzaria, Pardes or Zayit publishes something outside this list. Add support in code first (semantic/), then extend this list.",
+  "otzaria": {
+    "catalogSchemaVersions": [1],
+    "pooling": ["in-graph"],
+    "maxTokens": [512],
+    "queryMaxTokens": [128],
+    "queryQuantization": ["int8"],
+    "maxEmbeddingDim": 4096,
+    "bundledFamilies": [
+      "otzaria/Meivin-Embed-QA491-native256",
+      "otzaria/Pardes-QA491-compact",
+      "ArieLLL123/judaic-semantic-round2-onnx-zayit@1ec8dc68888bcea774ae9f735b2fe7cd9dc7f3ca"
+    ],
+    "recipes": [
+      { "chunkingIdentity": 320260894818558297, "normalizationVersion": 1, "embeddingTextVersion": 2 },
+      { "chunkingIdentity": 2685558872390372738, "normalizationVersion": 1, "embeddingTextVersion": 2 },
+      { "chunkingIdentity": -5112591541559345004, "normalizationVersion": 2, "embeddingTextVersion": 3 },
+      { "chunkingIdentity": -5976147488481617769, "normalizationVersion": 1, "embeddingTextVersion": 4 },
+      { "chunkingIdentity": 5649720201833056504, "normalizationVersion": 4, "embeddingTextVersion": 3 }
+    ]
+  },
+  "pardes": {
+    "tagPatterns": ["^semantic-(\\d+)-(.+)$"],
+    "packManifestFormatVersions": [1],
+    "modelFormats": [1, 2],
+    "cleaners": ["pardes-clean-1"]
+  },
+  "zayit": {
+    "bundleManifestFormatVersions": [1],
+    "bundleManifestKeys": ["formatVersion", "file", "size", "sha256", "parts"],
+    "models": []
+  }
+}

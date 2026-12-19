@@ -339,6 +339,12 @@ namespace SeforimSearch.Engine.Native
                                                        byte* publishedSha256, UIntPtr publishedLen, byte* modelJson, UIntPtr modelJsonLen, IntPtr token);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_vectors_compact(byte* setDir, UIntPtr setDirLen, byte* policyJson, UIntPtr policyJsonLen, IntPtr token, IntPtr live);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_vectors_dir_info(byte* dir, UIntPtr dirLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern int se_writer_book_chunk_keys(WriterHandle writer, ulong* lineIds, UIntPtr count, byte* content, UIntPtr contentLen, ulong* offsets, byte* notes, UIntPtr notesLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -355,6 +361,24 @@ namespace SeforimSearch.Engine.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern IntPtr se_knn_search(KnnSetHandle set, float* query, UIntPtr dims, byte* request, UIntPtr requestLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_query_runtime_init(byte* path, UIntPtr pathLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern QueryModelHandle se_query_model_open(byte* dir, UIntPtr dirLen, byte* graph, UIntPtr graphLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void se_query_model_close(IntPtr model);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern long se_query_model_dims(QueryModelHandle model);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern long se_query_embed(QueryModelHandle model, byte* query, UIntPtr queryLen, float* output, UIntPtr outputLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_query_tokens(QueryModelHandle model, byte* query, UIntPtr queryLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern DocsIndexHandle se_docs_open(byte* dir, UIntPtr dirLen);

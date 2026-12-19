@@ -58,7 +58,7 @@ namespace SeforimSearch.Demo
                 ("documents index (C ABI 42): host-declared schema, columns, positions, scores, delete by query", DocumentsIndexTest),
                 ("scope keys (C ABI 44): the writer's rule over testdata/scope_keys.json, a caller's key, the lookups", ScopeKeysTest),
                 ("query syntax (appendix H): FtsLib syntax parsed to terms, every parity query searches; -word and >N = their flags", QuerySyntaxTest),
-                ("autocomplete (C ABI 57): texts asked and fed, first rank decides, open, missing line, cancel", CompletionTest),
+                ("autocomplete (C ABI 64): texts asked and fed, first rank decides, open, missing line, cancel", CompletionTest),
             };
             int failed = 0;
             foreach (var (name, body) in tests)

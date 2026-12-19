@@ -9,7 +9,7 @@ namespace SeforimSearch.Demo
 {
     internal static partial class SelfTest
     {
-        /// <summary>Autocomplete through the C ABI (57): texts asked and fed, the first rank
+        /// <summary>Autocomplete through the C ABI (64): texts asked and fed, the first rank
         /// deciding, two continuations showing nothing, a line gone, a cancelled call.</summary>
         private static void CompletionTest(string unusedDb, string dir)
         {

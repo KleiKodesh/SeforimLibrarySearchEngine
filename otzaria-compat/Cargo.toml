@@ -8,7 +8,7 @@ license = "MIT"
 
 [dependencies]
 seforim-engine = { path = "../seforim-engine" }
-seforim-vectors = { path = "../seforim-vectors" }
+seforim-vectors = { path = "../semantic/seforim-vectors" }
 user-docs = { path = "../user-docs" }
 hebrew-fts = { path = "../hebrew-fts" }
 tantivy = { path = "../tantivy" }

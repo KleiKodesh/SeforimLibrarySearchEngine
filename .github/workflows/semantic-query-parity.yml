@@ -1,0 +1,211 @@
+name: semantic-query-parity
+# The engine's Rust query model (semantic/semantic-query) against today's C# embedders (KitveiHakodesh's
+# SemanticSearchCheck embed-dump) and the makers' own references, for each source's model: token ids exactly,
+# vectors within 1e-4. Passages (Otzaria's passage role): Rust vs a reference built from each model's published
+# contract (tools/passage_reference.py; Otzaria publishes no passage encoder of its own). Results are printed to the
+# log (counts only, no query text).
+on:
+  workflow_dispatch:
+    inputs:
+      kkp_ref:
+        description: "KleiKodeshProject ref for the C# side"
+        default: master
+  push:
+    branches: [master]
+    paths: ["semantic/semantic-query/**", "semantic/ffi/query.rs", "engine-ffi/tests/query_model.rs", "dart/seforim_search/test/query_model_test.dart", "dart/seforim_search/test/otzaria_backend_test.dart", "dart/seforim_search/lib/**", "dart/seforim_search/pubspec.yaml", "engine-ffi/src/**", "semantic/ffi/**", "semantic/seforim-vectors/**", "semantic/otzaria-semantic/**", ".github/workflows/semantic-query-parity.yml"]
+
+jobs:
+  parity:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: "1"
+      GH_TOKEN: ${{ github.token }}
+      PARDES_PACK: https://github.com/efrul/Pardes/releases/download/semantic-8-v3-20261012193827/pardes-semantic.tar.zst
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init tantivy
+      - name: KitveiHakodesh checkout (C# embedders, onnxruntime.dll, test queries)
+        uses: actions/checkout@v4
+        with:
+          repository: KleiKodesh/KleiKodeshProject
+          ref: ${{ inputs.kkp_ref || 'master' }}
+          path: kkp
+          sparse-checkout: KitveiHakodesh
+      - name: KitveiHakodesh submodules Core needs
+        shell: bash
+        run: |
+          git -C kkp submodule update --init --recursive KitveiHakodesh/FastDocView
+          git -C kkp submodule update --init KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
+          # The C# side builds against this commit's engine (its C# package and ABI), not the app's pin.
+          git -C kkp/KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine fetch -q --depth 1 origin "$GITHUB_SHA"
+          git -C kkp/KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine checkout -q FETCH_HEAD
+      - uses: Swatinem/rust-cache@v2
+      - uses: dart-lang/setup-dart@v1
+      - name: Build (Rust dump, C# dump) and fetch the models
+        shell: bash
+        run: |
+          set -e
+          start=$SECONDS
+          cargo build --release -p semantic-query --example embed_dump 2>&1 | tail -3
+          cargo build --release -p engine-ffi 2>&1 | tail -3
+          (cd dart/seforim_search && dart pub get >/dev/null)
+          echo "rust build: $((SECONDS-start)) s"; start=$SECONDS
+          dotnet build kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo -v q -p:SeforimFetchPrebuiltNative=false 2>&1 | tail -3
+          # ... and runs this commit's native library, built above.
+          cp -v target/release/seforim_search_native.dll "$(dirname "$(find kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -name SemanticSearchCheck.exe | head -1)")/"
+          echo "c# build: $((SECONDS-start)) s"; start=$SECONDS
+          M="$RUNNER_TEMP/models"; mkdir -p "$M/meivin" "$M/daas"
+          gh release download model-meivin-qa491-int8-v1 -R Otzaria/otzaria-semantic-search -D "$M/meivin" -p query.int8.onnx -p document.fp32.onnx -p INFERENCE_CONTRACT.json -p model.json -p tokenizer.json
+          gh release download model-daas-p256-e4l8-v2 -R Otzaria/otzaria-semantic-search -D "$M/daas" -p model.onnx -p model.json -p tokenizer.json -p query_contract.json -p query_encoder.py
+          # Otzaria's own golden vectors (its Python onnxruntime reference) and the model they are of
+          mkdir -p "$M/round2"
+          gh release download model-meivin-round2-int8-v1 -R Otzaria/otzaria-semantic-search -D "$M/round2" -p seforim-embed-round2-int8.onnx -p model.json -p tokenizer.json
+          gh api repos/Otzaria/otzaria-semantic-search/contents/tests/data/onnx_golden_vectors_int8.json -H "Accept: application/vnd.github.raw" > "$M/round2/golden-int8.json"
+          python -m pip install --quiet zstandard onnxruntime "tokenizers<1" numpy
+          python semantic/semantic-query/tools/pardes_model.py fetch "$PARDES_PACK" "$M"
+          echo "models: $((SECONDS-start)) s"
+      - name: Compare
+        shell: bash
+        run: |
+          M="$RUNNER_TEMP/models"; O="$RUNNER_TEMP/out"; mkdir -p "$O"
+          T=kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata
+          ORT="$PWD/kkp/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/OnnxRuntime/onnxruntime.dll"
+          RUST=target/release/examples/embed_dump.exe
+          CS=$(find kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -name SemanticSearchCheck.exe | head -1)
+          CMP="python semantic/semantic-query/tools/compare_embeds.py"
+          fail=0
+          check() { echo "== $1"; shift; "$@" || fail=1; }
+          check "rust semantic crates: all unit and integration tests (semantic-query, seforim-vectors, otzaria-semantic)" env SEFORIM_TEST_ORT="$ORT" cargo test --release -p semantic-query -p seforim-vectors -p otzaria-semantic
+          # Meivin (Otzaria): Rust vs C#
+          "$RUST" "$ORT" "$M/meivin" query.int8.onnx $T/queries.txt "$O/rust-meivin.jsonl"
+          "$CS" embed-dump "$M/meivin" query.int8.onnx $T/queries.txt "$O/cs-meivin.jsonl"
+          check "meivin: rust vs c#" $CMP "$O/cs-meivin.jsonl" "$O/rust-meivin.jsonl"
+          # Daas (Otzaria): Rust vs Otzaria's own query_encoder.py, and vs C#
+          python kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck/daas_reference.py "$M/daas" $T/queries.txt "$O/daas-ref.json"
+          $CMP queries "$O/daas-ref.json" "$O/daas-queries.txt"
+          "$RUST" "$ORT" "$M/daas" model.onnx "$O/daas-queries.txt" "$O/rust-daas.jsonl"
+          "$CS" embed-dump "$M/daas" model.onnx "$O/daas-queries.txt" "$O/cs-daas.jsonl"
+          check "daas: rust vs otzaria's encoder" $CMP "$O/daas-ref.json" "$O/rust-daas.jsonl"
+          check "daas: rust vs c#" $CMP "$O/cs-daas.jsonl" "$O/rust-daas.jsonl"
+          # Passages (Otzaria's semanticEmbed asPassage): each test line, plus lines joined by 12 (past the caps)
+          python -c "import sys; L=[l.strip() for l in open(sys.argv[1],encoding='utf-8') if l.strip()]; open(sys.argv[2],'w',encoding='utf-8').write(chr(10).join(L+[' '.join(L[i:i+12]) for i in range(0,len(L),12)])+chr(10))" $T/queries.txt "$O/passages.txt"
+          PREF="python semantic/semantic-query/tools/passage_reference.py"
+          $PREF meivin "$M/meivin" "$O/passages.txt" "$O/ref-meivin-p.jsonl"
+          "$RUST" "$ORT" "$M/meivin" query.int8.onnx "$O/passages.txt" "$O/rust-meivin-p.jsonl" passage
+          check "meivin passages: rust vs the inference contract (document.fp32.onnx)" $CMP "$O/ref-meivin-p.jsonl" "$O/rust-meivin-p.jsonl"
+          $PREF daas "$M/daas" "$O/passages.txt" "$O/ref-daas-p.jsonl"
+          "$RUST" "$ORT" "$M/daas" model.onnx "$O/passages.txt" "$O/rust-daas-p.jsonl" passage
+          check "daas passages: rust vs the published cleaner, cap 512" $CMP "$O/ref-daas-p.jsonl" "$O/rust-daas-p.jsonl"
+          # Pardes (pack 8): Rust vs Pardes's published reference, and vs C#
+          python semantic/semantic-query/tools/pardes_model.py ref $T/queries.txt $T/token-ids.txt $T/vectors.f32 "$O/pardes-ref.jsonl"
+          "$RUST" "$ORT" "$M/pardes-model" - $T/queries.txt "$O/rust-pardes.jsonl"
+          "$CS" embed-dump "$M/pardes-model" - $T/queries.txt "$O/cs-pardes.jsonl"
+          check "pardes: rust vs pardes's reference (cosine: int8 kernels differ by CPU, as SemanticSearchCheck)" $CMP "$O/pardes-ref.jsonl" "$O/rust-pardes.jsonl" cos:0.99
+          check "pardes: rust vs c#" $CMP "$O/cs-pardes.jsonl" "$O/rust-pardes.jsonl"
+          # Otzaria's own reference: its golden passage and query vectors (generate_onnx_golden_vectors.py)
+          SEFORIM_TEST_OTZARIA_GOLDEN="$M/round2/golden-int8.json" SEFORIM_TEST_OTZARIA_GOLDEN_MODEL="$M/round2" SEFORIM_TEST_ORT="$ORT" check "passages and queries: rust vs otzaria's golden vectors (meivin round 2 int8)" cargo test --release -p semantic-query --test otzaria_golden -q -- --nocapture
+          # The C ABI on real models (se_query_* incl. batch / passage / token counts)
+          export SEFORIM_TEST_ORT="$ORT"
+          for spec in "meivin query.int8.onnx" "daas model.onnx" "pardes-model -"; do
+            set -- $spec; g=$2; [ "$g" = "-" ] && g=""
+            SEFORIM_TEST_ARTIFACT_OUT="$O/artifact-$1" SEFORIM_TEST_QUERY_MODEL="$M/$1" SEFORIM_TEST_QUERY_GRAPH="$g" check "c abi: $1" cargo test --release -p engine-ffi --test query_model -q
+          done
+          # Dart QueryModel on real models (Pardes has no passage role: its graph is "" and the test skips)
+          for spec in "meivin query.int8.onnx" "daas model.onnx"; do
+            set -- $spec
+            echo "== dart: $1"; (cd dart/seforim_search && SEFORIM_TEST_REQUIRE=1 SEFORIM_TEST_ARTIFACT_SET="$O/artifact-$1" SEFORIM_TEST_QUERY_MODEL="$M/$1" SEFORIM_TEST_QUERY_GRAPH="$2" dart test test/query_model_test.dart test/otzaria_backend_test.dart -r expanded) || fail=1
+          done
+          exit $fail
+
+  # Other platforms: Otzaria's passage role, the C ABI and the Dart QueryModel on Meivin and Daas, with
+  # Microsoft's onnxruntime 1.28.0 for the platform; Daas and Pardes queries vs their makers' references.
+  # Also Linux arm64 and Windows arm64. The C# side runs on Windows x64 above.
+  posix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, ort: runtimes/linux-x64/native/libonnxruntime.so, exe: "" }
+          - { os: ubuntu-24.04-arm, ort: runtimes/linux-arm64/native/libonnxruntime.so, exe: "", pcos: "0.98" }
+          - { os: macos-latest, ort: runtimes/osx-arm64/native/libonnxruntime.dylib, exe: "", pcos: "0.98" }
+          - { os: windows-11-arm, ort: runtimes/win-arm64/native/onnxruntime.dll, exe: .exe, pcos: "0.98" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: "1"
+      GH_TOKEN: ${{ github.token }}
+      PARDES_PACK: https://github.com/efrul/Pardes/releases/download/semantic-8-v3-20261012193827/pardes-semantic.tar.zst
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init tantivy
+      - name: KitveiHakodesh test queries and Otzaria's Daas reference script
+        uses: actions/checkout@v4
+        with:
+          repository: KleiKodesh/KleiKodeshProject
+          ref: ${{ inputs.kkp_ref || 'master' }}
+          path: kkp
+          sparse-checkout: KitveiHakodesh/CSharpBackend/SemanticSearchCheck
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: dart-lang/setup-dart@v1
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Build, models, onnxruntime
+        shell: bash
+        run: |
+          set -e
+          start=$SECONDS
+          cargo build --release -p semantic-query --example embed_dump 2>&1 | tail -3
+          cargo build --release -p engine-ffi 2>&1 | tail -3
+          (cd dart/seforim_search && dart pub get >/dev/null)
+          echo "build: $((SECONDS-start)) s"; start=$SECONDS
+          M="$RUNNER_TEMP/models"; mkdir -p "$M/meivin" "$M/daas" "$RUNNER_TEMP/ort"
+          gh release download model-meivin-qa491-int8-v1 -R Otzaria/otzaria-semantic-search -D "$M/meivin" -p query.int8.onnx -p document.fp32.onnx -p INFERENCE_CONTRACT.json -p model.json -p tokenizer.json
+          gh release download model-daas-p256-e4l8-v2 -R Otzaria/otzaria-semantic-search -D "$M/daas" -p model.onnx -p model.json -p tokenizer.json -p query_contract.json -p query_encoder.py
+          # Otzaria's own golden vectors (its Python onnxruntime reference) and the model they are of
+          mkdir -p "$M/round2"
+          gh release download model-meivin-round2-int8-v1 -R Otzaria/otzaria-semantic-search -D "$M/round2" -p seforim-embed-round2-int8.onnx -p model.json -p tokenizer.json
+          gh api repos/Otzaria/otzaria-semantic-search/contents/tests/data/onnx_golden_vectors_int8.json -H "Accept: application/vnd.github.raw" > "$M/round2/golden-int8.json"
+          python -m pip install --quiet zstandard onnxruntime "tokenizers<1" numpy
+          python semantic/semantic-query/tools/pardes_model.py fetch "$PARDES_PACK" "$M"
+          curl -sSL -o "$RUNNER_TEMP/ort/ort.zip" https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/1.28.0
+          python -I -c "import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); open(sys.argv[3],'wb').write(z.read(sys.argv[2]))" "$RUNNER_TEMP/ort/ort.zip" "${{ matrix.ort }}" "$RUNNER_TEMP/ort/$(basename ${{ matrix.ort }})"
+          echo "models + ort: $((SECONDS-start)) s"
+      - name: Compare
+        shell: bash
+        run: |
+          set +e
+          M="$RUNNER_TEMP/models"; O="$RUNNER_TEMP/out"; mkdir -p "$O"
+          ORT="$RUNNER_TEMP/ort/$(basename ${{ matrix.ort }})"
+          RUST=target/release/examples/embed_dump${{ matrix.exe }}
+          T=kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata
+          CMP="python semantic/semantic-query/tools/compare_embeds.py"
+          PREF="python semantic/semantic-query/tools/passage_reference.py"
+          fail=0
+          check() { echo "== $1"; shift; "$@" || fail=1; }
+          check "rust semantic crates: all unit and integration tests (semantic-query, seforim-vectors, otzaria-semantic)" env SEFORIM_TEST_ORT="$ORT" cargo test --release -p semantic-query -p seforim-vectors -p otzaria-semantic
+          # Daas queries: Rust vs Otzaria's own query_encoder.py
+          python kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck/daas_reference.py "$M/daas" $T/queries.txt "$O/daas-ref.json"
+          $CMP queries "$O/daas-ref.json" "$O/daas-queries.txt"
+          "$RUST" "$ORT" "$M/daas" model.onnx "$O/daas-queries.txt" "$O/rust-daas.jsonl"
+          check "daas queries: rust vs otzaria's encoder" $CMP "$O/daas-ref.json" "$O/rust-daas.jsonl"
+          # Pardes (pack 8) queries: Rust vs Pardes's published reference, and its C ABI test
+          python semantic/semantic-query/tools/pardes_model.py ref $T/queries.txt $T/token-ids.txt $T/vectors.f32 "$O/pardes-ref.jsonl"
+          "$RUST" "$ORT" "$M/pardes-model" - $T/queries.txt "$O/rust-pardes.jsonl"
+          # Pardes's graph is int8: ARM64 int8 kernels round differently (Linux arm64 run 50172981173: worst cosine 0.986; Windows arm64: 0.9835; ids equal)
+          check "pardes queries: rust vs pardes's reference (cosine ${{ matrix.pcos || '0.99' }})" $CMP "$O/pardes-ref.jsonl" "$O/rust-pardes.jsonl" cos:${{ matrix.pcos || '0.99' }}
+          SEFORIM_TEST_ORT="$ORT" SEFORIM_TEST_QUERY_MODEL="$M/pardes-model" SEFORIM_TEST_QUERY_GRAPH="" check "c abi: pardes" cargo test --release -p engine-ffi --test query_model -q
+          SEFORIM_TEST_OTZARIA_GOLDEN="$M/round2/golden-int8.json" SEFORIM_TEST_OTZARIA_GOLDEN_MODEL="$M/round2" SEFORIM_TEST_OTZARIA_GOLDEN_MIN_COS="${{ matrix.gcos }}" SEFORIM_TEST_ORT="$ORT" check "passages and queries: rust vs otzaria's golden vectors (meivin round 2 int8, cosine ${{ matrix.gcos || '0.995' }})" cargo test --release -p semantic-query --test otzaria_golden -q -- --nocapture
+          # Short and long (past the caps) passages, ASCII test lines built here
+          python -c "import sys; w=['shabbat','tefillin','kiddush','eruv','sukkah','mezuzah','tzitzit','kashrut']; L=[' '.join(w[i:]+w[:i]) for i in range(len(w))]; open(sys.argv[1],'w').write(chr(10).join(L+[' '.join(L*40)])+chr(10))" "$O/passages.txt"
+          for spec in "meivin query.int8.onnx" "daas model.onnx"; do
+            set -- $spec
+            check "$1 passage reference" $PREF $1 "$M/$1" "$O/passages.txt" "$O/ref-$1-p.jsonl"
+            check "$1 rust passages" "$RUST" "$ORT" "$M/$1" $2 "$O/passages.txt" "$O/rust-$1-p.jsonl" passage
+            check "$1 passages: rust vs the published contract" $CMP "$O/ref-$1-p.jsonl" "$O/rust-$1-p.jsonl"
+            export SEFORIM_TEST_ORT="$ORT" SEFORIM_TEST_QUERY_MODEL="$M/$1" SEFORIM_TEST_QUERY_GRAPH="$2" SEFORIM_TEST_ARTIFACT_OUT="$O/artifact-$1" SEFORIM_TEST_ARTIFACT_SET="$O/artifact-$1"
+            check "c abi: $1" cargo test --release -p engine-ffi --test query_model -q
+            echo "== dart: $1"; (cd dart/seforim_search && SEFORIM_TEST_REQUIRE=1 dart test test/query_model_test.dart -r expanded) || fail=1
+          done
+          exit $fail

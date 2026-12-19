@@ -20,7 +20,7 @@ String? _nativePath() {
 String _fixture() {
   var dir = Directory.current;
   for (var i = 0; i < 5; i++) {
-    final f = File('${dir.path}/seforim-vectors/tests/data/verified.oxv');
+    final f = File('${dir.path}/semantic/seforim-vectors/tests/data/verified.oxv');
     if (f.existsSync()) return f.path;
     dir = dir.parent;
   }

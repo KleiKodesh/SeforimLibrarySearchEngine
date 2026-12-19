@@ -4,7 +4,7 @@ name: ci
 
 on:
   push:
-    branches: [master]
+    branches: [master, completion]  # completion: while the autocomplete branch lives
   pull_request:
 
 jobs:

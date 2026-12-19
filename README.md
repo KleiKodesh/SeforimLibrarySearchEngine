@@ -2443,7 +2443,13 @@ positions needed.
 - **Texts:** under the limit the step is `NeedTexts`; the host feeds those
   lines (`add_texts`) and the words are checked there, adjacent and in order.
 - **Limits:** a phrase is matched within one line. State is in memory only, as
-  long as the session lives. Not in the C ABI yet (no C# / Dart).
+  long as the session lives. Default `line_limit` 50: on the full library a
+  higher one gave no more right suggestions and slower worst letters.
+- **C ABI 57:** `se_completion_open` / `_set_text` / `_add_texts` (texts, plus
+  ids no longer in the library) / `_next` (JSON step, cancel token) / `_close`.
+  C#: `SeforimIndex.Completion(CompletionOptions)` -> `CompletionSession`
+  (`SetText`, `AddTexts`, `Next`, `Dispose`); selftest "autocomplete". Dart:
+  the ABI number only, no binding yet.
 
 The `completion` workflow times every typed letter on the full library and
 counts right and wrong suggestions (`tools/bench/completion_bench.py`).

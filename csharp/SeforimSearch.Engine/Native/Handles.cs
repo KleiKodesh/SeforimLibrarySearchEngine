@@ -49,6 +49,14 @@ namespace SeforimSearch.Engine.Native
         protected override bool ReleaseHandle() { NativeMethods.se_search_close(handle); return true; }
     }
 
+    /// <summary>Owns a native autocomplete session; freed exactly once.</summary>
+    internal sealed class CompletionHandle : SafeHandle
+    {
+        public CompletionHandle() : base(IntPtr.Zero, true) { }
+        public override bool IsInvalid => handle == IntPtr.Zero;
+        protected override bool ReleaseHandle() { NativeMethods.se_completion_close(handle); return true; }
+    }
+
     /// <summary>Owns a native cancel token; freed exactly once (a search holding
     /// it keeps its own reference inside the engine).</summary>
     internal sealed class CancelTokenHandle : SafeHandle

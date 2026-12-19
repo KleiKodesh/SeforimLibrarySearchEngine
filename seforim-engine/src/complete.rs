@@ -81,7 +81,7 @@ pub struct CompletionOptions {
 
 impl Default for CompletionOptions {
     fn default() -> Self {
-        CompletionOptions { ranks: vec![CompletionRank::default()], line_limit: 200, min_words: 2, max_words: 8, work_limit: 2_000_000 }
+        CompletionOptions { ranks: vec![CompletionRank::default()], line_limit: 50, min_words: 2, max_words: 8, work_limit: 2_000_000 }
     }
 }
 

@@ -193,7 +193,9 @@ void main() {
     final none = await backend.nearest(const [SemanticPoint.text('shabbat')],
         const SemanticNearestOptions(topK: 3, pool: SemanticPool.perPoint),
         cancel: SemanticCancelHandle(), facets: const ['/none']);
-    expect((none.hits, none.perPoint, none.unresolved, none.truncated), (isEmpty, [isEmpty], 0, false));
+    expect(none.hits, isEmpty);
+    expect(none.perPoint, [isEmpty]);
+    expect((none.unresolved, none.truncated), (0, false));
     await expectLater(
         backend.nearest(const [SemanticPoint.text('shabbat')], const SemanticNearestOptions(topK: 0),
             cancel: SemanticCancelHandle(), facets: const ['/none']),

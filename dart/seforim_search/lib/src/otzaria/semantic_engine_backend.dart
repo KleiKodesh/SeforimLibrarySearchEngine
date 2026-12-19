@@ -647,10 +647,14 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
       {required SemanticCancelHandle cancel, List<String> facets = const []}) async {
     final artifact = _artifact;
     if (artifact == null) throw const SemanticFailure(SemanticFailureKind.notConfigured, 'no model open');
+    // Otzaria: an explicitly empty book list is invalid input (book_paths cannot be empty).
+    if (options.books?.isEmpty == true) {
+      throw const SemanticFailure(SemanticFailureKind.invalidInput, 'books cannot be empty');
+    }
     final books = await _booksOf(options.books, facets);
-    if (facets.isNotEmpty && books != null && books.isEmpty && options.books?.isEmpty != true) {
+    if (facets.isNotEmpty && books != null && books.isEmpty) {
       // Otzaria passes the facets to the scan as a filter: one no book matches admits
-      // nothing and gives an empty answer (an explicitly empty book list is still refused).
+      // nothing and gives an empty answer.
       _checkNearestInput(points, options, artifact.vectors.dims);
       return SemanticNearestResponse(const [],
           options.pool == SemanticPool.perPoint ? [for (final _ in points) const <SemanticNearestHit>[]] : const [],

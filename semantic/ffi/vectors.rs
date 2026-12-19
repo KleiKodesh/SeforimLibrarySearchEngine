@@ -383,7 +383,11 @@ pub unsafe extern "C" fn se_hybrid_open(
 /// "lexical_total":N,"lexical_truncated":bool,"total_count":N,"counts_are_exact":bool,
 /// "requested_mode":M,"executed_mode":M,"semantic_available":bool,
 /// "fallback_reason":s|null,"fallback_kind":"not_configured"|"query_failed"|null,
-/// "candidate_window_truncated":bool,"stale_dropped":N}` (M = a retrieval
+/// "candidate_window_truncated":bool,"stale_dropped":N,"group_count":N|null,
+/// "timings":{"expansions","lexical_ms","semantic_ms","embed_ms","scan_ms","resolve_ms",
+/// "fuse_ms","hydrate_ms","page_ms","total_ms"}}` (`group_count`: under grouping the groups,
+/// `total_count` then their lines; `timings`: Otzaria's SemanticTimings of this page, absent
+/// in the fallback without a vector set, `embed_ms` / `resolve_ms` null) (M = a retrieval
 /// mode; Otzaria's response fields; no vector set: its lexical fallback,
 /// fused 1 / (rank on the page + 1), `window` 0), or (an index
 /// without positions, a query of several words: the phrase is scored from

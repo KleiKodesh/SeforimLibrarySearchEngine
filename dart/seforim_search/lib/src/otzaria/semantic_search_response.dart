@@ -56,8 +56,14 @@ class SemanticResultDisplay {
       this.isPdf = false,
       this.filePath = '',
       this.textStatus = TextStatus.ok,
+      this.segment,
       this.merged});
   final String title, reference, snippetHtml, filePath;
+
+  /// Otzaria's `segment`: the line's index within its book (Otzaria stores it
+  /// in each line's document; here the host reads it from its own database).
+  /// Null: 0, as Otzaria's for a document without the field.
+  final int? segment;
 
   /// The display of the hit's merged lines ([FusedHit.merged], in order);
   /// null: their ids alone, title and reference empty.
@@ -117,7 +123,8 @@ class SemanticSearchResult {
   final String title, reference, snippetHtml, filePath;
   final bool isHighlighted, isPdf, needsHydration;
 
-  /// The line id. [segment] is the book id (this engine has no index segments).
+  /// The line id, and [segment] the line's index within its book (the host's
+  /// [SemanticResultDisplay.segment]).
   final BigInt id, segment;
   final int mergedCount;
   final List<MergedSibling> merged;
@@ -131,14 +138,45 @@ class SemanticSearchResult {
   final FusedHit hit;
 }
 
-/// Where the time went. This engine reports only the whole search: [totalMs];
-/// the stage fields are 0 / null.
+/// Where the time of one page went, in milliseconds (Otzaria's
+/// `SemanticTimings`): the engine's stages ([HybridTimings]: the lexical
+/// phase, the vector scan, the index lookup of the semantic lines as
+/// [hydrateMs], fusion and grouping, cutting the page), the query embedded
+/// here ([embedMs], part of [semanticMs]; null when nothing was embedded),
+/// the host's display reading counted in [pageMs], and [totalMs] the whole
+/// call. [resolveMs] is null: lines are resolved inside the scan.
 class SemanticTimings {
-  const SemanticTimings({required this.totalMs});
-  final int expansions = 0;
-  final double lexicalMs = 0, semanticMs = 0, fuseMs = 0, hydrateMs = 0, pageMs = 0;
-  final double? embedMs = null, scanMs = null, resolveMs = null;
-  final double totalMs;
+  const SemanticTimings(
+      {this.expansions = 0,
+      this.lexicalMs = 0,
+      this.semanticMs = 0,
+      this.embedMs,
+      this.scanMs,
+      this.resolveMs,
+      this.fuseMs = 0,
+      this.hydrateMs = 0,
+      this.pageMs = 0,
+      required this.totalMs});
+  final int expansions;
+  final double lexicalMs, semanticMs, fuseMs, hydrateMs, pageMs, totalMs;
+  final double? embedMs, scanMs, resolveMs;
+
+  /// The engine's [t] with the host's embedding and painting added, [total] the call.
+  factory SemanticTimings.of(HybridTimings t, {Duration? embedded, Duration painted = Duration.zero, required Duration total}) {
+    double ms(Duration d) => d.inMicroseconds / 1000;
+    final embedMs = embedded == null ? null : ms(embedded);
+    return SemanticTimings(
+        expansions: t.expansions,
+        lexicalMs: t.lexicalMs,
+        semanticMs: t.semanticMs + (embedMs ?? 0),
+        embedMs: embedMs ?? t.embedMs,
+        scanMs: t.scanMs,
+        resolveMs: t.resolveMs,
+        fuseMs: t.fuseMs,
+        hydrateMs: t.hydrateMs,
+        pageMs: t.pageMs + ms(painted),
+        totalMs: ms(total));
+  }
 }
 
 class SemanticSearchResponse {
@@ -183,17 +221,19 @@ class SemanticSearchResponse {
       {required List<SemanticResultDisplay> displays,
       required Duration elapsed,
       bool sessionRestarted = false,
-      bool modelOpen = true}) {
+      bool modelOpen = true,
+      Duration? embedded,
+      Duration painted = Duration.zero}) {
     final m = page.meta;
     final results = <SemanticSearchResult>[
       for (var i = 0; i < page.hits.length; i++)
         _result(page.hits[i], i < displays.length ? displays[i] : SemanticResultDisplay.unavailable)
     ];
-    final ms = elapsed.inMicroseconds / 1000;
     return SemanticSearchResponse(
         results: results,
         totalCount: m.totalCount,
         lexicalTotalCount: m.lexicalTotal,
+        groupCount: m.groupCount,
         countsAreExact: m.countsAreExact,
         requestedMode: semanticRetrievalModeOf(m.requestedMode),
         executedMode: !modelOpen &&
@@ -213,7 +253,10 @@ class SemanticSearchResponse {
         truncated: m.lexicalTruncated,
         hasMore: page.more,
         sessionRestarted: sessionRestarted,
-        timings: SemanticTimings(totalMs: ms),
+        // Otzaria: the fallback without a vector set has no timings
+        timings: m.timings == null
+            ? null
+            : SemanticTimings.of(m.timings!, embedded: embedded, painted: painted, total: elapsed),
         lexicalCountSkipped: m.lexicalCountSkipped,
         page: page);
   }
@@ -224,15 +267,14 @@ class SemanticSearchResponse {
       snippetHtml: d.snippetHtml,
       isHighlighted: d.isHighlighted,
       id: BigInt.from(h.lineId),
-      segment: BigInt.from(h.bookId),
+      segment: BigInt.from(d.segment ?? 0),
       isPdf: d.isPdf,
       filePath: d.filePath,
       mergedCount: h.mergedCount,
       merged: d.merged ??
           [
-            for (final (line, book) in h.merged)
-              MergedSibling(
-                  title: '', reference: '', id: BigInt.from(line), segment: BigInt.from(book), isPdf: false, filePath: '')
+            for (final (line, _) in h.merged)
+              MergedSibling(title: '', reference: '', id: BigInt.from(line), segment: BigInt.zero, isPdf: false, filePath: '')
           ],
       lexicalScore: h.lexical,
       semanticScore: h.semantic,

@@ -1714,11 +1714,34 @@ mod tests {
             );
             assert!(hits[1..].iter().all(|h| h.merged_count == 1 && h.merged.is_empty()));
         }
+        // Otzaria's counts under grouping: total_count sums the groups' lines, group_count
+        // counts the groups; each page carries its timings (one expansion here)
+        let mut s = index
+            .hybrid(
+                "zzz",
+                &axis(1),
+                HybridOptions {
+                    retrieval: RetrievalMode::SemanticOnly,
+                    grouping: Some(Grouping::SameSection),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let p = page(&mut s, 0, 10, &[]);
+        assert_eq!((p.meta.total_count, p.meta.group_count), (4, Some(3)));
+        let t = p.meta.timings.expect("a page of a vector set carries timings");
+        assert!(t.expansions >= 1 && t.scan_ms.is_some() && t.resolve_ms.is_none() && t.embed_ms.is_none());
+        assert!(t.total_ms >= t.scan_ms.unwrap());
+        // the timings are the page's own: the next page starts from zero expansions
+        let again = page(&mut s, 0, 10, &[]);
+        assert_eq!(again.meta.timings.expect("timings").expansions, 0);
         // without grouping every line is a result
         let mut s = index
             .hybrid("zzz", &axis(1), opts(RetrievalMode::SemanticOnly))
             .unwrap();
-        assert_eq!(page(&mut s, 0, 10, &[]).hits.len(), 4);
+        let p = page(&mut s, 0, 10, &[]);
+        assert_eq!(p.hits.len(), 4);
+        assert_eq!((p.meta.total_count, p.meta.group_count), (4, None));
     }
 
     /// Otzaria's `grouping: IdenticalText` keys on the index's `line_hash` column (equal
@@ -1778,6 +1801,9 @@ mod tests {
         assert_eq!(pair.merged.len(), 1);
         assert!(ids.contains(&2));
         assert!(!p.more);
+        // Otzaria's lexical group_count: the groups; the fallback has no timings
+        assert_eq!(p.meta.group_count, Some(2));
+        assert!(p.meta.timings.is_none());
     }
 
     /// Otzaria's `order: catalogue / generation` on a hybrid search: the whole set

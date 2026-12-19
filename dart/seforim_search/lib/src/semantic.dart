@@ -457,7 +457,17 @@ final class HybridMeta {
       this.candidateWindowTruncated,
       this.staleDropped,
       [this.unverified = 0,
-      this.lexicalCountSkipped = false]);
+      this.lexicalCountSkipped = false,
+      this.groupCount,
+      this.timings]);
+
+  /// Otzaria's `groupCount`: under [HybridOptions.grouping] the groups the
+  /// last window fused ([totalCount] then counts their lines); null without.
+  final int? groupCount;
+
+  /// Where this page's time went in the engine; null in the fallback without a
+  /// vector set (as Otzaria's).
+  final HybridTimings? timings;
 
   /// Otzaria's `lexicalCountSkipped`: a semantic-only search asked without
   /// [HybridOptions.lexicalCount] has not counted its lexical side.
@@ -506,7 +516,34 @@ final class HybridMeta {
       j['candidate_window_truncated'] as bool,
       j['stale_dropped'] as int,
       j['unverified'] as int? ?? 0,
-      j['lexical_count_skipped'] as bool? ?? false);
+      j['lexical_count_skipped'] as bool? ?? false,
+      j['group_count'] as int?,
+      switch (j['timings']) { final Map<String, dynamic> t => HybridTimings.fromJson(t), _ => null });
+}
+
+/// The engine's stage timings of one hybrid page, in milliseconds (Otzaria's
+/// `SemanticTimings` fields): [scanMs] the vector search, [hydrateMs] the
+/// index lookup of the semantic lines, [embedMs] / [resolveMs] null (the query
+/// is embedded by the host; lines are resolved inside the scan), [totalMs] the
+/// stages' sum.
+final class HybridTimings {
+  const HybridTimings(this.expansions, this.lexicalMs, this.semanticMs, this.embedMs, this.scanMs, this.resolveMs,
+      this.fuseMs, this.hydrateMs, this.pageMs, this.totalMs);
+  final int expansions;
+  final double lexicalMs, semanticMs, fuseMs, hydrateMs, pageMs, totalMs;
+  final double? embedMs, scanMs, resolveMs;
+
+  factory HybridTimings.fromJson(Map<String, dynamic> j) => HybridTimings(
+      j['expansions'] as int,
+      (j['lexical_ms'] as num).toDouble(),
+      (j['semantic_ms'] as num).toDouble(),
+      (j['embed_ms'] as num?)?.toDouble(),
+      (j['scan_ms'] as num?)?.toDouble(),
+      (j['resolve_ms'] as num?)?.toDouble(),
+      (j['fuse_ms'] as num).toDouble(),
+      (j['hydrate_ms'] as num).toDouble(),
+      (j['page_ms'] as num).toDouble(),
+      (j['total_ms'] as num).toDouble());
 }
 
 /// One fused window ([HybridSession.window]): every result of the window in

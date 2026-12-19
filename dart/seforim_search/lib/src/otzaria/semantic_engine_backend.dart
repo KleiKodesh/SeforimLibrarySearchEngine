@@ -491,9 +491,15 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
     final offset = restarted ? 0 : request.offset;
     final artifact = _artifact;
     final votes = _normalVotes(request.votes);
-    Float32List queryVector() => artifact == null || request.retrievalMode == HybridRetrieval.lexicalOnly
-        ? Float32List(0)
-        : _call(() => artifact.votedQuery(request.query, votes));
+    // Otzaria's embed_ms: the query (and votes) embedded for this call, null when none was
+    Duration? embedded;
+    Float32List queryVector() {
+      if (artifact == null || request.retrievalMode == HybridRetrieval.lexicalOnly) return Float32List(0);
+      final w = Stopwatch()..start();
+      final v = _call(() => artifact.votedQuery(request.query, votes));
+      embedded = (embedded ?? Duration.zero) + w.elapsed;
+      return v;
+    }
     if (session != null && id != null && !_sameVotes(_sessionVotes[id] ?? const [], votes)) {
       // Otzaria's changed votes: the shown results stay, the rest are ranked again
       // (an ordered list restarts)
@@ -522,6 +528,7 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
       final page = await _withToken(
           cancel, (token) async => s.page(offset, request.limit, texts: texts, rows: rows, cancel: token));
       final t = texts;
+      final painting = Stopwatch()..start();
       final shown = displays?.call(page.hits) ??
           (t == null
               ? List.filled(page.hits.length, SemanticResultDisplay.unavailable)
@@ -531,7 +538,12 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
           : null;
       return SemanticSearchOutcome(
           response: SemanticSearchResponse.fromPage(page,
-              displays: shown, elapsed: watch.elapsed, sessionRestarted: restarted, modelOpen: model != null),
+              displays: shown,
+              elapsed: watch.elapsed,
+              sessionRestarted: restarted,
+              modelOpen: model != null,
+              embedded: embedded,
+              painted: painting.elapsed),
           fallbackKind: fallback);
     } finally {
       if (id == null) s.close();

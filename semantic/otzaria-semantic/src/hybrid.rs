@@ -279,6 +279,36 @@ pub struct HybridMeta {
     /// [`HybridOptions::lexical_count`] has not counted its lexical side.
     #[serde(default)]
     pub lexical_count_skipped: bool,
+    /// Otzaria's `group_count`: under [`HybridOptions::grouping`], the groups the
+    /// last window fused (`total_count` then counts their lines); None without grouping.
+    #[serde(default)]
+    pub group_count: Option<u64>,
+    /// Otzaria's `timings`: where the time of this page went (the expansions it
+    /// ran summed); None for the fallback without a vector set, as Otzaria's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timings: Option<HybridTimings>,
+}
+
+/// Otzaria 7.6.1's `SemanticTimings` of one page, in milliseconds. The query
+/// is embedded by the host (`embed_ms` is its to fill); `scan_ms` is the vector
+/// search, `hydrate_ms` the existence / section lookup of the semantic lines in
+/// the index, `resolve_ms` stays None (lines are resolved inside the scan).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct HybridTimings {
+    pub expansions: u32,
+    pub lexical_ms: f64,
+    pub semantic_ms: f64,
+    pub embed_ms: Option<f64>,
+    pub scan_ms: Option<f64>,
+    pub resolve_ms: Option<f64>,
+    pub fuse_ms: f64,
+    pub hydrate_ms: f64,
+    pub page_ms: f64,
+    pub total_ms: f64,
+}
+
+fn ms_since(t: std::time::Instant) -> f64 {
+    t.elapsed().as_secs_f64() * 1000.0
 }
 
 /// One page of a hybrid session.
@@ -412,6 +442,9 @@ pub struct HybridSession {
     failure: Option<String>,
     capped_request: Option<u64>,
     lexical_counted: bool,
+    /// Timings of the page being served (summed over its expansions, kept across
+    /// the host's NeedTexts / NeedRows round trips; taken when the page is served).
+    timings: HybridTimings,
     /// The fallback's ranked lexical lines (no vector set), once computed.
     fallback: Option<(Vec<Candidate>, u64, bool)>,
     /// Results served by a page so far (Otzaria's `shown`): they keep their places.
@@ -642,6 +675,7 @@ pub fn hybrid_session(
         failure: None,
         capped_request: None,
         lexical_counted: false,
+        timings: HybridTimings::default(),
         fallback: None,
         shown: 0,
         dropped: Default::default(),
@@ -986,17 +1020,21 @@ impl HybridSession {
                 Err(need) => return Ok(HybridStep::NeedTexts(need)),
             }
         }
+        let page_started = std::time::Instant::now();
         let start = (offset as usize).min(self.entries.len());
         let end = (start + limit as usize).min(self.entries.len());
         if start < end {
             self.shown = self.shown.max(end);
         }
+        let hits = self.entries[start..end].to_vec();
+        let mut meta = self.output_meta();
+        meta.timings = Some(self.take_timings(ms_since(page_started)));
         Ok(HybridStep::Page(HybridPage {
-            hits: self.entries[start..end].to_vec(),
+            hits,
             more: self.entries.len() > end,
             window: self.window,
             exhausted: self.exhausted,
-            meta: self.output_meta(),
+            meta,
         }))
     }
 
@@ -1084,6 +1122,7 @@ impl HybridSession {
         let mut meta = self.output_meta();
         meta.stale_dropped = stale;
         meta.fallback_reason = self.reason_with_notes(stale);
+        meta.timings = Some(self.take_timings(0.0));
         Ok(HybridWindowStep::Window(HybridWindow {
             hits,
             window,
@@ -1092,6 +1131,15 @@ impl HybridSession {
             fused_count: raw.fused_count,
             meta,
         }))
+    }
+
+    /// The timings gathered since the last page, `page_ms` added and `total_ms` the
+    /// stages' sum (a host that times the whole call, embedding included, sets its own).
+    fn take_timings(&mut self, page_ms: f64) -> HybridTimings {
+        let mut t = std::mem::take(&mut self.timings);
+        t.page_ms += page_ms;
+        t.total_ms = t.lexical_ms + t.semantic_ms + t.hydrate_ms + t.fuse_ms + t.page_ms;
+        t
     }
 
     /// The session's state as Otzaria's response reports it.
@@ -1312,6 +1360,9 @@ impl HybridSession {
             stale_dropped: 0,
             unverified: 0,
             lexical_count_skipped: false,
+            // set by the grouped fallback page (Otzaria's lexical `group_count`)
+            group_count: None,
+            timings: None,
         }
     }
 
@@ -1347,7 +1398,7 @@ impl HybridSession {
             Ok(r) => r,
             Err(need) => return Ok(HybridStep::NeedTexts(need)),
         };
-        let meta = self.fallback_meta(total, truncated);
+        let mut meta = self.fallback_meta(total, truncated);
         if self.options.retrieval == RetrievalMode::SemanticOnly {
             return Ok(HybridStep::Page(HybridPage {
                 hits: Vec::new(),
@@ -1362,6 +1413,9 @@ impl HybridSession {
                 Ok(a) => a,
                 Err(need) => return Ok(HybridStep::NeedTexts(need)),
             };
+            if self.options.grouping.is_some() {
+                meta.group_count = Some(arranged.len() as u64);
+            }
             let start = (offset as usize).min(arranged.len());
             let end = (start + limit as usize).min(arranged.len());
             let hits: Vec<FusedHit> = arranged[start..end]
@@ -1466,6 +1520,7 @@ impl HybridSession {
         let books = self.options.books.clone();
         let books = books.as_deref();
         // the lexical phase: semantic only discards the candidates and counts once a session
+        let lexical_started = std::time::Instant::now();
         let (candidates, lexical) = if requested == RetrievalMode::SemanticOnly {
             if self.lexical_counted || !self.options.lexical_count {
                 (Vec::new(), None)
@@ -1481,8 +1536,11 @@ impl HybridSession {
                 Err(need) => return Ok(Err(Need::Texts(need))),
             }
         };
+        let lexical_ms = ms_since(lexical_started);
         let lexical_done =
             requested == RetrievalMode::SemanticOnly || candidates.len() < window as usize;
+        let semantic_started = std::time::Instant::now();
+        let mut scanned = false;
         // prepare_with: the semantic half (skipped for lexical only and for an exact query: alpha >= 1)
         let top_k = fusion::semantic_top_k(window as usize, 0, &profile);
         let foundational: std::collections::HashSet<u64> = self
@@ -1510,6 +1568,7 @@ impl HybridSession {
                         alias_penalty: profile.alias_penalty,
                         otzaria_compat: self.options.otzaria_compat,
                     };
+                    scanned = true;
                     match self.semantic_lines(&opts, cancel) {
                         Err(seforim_vectors::Error::Cancelled) => return Err(Error::Cancelled),
                         // degraded, not failed: the lexical results are served
@@ -1583,6 +1642,7 @@ impl HybridSession {
             }
         }
         let semantic_done = !healthy || semantic_hits < top_k;
+        let scan_ms = ms_since(semantic_started);
         // what ranking reads beyond the scores: sections, and (only for the bonuses / penalty that
         // read them, weighted fusion) the line texts
         let weighted = !matches!(profile.fusion_strategy, fusion::FusionStrategy::Rrf { .. });
@@ -1616,6 +1676,7 @@ impl HybridSession {
             }
         }
         // the semantic lines' sections; a line the index lacks is stale (Otzaria's hydration miss)
+        let hydrate_started = std::time::Instant::now();
         let sections = self
             .source
             .sections_of(&semantic.iter().map(|h| h.line_id).collect::<Vec<_>>())?;
@@ -1688,6 +1749,8 @@ impl HybridSession {
                 metadata_bonus: metadata.get(&h.book_id).copied().unwrap_or(0.0),
             })
             .collect();
+        let hydrate_ms = ms_since(hydrate_started);
+        let fuse_started = std::time::Instant::now();
         let fused =
             fusion::fuse_candidates(lex, sem, alpha, fusion_mode, &profile, &self.features);
         let places: std::collections::HashMap<u64, (u64, u64)> = candidates
@@ -1742,6 +1805,7 @@ impl HybridSession {
         // grouping (Otzaria's `group_results` on the whole fused list, then cut to the
         // window): the fused order is best first, so a group's first line is its
         // representative and the groups keep their representatives' order
+        let fused_lines = all.len();
         let (mut hits, mut groups) = match self.options.grouping {
             None => (all, Vec::new()),
             Some(grouping) => {
@@ -1765,6 +1829,7 @@ impl HybridSession {
             }
         };
         let fused_count = hits.len();
+        let fuse_ms = ms_since(fuse_started);
         hits.truncate(window as usize);
         groups.truncate(window as usize);
         let exhausted = (lexical_done && semantic_done && fused_count <= window as usize)
@@ -1775,7 +1840,24 @@ impl HybridSession {
             self.meta.lexical_truncated = truncated;
             self.lexical_counted = true;
         }
-        self.meta.total_count = fused_count as u64;
+        // Otzaria: under grouping `total_count` sums the groups' lines, `group_count`
+        // counts the groups; without grouping the fused lines and None
+        if self.options.grouping.is_some() {
+            self.meta.total_count = fused_lines as u64;
+            self.meta.group_count = Some(fused_count as u64);
+        } else {
+            self.meta.total_count = fused_count as u64;
+            self.meta.group_count = None;
+        }
+        let t = &mut self.timings;
+        t.expansions += 1;
+        t.lexical_ms += lexical_ms;
+        if scanned {
+            t.semantic_ms += scan_ms;
+            t.scan_ms = Some(t.scan_ms.unwrap_or(0.0) + scan_ms);
+        }
+        t.hydrate_ms += hydrate_ms;
+        t.fuse_ms += fuse_ms;
         self.meta.executed_mode = mode;
         self.meta.semantic_available = healthy;
         self.failure = failure;

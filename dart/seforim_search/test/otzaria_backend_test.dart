@@ -6,6 +6,7 @@
 // SEFORIM_TEST_ARTIFACT_SET are set (semantic-query-parity.yml).
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:seforim_search/otzaria_semantic.dart';
 import 'package:seforim_search/seforim_search.dart';
@@ -61,6 +62,25 @@ void main() {
     await backend.disable();
     index.close();
     tmp.deleteSync(recursive: true);
+  });
+
+  test('nearest checks its input before the open set, in Otzaria\'s order', () async {
+    // nothing open: bad limits and an empty book list are invalid input, a good input is not configured
+    await expectLater(
+        backend.nearest(const [], const SemanticNearestOptions(), cancel: SemanticCancelHandle()),
+        failsWith(SemanticFailureKind.invalidInput));
+    await expectLater(
+        backend.nearest(const [SemanticPoint.text('word')], const SemanticNearestOptions(topK: 2001),
+            cancel: SemanticCancelHandle()),
+        failsWith(SemanticFailureKind.invalidInput));
+    await expectLater(
+        backend.nearest(const [SemanticPoint.text('word')], const SemanticNearestOptions(books: []),
+            cancel: SemanticCancelHandle()),
+        failsWith(SemanticFailureKind.invalidInput));
+    await expectLater(
+        backend.nearest(const [SemanticPoint.text('word')], const SemanticNearestOptions(),
+            cancel: SemanticCancelHandle(), facets: const ['/none']),
+        failsWith(SemanticFailureKind.notConfigured));
   });
 
   Future<SemanticInstallSummary> install(String vectors, String name, {SemanticCancelHandle? cancel}) =>
@@ -203,6 +223,11 @@ void main() {
     await expectLater(
         backend.nearest(const [SemanticPoint.text('shabbat')], const SemanticNearestOptions(books: []),
             cancel: SemanticCancelHandle()),
+        failsWith(SemanticFailureKind.invalidInput));
+    // an all-zero vector point is refused in the empty-facet answer too
+    await expectLater(
+        backend.nearest([SemanticPoint.vector(Float32List(dims))], const SemanticNearestOptions(topK: 3),
+            cancel: SemanticCancelHandle(), facets: const ['/none']),
         failsWith(SemanticFailureKind.invalidInput));
     // lexicalCount and votes on a session
     const base = SemanticSearchRequest(

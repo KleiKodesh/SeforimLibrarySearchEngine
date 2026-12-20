@@ -645,17 +645,19 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
   @override
   Future<SemanticNearestResponse> nearest(List<SemanticPoint> points, SemanticNearestOptions options,
       {required SemanticCancelHandle cancel, List<String> facets = const []}) async {
-    final artifact = _artifact;
-    if (artifact == null) throw const SemanticFailure(SemanticFailureKind.notConfigured, 'no model open');
-    // Otzaria: an explicitly empty book list is invalid input (book_paths cannot be empty).
+    // Otzaria 7.6.1 semantic_nearest_in_set's order: the limits, then an explicitly
+    // empty book list (book_paths cannot be empty), then no open set, then each point.
+    _checkNearestLimits(points, options);
     if (options.books?.isEmpty == true) {
       throw const SemanticFailure(SemanticFailureKind.invalidInput, 'books cannot be empty');
     }
+    final artifact = _artifact;
+    if (artifact == null) throw const SemanticFailure(SemanticFailureKind.notConfigured, 'no model open');
     final books = await _booksOf(options.books, facets);
     if (facets.isNotEmpty && books != null && books.isEmpty) {
       // Otzaria passes the facets to the scan as a filter: one no book matches admits
       // nothing and gives an empty answer.
-      _checkNearestInput(points, options, artifact.vectors.dims);
+      _checkNearestPoints(points, artifact.vectors.dims);
       return SemanticNearestResponse(const [],
           options.pool == SemanticPool.perPoint ? [for (final _ in points) const <SemanticNearestHit>[]] : const [],
           artifact.vectors.generation, 0, false);
@@ -664,19 +666,32 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
     return _withToken(cancel, (token) async => artifact.semanticNearest(points, o, token, rows));
   }
 
-  /// Otzaria's checks of a nearest input (as the engine makes them), for an answer
-  /// given without a scan.
-  static void _checkNearestInput(List<SemanticPoint> points, SemanticNearestOptions o, int dims) {
+  /// Otzaria's limits of a nearest input (points, top_k, max_candidates).
+  static void _checkNearestLimits(List<SemanticPoint> points, SemanticNearestOptions o) {
     Never bad(String m) => throw SemanticFailure(SemanticFailureKind.invalidInput, m);
     if (points.isEmpty || points.length > 64) bad('semantic_nearest takes 1 to 64 points, not ${points.length}');
     if (o.topK < 1 || o.topK > 2000) bad('top_k is 1 to 2000, not ${o.topK}');
     if (o.pool == SemanticPool.best && (o.maxCandidates < 1 || o.maxCandidates > 5000)) {
       bad('max_candidates is 1 to 5000, not ${o.maxCandidates}');
     }
+  }
+
+  /// Otzaria's checks of each point (as the engine makes them), for an answer given
+  /// without a scan: one text or one vector of the set's width, finite, not all zero.
+  static void _checkNearestPoints(List<SemanticPoint> points, int dims) {
+    Never bad(String m) => throw SemanticFailure(SemanticFailureKind.invalidInput, m);
     for (final (i, p) in points.indexed) {
       if ((p.text == null) == (p.vector == null)) bad('point $i: a point is a text or a vector, exactly one of them');
       final v = p.vector;
-      if (v != null && v.length != dims) bad('point $i: expected a $dims-dimensional vector, got ${v.length}');
+      if (v == null) continue;
+      if (v.length != dims) bad('point $i: expected a $dims-dimensional vector, got ${v.length}');
+      var sum = 0.0;
+      for (final x in v) {
+        sum += x * x;
+      }
+      if (!sum.isFinite || sum == 0) {
+        bad('point $i: a vector must contain finite values with at least one nonzero value');
+      }
     }
   }
 

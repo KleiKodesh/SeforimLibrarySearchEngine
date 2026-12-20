@@ -812,6 +812,7 @@ impl HybridSession {
             self.held.clear();
             self.held_groups.clear();
             self.dropped.clear();
+            self.dropped_groups.clear();
             self.meta.stale_dropped = 0;
             self.shown = 0;
             self.window = 0;
@@ -1367,9 +1368,12 @@ impl HybridSession {
     }
 
     /// The fallback of a semantic-only search asked without a lexical count: nothing
-    /// counted (Otzaria's count 0, `lexical_count_skipped`).
+    /// counted (Otzaria's count 0, `lexical_count_skipped`). Once a page has counted
+    /// (a later page turned the count on), the count stays, as with a vector set.
     fn skipped_count(&self) -> bool {
-        self.options.retrieval == RetrievalMode::SemanticOnly && !self.options.lexical_count
+        self.options.retrieval == RetrievalMode::SemanticOnly
+            && !self.options.lexical_count
+            && self.fallback.is_none()
     }
 
     /// otzaria_search_engine `semantic_lexical_fallback_response`: no vector

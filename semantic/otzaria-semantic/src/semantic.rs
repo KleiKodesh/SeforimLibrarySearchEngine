@@ -1666,6 +1666,50 @@ mod tests {
         assert_eq!((p.meta.lexical_total, p.meta.lexical_count_skipped), (2, false));
     }
 
+    /// The same in the lexical fallback (no vector set): skipped, then counted by a later
+    /// page, and the count stays once made.
+    #[test]
+    fn hybrid_fallback_later_page_turns_the_count_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bare =
+            crate::semantic::create_sample(&tmp.path().join("bare"), IndexOptions::default()).unwrap();
+        {
+            let mut w = bare.writer(50_000_000, 1).unwrap();
+            for (position, (id, book)) in [(1u64, 10u64), (2, 20)].iter().enumerate() {
+                w.add(&LineDoc {
+                    line_id: *id,
+                    position: position as u64,
+                    book_id: *book,
+                    text: "alpha".into(),
+                    scope_key: None,
+                    no_cross: false,
+                    extra: Vec::new(),
+                })
+                .unwrap();
+            }
+            w.commit(None).unwrap();
+        }
+        let mut s = bare
+            .hybrid(
+                "alpha",
+                &[],
+                HybridOptions {
+                    retrieval: RetrievalMode::SemanticOnly,
+                    lexical_count: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let p = page(&mut s, 0, 1, &[]);
+        assert_eq!((p.meta.lexical_total, p.meta.lexical_count_skipped), (0, true));
+        s.set_lexical_count(true);
+        let p = page(&mut s, 0, 1, &[]);
+        assert_eq!((p.meta.lexical_total, p.meta.lexical_count_skipped), (2, false));
+        s.set_lexical_count(false);
+        let p = page(&mut s, 0, 1, &[]);
+        assert_eq!((p.meta.lexical_total, p.meta.lexical_count_skipped), (2, false));
+    }
+
     /// Otzaria's `grouping: SameSection` (grouping.rs `group_by_section` on the fused list,
     /// then cut to the window; a group shown once per session): lines 1 and 2 share a
     /// section, line 1 (the best) stands for it with line 2 its sibling.

@@ -2203,6 +2203,14 @@ impl PlacedSegmentCollector {
         self.collect(doc, 0.0);
     }
 
+    /// Replaces the collected docs (none handed out yet) with `docs`, in
+    /// the order they are to be handed out.
+    pub(crate) fn replace_kept(&mut self, docs: Vec<DocId>) {
+        debug_assert_eq!(self.taken, 0);
+        self.kept = docs;
+        self.taken = 0;
+    }
+
     /// Hits collected and not yet drained.
     pub(crate) fn collected(&self) -> usize {
         self.kept.len() - self.taken
@@ -3710,7 +3718,15 @@ impl LineIndex {
         if self.test_only_no_scan.load(std::sync::atomic::Ordering::Relaxed) {
             may_scan = false;
         }
-        if may_scan && !relevance && !bm25_scoring && request.order != ResultsOrder::Generation && self.catalog_ordered(&searcher) {
+        // Generation order scans too (no cross-line pass): the scan arranges
+        // the drained doc ids by book run and reads columns per handed-out chunk.
+        let generation = request.order == ResultsOrder::Generation;
+        let mut arrange: Option<crate::stream::Generation> = None;
+        if may_scan && generation && !cross && !relevance && !bm25_scoring && self.catalog_ordered(&searcher) {
+            let map = self.book_docs(&searcher.segment_readers()[0])?;
+            arrange = crate::stream::Generation::new(&map, &request.book_generations);
+        }
+        if may_scan && !relevance && !bm25_scoring && (!generation || arrange.is_some()) && self.catalog_ordered(&searcher) {
             let segment = &searcher.segment_readers()[0];
             let start = match request.after_position {
                 Some(after) => self.first_doc_after(segment, after)?,
@@ -3730,7 +3746,11 @@ impl LineIndex {
                 Some(scope) => Some(self.scope_doc_ranges(segment, scope)?),
                 None => None,
             };
-            scan = Some(crate::stream::Source::scan(child, scorer, segment, start, ranges));
+            let mut source = crate::stream::Source::scan(child, scorer, segment, start, ranges);
+            if let Some(g) = arrange.take() {
+                source.in_generation_order(g);
+            }
+            scan = Some(source);
         }
         for (ord, segment) in searcher.segment_readers().iter().enumerate().filter(|_| scan.is_none()) {
             CancelToken::check(cancel.as_ref())?;

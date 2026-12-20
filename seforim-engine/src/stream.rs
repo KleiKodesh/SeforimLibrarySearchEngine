@@ -16,8 +16,10 @@
 //! The work runs on a producer thread that sends the hits in batches as they
 //! are decided (the first one small, for a fast first page): a catalog-order
 //! scan of the position-sorted index streams straight from the query's
-//! scorer; any other order (relevance, generation, an index of several
-//! segments) collects and sorts first, then streams the decision. The
+//! scorer (generation order too: the drained doc ids are arranged by book
+//! run, and each chunk reads the columns of its own hits only); any other
+//! order (relevance, an index of several segments, generation order with
+//! cross-line pairs) collects and sorts first, then streams the decision. The
 //! search's cancel token stops the producer at its next chunk.
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -143,6 +145,8 @@ pub(crate) enum Source {
         counts: Option<EarlyCounts>,
         /// Batches sent so far.
         sent: usize,
+        /// Generation order (see [`Generation`]); None: catalog order.
+        generation: Option<Generation>,
     },
     /// Hits already collected and put in the requested order.
     Hits {
@@ -153,6 +157,76 @@ pub(crate) enum Source {
         /// Send the exact counts with the first batch (no rule rejects a hit).
         count: bool,
     },
+}
+
+/// Generation order on the one position-sorted segment: the scan drains
+/// the scorer's doc ids once (no column read), puts the runs of one book in
+/// the order of their book's rank (stable: equal ranks keep catalog order;
+/// a book is one run of docs), and hands the hits out in chunks, reading
+/// the columns of each chunk's hits only. Equal to sorting the hits by
+/// `(rank, position)` (`relevance::sort_hits`).
+pub(crate) struct Generation {
+    /// Book runs `(first, last, book)`, ascending, disjoint.
+    runs: Vec<(DocId, DocId, u64)>,
+    /// Book -> rank (a later pair for the same book wins); unlisted: last.
+    rank: std::collections::HashMap<u64, u32>,
+    arranged: bool,
+}
+
+impl Generation {
+    /// From each book's (first, last) doc and the request's generations;
+    /// None when two books' ranges overlap (the hits are sorted instead).
+    pub(crate) fn new(
+        book_docs: &std::collections::HashMap<u64, (DocId, DocId)>,
+        generations: &[(u64, u32)],
+    ) -> Option<Generation> {
+        let mut runs: Vec<(DocId, DocId, u64)> = book_docs.iter().map(|(&b, &(f, l))| (f, l, b)).collect();
+        runs.sort_unstable();
+        if runs.windows(2).any(|w| w[1].0 <= w[0].1) {
+            return None;
+        }
+        Some(Generation { runs, rank: generations.iter().copied().collect(), arranged: false })
+    }
+
+    /// `docs` (ascending) with the runs of one book ordered by rank.
+    fn arrange(&self, docs: &[DocId]) -> Vec<DocId> {
+        let mut groups: Vec<(u64, usize, usize)> = Vec::new();
+        let (mut at, mut start, mut current) = (0usize, 0usize, None::<u64>);
+        for (i, &doc) in docs.iter().enumerate() {
+            while at < self.runs.len() && self.runs[at].1 < doc {
+                at += 1;
+            }
+            // a doc outside every run has no book id value: book 0, as the
+            // hit's column read gives it
+            let book = match self.runs.get(at) {
+                Some(&(first, _, book)) if first <= doc => book,
+                _ => 0,
+            };
+            if current != Some(book) {
+                if let Some(b) = current {
+                    groups.push((self.rank_of(b), start, i));
+                }
+                current = Some(book);
+                start = i;
+            }
+        }
+        if let Some(b) = current {
+            groups.push((self.rank_of(b), start, docs.len()));
+        }
+        if groups.windows(2).all(|w| w[0].0 <= w[1].0) {
+            return docs.to_vec();
+        }
+        groups.sort_by_key(|g| g.0); // stable
+        let mut out = Vec::with_capacity(docs.len());
+        for (_, s, e) in groups {
+            out.extend_from_slice(&docs[s..e]);
+        }
+        out
+    }
+
+    fn rank_of(&self, book: u64) -> u64 {
+        self.rank.get(&book).map_or(u64::MAX, |&g| u64::from(g))
+    }
 }
 
 /// A scorer limited to doc ranges (inclusive, sorted, disjoint): it seeks
@@ -251,6 +325,14 @@ impl Source {
             segment: segment.clone(),
             counts: None,
             sent: 0,
+            generation: None,
+        }
+    }
+
+    /// Hands the scan's hits out in generation order (see [`Generation`]).
+    pub(crate) fn in_generation_order(&mut self, generation: Generation) {
+        if let Source::Scorer { generation: slot, cross: None, .. } = self {
+            *slot = Some(generation);
         }
     }
 
@@ -274,10 +356,11 @@ impl Source {
     /// Up to `chunk` candidates (whole), and whether the source is spent.
     fn next(&mut self, chunk: usize, cancel: Option<&CancelToken>) -> Result<(Batch, bool)> {
         match self {
-            Source::Scorer { child, scorer, alive, max_doc, cross, counts, sent, .. } => {
+            Source::Scorer { child, scorer, alive, max_doc, cross, counts, sent, generation, .. } => {
                 // counting: after the first (small) batch the whole scorer
-                // is drained at once, its hits handed out in chunks
-                let limit = if counts.is_some() && *sent > 0 { usize::MAX } else { chunk };
+                // is drained at once, its hits handed out in chunks; generation
+                // order drains it all before the first batch (any book may come first)
+                let limit = if generation.is_some() || (counts.is_some() && *sent > 0) { usize::MAX } else { chunk };
                 *sent += 1;
                 let doc = if *max_doc == 0 {
                     TERMINATED
@@ -296,7 +379,18 @@ impl Source {
                     *max_doc = 0;
                 }
                 let mut early = None;
-                if let Some(c) = counts.as_mut() {
+                if let Some(g) = generation.as_mut().filter(|g| !g.arranged) {
+                    // every doc is drained: count in catalog order, then arrange
+                    let all = child.kept_docs();
+                    if let Some(c) = counts.as_mut() {
+                        c.count(all);
+                        early = Some(c.finish());
+                    }
+                    let arranged = g.arrange(all);
+                    child.replace_kept(arranged);
+                    g.arranged = true;
+                }
+                if let Some(c) = counts.as_mut().filter(|_| generation.is_none()) {
                     let all = child.kept_docs();
                     c.count(&all[c.counted..]);
                     if doc == TERMINATED && !c.sent {
@@ -543,6 +637,93 @@ impl HitStream {
             Ok(Err(e)) => Err(Some(e)),
             Err(RecvTimeoutError::Disconnected) => Ok(None),
             Err(RecvTimeoutError::Timeout) => Err(None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::*;
+
+    fn line(id: u64, position: u64, book: u64, text: &str) -> LineDoc {
+        LineDoc { line_id: id, position, book_id: book, text: text.into(), scope_key: None, no_cross: false, extra: Vec::new() }
+    }
+
+    fn word(w: &str) -> GroupSpec {
+        GroupSpec::Word { word: w.into(), options: WalkOptionsSpec::default() }
+    }
+
+    /// Generation order on the catalog-ordered segment arranges the scan's
+    /// doc ids by book run and reads the columns per chunk: hits, order and
+    /// counts equal the collected and sorted path's, for every request shape
+    /// (book filter, position ranges, resume, distance, negatives), both
+    /// index flavours, and on several segments (the collected path there).
+    #[test]
+    fn generation_scan_equals_the_sorted_hits() {
+        let texts = ["alpha beta", "alpha gamma delta beta", "gamma", "beta alpha"];
+        let docs: Vec<LineDoc> = (0..5000u64)
+            .map(|i| line(10_000 + i * 7 % 5000, i, 1 + i / 37, texts[(i as usize * 7 + i as usize / 5) % 4]))
+            .collect();
+        let gens: Vec<Vec<(u64, u32)>> = vec![
+            vec![],
+            vec![(100, 0), (3, 1), (50, 1), (3, 5), (999, 0)],
+            vec![(1, 2), (2, 1), (130, 0)],
+        ];
+        for positions in [true, false] {
+            for merged in [true, false] {
+                let dir = tempfile::tempdir().unwrap();
+                let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+                let mut w = index.writer(50_000_000, 1).unwrap();
+                for (k, l) in docs.iter().enumerate() {
+                    w.add(l).unwrap();
+                    if k % 1700 == 1699 {
+                        w.commit(None).unwrap();
+                    }
+                }
+                w.commit(None).unwrap();
+                if merged {
+                    w.merge_all().unwrap();
+                }
+                index.reload().unwrap();
+                assert_eq!(index.catalog_ordered(&index.reader.searcher()), merged);
+                for g in &gens {
+                    let shapes: Vec<SearchRequest> = vec![
+                        SearchRequest { groups: vec![word("alpha")], ..Default::default() },
+                        SearchRequest { groups: vec![word("alpha"), word("beta")], ..Default::default() },
+                        SearchRequest { groups: vec![word("beta")], books: Some(vec![3, 50, 100, 7, 120]), ..Default::default() },
+                        SearchRequest { groups: vec![word("alpha")], position_ranges: Some(vec![(30, 900), (3000, 3100)]), ..Default::default() },
+                        SearchRequest { groups: vec![word("alpha")], after_position: Some(2222), ..Default::default() },
+                        SearchRequest { groups: vec![word("alpha"), word("beta")], max_word_distance: Some(0), ..Default::default() },
+                        SearchRequest {
+                            groups: vec![word("alpha")],
+                            exclude: Some(ExcludeSpec { groups: vec![word("delta")], ..Default::default() }),
+                            ..Default::default()
+                        },
+                    ];
+                    for base in shapes {
+                        let req = SearchRequest { order: ResultsOrder::Generation, book_generations: g.clone(), ..base };
+                        let run = |no_scan: bool, stream: bool| {
+                            index.test_only_no_scan.store(no_scan, std::sync::atomic::Ordering::Relaxed);
+                            let r = if stream {
+                                let mut r = index.search_streaming(&req, None).unwrap();
+                                while !r.pull(r.hits.len() + 1, None).unwrap() {}
+                                r
+                            } else {
+                                index.search(&req).unwrap()
+                            };
+                            index.test_only_no_scan.store(false, std::sync::atomic::Ordering::Relaxed);
+                            let c = r.counts();
+                            (r.hits.clone(), c.total, c.books)
+                        };
+                        let want = run(true, false);
+                        assert!(!want.0.is_empty() || req.books.is_some());
+                        for stream in [false, true] {
+                            let got = run(false, stream);
+                            assert_eq!(got, want, "positions={positions} merged={merged} gens={g:?} stream={stream} {req:?}");
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -167,7 +167,11 @@ Map<String, int> facetCounts(Map<int, int> byBook, Catalog catalog) {
   final byCategoryPath = <String, int>{};
   for (final e in byBook.entries) {
     if (e.value <= 0) continue;
-    final book = catalog.books[e.key];
+    // A book's footnotes are indexed as its virtual notes book
+    // (`notesBookId`, note_ids.dart), which the catalog does not hold: count
+    // them under the real book, or every footnote hit is dropped from the facets.
+    final id = isVirtualId(e.key) ? e.key - noteIdBase : e.key;
+    final book = catalog.books[id];
     if (book == null) continue;
     _increment(counts, book.facet, e.value);
     _increment(byCategoryPath, book.category?.path ?? '', e.value);

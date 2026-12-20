@@ -70,6 +70,12 @@ void main() {
     });
   });
 
+  test('facetCounts: a notes book counts under its real book', () {
+    final f = facetCounts({1: 2, notesBookId(1): 3}, catalog);
+    expect(f['/A/A1/1'], 5);
+    expect(f['/'], 5);
+  });
+
   test('navigation tree: hidden zero rows, order, expansion, selection', () {
     final f = facetCounts({1: 2, 2: 3, 4: 1, 5: 1, 6: 1, 3: 1}, catalog);
     var rows = navigationRows(catalog, f);

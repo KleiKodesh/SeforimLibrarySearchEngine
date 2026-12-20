@@ -266,6 +266,12 @@ in one or two lines. Remove entries that turn out to be wrong.
   totals on common phrase / distance queries, typespeed 46839494137: 256 vs 46 ms). The window
   is the hit's correct descriptor (snippet + KitveiHakodesh's sort by word distance); a total
   under one second is fast enough. Don't propose the early-exit shortcut.
+  **Updated (user, 2026-12-20): fast enough = UNNOTICEABLE**, not just under one second. The
+  default view (counts, first page in the default order, several searches at once) must feel
+  instant to a human (the usual ~100 ms perception limit): get there by doing the work in the right order (counts / first page
+  first, the rest streamed) and in parallel, still with correct windows and every hit kept.
+  Never by a second index query, and never a count that is not the final truth (a count shown
+  early must not shrink when hits are filtered later): counts and first page come from the ONE pass.
 - **Replies: full information, few words** (user, 2026-11-30: "I can't read a megillah for
   each response"). First line = the answer. Then only the facts that matter, as short bullets
   or a small table; numbers, file:line and caveats kept, said once. No restating the question,

@@ -50,6 +50,7 @@ namespace SeforimSearch.Demo
                 ("native ABI check (issue #17): loaded = expected, mismatch names both and the path", AbiCheck),
                 ("notes books (issue #13): ids, order, search, snippet, hit -> source, unreadable, BOM, guard", NotesBooks),
                 ("per-book update (issue #29): changed / grown / removed books, crash mid-update, background merge", BookUpdates),
+                ("skipped book: an unreadable book is skipped, not the build; order holds, the update writes it", SkippedBook),
                 ("substring find (issue G-K1): FtsLib FindSubstringCandidates order, ranges, decline", SubstringFind),
                 ("coordinator (Core drop-in): build, progress, status, search, lines, reset, DB change", CoordinatorLifecycle),
                 ("related forms (Core's '+' / '=' rewrite): artifact lookup, markers", RelatedForms),
@@ -293,6 +294,60 @@ namespace SeforimSearch.Demo
             Check(message != null, "a mismatch must throw");
             Check(message!.Contains("needs ABI " + (NativeAbi.Expected + 1)) && message.Contains("has ABI " + NativeAbi.Expected)
                   && message.Contains(path), "message names both versions and the path: " + message);
+        }
+
+        /// <summary>A book whose lines cannot be read is skipped by the build (recorded, its
+        /// catalog positions left free); the per-book update writes it once readable and clears
+        /// the record.</summary>
+        private static void SkippedBook(string fixtureDb, string dir)
+        {
+            string db = Path.Combine(dir, "skipped.db");
+            File.Copy(fixtureDb, db, true);
+            void Sql(string sql)
+            {
+                using var c = new SqliteConnection($"Data Source={db};Pooling=False");
+                c.Open();
+                using var cmd = c.CreateCommand();
+                cmd.CommandText = sql;
+                cmd.ExecuteNonQuery();
+            }
+            // book 2 (first in the catalog) gets an undecodable zstd frame in its 11th line
+            long badLine = LinesPerBook + 11;
+            Sql("ALTER TABLE book ADD COLUMN contentHash INTEGER; UPDATE book SET contentHash = id * 1000;" +
+                $"UPDATE line SET content = X'28B52FFD00' WHERE id = {badLine};");
+            SqliteConnection.ClearAllPools();
+            string index = Path.Combine(dir, "skipped-index");
+            List<long> Hits(SeforimDbFtsEngine e, string q)
+            {
+                var got = new List<long>();
+                foreach (var batch in new SeforimDbFtsSearcher().SearchInBatches(
+                             e, q, int.MaxValue, false, 8, null, new FtsTermTable()))
+                    foreach (var hit in batch.Hits) got.Add(hit.LineId);
+                return got;
+            }
+            List<long> Beta(int book) =>
+                Enumerable.Range(0, LinesPerBook).Where(k => k % 3 == 0).Select(k => (long)((book - 1) * LinesPerBook + k + 1)).ToList();
+            using var engine = new SeforimDbFtsEngine(index, new SeforimDbSqliteDataSource(db));
+            var skipped = new List<long>();
+            engine.Index.BuildLines(linesPerCommit: 500, heapBytes: 60_000_000, onBookSkipped: (b, _) => skipped.Add(b));
+            Check(engine.Index.IsBuilt, "the build completes despite the unreadable book");
+            Check(skipped.SequenceEqual(new long[] { 2 }), "book 2 reported skipped: " + string.Join(",", skipped));
+            var state = engine.Index.ReadBuildState()!;
+            Check(state.Complete && state.Skipped.Count == 1 && state.Skipped.ContainsKey(2), "skipped book recorded in the build state");
+            Check(state.Pending == "2" && state.Books != null, "skipped book pending for the update: " + state.Pending);
+            Check(Hits(engine, "beta").SequenceEqual(Beta(1)), "only book 1's lines found, none of book 2's partial lines");
+            engine.InvalidateBookPositions();
+            Check(engine.PositionOfLine(1) == LinesPerBook + 1, "book 1 keeps its catalog position after the free range");
+
+            // the row is fixed (same book hash): the update writes the pending book and clears the record
+            Sql($"UPDATE line SET content = 'gamma alpha x' WHERE id = {badLine};");
+            SqliteConnection.ClearAllPools();
+            var r = engine.Index.UpdateChangedBooks();
+            Check(r.Applicable, "update applicable: " + r);
+            engine.Index.WaitBackgroundMerge();
+            state = engine.Index.ReadBuildState()!;
+            Check(state.Skipped.Count == 0 && string.IsNullOrEmpty(state.Pending), "skipped record cleared: " + state.Serialize());
+            Check(Hits(engine, "beta").SequenceEqual(Beta(2).Concat(Beta(1))), "both books in catalog order after the update");
         }
 
         private static void Check(bool ok, string what)

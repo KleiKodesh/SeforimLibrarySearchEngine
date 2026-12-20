@@ -39,6 +39,9 @@ namespace SeforimSearch.Demo.Host
         private volatile bool _isReady;
         private volatile bool _isIndexing;
         private volatile bool _buildFailed;
+        /// <summary>Books the build skipped (see <see cref="FtsIndexStatus.SkippedBooks"/>);
+        /// replaced whole, never mutated after publishing.</summary>
+        private volatile Dictionary<long, string> _skippedBooks = new Dictionary<long, string>();
         private volatile bool _shuttingDown;
         private volatile bool _isMerging;
         private volatile int _mergePassesDone;
@@ -158,7 +161,11 @@ namespace SeforimSearch.Demo.Host
                     if (state != null && state.Complete && state.Fingerprint == fingerprint)
                     {
                         _isReady = true;
+                        _skippedBooks = new Dictionary<long, string>(state.Skipped);
                         WarmBookPositionsInBackground();
+                        // books a build skipped: the per-book update tries them again at each start
+                        if (!string.IsNullOrEmpty(state.Pending) && state.Skipped.Count > 0)
+                            StartBackground("writing books the build skipped", (e, ct) => WriteSkippedBooks(e, ct));
                         return;
                     }
                     reason = state == null ? "no index yet"
@@ -181,6 +188,7 @@ namespace SeforimSearch.Demo.Host
             _pendingBuildReason = null;
             _isIndexing = true;
             _buildFailed = false;
+            if (!_isReady) _skippedBooks = new Dictionary<long, string>();
             _pct = 0; _processed = 0; _total = 0;
             _isMerging = false; _mergePassesDone = 0; _mergePassesExpected = 0;
             var cts = _buildCts = new CancellationTokenSource();
@@ -229,6 +237,13 @@ namespace SeforimSearch.Demo.Host
                     else if (stage.StartsWith("merge", StringComparison.Ordinal)) _mergePassesDone = 1;
                     else if (stage.StartsWith("FM", StringComparison.Ordinal)) _mergePassesDone = 2;
                     NotifyProgress();
+                },
+                onBookSkipped: (book, error) =>
+                {
+                    // one unreadable book is skipped, not the build (its positions stay free)
+                    _log(FtsIndexLogLevel.Warning, "FTS build skipped book " + book + ": " + error, null);
+                    _skippedBooks = new Dictionary<long, string>(_skippedBooks) { [book] = error };
+                    NotifyProgress();
                 });
             if (!engine.Index.IsBuilt) throw new InvalidOperationException("the build ended without a complete index");
             engine.InvalidateBookPositions();
@@ -236,6 +251,28 @@ namespace SeforimSearch.Demo.Host
             _isReady = true;
             _log(FtsIndexLogLevel.Information, "FTS build complete, " + _indexPath, null);
             WarmBookPositionsInBackground();
+            if (_skippedBooks.Count > 0) WriteSkippedBooks(engine, ct);
+        }
+
+        /// <summary>The per-book update over the books a build skipped (they are its pending
+        /// books): writes them into their reserved positions and drops them from the skipped list.
+        /// A book that still cannot be read stays skipped (logged); the next start tries again.</summary>
+        private void WriteSkippedBooks(SeforimDbFtsEngine engine, CancellationToken ct)
+        {
+            try
+            {
+                var report = engine.Index.UpdateChangedBooks(ct, line => _log(FtsIndexLogLevel.Information, "FTS update: " + line, null));
+                engine.InvalidateBookPositions();
+                _log(FtsIndexLogLevel.Information, "FTS skipped books: " + report, null);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { _log(FtsIndexLogLevel.Warning, "FTS: the skipped books could not be written yet", ex); }
+            finally
+            {
+                try { _skippedBooks = new Dictionary<long, string>(engine.Index.ReadBuildState()?.Skipped ?? new SortedDictionary<long, string>()); }
+                catch (Exception ex) { _log(FtsIndexLogLevel.Debug, "FTS: build state not read", ex); }
+                NotifyProgress();
+            }
         }
 
         /// <summary>
@@ -610,6 +647,7 @@ namespace SeforimSearch.Demo.Host
         private FtsIndexStatus Snapshot() => new FtsIndexStatus
         {
             BuildReason = _lastBuildReason,
+            SkippedBooks = _skippedBooks,
             IsReady = _isReady,
             IsIndexing = _isIndexing,
             Percentage = Math.Round(_pct, 1),

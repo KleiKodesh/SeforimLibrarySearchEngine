@@ -84,8 +84,9 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
         public IEnumerable<(long Id, string Text)> ReadDocumentsInResultOrder(long skip, CancellationToken ct = default) =>
             Guard(C.ReadDocumentsInResultOrder(skip, ct));
         public IEnumerable<(long Id, string Text, long BookId)> ReadDocumentsWithBookInResultOrder(long skip,
-                                                                                               CancellationToken ct = default) =>
-            Guard(C.ReadDocumentsWithBookInResultOrder(skip, ct));
+                                                                                               CancellationToken ct = default,
+                                                                                               Action<long, long, Exception>? onBookError = null) =>
+            Guard(C.ReadDocumentsWithBookInResultOrder(skip, ct, onBookError));
         public IEnumerable<(long Id, string Text)> ReadDocumentsAfter(long afterId, int limit = 0, CancellationToken ct = default) =>
             Guard(C.ReadDocumentsAfter(afterId, limit, ct));
         public IEnumerable<(long Id, string Text, string Title)> FetchDocuments(IEnumerable<long> ids) =>
@@ -265,9 +266,14 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
         /// <summary><see cref="ReadDocumentsInResultOrder"/> plus each line's book id, which the
         /// engine index keeps for filtered search by book (the only placement it stores; the
         /// loop already reads book by book, so this costs no extra query). Not in Core: FtsLib
-        /// stored no book id.</summary>
+        /// stored no book id.
+        /// <paramref name="onBookError"/> (null = a read error ends the scan, as before): a book whose
+        /// lines cannot be read or decoded is reported as (book id, lines of it not yielded, error)
+        /// and the scan goes on with the next book. Errors outside a book's own read (the catalog
+        /// pass, cancellation) still end the scan.</summary>
         public IEnumerable<(long Id, string Text, long BookId)> ReadDocumentsWithBookInResultOrder(long skip,
-                                                                                               CancellationToken ct = default)
+                                                                                               CancellationToken ct = default,
+                                                                                               Action<long, long, Exception>? onBookError = null)
         {
             // The guard, once per build: an id the notes encoding cannot hold fails the build
             // here, naming it, instead of colliding silently.
@@ -296,32 +302,48 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
                 {
                     long lines = lineCounts[bookId];
                     if (skip >= lines) { skip -= lines; continue; }
-                    if (SeforimDbNoteIds.TryDecodeBook(bookId, out long sourceBookId))
-                    {
-                        // A notes book: the source book's notes in source order, the body alone
-                        // (the engine gives a note its anchor line's section, from the id).
-                        pNotesBook.Value = sourceBookId;
-                        pNotesSkip.Value = skip;
-                        skip = 0;
-                        using var noteReader = notes.ExecuteReader();
-                        while (noteReader.Read())
-                        {
-                            ct.ThrowIfCancellationRequested();
-                            long id = SeforimDbNoteIds.EncodeLine(noteReader.GetInt64(0), noteReader.GetInt64(1));
-                            yield return (id, DecodeNoteForSearch(noteReader.IsDBNull(2) ? null : noteReader.GetValue(2), id), bookId);
-                        }
-                        continue;
-                    }
-                    pBook.Value = bookId;
-                    pSkip.Value = skip;
+                    // lines of this book not yielded yet (a resume starts mid-book)
+                    long left = lines - skip;
+                    bool isNotes = SeforimDbNoteIds.TryDecodeBook(bookId, out long sourceBookId);
+                    // A notes book: the source book's notes in source order, the body alone
+                    // (the engine gives a note its anchor line's section, from the id).
+                    var cmd = isNotes ? notes : command;
+                    (isNotes ? pNotesBook : pBook).Value = isNotes ? sourceBookId : bookId;
+                    (isNotes ? pNotesSkip : pSkip).Value = skip;
                     skip = 0;
-                    using var reader = command.ExecuteReader();
-                    while (reader.Read())
+                    SqliteDataReader? reader = null;
+                    try
                     {
-                        ct.ThrowIfCancellationRequested();
-                        long lineId = reader.GetInt64(0);
-                        yield return (lineId, DecodeForSearch(reader, 1, lineId), bookId);
+                        while (true)
+                        {
+                            (long Id, string Text, long BookId) row;
+                            try
+                            {
+                                reader ??= cmd.ExecuteReader();
+                                if (!reader.Read()) break;
+                                ct.ThrowIfCancellationRequested();
+                                if (isNotes)
+                                {
+                                    long id = SeforimDbNoteIds.EncodeLine(reader.GetInt64(0), reader.GetInt64(1));
+                                    row = (id, DecodeNoteForSearch(reader.IsDBNull(2) ? null : reader.GetValue(2), id), bookId);
+                                }
+                                else
+                                {
+                                    long lineId = reader.GetInt64(0);
+                                    row = (lineId, DecodeForSearch(reader, 1, lineId), bookId);
+                                }
+                            }
+                            catch (Exception e) when (onBookError != null && !(e is OperationCanceledException))
+                            {
+                                // this book only: report it and go on with the next one
+                                onBookError!(bookId, Math.Max(0, left), e);
+                                break;
+                            }
+                            left--;
+                            yield return row;
+                        }
                     }
+                    finally { reader?.Dispose(); }
                 }
             }
             finally

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using SeforimSearch.Demo.SeforimDbFullTextSearch;
 using SeforimSearch.Engine;
@@ -400,18 +401,60 @@ namespace SeforimSearch.Demo.Host
             public string? Books;
             /// <summary>"bookId,bookId,..." of a per-book update in progress (null or "" = none).</summary>
             public string? Pending;
+            /// <summary>Books the build skipped because their lines could not be read (book id
+            /// as fed, a notes book's virtual id included -> error text). Their catalog positions
+            /// stay free; a complete build lists their source books in <see cref="Pending"/>, so the
+            /// per-book update writes them, and drops each one it wrote from here.</summary>
+            public SortedDictionary<long, string> Skipped = new SortedDictionary<long, string>();
 
-            // v2 puts the new fields before the fingerprint, which may itself hold '|'
-            public string Serialize() => Books == null && string.IsNullOrEmpty(Pending)
+            // v2 puts the new fields before the fingerprint, which may itself hold '|'; v3 adds
+            // the skipped books (written only when there are some)
+            public string Serialize() => Skipped.Count > 0
+                ? string.Join("|", "v3", LastLineId.ToString(CultureInfo.InvariantCulture), LinesDone.ToString(CultureInfo.InvariantCulture),
+                    TotalLines.ToString(CultureInfo.InvariantCulture), Complete ? "1" : "0", Books ?? "-", Pending ?? "",
+                    FormatSkipped(Skipped), Fingerprint)
+                : Books == null && string.IsNullOrEmpty(Pending)
                 ? string.Join("|", "v1", LastLineId.ToString(CultureInfo.InvariantCulture), LinesDone.ToString(CultureInfo.InvariantCulture),
                     TotalLines.ToString(CultureInfo.InvariantCulture), Complete ? "1" : "0", Fingerprint)
                 : string.Join("|", "v2", LastLineId.ToString(CultureInfo.InvariantCulture), LinesDone.ToString(CultureInfo.InvariantCulture),
                     TotalLines.ToString(CultureInfo.InvariantCulture), Complete ? "1" : "0", Books ?? "-", Pending ?? "", Fingerprint);
 
+            // "bookId:escapedError;..." (the error text percent-escaped: it may hold ';', ':' or '|')
+            private static string FormatSkipped(SortedDictionary<long, string> skipped) =>
+                string.Join(";", skipped.Select(kv => kv.Key.ToString(CultureInfo.InvariantCulture) + ":" + Uri.EscapeDataString(kv.Value)));
+
+            private static SortedDictionary<long, string> ParseSkipped(string text)
+            {
+                var d = new SortedDictionary<long, string>();
+                foreach (string item in text.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    int c = item.IndexOf(':');
+                    if (c <= 0) continue;
+                    d[long.Parse(item.Substring(0, c), CultureInfo.InvariantCulture)] = Uri.UnescapeDataString(item.Substring(c + 1));
+                }
+                return d;
+            }
+
             public static BuildState? Parse(string? payload)
             {
                 if (string.IsNullOrEmpty(payload)) return null;
-                if (payload!.StartsWith("v2|", StringComparison.Ordinal))
+                if (payload!.StartsWith("v3|", StringComparison.Ordinal))
+                {
+                    var p3 = payload.Split(new[] { '|' }, 9);
+                    if (p3.Length != 9) return null;
+                    return new BuildState
+                    {
+                        LastLineId = long.Parse(p3[1], CultureInfo.InvariantCulture),
+                        LinesDone = long.Parse(p3[2], CultureInfo.InvariantCulture),
+                        TotalLines = long.Parse(p3[3], CultureInfo.InvariantCulture),
+                        Complete = p3[4] == "1",
+                        Books = p3[5] == "-" ? null : p3[5],
+                        Pending = p3[6],
+                        Skipped = ParseSkipped(p3[7]),
+                        Fingerprint = p3[8],
+                    };
+                }
+                if (payload.StartsWith("v2|", StringComparison.Ordinal))
                 {
                     var p2 = payload.Split(new[] { '|' }, 8);
                     if (p2.Length != 8) return null;
@@ -471,9 +514,11 @@ namespace SeforimSearch.Demo.Host
         public void BuildLines(Action<long, long>? onProgress = null, CancellationToken ct = default,
                                IndexOptions? indexOptions = null, int linesPerCommit = DefaultLinesPerCommit,
                                long heapBytes = 0, long maxLines = 0, Action<string, TimeSpan>? onStage = null,
-                               Action<string, StageMemory>? onStageMemory = null)
+                               Action<string, StageMemory>? onStageMemory = null,
+                               Action<long, string>? onBookSkipped = null)
         {
             _onStage = onStage;
+            _onBookSkipped = onBookSkipped;
             _onStageMemory = onStageMemory;
             using var sampler = onStageMemory != null ? new StageMemorySampler() : null;
             _sampler = sampler;
@@ -531,6 +576,8 @@ namespace SeforimSearch.Demo.Host
         /// <summary>Build stage memory reporter (issue #20); null = not sampled.</summary>
         private Action<string, StageMemory>? _onStageMemory;
         private StageMemorySampler? _sampler;
+        /// <summary>A book the build skipped (book id as fed, error text); null = silent.</summary>
+        private Action<long, string>? _onBookSkipped;
 
         /// <summary>Read-queue line cap of a build (issue #20): lines read from seforim.db
         /// waiting for the indexing thread.</summary>
@@ -568,7 +615,9 @@ namespace SeforimSearch.Demo.Host
             // Issue #20: a reader thread reads seforim.db into a queue bounded by lines AND bytes,
             // this thread feeds the writer from it (DB read + decode overlap tokenizing). The
             // queue's peaks and both sides' waits go into the build report.
-            var queue = new BoundedLineQueue<(long Id, string Text, long BookId)>(ReadQueueMaxLines, ReadQueueMaxBytes);
+            // A book whose lines cannot be read goes through the queue as one SkippedBookMarker
+            // item (Text = the error, Skip = its lines not read): the build skips that book only.
+            var queue = new BoundedLineQueue<(long Id, string Text, long BookId, long Skip)>(ReadQueueMaxLines, ReadQueueMaxBytes);
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var reader = new Thread(() =>
             {
@@ -576,8 +625,14 @@ namespace SeforimSearch.Demo.Host
                 {
                     using var readerBackground = legacy ? BackgroundPriority.Enter() : null;
                     using var corpus = _openCorpus();
-                    foreach (var d in corpus.ReadDocumentsWithBookInResultOrder(skip, stop.Token))
-                        if (!queue.Add(d, 2L * (d.Text?.Length ?? 0) + 64)) break;
+                    bool open = true;
+                    void OnBookError(long book, long left, Exception e) =>
+                        open = open && queue.Add((SkippedBookMarker, Truncate(e.GetType().Name + ": " + e.Message, 2000), book, left), 4096);
+                    static string Truncate(string t, int n) => t.Length <= n ? t : t.Substring(0, n);
+                    foreach (var d in corpus.ReadDocumentsWithBookInResultOrder(skip, stop.Token, OnBookError))
+                    {
+                        if (!open || !queue.Add((d.Id, d.Text, d.BookId, 0L), 2L * (d.Text?.Length ?? 0) + 64)) break;
+                    }
                     queue.Complete();
                 }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { queue.Complete(); }
@@ -597,7 +652,10 @@ namespace SeforimSearch.Demo.Host
             }
         }
 
-        private void FeedFromQueue(BoundedLineQueue<(long Id, string Text, long BookId)> queue,
+        /// <summary>The read queue's id of a skipped-book item (no line id is negative).</summary>
+        private const long SkippedBookMarker = long.MinValue;
+
+        private void FeedFromQueue(BoundedLineQueue<(long Id, string Text, long BookId, long Skip)> queue,
                                    SeforimIndexWriter writer, BuildState state, bool resume,
                                    Action<long, long>? onProgress, CancellationToken ct, int linesPerCommit,
                                    long maxLines, System.Diagnostics.Stopwatch stage)
@@ -607,7 +665,21 @@ namespace SeforimSearch.Demo.Host
             while (queue.TryTake(out var doc))
             {
                 ct.ThrowIfCancellationRequested();
-                var (id, text, bookId) = doc;
+                var (id, text, bookId, skipLines) = doc;
+                if (id == SkippedBookMarker)
+                {
+                    // One book could not be read: skip it, not the build. Its lines written so far
+                    // go (committed or not), its catalog positions stay free so the order holds,
+                    // and it is recorded; the per-book update writes it later (Pending at the end).
+                    // On a resume the first line read is the last committed one, already counted.
+                    if (verifyFirst) { verifyFirst = false; sawFirst = true; skipLines = Math.Max(0, skipLines - 1); }
+                    writer.DeleteBook(bookId);
+                    state.LinesDone += skipLines;
+                    state.Skipped[bookId] = text;
+                    _onBookSkipped?.Invoke(bookId, text);
+                    onProgress?.Invoke(state.LinesDone, state.TotalLines);
+                    continue;
+                }
                 if (verifyFirst)
                 {
                     verifyFirst = false;
@@ -635,6 +707,16 @@ namespace SeforimSearch.Demo.Host
                 throw new IndexNoLongerMatchesCorpusException($"the corpus has fewer than {state.LinesDone} lines");
 
             state.Complete = !capped;
+            if (state.Complete && state.Skipped.Count > 0)
+            {
+                // the per-book update writes the skipped books (a notes book through its source book)
+                state.Pending = string.Join(",", state.Skipped.Keys
+                    .Select(b => global::SeforimSearch.Demo.SeforimDb.SeforimDbNoteIds.TryDecodeBook(b, out long src) ? src : b)
+                    .Distinct().Select(b => b.ToString(CultureInfo.InvariantCulture)));
+                // and needs the per-book record to run: every book's current stamp (a skipped one
+                // with its real line counts, so writing it later keeps the positions)
+                state.Books ??= CurrentBooksRecord();
+            }
             writer.Commit(state.Serialize());
             onProgress?.Invoke(state.LinesDone, state.TotalLines);
             Stage("indexing (read DB + tokenize + write segments + commits)", stage);

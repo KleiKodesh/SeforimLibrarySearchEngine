@@ -295,6 +295,12 @@ namespace SeforimSearch.Demo.Host
         /// <summary>Why the index last started building, and when; null if it never has in
         /// this process.</summary>
         public SeforimSearch.Demo.Common.IndexBuildReason? BuildReason { get; set; }
+        /// <summary>Books the build skipped because their lines could not be read (book id as
+        /// fed, a notes book's virtual id included -> error text); the index is ready without
+        /// them and the per-book update writes them later (then they leave this list). Empty =
+        /// none. Not a failure: <see cref="Failed"/> stays for a build that could not run.</summary>
+        public System.Collections.Generic.IReadOnlyDictionary<long, string> SkippedBooks { get; set; }
+            = new System.Collections.Generic.Dictionary<long, string>();
     }
 
     /// <summary>Core's FtsLinesSearchResult: substring candidates inside line ranges (the book

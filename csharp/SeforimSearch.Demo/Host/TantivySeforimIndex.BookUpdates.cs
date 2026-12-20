@@ -174,6 +174,7 @@ namespace SeforimSearch.Demo.Host
                     {
                         state.Books = FormatBooks(recorded, report.Repack ? orderStamp : recordedOrder);
                         state.Pending = string.Join(",", remaining.Select(b => b.ToString(CultureInfo.InvariantCulture)));
+                        ClearWrittenSkipped(state, remaining);
                         if (remaining.Count == 0)
                         {
                             state.Pending = null;
@@ -192,6 +193,41 @@ namespace SeforimSearch.Demo.Host
             report.MergeStarted = Engine().StartBackgroundMerge(repackOrder);
             report.Elapsed = sw.Elapsed;
             return report;
+        }
+
+        /// <summary>The per-book record of the DB as it is now (every book's hash and line counts,
+        /// order stamp), for a build that skipped books (<see cref="BuildState.Skipped"/>): the
+        /// per-book update needs it to write them. Null when the DB has no <c>book.contentHash</c>
+        /// or the record cannot be read (the update then is not applicable, as without a record).</summary>
+        private string? CurrentBooksRecord()
+        {
+            try
+            {
+                using var corpus = _openCorpus();
+                var hashes = corpus.BookContentHashes();
+                if (hashes == null) return null;
+                var ranges = corpus.BookPositionRanges();
+                var current = new Dictionary<long, BookStamp>(hashes.Count);
+                foreach (var kv in hashes)
+                {
+                    long lines = ranges.TryGetValue(kv.Key, out var r) ? r.Count : 0;
+                    long notes = ranges.TryGetValue(SeforimDbNoteIds.EncodeBook(kv.Key), out var n) ? n.Count : 0;
+                    current[kv.Key] = new BookStamp(kv.Value, lines, notes);
+                }
+                return FormatBooks(current, OrderStamp(corpus.CatalogBookOrder()));
+            }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>Drops from <see cref="BuildState.Skipped"/> every book no longer pending
+        /// (written by the update; a notes book goes with its source book).</summary>
+        private static void ClearWrittenSkipped(BuildState state, ICollection<long> stillPending)
+        {
+            foreach (long b in state.Skipped.Keys.ToList())
+            {
+                long src = SeforimDbNoteIds.TryDecodeBook(b, out long s) ? s : b;
+                if (!stillPending.Contains(src)) state.Skipped.Remove(b);
+            }
         }
 
         /// <summary>The background merge of the engine index (issue #29): see

@@ -1055,6 +1055,14 @@ way: every query, collector and statistic sees one index with more segments.
   Dart `otzaria_demo/test/book_updates_test.dart` (both: changed / grown / removed books,
   a crash between two books' commits, positions and resume after the merge). Not measured
   on the full DB yet.
+  **A book that cannot be read skips, not fails, the build** (C# demo host and Dart): its lines
+  written so far are deleted, its catalog positions stay free (order holds), and it is recorded
+  with its error (C# `BuildState.Skipped`, payload `v3`; Dart `skipped`); the build goes on.
+  The complete build lists the skipped books as `Pending` (+ the per-book record), so the
+  per-book update writes them into their reserved positions and drops them from the list.
+  The C# coordinator shows them in `FtsIndexStatus.SkippedBooks`, logs each one, tries them
+  right after the build and again at each start. A failure that is not one book's (the DB
+  itself, the catalog pass, a book's line count) still fails the build as before.
 - **Re-sort into a new catalog order** (optional; a build never needs it): when books
   move in the catalog tree, `LineWriter::resort_and_close(book_order, cancel, progress)`
   (C ABI `se_writer_resort_and_close` with `se_resort_progress_new` / `_get` / `_free`;

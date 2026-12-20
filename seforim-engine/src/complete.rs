@@ -125,6 +125,9 @@ pub enum CompletionStep {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Phrase {
     words: Vec<String>,
+    /// Each word's other spellings when it is a divine name (see [`name_forms`]);
+    /// empty for other words. Follows `words`.
+    forms: Vec<Vec<String>>,
     /// The half-typed word; empty after a space.
     prefix: String,
 }
@@ -141,6 +144,81 @@ fn quote_free(word: &str) -> String {
 /// quotes the user left out.
 fn is_word(typed: &str, found: &str) -> bool {
     typed == found || letters(found).eq(typed.chars())
+}
+
+/// The other spellings of a divine name, for autocomplete: the search's own
+/// table ([`hebrew_fts::divine_names::divine_name_alternatives`]), and the forms
+/// a writer uses that the search leaves out: with or without the vav in the
+/// Elohim forms, and the he or dalet with a geresh for the Tetragrammaton. After
+/// up to two prefix letters, unmarked words only for the extras. Written as
+/// code points (the names are not written out in source).
+fn name_forms(word: &str) -> Vec<String> {
+    const PREFIXES: &str = "\u{05D5}\u{05D1}\u{05DB}\u{05DC}\u{05DE}\u{05E9}\u{05D4}";
+    const TETRAGRAMMATON: [&str; 8] = [
+        "\u{05D9}\u{05D4}\u{05D5}\u{05D4}",
+        "\u{05D9}\u{05E7}\u{05D5}\u{05E7}",
+        "\u{05D9}\u{05D3}\u{05D5}\u{05D3}",
+        "\u{05D9}\u{05D9}",
+        "\u{05D4}'",
+        "\u{05D4}\u{05F3}",
+        "\u{05D3}'",
+        "\u{05D3}\u{05F3}",
+    ];
+    let mut out = hebrew_fts::divine_names::divine_name_alternatives(word);
+    if word.chars().any(hebrew_fts::chars::is_term_mark) {
+        return out;
+    }
+    let mut add = |form: String, out: &mut Vec<String>| {
+        if form != word && !out.contains(&form) {
+            out.push(form);
+        }
+    };
+    let chars: Vec<char> = word.chars().collect();
+    for cut in 0..=2.min(chars.len()) {
+        if chars[..cut].iter().any(|c| !PREFIXES.contains(*c)) {
+            break;
+        }
+        let prefix: String = chars[..cut].iter().collect();
+        let core: String = chars[cut..].iter().collect();
+        // the Tetragrammaton, the short forms among its spellings
+        if TETRAGRAMMATON.contains(&core.as_str()) {
+            // he + the yod-yod form is another word (as the search's table)
+            for form in TETRAGRAMMATON.iter().filter(|&&f| f != core && !(prefix.ends_with('\u{05D4}') && f == TETRAGRAMMATON[3])) {
+                add(format!("{prefix}{form}"), &mut out);
+            }
+        }
+        // Elohim with or without the vav after alef-lamed, before he or qof + yod
+        let c: Vec<char> = core.chars().collect();
+        let elohim = |i: usize| c.len() > i + 1 && (c[i] == '\u{05D4}' || c[i] == '\u{05E7}') && c[i + 1] == '\u{05D9}';
+        if c.len() > 2 && c[0] == '\u{05D0}' && c[1] == '\u{05DC}' {
+            let other = if c[2] == '\u{05D5}' && elohim(3) {
+                Some(format!("{prefix}{}{}", &core[..4], &core[6..]))
+            } else if elohim(2) {
+                Some(format!("{prefix}{}\u{05D5}{}", &core[..4], &core[4..]))
+            } else {
+                None
+            };
+            if let Some(other) = other {
+                for form in hebrew_fts::divine_names::divine_name_alternatives(&other) {
+                    add(form, &mut out);
+                }
+                add(other, &mut out);
+            }
+        }
+    }
+    out
+}
+
+impl Phrase {
+    fn new(words: Vec<String>, prefix: String) -> Phrase {
+        let forms = words.iter().map(|w| name_forms(w)).collect();
+        Phrase { words, forms, prefix }
+    }
+
+    /// The phrase's word `i` against a word of a text, its other spellings too.
+    fn holds(&self, i: usize, found: &str) -> bool {
+        is_word(&self.words[i], found) || self.forms[i].iter().any(|f| is_word(f, found))
+    }
 }
 
 fn starts(typed: &str, found: &str) -> bool {
@@ -326,7 +404,7 @@ impl LineWords {
         let n = phrase.words.len();
         (0..self.at.len())
             .filter(|&p| {
-                phrase.words.iter().enumerate().all(|(i, w)| self.any(p + i, |found| is_word(w, found)))
+                (0..n).all(|i| self.any(p + i, |found| phrase.holds(i, found)))
                     && (phrase.prefix.is_empty() || self.any(p + n, |found| starts(&phrase.prefix, found)))
             })
             .map(|p| p + n)
@@ -399,7 +477,7 @@ impl CompletionSession {
         let ranks = self.options.ranks.len();
         self.anchors.retain(|&at, _| at >= newest && at < anchor_end);
         for at in newest..anchor_end {
-            let phrase = Phrase { words: words[at..].to_vec(), prefix: prefix.clone() };
+            let phrase = Phrase::new(words[at..].to_vec(), prefix.clone());
             let steps = self.anchors.entry(at).or_default();
             while steps.back().is_some_and(|s| !s.phrase.narrows_to(&phrase)) {
                 steps.pop_back();
@@ -609,12 +687,13 @@ impl CompletionSession {
         let marked = index.options.keep_marks;
         let mut found: Vec<(u64, Arc<Vec<TermInfo>>)> = Vec::with_capacity(phrase.words.len() + 1);
         let half = (!phrase.prefix.is_empty()).then_some((&phrase.prefix, true));
-        for (word, half) in phrase.words.iter().map(|w| (w, false)).chain(half) {
+        let forms = phrase.forms.iter().map(|f| f.as_slice()).chain(half.map(|_| &[][..]));
+        for ((word, half), forms) in phrase.words.iter().map(|w| (w, false)).chain(half).zip(forms) {
             let key = (ord, word.clone(), half);
             let terms = match self.terms.get(&key) {
                 Some(terms) => terms.clone(),
                 None => {
-                    let terms = if half { prefix_terms(&inverted, word, marked)? } else { word_terms(&inverted, word, marked)? };
+                    let terms = if half { prefix_terms(&inverted, word, marked)? } else { word_terms(&inverted, word, forms, marked)? };
                     let terms = terms.map(Arc::new);
                     self.terms.insert(key, terms.clone());
                     terms
@@ -698,9 +777,10 @@ impl CompletionSession {
 
 /// A finished word's terms, as the search reads a typed word: its own quotes
 /// count, left-out ones do not.
-fn word_terms(inverted: &InvertedIndexReader, word: &str, marked: bool) -> Result<Option<Vec<TermInfo>>> {
+fn word_terms(inverted: &InvertedIndexReader, word: &str, forms: &[String], marked: bool) -> Result<Option<Vec<TermInfo>>> {
     let quoted = word.chars().any(hebrew_fts::chars::is_term_quote);
-    let exact = hebrew_fts::quote_free::QuoteFree::new(hebrew_fts::SetAutomaton::from_strings([word]), !quoted);
+    let all = std::iter::once(word).chain(forms.iter().map(|f| f.as_str()));
+    let exact = hebrew_fts::quote_free::QuoteFree::new(hebrew_fts::SetAutomaton::from_strings(all), !quoted);
     terms_of(inverted, &exact, marked, usize::MAX)
 }
 
@@ -1023,6 +1103,22 @@ mod tests {
             let lib = lib(&[(1, texts[0]), (1, texts[1])], 1);
             assert_eq!(run(&lib, &mut lib.index.completion(CompletionOptions::default()), "aa bb "), CompletionStep::Open);
         }
+    }
+
+    #[test]
+    fn a_divine_name_matches_in_any_spelling() {
+        // the names as code points (never written out): the full forms in the text,
+        // the placeholder forms typed
+        let full = "\u{05D9}\u{05D4}\u{05D5}\u{05D4}";
+        let he_geresh = "\u{05D4}'";
+        let elohim = "\u{05D0}\u{05DC}\u{05D4}\u{05D9}\u{05DD}";
+        let elokim_vav = "\u{05D0}\u{05DC}\u{05D5}\u{05E7}\u{05D9}\u{05DD}";
+        let lib = lib(&[(1, &format!("aa {full} bb cc dd")), (2, &format!("ee {elohim} ff gg hh"))], 1);
+        let words = |text: &str| words(&run(&lib, &mut lib.index.completion(CompletionOptions::default()), text));
+        assert_eq!(words(&format!("aa {he_geresh} ")).as_deref(), Some("bb cc dd"));
+        assert_eq!(words(&format!("ee {elokim_vav} ")).as_deref(), Some("ff gg hh"));
+        // a prefix letter stays: vav + he-geresh finds vav + the full form
+        assert!(name_forms(&format!("\u{05D5}{he_geresh}")).contains(&format!("\u{05D5}{full}")));
     }
 
     #[test]

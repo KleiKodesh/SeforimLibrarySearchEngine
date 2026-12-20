@@ -566,7 +566,11 @@ impl CompletionSession {
     pub fn next(&mut self, index: &LineIndex, cancel: Option<&CancelToken>) -> Result<CompletionStep> {
         let anchors: Vec<usize> = self.anchors.keys().copied().collect();
         let mut work = 0u64;
-        for at in anchors {
+        // a phrase too common in some rank cannot decide; a shorter one may, in a rank
+        // before it ("כתב רש"י אמר רבי יצחק...": the whole text is too common in the
+        // library, its quote alone is in the first rank)
+        let mut too_many = false;
+        'anchors: for at in anchors {
             for rank in 0..self.scopes.len() {
                 CancelToken::check(cancel)?;
                 let step = self.anchors[&at].back().expect("an anchor has a step");
@@ -583,7 +587,10 @@ impl CompletionSession {
                     }
                 }
                 let lines = match &state {
-                    RankState::Killed { .. } => return Ok(CompletionStep::TooMany),
+                    RankState::Killed { .. } => {
+                        too_many = true;
+                        continue 'anchors;
+                    }
                     RankState::Lines(lines) | RankState::Holding(lines) => lines,
                 };
                 let missing: Vec<u64> =
@@ -608,7 +615,7 @@ impl CompletionSession {
                 }
             }
         }
-        Ok(CompletionStep::None)
+        Ok(if too_many { CompletionStep::TooMany } else { CompletionStep::None })
     }
 
     fn store(&mut self, at: usize, rank: usize, state: RankState, current: bool) {
@@ -1076,6 +1083,17 @@ mod tests {
         }
         assert_eq!(run(&lib, &mut s, &text), CompletionStep::Open);
         assert_eq!(run(&lib, &mut lib.index.completion(CompletionOptions::default()), &text), CompletionStep::Open);
+    }
+
+    #[test]
+    fn a_phrase_too_common_lets_a_shorter_one_decide() {
+        // book 1: the quote; book 2: many lines with the leading words scattered
+        let mut lines: Vec<(u64, String)> = vec![(1, "aa bb cc dd".to_string())];
+        lines.extend((0..30).map(|i| (2, format!("bb qq x{i} aa"))));
+        let lines: Vec<(u64, &str)> = lines.iter().map(|(b, t)| (*b, t.as_str())).collect();
+        let lib = lib(&lines, 1);
+        let mut s = lib.index.completion(CompletionOptions { line_limit: 20, ranks: ranks(&[&[1], &[2]]), ..Default::default() });
+        assert_eq!(words(&run(&lib, &mut s, "qq aa bb ")).as_deref(), Some("cc dd"));
     }
 
     #[test]

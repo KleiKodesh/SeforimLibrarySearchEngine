@@ -222,7 +222,7 @@ grouping, sorting by word distance for display, highlighting; downloads, setting
 `lineRegex` / `lineMatchBatch` / `lineScanBatch` / `lineHits`). Book view keeps it
 (`otzaria-compat/src/text/api.rs` `UserRegexMatcher`); `se_user_regex_kind` said `"line"` (removed
 in ABI 48: the app decides the kind). Otzaria's library path was wrong (totals counted unverified candidates, the full
-scan returned 0); KitveiHakodesh and C# never used it. README "User regex" says where.
+scan returned 0); KitveiHakodesh and C# never used it. docs/hebrew-fts.md "User regex" says where.
 
 
 ## Appendix E: multi-word regex
@@ -241,7 +241,7 @@ ordered proximity with gaps 0 itself; the book-view `UserRegexMatcher` and `user
 **Done (2026-12-07).** `wildcard.rs` has no anchor / `?` / `*` limit (`?` is an optional token
 in the automaton, no variant expansion); `WildcardRejected::NoLetters` only for a pattern with
 no required letter; FM serves a one-letter core and equals the walk (`fm_sidecar_equals_the_walk`
-covers one-letter cores at the cap's cut); README "Differences from FtsLib" names the break.
+covers one-letter cores at the cap's cut); docs/differences-from-ftslib-otzaria.md names the break.
 
 - Drop: at least 2 letters; `*` limits 3 / 4 / 7; at most 4 `?`. The walk cap is the only
   limit.

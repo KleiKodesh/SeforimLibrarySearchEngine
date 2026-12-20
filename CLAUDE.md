@@ -248,6 +248,9 @@ in one or two lines. Remove entries that turn out to be wrong.
 - **Keep README.md current automatically**: every commit that adds, changes or
   removes a feature, option, layout item, known difference or open item updates
   README.md in the SAME commit. Never leave it for later; don't wait to be asked.
+  **It must read like a README** (user, 2026-12-20): what the project is, how to build / use it,
+  the API at a glance, links to deeper docs. Up to date, NOT a record of every detail or history:
+  details live in code comments and docs/ files, history in git.
 - **One SQLite per host app** (user, 2026-11-16): the C# engine package holds no SQLite / zstd;
   each host feeds it from its own DB code (KitveiHakodesh through its own `FtsLib.Tantivy`
   drop-in; the demo through `SeforimSearch.SeforimDb`). The FtsLib-shaped facade project
@@ -256,7 +259,7 @@ in one or two lines. Remove entries that turn out to be wrong.
 - **C ABI version (issue #17):** every C ABI change (function added / removed / renamed,
   signature, struct layout, JSON shape, enum / flag value) bumps engine-ffi `SE_ABI_VERSION`,
   Dart `seforimAbiVersion` and C# `NativeAbi.Expected` together, in the same commit;
-  `tools/release/check_sync.py` fails CI otherwise. Releases: README "Packaging and releases";
+  `tools/release/check_sync.py` fails CI otherwise. Releases: `docs/packaging.md`;
   only the user pushes a version tag.
 - **Multi-platform**: any native OS through one C ABI; web goes through a server.
   The index is shipped prebuilt AND must be buildable/updatable on the user's machine.

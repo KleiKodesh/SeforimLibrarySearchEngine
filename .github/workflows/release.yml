@@ -2,7 +2,7 @@
 # target in tools/release/targets.py, attach them (+ SHA256SUMS, the pinned
 # Dart hashes file and the NuGet package) to the GitHub release, and open a
 # pull request that pins the hashes in the Dart package.
-# Cutting a release: see README "Releasing". Nothing here runs without a tag push.
+# Cutting a release: see docs/packaging.md "Releasing". Nothing here runs without a tag push.
 name: release
 
 on:

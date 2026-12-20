@@ -225,8 +225,12 @@ position resolves to the same token), then expands the context, marks the
 occurrences and computes the UTF-16 offsets as a located window does. The
 result equals the located snippet (tests
 `word_windows_finished_equal_located_snippets`, Dart `word_windows_test`).
-With the option on, every hit's positions are read during the search (also
-for queries that otherwise need none: one word, a plain AND). A cross-line
+When a position rule can reject hits (distance, order, a negative:
+`count_needs_text`), every hit's positions are read during the search and its
+window kept. When none can (one word, a plain AND, wildcard / fuzzy words), no
+positions are read per hit: a row's window is decided by the same decision when
+the host asks for it (`se_search_copy_windows`), and cached (test
+`lazy_word_windows_equal_the_decided_ones`). A cross-line
 pair has no descriptor (`WordWindow::NONE`, most pairs are decided from the
 per-line bitmaps): finishing locates it from its two lines. A text that
 disagrees with the positions (the line changed after indexing) finishes as

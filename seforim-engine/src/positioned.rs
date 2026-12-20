@@ -605,12 +605,12 @@ mod tests {
             for json in requests().into_iter().chain(crossing) {
                 let plain: SearchRequest = serde_json::from_str(&json).unwrap();
                 let Ok(r0) = index.search(&plain) else { continue };
-                assert!(r0.word_windows(0, usize::MAX).is_empty(), "kept without being asked");
+                assert!(r0.word_windows(0, usize::MAX).unwrap().is_empty(), "kept without being asked");
                 let asked = format!("{},\"word_windows\":true}}", &json[..json.len() - 1]);
                 let request: SearchRequest = serde_json::from_str(&asked).unwrap();
                 let mut r = index.search(&request).unwrap();
                 assert_eq!(r.hits, r0.hits, "{}", json.escape_unicode());
-                let windows = r.word_windows(0, r.hits.len()).to_vec();
+                let windows = r.word_windows(0, r.hits.len()).unwrap();
                 assert_eq!(windows.len(), r.hits.len());
                 let hits = r.hits.clone();
                 let items: Vec<(WordWindow, &str, Option<&str>)> =
@@ -626,6 +626,57 @@ mod tests {
             }
             assert!(with_window > 200, "too few word-level descriptors: {with_window} of {finished}");
         }
+    }
+
+    /// A search no position rule can reject (`count_needs_text` false: one
+    /// word, AND of words, wildcards, fuzzy, cross-line) reads no positions
+    /// per hit for its word windows; each row's window is decided when asked.
+    /// The lazy windows equal the ones decided per hit during the search, on
+    /// lines repeating the words, asked in pieces and out of order too.
+    #[test]
+    fn lazy_word_windows_equal_the_decided_ones() {
+        use std::sync::atomic::Ordering;
+        let mut lines = corpus(21, 300);
+        for (i, l) in lines.iter_mut().enumerate().step_by(3) {
+            let k = i % W.len();
+            l.text = format!("{} {} {} {} {}", l.text, W[k], W[(k + 1) % W.len()], W[k], W[k]);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions { positions: true, keep_marks: false }).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        for l in &lines {
+            w.add(l).unwrap();
+        }
+        w.commit(None).unwrap();
+        let crossing: Vec<String> =
+            requests().iter().map(|r| format!("{},\"cross_line\":true}}", &r[..r.len() - 1])).collect();
+        let (mut lazy_queries, mut compared) = (0, 0);
+        for json in requests().into_iter().chain(crossing) {
+            let asked = format!("{},\"word_windows\":true}}", &json[..json.len() - 1]);
+            let request: SearchRequest = serde_json::from_str(&asked).unwrap();
+            let Ok(r) = index.search(&request) else { continue };
+            // the decided ones keep the per-hit decision (`count_needs_text`
+            // at the search; cleared once decided)
+            if r.lazy_windows.is_none() {
+                continue;
+            }
+            lazy_queries += 1;
+            crate::search::TEST_EAGER_WINDOWS.store(true, Ordering::Relaxed);
+            let eager = index.search(&request).unwrap();
+            crate::search::TEST_EAGER_WINDOWS.store(false, Ordering::Relaxed);
+            assert!(eager.lazy_windows.is_none());
+            assert_eq!(r.hits, eager.hits, "{}", json.escape_unicode());
+            let want = eager.word_windows(0, eager.hits.len()).unwrap();
+            let n = r.hits.len();
+            // a later piece first, then the rest
+            let mut got = r.word_windows(n / 2, n).unwrap();
+            assert_eq!(got, want[n / 2..], "{}", json.escape_unicode());
+            got = r.word_windows(0, 7).unwrap();
+            got.extend(r.word_windows(7, n).unwrap());
+            assert_eq!(got, want, "{}", json.escape_unicode());
+            compared += n;
+        }
+        assert!(lazy_queries >= 5 && compared > 200, "too few: {lazy_queries} queries, {compared} hits");
     }
 
     /// `try_hit_positions`: per asked line, the matched token positions of
@@ -650,7 +701,7 @@ mod tests {
             let asked = format!("{},\"word_windows\":true}}", &json[..json.len() - 1]);
             let request: SearchRequest = serde_json::from_str(&asked).unwrap();
             let Ok(mut r) = index.search(&request) else { continue };
-            let windows = r.word_windows(0, r.hits.len()).to_vec();
+            let windows = r.word_windows(0, r.hits.len()).unwrap();
             let ids: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
             let got = r.session.try_hit_positions(&ids).unwrap();
             for ((id, w), p) in ids.iter().zip(&windows).zip(got) {

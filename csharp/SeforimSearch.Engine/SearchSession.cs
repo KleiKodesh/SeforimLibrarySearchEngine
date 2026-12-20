@@ -255,7 +255,7 @@ namespace SeforimSearch.Engine
         /// <summary>
         /// The word-level descriptors of hits [<paramref name="offset"/>, offset+count), in hit
         /// order (<see cref="SearchOptions.WordWindows"/>): the best window decided from the index
-        /// positions during the search, no text read. Empty when the search did not keep them.
+        /// positions (during the search or when asked), no text read. Empty when the search did not keep them.
         /// </summary>
         public WordWindow[] GetWordWindows(long offset, int count)
         {
@@ -265,6 +265,9 @@ namespace SeforimSearch.Engine
             ulong copied;
             fixed (uint* r = raw)
                 copied = NativeMethods.se_search_copy_windows(_handle, (ulong)offset, (ulong)count, r);
+            // 0 for a non-empty range: none kept, or the lazy decision failed
+            if (copied == 0 && Interop.FromUtf8Z(NativeMethods.se_last_error()).Length != 0)
+                throw Interop.Fail(Interop.LastError());
             var windows = new WordWindow[(int)copied];
             for (int i = 0; i < windows.Length; i++)
                 windows[i] = new WordWindow(raw[3 * i], raw[3 * i + 1], raw[3 * i + 2]);

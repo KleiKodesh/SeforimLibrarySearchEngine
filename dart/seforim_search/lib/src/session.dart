@@ -190,14 +190,16 @@ final class SearchSession implements Finalizable {
 
   /// The word-level descriptors of hits `[offset, offset + count)`, in hit
   /// order ([SearchOptions.wordWindows]): the best window decided from the
-  /// index positions during the search, no text read. Empty when the search
-  /// did not keep them.
+  /// index positions (during the search or when asked), no text read. Empty
+  /// when the search did not keep them.
   List<WordWindow> wordWindows(int offset, int count) {
     if (count <= 0 || offset < 0 || offset >= hitCount) return const [];
     if (count > hitCount - offset) count = hitCount - offset;
     final raw = calloc<Uint32>(count * 3);
     try {
       final copied = _n.searchCopyWindows(_h, offset, count, raw);
+      // 0 for a non-empty range: none kept, or the lazy decision failed
+      if (copied == 0 && _n.lastError().toDartString().isNotEmpty) throw _n.error();
       final v = raw.asTypedList(copied * 3);
       return [for (var i = 0; i < copied; i++) WordWindow(v[i * 3], v[i * 3 + 1], v[i * 3 + 2])];
     } finally {

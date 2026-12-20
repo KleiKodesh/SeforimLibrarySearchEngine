@@ -315,7 +315,7 @@ pub(crate) struct HitFilter {
 impl HitFilter {
     /// Whether each of `docs` passes, from its positions alone, with its
     /// word-level descriptor ([`WordWindow::NONE`] for a cross-line pair).
-    fn passes(&mut self, docs: &[(u64, u32, DocId)], crossing: &[bool]) -> Result<Vec<Option<WordWindow>>> {
+    pub(crate) fn passes(&mut self, docs: &[(u64, u32, DocId)], crossing: &[bool]) -> Result<Vec<Option<WordWindow>>> {
         let keys: Vec<Option<DocKey>> = docs.iter().map(|&(_, s, d)| Some((s, d))).collect();
         let occurrences = self.source.occurrences(&keys)?;
         let marked = match self.marked {

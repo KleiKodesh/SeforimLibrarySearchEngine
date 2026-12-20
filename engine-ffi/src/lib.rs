@@ -1621,10 +1621,11 @@ pub unsafe extern "C" fn se_search_copy_next_lines(
 
 /// Copies the word-level descriptors of hits `[offset, offset+count)` into
 /// `out`, three u32 per hit: matcher, left, right (the best window decided
-/// from the index positions during the search, as the word positions of its
-/// first and last matched words; `u32::MAX` x3 = none, a cross-line pair).
-/// Kept only when the request asked (`"word_windows": true`) on an index
-/// with positions. Returns how many hits were copied (0: none kept).
+/// from the index positions (during the search or when asked), no text read,
+/// as the word positions of its first and last matched words; `u32::MAX` x3 =
+/// none, a cross-line pair). Kept only when the request asked
+/// (`"word_windows": true`) on an index with positions. Returns how many hits
+/// were copied (0: none kept, or an error: the last error is set).
 ///
 /// # Safety
 /// `out` must hold `3 * count` u32.
@@ -1637,12 +1638,12 @@ pub unsafe extern "C" fn se_search_copy_windows(
 ) -> u64 {
     guard(0, || {
         let search = search.as_ref().ok_or("null search")?;
-        let windows = search.word_windows(offset as usize, count as usize);
+        let windows = search.word_windows(offset as usize, count as usize).map_err(|e| e.to_string())?;
         if windows.is_empty() || out.is_null() {
             return Ok(0);
         }
         let out = std::slice::from_raw_parts_mut(out, windows.len() * 3);
-        for (o, w) in out.chunks_exact_mut(3).zip(windows) {
+        for (o, w) in out.chunks_exact_mut(3).zip(&windows) {
             o[0] = w.matcher;
             o[1] = w.left;
             o[2] = w.right;

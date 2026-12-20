@@ -492,9 +492,11 @@ pub struct SearchRequest {
     /// positions every hit's best window, decided from the positions during
     /// the search, is kept as a [`WordWindow`] ([`SearchResult::word_windows`]),
     /// and [`SearchResult::finish_windows`] turns it plus the line text into
-    /// the final snippet without searching for the window again. Every hit
-    /// then reads its positions during the search (the decision does anyway
-    /// whenever a text-level rule applies). Off (default): costs nothing.
+    /// the final snippet without searching for the window again. When a
+    /// position rule can reject hits (`count_needs_text`) every hit's window
+    /// is decided during the search; otherwise a row's window is decided when
+    /// asked ([`SearchResult::word_windows`]), the same decision. Off (default):
+    /// costs nothing.
     pub word_windows: bool,
     /// Otzaria's user regex of the `Line` kind (the bare pattern; the
     /// slashes `/.../` are the app's syntax). Not a library search: a request carrying it is rejected
@@ -1559,7 +1561,33 @@ pub struct SearchResult {
     stream: Option<crate::stream::HitStream>,
     /// See `SearchRequest::word_windows`: aligned with `hits`. None: not asked.
     windows: Option<Vec<WordWindow>>,
+    /// Word windows asked on a search whose hits no position rule can reject
+    /// (`count_needs_text` false): nothing is read per hit during the search;
+    /// a row's window is decided when the host asks for it
+    /// ([`word_windows`](Self::word_windows)), by the same decision and cached.
+    pub(crate) lazy_windows: Option<std::sync::Mutex<LazyWindows>>,
 }
+
+/// See `SearchResult::lazy_windows`.
+pub(crate) struct LazyWindows {
+    filter: crate::stream::HitFilter,
+    /// Aligned with `hits`: None = not decided yet.
+    done: Vec<Option<WordWindow>>,
+}
+
+#[cfg(test)]
+fn test_eager_windows() -> bool {
+    TEST_EAGER_WINDOWS.load(std::sync::atomic::Ordering::Relaxed)
+}
+#[cfg(not(test))]
+fn test_eager_windows() -> bool {
+    false
+}
+
+/// Test only: decide every hit's window during the search, as before the
+/// lazy path (to prove both give the same windows).
+#[cfg(test)]
+pub(crate) static TEST_EAGER_WINDOWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// How a search was served (see [`SearchResult::info`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1615,6 +1643,7 @@ impl SearchResult {
             order_stamp: String::new(),
             stream: None,
             windows: None,
+            lazy_windows: None,
         }
     }
 
@@ -1623,6 +1652,7 @@ impl SearchResult {
         mut session: SnippetSession,
         source: crate::stream::Source,
         filter: Option<crate::stream::HitFilter>,
+        lazy: Option<crate::stream::HitFilter>,
         relevance: bool,
     ) -> Result<SearchResult> {
         // decided from positions, the hits are exact as they arrive: no text decides
@@ -1648,7 +1678,9 @@ impl SearchResult {
         let windows = session.word_windows;
         let mut r = SearchResult::new(Vec::new(), session);
         r.stream = Some(crate::stream::HitStream { rx });
-        if windows {
+        if let Some(filter) = lazy {
+            r.lazy_windows = Some(std::sync::Mutex::new(LazyWindows { filter, done: Vec::new() }));
+        } else if windows {
             r.windows = Some(Vec::new());
         }
         if relevance {
@@ -1763,11 +1795,33 @@ impl SearchResult {
     /// The word-level descriptors of hits `[offset, offset + count)`, in
     /// hit order (see `SearchRequest::word_windows`). Empty when the search
     /// did not keep them (not asked, or an index without positions).
-    pub fn word_windows(&self, offset: usize, count: usize) -> &[WordWindow] {
-        match &self.windows {
-            Some(w) if offset < w.len() => &w[offset..(offset + count).min(w.len())],
-            _ => &[],
+    pub fn word_windows(&self, offset: usize, count: usize) -> Result<Vec<WordWindow>> {
+        if let Some(w) = &self.windows {
+            return Ok(if offset < w.len() { w[offset..(offset + count).min(w.len())].to_vec() } else { Vec::new() });
         }
+        let Some(lazy) = &self.lazy_windows else { return Ok(Vec::new()) };
+        let end = offset.saturating_add(count).min(self.hits.len());
+        if offset >= end {
+            return Ok(Vec::new());
+        }
+        let mut lazy = lazy.lock().unwrap_or_else(|e| e.into_inner());
+        let LazyWindows { filter, done } = &mut *lazy;
+        if done.len() < self.hits.len() {
+            done.resize(self.hits.len(), None);
+        }
+        let missing: Vec<usize> = (offset..end).filter(|&i| done[i].is_none()).collect();
+        if !missing.is_empty() {
+            let all = self.session.positions.as_ref().map(|p| p.hit_docs.as_slice()).unwrap_or_default();
+            let docs: Vec<(u64, u32, DocId)> = missing.iter().map(|&i| all[i]).collect();
+            let crossing: Vec<bool> = missing.iter().map(|&i| self.hits[i].next_line_id.is_some()).collect();
+            // no rule can reject these hits: a hit the decision finds no
+            // window for keeps none (the text locates it)
+            let decided = filter.passes(&docs, &crossing)?;
+            for (&i, w) in missing.iter().zip(decided) {
+                done[i] = Some(w.unwrap_or(WordWindow::NONE));
+            }
+        }
+        Ok(done[offset..end].iter().map(|w| w.unwrap_or(WordWindow::NONE)).collect())
     }
 
     /// See [`SnippetSession::try_finish_windows`].
@@ -4107,7 +4161,11 @@ impl LineIndex {
         source: crate::stream::Source,
         relevance: bool,
     ) -> Result<SearchResult> {
-        let filter = match (&session.positions, session.count_needs_text || session.word_windows) {
+        // a hit is rejectable only when `count_needs_text` (a distance /
+        // order rule left to check, or a negative): otherwise word windows
+        // are decided per displayed row on request, not per hit here
+        let eager = session.count_needs_text || test_eager_windows();
+        let filter = match (&session.positions, eager || session.word_windows) {
             (Some(positions), true) => {
                 let mut locator = SnippetWindowLocator::new(0);
                 locator.set_word_span(true);
@@ -4122,6 +4180,10 @@ impl LineIndex {
             }
             _ => None,
         };
-        SearchResult::streamed(session, source, filter, relevance)
+        let (filter, lazy) = match filter {
+            Some(f) if !eager => (None, Some(f)),
+            f => (f, None),
+        };
+        SearchResult::streamed(session, source, filter, lazy, relevance)
     }
 }

@@ -182,8 +182,16 @@ fn name_forms(word: &str) -> Vec<String> {
         let core: String = chars[cut..].iter().collect();
         // the Tetragrammaton, the short forms among its spellings
         if TETRAGRAMMATON.contains(&core.as_str()) {
-            // he + the yod-yod form is another word (as the search's table)
-            for form in TETRAGRAMMATON.iter().filter(|&&f| f != core && !(prefix.ends_with('\u{05D4}') && f == TETRAGRAMMATON[3])) {
+            // prefix + form pairs that are other words, as the search's table: he or kaf +
+            // the yod-yod form, shin + the dalet form; neither typed nor offered
+            let other_word = |f: &str| {
+                (f == TETRAGRAMMATON[3] && (prefix.ends_with('\u{05D4}') || prefix.ends_with('\u{05DB}')))
+                    || (f == TETRAGRAMMATON[2] && prefix.ends_with('\u{05E9}'))
+            };
+            if other_word(&core) {
+                continue;
+            }
+            for form in TETRAGRAMMATON.iter().filter(|&&f| f != core && !other_word(f)) {
                 add(format!("{prefix}{form}"), &mut out);
             }
         }
@@ -1119,6 +1127,10 @@ mod tests {
         assert_eq!(words(&format!("ee {elokim_vav} ")).as_deref(), Some("ff gg hh"));
         // a prefix letter stays: vav + he-geresh finds vav + the full form
         assert!(name_forms(&format!("\u{05D5}{he_geresh}")).contains(&format!("\u{05D5}{full}")));
+        // shin + the dalet form is another word: never read as the name, never offered
+        let dalet_form = "\u{05D9}\u{05D3}\u{05D5}\u{05D3}";
+        assert!(name_forms(&format!("\u{05E9}{dalet_form}")).is_empty());
+        assert!(!name_forms(&format!("\u{05E9}{he_geresh}")).contains(&format!("\u{05E9}{dalet_form}")));
     }
 
     #[test]

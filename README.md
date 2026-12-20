@@ -1145,7 +1145,9 @@ way: every query, collector and statistic sees one index with more segments.
   `se_search_copy_hits` writes 3 u64 per hit in that order.
 - **Filtered search by book:** `books` in the request (C# `Books`, Dart
   `books`, demo `--book TEXT`): only lines whose `book_id` is in the set
-  come back (an empty set = no hits). Checked per doc on the `book_id` fast
+  come back (an empty set = no hits). The Dart demo's `--book` also adds
+  each matched book's virtual notes book (host-side; the engine knows
+  nothing of notes). Checked per doc on the `book_id` fast
   column during collection, so it covers the main query, phrase
   alternatives and exclusion alike.
 - **Filtered search by catalog position** (issue G-K1, C ABI 14):

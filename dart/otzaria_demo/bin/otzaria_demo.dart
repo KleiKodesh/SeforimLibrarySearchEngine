@@ -444,8 +444,16 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
   );
   final request = req.toOptions(contextWords: contextWords);
   final bookFilter = o['book'] == null ? null : db.booksMatching(o['book']!);
-  // filtered search by book: done by the engine (book_id is in the index)
-  if (bookFilter != null) request.books = bookFilter.toList();
+  // filtered search by book: done by the engine (book_id is in the index).
+  // A book's footnotes are indexed as its virtual notes book (`notesBookId`,
+  // note_ids.dart): the engine knows nothing of notes, so the host adds each
+  // matched book's notes book to the filter, or its notes are never searched.
+  if (bookFilter != null) {
+    final withNotes = db.booksWithNotes();
+    request.books = [
+      for (final b in bookFilter) ...[b, if (withNotes.contains(b)) notesBookId(b)]
+    ];
+  }
   // Otzaria's sortBy. Its generation order needs the app's per-book
   // generationOrder (chronologicalOrderForBook), which this demo does not port.
   request.order = switch (o['order'] ?? 'catalog') {

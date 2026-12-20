@@ -461,7 +461,7 @@ void main() {
     expect(words.hits(0, 10).map((h) => h.lineId).toList(), [10, 11]);
     words.close();
     // the line kind is not a library search: it runs in one book's text
-    for (final q in ['/$alpha .* $gamma/', r'/\w[ ]c/', '/^$alpha/']) {
+    for (final q in ['$alpha .* $gamma', r'\w[ ]c', '^$alpha']) {
       expect(() => idx.search(SearchOptions(lineRegex: q)),
           throwsA(isA<SeforimEngineException>().having((e) => e.toString(), 'message', contains('line regex'))));
     }

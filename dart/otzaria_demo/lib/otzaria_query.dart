@@ -19,6 +19,15 @@ bool isUserRegex(String query) {
       !RegExp(r'\s/|/\s').hasMatch(q.substring(1, q.length - 1));
 }
 
+/// The bare pattern of a user regex query (its `/.../` stripped: the slashes
+/// are this app's syntax, the engine takes the pattern only), null when the
+/// query is not one.
+String? userRegexPattern(String query) {
+  if (!isUserRegex(query)) return null;
+  final q = query.trim();
+  return q.substring(1, q.length - 1);
+}
+
 /// Otzaria's `SearchScope` for the negative query: within the distance, the
 /// whole line (paragraph), or the whole section.
 enum NegativeScope { wordDistance, sameParagraph, sameSection }
@@ -161,14 +170,15 @@ WordSpec otzariaWord(String w, {WordOptions? options, int? phrase, int? fuzzy}) 
   return WordSpec(w, options: o, phrase: phrase);
 }
 
-/// A user regex query (`/.../`, valid) as the engine's words: one regex word
-/// per space-separated part, or (Otzaria's line kind) a line regex.
+/// A user regex query (`/.../`, valid) as the engine's words: the slashes
+/// stripped here (app syntax), then one regex word per space-separated part,
+/// or (Otzaria's line kind) a line regex; the engine gets bare patterns.
 SearchOptions userRegexOptions(String query, {int contextWords = 8}) {
-  final q = query.trim();
-  if (parseUserRegex(q).kind == UserRegexKind.crossSpace) {
-    return SearchOptions(lineRegex: q, contextWords: contextWords);
+  final pattern = userRegexPattern(query)!;
+  if (parseUserRegex(pattern).kind == UserRegexKind.crossSpace) {
+    return SearchOptions(lineRegex: pattern, contextWords: contextWords);
   }
-  final parts = q.substring(1, q.length - 1).split(RegExp(r'\s+')).where((p) => p.isNotEmpty);
+  final parts = pattern.split(RegExp(r'\s+')).where((p) => p.isNotEmpty);
   return SearchOptions(terms: [for (final p in parts) WordSpec(p, regex: p)], contextWords: contextWords);
 }
 
@@ -458,7 +468,8 @@ class OtzariaSearch {
     // to the engine whole, on its own (no word options, distance, negative
     // query or grouping); an invalid one is searched as words with every
     // option, as Otzaria's app does.
-    if (isUserRegex(query) && parseUserRegex(query).kind != UserRegexKind.invalid) {
+    final regexPattern = userRegexPattern(query);
+    if (regexPattern != null && parseUserRegex(regexPattern).kind != UserRegexKind.invalid) {
       return userRegexOptions(query, contextWords: contextWords);
     }
     // `|` and `%` are FtsLib syntax in the engine's query string: an Otzaria

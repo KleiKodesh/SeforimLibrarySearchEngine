@@ -1172,7 +1172,12 @@ class WordSpec {
   /// FtsLib's grammar tables (`%word` / `word%`).
   FtsLibGrammar? ftslibGrammar;
 
-  /// One word's regex (Otzaria's user regex, word kind), without slashes.
+  /// One word's regex (Otzaria's user regex, word kind): the BARE pattern
+  /// (`/.../` is the app's syntax; the app strips it). Just a per-word flag
+  /// plus an FST walk: several regex words are AND-ed like plain words, with
+  /// NO hardcoded proximity or order; those come only from the search's
+  /// proximity options, set by the app if it wants (e.g. Otzaria's adjacent
+  /// ordered Sequence = an ordered proximity with gaps 0).
   String? regex;
 
   /// A negative word: lines holding it are dropped.

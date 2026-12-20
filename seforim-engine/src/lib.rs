@@ -47,7 +47,6 @@ pub use fm_index::FmIndex;
 /// paired reading `(X) [Y]` becomes ` Y `. The query parser runs it; hosts
 /// that number the query's words themselves run it first.
 pub use hebrew_fts::word_rule::keep_second_of_paired_readings as reduce_paired_readings;
-/// Otzaria's user-regex kind of a query (see `hebrew_fts::user_regex::classify`).
 pub use index::{ExtraKind, ExtraSink, ExtraValue, GroupResolver, IndexExtension, IndexOptions, IndexRules, LineDoc, LineHook, LineIndex, LineWriter, Sources, WriterState, LINE_FLAG_NO_CROSS};
 pub use options::{ExcludeOptions, FtsLibGrammar, PhraseOptions, ProximityBase, SearchOptions, WordForm, WordMatchSpec, WordOptions, WordSpec};
 pub use fm_sidecar::NOTICE_FM_SIDECAR_UNUSABLE;

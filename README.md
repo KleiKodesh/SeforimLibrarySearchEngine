@@ -895,9 +895,11 @@ way: every query, collector and statistic sees one index with more segments.
   `user_regex.rs` `parse` / `fold_pattern` / `prepare_term_part` and its
   `term_automaton`; the app decides a regex and its kind (ABI 48: the
   `user_regex` option and `se_user_regex_kind` are gone) and sends one
-  `regex` word per word, or `line_regex` for the line kind (Otzaria's
+  `regex` word per word, or `line_regex` for the line kind, always the BARE
+  pattern: the `/.../` slashes are the app's syntax, the app strips them and
+  the engine never sees, checks or adds a slash (ABI 66; Otzaria's
   `parse_user_regex` is available to it as the text helper
-  `user_regex_plan`); not in C# (the C# package supports only what KitveiHakodesh's UI uses, so it has none)):
+  `user_regex_plan` on the bare pattern); not in C# (the C# package supports only what KitveiHakodesh's UI uses, so it has none)):
   - Detected when the trimmed query is longer than 2 chars, starts and ends
     with `/` and has no slash next to a space between the outer slashes
     (`/a/ /b/` is two words). The whole query is the regex, on its own:
@@ -926,9 +928,12 @@ way: every query, collector and statistic sees one index with more segments.
     (`max_word_distance`, `require_ordered`, `proximity`; with positions
     from the postings, without them checked on the text by the locator).
     (ABI 46; was `"sequence"`.)
-  - Named difference from Otzaria: its `Sequence` kind (several words = one
-    adjacent phrase in typed order) is gone; several regex words are AND-ed
-    and only the distance options place them (`USAGE-CAPABILITIES-API.md` appendix E). Otzaria's book-view
+  - A regex word is just a per-word flag + an FST walk (bare pattern; the
+    slashes are the app's syntax). The engine hardcodes NO proximity or order
+    for regex words: several are AND-ed like plain words and only the search's
+    proximity options place them, set by the app if it wants (an app that
+    wants Otzaria's adjacent ordered `Sequence` sets an ordered proximity with
+    gaps 0; `USAGE-CAPABILITIES-API.md` appendix E). Otzaria's book-view
     matcher (`UserRegexMatcher`) and its `user_regex_plan` helper keep its kinds.
   - Deviations, named: the cap is ours (`max_expanded_terms`, default 2000, shortest first,
     like every walk) where Otzaria takes up to 10000 terms (a sequence
@@ -1517,8 +1522,8 @@ way: every query, collector and statistic sees one index with more segments.
     `unmarked_lexical_forms` take strings (plain words: no syntax read, the
     word rule may cut them into sub-words) or word objects (this
     word's options + their own overrides; kind flags never inherited).
-    Search-level `line_regex` = the line kind of the user regex (rejected in
-    library search). One lowering (`options.rs` `lower_words`); test queries
+    Search-level `line_regex` = the line kind of the user regex, the bare
+    pattern without slashes (rejected in library search). One lowering (`options.rs` `lower_words`); test queries
     keep FtsLib syntax through the test-only crate `test-support/ftslib-syntax`
     (`terms(q)`: edge stars stay FtsLib wildcards, the form for hosts with FtsLib syntax and KitveiHakodesh parity; `terms_with_flags(q)`: Otzaria-style, edge stars as `advanced_prefixes` / `advanced_suffixes` / `part_of_word`);
     `tests/terms_flags.rs` checks the flags' semantics.
@@ -2666,7 +2671,8 @@ the old package. Results are byte-identical to the old engine's (golden tests be
   quote-free form, and reads every term as Otzaria's plain `text` field holds it (a
   keep-marks index's marks dropped).
 - **User regex in a book**: `parseUserRegex` (kind, folded pattern, words) and
-  `prepareUserRegexMatcher` (its matches in displayed text). Built on this engine's own
+  `prepareUserRegexMatcher` (its matches in displayed text), both on the bare
+  pattern (ABI 66, JSON field `pattern`): the app strips its `/.../`. Built on this engine's own
   port of Otzaria's user regex (`user_regex::parse` / `parse_line`, `line_regex`), with
   `user_regex::plan` added for the classification. The app's in-book regex search
   (`searchUserRegexInContent`) and its PDF regex pattern are app code over this matcher.

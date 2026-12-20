@@ -68,10 +68,12 @@ The engine never sees these. Example: FtsLib-style syntax.
 
 ### Regex
 
-User regex = a flag on the word (`regex`, the pattern) or the search's `line_regex`; the app decides which. Two uses:
+User regex = a flag on the word (`regex`, the pattern) or the search's `line_regex`; the app decides which. The engine takes the BARE pattern everywhere (search flags, `user_regex_plan`, the `user_regex` matcher): `/.../` is the app's syntax, the app detects and strips it (ABI 66). Two uses:
 - **By word** (`/abc.*/`): FST walk with the regex automaton, plus our walk-time cap and
   matched-words sink. Several words = each its own walk; distance between them = the
-  distance flag. Today several words only match adjacent and in order; to change (appendix E).
+  distance flag. A regex word is just a flag + an FST walk: NO proximity or order is
+  hardcoded; the app sets the proximity options if it wants (Otzaria's adjacent ordered
+  Sequence = an ordered proximity with gaps 0; appendix E).
 - **On the line** (crosses spaces, `^` / `$`, `\b`): the index finds likely lines from the
   pattern's fixed words, the regex checks each line's text. For the book view only; today
   also reachable from library search, needs an audit (appendix D).
@@ -229,8 +231,9 @@ scan returned 0); KitveiHakodesh and C# never used it. README "User regex" says 
 Otzaria's Sequence: each word is its own regex word walk (walk-time cap, matched-words sink,
 shortest first), AND-ed like plain words, in any order; distance and order come only from
 `max_word_distance` / `require_ordered` / `proximity` (`seforim-engine/src/options.rs`).
-`se_user_regex_kind` returned `"words"` (was `"sequence"`; removed in ABI 48). README names the difference from
-Otzaria; the book-view `UserRegexMatcher` and `user_regex_plan` keep Otzaria's kinds. Tests:
+`se_user_regex_kind` returned `"words"` (was `"sequence"`; removed in ABI 48). Nothing about
+proximity or order is hardcoded for regex words: an app that wants Otzaria's Sequence sets an
+ordered proximity with gaps 0 itself; the book-view `UserRegexMatcher` and `user_regex_plan` keep Otzaria's kinds. Tests:
 `user_regex_queries_walk_the_dictionary` (both flavours), Dart user regex test.
 
 ## Appendix F: drop the wildcard limits

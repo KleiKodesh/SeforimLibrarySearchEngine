@@ -30,6 +30,22 @@ in one or two lines. Remove entries that turn out to be wrong.
   as complete as C#, Otzaria's own flows (catalog model switching, recipes, install / deltas), all desktop OSes: a drop-in
   replacement for what Otzaria uses today, exact same functionality and usage.
 
+- **NO SYNTAX IN THE ENGINE, FLAGS ONLY** (user, 2026-12-20): the engine takes words + per-word flags
+  (regex, wildcard, fuzzy, ...), never query syntax. `/.../` (regex), quotes, `~`, `*` as syntax etc. are
+  FRONTEND syntax: the app detects them and passes the bare pattern + flag. No slash stripping / wrapping /
+  detection anywhere in Rust (core, otzaria-compat, FFI) or in the packages. Code comments say so too.
+- **THE APP USES THE ENGINE, THE ENGINE NEVER USES THE APP** (user, 2026-12-20): one direction only. The
+  engine never calls back into, depends on, or does work for the app (no app text, app syntax, app DB, app
+  rules); it exposes capabilities and the app calls them.
+- **A REGEX WORD IS JUST A FLAG + AN FST WALK; NO HARDCODED PROXIMITY** (user, 2026-12-20): each word
+  with the regex flag is walked like any other word; several are AND-ed like plain words. Order / distance
+  come ONLY from the search's proximity options, which the app sets if it wants (e.g. Otzaria's adjacent
+  ordered `Sequence` = the app sets ordered, gap 0). Never hardcode a proximity for regex words in the engine.
+- **THE ENGINE IS A SEARCH ENGINE, NOT A TEXT REGEX RUNNER** (user, 2026-12-20): a line regex (pattern
+  crossing spaces, `^` / `$` / `\b`) gives the engine only CANDIDATES (lines holding its required fixed
+  words, from the index); the full regex on the text runs in the HOST only, as its fallback check. The
+  engine never takes line / book text to run a regex on it.
+
 - **`USAGE-CAPABILITIES-API.md` IS THE GOVERNING DESIGN** (user, 2026-12-07: "usage, capability
   and api are paramount"). Rust = capabilities, bindings = API only, apps = usage. The engine
   takes words + flags, never syntax; each app parses its own syntax (decided 2026-12-05). Its

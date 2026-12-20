@@ -97,11 +97,14 @@ void main() {
     final regex = (input['regex'] as List).cast<String>();
     for (var i = 0; i < regex.length; i++) {
       final g = golden['regex'][i] as Map<String, dynamic>;
-      final plan = parseUserRegex(regex[i]);
+      // the test plays the app: it strips the query's `/.../` (app syntax)
+      final q = regex[i].trim();
+      final pattern = q.substring(1, q.length - 1);
+      final plan = parseUserRegex(pattern);
       expect(plan.kind.name, g['kind'], reason: 'kind $i');
       expect(plan.pattern, g['pattern'], reason: 'pattern $i');
       expect(plan.words, g['words'], reason: 'words $i');
-      final m = prepareUserRegexMatcher(regex[i]);
+      final m = prepareUserRegexMatcher(pattern);
       expect(m == null ? null : [for (final t in texts) _matches(m.findMatches(t))], g['find'], reason: 'find $i');
     }
   });

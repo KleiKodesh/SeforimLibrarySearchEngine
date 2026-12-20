@@ -148,7 +148,7 @@ pub fn smart_highlight_pattern(query: &str, exact: bool) -> Option<HighlightPatt
     })
 }
 
-/// The book-view matcher of a `/.../` query (Otzaria's `user_regex::DisplayMatcher`):
+/// The book-view matcher of a user regex (the bare pattern, no slashes) (Otzaria's `user_regex::DisplayMatcher`):
 /// matches in displayed text (markup included), in UTF-16 units.
 pub struct UserRegexMatcher(DisplayMatcher);
 
@@ -158,9 +158,10 @@ enum DisplayMatcher {
 }
 
 impl UserRegexMatcher {
-    /// Otzaria's `prepare_user_regex_matcher`: `None` when the query is not a valid `/.../`.
-    pub fn prepare(raw: &str) -> Option<Self> {
-        match hebrew_fts::user_regex::parse(raw) {
+    /// Otzaria's `prepare_user_regex_matcher` on the bare pattern (the app
+    /// strips its `/.../`): `None` when the pattern is not valid.
+    pub fn prepare(pattern: &str) -> Option<Self> {
+        match hebrew_fts::user_regex::parse(pattern) {
             Ok(regex) => {
                 let branches = regex
                     .words
@@ -173,7 +174,7 @@ impl UserRegexMatcher {
                     .map(|m| UserRegexMatcher(DisplayMatcher::Terms(m)))
             }
             Err(hebrew_fts::user_regex::UserRegexError::LineKind) => {
-                hebrew_fts::user_regex::parse_line(raw)
+                hebrew_fts::user_regex::parse_line(pattern)
                     .ok()
                     .map(|p| UserRegexMatcher(DisplayMatcher::Line(p)))
             }

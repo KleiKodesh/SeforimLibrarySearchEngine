@@ -184,7 +184,9 @@ fn user_regex_plan_and_matcher_equal_the_old_engine() {
     let mut failures = Vec::new();
     for (i, raw) in strings(&input["regex"]).iter().enumerate() {
         let g = &golden["regex"][i];
-        let plan = user_regex::plan(raw);
+        // the test plays the app: it strips the query's `/.../` (app syntax)
+        let pattern = raw.trim().strip_prefix('/').and_then(|r| r.strip_suffix('/')).expect("a wrapped query");
+        let plan = user_regex::plan(pattern);
         let kind = match plan.kind {
             UserRegexKind::Invalid => "invalid",
             UserRegexKind::SingleWord => "singleWord",
@@ -206,7 +208,7 @@ fn user_regex_plan_and_matcher_equal_the_old_engine() {
             &g["words"],
             &mut failures,
         );
-        let found = match otzaria::UserRegexMatcher::prepare(raw) {
+        let found = match otzaria::UserRegexMatcher::prepare(pattern) {
             None => Value::Null,
             Some(m) => Value::Array(texts.iter().map(|t| matches(m.find_matches(t))).collect()),
         };

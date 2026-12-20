@@ -1,10 +1,10 @@
-//! User regex queries `/.../`: Otzaria's `user_regex.rs` (its `parse`,
+//! User regex patterns: Otzaria's `user_regex.rs` (its `parse`,
 //! `fold_pattern` and the `Word` / `Sequence` kinds), as FST walks.
 //!
-//! - Detection (Otzaria's Dart `UserRegexQuery._isWrapped`): the trimmed
-//!   query is longer than 2 chars, starts and ends with `/`, and has no inner
-//!   slash next to a space (`/a/ /b/` is two words, not a regex).
-//! - The inner pattern is folded the way the index folds text: Hebrew marks
+//! - Every entry point takes the BARE pattern. Wrapping a query in `/.../`
+//!   is the app's syntax: the app detects it (Otzaria's Dart
+//!   `UserRegexQuery._isWrapped`) and passes the pattern between the slashes.
+//! - The pattern is folded the way the index folds text: Hebrew marks
 //!   (U+0591..U+05C7) dropped, maqaf / paseq a space, geresh and typographic
 //!   single quotes `'`, gershayim and typographic double quotes `"`. At most
 //!   300 chars (Otzaria's `MAX_PATTERN_CHARS`).
@@ -17,10 +17,12 @@
 //!   and `$` before a closing `{x}` (`line_regex`); an anchor on the wrong
 //!   edge (`/$a/`, `/a^/`) is invalid.
 //! - The top level is split on whitespace separators into words, each
-//!   Otzaria's `Word` (a term set). Several words are AND-ed like plain
-//!   words (a named difference from Otzaria's `Sequence`, an adjacent ordered
-//!   phrase): distance and order come only from the search's distance
-//!   options. Each word compiles as Otzaria's `prepare_term_part`:
+//!   Otzaria's `Word` (a term set). A regex word is just a per-word flag
+//!   plus an FST walk; several are AND-ed like plain words. The engine
+//!   hardcodes NO proximity or order for them: distance and order come only
+//!   from the search's proximity options, set by the app if it wants (to
+//!   mimic Otzaria's adjacent ordered `Sequence`, the app sets an ordered
+//!   proximity with gaps 0). Each word compiles as Otzaria's `prepare_term_part`:
 //!   classes narrowed to its term alphabet, lazy made greedy, long bounded
 //!   repeats unbounded, an anchored dense DFA (its `term_automaton`) and a
 //!   verifier when relaxing let in more terms. The DFA is walked over the
@@ -65,7 +67,7 @@ const DETERMINIZE_SIZE_LIMIT: usize = 64 << 20;
 /// Otzaria's `MAX_PATTERN_CHARS`: the folded inner pattern's limit.
 pub const MAX_PATTERN_CHARS: usize = 300;
 
-/// Why a wrapped query is not a term regex.
+/// Why a pattern is not a term regex.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UserRegexError {
     /// Longer than [`MAX_PATTERN_CHARS`], empty, a syntax error, only
@@ -89,33 +91,16 @@ impl std::fmt::Display for UserRegexError {
     }
 }
 
-/// True when `query` is a wrapped regex `/.../` (Otzaria's `_isWrapped`):
-/// trimmed, longer than 2 (UTF-16) chars, starts and ends with `/`, and no
-/// slash next to a space between the outer slashes.
-pub fn is_wrapped(query: &str) -> bool {
-    let q = query.trim();
-    if q.encode_utf16().count() <= 2 || !q.starts_with('/') || !q.ends_with('/') {
-        return false;
-    }
-    let inner: Vec<char> = q[1..q.len() - 1].chars().collect();
-    !inner
-        .windows(2)
-        .any(|w| (w[0].is_whitespace() && w[1] == '/') || (w[0] == '/' && w[1].is_whitespace()))
-}
-
-/// What a query is, as Otzaria's `parse_user_regex` reports it: `"none"`
-/// (not wrapped in `/.../`), `"invalid"` (searched as plain text),
-/// `"word"` (one word), `"words"` (several, each a word walk, AND-ed), or `"line"` (Otzaria's line kind, matched on the line
-/// text).
-pub fn classify(query: &str) -> &'static str {
-    if !is_wrapped(query) {
-        return "none";
-    }
-    match parse(query) {
+/// What a bare pattern is, as Otzaria's `parse_user_regex` reports it:
+/// `"invalid"` (searched as plain text), `"word"` (one word), `"words"`
+/// (several, each a word walk, AND-ed), or `"line"` (Otzaria's line kind,
+/// matched on the line text).
+pub fn classify(pattern: &str) -> &'static str {
+    match parse(pattern) {
         Ok(re) if re.words.len() == 1 => "word",
         Ok(_) => "words",
         // a line pattern that cannot compile is invalid (Otzaria's line_plan error)
-        Err(UserRegexError::LineKind) if parse_line(query).is_ok() => "line",
+        Err(UserRegexError::LineKind) if parse_line(pattern).is_ok() => "line",
         Err(UserRegexError::LineKind) => "invalid",
         Err(UserRegexError::Invalid(_)) => "invalid",
     }
@@ -267,9 +252,9 @@ fn is_wildcard_word(hir: &Hir) -> bool {
     literal_free(hir)
 }
 
-/// Parses a wrapped query (Otzaria's `parse`) into a term regex.
-pub fn parse(query: &str) -> Result<UserRegex, UserRegexError> {
-    let (_, parts, spans_space) = split(query)?;
+/// Parses a bare pattern (Otzaria's `parse`) into a term regex.
+pub fn parse(pattern: &str) -> Result<UserRegex, UserRegexError> {
+    let (_, parts, spans_space) = split(pattern)?;
     if spans_space {
         return Err(UserRegexError::LineKind);
     }
@@ -303,7 +288,7 @@ pub struct UserRegexPlan {
 }
 
 /// Otzaria's `parse_user_regex`: [`parse`] / [`parse_line`] as one classification.
-pub fn plan(query: &str) -> UserRegexPlan {
+pub fn plan(pattern: &str) -> UserRegexPlan {
     let invalid = |reason: String| UserRegexPlan {
         kind: UserRegexKind::Invalid,
         pattern: String::new(),
@@ -314,7 +299,7 @@ pub fn plan(query: &str) -> UserRegexPlan {
         UserRegexError::Invalid(r) => r,
         other => other.to_string(),
     };
-    let (elements, parts, spans_space) = match split(query) {
+    let (elements, parts, spans_space) = match split(pattern) {
         Ok(split) => split,
         Err(e) => return invalid(reason(e)),
     };
@@ -337,11 +322,11 @@ pub fn plan(query: &str) -> UserRegexPlan {
     UserRegexPlan { kind, pattern, words, reason: None }
 }
 
-/// Parses a wrapped query of Otzaria's `Line` kind into its line plan
+/// Parses a bare pattern of Otzaria's `Line` kind into its line plan
 /// (Otzaria's `parse` + `line_plan`). `Err(Invalid)` when it is a term regex
 /// (a `Word` / `Sequence`) or cannot compile.
-pub fn parse_line(query: &str) -> Result<crate::line_regex::LinePlan, UserRegexError> {
-    let (elements, _, spans_space) = split(query)?;
+pub fn parse_line(pattern: &str) -> Result<crate::line_regex::LinePlan, UserRegexError> {
+    let (elements, _, spans_space) = split(pattern)?;
     if !spans_space {
         return Err(UserRegexError::Invalid("not a line pattern".into()));
     }
@@ -352,12 +337,8 @@ pub fn parse_line(query: &str) -> Result<crate::line_regex::LinePlan, UserRegexE
 /// separators, word boundaries and empty items dropped; an edge `^` / `$`
 /// kept, which makes the pattern a line pattern, Otzaria 7.0.0), the words they split into, and whether the
 /// pattern spans a space (the `Line` kind).
-fn split(query: &str) -> Result<(Vec<Hir>, Vec<Hir>, bool), UserRegexError> {
-    let trimmed = query.trim();
-    let inner = trimmed
-        .strip_prefix('/')
-        .and_then(|rest| rest.strip_suffix('/'))
-        .ok_or_else(|| UserRegexError::Invalid("not wrapped in /.../".into()))?;
+fn split(pattern: &str) -> Result<(Vec<Hir>, Vec<Hir>, bool), UserRegexError> {
+    let inner = pattern.trim();
     if inner.chars().count() > MAX_PATTERN_CHARS {
         return Err(UserRegexError::Invalid(format!("longer than {MAX_PATTERN_CHARS} characters")));
     }
@@ -823,58 +804,46 @@ mod tests {
     }
 
     #[test]
-    fn detection() {
-        assert!(is_wrapped("/ab+/"));
-        assert!(is_wrapped("  /a b/ "));
-        // only slashes INSIDE the outer pair count (Otzaria): edge spaces are fine
-        assert!(is_wrapped("/ ab/"));
-        assert!(is_wrapped("/ab /"));
-        assert!(!is_wrapped("/a/ /b/"));
-        assert!(!is_wrapped("//"));
-        assert!(!is_wrapped("ab"));
-    }
-
-    #[test]
     fn kinds() {
-        assert_eq!(parse("/ab+c/").unwrap().words.len(), 1);
-        assert_eq!(parse("/ab c/").unwrap().words.len(), 2);
+        assert_eq!(parse("ab+c").unwrap().words.len(), 1);
+        assert_eq!(parse("ab c").unwrap().words.len(), 2);
         // an edge anchor makes a line pattern (Otzaria 7.0.0)
-        assert_eq!(parse("/^ab c$/").unwrap_err(), UserRegexError::LineKind);
-        assert_eq!(parse("/ab  +c/").unwrap().words.len(), 2);
-        assert_eq!(parse("/a\\sb/").unwrap().words.len(), 2); // \s separates words (Otzaria)
-        assert_eq!(parse("/a[ ,]b/").unwrap_err(), UserRegexError::LineKind);
+        assert_eq!(parse("^ab c$").unwrap_err(), UserRegexError::LineKind);
+        assert_eq!(parse("ab  +c").unwrap().words.len(), 2);
+        assert_eq!(parse("a\\sb").unwrap().words.len(), 2); // \s separates words (Otzaria)
+        assert_eq!(parse("a[ ,]b").unwrap_err(), UserRegexError::LineKind);
         // a merged Hebrew literal with a space is split into two words
-        assert_eq!(parse("/\u{05D0}\u{05D1} \u{05D2}\u{05D3}/").unwrap().words.len(), 2);
-        assert_eq!(parse("/a\\bb/").unwrap_err(), UserRegexError::LineKind);
-        assert_eq!(parse("/ab .* cd/").unwrap_err(), UserRegexError::LineKind);
-        assert!(matches!(parse("/a(b/"), Err(UserRegexError::Invalid(_))));
+        assert_eq!(parse("\u{05D0}\u{05D1} \u{05D2}\u{05D3}").unwrap().words.len(), 2);
+        assert_eq!(parse("a\\bb").unwrap_err(), UserRegexError::LineKind);
+        assert_eq!(parse("ab .* cd").unwrap_err(), UserRegexError::LineKind);
+        assert!(matches!(parse("a(b"), Err(UserRegexError::Invalid(_))));
         // a byte class is not a term regex (Otzaria's check_supported)
-        assert!(matches!(parse("/(?-u:\\w)+/"), Err(UserRegexError::Invalid(_))));
-        assert!(matches!(parse("/^ $/"), Err(UserRegexError::Invalid(_))));
+        assert!(matches!(parse("(?-u:\\w)+"), Err(UserRegexError::Invalid(_))));
+        assert!(matches!(parse("^ $"), Err(UserRegexError::Invalid(_))));
     }
 
     #[test]
     fn whole_term_case_folded_quote_transparent() {
-        let w = &parse("/AB.D/").unwrap().words[0];
+        let w = &parse("AB.D").unwrap().words[0];
         assert!(accepts(w, "abxd"));
         assert!(!accepts(w, "abxdz"));
         // Hebrew: shin lamed vav? mem-sofit; marks in the pattern are dropped
-        let w = &parse("/\u{05E9}\u{05B8}\u{05DC}\u{05D5}?\u{05DD}/").unwrap().words[0];
+        let w = &parse("\u{05E9}\u{05B8}\u{05DC}\u{05D5}?\u{05DD}").unwrap().words[0];
         assert!(accepts(w, "\u{05E9}\u{05DC}\u{05DD}"));
         assert!(accepts(w, "\u{05E9}\u{05DC}\u{05D5}\u{05DD}"));
         // a quote in the term is transparent
-        let w = &parse("/\u{05E8}\u{05DE}\u{05D1}\u{05DD}/").unwrap().words[0];
+        let w = &parse("\u{05E8}\u{05DE}\u{05D1}\u{05DD}").unwrap().words[0];
         assert!(accepts(w, "\u{05E8}\u{05DE}\u{05D1}\"\u{05DD}"));
         // lazy quantifiers are walked greedy (Otzaria's relax)
-        let w = &parse("/ab+?c/").unwrap().words[0];
+        let w = &parse("ab+?c").unwrap().words[0];
         assert!(accepts(w, "abbbc"));
         // Unicode classes are narrowed to the term alphabet; bounded repeats
         // above 7 are unbounded for the walk and the verifier keeps the bound
-        let w = &parse("/\\w{2,5}/").unwrap().words[0];
+        let w = &parse("\\w{2,5}").unwrap().words[0];
         assert!(accepts(w, "ab"));
         assert!(accepts(w, "\u{05D0}\u{05D1}\u{05D2}"));
         assert!(!accepts(w, "abcdef"));
-        let w = &parse("/\\w{1,30}\u{05D5}\u{05EA}/").unwrap().words[0];
+        let w = &parse("\\w{1,30}\u{05D5}\u{05EA}").unwrap().words[0];
         assert!(accepts(w, "\u{05D0}\u{05D5}\u{05EA}"));
         let long: String = std::iter::repeat('\u{05D0}').take(31).chain("\u{05D5}\u{05EA}".chars()).collect();
         assert!(!accepts(w, &long));

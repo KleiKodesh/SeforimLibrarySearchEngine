@@ -48,7 +48,7 @@ String? generateLiteralHighlightPattern(String query) =>
 /// Otzaria's `UserRegexKind`.
 enum UserRegexKind { invalid, singleWord, wordSequence, crossSpace }
 
-/// Otzaria's `UserRegexPlan` of a `/.../` query.
+/// Otzaria's `UserRegexPlan` of a user regex pattern (bare, no slashes: they are app syntax).
 final class UserRegexPlan {
   const UserRegexPlan(this.kind, this.pattern, this.words, this.reason);
   final UserRegexKind kind;
@@ -59,9 +59,10 @@ final class UserRegexPlan {
   final String? reason;
 }
 
-/// Otzaria's `parseUserRegex`.
-UserRegexPlan parseUserRegex(String raw) {
-  final j = _text({'op': 'user_regex_plan', 'raw': raw}) as Map<String, dynamic>;
+/// Otzaria's `parseUserRegex` on the bare pattern (no slashes: `/.../` is the
+/// app's syntax, the app strips it).
+UserRegexPlan parseUserRegex(String pattern) {
+  final j = _text({'op': 'user_regex_plan', 'pattern': pattern}) as Map<String, dynamic>;
   final kind = switch (j['kind'] as String) {
     'single_word' => UserRegexKind.singleWord,
     'word_sequence' => UserRegexKind.wordSequence,
@@ -223,10 +224,11 @@ HighlightPattern? generateIndexSmartHighlightPattern(
         {required String query, required bool exact, Map<String, List<String>> terms = const {}}) =>
     _pattern({'kind': 'index_smart', 'query': query, 'exact': exact, 'terms': terms});
 
-/// Otzaria's `prepareUserRegexMatcher`: the book-view matcher of a `/.../` query, null
-/// when it is invalid. Use [HighlightMatcher.findMatches] (no boundaries).
-HighlightMatcher? prepareUserRegexMatcher(String raw) {
-  final (h, j) = _open({'kind': 'user_regex', 'raw': raw});
+/// Otzaria's `prepareUserRegexMatcher`: the book-view matcher of a user regex
+/// (the bare pattern, no slashes), null when it is invalid. Use
+/// [HighlightMatcher.findMatches] (no boundaries).
+HighlightMatcher? prepareUserRegexMatcher(String pattern) {
+  final (h, j) = _open({'kind': 'user_regex', 'pattern': pattern});
   if (j == null || h == nullptr) return null;
   return HighlightMatcher._(h, false);
 }

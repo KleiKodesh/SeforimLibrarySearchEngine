@@ -15,6 +15,14 @@ often.
   open issues or plan work for it. When auditing "what Otzaria has", ask only: is this a
   SEARCH capability a host needs? If yes, build it generically; if it is Otzaria app
   plumbing, skip it and say so.
+- **No syntax in the engine, flags only.** `/.../`, quotes, `~`, `*` are frontend syntax: the app
+  passes the bare pattern + a per-word flag. The engine never strips or detects syntax.
+- **The app uses the engine, the engine never uses the app.** One direction: no app text,
+  syntax, DB or rules inside the engine.
+- **A regex word is a flag + an FST walk.** Several are AND-ed; any proximity / order is the
+  app's option (none hardcoded in the engine).
+- **The engine finds candidates, the host checks text.** A line regex gives only candidate lines
+  (its required words from the index); the full regex on the text runs in the host, never in Rust.
 - **The index is the bare minimum.** No seforim.db / SQLite code in Rust or tantivy; the
   host reads the DB and feeds lines.
 - **No hacks, ever, even if a hack looks faster or simpler.** We own all the source code:

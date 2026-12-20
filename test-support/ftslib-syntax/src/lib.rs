@@ -19,7 +19,8 @@
 //! - `a >N b`: `gap_to_next` N on a (errors at the start / end, after another
 //!   `>N`, on a negative word, or without a number);
 //! - `/re/` (the whole query wrapped): one `regex` word per part; a pattern
-//!   crossing spaces is a line regex ([`Parsed::line_regex`]); an invalid one
+//!   crossing spaces is a line regex ([`Parsed::line_regex`]); both carry the bare
+//!   pattern (the slashes are this syntax's, never the engine's); an invalid one
 //!   is plain text.
 
 pub mod query;
@@ -107,6 +108,41 @@ pub fn set_word(word: &mut WordSpec, over: &WordOptions) {
     word.options = serde_json::from_value(base).unwrap();
 }
 
+/// The pattern of a wrapped user regex query `/.../` (Otzaria's
+/// `UserRegexQuery._isWrapped`: trimmed, longer than 2 UTF-16 chars, starts
+/// and ends with `/`, no slash next to a space inside, so `/a/ /b/` is two
+/// words), None otherwise. The slashes are this syntax's: the engine takes
+/// the bare pattern.
+pub fn user_regex_pattern(query: &str) -> Option<&str> {
+    let q = query.trim();
+    if q.encode_utf16().count() <= 2 || !q.starts_with('/') || !q.ends_with('/') {
+        return None;
+    }
+    let inner = &q[1..q.len() - 1];
+    let chars: Vec<char> = inner.chars().collect();
+    let slash_by_space =
+        chars.windows(2).any(|w| (w[0].is_whitespace() && w[1] == '/') || (w[0] == '/' && w[1].is_whitespace()));
+    (!slash_by_space).then_some(inner)
+}
+
+#[cfg(test)]
+mod user_regex_pattern_tests {
+    use super::user_regex_pattern;
+
+    #[test]
+    fn detection() {
+        assert_eq!(user_regex_pattern("/ab+/"), Some("ab+"));
+        assert_eq!(user_regex_pattern("  /a b/ "), Some("a b"));
+        // only slashes INSIDE the outer pair count (Otzaria): edge spaces are fine
+        assert_eq!(user_regex_pattern("/ ab/"), Some(" ab"));
+        assert_eq!(user_regex_pattern("/ab /"), Some("ab "));
+        assert_eq!(user_regex_pattern("/a/ /b/"), None);
+        assert_eq!(user_regex_pattern("//"), None);
+        assert_eq!(user_regex_pattern(""), None);
+        assert_eq!(user_regex_pattern("ab"), None);
+    }
+}
+
 /// Parses `q`.
 pub fn parse(q: &str, stars: StarMode) -> Result<Parsed, String> {
     parse_with(q, stars, true)
@@ -115,12 +151,11 @@ pub fn parse(q: &str, stars: StarMode) -> Result<Parsed, String> {
 /// Parses `q`; `regex` off reads a wrapped `/re/` as plain text.
 pub fn parse_with(q: &str, stars: StarMode, regex: bool) -> Result<Parsed, String> {
     let q = hebrew_fts::word_rule::keep_second_of_paired_readings(q).into_owned();
-    if regex && hebrew_fts::user_regex::is_wrapped(&q) {
-        match hebrew_fts::user_regex::parse(&q) {
+    if let Some(inner) = regex.then(|| user_regex_pattern(&q)).flatten() {
+        // the slashes are this syntax's: the engine gets the bare pattern
+        match hebrew_fts::user_regex::parse(inner) {
             Ok(_) => {
                 // one regex word per whitespace part of the pattern
-                let inner = q.trim();
-                let inner = &inner[1..inner.len() - 1];
                 let terms = inner
                     .split_whitespace()
                     .map(|pattern| {
@@ -131,8 +166,8 @@ pub fn parse_with(q: &str, stars: StarMode, regex: bool) -> Result<Parsed, Strin
                     .collect();
                 return Ok(Parsed { terms, line_regex: None });
             }
-            Err(UserRegexError::LineKind) if hebrew_fts::user_regex::parse_line(&q).is_ok() => {
-                return Ok(Parsed { terms: Vec::new(), line_regex: Some(q) });
+            Err(UserRegexError::LineKind) if hebrew_fts::user_regex::parse_line(inner).is_ok() => {
+                return Ok(Parsed { terms: Vec::new(), line_regex: Some(inner.to_string()) });
             }
             Err(_) => {}
         }

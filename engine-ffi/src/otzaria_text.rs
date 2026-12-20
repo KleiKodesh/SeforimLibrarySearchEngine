@@ -18,7 +18,7 @@ enum TextRequest {
     SplitQueryWords { query: String },
     QueryWordSpans { query: String },
     LiteralHighlightPattern { query: String },
-    UserRegexPlan { raw: String },
+    UserRegexPlan { pattern: String },
     FuzzyIndexHighlightTokens { query: String },
     SmartIndexHighlightWords { query: String, #[serde(default)] exact: bool },
 }
@@ -28,7 +28,7 @@ enum TextRequest {
 /// - `split_query_words` `{query}` -> [word] (`splitQueryWords`)
 /// - `query_word_spans` `{query}` -> [[word, start, end]] in UTF-16 units (`queryWordSpans`)
 /// - `literal_highlight_pattern` `{query}` -> string | null (`generateLiteralHighlightPattern`)
-/// - `user_regex_plan` `{raw}` -> {kind: invalid|single_word|word_sequence|cross_space,
+/// - `user_regex_plan` `{pattern}` (bare, no slashes) -> {kind: invalid|single_word|word_sequence|cross_space,
 ///   pattern, words, reason} (`parseUserRegex`)
 /// - `fuzzy_index_highlight_tokens` `{query}` -> [token] | null: the tokens whose fuzzy
 ///   terms the `index_fuzzy` matcher reads (null: they do not align with the words)
@@ -48,8 +48,8 @@ pub unsafe extern "C" fn se_text_helper(request: *const u8, len: usize) -> *mut 
             TextRequest::SplitQueryWords { query } => out_value(&otzaria::split_query_words(&query)),
             TextRequest::QueryWordSpans { query } => out_value(&otzaria::query_word_spans(&query)),
             TextRequest::LiteralHighlightPattern { query } => out_value(&otzaria::literal_highlight_pattern(&query)),
-            TextRequest::UserRegexPlan { raw } => {
-                let plan = user_regex::plan(&raw);
+            TextRequest::UserRegexPlan { pattern } => {
+                let plan = user_regex::plan(&pattern);
                 let kind = match plan.kind {
                     UserRegexKind::Invalid => "invalid",
                     UserRegexKind::SingleWord => "single_word",
@@ -90,8 +90,8 @@ enum MatcherRequest {
     },
     /// `generateSmartHighlightPattern`; `exact` = `SemanticLexicalMode.exact`.
     Smart { query: String, #[serde(default)] exact: bool },
-    /// `prepareUserRegexMatcher`.
-    UserRegex { raw: String },
+    /// `prepareUserRegexMatcher` on the bare pattern (no slashes).
+    UserRegex { pattern: String },
     /// `generateIndexHighlightPattern` given each word's matched index terms.
     IndexHighlight {
         query: String,
@@ -146,7 +146,7 @@ fn matches_out(ms: Vec<HighlightMatch>) -> impl serde::Serialize {
 /// Prepares a display matcher. `request` is JSON with `kind`:
 /// - `highlight` `{query, distance, custom_spacing, alternative_words, search_options, any_order}`
 /// - `smart` `{query, exact}`
-/// - `user_regex` `{raw}`
+/// - `user_regex` `{pattern}` (bare, no slashes)
 /// - `index_highlight` `{query, distance, custom_spacing, alternative_words, search_options,
 ///   any_order, per_word_terms}`: `per_word_terms[i]` = query word i's matched index terms
 ///   (a search's `se_search_group_terms`)
@@ -175,7 +175,7 @@ pub unsafe extern "C" fn se_matcher_open(request: *const u8, len: usize, out_inf
                     .map(DisplayMatcher::Pattern)
             }
             MatcherRequest::Smart { query, exact } => otzaria::smart_highlight_pattern(&query, exact).map(DisplayMatcher::Pattern),
-            MatcherRequest::UserRegex { raw } => UserRegexMatcher::prepare(&raw).map(DisplayMatcher::UserRegex),
+            MatcherRequest::UserRegex { pattern } => UserRegexMatcher::prepare(&pattern).map(DisplayMatcher::UserRegex),
             MatcherRequest::IndexHighlight {
                 query,
                 distance,

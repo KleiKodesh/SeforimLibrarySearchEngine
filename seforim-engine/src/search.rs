@@ -146,7 +146,7 @@ pub enum GroupSpec {
     /// (as a rejected wildcard); a proximity rule counts it as one word
     /// between its neighbours (`SearchOptions` lowers it).
     Unindexed { word: String },
-    /// One word of a user regex `/.../` (Otzaria's term kinds): a whole-term
+    /// One word of a user regex, the bare pattern (Otzaria's term kinds): a whole-term
     /// regex walked over the dictionary, quote transparent, capped shortest
     /// first. `pattern` is a word of [`hebrew_fts::UserRegex`].
     Regex { pattern: String },
@@ -496,8 +496,8 @@ pub struct SearchRequest {
     /// then reads its positions during the search (the decision does anyway
     /// whenever a text-level rule applies). Off (default): costs nothing.
     pub word_windows: bool,
-    /// Otzaria's user regex of the `Line` kind (the whole wrapped query,
-    /// `/.../`). Not a library search: a request carrying it is rejected
+    /// Otzaria's user regex of the `Line` kind (the bare pattern; the
+    /// slashes `/.../` are the app's syntax). Not a library search: a request carrying it is rejected
     /// with [`Error::Unsupported`]; the line kind runs in one book's text
     /// (a host's regex-in-book helper).
     pub line_regex: Option<String>,

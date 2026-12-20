@@ -52,7 +52,7 @@ void main() {
     expect(o['terms'], [
       {'text': 'x'}
     ]);
-    expect(SearchOptions(lineRegex: '/a b/').toJson()['line_regex'], '/a b/');
+    expect(SearchOptions(lineRegex: 'a b').toJson()['line_regex'], 'a b');
     expect(() => WordSpec('x', alternatives: [3]).toJson(), throwsArgumentError);
   });
 

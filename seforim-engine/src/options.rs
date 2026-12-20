@@ -35,7 +35,8 @@ pub struct SearchOptions {
     /// [`ProximitySpec`] gaps count by), AND-ed; its flags override the word
     /// options below. Words with `exclude` form the negative query.
     pub terms: Vec<WordSpec>,
-    /// A line regex (a pattern crossing spaces, or with `^` / `$` / `\b`;
+    /// A line regex, the bare pattern (no slashes: `/.../` is the app's
+    /// syntax; a pattern crossing spaces, or with `^` / `$` / `\b`;
     /// Otzaria's user regex Line kind, decided by the app): not a library search (the search rejects it, see
     /// `SearchRequest::line_regex`); it runs in one book's text.
     pub line_regex: Option<String>,
@@ -301,7 +302,12 @@ pub struct WordOptions {
     pub wildcard: Option<String>,
     /// FtsLib's grammar tables (`%word` / `word%`).
     pub ftslib_grammar: Option<FtsLibGrammar>,
-    /// One word's regex (Otzaria's user regex, word kind), without slashes.
+    /// One word's regex (Otzaria's user regex, word kind): the BARE pattern
+    /// (`/.../` is the app's syntax; the app strips it). Just a per-word flag
+    /// plus an FST walk: several regex words are AND-ed like plain words, with
+    /// NO hardcoded proximity or order; those come only from the search's
+    /// proximity options, set by the app if it wants (e.g. Otzaria's adjacent
+    /// ordered Sequence = an ordered proximity with gaps 0).
     pub regex: Option<String>,
     /// The word is a negative word: lines holding it are dropped. It keeps
     /// its own flags; the search's `exclude` distance / phrase / same-section
@@ -1238,7 +1244,7 @@ fn spec_terms(spec: &WordSpec, keep_marks: bool) -> Vec<Term> {
 /// user regex rules: folded, case-insensitive). Errors when it is invalid
 /// or not one word.
 fn word_regex(pattern: &str) -> Result<String> {
-    match hebrew_fts::user_regex::parse(&format!("/{pattern}/")) {
+    match hebrew_fts::user_regex::parse(pattern) {
         Ok(re) if re.words.len() == 1 => Ok(re.words.into_iter().next().unwrap_or_default()),
         Ok(_) | Err(hebrew_fts::UserRegexError::LineKind) => Err(Error::Unsupported(format!(
             "a word's regex matches one word (several words: several words; a line pattern: `line_regex`): {pattern:?}"

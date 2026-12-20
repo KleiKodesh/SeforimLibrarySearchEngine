@@ -151,9 +151,14 @@ void main() {
       final grouped = [
         for (final p in await lib.search(SearchOptions(terms: ftsTerms('sigma')), grouping: Grouping.identicalText).toList()) ...p.results
       ];
-      expect(grouped.single.userSource!.locator, 2);
-      expect(grouped.single.siblings.single.userSource!.key, 'c:/c.pdf');
-      expect(grouped.single.siblings.single.userSource!.locator, 7);
+      // user documents sort by their document number (a hash of the path),
+      // not by put order: either PDF may be the representative
+      const pageOf = {'c:/b.pdf': 2, 'c:/c.pdf': 7};
+      final rep = grouped.single.userSource!;
+      final sibling = grouped.single.siblings.single.userSource!;
+      expect({rep.key, sibling.key}, {'c:/b.pdf', 'c:/c.pdf'});
+      expect(rep.locator, pageOf[rep.key]);
+      expect(sibling.locator, pageOf[sibling.key]);
       final mixed = await lib.counts(SearchOptions(terms: ftsTerms('alpha')));
       expect(mixed.total, 10); // the deleted document is gone
     } finally {

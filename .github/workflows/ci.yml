@@ -71,3 +71,40 @@ jobs:
         run: dotnet run --no-build --project csharp/SeforimSearch.Demo -c Release -f net10.0 -- selftest
       - name: selftest (MessagePack)
         run: dotnet run --no-build --project csharp/SeforimSearch.Demo -c Release -f net10.0 -- selftest --msgpack
+
+  # the Dart packages' tests and analysis against the freshly built native library
+  dart-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SEFORIM_SEARCH_NATIVE: ${{ github.workspace }}/target/release/libseforim_search_native.so
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init tantivy
+      - uses: Swatinem/rust-cache@v2
+      - uses: dart-lang/setup-dart@v1
+      - run: cargo build --release --locked -p engine-ffi
+      - name: pub get
+        run: for d in seforim_search seforim_search_sqlite otzaria_demo; do (cd dart/$d && dart pub get); done
+      - name: dart analyze
+        run: for d in seforim_search seforim_search_sqlite otzaria_demo; do (cd dart/$d && dart analyze) || exit 1; done
+      - name: dart test (seforim_search)
+        working-directory: dart/seforim_search
+        run: dart test
+      - name: dart test (seforim_search_sqlite)
+        working-directory: dart/seforim_search_sqlite
+        run: dart test
+      - name: dart test (otzaria_demo)
+        working-directory: dart/otzaria_demo
+        run: dart test
+
+  # advisory: clippy findings are reported, not gating (the workspace is not lint-clean yet)
+  clippy:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init tantivy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --locked -p seforim-engine -p hebrew-fts -p engine-ffi

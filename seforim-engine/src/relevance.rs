@@ -166,14 +166,54 @@ pub(crate) fn sort_hits<T>(
     generations: &[(u64, u32)],
 ) {
     match order {
-        ResultsOrder::Generation => {
-            let rank: HashMap<u64, u32> = generations.iter().copied().collect();
-            hits.sort_unstable_by_key(|h| {
-                let h = hit(h);
-                (rank.get(&h.book_id).map_or(u64::MAX, |&g| u64::from(g)), h.position)
-            });
-        }
+        ResultsOrder::Generation => sort_by_generation(hits, hit, generations),
         _ => hits.sort_unstable_by_key(|h| hit(h).position),
+    }
+}
+
+/// Generation order without a per-hit sort: the hits are put in catalog
+/// order (usually already), cut into runs of one book (a book is one
+/// contiguous position range in a catalog-sorted index), and the runs are
+/// stably ordered by their book's rank. Equal to sorting by
+/// `(rank, position)`: runs of one rank keep catalog order.
+fn sort_by_generation<T>(
+    hits: &mut [T],
+    hit: impl Fn(&T) -> &PlacedHit,
+    generations: &[(u64, u32)],
+) {
+    if !hits.windows(2).all(|w| hit(&w[0]).position <= hit(&w[1]).position) {
+        hits.sort_unstable_by_key(|h| hit(h).position);
+    }
+    let rank: HashMap<u64, u32> = generations.iter().copied().collect();
+    // (rank, start, end) per run of one book, in catalog order
+    let mut runs: Vec<(u64, usize, usize)> = Vec::new();
+    let mut start = 0;
+    for i in 1..=hits.len() {
+        if i == hits.len() || hit(&hits[i]).book_id != hit(&hits[start]).book_id {
+            let b = hit(&hits[start]).book_id;
+            runs.push((rank.get(&b).map_or(u64::MAX, |&g| u64::from(g)), start, i));
+            start = i;
+        }
+    }
+    if runs.windows(2).all(|w| w[0].0 <= w[1].0) {
+        return;
+    }
+    runs.sort_by_key(|r| r.0); // stable: equal ranks keep catalog order
+    // dest[old index] = new index, then apply the permutation in place
+    let mut dest = vec![0usize; hits.len()];
+    let mut next = 0;
+    for &(_, s, e) in &runs {
+        for (k, d) in dest[s..e].iter_mut().enumerate() {
+            *d = next + k;
+        }
+        next += e - s;
+    }
+    for i in 0..hits.len() {
+        while dest[i] != i {
+            let j = dest[i];
+            hits.swap(i, j);
+            dest.swap(i, j);
+        }
     }
 }
 
@@ -1815,6 +1855,29 @@ fn phrase_counts(text: &str, phrases: &[(Vec<Vec<String>>, Bm25Weight)], marked_
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn generation_order_equals_the_old_sort() {
+        // books 1..=6 in runs (book 3 split in two runs), ranks with ties and
+        // books without a rank; hits given out of catalog order
+        let mut hits = Vec::new();
+        let books = [1u64, 1, 2, 3, 3, 5, 4, 4, 3, 6, 6, 2, 1];
+        for (p, &b) in books.iter().enumerate() {
+            hits.push(PlacedHit { position: p as u64 * 3, line_id: p as u64, book_id: b, next_line_id: None });
+        }
+        hits.reverse();
+        hits.swap(2, 7);
+        let gens = [(1u64, 5u32), (2, 1), (3, 5), (4, 0), (4, 2)];
+        let rank: HashMap<u64, u32> = gens.iter().copied().collect();
+        let mut old = hits.clone();
+        old.sort_unstable_by_key(|h| (rank.get(&h.book_id).map_or(u64::MAX, |&g| u64::from(g)), h.position));
+        let mut new = hits.clone();
+        sort_hits(&mut new, |h| h, ResultsOrder::Generation, &gens);
+        let key = |v: &[PlacedHit]| v.iter().map(|h| h.position).collect::<Vec<_>>();
+        assert_eq!(key(&new), key(&old));
+        let mut empty: Vec<PlacedHit> = Vec::new();
+        sort_hits(&mut empty, |h| h, ResultsOrder::Generation, &gens);
+    }
     use super::*;
 
     #[test]

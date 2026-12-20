@@ -89,15 +89,47 @@ List<String> splitQueryWords(String query) => [for (final w in splitQueryWordsWi
 /// it, unless its previous char (nikud / te'amim skipped) and its next char
 /// are both Hebrew letters (an acronym's gershayim). The typographic double
 /// quotes are folded to `"` with gershayim.
+// compiled once: the acronym lexicon splits every expansion at load
+final _nonWordChar = RegExp(r'''[^\p{L}\p{M}0-9"']''', unicode: true);
+final _edgeDoubleQuotes = RegExp(r'^"+|"+$');
+final _leadingSingleQuotes = RegExp(r"^'+");
+final _nonSpaceRun = RegExp(r'\S+');
+final _keptRune = <int, bool>{};
+
+/// One pass over the runes: gershayim and the typographic double quotes →
+/// `"`, geresh → `'`, maqaf, hyphen and `|` → space, and every other char the
+/// engine's scanner does not keep in a word (not a letter, mark, ASCII digit
+/// or quote) → one space (a whole rune, as a `unicode` regex replaces it).
+/// ASCII and Hebrew are decided inline; any other rune once by [_nonWordChar].
+String _mapQueryChars(String s) {
+  final b = StringBuffer();
+  for (final r in s.runes) {
+    if (r == 0x05F4 || r == 0x201C || r == 0x201D || r == 0x201E) {
+      b.writeCharCode(0x22);
+    } else if (r == 0x05F3) {
+      b.writeCharCode(0x27);
+    } else if (r == 0x05BE || r == 0x7C || r == 0x2D) {
+      b.writeCharCode(0x20);
+    } else if (r < 0x80) {
+      final kept = r == 0x22 || r == 0x27 || (r >= 0x30 && r <= 0x39) || ((r | 0x20) >= 0x61 && (r | 0x20) <= 0x7A);
+      b.writeCharCode(kept ? r : 0x20);
+    } else if (r >= 0x05D0 && r <= 0x05EA) {
+      b.writeCharCode(r);
+    } else {
+      final kept = _keptRune[r] ??= !_nonWordChar.hasMatch(String.fromCharCode(r));
+      b.writeCharCode(kept ? r : 0x20);
+    }
+  }
+  return b.toString();
+}
+
 List<(String, int?)> splitQueryWordsWithPhrases(String query) {
-  // one char for one char, so offsets hold for the phrase spans
-  final q = SeforimIndex.reducePairedReadings(foldPresentationForms(query.replaceAllMapped(_entity, _decodeEntity)))
-      .replaceAll(RegExp('[״“”„]'), '"')
-      .replaceAll('׳', "'")
-      .replaceAll(RegExp('[־|-]'), ' ')
-      // every other char the engine's scanner does not keep in a word
-      // (letters, marks, ASCII digits, quotes) separates, as it does there
-      .replaceAll(RegExp(r'''[^\p{L}\p{M}0-9"']''', unicode: true), ' ');
+  // one char for one char, so offsets hold for the phrase spans; a paired
+  // reading opens with `(`, so a query without one skips the native call
+  // (the acronym lexicon splits every expansion through here at load)
+  final decoded = query.contains('&') ? query.replaceAllMapped(_entity, _decodeEntity) : query;
+  final folded = foldPresentationForms(decoded);
+  final q = _mapQueryChars(folded.contains('(') ? SeforimIndex.reducePairedReadings(folded) : folded);
   bool letter(int? c) => c != null && c >= 0x05D0 && c <= 0x05EA;
   final spans = <(int, int)>[];
   int? start;
@@ -116,8 +148,8 @@ List<(String, int?)> splitQueryWordsWithPhrases(String query) {
     if (!(c >= 0x0591 && c <= 0x05BD || c >= 0x05BF && c <= 0x05C7)) previous = c;
   }
   final words = <(String, int?)>[];
-  for (final m in RegExp(r'\S+').allMatches(q)) {
-    final w = m[0]!.replaceAll("''", '"').replaceAll(RegExp(r'^"+|"+$'), '').replaceAll(RegExp(r"^'+"), '');
+  for (final m in _nonSpaceRun.allMatches(q)) {
+    final w = m[0]!.replaceAll("''", '"').replaceAll(_edgeDoubleQuotes, '').replaceAll(_leadingSingleQuotes, '');
     if (w.isEmpty) continue;
     int? phrase;
     for (var k = 0; k < spans.length && phrase == null; k++) {

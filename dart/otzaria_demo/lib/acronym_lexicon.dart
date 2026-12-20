@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:seforim_search/seforim_search.dart' show normalizeLexiconWord, sortedKeys;
+import 'package:seforim_search/seforim_search.dart' show normalizeLexiconWord;
 
 import 'otzaria_query.dart' show splitQueryWords;
 
@@ -12,18 +12,38 @@ import 'otzaria_query.dart' show splitQueryWords;
 ///
 /// Host-side on purpose: the dictionary is an Otzaria app asset. The engine
 /// only gets the result, as `SearchRequest.phraseAlternatives`.
+/// Acronym → expansions (word lists), expansion words → acronyms.
+typedef _Maps = (Map<String, List<List<String>>>, Map<String, List<String>>);
+
 class AcronymLexicon {
-  AcronymLexicon._(this._forward, this._reverse);
+  AcronymLexicon._(this._built) : _pending = null;
+
+  /// Parsed on first lookup ([load]): the file is ~2 MB and its build costs
+  /// several hundred ms, paid only by a search that uses the acronyms option.
+  AcronymLexicon._lazy(String Function() read) : _pending = read;
+
+  final String Function()? _pending;
+  _Maps? _built;
+  _Maps get _maps => _built ??= _build(_pending!());
 
   /// Otzaria `MAX_ACRONYM_EXPANSIONS`.
   static const maxExpansions = 16;
 
-  final Map<String, List<List<String>>> _forward;
-  final Map<String, List<String>> _reverse;
+  Map<String, List<List<String>>> get _forward => _maps.$1;
+  Map<String, List<String>> get _reverse => _maps.$2;
 
-  static AcronymLexicon load(String path) => parse(File(path).readAsStringSync());
+  /// The file is read and parsed on the lexicon's first lookup, not here.
+  /// A missing file still fails here, at startup.
+  static AcronymLexicon load(String path) {
+    if (!File(path).existsSync()) throw FileSystemException('acronyms dictionary not found', path);
+    return AcronymLexicon._lazy(() => File(path).readAsStringSync());
+  }
 
   static AcronymLexicon parse(String json) {
+    return AcronymLexicon._(_build(json));
+  }
+
+  static _Maps _build(String json) {
     final top = jsonDecode(json);
     if (top is! Map<String, dynamic>) {
       throw const FormatException('acronyms dictionary: expected a top-level {acronym: [expansions]} object');
@@ -31,7 +51,7 @@ class AcronymLexicon {
     final forward = <String, List<List<String>>>{}, reverse = <String, List<String>>{};
     // keys in Otzaria's (sorted) order, not the file's: the caps and the
     // reverse lists depend on it
-    for (final acronym in sortedKeys(top)) {
+    for (final acronym in _sortedKeys(top)) {
       final expansions = top[acronym];
       final key = _stripQuotes(_normalize(acronym));
       if (key.isEmpty || expansions is! List) continue;
@@ -48,7 +68,7 @@ class AcronymLexicon {
         }
       }
     }
-    return AcronymLexicon._(forward, reverse);
+    return (forward, reverse);
   }
 
   /// Acronym → its expansions, each a word list, up to [cap].
@@ -78,6 +98,23 @@ class AcronymLexicon {
   /// Otzaria `strip_quote_chars`: ASCII and Hebrew geresh / gershayim (the
   /// Hebrew ones are already folded to ASCII by [normalizeLexiconWord]).
   static String _stripQuotes(String s) => s.replaceAll(RegExp('["\']'), '');
+
+  /// `sortedKeys` (code point order, Otzaria's BTreeMap) without its
+  /// per-compare rune lists: UTF-16 order is code point order except a
+  /// surrogate against U+E000..U+FFFF, which is fixed up here.
+  static List<String> _sortedKeys(Map<String, dynamic> map) => map.keys.toList()..sort(_byCodePoint);
+
+  static int _byCodePoint(String a, String b) {
+    final n = a.length < b.length ? a.length : b.length;
+    for (var i = 0; i < n; i++) {
+      final x = a.codeUnitAt(i), y = b.codeUnitAt(i);
+      if (x == y) continue;
+      final xs = x >= 0xD800 && x <= 0xDFFF, ys = y >= 0xD800 && y <= 0xDFFF;
+      if (xs != ys && (xs ? y : x) >= 0xE000) return xs ? 1 : -1;
+      return x - y;
+    }
+    return a.length - b.length;
+  }
 
   /// Otzaria `normalize_for_index` (see [normalizeLexiconWord]).
   static String _normalize(String text) => normalizeLexiconWord(text);

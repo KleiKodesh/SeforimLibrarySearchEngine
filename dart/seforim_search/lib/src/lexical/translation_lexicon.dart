@@ -11,20 +11,36 @@ import 'lexicon_text.dart';
 ///
 /// This is host-side on purpose: the dictionary is an Otzaria app asset, not
 /// engine logic.
+typedef _Maps = (Map<String, List<String>>, Map<String, List<String>>);
+
 class TranslationLexicon {
-  TranslationLexicon._(this._forward, this._reverse);
+  TranslationLexicon._(this._built) : _pending = null;
+
+  /// Parsed on first lookup ([load]): only a search using the translation
+  /// option pays for the build.
+  TranslationLexicon._lazy(String Function() read) : _pending = read;
 
   /// Otzaria `MAX_TRANSLATION_EXPANSIONS`: per word, both directions together.
   static const maxExpansions = 16;
 
-  final Map<String, List<String>> _forward;
-  final Map<String, List<String>> _reverse;
+  final String Function()? _pending;
+  _Maps? _built;
+  _Maps get _maps => _built ??= _build(_pending!());
+  Map<String, List<String>> get _forward => _maps.$1;
+  Map<String, List<String>> get _reverse => _maps.$2;
 
   /// Loads `dictionary.json`: `{dictionaryName: [{headword: gloss}, ...]}`.
   /// Every dictionary is merged (Otzaria's regression: not only the first).
-  static TranslationLexicon load(String path) => parse(File(path).readAsStringSync());
+  /// The file is read and parsed on the first lookup; a missing file still
+  /// fails here.
+  static TranslationLexicon load(String path) {
+    if (!File(path).existsSync()) throw FileSystemException('translation dictionary not found', path);
+    return TranslationLexicon._lazy(() => File(path).readAsStringSync());
+  }
 
-  static TranslationLexicon parse(String json) {
+  static TranslationLexicon parse(String json) => TranslationLexicon._(_build(json));
+
+  static _Maps _build(String json) {
     final top = jsonDecode(json);
     if (top is! Map<String, dynamic>) {
       throw const FormatException('translation dictionary: expected a top-level {name: [entries]} object');
@@ -49,7 +65,7 @@ class TranslationLexicon {
         }
       }
     }
-    return TranslationLexicon._(forward, reverse);
+    return (forward, reverse);
   }
 
   /// The word's translations in both directions (Aramaic→Hebrew, then

@@ -13,7 +13,7 @@ namespace SeforimSearch.Demo.Host
     /// <summary>
     /// KitveiHakodesh Core's <c>SeforimDbFtsIndexCoordinator</c> over the tantivy engine: the same
     /// constructor and members the service calls, so swapping Core's class for this one is
-    /// mechanical (see the README's "Swap into KitveiHakodesh"). It owns the index lifecycle
+    /// mechanical. It owns the index lifecycle
     /// (background build with progress, rebuild when the DB changed, reset, shutdown, idle
     /// release) and the searches (streamed, one-shot, in-book / commentary substring find).
     ///

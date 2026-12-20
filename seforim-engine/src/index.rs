@@ -2426,7 +2426,7 @@ mod tests {
     /// first writer is dropped a new one opens.
     #[test]
     fn second_writer_fails_with_lock_error() {
-        // the threading contract (README "Threading"): an index is shared by
+        // the threading contract (docs/engine-and-c-abi.md "Threading and writers"): an index is shared by
         // threads (concurrent searches and counts), a writer moves between them
         fn shared<T: Send + Sync>() {}
         fn movable<T: Send>() {}

@@ -9,15 +9,16 @@
   hashes for updates, snippet texts with neighbours, placements, catalog order, book
   position ranges, footnotes as virtual ids; unreadable rows are reported to
   `SeforimDbFtsUnreadableRows.Current`; `SeforimDbSqliteRelatedFormLexicon(path)` /
-  `.FindNextToApp()` for the related-forms artifact). The former FtsLib-shaped facade
-  project (`SeforimSearch.FtsFacade`) is gone: KitveiHakodesh runs on the engine through
-  its own drop-in (`FtsLib.Tantivy`).
-- **Scope: what KitveiHakodesh's UI uses, nothing more** (user's rule, 2026-11-16): the C#
-  package and demo carry Core's FTS operations only (search, stream, snippet texts,
-  status, progress, reset, lines / in-book search, index build / update). Semantic search,
-  vector sets (open, map, install, verify, download) and the Meivin query model are NOT on
-  the C# side (the user index set is: user's request for KitveiHakodesh's folder indexes, issue #44); the C ABI keeps them for Dart (`NativeAbi.Expected` still
-  equals `SE_ABI_VERSION`). Nor are user regex `/.../` (incl. the line kind), the engine's
+  `.FindNextToApp()` for the related-forms artifact). KitveiHakodesh runs on the engine
+  through its own drop-in (`FtsLib.Tantivy`).
+- **Scope: what KitveiHakodesh's UI uses, nothing more** (user's rule): the C#
+  package and demo carry Core's FTS operations (search, stream, snippet texts,
+  status, progress, reset, lines / in-book search, index build / update), the user index set
+  (KitveiHakodesh's folder indexes, issue #44), and semantic search: a Lucene vector index
+  (`VectorKnnIndex`), Otzaria's own vector set for Otzaria libraries (`OtzariaVectors`: open,
+  install, semantic search, host rows, book chunk keys) and the Meivin query model
+  (`QueryModel`). Not on the C# side (the C ABI and Dart keep them; `NativeAbi.Expected`
+  equals `SE_ABI_VERSION`): Otzaria's hybrid and downloader, user regex `/.../` (incl. the line kind), the engine's
   relevance / generation ORDER and the all-matches snippet mode / find in an open text: no
   KitveiHakodesh caller uses them (its 'relevance' sort runs in its frontend on each hit's
   word distance, which the C# hits keep). The opt-in per-hit BM25 score (`WithScores`, user
@@ -43,7 +44,7 @@
   parameter (all-matches snippets) is not mirrored: no KitveiHakodesh caller
   passes it. Not ported (host
   plumbing of Core's service): `SeforimDbReadiness` (waiting while another
-  app writes the DB) and the old trial-folder cleanup. The demo CLI keeps a
+  app writes the DB) and Core's trial-folder cleanup. The demo CLI keeps a
   second constructor `(engine, log)` over an index its `build` command made.
   Named differences from Core / FtsLib: a cap of 0 is uncapped (the engine's
   rule; FtsLib's `maxTermsPerFragment = 0` declines any fragment with a term;
@@ -98,8 +99,7 @@
   `R = 2^52`; virtual line id = `R + (lineId << 16) + noteIndex` (needs
   `lineId < 2^36`, `noteIndex` 0..65535; max `2^53 - 1`, exact as a JavaScript
   number; the engine's u64, C# `long`, Dart `int`); virtual book id = `R + bookId`.
-  Every line / book id a virtual id can reach is 64-bit in the hosts (index
-  format `tantivy16`). Decoding gives back
+  Every line / book id a virtual id can reach is 64-bit in the hosts. Decoding gives back
   (source line id, note index) and the source book. The index build fails
   loudly, naming the id, if a real `line.id` / `book.id` reaches `R` or a note
   is out of range (local DB: max line id 10,350,062, max noteIndex 54). The

@@ -215,7 +215,7 @@ return one fused window (every result up to the window, stale lines left out
 and counted per window, `lexical_done`, `semantic_done`, `fused_count`) apart
 from the pages; a session serves either windows or pages, not both.
 
-Otzaria 7.6.1's session additions (ABI 60): option `lexical_count` (default true; false lets a
+Otzaria 7.6.1's session additions: option `lexical_count` (default true; false lets a
 semantic-only session skip its lexical count, meta `lexical_count_skipped`, `lexical_total` 0, also
 in the fallback, as `search_semantic_with_lexical_count`); votes: `se_hybrid_set_vector` /
 `HybridSession::set_vector` / Dart `HybridSession.setVector` give the session the query moved by
@@ -233,7 +233,7 @@ ids), `min_score`, pool `best` (each vector once, scored for every point, best `
 1-5000 kept, `rescore` = every point's score) or `per_point`; `unresolved`, `truncated`; on a
 worker `SearchWorker.semanticNearest`.
 
-ABI 62 (Otzaria 7.6.1, rest of `searchSemanticWithLexicalCount`): hybrid option `grouping`
+Otzaria 7.6.1, rest of `searchSemanticWithLexicalCount`: hybrid option `grouping`
 (`same_section` / `identical_text`: groups of the whole fused list, cut to the window; a hit
 carries `merged_count` and up to 10 `merged` lines; identical text from the index `line_hash`
 column, else the line texts), `order` (`catalogue` / `generation` with `book_ranks`: the whole set
@@ -242,7 +242,7 @@ ranker; Dart `otzariaMetadataSignal`), `se_hybrid_set_lexical_count` (a later pa
 count on). Dart backend: `facets` through the host's `facetBooks`, `bookRanks`, `bookMetadata`;
 Otzaria's vote-embedding cache (256 per artifact).
 
-ABI 63 (Otzaria 7.6.1 `SemanticSearchResponse` counts and timings): hybrid page / window meta
+Otzaria 7.6.1 `SemanticSearchResponse` counts and timings: hybrid page / window meta
 `group_count` (under `grouping` the groups of the last fused window, `total_count` then their
 lines; null without grouping; the grouped lexical fallback's groups) and `timings` (Otzaria's
 `SemanticTimings` of the page: `expansions`, `lexical_ms`, `semantic_ms`, `scan_ms`, `fuse_ms`,
@@ -329,9 +329,9 @@ type refused (a number written as text, as the sidecar's typed identity does),
 the expected model identity (`InstallExpectation`: the query model's model.json,
 `se_vectors_install` `model_json` / Dart `expectedModelJson`, the host passes its query model's model.json:
 each model field it names must be equal, its query packages accepted by the
-release), and cancellation (a cancel token, ABI 18: checked between blocks,
+release), and cancellation (a cancel token: checked between blocks,
 hashed 1 MiB chunks and slot ranges; a cancelled install changes nothing the set
-names and `recover` clears what it staged). The report's `needs_compaction` (ABI 20)
+names and `recover` clears what it staged). The report's `needs_compaction`
 is the sidecar's default `CompactionPolicy`: more than 4 segments, deltas over 20 % of
 the base's bytes, or over 5 % of the slots dead. A refusal is tagged with its kind
 (`vector install [<kind>]: ...`; Dart `vectorInstallErrorKind`), classified as
@@ -345,7 +345,7 @@ runs on a `SearchWorker` isolate when the writer is given one
 `verifyOxv`), else on the calling isolate. `VectorSetWriter(native: false)` (Dart) keeps a
 pure-Dart install of a base for hosts without the native library.
 
-**Compaction** (`seforim_vectors::install::compact`, C ABI `se_vectors_compact`, ABI 23;
+**Compaction** (`seforim_vectors::install::compact`, C ABI `se_vectors_compact`;
 Dart `compactVectorSet` / `SearchWorker.compactVectorSet`) is the sidecar's
 `segment_set::compact` step for step, with the segment writer it needs
 (`seforim_vectors::writer`, a port of `oxv/writer.rs` and the header / directory encoding
@@ -362,7 +362,7 @@ generation committed (`PREVIOUS` = the old one, garbage collected); cancellable 
 cancelled or failed compaction leaves the set as it was). Re-anchoring on the live index
 is the sidecar's `LiveKeySource`, Otzaria's `live_library_version`: the host feeds its live
 library book by book (`se_live_keys_open(dir, library_version)` + `se_live_keys_add_book_rows`
-per book, raw rows + notes, ABI 31; Dart `VectorLiveKeys`, `compactVectorSet(live:)`): each
+per book, raw rows + notes; Dart `VectorLiveKeys`, `compactVectorSet(live:)`): each
 line's window-0 key at the set's recipe (`HostLiveKeys`, what Otzaria's chunk-key column
 holds; our index keeps no chunk keys: bare minimum). When it holds the set's library version
 every record is re-anchored on the live line holding its text and records whose book no
@@ -384,7 +384,7 @@ within 3 words of its edge, cut to 800 bytes around it, escaped as htmlescape's
 (`Chunker::display_window_text`: a short line's section context, up to the production
 recipe's 2 lines each side in its section, none when a section the walk reads is missing,
 as Otzaria's `context_window`; a long line's window past the first). C ABI
-`se_passage_plan` / `se_passage_mark` (ABI 28); Dart
+`se_passage_plan` / `se_passage_mark`; Dart
 `planPassageHighlights` / `markPassageHighlights` and `semanticPassageHighlights(query,
 targets, embedder, {passageEmbedder})` (embeds the canonical query once and the chosen
 clauses with `passageEmbedder` (the family's FP32 passage model, as Otzaria's
@@ -402,12 +402,12 @@ key with the set's recipe; a recipe this build lacks is refused `incompatible`)
 + `_result` / Dart `VectorCoverageCounter`
 (Otzaria's recompute path, no chunk-key column); `se_vectors_coverage_add_book_rows` / Dart
 `addBookRows` takes a book's raw rows + notes instead and rebuilds its lines in the engine
-(`chunker::book_lines`, ABI 31). A book's lines as Otzaria indexes them (rows split at
+(`chunker::book_lines`). A book's lines as Otzaria indexes them (rows split at
 newlines, notes put back, heading-count sections) = `se_vectors_book_lines` / Dart
 `vectorBookLines`: the host reads a short hit's context from them. The embedded window text
 Otzaria shows in place of a hit's line (`embedded_window_texts`: a short line's section
 context, a long line's matched window past its first) = `se_passage_window_texts` / Dart
-`passageWindowTexts` (null where the line itself is shown). `semanticCoveredBooks` (ABI 61)
+`passageWindowTexts` (null where the line itself is shown). `semanticCoveredBooks`
 = the same count with each book fed under its name (Otzaria: the index `filePath`; coverage
 book JSON `name`, `se_vectors_coverage_add_named_book_rows`; Dart `addBook(filePath:)`,
 `addBookRows(rows, notes, filePath)`), read with `se_vectors_covered_books` / Dart
@@ -441,7 +441,7 @@ open leaves the status `notConfigured`). `compactSemanticVectors(dir, policy:, l
 an index = `compactVectorSet`, the index then following the set onto the compacted
 generation; a policy out of range (a ratio not a finite number from 0, a free-space factor
 under 1) is refused `invalid` naming `policy.<option>`, as Otzaria's.
-`verifySemanticVectors` (ABI 65) = `se_vectors_verify(dir, token)`
+`verifySemanticVectors` = `se_vectors_verify(dir, token)`
 (`seforim_vectors::install::scrub`, the sidecar's `segment_set::scrub`): every block of every
 segment of the generation the set opens checked against its CRC; report `generation`,
 `segments`, `bytes_checked`, `elapsed_ms`, `superseded`. A segment that fails is condemned by a
@@ -501,8 +501,7 @@ expands it, opens it as a single base `.oxv` with the Dart demo (`--native` the
 workspace build, `--ort` onnxruntime.dll 1.28.0 from its NuGet package), maps the full
 seforim.db with the text check (totals printed) and runs `semantic-search --lines a,b,..`
 (each line's text as a query, Otzaria's thread default): own-line rank, mean / p95
-latency, memory; then a hybrid sample. The per-book report of the old C# `semantic-verify`
-is not run (the Dart demo prints the totals only).
+latency, memory; then a hybrid sample (the Dart demo prints the totals only, no per-book report).
 
 **Hosts.** Dart: `SemanticIndex`
 extension (`openVectors`, `closeVectors`, `addSemanticRows`,
@@ -529,6 +528,4 @@ worker). `SeforimLibrary` in its ready-made style: `openVectors`, `loadEmbedder`
 vector set, texts read from the data source and the user index) and
 `passageHighlights`. Tests: `dart/seforim_search/test/async_hybrid_test.dart`.
 
-**Native build.** Pure Rust (the usearch C++ library, its HNSW sidecar, the
-f16 store, the `.oxv` import and the Windows static C runtime it needed are
-gone); AVX2 is chosen at run time, NEON is the aarch64 baseline.
+**Native build.** Pure Rust (no C++ library, no static C runtime); AVX2 is chosen at run time, NEON is the aarch64 baseline.

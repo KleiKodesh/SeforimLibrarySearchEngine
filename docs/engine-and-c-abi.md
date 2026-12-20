@@ -2,12 +2,10 @@
 
 [Back to README](../README.md)
 
-- **One word model** (no option): FtsLib's, which is now Otzaria's (see
-  the tokenizer). A one-letter word or digit run is a query slot of its own,
+- **One word model** (no option): FtsLib's = Otzaria's (see the
+  tokenizer). A one-letter word or digit run is a query slot of its own,
   matched at its position (`a x b` checks `x`), and every word counts in
-  distances, on both index flavours. The `word_model` option of the
-  previous version (ftslib 2..29 letters / otzaria) is gone: nothing
-  differs any more once FtsLib counts every word.
+  distances, on both index flavours.
 - **Book updates are atomic by host policy** (issue #32): one book update = delete
   its lines + add its new lines + ONE commit. Never commit, `merge_all` or
   `se_writer_merge_and_close` (C# `MergeAndClose` / Dart `mergeAndClose`) in between. A crash before
@@ -38,7 +36,7 @@
   (a repack at its next check, a running plain merge is waited for), so the one-writer rule
   holds. C ABI `se_index_start_background_merge(index, ids|null, count, flags)` (flag 1 =
   record only), `se_index_background_merge_state` (bit 0 running, bit 1 pending),
-  `se_index_wait_background_merge`, `se_index_stop_background_merge` (ABI 9); C#
+  `se_index_wait_background_merge`, `se_index_stop_background_merge`; C#
   `SeforimIndex.StartBackgroundMerge` / `RecordBackgroundMerge` / `BackgroundMergeRunning` /
   `BackgroundMergePending` / `WaitBackgroundMerge` / `StopBackgroundMerge`, Dart the same in
   lowerCamelCase. Hosts (C# `TantivySeforimIndex.UpdateChangedBooks`, demo `update [--wait]
@@ -101,11 +99,9 @@
   with positions 1.76 GB, SSD): 2.56 min (plan 263 ms, postings 1.9 min, per-line fields + store 0.3 min, FM sidecar
   0.1 min; one tenth of the books moved), peak working set 2,582 MB, peak disk 3,434 MB (old +
   new segment); a plain one-segment merge on the same SSD takes 1.23 min with its sidecar. Memory (Rust probe, same copy on SSD, peak private bytes): the re-sort's merge
-  200 MB, a plain one-segment merge 198 MB (before this fix the re-sort's merge took
-  794 MB: whole fast-field columns and the new positions held at once, 16-24 bytes per
-  line in the plan, unbounded per-term buffers); time 1.91 min with the sidecar (was
-  1.46-1.77 min). The FM sidecar rebuild after it peaked at 770 MB, the same as a build's
-  sidecar step; since issue #20 it peaks at 123 MB (see FM-index sidecar). Tests: `seforim-engine/src/resort.rs`,
+  200 MB, a plain one-segment merge 198 MB (fast-field columns and positions are
+  streamed, not held whole); time 1.91 min with the sidecar. The FM sidecar rebuild after it peaks at 123 MB
+  (issue #20, see FM-index sidecar). Tests: `seforim-engine/src/resort.rs`,
   tantivy `indexer/reorder.rs`, Dart `resortAndClose`.
 - **Index:** create or open; positions optional; add/delete/commit lines
   (`line_id`, `position`, `book_id`, text indexed but not stored; see the
@@ -137,9 +133,8 @@
   previous snapshot and the next search or count retries the reload (Rust
   `LineIndex::reload_pending`; `se_index_reload` forces it and reports the
   error). After every commit, rollback and merge, and when a writer opens,
-  the writer deletes the files no snapshot uses any more (issue #29: merged-away
-  segments and their `.fmi` sidecars stayed on disk for good, doubling the
-  index), plus leftover sidecar build temps (same rule as on open). A search still holding an old snapshot keeps reading it; a file
+  the writer deletes the files no snapshot uses (issue #29: merged-away
+  segments and their `.fmi` sidecars), plus leftover sidecar build temps (same rule as on open). A search still holding an old snapshot keeps reading it; a file
   that could not be deleted then is retried at the next write or writer
   open. When another process or another handle on
   the same directory writes the index, the host calls `se_index_reload`
@@ -151,7 +146,7 @@
   vector store mapping and the reader's segment readers (a fresh snapshot).
   Each reopens lazily on the next search. Running searches and open sessions
   keep the `Arc`s they hold, so a mapping is freed only when its last holder
-  ends; safe to call mid-search (C ABI 12). Cold start: `LineIndex::open` registers a warmer on its reader: after
+  ends; safe to call mid-search. Cold start: `LineIndex::open` registers a warmer on its reader: after
   the open and every reload, on a background thread and once per segment, tantivy's
   `PageWarmer` (our tantivy) reads every page of the term dictionaries, fast fields and field
   norms, and the FM sidecar is opened through the index's own cache and its pages read, so the
@@ -171,7 +166,7 @@
   nothing of notes). Checked per doc on the `book_id` fast
   column during collection, so it covers the main query, phrase
   alternatives and exclusion alike.
-- **Filtered search by catalog position** (issue G-K1, C ABI 14):
+- **Filtered search by catalog position** (issue G-K1):
   `position_ranges` (`[[first, last], ...]`, inclusive, any order, overlaps
   allowed; C# `PositionRanges`, Dart `positionRanges`): only lines whose
   position lies in a range come back (an empty list = no hits). Same check
@@ -179,7 +174,7 @@
   admit the line), so it covers every way of matching, cross-line pairs (by
   their first line) and the counts. A catalog-ordered scan
   jumps between the scope's doc ranges instead of checking every candidate.
-- **Skip held positions** (FtsLib's `skipPositions`, C ABI 40):
+- **Skip held positions** (FtsLib's `skipPositions`):
   `skip_positions` (base64 bitmap, bit `p & 7` of byte `p >> 3` = position
   `p`, 0-based; C# `SkipPositions` byte[], Dart `skipPositions` Uint8List): a
   line at a set position is no hit, so a search whose settings were loosened
@@ -328,7 +323,7 @@
     a book a new section starts at each heading line (raw text starting with
     `<h`); the heading belongs to the section it opens; the lines before a
     book's first heading are one section. This rule is usage, so it lives in
-    the hosts (C ABI 44): the engine stores the u64 scope key a host gives
+    the hosts: the engine stores the u64 scope key a host gives
     per line and knows no headings. The C# and Dart packages compute it in
     their line writers while a book's lines are fed in order (C#
     `ScopeKeys`, Dart `scope_keys.dart`; key = the opening line's id, unique
@@ -344,7 +339,7 @@
     `testdata/scope_keys.json` (12 cases generated from the former Rust rule),
     keeps the C#, Dart and KitveiHakodesh ports identical: the Rust reference
     test, the C# selftest and the Dart test all run it. User documents
-    (C ABI 49): each `put_document` line carries `scope_key` = the index,
+   : each `put_document` line carries `scope_key` = the index,
     within the document, of the line opening its scope (absent = itself;
     the engine stores that line's id); the C# `PutDocument` and Dart
     `putDocument` apply the same `ScopeKeys` rule per document, plus a new
@@ -368,15 +363,14 @@
     anywhere in it) is dropped whole, in the collector, through the same
     section sets (pass 1 in parallel, as above). This replaces the Dart
     demo's host-side multi-search exclusion.
-  - Hosts no longer feed TOC entries (`line_toc`): the section definition
+  - Hosts feed no TOC entries (`line_toc`): the section definition
     is Otzaria's heading rule, so hit counts follow Otzaria's. Known
     differences: Otzaria caps the at-least-N section counts
     (`SECTION_COUNT_BUDGET`, a truncation flag); ours counts every section.
     A single changed line added on its own (delete + add, no book update)
     continues the committed section before it; when a line turns into or
     out of a heading, the lines after it keep their old sections until
-    the book is updated. An index without the field returns a clear error;
-    an index built before format `tantivy21` holds TOC entries: rebuild.
+    the book is updated. An index without the field returns a clear error.
 - **Resume after a position** (KitveiHakodesh 277de7a9, FtsLib's
   `afterPosition` = `rowid > position`): `after_position` in
   `SearchOptions` / `SearchRequest` (C ABI JSON `"after_position"`, C#
@@ -386,7 +380,7 @@
     `sort_by_field` index) seeks straight to the first doc past the bound
     (binary search on the `position` column), and the collector also drops
     any position at or before it, so several segments, an update's extra
-    segment and old unsorted indexes stay correct (alive bitset checked as
+    segment and an unsorted index stay correct (alive bitset checked as
     always). Cross-line hits are bounded by their first line. Totals and counts are the rest's,
     as FtsLib's resumed query sees only the rest.
   - Resume guard (issue #12): every search reports an `order_stamp`
@@ -474,7 +468,7 @@
     collection then walks the scorer itself), and per chunk of every
     `try_locate_many` / `count_batch` of the session (`locate_many` gives
     all-None once cancelled). The 4096 counts matched docs, deleted ones
-    included. A search without a token runs the old path (no check, no
+    included. A search without a token runs no check (no
     cost); with one, the same speed (234k-hit count: 99-123 ms with a
     token, 117-310 ms without: run-to-run noise). The C# demo
     binds its ct to `CountByBook` only: its search sessions outlive the
@@ -493,7 +487,7 @@
     `search_options_streaming` return after the first batch,
     `SearchResult::pull(min_hits, timeout)` takes more in,
     `is_complete()`; C ABI `se_search_stream` / `se_search_stream_pull`
-    (ABI 4); C# `SeforimIndex.SearchStreaming`, `SearchSession.Pull` /
+   ; C# `SeforimIndex.SearchStreaming`, `SearchSession.Pull` /
     `IsComplete`, `SearchStreamingAsync` / `PullAsync` (and
     `SearchBatchesAsync` / `AllHits` wait for each page); Dart
     `searchStreaming`, `SearchSession.pull` / `isComplete`, worker
@@ -517,8 +511,8 @@
   - Batch parallelism (issue #24): a batch of texts (locate, count) runs on the caller's thread while it is small,
     and on a persistent normal-priority search pool (rayon, one thread per
     core, built once on first use; `pools::search_pool`) from a measured
-    cut-off: 32 KiB of text. Positions reads use the same pool. The old per-call
-    thread spawn cost about 1 ms a batch (16 short lines: 0.04 ms, 32: 1.1
+    cut-off: 32 KiB of text. Positions reads use the same pool. A per-call
+    thread spawn would cost about 1 ms a batch (16 short lines: 0.04 ms, 32: 1.1
     ms); see `examples/search_pool_bench.rs` and `pools.rs` for the numbers.
   - It applies the word-distance and order filters. A short window's
     neighbour context is the host's job, presentation only (no neighbour or
@@ -529,7 +523,7 @@
   Dart `SeforimIndex.search(SearchOptions)`; same field names in each
   language's casing). Callers never build walks or slot kinds: the engine
   builds one walk per word with all its options; the query syntax is the app's.
-  - `terms` (appendix H, ABI 47; the only form since ABI 48): the request = words + flags, no syntax.
+  - `terms` (appendix H; the only form): the request = words + flags, no syntax.
     Each entry `{"text": "...", <word flags>}` is one typed word (its place
     is what proximity gaps count by); its flags are the `WordOptions` below
     plus the word's kind and role: `wildcard` (a `*` / `?` pattern),
@@ -559,10 +553,6 @@
     `-`, `"..."`, `|`, `%`, `~N`, `*`, `?`, `>N`, FtsLib's `^`; used by `TantivySeforimIndex`; the
     selftest "query syntax": every parity query searches, `-word` / `>N` equal their flags); the Dart demo's `otzaria_query.dart` builds terms directly (phrase ids, regex words /
     line regex, negative words, alternatives; Otzaria's edge-star mapping `otzariaWord`).
-    Removed in ABI 48 (appendix H step 5): `query`, `user_regex`, `words`,
-    `exclude.query` / `exclude.words`, `phrase_alternatives[].query` (now
-    `terms`), C# `SearchOptions(string)` / `ExcludeOptions(string)` / `Query`,
-    Dart `SearchOptions(query)` / `userRegex` / `words` / `SeforimIndex.userRegexKind`.
   - Quoted phrases (issue #2 H57): the words with one `phrase` id (the app
     reads its own quote rule, e.g. Otzaria's `smartSearchQuotedPhrases`:
     `"`, gershayim and the typographic double quotes, unless the quote stands
@@ -655,7 +645,7 @@
   tantivy uses, built here because tantivy's wrapper cannot be built from
   outside): edits are insert, delete, substitute and a swap of two
   adjacent letters as ONE edit (Otzaria's `transposition = true`; FtsLib's
-  `Levenshtein.Distance` and FM `FindFuzzy` were changed to the same rule,
+  `Levenshtein.Distance` and FM `FindFuzzy` follow the same rule,
   optimal string alignment), cap `max_expanded_terms` (default 2000) across all segments, closest edit distance first,
   then shortest with the quote zero width, then most frequent. The plain
   query and the span slot are the same weight.
@@ -720,10 +710,10 @@
     and fuzzy words run as walks (same hits) and the search carries the
     notice `fm_sidecar_unusable` (delivered like `relevance_needs_positions`,
     C# `SearchInfo.FmSidecarUnusable`, Dart `SearchInfo.fmSidecarUnusable`)
-    until the sidecar is rebuilt; this and the build error change bumped the C ABI to 5.
+    until the sidecar is rebuilt.
     The reason is read with `LineIndex::fm_sidecar_problem` (C ABI
     `se_index_fm_sidecar_problem`, C# `SeforimIndex.FmSidecarProblem`, Dart
-    `fmSidecarProblem`; ABI 6). A broken file is remembered by its size and
+    `fmSidecarProblem`). A broken file is remembered by its size and
     modification time and re-checked only when it changes, the index moves to
     another segment, or the sidecar is rebuilt (not re-opened per search).
     The sidecar is opened on a search's first leading-`*` word (or fuzzy word under
@@ -746,7 +736,7 @@
     `fm_sidecar_rebuilding()` tells whether it runs (C ABI
     `se_index_set_fm_auto_repair` / `se_index_fm_sidecar_rebuilding`, C#
     `SeforimIndex.SetFmAutoRepair` / `FmSidecarRebuilding`, Dart
-    `fmAutoRepair` / `fmSidecarRebuilding`; ABI 7). The rebuild thread is
+    `fmAutoRepair` / `fmSidecarRebuilding`). The rebuild thread is
     never joined: dropping the index sets a cancel flag the build checks
     between stages, so it stops promptly and never delays a drop or the
     process exit. Each build writes a temp file of its own
@@ -817,8 +807,7 @@
     vocalized field drops a long vocalized word); the cap tie-break sums
     the doc counts of a word's spellings (FtsLib counted lines of its one
     stripped term: differs only when one line holds two spellings, at the
-    cap boundary). The old exact-marks mode (`ignore_nikud` /
-    `ignore_teamim`) is gone.
+    cap boundary).
 - **Partial matching** (Otzaria's wordMatchMode): `min_groups` in the
   request (C# `MinGroups`, Dart `minGroups`, demo `--match any|most|atleast`).
   A line needs only that many of the groups (anyWord 1, mostWords n/2+1,
@@ -881,7 +870,7 @@
 - **Morphology (Otzaria's MagicDictionary)** is host code, not engine code
   (issue #10): the Dart `LexicalDictionary` (`dart/seforim_search/lib/src/db/lexical_dictionary.dart`, over the host's SQL connection;
   Otzaria's lexical search expansion) ports `rust/src/magic/*` of
-  otzaria_search_engine 5babbce (unchanged since 0d7a33f) step for step: opens
+  otzaria_search_engine 5babbce step for step: opens
   a `lexical.db` read-only (Otzaria finds it next to seforim.db; demo
   `--lexical path`; Otzaria's downloader is
   app code, the host passes a path), the lookup keys and normalization,
@@ -1096,7 +1085,7 @@
   back that may hold any character (`se_reduce_paired_readings`) is
   pointer + `out_len`, freed with `se_bytes_free`, so an embedded NUL
   survives; JSON results stay null-terminated (JSON escapes a NUL).
-  **Wire format (ABI 39):** structured data is JSON by default; a host may opt
+  **Wire format:** structured data is JSON by default; a host may opt
   in to MessagePack with `se_set_wire_format(1)` (process-wide, once at startup;
   `se_wire_format()` reads it). Then every result documented as JSON is a blob:
   8-byte little-endian length, then rmp-serde MessagePack with the same map keys
@@ -1140,7 +1129,7 @@
   reloads the shared reader before it returns, so the next search on this handle
   sees it (a running search keeps its snapshot). A write through ANOTHER handle or
   process is seen after `se_index_reload` (C# `Reload()`, Dart `reload()`) or a reopen.
-- **Search before the commit (refresh, C ABI 41):** `se_writer_refresh` (Rust
+- **Search before the commit (refresh):** `se_writer_refresh` (Rust
   `LineWriter::refresh`, C# `LineWriter.Refresh()`, Dart `IndexWriter.refresh()`)
   makes the lines added so far searchable on this handle without committing them,
   so a build is searchable from its first refresh instead of its first commit
@@ -1170,8 +1159,7 @@ user ever noticing the build. The writer's **auto mode** (`LineIndex::writer_aut
 `SE_WRITER_AUTO`, the SDKs' and both demos' default; fixed heap / threads
 stay available):
 
-- **The disjoint full build** (the auto writer on a library index; since
-  2026-11-30): ONE indexing thread at normal priority over the host's
+- **The disjoint full build** (the auto writer on a library index): ONE indexing thread at normal priority over the host's
   catalog-ordered feed, so every segment is a contiguous run of positions and
   the segments are disjoint, as FtsLib's FTS5 segments. The writer runs no
   merge policy; after each commit it merges every run of 4 adjacent segments of

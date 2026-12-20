@@ -33,7 +33,7 @@ pub(crate) const NONE: u32 = u32::MAX;
 /// whose texts average more than `MIN_LINE_BYTES + BYTES_PER_TERM * terms`
 /// bytes. The text work it saves (hashing every word, the scan past the last
 /// matched word) grows with the line; reading the postings grows with the
-/// matched terms. Measured on the full library (README, "Snippets from
+/// matched terms. Measured on the full library (docs/snippets-and-hits.md, "Snippets from
 /// positions"): long lines with up to a few hundred terms win (15-28% at
 /// 4000 lines, up to 14% at 256), short lines (a common single word) and
 /// broad expansions (a capped walk, a word with all its prefixes) lose.

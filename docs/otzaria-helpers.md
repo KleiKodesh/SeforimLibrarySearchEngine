@@ -29,7 +29,7 @@ the old package. Results are byte-identical to the old engine's (golden tests be
   keep-marks index's marks dropped).
 - **User regex in a book**: `parseUserRegex` (kind, folded pattern, words) and
   `prepareUserRegexMatcher` (its matches in displayed text), both on the bare
-  pattern (ABI 66, JSON field `pattern`): the app strips its `/.../`. Built on this engine's own
+  pattern (JSON field `pattern`): the app strips its `/.../`. Built on this engine's own
   port of Otzaria's user regex (`user_regex::parse` / `parse_line`, `line_regex`), with
   `user_regex::plan` added for the classification. The app's in-book regex search
   (`searchUserRegexInContent`) and its PDF regex pattern are app code over this matcher.

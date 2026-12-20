@@ -22,19 +22,11 @@
     section) and the count status label (exact / partial / truncated) are
     host-side in the Dart demo (`lib/facets.dart`, issue #11): the engine's
     per-book counts summed up seforim.db's category tree; no engine change.
-- Full-DB rerun pending for index format `tantivy16` / FtsLib `fts12`
-  (unterminated `<`, cross-line content edges, fuzzy swap = one edit; doc
-  order = catalog order; transparent vocalized `<sup>`; base text = `isBaseBook` flag only, issue #6; footnotes as notes books with 64-bit ids, issue #13): the unit tests pass; the rebuilds, parity sets,
-  the Otzaria hit-count comparison and the first-page profile have not been
-  rerun.
-- First-page latency (profiled, see FTS-SPECS-AND-COMPARISONS.md "First-page
-  latency"): ours 350-420 ms vs Otzaria 55-110 ms for a common word. Causes:
-  the C# host opened the SQLite corpus per search and paid cold first-use
-  costs; the engine collects and sorted ALL hits before the first page.
-  Built (`tantivy11`, full-DB numbers pending): the hosts keep seforim.db
-  open, and hits arrive sorted (see "Doc order = catalog order"). Built
-  (issue #21): the search streams on an index with positions, the first
-  batch in 7-28 ms engine time on the full library (every hit still kept).
+- First-page latency (see FTS-SPECS-AND-COMPARISONS.md "First-page
+  latency"): the published numbers (ours 350-420 ms vs Otzaria 55-110 ms for a
+  common word) predate the kept-open seforim.db, catalog-ordered hits and
+  streaming on an index with positions (first batch in 7-28 ms engine time on
+  the full library, every hit kept); the full-DB profile is to be rerun.
 - Vocalized matching (nikud / te'amim) needs an index built with
   `keep_marks`; matching marks on a plain index is not built.
 - Choosing span query vs post-filter for very broad expansions (needs a

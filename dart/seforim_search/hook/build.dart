@@ -1,6 +1,6 @@
 // Native Assets build hook: provides the seforim_search_native library for
 // the target OS / architecture. Sources (user-define `source`, see
-// lib/src/hook/native_source.dart and README): prebuilt (default: download
+// lib/src/hook/native_source.dart and dart/README.md): prebuilt (default: download
 // from the GitHub release of this package version, SHA-256 pinned), cargo
 // (build from the repository's Rust workspace), file (a local library).
 import 'dart:ffi' show Abi;

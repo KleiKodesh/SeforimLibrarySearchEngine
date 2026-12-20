@@ -61,7 +61,7 @@ is clean, and CHANGELOG.md has the entry.
      same rank (FM == walk at the cut). A wildcard core under 2 letters runs
      the walk (FM measured 3x slower there; same terms).
    - *FtsLib deviation (named):* FtsLib caps shortest first, then doc count,
-     for every kind. A ktiv word whose expansion overflows the cap now keeps
+     for every kind. A ktiv word whose expansion overflows the cap keeps
      fewer-change forms before shorter many-change forms (only with affix
      options widening a ktiv walk past the cap; plain ktiv never reaches 2000).
    - *Why:* upstream either expands without limit or fails the whole query

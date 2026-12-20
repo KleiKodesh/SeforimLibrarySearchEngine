@@ -19,7 +19,7 @@
 //!   but their domain is 0..=i64::MAX (SQLite rowids; C# `long`, Dart
 //!   `int`): a larger value is rejected with an error at ingest. u64::MAX
 //!   is reserved as "none" in outputs (`se_search_copy_next_lines`).
-//! - Threading (issue #31; README "Threading and writers"):
+//! - Threading (issue #31; docs/engine-and-c-abi.md "Threading and writers"):
 //!   - An INDEX (`LineIndex`) is shared by threads: searches, counts,
 //!     `se_index_reload`, info and sidecar calls on one index may run
 //!     concurrently from any number of threads.

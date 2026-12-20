@@ -5,13 +5,11 @@
      order" option, the tightest window holding them IN QUERY ORDER (FtsLib
      too), and the order filter is that window's existence
      (so with order AND a word distance, the distance is measured on the
-     ordered window: a line whose only close pair is out of order no longer
-     passes; FtsLib changed the same way, so parity holds)
+     ordered window: a line whose only close pair is out of order does not
+     pass; FtsLib the same, so parity holds)
    - with a word distance a line passes when ANY occurrence set is within it
      (ordered too); the window is the tightest among those sets, same tie
-     rule (FtsLib fixed the same way, 2026-11-15: it used to measure the
-     distance only on its tightest window and drop lines with a closer pair
-     elsewhere); a negative with a distance excludes on the same rule
+     rule (FtsLib the same); a negative with a distance excludes on the same rule
    - add ±8 words of context and the ellipsis flags
    - mark the words of every full occurrence inside the window (issue #4):
      with a word distance (FtsLib) or Otzaria's proximity (ordered gaps / any
@@ -84,12 +82,11 @@ same page with Otzaria's Dart literal-regex approach (letters with optional
 marks and inline tags, word-boundary lookarounds; ported as a scratch
 benchmark) 77.9 ms in that run (74 ms vs 199 ms in a busier run); from C#
 54 ms (.NET 10) / 61 ms (.NET Framework 4.8), encode + FFI + copy
-included. Two-word phrase: Rust 49 ms. Issue #23's own figures (another
-machine): Dart 22.9 ms, the old Rust prepared matcher 62.5 ms. The default
-best-window locate is unchanged (`locate_bench` before/after, alternated:
-full locate 38.7 vs 39.0 µs per 2.2 KB line, within noise).
+included. Two-word phrase: Rust 49 ms. The all-matches mode costs the default
+best-window locate nothing (`locate_bench`: 38.7 vs 39.0 µs per 2.2 KB line,
+within noise).
 
-## Autocomplete (Rust only so far)
+## Autocomplete
 
 `LineIndex::completion` (`seforim-engine/src/complete.rs`): the words that
 follow what the user is typing, offered only when one continuation is left.
@@ -110,11 +107,11 @@ positions needed.
 - **Limits:** a phrase is matched within one line. State is in memory only, as
   long as the session lives. Default `line_limit` 50: on the full library a
   higher one gave no more right suggestions and slower worst letters.
-- **C ABI 64:** `se_completion_open` / `_set_text` / `_add_texts` (texts, plus
-  ids no longer in the library) / `_next` (JSON step, cancel token) / `_close`.
+- **C ABI:** `se_completion_open` / `_set_text` / `_add_texts` (texts, plus
+  ids not in the library) / `_next` (JSON step, cancel token) / `_close`.
   C#: `SeforimIndex.Completion(CompletionOptions)` -> `CompletionSession`
-  (`SetText`, `AddTexts`, `Next`, `Dispose`); selftest "autocomplete". Dart:
-  the ABI number only, no binding yet.
+  (`SetText`, `AddTexts`, `Next`, `Dispose`); selftest "autocomplete". Dart: no
+  binding yet.
 
 The `completion` workflow times every typed letter on the full library and
 counts right and wrong suggestions (`tools/bench/completion_bench.py`).
@@ -124,11 +121,10 @@ counts right and wrong suggestions (`tools/bench/completion_bench.py`).
 The host loop that reads every hit spends most of its engine time locating
 snippets. Measured single-thread on 2.2 KB HTML lines
 (`cargo run --release -p hebrew-fts --example locate_bench`): the scanner
-went from ~100 to ~380 MB/s and the full locate from ~70 to ~250 MB/s, with
-byte-identical output (the old scanner is kept as a test-only reference and
-compared on ~65 edge cases plus 20,000 random strings). `locate_many` splits
-work by bytes across reused per-thread locators. An 802,736-hit search read
-in full went from 54.8 s to 29.0 s (C# demo, no-positions index).
+runs at ~380 MB/s and the full locate at ~250 MB/s. A simple reference
+scanner is kept test-only and compared byte for byte on ~65 edge cases plus
+20,000 random strings. `locate_many` splits work by bytes across reused
+per-thread locators.
 
 ## Snippets from positions
 
@@ -214,7 +210,7 @@ word, a plain AND, spans already on positions) no position is read: the
 hits pass as they come. The hits are streamed (see "Cancellation and
 streaming"). Code: `seforim-engine/src/stream.rs`.
 
-**Word-level descriptors** (option `word_windows`, ABI 10; C#
+**Word-level descriptors** (option `word_windows`; C#
 `SearchOptions.WordWindows`, Dart `wordWindows`): every hit then keeps the
 window the search decided, as a `WordWindow` (which way of matching passed,
 and the word positions of the window's first and last matched words), read
@@ -233,10 +229,10 @@ With the option on, every hit's positions are read during the search (also
 for queries that otherwise need none: one word, a plain AND). A cross-line
 pair has no descriptor (`WordWindow::NONE`, most pairs are decided from the
 per-line bitmaps): finishing locates it from its two lines. A text that
-disagrees with the positions (the line changed since indexing) finishes as
+disagrees with the positions (the line changed after indexing) finishes as
 no snippet. Off (default): nothing kept, nothing costs.
 
-**Matched word positions of chosen hits** (ABI 54; C ABI `se_search_hit_positions`,
+**Matched word positions of chosen hits** (C ABI `se_search_hit_positions`,
 C# `SearchSession.HitPositions(lineIds)`, Rust `SnippetSession::try_hit_positions`):
 lazy, for the hits a host shows (e.g. a PDF page strip boxing the exact words); the
 search itself does nothing new. Per line: the sorted, distinct 0-based token
@@ -269,34 +265,29 @@ displayed row. A deviation from FtsLib, named under
 "Differences from FtsLib". An index without positions keeps FtsLib's path
 step for step (character-tightest window, the text decides).
 
-Measured on the full library (`tantivy16-positions`, this machine, medians
-of 5 runs after a warm-up, one process per query; before = `eefabda`):
+Measured on the full library (an index with positions, medians of 5 runs
+after a warm-up, one process per query; no text is read for the exact total):
 
-| query | hits before -> after | first batch | complete (exact) | hit 100 000 | peak private memory |
+| query | hits | first batch | complete (exact) | hit 100 000 | peak private memory |
 |---|---|---|---|---|---|
-| one common word (2 letters) | 1,123,609 | 219 -> 11 ms | 219 -> 150 ms | 219 -> 28 ms | 139 -> 152 MB |
-| one very common word | 2,005,892 | 253 -> 12 ms | 253 -> 188 ms | 253 -> 27 ms | 179 -> 165 MB |
-| prefix wildcard | 481,974 | 70 -> 8 ms | 70 -> 50 ms | 70 -> 22 ms | 49 -> 51 MB |
-| fuzzy ~1 | 140,677 | 38 -> 9 ms | 38 -> 30 ms | 38 -> 30 ms | 24 -> 25 MB |
-| narrow word | 4,053 | 7 -> 7 ms | 7 -> 8 ms | - | 7 -> 9 MB |
-| two words, plain AND | 15,569 | 16 -> 7 ms | 16 -> 11 ms | - | 10 -> 10 MB |
-| two words, distance 5 | 15,569 -> 7,418 | 11 -> 8 ms | text (11 ms + 409 ms locate + fetch of 15,569 texts) -> 28 ms | - | 9 -> 14 MB |
-| two words, in order, distance 2 | 155,198 -> 78,061 | 43 -> 12 ms | text (43 ms + 2360 ms locate + fetch of 155,198 texts) -> 163 ms | text (~100k texts) -> none | 25 -> 33 MB |
-| three words, distance 10 | 14,003 -> 835 | 22 -> 11 ms | text (22 ms + 516 ms locate + fetch) -> 35 ms | - | 11 -> 16 MB |
-| two words, proximity any order (span query) | 7,417 | 29 -> 12 ms | 29 -> 24 ms | - | 15 -> 16 MB |
-| two words, proximity in order (span query) | 78,061 | 101 -> 13 ms | 101 -> 86 ms | - | 22 -> 22 MB |
-| three words, proximity | 2,008 | 59 -> 28 ms | 59 -> 39 ms | - | 18 -> 18 MB |
-| quoted phrase (cross-line) | 67,664 | 390 -> 32 ms | 390 -> 294 ms | - | 56 -> 41 MB |
-| two words, distance 5, cross-line | text -> 7,583 | text -> 21 ms | text (locate + fetch of every candidate pair) -> 84 ms | - | -> 21 MB |
+| one common word (2 letters) | 1,123,609 | 11 ms | 150 ms | 28 ms | 152 MB |
+| one very common word | 2,005,892 | 12 ms | 188 ms | 27 ms | 165 MB |
+| prefix wildcard | 481,974 | 8 ms | 50 ms | 22 ms | 51 MB |
+| fuzzy ~1 | 140,677 | 9 ms | 30 ms | 30 ms | 25 MB |
+| narrow word | 4,053 | 7 ms | 8 ms | - | 9 MB |
+| two words, plain AND | 15,569 | 7 ms | 11 ms | - | 10 MB |
+| two words, distance 5 | 7,418 | 8 ms | 28 ms | - | 14 MB |
+| two words, in order, distance 2 | 78,061 | 12 ms | 163 ms | - | 33 MB |
+| three words, distance 10 | 835 | 11 ms | 35 ms | - | 16 MB |
+| two words, proximity any order (span query) | 7,417 | 12 ms | 24 ms | - | 16 MB |
+| two words, proximity in order (span query) | 78,061 | 13 ms | 86 ms | - | 22 MB |
+| three words, proximity | 2,008 | 28 ms | 39 ms | - | 18 MB |
+| quoted phrase (cross-line) | 67,664 | 32 ms | 294 ms | - | 41 MB |
+| two words, distance 5, cross-line | 7,583 | 21 ms | 84 ms | - | 21 MB |
 
-Before, "first batch" = "complete" = the whole search (every hit
-collected). A cross-line search's chunk runs the cross-line pass on its
-own lines only (`CrossInput::range`: the slots' postings read from the
-chunk's first doc; the per-line columns opened once per search), so its
-first batch no longer waits for the whole search (cross-line rows: best
-of 3 runs). "text": the exact total needed every candidate's text located
-(locate time measured on a 2000-text sample and extrapolated, issue #21
-probe) plus fetching all those texts from seforim.db. The in-order query's
-78,061 hits now equal the in-order proximity's, as they should. Memory: no
-per-hit arena; the peak moves by a few MB (a chunk's positions) and drops
-for the 2M-hit word.
+A cross-line search's chunk runs the cross-line pass on its own lines only
+(`CrossInput::range`: the slots' postings read from the chunk's first doc;
+the per-line columns opened once per search), so its first batch does not
+wait for the whole search. The in-order distance query's hits equal the
+in-order proximity's, as they should. Memory: no per-hit arena; the peak
+moves by a few MB (a chunk's positions).

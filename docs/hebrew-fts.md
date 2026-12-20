@@ -24,14 +24,14 @@
     ONE letter (marks optional, a presentation form counts) or a vocalized
     letter run (at least one mark) and ends at its matching close tag: it is
     transparent. Bidi / CGJ chars and inline tags around the letter are
-    skipped; a tag with a `footnote-marker` attribute always splits (FtsLib
-    `fts14`, ours `tantivy17`; issue #2 H58, issue #37 = Otzaria 5babbce). The line
+    skipped; a tag with a `footnote-marker` attribute always splits (issue #2
+    H58, issue #37 = Otzaria 5babbce). The line
     regex view and the cross-line edge view keep Otzaria's rule (every sup
     vanishes); edges are mapped back onto the scanner's words. An unterminated `<` (no `>` after it in the line) is no
     tag: a plain separator, and the rest of the line is indexed (Otzaria
-    keeps it verbatim; FtsLib `fts9`, ours `tantivy10`).
+    keeps it verbatim; FtsLib the same).
   - **Word rule = Otzaria's tokenizer** (`hebrew_tokenizer.rs`; FtsLib
-    follows it since index `fts8`): a word starts at a letter or digit of
+    follows it): a word starts at a letter or digit of
     any script (Hebrew, ASCII, and every other Unicode alphanumeric char:
     no Hebrew/Latin split, `abc` + Hebrew is one word) and runs over
     letters, digits and marks, any length, one letter included. Terms are
@@ -62,8 +62,7 @@
     gives one term. U+034F COMBINING GRAPHEME JOINER (a text puts it
     between two marks to keep their order) is dropped from the term and the
     typed word before ordering, so it never decides a match; it stays inside
-    the word's span, so highlight offsets count it (ours `tantivy12`;
-    issue #2 H02; FtsLib's mark-free term drops it too). A kept mark counts in no length: the 128-byte limit
+    the word's span, so highlight offsets count it (issue #2 H02; FtsLib's mark-free term drops it too). A kept mark counts in no length: the 128-byte limit
     measures the mark-free bytes, so both variants index the same words.
 - **Walks:**
   - **Grammar** (`%word`, `word%`): 34 prefixes and 32 suffixes.
@@ -178,11 +177,10 @@
   `Host/FtsQuerySyntax.cs`.
 - **User regex queries `/.../`** (`user_regex.rs`, Otzaria's
   `user_regex.rs` `parse` / `fold_pattern` / `prepare_term_part` and its
-  `term_automaton`; the app decides a regex and its kind (ABI 48: the
-  `user_regex` option and `se_user_regex_kind` are gone) and sends one
+  `term_automaton`; the app decides a regex and its kind and sends one
   `regex` word per word, or `line_regex` for the line kind, always the BARE
   pattern: the `/.../` slashes are the app's syntax, the app strips them and
-  the engine never sees, checks or adds a slash (ABI 66; Otzaria's
+  the engine never sees, checks or adds a slash (Otzaria's
   `parse_user_regex` is available to it as the text helper
   `user_regex_plan` on the bare pattern); not in C# (the C# package supports only what KitveiHakodesh's UI uses, so it has none)):
   - Detected when the trimmed query is longer than 2 chars, starts and ends
@@ -212,7 +210,6 @@
     in any order; distance and order only from the search's distance options
     (`max_word_distance`, `require_ordered`, `proximity`; with positions
     from the postings, without them checked on the text by the locator).
-    (ABI 46; was `"sequence"`.)
   - A regex word is just a per-word flag + an FST walk (bare pattern; the
     slashes are the app's syntax). The engine hardcodes NO proximity or order
     for regex words: several are AND-ed like plain words and only the search's
@@ -234,15 +231,14 @@
     matches what it matches on the mark-stripped index.
   - Otzaria's `Line` kind (`CrossSpace`: an explicit space class such as
     `[ ,]`, an edge `^` / `$`, inner anchors or `\b`, a wildcard-only word among several) is
-    NOT a library search (ABI 45): `search` / `se_search` fail with an unsupported error
+    NOT a library search: `search` / `se_search` fail with an unsupported error
     naming the line regex. It runs in one book's text, the book view: Otzaria's
     `prepareUserRegexMatcher` / `find_matches` (`otzaria-compat/src/text/api.rs`
     `UserRegexMatcher`, C ABI `se_matcher_open` kind `user_regex`), ported as Otzaria does
     it (`hebrew-fts/src/line_regex.rs`: `LinePlan`, `LineView`). The app tells the
     user before searching. Why: Otzaria's library
-    path counted unverified candidates in its totals and its full scan returned nothing; no
-    host but our Dart demo fed it (KitveiHakodesh and C# never use it), so the candidate /
-    full-scan feed (`seforim-engine/src/line_search.rs`, `se_search_line_*`) was removed.
+    path counted unverified candidates in its totals and its full scan returned nothing; the
+    engine never takes line or book text to run a regex on it.
     - Plan: the regex with a word boundary implied on each edge that can
       be a word char, plus a prefilter without word-boundary assertions;
       run on Otzaria's line view (markup removed, nikud / te'amim dropped,

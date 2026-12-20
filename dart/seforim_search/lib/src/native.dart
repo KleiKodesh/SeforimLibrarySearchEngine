@@ -108,7 +108,7 @@ typedef _CloseD = void Function(Pointer<Void>);
 /// Loading order: [SeforimNative.load] with an explicit path, else the
 /// `SEFORIM_SEARCH_NATIVE` environment variable (dev override), else the
 /// native asset bundled by the package's build hook (prebuilt download,
-/// cargo build or local file: see README), else the platform file name
+/// cargo build or local file: see dart/README.md), else the platform file name
 /// (`seforim_search_native.dll` / `libseforim_search_native.so` /
 /// `libseforim_search_native.dylib`) through the OS loader search path.
 /// Every load checks the library's C ABI version ([seforimAbiVersion]).

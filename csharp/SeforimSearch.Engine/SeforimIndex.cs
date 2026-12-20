@@ -10,7 +10,7 @@ namespace SeforimSearch.Engine
     /// several threads (each <see cref="Search(SearchOptions)"/> returns its own session);
     /// one writer per index directory (a second <see cref="OpenWriter()"/>, here, on another
     /// SeforimIndex of the same directory or in another process, throws
-    /// <see cref="SeforimEngineException"/> with the engine's LockBusy error). See README
+    /// <see cref="SeforimEngineException"/> with the engine's LockBusy error). See docs/engine-and-c-abi.md
     /// "Threading and writers".
     /// </summary>
     public sealed unsafe partial class SeforimIndex : IDisposable

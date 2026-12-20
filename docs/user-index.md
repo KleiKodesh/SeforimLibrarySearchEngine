@@ -15,11 +15,11 @@ or file formats is in the engine: the host extracts the text and feeds lines.
   `delete_documents(paths)`, `LineIndex::documents()` (path, stamp, lines,
   stored). The registry (path -> number, stamp, locators, stored flag) is in
   the user index's commit payload (section `user_docs`), so it lands atomically
-  with the lines. All of it is the `user-docs` crate (stage 7).
-- **Streamed put** (ABI 55): `begin_document(path, stamp, store_text)` ->
+  with the lines. All of it is the `user-docs` crate.
+- **Streamed put**: `begin_document(path, stamp, store_text)` ->
   book id, `add_document_lines(batch)` (indexes and `scope_key` continue over
   the whole document), `end_document()`; the same result as one
-  `put_document`, which now runs as begin + lines + end. One open document per
+  `put_document`, which runs as begin + lines + end. One open document per
   writer: a begin, put, delete or commit while one is open is an error, lines
   or end without one too; a rollback drops it. C ABI `se_writer_doc_begin` /
   `se_writer_doc_lines` / `se_writer_doc_end`; C# `BeginDocument` /
@@ -101,13 +101,13 @@ or file formats is in the engine: the host extracts the text and feeds lines.
   word with many expansions outweigh one with few. A cross-line hit is scored on its first line;
   phrase alternatives (acronyms) are not scored. Not combined with `order: relevance` (Otzaria's
   own scores, which sort). `relevance::bm25_scores`.
-- **C ABI** (version 38; 37 was): `se_user_index_create` / `_open` / `_handle` /
+- **C ABI**: `se_user_index_create` / `_open` / `_handle` /
   `_close`, `se_index_attach_users`, `se_writer_put_document` (JSON `path`,
-  `stamp`, `store_text`, `lines`; `key` is still read as `path`; a line is
-  `text`, `locator`, `scope_key`, `no_cross`, unknown fields refused, ABI 49),
+  `stamp`, `store_text`, `lines`; `key` is read as `path`; a line is
+  `text`, `locator`, `scope_key`, `no_cross`, unknown fields refused),
   `se_writer_delete_documents`, `se_index_documents`, `se_index_line_sources`,
   `se_index_line_texts`; search options `sources`, `path_prefixes`. Dart:
-  `createUser` / `openUser` / `attachUserIndex` as before (JSON keys follow).
+  `createUser` / `openUser` / `attachUserIndex`.
 - **C#** (`SeforimSearch.Engine`, netstandard2.0; plain P/Invoke, own JSON,
   no reflection): `UserSpaceIndex.Create/Open` (+ `.Index` for writers, FM
   sidecar, search alone), `SeforimIndexWriter.PutDocument(path, stamp, lines,

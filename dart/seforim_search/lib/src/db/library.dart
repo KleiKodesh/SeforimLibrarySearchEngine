@@ -277,14 +277,14 @@ final class SeforimLibrary {
     return (where, sources);
   }
 
-  // the user id range (SeforimIndex.userIdBase, README "User index"): a
+  // the user id range (SeforimIndex.userIdBase, docs/user-index.md): a
   // constant here, so an id check needs no native call on this isolate
   static const _userBase = 1 << 62;
   // (2 * _userBase would overflow Dart's signed 64-bit int)
   static bool _isUser(int id) => id >= _userBase;
 
   // user ids: book 2^62 + n, line 2^62 + (n << 22) + line, n = a hash of the
-  // document's path (README "User index")
+  // document's path (docs/user-index.md)
   static int _userBookOf(int lineId) => _userBase + ((lineId - _userBase) >> 22);
 
   /// The sameSection key of a user line: its document + locator (e.g. one

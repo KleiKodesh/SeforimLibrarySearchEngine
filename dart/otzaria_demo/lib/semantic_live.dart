@@ -55,17 +55,23 @@ int semanticLiveCommand(SeforimDb db, String indexDir,
     if (r.slotsAdded == 0 && !r.alreadyApplied) fail('install added no vectors');
   }
   // What the engine asked the host for and what it answered, for the Rust replay.
+  // Each row is recorded once (the resolver asks for the same books' rows again on every search; recording
+  // every batch made a replay of tens of GB): a batch keeps only the rows no earlier batch recorded.
   final rowBatches = <Map<String, Object?>>[];
+  final recordedRows = <int>{};
   final servedTexts = <String, String>{};
   final asked = <Map<String, Object?>>[];
   List<SemanticRow> rows(List<int> ids) {
     final r = db.semanticRows(ids);
     if (replayFile != null) {
-      rowBatches.add({
-        'ids': [for (final x in r) x.lineId],
-        'raw': [for (final x in r) _hex(x.raw)],
-        'notes': rowNotes(r),
-      });
+      final fresh = [for (final x in r) if (recordedRows.add(x.lineId)) x];
+      if (fresh.isNotEmpty) {
+        rowBatches.add({
+          'ids': [for (final x in fresh) x.lineId],
+          'raw': [for (final x in fresh) _hex(x.raw)],
+          'notes': rowNotes(fresh),
+        });
+      }
     }
     return r;
   }
@@ -198,9 +204,24 @@ int semanticLiveCommand(SeforimDb db, String indexDir,
     index.close();
   }
   if (replayFile != null) {
-    File(replayFile).writeAsStringSync(jsonEncode({'rows': rowBatches, 'texts': servedTexts, 'queries': asked}));
-    stdout.writeln('replay: ${asked.length} queries, ${rowBatches.length} row batches, ${servedTexts.length} texts');
+    // streamed to the file: one JSON string of the whole replay would need its size again in memory
+    final file = File(replayFile).openSync(mode: FileMode.write);
+    final sink = JsonUtf8Encoder().startChunkedConversion(_FileSink(file));
+    sink.add({'rows': rowBatches, 'texts': servedTexts, 'queries': asked});
+    sink.close();
+    stdout.writeln('replay: ${asked.length} queries, ${rowBatches.length} row batches (${recordedRows.length} rows), '
+        '${servedTexts.length} texts, ${File(replayFile).lengthSync() >> 20} MB');
   }
   stdout.writeln(failures == 0 ? 'ALL OK' : '$failures FAILED');
   return failures;
+}
+
+/// A byte sink writing to an open file (closed with the sink).
+final class _FileSink implements Sink<List<int>> {
+  _FileSink(this._file);
+  final RandomAccessFile _file;
+  @override
+  void add(List<int> data) => _file.writeFromSync(data);
+  @override
+  void close() => _file.closeSync();
 }

@@ -654,7 +654,7 @@ pub(crate) fn collapse_whitespace(s: &str) -> String {
 /// normalisation left here is the `''`→`"` collapse. Attached marks are
 /// intentionally KEPT in the word (the vocalized path needs them; the plain
 /// path normalises the query before splitting).
-pub fn split_query_words(query: &str) -> Vec<String> {
+pub(crate) fn split_query_words(query: &str) -> Vec<String> {
     let cleaned = sanitize_query(query);
     let mut words = Vec::new();
     let mut pos = 0;
@@ -3126,9 +3126,9 @@ pub(crate) fn word_flags_at(
 /// When `custom_spacing` is empty, every gap gets the global `distance`.
 /// Otherwise the per-pair value (keyed `"i-(i+1)"`) wins; a missing or
 /// unparseable entry falls back to the maximum custom value, and negatives
-/// clamp to zero. This mirrors `display_highlight::spacing_for_gaps` (the
-/// historical Dart `_highlightSeparatorForIndex`) exactly, so the search
-/// admits precisely the occurrences an opened book would highlight.
+/// clamp to zero. This mirrors the historical Dart `_highlightSeparatorForIndex`
+/// exactly, so the search admits precisely the occurrences an opened book
+/// would highlight.
 pub(crate) fn resolve_gaps(
     custom_spacing: &HashMap<String, String>,
     distance: u32,

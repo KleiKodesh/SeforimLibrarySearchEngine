@@ -1587,6 +1587,10 @@ pub struct SearchResult {
     /// The exact counts the stream sent ahead of its hits (no hit can be
     /// rejected after the scorer: counted in the same pass).
     early_counts: Option<HitCounts>,
+    /// Test only: how many hits were in (this batch's included) when the
+    /// exact early counts arrived; deterministic, unlike polling `counts()`.
+    #[cfg(test)]
+    pub(crate) early_counts_at: Option<usize>,
     /// The hits' per-book counts so far (no text needed): kept up as hits
     /// come in, so [`counts`](SearchResult::counts) never rebuilds them.
     seen: std::sync::Mutex<CountTally>,
@@ -1669,6 +1673,8 @@ impl SearchResult {
             windows: None,
             lazy_windows: None,
             early_counts: None,
+            #[cfg(test)]
+            early_counts_at: None,
             seen: std::sync::Mutex::new(CountTally::default()),
         }
     }
@@ -1760,6 +1766,10 @@ impl SearchResult {
     fn append(&mut self, batch: crate::stream::Batch) {
         if let Some((total, books)) = batch.counts {
             self.early_counts = Some(HitCounts { total, books, validated: total, exact: true });
+            #[cfg(test)]
+            {
+                self.early_counts_at = Some(self.hits.len() + batch.hits.len());
+            }
         }
         if let Some(all) = self.windows.as_mut() {
             match &batch.windows {

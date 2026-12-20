@@ -2761,9 +2761,10 @@ mod tests {
 
     /// The lazy semantic resolver through the C ABI (issue #18, ABI 32): lines
     /// indexed with their chunk keys (se_writer_book_chunk_keys), an Otzaria set
-    /// opened (se_vectors_open); a search first asks for the books' rows
-    /// (`need_rows`), the host gives them (se_vectors_add_rows), and the same
-    /// search then returns the hits. Also: a wrong query size is an error, the
+    /// opened (se_vectors_open); a window past the first resolves from the
+    /// index's window_keys column with no row asked; when a search asks for
+    /// rows (`need_rows`) the host gives them (se_vectors_add_rows) and the
+    /// same search then returns the hits. Also: a wrong query size is an error, the
     /// `books` filter, and a closed set reads as "null".
     #[test]
     fn semantic_rows_on_demand_through_the_c_abi() {
@@ -2880,11 +2881,14 @@ mod tests {
                 }
                 panic!("the resolver kept asking for rows");
             };
-            // the long line's second window: before any row is given the resolver asks for book 20's rows
+            // the long line's second window: found through the index's window_keys column
+            // (written by se_writer_book_chunk_keys), so no row is asked for (13701b0)
             let q0 = axis(0);
             let first: serde_json::Value =
                 serde_json::from_str(&take(se_semantic_search(index, q0.as_ptr(), 4, ptr::null(), 0, ptr::null()))).unwrap();
-            assert!(first["need_rows"].as_array().is_some_and(|a| !a.is_empty()), "{first}");
+            assert!(first["need_rows"].as_array().is_none_or(|a| a.is_empty()), "{first}");
+            assert_eq!(first["hits"][0]["line_id"], 4, "{first}");
+            assert_eq!(first["hits"][0]["chunk"], 1, "{first}");
             let j = search(&axis(0), r#"{"k":1}"#);
             assert_eq!(j["hits"][0]["line_id"], 4, "{j}");
             // the line on the query's axis is among the best-scored hits (lines may tie on a score)

@@ -850,10 +850,10 @@ mod tests {
                 let mut s = index.search_streaming(&request, None).unwrap();
                 assert!(!s.count_needs_text() || s.hits.is_empty());
                 let streamed = !s.is_complete();
-                let mut early = streamed && s.counts().exact;
-                while !s.pull(s.hits.len() + 1, None).unwrap() {
-                    early |= s.counts().exact;
-                }
+                // `pull` may take several arrived batches at once (the producer's
+                // timing): read where the exact counts arrived, not when they were seen
+                while !s.pull(s.hits.len() + 1, None).unwrap() {}
+                let early = s.early_counts_at.is_some_and(|at| at < s.hits.len());
                 let mut by_book = std::collections::BTreeMap::<u64, u64>::new();
                 for h in &s.hits {
                     *by_book.entry(h.book_id).or_default() += 1;

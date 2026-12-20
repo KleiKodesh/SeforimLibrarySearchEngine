@@ -53,6 +53,9 @@ impl HybridSession {
     pub fn set_vector(&mut self, _vector: &[f32]) -> Result<()> {
         match *self {}
     }
+    pub fn set_lexical_count(&mut self, _on: bool) {
+        match *self {}
+    }
 }
 
 pub trait SemanticIndex {

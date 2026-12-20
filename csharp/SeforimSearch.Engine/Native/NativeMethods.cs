@@ -25,6 +25,9 @@ namespace SeforimSearch.Engine.Native
         public static extern IntPtr se_last_error();
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_last_error_code();
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern void se_string_free(IntPtr s);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

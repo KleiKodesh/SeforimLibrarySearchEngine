@@ -113,7 +113,7 @@ namespace SeforimSearch.Engine
         public bool BuildFmSidecar()
         {
             int built = NativeMethods.se_index_build_fm_sidecar(_handle);
-            if (built < 0) throw new SeforimEngineException(Interop.LastError());
+            if (built < 0) throw Interop.LastEngineError();
             return built == 1;
         }
 
@@ -147,7 +147,7 @@ namespace SeforimSearch.Engine
             get
             {
                 long n = NativeMethods.se_index_num_lines(_handle);
-                if (n < 0) throw new SeforimEngineException(Interop.LastError());
+                if (n < 0) throw Interop.LastEngineError();
                 return n;
             }
         }
@@ -159,7 +159,7 @@ namespace SeforimSearch.Engine
         public void Reload()
         {
             if (NativeMethods.se_index_reload(_handle) != 0)
-                throw new SeforimEngineException(Interop.LastError());
+                throw Interop.LastEngineError();
         }
 
         /// <summary>Drops the index's rebuildable caches without closing it (issue #40): the FM
@@ -170,7 +170,7 @@ namespace SeforimSearch.Engine
         public void ReleaseMemory()
         {
             if (NativeMethods.se_index_release_memory(_handle) != 0)
-                throw new SeforimEngineException(Interop.LastError());
+                throw Interop.LastEngineError();
         }
 
         /// <summary>Starts the background full merge after an update (issue #29): its own thread
@@ -199,7 +199,7 @@ namespace SeforimSearch.Engine
                 for (int i = 0; i < bookOrder.Length; i++) ids[i] = (ulong)bookOrder[i];
                 fixed (ulong* p = ids) r = NativeMethods.se_index_start_background_merge(_handle, p, (UIntPtr)bookOrder.Length, flags);
             }
-            if (r < 0) throw new SeforimEngineException(Interop.LastError());
+            if (r < 0) throw Interop.LastEngineError();
             return r;
         }
 
@@ -213,7 +213,7 @@ namespace SeforimSearch.Engine
         private int BackgroundMergeState()
         {
             int s = NativeMethods.se_index_background_merge_state(_handle);
-            if (s < 0) throw new SeforimEngineException(Interop.LastError());
+            if (s < 0) throw Interop.LastEngineError();
             return s;
         }
 
@@ -221,7 +221,7 @@ namespace SeforimSearch.Engine
         public void WaitBackgroundMerge()
         {
             if (NativeMethods.se_index_wait_background_merge(_handle) != 0)
-                throw new SeforimEngineException(Interop.LastError());
+                throw Interop.LastEngineError();
         }
 
         /// <summary>Stops the background merge (a repack at once, a plain merge already running
@@ -229,7 +229,7 @@ namespace SeforimSearch.Engine
         public void StopBackgroundMerge()
         {
             if (NativeMethods.se_index_stop_background_merge(_handle) != 0)
-                throw new SeforimEngineException(Interop.LastError());
+                throw Interop.LastEngineError();
         }
 
         /// <summary>The stored scope key (same-section scope) of a line, in the index as

@@ -128,7 +128,7 @@ namespace SeforimSearch.Demo
             Check(Throws<SeforimEngineException>(() => new UserSpaceIndexSet(new[] { b, dup })), "a document in two indexes");
 
             // a user index of an older layout (the registry wrapper before stage 7): the open names the
-            // rebuild by its fixed prefix, OpenOrRebuild creates it fresh and empty
+            // rebuild by its error code (SeforimErrorCode.NeedsRebuild), OpenOrRebuild creates it fresh and empty
             string oldDir = Path.Combine(root, "old");
             using (var old = UserSpaceIndex.Create(oldDir))
             {
@@ -139,7 +139,7 @@ namespace SeforimSearch.Demo
             SeforimEngineException? needs = null;
             try { UserSpaceIndex.Open(oldDir).Dispose(); }
             catch (SeforimEngineException e) { needs = e; }
-            Check(needs != null && needs.NeedsRebuild, "old layout: needs rebuild: " + needs?.Message);
+            Check(needs != null && needs.Code == SeforimErrorCode.NeedsRebuild && needs.NeedsRebuild, "old layout: needs rebuild: " + needs?.Message);
             using (var fresh = UserSpaceIndex.OpenOrRebuild(oldDir, new IndexOptions(), out bool rebuilt))
             {
                 Check(rebuilt && fresh.Index.Documents().Count == 0, "old layout rebuilt empty");

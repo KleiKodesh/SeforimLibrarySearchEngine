@@ -304,7 +304,7 @@ namespace SeforimSearch.Engine
             fixed (byte* j = json)
             {
                 long r = NativeMethods.se_writer_put_document(_handle, j, (UIntPtr)json.Length);
-                if (r < 0) throw new SeforimEngineException(Interop.LastError());
+                if (r < 0) throw Interop.LastEngineError();
                 return r;
             }
         }
@@ -321,7 +321,7 @@ namespace SeforimSearch.Engine
             byte[] json = new WireWriter().BeginObject().Field("path", path).Field("stamp", stamp ?? "").Field("store_text", storeText).End().ToBytes();
             long r;
             fixed (byte* j = json) r = NativeMethods.se_writer_doc_begin(_handle, j, (UIntPtr)json.Length);
-            if (r < 0) throw new SeforimEngineException(Interop.LastError());
+            if (r < 0) throw Interop.LastEngineError();
             _openDocument = new DocumentScopes();
             return r;
         }
@@ -338,7 +338,7 @@ namespace SeforimSearch.Engine
             byte[] json = w.ToBytes();
             long r;
             fixed (byte* j = json) r = NativeMethods.se_writer_doc_lines(_handle, j, (UIntPtr)json.Length);
-            if (r < 0) throw new SeforimEngineException(Interop.LastError());
+            if (r < 0) throw Interop.LastEngineError();
             return r;
         }
 
@@ -346,7 +346,7 @@ namespace SeforimSearch.Engine
         public long EndDocument()
         {
             long r = NativeMethods.se_writer_doc_end(_handle);
-            if (r < 0) throw new SeforimEngineException(Interop.LastError());
+            if (r < 0) throw Interop.LastEngineError();
             _openDocument = null;
             return r;
         }
@@ -391,7 +391,7 @@ namespace SeforimSearch.Engine
             fixed (byte* j = json)
             {
                 long r = NativeMethods.se_writer_delete_documents(_handle, j, (UIntPtr)json.Length);
-                if (r < 0) throw new SeforimEngineException(Interop.LastError());
+                if (r < 0) throw Interop.LastEngineError();
                 return (int)r;
             }
         }

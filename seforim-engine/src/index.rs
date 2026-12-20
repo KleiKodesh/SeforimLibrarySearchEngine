@@ -488,7 +488,7 @@ impl LineIndex {
 
     fn open_with(dir: &Path, warm: bool) -> Result<LineIndex> {
         let spec = SchemaSpec::load(dir)?.ok_or_else(|| {
-            crate::Error::Unsupported("the index has no schema spec (built by an older engine): rebuild it".into())
+            crate::Error::NeedsRebuild("the index has no schema spec (built by an older engine)".into())
         })?;
         let options = options_of(&spec)?;
         let index = Index::open(crate::build_memory::open(dir)?)?;
@@ -507,8 +507,8 @@ impl LineIndex {
         for (_, entry) in expected.fields() {
             let actual = schema.get_field(entry.name()).map(|f| schema.get_field_entry(f));
             if !same_sort || actual.ok() != Some(entry) {
-                return Err(crate::Error::Unsupported(format!(
-                    "the index does not match its schema spec (field '{}' or the sort key): rebuild it",
+                return Err(crate::Error::NeedsRebuild(format!(
+                    "the index does not match its schema spec (field '{}' or the sort key)",
                     entry.name()
                 )));
             }

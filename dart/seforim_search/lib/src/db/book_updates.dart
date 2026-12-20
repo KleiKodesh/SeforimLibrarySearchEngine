@@ -116,7 +116,7 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
     for (final e in hashes.entries) e.key: [e.value, counts[e.key] ?? 0, counts[notesBookId(e.key)] ?? 0]
   };
 
-  final recorded = payload.books;
+  var recorded = payload.books;
   if (recorded == null) {
     // built before the per-book record: adopt the DB's hashes when it still is
     // the database the index was built from
@@ -130,7 +130,9 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
       w.close();
     }
     log?.call('recorded ${current.length} book hashes');
-    return report;
+    // books the build skipped (pending, their positions reserved): write them now
+    if (payload.pending.isEmpty) return report;
+    recorded = payload.books!;
   }
 
   final todo = {...payload.pending};

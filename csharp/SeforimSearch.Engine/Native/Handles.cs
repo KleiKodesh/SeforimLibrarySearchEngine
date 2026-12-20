@@ -134,7 +134,11 @@ namespace SeforimSearch.Engine.Native
         public static Exception Fail(string message) =>
             NativeMethods.se_last_error_cancelled() != 0
                 ? new OperationCanceledException(message)
-                : new SeforimEngineException(message);
+                : new SeforimEngineException(message, SeforimEngineException.FromNative(NativeMethods.se_last_error_code()));
+
+        /// <summary>The engine exception for the last native error, with its code.</summary>
+        public static SeforimEngineException LastEngineError() =>
+            new SeforimEngineException(LastError(), SeforimEngineException.FromNative(NativeMethods.se_last_error_code()));
 
         /// <summary>Throws when a status call failed.</summary>
         public static void Check(int status)

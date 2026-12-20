@@ -130,7 +130,14 @@ final class SeforimLibrary {
           {IndexOptions options = const IndexOptions(), Future<void>? cancel, String? nativePath}) =>
       SeforimIndexBuilder.ensure(open, indexDir, options: options, cancel: cancel, nativePath: nativePath);
 
-  /// True when [indexDir] needs [buildOrUpdateIndex] before [open].
+  /// The typed state of [indexDir] ([SeforimIndexBuilder.status]): missing,
+  /// building (searchable so far, resumable), ready (maybe with skipped
+  /// books), outdated or unreadable.
+  static IndexStatus indexStatus(String indexDir, {IndexOptions? options}) =>
+      SeforimIndexBuilder.status(indexDir, options: options);
+
+  /// True when [indexDir] needs [buildOrUpdateIndex] before [open]
+  /// ([SeforimIndexBuilder.needsBuild]: false for an unreadable index).
   static bool needsBuild(String indexDir, {IndexOptions? options}) =>
       SeforimIndexBuilder.needsBuild(indexDir, options: options);
 

@@ -72,7 +72,44 @@ pub enum Error {
     /// index's current order identity: the index changed between the
     /// pages, so the host must restart the search (issue #12).
     StaleResume,
+    /// The index on disk is of a layout / format / schema this engine does
+    /// not read (built by an older or other engine, its schema spec missing
+    /// or not matching it): the host deletes it and builds it afresh. Hosts
+    /// read it as a code ([`Error::kind`], C ABI `se_last_error_code`), never
+    /// from the message.
+    NeedsRebuild(String),
 }
+
+/// The kind of an [`Error`], as hosts read it (C ABI `se_last_error_code`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum ErrorKind {
+    /// Any other error.
+    Other = 1,
+    /// [`Error::Cancelled`].
+    Cancelled = 2,
+    /// [`Error::StaleResume`].
+    StaleResume = 3,
+    /// [`Error::NeedsRebuild`], or tantivy's incompatible index format.
+    NeedsRebuild = 4,
+}
+
+impl Error {
+    /// The error's kind (tantivy's own incompatible-format error is
+    /// [`ErrorKind::NeedsRebuild`] too).
+    pub fn kind(&self) -> ErrorKind {
+        match self {
+            Error::Cancelled => ErrorKind::Cancelled,
+            Error::StaleResume => ErrorKind::StaleResume,
+            Error::NeedsRebuild(_) => ErrorKind::NeedsRebuild,
+            Error::Tantivy(tantivy::TantivyError::IncompatibleIndex(_)) => ErrorKind::NeedsRebuild,
+            _ => ErrorKind::Other,
+        }
+    }
+}
+
+/// The fixed start of [`Error::NeedsRebuild`]'s message.
+pub const REBUILD_PREFIX: &str = "index needs rebuild: ";
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -82,6 +119,7 @@ impl std::fmt::Display for Error {
             Error::Unsupported(m) => write!(f, "{m}"),
             Error::Cancelled => write!(f, "search cancelled"),
             Error::StaleResume => write!(f, "{STALE_RESUME_MESSAGE}"),
+            Error::NeedsRebuild(m) => write!(f, "{REBUILD_PREFIX}{m}"),
         }
     }
 }
@@ -350,6 +388,27 @@ mod tests {
         let mut spec = crate::schema::SchemaSpec::from_json(&good).unwrap();
         spec.fields.iter_mut().find(|f| f.name == "text").unwrap().positions = true;
         assert!(open_err(Some(&spec.to_json())).contains("does not match"));
+        // a missing or mismatched spec is the typed rebuild error (hosts read
+        // its kind, not the message); a damaged IO layer is not
+        let kind_of = |content: Option<&str>| {
+            match content {
+                Some(c) => std::fs::write(&file, c).unwrap(),
+                None => std::fs::remove_file(&file).unwrap(),
+            }
+            let e = LineIndex::open(dir.path()).err().expect("must fail");
+            std::fs::write(&file, &good).unwrap();
+            e
+        };
+        let e = kind_of(None);
+        assert_eq!(e.kind(), ErrorKind::NeedsRebuild);
+        assert!(e.to_string().starts_with(REBUILD_PREFIX), "{e}");
+        assert_eq!(kind_of(Some(&spec.to_json())).kind(), ErrorKind::NeedsRebuild);
+        let meta = dir.path().join("meta.json");
+        let good_meta = std::fs::read(&meta).unwrap();
+        std::fs::write(&meta, "{not json").unwrap();
+        assert_eq!(LineIndex::open(dir.path()).err().expect("must fail").kind(), ErrorKind::Other);
+        std::fs::write(&meta, good_meta).unwrap();
+        assert_eq!(Error::Cancelled.kind(), ErrorKind::Cancelled);
         assert!(LineIndex::open(dir.path()).is_ok());
     }
 

@@ -5,26 +5,53 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+/// The kind of a native engine error (C ABI `se_last_error_code`).
+enum SeforimErrorCode {
+  /// No native error (thrown by the package itself).
+  none,
+
+  /// Any other error (IO, a lock, a damaged file, a bad request, ...).
+  other,
+
+  /// The search was cancelled.
+  cancelled,
+
+  /// A resume found the index changed since the first page.
+  staleResume,
+
+  /// The index on disk is of a format / schema this engine does not read
+  /// (or has no schema spec): delete it and build it afresh.
+  needsRebuild;
+
+  /// The code for the C ABI value (unknown values read as [other]).
+  static SeforimErrorCode fromNative(int code) =>
+      code >= 0 && code < values.length ? values[code] : other;
+}
+
 /// Thrown when the native engine reports an error.
 class SeforimEngineException implements Exception {
-  SeforimEngineException(this.message);
+  SeforimEngineException(this.message, [this.code = SeforimErrorCode.other]);
   final String message;
+
+  /// The error's kind, as the engine reported it.
+  final SeforimErrorCode code;
   @override
   String toString() => 'SeforimEngineException: $message';
 }
 
-/// The fixed start of the engine's error for an index of an older layout
-/// that is not read (a contract of the C ABI): delete the directory, create
-/// the index fresh and feed its documents again.
+/// The fixed start of the engine's "index needs rebuild" message (for
+/// display; branch on [SeforimEngineException.code], see [isIndexNeedsRebuild]).
 const String indexNeedsRebuildPrefix = 'index needs rebuild: ';
 
-/// True when [error] is the engine's "index needs rebuild" error.
+/// True when [error] is the engine's "index needs rebuild" error
+/// ([SeforimErrorCode.needsRebuild]: an index of a format / schema this
+/// engine does not read).
 bool isIndexNeedsRebuild(Object error) =>
-    error is SeforimEngineException && error.message.startsWith(indexNeedsRebuildPrefix);
+    error is SeforimEngineException && error.code == SeforimErrorCode.needsRebuild;
 
 /// Thrown when a search's [SearchCancelToken] was cancelled.
 class SearchCancelledException extends SeforimEngineException {
-  SearchCancelledException(super.message);
+  SearchCancelledException(String message) : super(message, SeforimErrorCode.cancelled);
   @override
   String toString() => 'SearchCancelledException: $message';
 }
@@ -33,7 +60,7 @@ class SearchCancelledException extends SeforimEngineException {
 /// [SearchOptions.resumeStamp]) found the index changed since the first
 /// page: restart the search from the start (issue #12).
 class StaleResumeException extends SeforimEngineException {
-  StaleResumeException(super.message);
+  StaleResumeException(String message) : super(message, SeforimErrorCode.staleResume);
   @override
   String toString() => 'StaleResumeException: $message';
 }
@@ -41,7 +68,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (engine-ffi `SE_ABI_VERSION`;
 /// `tools/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 66;
+const int seforimAbiVersion = 67;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -347,6 +374,7 @@ final class SeforimNative {
             Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int, int, Pointer<Uint8>, int, Pointer<Void>)>(
             'se_semantic_nearest'),
         lastErrorCancelled = lib.lookupFunction<Int32 Function(), int Function()>('se_last_error_cancelled'),
+        lastErrorCode = lib.lookupFunction<Int32 Function(), int Function()>('se_last_error_code'),
         cancelTokenNew = lib.lookupFunction<Pointer<Void> Function(), Pointer<Void> Function()>('se_cancel_token_new'),
         cancelTokenCancel = lib.lookupFunction<_CloseC, _CloseD>('se_cancel_token_cancel'),
         cancelTokenFinalizer =
@@ -512,6 +540,7 @@ final class SeforimNative {
   final Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int, int, Pointer<Uint8>, int, Pointer<Void>)
       semanticNearest;
   final int Function() lastErrorCancelled;
+  final int Function() lastErrorCode;
   final Pointer<Void> Function() cancelTokenNew;
   final void Function(Pointer<Void>) cancelTokenCancel;
   final NativeFinalizer cancelTokenFinalizer;
@@ -745,7 +774,8 @@ final class SeforimNative {
     final msg = lastError().toDartString();
     final text = msg.isEmpty ? fallback : msg;
     if (lastErrorCancelled() != 0) return SearchCancelledException(text);
-    return text.startsWith('stale resume:') ? StaleResumeException(text) : SeforimEngineException(text);
+    final code = SeforimErrorCode.fromNative(lastErrorCode());
+    return code == SeforimErrorCode.staleResume ? StaleResumeException(text) : SeforimEngineException(text, code);
   }
 
   Pointer<Void> checkPtr(Pointer<Void> p) {

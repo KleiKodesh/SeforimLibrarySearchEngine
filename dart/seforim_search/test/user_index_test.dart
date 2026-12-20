@@ -33,7 +33,8 @@ void main() {
     expect(
         () => SeforimIndex.openUser(dir),
         throwsA(predicate((Object? e) => e != null && isIndexNeedsRebuild(e) &&
-            (e as SeforimEngineException).message.startsWith(indexNeedsRebuildPrefix))));
+            (e as SeforimEngineException).code == SeforimErrorCode.needsRebuild &&
+            e.message.startsWith(indexNeedsRebuildPrefix))));
     final (fresh, rebuilt) = SeforimIndex.openUserOrRebuild(dir, const IndexOptions());
     expect(rebuilt, isTrue);
     expect(fresh.documents(), isEmpty);

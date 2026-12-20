@@ -6,7 +6,7 @@ library;
 
 export 'src/models.dart';
 export 'src/index_format.dart';
-export 'src/native.dart' show SeforimNative, SeforimEngineException, NativeAbiMismatchException, seforimAbiVersion, SearchCancelledException, StaleResumeException, indexNeedsRebuildPrefix, isIndexNeedsRebuild;
+export 'src/native.dart' show SeforimNative, SeforimEngineException, SeforimErrorCode, NativeAbiMismatchException, seforimAbiVersion, SearchCancelledException, StaleResumeException, indexNeedsRebuildPrefix, isIndexNeedsRebuild;
 export 'src/index.dart' hide writerResortAndCloseAt;
 export 'src/session.dart';
 export 'src/documents.dart';

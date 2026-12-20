@@ -376,7 +376,7 @@ impl DocIndex {
     /// Opens an existing index with the schema it was created with.
     pub fn open(dir: &Path) -> Result<DocIndex> {
         let Some(spec) = SchemaSpec::load(dir)? else {
-            return bad("the index has no schema spec");
+            return Err(Error::NeedsRebuild("the index has no schema spec".into()));
         };
         let index = Index::open(crate::build_memory::open(dir)?)?;
         Self::wrap(index, spec, dir)

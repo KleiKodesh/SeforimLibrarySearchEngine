@@ -2632,7 +2632,7 @@ impl LineIndex {
             ));
         }
         self.fields.marked.ok_or_else(|| {
-            Error::Unsupported("this keep_marks index predates the vocalized line flag: rebuild it".into())
+            Error::NeedsRebuild("this keep_marks index predates the vocalized line flag".into())
         })
     }
 

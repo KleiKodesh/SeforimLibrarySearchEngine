@@ -4,22 +4,48 @@ using System.Text;
 
 namespace SeforimSearch.Engine
 {
+    /// <summary>The kind of a native engine error (C ABI <c>se_last_error_code</c>).</summary>
+    public enum SeforimErrorCode
+    {
+        /// <summary>No native error (thrown by the package itself).</summary>
+        None = 0,
+        /// <summary>Any other error (IO, a lock, a damaged file, a bad request, ...).</summary>
+        Other = 1,
+        /// <summary>The search was cancelled.</summary>
+        Cancelled = 2,
+        /// <summary>A resume found the index changed since the first page.</summary>
+        StaleResume = 3,
+        /// <summary>The index on disk is of a format / schema this engine does not read (or has
+        /// no schema spec): delete the directory, create the index fresh, feed it again.</summary>
+        NeedsRebuild = 4,
+    }
+
     /// <summary>Thrown when the native engine reports an error.</summary>
     public sealed class SeforimEngineException : Exception
     {
-        public SeforimEngineException(string message) : base(message) { }
+        public SeforimEngineException(string message) : this(message, SeforimErrorCode.Other) { }
+
+        public SeforimEngineException(string message, SeforimErrorCode code) : base(message) { Code = code; }
+
+        /// <summary>The fixed start of the engine's "index needs rebuild" message (display only).</summary>
+        [Obsolete("Branch on Code == SeforimErrorCode.NeedsRebuild (NeedsRebuild), not on the message.")]
+        public const string NeedsRebuildPrefix = "index needs rebuild: ";
+
+        /// <summary>The C ABI value as a code (unknown values read as <see cref="SeforimErrorCode.Other"/>).</summary>
+        internal static SeforimErrorCode FromNative(int code) =>
+            code >= 0 && code <= (int)SeforimErrorCode.NeedsRebuild ? (SeforimErrorCode)code : SeforimErrorCode.Other;
+
+        /// <summary>The error's kind, as the engine reported it.</summary>
+        public SeforimErrorCode Code { get; }
 
         /// <summary>A resume (<see cref="SearchOptions.AfterPosition"/> with
         /// <see cref="SearchOptions.ResumeStamp"/>) found the index changed since the first
         /// page: restart the search from the start (issue #12).</summary>
-        public bool IsStaleResume => Message.StartsWith("stale resume:", StringComparison.Ordinal);
+        public bool IsStaleResume => Code == SeforimErrorCode.StaleResume;
 
-        /// <summary>The fixed start of the engine's error for an index of an older layout that it no
-        /// longer reads (a C ABI contract): delete the directory, create the index fresh, feed it again.</summary>
-        public const string NeedsRebuildPrefix = "index needs rebuild: ";
-
-        /// <summary>The index has an older layout the engine does not read (see <see cref="NeedsRebuildPrefix"/>).</summary>
-        public bool NeedsRebuild => Message.StartsWith(NeedsRebuildPrefix, StringComparison.Ordinal);
+        /// <summary>The index has a format / schema the engine does not read
+        /// (<see cref="SeforimErrorCode.NeedsRebuild"/>): delete it and build it afresh.</summary>
+        public bool NeedsRebuild => Code == SeforimErrorCode.NeedsRebuild;
     }
 
     /// <summary>How an index is built. Fixed at creation.</summary>

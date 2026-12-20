@@ -118,7 +118,11 @@ sendable function that opens the source on the build isolate, e.g.
 `SeforimDb.opener(path)`).
 
 ```dart
-if (SeforimLibrary.needsBuild(indexDir)) {
+// typed state: missing / building (searchable so far, resumable) / ready
+// (skippedBooks: books the build could not read) / outdated (incl. a format bump) / unreadable
+final st = SeforimLibrary.indexStatus(indexDir);
+if (st.state == IndexState.unreadable) throw st.error!; // IO error / lock: never rebuilt for it
+if (SeforimLibrary.needsBuild(indexDir)) { // missing, building (stopped) or outdated
   await for (final p in SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(dbPath), indexDir)) {
     print(p); // stage (indexing / merging / fmSidecar / updating / done), done / total lines
   }
@@ -252,4 +256,18 @@ The current Otzaria app is [github.com/Otzaria/otzaria](https://github.com/Otzar
   - Output is capped at 16 MB.
   - There is no viable pub.dev zstd package with dictionary support, so `lib/zstd.dart` binds `ZSTD_decompress_usingDDict` from the system libzstd.
   - Plain-text DBs, both schema < 6 and split-but-uncompressed, need no libzstd.
-- **Index payload.** The build stores `{"lines":N,"db":"size|mtime"}` as the commit payload. Resuming an interrupted build is not implemented.
+- **Index payload and lifecycle.** The build stores `{"lines":N,"db":"size|mtime",...}` as the final commit payload
+  (`ready`). Its intermediate commits (every `linesPerCommit` lines, at a book boundary) carry
+  `{"building":true,"lines":N,"books":B,"db":...,"positions":..,"keep_marks":..,"max_books":..,"skipped":[...]}`:
+  the committed lines are searchable while it runs, and `SeforimIndexBuilder.status` /
+  `SeforimLibrary.indexStatus` read `IndexState.building` (not "not built"). An error, crash or cancel
+  never deletes the directory (a cancel commits the finished books); the next build of the same DB,
+  options and `maxBooks` resumes after the last committed book (anything else is deleted and rebuilt).
+  A book whose lines cannot be read is skipped with its positions reserved, recorded in the final
+  payload (`skipped` with the error, `pending`) and in `IndexStatus.skippedBooks`; the next per-book
+  update (`ensure` / `buildOrUpdateIndex`) writes it. Both payloads carry `"format"` (`indexSchemaVersion`):
+  a different stamp, or an index the engine refuses for its format / schema ("rebuild" errors), is
+  `IndexState.outdated` (reason `format`) and rebuilt; an index without the stamp (built before it) is
+  judged by its other fields. An index that cannot be opened for another reason (IO error, lock,
+  permission, damaged file) is `IndexState.unreadable`: `needsBuild` is false for it and `ensure` fails with
+  `IndexUnreadable` instead of rebuilding.

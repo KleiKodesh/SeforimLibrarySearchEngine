@@ -49,7 +49,7 @@ pub const PATH_FIELD: &str = "path";
 /// The fixed start of the error a user index of an older layout gives on
 /// open (a contract: hosts match it, delete the directory, create the index
 /// fresh and feed its documents again).
-pub const REBUILD_PREFIX: &str = "index needs rebuild: ";
+pub use seforim_engine::REBUILD_PREFIX;
 /// The commit payload section holding the registry.
 const SECTION: &str = "user_docs";
 
@@ -243,7 +243,7 @@ pub fn init(index: &LineIndex) -> Result<()> {
     // the registry layout before stage 7 (its own payload wrapper): not read,
     // the host rebuilds (re-putting into it would duplicate every line)
     if index.raw_payload()?.is_some_and(|p| p.starts_with("\u{1}se-user-docs:")) {
-        return Err(Error::Unsupported(format!("{REBUILD_PREFIX}the user index was written by an older engine")));
+        return Err(Error::NeedsRebuild("the user index was written by an older engine".into()));
     }
     index.set_rules(IndexRules { full_build: false, refresh: false, resort: false, peer: true });
     index.set_group_resolver(Some(Arc::new(PathResolver)));

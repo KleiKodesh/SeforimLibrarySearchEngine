@@ -19,9 +19,8 @@
 //! A full disk while writing is an I/O error tagged `no_space`, as the sidecar's
 //! `InsufficientSpace`.
 //!
-//! Named deviation: the sidecar condemns a source segment whose block fails its CRC
-//! (a verdict file its set reader honours). This crate's set has no verdicts (nor has
-//! its install), so the compaction refuses with `corrupt` and writes nothing.
+//! A source segment whose block fails its CRC is condemned (a verdict, as
+//! [`super::scrub`] writes) and the compaction refuses with `corrupt`, writing nothing.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -32,8 +31,8 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    collect_garbage, encode_deleted_words, fail, falls_back_to, gen_dir, hex, next_generation, read_generation, read_pointer,
-    recover, sha256_hex, sync_dir, utc_timestamp, verify_blocks, write_atomically, DerivedFile, Kind, Pointer, SetDocument,
+    collect_garbage, condemn, encode_deleted_words, fail, falls_back_to, gen_dir, hex, next_generation, read_generation, read_pointer,
+    recover, settle_verdict, sha256_hex, sync_dir, utc_timestamp, verify_blocks, write_atomically, DerivedFile, Kind, Pointer, SetDocument,
     SetLock, SetSegment, SetStats, SET_FORMAT,
 };
 use crate::chunker::ChunkKey;
@@ -285,9 +284,17 @@ fn compact_locked(
         }
     }
 
-    // 0. Every block of every source.
-    for segment in segments {
-        verify_blocks(segment.bytes(), cancel)?;
+    // 0. Every block of every source. What is copied lands under CRCs computed afresh, so a
+    // source that fails is condemned as a verification condemns it, and nothing is written.
+    for (segment, entry) in segments.iter().zip(&document.segments) {
+        match verify_blocks(segment.bytes(), cancel) {
+            Ok(_) => {}
+            Err(Error::Cancelled) => return Err(Error::Cancelled),
+            Err(e) => {
+                condemn(dir, &entry.id, &sha256_hex(segment.bytes()), &e.to_string(), cancel)?;
+                return Err(e);
+            }
+        }
     }
 
     // 1. Every live slot, by key, the newest segment's copy first.
@@ -491,6 +498,8 @@ fn compact_locked(
         fs::rename(&partial, &target)?;
         sync_dir(&dir.join("segments"))?;
     }
+    // files.rs `place_segment`: the verdict the new segment needs for the bytes it holds.
+    settle_verdict(dir, &id, &sha)?;
     let entry = SetSegment {
         id: id.clone(),
         file,

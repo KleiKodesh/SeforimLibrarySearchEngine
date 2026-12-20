@@ -163,7 +163,7 @@ the Otzaria side. Stage 3 (no ABI change): Otzaria's text and query helpers
 (`otzaria_compat::text`, formerly `hebrew_fts::otzaria`) and their C ABI glue (`se_text_helper`,
 `se_matcher_*`, `se_book_content_fingerprint`, `se_passage_*`, `se_vectors_coverage_*`,
 `se_vectors_book_lines`, `se_vectors_dir_info`, `se_live_keys_*`; later `se_vectors_covered_books`,
-`se_vectors_retire_previous`): built with the `otzaria` feature only, so a `--no-default-features`
+`se_vectors_retire_previous`, `se_vectors_verify`): built with the `otzaria` feature only, so a `--no-default-features`
 library exports none of them.
 Stage 4 (no ABI change): the semantic resolver (`otzaria_semantic::semantic_resolver`,
 `semantic_moves`) and semantic-only search (`otzaria_semantic::semantic`: `SemanticIndex`
@@ -3288,11 +3288,26 @@ installed set, library version / segments / compaction flag from the open genera
 `notConfigured` without one), on an index `index.semanticStatus()` (`modelLoaded` = an
 artifact of `openSemanticArtifact` is open); `disableSemantic()` closes the artifact's model
 and the set (files untouched). One artifact per index, as Otzaria's one session per engine:
-`openSemanticArtifact` again with the same inputs returns it, other inputs throw
-`SemanticSessionConflictException`. `compactSemanticVectors(dir, policy:, live:, cancel:)` on
+`openSemanticArtifact` again with the same inputs (vectors, model, identity, ONNX Runtime path)
+returns it, other inputs throw `SemanticSessionConflictException` (the backend's `open`:
+`sessionConflict`, the open session kept; every result list ends, as Otzaria's open; a refused
+open leaves the status `notConfigured`). `compactSemanticVectors(dir, policy:, live:, cancel:)` on
 an index = `compactVectorSet`, the index then following the set onto the compacted
 generation; a policy out of range (a ratio not a finite number from 0, a free-space factor
 under 1) is refused `invalid` naming `policy.<option>`, as Otzaria's.
+`verifySemanticVectors` (ABI 65) = `se_vectors_verify(dir, token)`
+(`seforim_vectors::install::scrub`, the sidecar's `segment_set::scrub`): every block of every
+segment of the generation the set opens checked against its CRC; report `generation`,
+`segments`, `bytes_checked`, `elapsed_ms`, `superseded`. A segment that fails is condemned by a
+verdict `segments/<id>.corrupt` (Otzaria's format: the SHA-256 of the bytes that failed and the
+reason), so every later open, dir info and install passes its generation over (the set serves
+`PREVIOUS`, or does not open), until an install (or a compaction) writes or keeps the segment's
+bytes and settles the verdict as Otzaria's `settle_verdict`; a compaction condemns a damaged
+source the same way. `superseded` (an install replaced the failing bytes meanwhile; nothing
+condemned) is Otzaria's `VectorsBusy`. Dart `verifyVectorSet(dir, cancel:)` /
+`index.verifySemanticVectors(dir)` (`SemanticVectorsVerification`; `busy` for superseded) and
+the backend's `verifyVectors`; the backend's `coveredBooksStamp` is null while the set serves
+its fallback, as Otzaria's adapter.
 
 **Query embedding (Dart package).** The Meivin model stays in the host, never in
 the engine: `package:seforim_search` exports `MeivinEmbedder` (ONNX Runtime C API

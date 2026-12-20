@@ -41,7 +41,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (engine-ffi `SE_ABI_VERSION`;
 /// `tools/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 64;
+const int seforimAbiVersion = 65;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -286,6 +286,8 @@ final class SeforimNative {
             Pointer<Utf8> Function(Pointer<Void>)>('se_vectors_covered_books'),
         vectorsRetirePrevious = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Uint8>, Size, Int64, Pointer<Void>),
             Pointer<Utf8> Function(Pointer<Uint8>, int, int, Pointer<Void>)>('se_vectors_retire_previous'),
+        vectorsVerify = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Uint8>, Size, Pointer<Void>),
+            Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Void>)>('se_vectors_verify'),
         oxvVerify = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size, Pointer<Void>),
             Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Void>)>('se_oxv_verify'),
         vectorsInstall = lib.lookupFunction<
@@ -481,6 +483,7 @@ final class SeforimNative {
       coverageAddNamedBookRows;
   final Pointer<Utf8> Function(Pointer<Void>) coveredBooks;
   final Pointer<Utf8> Function(Pointer<Uint8>, int, int, Pointer<Void>) vectorsRetirePrevious;
+  final Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Void>) vectorsVerify;
   final Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Void>) oxvVerify;
   final Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>, int,
       Pointer<Uint8>, int, Pointer<Void>) vectorsInstall;

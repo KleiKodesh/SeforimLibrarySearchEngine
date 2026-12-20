@@ -128,13 +128,40 @@ void main() {
     expect(compacted.libraryVersion, 3);
     await backend.verifyVectors(vectors, cancel: SemanticCancelHandle());
 
-    // A flipped byte inside the segment is corruption.
-    final seg = File('$vectors/${(VectorSetWriter(vectors).currentSet()!['segments'] as List).first['file']}');
+    // the stamp is the live generation's set key, from set.json alone; nothing installed: null
+    expect(await backend.coveredBooksStamp(vectors), readVectorsDirInfo(vectors).setKey);
+    expect(await backend.coveredBooksStamp(vectors), startsWith(readVectorsDirInfo(vectors).identityDigest));
+    expect(await backend.coveredBooksStamp('${tmp.path}/none'), isNull);
+
+    // A flipped byte inside the segment is corruption: Otzaria's verify condemns the segment.
+    final segEntry = (VectorSetWriter(vectors).currentSet()!['segments'] as List).first as Map<String, dynamic>;
+    final seg = File('$vectors/${segEntry['file']}');
     final b = seg.readAsBytesSync();
-    b[b.length ~/ 2] ^= 0xff;
+    // a byte of the vectors section (kind 0x0012 in the section directory), under the block CRCs
+    final view = ByteData.sublistView(b);
+    final at = [for (var i = 0; i < view.getUint32(28, Endian.little); i++) 224 + i * 40]
+        .firstWhere((at) => view.getUint16(at, Endian.little) == 0x0012);
+    b[view.getUint64(at + 8, Endian.little)] ^= 0xff;
     seg.writeAsBytesSync(b);
-    await expectLater(backend.verifyVectors(vectors, cancel: SemanticCancelHandle()),
-        throwsA(isA<SemanticFailure>().having((f) => f.kind, 'kind', isNot(SemanticFailureKind.internal))));
+    await expectLater(
+        backend.verifyVectors(vectors, cancel: SemanticCancelHandle()), failsWith(SemanticFailureKind.artifactCorrupt));
+    expect(File('$vectors/segments/${segEntry['id']}.corrupt').existsSync(), isTrue);
+    if (last.needsCompaction) {
+      // the compacted generation is shut: the set serves the one before it, and no stamp is trusted
+      expect((await backend.vectorsInfo(vectors)).recoveredFromPrevious, isTrue);
+      expect(await backend.coveredBooksStamp(vectors), isNull);
+    } else {
+      // the base every generation stands on is condemned: nothing opens
+      await expectLater(backend.vectorsInfo(vectors), failsWith(SemanticFailureKind.artifactCorrupt));
+      await expectLater(backend.coveredBooksStamp(vectors), failsWith(SemanticFailureKind.artifactCorrupt));
+    }
+    // installing again repairs it: the verdict is withdrawn and the set verifies
+    await install(vectors, 'base-v1');
+    if (!last.needsCompaction) {
+      expect(File('$vectors/segments/${segEntry['id']}.corrupt').existsSync(), isFalse, reason: 'the base is rewritten');
+    }
+    await backend.verifyVectors(vectors, cancel: SemanticCancelHandle());
+    expect(await backend.coveredBooksStamp(vectors), readVectorsDirInfo(vectors).setKey);
 
     // A delta that does not follow the set is refused, as the engine reports it.
     final other = '${tmp.path}/other';
@@ -146,13 +173,35 @@ void main() {
         failsWith(SemanticFailureKind.featureNotInBuild));
     await expectLater(backend.coverage(vectors, cancel: SemanticCancelHandle()),
         failsWith(SemanticFailureKind.featureNotInBuild));
-    // the stamp is the live generation's set key, from set.json alone; nothing installed: null
-    expect(await backend.coveredBooksStamp(vectors), readVectorsDirInfo(vectors).setKey);
-    expect(await backend.coveredBooksStamp(vectors), startsWith(readVectorsDirInfo(vectors).identityDigest));
-    expect(await backend.coveredBooksStamp('${tmp.path}/none'), isNull);
     await expectLater(backend.retirePreviousGeneration(vectors, cancel: SemanticCancelHandle()),
         failsWith(SemanticFailureKind.notConfigured));
     await expectLater(backend.queryTokens(['x']), failsWith(SemanticFailureKind.notConfigured));
+  });
+
+  test('open refuses inputs that are not an artifact\'s before anything else, as Otzaria', () async {
+    Future<void> refused(String identity, String? ort, String field) => expectLater(
+        backend.open(SemanticOpenRequest(
+            vectorsDir: '${tmp.path}/none', modelPath: '${tmp.path}/none/model.onnx', modelIdentityJson: identity,
+            onnxRuntimePath: ort)),
+        throwsA(isA<SemanticFailure>()
+            .having((f) => f.kind, 'kind', SemanticFailureKind.invalidInput)
+            .having((f) => f.field, 'field', field)));
+    await refused('{', null, 'model_identity_json');
+    await refused('{"family_id": "f"}', null, 'model_identity_json');
+    await refused('{}', '', 'model_identity_json');
+    const identity = '{"family_id": "f", "tokenizer_checksum": "t", "embedding_dim": 4, "pooling": "mean", '
+        '"max_tokens": 256, "embedding_text_version": 2, "normalization_version": 1, "chunking_identity": 7, '
+        '"query_packages": [{"checksum": "c", "quantization": "int8"}]}';
+    await refused(identity, '', 'onnx_runtime_path');
+    // a chunking identity from 2^63 (Pardes windows: 13334152532150206612) is a u64, not refused as input
+    await expectLater(
+        backend.open(SemanticOpenRequest(
+            vectorsDir: '${tmp.path}/none',
+            modelPath: '${tmp.path}/none/model.onnx',
+            modelIdentityJson: identity.replaceFirst('"chunking_identity": 7', '"chunking_identity": 13334152532150206612'))),
+        throwsA(isA<SemanticFailure>().having((f) => f.kind, 'kind', isNot(SemanticFailureKind.invalidInput))));
+    expect(mapEngineError(SeforimEngineException('vector install [invalid]: policy.max_dead_ratio: -1, and a ratio')).field,
+        'policy.max_dead_ratio');
   });
 
   test('engine errors map to Otzaria\'s failure kinds', () {
@@ -257,15 +306,36 @@ void main() {
     expect(backend.voteEmbeddingsCached, 1);
     await backend.endResultSession('s2');
 
+    // Otzaria's openSemanticArtifact: the same inputs again return the open session's status
+    // (compared as its key: paths as paths, the identity as Otzaria's parsed ModelIdentity:
+    // re-serialized, a key outside it added)
+    final respelled = jsonEncode({...(jsonDecode(identity) as Map<String, dynamic>), 'note': 'outside the identity'});
+    final again = await backend.open(SemanticOpenRequest(
+        vectorsDir: '$setDir/', modelPath: modelPath, modelIdentityJson: respelled, onnxRuntimePath: ort));
+    expect((again.state, again.vectorsLibraryVersion), (st.state, st.vectorsLibraryVersion));
+    // other inputs while it is open: sessionConflict, and the session stays open
     final other = (jsonDecode(identity) as Map<String, dynamic>)..['family_id'] = 'another';
+    final otherRequest = SemanticOpenRequest(vectorsDir: setDir, modelPath: modelPath, modelIdentityJson: jsonEncode(other));
+    await expectLater(backend.open(otherRequest), failsWith(SemanticFailureKind.sessionConflict));
+    expect((await backend.status()).state, st.state);
+    // disableSemantic closes it; then the other identity is refused by the field that differs
+    await backend.disable();
+    expect((await backend.status()).state, SemanticBackendState.notConfigured);
     await expectLater(
-        backend.open(SemanticOpenRequest(vectorsDir: setDir, modelPath: modelPath, modelIdentityJson: jsonEncode(other))),
+        backend.open(otherRequest),
         throwsA(isA<SemanticFailure>()
             .having((f) => f.kind, 'kind', SemanticFailureKind.modelIdentityMismatch)
             .having((f) => f.field, 'field', isNotNull)));
+    // the refusal went to the call; the status is Otzaria's notConfigured
     final after = await backend.status();
     expect(after.state, SemanticBackendState.notConfigured);
-    expect(after.errorKind, SemanticFailureKind.modelIdentityMismatch);
+    expect(after.errorKind, SemanticFailureKind.notConfigured);
+    // disabling after the host closed the index (shutdown) with a session open is quiet
+    await backend.open(
+        SemanticOpenRequest(vectorsDir: setDir, modelPath: modelPath, modelIdentityJson: identity, onnxRuntimePath: ort));
+    index.close();
+    await backend.disable();
+    expect((await backend.status()).state, SemanticBackendState.notConfigured);
   }, skip: real
           ? false
           : 'set SEFORIM_TEST_ORT, SEFORIM_TEST_QUERY_MODEL, SEFORIM_TEST_QUERY_GRAPH, SEFORIM_TEST_ARTIFACT_SET '

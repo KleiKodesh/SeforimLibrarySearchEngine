@@ -529,6 +529,87 @@ fn compaction_refuses_a_damaged_source_and_writes_nothing() {
     assert_eq!(cur["generation"], 2);
     assert!(!dir.join("gen-000003").exists() && !dir.join("staging").exists());
     assert_eq!(fs::read_dir(dir.join("segments")).unwrap().filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "oxv")).count(), 2);
+    // the damaged source is condemned, as a verification condemns it: the set serves PREVIOUS
+    assert!(dir.join(format!("segments/{id2}.corrupt")).is_file());
+    let set = SegmentSet::open(&dir).unwrap();
+    assert!(set.recovered() && set.generation() == 1);
+}
+
+/// Flips a byte in the vectors section of segment `id`'s file.
+fn damage(dir: &Path, id: &str) {
+    let path = dir.join(format!("segments/{id}.oxv"));
+    let mut bytes = fs::read(&path).unwrap();
+    let at = (0..u32::from_le_bytes(bytes[28..32].try_into().unwrap()) as usize)
+        .map(|i| 224 + i * 40)
+        .find(|&at| u16::from_le_bytes([bytes[at], bytes[at + 1]]) == 0x0012)
+        .map(|at| u64::from_le_bytes(bytes[at + 8..at + 16].try_into().unwrap()) as usize)
+        .unwrap();
+    bytes[at] ^= 0x40;
+    fs::write(&path, bytes).unwrap();
+}
+
+#[test]
+fn verifying_the_set_condemns_a_damaged_segment_until_an_install_repairs_it() {
+    use super::scrub::scrub;
+    use std::sync::atomic::AtomicBool;
+    let tmp = tempfile::tempdir().unwrap();
+    assert_eq!(error_kind(&scrub(&tmp.path().join("none"), None).unwrap_err()), Some(Kind::Missing));
+    let (b, x) = segments(tmp.path());
+    let dir = installed(&tmp.path().join("a"));
+    // sound: every block of both segments, nothing written
+    let r = scrub(&dir, None).unwrap();
+    assert_eq!((r.generation, r.segments, r.superseded), (2, 2, false));
+    assert!(r.bytes_checked > 0);
+    assert!(matches!(scrub(&dir, Some(&AtomicBool::new(true))), Err(crate::Error::Cancelled)));
+    let id2 = "22".repeat(16);
+    let verdict = dir.join(format!("segments/{id2}.corrupt"));
+    assert!(!verdict.exists());
+    // a damaged delta: corrupt, condemned by a verdict naming the bytes that failed
+    damage(&dir, &id2);
+    let held = sha256_hex(&fs::read(dir.join(format!("segments/{id2}.oxv"))).unwrap());
+    assert_eq!(error_kind(&scrub(&dir, None).unwrap_err()), Some(Kind::Corrupt));
+    let v: serde_json::Value = serde_json::from_slice(&fs::read(&verdict).unwrap()).unwrap();
+    assert_eq!(v["sha256"], held.as_str());
+    assert!(v["reason"].as_str().unwrap().contains("CRC"));
+    // every later open passes the generation over: the set serves PREVIOUS (the base alone)
+    let set = SegmentSet::open(&dir).unwrap();
+    assert!(set.recovered() && set.generation() == 1);
+    drop(set);
+    let info = super::dir_info(&dir).unwrap();
+    assert!(info.recovered_from_previous && info.generation == 1);
+    // the base still verifies, as the generation that opens
+    assert_eq!(scrub(&dir, None).unwrap().generation, 1);
+    // installing the release again repairs the segment and withdraws the verdict
+    let r = install(&dir, &x, &manifest(&x), None).unwrap();
+    assert_eq!(r.library_version, 2);
+    assert!(!verdict.exists());
+    let set = SegmentSet::open(&dir).unwrap();
+    assert!(!set.recovered());
+    drop(set);
+    assert!(!scrub(&dir, None).unwrap().superseded);
+    let _ = b;
+}
+
+#[test]
+fn a_verdict_on_bytes_the_file_no_longer_holds_is_withdrawn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = installed(&tmp.path().join("a"));
+    let id2 = "22".repeat(16);
+    let verdict = dir.join(format!("segments/{id2}.corrupt"));
+    // the bytes that failed were replaced meanwhile by the ones the set names: nothing stands
+    assert!(!super::condemn(&dir, &id2, &"00".repeat(32), "test", None).unwrap());
+    assert!(!verdict.exists());
+    assert!(!SegmentSet::open(&dir).unwrap().recovered());
+    // a verdict on the bytes the file holds stands
+    let held = sha256_hex(&fs::read(dir.join(format!("segments/{id2}.oxv"))).unwrap());
+    damage(&dir, &id2);
+    let damaged = sha256_hex(&fs::read(dir.join(format!("segments/{id2}.oxv"))).unwrap());
+    assert!(super::condemn(&dir, &id2, &damaged, "test", None).unwrap());
+    assert!(SegmentSet::open(&dir).unwrap().recovered());
+    // replaced by bytes no generation names: settled with a verdict naming those bytes
+    assert!(!super::condemn(&dir, &id2, &held, "test", None).unwrap());
+    let v: serde_json::Value = serde_json::from_slice(&fs::read(&verdict).unwrap()).unwrap();
+    assert_eq!(v["sha256"], damaged.as_str());
 }
 
 #[test]

@@ -68,6 +68,8 @@ struct SetSegment {
     to: u32,
     size: u64,
     slots: u64,
+    #[serde(default)]
+    sha256: String,
     del: DerivedFile,
     #[serde(default)]
     links: Option<DerivedFile>,
@@ -290,6 +292,8 @@ pub struct SegmentSet {
     links: Vec<Vec<Link>>,
     reverse: Vec<ReverseLink>,
     files: Vec<String>,
+    /// Each segment's id and SHA-256 as the opened generation names them (empty: a single `.oxv`).
+    entries: Vec<(String, String)>,
     /// The model's `chunking_identity` from set.json (None: a single `.oxv`).
     chunking: Option<u64>,
     /// The set's identity from set.json (None: a single `.oxv`).
@@ -318,6 +322,7 @@ impl SegmentSet {
                 links: vec![Vec::new()],
                 reverse: Vec::new(),
                 files: vec![path.to_string_lossy().into_owned()],
+                entries: Vec::new(),
                 segments: vec![segment],
                 chunking: None,
                 identity: None,
@@ -361,6 +366,11 @@ impl SegmentSet {
         }
         if doc.generation != pointer.generation || doc.segments.is_empty() {
             return Err(corrupt("the set document contradicts its pointer or names no segment"));
+        }
+        // segment_set/mod.rs `condemned_by_verdict`: a verification's verdict against a
+        // segment keeps the generation shut until an install writes the segment again.
+        if let Some(entry) = doc.segments.iter().find(|s| crate::install::condemned(dir, &s.id, &s.sha256)) {
+            return Err(corrupt(format!("segment {} was found damaged by a verification; install the release again", entry.id)));
         }
         let gen_path = dir.join(&gen_dir);
         let (mut segments, mut deleted, mut links, mut files) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -413,6 +423,7 @@ impl SegmentSet {
             recovered: false,
             library_version: doc.library_version,
             tag: doc.library_release_tag,
+            entries: doc.segments.iter().map(|s| (s.id.clone(), s.sha256.clone())).collect(),
             segments,
             deleted,
             links,
@@ -428,6 +439,11 @@ impl SegmentSet {
     }
 
     /// The segments, their dead-slot words and their links (install).
+    /// Each segment's id and SHA-256 as the opened generation names them (empty: a single `.oxv`).
+    pub(crate) fn entries(&self) -> &[(String, String)] {
+        &self.entries
+    }
+
     pub(crate) fn parts(&self) -> (&[OxvFile], &[Vec<u64>], &[Vec<Link>]) {
         (&self.segments, &self.deleted, &self.links)
     }

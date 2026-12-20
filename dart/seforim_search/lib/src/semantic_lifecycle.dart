@@ -1,6 +1,6 @@
 // The semantic session's lifecycle as Otzaria's engine exposes it (otzaria_search_engine
 // 7.6.1 `semanticStatus`, `disableSemantic`, `retirePreviousSemanticGeneration`,
-// `retirePreviousOpenedSemanticGeneration`, `compactSemanticVectors`): the open session is the
+// `retirePreviousOpenedSemanticGeneration`, `compactSemanticVectors`, `verifySemanticVectors`): the open session is the
 // index's open vector set and the artifact `openSemanticArtifact` opened on it.
 import 'dart:convert';
 import 'dart:ffi';
@@ -33,6 +33,41 @@ final class SemanticGenerationRetireReport {
 
   factory SemanticGenerationRetireReport.fromJson(Map<String, dynamic> j) => SemanticGenerationRetireReport(
       j['generation'] as int, j['retired'] as bool, j['retired_generation'] as int?, j['bytes_freed'] as int);
+}
+
+/// Otzaria's `SemanticVectorsVerification`.
+final class SemanticVectorsVerification {
+  const SemanticVectorsVerification(this.generation, this.segments, this.bytesChecked, this.elapsedMs);
+
+  /// The generation verified (the one the set opens).
+  final int generation;
+  final int segments;
+
+  /// Bytes of the block-summed sections checked.
+  final int bytesChecked;
+  final int elapsedMs;
+}
+
+/// Otzaria's `verifySemanticVectors(vectorsDir)` without an index: every block of every
+/// segment of the generation the set opens checked against its CRC. A segment that fails is
+/// condemned (`segments/<id>.corrupt`): every later open passes its generation over until an
+/// install of the release writes the segment again; this throws [SeforimEngineException] of
+/// [vectorInstallErrorKind] `corrupt`. `missing` when nothing is installed; `busy` when an
+/// install replaced bytes that failed while they were read (nothing condemned: verify again);
+/// [SearchCancelledException] records nothing. An open session keeps what it mapped.
+SemanticVectorsVerification verifyVectorSet(String vectorsDir, {SearchCancelToken? cancel}) {
+  final n = SeforimNative.instance;
+  final j = jsonDecode(using((al) {
+    final (d, dl) = utf8Native(vectorsDir, al);
+    return n.takeString(n.vectorsVerify(d, dl, cancel?.handle ?? nullptr));
+  })) as Map<String, dynamic>;
+  if (j['superseded'] as bool) {
+    throw SeforimEngineException('vector install [busy]: the semantic vectors at $vectorsDir changed while they '
+        'were verified: an install replaced bytes the check had read. Nothing was condemned; verify them again '
+        'once the install has finished');
+  }
+  return SemanticVectorsVerification(
+      j['generation'] as int, j['segments'] as int, j['bytes_checked'] as int, j['elapsed_ms'] as int);
 }
 
 /// No session serves the vector set the call names (Otzaria's `notConfigured`).
@@ -112,6 +147,10 @@ extension SemanticLifecycle on SeforimIndex {
     }
     return retirePreviousVectorGeneration(vectorsDir, openedGeneration: info.generation, cancel: cancel);
   }
+
+  /// Otzaria's `verifySemanticVectors(vectorsDir, cancellation)` ([verifyVectorSet]).
+  SemanticVectorsVerification verifySemanticVectors(String vectorsDir, {SearchCancelToken? cancel}) =>
+      verifyVectorSet(vectorsDir, cancel: cancel);
 
   /// Otzaria's `compactSemanticVectors(vectorsDir, liveLibraryVersion, policy, cancellation)`
   /// ([compactVectorSet]: [live] = the host's live library for `liveLibraryVersion`); this

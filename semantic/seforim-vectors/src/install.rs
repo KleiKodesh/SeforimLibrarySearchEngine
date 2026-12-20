@@ -319,6 +319,11 @@ fn u64_at(b: &[u8], at: usize) -> u64 {
 /// reader.rs `verify_blocks`: each 1 MiB block of the block-summed sections, in
 /// directory order, against `BLOCK_CRCS`. Returns the blocks checked.
 fn verify_blocks(b: &[u8], cancel: Option<&AtomicBool>) -> Result<u64> {
+    verify_blocks_counted(b, cancel).map(|(blocks, _)| blocks)
+}
+
+/// [`verify_blocks`], with the bytes of the block-summed sections checked.
+fn verify_blocks_counted(b: &[u8], cancel: Option<&AtomicBool>) -> Result<(u64, u64)> {
     let sections = u32_at(b, 28) as usize;
     let mut summed = Vec::new();
     let mut crcs = None;
@@ -333,6 +338,7 @@ fn verify_blocks(b: &[u8], cancel: Option<&AtomicBool>) -> Result<u64> {
         }
     }
     let blocks: u64 = summed.iter().map(|(_, r)| r.len().div_ceil(BLOCK_SIZE) as u64).sum();
+    let summed_bytes: u64 = summed.iter().map(|(_, r)| r.len() as u64).sum();
     let Some((crcs, count)) = crcs else {
         return Err(fail(Kind::Corrupt, "the segment has no BLOCK_CRCS section"));
     };
@@ -353,7 +359,7 @@ fn verify_blocks(b: &[u8], cancel: Option<&AtomicBool>) -> Result<u64> {
             index += 1;
         }
     }
-    Ok(blocks)
+    Ok((blocks, summed_bytes))
 }
 
 /// install.rs `check_header`.
@@ -697,12 +703,90 @@ fn read_generation(dir: &Path, p: &Pointer) -> Option<SetDocument> {
     (d.format == SET_FORMAT && d.generation == p.generation).then_some(d)
 }
 
+/// files.rs `verdict_path`.
+fn verdict_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join("segments").join(format!("{id}.corrupt"))
+}
+
+/// files.rs `Verdict`: what a segment's file holds, as the last to judge it found it.
+#[derive(Serialize)]
+struct Verdict<'a> {
+    sha256: &'a str,
+    reason: &'a str,
+}
+
+/// files.rs `generations_on_disk`: every `gen-*` set.json that reads as its generation.
+fn generations_on_disk(dir: &Path) -> Vec<SetDocument> {
+    let mut documents = Vec::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(generation) = name
+            .strip_prefix("gen-")
+            .filter(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()))
+            .and_then(|d| d.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        let Ok(bytes) = fs::read(entry.path().join("set.json")) else {
+            continue;
+        };
+        if let Ok(d) = serde_json::from_slice::<SetDocument>(&bytes) {
+            if d.format == SET_FORMAT && d.generation == generation {
+                documents.push(d);
+            }
+        }
+    }
+    documents
+}
+
+/// files.rs `clear_verdict`: withdraw any verdict on segment `id`; whether there was one.
+fn clear_verdict(dir: &Path, id: &str) -> Result<bool> {
+    match fs::remove_file(verdict_path(dir, id)) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    }
+    sync_dir(&dir.join("segments"))?;
+    Ok(true)
+}
+
+/// files.rs `settle_verdict`: the verdict segment `id` needs once its file holds the bytes
+/// `sha256`, just put there or verified there: none when no generation on disk names other
+/// bytes for it; otherwise one naming `sha256`, so a generation naming bytes no longer there
+/// never opens on these.
+fn settle_verdict(dir: &Path, id: &str, sha256: &str) -> Result<()> {
+    let other = generations_on_disk(dir).into_iter().find_map(|d| {
+        d.segments.into_iter().find(|s| s.id == id && s.sha256 != sha256).map(|s| (d.generation, s.sha256))
+    });
+    let Some((generation, named)) = other else {
+        clear_verdict(dir, id)?;
+        return Ok(());
+    };
+    let reason = format!("segment {id} holds {sha256} now, and generation {generation} names {named}, which is gone");
+    let bytes = serde_json::to_vec_pretty(&Verdict { sha256, reason: &reason }).expect("a verdict serializes");
+    write_atomically(&verdict_path(dir, id), &bytes)
+}
+
+/// files.rs `condemn`: a verdict on segment `id` naming `sha256` (the bytes a verification
+/// read and found damaged) and `reason`. The file is hashed again, and a verdict on bytes it
+/// no longer holds (an install replaced it meanwhile) is settled for what it holds at once.
+/// Whether the verdict stands (it does when `cancel` or a failed read stops the second look).
+pub(crate) fn condemn(dir: &Path, id: &str, sha256: &str, reason: &str, cancel: Option<&AtomicBool>) -> Result<bool> {
+    write_atomically(&verdict_path(dir, id), &serde_json::to_vec_pretty(&Verdict { sha256, reason }).expect("a verdict serializes"))?;
+    match hash_file(&dir.join("segments").join(format!("{id}.oxv")), cancel) {
+        Ok(held) if held != sha256 => {
+            settle_verdict(dir, id, &held)?;
+            Ok(false)
+        }
+        _ => Ok(true),
+    }
+}
+
 /// files.rs `read_verdict` + `verdict_against`: whether a scrub's verdict condemns segment
 /// `id` as the generation names it (`segments/<id>.corrupt`; an empty or unreadable verdict
 /// condemns any bytes, one naming other bytes than `sha256` too).
-fn condemned(dir: &Path, id: &str, sha256: &str) -> bool {
-    let path = dir.join("segments").join(format!("{id}.corrupt"));
-    let bytes = match fs::read(&path) {
+pub(crate) fn condemned(dir: &Path, id: &str, sha256: &str) -> bool {
+    let bytes = match fs::read(verdict_path(dir, id)) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
         Err(_) => return true,
@@ -1087,11 +1171,12 @@ fn install_locked(dir: &Path, segment: &Path, manifest_json: &str, opts: &Instal
         check_expected_model(&m.identity, model, None)?;
     }
 
-    // The generation it goes on (CURRENT, else PREVIOUS, as the set opens).
+    // The generation it goes on (CURRENT, else PREVIOUS, as the set opens: one a
+    // verification's verdict condemns is passed over).
     let base_pointer = [read_pointer(dir, "CURRENT"), read_pointer(dir, "PREVIOUS")]
         .into_iter()
         .filter_map(|p| p.ok().flatten())
-        .find(|p| read_generation(dir, p).is_some());
+        .find(|p| read_generation(dir, p).is_some_and(|d| !d.segments.iter().any(|s| condemned(dir, &s.id, &s.sha256))));
     let current = match (&base_pointer, m.kind.as_str()) {
         (None, "delta") => return Err(fail(Kind::Incompatible, "a delta needs an installed base for it to apply to")),
         (Some(p), "delta") => Some((read_generation(dir, p).unwrap(), SegmentSet::open(dir)?)),
@@ -1276,6 +1361,14 @@ fn install_locked(dir: &Path, segment: &Path, manifest_json: &str, opts: &Instal
         fs::rename(&staged, &target)?;
         sync_dir(&dir.join("segments"))?;
     }
+    // files.rs `place_segment`: the verdict the segment needs for the bytes it holds now (an
+    // install over a segment a verification condemned is its repair).
+    if let Err(e) = settle_verdict(dir, &m.segment_id, &sha) {
+        if taking && !kept {
+            let _ = fs::rename(&target, segment);
+        }
+        return Err(e);
+    }
     // Published, or the segment goes back where the host left it (install.rs).
     let published = (|| -> Result<SetDocument> {
         write_atomically(&dir.join(format!("segments/{}.package.json", m.segment_id)), manifest_json.as_bytes())?;
@@ -1405,6 +1498,9 @@ pub mod compact;
 
 #[path = "retire.rs"]
 pub mod retire;
+
+#[path = "scrub.rs"]
+pub mod scrub;
 
 #[cfg(test)]
 #[path = "install_tests.rs"]

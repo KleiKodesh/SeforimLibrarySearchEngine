@@ -246,6 +246,9 @@ final class SeforimIndex implements Finalizable {
     return [for (final o in jsonDecode(json) as List) o as String?];
   }
 
+  /// Whether [close] has run.
+  bool get isClosed => _handle == nullptr;
+
   Pointer<Void> get handle {
     if (_handle == nullptr) throw StateError('SeforimIndex is closed');
     return _handle;

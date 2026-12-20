@@ -232,9 +232,12 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
   @override
   final bool supportsLongLineWindows;
 
-  SemanticArtifact? _artifact;
-  String? _lastError;
-  SemanticFailureKind? _lastErrorKind;
+  /// The index's open session (Otzaria's engine has one, whoever opened it); null when none.
+  SemanticArtifact? get _artifact {
+    final a = openSemanticArtifactOf(index);
+    return a == null || a.isClosed ? null : a;
+  }
+
   final Map<String, HybridSession> _sessions = {};
 
   /// Each session's votes, to tell when they change.
@@ -251,20 +254,23 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
 
   @override
   Future<SemanticBackendStatus> status() async {
-    final a = _artifact;
-    if (a == null) {
-      return SemanticBackendStatus(
+    // Otzaria's `semanticStatus` reports the engine's one session: the index's artifact, whoever
+    // opened it. With none open: `notConfigured`, whatever an earlier open refused (its error
+    // went to that call).
+    // A session is an artifact (vectors + model) open on the index; a closed index has none.
+    final info = index.isClosed || _artifact == null ? null : _call(index.vectorInfo);
+    if (info == null) {
+      return const SemanticBackendStatus(
           state: SemanticBackendState.notConfigured,
           rawState: 'notConfigured',
-          errorKind: _lastErrorKind ?? SemanticFailureKind.notConfigured,
-          lastError: _lastError ?? 'semantic sidecar has not been configured');
+          errorKind: SemanticFailureKind.notConfigured,
+          lastError: 'semantic sidecar has not been configured');
     }
-    final info = _call(index.vectorInfo);
     // The model family comes from the set directory's small files; a set those do not
     // describe (one the open accepted) reports no family rather than failing the status.
     VectorsDirInfo dir;
     try {
-      dir = info == null ? const VectorsDirInfo({'present': false}) : readVectorsDirInfo(info.path);
+      dir = readVectorsDirInfo(info.path);
     } on SeforimEngineException {
       dir = const VectorsDirInfo({'present': false});
     }
@@ -329,17 +335,13 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
     });
   }
 
+  /// Otzaria's `verifySemanticVectors` ([verifyVectorSet]): a damaged segment is condemned
+  /// (`artifactCorrupt`; later opens pass its generation over until an install repairs it);
+  /// `artifactMissing` with nothing installed; `vectorsBusy` when an install replaced the bytes
+  /// while they were read.
   @override
   Future<void> verifyVectors(String vectorsDir, {required SemanticCancelHandle cancel}) async {
-    final set = VectorSetWriter(vectorsDir).currentSet();
-    if (set == null) throw const SemanticFailure(SemanticFailureKind.artifactMissing, 'no vector set installed');
-    await _withToken(cancel, (token) async {
-      for (final s in (set['segments'] as List).cast<Map<String, dynamic>>()) {
-        final file = '$vectorsDir/${s['file']}';
-        final manifest = File('$vectorsDir/segments/${s['id']}.package.json');
-        verifyOxv(file, manifestJson: manifest.existsSync() ? manifest.readAsStringSync() : null, cancel: token);
-      }
-    });
+    await _withToken(cancel, (token) async => verifyVectorSet(vectorsDir, cancel: token));
   }
 
   @override
@@ -368,14 +370,13 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
   /// The live generation's set key from set.json alone ([VectorsDirInfo.setKey], equal to
   /// [coveredBooks]' `setKey` for the same generation); null when nothing is installed or the
   /// set's small files do not read.
+  /// As Otzaria's adapter: null when nothing is installed or the set serves its fallback
+  /// (`recoveredFromPrevious`: no earlier cache can be trusted); small files that do not read
+  /// throw as [vectorsInfo] does.
   @override
   Future<String?> coveredBooksStamp(String vectorsDir) async {
-    try {
-      final d = readVectorsDirInfo(vectorsDir);
-      return d.present && d.setKey.isNotEmpty ? d.setKey : null;
-    } on SeforimEngineException {
-      return null;
-    }
+    final d = _call(() => readVectorsDirInfo(vectorsDir));
+    return d.present && !d.recoveredFromPrevious && d.setKey.isNotEmpty ? d.setKey : null;
   }
 
   /// Otzaria's `semanticCoveredBooks`: the host's [coverageFeed] feeds every live book (with
@@ -409,21 +410,30 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
     return _withToken(cancel, (token) async => index.retirePreviousOpenedSemanticGeneration(vectorsDir, cancel: token).retired);
   }
 
+  /// Otzaria's `openSemanticArtifact`: the same inputs again return the status of the open
+  /// session; other inputs while one is open fail `sessionConflict` (call [disable] first) and
+  /// keep it open. Whatever it does, no result list computed before it is served after it.
   @override
   Future<SemanticBackendStatus> open(SemanticOpenRequest request) async {
-    await disable();
+    _endResultSessions();
     try {
-      _artifact = index.openSemanticArtifact(request.vectorsDir, request.modelPath, request.modelIdentityJson,
+      index.openSemanticArtifact(request.vectorsDir, request.modelPath, request.modelIdentityJson,
           onnxRuntimePath: request.onnxRuntimePath);
-      _lastError = null;
-      _lastErrorKind = null;
+    } on SemanticSessionConflictException catch (e) {
+      throw SemanticFailure(SemanticFailureKind.sessionConflict, e.message);
     } catch (e) {
-      final f = mapEngineError(e);
-      _lastError = f.message;
-      _lastErrorKind = f.kind;
-      throw f;
+      throw mapEngineError(e);
     }
     return status();
+  }
+
+  void _endResultSessions() {
+    for (final s in _sessions.values) {
+      s.close();
+    }
+    _sessions.clear();
+    _sessionVotes.clear();
+    _sessionKeys.clear();
   }
 
   @override
@@ -438,16 +448,19 @@ class SeforimSemanticEngineBackend implements SemanticEngineBackend {
     }
   }
 
+  /// Otzaria's `disableSemantic`: the open session (the artifact and the vector set on the
+  /// index, whoever opened it) is closed, its files untouched; its result lists end.
   @override
   Future<void> disable() async {
-    for (final s in _sessions.values) {
-      s.close();
+    _endResultSessions();
+    final artifact = _artifact;
+    try {
+      artifact?.close();
+      index.disableSemantic();
+    } on StateError {
+      // The index is closed already: nothing of it is open (the artifact closed its model
+      // before it reached the index).
     }
-    _sessions.clear();
-    _sessionVotes.clear();
-    _sessionKeys.clear();
-    _artifact?.close();
-    _artifact = null;
   }
 
   @override
@@ -747,7 +760,12 @@ SemanticFailure mapEngineError(Object e) {
       _ => SemanticFailureKind.internal,
     };
     // An install / open of a release made with another model names the field that differs.
-    return SemanticFailure(kind, m, RegExp(r'not of the query model: ([a-z_.]+)').firstMatch(m)?.group(1));
+    // `invalid` names its field first (`[invalid]: policy.max_dead_ratio: ..`, as Otzaria's `field`).
+    return SemanticFailure(
+        kind,
+        m,
+        RegExp(r'not of the query model: ([a-z_.]+)').firstMatch(m)?.group(1) ??
+            RegExp(r'vector install \[invalid\]: ([a-z_.]+):').firstMatch(m)?.group(1));
   }
   if (e is FileSystemException) return SemanticFailure(SemanticFailureKind.artifactMissing, '$e');
   return SemanticFailure(SemanticFailureKind.internal, '$e');

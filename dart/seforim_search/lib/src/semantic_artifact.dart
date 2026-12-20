@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 
 import 'index.dart';
 import 'native.dart';
+import 'otzaria/semantic_models.dart' show readChunkingIdentity;
 import 'query_model.dart';
 import 'semantic.dart';
 
@@ -15,7 +17,8 @@ final class SemanticArtifact {
 
   /// The index the vector set is open on.
   final SeforimIndex index;
-  final (String, String, String) _inputs;
+  /// vectorsDir, modelPath, modelIdentityJson, onnxRuntimePath: Otzaria's session key.
+  final (String, String, String, String?) _inputs;
   VectorSetInfo _vectors;
   bool _closed = false;
 
@@ -39,6 +42,109 @@ final class SemanticArtifact {
     final open = index.vectorInfo();
     if (open != null && sameVectorsDir(open.path, _inputs.$1)) index.closeVectors();
   }
+}
+
+/// Whether two `openSemanticArtifact` inputs name one session, as Otzaria's
+/// `SemanticArtifactKey` compares them: paths as paths (another spelling of the same file or
+/// directory is the same), the identity as its parsed value (whitespace and key order aside).
+bool _sameInputs((String, String, String, String?) a, (String, String, String, String?) b) {
+  bool sameIdentity(String x, String y) {
+    if (x == y) return true;
+    try {
+      return _jsonEquals(_identityKey(jsonDecode(x), x), _identityKey(jsonDecode(y), y));
+    } on FormatException {
+      return false;
+    }
+  }
+
+  final (ad, am, ai, ao) = a;
+  final (bd, bm, bi, bo) = b;
+  return sameVectorsDir(ad, bd) &&
+      sameVectorsDir(am, bm) &&
+      sameIdentity(ai, bi) &&
+      (ao == null ? bo == null : bo != null && sameVectorsDir(ao, bo));
+}
+
+/// Otzaria's `parse_model_identity` then `check_onnx_runtime_path`: the identity must read as its
+/// `ModelIdentity` (every field present and of its type; `query_max_tokens` optional) and an
+/// ONNX Runtime path, when given, must not be empty. Throws `vector install [invalid]: <field>: ..`.
+void _checkOpenInputs(String identityJson, String? onnxRuntimePath) {
+  Never bad(String field, String why) => throw SeforimEngineException('vector install [invalid]: $field: $why');
+  Object? j;
+  try {
+    j = jsonDecode(identityJson);
+  } on FormatException catch (e) {
+    bad('model_identity_json', 'it is not a model identity: ${e.message}');
+  }
+  if (j is! Map) bad('model_identity_json', 'it is not a model identity: not a JSON object');
+  bool isCount(Object? v) => v is int && v >= 0;
+  for (final f in const ['family_id', 'tokenizer_checksum', 'pooling']) {
+    if (j[f] is! String) bad('model_identity_json', 'it is not a model identity: `$f` is not a string');
+  }
+  for (final f in const ['embedding_dim', 'max_tokens', 'embedding_text_version', 'normalization_version']) {
+    if (!isCount(j[f])) bad('model_identity_json', 'it is not a model identity: `$f` is not an unsigned number');
+  }
+  try {
+    // a u64: from 2^63 it decodes as a double, read exactly from the text
+    readChunkingIdentity(j['chunking_identity'], identityJson);
+  } on FormatException {
+    bad('model_identity_json', 'it is not a model identity: `chunking_identity` is not an unsigned 64-bit number');
+  }
+  if (j['query_max_tokens'] != null && !isCount(j['query_max_tokens'])) {
+    bad('model_identity_json', 'it is not a model identity: `query_max_tokens` is not an unsigned number');
+  }
+  final packages = j['query_packages'];
+  if (packages is! List || packages.any((p) => p is! Map || p['checksum'] is! String || p['quantization'] is! String)) {
+    bad('model_identity_json', 'it is not a model identity: `query_packages` is not a list of {checksum, quantization}');
+  }
+  if (onnxRuntimePath != null && onnxRuntimePath.isEmpty) {
+    bad('onnx_runtime_path', 'it is empty, so it names no file; pass the ONNX Runtime library, or null');
+  }
+}
+
+/// The fields of Otzaria's `ModelIdentity` (sidecar versioning.rs), as its parsed key holds
+/// them: other keys aside, an absent `query_max_tokens` = null, packages by checksum and
+/// quantization, `chunking_identity` exact as a u64. Anything but an object is its own key.
+Object? _identityKey(Object? j, String raw) {
+  if (j is! Map) return j;
+  Object? chunking;
+  try {
+    chunking = readChunkingIdentity(j['chunking_identity'], raw);
+  } on FormatException {
+    chunking = j['chunking_identity'];
+  }
+  return [
+    for (final f in const [
+      'family_id',
+      'tokenizer_checksum',
+      'embedding_dim',
+      'pooling',
+      'max_tokens',
+      'query_max_tokens',
+      'embedding_text_version',
+      'normalization_version',
+    ])
+      j[f],
+    chunking,
+    [
+      for (final p in (j['query_packages'] is List ? j['query_packages'] as List : const []))
+        p is Map ? [p['checksum'], p['quantization']] : p
+    ],
+  ];
+}
+
+bool _jsonEquals(Object? x, Object? y) {
+  if (x is Map && y is Map) {
+    return x.length == y.length && x.keys.every((k) => y.containsKey(k) && _jsonEquals(x[k], y[k]));
+  }
+  if (x is List && y is List) {
+    if (x.length != y.length) return false;
+    for (var i = 0; i < x.length; i++) {
+      if (!_jsonEquals(x[i], y[i])) return false;
+    }
+    return true;
+  }
+  return x == y;
 }
 
 /// Whether two spellings name the same directory (separators, a trailing separator, case on
@@ -101,11 +207,13 @@ extension SemanticArtifactIndex on SeforimIndex {
   /// the same model identity ([VectorSetWriter.install] with model.json) to keep them equal.
   ///
   /// One artifact is open per index, as Otzaria's one session per engine: opening it again
-  /// with the same three inputs returns the open one; other inputs throw
+  /// with the same four inputs returns the open one; other inputs throw
   /// [SemanticSessionConflictException] (close it, or `disableSemantic`, first).
   SemanticArtifact openSemanticArtifact(String vectorsDir, String modelPath, String modelIdentityJson,
       {String? onnxRuntimePath}) {
-    final inputs = (vectorsDir, modelPath, modelIdentityJson);
+    // Otzaria checks the inputs themselves before it looks for a session open already.
+    _checkOpenInputs(modelIdentityJson, onnxRuntimePath);
+    final inputs = (vectorsDir, modelPath, modelIdentityJson, onnxRuntimePath);
     var open = _openArtifacts[this];
     if (open != null) {
       // The host closed or replaced the set behind the artifact's back: it is gone.
@@ -118,7 +226,7 @@ extension SemanticArtifactIndex on SeforimIndex {
       }
     }
     if (open != null) {
-      if (open._inputs == inputs) return open;
+      if (_sameInputs(open._inputs, inputs)) return open;
       throw const SemanticSessionConflictException(
           'another vector set or model is open on this index; disableSemantic (or close it) first');
     }

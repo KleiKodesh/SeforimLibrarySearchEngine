@@ -147,6 +147,17 @@ void main() {
     expandOxv('$fixtures/delta-v1-v2.oxv.zst', delta);
     expect(() => dartWriter.install(delta, manifestOf('delta-v1-v2')),
         throwsA(isA<VectorSetException>()));
+
+    // a verification's verdict shuts the generation for the Dart port too, until a reinstall
+    final entry = (dartWriter.currentSet()!['segments'] as List).single as Map<String, dynamic>;
+    File('${tmp.path}/d/${entry['file']}').writeAsBytesSync(bytes);
+    expect(() => verifyVectorSet('${tmp.path}/d'),
+        throwsA(predicate((Object e) => vectorInstallErrorKind(e) == 'corrupt')));
+    expect(dartWriter.currentSet(), isNull);
+    await dartWriter.install(plain, manifestJson);
+    expect(File('${tmp.path}/d/segments/${entry['id']}.corrupt').existsSync(), isFalse);
+    expect(dartWriter.installedVersion(), 1);
+    expect(verifyVectorSet('${tmp.path}/d').segments, 1);
   });
 
 }

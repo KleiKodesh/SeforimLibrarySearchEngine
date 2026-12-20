@@ -10,7 +10,7 @@ use std::ptr;
 use otzaria_semantic::semantic_highlight::{self, PASSAGE_SNIPPET_BYTES};
 use seforim_vectors::chunker::{Chunker, ChunkerConfig, LineRef};
 use seforim_vectors::coverage::{CoverageCounter, HostLiveKeys};
-use seforim_vectors::install::retire;
+use seforim_vectors::install::{retire, scrub};
 
 use crate::semantic_vectors::install_err;
 use crate::{book_notes_arg, book_rows_arg, guard, in_value, out_value, str_arg, CancelToken};
@@ -339,6 +339,27 @@ pub unsafe extern "C" fn se_vectors_retire_previous(dir: *const u8, dir_len: usi
             Err(_) => retire::retire_previous(dir, flag.as_deref()),
         }
         .map_err(install_err)?;
+        Ok(out_value(&r)?)
+    })
+}
+
+/// Otzaria's `verifySemanticVectors` (the sidecar's `segment_set::scrub`): every block of every
+/// segment of the generation the set opens checked against its CRC. JSON `{"generation",
+/// "segments", "bytes_checked", "elapsed_ms", "superseded"}`; `superseded` true = an install
+/// replaced bytes that failed while they were read, nothing was condemned (Otzaria's
+/// `VectorsBusy`: verify again). Null on error, tagged `vector install [missing]` (nothing
+/// installed) or `[corrupt]` (the set does not open, or a segment failed: it is condemned by
+/// `segments/<id>.corrupt`, every later open passes its generation over until an install writes
+/// the segment again); `token` cancels (nothing recorded).
+///
+/// # Safety
+/// `dir` valid UTF-8 for `dir_len` bytes; `token` null or a live cancel token.
+#[no_mangle]
+pub unsafe extern "C" fn se_vectors_verify(dir: *const u8, dir_len: usize, token: *const CancelToken) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        let dir = Path::new(str_arg(dir, dir_len)?);
+        let flag = token.as_ref().map(|t| t.flag());
+        let r = scrub::scrub(dir, flag.as_deref()).map_err(install_err)?;
         Ok(out_value(&r)?)
     })
 }

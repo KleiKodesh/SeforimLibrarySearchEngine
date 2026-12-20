@@ -215,8 +215,65 @@ class VectorSetWriter {
   /// The CURRENT generation's set.json, or `null` when nothing is installed or it
   /// does not read (or its hash is not the pointer's).
   /// Falls back to PREVIOUS when CURRENT does not read, as the sidecar's open.
+  /// A generation a verification's verdict condemns (`segments/<id>.corrupt`) is passed over.
   Map<String, dynamic>? currentSet() =>
-      _readGeneration(_readPointer('CURRENT')) ?? _readGeneration(_readPointer('PREVIOUS'));
+      _usable(_readGeneration(_readPointer('CURRENT'))) ?? _usable(_readGeneration(_readPointer('PREVIOUS')));
+
+  Map<String, dynamic>? _usable(Map<String, dynamic>? d) =>
+      d != null && (d['segments'] as List).any((s) => _condemned(s['id'] as String, s['sha256'] as String? ?? ''))
+          ? null
+          : d;
+
+  /// files.rs `read_verdict` + `verdict_against` (as the engine's `install::condemned`).
+  bool _condemned(String id, String sha) {
+    final f = File(_p('segments/$id.corrupt'));
+    final String text;
+    try {
+      text = f.readAsStringSync();
+    } on PathNotFoundException {
+      return false;
+    } on FileSystemException {
+      return true;
+    }
+    String named = '';
+    try {
+      final v = jsonDecode(text);
+      if (v is Map && v['reason'] is String && v['sha256'] is String) named = v['sha256'] as String;
+    } on FormatException {
+      // names nothing: condemns
+    }
+    return named.isEmpty || named != sha;
+  }
+
+  /// files.rs `settle_verdict`: once `segments/<id>.oxv` holds [sha], no verdict when no
+  /// generation on disk names other bytes for it, else one naming [sha].
+  void _settleVerdict(String id, String sha) {
+    String? other;
+    for (final e in Directory(dir).listSync()) {
+      final name = e.uri.pathSegments.where((s) => s.isNotEmpty).last;
+      final g = RegExp(r'^gen-(\d+)$').firstMatch(name);
+      if (g == null) continue;
+      try {
+        final d = jsonDecode(File('${e.path}/set.json').readAsStringSync());
+        if (d is! Map || d['format'] != setFormat || d['generation'] != int.parse(g.group(1)!)) continue;
+        for (final s in d['segments'] as List) {
+          if (s['id'] == id && s['sha256'] != sha) {
+            other = 'segment $id holds $sha now, and generation ${d['generation']} names ${s['sha256']}, which is gone';
+          }
+        }
+      } on Object {
+        // a generation that does not read names nothing
+      }
+      if (other != null) break;
+    }
+    final verdict = File(_p('segments/$id.corrupt'));
+    if (other == null) {
+      if (verdict.existsSync()) verdict.deleteSync();
+    } else {
+      _writeAtomically(verdict.path,
+          utf8.encode(const JsonEncoder.withIndent('  ').convert({'sha256': sha, 'reason': other})));
+    }
+  }
 
   /// The library version the set stands at, or `null`.
   int? installedVersion() => currentSet()?['library_version'] as int?;
@@ -330,6 +387,15 @@ class VectorSetWriter {
     if (sha != seg['sha256']) throw VectorSetException('segment sha256 $sha != ${seg['sha256']}');
     await verifySegment?.call(staged, manifestJson);
 
+    // The generation the set opened (a condemned one passed over, as the engine's base),
+    // read before the segment's verdict is settled below.
+    var oldCurrent = _readPointer('CURRENT');
+    var oldDoc = _usable(_readGeneration(oldCurrent));
+    if (oldDoc == null) {
+      oldCurrent = _readPointer('PREVIOUS');
+      oldDoc = _usable(_readGeneration(oldCurrent));
+    }
+
     // Place the segment (kept when the same bytes are already there).
     await Directory(_p('segments')).create(recursive: true);
     final target = File(_p('segments/$id.oxv'));
@@ -348,6 +414,7 @@ class VectorSetWriter {
     } else {
       await File(staged).rename(target.path);
     }
+    _settleVerdict(id, sha);
     _writeAtomically(_p('segments/$id.package.json'), utf8.encode(manifestJson));
 
     // New generation.
@@ -404,12 +471,6 @@ class VectorSetWriter {
     };
 
     // PREVIOUS = the old CURRENT when a host can fall back to it, then flip CURRENT.
-    var oldCurrent = _readPointer('CURRENT');
-    var oldDoc = _readGeneration(oldCurrent);
-    if (oldDoc == null) {
-      oldCurrent = _readPointer('PREVIOUS');
-      oldDoc = _readGeneration(oldCurrent);
-    }
     if (oldCurrent != null &&
         oldDoc != null &&
         fallsBackTo(identity, oldDoc['identity'] as Map<String, dynamic>)) {

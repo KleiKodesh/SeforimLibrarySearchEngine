@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:seforim_search/seforim_search.dart';
@@ -7,7 +8,7 @@ import 'package:test/test.dart';
 
 // Otzaria 7.6.1's session lifecycle on the install fixtures (seforim-vectors install_tests.rs):
 // semanticCoveredBooks + its set key, retirePrevious(Opened)SemanticGeneration,
-// semanticStatus / disableSemantic, compactSemanticVectors.
+// semanticStatus / disableSemantic, compactSemanticVectors, verifySemanticVectors.
 
 String? _nativePath() {
   final env = Platform.environment['SEFORIM_SEARCH_NATIVE'];
@@ -130,5 +131,48 @@ void main() {
     expect(index.semanticStatus().state, SemanticState.notConfigured);
     expect(Directory(dir).existsSync(), isTrue, reason: 'disabling leaves the files');
     index.disableSemantic();
+  });
+
+  test('verify: a damaged segment is condemned until an install writes it again', () {
+    if (native == null) return markTestSkipped('native library not built');
+    SeforimNative.load(native);
+    final index = SeforimIndex.create('${tmp.path}/index');
+    addTearDown(index.close);
+    expect(() => index.verifySemanticVectors('${tmp.path}/none'),
+        throwsA(predicate((Object e) => vectorInstallErrorKind(e) == 'missing')));
+    final dir = installed('set');
+    final v = index.verifySemanticVectors(dir);
+    expect((v.generation, v.segments), (2, 2));
+    expect(v.bytesChecked, greaterThan(0));
+    expect(() => index.verifySemanticVectors(dir, cancel: SearchCancelToken()..cancel()),
+        throwsA(isA<SearchCancelledException>()));
+    // flip a byte of the delta's vectors section (kind 0x0012 in the section directory)
+    final current = jsonDecode(File('$dir/CURRENT').readAsStringSync()) as Map<String, dynamic>;
+    final doc = jsonDecode(File('$dir/${current['set']}').readAsStringSync()) as Map<String, dynamic>;
+    final delta = (doc['segments'] as List)[1] as Map<String, dynamic>;
+    final file = File('$dir/${delta['file']}');
+    final b = file.readAsBytesSync();
+    final view = ByteData.sublistView(b);
+    final sections = view.getUint32(28, Endian.little);
+    final at = [for (var i = 0; i < sections; i++) 224 + i * 40]
+        .firstWhere((at) => view.getUint16(at, Endian.little) == 0x0012);
+    b[view.getUint64(at + 8, Endian.little)] ^= 0x40;
+    file.writeAsBytesSync(b);
+    expect(() => index.verifySemanticVectors(dir),
+        throwsA(predicate((Object e) => vectorInstallErrorKind(e) == 'corrupt')));
+    final verdict = File('$dir/segments/${delta['id']}.corrupt');
+    expect(verdict.existsSync(), isTrue);
+    expect((jsonDecode(verdict.readAsStringSync()) as Map)['sha256'], sha256.convert(b).toString());
+    // every later open passes the generation over: the set serves the base (gen 1)
+    final info = readVectorsDirInfo(dir);
+    expect((info.generation, info.recoveredFromPrevious), (1, true));
+    expect(index.verifySemanticVectors(dir).generation, 1);
+    // installing the delta again repairs the segment and withdraws the verdict
+    final seg = '${tmp.path}/again.oxv';
+    expandOxv('$fixtures/delta-v1-v2.oxv.zst', seg);
+    installVectorSegment(dir, seg, File('$fixtures/delta-v1-v2.manifest.json').readAsStringSync());
+    expect(verdict.existsSync(), isFalse);
+    expect(readVectorsDirInfo(dir).recoveredFromPrevious, isFalse);
+    expect(index.verifySemanticVectors(dir).segments, 2);
   });
 }

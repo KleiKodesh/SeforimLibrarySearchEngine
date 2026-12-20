@@ -51,6 +51,78 @@ pub(crate) struct Batch {
     /// Each hit's word-level descriptor (`SearchRequest::word_windows`),
     /// aligned with `hits`; None: not asked.
     pub windows: Option<Vec<WordWindow>>,
+    /// The search's exact total and per-book counts (`(book, lines)`,
+    /// ascending book), sent once with the batch where they become known,
+    /// when no hit can be rejected after the scorer (see [`EarlyCounts`]).
+    pub counts: Option<(u64, Vec<(u64, u64)>)>,
+}
+
+/// Exact counts in the same pass as the hits, for a search whose hits no
+/// rule rejects after the scorer: the scan drains the scorer's doc ids once
+/// (the collector's own filters applied), counts them per book while
+/// walking the book doc ranges (the index is catalog-sorted: a book is one
+/// run of docs), and hands the hits out in chunks from the drained ids. No
+/// column read and no map per hit; the counts go out with the second batch
+/// (the first stays small for a fast first page).
+pub(crate) struct EarlyCounts {
+    /// Book runs `(first, last, book)`, ascending, disjoint.
+    runs: Vec<(DocId, DocId, u64)>,
+    at: usize,
+    /// Docs of the collector's list counted so far.
+    counted: usize,
+    /// `(book, lines)` in catalog order (a book's lines are one run).
+    books: Vec<(u64, u64)>,
+    total: u64,
+    sent: bool,
+}
+
+impl EarlyCounts {
+    /// From each book's (first, last) doc; None when two books' ranges
+    /// overlap (not one run each: the hits are counted instead).
+    pub(crate) fn new(book_docs: &std::collections::HashMap<u64, (DocId, DocId)>) -> Option<EarlyCounts> {
+        let mut runs: Vec<(DocId, DocId, u64)> = book_docs.iter().map(|(&b, &(f, l))| (f, l, b)).collect();
+        runs.sort_unstable();
+        if runs.windows(2).any(|w| w[1].0 <= w[0].1) {
+            return None;
+        }
+        Some(EarlyCounts { runs, at: 0, counted: 0, books: Vec::new(), total: 0, sent: false })
+    }
+
+    /// Counts `docs` (ascending, after every doc counted before).
+    fn count(&mut self, docs: &[DocId]) {
+        for &doc in docs {
+            while self.at < self.runs.len() && self.runs[self.at].1 < doc {
+                self.at += 1;
+            }
+            // a doc outside every run has no book id value: book 0, as the
+            // hit's column read gives it
+            let book = match self.runs.get(self.at) {
+                Some(&(first, _, book)) if first <= doc => book,
+                _ => 0,
+            };
+            match self.books.last_mut() {
+                Some(last) if last.0 == book => last.1 += 1,
+                _ => self.books.push((book, 1)),
+            }
+        }
+        self.total += docs.len() as u64;
+    }
+
+    fn finish(&mut self) -> (u64, Vec<(u64, u64)>) {
+        self.sent = true;
+        let mut books = std::mem::take(&mut self.books);
+        books.sort_unstable();
+        // (book 0 may come up in more than one place)
+        books.dedup_by(|b, a| {
+            if a.0 == b.0 {
+                a.1 += b.1;
+                true
+            } else {
+                false
+            }
+        });
+        (self.total, books)
+    }
 }
 
 /// Where the producer takes its candidate hits from.
@@ -65,6 +137,12 @@ pub(crate) enum Source {
         max_doc: DocId,
         /// Cross-line matching: each chunk's cross-line pairs, decided with it.
         cross: Option<CrossRun>,
+        /// The segment scanned (for [`Source::count_early`]).
+        segment: SegmentReader,
+        /// Exact counts in the same pass (see [`EarlyCounts`]).
+        counts: Option<EarlyCounts>,
+        /// Batches sent so far.
+        sent: usize,
     },
     /// Hits already collected and put in the requested order.
     Hits {
@@ -72,6 +150,8 @@ pub(crate) enum Source {
         docs: Vec<(u64, u32, DocId)>,
         scores: Option<Vec<Score>>,
         at: usize,
+        /// Send the exact counts with the first batch (no rule rejects a hit).
+        count: bool,
     },
 }
 
@@ -168,18 +248,42 @@ impl Source {
             alive,
             max_doc: if start >= max_doc && start > 0 { 0 } else { max_doc },
             cross: None,
+            segment: segment.clone(),
+            counts: None,
+            sent: 0,
+        }
+    }
+
+    /// The scanned segment, when the source is a scan with no cross-line
+    /// pass (the only scan [`Source::count_early`] applies to).
+    pub(crate) fn plain_scan_segment(&self) -> Option<&SegmentReader> {
+        match self {
+            Source::Scorer { cross: None, segment, .. } => Some(segment),
+            _ => None,
+        }
+    }
+
+    /// Exact counts in the same pass (see [`EarlyCounts`]); only for a
+    /// search whose hits no rule rejects after the scorer.
+    pub(crate) fn count_early(&mut self, counts: Option<EarlyCounts>) {
+        if let Source::Scorer { counts: slot, cross: None, .. } = self {
+            *slot = counts;
         }
     }
 
     /// Up to `chunk` candidates (whole), and whether the source is spent.
     fn next(&mut self, chunk: usize, cancel: Option<&CancelToken>) -> Result<(Batch, bool)> {
         match self {
-            Source::Scorer { child, scorer, alive, max_doc, cross } => {
+            Source::Scorer { child, scorer, alive, max_doc, cross, counts, sent, .. } => {
+                // counting: after the first (small) batch the whole scorer
+                // is drained at once, its hits handed out in chunks
+                let limit = if counts.is_some() && *sent > 0 { usize::MAX } else { chunk };
+                *sent += 1;
                 let doc = if *max_doc == 0 {
                     TERMINATED
                 } else {
                     crate::search::drain_alive(scorer.as_mut(), alive.as_ref(), cancel, |doc, alive| {
-                        if child.collected() >= chunk {
+                        if child.collected() >= limit {
                             return std::ops::ControlFlow::Break(());
                         }
                         if alive {
@@ -191,24 +295,47 @@ impl Source {
                 if doc == TERMINATED {
                     *max_doc = 0;
                 }
-                let (hits, docs) = child.drain();
+                let mut early = None;
+                if let Some(c) = counts.as_mut() {
+                    let all = child.kept_docs();
+                    c.count(&all[c.counted..]);
+                    if doc == TERMINATED && !c.sent {
+                        early = Some(c.finish());
+                    }
+                }
+                let (hits, docs) = child.drain_first(chunk);
+                if let Some(c) = counts.as_mut() {
+                    // every collected doc is counted (the list may be cleared)
+                    c.counted = child.kept_docs().len();
+                }
                 // segment 0: a scan runs only on the one position-sorted
                 // segment (`LineIndex::catalog_ordered`)
                 let docs: Vec<(u64, u32, DocId)> = hits.iter().zip(docs).map(|(h, d)| (h.line_id, 0, d)).collect();
-                let done = doc == TERMINATED;
-                let batch = Batch { hits, docs, scores: None, windows: None };
+                let done = doc == TERMINATED && child.collected() == 0;
+                let batch = Batch { hits, docs, scores: None, windows: None, counts: early };
                 match cross {
                     Some(run) => Ok((run.chunk(batch, done, cancel)?, done)),
                     None => Ok((batch, done)),
                 }
             }
-            Source::Hits { hits, docs, scores, at } => {
+            Source::Hits { hits, docs, scores, at, count } => {
                 let end = (*at + chunk).min(hits.len());
+                // every hit is already here: counted once, sent with the first batch
+                let counts = if std::mem::take(count) {
+                    let mut books = std::collections::BTreeMap::<u64, u64>::new();
+                    for h in hits.iter() {
+                        *books.entry(h.book_id).or_default() += 1;
+                    }
+                    Some((hits.len() as u64, books.into_iter().collect()))
+                } else {
+                    None
+                };
                 let batch = Batch {
                     hits: hits[*at..end].to_vec(),
                     docs: docs[*at..end].to_vec(),
                     scores: scores.as_ref().map(|s| s[*at..end].to_vec()),
                     windows: None,
+                    counts,
                 };
                 *at = end;
                 Ok((batch, end == hits.len()))
@@ -295,7 +422,7 @@ impl CrossRun {
         all.extend(out.hits.into_iter().map(|(h, (s, d))| (h, (h.line_id, s, d))));
         all.sort_by_key(|x| x.0.position);
         let (hits, docs) = all.into_iter().unzip();
-        Ok(Batch { hits, docs, scores: None, windows: None })
+        Ok(Batch { hits, docs, scores: None, windows: None, counts: batch.counts })
     }
 }
 

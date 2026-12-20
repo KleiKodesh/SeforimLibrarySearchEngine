@@ -1482,7 +1482,9 @@ pub unsafe extern "C" fn se_search_cancellable(
 /// the search's order, while the host reads them; `se_search_stream_pull`
 /// takes them in. Every other `se_search_*` call works on the hits taken in
 /// so far (`se_search_hit_count`, the copies, locates and counts: the
-/// counts' `exact` is true once the stream is complete). Cancelling
+/// counts' `exact` is true once the stream is complete, or earlier, from
+/// the second batch on, when no hit can be rejected after the scorer: the
+/// exact counts are made in the same pass). Cancelling
 /// `token` stops the stream. On an index without positions (or with
 /// cross-line matching) the result is complete at once.
 ///

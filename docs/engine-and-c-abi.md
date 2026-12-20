@@ -494,7 +494,11 @@
     `searchStreaming` / `AsyncSearchSession.pull`, `searchStream` pages as
     they arrive (`HitBatch.complete`). Every session call (copies, locates,
     counts) works on the hits taken in so far; the counts are exact once
-    complete; the cancel token stops the producer at its next chunk (the
+    complete, or earlier when no hit can be rejected after the scorer
+    (`count_needs_text` false and no position filter): the scan counts
+    every hit per book in the same pass (walking the catalog-sorted book
+    doc ranges, no column read) and sends the exact counts with the second
+    batch; repeated counts calls are cached, never rebuilt; the cancel token stops the producer at its next chunk (the
     next pull fails as cancelled). The blocking `search` drains the stream,
     so its results are complete as before. A cross-line search streams too:
     each chunk's cross-line pairs (lines `L` from the previous chunk's end to

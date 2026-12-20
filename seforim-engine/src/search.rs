@@ -1566,6 +1566,12 @@ pub struct SearchResult {
     /// a row's window is decided when the host asks for it
     /// ([`word_windows`](Self::word_windows)), by the same decision and cached.
     pub(crate) lazy_windows: Option<std::sync::Mutex<LazyWindows>>,
+    /// The exact counts the stream sent ahead of its hits (no hit can be
+    /// rejected after the scorer: counted in the same pass).
+    early_counts: Option<HitCounts>,
+    /// The hits' per-book counts so far (no text needed): kept up as hits
+    /// come in, so [`counts`](SearchResult::counts) never rebuilds them.
+    seen: std::sync::Mutex<CountTally>,
 }
 
 /// See `SearchResult::lazy_windows`.
@@ -1644,6 +1650,8 @@ impl SearchResult {
             stream: None,
             windows: None,
             lazy_windows: None,
+            early_counts: None,
+            seen: std::sync::Mutex::new(CountTally::default()),
         }
     }
 
@@ -1732,6 +1740,9 @@ impl SearchResult {
     }
 
     fn append(&mut self, batch: crate::stream::Batch) {
+        if let Some((total, books)) = batch.counts {
+            self.early_counts = Some(HitCounts { total, books, validated: total, exact: true });
+        }
         if let Some(all) = self.windows.as_mut() {
             match &batch.windows {
                 Some(w) => all.extend_from_slice(w),
@@ -1901,15 +1912,35 @@ impl SearchResult {
     /// exact once [`count_batch`](Self::count_batch) has seen every hit.
     pub fn counts(&self) -> HitCounts {
         if !self.count_needs_text() {
-            let mut books = std::collections::BTreeMap::<u64, u64>::new();
-            for h in &self.hits {
-                *books.entry(h.book_id).or_default() += 1;
+            if let Some(early) = &self.early_counts {
+                return early.clone();
             }
-            // streaming: the hits so far, exact once the stream is complete
+            // the hits so far (counted once each, as they come), exact once
+            // the stream is complete
+            let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+            if seen.validated > self.hits.len() {
+                *seen = CountTally::default();
+            }
+            let mut run: Option<(u64, u64)> = None;
+            for h in &self.hits[seen.validated..] {
+                match run.as_mut() {
+                    Some((b, n)) if *b == h.book_id => *n += 1,
+                    _ => {
+                        if let Some((b, n)) = run.replace((h.book_id, 1)) {
+                            *seen.books.entry(b).or_default() += n;
+                        }
+                    }
+                }
+            }
+            if let Some((b, n)) = run {
+                *seen.books.entry(b).or_default() += n;
+            }
+            seen.validated = self.hits.len();
+            seen.total = self.hits.len() as u64;
             return HitCounts {
-                total: self.hits.len() as u64,
-                books: books.into_iter().collect(),
-                validated: self.hits.len() as u64,
+                total: seen.total,
+                books: seen.books.iter().map(|(&b, &n)| (b, n)).collect(),
+                validated: seen.total,
                 exact: self.stream.is_none(),
             };
         }
@@ -2086,6 +2117,8 @@ pub(crate) struct PlacedSegmentCollector {
     /// The kept hits as doc numbers: `collect` reads only what its filters
     /// need; the hits' columns are read in bulk when they are taken.
     kept: Vec<DocId>,
+    /// `kept[..taken]` already handed out (`drain_first`).
+    taken: usize,
     /// Relevance order only: keep each hit's doc id.
     keep_docs: bool,
     after: Option<u64>,
@@ -2115,6 +2148,7 @@ impl Collector for PlacedCollector {
                 None => None,
             },
             kept: Vec::new(),
+            taken: 0,
             keep_docs: self.keep_docs,
             after: self.after,
         })
@@ -2171,7 +2205,32 @@ impl PlacedSegmentCollector {
 
     /// Hits collected and not yet drained.
     pub(crate) fn collected(&self) -> usize {
-        self.kept.len()
+        self.kept.len() - self.taken
+    }
+
+    /// Every doc collected since the last full drain, handed out or not.
+    pub(crate) fn kept_docs(&self) -> &[DocId] {
+        &self.kept
+    }
+
+    /// [`drain`](Self::drain) of the first `n` hits not handed out yet only.
+    pub(crate) fn drain_first(&mut self, n: usize) -> (Vec<PlacedHit>, Vec<DocId>) {
+        if self.taken == 0 && n >= self.kept.len() {
+            return self.take();
+        }
+        let end = (self.taken + n).min(self.kept.len());
+        let docs = self.kept[self.taken..end].to_vec();
+        self.taken = end;
+        if self.taken == self.kept.len() {
+            self.kept.clear();
+            self.taken = 0;
+        }
+        let rest = std::mem::replace(&mut self.kept, docs);
+        let taken = std::mem::replace(&mut self.taken, 0);
+        let out = self.take();
+        self.kept = rest;
+        self.taken = taken;
+        out
     }
 
     /// The kept hits with their columns, read in bulk (one block read per
@@ -4149,7 +4208,7 @@ impl LineIndex {
     ) -> crate::stream::Source {
         let docs = session.positions.as_mut().map(|p| std::mem::take(&mut p.hit_docs)).unwrap_or_default();
         debug_assert_eq!(docs.len(), hits.len());
-        crate::stream::Source::Hits { hits, docs, scores, at: 0 }
+        crate::stream::Source::Hits { hits, docs, scores, at: 0, count: false }
     }
 
     /// The streamed result (issue #21): the hits are decided from their
@@ -4184,6 +4243,20 @@ impl LineIndex {
             Some(f) if !eager => (None, Some(f)),
             f => (f, None),
         };
+        let mut source = source;
+        // no hit can be rejected after the scorer: the exact counts come
+        // from the same pass, before the stream completes
+        if filter.is_none() && !session.count_needs_text {
+            match &mut source {
+                crate::stream::Source::Hits { count, .. } => *count = true,
+                scan => {
+                    if let Some(segment) = scan.plain_scan_segment().cloned() {
+                        let map = self.book_docs(&segment)?;
+                        scan.count_early(crate::stream::EarlyCounts::new(&map));
+                    }
+                }
+            }
+        }
         SearchResult::streamed(session, source, filter, lazy, relevance)
     }
 }

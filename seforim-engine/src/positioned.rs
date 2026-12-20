@@ -823,6 +823,72 @@ mod tests {
         }
     }
 
+    /// Speed fix 3: a search whose hits no rule rejects after the scorer
+    /// has its exact counts from the same pass, before the stream completes,
+    /// equal to the counts of its hits, on every segment layout (one merged
+    /// segment, deletes, several segments) and with a book filter / resume.
+    #[test]
+    fn counts_exact_before_the_stream_completes() {
+        let lines = corpus(33, 6000);
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        for l in &lines {
+            w.add(l).unwrap();
+        }
+        w.merge_all().unwrap();
+        let wd = |i: usize| format!("{{\"kind\":\"word\",\"word\":\"{}\"}}", W[i]);
+        let jsons = [
+            format!("{{\"groups\":[{}]}}", wd(0)),
+            format!("{{\"groups\":[{},{}]}}", wd(0), wd(1)),
+            format!("{{\"groups\":[{}],\"books\":[3,7,50,119]}}", wd(1)),
+            format!("{{\"groups\":[{}],\"after_position\":1234}}", wd(2)),
+        ];
+        let check = |index: &LineIndex, layout: &str, early_wanted: bool| {
+            for json in &jsons {
+                let request: SearchRequest = serde_json::from_str(json).unwrap();
+                let mut s = index.search_streaming(&request, None).unwrap();
+                assert!(!s.count_needs_text() || s.hits.is_empty());
+                let streamed = !s.is_complete();
+                let mut early = streamed && s.counts().exact;
+                while !s.pull(s.hits.len() + 1, None).unwrap() {
+                    early |= s.counts().exact;
+                }
+                let mut by_book = std::collections::BTreeMap::<u64, u64>::new();
+                for h in &s.hits {
+                    *by_book.entry(h.book_id).or_default() += 1;
+                }
+                let c = s.counts();
+                assert!(c.exact);
+                assert_eq!(c.total, s.hits.len() as u64, "{layout}");
+                assert_eq!(c.books, by_book.into_iter().collect::<Vec<_>>(), "{layout}");
+                assert_eq!(s.counts(), c, "cached");
+                // the blocking search agrees
+                assert_eq!(index.search(&request).unwrap().counts(), c, "{layout}");
+                if early_wanted && streamed && s.hits.len() > 4 * 1024 {
+                    assert!(early, "{layout}: counts exact only at the end ({} hits)", s.hits.len());
+                }
+            }
+        };
+        check(&index, "one segment", true);
+        // deletes in the one segment (a scan skipping dead docs)
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        for l in lines.iter().step_by(7) {
+            w.delete(l.line_id);
+        }
+        w.delete_book(5).unwrap();
+        w.commit(None).unwrap();
+        index.reload().unwrap();
+        check(&index, "deletes", true);
+        // an update's extra segment: collected and sorted, counted at once
+        for l in lines.iter().step_by(7).take(300) {
+            w.add(l).unwrap();
+        }
+        w.commit(None).unwrap();
+        index.reload().unwrap();
+        check(&index, "two segments", true);
+    }
+
     #[test]
     fn a_text_that_is_not_the_indexed_one_falls_back() {
         let dir = tempfile::tempdir().unwrap();

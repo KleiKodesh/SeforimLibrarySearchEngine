@@ -18,6 +18,10 @@ namespace SeforimSearch.Engine
         /// <summary>The index on disk is of a format / schema this engine does not read (or has
         /// no schema spec): delete the directory, create the index fresh, feed it again.</summary>
         NeedsRebuild = 4,
+        /// <summary>The index was written by a newer engine (its version stamp, index_stamp.json, is
+        /// newer than this engine reads): do NOT delete or rebuild it; update the app or use another
+        /// directory.</summary>
+        NewerEngine = 5,
     }
 
     /// <summary>Thrown when the native engine reports an error.</summary>
@@ -33,7 +37,7 @@ namespace SeforimSearch.Engine
 
         /// <summary>The C ABI value as a code (unknown values read as <see cref="SeforimErrorCode.Other"/>).</summary>
         internal static SeforimErrorCode FromNative(int code) =>
-            code >= 0 && code <= (int)SeforimErrorCode.NeedsRebuild ? (SeforimErrorCode)code : SeforimErrorCode.Other;
+            code >= 0 && code <= (int)SeforimErrorCode.NewerEngine ? (SeforimErrorCode)code : SeforimErrorCode.Other;
 
         /// <summary>The error's kind, as the engine reported it.</summary>
         public SeforimErrorCode Code { get; }
@@ -46,6 +50,10 @@ namespace SeforimSearch.Engine
         /// <summary>The index has a format / schema the engine does not read
         /// (<see cref="SeforimErrorCode.NeedsRebuild"/>): delete it and build it afresh.</summary>
         public bool NeedsRebuild => Code == SeforimErrorCode.NeedsRebuild;
+
+        /// <summary>The index was written by a newer engine (<see cref="SeforimErrorCode.NewerEngine"/>):
+        /// leave it as is.</summary>
+        public bool IsFromNewerEngine => Code == SeforimErrorCode.NewerEngine;
     }
 
     /// <summary>How an index is built. Fixed at creation.</summary>

@@ -353,7 +353,9 @@ pub unsafe extern "C" fn se_semantic_search(
 ///
 /// # Safety
 /// `index` live; `query` valid UTF-8 for `query_len`; `vector` valid for
-/// `dims` floats; `options_json` valid for `options_len`.
+/// `dims` floats; `options_json` valid for `options_len`; `token` null or
+/// live (ABI 71: cancels the open's lexical search, e.g. the fuzzy side's
+/// walks; cancelled: null and last error code 2).
 #[no_mangle]
 pub unsafe extern "C" fn se_hybrid_open(
     index: *const LineIndex,
@@ -363,13 +365,14 @@ pub unsafe extern "C" fn se_hybrid_open(
     dims: usize,
     options_json: *const u8,
     options_len: usize,
+    token: *const CancelToken,
 ) -> *mut HybridSession {
     guard(ptr::null_mut(), || {
         let index = index.as_ref().ok_or("null index")?;
         let query = str_arg(query, query_len)?;
         let vector = slice_arg(vector, dims, "vector")?;
         let options: HybridOptions = in_value_or_default(options_json, options_len)?;
-        let session = index.hybrid(query, vector, options).map_err(err)?;
+        let session = index.hybrid_cancellable(query, vector, options, token.as_ref()).map_err(err)?;
         Ok(Box::into_raw(Box::new(session)))
     })
 }

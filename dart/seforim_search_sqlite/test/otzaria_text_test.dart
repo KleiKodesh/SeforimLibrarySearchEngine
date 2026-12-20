@@ -45,48 +45,6 @@ void main() {
       final q = queries[i];
       final g = golden['queries'][i] as Map<String, dynamic>;
       expect(sanitizeQuery(q), g['sanitize'], reason: 'sanitize $i');
-      expect(splitQueryWords(q), g['split'], reason: 'split $i');
-      expect([for (final s in queryWordSpans(q)) [s.word, s.start, s.end]], g['spans'], reason: 'spans $i');
-      expect(generateLiteralHighlightPattern(q), g['literal'], reason: 'literal $i');
-      final smart = generateSmartHighlightPattern(query: q, exact: true);
-      expect(smart?.combinedPattern, (g['smartExact'] as Map?)?['combined'], reason: 'smart $i');
-    }
-  });
-
-  test('highlight patterns and their matchers equal the old engine', () {
-    final input = _json('$shared/inputs.json');
-    final golden = _json('$shared/golden.json');
-    final texts = (input['texts'] as List).cast<String>();
-    final cases = (input['highlight'] as List).cast<Map<String, dynamic>>();
-    for (var i = 0; i < cases.length; i++) {
-      final c = cases[i];
-      final g = golden['highlight'][i] as Map<String, dynamic>?;
-      final p = generateHighlightPattern(
-        query: c['query'] as String,
-        distance: c['distance'] as int,
-        customSpacing: (c['customSpacing'] as Map).cast<String, String>(),
-        alternativeWords: {
-          for (final e in (c['alternativeWords'] as Map).entries) int.parse(e.key as String): (e.value as List).cast<String>()
-        },
-        searchOptions: {
-          for (final e in (c['searchOptions'] as Map).entries) e.key as String: (e.value as Map).cast<String, bool>()
-        },
-        anyOrder: c['anyOrder'] as bool,
-      );
-      if (g == null) {
-        expect(p, isNull, reason: 'highlight $i');
-        continue;
-      }
-      expect(p!.combinedPattern, g['combined'], reason: 'combined $i');
-      expect(p.wordPatterns, g['words'], reason: 'words $i');
-      expect(p.wordBoundaryEligible, g['eligible'], reason: 'eligible $i');
-      expect(p.matcher.allowsCrossLine(), g['crossLine'], reason: 'crossLine $i');
-      expect([for (final t in texts) _matches(p.matcher.findMatches(t, requireTokenBoundaries: p.wordBoundaryEligible))],
-          g['find'],
-          reason: 'find $i');
-      expect([for (final t in texts) _matches(p.matcher.findWordMatches(t, requireTokenBoundaries: p.wordBoundaryEligible))],
-          g['findWords'],
-          reason: 'findWords $i');
     }
   });
 

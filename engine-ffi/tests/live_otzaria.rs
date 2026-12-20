@@ -187,7 +187,7 @@ fn otzaria_live_through_the_c_abi() {
             for h in q["hybrid"].as_array().unwrap() {
                 hyb_total += 1;
                 let opts = h["options"].to_string();
-                let s = se_hybrid_open(index, text.as_ptr(), text.len(), out.as_ptr(), dims, opts.as_ptr(), opts.len());
+                let s = se_hybrid_open(index, text.as_ptr(), text.len(), out.as_ptr(), dims, opts.as_ptr(), opts.len(), std::ptr::null());
                 assert!(!s.is_null(), "se_hybrid_open: {}", last_error());
                 let mut asks = 0;
                 let page = loop {

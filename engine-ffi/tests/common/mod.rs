@@ -141,9 +141,9 @@ pub fn round_trip(msgpack: bool) {
         se_index_close(lib);
 
         // a helper request and result
-        let h = enc(msgpack, &json!({"op": "split_query_words", "query": "a b"}));
-        let words = take(msgpack, se_text_helper(h.as_ptr(), h.len()));
-        assert_eq!(words, json!(["a", "b"]));
+        let h = enc(msgpack, &json!({"op": "sanitize_query", "query": "a b"}));
+        let sanitized = take(msgpack, se_text_helper(h.as_ptr(), h.len()));
+        assert_eq!(sanitized, json!("a b"));
         scope_keys(msgpack, &base.join("scope").to_string_lossy());
     }
     let _ = std::fs::remove_dir_all(base);

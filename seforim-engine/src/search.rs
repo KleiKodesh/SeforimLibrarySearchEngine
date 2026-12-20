@@ -29,9 +29,14 @@ use crate::{Error, Result};
 /// Cancels a running search from another thread (Otzaria's
 /// `cancel_lexical_search`). Cheap to clone; every clone shares one flag. A
 /// token cannot be reset: a new search takes a new token. Checked before
-/// the query weight (the walks), per segment, every 4096 collected docs,
-/// and per chunk of every snippet locate / count batch; a cancelled call
-/// returns [`Error::Cancelled`].
+/// the query weight, INSIDE every term walk (each FST step of a wildcard,
+/// regex, fuzzy, ktiv or vocalized walk: the walk stops at once), in the FM
+/// expansion, after each scorer is built (a cut walk is never a result),
+/// per segment, every 4096 collected docs, in relevance / generation
+/// ordering, cross-line and same-section passes, and per text of every
+/// snippet locate / count batch; a cancelled call returns
+/// [`Error::Cancelled`] (C ABI error code 2). Every search must be
+/// cancellable (user's rule, 2026-12-20).
 #[derive(Debug, Clone, Default)]
 pub struct CancelToken(Arc<std::sync::atomic::AtomicBool>);
 
@@ -47,6 +52,9 @@ pub(crate) fn drain_alive(
     cancel: Option<&CancelToken>,
     mut step: impl FnMut(DocId, bool) -> std::ops::ControlFlow<()>,
 ) -> Result<DocId> {
+    // the walks ran when the scorer was built: a walk cut by the token
+    // must not pass as a (partial) result
+    CancelToken::check(cancel)?;
     let mut doc = scorer.doc();
     let mut seen = 0u32;
     while doc != tantivy::TERMINATED {
@@ -59,6 +67,7 @@ pub(crate) fn drain_alive(
         }
         doc = scorer.advance();
     }
+    CancelToken::check(cancel)?;
     Ok(doc)
 }
 
@@ -1413,6 +1422,8 @@ impl SnippetSession {
         // a small batch runs on the caller's thread (pools::PARALLEL_MIN_BYTES)
         if threads <= 1 || !crate::pools::parallel(total, crate::pools::PARALLEL_MIN_BYTES) {
             for t in texts {
+                // per text: one very long line is the slowest unit of work
+                CancelToken::check(cancel)?;
                 located.push(f(matchers, negative, &mut self.locator, t));
             }
             CancelToken::check(cancel)?;
@@ -1464,7 +1475,14 @@ impl SnippetSession {
                             break;
                         }
                         let part = &texts[bounds[c]..bounds[c + 1]];
-                        let res: Vec<_> = part.iter().map(|t| f(matchers, negative, locator, t)).collect();
+                        let mut res = Vec::with_capacity(part.len());
+                        for t in part {
+                            // per text inside a chunk: a chunk of very long lines stops early
+                            if cancel.is_some_and(|t| t.is_cancelled()) {
+                                return;
+                            }
+                            res.push(f(matchers, negative, locator, t));
+                        }
                         done.push((c, res));
                     });
                 }
@@ -2477,6 +2495,9 @@ impl LineIndex {
                 }
                 let mut q = HebrewWalkQuery::new(field, word.clone(), self.walk_options(options));
                 q.set_matched_terms_sink(sink.clone());
+                if let Some(c) = walk.cancel {
+                    q.set_cancel_flag(c.flag());
+                }
                 q.set_max_expansions(walk.cap);
                 Some(q.span_slot(searcher)?)
             }
@@ -2489,6 +2510,9 @@ impl LineIndex {
                 let Ok(mut q) = q else { return Ok(None) };
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
+                if let Some(c) = walk.cancel {
+                    q.set_cancel_flag(c.flag());
+                }
                 q.set_max_expansions(walk.cap);
                 Some(q.span_slot(searcher)?)
             }
@@ -2500,6 +2524,9 @@ impl LineIndex {
                 q.set_ignore_quotes(*ignore_quotes);
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
+                if let Some(c) = walk.cancel {
+                    q.set_cancel_flag(c.flag());
+                }
                 q.set_max_expansions(walk.cap);
                 Some(q.span_slot(searcher)?)
             }
@@ -2512,6 +2539,9 @@ impl LineIndex {
                 q.set_quote_free_terms(!*exact_quotes);
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
+                if let Some(c) = walk.cancel {
+                    q.set_cancel_flag(c.flag());
+                }
                 q.set_max_expansions(walk.cap);
                 Some(q.span_slot(searcher)?)
             }
@@ -2520,6 +2550,9 @@ impl LineIndex {
                 let mut q = HebrewRegexQuery::new(field, pattern).map_err(|e| Error::Unsupported(e.to_string()))?;
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
+                if let Some(c) = walk.cancel {
+                    q.set_cancel_flag(c.flag());
+                }
                 q.set_max_expansions(walk.cap);
                 Some(q.span_slot(searcher)?)
             }
@@ -2615,6 +2648,9 @@ impl LineIndex {
                 }
                 let mut q = HebrewWalkQuery::new(self.fields.text, word.clone(), self.walk_options(options));
                 q.set_matched_terms_sink(sink.clone());
+                if let Some(c) = walk.cancel {
+                    q.set_cancel_flag(c.flag());
+                }
                 q.set_max_expansions(walk.cap);
                 Some(Box::new(q))
             }
@@ -2630,6 +2666,9 @@ impl LineIndex {
                 let Ok(mut q) = parsed else { return Ok(None) };
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
+                if let Some(c) = walk.cancel {
+                    q.set_cancel_flag(c.flag());
+                }
                 q.set_max_expansions(walk.cap);
                 Some(Box::new(q))
             }
@@ -2646,6 +2685,9 @@ impl LineIndex {
                 q.set_ignore_quotes(*ignore_quotes);
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
+                if let Some(c) = walk.cancel {
+                    q.set_cancel_flag(c.flag());
+                }
                 q.set_max_expansions(walk.cap);
                 Some(Box::new(q))
             }
@@ -2658,6 +2700,9 @@ impl LineIndex {
                 q.set_quote_free_terms(!*exact_quotes);
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
+                if let Some(c) = walk.cancel {
+                    q.set_cancel_flag(c.flag());
+                }
                 q.set_max_expansions(walk.cap);
                 Some(Box::new(q))
             }
@@ -2667,6 +2712,9 @@ impl LineIndex {
                     HebrewRegexQuery::new(self.fields.text, pattern).map_err(|e| Error::Unsupported(e.to_string()))?;
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
+                if let Some(c) = walk.cancel {
+                    q.set_cancel_flag(c.flag());
+                }
                 q.set_max_expansions(walk.cap);
                 Some(Box::new(q))
             }
@@ -2720,6 +2768,8 @@ impl LineIndex {
                     let w = q.weight(tantivy::query::EnableScoring::disabled_from_searcher(searcher))?;
                     for segment in searcher.segment_readers() {
                         let _ = w.scorer(segment, 1.0)?;
+                        // the walks run in scorer creation: a cut walk is no result
+                        CancelToken::check(walk.cancel)?;
                     }
                 }
             }
@@ -3458,6 +3508,7 @@ impl LineIndex {
             let w = q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?;
             for segment in searcher.segment_readers() {
                 let _ = w.scorer(segment, 1.0)?;
+                CancelToken::check(cancel.as_ref())?;
             }
             Ok(())
         };
@@ -3860,6 +3911,8 @@ impl LineIndex {
                     let w = q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?;
                     for segment in searcher.segment_readers() {
                         let _ = w.scorer(segment, 1.0)?;
+                        // the walks run in scorer creation: a cut walk is no result
+                        CancelToken::check(walk.cancel)?;
                     }
                 }
                 Ok(())

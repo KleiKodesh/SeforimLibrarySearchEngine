@@ -260,8 +260,8 @@ hits in fused order by (book, `section_id`) or by its own hash of the line's
 plain text (the representative is the first, the rest its siblings), admits a
 group only when neither its key nor its line is held yet, and stops when
 `(lexical_done && semantic_done && groups <= window)` or the window is 10,000.
-Painting uses the index-highlight matchers (`se_matcher_open` kinds
-`index_smart` / `index_fuzzy`) on the line text, and the passage highlights
+Painting uses the engine's own marks (as KitveiHakodesh; Otzaria's display
+highlight patterns were removed, ABI 70), and the passage highlights
 with `matched_window`. The per-line text status (a line whose stored text is
 unavailable) needs the line text from SQLite: host knowledge. Named
 deviations: the fallback's exact search has no cross-line variant (Otzaria's

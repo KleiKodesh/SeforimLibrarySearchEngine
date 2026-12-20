@@ -34,6 +34,7 @@ pub mod pools;
 pub mod relevance;
 pub mod resort;
 pub mod schema;
+pub mod stamp;
 pub mod resources;
 pub(crate) mod section_scope;
 pub(crate) mod cross_line;
@@ -78,6 +79,11 @@ pub enum Error {
     /// read it as a code ([`Error::kind`], C ABI `se_last_error_code`), never
     /// from the message.
     NeedsRebuild(String),
+    /// The index was written by a newer engine (its stamp's format,
+    /// tokenizer or normalizer version is above this engine's,
+    /// [`stamp`]): the host must NOT rebuild it over (the newer app owns
+    /// it); update the engine or use another directory.
+    NewerEngine(String),
 }
 
 /// The kind of an [`Error`], as hosts read it (C ABI `se_last_error_code`).
@@ -92,6 +98,8 @@ pub enum ErrorKind {
     StaleResume = 3,
     /// [`Error::NeedsRebuild`], or tantivy's incompatible index format.
     NeedsRebuild = 4,
+    /// [`Error::NewerEngine`].
+    NewerEngine = 5,
 }
 
 impl Error {
@@ -102,6 +110,7 @@ impl Error {
             Error::Cancelled => ErrorKind::Cancelled,
             Error::StaleResume => ErrorKind::StaleResume,
             Error::NeedsRebuild(_) => ErrorKind::NeedsRebuild,
+            Error::NewerEngine(_) => ErrorKind::NewerEngine,
             Error::Tantivy(tantivy::TantivyError::IncompatibleIndex(_)) => ErrorKind::NeedsRebuild,
             _ => ErrorKind::Other,
         }
@@ -110,6 +119,8 @@ impl Error {
 
 /// The fixed start of [`Error::NeedsRebuild`]'s message.
 pub const REBUILD_PREFIX: &str = "index needs rebuild: ";
+/// The fixed start of [`Error::NewerEngine`]'s message.
+pub const NEWER_ENGINE_PREFIX: &str = "index from a newer engine: ";
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -120,6 +131,7 @@ impl std::fmt::Display for Error {
             Error::Cancelled => write!(f, "search cancelled"),
             Error::StaleResume => write!(f, "{STALE_RESUME_MESSAGE}"),
             Error::NeedsRebuild(m) => write!(f, "{REBUILD_PREFIX}{m}"),
+            Error::NewerEngine(m) => write!(f, "{NEWER_ENGINE_PREFIX}{m}"),
         }
     }
 }
@@ -409,6 +421,21 @@ mod tests {
         assert_eq!(LineIndex::open(dir.path()).err().expect("must fail").kind(), ErrorKind::Other);
         std::fs::write(&meta, good_meta).unwrap();
         assert_eq!(Error::Cancelled.kind(), ErrorKind::Cancelled);
+        // the version stamp (NE-051): written at create, checked on open
+        let stamp = dir.path().join(crate::stamp::STAMP_FILE);
+        let good_stamp = std::fs::read_to_string(&stamp).unwrap();
+        let mut s: crate::stamp::Stamp = serde_json::from_str(&good_stamp).unwrap();
+        s.tokenizer -= 1;
+        std::fs::write(&stamp, serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(LineIndex::open(dir.path()).err().expect("older").kind(), ErrorKind::NeedsRebuild);
+        s.tokenizer += 2;
+        std::fs::write(&stamp, serde_json::to_string(&s).unwrap()).unwrap();
+        let e = LineIndex::open(dir.path()).err().expect("newer");
+        assert_eq!(e.kind(), ErrorKind::NewerEngine);
+        assert!(e.to_string().starts_with(crate::NEWER_ENGINE_PREFIX), "{e}");
+        std::fs::remove_file(&stamp).unwrap(); // a pre-stamp index opens as current
+        assert!(LineIndex::open(dir.path()).is_ok());
+        std::fs::write(&stamp, good_stamp).unwrap();
         assert!(LineIndex::open(dir.path()).is_ok());
     }
 
@@ -1771,6 +1798,43 @@ mod tests {
         assert!(matches!(r.session.try_locate_many(&refs), Err(Error::Cancelled)));
         assert!(matches!(r.count_batch(&refs[..1]), Err(Error::Cancelled)));
         assert!(matches!(index.search_cancellable(&plain, Some(token)), Err(Error::Cancelled)));
+    }
+
+    #[test]
+    fn a_cancel_during_a_large_walk_is_cancelled_never_partial() {
+        // 30,000 distinct terms under one wildcard, uncapped: the walk is the
+        // slow part. Whenever the token fires (before, during or after the
+        // walk), the search is either Cancelled or complete, never a cut walk
+        // passed off as a result.
+        let dir = tempfile::tempdir().unwrap();
+        let lines: Vec<LineDoc> = (0..30_000).map(|i| line(i, i, 1, &format!("\u{05D0}\u{05D1}{i}"))).collect();
+        let index = build(dir.path(), IndexOptions::default(), &lines);
+        let req = SearchRequest {
+            groups: vec![GroupSpec::Wildcard { pattern: "\u{05D0}\u{05D1}*".into(), ignore_quotes: false }],
+            max_expanded_terms: 0,
+            ..Default::default()
+        };
+        assert_eq!(index.search(&req).unwrap().hits.len(), 30_000);
+        let mut cancelled = 0;
+        for micros in [0u64, 50, 200, 1000, 5000] {
+            let token = CancelToken::new();
+            let t = token.clone();
+            let canceller = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_micros(micros));
+                t.cancel();
+            });
+            match index.search_cancellable(&req, Some(token)) {
+                Err(Error::Cancelled) => cancelled += 1,
+                Ok(r) => assert_eq!(r.hits.len(), 30_000, "a cut walk returned a partial result"),
+                Err(e) => panic!("{e}"),
+            }
+            canceller.join().unwrap();
+        }
+        assert!(cancelled > 0);
+        // a token cancelled up front stops the search before any walk
+        let token = CancelToken::new();
+        token.cancel();
+        assert!(matches!(index.search_cancellable(&req, Some(token)), Err(Error::Cancelled)));
     }
 
     // ---- Vocalized matching on an index that keeps marks (Design 1) ----

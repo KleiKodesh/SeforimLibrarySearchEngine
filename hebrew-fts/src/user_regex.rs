@@ -725,6 +725,8 @@ pub struct HebrewRegexQuery {
     field: Field,
     automaton: RegexTermAutomaton,
     matched_terms_sink: Option<MatchedTermsSink>,
+    /// Stops the walk when set (the search's cancel flag).
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     max_expansions: usize,
     /// The index keeps marks in its terms: they are read as zero width.
     marked_terms: bool,
@@ -737,6 +739,7 @@ impl HebrewRegexQuery {
             field,
             automaton: RegexTermAutomaton(term_part(pattern)?),
             matched_terms_sink: None,
+            cancel: None,
             max_expansions: DEFAULT_MAX_EXPANDED_TERMS,
             marked_terms: false,
         })
@@ -755,6 +758,12 @@ impl HebrewRegexQuery {
         self.matched_terms_sink = Some(sink);
     }
 
+    /// A cancel flag: once set, the term walk stops at its next step (the
+    /// search then reports its cancellation).
+    pub fn set_cancel_flag(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        self.cancel = Some(flag);
+    }
+
     /// Overrides the expansion cap.
     pub fn set_max_expansions(&mut self, cap: usize) {
         self.max_expansions = cap;
@@ -769,6 +778,7 @@ impl HebrewRegexQuery {
         crate::marks::WeightPlan {
             field: self.field,
             sink: self.matched_terms_sink.as_ref(),
+            cancel: self.cancel.clone(),
             cap: Some(self.max_expansions),
             segments,
             pinned: Vec::new(),

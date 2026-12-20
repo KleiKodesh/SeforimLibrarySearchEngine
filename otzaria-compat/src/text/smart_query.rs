@@ -1,26 +1,17 @@
 // Ported verbatim from otzaria_search_engine 7.2.0 (MIT, Copyright (c) 2026 otzaria),
 // rust/src/smart_query.rs; see THIRD-PARTY-NOTICES.md. Changes: module paths, the test
 // module dropped (golden tests live in otzaria-compat/tests/otzaria_helpers.rs)
-// smart_query: DisplayPattern moved in from highlight_cache, quoted_phrases from seforim-vectors
+// smart_query: the display pattern (Otzaria's on-screen highlight) removed (hosts highlight
+// from the engine's marks), quoted_phrases from seforim-vectors
 // (the same code as otzaria-semantic-search d2a782a), anyhow::Result made generic.
 //! Placeholder spellings shared by smart retrieval and query embedding.
 
 use std::borrow::Cow;
-use std::sync::Arc;
 use std::sync::OnceLock;
 
 use crate::text::hebrew_query::{self, VocalizedFlags};
-use crate::text::{display_highlight, highlight_matcher::PreparedHighlightMatcher};
 use seforim_vectors::fusion::quoted_phrases;
 
-/// A display pattern without the API wrapper, so the matcher can be shared
-/// (otzaria_search_engine `highlight_cache::DisplayPattern`).
-pub struct DisplayPattern {
-    pub combined_pattern: String,
-    pub word_patterns: Vec<String>,
-    pub word_boundary_eligible: Vec<bool>,
-    pub(crate) matcher: Arc<PreparedHighlightMatcher>,
-}
 use tantivy::tokenizer::{LowerCaser, RemoveLongFilter, TextAnalyzer, TokenStream};
 
 /// The app's `holyNameForPlaceholderWord`: a whole word, with up to two prefixes.
@@ -105,87 +96,4 @@ pub(crate) fn whole_query_quoted(query: &str) -> bool {
     }
     let words = display_tokens(query);
     !words.is_empty() && words == display_tokens(&phrases[0])
-}
-
-/// The index-backed and pure-string display paths share quotation boundaries.
-pub(crate) fn display_pattern<E>(
-    query: &str,
-    exact: bool,
-    mut outside_terms: impl FnMut(&[String]) -> Result<Vec<String>, E>,
-) -> Result<Option<DisplayPattern>, E> {
-    use std::collections::HashMap;
-
-    let display = |words: &[String], terms: &[Vec<String>]| {
-        display_highlight::build_display_highlight_from_terms(
-            &words.join(" "),
-            0,
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            terms,
-            false,
-        )
-    };
-    let literal = |words: &[String], expand_aliases: bool| {
-        display(
-            words,
-            &words
-                .iter()
-                .map(|word| {
-                    if expand_aliases {
-                        alternatives(word)
-                    } else {
-                        vec![word.clone()]
-                    }
-                })
-                .collect::<Vec<_>>(),
-        )
-    };
-    let expand_aliases = has_alternatives(query);
-    let mut outside = display_tokens(query);
-    let mut groups = Vec::new();
-    if exact {
-        groups.extend(literal(&outside, expand_aliases));
-    } else {
-        for phrase in quoted_phrases(query) {
-            let words = display_tokens(&phrase);
-            // Occurrences outside a quote keep their own fuzzy alternatives.
-            for word in &words {
-                if let Some(at) = outside.iter().position(|candidate| candidate == word) {
-                    outside.remove(at);
-                }
-            }
-            groups.extend(literal(&words, has_alternatives(&phrase)));
-        }
-        for word in outside {
-            let choices = if expand_aliases {
-                alternatives(&word)
-            } else {
-                vec![word.clone()]
-            };
-            groups.extend(display(&[word], &[outside_terms(&choices)?]));
-        }
-    }
-    if groups.is_empty() {
-        return Ok(None);
-    }
-    let combined_pattern = if groups.len() == 1 {
-        groups[0].combined_pattern.clone()
-    } else {
-        "(?!)".to_string()
-    };
-    let mut word_patterns = Vec::new();
-    let mut word_boundary_eligible = Vec::new();
-    let mut matchers = Vec::new();
-    for group in groups {
-        word_patterns.extend(group.word_patterns);
-        word_boundary_eligible.extend(group.word_boundary_eligible);
-        matchers.push(group.matcher);
-    }
-    Ok(Some(DisplayPattern {
-        combined_pattern,
-        word_patterns,
-        word_boundary_eligible,
-        matcher: Arc::new(PreparedHighlightMatcher::from_groups(matchers, exact)),
-    }))
 }

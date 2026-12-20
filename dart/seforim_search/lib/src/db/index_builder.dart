@@ -259,6 +259,8 @@ enum IndexState {
   /// IO error, a lock, a permission, a damaged file. Never a reason to rebuild by
   /// itself: the package never deletes it on this state; the host decides
   /// (retry later, report [IndexStatus.error], or rebuild on purpose).
+  /// Reason `newer_engine`: written by a newer engine (its version stamp,
+  /// [isIndexFromNewerEngine]); update the app or use another directory.
   unreadable,
 }
 
@@ -325,6 +327,10 @@ abstract final class SeforimIndexBuilder {
       // typed error code): rebuild it; an IO error, a lock, a permission or a
       // damaged file: unreadable (never rebuilt for it)
       if (isIndexNeedsRebuild(e)) return IndexStatus(IndexState.outdated, reason: 'format', error: e);
+      // written by a newer engine (its version stamp): never rebuilt over
+      if (isIndexFromNewerEngine(e)) {
+        return IndexStatus(IndexState.unreadable, reason: 'newer_engine', error: e);
+      }
       return IndexStatus(IndexState.unreadable, error: e);
     }
     try {

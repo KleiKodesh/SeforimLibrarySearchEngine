@@ -184,7 +184,13 @@ final session = index.searchStreaming(SearchOptions(/* terms, options */));
 C ABI: open with `se_index_open`, search with `se_search` (results read with the `se_search_*` calls), read
 results, free every returned buffer; JSON (or MessagePack) requests and results. Check
 `se_abi_version()` at load, and `se_last_error_code()` after a failure (0 none, 1 other,
-2 cancelled, 3 stale resume, 4 needs rebuild). Details: [docs/engine-and-c-abi.md](docs/engine-and-c-abi.md).
+2 cancelled, 3 stale resume, 4 needs rebuild, 5 index from a newer engine). Details: [docs/engine-and-c-abi.md](docs/engine-and-c-abi.md).
+
+Cancellation: every search is cancellable (a cancel token on every search entry point; the
+term walks, FM expansion, ordering, counts, locate per text, cross-line and hybrid / semantic
+steps check it; cancelled = code 2). In the packages a new search cancels the previous one on
+the same object (Dart `SearchWorker`, C# `SeforimIndex`), and `cancel()` / `CancelCurrentSearch()`
+stops the current one on demand.
 
 ## API at a glance
 
@@ -221,8 +227,11 @@ Key search options (each per word unless global; full list in
 
 - Current format `tantivy22` (C# `IndexFormatVersion`, Dart `indexSchemaVersion`); a
   format change means a rebuild, old layouts are not read.
-- An index this engine does not read fails to open with error code 4 (needs rebuild);
-  the packages' `OpenOrRebuild` / `openUserOrRebuild` handle it for user indexes.
+- Every index carries a version stamp (`index_stamp.json`: format, tokenizer, normalizer,
+  engine version), checked on open. An index this engine does not read fails to open with
+  error code 4 (needs rebuild); the packages' `OpenOrRebuild` / `openUserOrRebuild` handle
+  it for user indexes. One written by a newer engine fails with code 5 and is never rebuilt
+  over ([docs/design.md](docs/design.md)).
 - Two flavours: with positions (hits decided from the postings, streamed) or without
   (FtsLib's path, text checked by the host). Optional `keep_marks` for vocalized search.
 - Index merged to one segment after a full build (walks and the FM sidecar need it).

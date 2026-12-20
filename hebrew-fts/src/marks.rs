@@ -65,6 +65,54 @@ pub(crate) struct WeightPlan<'a> {
     /// Which terms are best under the cap (lowest first, e.g. a fuzzy
     /// term's edit distance); None = shortest first.
     pub rank: Option<tantivy::query::ExpansionRank>,
+    /// The search's cancel flag: once set the walk stops ([`Cancellable`]).
+    pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
+
+/// An automaton that stops matching once its cancel flag is set: the FST
+/// walk prunes every branch at its next step, so a cancelled search leaves
+/// a long walk (wildcard, regex, fuzzy, ktiv, vocalized) at once. The flag
+/// is one relaxed load per step; the search reports the cancellation.
+#[derive(Clone, Debug)]
+pub(crate) struct Cancellable<A> {
+    inner: A,
+    flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl<A: Automaton> Automaton for Cancellable<A>
+where
+    A::State: Clone,
+{
+    type State = A::State;
+
+    fn start(&self) -> Self::State {
+        self.inner.start()
+    }
+
+    fn is_match(&self, state: &Self::State) -> bool {
+        !self.cancelled() && self.inner.is_match(state)
+    }
+
+    fn can_match(&self, state: &Self::State) -> bool {
+        !self.cancelled() && self.inner.can_match(state)
+    }
+
+    fn will_always_match(&self, state: &Self::State) -> bool {
+        // never: the walk must keep asking (and so keep checking the flag)
+        let _ = state;
+        false
+    }
+
+    fn accept(&self, state: &Self::State, byte: u8) -> Self::State {
+        self.inner.accept(state, byte)
+    }
+}
+
+impl<A> Cancellable<A> {
+    #[inline]
+    fn cancelled(&self) -> bool {
+        self.flag.load(std::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 /// The exact typed form of `word` and its quote-free twin, as pinned terms
@@ -108,10 +156,11 @@ impl WeightPlan<'_> {
         A: Automaton + Send + Sync + 'static,
         A::State: Clone,
     {
-        if self.mark_free {
-            Box::new(self.weight(MarkFree::new(automaton)))
-        } else {
-            Box::new(self.weight(automaton))
+        match (self.mark_free, self.cancel.clone()) {
+            (true, Some(flag)) => Box::new(self.weight(Cancellable { inner: MarkFree::new(automaton), flag })),
+            (true, None) => Box::new(self.weight(MarkFree::new(automaton))),
+            (false, Some(flag)) => Box::new(self.weight(Cancellable { inner: automaton, flag })),
+            (false, None) => Box::new(self.weight(automaton)),
         }
     }
 
@@ -121,10 +170,11 @@ impl WeightPlan<'_> {
         A: Automaton + Send + Sync + 'static,
         A::State: Clone,
     {
-        if self.mark_free {
-            std::sync::Arc::new(self.weight(MarkFree::new(automaton)))
-        } else {
-            std::sync::Arc::new(self.weight(automaton))
+        match (self.mark_free, self.cancel.clone()) {
+            (true, Some(flag)) => std::sync::Arc::new(self.weight(Cancellable { inner: MarkFree::new(automaton), flag })),
+            (true, None) => std::sync::Arc::new(self.weight(MarkFree::new(automaton))),
+            (false, Some(flag)) => std::sync::Arc::new(self.weight(Cancellable { inner: automaton, flag })),
+            (false, None) => std::sync::Arc::new(self.weight(automaton)),
         }
     }
 }
@@ -284,5 +334,51 @@ mod tests {
         assert_eq!(zw.term_len(vocalized.as_bytes()), 3);
         assert_eq!(zw.strip(vocalized.as_bytes()).as_ref(), "\u{05EA}\u{05D5}\u{05E8}".as_bytes());
         assert_eq!(zero_width_chars(false).term_len(vocalized.as_bytes()), 6);
+    }
+
+    /// Matches everything; sets `flag` after `after` steps (a cancel that
+    /// arrives in the middle of the walk, deterministically).
+    struct CancelsAfter {
+        flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        steps: std::sync::atomic::AtomicUsize,
+        after: usize,
+    }
+
+    impl Automaton for CancelsAfter {
+        type State = ();
+        fn start(&self) {}
+        fn is_match(&self, _: &()) -> bool {
+            true
+        }
+        fn can_match(&self, _: &()) -> bool {
+            if self.steps.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == self.after {
+                self.flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            true
+        }
+        fn accept(&self, _: &(), _: u8) {}
+    }
+
+    #[test]
+    fn a_cancel_stops_the_walk_midway() {
+        use tantivy_fst::{IntoStreamer, Map, Streamer};
+        let mut keys: Vec<String> = (0..5000).map(|i| format!("w{i}")).collect();
+        keys.sort();
+        let set = Map::from_iter(keys.iter().map(|k| (k.as_str(), 0u64))).unwrap();
+        let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let count = |after: usize| {
+            flag.store(false, std::sync::atomic::Ordering::Relaxed);
+            let inner = CancelsAfter { flag: flag.clone(), steps: Default::default(), after };
+            let automaton = super::Cancellable { inner, flag: flag.clone() };
+            let mut stream = set.search(automaton).into_stream();
+            let mut n = 0;
+            while stream.next().is_some() {
+                n += 1;
+            }
+            n
+        };
+        assert_eq!(count(usize::MAX), 5000);
+        let stopped = count(200);
+        assert!(stopped < 200, "the walk went on after the cancel: {stopped}");
     }
 }

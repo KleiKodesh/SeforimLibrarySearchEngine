@@ -1,3 +1,4 @@
+import 'dart:convert';
 // The index lifecycle of the host package: typed status (missing / building /
 // ready / outdated / unreadable), no delete on a failed build, resume after
 // the last committed book, a book that cannot be read skipped and recorded,
@@ -238,5 +239,32 @@ void main() {
     final progress = await SeforimIndexBuilder.ensure(SeforimDb.opener(dbPath), dir, nativePath: native).toList();
     expect(progress.last.stage, IndexBuildStage.done);
     expect(SeforimIndexBuilder.status(dir).state, IndexState.ready);
+  });
+
+  test('an index written by a newer engine is unreadable (newer_engine), never rebuilt', () async {
+    final dir = freshDir();
+    final db = SeforimDb.open(dbPath);
+    try {
+      buildIndexFromDb(db, dir);
+    } finally {
+      db.close();
+    }
+    final stampFile = File('$dir/index_stamp.json');
+    final stamp = jsonDecode(stampFile.readAsStringSync()) as Map<String, dynamic>;
+    stamp['format_generation'] = (stamp['format_generation'] as int) + 1;
+    stampFile.writeAsStringSync(jsonEncode(stamp));
+    expect(() => SeforimIndex.open(dir),
+        throwsA(isA<SeforimEngineException>().having((e) => e.code, 'code', SeforimErrorCode.newerEngine)));
+    final st = SeforimIndexBuilder.status(dir);
+    expect(st.state, IndexState.unreadable);
+    expect(st.reason, 'newer_engine');
+    expect(isIndexFromNewerEngine(st.error!), isTrue);
+    await expectLater(SeforimIndexBuilder.ensure(SeforimDb.opener(dbPath), dir, nativePath: native).toList(),
+        throwsA(isA<IndexUnreadable>()));
+    expect(stampFile.existsSync(), isTrue);
+    // an older stamp: outdated for its format (rebuilt)
+    stamp['format_generation'] = (stamp['format_generation'] as int) - 2;
+    stampFile.writeAsStringSync(jsonEncode(stamp));
+    expect(SeforimIndexBuilder.status(dir).state, IndexState.outdated);
   });
 }

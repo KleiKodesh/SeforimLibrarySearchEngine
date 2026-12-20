@@ -155,6 +155,8 @@ pub struct HebrewFuzzyQuery {
     word: String,
     distance: u8,
     matched_terms_sink: Option<MatchedTermsSink>,
+    /// Stops the walk when set (the search's cancel flag).
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     max_expansions: usize,
     ignore_quotes: bool,
     /// Index terms match as written or by their quote-free form (Otzaria's
@@ -179,6 +181,7 @@ impl HebrewFuzzyQuery {
             word: word.into(),
             distance: distance.min(MAX_FUZZY_DISTANCE),
             matched_terms_sink: None,
+            cancel: None,
             max_expansions: DEFAULT_MAX_EXPANDED_TERMS,
             ignore_quotes: false,
             quote_free_terms: false,
@@ -221,6 +224,12 @@ impl HebrewFuzzyQuery {
     /// search.
     pub fn set_matched_terms_sink(&mut self, sink: MatchedTermsSink) {
         self.matched_terms_sink = Some(sink);
+    }
+
+    /// A cancel flag: once set, the term walk stops at its next step (the
+    /// search then reports its cancellation).
+    pub fn set_cancel_flag(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        self.cancel = Some(flag);
     }
 
     /// Overrides the expansion cap (one cap across all segments; 0 = uncapped).
@@ -286,6 +295,7 @@ impl HebrewFuzzyQuery {
         crate::marks::WeightPlan {
             field: self.field,
             sink: self.matched_terms_sink.as_ref(),
+            cancel: self.cancel.clone(),
             cap: Some(self.max_expansions),
             segments,
             pinned: crate::marks::exact_forms(&self.mark_free_word()),

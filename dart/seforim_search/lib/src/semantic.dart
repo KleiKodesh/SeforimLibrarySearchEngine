@@ -862,14 +862,19 @@ extension SemanticIndex on SeforimIndex {
   /// Opens Otzaria's hybrid search session for [query] (the lexical text)
   /// and [vector] (its embedding by the query model; empty or no open set =
   /// the lexical side alone). Close it with [HybridSession.close].
-  HybridSession hybridSession(String query, Float32List vector, [HybridOptions options = const HybridOptions()]) {
+  /// [cancel] (or [cancelAddress], a token's native address from another
+  /// isolate) stops the open's lexical search ([SearchCancelledException]);
+  /// pass the same token to the session's pages.
+  HybridSession hybridSession(String query, Float32List vector,
+      [HybridOptions options = const HybridOptions(), SearchCancelToken? cancel, int? cancelAddress]) {
     final n = SeforimNative.instance;
     final h = using((al) {
       final (q, ql) = utf8Native(query, al);
       final v = al<Float>(vector.isEmpty ? 1 : vector.length);
       v.asTypedList(vector.length).setAll(0, vector);
       final (j, jl) = utf8Native(jsonEncode(options.toJson()), al);
-      return n.hybridOpen(handle, q, ql, v, vector.length, j, jl);
+      final token = cancel?.handle ?? (cancelAddress == null ? nullptr : Pointer<Void>.fromAddress(cancelAddress));
+      return n.hybridOpen(handle, q, ql, v, vector.length, j, jl, token);
     });
     if (h == nullptr) throw n.error();
     return HybridSession._(h);

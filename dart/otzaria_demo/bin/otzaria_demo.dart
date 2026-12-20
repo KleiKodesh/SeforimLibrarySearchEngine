@@ -10,7 +10,7 @@ import 'package:otzaria_demo/grouping.dart';
 import 'package:otzaria_demo/snippet_texts.dart';
 import 'package:otzaria_demo/semantic_commands.dart';
 import 'package:otzaria_demo/semantic_live.dart';
-import 'package:seforim_search/seforim_search.dart' hide splitQueryWords;
+import 'package:seforim_search/seforim_search.dart';
 
 const _usage = '''
 otzaria_demo build  [--db path] [--index dir] [--max-lines N] [--max-books N] [--keep-marks] [--no-positions]
@@ -307,7 +307,9 @@ String _noteTag(SeforimDb db, int lineId, int bookId) {
 
 const _open = '⟦', _close = '⟧';
 
-/// Snippet text with marks bracketed and HTML stripped. Each piece is
+/// Snippet text with marks bracketed and HTML stripped. The highlight is the
+/// engine's own marks (UTF-16 offsets returned with the snippet / locate), the
+/// KitveiHakodesh way; no display regex is built on screen. Each piece is
 /// stripped on its own, so a mark that ends inside a tag cannot swallow
 /// its bracket.
 String _render(String text, Snippet s) {

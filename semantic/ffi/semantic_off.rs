@@ -64,7 +64,7 @@ pub trait SemanticIndex {
         Ok(None)
     }
     fn semantic_search(&self, query: &[f32], options: &SemanticOptions, cancel: Option<&CancelToken>) -> Result<()>;
-    fn hybrid(&self, query: &str, vector: &[f32], options: HybridOptions) -> Result<HybridSession>;
+    fn hybrid_cancellable(&self, query: &str, vector: &[f32], options: HybridOptions, cancel: Option<&CancelToken>) -> Result<HybridSession>;
     fn semantic_nearest(&self, points: &[Vec<f32>], options: &NearestOptions, cancel: Option<&CancelToken>) -> Result<()>;
 }
 
@@ -78,7 +78,7 @@ impl SemanticIndex for LineIndex {
     fn semantic_search(&self, query: &[f32], _options: &SemanticOptions, _cancel: Option<&CancelToken>) -> Result<()> {
         Err(Error::Unsupported(format!("{OFF}: {} dims", query.len())))
     }
-    fn hybrid(&self, query: &str, vector: &[f32], _options: HybridOptions) -> Result<HybridSession> {
+    fn hybrid_cancellable(&self, query: &str, vector: &[f32], _options: HybridOptions, _cancel: Option<&CancelToken>) -> Result<HybridSession> {
         Err(Error::Unsupported(format!("{OFF}: hybrid search ({} bytes, {} dims)", query.len(), vector.len())))
     }
     fn semantic_nearest(&self, points: &[Vec<f32>], _options: &NearestOptions, _cancel: Option<&CancelToken>) -> Result<()> {

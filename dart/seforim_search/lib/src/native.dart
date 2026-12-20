@@ -21,7 +21,12 @@ enum SeforimErrorCode {
 
   /// The index on disk is of a format / schema this engine does not read
   /// (or has no schema spec): delete it and build it afresh.
-  needsRebuild;
+  needsRebuild,
+
+  /// The index was written by a newer engine (its version stamp is newer
+  /// than this engine reads): do NOT rebuild or delete it; update the app or
+  /// use another directory.
+  newerEngine;
 
   /// The code for the C ABI value (unknown values read as [other]).
   static SeforimErrorCode fromNative(int code) =>
@@ -42,6 +47,12 @@ class SeforimEngineException implements Exception {
 /// The fixed start of the engine's "index needs rebuild" message (for
 /// display; branch on [SeforimEngineException.code], see [isIndexNeedsRebuild]).
 const String indexNeedsRebuildPrefix = 'index needs rebuild: ';
+
+/// True when [error] is the engine's "index from a newer engine" error
+/// ([SeforimErrorCode.newerEngine]: the index's version stamp is newer than
+/// this engine reads; never rebuild over it).
+bool isIndexFromNewerEngine(Object error) =>
+    error is SeforimEngineException && error.code == SeforimErrorCode.newerEngine;
 
 /// True when [error] is the engine's "index needs rebuild" error
 /// ([SeforimErrorCode.needsRebuild]: an index of a format / schema this
@@ -68,7 +79,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (engine-ffi `SE_ABI_VERSION`;
 /// `tools/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 67;
+const int seforimAbiVersion = 71;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -348,8 +359,8 @@ final class SeforimNative {
             Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int, Pointer<Uint8>, int, Pointer<Void>)>(
             'se_semantic_search'),
         hybridOpen = lib.lookupFunction<
-            Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, Size, Pointer<Float>, Size, Pointer<Uint8>, Size),
-            Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Float>, int, Pointer<Uint8>, int)>(
+            Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, Size, Pointer<Float>, Size, Pointer<Uint8>, Size, Pointer<Void>),
+            Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Float>, int, Pointer<Uint8>, int, Pointer<Void>)>(
             'se_hybrid_open'),
         hybridPage = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Uint32, Uint32, Pointer<Void>),
             Pointer<Utf8> Function(Pointer<Void>, int, int, Pointer<Void>)>('se_hybrid_page'),
@@ -528,7 +539,8 @@ final class SeforimNative {
   final Pointer<Utf8> Function(Pointer<Void>) knnInfo;
   final Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int, Pointer<Uint8>, int) knnSearch;
   final Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int, Pointer<Uint8>, int, Pointer<Void>) semanticSearch;
-  final Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Float>, int, Pointer<Uint8>, int) hybridOpen;
+  final Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Float>, int, Pointer<Uint8>, int, Pointer<Void>)
+      hybridOpen;
   final Pointer<Utf8> Function(Pointer<Void>, int, int, Pointer<Void>) hybridPage;
   final Pointer<Utf8> Function(Pointer<Void>, int, Pointer<Void>) hybridWindow;
   final int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Uint8>, int, Pointer<Uint64>) hybridAddTexts;

@@ -1,13 +1,12 @@
 //! Otzaria's text and query helpers (otzaria_search_engine 7.2.0), ported verbatim so
-//! their results are byte-identical to the old engine's: query sanitizing / word split /
-//! word spans, display-highlight patterns with their prepared matcher, the literal
-//! in-book pattern, the smart display pattern and the user-regex display matcher.
+//! their results are byte-identical to the old engine's: query sanitizing,
+//! the user-regex plan and its in-book display matcher, and the book `textHash`. Otzaria's
+//! display highlight patterns are gone: hosts highlight from the engine's own marks.
 #![allow(dead_code, clippy::all)]
 
 mod api;
 pub use api::*;
 
-pub(crate) mod display_highlight;
 mod fingerprint;
 pub use fingerprint::{book_content_fingerprint, BookNoteRow};
 pub(crate) mod gap_phrase;

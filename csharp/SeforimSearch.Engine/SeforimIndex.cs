@@ -275,56 +275,99 @@ namespace SeforimSearch.Engine
                 lowPriority ? NativeMethods.SE_WRITER_LOW_PRIORITY : 0u)));
         }
 
-        /// <summary>Runs a search: every matching line in the search's order (catalog by default), plus the
-        /// snippet session for locating their snippets.</summary>
-        public SearchSession Search(SearchRequest request)
+        // The latest search's native token: a new search cancels it (user's rule:
+        // every search is cancellable, each new search cancels the previous one on
+        // the same index object), and CancelCurrentSearch cancels it on demand.
+        private readonly object _currentGate = new object();
+        private CancelTokenHandle? _current;
+
+        /// <summary>Cancels the current search (the latest one started on this index), e.g.
+        /// from a Cancel button. Returns at once; the search stops at its next check and its
+        /// session's later calls throw <see cref="OperationCanceledException"/>. No-op when
+        /// none. Every new search on this index does the same to the search before it; for
+        /// searches meant to run side by side, open the index once per search.</summary>
+        public void CancelCurrentSearch()
         {
-            byte[] json = request.ToWire();
-            fixed (byte* j = json)
-                return new SearchSession(Interop.Check(NativeMethods.se_search(_handle, j, (UIntPtr)json.Length)),
-                                         request.ContextWords);
+            lock (_currentGate) CancelNative(_current);
         }
 
-        /// <summary>Runs a search given as <see cref="SearchOptions"/> (the public API):
-        /// the query string is parsed by FtsLib's rules and each word becomes one walk
-        /// with its options.</summary>
-        public SearchSession Search(SearchOptions options)
+        private static void CancelNative(CancelTokenHandle? token)
         {
-            byte[] json = options.ToWire();
-            fixed (byte* j = json)
-                return new SearchSession(Interop.Check(NativeMethods.se_search(_handle, j, (UIntPtr)json.Length)),
-                                         options.ContextWords);
-        }
-
-        /// <summary>
-        /// <see cref="Search(SearchOptions)"/> with cancellation (Otzaria's cancel
-        /// token): cancelling <paramref name="ct"/> stops the search (checked before
-        /// the walks, per segment and every 4096 collected docs) and every later
-        /// <see cref="SearchSession.LocateBatch"/> / <see cref="SearchSession.CountBatch"/>
-        /// of the returned session (checked per chunk of work). A cancelled call
-        /// throws <see cref="OperationCanceledException"/>.
-        /// </summary>
-        public SearchSession Search(SearchOptions options, CancellationToken ct)
-        {
-            if (!ct.CanBeCanceled) return Search(options);
-            ct.ThrowIfCancellationRequested();
-            var token = NativeMethods.se_cancel_token_new();
-            var registration = ct.Register(s => NativeMethods.se_cancel_token_cancel(((CancelTokenHandle)s!).DangerousGetHandle()), token);
+            if (token == null) return;
+            bool added = false;
             try
             {
-                byte[] json = options.ToWire();
+                // the session may have freed its token already: never touch a freed handle
+                token.DangerousAddRef(ref added);
+                NativeMethods.se_cancel_token_cancel(token.DangerousGetHandle());
+            }
+            catch (ObjectDisposedException) { }
+            finally
+            {
+                if (added) token.DangerousRelease();
+            }
+        }
+
+        /// <summary>Starts a search under a new native token (linked to
+        /// <paramref name="ct"/>): cancels the previous search of this index first.</summary>
+        private SearchSession Start(byte[] json, int contextWords, CancellationToken ct, bool streaming)
+        {
+            ct.ThrowIfCancellationRequested();
+            var token = NativeMethods.se_cancel_token_new();
+            lock (_currentGate)
+            {
+                CancelNative(_current);
+                _current = token;
+            }
+            var registration = ct.CanBeCanceled
+                ? ct.Register(s => CancelNative((CancelTokenHandle)s!), token)
+                : default;
+            SearchSession? session = null;
+            try
+            {
                 fixed (byte* j = json)
-                    return new SearchSession(
-                        Interop.Check(NativeMethods.se_search_cancellable(_handle, j, (UIntPtr)json.Length, token)),
-                        options.ContextWords, token, registration);
+                    session = new SearchSession(
+                        Interop.Check(streaming
+                            ? NativeMethods.se_search_stream(_handle, j, (UIntPtr)json.Length, token)
+                            : NativeMethods.se_search_cancellable(_handle, j, (UIntPtr)json.Length, token)),
+                        contextWords, token, registration);
+                return streaming ? session.Streaming() : session;
             }
             catch
             {
-                registration.Dispose();
-                token.Dispose();
+                if (session != null) session.Dispose();
+                else
+                {
+                    registration.Dispose();
+                    token.Dispose();
+                }
                 throw;
             }
         }
+
+        /// <summary>Runs a search: every matching line in the search's order (catalog by default), plus the
+        /// snippet session for locating their snippets. Cancellable: it cancels the previous
+        /// search on this index and is cancelled by the next one or by
+        /// <see cref="CancelCurrentSearch"/>.</summary>
+        public SearchSession Search(SearchRequest request) =>
+            Start(request.ToWire(), request.ContextWords, default, false);
+
+        /// <summary>Runs a search given as <see cref="SearchOptions"/> (the public API):
+        /// the query string is parsed by FtsLib's rules and each word becomes one walk
+        /// with its options. Cancellable as <see cref="Search(SearchRequest)"/>.</summary>
+        public SearchSession Search(SearchOptions options) => Search(options, default);
+
+        /// <summary>
+        /// <see cref="Search(SearchOptions)"/> with cancellation (Otzaria's cancel
+        /// token): cancelling <paramref name="ct"/> (or the next search on this index, or
+        /// <see cref="CancelCurrentSearch"/>) stops the search (the walks themselves, per
+        /// segment and every 4096 collected docs) and every later
+        /// <see cref="SearchSession.LocateBatch"/> / <see cref="SearchSession.CountBatch"/>
+        /// of the returned session (checked per text of work). A cancelled call
+        /// throws <see cref="OperationCanceledException"/>.
+        /// </summary>
+        public SearchSession Search(SearchOptions options, CancellationToken ct) =>
+            Start(options.ToWire(), options.ContextWords, ct, false);
 
         /// <summary>
         /// <see cref="Search(SearchOptions, CancellationToken)"/> that returns as soon as
@@ -339,34 +382,8 @@ namespace SeforimSearch.Engine
         /// FtsLib's FTS5 stream); with cross-line matching, relevance or generation order the
         /// session is complete at once.
         /// </summary>
-        public SearchSession SearchStreaming(SearchOptions options, CancellationToken ct = default)
-        {
-            ct.ThrowIfCancellationRequested();
-            var token = NativeMethods.se_cancel_token_new();
-            var registration = ct.CanBeCanceled
-                ? ct.Register(s => NativeMethods.se_cancel_token_cancel(((CancelTokenHandle)s!).DangerousGetHandle()), token)
-                : default;
-            SearchSession? session = null;
-            try
-            {
-                byte[] json = options.ToWire();
-                fixed (byte* j = json)
-                    session = new SearchSession(
-                        Interop.Check(NativeMethods.se_search_stream(_handle, j, (UIntPtr)json.Length, token)),
-                        options.ContextWords, token, registration);
-                return session.Streaming();
-            }
-            catch
-            {
-                if (session != null) session.Dispose();
-                else
-                {
-                    registration.Dispose();
-                    token.Dispose();
-                }
-                throw;
-            }
-        }
+        public SearchSession SearchStreaming(SearchOptions options, CancellationToken ct = default) =>
+            Start(options.ToWire(), options.ContextWords, ct, true);
 
         public void Dispose()
         {

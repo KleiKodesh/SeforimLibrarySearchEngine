@@ -167,7 +167,19 @@ pub trait SemanticIndex {
     /// Otzaria's hybrid session over this index ([`crate::hybrid::hybrid_session`])
     /// with the open vector set as its semantic side (none: Otzaria's lexical
     /// fallback).
-    fn hybrid(&self, query: &str, vector: &[f32], options: HybridOptions) -> Result<HybridSession>;
+    fn hybrid(&self, query: &str, vector: &[f32], options: HybridOptions) -> Result<HybridSession> {
+        self.hybrid_cancellable(query, vector, options, None)
+    }
+    /// [`Self::hybrid`] with a cancel token: the open's lexical search (the
+    /// fuzzy side's walks) stops with [`Error::Cancelled`]. Pass the same
+    /// token to the session's pages.
+    fn hybrid_cancellable(
+        &self,
+        query: &str,
+        vector: &[f32],
+        options: HybridOptions,
+        cancel: Option<&CancelToken>,
+    ) -> Result<HybridSession>;
     /// Otzaria's `semantic_nearest` ([`crate::nearest`]): the lines nearest to `points`
     /// (vectors of the set's width, scaled to unit length here). No set: an error, as
     /// Otzaria's `NotConfigured`. `need_rows` set: give the rows, then ask again.
@@ -318,7 +330,13 @@ impl SemanticIndex for LineIndex {
         })
     }
 
-    fn hybrid(&self, query: &str, vector: &[f32], options: HybridOptions) -> Result<HybridSession> {
+    fn hybrid_cancellable(
+        &self,
+        query: &str,
+        vector: &[f32],
+        options: HybridOptions,
+        cancel: Option<&CancelToken>,
+    ) -> Result<HybridSession> {
         let side = match vector_set(self)? {
             Some((set, cache)) => {
                 let view = options.otzaria_compat.then(|| set_view(self, &set));
@@ -335,7 +353,7 @@ impl SemanticIndex for LineIndex {
             }
             None => None,
         };
-        crate::hybrid::hybrid_session(self, query, vector, options, side)
+        crate::hybrid::hybrid_session(self, query, vector, options, side, cancel)
     }
 
     fn semantic_nearest(
@@ -2140,6 +2158,32 @@ mod tests {
     /// the smart fuzzy query's hits and scores (the engine's relevance order
     /// for `word~N`), a quoted phrase literal; a whole-query quotation is
     /// exact.
+    /// Every hybrid step is cancellable: the open (its fuzzy lexical search,
+    /// the walks) and each page; a cancelled step is `Cancelled`, never a
+    /// partial result.
+    #[test]
+    fn hybrid_open_and_pages_are_cancellable() {
+        let (_t, index) = build(true);
+        let fuzzy = HybridOptions {
+            lexical_mode: LexicalMode::Fuzzy,
+            fuzzy_max_distance: 1,
+            ..lexonly()
+        };
+        let cancelled = CancelToken::new();
+        cancelled.cancel();
+        assert!(matches!(
+            index.hybrid_cancellable("alpah", &[], fuzzy.clone(), Some(&cancelled)),
+            Err(Error::Cancelled)
+        ));
+        // open under a live token, cancelled before the page: the page stops
+        let token = CancelToken::new();
+        let mut s = index.hybrid_cancellable("alpah", &[], fuzzy, Some(&token)).unwrap();
+        token.cancel();
+        assert!(matches!(s.page(0, 10, Some(&token)), Err(Error::Cancelled)));
+        let mut s = index.hybrid_cancellable("alpha", &axis(3), HybridOptions::default(), None).unwrap();
+        assert!(matches!(s.page(0, 10, Some(&cancelled)), Err(Error::Cancelled)));
+    }
+
     #[test]
     fn hybrid_fuzzy_lexical_side() {
         let (_t, index) = build(true);

@@ -223,7 +223,22 @@ its documents again. The packages do it: Dart `SeforimIndex.openUserOrRebuild`
 maps it to `outdated` (reason `format`), any other open error to `unreadable`), C#
 `UserSpaceIndex.OpenOrRebuild(dir, options, out rebuilt)`
 (`SeforimEngineException.Code` = `SeforimErrorCode.NeedsRebuild`, `.NeedsRebuild`).
-A rebuilt index has no documents, so a stamp-based sync re-puts every file. Both
+A rebuilt index has no documents, so a stamp-based sync re-puts every file.
+
+Version stamp (NE-051, `seforim-engine/src/stamp.rs`): every index the engine
+creates (line, user and documents indexes) gets `index_stamp.json` beside
+`schema_spec.json` (written temp + rename): format (`tantivy22`, generation 22),
+tokenizer version, normalizer (folding / marks) version and the engine's crate
+version (information only). On open, same format / tokenizer / normalizer opens;
+an older or other value is needs rebuild (4); a value above this engine's is
+`Error::NewerEngine`, `se_last_error_code() == 5` (ABI 68): the packages never
+rebuild or delete such an index (Dart `SeforimErrorCode.newerEngine`,
+`isIndexFromNewerEngine`, `SeforimIndexBuilder.status` = `unreadable` with reason
+`newer_engine`; C# `SeforimErrorCode.NewerEngine`, `.IsFromNewerEngine`). An index
+without a stamp (written before it existed) opens as current when its schema spec
+is there (the spec came with `tantivy22`), so no forced rebuild; the first version
+bump makes such an index older. `tools/release/check_sync.py` checks the stamp's
+`INDEX_FORMAT` equals the hosts' format constants. Both
 packages also rebuild a user index whose stored `schema_spec.json` field names do
 not start with the fields the host's `IndexOptions` declares (a line column added
 since: it would open, but `attach_peers` refuses it beside a current index).

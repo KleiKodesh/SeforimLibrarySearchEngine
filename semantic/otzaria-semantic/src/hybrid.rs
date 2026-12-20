@@ -606,7 +606,11 @@ pub fn hybrid_session(
     vector: &[f32],
     options: HybridOptions,
     semantic: Option<Box<dyn SemanticSide>>,
+    cancel: Option<&CancelToken>,
 ) -> Result<HybridSession> {
+    if cancel.is_some_and(|c| c.is_cancelled()) {
+        return Err(Error::Cancelled);
+    }
     options.ranking.validate().map_err(Error::Unsupported)?;
     let ranks: std::collections::HashMap<u64, u64> = match options.order {
         HybridOrder::Relevance => Default::default(),
@@ -647,7 +651,7 @@ pub fn hybrid_session(
         options.lexical_mode
     };
     let fuzzy = match lexical_mode {
-        LexicalMode::Fuzzy => Some(fuzzy_lexical(index, query, &options)?),
+        LexicalMode::Fuzzy => Some(fuzzy_lexical(index, query, &options, cancel)?),
         LexicalMode::Exact => None,
     };
     let features = fusion::analyze_query(&fusion::normalize_query(&canonical_query(query)));
@@ -695,7 +699,12 @@ pub fn hybrid_session(
 /// `build_smart_fuzzy_alternatives`), each quoted phrase also literal and
 /// adjacent, the book filter, match_nikud / match_teamim; relevance
 /// order (Otzaria's fuzzy-mode score).
-fn fuzzy_lexical(index: &LineIndex, query: &str, options: &HybridOptions) -> Result<FuzzyLexical> {
+fn fuzzy_lexical(
+    index: &LineIndex,
+    query: &str,
+    options: &HybridOptions,
+    cancel: Option<&CancelToken>,
+) -> Result<FuzzyLexical> {
     let d = options.fuzzy_max_distance;
     if d > 2 {
         return Err(Error::Unsupported(format!(
@@ -743,7 +752,7 @@ fn fuzzy_lexical(index: &LineIndex, query: &str, options: &HybridOptions) -> Res
     // is decided from the line texts (rank_fuzzy asks for them)
     let mut request = search.to_request(index.options().keep_marks)?;
     request.fuzzy_phrase_from_texts = true;
-    let result = index.search(&request)?;
+    let result = index.search_cancellable(&request, cancel.cloned())?;
     if result.scores().is_none() && !result.hits.is_empty() {
         return Err(Error::Unsupported(
             "the fuzzy lexical side of this query is ranked from positions: this index has none"

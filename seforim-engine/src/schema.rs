@@ -225,18 +225,22 @@ impl SchemaSpec {
         Ok((b.build(), IndexSettings { sort_by_field, ..Default::default() }))
     }
 
-    /// Writes the spec beside the index.
+    /// Writes the spec beside the index, with the engine's version stamp
+    /// ([`crate::stamp`]).
     pub fn save(&self, dir: &Path) -> Result<()> {
         fs::write(dir.join(SCHEMA_FILE), self.to_json())?;
-        Ok(())
+        crate::stamp::write(dir)
     }
 
     /// Reads the spec stored beside the index; `None` when the index has none.
+    /// The version stamp is checked first ([`crate::stamp::check`]: an older
+    /// index is `NeedsRebuild`, a newer engine's is `NewerEngine`).
     pub fn load(dir: &Path) -> Result<Option<SchemaSpec>> {
         let path = dir.join(SCHEMA_FILE);
         if !path.exists() {
             return Ok(None);
         }
+        crate::stamp::check(dir)?;
         SchemaSpec::from_json(&fs::read_to_string(path)?).map(Some)
     }
 }

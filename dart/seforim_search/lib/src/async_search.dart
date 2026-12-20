@@ -50,6 +50,15 @@ final class HitBatch {
 /// Cancellation goes through [SearchCancelToken]: the token's native flag is
 /// set from the calling isolate, so a running search stops at its next
 /// check even while the worker is busy.
+///
+/// Every search is cancellable, and a new search CANCELS THE PREVIOUS ONE
+/// on this worker (user's rule): [search], [searchRequest],
+/// [searchStreaming], [searchStream], [semanticSearch], [semanticNearest]
+/// and [hybridSession] each cancel the token of the search started before
+/// them (its session's later calls then throw [SearchCancelledException])
+/// and run under their own (the caller's [SearchCancelToken], or a new one).
+/// [cancel] stops the current search on demand (e.g. a Cancel button). For
+/// searches meant to run side by side, use one worker per search.
 final class SearchWorker {
   SearchWorker._(this._isolate, this._send, this._receive);
 
@@ -59,6 +68,24 @@ final class SearchWorker {
   final _pending = <int, Completer<Object?>>{};
   var _nextId = 1;
   var _closed = false;
+
+  /// The token of the latest search started on this worker.
+  SearchCancelToken? _current;
+
+  /// Starts a new search: cancels the previous one (unless it shares the
+  /// token) and returns the new search's token.
+  SearchCancelToken _supersede(SearchCancelToken? cancel) {
+    final token = cancel ?? SearchCancelToken();
+    final previous = _current;
+    if (previous != null && !identical(previous, token)) previous.cancel();
+    _current = token;
+    return token;
+  }
+
+  /// Cancels the current search (the latest one started on this worker),
+  /// e.g. from a Cancel button. Returns at once; the search stops at its
+  /// next check and throws [SearchCancelledException]. No-op when none.
+  void cancel() => _current?.cancel();
 
   /// Starts a worker isolate that opens the index at [directory].
   /// [nativePath] is the native library to load there (the
@@ -135,9 +162,9 @@ final class SearchWorker {
   Future<SemanticResult> semanticSearch(Float32List query,
       [SemanticOptions options = const SemanticOptions(), SearchCancelToken? cancel, SemanticRows? rows]) async {
     // a Finalizable local: the token outlives every step of this call
-    final SearchCancelToken? c = cancel;
+    final SearchCancelToken c = _supersede(cancel);
     while (true) {
-      final r = await _call<SemanticResult>('semanticSearch', null, (query, options), c?.address);
+      final r = await _call<SemanticResult>('semanticSearch', null, (query, options), c.address);
       if (r.needRows.isEmpty) return r;
       if (rows == null) throw StateError('the semantic search needs host rows: pass rows');
       await addSemanticRows(await rows(r.needRows));
@@ -152,7 +179,7 @@ final class SearchWorker {
       [SemanticNearestOptions options = const SemanticNearestOptions(),
       SearchCancelToken? cancel,
       SemanticRows? rows]) async {
-    final SearchCancelToken? c = cancel;
+    final SearchCancelToken c = _supersede(cancel);
     for (final (i, p) in points.indexed) {
       if ((p.text == null) == (p.vector == null)) {
         throw ArgumentError('point $i: a point is a text or a vector, exactly one of them');
@@ -173,7 +200,7 @@ final class SearchWorker {
     }
     final ready = [for (final v in vectors) v!];
     while (true) {
-      final j = jsonDecode(await _call<String>('semanticNearest', ready, options, c?.address)) as Map<String, dynamic>;
+      final j = jsonDecode(await _call<String>('semanticNearest', ready, options, c.address)) as Map<String, dynamic>;
       final need = (j['need_rows'] as List?) ?? const [];
       if (need.isEmpty) return semanticNearestResponseFromJson(j);
       if (rows == null) throw StateError('the nearest search needs host rows: pass rows');
@@ -225,10 +252,19 @@ final class SearchWorker {
   /// without positions scores a query of several words from the line texts).
   /// [rows]: the default host-row provider (the semantic resolver's window
   /// checks, `need_rows`).
+  ///
+  /// [cancel] (default: a new token) stops the open's lexical search and is
+  /// the default token of the session's [AsyncHybridSession.page] /
+  /// [AsyncHybridSession.window]; the next search on this worker cancels it.
   Future<AsyncHybridSession> hybridSession(String query,
-      {Float32List? vector, HybridOptions options = const HybridOptions(), HybridTexts? texts, SemanticRows? rows}) async {
-    final id = await _call<int>('hybridOpen', query, vector, options);
-    return AsyncHybridSession._(this, id, texts, rows);
+      {Float32List? vector,
+      HybridOptions options = const HybridOptions(),
+      HybridTexts? texts,
+      SemanticRows? rows,
+      SearchCancelToken? cancel}) async {
+    final token = _supersede(cancel);
+    final id = await _call<int>('hybridOpen', query, vector, (options, token.address));
+    return AsyncHybridSession._(this, id, texts, rows, token);
   }
 
   /// Loads Otzaria's query model on the worker ([MeivinEmbedder.open] on
@@ -356,7 +392,8 @@ final class SearchWorker {
       _open(request.toJson(), request.contextWords, cancel);
 
   Future<AsyncSearchSession> _open(Map<String, Object?> json, int contextWords, SearchCancelToken? cancel) async {
-    final (id, hitCount) = await _call<(int, int)>('search', jsonEncode(json), contextWords, cancel?.address);
+    cancel = _supersede(cancel);
+    final (id, hitCount) = await _call<(int, int)>('search', jsonEncode(json), contextWords, cancel.address);
     return AsyncSearchSession._(this, id, hitCount, contextWords, cancel);
   }
 
@@ -364,8 +401,9 @@ final class SearchWorker {
   /// first hits are decided (issue #21); take the rest in with
   /// [AsyncSearchSession.pull].
   Future<AsyncSearchSession> searchStreaming(SearchOptions options, {SearchCancelToken? cancel}) async {
+    cancel = _supersede(cancel);
     final (id, hitCount, complete) = await _call<(int, int, bool)>(
-        'searchStreaming', jsonEncode(options.toJson()), options.contextWords, cancel?.address);
+        'searchStreaming', jsonEncode(options.toJson()), options.contextWords, cancel.address);
     return AsyncSearchSession._(this, id, hitCount, options.contextWords, cancel).._complete = complete;
   }
 
@@ -379,7 +417,7 @@ final class SearchWorker {
   Stream<HitBatch> searchStream(SearchOptions options, {SearchCancelToken? cancel, int pageSize = 4096}) {
     if (pageSize <= 0) throw RangeError.range(pageSize, 1, null, 'pageSize');
     final requestId = _nextId++;
-    final token = cancel ?? SearchCancelToken();
+    final token = _supersede(cancel);
     AsyncSearchSession? session;
     var stopped = false;
     Completer<void>? resumed;
@@ -571,15 +609,18 @@ typedef HybridTexts = FutureOr<Map<int, Uint8List>> Function(List<int> lineIds);
 /// step. So the texts come from the calling isolate's own database, and the
 /// worker never waits on the host.
 final class AsyncHybridSession {
-  AsyncHybridSession._(this._worker, this._id, this._texts, this._rows);
+  AsyncHybridSession._(this._worker, this._id, this._texts, this._rows, this._cancel);
 
   final SearchWorker _worker;
   final int _id;
   final HybridTexts? _texts;
   final SemanticRows? _rows;
+  // The session's token (default of every step; keeps it alive as long as
+  // the session): the worker's next search cancels it.
+  final SearchCancelToken _cancel;
   var _closed = false;
 
-  /// [HybridSession.page]; [cancel] stops the running step
+  /// [HybridSession.page]; [cancel] (default: the session's token) stops the running step
   /// ([SearchCancelledException]).
   Future<HybridPage> page(int offset, int limit, {HybridTexts? texts, SemanticRows? rows, SearchCancelToken? cancel}) async =>
       hybridPageFromJson(await _step('page', offset, limit, texts, rows, cancel));
@@ -603,9 +644,9 @@ final class AsyncHybridSession {
   Future<Map<String, dynamic>> _step(
       String kind, int a, int b, HybridTexts? texts, SemanticRows? rows, SearchCancelToken? cancel) async {
     // a Finalizable local: the token outlives every step of this call
-    final SearchCancelToken? c = cancel;
+    final SearchCancelToken c = cancel ?? _cancel;
     while (true) {
-      final j = jsonDecode(await _call<String>('step', (kind, a, b), c?.address ?? 0)) as Map<String, dynamic>;
+      final j = jsonDecode(await _call<String>('step', (kind, a, b), c.address)) as Map<String, dynamic>;
       final needRows = j['need_rows'] as List?;
       if (needRows != null) {
         final provider = rows ?? _rows ?? (throw StateError('the hybrid session needs host rows: pass rows'));
@@ -832,7 +873,7 @@ void _workerMain((SendPort, String, String?) args) {
         case 'vectorInfo':
           value = index.vectorInfo();
         case 'hybridOpen':
-          final options = c as HybridOptions;
+          final (options, cancelAddress) = c as (HybridOptions, int?);
           var vector = b as Float32List?;
           final emb = embedder;
           if (vector == null && emb != null && options.retrieval != HybridRetrieval.lexicalOnly) {
@@ -842,7 +883,7 @@ void _workerMain((SendPort, String, String?) args) {
               vector = null; // no text to embed: the lexical side alone
             }
           }
-          final h = index.hybridSession(a as String, vector ?? Float32List(0), options);
+          final h = index.hybridSession(a as String, vector ?? Float32List(0), options, null, cancelAddress);
           final hid = nextSession++;
           hybrids[hid] = h;
           value = hid;

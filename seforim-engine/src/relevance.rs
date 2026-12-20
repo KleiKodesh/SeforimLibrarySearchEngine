@@ -810,6 +810,10 @@ pub(crate) fn scores(
             Some(w) => Some(w.scorer(segment, 1.0)?),
             None => None,
         };
+        // the walks ran while building the scorers above
+        if cancel.is_some_and(|t| t.is_cancelled()) {
+            return Err(Error::Cancelled);
+        }
         let mut phrase_parts: Vec<Vec<Part>> = Vec::with_capacity(plan.phrases.len());
         for ((_, terms), weight) in plan.phrases.iter().zip(&phrase_weights) {
             phrase_parts.push(match weight {

@@ -123,6 +123,22 @@ void main() {
     expect(again.single.hits.length, lines);
   });
 
+  test('a new search cancels the previous one; cancel() stops the current one', () async {
+    final first = await worker.search(SearchOptions(terms: ftsTerms(word)));
+    expect((await first.locateBatch(['$word x0']))[0], isNotNull);
+    // the next search on the same worker cancels the first
+    final second = await worker.search(SearchOptions(terms: ftsTerms(word)));
+    await expectLater(first.locateBatch(['$word x0']), throwsA(isA<SearchCancelledException>()));
+    expect((await second.locateBatch(['$word x0']))[0], isNotNull);
+    // on demand (a Cancel button)
+    worker.cancel();
+    await expectLater(second.locateBatch(['$word x0']), throwsA(isA<SearchCancelledException>()));
+    await first.close();
+    await second.close();
+    // the worker goes on with the next search
+    expect((await worker.searchStream(SearchOptions(terms: ftsTerms(word))).toList()).single.hits.length, lines);
+  });
+
   test('errors propagate as typed exceptions', () async {
     await expectLater(
         worker.search(SearchOptions(terms: ftsTerms(word), afterPosition: 3, resumeStamp: 'not-this-index')),

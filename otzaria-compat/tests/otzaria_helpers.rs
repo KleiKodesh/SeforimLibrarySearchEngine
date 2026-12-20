@@ -1,14 +1,12 @@
 //! Golden tests: the Otzaria helpers (`otzaria_compat::text`) against the output of
 //! otzaria_search_engine 7.2.0 on the same inputs. `fixtures/otzaria_helpers/golden.json`
-//! was written by calling the old engine's Dart API (`sanitizeQuery`, `splitQueryWords`,
-//! `queryWordSpans`, `generateLiteralHighlightPattern`, `generateSmartHighlightPattern`,
-//! `generateHighlightPattern` + its matcher, `parseUserRegex`, `prepareUserRegexMatcher`)
+//! was written by calling the old engine's Dart API (`sanitizeQuery`, `parseUserRegex`,
+//! `prepareUserRegexMatcher`; its highlight-pattern entries are no longer read: hosts
+//! highlight from the engine's marks)
 //! with `inputs.json` (the Hebrew is written there as `\u` escapes).
 
-use std::collections::HashMap;
-
 use hebrew_fts::user_regex::{self, UserRegexKind};
-use otzaria_compat::text::{self as otzaria, HighlightMatch, HighlightPattern};
+use otzaria_compat::text::{self as otzaria, HighlightMatch};
 use serde_json::{json, Value};
 
 fn load(name: &str) -> Value {
@@ -36,20 +34,6 @@ fn matches(ms: Vec<HighlightMatch>) -> Value {
     )
 }
 
-fn pattern(p: Option<HighlightPattern>, texts: &[String]) -> Value {
-    let Some(p) = p else { return Value::Null };
-    let m = &p.matcher;
-    json!({
-        "combined": p.combined_pattern,
-        "words": p.word_patterns,
-        "eligible": p.word_boundary_eligible,
-        "crossLine": m.allows_cross_line(),
-        "find": texts.iter().map(|t| matches(m.find_matches(t, &p.word_boundary_eligible))).collect::<Vec<_>>(),
-        "findNoBounds": texts.iter().map(|t| matches(m.find_matches(t, &[]))).collect::<Vec<_>>(),
-        "findWords": texts.iter().map(|t| matches(m.find_word_matches(t, &p.word_boundary_eligible))).collect::<Vec<_>>(),
-    })
-}
-
 fn strings(v: &Value) -> Vec<String> {
     v.as_array()
         .unwrap()
@@ -69,7 +53,6 @@ fn check(what: &str, index: usize, ours: &Value, golden: &Value, failures: &mut 
 fn query_helpers_equal_the_old_engine() {
     let input = load("inputs.json");
     let golden = load("golden.json");
-    let texts = strings(&input["texts"]);
     let mut failures = Vec::new();
     for (i, q) in strings(&input["queries"]).iter().enumerate() {
         let g = &golden["queries"][i];
@@ -78,95 +61,6 @@ fn query_helpers_equal_the_old_engine() {
             i,
             &json!(otzaria::sanitize_query(q)),
             &g["sanitize"],
-            &mut failures,
-        );
-        check(
-            "split",
-            i,
-            &json!(otzaria::split_query_words(q)),
-            &g["split"],
-            &mut failures,
-        );
-        let spans: Vec<Value> = otzaria::query_word_spans(q)
-            .into_iter()
-            .map(|(w, s, e)| json!([w, s, e]))
-            .collect();
-        check("spans", i, &json!(spans), &g["spans"], &mut failures);
-        check(
-            "literal",
-            i,
-            &json!(otzaria::literal_highlight_pattern(q)),
-            &g["literal"],
-            &mut failures,
-        );
-        check(
-            "smartExact",
-            i,
-            &pattern(otzaria::smart_highlight_pattern(q, true), &texts),
-            &g["smartExact"],
-            &mut failures,
-        );
-        check(
-            "smartFuzzy",
-            i,
-            &pattern(otzaria::smart_highlight_pattern(q, false), &texts),
-            &g["smartFuzzy"],
-            &mut failures,
-        );
-    }
-    assert!(
-        failures.is_empty(),
-        "differ from the old engine: {failures:?}"
-    );
-}
-
-#[test]
-fn highlight_patterns_equal_the_old_engine() {
-    let input = load("inputs.json");
-    let golden = load("golden.json");
-    let texts = strings(&input["texts"]);
-    let mut failures = Vec::new();
-    for (i, c) in input["highlight"].as_array().unwrap().iter().enumerate() {
-        let spacing: HashMap<String, String> = c["customSpacing"]
-            .as_object()
-            .unwrap()
-            .iter()
-            .map(|(k, v)| (k.clone(), v.as_str().unwrap().into()))
-            .collect();
-        let alternatives: HashMap<u32, Vec<String>> = c["alternativeWords"]
-            .as_object()
-            .unwrap()
-            .iter()
-            .map(|(k, v)| (k.parse().unwrap(), strings(v)))
-            .collect();
-        let options: HashMap<String, HashMap<String, bool>> = c["searchOptions"]
-            .as_object()
-            .unwrap()
-            .iter()
-            .map(|(k, v)| {
-                (
-                    k.clone(),
-                    v.as_object()
-                        .unwrap()
-                        .iter()
-                        .map(|(o, b)| (o.clone(), b.as_bool().unwrap()))
-                        .collect(),
-                )
-            })
-            .collect();
-        let p = otzaria::highlight_pattern(
-            c["query"].as_str().unwrap(),
-            c["distance"].as_u64().unwrap() as u32,
-            &spacing,
-            &alternatives,
-            &options,
-            c["anyOrder"].as_bool().unwrap(),
-        );
-        check(
-            "highlight",
-            i,
-            &pattern(p, &texts),
-            &golden["highlight"][i],
             &mut failures,
         );
     }

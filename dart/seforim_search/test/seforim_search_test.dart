@@ -362,6 +362,7 @@ void main() {
     final stamp = first.info().orderStamp;
     first.close();
     expect(stamp.length, 16);
+    expect(index.orderStamp, stamp); // the getter = the stamp a search reports
     expect(ids(SearchOptions(terms: ftsTerms(q), grammarPrefixes: true, afterPosition: 0, resumeStamp: stamp)), [7]);
     expect(() => index.search(SearchOptions(terms: ftsTerms(q), grammarPrefixes: true, afterPosition: 0, resumeStamp: 'stale')),
         throwsA(isA<StaleResumeException>()));

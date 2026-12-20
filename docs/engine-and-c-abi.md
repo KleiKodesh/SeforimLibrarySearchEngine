@@ -124,7 +124,10 @@
   `se_writer_delete`, `se_writer_delete_book`, `se_writer_commit` /
   `_rollback` / `_merge_and_close`, `se_index_build_fm_sidecar` /
   `se_index_has_fm_sidecar`, `se_index_num_lines` (a cheap count, no JSON; C#
-  `SeforimIndex.NumLines`, Dart `numLines`), `se_index_reload`. One shared
+  `SeforimIndex.NumLines`, Dart `numLines`), `se_index_order_stamp` (the
+  order stamp a default search reports; changes when the catalog order
+  changes, so apps can invalidate their own caches; Dart `orderStamp`, no C#),
+  `se_index_reload`. One shared
   reader per open index (issue #22): every search, count and sidecar check
   takes its searcher from it; the index's own writers reload it after every
   commit, rollback and merge (no file watcher), and a running search keeps

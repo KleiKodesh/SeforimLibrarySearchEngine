@@ -206,6 +206,7 @@ stops the current one on demand.
 | Documents index (`se_docs_*`) | Generic index over any host schema (term / prefix / wildcard / regex / boolean queries). |
 | Semantic (`se_vectors_*`, `se_semantic_search`, `se_hybrid_*`, `se_knn_*`) | Otzaria vector-set search, hybrid fusion, Lucene kNN. |
 | `ReleaseMemory`, `Reload` | Free rebuildable caches; see the last commit. |
+| `orderStamp` (Dart), `se_index_order_stamp` | The index's order stamp (= a search's `order_stamp`); changes when the catalog order changes, for apps' own cache invalidation. |
 
 Key search options (each per word unless global; full list in
 [docs/engine-and-c-abi.md](docs/engine-and-c-abi.md)):

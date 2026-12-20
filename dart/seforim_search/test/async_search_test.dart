@@ -170,10 +170,13 @@ void main() {
       final cancel = SearchCancelToken()..cancel();
       final w2 = await ww.openWriter(heapBytes: 30000000, threads: 1);
       await expectLater(w2.resortAndClose([2, 1], cancel: cancel), throwsA(isA<SearchCancelledException>()));
+      final stampBefore = await ww.orderStamp();
+      expect(stampBefore.length, 16);
       final progress = ResortProgressCell();
       final w3 = await ww.openWriter(heapBytes: 30000000, threads: 1);
       expect(await w3.resortAndClose([2, 1], progress: progress), 20);
       expect(progress.read().stage, ResortStage.done);
+      expect(await ww.orderStamp(), isNot(stampBefore)); // a re-sort changes the order stamp
       final hits = (await ww.searchStream(SearchOptions(terms: ftsTerms(word))).toList()).single.hits;
       expect(hits.first.lineId % 3, 2); // book 2 first now
       expect(await ww.buildFmSidecar(), isA<bool>());

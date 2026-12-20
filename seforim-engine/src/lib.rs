@@ -1425,6 +1425,7 @@ mod tests {
         let stamp = first.info().order_stamp;
         assert_eq!(stamp.len(), 16);
         assert_eq!(stamp, index.order_stamp().unwrap());
+        assert_eq!(stamp, index.search_order_stamp().unwrap());
         let page2 = index.search(&req(Some(4), Some(stamp.clone()))).unwrap();
         assert_eq!(page2.hits.len(), 5);
         assert_eq!(page2.info().order_stamp, stamp);

@@ -368,6 +368,9 @@ final class SearchWorker {
   /// [SeforimIndex.numLines] on the worker.
   Future<int> numLines() => _call('index', 'numLines');
 
+  /// [SeforimIndex.orderStamp] on the worker.
+  Future<String> orderStamp() => _call('index', 'orderStamp');
+
   /// [SeforimIndex.info] on the worker (positions, keep marks, payload).
   Future<IndexInfo> info() => _call('index', 'info');
 
@@ -1032,6 +1035,8 @@ void _workerMain((SendPort, String, String?) args) {
               index.releaseMemory();
             case 'numLines':
               value = index.numLines;
+            case 'orderStamp':
+              value = index.orderStamp;
             case 'info':
               value = index.info();
             case 'documents':

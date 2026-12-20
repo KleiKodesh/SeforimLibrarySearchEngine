@@ -3192,6 +3192,16 @@ impl LineIndex {
         Ok(tantivy::Searcher::union(&all)?)
     }
 
+    /// The order stamp a default search ([`Sources::All`]) of this index
+    /// reports: [`order_stamp`](Self::order_stamp) joined with every attached
+    /// peer's. It changes whenever the catalog order a search sees changes
+    /// (a commit, a re-sort, a peer attached or detached); apps can keep it
+    /// beside their own caches (scroll positions, pages) and drop them when
+    /// it differs.
+    pub fn search_order_stamp(&self) -> Result<String> {
+        self.order_stamp_for(&self.peers())
+    }
+
     /// [`Self::order_stamp`] of this index and `peers`.
     fn order_stamp_for(&self, peers: &[Arc<LineIndex>]) -> Result<String> {
         let mut stamp = self.order_stamp()?;

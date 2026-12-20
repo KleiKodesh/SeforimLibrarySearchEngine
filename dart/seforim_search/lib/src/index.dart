@@ -350,6 +350,12 @@ final class SeforimIndex implements Finalizable {
     return n;
   }
 
+  /// The index's order stamp: the value a search reports as
+  /// [SearchInfo.orderStamp]. It changes when the index's catalog order
+  /// changes (a commit, a re-sort, user indexes attached); apps can keep it
+  /// beside their own caches and drop them when it differs.
+  String get orderStamp => _n.takeString(_n.indexOrderStamp(handle));
+
   /// Reloads the index's shared reader to the last commit on disk. Needed
   /// only when ANOTHER process (or another [SeforimIndex] on the same
   /// directory) wrote the index; this index's own writers reload it

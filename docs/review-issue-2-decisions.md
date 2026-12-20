@@ -23,7 +23,8 @@ decided with the project owner item by item. Kept here so the issue can be answe
 | NE-026 SearchPool / parallel searches | Not needed | One search at a time; a new search cancels the previous one. |
 | NE-027 grouping without fetching all hits | Skipped | Grouping hits (same section / identical text) is the app's display job, and collapsing hits into groups is not what users want anyway. The library_test:154 part was fixed (2320608). |
 | NE-028 startup memory + lexicon load | Done (load); memory n/a | Engine memory is ~65 MB. Lexicons now parse on first use: startup 690-1,080 -> ~3.5 ms (first acronym search ~340 ms, first translation search ~150 ms). The Dart process itself is ~270 MB before any lexicon (VM + native lib), outside the lexicon code. |
+| NE-029 memory cap per search session | Skipped | A new search cancels the previous one, so only one session is alive: nothing piles up. |
 | NE-066 Dart tests in CI | Done (2320608) | Dart test + analyze for all three packages; non-blocking clippy. |
 | C# PRAGMA under a non-English locale | Fixed (6e719bc) | Numbers formatted with the invariant culture. |
 
-Open items continue from NE-029 in the issue's order.
+Open items continue from NE-030 in the issue's order.

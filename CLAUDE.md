@@ -45,6 +45,8 @@ in one or two lines. Remove entries that turn out to be wrong.
   crossing spaces, `^` / `$` / `\b`) gives the engine only CANDIDATES (lines holding its required fixed
   words, from the index); the full regex on the text runs in the HOST only, as its fallback check. The
   engine never takes line / book text to run a regex on it.
+  **Library-wide line regex is NOT built and not wanted** (user, 2026-12-20: Otzaria doesn't need it);
+  a library search with a line regex stays rejected.
 
 - **`USAGE-CAPABILITIES-API.md` IS THE GOVERNING DESIGN** (user, 2026-12-07: "usage, capability
   and api are paramount"). Rust = capabilities, bindings = API only, apps = usage. The engine

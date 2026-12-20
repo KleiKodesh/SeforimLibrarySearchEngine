@@ -51,25 +51,51 @@ struct Batch {
     notes: String,
 }
 
-fn batches(replay: &Value) -> Vec<Batch> {
-    replay["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|b| {
-            let (mut content, mut offsets) = (Vec::new(), vec![0u64]);
-            for r in b["raw"].as_array().unwrap() {
-                content.extend(unhex(r.as_str().unwrap()));
-                offsets.push(content.len() as u64);
-            }
-            Batch {
-                ids: b["ids"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap()).collect(),
-                content,
-                offsets,
-                notes: b["notes"].to_string(),
-            }
-        })
-        .collect()
+/// One recorded host row: its raw content and its own notes (without `row`).
+struct Row {
+    raw: Vec<u8>,
+    notes: Vec<Value>,
+}
+
+/// The replay's rows by line id (the Dart leg records each row once).
+fn rows_by_id(replay: &Value) -> std::collections::HashMap<u64, Row> {
+    let mut out = std::collections::HashMap::new();
+    for b in replay["rows"].as_array().unwrap() {
+        let ids: Vec<u64> = b["ids"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap()).collect();
+        let mut rows: Vec<Row> = b["raw"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| Row { raw: unhex(r.as_str().unwrap()), notes: Vec::new() })
+            .collect();
+        for n in b["notes"].as_array().unwrap() {
+            let mut n = n.clone();
+            let i = n.as_object_mut().unwrap().remove("row").unwrap().as_u64().unwrap() as usize;
+            rows[i].notes.push(n);
+        }
+        out.extend(ids.into_iter().zip(rows));
+    }
+    out
+}
+
+/// The batch of exactly the rows a `need_rows` answer names, as the Dart host answers it (the
+/// engine keeps a bounded set of host rows: giving more than asked would let them go); a row the
+/// replay lacks fails the test.
+fn needed(rows: &std::collections::HashMap<u64, Row>, need: &Value) -> Batch {
+    let (mut ids, mut content, mut offsets, mut notes) = (Vec::new(), Vec::new(), vec![0u64], Vec::new());
+    for x in need.as_array().unwrap() {
+        let id = x.as_u64().unwrap();
+        let r = rows.get(&id).unwrap_or_else(|| panic!("the engine asked for row {id}, which the Dart leg was never asked for"));
+        for n in &r.notes {
+            let mut n = n.clone();
+            n.as_object_mut().unwrap().insert("row".into(), Value::from(ids.len()));
+            notes.push(n);
+        }
+        ids.push(id);
+        content.extend_from_slice(&r.raw);
+        offsets.push(content.len() as u64);
+    }
+    Batch { ids, content, offsets, notes: Value::Array(notes).to_string() }
 }
 
 #[test]
@@ -86,8 +112,10 @@ fn otzaria_live_through_the_c_abi() {
         eprintln!("skipped: SEFORIM_TEST_ORT / SEFORIM_TEST_OTZARIA_{{INDEX,VECTORS,GRAPH,IDENTITY,REPLAY}} unset");
         return;
     };
-    let replay: Value = serde_json::from_slice(&std::fs::read(&replay).unwrap()).unwrap();
-    let rows = batches(&replay);
+    let mut replay: Value = serde_json::from_slice(&std::fs::read(&replay).unwrap()).unwrap();
+    let rows = rows_by_id(&replay);
+    // The decoded rows are kept; the replay's hex copy of them (about the file's size) goes.
+    replay["rows"].take();
     let texts = replay["texts"].as_object().unwrap();
     let queries = replay["queries"].as_array().unwrap();
     assert!(!queries.is_empty(), "the replay has no queries");
@@ -111,10 +139,8 @@ fn otzaria_live_through_the_c_abi() {
         assert!(!index.is_null(), "index did not open: {}", last_error());
         let info = read(se_vectors_open(index, vectors.as_ptr(), vectors.len()));
         println!("set open: dims {}, slots {}", info["dims"], info["slots_live"]);
-        for b in &rows {
-            let rc = se_vectors_add_rows(index, b.ids.as_ptr(), b.ids.len(), b.content.as_ptr(), b.content.len(), b.offsets.as_ptr(), b.notes.as_ptr(), b.notes.len());
-            assert_eq!(rc, 0, "se_vectors_add_rows: {}", last_error());
-        }
+        // rows are given when the engine asks for them, as the Dart host gives them (the engine keeps
+        // a bounded set of host rows: all of them up front would not stay)
 
         let (mut vec_same, mut sem_same, mut hyb_same, mut hyb_total) = (0, 0, 0, 0);
         let (mut lines, mut own_sem, mut own_hyb, mut own_hyb_total) = (0, 0, 0, 0);
@@ -133,8 +159,18 @@ fn otzaria_live_through_the_c_abi() {
 
             // Semantic: Dart's options, the C ABI's own vector.
             let opts = q["semantic"]["options"].to_string();
-            let r = read(se_semantic_search(index, out.as_ptr(), dims, opts.as_ptr(), opts.len(), std::ptr::null()));
-            assert!(r.get("need_rows").is_none(), "semantic search asked for rows the Dart leg was not asked for");
+            // A test guard, as the resolver's MAX_FAILED_REPEATS (16): the Dart host's loop has no bound,
+            // so an engine that kept asking would hang the leg instead of failing it.
+            let mut asks = 0;
+            let r = loop {
+                let r = read(se_semantic_search(index, out.as_ptr(), dims, opts.as_ptr(), opts.len(), std::ptr::null()));
+                let Some(need) = r.get("need_rows") else { break r };
+                asks += 1;
+                assert!(asks <= 16, "semantic search keeps asking for rows");
+                let b = needed(&rows, need);
+                let rc = se_vectors_add_rows(index, b.ids.as_ptr(), b.ids.len(), b.content.as_ptr(), b.content.len(), b.offsets.as_ptr(), b.notes.as_ptr(), b.notes.len());
+                assert_eq!(rc, 0, "se_vectors_add_rows: {}", last_error());
+            };
             let got: Vec<i64> = r["hits"].as_array().unwrap().iter().map(|h| h["line_id"].as_i64().unwrap()).collect();
             if got == ids(&q["semantic"]["ids"]) {
                 sem_same += 1;
@@ -153,13 +189,15 @@ fn otzaria_live_through_the_c_abi() {
                 let opts = h["options"].to_string();
                 let s = se_hybrid_open(index, text.as_ptr(), text.len(), out.as_ptr(), dims, opts.as_ptr(), opts.len());
                 assert!(!s.is_null(), "se_hybrid_open: {}", last_error());
+                let mut asks = 0;
                 let page = loop {
                     let step = read(se_hybrid_page(s, 0, 10, std::ptr::null()));
-                    if step.get("need_rows").is_some() {
-                        for b in &rows {
-                            let rc = se_hybrid_add_rows(s, b.ids.as_ptr(), b.ids.len(), b.content.as_ptr(), b.content.len(), b.offsets.as_ptr(), b.notes.as_ptr(), b.notes.len());
-                            assert_eq!(rc, 0, "se_hybrid_add_rows: {}", last_error());
-                        }
+                    if let Some(need) = step.get("need_rows") {
+                        asks += 1;
+                        assert!(asks <= 16, "hybrid page keeps asking for rows");
+                        let b = needed(&rows, need);
+                        let rc = se_hybrid_add_rows(s, b.ids.as_ptr(), b.ids.len(), b.content.as_ptr(), b.content.len(), b.offsets.as_ptr(), b.notes.as_ptr(), b.notes.len());
+                        assert_eq!(rc, 0, "se_hybrid_add_rows: {}", last_error());
                         continue;
                     }
                     let Some(need) = step.get("need_texts") else { break step };

@@ -206,9 +206,13 @@ int semanticLiveCommand(SeforimDb db, String indexDir,
   if (replayFile != null) {
     // streamed to the file: one JSON string of the whole replay would need its size again in memory
     final file = File(replayFile).openSync(mode: FileMode.write);
-    final sink = JsonUtf8Encoder().startChunkedConversion(_FileSink(file));
-    sink.add({'rows': rowBatches, 'texts': servedTexts, 'queries': asked});
-    sink.close();
+    try {
+      final sink = JsonUtf8Encoder().startChunkedConversion(_FileSink(file));
+      sink.add({'rows': rowBatches, 'texts': servedTexts, 'queries': asked});
+      sink.close();
+    } finally {
+      file.closeSync();
+    }
     stdout.writeln('replay: ${asked.length} queries, ${rowBatches.length} row batches (${recordedRows.length} rows), '
         '${servedTexts.length} texts, ${File(replayFile).lengthSync() >> 20} MB');
   }
@@ -216,12 +220,12 @@ int semanticLiveCommand(SeforimDb db, String indexDir,
   return failures;
 }
 
-/// A byte sink writing to an open file (closed with the sink).
+/// A byte sink writing to an open file (the caller closes the file).
 final class _FileSink implements Sink<List<int>> {
   _FileSink(this._file);
   final RandomAccessFile _file;
   @override
   void add(List<int> data) => _file.writeFromSync(data);
   @override
-  void close() => _file.closeSync();
+  void close() {}
 }

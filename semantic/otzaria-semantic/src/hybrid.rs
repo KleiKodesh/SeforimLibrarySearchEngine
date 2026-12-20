@@ -1373,7 +1373,13 @@ impl HybridSession {
     fn skipped_count(&self) -> bool {
         self.options.retrieval == RetrievalMode::SemanticOnly
             && !self.options.lexical_count
-            && self.fallback.is_none()
+            && !self.fallback_counted()
+    }
+
+    /// The fallback has ranked (and so counted) its lexical lines: `fallback` is set only
+    /// by that pass, which counts as it ranks.
+    fn fallback_counted(&self) -> bool {
+        self.fallback.is_some()
     }
 
     /// otzaria_search_engine `semantic_lexical_fallback_response`: no vector

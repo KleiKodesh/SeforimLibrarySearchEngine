@@ -217,6 +217,37 @@ fn name_forms(word: &str) -> Vec<String> {
     out
 }
 
+/// The typed text with the hyphens inside a divine name joined, as a writer's
+/// filter shows the names (the non-breaking hyphen U+2011 always: it is only
+/// written inside a name; a plain hyphen between Hebrew letters only when the
+/// joined word is a name).
+fn join_name_hyphens(text: &str) -> String {
+    const NB_HYPHEN: char = '\u{2011}';
+    if !text.contains(NB_HYPHEN) && !text.contains('-') {
+        return text.to_string();
+    }
+    let hebrew = |c: char| ('\u{05D0}'..='\u{05EA}').contains(&c);
+    let mut out = String::with_capacity(text.len());
+    for piece in text.split_inclusive(char::is_whitespace) {
+        let word = piece.trim_end_matches(char::is_whitespace);
+        let space = &piece[word.len()..];
+        // the hyphens between two Hebrew letters, left out
+        let between = |word: &str, hyphen: char| -> String {
+            let chars: Vec<char> = word.chars().collect();
+            (0..chars.len())
+                .filter(|&i| !(chars[i] == hyphen && i > 0 && i + 1 < chars.len() && hebrew(chars[i - 1]) && hebrew(chars[i + 1])))
+                .map(|i| chars[i])
+                .collect()
+        };
+        let nb = between(word, NB_HYPHEN);
+        let plain = between(&nb, '-');
+        let word = if plain != nb && !name_forms(&plain).is_empty() { plain } else { nb };
+        out.push_str(&word);
+        out.push_str(space);
+    }
+    out
+}
+
 impl Phrase {
     fn new(words: Vec<String>, prefix: String) -> Phrase {
         let forms = words.iter().map(|w| name_forms(w)).collect();
@@ -466,6 +497,8 @@ impl CompletionSession {
     /// last sentence end's): the engine reads its words as it reads the
     /// library's. A text ending inside a word leaves that word half typed.
     pub fn set_text(&mut self, text: &str) {
+        let joined = join_name_hyphens(text);
+        let text = joined.as_str();
         let mut tokens = TextTokens::default();
         tokens.tokenize(text);
         // one word per position: of a paired reading the second, as a query is read
@@ -1127,6 +1160,14 @@ mod tests {
         assert_eq!(words(&format!("ee {elokim_vav} ")).as_deref(), Some("ff gg hh"));
         // a prefix letter stays: vav + he-geresh finds vav + the full form
         assert!(name_forms(&format!("\u{05D5}{he_geresh}")).contains(&format!("\u{05D5}{full}")));
+        // the names as a writer's filter shows them: hyphens inside the name joined
+        let elohim_nb = "\u{05D0}\u{2011}\u{05DC}\u{05D4}\u{05D9}\u{05DD}";
+        assert_eq!(words(&format!("ee {elohim_nb} ")).as_deref(), Some("ff gg hh"));
+        let full_nb = "\u{05D9}\u{2011}\u{05D4}\u{2011}\u{05D5}\u{2011}\u{05D4}";
+        assert_eq!(words(&format!("aa {full_nb} ")).as_deref(), Some("bb cc dd"));
+        assert_eq!(join_name_hyphens("\u{05D0}-\u{05DC}\u{05D4}\u{05D9}\u{05DD} x"), format!("{elohim} x"));
+        // a plain hyphen in another word stays
+        assert_eq!(join_name_hyphens("\u{05D1}-\u{05D2}"), "\u{05D1}-\u{05D2}");
         // shin + the dalet form is another word: never read as the name, never offered
         let dalet_form = "\u{05D9}\u{05D3}\u{05D5}\u{05D3}";
         assert!(name_forms(&format!("\u{05E9}{dalet_form}")).is_empty());

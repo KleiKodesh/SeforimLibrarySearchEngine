@@ -12,7 +12,7 @@ on:
     - cron: "17 3 * * 0"
   push:
     branches: [master]
-    paths: ["dart/seforim_search/lib/**", "dart/seforim_search/test/otzaria_*", "dart/seforim_search/test/semantic_lifecycle_test.dart", "semantic/seforim-vectors/src/retire.rs", "semantic/seforim-vectors/src/coverage.rs", "semantic/seforim-vectors/src/compact.rs", "dart/seforim_search/pubspec.yaml", "semantic/seforim-vectors/src/install.rs", "semantic/ffi/**", ".github/workflows/otzaria-lifecycle.yml"]
+    paths: ["dart/seforim_search/lib/**", "dart/seforim_search/test/otzaria_*", "dart/seforim_search/test/semantic_lifecycle_test.dart", "dart/seforim_search/test/catalog_parity_test.dart", "semantic/fixtures/catalog-parity/**", "semantic/seforim-vectors/src/retire.rs", "semantic/seforim-vectors/src/coverage.rs", "semantic/seforim-vectors/src/compact.rs", "dart/seforim_search/pubspec.yaml", "semantic/seforim-vectors/src/install.rs", "semantic/ffi/**", ".github/workflows/otzaria-lifecycle.yml"]
 
 jobs:
   lifecycle:
@@ -35,7 +35,7 @@ jobs:
       - name: Lifecycle, backend and gap-4 tests (local fixtures)
         timeout-minutes: 15
         working-directory: dart/seforim_search
-        run: SEFORIM_TEST_REQUIRE=1 dart test test/otzaria_lifecycle_test.dart test/otzaria_response_test.dart test/otzaria_backend_test.dart test/semantic_lifecycle_test.dart -r expanded 2>&1 | tail -60
+        run: SEFORIM_TEST_REQUIRE=1 dart test test/catalog_parity_test.dart test/otzaria_lifecycle_test.dart test/otzaria_response_test.dart test/otzaria_backend_test.dart test/semantic_lifecycle_test.dart -r expanded 2>&1 | tail -60
         shell: bash -o pipefail {0}
       - name: Live network checks (real GitHub)
         timeout-minutes: 10

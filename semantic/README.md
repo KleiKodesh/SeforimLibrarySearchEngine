@@ -22,7 +22,7 @@ OTZARIA-DROP-IN.md).
   release locator, downloads with SHA-256 and the zipped-file fallback, int8 / fp32, model switching, deltas, update
   frequency, staged import, disk-space and consent checks, legacy model folders); `search` returns Otzaria's
   `SemanticSearchResponse` shape.
-  Tests: `otzaria-lifecycle.yml` (local fixtures, then live GitHub). See [OTZARIA-DROP-IN.md](OTZARIA-DROP-IN.md) rows 5-6.
+  Tests: `otzaria-lifecycle.yml` (local fixtures, then live GitHub); catalog parity: `dart/seforim_search/test/catalog_parity_test.dart` writes `semantic/fixtures/catalog-parity/cases.json` (regenerate with `SEFORIM_REGEN_CATALOG_PARITY=1`), which the app's C# check reads. See [OTZARIA-DROP-IN.md](OTZARIA-DROP-IN.md) rows 5-6.
 - `ffi/`: the semantic C ABI (`se_vectors_*`, `se_semantic_search`, `se_hybrid_*`, `se_oxv_*`, `se_knn_*`, `se_query_*`,
   passage marks, chunk keys), compiled into engine-ffi through `#[path]` modules: one native library.
 - Live end to end: [`semantic-live.yml`](../.github/workflows/semantic-live.yml) (weekly, on changes, dispatch) on

@@ -43,5 +43,12 @@ namespace SeforimSearch.Engine.Semantic
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void se_sss_update_cancel(IntPtr update);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_update_wait(IntPtr update);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void se_sss_update_free(IntPtr update);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_combined_search(
+            Native.IndexHandle index, byte* fullText, UIntPtr fullTextLen, IntPtr engine, byte* request, UIntPtr len,
+            IntPtr fullTextCancel, IntPtr cancel);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_combined_need_lines(IntPtr combined);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern int se_sss_combined_add_lines(IntPtr combined, byte* request, UIntPtr len);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_combined_page(IntPtr combined, ulong offset, ulong count);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void se_sss_combined_free(IntPtr combined);
     }
 }

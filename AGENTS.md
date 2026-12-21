@@ -81,6 +81,11 @@ engine-ffi export plus the se_sss_* C ABI (`src/sss.rs`), built as `sss_native` 
 `seforim_search_native` file name (copy it); no release workflow builds it. Bindings: `engine/bindings/{csharp/SeforimSearch.Engine/Semantic,dart/seforim_search/lib/src/sss}`.
 FAISS: `OTZARIA_FAISS_DIR=$(tools/faiss/fetch_prebuilt.sh [<triple>])` (its prebuilt release, hashes pinned in
 `tools/faiss/SHA256SUMS`). Tests: CI job `sss-bindings` (feature `test-support`, fixture `engine/semantic-ffi/fixture`).
+Combined search (ABI 67, `src/combined.rs`, `se_sss_combined_*`; C# `Semantic/CombinedSearch.cs`, Dart
+`lib/src/sss/combined.dart`): one call runs the host's full-text `SearchOptions` (relevance order) and the semantic
+query over the same `books`, keeps each side's best candidates (pools), then the host maps full-text line ids to
+`lineIndex` (`need_lines` / `add_lines`; no DB in Rust) and pages read one list fused by weighted RRF (default, k 60)
+or min-max blend, one hit per book + line, each with `found_by` and both sides' ranks and scores. Not wired into any app.
 
 ## README rule (user, 2026-12-21) - binding for every contributor and agent
 

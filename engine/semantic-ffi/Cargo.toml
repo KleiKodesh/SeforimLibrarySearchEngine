@@ -26,6 +26,7 @@ doctest = false
 
 [dependencies]
 engine_ffi = { package = "engine-ffi", path = "../engine-ffi" }
+seforim-engine = { path = "../seforim-engine" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 seforim-semantic = { path = "../SeforimSemanticSearch/crates/api", features = ["faiss-ivf"] }

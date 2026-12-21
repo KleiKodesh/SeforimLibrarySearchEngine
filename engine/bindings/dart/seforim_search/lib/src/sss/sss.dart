@@ -7,7 +7,11 @@ import 'dart:ffi';
 
 import 'package:ffi/ffi.dart';
 
+import '../index.dart' show SeforimIndex, SearchCancelToken;
+import '../models.dart' show SearchOptions;
 import '../native.dart';
+
+part 'combined.dart';
 
 /// An error of a se_sss_* call, with the API's error kind.
 class SemanticSearchException extends SeforimEngineException {
@@ -67,7 +71,15 @@ final class _Sss {
         updateProgress = n.lib.lookupFunction<_S Function(_P), _S Function(_P)>('se_sss_update_progress'),
         updateCancel = n.lib.lookupFunction<Void Function(_P), void Function(_P)>('se_sss_update_cancel'),
         updateWait = n.lib.lookupFunction<_S Function(_P), _S Function(_P)>('se_sss_update_wait'),
-        updateFree = n.lib.lookupFunction<Void Function(_P), void Function(_P)>('se_sss_update_free');
+        updateFree = n.lib.lookupFunction<Void Function(_P), void Function(_P)>('se_sss_update_free'),
+        combinedSearch = n.lib.lookupFunction<
+            _P Function(_P, Pointer<Uint8>, Size, _P, Pointer<Uint8>, Size, _P, _P),
+            _P Function(_P, Pointer<Uint8>, int, _P, Pointer<Uint8>, int, _P, _P)>('se_sss_combined_search'),
+        combinedNeedLines = n.lib.lookupFunction<_S Function(_P), _S Function(_P)>('se_sss_combined_need_lines'),
+        combinedAddLines = n.lib.lookupFunction<Int32 Function(_P, Pointer<Uint8>, Size), int Function(_P, Pointer<Uint8>, int)>(
+            'se_sss_combined_add_lines'),
+        combinedPage = n.lib.lookupFunction<_S Function(_P, Uint64, Uint64), _S Function(_P, int, int)>('se_sss_combined_page'),
+        combinedFree = n.lib.lookupFunction<Void Function(_P), void Function(_P)>('se_sss_combined_free');
 
   static _S Function(_P, Pointer<Uint8>, int, _P) _req(SeforimNative n, String name) =>
       n.lib.lookupFunction<_S Function(_P, Pointer<Uint8>, Size, _P), _S Function(_P, Pointer<Uint8>, int, _P)>(name);
@@ -85,6 +97,11 @@ final class _Sss {
   final _S Function(_P, Pointer<Uint8>, int, _P) search, similar, nearest, embed, highlights, compact;
   final _S Function(_P, Pointer<Uint8>, int) queryTokens, highlightsNow;
   final _S Function(_P, _P) verify, retirePrevious;
+  final _P Function(_P, Pointer<Uint8>, int, _P, Pointer<Uint8>, int, _P, _P) combinedSearch;
+  final _S Function(_P) combinedNeedLines;
+  final int Function(_P, Pointer<Uint8>, int) combinedAddLines;
+  final _S Function(_P, int, int) combinedPage;
+  final void Function(_P) combinedFree;
 
   static _Sss? _instance;
   static _Sss get instance => _instance ??= _Sss(SeforimNative.instance);

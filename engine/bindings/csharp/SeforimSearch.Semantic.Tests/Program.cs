@@ -71,6 +71,80 @@ using (var engine = SemanticEngine.Open(vectors))
     Throws("cancelled", () => engine.Search(query, cancel: cancel), "cancelled search");
 }
 
+// Combined search: a full-text index over the fixture's lines (line id 1000 + i, lineIndex = the
+// line's place in its book), searched with the semantic set together.
+string ftDir = Path.Combine(Path.GetTempPath(), "sss-combined-" + Environment.ProcessId);
+var lineIndexOf = new Dictionary<long, (long Book, long Index)>();
+using (var index = SeforimSearch.Engine.SeforimIndex.Create(ftDir))
+{
+    var perBook = new Dictionary<long, long>();
+    using (var w = index.OpenWriter())
+    {
+        for (int i = 0; i < lines.Count; i++)
+        {
+            long book = lines[i].Book;
+            long li = perBook.TryGetValue(book, out var n) ? n : 0;
+            perBook[book] = li + 1;
+            lineIndexOf[1000 + i] = (book, li);
+            w.Add(new SeforimSearch.Engine.LineDocument { LineId = 1000 + i, Position = i, BookId = book, Text = lines[i].Text });
+        }
+        w.Commit();
+    }
+    index.Reload();
+    using var engine = SemanticEngine.Open(vectors);
+    string query = lines[4].Text;
+    string word = query.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
+    var target = lineIndexOf[1004];
+    SeforimSearch.Engine.SearchOptions Words() => new SeforimSearch.Engine.SearchOptions(new[] { new SeforimSearch.Engine.WordSpec(word) });
+
+    using (var combined = CombinedSearch.Run(index, Words(), engine, query, fullTextPool: 50, semanticPool: 50))
+    {
+        var need = combined.NeedLines();
+        Check(need.Contains(1004), "combined: need_lines lists the full-text candidates");
+        var before = combined.Page(0, 1000);
+        Check(before.UnmappedLines == need.Count && before.FullTextTotal > 0, "combined: unmapped before add_lines");
+        var map = new List<(long, long)>();
+        foreach (var id in need) map.Add((id, lineIndexOf[id].Index));
+        combined.AddLines(map);
+        Check(combined.NeedLines().Count == 0, "combined: nothing left to map");
+        var page = combined.Page(0, 1000);
+        Check(page.UnmappedLines == 0 && page.Total == page.Hits.Count && page.SemanticAvailable, "combined: page facts");
+        var seen = new HashSet<(long, long)>();
+        bool unique = true, ordered = true;
+        for (int i = 0; i < page.Hits.Count; i++)
+        {
+            var h = page.Hits[i];
+            unique &= h.LineIndex != null && seen.Add((h.BookId, h.LineIndex.Value));
+            if (i > 0) ordered &= page.Hits[i - 1].Score >= h.Score;
+        }
+        Check(unique, "combined: one hit per book + line");
+        Check(ordered, "combined: best fused score first");
+        var both = System.Linq.Enumerable.FirstOrDefault(page.Hits, h => h.BookId == target.Book && h.LineIndex == target.Index);
+        Check(both != null && both.FoundByFullText && both.FoundBySemantic && both.FullTextRank != null
+              && both.SemanticRank != null && both.SemanticScore != null && both.LineId == 1004,
+              "combined: the query's own line is found by both, with both ranks and scores");
+        Check(page.Hits.Count > 0 && page.Hits[0].FoundByFullText && page.Hits[0].FoundBySemantic, "combined: a line found by both leads");
+        var second = combined.Page(1, 2);
+        Check(second.Hits.Count == Math.Min(2, page.Hits.Count - 1) && (second.Hits.Count == 0 || second.Hits[0].Score == page.Hits[1].Score),
+              "combined: paging");
+    }
+    using (var combined = CombinedSearch.Run(index, Words(), engine, query, books: new[] { lines[0].Book },
+               fusion: new CombinedFusion { Mode = CombinedFusionMode.Blend, SemanticWeight = 2 }))
+    {
+        var page = combined.Page(0, 1000);
+        Check(page.Hits.Count > 0 && System.Linq.Enumerable.All(page.Hits, h => h.BookId == lines[0].Book), "combined: books filter both sides");
+        Check(System.Linq.Enumerable.All(page.Hits, h => h.Score >= 0 && h.Score <= 3 + 1e-9), "combined: blend scores in range");
+    }
+    Throws("invalid", () => CombinedSearch.Run(index, Words(), engine, query, semanticPool: 0), "combined: pool out of range");
+    Throws("invalid", () => CombinedSearch.Run(index, Words(), engine, query, fusion: new CombinedFusion { FullTextWeight = 0, SemanticWeight = 0 }),
+           "combined: zero weights");
+    using var cts = new System.Threading.CancellationTokenSource();
+    cts.Cancel();
+    try { CombinedSearch.Run(index, Words(), engine, query, ct: cts.Token).Dispose(); Check(false, "combined: cancelled (no error)"); }
+    catch (OperationCanceledException) { Check(true, "combined: cancelled"); }
+}
+try { Directory.Delete(ftDir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+
 string tmp = Path.Combine(Path.GetTempPath(), "sss-update-" + Environment.ProcessId);
 using (var update = SemanticUpdate.Start(Path.Combine(tmp, "vectors"), 30, "http://127.0.0.1:9/catalog.json",
            "http://127.0.0.1:9/repos/a/b", networkRetryDelays: Array.Empty<TimeSpan>(), failWhenBusy: true))

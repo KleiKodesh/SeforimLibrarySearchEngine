@@ -42,6 +42,8 @@ jobs:
           cd engine/semantic-ffi
           cargo check --release --locked -p sss-native 2>&1 | tail -3
           cargo build --release --locked -p sss-native --no-default-features --features test-support --target-dir target/sss-test 2>&1 | tail -3
+          # combined search's fusion (src/combined.rs unit tests)
+          cargo test --release --locked -p sss-native --no-default-features --features test-support --lib --target-dir target/sss-test 2>&1 | tail -15
           cargo run --release --locked -p sss-fixture -- "$RUNNER_TEMP/sss-fixture" > "$RUNNER_TEMP/sss-fixture.json"
           # built as sss_native; hosts load it as seforim_search_native (engine/semantic-ffi/Cargo.toml)
           case "$RUNNER_OS" in

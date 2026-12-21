@@ -7,7 +7,8 @@
 //! Errors: the usual null / -1 with `se_last_error()`; `se_sss_last_error()` gives the same
 //! error as `{"kind", "message", ...}` (kinds: invalid, not_found, engine, update, io,
 //! network, rate_limited (+ `reset_at_unix`), insufficient_space (+ `needed`, `available`),
-//! busy, onnx_runtime_unavailable, model_missing, cancelled).
+//! busy, onnx_runtime_unavailable, model_missing, cancelled; fulltext: the full-text side of a
+//! combined search).
 
 use std::cell::RefCell;
 use std::ffi::{c_char, CString};
@@ -27,7 +28,7 @@ thread_local! {
 }
 
 /// Runs `f` like engine-ffi's `guard`, keeping the API error's kind for `se_sss_last_error`.
-fn sss_guard<T>(fallback: T, f: impl FnOnce() -> Result<T, Failure>) -> T {
+pub(crate) fn sss_guard<T>(fallback: T, f: impl FnOnce() -> Result<T, Failure>) -> T {
     SSS_ERROR.with(|e| *e.borrow_mut() = None);
     let mut detail = None;
     let out = guard(fallback, || {
@@ -44,9 +45,11 @@ fn sss_guard<T>(fallback: T, f: impl FnOnce() -> Result<T, Failure>) -> T {
 }
 
 /// A failure of a call: the API's error, or a bad argument at the boundary.
-enum Failure {
+pub(crate) enum Failure {
     Api(Error),
     Arg(String),
+    /// The full-text side of a combined search failed (kind `fulltext`).
+    FullText(String),
 }
 
 impl From<Error> for Failure {
@@ -71,13 +74,14 @@ impl Failure {
     fn message(&self) -> String {
         match self {
             Failure::Api(e) => e.to_string(),
-            Failure::Arg(m) => m.clone(),
+            Failure::Arg(m) | Failure::FullText(m) => m.clone(),
         }
     }
 
     fn json(&self) -> String {
         let message = self.message();
-        let mut v = serde_json::json!({ "kind": "invalid", "message": message });
+        let kind = if matches!(self, Failure::FullText(_)) { "fulltext" } else { "invalid" };
+        let mut v = serde_json::json!({ "kind": kind, "message": message });
         if let Failure::Api(e) = self {
             v["kind"] = match e {
                 Error::Invalid(_) => "invalid",
@@ -112,7 +116,7 @@ impl Failure {
     }
 }
 
-fn out<T: serde::Serialize + ?Sized>(v: &T) -> Result<*mut c_char, Failure> {
+pub(crate) fn out<T: serde::Serialize + ?Sized>(v: &T) -> Result<*mut c_char, Failure> {
     out_value(v).map_err(Failure::Arg)
 }
 
@@ -121,11 +125,11 @@ unsafe fn path_arg(p: *const u8, len: usize) -> Result<PathBuf, Failure> {
 }
 
 /// `cancel` may be null (the call cannot be cancelled).
-unsafe fn token(cancel: *const CancellationToken) -> CancellationToken {
+pub(crate) unsafe fn token(cancel: *const CancellationToken) -> CancellationToken {
     cancel.as_ref().cloned().unwrap_or_default()
 }
 
-unsafe fn engine<'a>(e: *const Engine) -> Result<&'a Engine, Failure> {
+pub(crate) unsafe fn engine<'a>(e: *const Engine) -> Result<&'a Engine, Failure> {
     e.as_ref().ok_or_else(|| "null engine".into())
 }
 

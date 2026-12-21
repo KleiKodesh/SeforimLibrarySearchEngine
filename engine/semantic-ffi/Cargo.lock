@@ -1651,6 +1651,7 @@ name = "sss-native"
 version = "0.3.0"
 dependencies = [
  "engine-ffi",
+ "seforim-engine",
  "seforim-semantic",
  "serde",
  "serde_json",

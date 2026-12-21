@@ -99,6 +99,88 @@ void main() {
     }
   }, skip: skip);
 
+  test('combined search: both sides in one list, deduplicated, paged, filtered', () {
+    // A full-text index over the fixture's lines: line id 1000 + i, lineIndex = its place in its book.
+    final dir = Directory.systemTemp.createTempSync('sss-combined');
+    final lineIndexOf = <int, (int, int)>{};
+    final index = SeforimIndex.create(dir.path);
+    final engine = SemanticEngine.open(vectors);
+    try {
+      final perBook = <int, int>{};
+      final w = index.openWriter(heapBytes: 30000000, threads: 1);
+      for (var i = 0; i < lines.length; i++) {
+        final (book, text) = lines[i];
+        final li = perBook[book] ?? 0;
+        perBook[book] = li + 1;
+        lineIndexOf[1000 + i] = (book, li);
+        w.add(LineDocument(lineId: 1000 + i, position: i, bookId: book, text: text));
+      }
+      w.commit();
+      w.close();
+      index.reload();
+      final query = lines[4].$2;
+      final word = query.split(' ').first;
+      SearchOptions words() => SearchOptions(terms: [WordSpec(word)]);
+      final target = lineIndexOf[1004]!;
+
+      final combined = CombinedSearch.run(index, words(), engine, query, fullTextPool: 50, semanticPool: 50);
+      try {
+        final need = combined.needLines();
+        expect(need, contains(1004));
+        expect(combined.page(0, 1000).unmappedLines, need.length);
+        combined.addLines([for (final id in need) (id, lineIndexOf[id]!.$2)]);
+        expect(combined.needLines(), isEmpty);
+        final page = combined.page(0, 1000);
+        expect(page.unmappedLines, 0);
+        expect(page.total, page.hits.length);
+        expect(page.semanticAvailable, isTrue);
+        expect(page.fullTextTotal, greaterThan(0));
+        final keys = {for (final h in page.hits) (h.bookId, h.lineIndex)};
+        expect(keys.length, page.hits.length, reason: 'one hit per book + line');
+        for (var i = 1; i < page.hits.length; i++) {
+          expect(page.hits[i - 1].score, greaterThanOrEqualTo(page.hits[i].score));
+        }
+        final own = page.hits.firstWhere((h) => h.bookId == target.$1 && h.lineIndex == target.$2);
+        expect(own.foundByFullText && own.foundBySemantic, isTrue);
+        expect(own.lineId, 1004);
+        expect(own.fullTextRank, isNotNull);
+        expect(own.semanticRank, isNotNull);
+        expect(own.semanticScore, isNotNull);
+        expect(page.hits.first.foundByFullText && page.hits.first.foundBySemantic, isTrue);
+        final second = combined.page(1, 2);
+        expect(second.hits.length, (page.hits.length - 1).clamp(0, 2));
+        if (second.hits.isNotEmpty) expect(second.hits.first.score, page.hits[1].score);
+      } finally {
+        combined.dispose();
+      }
+
+      final filtered = CombinedSearch.run(index, words(), engine, query,
+          books: [lines[0].$1], fusion: const CombinedFusion(mode: CombinedFusionMode.blend, semanticWeight: 2));
+      try {
+        final page = filtered.page(0, 1000);
+        expect(page.hits, isNotEmpty);
+        expect(page.hits.every((h) => h.bookId == lines[0].$1), isTrue);
+        expect(page.hits.every((h) => h.score >= 0 && h.score <= 3 + 1e-9), isTrue);
+      } finally {
+        filtered.dispose();
+      }
+
+      expect(() => CombinedSearch.run(index, words(), engine, query, semanticPool: 0),
+          throwsA(isA<SemanticSearchException>().having((e) => e.kind, 'kind', 'invalid')));
+      final cancel = SemanticCancelToken()..cancel();
+      expect(() => CombinedSearch.run(index, words(), engine, query, cancel: cancel),
+          throwsA(isA<SemanticSearchException>().having((e) => e.kind, 'kind', 'cancelled')));
+      cancel.dispose();
+      final ftCancel = SearchCancelToken()..cancel();
+      expect(() => CombinedSearch.run(index, words(), engine, query, fullTextCancel: ftCancel),
+          throwsA(isA<SemanticSearchException>().having((e) => e.kind, 'kind', 'cancelled')));
+    } finally {
+      engine.close();
+      index.close();
+      dir.deleteSync(recursive: true);
+    }
+  }, skip: skip);
+
   test('an update check reports its failure and progress', () {
     final dir = Directory.systemTemp.createTempSync('sss-update');
     final update = SemanticUpdate.start(

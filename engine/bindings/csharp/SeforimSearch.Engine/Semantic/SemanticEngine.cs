@@ -273,6 +273,9 @@ namespace SeforimSearch.Engine.Semantic
         private IntPtr _h;
         private SemanticEngine(IntPtr h) { _h = h; }
 
+        /// <summary>The open engine's native handle (for <see cref="CombinedSearch"/>).</summary>
+        internal IntPtr Handle => _h != IntPtr.Zero ? _h : throw new ObjectDisposedException(nameof(SemanticEngine));
+
         private static IntPtr Tok(SemanticCancelToken? c) => c?.Handle ?? IntPtr.Zero;
 
         /// <summary>Opens the set installed in <paramref name="vectorsDir"/>; <paramref name="onnxRuntime"/>

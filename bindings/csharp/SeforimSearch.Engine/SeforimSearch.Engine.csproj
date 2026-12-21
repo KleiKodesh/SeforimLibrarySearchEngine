@@ -2,7 +2,7 @@
 
   <!--
     The engine API package: a thin, safe .NET wrapper over the native
-    seforim_search_native library (Rust: tantivy fork + hebrew-fts +
+    seforim_search_native library (Rust: tantivy fork + seforim-engine +
     seforim-engine, built from ../../c/engine-ffi).
 
     netstandard2.0 so ONE build serves .NET (Core) 5+ / .NET 10 AND

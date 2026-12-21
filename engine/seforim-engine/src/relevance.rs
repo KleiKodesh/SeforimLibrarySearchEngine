@@ -198,7 +198,7 @@ impl Shape {
     pub(crate) fn of(
         slots: usize,
         partial: bool,
-        proximity: Option<&hebrew_fts::Proximity>,
+        proximity: Option<&crate::hebrew::Proximity>,
         gaps: Option<&[u32]>,
         ordered: bool,
     ) -> Shape {
@@ -210,8 +210,8 @@ impl Shape {
         }
         let sum = |g: &[u32]| g.iter().fold(0u32, |a, &x| a.saturating_add(x));
         match (proximity, gaps) {
-            (Some(hebrew_fts::Proximity::Ordered { gaps }), _) => Shape::Phrase { slop: sum(gaps) },
-            (Some(hebrew_fts::Proximity::AnyOrder { .. }), _) => Shape::AnyOrder,
+            (Some(crate::hebrew::Proximity::Ordered { gaps }), _) => Shape::Phrase { slop: sum(gaps) },
+            (Some(crate::hebrew::Proximity::AnyOrder { .. }), _) => Shape::AnyOrder,
             (None, Some(_)) if !ordered => Shape::AnyOrder,
             (None, Some(g)) => Shape::Phrase { slop: sum(g) },
             (None, None) => Shape::Count { partial: false },
@@ -411,7 +411,7 @@ pub(crate) fn match_tier(term: &str, roots: &[String]) -> u8 {
     // term tiers as its letters (the mark-stripped index's term)
     fn unquoted(s: &str) -> String {
         s.chars()
-            .filter(|&c| !matches!(c, '\'' | '"') && !hebrew_fts::chars::is_term_mark(c))
+            .filter(|&c| !matches!(c, '\'' | '"') && !crate::hebrew::chars::is_term_mark(c))
             .collect()
     }
     fn skeleton(s: &str) -> String {
@@ -470,7 +470,7 @@ fn spellings(searcher: &Searcher, field: Field, word: &str, marked_terms: bool) 
     if quoted && !marked_terms {
         return Ok(out);
     }
-    let automaton = hebrew_fts::quote_free::QuoteFree::new(hebrew_fts::SetAutomaton::from_strings([word]), !quoted);
+    let automaton = crate::hebrew::quote_free::QuoteFree::new(crate::hebrew::SetAutomaton::from_strings([word]), !quoted);
     let mut add = |key: &[u8]| {
         if let Ok(term) = std::str::from_utf8(key) {
             if !out.iter().any(|known| known == term) {
@@ -481,7 +481,7 @@ fn spellings(searcher: &Searcher, field: Field, word: &str, marked_terms: bool) 
     for reader in searcher.segment_readers() {
         let inverted = reader.inverted_index(field)?;
         if marked_terms {
-            let marks_free = hebrew_fts::MarkFree::new(&automaton);
+            let marks_free = crate::hebrew::MarkFree::new(&automaton);
             let mut stream = inverted.terms().search(marks_free).into_stream()?;
             while stream.advance() {
                 add(stream.key());
@@ -841,8 +841,8 @@ pub fn text_holds_phrase(text: &str, words: &[Vec<String>], slop: u32, marked_te
         return false;
     }
     let mut at: Vec<Vec<u32>> = vec![Vec::new(); words.len()];
-    hebrew_fts::scanner::scan_with(text, marked_terms, |w, span| {
-        if span.term_bytes < hebrew_fts::chars::MAX_TERM_BYTES {
+    crate::hebrew::scanner::scan_with(text, marked_terms, |w, span| {
+        if span.term_bytes < crate::hebrew::chars::MAX_TERM_BYTES {
             let position = span.position as u32;
             for (slot, allowed) in words.iter().enumerate() {
                 if allowed.iter().any(|t| t == w) && at[slot].last() != Some(&position) {
@@ -991,14 +991,14 @@ impl MainWeights {
                 };
                 // the automaton's constant only on the terms it matches,
                 // not the quote-free form's spellings
-                let mut q = hebrew_fts::HebrewFuzzyQuery::new(field, f.word, 0);
+                let mut q = crate::hebrew::HebrewFuzzyQuery::new(field, f.word, 0);
                 q.set_ignore_quotes(f.ignore_quotes);
                 q.set_quote_free_terms(!f.exact_quotes);
                 q.set_marked_terms(plan.marked_terms);
                 let dfa = q.automaton();
                 let fuzzy_terms = m.terms[i]
                     .iter()
-                    .filter(|t| matches!(dfa.distance(t.as_bytes()), hebrew_fts::fuzzy::Distance::Exact(0)))
+                    .filter(|t| matches!(dfa.distance(t.as_bytes()), crate::hebrew::fuzzy::Distance::Exact(0)))
                     .cloned()
                     .collect();
                 return Ok(Some(FuzzyWeights {
@@ -1023,14 +1023,14 @@ impl MainWeights {
             } else if f.forms.is_empty() {
                 m.terms[i].clone()
             } else {
-                let mut q = hebrew_fts::HebrewFuzzyQuery::new(field, f.word, f.distance);
+                let mut q = crate::hebrew::HebrewFuzzyQuery::new(field, f.word, f.distance);
                 q.set_ignore_quotes(f.ignore_quotes);
                 q.set_quote_free_terms(!f.exact_quotes);
                 q.set_marked_terms(plan.marked_terms);
                 let dfa = q.automaton();
                 m.terms[i]
                     .iter()
-                    .filter(|t| matches!(dfa.distance(t.as_bytes()), hebrew_fts::fuzzy::Distance::Exact(_)))
+                    .filter(|t| matches!(dfa.distance(t.as_bytes()), crate::hebrew::fuzzy::Distance::Exact(_)))
                     .cloned()
                     .collect()
             };
@@ -1507,11 +1507,11 @@ struct Vocalized {
 /// The terms of a word under vocalized matching ([`Vocalized`]), the
 /// required form first.
 fn vocalized_spellings(searcher: &Searcher, field: Field, word: &str, v: Vocalized) -> Result<Vec<String>> {
-    use hebrew_fts::walk::{required_marks_form, HebrewWalkAutomaton, WalkOptions};
+    use crate::hebrew::walk::{required_marks_form, HebrewWalkAutomaton, WalkOptions};
     let typed = required_marks_form(word, v.match_nikud, v.match_teamim);
     let options = WalkOptions { match_nikud: v.match_nikud, match_teamim: v.match_teamim, marked_terms: true, ..Default::default() };
     let automaton = HebrewWalkAutomaton::new(&typed, &options);
-    let required = typed.chars().any(hebrew_fts::chars::is_term_mark);
+    let required = typed.chars().any(crate::hebrew::chars::is_term_mark);
     let mut out = vec![typed];
     let mut add = |key: &[u8]| {
         if let Ok(term) = std::str::from_utf8(key) {
@@ -1529,7 +1529,7 @@ fn vocalized_spellings(searcher: &Searcher, field: Field, word: &str, v: Vocaliz
             }
         } else {
             // no typed mark: the walk reads every mark zero-width
-            let mut stream = inverted.terms().search(hebrew_fts::MarkFree::new(&automaton)).into_stream()?;
+            let mut stream = inverted.terms().search(crate::hebrew::MarkFree::new(&automaton)).into_stream()?;
             while stream.advance() {
                 add(stream.key());
             }
@@ -1791,11 +1791,11 @@ fn bm25_window(
 fn phrase_counts(text: &str, phrases: &[(Vec<Vec<String>>, Bm25Weight)], marked_terms: bool) -> Vec<u32> {
     // position -> the terms there (a paired reading puts two at one position)
     let mut at: Vec<Vec<String>> = Vec::new();
-    hebrew_fts::scanner::scan_with(text, marked_terms, |w, span| {
+    crate::hebrew::scanner::scan_with(text, marked_terms, |w, span| {
         if at.len() <= span.position {
             at.resize(span.position + 1, Vec::new());
         }
-        if span.term_bytes < hebrew_fts::chars::MAX_TERM_BYTES {
+        if span.term_bytes < crate::hebrew::chars::MAX_TERM_BYTES {
             at[span.position].push(w.to_string());
         }
     });

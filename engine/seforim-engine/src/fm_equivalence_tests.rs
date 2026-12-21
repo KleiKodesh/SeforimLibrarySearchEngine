@@ -392,7 +392,7 @@ fn cancel_stops_an_fm_expansion() {
     let token = CancelToken::new();
     token.cancel();
     let core = s(&[SHIN, LAMED]);
-    let q = hebrew_fts::wildcard::HebrewWildcardQuery::new(index.fields.text, &format!("*{core}*")).unwrap();
+    let q = crate::hebrew::wildcard::HebrewWildcardQuery::new(index.fields.text, &format!("*{core}*")).unwrap();
     let r = crate::fm_expand::expand_wildcard(&[(&fm, &*inverted)], &q.automaton(), &core, false, 2000, false, Some(&token));
     assert!(matches!(r, Err(Error::Cancelled)));
     let word = s(&[ALEF, BET, SHIN, LAMED, ALEF]);

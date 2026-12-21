@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["engine/hebrew-fts", "engine/seforim-engine", "bindings/c/engine-ffi", "engine/user-docs", "engine/test-support/ftslib-syntax", "otzaria/lib/otzaria-compat", "semantic/seforim-vectors", "semantic/otzaria-semantic", "semantic/semantic-query"]
+members = ["engine/seforim-engine", "bindings/c/engine-ffi", "engine/user-docs", "dev/ftslib-syntax", "otzaria/lib/otzaria-compat", "semantic/seforim-vectors", "semantic/otzaria-semantic", "semantic/semantic-query"]
 # engine/tantivy/ is a separate workspace (our fork); members depend on it by path.
 exclude = ["engine/tantivy", "engine/SeforimSemanticSearch", "bindings/c/semantic-ffi"]
 

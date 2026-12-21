@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use hebrew_fts::user_regex::{self, UserRegexKind};
+use seforim_engine::hebrew::user_regex::{self, UserRegexKind};
 use otzaria_compat::text::{self as otzaria, HighlightMatch, HighlightPattern};
 use serde_json::{json, Value};
 

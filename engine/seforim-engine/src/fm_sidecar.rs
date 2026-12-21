@@ -41,7 +41,7 @@ pub(crate) fn remove_dead_sidecars(dir: &Path, live: &[SegmentId]) {
 /// never the result.
 pub fn text_form(term: &str) -> String {
     term.chars()
-        .filter(|&c| !hebrew_fts::chars::is_term_quote(c) && !hebrew_fts::chars::is_term_mark(c))
+        .filter(|&c| !crate::hebrew::chars::is_term_quote(c) && !crate::hebrew::chars::is_term_mark(c))
         .collect()
 }
 

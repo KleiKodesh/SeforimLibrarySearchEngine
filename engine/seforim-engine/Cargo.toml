@@ -3,12 +3,20 @@ name = "seforim-engine"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.88"
-description = "The search engine: a tantivy line index fed by the host, catalog-order search with per-group matched words, and FtsLib snippet location over host-supplied texts. No database code: the host owns the corpus."
+description = "The search engine (with its Hebrew text layer, module `hebrew`): a tantivy line index fed by the host, catalog-order search with per-group matched words, and FtsLib snippet location over host-supplied texts. No database code: the host owns the corpus."
 license = "MIT"
 
 [dependencies]
 tantivy = { path = "../tantivy" }
-hebrew-fts = { path = "../hebrew-fts" }
+tantivy-fst = "0.5"
+# User regex queries (/.../): parse and fold like Otzaria (already in the lockfile).
+regex-syntax = "0.8"
+# Term regex DFA + verifier (both in the lockfile through tantivy).
+regex = { version = "1", default-features = false, features = ["std", "unicode"] }
+regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "unicode", "dfa-build", "dfa-search", "meta"] }
+levenshtein_automata = "0.2.1"
+# Fast non-cryptographic hasher for the per-token term lookup (in the lockfile through tantivy).
+rustc-hash = "2"
 serde = { version = "1", features = ["derive"] }
 memmap2 = "0.9"
 serde_json = "1"
@@ -18,7 +26,7 @@ unicode-general-category = "1.0"
 
 [dev-dependencies]
 tempfile = "3"
-ftslib-syntax = { path = "../test-support/ftslib-syntax" }
+ftslib-syntax = { path = "../../dev/ftslib-syntax" }
 
 [target.'cfg(windows)'.dependencies]
 winapi = { version = "0.3.9", features = ["handleapi", "heapapi", "memoryapi", "minwindef", "synchapi", "sysinfoapi", "winbase", "winerror", "winnt", "winuser"] }

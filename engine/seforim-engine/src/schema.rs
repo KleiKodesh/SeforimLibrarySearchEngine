@@ -302,7 +302,7 @@ pub fn sample_line_spec(positions: bool, keep_marks: bool) -> SchemaSpec {
         tokenizer: None,
     };
     let tokenizer =
-        if keep_marks { hebrew_fts::tokenizer::HEBREW_MARKED_TOKENIZER_NAME } else { hebrew_fts::HEBREW_TOKENIZER_NAME };
+        if keep_marks { crate::hebrew::tokenizer::HEBREW_MARKED_TOKENIZER_NAME } else { crate::hebrew::HEBREW_TOKENIZER_NAME };
     let mut fields = vec![
         u64_field("line_id", true, true),
         u64_field("position", false, true),

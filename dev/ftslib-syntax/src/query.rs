@@ -1,0 +1,363 @@
+//! FtsLib's query syntax tokenizer (moved out of the library, appendix H
+//! step 5): the operators of a typed word (`%`, `~N`, `*` / `?`), the `|`
+//! pipes and Otzaria's quoted phrases. Test support only.
+//!
+//! Rules:
+//! - A paired reading `(X) [Y]` keeps only Y.
+//! - The query is cut into words as typed, on space / tab / CR / LF and `|`.
+//!   A bare `|` joins its neighbours into one OR slot: `a | b c` = {a, b}
+//!   AND c.
+//! - A typed word is cut into pieces at every char that is not a word char,
+//!   a quote, a transparent char or a query operator (`?`, `%`). On each
+//!   piece: `%` at the start / end = FtsLib's grammatical prefixes /
+//!   suffixes; a `~` / `~N` suffix = fuzzy, N clamped to
+//!   [`MAX_FUZZY_DISTANCE`] (FtsLib allowed 3).
+//! - The rest of a piece is cut into words by the library's word rule
+//!   ([`seforim_engine::hebrew::word_terms`]); `*` or `?` in a word = wildcard
+//!   (overrides `~` and `%`).
+
+use seforim_engine::hebrew::chars::{is_quote, is_transparent, is_word_char};
+use seforim_engine::hebrew::word_rule::keep_second_of_paired_readings;
+use seforim_engine::hebrew::{word_terms, QueryTerm, WordKind};
+
+/// FtsLib allowed `~3`; the engine's fuzzy distance stops at 2.
+pub const MAX_FUZZY_DISTANCE: u8 = 2;
+
+/// One whitespace token of the query.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QueryToken {
+    /// A bare `|` (one or more pipes): ORs its neighbours.
+    Pipe,
+    /// A word token. `index` is the place, from 0, of the word as the user
+    /// typed it (see [`tokenize_query`]); the words cut from one typed word
+    /// share it. `term` is None when the token cannot search (no letters or
+    /// digits).
+    Word { index: usize, term: Option<QueryTerm> },
+}
+
+/// Tokenizes `query`.
+///
+/// Word index rule: after the paired readings are reduced, the query is cut
+/// into the words AS TYPED, on space / tab / CR / LF and `|` (a `|` is never a
+/// word); [`QueryToken::Word::index`] is the typed word's place. The word
+/// rule then cuts a typed word into words (maqaf, punctuation: two words
+/// joined by a maqaf are two words); every word carries its typed word's
+/// index, so per-word options keyed by index never shift. A typed word with
+/// nothing searchable (`,`) still takes its index.
+pub fn tokenize_query(query: &str, keep_marks: bool) -> Vec<QueryToken> {
+    let query = keep_second_of_paired_readings(query);
+    let mut out = Vec::new();
+    let mut index = 0;
+    let mut start = 0;
+    let mut push_typed = |out: &mut Vec<QueryToken>, typed: &str| {
+        if typed.is_empty() {
+            return;
+        }
+        let mut any = false;
+        for piece in typed.split(|c: char| !is_piece_char(c)).filter(|t| !t.is_empty()) {
+            for term in parse_piece(piece, keep_marks) {
+                out.push(QueryToken::Word { index, term });
+                any = true;
+            }
+        }
+        if !any {
+            // Nothing searchable: the typed word keeps its index.
+            out.push(QueryToken::Word { index, term: None });
+        }
+        index += 1;
+    };
+    for (i, c) in query.char_indices() {
+        if matches!(c, '|' | ' ' | '\t' | '\r' | '\n') {
+            push_typed(&mut out, &query[start..i]);
+            if c == '|' && !matches!(out.last(), Some(QueryToken::Pipe)) {
+                out.push(QueryToken::Pipe);
+            }
+            start = i + c.len_utf8();
+        }
+    }
+    push_typed(&mut out, &query[start..]);
+    out
+}
+
+/// A char that opens or closes a quoted phrase (Otzaria's
+/// `smartSearchQuotedPhrases`): `"`, gershayim, and the typographic double
+/// quotes.
+fn is_phrase_quote(c: char) -> bool {
+    matches!(c, '"' | '\u{05F4}' | '\u{201C}' | '\u{201D}' | '\u{201E}')
+}
+
+/// Otzaria's marks skipped when looking back from a quote (nikud and
+/// te'amim; the maqaf U+05BE is not skipped).
+fn is_skipped_mark(c: char) -> bool {
+    ('\u{0591}'..='\u{05BD}').contains(&c) || ('\u{05BF}'..='\u{05C7}').contains(&c)
+}
+
+/// The quoted phrases of `query` (Otzaria's `smartSearchQuotedPhrases`,
+/// `lib/search/utils/smart_lexical_in_book_search.dart`), as the typed-word
+/// indexes of [`tokenize_query`] each phrase covers, in order.
+///
+/// Rule: a quote char ([`is_phrase_quote`]) opens a phrase, the next one
+/// closes it, unless the quote's previous char (marks skipped, a maqaf
+/// counts) and its next char are both Hebrew letters (U+05D0..U+05EA): that
+/// quote is an acronym's gershayim and quotes nothing. An unclosed quote and
+/// an empty phrase are ignored. A typed word belongs to a phrase when it
+/// overlaps the quoted span (its own edge quote included). Read on the
+/// query after the paired readings are reduced, as [`tokenize_query`].
+pub fn quoted_phrases(query: &str) -> Vec<Vec<usize>> {
+    let query = keep_second_of_paired_readings(query);
+    let letter = |c: Option<char>| c.is_some_and(|c| ('\u{05D0}'..='\u{05EA}').contains(&c));
+    // quoted spans as byte ranges between the quotes
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut open: Option<usize> = None;
+    let mut previous: Option<char> = None;
+    let mut chars = query.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        let next = chars.peek().map(|&(_, n)| n);
+        if is_phrase_quote(c) && !(letter(previous) && letter(next)) {
+            match open.take() {
+                None => open = Some(i + c.len_utf8()),
+                Some(start) => {
+                    if !query[start..i].trim().is_empty() {
+                        spans.push((start, i));
+                    }
+                }
+            }
+        }
+        if !is_skipped_mark(c) {
+            previous = Some(c);
+        }
+    }
+    if spans.is_empty() {
+        return Vec::new();
+    }
+    // typed words as tokenize_query cuts them: (index, byte range)
+    let mut typed: Vec<(usize, usize)> = Vec::new();
+    let mut start = 0;
+    for (i, c) in query.char_indices() {
+        if matches!(c, '|' | ' ' | '\t' | '\r' | '\n') {
+            if i > start {
+                typed.push((start, i));
+            }
+            start = i + c.len_utf8();
+        }
+    }
+    if query.len() > start {
+        typed.push((start, query.len()));
+    }
+    spans
+        .into_iter()
+        .map(|(s, e)| {
+            typed
+                .iter()
+                .enumerate()
+                .filter(|(_, &(ws, we))| ws < e && we > s)
+                .map(|(k, _)| k)
+                .collect::<Vec<usize>>()
+        })
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
+/// A char that stays inside a piece: a word char, a quote, a transparent
+/// char, or a query operator (`?` wildcard, `%` grammar; `*` and `~` are
+/// transparent chars).
+fn is_piece_char(c: char) -> bool {
+    is_word_char(c) || is_quote(c) || is_transparent(c) || c == '?' || c == '%'
+}
+
+/// One piece: its operators, then its words by the library's word rule.
+/// Every word of the piece takes its operators. A piece with no word gives
+/// one None.
+fn parse_piece(raw: &str, keep_marks: bool) -> Vec<Option<QueryTerm>> {
+    let prefixes = raw.starts_with('%');
+    let suffixes = raw.ends_with('%');
+    let raw = if prefixes || suffixes { raw.trim_matches('%') } else { raw };
+
+    let mut text = raw;
+    let mut fuzzy = None;
+    if let Some(tilde) = raw.rfind('~') {
+        // a closing quote after the suffix (`"a b~1"`) is punctuation
+        let suffix = raw[tilde + 1..].trim_end_matches(is_quote);
+        let b = suffix.as_bytes();
+        if b.is_empty() || (b.len() == 1 && (b'1'..=b'9').contains(&b[0])) {
+            let d = if b.is_empty() { 1 } else { b[0] - b'0' };
+            fuzzy = Some(d.min(MAX_FUZZY_DISTANCE));
+            text = &raw[..tilde];
+        }
+    }
+    let grammar = prefixes || suffixes;
+    // a grammar word is searched mark-free
+    let out: Vec<Option<QueryTerm>> = word_terms(text, WordKind::Wildcard, keep_marks && !grammar)
+        .into_iter()
+        .flatten()
+        .map(|t| {
+            Some(match t {
+                QueryTerm::Word(word) | QueryTerm::Unindexed(word) if fuzzy.is_some() => {
+                    QueryTerm::Fuzzy { word, distance: fuzzy.unwrap_or(1) }
+                }
+                QueryTerm::Word(word) | QueryTerm::Unindexed(word) if grammar => QueryTerm::Grammar { word, prefixes, suffixes },
+                t => t,
+            })
+        })
+        .collect();
+    if out.is_empty() {
+        vec![None]
+    } else {
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn terms(q: &str) -> Vec<Option<QueryTerm>> {
+        tokenize_query(q, false)
+            .into_iter()
+            .map(|t| match t {
+                QueryToken::Pipe => Some(QueryTerm::Word("|".into())),
+                QueryToken::Word { term, .. } => term,
+            })
+            .collect()
+    }
+
+    fn words(q: &str) -> Vec<String> {
+        tokenize_query(q, false)
+            .into_iter()
+            .map(|t| match t {
+                QueryToken::Pipe => "|".to_string(),
+                QueryToken::Word { index, term: Some(QueryTerm::Word(w)) } => format!("{index}:{w}"),
+                QueryToken::Word { index, term: Some(QueryTerm::Unindexed(_)) } => format!("{index}:long"),
+                QueryToken::Word { index, term: None } => format!("{index}-"),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    const SHALOM: &str = "\u{05E9}\u{05DC}\u{05D5}\u{05DD}";
+    const TORAH: &str = "\u{05EA}\u{05D5}\u{05E8}\u{05D4}";
+
+    #[test]
+    fn ftslib_syntax() {
+        use QueryTerm::*;
+        let q = format!(
+            "\u{05E9}\u{05DC}\u{05D5}* \u{05E9}?\u{05DC}\u{05D5}\u{05DD} {SHALOM}~ {SHALOM}~2 {SHALOM}~3 %{TORAH} {TORAH}% %{TORAH}% \u{05D0} {TORAH}"
+        );
+        assert_eq!(
+            terms(&q),
+            vec![
+                Some(Wildcard("\u{05E9}\u{05DC}\u{05D5}*".into())),
+                Some(Wildcard("\u{05E9}?\u{05DC}\u{05D5}\u{05DD}".into())),
+                Some(Fuzzy { word: SHALOM.into(), distance: 1 }),
+                Some(Fuzzy { word: SHALOM.into(), distance: 2 }),
+                Some(Fuzzy { word: SHALOM.into(), distance: 2 }),
+                Some(Grammar { word: TORAH.into(), prefixes: true, suffixes: false }),
+                Some(Grammar { word: TORAH.into(), prefixes: false, suffixes: true }),
+                Some(Grammar { word: TORAH.into(), prefixes: true, suffixes: true }),
+                Some(Word("\u{05D0}".into())),
+                Some(Word(TORAH.into())),
+            ]
+        );
+    }
+
+    #[test]
+    fn tilde_alone_is_one_tilde_zero_is_no_operator() {
+        assert!(matches!(&tokenize_query("alpxa~", false)[0], QueryToken::Word { term: Some(QueryTerm::Fuzzy { distance: 1, .. }), .. }));
+        assert!(!tokenize_query("alpxa~0", false).iter().any(|t| matches!(t, QueryToken::Word { term: Some(QueryTerm::Fuzzy { .. }), .. })));
+    }
+
+    #[test]
+    fn fuzzy_suffix_before_a_closing_quote() {
+        use QueryTerm::*;
+        let q = format!("\"{TORAH}~1 {SHALOM}~2\" {SHALOM}~\"");
+        assert_eq!(
+            terms(&q),
+            vec![
+                Some(Fuzzy { word: TORAH.into(), distance: 1 }),
+                Some(Fuzzy { word: SHALOM.into(), distance: 2 }),
+                Some(Fuzzy { word: SHALOM.into(), distance: 1 }),
+            ]
+        );
+    }
+
+    #[test]
+    fn every_word_is_a_word_long_ones_keep_a_slot() {
+        let long = "\u{05D0}".repeat(63); // 126 bytes
+        let too_long = "\u{05D0}".repeat(64); // 128 bytes
+        let quoted = format!("{}\"{}", "\u{05D0}".repeat(32), "\u{05D0}".repeat(31)); // 127 bytes
+        let q = format!("\u{05DE} \u{05D5} \u{05D4}' {long} , 12 \u{05D1}5 a5\u{05D1} {SHALOM}~12 {too_long} {quoted}");
+        assert_eq!(
+            words(&q),
+            [
+                "0:\u{05DE}".to_string(),
+                "1:\u{05D5}".into(),
+                "2:\u{05D4}'".into(),
+                format!("3:{long}"),
+                "4-".into(),
+                "5:12".into(),
+                "6:\u{05D1}5".into(),
+                "7:a5\u{05D1}".into(),
+                format!("8:{SHALOM}12"),
+                "9:long".into(),
+                format!("10:{quoted}"),
+            ]
+        );
+    }
+
+    #[test]
+    fn separators_quotes_marks_and_pipes() {
+        let t = words(&format!("\u{05E8}\u{05DE}\u{05D1}\"\u{05DD}|ABC\u{05BE}\u{05EA}\u{05BC}\u{05D5}\u{05B9}\u{05E8}\u{05B8}\u{05D4} \"\u{05D9}\u{05E6}\u{05D7}\u{05E7}\" abc{SHALOM}"));
+        assert_eq!(
+            t,
+            [
+                "0:\u{05E8}\u{05DE}\u{05D1}\"\u{05DD}".to_string(),
+                "|".into(),
+                "1:abc".into(),
+                format!("1:{TORAH}"),
+                "2:\u{05D9}\u{05E6}\u{05D7}\u{05E7}".into(),
+                format!("3:abc{SHALOM}"),
+            ]
+        );
+        let idx = words("\u{05D0}\u{05D1}|\u{05D2}\u{05D3} \u{05D0} , \u{05D4}\u{05D5}\u{05BE}\u{05D6}\u{05D7}");
+        assert_eq!(idx, ["0:\u{05D0}\u{05D1}", "|", "1:\u{05D2}\u{05D3}", "2:\u{05D0}", "3-", "4:\u{05D4}\u{05D5}", "4:\u{05D6}\u{05D7}"]);
+        let t = tokenize_query("\u{05EA}\u{05BC}\u{05D5}\u{05B9}\u{05E8}\u{05B8}\u{05D4}", true);
+        assert_eq!(t, vec![QueryToken::Word { index: 0, term: Some(QueryTerm::Word("\u{05EA}\u{05BC}\u{05D5}\u{05B9}\u{05E8}\u{05B8}\u{05D4}".into())) }]);
+    }
+
+    #[test]
+    fn quoted_phrases_otzaria_rule() {
+        let (a, b, c, d) = ("\u{05D0}\u{05D1}", "\u{05D2}\u{05D3}", "\u{05D4}\u{05D5}", "\u{05D6}\u{05D7}");
+        // one phrase, the whole query
+        assert_eq!(quoted_phrases(&format!("\"{a} {b}\"")), vec![vec![0, 1]]);
+        // a phrase among smart words; gershayim and typographic quotes delimit too
+        assert_eq!(quoted_phrases(&format!("{a} \u{05F4}{b} {c}\u{05F4} {d}")), vec![vec![1, 2]]);
+        assert_eq!(quoted_phrases(&format!("\u{201E}{a}\u{201C} {b} \u{201C}{c} {d}\u{201D}")), vec![vec![0], vec![2, 3]]);
+        // an acronym's gershayim (between letters, marks skipped) quotes nothing
+        let acronym = "\u{05E8}\u{05DE}\u{05D1}\"\u{05DD}";
+        assert!(quoted_phrases(&format!("{acronym} {a}")).is_empty());
+        assert!(quoted_phrases("\u{05E8}\u{05B8}\u{05DE}\u{05D1}\u{05BC}\"\u{05DD} \u{05D0}").is_empty());
+        assert_eq!(quoted_phrases(&format!("\"{acronym} {a}\" {b}")), vec![vec![0, 1]]);
+        // a maqaf before the quote is not skipped: the quote delimits
+        assert_eq!(quoted_phrases(&format!("{a}\u{05BE}\"{b} {c}\"")), vec![vec![0, 1]]);
+        // unclosed and empty quotes are ignored
+        assert!(quoted_phrases(&format!("\"{a} {b}")).is_empty());
+        assert!(quoted_phrases(&format!("\" \" {a}")).is_empty());
+    }
+
+    #[test]
+    fn otzaria_word_rule_in_queries() {
+        // rule 1: period, brackets, bidi controls join
+        assert_eq!(words("\u{05E4}.\u{05D1}.\u{05D9} \u{05D0}[\u{05D1}]\u{05D2} \u{05D3}\u{200F}\u{05D4}"), ["0:\u{05E4}\u{05D1}\u{05D9}", "1:\u{05D0}\u{05D1}\u{05D2}", "2:\u{05D3}\u{05D4}"]);
+        // rule 3: trailing geresh kept, trailing gershayim dropped, two gereshes = gershayim
+        assert_eq!(words("\u{05EA}\u{05D5}\u{05E1}' \u{05D9}\u{05E6}\u{05D7}\u{05E7}\" \u{05E8}''\u{05D9}"), ["0:\u{05EA}\u{05D5}\u{05E1}'", "1:\u{05D9}\u{05E6}\u{05D7}\u{05E7}", "2:\u{05E8}\"\u{05D9}"]);
+        // rule 4: typographic quotes, presentation forms
+        assert_eq!(words("\u{05E8}\u{05E9}\u{201D}\u{05D9} \u{FB2B}\u{05DC}\u{05D5}\u{05DD}"), ["0:\u{05E8}\u{05E9}\"\u{05D9}", format!("1:{SHALOM}").as_str()]);
+        // rule 2: other scripts are words, lowercased
+        assert_eq!(words("CAF\u{00C9}"), ["0:caf\u{00E9}"]);
+        // rule 5: a paired reading keeps its second reading
+        assert_eq!(words("\u{05D0} (\u{05D1}\u{05D2}) [\u{05D3}\u{05D4}] \u{05D5}"), ["0:\u{05D0}", "1:\u{05D3}\u{05D4}", "2:\u{05D5}"]);
+        // wildcards keep their meaning
+        assert_eq!(terms("\u{05D0}.\u{05D1}*"), [Some(QueryTerm::Wildcard("\u{05D0}\u{05D1}*".into()))]);
+    }
+}
+

@@ -10,7 +10,6 @@ license = "MIT"
 seforim-engine = { path = "../../../engine/seforim-engine" }
 seforim-vectors = { path = "../../../semantic/seforim-vectors" }
 user-docs = { path = "../../../engine/user-docs" }
-hebrew-fts = { path = "../../../engine/hebrew-fts" }
 tantivy = { path = "../../../engine/tantivy" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -24,4 +23,4 @@ regex = { version = "1", default-features = false, features = ["std", "unicode"]
 
 [dev-dependencies]
 tempfile = "3"
-ftslib-syntax = { path = "../../../engine/test-support/ftslib-syntax" }
+ftslib-syntax = { path = "../../../dev/ftslib-syntax" }

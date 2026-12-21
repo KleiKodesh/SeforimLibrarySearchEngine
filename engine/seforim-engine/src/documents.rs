@@ -44,7 +44,7 @@ pub struct DocIndex {
 /// The tokenizers a field may name.
 fn tokenizers() -> tantivy::tokenizer::TokenizerManager {
     let manager = tantivy::tokenizer::TokenizerManager::default();
-    hebrew_fts::register_hebrew_tokenizer(&manager);
+    crate::hebrew::register_hebrew_tokenizer(&manager);
     manager
 }
 
@@ -383,7 +383,7 @@ impl DocIndex {
     }
 
     fn wrap(index: Index, spec: SchemaSpec, dir: &Path) -> Result<DocIndex> {
-        hebrew_fts::register_hebrew_tokenizer(index.tokenizers());
+        crate::hebrew::register_hebrew_tokenizer(index.tokenizers());
         check_tokenizers(&spec, index.tokenizers())?;
         let schema = ResolvedSchema::new(spec, &index.schema())?;
         let reader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;

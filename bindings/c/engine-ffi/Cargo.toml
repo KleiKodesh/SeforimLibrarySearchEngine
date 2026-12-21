@@ -16,7 +16,6 @@ seforim-engine = { path = "../../../engine/seforim-engine" }
 user-docs = { path = "../../../engine/user-docs" }
 otzaria-compat = { path = "../../../otzaria/lib/otzaria-compat", optional = true }
 otzaria-semantic = { path = "../../../semantic/otzaria-semantic", optional = true }
-hebrew-fts = { path = "../../../engine/hebrew-fts" }
 seforim-vectors = { path = "../../../semantic/seforim-vectors" }
 semantic-query = { path = "../../../semantic/semantic-query" }
 serde = { version = "1", features = ["derive"] }
@@ -31,5 +30,5 @@ default = ["otzaria"]
 otzaria = ["dep:otzaria-compat", "dep:otzaria-semantic"]
 
 [dev-dependencies]
-ftslib-syntax = { path = "../../../engine/test-support/ftslib-syntax" }
+ftslib-syntax = { path = "../../../dev/ftslib-syntax" }
 zstd = { version = "0.14", default-features = false }

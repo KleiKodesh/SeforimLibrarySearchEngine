@@ -559,7 +559,7 @@ pub fn exact_phrase(query: &str, match_nikud: bool, match_teamim: bool) -> Spell
 pub fn canonical_query(query: &str) -> String {
     let mut out = String::with_capacity(query.len());
     let mut last = 0;
-    hebrew_fts::scanner::scan_with(query, true, |_, span| {
+    seforim_engine::hebrew::scanner::scan_with(query, true, |_, span| {
         if let Some(alt) = placeholder_alternative(&query[span.byte_start..span.byte_end]) {
             out.push_str(&query[last..span.byte_start]);
             out.push_str(&alt);
@@ -573,8 +573,8 @@ pub fn canonical_query(query: &str) -> String {
 /// The index tokenizer's words of `text` (Otzaria's `index_token_texts`).
 fn token_words(text: &str, keep_marks: bool) -> Vec<String> {
     let mut words = Vec::new();
-    hebrew_fts::scanner::scan_with(text, keep_marks, |w, span| {
-        if span.term_bytes < hebrew_fts::chars::MAX_TERM_BYTES && !w.is_empty() {
+    seforim_engine::hebrew::scanner::scan_with(text, keep_marks, |w, span| {
+        if span.term_bytes < seforim_engine::hebrew::chars::MAX_TERM_BYTES && !w.is_empty() {
             words.push(w.to_string());
         }
     });

@@ -1,6 +1,6 @@
 //! Appendix H: the word flags' own semantics (gap_to_next, exclude, phrase
 //! ids, regex per word, JSON shape); FtsLib-syntax words come from the
-//! test-support parser `ftslib_syntax::terms`.
+//! dev/ parser `ftslib_syntax::terms`.
 //! Queries hold Hebrew: they are read from the parity files or written as
 //! `\u` escapes, never printed.
 

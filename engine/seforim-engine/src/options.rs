@@ -11,8 +11,8 @@
 //! [`SearchOptions::to_request`] lowers it to the low-level
 //! [`SearchRequest`] (kept for hosts that build slots themselves).
 
-use hebrew_fts::walk::required_marks_form;
-use hebrew_fts::{QueryTerm, WordKind, DEFAULT_CONTEXT_WORDS};
+use crate::hebrew::walk::required_marks_form;
+use crate::hebrew::{QueryTerm, WordKind, DEFAULT_CONTEXT_WORDS};
 use serde::{Deserialize, Serialize};
 
 use crate::relevance::ResultsOrder;
@@ -226,7 +226,7 @@ impl Default for SearchOptions {
             word_windows: false,
             after_position: None,
             resume_stamp: None,
-            max_expanded_terms: hebrew_fts::DEFAULT_MAX_EXPANDED_TERMS,
+            max_expanded_terms: crate::hebrew::DEFAULT_MAX_EXPANDED_TERMS,
             lexical_fuzzy: false,
             proximity_base: None,
             position_ranges: None,
@@ -582,8 +582,8 @@ impl SearchOptions {
             let texts: Vec<&str> = self.positive_terms().iter().flat_map(|t| t.text.split_whitespace()).collect();
             for word in texts {
                 let mut fragments = Vec::new();
-                hebrew_fts::scanner::scan(word, |term, span| {
-                    if hebrew_fts::chars::is_indexable_len(span.term_bytes) {
+                crate::hebrew::scanner::scan(word, |term, span| {
+                    if crate::hebrew::chars::is_indexable_len(span.term_bytes) {
                         fragments.push(term.to_string());
                     }
                 });
@@ -907,7 +907,7 @@ fn group(term: QueryTerm, o: WalkOptionsSpec) -> GroupSpec {
             // the word's options but no ktiv variants (FtsLib adds the
             // ketiv variants of the typed word only), ORed in the slot
             let name_options = WalkOptionsSpec { ktiv_male_haser: false, ..o };
-            let names: Vec<GroupSpec> = hebrew_fts::divine_names::divine_name_alternatives(&word)
+            let names: Vec<GroupSpec> = crate::hebrew::divine_names::divine_name_alternatives(&word)
                 .into_iter()
                 .map(|word| GroupSpec::Word { word, options: name_options })
                 .collect();
@@ -918,7 +918,7 @@ fn group(term: QueryTerm, o: WalkOptionsSpec) -> GroupSpec {
             let pattern = required_marks_form(&pattern, o.match_nikud, o.match_teamim);
             // spelling variants are other letters: the typed marks have no
             // place on them (Otzaria), so they match mark-free
-            let plain = hebrew_fts::chars::strip_term_marks(&pattern);
+            let plain = crate::hebrew::chars::strip_term_marks(&pattern);
             let variants: Vec<GroupSpec> = match (o.ktiv_male_haser, star_core(&plain)) {
                 (true, Some((lead, core, trail))) => ktiv_variants(core, o.ktiv_rules)
                     .into_iter()
@@ -940,7 +940,7 @@ fn group(term: QueryTerm, o: WalkOptionsSpec) -> GroupSpec {
                 .flatten()
                 .map(|clean| GroupSpec::Word { word: clean, options: WalkOptionsSpec { exact_quotes: false, ..exact_options(o) } });
             let fuzzy = GroupSpec::Fuzzy { word: word.clone(), distance, ignore_quotes, exact_quotes: o.exact_quotes };
-            if word.chars().any(hebrew_fts::chars::is_term_mark) {
+            if word.chars().any(crate::hebrew::chars::is_term_mark) {
                 // the exact form with its typed marks, or a typo variant mark-free
                 let exact = GroupSpec::Word { word, options: exact_options(o) };
                 GroupSpec::Any { alternatives: [exact, fuzzy].into_iter().chain(twin).collect() }
@@ -977,10 +977,10 @@ fn exact_options(o: WalkOptionsSpec) -> WalkOptionsSpec {
 /// `word` without its quotes, when it has one and a letter is left
 /// (Otzaria's `quoteless_variant`).
 pub(crate) fn quote_free_word(word: &str) -> Option<String> {
-    if !word.chars().any(hebrew_fts::chars::is_term_quote) {
+    if !word.chars().any(crate::hebrew::chars::is_term_quote) {
         return None;
     }
-    let clean: String = word.chars().filter(|&c| !hebrew_fts::chars::is_term_quote(c)).collect();
+    let clean: String = word.chars().filter(|&c| !crate::hebrew::chars::is_term_quote(c)).collect();
     (!clean.is_empty()).then_some(clean)
 }
 
@@ -993,7 +993,7 @@ fn literal_term(t: QueryTerm, keep_marks: bool) -> QueryTerm {
         other => return other,
     };
     // re-read as a plain word (its length decides whether it is indexed)
-    match hebrew_fts::word_terms(&word, WordKind::Plain, keep_marks).into_iter().next() {
+    match crate::hebrew::word_terms(&word, WordKind::Plain, keep_marks).into_iter().next() {
         Some(Some(t @ (QueryTerm::Word(_) | QueryTerm::Unindexed(_)))) => t,
         _ => QueryTerm::Word(word),
     }
@@ -1016,12 +1016,12 @@ fn star_core(pattern: &str) -> Option<(&str, &str, &str)> {
 /// The ktiv male / haser variants of `word`, the word itself left out.
 fn ktiv_variants(word: &str, rules: KtivRulesSpec) -> Vec<String> {
     match rules {
-        KtivRulesSpec::FtsLib => hebrew_fts::ftslib_ketiv::ftslib_ketiv_variants(
+        KtivRulesSpec::FtsLib => crate::hebrew::ftslib_ketiv::ftslib_ketiv_variants(
             word,
-            hebrew_fts::ftslib_ketiv::FTSLIB_KTIV_MAX_VARIANTS,
+            crate::hebrew::ftslib_ketiv::FTSLIB_KTIV_MAX_VARIANTS,
         ),
         KtivRulesSpec::Otzaria => {
-            hebrew_fts::variants::ktiv_male_haser_variants(word).into_iter().filter(|v| v != word).collect()
+            crate::hebrew::variants::ktiv_male_haser_variants(word).into_iter().filter(|v| v != word).collect()
         }
     }
 }
@@ -1214,7 +1214,7 @@ impl Typed {
 
 /// The searching terms of a string alternative / form: a plain word.
 fn string_terms(text: &str, keep_marks: bool) -> Vec<QueryTerm> {
-    hebrew_fts::word_terms(text, WordKind::Plain, keep_marks).into_iter().flatten().collect()
+    crate::hebrew::word_terms(text, WordKind::Plain, keep_marks).into_iter().flatten().collect()
 }
 
 /// A [`WordSpec`]'s own terms by its kind flags (no syntax read).
@@ -1231,16 +1231,16 @@ fn spec_terms(spec: &WordSpec, keep_marks: bool) -> Vec<Term> {
         }
         _ => (spec.text.as_str(), WordKind::Plain),
     };
-    hebrew_fts::word_terms(text, kind, keep_marks).into_iter().flatten().map(Term::Query).collect()
+    crate::hebrew::word_terms(text, kind, keep_marks).into_iter().flatten().map(Term::Query).collect()
 }
 
 /// One word's regex (no slashes) as the engine's term pattern (Otzaria's
 /// user regex rules: folded, case-insensitive). Errors when it is invalid
 /// or not one word.
 fn word_regex(pattern: &str) -> Result<String> {
-    match hebrew_fts::user_regex::parse(&format!("/{pattern}/")) {
+    match crate::hebrew::user_regex::parse(&format!("/{pattern}/")) {
         Ok(re) if re.words.len() == 1 => Ok(re.words.into_iter().next().unwrap_or_default()),
-        Ok(_) | Err(hebrew_fts::UserRegexError::LineKind) => Err(Error::Unsupported(format!(
+        Ok(_) | Err(crate::hebrew::UserRegexError::LineKind) => Err(Error::Unsupported(format!(
             "a word's regex matches one word (several words: several words; a line pattern: `line_regex`): {pattern:?}"
         ))),
         Err(e) => Err(Error::Unsupported(format!("invalid regex {pattern:?}: {e}"))),
@@ -1282,7 +1282,7 @@ fn forms_of(w: &WordOptions, keep_marks: bool) -> Vec<(String, bool)> {
         for form in list {
             let terms = match form {
                 WordForm::Text(t) => string_terms(t, keep_marks),
-                WordForm::Word(spec) => hebrew_fts::word_terms(&spec.text, WordKind::Plain, keep_marks).into_iter().flatten().collect(),
+                WordForm::Word(spec) => crate::hebrew::word_terms(&spec.text, WordKind::Plain, keep_marks).into_iter().flatten().collect(),
             };
             if let [QueryTerm::Word(word)] = terms.as_slice() {
                 out.push((word.clone(), marked));
@@ -1461,7 +1461,7 @@ mod tests {
         );
         let o: SearchOptions = serde_json::from_str(&json).unwrap();
         assert_eq!(o.ktiv_rules, KtivRulesSpec::Otzaria);
-        let want: Vec<String> = hebrew_fts::ftslib_ketiv::ftslib_ketiv_variants(word, 40)
+        let want: Vec<String> = crate::hebrew::ftslib_ketiv::ftslib_ketiv_variants(word, 40)
             .into_iter()
             .map(|v| format!("*{v}*"))
             .collect();

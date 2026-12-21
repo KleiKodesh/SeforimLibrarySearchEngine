@@ -7,7 +7,7 @@ use std::ffi::c_char;
 use std::ptr;
 
 use otzaria_compat::text::{self as otzaria, BookNoteRow, HighlightMatch, HighlightPattern, UserRegexMatcher};
-use hebrew_fts::user_regex::{self, UserRegexKind};
+use seforim_engine::hebrew::user_regex::{self, UserRegexKind};
 
 use crate::{guard, in_value, in_value_or_default, out_value, str_arg};
 

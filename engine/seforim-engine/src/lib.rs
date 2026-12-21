@@ -11,6 +11,8 @@
 //!   every matching line in catalog order, plus a [`SnippetSession`] that locates FtsLib snippets in the texts the host
 //!   fetches, applying the word-distance / order filters.
 
+/// The Hebrew text layer (tokenizer, walks, snippets, query terms), formerly the crate hebrew-fts.
+pub mod hebrew;
 pub mod background_merge;
 pub mod base64;
 pub mod build_memory;
@@ -46,8 +48,8 @@ pub use fm_index::FmIndex;
 /// Otzaria's `keep_second_of_paired_readings` (its query sanitizer): every
 /// paired reading `(X) [Y]` becomes ` Y `. The query parser runs it; hosts
 /// that number the query's words themselves run it first.
-pub use hebrew_fts::word_rule::keep_second_of_paired_readings as reduce_paired_readings;
-/// Otzaria's user-regex kind of a query (see `hebrew_fts::user_regex::classify`).
+pub use crate::hebrew::word_rule::keep_second_of_paired_readings as reduce_paired_readings;
+/// Otzaria's user-regex kind of a query (see `crate::hebrew::user_regex::classify`).
 pub use index::{ExtraKind, ExtraSink, ExtraValue, GroupResolver, IndexExtension, IndexOptions, IndexRules, LineDoc, LineHook, LineIndex, LineWriter, Sources, WriterState, LINE_FLAG_NO_CROSS};
 pub use options::{ExcludeOptions, FtsLibGrammar, PhraseOptions, ProximityBase, SearchOptions, WordForm, WordMatchSpec, WordOptions, WordSpec};
 pub use fm_sidecar::NOTICE_FM_SIDECAR_UNUSABLE;
@@ -1897,7 +1899,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let index = build_one_segment(dir.path(), IndexOptions { positions: false, keep_marks: true }, &lines);
         let searcher = index.reader().unwrap().searcher();
-        let mut q = hebrew_fts::HebrewWildcardQuery::new(index.text_field(), "\u{05E9}\u{05DC}*").unwrap();
+        let mut q = crate::hebrew::HebrewWildcardQuery::new(index.text_field(), "\u{05E9}\u{05DC}*").unwrap();
         q.set_marked_terms(true);
         q.set_max_expansions(2);
         let sink = tantivy::query::MatchedTermsSink::new();
@@ -1907,8 +1909,8 @@ mod tests {
         kept.sort();
         let mut expected = vec![
             "\u{05E9}\u{05DC}\u{05D5}\u{05DD}".to_string(),
-            hebrew_fts::chars::canonical_marks(SHALOM_V),
-            hebrew_fts::chars::canonical_marks(SHALOM_PATAH),
+            crate::hebrew::chars::canonical_marks(SHALOM_V),
+            crate::hebrew::chars::canonical_marks(SHALOM_PATAH),
             "\u{05E9}\u{05DC}\u{05D5}\u{05DF}".to_string(),
         ];
         expected.sort();

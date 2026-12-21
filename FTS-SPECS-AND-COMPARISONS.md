@@ -25,7 +25,7 @@ From `machine.txt` (run-all.sh detect, written by the report step).
 
 | Engine | What it is |
 |---|---|
-| ours, positions | this repo: modified tantivy + hebrew-fts walks, index with positions (span queries) |
+| ours, positions | this repo: modified tantivy + the engine's Hebrew walks, index with positions (span queries) |
 | ours, no positions | same engine, index without positions; distance/order checked on the text by the locator |
 | FtsLib | KitveiHakodesh FtsLib (SQLite FTS5, `detail=none`, index fts14) |
 | Otzaria | otzaria_search_engine 5babbce (tantivy), driven by dev/bench/otzaria-driver |

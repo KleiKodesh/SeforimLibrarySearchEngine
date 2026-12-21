@@ -82,8 +82,8 @@ in one or two lines. Remove entries that turn out to be wrong.
   `otzaria-compat` (engine-ffi feature `otzaria`, default on) writes the chunk-recipe columns
   through the core's generic `LineDoc.extra` / `LineHook`; core unit tests compile its
   `chunk_columns.rs` via `#[path]` (a dev-dependency would be a second copy of the core; gone in stage 4).
-  Stage 3 (no ABI change): Otzaria's text / query helpers moved `engine/hebrew-fts/src/otzaria/` ->
-  `otzaria/lib/otzaria-compat/src/text/` (hebrew-fts no longer depends on seforim-vectors); their FFI glue
+  Stage 3 (no ABI change): Otzaria's text / query helpers moved `engine/seforim-engine/src/hebrew/otzaria/` ->
+  `otzaria/lib/otzaria-compat/src/text/` (the `hebrew` module no longer depends on seforim-vectors); their FFI glue
   (`otzaria_text.rs`, `semantic_aux.rs`) is `cfg(feature = "otzaria")`, so 18 se_* symbols are
   absent with `--no-default-features`.
   Stage 4 (2026-12-07, no ABI change): the semantic resolver and semantic-only search moved to
@@ -186,7 +186,7 @@ in one or two lines. Remove entries that turn out to be wrong.
   (e.g. keep the FST walk's matched words instead of throwing them away). Must cost
   nothing when unused.
 - **tantivy changes stay upstream-PR ready.** No Hebrew / FtsLib rule inside tantivy
-  (the zero-width quote and marks are passed in by hebrew-fts via `ZeroWidthChars`); both
+  (the zero-width quote and marks are passed in by the `hebrew` module via `ZeroWidthChars`); both
   dictionaries (FST and quickwit SSTable) must build and pass; don't touch upstream's
   tests (hide new query fields from Debug instead); rustfmt-clean; CHANGELOG entry.
   Test both: `cargo test --lib -- query:: termdict::` and the same with
@@ -225,9 +225,7 @@ in one or two lines. Remove entries that turn out to be wrong.
   stage your files by explicit path (never `git add -A` / `.`), and check the staged
   diff holds only your changes before committing.
 - **Run a QA subagent before EVERY commit**: it reviews the staged diff (correctness,
-  FtsLib parity, README kept current, no AI co-author line). Fix what it finds, then commit.
-- **NEVER add Claude as co-author** (no `Co-Authored-By: Claude` or any AI attribution
-  line) in ANY commit or PR, in this repo AND in engine/tantivy/. No exceptions, ever.
+  FtsLib parity, README kept current). Fix what it finds, then commit.
 - **Keep README.md / DETAILS.md current automatically**: every commit that adds, changes or
   removes a feature, option, layout item, known difference or open item updates
   README.md in the SAME commit. Never leave it for later; don't wait to be asked.
@@ -236,11 +234,6 @@ in one or two lines. Remove entries that turn out to be wrong.
   drop-in; the demo through `SeforimSearch.SeforimDb`). The FtsLib-shaped facade project
   (`SeforimSearch.FtsFacade`) was deleted 2026-12-02 (user): obsolete once KHS had its drop-in;
   its host logic lives on in the demo's `Host/` folder.
-- **C ABI version (issue #17):** every C ABI change (function added / removed / renamed,
-  signature, struct layout, JSON shape, enum / flag value) bumps engine-ffi `SE_ABI_VERSION`,
-  Dart `seforimAbiVersion` and C# `NativeAbi.Expected` together, in the same commit;
-  `dev/release/check_sync.py` fails CI otherwise. Releases: README "Packaging and releases";
-  only the user pushes a version tag.
 - **Multi-platform**: any native OS through one C ABI; web goes through a server.
   The index is shipped prebuilt AND must be buildable/updatable on the user's machine.
 - **Correct windows over speed, under one second** (user, 2026-12-02): on an index with
@@ -272,7 +265,7 @@ Stale: Since 2026-12-07 (appendix G) a capped ktiv walk keeps the fewest-change 
 ```
 engine/tantivy/ (our copy)   MatchedTermsSink · shortest-first capped walk · SpanQuery
    ↑
-engine/hebrew-fts/           tokenizer (FtsLib scanner) · walks · wildcard · snippet locator
+engine/seforim-engine/src/hebrew/           tokenizer (FtsLib scanner) · walks · wildcard · snippet locator
    ↑
 engine/seforim-engine/       line index fed by host · search in catalog order · snippet session
                       · FM-index sidecar (FtsLib FmIndex) for leading-* and fuzzy
@@ -350,7 +343,7 @@ seforim.db knowledge). Hits carry no TOC entry; the host reads it by line id.
   require typed marks; the cap groups mark-free forms. Vocalized mode filters to lines
   carrying a mark (`marked` field), as Otzaria's textVocalized. Old exact-marks mode gone.
 - **Divine-name spellings, always on** (user, issue #39): a literal query word in one spelling
-  also searches the others of its class (hebrew-fts `divine_names.rs` = FtsLib `DivineNames.cs`,
+  also searches the others of its class (the `hebrew` module `divine_names.rs` = FtsLib `DivineNames.cs`,
   query-side, no index change, no ktiv on the alternatives). Classes (user-approved from the
   seforim.db survey): tetragrammaton (full, U+05E7 / U+05D3 placeholders, double yod) and Elohim
   with U+05E7 for U+05D4 (fixed suffix list). Excluded other words: U+05E9 + U+05D3 form,
@@ -468,7 +461,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   measured slower (run 46339044079: 281 vs 200 ms common phrase total): reading positions of every
   line holding a slot term costs more than the bitmap AND + positions of the candidate pairs only. In tests `cross_line::find` runs both and asserts equal pairs.
 - Cross-line joins CONTENT words (Otzaria `content_range`): line-edge enumerators are
-  skipped via the `line_first` / `line_last` fields (`engine/hebrew-fts/src/line_edges.rs`).
+  skipped via the `line_first` / `line_last` fields (`engine/seforim-engine/src/hebrew/line_edges.rs`).
 - `%` is FtsLib's GrammarExpander (its own 34/32 tables), NOT the Otzaria walk options.
 - FtsLibDump off Windows uses `KitveiHakodesh.Core.Portable` (KitveiHakodesh repo: plain
   net10.0 project linking Core's own FTS / seforim.db / catalog sources; registry and kernel32

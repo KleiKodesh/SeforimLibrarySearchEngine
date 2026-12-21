@@ -410,7 +410,6 @@ name = "engine-ffi"
 version = "0.3.0"
 dependencies = [
  "ftslib-syntax",
- "hebrew-fts",
  "otzaria-compat",
  "otzaria-semantic",
  "rmp-serde",
@@ -511,7 +510,6 @@ dependencies = [
 name = "ftslib-syntax"
 version = "0.1.0"
 dependencies = [
- "hebrew-fts",
  "seforim-engine",
  "serde_json",
 ]
@@ -594,21 +592,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 dependencies = [
  "foldhash",
-]
-
-[[package]]
-name = "hebrew-fts"
-version = "0.1.0"
-dependencies = [
- "levenshtein_automata",
- "regex",
- "regex-automata",
- "regex-syntax",
- "rustc-hash",
- "serde_json",
- "tantivy",
- "tantivy-fst",
- "unicode-general-category",
 ]
 
 [[package]]
@@ -904,7 +887,6 @@ name = "otzaria-compat"
 version = "0.1.0"
 dependencies = [
  "ftslib-syntax",
- "hebrew-fts",
  "lru",
  "once_cell",
  "rayon",
@@ -925,7 +907,6 @@ name = "otzaria-semantic"
 version = "0.1.0"
 dependencies = [
  "ftslib-syntax",
- "hebrew-fts",
  "lru",
  "once_cell",
  "otzaria-compat",
@@ -1194,13 +1175,18 @@ version = "0.1.0"
 dependencies = [
  "fs4",
  "ftslib-syntax",
- "hebrew-fts",
+ "levenshtein_automata",
  "libc",
  "memmap2",
  "rayon",
+ "regex",
+ "regex-automata",
+ "regex-syntax",
+ "rustc-hash",
  "serde",
  "serde_json",
  "tantivy",
+ "tantivy-fst",
  "tempfile",
  "unicode-general-category",
  "winapi",

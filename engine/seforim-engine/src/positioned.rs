@@ -11,7 +11,7 @@
 //! ids. Each line then gets its sorted `(position, term id)` list, and the
 //! locator scans the text once, without normalized strings or hashing,
 //! stopping after the last word a window can use
-//! ([`SnippetWindowLocator::tokenize_positioned`](hebrew_fts::SnippetWindowLocator::tokenize_positioned)).
+//! ([`SnippetWindowLocator::tokenize_positioned`](crate::hebrew::SnippetWindowLocator::tokenize_positioned)).
 //! The window rules are the same code as the text path, so the snippets are
 //! identical; a text that disagrees with its positions falls back to the
 //! text path.
@@ -19,7 +19,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use hebrew_fts::PreparedQueryGroups;
+use crate::hebrew::PreparedQueryGroups;
 use tantivy::postings::{Postings, TermInfo};
 use tantivy::schema::{Field, IndexRecordOption};
 use tantivy::{DocId, DocSet, Searcher, Term, TERMINATED};

@@ -59,6 +59,15 @@ The file list must say at a glance what the code can do (see `engine/src`).
 - Module paths in code follow the folders exactly: no `#[path]`, no old-name aliases.
 - Renames and moves change no behaviour: one batch, `cargo check`, push at once; tests run after.
 
+### Simple API at every layer (maintainer, 2026-12-21)
+
+The apps plug the engine in through one simple path: the C ABI (`engine/src/ffi.rs`) -> the thin
+binding and simple API in `kitveihakodesh/lib` (C#) and in `otzaria/lib` (Dart). Every capability is
+reachable through that path with a small, plain call (one request object in, one result out, a cancel
+token where it runs long); Dart is as complete as C#. No app reaches into engine internals, and no
+feature ships without its C ABI, C# and Dart parts and their tests, so a new engine version plugs into
+both apps with ease.
+
 ### Capabilities vs usage
 
 - Capabilities are Rust. Usage is C# or Dart.

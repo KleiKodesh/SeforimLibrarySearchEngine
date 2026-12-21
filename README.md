@@ -27,12 +27,11 @@ Created by pcinfogmach for use with the Otzaria and Kitvei HaKodesh programs.
 - ✅ The same results as FtsLib (measured parity), and Otzaria's search options
 - ✅ Snippets, find-in-text and hit lists from positions
 - ✅ Autocomplete (Rust and C#; Dart API still to come)
-- ✅ User index: documents outside the library
+- ✅ Shared indexes and peer indexes (each app keeps its own user documents)
 - ✅ C ABI with thin C# and Dart APIs; prebuilt native libraries published per commit
 - ✅ CI on Linux and Windows; live tests on macOS too
 - ✅ Folder layout: `engine/`, `otzaria/`, `kitveihakodesh/`
 - ✅ SeforimSemanticSearch as a submodule, compiled into the engine's native library, with its C ABI and C# / Dart APIs
-- ⬜ SeforimSemanticSearch in the released native library, once its license allows
 - ⬜ Combined search: one call that searches full-text and semantic and ranks by both
 - ⬜ A lock so Otzaria and Kitvei HaKodesh can use the same data at the same time
 - ✅ The old semantic code left this repository

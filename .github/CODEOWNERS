@@ -1,0 +1,5 @@
+# Who may edit what: see CONTRIBUTING.md, "Who may edit what".
+/engine/ @pcinfogmach @KleiKodesh
+/kitveihakodesh/ @pcinfogmach @KleiKodesh
+/CONTRIBUTING.md @KleiKodesh
+/.github/CODEOWNERS @KleiKodesh

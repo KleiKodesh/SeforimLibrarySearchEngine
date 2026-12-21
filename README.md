@@ -1,55 +1,41 @@
 # SeforimSearchEngine
 
-Fast Hebrew full-text search over the books database `seforim.db`, one native library with thin
-C# and Dart APIs, shared by the Otzaria and Kitvei HaKodesh programs.
+Fast Hebrew full-text search over the books database `seforim.db`: one native library with thin
+C# and Dart APIs, shared by any program that ships `seforim.db`.
 
 Created by pcinfogmach for use with the Otzaria and Kitvei HaKodesh programs.
 
-## How it works
+## How the engine works
 
-1. **Index**: a modified tantivy index built beside `seforim.db`, the bare minimum on top of the
-   database (the two work in tandem).
+1. **Index** (a modified tantivy): built beside `seforim.db` and holding only what search needs; the
+   text itself stays in the database, so the two work in tandem.
 2. **Search options as FST walks**: every option (prefix, spelling variants, distance, ...) is an
    automaton walked over the term dictionary, shortest first, capped inside the walk.
-3. **Matched terms with the hits**: one pass returns the hits and the words they matched, so the
-   host can highlight without a second query.
-4. **One native library** (`seforim_search_native`) with a C ABI, wrapped by thin C# and Dart APIs.
-   Rust holds the capabilities; each host decides how to use them.
-
-## Layout
-
-| Folder | What goes there |
-|---|---|
-| `engine/` | Generic core only: the full-text engine, the C ABI, the thin C# and Dart APIs, and SeforimSemanticSearch in its own folders |
-| `otzaria/` | Anything only Otzaria uses |
-| `kitveihakodesh/` | Anything only Kitvei HaKodesh uses |
-
-**Rule for every contributor and agent:** app-specific work goes only in its app's folder; nothing
-app-specific in `engine/`; no semantic code mixed into the core full-text files. Unsure which
-folder? Ask the maintainer first. See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-(The move into these folders is in progress; until it lands the code is still in the older
-top-level folders.)
-
-## Build
-
-```
-cargo build --release -p engine-ffi      # the native library
-```
-
-C#: reference `SeforimSearch.Engine`; Dart: depend on the `seforim_search` package. Details,
-packaging and releases: [docs/DETAILS.md](docs/DETAILS.md).
+3. **Matched terms with the hits**: one pass returns the hits and the words they matched, so the app
+   can highlight without a second query.
+4. **Snippets and hits from positions**: snippets, find-in-text and the final hit list are decided
+   from the stored positions, giving exactly the results of Kitvei HaKodesh's FtsLib.
+5. **One native library** (`seforim_search_native`) with a C ABI: Rust holds the capabilities, and
+   each app decides how to use them through the thin C# and Dart APIs.
+6. **Folders**: `engine/` is the generic core, `otzaria/` holds what only Otzaria uses, and
+   `kitveihakodesh/` what only Kitvei HaKodesh uses. Every contributor, person or agent, works in
+   the folder of the app it serves ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ## Roadmap
 
-- Folder layout above (`engine/`, `otzaria/`, `kitveihakodesh/`).
-- **SeforimSemanticSearch** (Otzaria/SeforimSemanticSearch) as a submodule, compiled into the same
-  native library, with its own C ABI and C# / Dart APIs.
-- **Combined search**: one call that searches both full-text and semantic and ranks by both.
-- A lock so Otzaria and Kitvei HaKodesh can use the same data at the same time.
-- The old semantic code leaves this repo once Kitvei HaKodesh's C# port of it is proven.
+- ✅ Full-text engine on a modified tantivy, with FST walks and matched terms in one pass
+- ✅ The same results as FtsLib (measured parity), and Otzaria's search options
+- ✅ Snippets, find-in-text and hit lists from positions
+- ✅ Autocomplete (Rust and C#; Dart API still to come)
+- ✅ User index: documents outside the library
+- ✅ C ABI with thin C# and Dart APIs; prebuilt native libraries published per commit
+- ✅ CI on Linux and Windows; live tests on macOS too
+- ⬜ Folder layout: `engine/`, `otzaria/`, `kitveihakodesh/`
+- ⬜ SeforimSemanticSearch as a submodule, compiled into the same native library, with its own C ABI and C# / Dart APIs
+- ⬜ Combined search: one call that searches full-text and semantic and ranks by both
+- ⬜ A lock so Otzaria and Kitvei HaKodesh can use the same data at the same time
+- ⬜ The old semantic code leaves this repository once Kitvei HaKodesh's C# port of it is proven
 
-## More
-
-Full design, specs, parity with FtsLib, and history: [docs/DETAILS.md](docs/DETAILS.md).
-License: [LICENSE](LICENSE). Third-party notices: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+- Design, specs, parity and history: [docs/DETAILS.md](docs/DETAILS.md)
+- License: [LICENSE](LICENSE); contributions: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Third-party notices: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

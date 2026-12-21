@@ -264,7 +264,7 @@ fn new_impl(t: &str, k: bool, cb: &mut dyn FnMut(&str, WordSpan)) -> usize {
     seforim_engine::text_html_word_scanner::scan_with(t, k, cb)
 }
 fn old_impl(t: &str, k: bool, cb: &mut dyn FnMut(&str, WordSpan)) -> usize {
-    crate::scanner_reference::scan_with(t, k, cb)
+    crate::text_html_word_scanner_reference::scan_with(t, k, cb)
 }
 
 fn assert_same(text: &str) {

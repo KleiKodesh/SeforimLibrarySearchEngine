@@ -9,7 +9,7 @@
 //! The C# original indexes strings by UTF-16 code units; this port walks the
 //! UTF-8 bytes carrying both byte and UTF-16 offsets, emitting byte offsets
 //! (natural for Rust slicing / tantivy) alongside UTF-16 offsets (what the JS
-//! frontend and the C# descriptors use). `dev/engine-tests/units/scanner_reference.rs` computes the
+//! frontend and the C# descriptors use). `dev/engine-tests/units/text_html_word_scanner_reference.rs` computes the
 //! same output with Otzaria's own functions; a property test keeps them equal.
 
 use crate::text_hebrew_chars::{self, is_quote, is_transparent, is_word_char, starts_word};

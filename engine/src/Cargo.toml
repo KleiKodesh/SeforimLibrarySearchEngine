@@ -27,10 +27,6 @@ rayon = "1.12"
 fs4 = "0.13.1"
 unicode-general-category = "1.0"
 
-[dev-dependencies]
-tempfile = "3"
-ftslib-syntax = { path = "../../dev/ftslib-syntax" }
-
 [target.'cfg(windows)'.dependencies]
 winapi = { version = "0.3.9", features = ["handleapi", "heapapi", "memoryapi", "minwindef", "synchapi", "sysinfoapi", "winbase", "winerror", "winnt", "winuser"] }
 

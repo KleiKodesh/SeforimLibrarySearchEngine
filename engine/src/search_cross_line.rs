@@ -366,12 +366,6 @@ pub(crate) fn find(
     let inline: HashSet<u64> = input.inline.iter().map(|h| h.position).collect();
     let pass = Pass { ix, searcher, columns, base, end, inline: &inline, input };
     let found = if ix.legacy { legacy_found(&pass, None)? } else { chained_found(&pass)? };
-    // every test search that crosses lines proves the two passes equal
-    #[cfg(test)]
-    {
-        let other = if ix.legacy { chained_found(&pass)? } else { legacy_found(&pass, None)? };
-        assert_eq!(snapshot(&found), snapshot(&other), "the chained cross-line pass differs from the bitmap pass");
-    }
 
     let mut out = CrossOutput::default();
     for (position, (exact, pair)) in found {
@@ -410,14 +404,6 @@ struct Pass<'a, 'b> {
 
 /// Per line L: (exact, the pair), over every way of matching.
 type Found = HashMap<u64, (bool, Pair)>;
-
-/// What the two passes are compared on (tests).
-#[cfg(test)]
-fn snapshot(found: &Found) -> Vec<(u64, bool, (u32, DocId), (u32, DocId))> {
-    let mut v: Vec<_> = found.iter().map(|(&p, &(e, pair))| (p, e, pair.left, pair.right)).collect();
-    v.sort_unstable();
-    v
-}
 
 /// Applies a way of matching's rule to its candidate pairs (both passes):
 /// `verify` decides pairs on their joined positions.

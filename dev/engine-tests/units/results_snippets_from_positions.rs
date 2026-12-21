@@ -202,6 +202,15 @@ fn hits_decided_from_positions_equal_the_text_decision() {
                 Err(e) => panic!("{e}"),
             };
             assert!(r.is_complete() && !r.count_needs_text(), "{}", json.escape_unicode());
+            if request.cross_line {
+                // the chained cross-line pass finds the same pairs as the bitmap pass
+                index.set_search_paths(SearchPaths { chained_cross_line: true, ..Default::default() });
+                let chained = index.search(&request).unwrap();
+                index.set_search_paths(SearchPaths { chained_cross_line: false, ..Default::default() });
+                let bitmap = index.search(&request).unwrap();
+                index.set_search_paths(SearchPaths::default());
+                assert_eq!(chained.hits, bitmap.hits, "{}", json.escape_unicode());
+            }
             crossed += r.hits.iter().filter(|h| h.next_line_id.is_some()).count();
             // the candidates: the same index, the text deciding
             index.set_search_paths(SearchPaths { decide_by_positions: false, ..Default::default() });

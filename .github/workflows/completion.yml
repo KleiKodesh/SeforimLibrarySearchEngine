@@ -54,7 +54,7 @@ jobs:
         with: { db_tag: "${{ inputs.db_tag || 'v37-20261105163520' }}" }
       - name: engine tests
         timeout-minutes: 40
-        run: cargo test --release -p seforim-engine -p engine-tests
+        run: cargo test --release -p engine-tests
       - name: index (as the app builds it, no positions)
         timeout-minutes: 50
         shell: bash

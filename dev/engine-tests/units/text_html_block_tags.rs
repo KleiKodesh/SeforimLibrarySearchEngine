@@ -45,21 +45,21 @@ fn entity_skip() {
     // well-formed: lands on ';'
     let t = table("&nbsp;x");
     let mut i = 0;
-    crate::scanner_reference::skip_entity(&t, t.len(), &mut i);
+    crate::text_html_word_scanner_reference::skip_entity(&t, t.len(), &mut i);
     assert_eq!(i, 5);
     // bare '&': unchanged
     let t = table("& x");
     let mut i = 0;
-    crate::scanner_reference::skip_entity(&t, t.len(), &mut i);
+    crate::text_html_word_scanner_reference::skip_entity(&t, t.len(), &mut i);
     assert_eq!(i, 0);
     // '&;' (empty name): unchanged
     let t = table("&;x");
     let mut i = 0;
-    crate::scanner_reference::skip_entity(&t, t.len(), &mut i);
+    crate::text_html_word_scanner_reference::skip_entity(&t, t.len(), &mut i);
     assert_eq!(i, 0);
     // too long before ';': unchanged
     let t = table("&abcdefghijk;");
     let mut i = 0;
-    crate::scanner_reference::skip_entity(&t, t.len(), &mut i);
+    crate::text_html_word_scanner_reference::skip_entity(&t, t.len(), &mut i);
     assert_eq!(i, 0);
 }

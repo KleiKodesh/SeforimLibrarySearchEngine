@@ -855,7 +855,7 @@ fn ktiv_ftslib_rules_accept_exactly_ftslib_forms() {
         ktiv_rules: KtivRules::FtsLib,
         ..Default::default()
     };
-    for &(word, expected) in crate::ftslib_ketiv::FTSLIB_CASES {
+    for &(word, expected) in crate::search_spelling_variants::FTSLIB_CASES {
         let a = walk(word, k);
         let want: BTreeSet<String> =
             expected.iter().map(|s| s.to_string()).chain([word.to_string()]).collect();

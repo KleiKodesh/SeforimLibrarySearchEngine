@@ -1453,7 +1453,6 @@ name = "seforim-engine"
 version = "0.1.0"
 dependencies = [
  "fs4",
- "ftslib-syntax",
  "levenshtein_automata",
  "libc",
  "memmap2",
@@ -1466,7 +1465,6 @@ dependencies = [
  "serde_json",
  "tantivy",
  "tantivy-fst",
- "tempfile",
  "unicode-general-category",
  "winapi",
 ]

@@ -37,6 +37,8 @@ def generate():
         p = pkgs[pid]
         if pid in workspace:
             continue
+        if p.get("source") is None and "SeforimSemanticSearch" in p["manifest_path"].replace("\\", "/"):
+            continue  # the submodule's own crates: listed with it below
         rows.append((p["name"], p["version"], p.get("license") or ("see " + p["license_file"] if p.get("license_file") else "UNKNOWN"),
                      p.get("repository") or ""))
     rows.sort()
@@ -52,6 +54,8 @@ def generate():
         "The modified tantivy copy (`engine/tantivy/`, MIT) is part of this repository's workspace.",
         "`otzaria/otzaria-compat/src/text/` holds code ported from otzaria_search_engine 7.2.0",
         "(https://github.com/Otzaria/otzaria_search_engine, MIT, Copyright (c) 2026 otzaria).",
+        "SeforimSemanticSearch (submodule `engine/SeforimSemanticSearch`, own personal-use license) and its",
+        "FAISS build are compiled in only by the opt-in feature `sss`, never in released libraries; not listed here.",
         "",
         "## Licenses",
         "",

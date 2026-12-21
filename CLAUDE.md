@@ -603,6 +603,16 @@ folders); `otzaria/` = only-Otzaria; `kitveihakodesh/` = only-Kitvei HaKodesh. A
 app's folder; nothing app-specific in `engine/`; no semantic code mixed into core full-text files; unsure = ask the
 maintainer first. Never edit the SeforimSemanticSearch submodule here. README stays short; details go in docs/.
 
+## SeforimSemanticSearch (opt-in, not shipped)
+
+Submodule `engine/SeforimSemanticSearch` (never edit it here) is under its own personal-use license: it is NOT
+shipped until its holder gives written permission. Nothing in the main workspace depends on it (core builds and
+releases never need it). The opt-in library is `engine/semantic-ffi/` (own cargo workspace and Cargo.lock): every
+engine-ffi export plus the se_sss_* C ABI (`src/sss.rs`), built as `sss_native` and loaded under the usual
+`seforim_search_native` file name (copy it); no release workflow builds it. Bindings: `engine/bindings/{csharp/SeforimSearch.Engine/Semantic,dart/seforim_search/lib/src/sss}`.
+FAISS: `OTZARIA_FAISS_DIR=$(tools/faiss/fetch_prebuilt.sh [<triple>])` (its prebuilt release, hashes pinned in
+`tools/faiss/SHA256SUMS`). Tests: CI job `sss-bindings` (feature `test-support`, fixture `engine/semantic-ffi/fixture`).
+
 ## README rule (user, 2026-12-21) - binding for every contributor and agent
 
 README.md stays short and in the style of Otzaria/SeforimSemanticSearch's README: title + one-paragraph description,

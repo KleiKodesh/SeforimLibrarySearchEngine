@@ -1,0 +1,12 @@
+ac3554e5006d4b1c2412feb1529c8b6e5ec3cc0a5fae175de47d528c05e41a87 faiss-v1.16.1-4bef910a86e6/faiss-aarch64-apple-darwin.tar.zst
+4510592415d76f1a3bd96f987a26996058c578e3e0f832687a4c7f86b85d8d9f faiss-v1.16.1-4bef910a86e6/faiss-aarch64-apple-ios-sim.tar.zst
+388c6ce4bf90244481014a5b09fabb83592001292ed13422632cbd3a79ae2e85 faiss-v1.16.1-4bef910a86e6/faiss-aarch64-apple-ios.tar.zst
+63bbb65bd41d28843acbae605998dc03ae620c0a58f019cbc3cc04a1b33144c3 faiss-v1.16.1-4bef910a86e6/faiss-aarch64-linux-android.tar.zst
+ef77d1bf2e71c7d620d01fb639bd2f50b22986205367adf34842157a60664744 faiss-v1.16.1-4bef910a86e6/faiss-aarch64-pc-windows-msvc.tar.zst
+90ff58c4714d4ad158a042932761b5e777859585fc6ed06ad1b3fe984db69008 faiss-v1.16.1-4bef910a86e6/faiss-aarch64-unknown-linux-gnu.tar.zst
+59f2c2bd2873bde101d0ca91160d737ea9b6b65c1491ad9ee8aa58d4307e0d3f faiss-v1.16.1-4bef910a86e6/faiss-armv7-linux-androideabi.tar.zst
+6822fd04809d91537e48a363ebb5bfe153f5268fe448a28c6a15626ff1fa15ea faiss-v1.16.1-4bef910a86e6/faiss-x86_64-apple-darwin.tar.zst
+8e134781cd5e31e23a8be3d3070e038389fc0e6e52b652bdd2123c9f8a04c3bf faiss-v1.16.1-4bef910a86e6/faiss-x86_64-apple-ios.tar.zst
+5d9c47dbdb678a5c2bd6fe871fb32e2bd2dee76946495084506b6d08013cdead faiss-v1.16.1-4bef910a86e6/faiss-x86_64-linux-android.tar.zst
+f3b3524deb320a2fa059b7d8b7d974f110e501222a9907f4f330d5eb37d9f39e faiss-v1.16.1-4bef910a86e6/faiss-x86_64-pc-windows-msvc.tar.zst
+68a18ffb6e45cbeb65887496852f40936d53620d2882fc8922501026d7983068 faiss-v1.16.1-4bef910a86e6/faiss-x86_64-unknown-linux-gnu.tar.zst

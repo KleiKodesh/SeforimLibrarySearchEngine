@@ -1,3 +1,6 @@
 [submodule "tantivy"]
 	path = engine/tantivy
 	url = https://github.com/KleiKodesh/tantivy.git
+[submodule "engine/SeforimSemanticSearch"]
+	path = engine/SeforimSemanticSearch
+	url = https://github.com/Otzaria/SeforimSemanticSearch

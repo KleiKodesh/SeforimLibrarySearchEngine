@@ -31,7 +31,8 @@ Created by pcinfogmach for use with the Otzaria and Kitvei HaKodesh programs.
 - ✅ C ABI with thin C# and Dart APIs; prebuilt native libraries published per commit
 - ✅ CI on Linux and Windows; live tests on macOS too
 - ✅ Folder layout: `engine/`, `otzaria/`, `kitveihakodesh/`
-- ⬜ SeforimSemanticSearch as a submodule, compiled into the same native library, with its own C ABI and C# / Dart APIs
+- ✅ SeforimSemanticSearch as a submodule, with its own C ABI and C# / Dart APIs (opt-in build: its personal-use license keeps it out of releases)
+- ⬜ SeforimSemanticSearch in the released native library, once its license allows
 - ⬜ Combined search: one call that searches full-text and semantic and ranks by both
 - ⬜ A lock so Otzaria and Kitvei HaKodesh can use the same data at the same time
 - ⬜ The old semantic code leaves this repository once Kitvei HaKodesh's C# port of it is proven

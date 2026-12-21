@@ -6,6 +6,8 @@ Each crate's license text is in its source package (crates.io / its repository).
 The modified tantivy copy (`engine/tantivy/`, MIT) is part of this repository's workspace.
 `otzaria/otzaria-compat/src/text/` holds code ported from otzaria_search_engine 7.2.0
 (https://github.com/Otzaria/otzaria_search_engine, MIT, Copyright (c) 2026 otzaria).
+SeforimSemanticSearch (submodule `engine/SeforimSemanticSearch`, own personal-use license) and its
+FAISS build are compiled in only by the opt-in feature `sss`, never in released libraries; not listed here.
 
 ## Licenses
 

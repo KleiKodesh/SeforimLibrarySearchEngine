@@ -169,6 +169,35 @@ namespace SeforimSearch.Demo
             using (var again = UserSpaceIndex.OpenOrRebuild(oldDir, new IndexOptions(), out bool rebuilt2))
                 Check(!rebuilt2 && again.Documents().Count == 1, "a rebuilt index opens plainly");
 
+            // lines with no registry in the host payload (the engine's own user documents before 3ff5dd2 kept
+            // it in a payload section): a rebuild too, never an empty registry over the old lines
+            string bareDir = Path.Combine(root, "bare");
+            using (var bare = UserSpaceIndex.Create(bareDir))
+            {
+                var wb = bare.Index.OpenWriter(50_000_000, 1);
+                wb.Add(new LineDocument { LineId = UserSpaceIndex.IdBase + 5, Position = UserSpaceIndex.IdBase + 5, BookId = UserSpaceIndex.IdBase, Text = "alpha" });
+                wb.Commit();
+                wb.Dispose();
+            }
+            needs = null;
+            try { UserSpaceIndex.Open(bareDir).Dispose(); }
+            catch (SeforimEngineException e) { needs = e; }
+            Check(needs != null && needs.NeedsRebuild, "lines without a registry: needs rebuild: " + needs?.Message);
+            using (var fresh = UserSpaceIndex.OpenOrRebuild(bareDir, new IndexOptions(), out bool rebuilt3))
+                Check(rebuilt3 && fresh.Documents().Count == 0 && fresh.Index.GetInfo().NumLines == 0, "lines without a registry rebuilt empty");
+
+            // a low-priority writer (background indexing) writes like any other
+            string lowDir = Path.Combine(root, "low");
+            using (var low = UserSpaceIndex.Create(lowDir))
+            {
+                using (var wl = low.OpenWriter(50_000_000, 1, lowPriority: true))
+                {
+                    wl.PutDocument("c:/low.txt", "s1", new[] { new UserDocumentLine("alpha") });
+                    wl.Commit();
+                }
+                Check(low.Documents().Count == 1 && Hits(low.Index, new SearchOptions(FtsQuerySyntax.Terms("alpha"))).Count == 1, "low-priority writer");
+            }
+
             // same-section scopes come from the host rule: a new scope at each heading line
             // and wherever the host's section (a PDF page) changes, within one document
             using var sc = UserSpaceIndex.Create(Path.Combine(root, "scopes"));

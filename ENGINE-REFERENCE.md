@@ -179,7 +179,10 @@ code: C# `kitveihakodesh/lib/SeforimDbReading/UserSpaceIndex.cs` (`UserSpaceInde
 `{"docs":{path:{"stored","no","stamp","lines","loc":[[first line, locator]...]}}}`; an index
 whose payload is not that (one written before stage 11) or whose stored `schema_spec.json` field
 names do not start with the fields declared now is created fresh (`rebuilt` true): a stamp-based
-sync re-puts every file.
+sync re-puts every file. C# also rebuilds an index that holds lines but no registry in its host
+payload (the engine's own user documents kept it in a payload section, which hosts do not read:
+opened as empty, a re-put would leave every old line in place). C#'s `UserSpaceIndex.OpenWriter`
+takes `lowPriority` (background indexing threads) like `SeforimIndex.OpenWriter`.
 Stage 8 (C ABI 50): relevance parameters. The relevance order is a named scoring capability
 whose constants are host parameters: search option `relevance_params` (Rust
 `relevance::RelevanceParams`, Dart `RelevanceParams`; not in C#, which has no relevance order)

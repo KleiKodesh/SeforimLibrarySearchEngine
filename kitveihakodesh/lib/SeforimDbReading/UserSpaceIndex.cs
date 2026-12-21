@@ -94,7 +94,14 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             try
             {
                 Index.SetRules(new IndexRules { FullBuild = false, Refresh = false, Resort = false, Peer = true });
-                Committed = Registry.Parse(Index.GetInfo().Payload);
+                var info = Index.GetInfo();
+                Committed = Registry.Parse(info.Payload);
+                // lines but no documents: the registry is not in the host payload (an index written by the
+                // engine's own user documents, before 3ff5dd2, kept it in a payload section this code cannot
+                // read); re-putting into it would leave every old line in place
+                if (Committed.Docs.Count == 0 && info.NumLines > 0)
+                    throw new SeforimEngineException(SeforimEngineException.NeedsRebuildPrefix + directory
+                        + " holds lines but no documents registry (an older layout)");
             }
             catch
             {
@@ -128,8 +135,8 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
         public static UserSpaceIndex Create(string directory, IndexOptions? options = null) =>
             new UserSpaceIndex(SharedSeforimIndex.Create(directory, OptionsOver(options)), directory);
 
-        /// <summary>Opens an existing user index. An index without the user columns, or one whose documents
-        /// registry this code does not read (an older layout), throws a <see cref="SeforimEngineException"/>
+        /// <summary>Opens an existing user index. An index without the user columns, one whose documents
+        /// registry this code does not read, or one holding lines with no registry (an older layout), throws a <see cref="SeforimEngineException"/>
         /// with <see cref="SeforimEngineException.NeedsRebuild"/>.</summary>
         public static UserSpaceIndex Open(string directory)
         {
@@ -230,8 +237,10 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             DocumentNumberPool.Sync(Uid, Committed);
         }
 
-        /// <summary>Opens the index's writer (one per index directory).</summary>
-        public UserSpaceWriter OpenWriter(long heapBytes, int threads = 0) => new UserSpaceWriter(this, Index.OpenWriter(heapBytes, threads));
+        /// <summary>Opens the index's writer (one per index directory). <paramref name="lowPriority"/>: background
+        /// indexing threads (<see cref="SeforimIndex.OpenWriter(long, int, bool)"/>).</summary>
+        public UserSpaceWriter OpenWriter(long heapBytes, int threads = 0, bool lowPriority = false) =>
+            new UserSpaceWriter(this, Index.OpenWriter(heapBytes, threads, lowPriority));
 
         /// <summary>The documents of this index, by internal book id.</summary>
         public IReadOnlyList<UserDocumentInfo> Documents() => Committed.Infos();

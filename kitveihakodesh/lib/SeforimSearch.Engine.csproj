@@ -42,8 +42,8 @@
        and packs each under runtimes/<rid>/native/ for NuGet consumers on
        .NET (Core). When that folder exists, the dev library is not packed. -->
   <PropertyGroup>
-    <NativeLibDir>$(MSBuildThisFileDirectory)..\..\..\..\target\release\</NativeLibDir>
-    <NativeArtifactsDir Condition="'$(NativeArtifactsDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\native-artifacts\</NativeArtifactsDir>
+    <NativeLibDir>$(MSBuildThisFileDirectory)..\..\target\release\</NativeLibDir>
+    <NativeArtifactsDir Condition="'$(NativeArtifactsDir)' == ''">$(MSBuildThisFileDirectory)..\..\native-artifacts\</NativeArtifactsDir>
     <PackDevNative>true</PackDevNative>
     <PackDevNative Condition="Exists('$(NativeArtifactsDir)')">false</PackDevNative>
   </PropertyGroup>

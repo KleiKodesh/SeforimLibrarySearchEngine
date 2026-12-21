@@ -254,6 +254,8 @@ final class SeforimNative {
             Pointer<Utf8> Function(Pointer<Void>)>('se_search_take_new_terms'),
         groupTerms = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>),
             Pointer<Utf8> Function(Pointer<Void>)>('se_search_group_terms'),
+        hitPositions = lib.lookupFunction<SeBuffer Function(Pointer<Void>, Pointer<Uint64>, Size),
+            SeBuffer Function(Pointer<Void>, Pointer<Uint64>, int)>('se_search_hit_positions'),
         searchCancellable = lib.lookupFunction<
             Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, Size, Pointer<Void>),
             Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Void>)>('se_search_cancellable'),
@@ -485,6 +487,7 @@ final class SeforimNative {
       Pointer<Pointer<Uint8>>, Pointer<Size>) locateLines;
   final Pointer<Utf8> Function(Pointer<Void>) takeNewTerms;
   final Pointer<Utf8> Function(Pointer<Void>) groupTerms;
+  final SeBuffer Function(Pointer<Void>, Pointer<Uint64>, int) hitPositions;
   final Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Void>) searchCancellable;
   final Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Void>) searchStream;
   final int Function(Pointer<Void>, int, int) searchStreamPull;

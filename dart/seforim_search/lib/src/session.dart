@@ -329,6 +329,44 @@ final class SearchSession implements Finalizable {
         for (final g in jsonDecode(_n.takeString(_n.groupTerms(_h))) as List) (g as List).cast<String>()
       ];
 
+  /// The word positions of the matched words forming each listed line's match,
+  /// read from the index positions with no text (C# `SearchSession.HitPositions`).
+  /// Lazy: computed only for the lines asked (e.g. the visible rows); costs
+  /// nothing for searches that never call it. Needs an index with positions;
+  /// otherwise throws.
+  ///
+  /// A position is a word number in the line: the 0-based ordinal of a token in
+  /// the line's indexed text as the index tokenizer counts them (the numbering of
+  /// the postings and of [WordWindow]). The engine returns data, not highlights:
+  /// apps map these numbers onto their own text to highlight it (e.g. a PDF
+  /// page's text read through PDFium, tokenized the same way).
+  ///
+  /// Each entry holds the sorted, distinct positions of the matched tokens of the
+  /// line's best window (the one the snippet picks, tightest in words): for a
+  /// phrase / near / distance / ordered match only the occurrences that form it;
+  /// for a one-word query the single occurrence chosen. Null entry: the line is not
+  /// in the index, or its match exists only across a line break.
+  List<List<int>?> hitPositions(List<int> lineIds) {
+    final n = lineIds.length;
+    final out = List<List<int>?>.filled(n, null);
+    if (n == 0) return out;
+    final data = using((a) {
+      final ids = a<Uint64>(n);
+      for (var i = 0; i < n; i++) {
+        ids[i] = lineIds[i];
+      }
+      return _n.takeBuffer(_n.hitPositions(_h, ids, n));
+    });
+    var at = 0;
+    for (var i = 0; i < n; i++) {
+      final count = data[at++];
+      if (count == 0xFFFFFFFF) continue;
+      out[i] = List<int>.unmodifiable(data.sublist(at, at + count));
+      at += count;
+    }
+    return out;
+  }
+
   void close() {
     if (_handle == nullptr) return;
     _n.searchCloseFinalizer.detach(this);

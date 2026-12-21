@@ -90,4 +90,28 @@ void main() {
       index.close();
     });
   }
+
+  test('hitPositions: word numbers of the matched words, sync and worker', () async {
+    final index = SeforimIndex.open(tmp.path);
+    final s = index.search(SearchOptions(terms: ftsTerms('alpha beta'), maxWordDistance: 2));
+    final hits = s.allHits().toList();
+    expect(hits, isNotEmpty);
+    final ids = [for (final h in hits) h.lineId, 999999];
+    final got = s.hitPositions(ids);
+    expect(got.length, ids.length);
+    expect(got.last, isNull);
+    for (var i = 0; i < hits.length; i++) {
+      final words = texts[hits[i].lineId]!.split(' ').where((w) => w.isNotEmpty).toList();
+      final p = got[i]!;
+      expect([for (final k in p) words[k]]..sort(), ['alpha', 'beta']);
+    }
+    expect(s.hitPositions(const []), isEmpty);
+    final worker = await SearchWorker.spawn(tmp.path, nativePath: native);
+    final a = await worker.search(SearchOptions(terms: ftsTerms('alpha beta'), maxWordDistance: 2));
+    expect(await a.hitPositions(ids), got);
+    await a.close();
+    await worker.close();
+    s.close();
+    index.close();
+  });
 }

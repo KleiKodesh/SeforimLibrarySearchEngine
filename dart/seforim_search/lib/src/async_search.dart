@@ -586,6 +586,9 @@ final class AsyncSearchSession {
   /// [SearchSession.groupTerms].
   Future<List<List<String>>> groupTerms() => _call('groupTerms');
 
+  /// [SearchSession.hitPositions].
+  Future<List<List<int>?>> hitPositions(List<int> lineIds) => _call('hitPositions', List<int>.of(lineIds));
+
   /// Sets [SearchSession.matchMode].
   Future<void> setMatchMode(SnippetMatchMode mode) => _call('matchMode', mode.index);
 
@@ -848,6 +851,8 @@ void _workerMain((SendPort, String, String?) args) {
           value = s().takeNewTerms();
         case 'groupTerms':
           value = s().groupTerms();
+        case 'hitPositions':
+          value = s().hitPositions((b as List).cast<int>());
         case 'matchMode':
           s().matchMode = SnippetMatchMode.values[b as int];
         case 'semanticSearch':

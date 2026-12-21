@@ -1,5 +1,10 @@
 # SeforimdbSerachEngine
 
+> **Who may edit what (binding; see CONTRIBUTING.md):** only `pcinfogmach` and `KleiKodesh` (or an agent
+> working for them) may change `engine/` or `kitveihakodesh/`; the Otzaria team works in `otzaria/` only.
+> Anyone else who needs a change there opens a GitHub issue assigned to `KleiKodesh` and does not make it.
+> Only `KleiKodesh` in person can bypass this.
+
 Hebrew full-text search over the Otzaria / Zayit `seforim.db`, built on a modified
 tantivy, returning **exactly** what KitveiHakodesh's FtsLib returns, plus Otzaria's
 search options. Read `ENGINE-REFERENCE.md` for the architecture; this file is the working

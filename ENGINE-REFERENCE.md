@@ -2369,7 +2369,7 @@ full locate 38.7 vs 39.0 µs per 2.2 KB line, within noise).
 
 ## Autocomplete (Rust only so far)
 
-`LineIndex::completion` (`engine/src/inline_suggest.rs`): the words that
+`LineIndex::completion` (`engine/src/inline_suggest/suggest.rs`): the words that
 follow what the user is typing, offered only when one continuation is left.
 A search mode over the same index: no format change, no second index, and no
 positions needed.

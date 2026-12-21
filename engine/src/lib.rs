@@ -94,6 +94,7 @@ pub mod indexing_merge_after_update;
 pub mod util_base64;
 #[path = "indexing/ram_cleanup.rs"]
 pub mod indexing_ram_cleanup;
+#[path = "inline_suggest/suggest.rs"]
 pub mod inline_suggest;
 #[path = "index/documents.rs"]
 pub mod index_documents;

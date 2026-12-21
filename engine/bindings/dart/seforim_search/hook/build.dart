@@ -174,24 +174,51 @@ Future<File> _cargoBuild(BuildInput input, BuildOutputBuilder output, String car
 const _sssCrates = ['api', 'engine', 'line-keys', 'seforim-text'];
 
 /// engine-ffi's semantic search links SeforimSemanticSearch's prebuilt static FAISS, found
-/// through OTZARIA_FAISS_DIR (or `OTZARIA_FAISS_DIR_<triple>`). When neither is set, fetches
-/// it for [triple] with dev/faiss/fetch_prebuilt.sh (needs bash, git, curl, tar; on Windows
-/// Git for Windows' bash on PATH) and returns the variable for cargo.
+/// through OTZARIA_FAISS_DIR (or `OTZARIA_FAISS_DIR_<triple>`). Hooks see only part of the
+/// environment, so when neither is visible this fetches it for [triple] into the workspace's
+/// `.faiss/faiss-<triple>` with dev/faiss/fetch_prebuilt.sh (bash, git, curl, tar; on Windows
+/// Git for Windows' bash), or, without bash, uses that folder if a fetch already filled it.
 Future<Map<String, String>> _faissEnvironment(Directory workspace, String triple) async {
   final env = Platform.environment;
   bool set(String name) => (env[name] ?? '').isNotEmpty;
   if (set('OTZARIA_FAISS_DIR') || set('OTZARIA_FAISS_DIR_$triple') || set('OTZARIA_FAISS_DIR_${triple.replaceAll('-', '_')}')) {
     return const {};
   }
-  // Prints the prefix; on Windows as a native path (cygpath -m), as cargo reads it.
-  const script = r'p="$(dev/faiss/fetch_prebuilt.sh "$1")" && if command -v cygpath >/dev/null; then cygpath -m "$p"; else echo "$p"; fi';
-  final fetch = await Process.run('bash', ['-c', script, 'fetch_prebuilt', triple], workingDirectory: workspace.path);
-  if (fetch.exitCode != 0) {
-    throw StateError('seforim_search: fetching FAISS for $triple failed (exit ${fetch.exitCode}); '
-        'set OTZARIA_FAISS_DIR to a prefix dev/faiss/fetch_prebuilt.sh installed:\n${fetch.stderr}');
+  final fetched = Directory.fromUri(workspace.uri.resolve('.faiss/faiss-$triple/'));
+  String? failure;
+  final bash = await _findBash();
+  if (bash != null) {
+    final fetch = await Process.run(bash, ['dev/faiss/fetch_prebuilt.sh', triple], workingDirectory: workspace.path);
+    if (fetch.exitCode == 0) return {'OTZARIA_FAISS_DIR': fetched.path};
+    failure = 'dev/faiss/fetch_prebuilt.sh $triple failed (exit ${fetch.exitCode}):\n${fetch.stderr}';
+  } else {
+    failure = 'no bash found to run dev/faiss/fetch_prebuilt.sh';
   }
-  final prefix = '${fetch.stdout}'.trim().split('\n').last.trim();
-  return {'OTZARIA_FAISS_DIR': prefix};
+  if (File.fromUri(fetched.uri.resolve('TARGET')).existsSync()) return {'OTZARIA_FAISS_DIR': fetched.path};
+  throw StateError('seforim_search: no FAISS for $triple: $failure\n'
+      'Run dev/faiss/fetch_prebuilt.sh $triple in the workspace, or set OTZARIA_FAISS_DIR.');
+}
+
+/// bash: on PATH off Windows; on Windows Git for Windows' (beside git, or its default folder),
+/// never System32's WSL launcher.
+Future<String?> _findBash() async {
+  if (!Platform.isWindows) return 'bash';
+  final candidates = <String>[];
+  try {
+    // <git>/mingw64/libexec/git-core -> <git>/bin/bash.exe
+    final r = await Process.run('git', ['--exec-path']);
+    if (r.exitCode == 0) {
+      final core = Directory('${r.stdout}'.trim());
+      candidates.add('${core.parent.parent.parent.path}\\bin\\bash.exe');
+    }
+  } on ProcessException {
+    // no git on PATH
+  }
+  candidates.add(r'C:\Program Files\Git\bin\bash.exe');
+  for (final c in candidates) {
+    if (File(c).existsSync()) return c;
+  }
+  return null;
 }
 
 String? _hostTarget() {

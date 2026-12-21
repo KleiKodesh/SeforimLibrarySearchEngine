@@ -567,7 +567,7 @@ In `CONTRIBUTING.md` (the one source; binding for every contributor and agent).
 
 Submodule `engine/SeforimSemanticSearch` (Otzaria's, like this engine; never edit it here) is compiled into
 the engine crate (engine/src), the one native library `seforim_search_native`, in every build and release: its C ABI se_sss_* is
-in `engine/src/ffi.rs` (mod sss); bindings C# `kitveihakodesh/lib/SeforimSearch.cs` (SssNative) + `SemanticEngine.cs`, Dart `engine/bindings/dart/seforim_search/lib/src/sss`.
+in `engine/src/ffi.rs` (mod sss); bindings C# `kitveihakodesh/lib/SeforimSearch.cs` (SssNative) + `SemanticEngine.cs`, Dart `otzaria/lib/lib/src/sss`.
 Every main-workspace build needs the submodule checked out (cargo loads its manifests) and its prebuilt static
 FAISS: `git submodule update --init engine/tantivy engine/SeforimSemanticSearch`, then
 `OTZARIA_FAISS_DIR=$(dev/faiss/fetch_prebuilt.sh [<triple>])` (hashes pinned in `dev/faiss/SHA256SUMS`; CI: action

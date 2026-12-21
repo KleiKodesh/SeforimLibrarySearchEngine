@@ -3,12 +3,8 @@ import 'dart:io';
 import 'package:otzaria_demo/book_updates.dart';
 import 'package:otzaria_demo/otzaria_query.dart' hide splitQueryWords;
 import 'package:otzaria_demo/otzaria_query.dart' as oq show splitQueryWords;
-import 'package:otzaria_demo/seforim_db.dart';
-import 'package:otzaria_demo/note_ids.dart';
 import 'package:otzaria_demo/acronym_lexicon.dart';
 import 'package:otzaria_demo/facets.dart';
-import 'package:otzaria_demo/grouping.dart';
-import 'package:otzaria_demo/snippet_texts.dart';
 import 'package:seforim_search/seforim_search.dart';
 
 const _usage = '''

@@ -7,7 +7,8 @@ import 'package:seforim_search/seforim_search.dart';
 import 'package:seforim_search/src/hook/native_source.dart';
 import 'package:test/test.dart';
 
-import '../hook/build.dart' as hook;
+// ignore: avoid_relative_lib_imports
+import '../../lib/hook/build.dart' as hook;
 
 String? _nativePath() {
   final env = Platform.environment['SEFORIM_SEARCH_NATIVE'];
@@ -80,7 +81,9 @@ void main() {
       await runHook({'source': 'file', 'path': f.uri.pathSegments.last, 'sha256': hash}, (output) {
         final assets = output.assets.code;
         expect(assets, hasLength(1));
-        expect(assets.single.id, 'package:seforim_search/seforim_search_native');
+        // testCodeBuildHook runs the hook as the package in the current directory (this
+        // demo); under the app's build it is package:seforim_search/seforim_search_native.
+        expect(assets.single.id, endsWith('/seforim_search_native'));
         expect(File.fromUri(assets.single.file!).readAsBytesSync(), [9, 8, 7]);
       });
     });

@@ -15,7 +15,7 @@ void main(List<String> args) async {
     if (!input.config.buildCodeAssets) return;
     final code = input.config.code;
     final target = targetName(code);
-    final workspace = Directory.fromUri(input.packageRoot.resolve('../../../../'));
+    final workspace = Directory.fromUri(input.packageRoot.resolve('../../'));
     // the engine crate and the submodules it builds from (git submodule update --init engine/tantivy engine/SeforimSemanticSearch)
     final hasSources = [
       'engine/src/Cargo.toml',
@@ -39,7 +39,7 @@ void main(List<String> args) async {
 
 Future<void> _bundle(BuildInput input, BuildOutputBuilder output, CodeConfig code, String target, String? cargo,
     bool hasSources) async {
-  final workspace = Directory.fromUri(input.packageRoot.resolve('../../../../'));
+  final workspace = Directory.fromUri(input.packageRoot.resolve('../../'));
   {
     final source = NativeSource.resolve(
       userDefines: input.userDefines,

@@ -59,7 +59,7 @@ jobs:
           dotnet run --no-build --project $p -c Release -f net10.0 -- semantic-selftest "$RUNNER_TEMP/semantic-test-library.json" "$SSS_NATIVE"
           dotnet run --no-build --project $p -c Release -f net10.0 -- semantic-selftest "$RUNNER_TEMP/semantic-test-library.json" "$SSS_NATIVE" --msgpack
       - name: Dart
-        working-directory: engine/bindings/dart/seforim_search
+        working-directory: otzaria/demo
         run: |
           dart pub get >/dev/null
           SEFORIM_SSS_FIXTURE="$RUNNER_TEMP/semantic-test-library.json" SEFORIM_SEARCH_NATIVE="$SSS_NATIVE" dart test test/sss_test.dart -r expanded
@@ -80,7 +80,7 @@ jobs:
       # the C ABI round trip in both wire formats (JSON default, MessagePack opt-in; ABI 39; se_writer_refresh, ABI 41)
       - run: cargo test --locked -p engine-tests --test json_wire --test msgpack_wire --test docs_json --test docs_msgpack
 
-  # Otzaria's text / query helpers (Dart, otzaria/lib) against the old engine's goldens
+  # the Dart binding (otzaria/lib) analyzed; Otzaria's text / query helpers against the old engine's goldens
   # (dev/otzaria-text), the engine's user-regex plan and matchers through the C ABI,
   # and the helpers' highlighting speed (printed: TIMING); the rest of otzaria/lib's tests
   # (the seforim.db library, lexical.db) and the demo's (otzaria/demo/test)
@@ -94,8 +94,9 @@ jobs:
       - uses: dart-lang/setup-dart@v1
       - run: cargo build --release --locked -p seforim-engine
       - name: dart analyze + test
-        working-directory: otzaria/lib
         run: |
+          (cd otzaria/lib && dart pub get >/dev/null && dart analyze)
+          cd otzaria/demo
           dart pub get >/dev/null
           dart analyze
           dart test -r expanded

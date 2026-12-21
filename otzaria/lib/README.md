@@ -1,24 +1,18 @@
 # Dart side
 
-Three packages: one here, two in `otzaria/` (Otzaria's own code for the engine).
-
 | Folder | What |
 |---|---|
-| `seforim_search/` | `dart:ffi` binding to `seforim_search_native` (the C ABI in `engine/src/ffi.rs`). Mirrors the C# `SeforimSearch.Engine` package. Also the host layer (`seforim_db.dart`) over a pluggable `SeforimDataSource`: no SQLite dependency. |
-| `otzaria/lib/` (`seforim_search_sqlite`) | The ready-made sqlite side: `SeforimDb` (`SeforimSqlDb` over a `package:sqlite3` connection + libzstd), `defaultDbPath`, `openSeforimLibrary`, and `LexicalDb` (`LexicalDictionary` over `package:sqlite3`). Depends on `seforim_search` and `package:sqlite3`. |
-| `otzaria/demo/` (`otzaria_demo`) | A console app that does what Otzaria's full-text search does, on this engine. It reads seforim.db with `package:sqlite3` and decodes zstd through `libzstd`. |
+| `otzaria/lib/` (package `seforim_search`) | `dart:ffi` binding to `seforim_search_native` (the C ABI in `engine/src/ffi.rs`; `lib/src/native.dart`), the API over it (mirrors the C# `kitveihakodesh/lib`), the host layer (`seforim_db.dart`) over a pluggable `SeforimDataSource`, and `seforim_search_sqlite.dart`: the ready-made sqlite side (`SeforimDb` = `SeforimSqlDb` over a `package:sqlite3` connection + libzstd, `defaultDbPath`, `openSeforimLibrary`, `LexicalDb`) and Otzaria's text / query helpers. |
+| `otzaria/demo/` (`otzaria_demo`) | A console app that does what Otzaria's full-text search does, on this engine. It reads seforim.db with `package:sqlite3` and decodes zstd through `libzstd`. Its `test/` folder holds the tests of `otzaria/lib`. |
 
 ## Build and run
 
 ```
 cargo build --release -p seforim-engine            # repo root → target/release/seforim_search_native.dll
 
-cd engine/bindings/dart/seforim_search
+cd otzaria/demo
 dart pub get
-dart test                                      # finds ../../../../target/release automatically
-
-cd ../../../otzaria/demo
-dart pub get
+dart test                                      # finds ../../target/release automatically
 dart run bin/otzaria_demo.dart build  --native <path to dll> [--db seforim.db] [--index dir] [--max-lines N] [--keep-marks] [--no-positions]
 dart run bin/otzaria_demo.dart search --native <path to dll> [--index dir] [options] <query>
 ```
@@ -61,7 +55,7 @@ s.close(); index.close();
 ```
 
 - **Lexical search expansion** (Otzaria's lexical.db / MagicDictionary, `LexicalDictionary` over the
-  host's `SqlReadConnection`; `LexicalDb` in `seforim_search_sqlite` = `package:sqlite3`; never in the
+  host's `SqlReadConnection`; `LexicalDb` in `seforim_search_sqlite.dart` = `package:sqlite3`; never in the
   engine): `LexicalDb.open(path)` / `tryOpen` (null when
   missing or not a lexical.db) opens Otzaria's `lexical.db` read-only (Otzaria ships it next to seforim.db
   and loads it when present; the host passes the path). `recallForms(word)` (searched) and
@@ -85,7 +79,7 @@ The ready-made layer a screen calls directly; seforim.db is read by line id
 through a `SeforimDataSource` (the engine itself stays free of SQLite, and so
 does this package). A host with its own database layer implements the
 interface over it (one connection, its own sqlite library); otherwise
-`package:seforim_search_sqlite` gives `SeforimDb` and `openSeforimLibrary`.
+`package:seforim_search/seforim_search_sqlite.dart` gives `SeforimDb` and `openSeforimLibrary`.
 
 A host whose layer is SQLite only plugs in its CONNECTION: `SeforimSqlDb(path,
 opener)` holds every seforim.db query (schema probe, catalog order, notes
@@ -113,7 +107,7 @@ if (SeforimLibrary.needsBuild(indexDir)) {
   }
 }
 final lib = await SeforimLibrary.open(indexDir, source: myDataSource);
-// or: await openSeforimLibrary(indexDir, dbPath: dbPath) (seforim_search_sqlite)
+// or: await openSeforimLibrary(indexDir, dbPath: dbPath) (seforim_search_sqlite.dart)
 await for (final page in lib.search(SearchOptions(query))) {
   // page.results: SearchHit = book title, line index, ref, text, snippet + highlights,
   // short-row context; page.hitCount (total once page.complete)
@@ -141,7 +135,7 @@ await lib.close();
 - Below it, public for hosts that need them: `SnippetTextCache`, the note id
   scheme, `updateChangedBooks`, `buildIndexFromDb` (all over
   `SeforimDataSource`); `SeforimDb` (schema probe, zstd) in
-  `seforim_search_sqlite`, which the demo re-exports.
+  `seforim_search_sqlite.dart`, which the demo re-exports.
 
 ### User documents (issue #44)
 

@@ -8,7 +8,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:seforim_search/seforim_search.dart';
-import 'package:seforim_search_sqlite/seforim_search_sqlite.dart';
+import 'package:seforim_search/seforim_search_sqlite.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 String? _nativePath() {

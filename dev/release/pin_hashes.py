@@ -1,4 +1,4 @@
-"""Writes engine/bindings/dart/seforim_search/lib/src/hook/asset_hashes.g.dart from a
+"""Writes otzaria/lib/lib/src/hook/asset_hashes.g.dart from a
 release's SHA256SUMS (lines "<sha256>  <file>").
 
     python -I -X utf8 dev/release/pin_hashes.py <tag> <SHA256SUMS> [out.dart]

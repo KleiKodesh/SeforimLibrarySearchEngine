@@ -1,6 +1,6 @@
-name: seforim_search_sqlite
-description: The ready-made seforim.db (SQLite) data source and lexical.db reader for package:seforim_search.
-version: 0.1.0
+name: seforim_search
+description: Dart binding (dart:ffi) for the seforim_search_native Hebrew full-text and semantic engine, plus the seforim.db (SQLite) data source Otzaria uses.
+version: 0.3.0
 publish_to: none
 
 environment:
@@ -8,16 +8,19 @@ environment:
 
 dependencies:
   ffi: ^2.1.0
-  seforim_search:
-    path: ../../engine/bindings/dart/seforim_search
+  # Native Assets build hook (hook/build.dart), as package:sqlite3 v3.
+  hooks: ^2.2.0
+  code_assets: ^2.1.0
+  crypto: ^3.0.6
   sqlite3: ^3.0.0
 
 dev_dependencies:
   lints: ^5.0.0
   test: ^1.25.0
 
-# Developing inside the repository: the engine's native library from cargo
-# (see seforim_search's pubspec).
+# Developing this package inside the repository: build the native library
+# from the workspace with cargo. Apps set their own source in THEIR root
+# pubspec (default prebuilt download; see README "Dart package").
 hooks:
   user_defines:
     seforim_search:

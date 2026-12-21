@@ -5,8 +5,8 @@ parity, search speed, Otzaria hit counts, and the generated report
 ([FTS-SPECS-AND-COMPARISONS.md](../../FTS-SPECS-AND-COMPARISONS.md), README / CLAUDE.md Specs blocks).
 
 ```
-git clone --recursive https://github.com/KleiKodesh/SeforimLibrarySearchEngine.git
-cd SeforimdbSerachEngine
+git clone --recursive https://github.com/Otzaria/SeforimSearchEngine.git
+cd SeforimSearchEngine
 tools/bench/run-all.sh --steps detect           # inventory + plan, changes nothing
 tools/bench/run-all.sh --steps bootstrap        # install missing prerequisites
 tools/bench/run-all.sh                          # everything (resume-safe)
@@ -91,8 +91,8 @@ cold (first search in a fresh process) and warm (median), hit counts, ours' stag
 ```sh
 xcode-select --install                      # clang + SDK for Rust's C deps (zstd-sys)
 # Homebrew from https://brew.sh, then:
-git clone --recursive --shallow-submodules https://github.com/KleiKodesh/SeforimLibrarySearchEngine.git
-cd SeforimLibrarySearchEngine
+git clone --recursive --shallow-submodules https://github.com/Otzaria/SeforimSearchEngine.git
+cd SeforimSearchEngine
 tools/bench/run-all.sh --steps bootstrap    # git, python, zstd, rustup, .NET 10 SDK
 tools/bench/run-all.sh --steps detect       # inventory: OS, CPU, cores, RAM, disk, tools
 tools/bench/run-all.sh                      # everything (or step by step, see section 2)

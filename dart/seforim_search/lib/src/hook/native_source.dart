@@ -27,7 +27,7 @@ import 'asset_hashes.g.dart';
 const String assetName = 'seforim_search_native';
 
 /// The GitHub repository whose releases hold the prebuilt libraries.
-const String releaseRepository = 'KleiKodesh/SeforimLibrarySearchEngine';
+const String releaseRepository = 'Otzaria/SeforimSearchEngine';
 
 /// Default download URL; `{tag}` and `{file}` are replaced.
 const String defaultUrlPattern = 'https://github.com/$releaseRepository/releases/download/{tag}/{file}';

@@ -21,8 +21,8 @@ in one or two lines. Remove entries that turn out to be wrong.
 
 ## The user's rules (stated explicitly, follow them)
 
-**Decisions log: [`docs/decisions.md`](docs/decisions.md)** (newest first). Add every new decision there, in
-the same commit as the work.
+**Decisions log: [`docs/decisions.md`](docs/decisions.md)** (newest first). Every agent / session keeps it current: add
+new decisions, edit or remove changed ones (no stale entry), in the same commit as the work.
 
 - **ALL SEMANTIC CODE LIVES IN `semantic/`** (user, 2026-12-17): kept apart from the full-text engine so it
   can move to its own repo later (one native DLL still). `semantic/seforim-vectors`, `semantic/otzaria-semantic`

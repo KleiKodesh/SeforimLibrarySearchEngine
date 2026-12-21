@@ -8,7 +8,8 @@ often.
 
 ## Most important rules
 
-**Decisions log: [`docs/decisions.md`](docs/decisions.md).** Read it first; add every new decision there.
+**Decisions log: [`docs/decisions.md`](docs/decisions.md).** Read it first; keep it current: add new
+decisions, edit or remove changed ones (no stale entry), in the same commit.
 
 - **This is a reusable search library, not Otzaria.** It provides the search features
   Otzaria (and KitveiHakodesh) need, but nothing in it is Otzaria-specific. Otzaria's app

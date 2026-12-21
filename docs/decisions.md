@@ -1,7 +1,9 @@
 # Decisions
 
 The project owner's decisions, newest first. Each entry: date, the decision, and why in one line.
-Agents add an entry here whenever a decision is made (in the same commit as the work, or before it).
+**Always current (rule for every agent / Claude session):** this file holds the decisions as they stand
+NOW. When a decision is made, add it; when one changes, EDIT or REMOVE the old entry (never leave a
+superseded decision standing), in the same commit as the work. History lives in git.
 Review-issue answers are in [review-issue-2-decisions.md](review-issue-2-decisions.md).
 
 ## 2026-12-21

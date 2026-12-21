@@ -74,22 +74,6 @@ namespace SeforimSearch.Engine.Native
         protected override bool ReleaseHandle() { NativeMethods.se_docs_close(handle); return true; }
     }
 
-    /// <summary>Owns a native Lucene vector set pointer; freed exactly once.</summary>
-    internal sealed class KnnSetHandle : SafeHandle
-    {
-        public KnnSetHandle() : base(IntPtr.Zero, true) { }
-        public override bool IsInvalid => handle == IntPtr.Zero;
-        protected override bool ReleaseHandle() { NativeMethods.se_knn_close(handle); return true; }
-    }
-
-    /// <summary>Owns a native semantic query model pointer; freed exactly once.</summary>
-    internal sealed class QueryModelHandle : SafeHandle
-    {
-        public QueryModelHandle() : base(IntPtr.Zero, true) { }
-        public override bool IsInvalid => handle == IntPtr.Zero;
-        protected override bool ReleaseHandle() { NativeMethods.se_query_model_close(handle); return true; }
-    }
-
     /// <summary>Owns a native documents writer pointer; freed exactly once.</summary>
     internal sealed class DocsWriterHandle : SafeHandle
     {

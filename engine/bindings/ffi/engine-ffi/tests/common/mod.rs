@@ -137,13 +137,15 @@ pub fn round_trip(msgpack: bool) {
             json!([{"path": "c:/a.pdf", "locator": 2, "line": 1, "stored": true}, null])
         );
         assert_eq!(take(msgpack, se_index_line_texts(lib, ids.as_ptr(), 2)), json!(["alpha", null]));
-        assert!(take(msgpack, se_index_line_hashes(lib, ids.as_ptr(), 2)).is_array());
         se_index_close(lib);
 
-        // a helper request and result
-        let h = enc(msgpack, &json!({"op": "split_query_words", "query": "a b"}));
-        let words = take(msgpack, se_text_helper(h.as_ptr(), h.len()));
-        assert_eq!(words, json!(["a", "b"]));
+        // a helper request and result (Otzaria's text helpers: feature `otzaria`)
+        #[cfg(feature = "otzaria")]
+        {
+            let h = enc(msgpack, &json!({"op": "split_query_words", "query": "a b"}));
+            let words = take(msgpack, se_text_helper(h.as_ptr(), h.len()));
+            assert_eq!(words, json!(["a", "b"]));
+        }
         scope_keys(msgpack, &base.join("scope").to_string_lossy());
     }
     let _ = std::fs::remove_dir_all(base);

@@ -21,15 +21,6 @@ in one or two lines. Remove entries that turn out to be wrong.
 
 ## The user's rules (stated explicitly, follow them)
 
-- **ALL SEMANTIC CODE LIVES IN `semantic/`** (user, 2026-12-17): kept apart from the full-text engine so it
-  can move to its own repo later (one native DLL still). `semantic/seforim-vectors`, `semantic/otzaria-semantic`
-  (moved out of otzaria-compat: chunk columns, resolver, semantic search, hybrid, passage highlights),
-  `semantic/supported-models.json` + the daily `model-watch.yml` (issue per unsupported model). New semantic
-  code goes there, never into the core crates. The semantic C ABI is `semantic/ffi/` (engine-ffi `#[path]` modules).
-  It must also serve Otzaria itself when Otzaria migrates to this engine (user, 2026-12-17): generic API, Dart
-  as complete as C#, Otzaria's own flows (catalog model switching, recipes, install / deltas), all desktop OSes: a drop-in
-  replacement for what Otzaria uses today, exact same functionality and usage.
-
 - **`USAGE-CAPABILITIES-API.md` IS THE GOVERNING DESIGN** (user, 2026-12-07: "usage, capability
   and api are paramount"). Rust = capabilities, bindings = API only, apps = usage. The engine
   takes words + flags, never syntax; each app parses its own syntax (decided 2026-12-05). Its
@@ -61,10 +52,9 @@ in one or two lines. Remove entries that turn out to be wrong.
   1. A doc's scope key (same-section) is a host-supplied value; the heading rule
      (`SectionTracker`) and the footnote anchor leave Rust. One shared test file of lines with
      expected keys keeps C#, Dart and KHS identical.
-  2. Otzaria-specific Rust (semantic resolver, chunking recipe columns, `otzaria_text`,
-     `semantic_aux`, the user-docs registry / id layout / path rules) is usage: it leaves the
-     core engine, last phase. The generic parts stay as capabilities (vector scan, host-valued
-     u64 columns, facet filter, atomic commit payload).
+  2. Otzaria-specific Rust (`otzaria_text`, the user-docs registry / id layout / path rules)
+     is usage: it leaves the core engine, last phase. The generic parts stay as capabilities
+     (host-valued u64 columns, facet filter, atomic commit payload).
   3. Relevance order stays in Rust (it reads postings) as a named scoring capability whose
      per-group rank and tiers are host parameters.
   4. Index format: a format bump with a rebuild is fine; no reading of old layouts.
@@ -79,25 +69,12 @@ in one or two lines. Remove entries that turn out to be wrong.
   `schema::sample_line_spec`). Step 3a (2026-12-04, ABI 44): the scope key is the host's
   (`LineDoc.scope_key`; the section rule is app usage: C# `SectionScopeKeys` in `kitveihakodesh/lib`,
   Dart `ScopeKeyRule` (moving to `otzaria/lib`); the wrappers only pass the key and expose the
-  lookups `scope_of` / `scope_before`). Stage 2 of decision 2 (2026-12-07, no ABI change): crate
-  `otzaria-compat` (engine-ffi feature `otzaria`, default on) writes the chunk-recipe columns
-  through the core's generic `LineDoc.extra` / `LineHook`; core unit tests compile its
-  `chunk_columns.rs` via `#[path]` (a dev-dependency would be a second copy of the core; gone in stage 4).
-  Stage 3 (no ABI change): Otzaria's text / query helpers moved `engine/src/otzaria/` ->
-  `otzaria/lib/otzaria-compat/src/text/` (the engine's Hebrew text layer no longer depends on seforim-vectors); their FFI glue
-  (`otzaria_text.rs`, `semantic_aux.rs`) is `cfg(feature = "otzaria")`, so 18 se_* symbols are
-  absent with `--no-default-features`.
-  Stage 4 (2026-12-07, no ABI change): the semantic resolver and semantic-only search moved to
-  `otzaria-compat` (`semantic.rs` = `SemanticIndex` trait on `LineIndex`, `semantic_resolver.rs`,
-  `semantic_moves.rs`, with their tests; the core's `#[path]` test copies are gone). Core gives
-  `LineIndex::extension::<T: IndexExtension>()` (state per type, freed by `release_memory`: the
-  vector set is otzaria-compat's `VectorCache`, FFI handle unchanged) and the hybrid session's
-  `SemanticSide` (None = lexical fallback). Without the feature the se_vectors_* symbols error.
-  Stage 5 (2026-12-07, no ABI change): the hybrid session (fusion, retrieval modes, fallback,
-  placeholder alternatives, fuzzy lexical ranking) moved to `semantic/otzaria-semantic/src/hybrid.rs`; the
-  core keeps the generic BM25 window `LineIndex::bm25_window` / `Bm25Source` over per-word
-  spelling sets and no longer depends on seforim-vectors. Without the feature `se_hybrid_open`
-  errors (null). Stage 6 (ABI 49): user-docs `put_document` lines carry `scope_key` (index of
+  lookups `scope_of` / `scope_before`). Stages 2-5 of decision 2 (2026-12-07, no ABI change):
+  Otzaria's text / query helpers moved `engine/src/otzaria/` ->
+  `otzaria/lib/otzaria-compat/src/text/` (FFI glue `otzaria_text.rs`, `cfg(feature = "otzaria")`);
+  the core gained `LineDoc.extra` / `LineHook`, `LineIndex::extension::<T: IndexExtension>()`
+  and the generic BM25 window `LineIndex::bm25_window` / `Bm25Source` over per-word spelling sets.
+  Stage 6 (ABI 49): user-docs `put_document` lines carry `scope_key` (index of
   the opening line in the document, None = itself); the apps apply their section rule per document (+ a
   new scope at a host section change; C# `DocumentSectionScopes`); Rust has no heading rule left (test-only
   `set_rule_scope_keys` stays for library tests). Stage 7 (2026-12-07, no ABI change): crate
@@ -108,7 +85,7 @@ in one or two lines. Remove entries that turn out to be wrong.
   indexes are refused (rebuild). Stage 8 (2026-12-07, ABI 50): search option `relevance_params`
   (tier boosts + fuzzy floors, each optional, defaults = Otzaria's; Rust + Dart, not C#); the
   per-group rank is the host's `base_books` / `book_generations`. Stage 9: cleanup
-  (`sample_line_spec` without semantic columns, otzaria-compat's own spec helper). Step 3 done
+  (`sample_line_spec` without app columns). Step 3 done
   (stages 1-9). Left: none.
 - **THE INDEX IS THE BARE MINIMUM (engine + seforim.db in tandem).** The engine is
   always used together with the seforim.db SQLite DB, so the index stores only the
@@ -214,11 +191,8 @@ in one or two lines. Remove entries that turn out to be wrong.
   2026-11-16; KHS reaches it through FtsLib.Tantivy and its folder indexes; verify in KHS's
   CSharpBackend + vue-frontend before adding/removing), e.g. full-text search (search, stream, group
   terms, locate, counts, index build / update), the user index set (issue #44, user 2026-12-01)
-  and the opt-in per-hit BM25 score `with_scores` (folder search, user 2026-12-01), and semantic
-  search over a Lucene vector index (`VectorKnnIndex`, ABI 53: Pardes's pack, user 2026-12-08), and Otzaria's own
-  vector set for Otzaria libraries (open / install / semantic search / host rows / book chunk keys, user 2026-12-08: "for Otzaria
-  libraries use the Otzaria model"; the Meivin query model is KHS's). Not in C#
-  (deleted, not hidden): Otzaria's hybrid, downloader, user regex, relevance / generation ORDER (KHS sorts by word distance in Vue), all-matches
+  and the opt-in per-hit BM25 score `with_scores` (folder search, user 2026-12-01). Not in C#
+  (deleted, not hidden): Otzaria's downloader, user regex, relevance / generation ORDER (KHS sorts by word distance in Vue), all-matches
   mode / TextMatcher. The C ABI and Dart keep them; `NativeAbi.Expected` stays in sync.
 - **Commit as you go**, one commit per finished step, without waiting to be asked;
   tests green first.
@@ -253,11 +227,10 @@ in one or two lines. Remove entries that turn out to be wrong.
 <!-- SPECS:BEGIN (generated by dev/report/specs_report.py) -->
 ## Current specs (generated; update with the specs md)
 
-Generated by `dev/report/specs_report.py` together with FTS-SPECS-AND-COMPARISONS.md and the README Specs section: rerun it whenever the engine, index format or a full-DB run changes. Index formats: ours `tantivy22`, FtsLib `fts14`. Features: words + flags API (no query syntax; apps parse their own) + FtsLib parity, per-word Otzaria options as FST walks (cap per request, default 2000, global across segments), proximity / word match, vocalized walks (plain, wildcard and fuzzy words), user regex (word, several words AND-ed; line only in a book), relevance / generation order, totals + per-book counts, cancellation, re-sort into a new catalog order (one merge), per-book updates + background merge (restart on open), search before the first commit (writer refresh), non-blocking package APIs, hits decided from positions + streamed (word-tightest window, word-level descriptors finished for display), resume after position, truncated flag, cross-line (enumerators skipped) and same-section, quoted phrases, divine-name placeholder spellings, positions snippets, FM sidecar, all-matches locate + find in an open text, substring find over position ranges (decline over the cap), morphology forms from the host (lexical tier, unmarked forms), semantic search like Otzaria (exact integer scan over Otzaria's own vector set, read-only, host line mapping) + hybrid fusion (retrieval modes, fuzzy and vocalized lexical side, lexical fallback), Meivin query model in the hosts (text normalization 1 and 2), semantic passage highlights (clauses cut and marked in the engine, embedded by the host) + vector set info / coverage / status, vector set install + compaction (Otzaria's sidecar install and compaction in the engine; the app downloads), Otzaria's text and query helpers (query split, display highlight patterns and matchers incl. the index patterns from the search's matched terms per word, user regex in a book, book stamps; otzaria_search_engine 7.2.0, byte-identical).
-Builds: ours, positions 5.67 min 1,822.4 MB; ours, no positions 4.75 min 872.1 MB; ours, positions + keep marks 20.20 min 1,871.7 MB; FtsLib (fts14) 9.57 min 817.0 MB; Otzaria 5babbce 5.89 min 2,182.0 MB.
-Parity with FtsLib: no positions: every set identical (diff10, large, words, rules, ketiv); positions: identical hit sets on every set, snippet windows differ (word-tightest window, issue #21).
-Machine: OS windows (GitHub Actions windows-latest runner, shared: builds and speed are this runner's, all four engines measured in the same job); CPU GitHub-hosted runner (4 vCPU class).
-Stale: Since 2026-12-07 (appendix G) a capped ktiv walk keeps the fewest-change forms first: capped ktiv hit counts above predate it. The keep-marks build row is from buildprof run 46244427221 (2026-11-29, `tantivy20`, the old full build, a windows-latest runner of its own); every other result is from fullrun run 46353395212 (2026-11-30, `tantivy21` / `fts14`, disjoint full build, one GitHub windows runner per job). Since 2026-12-02 (engine cfcd9b5) an expansion cap's cut ranks a slot of several forms by the lines holding any of them (not the sum), and an index without positions streams its candidates: capped expansion hit counts and no-positions first-page times above predate it. Format `tantivy22` (2026-12-04) holds the same fields in the same order as `tantivy21`, now declared by the host and stored beside the index (`schema_spec.json`); no result above was rerun on it. Since 2026-12-07 (appendix F) wildcards have no FtsLib limit (letters, `?`, `*` budget): wildcard parity and hit counts above predate it (patterns beyond FtsLib's limits now differ on purpose).
+Generated by `dev/report/specs_report.py` together with FTS-SPECS-AND-COMPARISONS.md and the README Specs section: rerun it whenever the engine, index format or a full-DB run changes. Index formats: ours `tantivy23`, FtsLib `fts14`. Features: words + flags API (no query syntax; apps parse their own) + FtsLib parity, per-word Otzaria options as FST walks (cap per request, default 2000, global across segments), proximity / word match, vocalized walks (plain, wildcard and fuzzy words), user regex (word, several words AND-ed; line only in a book), relevance / generation order, totals + per-book counts, cancellation, re-sort into a new catalog order (one merge), per-book updates + background merge (restart on open), search before the first commit (writer refresh), non-blocking package APIs, hits decided from positions + streamed (word-tightest window, word-level descriptors finished for display), resume after position, truncated flag, cross-line (enumerators skipped) and same-section, quoted phrases, divine-name placeholder spellings, positions snippets, FM sidecar, all-matches locate + find in an open text, substring find over position ranges (decline over the cap), morphology forms from the host (lexical tier, unmarked forms), Otzaria's text and query helpers (query split, display highlight patterns and matchers incl. the index patterns from the search's matched terms per word, user regex in a book, book stamps; otzaria_search_engine 7.2.0, byte-identical).
+Builds: FtsLib (fts8) 16.2 min 746.0 MB; Otzaria v5.0.0 8.1 min 1,914 MB.
+Parity with FtsLib: not run in this output dir.
+Stale: Since 2026-12-07 (appendix G) a capped ktiv walk keeps the fewest-change forms first: capped ktiv hit counts above predate it. The keep-marks build row is from buildprof run 46244427221 (2026-11-29, `tantivy20`, the old full build, a windows-latest runner of its own); every other result is from fullrun run 46353395212 (2026-11-30, `tantivy21` / `fts14`, disjoint full build, one GitHub windows runner per job). Since 2026-12-02 (engine cfcd9b5) an expansion cap's cut ranks a slot of several forms by the lines holding any of them (not the sum), and an index without positions streams its candidates: capped expansion hit counts and no-positions first-page times above predate it. Format `tantivy22` (2026-12-04) holds the same fields in the same order as `tantivy21`, now declared by the host and stored beside the index (`schema_spec.json`); no result above was rerun on it. Format `tantivy23` (2026-12-21) drops the five old semantic columns (`chunk_key`, `line_hash`, `text_hash`, `line_check`, `window_keys`; branch `old-semantic`); index sizes above include them. Since 2026-12-07 (appendix F) wildcards have no FtsLib limit (letters, `?`, `*` budget): wildcard parity and hit counts above predate it (patterns beyond FtsLib's limits now differ on purpose).
 
 <!-- SPECS:END -->
 
@@ -502,10 +475,6 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   accept a quote AFTER its pattern too (the wildcard missed it: 5 parity diffs).
 - With every script a word char the dictionary has ~280 chars: FM codes are 16-bit.
   FtsLib's `UnicodeTables.cs` is generated from Rust (`dev/unicode-tables/gen.rs`).
-- **Vector text check needs content AS STORED** (issue #18): note bodies are zstd frames like
-  line content (read as raw bytes they failed 10% of the full library), and Dart's `utf8.decode`
-  drops a leading BOM, which Otzaria's chunker keeps (the last 28 / 58 records). Hosts pass
-  `rawContent` bytes (`CAST(col AS BLOB)` + frame decode), never a decoded String.
 - **NetFree filter blocks requests ("API Error: 418 I'm a Teapot")**, killing agents twice.
   Rule (user's): keep Hebrew content out of prompts, reports and tool output where possible;
   refer to Hebrew by unicode escapes / hex / file+line, never paste Hebrew text or long Hebrew
@@ -537,8 +506,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
 
 - **User's goal: every search feature Otzaria's current engine has that we lack gets
   added** (from the feature matrix of otzaria_search_engine v5.0.0): vocalized matching
-  without a keep-marks index. (sameSection scope and cross-line: built, see above.) Semantic search:
-  ask the user first.
+  without a keep-marks index. (sameSection scope and cross-line: built, see above.)
 - **Reuse Otzaria's tests**: its engine has ~309 inline-line search tests
   (`rust/src/api/search_engine.rs`) and ~92 query tests (`hebrew_query.rs`); plan in
   scratchpad `logs/otzaria-test-cases.md` (first 30 cases already translated to our

@@ -1,8 +1,8 @@
 // Ported verbatim from otzaria_search_engine 7.2.0 (MIT, Copyright (c) 2026 otzaria),
 // rust/src/smart_query.rs; see THIRD-PARTY-NOTICES.md. Changes: module paths, the test
 // module dropped (golden tests live in otzaria/lib/otzaria-compat/tests/otzaria_helpers.rs)
-// smart_query: DisplayPattern moved in from highlight_cache, quoted_phrases from seforim-vectors
-// (the same code as otzaria-semantic-search d2a782a), anyhow::Result made generic.
+// smart_query: DisplayPattern moved in from highlight_cache, quoted_phrases moved in (the same
+// code as otzaria-semantic-search d2a782a ranking.rs), anyhow::Result made generic.
 //! Placeholder spellings shared by smart retrieval and query embedding.
 
 use std::borrow::Cow;
@@ -11,7 +11,6 @@ use std::sync::OnceLock;
 
 use crate::text::hebrew_query::{self, VocalizedFlags};
 use crate::text::{display_highlight, highlight_matcher::PreparedHighlightMatcher};
-use seforim_vectors::fusion::quoted_phrases;
 
 /// A display pattern without the API wrapper, so the matcher can be shared
 /// (otzaria_search_engine `highlight_cache::DisplayPattern`).
@@ -188,4 +187,37 @@ pub(crate) fn display_pattern<E>(
         word_boundary_eligible,
         matcher: Arc::new(PreparedHighlightMatcher::from_groups(matchers, exact)),
     }))
+}
+
+/// ranking.rs `quoted_phrases`: the phrases `query` quotes, trimmed, in order
+/// (U+05F4, U+201C..U+201E count as `"`; a quote between two Hebrew letters,
+/// marks skipped looking back, is an acronym's and part of the text).
+pub fn quoted_phrases(query: &str) -> Vec<String> {
+    let mut phrases = Vec::new();
+    if !query.contains(['"', '\u{05F4}', '\u{201C}', '\u{201D}', '\u{201E}']) {
+        return phrases;
+    }
+    let is_quote = |c: char| matches!(c, '"' | '\u{05F4}' | '\u{201C}' | '\u{201D}' | '\u{201E}');
+    let is_letter = |c: Option<char>| c.is_some_and(|c| ('\u{05D0}'..='\u{05EA}').contains(&c));
+    let mut open: Option<usize> = None;
+    let mut previous = None;
+    let mut chars = query.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        let next = chars.peek().map(|&(_, c)| c);
+        if is_quote(c) && !(is_letter(previous) && is_letter(next)) {
+            match open.take() {
+                Some(start) => {
+                    let phrase = query[start..at].trim();
+                    if !phrase.is_empty() {
+                        phrases.push(phrase.to_string());
+                    }
+                }
+                None => open = Some(at + c.len_utf8()),
+            }
+        }
+        if !matches!(c, '\u{0591}'..='\u{05BD}' | '\u{05BF}'..='\u{05C7}') {
+            previous = Some(c);
+        }
+    }
+    phrases
 }

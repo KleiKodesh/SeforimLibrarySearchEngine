@@ -8,23 +8,10 @@ import 'package:otzaria_demo/acronym_lexicon.dart';
 import 'package:otzaria_demo/facets.dart';
 import 'package:otzaria_demo/grouping.dart';
 import 'package:otzaria_demo/snippet_texts.dart';
-import 'package:otzaria_demo/semantic_commands.dart';
-import 'package:otzaria_demo/semantic_live.dart';
 import 'package:seforim_search/seforim_search.dart' hide splitQueryWords;
 
 const _usage = '''
 otzaria_demo build  [--db path] [--index dir] [--max-lines N] [--max-books N] [--keep-marks] [--no-positions]
-otzaria_demo semantic-search <index dir> --vectors <set dir | file.oxv> (--line N | --lines a,b,c | --query text)
-                    [--k 10] [--books a,b] [--threads N] [--hybrid] [--repeat N] [--ort onnxruntime.dll] [--model dir]
-                    [--query-file utf8.txt] (instead of --query: shells can mangle Hebrew arguments)
-                    Otzaria's vector set opened read-only, hits resolved lazily by the index's chunk keys;
-                    query embedded with Otzaria's Meivin model (default model dir: Otzaria's install)
-otzaria_demo semantic-live <index dir> --vectors <set dir> --graph <model.onnx> --identity <model.json> --ort <onnxruntime>
-                    [--queries utf8.txt] [--lines 40] [--threads N] [--segment release.oxv.zst --manifest its.manifest.json]
-                    (--segment: installs Otzaria's release into the set folder first, through the engine)
-                    [--replay out.json] (queries, vectors, hits, rows and texts for engine/bindings/ffi/engine-ffi/tests/live_otzaria.rs)
-                    live check (semantic-live.yml): Otzaria's openSemanticArtifact, library lines must find
-                    themselves (semantic, hybrid, hybrid semantic-only), every query gets hits; exit 1 on failure
 otzaria_demo search [--db path] [--index dir] [options] <query>
 otzaria_demo update [--db path] [--index dir] [--wait] [--watch]
                     per-book update by book.contentHash, then the background merge
@@ -53,8 +40,7 @@ search options (Otzaria names):
   --scope section     Otzaria's SameSection scope (words anywhere under one heading)
   --cross-line        a match may continue onto the next line (Otzaria's continues_to_next_line)
   --book TEXT         only books whose title/category contains TEXT
-  --group section|identical  (Otzaria's grouping; limit/offset then count groups)
-  --group-scan N      identical: hits read for signatures (default 20000)
+  --group section     (Otzaria's grouping; limit/offset then count groups)
   --limit N (100: rows per page) --offset N (0) --pages N (1: pages shown one after another)  --context N (8)
   --count             exact totals: all lines passing every filter, and per book
   --order catalog|relevance  results order (Otzaria's sortBy; default catalog)
@@ -122,43 +108,6 @@ Future<void> main(List<String> args) async {
           stderr.writeln('${db.unreadableLineIds.length} rows unreadable (line ids: $ids'
               '${db.unreadableLineIds.length > 20 ? ', ...' : ''})');
         }
-      case 'semantic-search' when rest.length == 1 && o['vectors'] != null:
-        final model = o['model'] ?? defaultMeivinDir();
-        final ort = o['ort'] ?? Platform.environment['OTZARIA_ONNX_RUNTIME'];
-        if (model == null || ort == null) {
-          stderr.writeln('pass --model (Meivin model folder) and --ort (onnxruntime library)');
-          exit(64);
-        }
-        List<int>? ints(String? s) =>
-            s == null ? null : [for (final p in s.split(',')) if (p.trim().isNotEmpty) int.parse(p.trim())];
-        semanticSearchCommand(db, rest[0], o['vectors']!,
-            modelDir: model,
-            ortLibrary: ort,
-            lines: [...?ints(o['line']), ...?ints(o['lines'])],
-            query: o['query-file'] != null ? File(o['query-file']!).readAsStringSync() : o['query'],
-            k: _int(o, 'k') ?? 10,
-            books: ints(o['books']),
-            threads: _int(o, 'threads') ?? 0,
-            hybrid: o.containsKey('hybrid'),
-            repeat: _int(o, 'repeat') ?? 1);
-      case 'semantic-live'
-          when rest.length == 1 &&
-              o['vectors'] != null &&
-              o['graph'] != null &&
-              o['identity'] != null &&
-              o['ort'] != null:
-        final failed = semanticLiveCommand(db, rest[0],
-            vectorsDir: o['vectors']!,
-            modelGraph: o['graph']!,
-            identityJson: File(o['identity']!).readAsStringSync(),
-            ortLibrary: o['ort']!,
-            queriesFile: o['queries'],
-            segment: o['segment'],
-            manifestJson: o['manifest'] == null ? null : File(o['manifest']!).readAsStringSync(),
-            lines: _int(o, 'lines') ?? 40,
-            threads: _int(o, 'threads') ?? 0,
-            replayFile: o['replay']);
-        exitCode = failed == 0 ? 0 : 1;
       default:
         stdout.write(_usage);
         exit(64);
@@ -477,7 +426,7 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
   // (issue #16): the search runs on a worker isolate, hits and snippets come
   // back as Futures, texts are still read here. Grouping and exact counts
   // keep the sync session.
-  if (!const {'section', 'identical'}.contains(o['group']) && !o.containsKey('count')) {
+  if (o['group'] != 'section' && !o.containsKey('count')) {
     index.close();
     await _pageAsync(
         db, dir, o['native'], request, contextWords, titles, limit, offset, _int(o, 'pages') ?? 1, info.positions);
@@ -517,7 +466,6 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
 
   final grouping = switch (o['group']) {
     'section' => Grouping.sameSection,
-    'identical' => Grouping.identicalText,
     _ => null,
   };
   if (grouping != null) {
@@ -749,8 +697,7 @@ void _printCounts(SeforimDb db, SearchSession session, Map<int, String> titles) 
 /// the raw hits, as Otzaria's GroupCollector does. A card's representative is
 /// its first member, in hit order, whose snippet passes the filters; a
 /// group with none is not shown. Counts are raw members (Otzaria's "found X
-/// results in range"); for identical text only the first --group-scan hits are
-/// read, so counts may be a lower bound (shown with +), as Otzaria's truncated.
+/// results in range").
 void _grouped(
   SeforimDb db,
   SeforimIndex index,
@@ -766,27 +713,12 @@ void _grouped(
   int searchMs,
   List<String> Function(List<(PlacedHit, String, Snippet)>) renderAll,
 ) {
-  var scanned = all;
-  var truncated = false;
   final texts = <int, String>{};
-  final hashes = <int, int>{};
   // The engine returns line ids only; sections come from the DB in one pass.
-  final sections = grouping == Grouping.sameSection ? db.sectionsOf(scanned.map((h) => h.lineId)) : const <int, int>{};
-  if (grouping == Grouping.identicalText) {
-    final cap = _int(o, 'group-scan') ?? 20000;
-    if (all.length > cap) {
-      scanned = all.sublist(0, cap);
-      truncated = true;
-    }
-    final ids = [for (final h in scanned) h.lineId];
-    final h = index.lineHashes(ids);
-    for (var i = 0; i < ids.length; i++) {
-      hashes[ids[i]] = h[i];
-    }
-  }
+  final sections = db.sectionsOf(all.map((h) => h.lineId));
   final groups = groupInOrder<PlacedHit>(
-    scanned,
-    (h) => groupKey(grouping, tocEntryId: sections[h.lineId] ?? 0, lineId: h.lineId, lineHash: hashes[h.lineId] ?? 0),
+    all,
+    (h) => groupKey(grouping, tocEntryId: sections[h.lineId] ?? 0, lineId: h.lineId),
   );
 
   final cards = <(HitGroup<PlacedHit>, PlacedHit, String, Snippet)>[];
@@ -821,13 +753,13 @@ void _grouped(
     ]
   ]);
   stdout.writeln('Query: ${_label(request)}, matching lines: ${session.hitCount}, '
-      'groups: ${groups.length}${truncated ? '+' : ''} (${grouping.name}), search ${searchMs}ms, '
+      'groups: ${groups.length} (${grouping.name}), search ${searchMs}ms, '
       'page ${sw.elapsedMilliseconds}ms');
   var n = offset;
   final rendered = renderAll([for (final c in cards) (c.$2, c.$3, c.$4)]);
   var k = 0;
   for (final (g, h, _, _) in cards) {
-    final count = '${g.members.length}${truncated ? '+' : ''}';
+    final count = '${g.members.length}';
     stdout.writeln(
         '${++n}. ${titles[h.bookId] ?? h.bookId} | ${refs[h.lineId] ?? ''}  (line ${h.lineId})${_noteTag(db, h.lineId, h.bookId)} '
         '[$count results]');

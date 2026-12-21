@@ -37,8 +37,7 @@ namespace SeforimSearch.Engine
         public bool KeepMarks { get; set; }
 
         /// <summary>The line columns after the text field, in order (part of the index format).</summary>
-        private static readonly string[] LineColumns = { "line_first", "line_last", "line_flags", "section_id",
-            "chunk_key", "line_hash", "text_hash", "line_check", "window_keys" };
+        private static readonly string[] LineColumns = { "line_first", "line_last", "line_flags", "section_id" };
 
         /// <summary>The declared fields' names in order (what <see cref="ToWire"/> declares): an index whose stored
         /// fields do not start with these was built from an older schema.</summary>

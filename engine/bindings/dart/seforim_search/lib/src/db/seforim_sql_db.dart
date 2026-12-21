@@ -2,7 +2,6 @@
 // catalog order, the line feed, notes books, snippet texts. The host plugs in
 // its database layer as a [SeforimSqlConnection] (its sqlite library, its
 // line-content decoder); package:seforim_search_sqlite is the ready-made one.
-import '../semantic.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -250,34 +249,6 @@ class SeforimSqlDb implements SeforimDataSource {
     return v.toString();
   }
 
-  /// Stored content as Otzaria reads it, from `typeof(col)` and `CAST(col AS
-  /// BLOB)`: a TEXT value's own bytes, a frame's decompressed bytes (a "KLUv"
-  /// text holding a base64 frame too), empty for NULL; never through a String
-  /// (Dart's utf8.decode drops a leading BOM). [lineId] names a bad frame.
-  Uint8List rawContent(String typeOf, Uint8List? raw, int lineId) {
-    if (raw == null) return Uint8List(0);
-    if (typeOf == 'blob') return _frameBytes(raw, lineId);
-    if (compressed && raw.length >= 8 && raw[0] == 0x4B && raw[1] == 0x4C && raw[2] == 0x55 && raw[3] == 0x76) {
-      try {
-        final frame = base64.decode(ascii.decode(raw));
-        zstdFrameDictionaryId(frame);
-        return _frameBytes(frame, lineId);
-      } on FormatException {
-        return raw; // text that only looks like a frame
-      }
-    }
-    return raw;
-  }
-
-  /// A frame's decompressed bytes, unchanged (no UTF-8 round trip).
-  Uint8List _frameBytes(Uint8List frame, int lineId) {
-    try {
-      return _db.decodeFrame(frame);
-    } on FormatException catch (e) {
-      throw FormatException('line $lineId: compressed content cannot be decoded: ${e.message}');
-    }
-  }
-
   String _decodeFrame(Uint8List frame, int? lineId) {
     final Uint8List bytes;
     try {
@@ -483,96 +454,6 @@ class SeforimSqlDb implements SeforimDataSource {
   /// lines (at least one line), so a book of huge lines cannot balloon the
   /// feed; the next query's LIMIT shrinks to what fit.
   static const bookLinesChunkBytes = 32000000;
-
-  /// The stored content of these real lines ([rawContent]), by line id (a
-  /// line not found is left out): what a hybrid session on an index without
-  /// positions scores a phrase from.
-  Map<int, Uint8List> rawContents(List<int> lineIds) {
-    final out = <int, Uint8List>{};
-    for (var i = 0; i < lineIds.length; i += 500) {
-      final chunk = lineIds.sublist(i, i + 500 > lineIds.length ? lineIds.length : i + 500);
-      final rows = _select(
-          'SELECT l.id, typeof($_contentCol), CAST($_contentCol AS BLOB) FROM line l$_contentJoin'
-          ' WHERE l.id IN (${List.filled(chunk.length, '?').join(',')})',
-          chunk);
-      for (final r in rows) {
-        final id = r[0] as int;
-        out[id] = rawContent(r[1] as String, r[2] as Uint8List?, id);
-      }
-    }
-    return out;
-  }
-
-  /// The `line_note` rows (non-NULL body) of [lineIds] as stored, keyed by
-  /// line id in `noteIndex` order: [VectorBookNote.lineIndex] = the line's
-  /// `lineIndex` (Otzaria's semantic read of a line with its notes).
-  Map<int, List<VectorBookNote>> _noteRows(String where, List<Object?> params) {
-    final out = <int, List<VectorBookNote>>{};
-    if (!hasNotes) return out;
-    final cols = {for (final r in _select('PRAGMA table_info(line_note)')) r[1] as String};
-    final rs = _select(
-        'SELECT n.lineId, l.lineIndex, ${cols.contains('charPos') ? 'n.charPos' : 'NULL'}, '
-        '${cols.contains('hasMarker') ? 'n.hasMarker' : '0'}, typeof(n.body), CAST(n.body AS BLOB) '
-        'FROM line_note n JOIN line l ON l.id = n.lineId '
-        'WHERE $where AND n.body IS NOT NULL ORDER BY l.lineIndex, l.id, n.noteIndex',
-        params);
-    for (final r in rs) {
-      final id = r[0] as int;
-      final body = rawContent(r[4] as String, r[5] as Uint8List?, id);
-      out.putIfAbsent(id, () => []).add(VectorBookNote(r[1] as int, _keepBom(body),
-          charPos: (r[2] as int?) ?? -1, hasMarker: ((r[3] as int?) ?? 0) != 0));
-    }
-    return out;
-  }
-
-  /// UTF-8 [bytes] as a String with a leading BOM kept (utf8.decode drops it).
-  static String _keepBom(Uint8List bytes) {
-    final bom = bytes.length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
-    return bom ? '\uFEFF${utf8.decode(bytes.sublist(3), allowMalformed: true)}' : utf8.decode(bytes, allowMalformed: true);
-  }
-
-  @override
-  List<SemanticRow> semanticRows(List<int> lineIds) => _readSnapshot(() {
-        final raw = rawContents(lineIds);
-        final notes = <int, List<VectorBookNote>>{};
-        for (var i = 0; i < lineIds.length; i += 500) {
-          final chunk = lineIds.sublist(i, i + 500 > lineIds.length ? lineIds.length : i + 500);
-          notes.addAll(_noteRows('n.lineId IN (${List.filled(chunk.length, '?').join(',')})', chunk));
-        }
-        return [
-          for (final id in lineIds)
-            // a line the database no longer holds reads as empty (Otzaria's Missing row)
-            SemanticRow(id, raw[id] ?? Uint8List(0), notes[id] ?? const [])
-        ];
-      });
-
-  @override
-  ({List<int> ids, List<Uint8List> rows, List<VectorBookNote> notes}) bookChunkRows(int bookId) => _readSnapshot(() {
-        final ids = <int>[], rows = <Uint8List>[];
-        for (final (id, raw) in bookRawRows(bookId)) {
-          ids.add(id);
-          rows.add(raw);
-        }
-        final notes = [for (final n in _noteRows('l.bookId = ?', [bookId]).values) ...n]
-          ..sort((a, b) => a.lineIndex.compareTo(b.lineIndex));
-        return (ids: ids, rows: rows, notes: notes);
-      });
-
-  /// A real book's rows as stored, in `lineIndex, id` order: (line id, raw
-  /// content) with zstd frames decoded but nothing else touched (a leading BOM
-  /// kept, unlike [bookLines]): what Otzaria's vector text check rebuilds the
-  /// book's lines from (`chunker::book_lines` strips only the first row's BOM).
-  Iterable<(int, Uint8List)> bookRawRows(int bookId) sync* {
-    // CAST AS BLOB: a TEXT row's own bytes (a string read would lose a leading BOM)
-    final rows = _select(
-        'SELECT l.id, typeof($_contentCol), CAST($_contentCol AS BLOB) FROM line l$_contentJoin'
-        ' WHERE l.bookId = ? ORDER BY l.lineIndex, l.id',
-        [bookId]);
-    for (final r in rows) {
-      final id = r[0] as int;
-      yield (id, rawContent(r[1] as String, r[2] as Uint8List?, id));
-    }
-  }
 
   /// Otzaria's `libraryBookContentFingerprint` (otzaria_search_engine 7.2.0): the
   /// `textHash` the old engine stamps on book [bookId], byte-identical, so an index

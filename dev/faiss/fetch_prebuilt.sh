@@ -16,7 +16,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 # The committed blob, not the checkout: a CRLF checkout (Windows autocrlf) would change the hash.
 script="$work/build_faiss.sh"
-git -C "$sub" show HEAD:crates/engine/dev/faiss/build_faiss.sh > "$script"
+git -C "$sub" show HEAD:crates/engine/tools/faiss/build_faiss.sh > "$script"
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 faiss_tag="$(sed -n 's/^FAISS_TAG="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$script" | head -1)"
 [ -n "$faiss_tag" ] || { echo "no FAISS_TAG in $script" >&2; exit 1; }

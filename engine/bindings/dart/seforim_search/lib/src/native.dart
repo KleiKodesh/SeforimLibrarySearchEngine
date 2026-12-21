@@ -41,7 +41,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (engine-ffi `SE_ABI_VERSION`;
 /// `dev/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 66;
+const int seforimAbiVersion = 67;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -222,130 +222,6 @@ final class SeforimNative {
             Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Void>)>('se_search_stream'),
         searchStreamPull = lib.lookupFunction<Int32 Function(Pointer<Void>, Uint64, Int64),
             int Function(Pointer<Void>, int, int)>('se_search_stream_pull'),
-        vectorsOpen = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, Size),
-            Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int)>('se_vectors_open'),
-        vectorsClose = lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_vectors_close'),
-        semanticArtifactCheck = lib.lookupFunction<
-            Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size, Pointer<Uint8>, Size, Uint64),
-            int Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>, int, int)>('se_semantic_artifact_check'),
-        queryRuntimeInit = lib.lookupFunction<Int32 Function(Pointer<Uint8>, Size), int Function(Pointer<Uint8>, int)>(
-            'se_query_runtime_init'),
-        queryModelOpen = lib.lookupFunction<Pointer<Void> Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size),
-            Pointer<Void> Function(Pointer<Uint8>, int, Pointer<Uint8>, int)>('se_query_model_open'),
-        queryModelClose = lib.lookupFunction<_CloseC, _CloseD>('se_query_model_close'),
-        queryModelFinalizer = NativeFinalizer(lib.lookup<NativeFunction<_CloseC>>('se_query_model_close').cast()),
-        queryModelDims = lib.lookupFunction<Int64 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_query_model_dims'),
-        queryEmbed = lib.lookupFunction<Int64 Function(Pointer<Void>, Pointer<Uint8>, Size, Pointer<Float>, Size),
-            int Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Float>, int)>('se_query_embed'),
-        queryTokens = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, Size),
-            Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int)>('se_query_tokens'),
-        queryEmbedBatch = lib.lookupFunction<Int64 Function(Pointer<Void>, Pointer<Uint8>, Size, Int32, Pointer<Float>, Size),
-            int Function(Pointer<Void>, Pointer<Uint8>, int, int, Pointer<Float>, int)>('se_query_embed_batch'),
-        queryTokensBatch = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, Size, Int32),
-            Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int, int)>('se_query_tokens_batch'),
-        queryTokenCounts = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, Size),
-            Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int)>('se_query_token_counts'),
-        vectorsLibraryChanged =
-            lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_vectors_library_changed'),
-        vectorsAddRows = lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Uint64>, Size, Pointer<Uint8>, Size, Pointer<Uint64>, Pointer<Uint8>, Size),
-            int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int)>('se_vectors_add_rows'),
-        writerBookChunkKeys = lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Uint64>, Size, Pointer<Uint8>, Size, Pointer<Uint64>, Pointer<Uint8>, Size),
-            int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int)>('se_writer_book_chunk_keys'),
-        oxvExpand = lib.lookupFunction<Int64 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size),
-            int Function(Pointer<Uint8>, int, Pointer<Uint8>, int)>('se_oxv_expand'),
-        oxvInfo = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Uint8>, Size),
-            Pointer<Utf8> Function(Pointer<Uint8>, int)>('se_oxv_info'),
-        passagePlan = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Uint8>, Size),
-            Pointer<Utf8> Function(Pointer<Uint8>, int)>('se_passage_plan'),
-        passageWindowTexts = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Uint8>, Size),
-            Pointer<Utf8> Function(Pointer<Uint8>, int)>('se_passage_window_texts'),
-        passageMark = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Uint8>, Size),
-            Pointer<Utf8> Function(Pointer<Uint8>, int)>('se_passage_mark'),
-        vectorsDirInfo = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Uint8>, Size),
-            Pointer<Utf8> Function(Pointer<Uint8>, int)>('se_vectors_dir_info'),
-        coverageOpen = lib.lookupFunction<Pointer<Void> Function(Pointer<Uint8>, Size, Pointer<Void>),
-            Pointer<Void> Function(Pointer<Uint8>, int, Pointer<Void>)>('se_vectors_coverage_open'),
-        coverageAddBook = lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Uint8>, Size),
-            int Function(Pointer<Void>, Pointer<Uint8>, int)>('se_vectors_coverage_add_book'),
-        coverageAddBookRows = lib.lookupFunction<
-            Int32 Function(Pointer<Void>, Size, Pointer<Uint8>, Size, Pointer<Uint64>, Pointer<Uint8>, Size),
-            int Function(Pointer<Void>, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int)>(
-            'se_vectors_coverage_add_book_rows'),
-        vectorsBookLines = lib.lookupFunction<
-            Pointer<Utf8> Function(Size, Pointer<Uint8>, Size, Pointer<Uint64>, Pointer<Uint8>, Size),
-            Pointer<Utf8> Function(int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int)>('se_vectors_book_lines'),
-        coverageResult = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>),
-            Pointer<Utf8> Function(Pointer<Void>)>('se_vectors_coverage_result'),
-        coverageFree = lib.lookupFunction<Void Function(Pointer<Void>), void Function(Pointer<Void>)>(
-            'se_vectors_coverage_free'),
-        coverageAddNamedBookRows = lib.lookupFunction<
-            Int32 Function(Pointer<Void>, Pointer<Uint8>, Size, Size, Pointer<Uint8>, Size, Pointer<Uint64>, Pointer<Uint8>, Size),
-            int Function(Pointer<Void>, Pointer<Uint8>, int, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>,
-                int)>('se_vectors_coverage_add_named_book_rows'),
-        coveredBooks = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>),
-            Pointer<Utf8> Function(Pointer<Void>)>('se_vectors_covered_books'),
-        vectorsRetirePrevious = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Uint8>, Size, Int64, Pointer<Void>),
-            Pointer<Utf8> Function(Pointer<Uint8>, int, int, Pointer<Void>)>('se_vectors_retire_previous'),
-        vectorsVerify = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Uint8>, Size, Pointer<Void>),
-            Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Void>)>('se_vectors_verify'),
-        oxvVerify = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size, Pointer<Void>),
-            Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Void>)>('se_oxv_verify'),
-        vectorsInstall = lib.lookupFunction<
-            Pointer<Utf8> Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size, Pointer<Uint8>, Size, Pointer<Uint8>, Size,
-                Pointer<Uint8>, Size, Pointer<Void>),
-            Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>, int,
-                Pointer<Uint8>, int, Pointer<Void>)>('se_vectors_install'),
-        vectorsCompact = lib.lookupFunction<
-            Pointer<Utf8> Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size, Pointer<Void>, Pointer<Void>),
-            Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Void>, Pointer<Void>)>('se_vectors_compact'),
-        liveKeysOpen = lib.lookupFunction<Pointer<Void> Function(Pointer<Uint8>, Size, Uint32),
-            Pointer<Void> Function(Pointer<Uint8>, int, int)>('se_live_keys_open'),
-        liveKeysAddBookRows = lib.lookupFunction<
-            Int32 Function(Pointer<Void>, Pointer<Uint8>, Size, Size, Pointer<Uint8>, Size, Pointer<Uint64>, Pointer<Uint8>, Size),
-            int Function(Pointer<Void>, Pointer<Uint8>, int, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>,
-                int)>('se_live_keys_add_book_rows'),
-        liveKeysFree = lib.lookupFunction<Void Function(Pointer<Void>), void Function(Pointer<Void>)>('se_live_keys_free'),
-        vectorsInfo = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>),
-            Pointer<Utf8> Function(Pointer<Void>)>('se_vectors_info'),
-        knnOpen = lib.lookupFunction<Pointer<Void> Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size),
-            Pointer<Void> Function(Pointer<Uint8>, int, Pointer<Uint8>, int)>('se_knn_open'),
-        knnClose = lib.lookupFunction<_CloseC, _CloseD>('se_knn_close'),
-        knnFinalizer = NativeFinalizer(lib.lookup<NativeFunction<_CloseC>>('se_knn_close').cast()),
-        knnPrefetch = lib.lookupFunction<Int64 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_knn_prefetch'),
-        knnInfo = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>), Pointer<Utf8> Function(Pointer<Void>)>(
-            'se_knn_info'),
-        knnSearch = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, Size, Pointer<Uint8>, Size),
-            Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int, Pointer<Uint8>, int)>('se_knn_search'),
-        semanticSearch = lib.lookupFunction<
-            Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, Size, Pointer<Uint8>, Size, Pointer<Void>),
-            Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int, Pointer<Uint8>, int, Pointer<Void>)>(
-            'se_semantic_search'),
-        hybridOpen = lib.lookupFunction<
-            Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, Size, Pointer<Float>, Size, Pointer<Uint8>, Size),
-            Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Float>, int, Pointer<Uint8>, int)>(
-            'se_hybrid_open'),
-        hybridPage = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Uint32, Uint32, Pointer<Void>),
-            Pointer<Utf8> Function(Pointer<Void>, int, int, Pointer<Void>)>('se_hybrid_page'),
-        hybridWindow = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Uint32, Pointer<Void>),
-            Pointer<Utf8> Function(Pointer<Void>, int, Pointer<Void>)>('se_hybrid_window'),
-        hybridAddTexts = lib.lookupFunction<
-            Int32 Function(Pointer<Void>, Pointer<Uint64>, Size, Pointer<Uint8>, Size, Pointer<Uint64>),
-            int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Uint8>, int, Pointer<Uint64>)>('se_hybrid_add_texts'),
-        hybridAddRows = lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Uint64>, Size, Pointer<Uint8>, Size, Pointer<Uint64>, Pointer<Uint8>, Size),
-            int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int)>('se_hybrid_add_rows'),
-        hybridClose = lib.lookupFunction<_CloseC, _CloseD>('se_hybrid_close'),
-        hybridSetVector = lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Float>, Size),
-            int Function(Pointer<Void>, Pointer<Float>, int)>('se_hybrid_set_vector'),
-        hybridSetLexicalCount = lib.lookupFunction<Int32 Function(Pointer<Void>, Int32), int Function(Pointer<Void>, int)>(
-            'se_hybrid_set_lexical_count'),
-        semanticMovedQuery = lib.lookupFunction<
-            Int32 Function(Pointer<Float>, Size, Pointer<Float>, Size, Pointer<Float>, Size, Pointer<Float>),
-            int Function(Pointer<Float>, int, Pointer<Float>, int, Pointer<Float>, int, Pointer<Float>)>(
-            'se_semantic_moved_query'),
-        semanticNearest = lib.lookupFunction<
-            Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, Size, Size, Pointer<Uint8>, Size, Pointer<Void>),
-            Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int, int, Pointer<Uint8>, int, Pointer<Void>)>(
-            'se_semantic_nearest'),
         lastErrorCancelled = lib.lookupFunction<Int32 Function(), int Function()>('se_last_error_cancelled'),
         cancelTokenNew = lib.lookupFunction<Pointer<Void> Function(), Pointer<Void> Function()>('se_cancel_token_new'),
         cancelTokenCancel = lib.lookupFunction<_CloseC, _CloseD>('se_cancel_token_cancel'),
@@ -446,71 +322,6 @@ final class SeforimNative {
   final Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Void>) searchCancellable;
   final Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Void>) searchStream;
   final int Function(Pointer<Void>, int, int) searchStreamPull;
-  final Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int) vectorsOpen;
-  final int Function(Pointer<Void>) vectorsClose;
-  final int Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>, int, int) semanticArtifactCheck;
-  final int Function(Pointer<Uint8>, int) queryRuntimeInit;
-  final Pointer<Void> Function(Pointer<Uint8>, int, Pointer<Uint8>, int) queryModelOpen;
-  final void Function(Pointer<Void>) queryModelClose;
-  final NativeFinalizer queryModelFinalizer;
-  final int Function(Pointer<Void>) queryModelDims;
-  final int Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Float>, int) queryEmbed;
-  final Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int) queryTokens;
-  final int Function(Pointer<Void>, Pointer<Uint8>, int, int, Pointer<Float>, int) queryEmbedBatch;
-  final Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int, int) queryTokensBatch;
-  final Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int) queryTokenCounts;
-
-  /// `se_vectors_library_changed`.
-  final int Function(Pointer<Void>) vectorsLibraryChanged;
-  /// `se_vectors_add_rows` (host rows for the semantic resolver, `need_rows`).
-  final int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int) vectorsAddRows;
-
-  /// `se_writer_book_chunk_keys` (a book's raw rows + notes before its lines).
-  final int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int) writerBookChunkKeys;
-  final int Function(Pointer<Uint8>, int, Pointer<Uint8>, int) oxvExpand;
-  final Pointer<Utf8> Function(Pointer<Uint8>, int) oxvInfo;
-  final Pointer<Utf8> Function(Pointer<Uint8>, int) passagePlan;
-  final Pointer<Utf8> Function(Pointer<Uint8>, int) passageWindowTexts;
-  final Pointer<Utf8> Function(Pointer<Uint8>, int) passageMark;
-  final Pointer<Utf8> Function(Pointer<Uint8>, int) vectorsDirInfo;
-  final Pointer<Void> Function(Pointer<Uint8>, int, Pointer<Void>) coverageOpen;
-  final int Function(Pointer<Void>, Pointer<Uint8>, int) coverageAddBook;
-  final int Function(Pointer<Void>, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int) coverageAddBookRows;
-  final Pointer<Utf8> Function(int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int) vectorsBookLines;
-  final Pointer<Utf8> Function(Pointer<Void>) coverageResult;
-  final void Function(Pointer<Void>) coverageFree;
-  final int Function(Pointer<Void>, Pointer<Uint8>, int, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int)
-      coverageAddNamedBookRows;
-  final Pointer<Utf8> Function(Pointer<Void>) coveredBooks;
-  final Pointer<Utf8> Function(Pointer<Uint8>, int, int, Pointer<Void>) vectorsRetirePrevious;
-  final Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Void>) vectorsVerify;
-  final Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Void>) oxvVerify;
-  final Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>, int,
-      Pointer<Uint8>, int, Pointer<Void>) vectorsInstall;
-  final Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Void>, Pointer<Void>) vectorsCompact;
-  final Pointer<Void> Function(Pointer<Uint8>, int, int) liveKeysOpen;
-  final int Function(Pointer<Void>, Pointer<Uint8>, int, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int)
-      liveKeysAddBookRows;
-  final void Function(Pointer<Void>) liveKeysFree;
-  final Pointer<Utf8> Function(Pointer<Void>) vectorsInfo;
-  final Pointer<Void> Function(Pointer<Uint8>, int, Pointer<Uint8>, int) knnOpen;
-  final void Function(Pointer<Void>) knnClose;
-  final NativeFinalizer knnFinalizer;
-  final int Function(Pointer<Void>) knnPrefetch;
-  final Pointer<Utf8> Function(Pointer<Void>) knnInfo;
-  final Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int, Pointer<Uint8>, int) knnSearch;
-  final Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int, Pointer<Uint8>, int, Pointer<Void>) semanticSearch;
-  final Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Float>, int, Pointer<Uint8>, int) hybridOpen;
-  final Pointer<Utf8> Function(Pointer<Void>, int, int, Pointer<Void>) hybridPage;
-  final Pointer<Utf8> Function(Pointer<Void>, int, Pointer<Void>) hybridWindow;
-  final int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Uint8>, int, Pointer<Uint64>) hybridAddTexts;
-  final int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Uint8>, int, Pointer<Uint64>, Pointer<Uint8>, int) hybridAddRows;
-  final void Function(Pointer<Void>) hybridClose;
-  final int Function(Pointer<Void>, Pointer<Float>, int) hybridSetVector;
-  final int Function(Pointer<Void>, int) hybridSetLexicalCount;
-  final int Function(Pointer<Float>, int, Pointer<Float>, int, Pointer<Float>, int, Pointer<Float>) semanticMovedQuery;
-  final Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int, int, Pointer<Uint8>, int, Pointer<Void>)
-      semanticNearest;
   final int Function() lastErrorCancelled;
   final Pointer<Void> Function() cancelTokenNew;
   final void Function(Pointer<Void>) cancelTokenCancel;
@@ -582,9 +393,6 @@ final class SeforimNative {
   late final Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint64>, int) indexLineSources = lib.lookupFunction<
       Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint64>, Size),
       Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint64>, int)>('se_index_line_sources');
-  late final Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint64>, int) indexLineHashes = lib.lookupFunction<
-      Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint64>, Size),
-      Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint64>, int)>('se_index_line_hashes');
   late final Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint64>, int) indexLineTexts = lib.lookupFunction<
       Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint64>, Size),
       Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint64>, int)>('se_index_line_texts');

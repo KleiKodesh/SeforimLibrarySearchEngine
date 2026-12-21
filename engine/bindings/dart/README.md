@@ -60,17 +60,6 @@ s.takeNewTerms();                                        // term table, indexed 
 s.close(); index.close();
 ```
 
-- **Vector set install / verify** (`vector_set.dart`, issue #18). Finding and downloading a release
-  (GitHub lookup, release naming, base or delta chain) is the host app's own work (Otzaria keeps its
-  downloaders); the host expands the downloaded segment with `expandOxv` and
-  `VectorSetWriter(dir).install(segmentPath, manifestJson)` installs a base or a delta in the engine (`installVectorSegment` = `se_vectors_install`, Otzaria's
-  sidecar install: block CRCs, header vs manifest, a delta's tombstones / duplicates / foreign links) as the
-  set directory Otzaria lays out (`segments/`, `gen-NNNNNN/set.json` + `.del` / `.links`, `CURRENT` /
-  `PREVIOUS`, `.lock`). `verifyOxv(path, manifestJson:)` = `se_oxv_verify`. Both take a
-  `SearchCancelToken` (`cancel:`); the install checks the release against the candidate's model.json
-  (`expectedModelJson`). `VectorSetWriter(dir, worker: w)`
-  runs the install on a `SearchWorker` isolate (`w.installVectorSegment`, `w.verifyOxv`); without a worker
-  it runs on the calling isolate (it hashes the whole segment).
 - **Lexical search expansion** (Otzaria's lexical.db / MagicDictionary, `LexicalDictionary` over the
   host's `SqlReadConnection`; `LexicalDb` in `seforim_search_sqlite` = `package:sqlite3`; never in the
   engine): `LexicalDb.open(path)` / `tryOpen` (null when
@@ -216,7 +205,7 @@ The current Otzaria app is [github.com/Otzaria/otzaria](https://github.com/Otzar
 | שגיאות כתיב | `spellingErrors` + `typoMode`: `TypoMode.otzaria` (default) = exactly Otzaria (edit distance 1 for a lone 4+-letter word with typo only; else its sampled list; 3 letters confusions only); `TypoMode.fullEdit1` = edit distance 1 in every combination. |
 | קידומות / סיומות ארמיות | `aramaicPrefixes` / `aramaicSuffixes` |
 | התעלם מגרשיים | `ignoreQuotes`. Without it a word typed with no quote still finds the quoted form (רמבם → רמב"ם), as Otzaria's quote-free twin, done in the walk; `exactQuotes` turns that off. |
-| `grouping` sameSection / identicalText | Host-side (`lib/grouping.dart`), as Otzaria's `GroupCollector`: groups over the raw hits, section = `line_toc.tocEntryId` read from SQLite by line id (`SeforimDb.sectionsOf`; none = alone), identical text = Otzaria's `line_dedup_hash` (letters and digits, at least 12 Hebrew letters, else alone); groups in order of their first member, a page counts groups, up to 10 siblings per card; the representative is the first member whose snippet passes. Identical text reads up to `--group-scan` hits (default 20000) and marks counts as a lower bound past that. Demo: `--group section\|identical`. |
+| `grouping` sameSection | Host-side (`lib/grouping.dart`), as Otzaria's `GroupCollector`: groups over the raw hits, section = `line_toc.tocEntryId` read from SQLite by line id (`SeforimDb.sectionsOf`; none = alone); groups in order of their first member, a page counts groups, up to 10 siblings per card; the representative is the first member whose snippet passes. Demo: `--group section`. Otzaria's identicalText grouping is not here (it keyed on the old semantic code's line hashes). |
 | facets, results tree, `searchAndCount*` / SearchPageResult, count status | Host-side (`lib/facets.dart`, issue #11). `facetCounts` = Otzaria's `FacetHelper.buildFacetCountsFromBookCounts` over `HitCounts.byBook` and the category tree read from seforim.db (`Catalog.read`; keys `/`, category title paths, book facet = category path + `/` + book id). `navigationRows` = Otzaria's `SearchNavigationTree` rows (zero-count rows hidden unless selected or on the way to a selection, fixed top-category order then `normalizeOrder`, a category's books after its subcategories (the filter list: own books first, as Otzaria), filter mode from 2 chars with `normalizeBookTitle`). `SearchPage.take` = one snapshot: completes the count when it needs texts (`completeCounts`), then totals + category counts + one page grouped by book then section (`groupPage`, sections from `line_toc`). `countStatus`: truncated (expansion cap hit) > partial (not every hit counted yet) > exact. Deviations: book key = book id, no dimension facets (base / era / author) or external-library roots, sort ties broken by id. |
 | ראשי תיבות | Host-side port of Otzaria's `AcronymLexicon` (`lib/acronym_lexicon.dart`) over `assets/Acronyms.json`, with its rule from `acronym_alternatives`: only when the whole query is one acronym (→ its multi-word expansions) or one known expansion (→ its acronyms). Sent as `SearchOptions.phraseAlternatives` (`PhraseOptions`). A decoded acronym gets ignore-gershayim (Otzaria's index has a quote-free twin token; ours keeps the quote). Demo: `--acronym --acronyms path`. Measured: רבי משה בן נחמן 557 → 16,781 lines. |
 | תרגום ארמי | Host-side port of Otzaria's `TranslationLexicon` (package `TranslationLexicon`) over the app's `assets/dictionary.json`: both directions, single-word glosses only, cap 16, appended to the word's `WordOptions.alternatives`, as Otzaria's `translation_alternatives`. Demo: `--translation --dictionary path`. |
@@ -237,7 +226,7 @@ The current Otzaria app is [github.com/Otzaria/otzaria](https://github.com/Otzar
 
 - Scope `sameSection` (demo `--scope section`) and cross-line matching (demo `--cross-line`; hits with
   `nextLineId` are located with `locatePairs`) are built in the engine, not yet tested.
-- **Regex queries** (`/…/`), the semantic and smart query modes.
+- **Regex queries** (`/…/`), the semantic and smart query modes (semantic: SeforimSemanticSearch, `seforim_semantic_search.dart`, opt-in).
 - **Totals.** `hitCount` counts lines *before* the distance/order filter. The exact total and per-book counts
   come from `counts()`: exact at once when no text-level check applies (`countNeedsText` false), else after
   feeding every hit's text with `countBatch` (the demo's `--count`).

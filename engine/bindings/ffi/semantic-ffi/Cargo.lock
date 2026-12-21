@@ -432,13 +432,9 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 name = "engine-ffi"
 version = "0.3.0"
 dependencies = [
- "hebrew-fts",
  "otzaria-compat",
- "otzaria-semantic",
  "rmp-serde",
  "seforim-engine",
- "seforim-vectors",
- "semantic-query",
  "serde",
  "serde_json",
  "user-docs",
@@ -643,20 +639,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 dependencies = [
  "foldhash",
-]
-
-[[package]]
-name = "hebrew-fts"
-version = "0.1.0"
-dependencies = [
- "levenshtein_automata",
- "regex",
- "regex-automata",
- "regex-syntax",
- "rustc-hash",
- "tantivy",
- "tantivy-fst",
- "unicode-general-category",
 ]
 
 [[package]]
@@ -1097,39 +1079,11 @@ checksum = "8d22b0417f1838db5a3ac0b3f98dfe39f6fb73624aa0a27c6bbb5040b9c7db2b"
 name = "otzaria-compat"
 version = "0.1.0"
 dependencies = [
- "hebrew-fts",
- "lru 0.18.5",
  "once_cell",
- "rayon",
  "regex",
  "seforim-engine",
- "seforim-vectors",
- "serde",
- "serde_json",
  "tantivy",
- "unicode-general-category",
  "unicode-segmentation",
- "user-docs",
-]
-
-[[package]]
-name = "otzaria-semantic"
-version = "0.1.0"
-dependencies = [
- "hebrew-fts",
- "lru 0.18.5",
- "once_cell",
- "otzaria-compat",
- "rayon",
- "regex",
- "seforim-engine",
- "seforim-vectors",
- "serde",
- "serde_json",
- "tantivy",
- "unicode-general-category",
- "unicode-segmentation",
- "user-docs",
 ]
 
 [[package]]
@@ -1465,13 +1419,18 @@ name = "seforim-engine"
 version = "0.1.0"
 dependencies = [
  "fs4",
- "hebrew-fts",
+ "levenshtein_automata",
  "libc",
  "memmap2",
  "rayon",
+ "regex",
+ "regex-automata",
+ "regex-syntax",
+ "rustc-hash",
  "serde",
  "serde_json",
  "tantivy",
+ "tantivy-fst",
  "unicode-general-category",
  "winapi",
 ]
@@ -1503,32 +1462,6 @@ dependencies = [
  "regex",
  "sha2",
  "unicode-normalization",
-]
-
-[[package]]
-name = "seforim-vectors"
-version = "0.1.0"
-dependencies = [
- "crc32fast",
- "memmap2",
- "rayon",
- "regex",
- "serde",
- "serde_json",
- "sha2",
- "unicode-normalization",
- "zstd 0.14.3",
-]
-
-[[package]]
-name = "semantic-query"
-version = "0.1.0"
-dependencies = [
- "ort",
- "seforim-vectors",
- "serde",
- "serde_json",
- "tokenizers",
 ]
 
 [[package]]

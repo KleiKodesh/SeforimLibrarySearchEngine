@@ -1,14 +1,12 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
 import 'models.dart';
 import 'native.dart';
 import 'scope_keys.dart';
-import 'semantic.dart';
 import 'session.dart';
 
 /// Runs [body] with the CALLING OS thread in the OS background mode (low CPU,
@@ -152,9 +150,9 @@ final class SeforimIndex implements Finalizable {
   /// stamp-based sync re-puts them all).
   ///
   /// An index whose stored schema (`schema_spec.json` beside it) does not start
-  /// with the fields [options] declares now (built before a column such as
-  /// `window_keys` was added: it would open, but could not be searched
-  /// together with an index built now) is rebuilt too.
+  /// with the fields [options] declares now (built before a column was
+  /// added: it would open, but could not be searched together with an index
+  /// built now) is rebuilt too.
   static (SeforimIndex, bool rebuilt) openUserOrRebuild(String directory, IndexOptions options) {
     if (!_hasFieldsOf(directory, options)) return (createUser(directory, options), true);
     try {
@@ -221,18 +219,6 @@ final class SeforimIndex implements Finalizable {
             : UserLineSource(
                 key: o['path'] as String, stored: (o['stored'] as bool?) ?? true, locator: (o['locator'] as num).toInt(), line: (o['line'] as num).toInt())
     ];
-  }
-
-  /// Each line's `lineHash` (Otzaria's signature of its text, stored at build;
-  /// 0 = none or not in the index), the user index included: what
-  /// identical-text grouping keys on (the u64 read as a signed int).
-  List<int> lineHashes(List<int> lineIds) {
-    final json = using((a) {
-      final p = a<Uint64>(lineIds.isEmpty ? 1 : lineIds.length);
-      p.asTypedList(lineIds.length).setAll(0, lineIds);
-      return _n.takeString(_n.indexLineHashes(handle, p, lineIds.length));
-    });
-    return [for (final o in jsonDecode(json) as List) o as int];
   }
 
   /// The stored texts of user lines (the user index keeps them); null for a
@@ -360,9 +346,9 @@ final class SeforimIndex implements Finalizable {
 
   /// Drops the index's rebuildable caches without closing it (issue #40):
   /// the FM sidecar mapping, compiled user-regex words, the line-search
-  /// cache, the vector store mapping and the reader's segment readers, each
-  /// reopened lazily by the next search. Safe while searches run (they keep
-  /// what they hold); open sessions stay valid. Call it when idle or under
+  /// cache and the reader's segment readers, each reopened lazily by the
+  /// next search. Safe while searches run (they keep what they hold); open
+  /// sessions stay valid. Call it when idle or under
   /// memory pressure.
   void releaseMemory() {
     if (_n.indexReleaseMemory(handle) != 0) throw _n.error();
@@ -609,17 +595,6 @@ final class IndexWriter implements Finalizable {
   void deleteBook(int bookId) {
     _n.checkStatus(_n.writerDeleteBook(_h, bookId));
     _scopes.groupDeleted(bookId);
-  }
-
-  /// One book's semantic chunk keys (Otzaria's `chunkKey` column): its raw
-  /// rows ([rowLineIds] their line ids, `lineIndex, id` order, content as
-  /// stored) and its `line_note` rows ([VectorBookNote.lineIndex] = the
-  /// line's `lineIndex`). Call before the book's lines are added (build and
-  /// per-book update); the engine keys each line as Otzaria indexes it.
-  void setBookChunkKeys(List<int> rowLineIds, List<Uint8List> rows, [List<VectorBookNote> notes = const []]) {
-    if (rows.length != rowLineIds.length) throw ArgumentError('rows and rowLineIds differ in length');
-    _n.checkStatus(using((al) => packRows(al, rowLineIds, rows, [for (final n in notes) n.toJson()],
-        (ids, count, content, total, offsets, j, jl) => _n.writerBookChunkKeys(_h, ids, count, content, total, offsets, j, jl))));
   }
 
   /// Adds or replaces the user document [key] (a user index's writer only;

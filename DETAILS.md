@@ -58,8 +58,8 @@ capabilities stays in the host.
 
 Decided (2026-12-04): a document's scope key (same-section search) is a value the
 host supplies; relevance order stays in Rust as a scoring capability with host
-parameters; Otzaria-specific Rust (semantic resolver, chunking columns, text
-helpers, the user-documents registry) is usage and leaves the core engine; a
+parameters; Otzaria-specific Rust (text helpers, the user-documents registry)
+is usage and leaves the core engine; a
 format bump with a rebuild is acceptable. Order of work: (1) a schema spec and a
 generic documents API (term, prefix, wildcard, regex, boolean and constant-score
 queries, delete by query, uncapped match iteration with fast-field values and
@@ -142,58 +142,33 @@ an index without one (format `tantivy21` and older) does not open: rebuild
 
 The C# and Dart packages hold the line profile (`IndexOptions`: the field names
 and roles for a positions / keep-marks choice), so their callers are unchanged.
-Still by fixed name in Rust until the last phase: the semantic resolver's column names (`semantic::CHUNK_KEY_FIELD` etc., read through
-the generic fast-field API; they leave with the resolver).
 Rust tests and benchmarks use a sample schema (`schema::sample_line_spec`).
 
 ### Step 3 (done): usage rules leave Rust
 
 Crate `otzaria-compat` (workspace member) holds Otzaria's usage over the core's PUBLIC API;
 the core never depends on it, `engine-ffi` links it behind the `otzaria` feature (on by
-default, one native library). Stage 2 (no ABI change): the chunk-recipe columns. The core
-gives two generic capabilities: **host-valued columns** (`LineDoc.extra`: `(Field,
+default, one native library). Stage 2 (no ABI change): the core gives two generic
+capabilities: **host-valued columns** (`LineDoc.extra`: `(Field,
 ExtraValue::{U64s, Text, Facet})` pairs, checked against the host's schema: a field outside
 the roles, of the value's type; handles resolved once with `LineWriter::extra_field`) and a
 **writer hook** (`LineHook`, `LineWriter::set_hook` / `hook_mut`: derives column values
 from each document as it is written, `put_document` included, and runs after each durable
-commit). `otzaria_compat::install` (called by `se_writer_open` / `_ex` when the schema
-declares any of `chunk_key` / `line_hash` / `text_hash` / `line_check`),
-`set_book_chunk_keys` and `line_hashes` (over the generic `LineIndex::first_values`) are
-the Otzaria side. Stage 3 (no ABI change): Otzaria's text and query helpers
+commit). Stage 3 (no ABI change): Otzaria's text and query helpers
 (`otzaria_compat::text`, formerly `seforim_engine::otzaria`) and their C ABI glue (`se_text_helper`,
-`se_matcher_*`, `se_book_content_fingerprint`, `se_passage_*`, `se_vectors_coverage_*`,
-`se_vectors_book_lines`, `se_vectors_dir_info`, `se_live_keys_*`; later `se_vectors_covered_books`,
-`se_vectors_retire_previous`, `se_vectors_verify`): built with the `otzaria` feature only, so a `--no-default-features`
-library exports none of them.
-Stage 4 (no ABI change): the semantic resolver (`otzaria_semantic::semantic_resolver`,
-`semantic_moves`) and semantic-only search (`otzaria_semantic::semantic`: `SemanticIndex`
-= `open_vectors` / `close_vectors` / `semantic_library_changed` / `add_semantic_rows` /
-`vector_info` / `semantic_search` / `hybrid`, `SemanticResult`, the `chunk_key` column
-names, `CHUNK_KEYS_FILE`). Two new generic core capabilities: **index extensions**
-(`LineIndex::extension::<T: IndexExtension>()`: state of any type kept with the index, one
-per type, freed by `release_memory` through `IndexExtension::release`; the vector set is
-otzaria-compat's `VectorCache` extension, so the FFI index handle is unchanged) and a
-**semantic side** for the hybrid session (`SemanticSide`; None = Otzaria's lexical
-fallback; `HybridSession::semantic_side_mut` reaches it for host rows,
-`otzaria_semantic::semantic::HybridRows::add_rows`). `index::fast_u64` is public. Without the
-`otzaria` feature the `se_vectors_*` / `se_semantic_search` symbols stay but answer an error
-(`se_vectors_info` "null").
-Stage 5 (no ABI change): the hybrid session left the core. `otzaria_semantic::hybrid` holds
-`HybridSession` (`hybrid_session(index, query, vector, options, side)`, also re-exported from
-`otzaria_semantic::semantic`), the fusion, Otzaria's retrieval modes and lexical fallback, its
-smart exact query (`exact_phrase`: the query's words, each with its divine-name placeholder
-alternative, `placeholder_alternative`) and its smart fuzzy lexical side (the core search in
-relevance order, ranked there). The core keeps one generic capability: the **BM25 top window
-over per-word spelling sets** (`LineIndex::bm25_window(&SpellingPhrase { words, match_nikud,
-match_teamim }, groups, window, texts)` -> `(Vec<Candidate>, total)` or `NeedTexts`; the
-reusable handle `LineIndex::bm25_source(vocalized)` -> `Bm25Source::window` /
-`sections_of`, reading the shared reader plus the attached user indexes); each word is a list
-of forms whose spellings are unioned; scoring internals stay private.
-`relevance::text_holds_phrase` and the fuzzy phrase constants are public. The core no
-longer depends on `seforim-vectors` (`cargo tree -p seforim-engine -e normal`). Without the
-`otzaria` feature `se_hybrid_open` returns null with "built without the otzaria feature" (the
-other `se_hybrid_*` symbols stay; no session can exist): decided over a lexical-only fallback
-through the generic window, since the fallback's response shape is Otzaria's.
+`se_matcher_*`, `se_book_content_fingerprint`): built with the `otzaria` feature only, so a
+`--no-default-features` library exports none of them.
+Stage 4 (no ABI change): **index extensions** (`LineIndex::extension::<T: IndexExtension>()`:
+state of any type kept with the index, one per type, freed by `release_memory` through
+`IndexExtension::release`). `index::fast_u64` is public.
+Stage 5 (no ABI change): the **BM25 top window over per-word spelling sets**
+(`LineIndex::bm25_window(&SpellingPhrase { words, match_nikud, match_teamim }, groups, window,
+texts)` -> `(Vec<Candidate>, total)` or `NeedTexts`; the reusable handle
+`LineIndex::bm25_source(vocalized)` -> `Bm25Source::window` / `sections_of`, reading the shared
+reader plus the attached user indexes); each word is a list of forms whose spellings are
+unioned; scoring internals stay private. `relevance::text_holds_phrase` and the fuzzy phrase
+constants are public.
+(Stages 2, 4 and 5 also moved the old semantic code out of the core; that code later left master.)
 Stage 6 (C ABI 49): user documents' lines carry the host's `scope_key`; no heading rule is
 left in Rust.
 Stage 7 (no ABI change): the user-documents registry left the core for the workspace crate
@@ -221,8 +196,8 @@ which return `true` when they rebuilt; `isIndexNeedsRebuild`, `indexNeedsRebuild
 `UserSpaceIndex.OpenOrRebuild(dir, options, out rebuilt)` (`SeforimEngineException.NeedsRebuild`).
 A rebuilt index has no documents, so a stamp-based sync re-puts every file. Both packages also
 rebuild a user index whose stored `schema_spec.json` field names do not start with the fields the
-host's `IndexOptions` declares now (built before a line column such as `window_keys` was added: it
-would open, but `attach_peers` refuses it beside an index built now).
+host's `IndexOptions` declares now (built before a line column was added: it would open, but
+`attach_peers` refuses it beside an index built now).
 Stage 8 (C ABI 50): relevance parameters. The relevance order is a named scoring capability
 whose constants are host parameters: search option `relevance_params` (Rust
 `relevance::RelevanceParams`, Dart `RelevanceParams`; not in C#, which has no relevance order)
@@ -230,15 +205,13 @@ with `tier_boosts` (four values, default 1000 / 100 / 10 / 1), `fuzzy_exact` (10
 `fuzzy_exact_bm25` (1), `fuzzy_lexical` (30), `fuzzy_edit` (1), `fuzzy_phrase` (2000), each
 optional: unset = the previous ranking exactly. The per-group rank was already the host's
 (`base_books`, `book_generations`).
-Stage 9 (no ABI change): cleanup. `schema::sample_line_spec` holds no semantic columns
-(`otzaria_semantic::semantic::sample_line_spec` / `create_sample` add them for its tests), two
+Stage 9 (no ABI change): cleanup. `schema::sample_line_spec` holds no app columns, two
 unused imports gone, core doc comments keep Otzaria only where they cite a ported algorithm.
 
 Built: the scope key is the host's (C ABI 44, see "same section" below): the
 section rule and the footnote anchor are in the C# and Dart packages, the
 engine keeps the same-scope search and two generic scope lookups. Next: the
-Otzaria-specific Rust (semantic resolver and its columns, text helpers, the
-user-documents registry) moves out of the core engine. The code that moves
+Otzaria-specific Rust (text helpers, the user-documents registry) moves out of the core engine. The code that moves
 reads the core only through public `LineIndex` calls: `fields`, `field`
 (any host-declared field), `searcher`, `column_values` (a u64 fast field by
 doc key; an empty list when the key is absent or has no value),
@@ -308,9 +281,9 @@ results match what KitveiHakodesh shows today.
 <!-- SPECS:BEGIN (generated by dev/report/specs_report.py) -->
 ## Specs
 
-_Generated by `dev/report/specs_report.py` from the same data as [FTS-SPECS-AND-COMPARISONS.md](FTS-SPECS-AND-COMPARISONS.md) (full charts, per-query stages, hit-count comparison, first-page profile). Index formats: ours `tantivy22`, FtsLib `fts14`._
+_Generated by `dev/report/specs_report.py` from the same data as [FTS-SPECS-AND-COMPARISONS.md](FTS-SPECS-AND-COMPARISONS.md) (full charts, per-query stages, hit-count comparison, first-page profile). Index formats: ours `tantivy23`, FtsLib `fts14`._
 
-**Stale (full-DB rerun pending):** Since 2026-12-07 (appendix G) a capped ktiv walk keeps the fewest-change forms first: capped ktiv hit counts above predate it. The keep-marks build row is from buildprof run 46244427221 (2026-11-29, `tantivy20`, the old full build, a windows-latest runner of its own); every other result is from fullrun run 46353395212 (2026-11-30, `tantivy21` / `fts14`, disjoint full build, one GitHub windows runner per job). Since 2026-12-02 (engine cfcd9b5) an expansion cap's cut ranks a slot of several forms by the lines holding any of them (not the sum), and an index without positions streams its candidates: capped expansion hit counts and no-positions first-page times above predate it. Format `tantivy22` (2026-12-04) holds the same fields in the same order as `tantivy21`, now declared by the host and stored beside the index (`schema_spec.json`); no result above was rerun on it. Since 2026-12-07 (appendix F) wildcards have no FtsLib limit (letters, `?`, `*` budget): wildcard parity and hit counts above predate it (patterns beyond FtsLib's limits now differ on purpose).
+**Stale (full-DB rerun pending):** Since 2026-12-07 (appendix G) a capped ktiv walk keeps the fewest-change forms first: capped ktiv hit counts above predate it. The keep-marks build row is from buildprof run 46244427221 (2026-11-29, `tantivy20`, the old full build, a windows-latest runner of its own); every other result is from fullrun run 46353395212 (2026-11-30, `tantivy21` / `fts14`, disjoint full build, one GitHub windows runner per job). Since 2026-12-02 (engine cfcd9b5) an expansion cap's cut ranks a slot of several forms by the lines holding any of them (not the sum), and an index without positions streams its candidates: capped expansion hit counts and no-positions first-page times above predate it. Format `tantivy22` (2026-12-04) holds the same fields in the same order as `tantivy21`, now declared by the host and stored beside the index (`schema_spec.json`); no result above was rerun on it. Format `tantivy23` (2026-12-21) drops the five old semantic columns (`chunk_key`, `line_hash`, `text_hash`, `line_check`, `window_keys`; branch `old-semantic`); index sizes above include them. Since 2026-12-07 (appendix F) wildcards have no FtsLib limit (letters, `?`, `*` budget): wildcard parity and hit counts above predate it (patterns beyond FtsLib's limits now differ on purpose).
 
 | Feature | Status |
 |---|---|
@@ -345,30 +318,23 @@ _Generated by `dev/report/specs_report.py` from the same data as [FTS-SPECS-AND-
 | Snippets from index positions (`locate_lines`, per-batch cost rule) | done |
 | Morphology (Otzaria's MagicDictionary over lexical.db) as host lexicon: Dart `LexicalDb` (package `seforim_search_sqlite`) + expansion step (opt-in per word), dictionary forms as `lexical_forms` (lexical tier in relevance), blacklisted forms searched but not marked (`unmarked_alternatives` / `unmarked_lexical_forms`), per-word cap | done (Dart package host); unit tests + real lexical.db smoke test |
 | Negative query defaults to the positive proximity (Otzaria's negativeDistance; `proximity_base` under a custom spacing) | done |
-| Semantic search (issue #18), like Otzaria: Otzaria's downloaded vector set is the only copy (set directory: CURRENT / gen-N / `.del` / `.links`, base + delta segments, or one base `.oxv`; read-only, nothing converted or built); Otzaria's exact scan ported step for step (integer kernels i8-sym-vec / i8-sym-dim / rot192-i8i4 with the query rotated once, scalar / AVX2 / NEON bit-identical; threads half the cores, at most 8; book filter as slot ranges + extras / foreign slots; window and alias penalty 0.04; total order score, key, slot; cancellation); the host maps each book's line ordinals to its line ids, with Otzaria's text check from the raw rows (keys recomputed, rows holding a newline split, moved lines found within 16, failing records dropped and counted; one result per line); hybrid = Otzaria's hybrid session: its smart exact query's top window by BM25 (book filter; a phrase on an index without positions counted from the line texts) fused with Otzaria's semantic side (top_k = window x the profile's multiplier, a foundational-books query by share) by Otzaria's fuse_candidates under its RankingProfile (default = otzaria_search_engine's: RRF 60, threshold 0.55, foundational bonus 0.002; presets Fast / Balanced / Best, every bonus), the window doubling per page as Otzaria's; retrieval modes hybrid / semantic only / lexical only, exact or fuzzy lexical side (whole-query quotation exact), match_nikud / match_teamim, matched window per hit, Otzaria's response fields (executed mode, fallback reason and kind, stale results dropped, window capped), the lexical fallback without a vector set, raw fused windows for a host that groups (Meivin model: query embedding in the host demos) | built; unit tests (synthetic base + delta set, both codecs, kernels vs float) + local read-only runs on the real v36 rot set (10.0 M slots, ~400 ms per query, 4 threads) and the v37 QA491 i8 base (~240 ms); full-library latency on CI (vectors.yml) |
-| Vector set install / verify / compaction (issue #18): the sidecar's install in the engine (`se_vectors_install`: block CRCs, header vs manifest, a delta's tombstones / duplicates / foreign links, generations written as Otzaria writes them; `se_oxv_verify`), its compaction (`se_vectors_compact`, its segment writer ported), Dart host API, C# `InstallVectors` / `CompactVectors` / `VectorsDirInfo` (KitveiHakodesh: delta chains); release lookup and download stay in the host app (Otzaria's own downloaders) | built; unit tests (base + delta install opened by the set reader, equal to a hand-written set; corrupted block refused), Dart test (base + delta chain installed from fixtures on a worker, then compacted); compaction unit tests (merged set searches the same, same bytes twice, cancel, re-anchoring on a live key source); the real installed Otzaria segments verify against their manifests |
 
 **Index builds (full DB, 7,920,835 lines; CI runner, times not representative):**
 
 | Build | Total | Size |
 |---|---|---|
-| ours, positions | 5.67 min | 1,822.4 MB |
-| ours, no positions | 4.75 min | 872.1 MB |
-| ours, positions + keep marks | 20.20 min | 1,871.7 MB |
-| FtsLib (fts14) | 9.57 min | 817.0 MB |
-| Otzaria 5babbce | 5.89 min | 2,182.0 MB |
+| FtsLib (fts8) | 16.2 min | 746.0 MB |
+| Otzaria v5.0.0 | 8.1 min | 1,914 MB |
 
-**Parity with FtsLib** (first 20,000 hits): no positions: every set identical (diff10, large, words, rules, ketiv); positions: identical hit sets on every set, snippet windows differ (word-tightest window, issue #21).
-
-**Machine:** OS windows (GitHub Actions windows-latest runner, shared: builds and speed are this runner's, all four engines measured in the same job); CPU GitHub-hosted runner (4 vCPU class)
+**Parity with FtsLib** (identical lines, first 20,000 hits): not run in this output dir.
 
 **Search speed** (every hit read, median per query):
 
 | Set | Per engine |
 |---|---|
-| queries-large.txt (61) | ours, positions: median 0.02 min, first batch 218 ms; ours, no positions: median 0.09 min, first batch 198 ms; FtsLib: median 0.10 min, first batch 242 ms; Otzaria: median 0.09 min, first batch 54 ms |
-| queries-words.txt (14) | ours, positions: median 322 ms, first batch 191 ms; ours, no positions: median 0.02 min, first batch 194 ms; FtsLib: median 0.03 min, first batch 242 ms; Otzaria: median 666 ms, first batch 90 ms |
-| queries-rules.txt (21) | ours, positions: median 236 ms, first batch 194 ms; ours, no positions: median 0.03 min, first batch 195 ms; FtsLib: median 0.05 min, first batch 240 ms; Otzaria: median 404 ms, first batch 40 ms |
+| queries-large.txt (61) |  |
+| queries-words.txt (14) |  |
+| queries-rules.txt (21) |  |
 
 <!-- SPECS:END -->
 
@@ -396,9 +362,7 @@ _Generated by `dev/report/specs_report.py` from the same data as [FTS-SPECS-AND-
 | `engine/src/` | Hebrew layer: tokenizer, walks, wildcard, snippet locator. | tantivy |
 | `engine/src/` | The engine. **No database code**: the host feeds lines and texts. Includes the FM-index sidecar (FtsLib's `FmIndex`) for leading-`*` and the open-letter word options. Fuzzy words go through the FST walk (Levenshtein DFA) by default; `SEFORIM_FUZZY_PATH=fm` forces the sidecar for A/B runs. | the engine's Hebrew text layer |
 | `otzaria/lib/otzaria-compat/` | Otzaria's text and query helpers over the core's public API (`src/text/`). Linked by engine-ffi (feature `otzaria`, default on); the core never depends on it. |
-| `semantic/` | All semantic search, kept apart to move to its own repo later ([semantic/README.md](semantic/README.md)): `seforim-vectors/` (below), `otzaria-semantic/` (the chunk-recipe columns `chunk_key` / `line_hash` / `text_hash` / `line_check` through the writer hook, `line_hashes`, semantic search and the lazy resolver, Otzaria's hybrid session, the passage highlights; linked by engine-ffi with feature `otzaria`), `supported-models.json` (read by the daily model watch). | seforim-engine, otzaria-compat |
 | `engine/user-docs/` | User documents (issue #44, stage 7): the registry, id layout, path rules and number pool over the core's generic peers, index rules, group resolver and commit payload sections. Linked by engine-ffi and otzaria-compat. | seforim-engine |
-| `semantic/seforim-vectors/` | Semantic search over Otzaria's own vector set (issue #18): `.oxv` segments + set layout read-only, Otzaria's exact integer scan (scalar / AVX2 / NEON), the `CandidateResolver` seam (the engine's lazy resolver reads the index's `chunk_key` column), Otzaria's hybrid fusion, the chunker (line recipe + keys); `lucene.rs`: a read-only reader for a Lucene 9.9+/10 index (default LZ4 stored fields) of int8 cosine vectors (flat vectors + IndexedDISI, long stored fields with LZ4, one segment, no deletions; e.g. Pardes's `pardes.vec.lucene`) with an exact cosine scan, and Pardes's dense search over the index's HNSW graphs (`search_knn`: Lucene 10.5's graph walk, scores and ties ported step for step, exact pass for small group filters; 200/200 result lists identical to Lucene, `dev/lucene-ref/`; ~4 ms unfiltered). C ABI `se_knn_open` / `_info` / `_search` / `_prefetch` / `_close` (ABI 53), C# `VectorKnnIndex`, Dart `VectorKnnIndex`. C# also binds Otzaria's own set for KitveiHakodesh's Otzaria libraries (`SeforimIndex.OpenVectors` / `SemanticSearch` / `AddVectorRows`, `SeforimIndexWriter.BookChunkKeys`, `SeforimIndex.InstallVectors`, `CompactVectors`, `VectorsDirInfo`; no hybrid in C#). The query model is `semantic/semantic-query` (C ABI `se_query_*`, ABI 58: queries and Otzaria's passage role, batches, token counts; C# `QueryModel` queries only, Dart `QueryModel` all); ABI 59 `se_semantic_artifact_check` (Otzaria's `openSemanticArtifact` identity check; Dart `openSemanticArtifact`); ABI 60 Otzaria's `semanticNearest` (`se_semantic_nearest`), votes (`se_hybrid_set_vector`, `se_semantic_moved_query`), `lexical_count`; ABI 62 hybrid `grouping`, `order`, `metadata_bonus`, `se_hybrid_set_lexical_count`; ABI 63 hybrid meta `group_count`, `timings` (Dart only; C# binds none of them, the app uses none). | - |
 | `engine/bindings/ffi/engine-ffi/` | C ABI → `seforim_search_native.dll / .so / .dylib`. | seforim-engine |
 | `dev/release/`, `.github/workflows/` | Release targets, hash pinning, sync check, third-party notices; release + CI workflows; per-commit Windows DLL (`native-windows.yml`). | — |
 | `engine/bindings/csharp/SeforimSearch.Engine/` | .NET API package (netstandard2.0 → .NET 10 and .NET Framework 4.8). | native lib |
@@ -1121,8 +1085,8 @@ way: every query, collector and statistic sees one index with more segments.
   Otzaria's `releaseMemory`): `se_index_release_memory` (C# `ReleaseMemory()`,
   Dart `releaseMemory()`, also on `SearchWorker`; `LineIndex::release_memory`)
   drops every rebuildable cache without closing the index: the FM sidecar
-  mapping, the compiled user-regex words, the line-search flag cache, the
-  vector store mapping and the reader's segment readers (a fresh snapshot).
+  mapping, the compiled user-regex words, the line-search flag cache and
+  the reader's segment readers (a fresh snapshot).
   Each reopens lazily on the next search. Running searches and open sessions
   keep the `Arc`s they hold, so a mapping is freed only when its last holder
   ends; safe to call mid-search (C ABI 12). Cold start: `LineIndex::open` registers a warmer on its reader: after
@@ -1596,7 +1560,7 @@ way: every query, collector and statistic sees one index with more segments.
     (`GroupSpec::Fuzzy`); 0 means no fuzzy expansion and is
     Otzaria's distance-0 fuzzy word (the word itself, quotes zero-width, or its
     quote-free form's spellings: a word with a quote ORs that form's word walk,
-    `GroupSpec::Any`), the hybrid session's smart-search lexical side. A
+    `GroupSpec::Any`). A
     distance above 2 is refused (Otzaria's limit), on a negative word too.
     The low-level `GroupSpec::Fuzzy` keeps distance 0 as the word itself.
   - Query level: `max_word_distance`, `require_ordered`, `min_groups`,
@@ -2231,10 +2195,9 @@ stay available):
   its own drop-in (`FtsLib.Tantivy`).
 - **Scope: what KitveiHakodesh's UI uses, nothing more** (user's rule, 2026-11-16): the C#
   package and demo carry Core's FTS operations only (search, stream, snippet texts,
-  status, progress, reset, lines / in-book search, index build / update). Semantic search,
-  vector sets (open, map, install, verify, download) and the Meivin query model are NOT on
-  the C# side (the user index set is: user's request for KitveiHakodesh's folder indexes, issue #44); the C ABI keeps them for Dart (`NativeAbi.Expected` still
-  equals `SE_ABI_VERSION`). Nor are user regex `/.../` (incl. the line kind), the engine's
+  status, progress, reset, lines / in-book search, index build / update, and the user index
+  set: user's request for KitveiHakodesh's folder indexes, issue #44; `NativeAbi.Expected`
+  equals `SE_ABI_VERSION`). Not on the C# side: user regex `/.../` (incl. the line kind), the engine's
   relevance / generation ORDER and the all-matches snippet mode / find in an open text: no
   KitveiHakodesh caller uses them (its 'relevance' sort runs in its frontend on each hit's
   word distance, which the C# hits keep). The opt-in per-hit BM25 score (`WithScores`, user
@@ -2707,8 +2670,8 @@ Deviations (named):
   query normalisation, display classes and matcher; MIT, see THIRD-PARTY-NOTICES), not
   rebuilt on this engine's FtsLib scanner: option keys, regex strings and match offsets
   must be the old engine's byte for byte, and the two word models differ in details
-  (entities, tags, quotes at edges). `quoted_phrases` is reused from `seforim-vectors`
-  (the same code as Otzaria's sidecar).
+  (entities, tags, quotes at edges). `quoted_phrases` (in `smart_query.rs`) is the same
+  code as Otzaria's sidecar.
 - `char::is_alphanumeric` is a pinned table (`otzaria/unicode_alnum.rs`): the 7.2.0
   release binary has a newer Unicode than this toolchain (12,833 more letters / digits),
   found by probing its `splitQueryWords` on every code point; the table makes the
@@ -2801,7 +2764,7 @@ or file formats is in the engine: the host extracts the text and feeds lines.
   keeping them (Word-type files: the locator is the FastDocView paragraph
   number and the host reads the text from the file). The engine never reads
   `doc_text` itself: every check that needs a line's text (snippet locator,
-  regex / cross-line checks without positions, hybrid lexical texts) takes
+  regex / cross-line checks without positions) takes
   it from the HOST per line id, as for a library line. `line_texts` gives
   `None` for a not-stored line, and `line_sources(...).stored` says which
   lines the host must supply, so a check is never skipped for a missing text.
@@ -2818,10 +2781,8 @@ or file formats is in the engine: the host extracts the text and feeds lines.
   substring expand through each index's own FM sidecar over its own
   dictionary, and ONE cap ranks the candidates of all as the walk does (FM
   rank, zero-width length, doc count summed over all, pinned typed word);
-  hybrid BM25 scores over the union too. A user index is never re-sorted (its
-  positions are its ids). Semantic search: the vector scan reads the library's
-  set only (Otzaria embeds no user document), the hybrid session's lexical
-  side reads the union. Cross-line matching covers user documents (a line
+  A user index is never re-sorted (its
+  positions are its ids). Cross-line matching covers user documents (a line
   continues only onto the next line of its own document); its per-line bits
   switch to sparse words for a range reaching the user ids, dense for the
   library. Every index of a set needs the library's options and a schema that
@@ -2856,538 +2817,9 @@ or file formats is in the engine: the host extracts the text and feeds lines.
   `Documents()`, `LineSources(ids)`, `LineTexts(ids)`; self-test
   `user index set` in the demo.
 
-## Semantic search (issue #18)
+## Semantic search
 
-Like Otzaria (user's decision): Otzaria's downloaded vector set is the ONLY
-copy of the vectors. No conversion, no graph, nothing built on the user's
-machine; a search is an exact scan over the set. Crate `seforim-vectors`, used
-by `semantic/otzaria-semantic` (`semantic.rs`, the hybrid session in `hybrid.rs`); pure Rust. The host supplies the query
-vector (Otzaria's query model) and, when a check needs them, raw rows by line id:
-**the engine never runs a model and never reads seforim.db**.
-
-**The set** (`seforim_vectors::set`, a port of the reading half of Otzaria's
-`segment_set/{mod,files}.rs`): opened read-only from the directory the host
-points to (`open_vectors` / `se_vectors_open`; Otzaria's own
-`%APPDATA%\otzaria\vectors` works as is) or one base `.oxv`. `CURRENT` (falling
-back to `PREVIOUS`) names `gen-NNNNNN/set.json` (SHA-256 checked), which lists
-the segments oldest first: a base or compacted segment, then deltas; per
-segment a `.del` bitmap (`OXVDEL1`, CRC-32: slots a later delta tombstoned or
-shipped again) and per delta a `.links` table (`OXVLNK1`: the older slot each
-foreign record resolves to). Segments are checked against the document (size,
-slots, kind, versions) and must share one codec epoch. The search reads it only;
-the install and the compaction below write it (locked, with `recover`).
-`seforim_vectors::oxv` reads the segments (formats 2 and 3 of
-`otzaria-semantic-search` `src/semantic/oxv/`): header and small-section
-CRCs, books (slot, extra and foreign ranges), slot keys / hints / windows,
-extras (+ `EXTRAS_BY_SLOT`), foreign records, tombstones, occurrence snapshots
-(format 3: windows and aliases), and the codecs f32, i8-sym-vec, i8-sym-dim and
-rot192-i8i4.
-
-**The scan** (`seforim_vectors::scan` + `kernel`, ports of Otzaria's
-`oxv/scan.rs` and `oxv/kernel.rs` step for step): every live slot scored
-against the query in exact integer arithmetic: i8 codecs against the query
-quantized to 16-bit integers under a no-overflow bound, rot192-i8i4 against
-the query rotated ONCE (head i8 x spreads, tail 4-bit x steps, two integer
-sums); scalar, AVX2 and NEON kernels compute the same integers, so the
-ranking is bit-identical on every CPU. Threads: Otzaria's default (half the
-cores, at most 8), equal shares, the calling thread runs the first. Book
-filter = slot ranges: the admitted books' primary ranges plus the slots their
-extras and foreign records point to. The representative occurrence of each
-vector is its cheapest admitted role (window penalty and alias penalty 0.04,
-Otzaria's `config/profiles.rs`), taken off before the top k; total order
-(score, key, slot); one vector per key; cancellation checked every 1,024 slots
-in every thread. Otzaria's `scan_with` (extra named slots) is not ported (no
-caller).
-
-**Lines: the lazy resolver** (`semantic/otzaria-semantic/src/semantic_resolver.rs`, a port
-of otzaria_search_engine 7.2.0 `semantic_resolver.rs`; plan with Otzaria file:line in
-the session notes). A vector's records are (book name, line ordinal, window, anchor):
-the name is Otzaria's index `filePath` (`id:<bookId>` for a library book, parsed by the
-engine), the ordinal the 0-based Otzaria line of the book. **Opening a set maps nothing**
-(Otzaria's `open_semantic_artifact_impl`); each search resolves its own hits through the
-index's **`chunk_key` column** (Otzaria's `chunkKey`): at build and per-book update the
-host passes each book's raw rows + `line_note` rows (`otzaria_compat::set_book_chunk_keys` /
-`se_writer_book_chunk_keys`, before the book's lines) and the engine stores, per line, the
-production recipe's key (`chunker::book_column_values` = semantic_keys.rs `column_values`
-over Otzaria's line recipe, 0 = not embedded); `chunk_keys.json` records the recipe and the
-column is used only under it. `semantic_search` / `se_semantic_search` scans the top `k`
-vectors and resolves them as Otzaria's `resolve` does: every record at its hint by the
-column; a book where it is not searched once, nearest the hint first; a book's other lines
-of the text (`repeats_of`); a hit found in none of its books looked for in one pass over
-the whole column (places kept per generation); an alias by its anchor; a window past the
-first by the index's **`window_keys` column** (every window past a line's first, written with
-`chunk_key` at build: `chunker::window_column_value` = the window key's top 48 bits, the row's
-newline piece, the window), so a window hit reads no text and no row is asked of the host;
-an index without that column (built before it) recomputes the window from the line's text
-within 16 lines. A line's text (no window column, or the Otzaria-compat checks) is read from
-its WHOLE book as Otzaria's indexing read it (`chunker::book_lines` over every row + note of
-the book: a note placed by an earlier `\n` row, the first row's BOM dropped only when a
-`data:` is in the book). **Daas and Pardes vectors** (the index has no keys of their recipes) check every hit by its
-text: there a row is prepared alone (`chunker::book_lines_from`, the same text; `row_texts`), so a
-search asks first only for the line at each hint (with its 2 neighbours on each side for a
-first window), and for the lines within 16 only where the text is not at its hint; a book with
-a row of several lines, or whose first row starts with a BOM, is still read whole. These rows
-are let go when the search (a hybrid: its session) is done. Caches per generation of the index: books (4,096 / 2M lines), prepared
-book texts (4,096 books / 2M lines), the whole-column places (1,024);
-books read in parallel (rayon). Then one result per line at its best occurrence (score +
-applied penalty - the record's penalty), best first, at most `k`; records resolving to no
-line are counted (`unmapped`). **Rows through the host:** the engine never opens SQLite; a
-text check returns `need_rows` (every line id of each book it reads, batched by the prefetch)
-and the host gives the raw rows + notes (notes JSON: `row` = index in the call, `line_index` =
-the database `lineIndex`; `add_semantic_rows` / `se_vectors_add_rows`, hybrid `se_hybrid_add_rows`),
-then asks again (a hybrid session keeps its scan meanwhile). **Named deviation (D-lines,
-user's decision):** one index entry per seforim.db line (footnotes stay their own lines): a
-line holding a newline is several Otzaria lines, so its entry carries one key per piece (the
-values equal Otzaria's). An index built before the column (or by a host that sets no keys)
-resolves nothing: rebuild it.
-**Otzaria-compat option** (`otzaria_compat` of the semantic / hybrid options, Dart
-`otzariaCompat`; OFF by default, the Otzaria host turns it on so Otzaria's behaviour is
-unchanged): Otzaria 7.2.0's handling of a library that changed since the index or the vector
-set was built, ported from `semantic_resolver.rs` / `semantic_moves.rs`: a column hit is held to
-the key recomputed from its current text (`verified`, dropped lines counted as `unverified`,
-hybrid notes them in `fallback_reason`); searches are planned (filtered: the admitted books'
-arrivals, the `unreached` vectors weighed beside the scan, `SegmentSet::scan_with` = Otzaria's
-`scan_with`; unfiltered: every book's arrivals, at most 200,000; plans kept per view and filter,
-16 filters; decision a: a filter is the sorted book id list; b: a book's postings are (segment,
-deletes) from the `book_id` runs; c: user-index documents (PDFs included) are never planned);
-without the column a book's other lines of a text come by `line_hash`, pruned by the key's span
-(`KeySpan`); a window whose parent moved to another book is found by one pass
-(`moved_places`); a hit whose current text is not the text it was indexed from is marked
-`stale` (`line_check` then `line_hash`, Otzaria's `TextStatus::Stale`; counted as `stale`).
-Every book it reads comes from the host (`need_rows`). The texts read are kept until the index
-generation changes or the host calls `se_vectors_library_changed` / Dart
-`semanticLibraryChanged` (after every write to its database; decision d). User's note: these
-slow search down and solve staleness that belongs to the update logic, not the search engine.
-Open: Otzaria also marks a stale LEXICAL hit (its text status per hydrated row); with the
-option the engine marks semantic hits only.
-**Line and text hashes** (Otzaria's `lineHash` / `textHash`): the same call stores each
-Otzaria line's `line_hash` (search_engine.rs `line_dedup_hash`, `chunker::line_dedup_hash`:
-Hebrew letters + alphanumerics, 0 under 12 Hebrew letters), its `line_check` (Otzaria's
-`lineCheck`: CRC-32 of the line as the indexing path prepared it, `chunker::line_check`; what the
-Otzaria-compat stale check compares the current text with) and the book's `text_hash`
-(`libraryBookContentFingerprint` of its rows + notes) on every line; a line added without
-book rows (a user document, a host that sets no keys) hashes its own text. Identical-text
-grouping keys on it (`otzaria_compat::line_hashes` / `se_index_line_hashes`, Dart
-`lineHashes`): no text is read (user's note: this grouping should not exist; kept so the
-Otzaria host behaves as Otzaria).
-`se_oxv_info` lists one segment's books and line counts; `se_oxv_expand`
-unpacks a downloaded `.oxv.zst`. Measured locally (read-only, 4 threads,
-warm, 12 queries; first query cold ~2.5 s): Otzaria's installed v36 rot set
-(10,043,833 slots) ~400 ms per query; the QA491 v37 i8 base ~240 ms.
-
-**Hybrid** (`SemanticIndex::hybrid` over `otzaria_semantic::hybrid::hybrid_session` / `se_hybrid_open`, `se_hybrid_page`,
-`se_hybrid_window`, `se_hybrid_add_texts`, `se_hybrid_close`): Otzaria's hybrid search session
-(otzaria_search_engine 5babbce, `api/search_engine.rs`) with Otzaria's fusion
-(`otzaria-semantic-search`: `hybrid/fusion.rs`, `ranking.rs`,
-`hybrid/coordinator.rs::fuse_candidates`, `config/profiles.rs`). Results come in
-pages; to serve a page the session fuses a candidate window of both sides, the
-window growing as Otzaria's (`max(2 * (offset + limit) + 1, 2 * window)`, at most
-10,000) until it holds one result past the page or nothing more can come (both
-sides returned less than asked and the fusion fit the window); each window's new
-results are appended in fused order, earlier ones keep their place. The lexical
-side is Otzaria's (`semantic_exact_lexical_candidates`): its smart exact query
-(`build_smart_exact_query`, `cross_line = false`: no cross-line variant) over the
-whole index with the book filter, the best `window` lines by BM25
-(`TopDocs::order_by_score`, ties in doc order): each word as its spellings
-(`spelling_terms`: the word with quotes inserted, and, for a placeholder spelling
-of the divine name, the full spelling too, `smart_query::alternative`; a quoted
-word verbatim); one word = one term over its spellings (doc frequencies summed,
-term frequency 1); several words = the exact phrase (slop 0), up to 16 spelling
-combinations a union of phrases (BM25 summed), more: one phrase over every word's
-spellings. On an index without positions (user's decision) a phrase is counted
-from the line texts (the scanner's word positions): the page step returns the
-lines holding every word (`need_texts`), the host gives their stored content
-(`se_hybrid_add_texts`), and their phrase BM25 equals the positions index's. The
-semantic side is Otzaria's coordinator (`hybrid/coordinator.rs` `prepare_with`):
-the exact scan of `semantic_top_k` = `ceil(window x candidate_window_multiplier)`
-vectors (multiplier clamped 1..10, at most 10,000), every line they resolve to;
-then, with a foundational share, a second scan of `ceil(top_k x share)` over the
-foundational books (the host's base books, Otzaria's `/base` facet; skipped when
-the book filter is foundational only: named mapping of Otzaria's skip when the
-filter's facets name `/base`) whose lines the main scan lacked are
-appended; an exact query (requested alpha 1, e.g. a quoted phrase) skips the
-semantic side. The window is exhausted when the lexical side returned less than
-`window`, the main scan filled less than `top_k` and the fusion fit the window.
-Fusion is Otzaria's `fuse_candidates` with its `RankingProfile` (all fields; the
-default = otzaria_search_engine's `SemanticRankingOptions::defaults`: RRF k 60,
-semantic threshold 0.55, window multiplier 2, foundational bonus 0.002, share
-0.5; presets Fast / Balanced / Best): Weighted = alpha x `bm25 / (k + bm25)` +
-(1 - alpha) x thresholded `(cos + 1) / 2` + the agreement bonus when both found
-the line; Adaptive = the same with BM25 min-max normalized when its best score
-is over `2k`; RRF = `1 / (k + rank)` per list, a semantic line under the
-threshold left out in a hybrid search; the foundational bonus in every
-strategy; weighted only: phrase-match and rare-term bonuses (read off the line
-text the host gives, tags removed: named deviation, Otzaria reads its index's
-stored plain text, so entities or marks can make `contains` differ), the section-coverage bonus (lines sharing a
-book section) and the duplicate penalty (equal texts, FNV hash of the plain
-text where Otzaria reads its index's line hash); alpha = the override or
-Otzaria's query-type table over the canonical (placeholder name spelled out),
-normalized query; the mode that ran: no semantic side = lexical only, alpha 1.
-Order: fused score, foundational first, the semantic list's order, line id. The
-metadata ranker adds 0 (its primary-source keywords never match a library
-book's `id:<n>` path, and its era / category signals read query facets a
-book-id filter has none of).
-
-Options and response (otzaria_search_engine 7.2.0 `search_semantic` /
-`expand_semantic_session`, defaults unchanged): `retrieval` = Otzaria's
-`SemanticRetrievalMode`: `hybrid` (default), `semantic_only` (the lexical
-candidates discarded, the lexical side only counted, once a session) or
-`lexical_only` (no vector scan); the mode that ran follows the coordinator's
-`fuse` (a hybrid search whose semantic side failed or was skipped runs lexical
-only, alpha 1; semantic only, alpha 0). `lexical_mode` `exact` (default) or
-`fuzzy` with `fuzzy_max_distance` 0, 1 or 2 (Otzaria's `build_smart_fuzzy_query`;
-distance 0 is Otzaria's smart search: each word exact, quotes zero-width, or its
-quote-free form (the word option `fuzzy_distance` 0), scored as Otzaria's
-distance-0 token clause (constant 1 on the automaton's own terms plus the
-quote-free form's BM25 over its spellings) and the
-typed words' adjacency boost:
-every word of the query, quoted ones included, a fuzzy word, a placeholder
-spelling of the divine name also its full spelling, each quoted phrase also
-literal and adjacent; run once as the engine's own search in relevance order,
-whose score is Otzaria's fuzzy-mode score, ranked by score then catalog order;
-an index without positions decides a phrase, and at distance 0 the adjacency
-boost of several words (tantivy's phrase scorer run on the line's own word
-positions), from the line texts, asked with `need_texts`); a query that is one quotation covering every word runs exact
-(`whole_query_quoted`). `match_nikud` / `match_teamim` apply to every lexical
-candidate and count (exact: each word's spellings are the terms its vocalized
-walk matches, typed marks required, other marks free, only the lines carrying a
-mark; fuzzy: the engine's vocalized fuzzy words; a keep_marks index is
-required). Each hit carries `matched_window` (the semantic match's window, bit
-31 = through a neighbour's vector, for the passage highlights) and
-`section_id`. The page reports Otzaria's response fields: `lexical_total`,
-`lexical_truncated` (an expansion cap was hit), `total_count` (the last
-window's fused candidates), `counts_are_exact`, `requested_mode`,
-`executed_mode`, `semantic_available`, `fallback_reason` (the semantic side's
-failure, then the notes: stale results dropped, window capped at 10,000),
-`fallback_kind` (`not_configured` / `query_failed`),
-`candidate_window_truncated` and `stale_dropped` (semantic lines the index no
-longer holds: dropped and counted, as Otzaria's stale primaries). An empty
-query vector with a set open is a failed semantic side; no vector set open is
-Otzaria's `semantic_lexical_fallback_response`: the lexical side's ranked
-lines paged directly, fused = 1 / (rank on the page + 1), no lexical or
-semantic score, exact counts (semantic only: no result, the lexical count).
-`HybridSession::window` / `se_hybrid_window` / Dart `HybridSession.window`
-return one fused window (every result up to the window, stale lines left out
-and counted per window, `lexical_done`, `semantic_done`, `fused_count`) apart
-from the pages; a session serves either windows or pages, not both.
-
-Otzaria 7.6.1's session additions (ABI 60): option `lexical_count` (default true; false lets a
-semantic-only session skip its lexical count, meta `lexical_count_skipped`, `lexical_total` 0, also
-in the fallback, as `search_semantic_with_lexical_count`); votes: `se_hybrid_set_vector` /
-`HybridSession::set_vector` / Dart `HybridSession.setVector` give the session the query moved by
-the votes (`se_semantic_moved_query` / `fusion::moved_query` / Dart `movedQuery`: Otzaria's Rocchio,
-query + 1.0 x mean relevant - 0.3 x mean irrelevant, each at unit length); results a page served
-keep their places, the rest are ranked again at the fused window first (Otzaria's `revote`).
-Dart `SemanticArtifact.votedQuery(query, votes)` embeds the voted lines' texts as passages, as
-Otzaria's `voted_query_vector`; Dart `SemanticSessions` pages by string session id (one session per
-id, `end(id)` = `endSemanticSession`). Otzaria's `semanticNearest`: `se_semantic_nearest` /
-`SemanticIndex::semantic_nearest` (`otzaria_semantic::nearest`) / Dart
-`SeforimIndex.semanticNearestVectors` and `SemanticArtifact.semanticNearest` (text points embedded
-by the artifact's model, as a query or a passage): 1-64 points, `top_k` 1-2000 per point, `books`
-(Otzaria's facets / book paths resolved by the host; empty refused), `exclude` spans (host line
-ids), `min_score`, pool `best` (each vector once, scored for every point, best `max_candidates`
-1-5000 kept, `rescore` = every point's score) or `per_point`; `unresolved`, `truncated`; on a
-worker `SearchWorker.semanticNearest`.
-
-ABI 62 (Otzaria 7.6.1, rest of `searchSemanticWithLexicalCount`): hybrid option `grouping`
-(`same_section` / `identical_text`: groups of the whole fused list, cut to the window; a hit
-carries `merged_count` and up to 10 `merged` lines; identical text from the index `line_hash`
-column, else the line texts), `order` (`catalogue` / `generation` with `book_ranks`: the whole set
-collected, then ordered by book rank, book, line), `metadata_bonus` per book (Otzaria's metadata
-ranker; Dart `otzariaMetadataSignal`), `se_hybrid_set_lexical_count` (a later page turns the
-count on). Dart backend: `facets` through the host's `facetBooks`, `bookRanks`, `bookMetadata`;
-Otzaria's vote-embedding cache (256 per artifact).
-
-ABI 63 (Otzaria 7.6.1 `SemanticSearchResponse` counts and timings): hybrid page / window meta
-`group_count` (under `grouping` the groups of the last fused window, `total_count` then their
-lines; null without grouping; the grouped lexical fallback's groups) and `timings` (Otzaria's
-`SemanticTimings` of the page: `expansions`, `lexical_ms`, `semantic_ms`, `scan_ms`, `fuse_ms`,
-`hydrate_ms`, `page_ms`, `total_ms`; `embed_ms` / `resolve_ms` null, the host embeds; absent in the
-fallback without a vector set). Dart `HybridMeta.groupCount` / `.timings` (`HybridTimings`); the
-Otzaria backend adds its query embedding and display reading and takes `segment` (the line's
-index in its book) from the host's `SemanticResultDisplay.segment`. C# binds none.
-
-Host work, and how the host reproduces it: Otzaria's result grouping (same
-section / identical text, merged siblings, the session's admits and take) and
-the snippet painting stay in the host. Grouping counts Otzaria's window in
-groups, so a grouping host drives `window` itself: it grows the window as
-Otzaria does (`max(2 * (offset + limit) + 1, 2 * window)`), groups each window's
-hits in fused order by (book, `section_id`) or by its own hash of the line's
-plain text (the representative is the first, the rest its siblings), admits a
-group only when neither its key nor its line is held yet, and stops when
-`(lexical_done && semantic_done && groups <= window)` or the window is 10,000.
-Painting uses the index-highlight matchers (`se_matcher_open` kinds
-`index_smart` / `index_fuzzy`) on the line text, and the passage highlights
-with `matched_window`. The per-line text status (a line whose stored text is
-unavailable) needs the line text from SQLite: host knowledge. Named
-deviations: the fallback's exact search has no cross-line variant (Otzaria's
-fallback search passes `cross_line = true`); vocalized exact BM25 reads the
-text field's statistics (Otzaria's `textVocalized` field holds only the
-vocalized lines); a fuzzy query mixing a quoted phrase or a placeholder
-spelling scores by the engine's relevance shape for those slots; a fuzzy query
-of several words above distance 0 on an index without positions is refused (its
-exact tier's BM25 reads term frequencies, which that index does not keep);
-the fuzzy search runs once when the session opens (not cancellable); no
-"unverified" note (column hits are not re-checked from the text by default); no session cache, so no `session_restarted` and no
-retry of a failed session at offset 0 (the host reopens the session); the
-fallback's `more` counts lines (a grouping host recomputes it over its
-groups); no `Disabled` executed mode (meta is only reported after a window);
-no `latency_ms`, and Otzaria's `truncated` is `lexical_truncated`.
-
-**Text check (`seforim_vectors::chunker`).** A port of Otzaria's check that a
-line's text is still the one its vector was built from: `book_lines` builds
-a book's lines from its raw seforim.db rows (`lineIndex, id` order) and
-`line_note` rows exactly as Otzaria indexes them (footnote bodies put back,
-`data:` URIs removed, rows joined and split on `\n`, so a row holding a
-newline is several lines: each line keeps its row and sub-line;
-`normalize_text_for_indexing`; a line starting `<h` opens a section), the
-`Chunker` computes each line's embedded text and SHA-256 chunk key (Meivin
-round 2 recipe: short lines with neighbour context within the section,
-windows of long lines; families qa491 / qa491-windows / pardes / daas by
-`chunking_identity`, Otzaria's `keyed_chunkings`; pardes = embedding text 3, no
-passage prefix, with pardes-clean-1 on every window; daas = complete windows
-(chunking version 3), embedding text 3, daas-clean-1), and `verify` / `holds` / `locate` (within 16 lines,
-Otzaria's `RECOMPUTE_REACH`) compare a stored key at its width (16 bytes in
-format 2, 8 in format 3). On 53 books of the v37 release vs seforim.db v37:
-63,730 of 63,730 records match. Not wired to the C ABI / hosts yet.
-
-**Installing a vector set (Dart `vector_set.dart`).** Release lookup and
-download (GitHub releases, release naming, the base / delta chain choice, the
-model, ONNX Runtime and lexical.db downloads) are host APP work, not this
-library's: Otzaria keeps its own downloaders and hands each downloaded,
-expanded (`expandOxv`) segment and its manifest to the engine's install.
-
-The install is `seforim-vectors::install` (C ABI `se_vectors_install`, Dart
-`installVectorSegment`), a port of the sidecar's
-`install_package`: lock (`.lock`), manifest checks (format, segment id, the
-published SHA-256 when given), size and SHA-256 of the segment, its header
-against the manifest (`check_header`: id, identity digest, codec epoch, codec,
-format, kind and versions, counts, release tag) and every 1 MiB block CRC
-(`verify_blocks`); a delta must be of the set's identity digest and codec epoch
-and start at its library version (an older one reports `already_applied`); its
-tombstones and the keys it ships again mark older slots dead, its foreign
-records link to the live older slot holding their key (`NewGeneration::push`).
-The new generation is written as the sidecar writes it: `segments/<id>.oxv` +
-`<id>.package.json`, `gen-NNNNNN/set.json` (the sidecar's `SetDocument`
-fields), a `.del` bitmap (`OXVDEL1`, CRC-32) per segment and a `.links` table
-(`OXVLNK1`) per delta, `PREVIOUS` (the generation it was built on, when a host
-can fall back to it: `falls_back_to`), `CURRENT` (`set_sha256` of set.json),
-then the garbage of generations and segments neither pointer names. The set
-reader (`SegmentSet::open`) opens the result; the real installed Otzaria
-segments pass `se_oxv_verify` against their own `package.json`, including
-both digests. Also ported: `recover` before every install (a crash's `staging/`,
-temporary pointer files and unnamed generations go), the directory flushes
-(`sync_dir`, Unix only, as in the sidecar), a failed commit moving the segment
-back to `incoming/`, and the identity digest (`otzaria-vector-identity-v1`, the
-15 identity fields) and package digest (`otzaria-artifact-digest-v2`)
-recomputed from the manifest and checked, an identity value of the wrong JSON
-type refused (a number written as text, as the sidecar's typed identity does),
-the expected model identity (`InstallExpectation`: the query model's model.json,
-`se_vectors_install` `model_json` / Dart `expectedModelJson`, the host passes its query model's model.json:
-each model field it names must be equal, its query packages accepted by the
-release), and cancellation (a cancel token, ABI 18: checked between blocks,
-hashed 1 MiB chunks and slot ranges; a cancelled install changes nothing the set
-names and `recover` clears what it staged). The report's `needs_compaction` (ABI 20)
-is the sidecar's default `CompactionPolicy`: more than 4 segments, deltas over 20 % of
-the base's bytes, or over 5 % of the slots dead. A refusal is tagged with its kind
-(`vector install [<kind>]: ...`; Dart `vectorInstallErrorKind`), classified as
-otzaria_search_engine's `semantic_errors.rs` classifies the sidecar's: `corrupt` (block
-CRC, header vs manifest, size / SHA-256, digests, a file that is not a segment),
-`incompatible` (format version, a delta that does not apply, another identity or query
-model, a segment id taken by other bytes), `not_published`, `busy` (the set's lock),
-`no_space`, `invalid` (a bad model.json), `internal`. The Dart install
-runs on a `SearchWorker` isolate when the writer is given one
-(`VectorSetWriter(dir, worker: w)`, `SearchWorker.installVectorSegment` /
-`verifyOxv`), else on the calling isolate. `VectorSetWriter(native: false)` (Dart) keeps a
-pure-Dart install of a base for hosts without the native library.
-
-**Compaction** (`seforim_vectors::install::compact`, C ABI `se_vectors_compact`, ABI 23;
-Dart `compactVectorSet` / `SearchWorker.compactVectorSet`) is the sidecar's
-`segment_set::compact` step for step, with the segment writer it needs
-(`seforim_vectors::writer`, a port of `oxv/writer.rs` and the header / directory encoding
-of `format.rs`): the sidecar's `CompactionPolicy` (JSON, defaults: more than 4 segments,
-deltas over 20 % of the base, over 5 % dead, 1.15 x the output free, `force`); every block
-of every source verified first; the live slots by key (newest segment first); records
-book by book from `book_occurrences` (newest snapshot per key replaces older locations);
-slots assigned in book order, later books as extras, windows minimised, alias rows kept
-only with their vector; book source hashes carried; vectors copied byte for byte into a
-`compacted` segment (format and codec epoch of the set; id = the sidecar's
-`compacted_segment_id` over the header and every section's SHA-256, so the same
-compaction gives the same file); a sample of 1000 slots compared with its sources; one
-generation committed (`PREVIOUS` = the old one, garbage collected); cancellable (a
-cancelled or failed compaction leaves the set as it was). Re-anchoring on the live index
-is the sidecar's `LiveKeySource`, Otzaria's `live_library_version`: the host feeds its live
-library book by book (`se_live_keys_open(dir, library_version)` + `se_live_keys_add_book_rows`
-per book, raw rows + notes, ABI 31; Dart `VectorLiveKeys`, `compactVectorSet(live:)`): each
-line's window-0 key at the set's recipe (`HostLiveKeys`, what Otzaria's chunk-key column
-holds; our index keeps no chunk keys: bare minimum). When it holds the set's library version
-every record is re-anchored on the live line holding its text and records whose book no
-longer holds it are pruned; without it (null, another version) records are kept as they are.
-Named deviation: a source block that fails its CRC refuses the compaction (`corrupt`)
-without writing the sidecar's condemnation verdict (this crate's set has no verdicts).
-
-**Passage highlights, coverage, status (issue #18).** Otzaria's
-`semanticPassageHighlights` (otzaria_search_engine 7.2.0 `semantic_highlight.rs` +
-`passage_highlight`) with the model in the host: `otzaria_semantic::semantic_highlight`
-cuts the text into clauses (after `. : ; ? !` sof-pasuq and comma, before `(`, after `)` and
-dashes; short parts merged; a part over 20 words cut into windows of 14 every 10; a line of
-at most 12 words or one clause has none), spends the call's 48 clauses in order (6 per line,
-a line with more chosen by the words it shares with the query: its index tokens, their
-alternatives and quote-free forms, plus the host dictionary's `forms`), and after the host's
-embeddings marks the nearest clause (f64 cosine, first on a tie) widened to query words
-within 3 words of its edge, cut to 800 bytes around it, escaped as htmlescape's
-`encode_minimal`, ellipses where cut. The text marked is the hit's embedded window
-(`Chunker::display_window_text`: a short line's section context, up to the production
-recipe's 2 lines each side in its section, none when a section the walk reads is missing,
-as Otzaria's `context_window`; a long line's window past the first). C ABI
-`se_passage_plan` / `se_passage_mark` (ABI 28); Dart
-`planPassageHighlights` / `markPassageHighlights` and `semanticPassageHighlights(query,
-targets, embedder, {passageEmbedder})` (embeds the canonical query once and the chosen
-clauses with `passageEmbedder` (the family's FP32 passage model, as Otzaria's
-`embed_passages`) or else `embedder`). Named deviations: no highlight cache in the engine (the
-host may keep one), no inline-note markup (our notes are their own lines), no per-call
-cancellation (the host stops between its calls). Tests: the old engine's own unit tests,
-verbatim. `semanticVectorsInfo` = `se_vectors_dir_info` / Dart `readVectorsDirInfo`
-(segment_set::info from set.json alone: CURRENT, else PREVIOUS when CURRENT does not read
-or a scrub's `.corrupt` verdict condemns it; a version-1 artifact refused; the default
-compaction policy's flag). `semanticCoverage` = `se_vectors_coverage_open` (as otzaria_search_engine 7.6.1: the key
-of every live slot of the generation the set serves, a slot a later delta deleted covering
-nothing, and the own key of every alias row whose vector's key is live) + `_add_book` per live book (the host's lines and one section per
-line, required as Otzaria's `sectionId`: the heading count, `BookLine::section`; each line's
-key with the set's recipe; a recipe this build lacks is refused `incompatible`)
-+ `_result` / Dart `VectorCoverageCounter`
-(Otzaria's recompute path, no chunk-key column); `se_vectors_coverage_add_book_rows` / Dart
-`addBookRows` takes a book's raw rows + notes instead and rebuilds its lines in the engine
-(`chunker::book_lines`, ABI 31). A book's lines as Otzaria indexes them (rows split at
-newlines, notes put back, heading-count sections) = `se_vectors_book_lines` / Dart
-`vectorBookLines`: the host reads a short hit's context from them. The embedded window text
-Otzaria shows in place of a hit's line (`embedded_window_texts`: a short line's section
-context, a long line's matched window past its first) = `se_passage_window_texts` / Dart
-`passageWindowTexts` (null where the line itself is shown). `semanticCoveredBooks` (ABI 61)
-= the same count with each book fed under its name (Otzaria: the index `filePath`; coverage
-book JSON `name`, `se_vectors_coverage_add_named_book_rows`; Dart `addBook(filePath:)`,
-`addBookRows(rows, notes, filePath)`), read with `se_vectors_covered_books` / Dart
-`coveredBooks()` or `semanticCoveredBooks(vectorsDir, (counter) {...})`: `file_paths` (the
-covered named books, sorted, distinct; a copy of a covered text under another name is covered
-too), `set_key` (Otzaria's cache key: identity digest, then `:<sha256>/<dead slots>` per
-segment of the generation read: changes with an install, a compaction or a fallback, not with
-retiring `PREVIOUS`; the host recomputes after its library changes too), `generation`,
-`vectors_library_version`, `recovered_from_previous`; `se_vectors_dir_info` / Dart
-`VectorsDirInfo.setKey` gives the same key from set.json alone (Otzaria's app
-`coveredBooksStamp`). `retirePreviousSemanticGeneration` /
-`retirePreviousOpenedSemanticGeneration` = `se_vectors_retire_previous(dir, opened_generation,
-token)` (`seforim_vectors::install::retire`): under the set's lock, waited for up to a second
-as Otzaria's `SET_LOCK_WAIT`, `CURRENT` opened and every block verified, then `PREVIOUS` and
-the files only it named removed; report `generation`, `retired`, `retired_generation`,
-`bytes_freed`; refusals change nothing: `missing`, `corrupt` (the live generation does not
-open: the fallback is kept), `busy`, cancelled; with `opened_generation` >= 0 only when
-`CURRENT` is that generation. Dart `retirePreviousVectorGeneration(dir)` and, on an index,
-`retirePreviousSemanticGeneration(dir)` (the index, when it served the fallback, opens the
-live generation) and `retirePreviousOpenedSemanticGeneration(dir)`
-(`SemanticNotConfiguredException` when the index serves no set there). `semanticStatus` =
-Dart `SemanticStatus.of(vectorInfo, modelLoaded:)` (Otzaria's status of a session over an
-installed set, library version / segments / compaction flag from the open generation;
-`notConfigured` without one), on an index `index.semanticStatus()` (`modelLoaded` = an
-artifact of `openSemanticArtifact` is open); `disableSemantic()` closes the artifact's model
-and the set (files untouched). One artifact per index, as Otzaria's one session per engine:
-`openSemanticArtifact` again with the same inputs (vectors, model, identity, ONNX Runtime path)
-returns it, other inputs throw `SemanticSessionConflictException` (the backend's `open`:
-`sessionConflict`, the open session kept; every result list ends, as Otzaria's open; a refused
-open leaves the status `notConfigured`). `compactSemanticVectors(dir, policy:, live:, cancel:)` on
-an index = `compactVectorSet`, the index then following the set onto the compacted
-generation; a policy out of range (a ratio not a finite number from 0, a free-space factor
-under 1) is refused `invalid` naming `policy.<option>`, as Otzaria's.
-`verifySemanticVectors` (ABI 65) = `se_vectors_verify(dir, token)`
-(`seforim_vectors::install::scrub`, the sidecar's `segment_set::scrub`): every block of every
-segment of the generation the set opens checked against its CRC; report `generation`,
-`segments`, `bytes_checked`, `elapsed_ms`, `superseded`. A segment that fails is condemned by a
-verdict `segments/<id>.corrupt` (Otzaria's format: the SHA-256 of the bytes that failed and the
-reason), so every later open, dir info and install passes its generation over (the set serves
-`PREVIOUS`, or does not open), until an install (or a compaction) writes or keeps the segment's
-bytes and settles the verdict as Otzaria's `settle_verdict`; a compaction condemns a damaged
-source the same way. `superseded` (an install replaced the failing bytes meanwhile; nothing
-condemned) is Otzaria's `VectorsBusy`. Dart `verifyVectorSet(dir, cancel:)` /
-`index.verifySemanticVectors(dir)` (`SemanticVectorsVerification`; `busy` for superseded) and
-the backend's `verifyVectors`; the backend's `coveredBooksStamp` is null while the set serves
-its fallback, as Otzaria's adapter.
-
-**Query embedding (Dart package).** The Meivin model stays in the host, never in
-the engine: `package:seforim_search` exports `MeivinEmbedder` (ONNX Runtime C API
-through dart:ffi, synchronous, one per isolate; `unorm_dart` for NFKC) and its
-`MeivinTokenizer`; the demo uses it. API: `MeivinEmbedder.open(modelDir, ortLibrary,
-{threads, graphFile})` reads Otzaria's model folder (`model.json`: dims,
-`query_max_tokens` / `max_tokens`, `embedding_text_version` 1 / 2 / 3;
-`normalization_version` 1 = as supplied or 2 = Otzaria's pardes-clean-1, ported step for
-step as `meivinPardesClean`: tags to spaces, entities of at most 8 bytes decoded, whitespace
-folded, geresh / gershayim to ASCII quotes; applied to queries and passages before the role
-prefix, tested on the sidecar's own reference cases), `MeivinEmbedder.load(modelPath:, tokenizerPath:,
-ortLibrary:, dims:, maxTokens:, ...)` takes explicit paths; `embedQuery(q)`,
-`embedQueries(list)`, `embedPassages(list)` (each text its own `[1, len]` run, never
-batched, as Otzaria), `embedTokens(ids)`, `dispose()`. A query empty after trimming
-throws (Otzaria's `query_input`). The L2 normalization is Otzaria's `l2_normalize`
-in f32 step for step (`meivinL2Normalize`). Otzaria's recipe: `"[QUERY] " + query.trim()`
-(Rust `str::trim`: U+FEFF is kept), the model's
-`tokenizer.json` (a Unigram tokenizer in each demo: added tokens, normalizer
-rules from the JSON, Metaspace, `[CLS] .. [SEP]`, right truncation to
-`query_max_tokens`), `input_ids` + `attention_mask` int64 (`token_type_ids`
-zeros only when declared), first output, L2-normalized. The tokenizer gives
-Otzaria's golden token ids on all 41 golden cases. Tests (`engine/bindings/dart/seforim_search/test/meivin_*`): the tokenizer on a tiny
-fixture + the golden ids, the f32 normalization, the recipes; with the installed model
-and onnxruntime (`OTZARIA_ONNX_RUNTIME`) every golden query's ids and a vector close to
-the fp32 reference (the installed graph is int8); every golden vector within 1e-5 only with
-`OTZARIA_TEST_ONNX_MODEL` = the reference fp32 graph (else skipped). Demo command (Dart): `semantic-search <index> --vectors <set dir or
-.oxv> --db <seforim.db> --model <dir> (--line N | --lines a,b | --query text)
-[--k] [--books] [--threads] [--hybrid] [--repeat]`: maps the set's `id:N` books
-through seforim.db with the text check (rows + `line_note`; `--no-verify` =
-the unchecked mapping, `--chunking-identity N`, default the model's
-`model.json`), then prints open time, mapping + verify time and the
-verified / moved / unverified counts, per query the embed and search latency and the top hits, the
-mean / p95 search latency and the peak working set.
-`semantic-verify <scratch index> --vectors <set> [--chunking-identity N] [--report N]` runs
-the text check alone and lists the books with the most unverified records. The
-host reads note bodies with the DB's codec (zstd frames, like line content):
-read as raw bytes they failed the check of about 10% of the full library's
-records (every book with footnotes). Rows go as stored (`bookRawRows`: a
-TEXT row's own bytes, a leading BOM kept as Otzaria reads it); on the full
-library 28 (i8) and 58 (rot) records stayed unverified before that last fix.
-
-**Full-library latency on CI.** `.github/workflows/vectors.yml` (manual)
-downloads a vector release per codec (the QA491 i8 release and a rot release),
-expands it, opens it as a single base `.oxv` with the Dart demo (`--native` the
-workspace build, `--ort` onnxruntime.dll 1.28.0 from its NuGet package), maps the full
-seforim.db with the text check (totals printed) and runs `semantic-search --lines a,b,..`
-(each line's text as a query, Otzaria's thread default): own-line rank, mean / p95
-latency, memory; then a hybrid sample. The per-book report of the old C# `semantic-verify`
-is not run (the Dart demo prints the totals only).
-
-**Hosts.** Dart: `SemanticIndex`
-extension (`openVectors`, `closeVectors`, `addSemanticRows`,
-`vectorInfo`, `semanticSearch`, `hybridSession` -> `HybridSession.page` / `window`,
-`addTexts`); the vector calls also on `SearchWorker`.
-
-**Hybrid search and the query model on the worker (Dart).** `SearchWorker` serves the
-hybrid session and the embedders on its isolate, where the index and the vector set
-live (the synchronous `HybridSession` / `MeivinEmbedder` stay for single-isolate
-hosts). `hybridSession(query, {vector, options, texts})` -> `AsyncHybridSession`
-(`page(offset, limit, {texts, cancel})`, `window(n, {texts, cancel})`, `addTexts`,
-`close`); with no `vector` the worker embeds the query with its loaded embedder (none
-loaded, a query with no text, or `lexicalOnly` = the lexical side alone). Texts on an
-index without positions: the worker answers a step that needs texts with the line ids;
-the calling isolate asks its `HybridTexts` provider (the call's, else the session's),
-sends them back and repeats the step, so the texts come from the host's own database and
-the worker never waits on the host. Cancellation: the existing `SearchCancelToken`
-(flag set from the calling isolate). Embedders: `loadEmbedder(modelDir, ortLibrary,
-{threads, graphFile, passageModelDir, passageGraphFile})` (the passage model optional),
-`unloadEmbedder`, `hasEmbedder`, `embedQuery`, `embedQueries`, `embedPassages` (the
-passage model when loaded), `semanticPassageHighlights` (plan, embed and mark on the
-worker). `SeforimLibrary` in its ready-made style: `openVectors`, `loadEmbedder`,
-`embedQuery`, `hybridSearch(query, {options})` (one call: the worker's embedder and
-vector set, texts read from the data source and the user index) and
-`passageHighlights`. Tests: `engine/bindings/dart/seforim_search/test/async_hybrid_test.dart`.
-
-**Native build.** Pure Rust (the usearch C++ library, its HNSW sidecar, the
-f16 store, the `.oxv` import and the Windows static C runtime it needed are
-gone); AVX2 is chosen at run time, NEON is the aarch64 baseline.
+The old semantic code lives on branch `old-semantic`. On master only SeforimSemanticSearch remains (opt-in, see AGENTS.md).
 
 ## Parity with FtsLib (measured)
 
@@ -3564,9 +2996,6 @@ every differing query.
   raw text.
 
 ## Open
-- Semantic search (issue #18): the full-library latency and text check run on
-  CI (`vectors.yml`); the embedder's vectors are checked only by retrieval
-  (Otzaria's golden vectors are for another graph).
 - Quoted phrases: a whole-query phrase may cross a line in our engine but
   not in FtsLib (no cross-line there), and the C# demo locates the
   line alone, so it keeps FtsLib's per-line hits. The negative query reads
@@ -3574,10 +3003,10 @@ every differing query.
 - Otzaria gaps found by the Dart demo (see `engine/bindings/dart/README.md`):
   - ראשי תיבות and תרגום ארמי are done host-side in the Dart demo
     (Otzaria's dictionary assets → phrase / word alternatives).
-  - Grouping (sameSection cards, identicalText merging) is done host-side
-    in the Dart demo, with sections read from SQLite (`line_toc`) by the
-    hits' line ids; identicalText keys on the index's `line_hash` (no text
-    read). The sameSection scope and its exclusion are the
+  - Grouping (sameSection cards) is done host-side in the Dart demo, with
+    sections read from SQLite (`line_toc`) by the hits' line ids
+    (identicalText merging keyed on the old semantic code's `line_hash`
+    and left with it). The sameSection scope and its exclusion are the
     engine's (Otzaria's heading sections: keys from the host rule, stored in the index).
   - Category (facet) counts, Otzaria's search navigation tree, a one-snapshot
     result page (counts + category counts + one page grouped by book then

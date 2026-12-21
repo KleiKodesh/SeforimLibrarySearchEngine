@@ -144,13 +144,9 @@ Only in chosen books; word distance; in order; Otzaria proximity; cross-line; sa
 
 ### Semantic
 
-Search by meaning with Otzaria's vector set (Dart / C ABI); can mix with normal search. The app turns the
-query into a vector.
-
-A Lucene int8 vector index (Pardes's `pardes.vec.lucene`) is searched as Lucene 10.5 searches it
-(`se_knn_*`, C# `VectorKnnIndex`, ABI 53): HNSW k-NN per field, book filter (exact pass for small
-filters), results identical to Lucene's; the host names the fields, embeds the query and does any
-fusion with normal search. Open: the Dart binding of `se_knn_*`.
+SeforimSemanticSearch (submodule `engine/SeforimSemanticSearch`) through the opt-in library
+`engine/bindings/ffi/semantic-ffi` (`se_sss_*`, C# `Semantic/`, Dart `seforim_semantic_search.dart`); not in
+releases (its license).
 
 ## API
 

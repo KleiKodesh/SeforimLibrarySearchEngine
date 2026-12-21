@@ -49,8 +49,6 @@ pub const MIN_BUDGET_PER_THREAD: usize = 15_000_000;
 /// buffer only made larger segments to merge and a higher peak (memexp run
 /// 46315698852: 256 MB vs 512 MB, same build time, lower peak RSS).
 pub const MAX_BUDGET_PER_THREAD: usize = 256_000_000;
-/// The cap before the disjoint build (`crate::index_build_experiments::legacy_build`, A/B only).
-const LEGACY_MAX_BUDGET_PER_THREAD: usize = 512_000_000;
 /// The moderate budget per thread while the user is active (issue #19
 /// follow-up): measured with `dev/micro-benchmarks/index_writer_resources.rs`, see
 /// [`active_budget_per_thread`].
@@ -103,12 +101,12 @@ pub fn auto_threads() -> usize {
 }
 
 /// The idle budget per thread: a quarter of the free RAM shared by the
-/// threads, within [15 MB, 256 MB] (512 MB in the legacy A/B).
+/// threads, within [15 MB, 256 MB].
 pub fn idle_budget_per_thread(threads: usize) -> usize {
     match available_memory() {
         Some(free) => ((free / 4) as usize / threads.max(1)).clamp(
             MIN_BUDGET_PER_THREAD,
-            if crate::index_build_experiments::legacy_build() { LEGACY_MAX_BUDGET_PER_THREAD } else { MAX_BUDGET_PER_THREAD },
+            MAX_BUDGET_PER_THREAD,
         ),
         None => UNKNOWN_RAM_BUDGET_PER_THREAD,
     }

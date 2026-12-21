@@ -555,11 +555,7 @@ namespace SeforimSearch.Demo.Host
             // priority, memory budget following the machine's load
             using var writer = heapBytes > 0 ? Engine().OpenWriter(heapBytes) : Engine().OpenWriter();
             // The feeding and reading threads stay at normal priority: the OS background mode
-            // starved the build on Windows (buildprof run 46244427221). Build A/B only:
-            // SEFORIM_EXP_LEGACY_BUILD=1 brings back the background mode.
-            string? lv = Environment.GetEnvironmentVariable("SEFORIM_EXP_LEGACY_BUILD");
-            bool legacy = !string.IsNullOrEmpty(lv) && lv != "0";
-            using var background = legacy ? BackgroundPriority.Enter() : null;
+            // starved the build on Windows (buildprof run 46244427221).
 
             // Resume re-reads the feed from LinesDone-1: its first line must be the last
             // committed one, or the corpus changed under the index.
@@ -574,7 +570,6 @@ namespace SeforimSearch.Demo.Host
             {
                 try
                 {
-                    using var readerBackground = legacy ? BackgroundPriority.Enter() : null;
                     using var corpus = _openCorpus();
                     foreach (var d in corpus.ReadDocumentsWithBookInResultOrder(skip, stop.Token))
                         if (!queue.Add(d, 2L * (d.Text?.Length ?? 0) + 64)) break;

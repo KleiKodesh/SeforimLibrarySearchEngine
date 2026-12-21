@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 # One build A/B variant (buildexp / memexp / memprof workflows, TESTING ONLY): full-DB positions
-# build with the engine defaults or the legacy switch, then a short search timing on the index it made.
+# build with the engine defaults or another commit interval, then a short search timing on the index it made.
 # usage: buildexp_variant.sh <variant> <demo exe> <seforim.db> <index dir> <log dir>
-# variant: base (the engine's defaults: the disjoint full build) | legacy (the full build before
-#   2026-11-30: SEFORIM_EXP_LEGACY_BUILD=1 = threads per core in the OS background mode, tantivy's
-#   merge policy, 512 MB budget cap, no mapping trim / heap release, 64 MB SQLite cache with mmap;
-#   plus --lines-per-commit 20000) | lpcN (--lines-per-commit N, 0 = one commit at the end)
-#   | parts joined with + (e.g. legacy+lpc1000000)
+# variant: base (the engine's defaults: the disjoint full build) | lpcN (--lines-per-commit N,
+#   0 = one commit at the end) | parts joined with + (e.g. base+lpc1000000)
 # Writes <log dir>/build-<variant>.log and <log dir>/search-<variant>/ (search_report.py);
 # prints the build log live and the search report (non-ASCII replaced) at the end.
 # Optional env (memprof workflow): BUILD_WRAP = a command prefix for the build (e.g. the memory
@@ -16,7 +13,6 @@ v=$1 demo=$2 db=$3 ix=$4 logs=$5
 here=$(cd "$(dirname "$0")" && pwd)
 expand() {
   case $1 in
-    legacy) echo "legacyenv lpc20000" ;;
     *) echo "$1" ;;
   esac
 }
@@ -26,7 +22,6 @@ envs=() benvs=() args=()
 for p in $parts; do
   case $p in
     base) ;;
-    legacyenv) envs+=(SEFORIM_EXP_LEGACY_BUILD=1) ;;
     lpc*) n=${p#lpc}; args+=(--lines-per-commit "$n") ;;
     *) echo "unknown variant part $p"; exit 2 ;;
   esac

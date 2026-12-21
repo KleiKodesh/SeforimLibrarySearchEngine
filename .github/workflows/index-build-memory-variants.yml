@@ -3,8 +3,8 @@
 # same runner, both under dev/bench/memsample.py, then the buildexp search timing and hit dump
 # (hit-set parity vs the baseline: the index must not change). The summary prints per variant:
 # build / merge time, peak anon (Linux) or private WS (Windows), peak file-backed / shared WS,
-# their sum, and the deltas against the job's own baseline. Variants: dev/bench/buildexp_variant.sh
-# (legacy = the full build before the disjoint default). Everything is printed into the job logs.
+# their sum, and the deltas against the job's own baseline. Variants: dev/bench/buildexp_variant.sh.
+# Everything is printed into the job logs.
 name: index-build-memory-variants
 
 on:
@@ -18,10 +18,10 @@ on:
         default: base
       windows_variants:
         description: windows variants (one parallel job each; empty = none)
-        default: legacy
+        default: lpc20000
       linux_variants:
         description: linux variants (one parallel job each; empty = none)
-        default: legacy
+        default: lpc20000
 
 env:
   PYTHONUTF8: "1"

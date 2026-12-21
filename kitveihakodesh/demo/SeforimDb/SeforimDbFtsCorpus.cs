@@ -278,10 +278,7 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
             // window only add resident memory (each page is read once). A 2 MB cache and no
             // mmap for the scan's duration cut the index build's peak with no time cost
             // (memexp run 46315698852); the connection's own settings come back after it.
-            // Build A/B only: SEFORIM_EXP_LEGACY_BUILD=1 keeps them.
-            string? lv = Environment.GetEnvironmentVariable("SEFORIM_EXP_LEGACY_BUILD");
-            bool lean = string.IsNullOrEmpty(lv) || lv == "0";
-            if (lean) Pragma("PRAGMA cache_size=-2048;PRAGMA mmap_size=0;");
+            Pragma("PRAGMA cache_size=-2048;PRAGMA mmap_size=0;");
             try
             {
                 using var command = _connection.CreateCommand();
@@ -326,7 +323,7 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
             }
             finally
             {
-                if (lean) Pragma(ScanCacheRestore + SqliteConnectionFactory.CorpusMmapPragma);
+                Pragma(ScanCacheRestore + SqliteConnectionFactory.CorpusMmapPragma);
             }
         }
 

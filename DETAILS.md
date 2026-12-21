@@ -394,11 +394,8 @@ segments before and after the final merge, and the merge time. `.github/workflow
 runs these builds on GitHub Actions (Windows timings + CPU sampling, Linux `perf` top functions).
 `.github/workflows/index-build-speed-variants.yml` and `.github/workflows/index-build-memory-variants.yml` (TEST ONLY) time the full build
 (`base` = the defaults) against other variants on the same runner (`dev/bench/buildexp_variant.sh`):
-`legacy` is the full build before the disjoint default (`SEFORIM_EXP_LEGACY_BUILD=1`,
-`engine/src/index_build_experiments.rs`: threads per core in the OS background mode, tantivy's merge
-policy, 512 MB budget cap, no mapping trim / heap release, the C# demo's feeding threads in the
-background mode and its 64 MB SQLite cache with mmap; plus `--lines-per-commit 20000`), `lpcN` a
-commit every N lines. Each variant's hits on the buildexp + diff10 queries are hashed and compared
+`lpcN` a commit every N lines (the pre-2026-11-30 full build, once the `legacy` variant, is gone:
+the disjoint build replaced it). Each variant's hits on the buildexp + diff10 queries are hashed and compared
 with base's; memexp also samples the build under `dev/bench/memsample.py` (Linux anon /
 file-backed RSS, Windows private / shared working set) and the demo prints the peak private bytes.
 

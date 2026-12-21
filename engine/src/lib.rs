@@ -70,7 +70,6 @@ pub mod util_base64;
 pub mod index_build_memory;
 pub mod inline_suggest;
 pub mod index_documents;
-pub mod index_build_experiments;
 pub mod search_wildcard_leading;
 pub mod index_term_substring;
 pub mod index_term_substring_file;

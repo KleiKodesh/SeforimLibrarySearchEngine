@@ -573,10 +573,8 @@ impl LineIndex {
         let _build = self.fm_repair.build_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.fm.clear();
         // the build's merge buffers are freed: hand them back to the OS before
-        // the sidecar's own peak (crate::index_build_memory; legacy A/B: not done)
-        if !crate::index_build_experiments::legacy_build() {
-            crate::index_build_memory::release_heap();
-        }
+        // the sidecar's own peak (crate::index_build_memory)
+        crate::index_build_memory::release_heap();
         let built = crate::index_term_substring_file::build(&self.reader.searcher(), self.fields.text, &self.dir);
         // a search during the build may have cached the file being replaced
         self.fm.clear();
@@ -994,7 +992,7 @@ impl WriterParts {
         // an index whose rules refuse the full build takes edits, not one
         // catalog-ordered feed: its auto writer keeps the earlier behaviour
         // (threads per core, background mode, tantivy's merge policy)
-        let legacy = crate::index_build_experiments::legacy_build() || !self.rules.full_build;
+        let legacy = !self.rules.full_build;
         // ONE indexing thread: the host feeds lines in catalog (position)
         // order, so each segment holds a contiguous run of positions and the
         // segments are disjoint, like FtsLib's FTS5 segments. Several threads

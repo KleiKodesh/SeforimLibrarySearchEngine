@@ -454,6 +454,24 @@ linux-arm64, osx-x64, osx-arm64, packed from `native-artifacts/<rid>/` (filled
 by the release workflow). A dev build still copies `target/release`'s library
 next to the app (.NET Framework 4.8).
 
+**Windows runtime.** The Windows library needs nothing beyond Windows but the Visual C++
+2015-2022 redistributable (x64 / arm64). Before semantic search was compiled in it imported
+only `VCRUNTIME140.dll` from it (Rust's C runtime, `/MD`); now also `VCRUNTIME140_1.dll`,
+`MSVCP140.dll` and `VCOMP140.DLL` (the per-commit DLL's import table, printed by its
+workflow): SeforimSemanticSearch's static FAISS (C++) and OpenBLAS are built `/MD`, FAISS
+with `/openmp`.
+They cannot be linked statically here: MSVC has no static OpenMP runtime, and a static C++
+runtime would need FAISS rebuilt `/MT` (in SeforimSemanticSearch) with a `+crt-static`
+engine. Without them Windows refuses to load the library (.NET: `DllNotFoundException`
+for `seforim_search_native` "or one of its dependencies"). A host either has the
+redistributable installed (the 2019 or newer one: `vcruntime140_1.dll` is not in 2015 /
+2017's, so checking for `vcruntime140.dll` alone is not enough) or puts its DLLs beside
+the app; then `vcomp140.dll` (the redistributable's `Microsoft.VC143.OpenMP`
+folder) must be among them, beside `msvcp140.dll`, `vcruntime140.dll` and
+`vcruntime140_1.dll` (`Microsoft.VC143.CRT`). The release and per-commit workflows check
+every Windows build's imports (`dev/release/windows_imports.py`): a DLL outside Windows
+and the redistributable fails the build by name.
+
 **Always in sync** (`dev/release/check_sync.py`, CI on every push / PR,
 `.github/workflows/push-checks.yml`): one version in engine/src `Cargo.toml`, the Dart
 pubspec and the csproj; one ABI version in the three copies; the pinned hashes

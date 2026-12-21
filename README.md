@@ -298,4 +298,5 @@ Third-party notices: `THIRD-PARTY-NOTICES.md`.
 GPL-3.0, the same license as Otzaria ([LICENSE](LICENSE)). **No warranty and no responsibility:** the
 authors take no responsibility for any use of this software or its results; use it at your own risk.
 The copyright holder, pcinfogmach, reserves the full right to use this code in KitveiHakodesh and in any
-other application of his under any terms. Details: [NOTICE](NOTICE). `tantivy/` keeps its own MIT license.
+other application of his under any terms. Details: [NOTICE](NOTICE). Contributing (including the grant every contributor makes):
+[CONTRIBUTING.md](CONTRIBUTING.md). `tantivy/` keeps its own MIT license.

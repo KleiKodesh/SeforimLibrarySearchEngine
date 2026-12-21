@@ -267,4 +267,40 @@ void main() {
     stampFile.writeAsStringSync(jsonEncode(stamp));
     expect(SeforimIndexBuilder.status(dir).state, IndexState.outdated);
   });
+
+  test('IndexBuildRecord reads the build record', () {
+    final dir = freshDir();
+    final db = _Faulty(SeforimDb.open(dbPath), failLines: {2});
+    try {
+      buildIndexFromDb(db, dir);
+    } finally {
+      db.close();
+    }
+    var idx = SeforimIndex.open(dir);
+    var r = IndexBuildRecord.of(idx)!;
+    expect(r.building, isFalse);
+    expect(r.format, indexSchemaVersion.toString());
+    expect(r.lines, 12, reason: 'positions reserved for the skipped book');
+    expect(r.pendingBooks, [2]);
+    expect(r.skippedBooks.keys, [2]);
+    expect(r.indexedBooks, isNull, reason: 'no per-book record before an update');
+    expect(r.isBookIndexed(1), isNull);
+    final src = SeforimDb.open(dbPath);
+    try {
+      updateChangedBooks(idx, src);
+    } finally {
+      src.close();
+    }
+    idx.close();
+    idx = SeforimIndex.open(dir);
+    r = IndexBuildRecord.of(idx)!;
+    idx.close();
+    expect(r.indexedBooks, {1, 2, 3});
+    expect(r.isBookIndexed(2), isTrue);
+    expect(r.isBookIndexed(9), isFalse);
+    expect(r.bookTextHashes, {1: 100, 2: 200, 3: 300});
+    expect(r.pendingBooks, isEmpty);
+    expect(IndexBuildRecord.parse('{"building":true,"books":2,"format":"x"}')!.booksCommitted, 2);
+    expect(IndexBuildRecord.parse('not json'), isNull);
+  });
 }

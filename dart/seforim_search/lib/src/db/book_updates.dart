@@ -63,6 +63,91 @@ class _Payload {
   String toString() => jsonEncode(json);
 }
 
+/// A typed, read-only view of the build record the index builder
+/// ([buildIndexFromDb]) and the per-book update ([updateChangedBooks]) commit
+/// as the index payload: what was written, from which DB, and what is left.
+///
+/// Read it with [IndexBuildRecord.of] (an open index) or
+/// [IndexBuildRecord.parse] (a payload string, e.g. [IndexInfo.payload]).
+class IndexBuildRecord {
+  IndexBuildRecord._(this._json);
+  final Map<String, dynamic> _json;
+
+  /// The record of [index]'s last commit, or null (no payload, or not one
+  /// written by this package's builder).
+  static IndexBuildRecord? of(SeforimIndex index) => parse(index.info().payload);
+
+  /// Parses a commit payload; null when it is empty or not a JSON object.
+  static IndexBuildRecord? parse(String? payload) {
+    if (payload == null || payload.isEmpty) return null;
+    try {
+      final j = jsonDecode(payload);
+      return j is Map<String, dynamic> ? IndexBuildRecord._(j) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// True while a full build has committed some books but not its final
+  /// record ([IndexState.building]).
+  bool get building => _json['building'] == true;
+
+  /// The builder's index format stamp (`indexSchemaVersion` at build time), or
+  /// null for a record without one.
+  String? get format => _json['format']?.toString();
+
+  /// The DB fingerprint the index was built / last updated from.
+  String? get dbFingerprint => _json['db'] as String?;
+
+  /// Catalog positions used by the build (skipped books' lines reserved).
+  int? get lines => (_json['lines'] as num?)?.toInt();
+
+  /// During a [building] record: the number of books committed so far, in
+  /// catalog order (skipped ones included). Null otherwise.
+  int? get booksCommitted => building ? (_json['books'] as num?)?.toInt() : null;
+
+  Map<int, List<int>>? get _books {
+    final b = _json['books'];
+    if (b is! Map) return null;
+    return {
+      for (final e in b.entries)
+        if (int.tryParse('${e.key}') != null && e.value is List)
+          int.parse('${e.key}'): [for (final x in e.value as List) (x as num).toInt()]
+    };
+  }
+
+  /// The per-book record: book id -> `book.contentHash` it was written with.
+  /// Null until the first [updateChangedBooks] recorded it (a fresh build has
+  /// no per-book record).
+  Map<int, int>? get bookTextHashes => _books?.map((k, v) => MapEntry(k, v.isEmpty ? 0 : v[0]));
+
+  /// The written books (the per-book record's ids, minus [pendingBooks]); null
+  /// when there is no per-book record.
+  Set<int>? get indexedBooks {
+    final b = _books;
+    if (b == null) return null;
+    final p = pendingBooks.toSet();
+    return {for (final id in b.keys) if (!p.contains(id)) id};
+  }
+
+  /// Whether [bookId] is written: in the per-book record and not pending.
+  /// Null when there is no per-book record (the answer is not known).
+  bool? isBookIndexed(int bookId) => indexedBooks?.contains(bookId);
+
+  /// Books recorded to be (re)written by the next [updateChangedBooks]: the
+  /// ones a build skipped and an interrupted update's remainder.
+  List<int> get pendingBooks => [for (final x in (_json['pending'] as List?) ?? const []) if (x is num) x.toInt()];
+
+  /// Books the build could not read: book id -> error text.
+  Map<int, String> get skippedBooks => {
+        for (final s in (_json['skipped'] as List?) ?? const [])
+          if (s is Map && s['book'] is num) (s['book'] as num).toInt(): '${s['error']}'
+      };
+
+  /// The raw record (a copy).
+  Map<String, dynamic> toJson() => Map<String, dynamic>.from(_json);
+}
+
 /// A stamp of the catalog book order the positions follow (FNV-1a, 32 bit).
 String _orderStamp(List<int> order) {
   var h = 0x811c9dc5;

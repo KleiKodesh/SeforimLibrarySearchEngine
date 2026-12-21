@@ -1,6 +1,6 @@
 //! The engine's tests over its public API: the folders and files mirror the engine's modules
 //! (units/search/_regex.rs tests `search::_regex`, units/search/_regex/line.rs `search::_regex::line`);
-//! a test that is no module's own sits under the module it checks (search/run.rs: the search
+//! a test that is no module's own sits under the module it checks (search/runner.rs: the search
 //! scenarios; index/fm_index/equals_walk.rs: FM sidecar == walk; ...).
 
 mod base64;
@@ -24,7 +24,7 @@ mod search {
     mod _grammar;
     mod options;
     mod _regex;
-    mod run;
+    mod runner;
     mod _wildcard;
     mod word_matching {
         mod divine_name_placeholders;

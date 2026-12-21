@@ -16,7 +16,7 @@ use crate::{QueryTerm, WordKind, DEFAULT_CONTEXT_WORDS};
 use serde::{Deserialize, Serialize};
 
 use crate::search::order::ResultsOrder;
-use crate::search::run::{ExcludeSpec, GroupSpec, KtivRulesSpec, ProximitySpec, SearchRequest, TypoModeSpec, WalkOptionsSpec};
+use crate::search::runner::{ExcludeSpec, GroupSpec, KtivRulesSpec, ProximitySpec, SearchRequest, TypoModeSpec, WalkOptionsSpec};
 use crate::{Error, Result};
 
 /// Otzaria's `LEXICAL_FUZZY_PHRASE_SLOP`: the words a quoted phrase of its
@@ -159,7 +159,7 @@ pub struct SearchOptions {
     /// Catalog positions the caller already holds (see
     /// `SearchRequest::skip_positions`). None = none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub skip_positions: Option<crate::search::run::PositionSet>,
+    pub skip_positions: Option<crate::search::runner::PositionSet>,
     /// Decline instead of truncating (see `SearchRequest::decline_over_cap`).
     pub decline_over_cap: bool,
     /// FtsLib's substring query (`FindSubstringCandidates`, issue G-K1):

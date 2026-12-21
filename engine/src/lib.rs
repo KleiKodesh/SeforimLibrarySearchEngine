@@ -31,7 +31,7 @@ pub mod search {
     pub mod _wildcard;
     pub mod options;
     pub mod order;
-    pub mod run;
+    pub mod runner;
     pub mod snippets;
     pub mod word_matching;
 }
@@ -56,7 +56,7 @@ pub use search::_fuzzy::HebrewFuzzyQuery;
 pub use search::_grammar::HebrewGrammarQuery;
 pub use search::options::{ExcludeOptions, FtsLibGrammar, PhraseOptions, ProximityBase, SearchOptions, WordForm, WordMatchSpec, WordOptions, WordSpec};
 pub use search::_regex::{HebrewRegexQuery, UserRegex, UserRegexError};
-pub use search::run::{
+pub use search::runner::{
     CancelToken, ExcludeSpec, SearchPaths, GroupSpec, HitCounts, PlacedHit, ProximitySpec, SearchInfo,
     SearchRequest, SearchResult, Snippet, SnippetSession, HitLines, KtivRulesSpec, TypoModeSpec, WalkOptionsSpec, WordWindow,
     SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_TRAILING_ELLIPSIS,

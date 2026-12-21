@@ -41,7 +41,7 @@ use std::thread::JoinHandle;
 use serde::{Deserialize, Serialize};
 
 use crate::index::lines::WriterParts;
-use crate::search::run::CancelToken;
+use crate::search::runner::CancelToken;
 use crate::{Error, LineIndex, Result};
 
 const PENDING_FILE: &str = "background_merge.json";

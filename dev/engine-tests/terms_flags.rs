@@ -4,7 +4,7 @@
 //! Queries hold Hebrew: they are read from the parity files or written as
 //! `\u` escapes, never printed.
 
-use seforim_engine::search::run::{GroupSpec, ProximitySpec};
+use seforim_engine::search::runner::{GroupSpec, ProximitySpec};
 use seforim_engine::{SearchOptions, WordSpec};
 
 const A: &str = "\u{05D0}\u{05D1}\u{05D2}";

@@ -338,7 +338,7 @@ pub struct LineIndex {
     /// The sidecar's automatic background rebuild (see `file::Repair`).
     pub(crate) fm_repair: std::sync::Arc<crate::index::fm_index::file::Repair>,
     /// The internal paths searches take ([`LineIndex::set_search_paths`]).
-    pub(crate) paths: std::sync::RwLock<crate::search::run::SearchPaths>,
+    pub(crate) paths: std::sync::RwLock<crate::search::runner::SearchPaths>,
     /// The background full merge after an update (issue #29, see
     /// [`crate::index::merge_updates`]).
     pub(crate) bg: std::sync::Arc<crate::index::merge_updates::Scheduler>,
@@ -354,7 +354,7 @@ pub struct LineIndex {
     /// Each book's first and last doc in the catalog-ordered segment, built
     /// on the first book-filtered scan and kept for that segment (see
     /// `LineIndex::scope_doc_ranges`).
-    pub(crate) book_docs: std::sync::Mutex<Option<(tantivy::index::SegmentId, crate::search::run::BookDocs)>>,
+    pub(crate) book_docs: std::sync::Mutex<Option<(tantivy::index::SegmentId, crate::search::runner::BookDocs)>>,
     /// The reader's page warmer (it holds only a weak reference): see [`page_warmer`].
     _page_warmer: Option<std::sync::Arc<dyn tantivy::Warmer>>,
 }
@@ -748,13 +748,13 @@ impl LineIndex {
     /// Which of the engine's equivalent internal paths this index's searches
     /// take (see [`SearchPaths`](crate::SearchPaths)): the production choice
     /// unless [`Self::set_search_paths`] changed it.
-    pub fn search_paths(&self) -> crate::search::run::SearchPaths {
+    pub fn search_paths(&self) -> crate::search::runner::SearchPaths {
         *self.paths.read().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Sets the internal paths later searches on this index take, for A/B
     /// speed runs and checks that two paths agree; the hits do not change.
-    pub fn set_search_paths(&self, paths: crate::search::run::SearchPaths) {
+    pub fn set_search_paths(&self, paths: crate::search::runner::SearchPaths) {
         *self.paths.write().unwrap_or_else(|e| e.into_inner()) = paths;
     }
 
@@ -1771,7 +1771,7 @@ impl LineWriter {
                 p(stage, done, total);
             }
         };
-        crate::search::run::CancelToken::check(cancel.as_ref())?;
+        crate::search::runner::CancelToken::check(cancel.as_ref())?;
         let payload = split_payload(self.writer.index().load_metas()?.payload)?.host;
         self.commit(payload.as_deref())?;
         self.writer.set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));

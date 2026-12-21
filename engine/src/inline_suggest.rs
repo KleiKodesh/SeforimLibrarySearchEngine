@@ -39,7 +39,7 @@ use tantivy::postings::{SegmentPostings, TermInfo};
 use tantivy::schema::IndexRecordOption;
 use tantivy::{DocId, DocSet, InvertedIndexReader, Searcher, TERMINATED};
 
-use crate::search::run::HitScope;
+use crate::search::runner::HitScope;
 use crate::{CancelToken, LineIndex, Result};
 
 /// A half-typed word standing for more terms than this is left to the texts:

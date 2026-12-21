@@ -60,7 +60,7 @@ use tantivy::{DocId, DocSet, Searcher, Term, TERMINATED};
 
 use crate::index::lines::{LineIndex, LINE_FLAG_LEADING_MARKER, LINE_FLAG_NO_CROSS, LINE_FLAG_TRAILING_MARKER};
 use crate::search::snippets::from_positions::{marked_postings, DocKey, PositionSource, NONE};
-use crate::search::run::{CancelToken, PlacedHit};
+use crate::search::runner::{CancelToken, PlacedHit};
 use crate::search::_same_section::{SectionColumns, SectionKey};
 use crate::{Error, Result};
 
@@ -86,7 +86,7 @@ pub(crate) struct CrossMatcher<'a> {
     /// The session's matcher for this way of matching: on an index with
     /// positions it decides each pair on the joined positions, with the
     /// same rules the locator applies to the joined texts.
-    pub matcher: &'a crate::search::run::Matcher,
+    pub matcher: &'a crate::search::runner::Matcher,
 }
 
 /// What the cross-line pass needs from the search.
@@ -96,7 +96,7 @@ pub(crate) struct CrossInput<'a> {
     /// check left).
     pub inline: &'a [PlacedHit],
     pub inline_exact: bool,
-    pub books: Option<&'a crate::search::run::HitScope>,
+    pub books: Option<&'a crate::search::runner::HitScope>,
     /// The query-level negative query (lines it finds are dropped).
     pub negative: Option<&'a dyn Weight>,
     /// Sections the negative query's section scope dropped.
@@ -743,7 +743,7 @@ fn slot_lines(
             },
             None => None,
         };
-        crate::search::run::drain_alive(&mut union, segment.alive_bitset(), input.cancel, |doc, alive| {
+        crate::search::runner::drain_alive(&mut union, segment.alive_bitset(), input.cancel, |doc, alive| {
             if doc >= doc_hi {
                 return ControlFlow::Break(());
             }

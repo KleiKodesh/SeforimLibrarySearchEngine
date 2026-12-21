@@ -166,7 +166,7 @@ grouping, sorting by word distance for display, highlighting; downloads, setting
 - One walk, two outputs: a bitset of lines with any matched word (the hits) + the list of
   matched words (`MatchedTermsSink`). The word list says which postings to read for positions
   and what to highlight. Two paths today:
-  1. Stream (`search::run::streamed_hits` -> `search::snippets::from_positions` occurrences): reads positions only for candidate
+  1. Stream (`search::runner::streamed_hits` -> `search::snippets::from_positions` occurrences): reads positions only for candidate
      lines, per listed word, per chunk.
   2. SpanQuery: each slot opens every listed word's postings and merges them line by line
      (cost grows with the word count). Used for per-pair distance (proximity, gaps;
@@ -176,7 +176,7 @@ grouping, sorting by word distance for display, highlighting; downloads, setting
 ## Appendix A: fuzzy through the FST (done 2026-12-07)
 
 - Fuzzy `~` uses the FST walk (tantivy Levenshtein DFA) by default
-  (`engine/src/search/run.rs` `fuzzy_through_fm()` returns false);
+  (`engine/src/search/runner.rs` `fuzzy_through_fm()` returns false);
   `SEFORIM_FUZZY_PATH=fm` forces the FM sidecar for A/B runs. The FM sidecar serves
   `*suffix` / `*infix*`. Unit tests keep the FM path as their default so
   `fm_sidecar_equals_the_walk` still compares both paths.
@@ -210,7 +210,7 @@ grouping, sorting by word distance for display, highlighting; downloads, setting
 ## Appendix D: line regex, book view only
 
 **Done (2026-12-07, ABI 45).** Library search rejects the line kind (`Error::Unsupported`,
-`engine/src/search/run.rs`); the candidate / full-scan feed is gone (`line_search.rs`,
+`engine/src/search/runner.rs`); the candidate / full-scan feed is gone (`line_search.rs`,
 `se_search_line_status` / `_match_batch` / `_scan_batch`, `se_search_copy_line_hits`, Dart
 `lineRegex` / `lineMatchBatch` / `lineScanBatch` / `lineHits`). Book view keeps it
 (Dart `prepareUserRegexMatcher` in `otzaria/lib`, over the generic `se_line_regex_*`, ABI 67); `se_user_regex_kind` said `"line"` (removed

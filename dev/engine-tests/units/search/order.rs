@@ -29,7 +29,7 @@ fn match_tiers_as_otzaria() {
     assert_eq!(match_tier("\u{05DE}\u{05DC}\u{05DB}\u{05D9}\u{05DD}", &roots), 1);
 }
 
-use seforim_engine::search::run::{ProximitySpec, SearchRequest, WalkOptionsSpec};
+use seforim_engine::search::runner::{ProximitySpec, SearchRequest, WalkOptionsSpec};
 use seforim_engine::{IndexOptions, LineDoc, LineIndex, SearchOptions};
 
 // words (escaped: no Hebrew in the sources' test output)
@@ -149,7 +149,7 @@ fn single_word_tiers() {
         word: typed.into(),
         options: WalkOptionsSpec { grammar_prefixes: true, ktiv_male_haser: true, ..Default::default() },
     };
-    let token = seforim_engine::search::run::CancelToken::new();
+    let token = seforim_engine::search::runner::CancelToken::new();
     let r = index.search_cancellable(&relevance(vec![g]), Some(token)).unwrap();
     assert_eq!(ids(&r), vec![3, 2, 1, 0]);
     assert_eq!(r.scores().unwrap(), &[1100.0, 1000.0, 100.0, 10.0]);

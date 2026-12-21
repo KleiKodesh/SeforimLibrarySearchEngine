@@ -2508,7 +2508,7 @@ sees it, so the totals and per-book counts are exact without text and any
 page (hit 100 000) is there at once. When nothing is left to check (one
 word, a plain AND, spans already on positions) no position is read: the
 hits pass as they come. The hits are streamed (see "Cancellation and
-streaming"). Code: `engine/src/search/run.rs` (`streamed_hits`).
+streaming"). Code: `engine/src/search/runner.rs` (`streamed_hits`).
 
 **Word-level descriptors** (option `word_windows`, ABI 10; C#
 `SearchOptions.WordWindows`, Dart `wordWindows`): every hit then keeps the

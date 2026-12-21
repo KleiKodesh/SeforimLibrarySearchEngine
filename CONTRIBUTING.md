@@ -3,6 +3,17 @@
 Binding for every contributor, person or agent (user, 2026-12-21). This file is the one source of
 these rules; `CLAUDE.md` (the agents' working knowledge) and `AGENTS.md` point here.
 
+### Who may edit what (maintainer, 2026-12-21)
+
+Binding for every contributor: people, Claude and any other agent.
+
+- `engine/` and `kitveihakodesh/` are restricted: only `pcinfogmach` and `KleiKodesh` (or an agent
+  working for them) may change anything in them.
+- The Otzaria team works in `otzaria/` only.
+- Anything else that needs a change in a restricted folder: open a GitHub issue that describes the
+  change and why, assign it to `KleiKodesh`, and do not make the change yourself (no commit, no
+  pull request touching those folders).
+
 ### Folder layout
 
 - `engine/` is the Rust engine and holds only capabilities: generic search functions with no app's

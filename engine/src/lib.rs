@@ -55,7 +55,7 @@ pub mod text_html_word_scanner;
 pub mod search_term_set_automaton;
 #[path = "results/snippets.rs"]
 pub mod results_snippets;
-#[path = "text/tokenizer.rs"]
+#[path = "indexing/tokenizer.rs"]
 pub mod text_tokenizer;
 #[path = "search/cross_line_edges.rs"]
 pub mod search_cross_line_edges;

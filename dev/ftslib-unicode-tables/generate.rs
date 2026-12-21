@@ -1,4 +1,4 @@
-// Usage: rustc -O gen.rs && ./gen "$(rustc --version)" > .../FtsLib/Tokenization/UnicodeTables.cs
+// Usage: rustc -O generate.rs && ./generate "$(rustc --version)" > .../FtsLib/Tokenization/UnicodeTables.cs
 // Generates FtsLib's UnicodeTables.cs from Rust's char::is_alphanumeric and
 // char::to_lowercase (the toolchain the engine is built with), so FtsLib's
 // word rule equals the engine's.

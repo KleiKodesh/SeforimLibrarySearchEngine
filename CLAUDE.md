@@ -477,7 +477,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   (both zero-width in walks); a trailing geresh is in the term, so every automaton must
   accept a quote AFTER its pattern too (the wildcard missed it: 5 parity diffs).
 - With every script a word char the dictionary has ~280 chars: FM codes are 16-bit.
-  FtsLib's `UnicodeTables.cs` is generated from Rust (`dev/unicode-tables/gen.rs`).
+  FtsLib's `UnicodeTables.cs` is generated from Rust (`dev/ftslib-unicode-tables/generate.rs`).
 - **NetFree filter blocks requests ("API Error: 418 I'm a Teapot")**, killing agents twice.
   Rule (user's): keep Hebrew content out of prompts, reports and tool output where possible;
   refer to Hebrew by unicode escapes / hex / file+line, never paste Hebrew text or long Hebrew

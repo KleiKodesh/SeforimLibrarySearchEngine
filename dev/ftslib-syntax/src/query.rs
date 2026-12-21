@@ -16,8 +16,8 @@
 //!   ([`seforim_engine::word_terms`]); `*` or `?` in a word = wildcard
 //!   (overrides `~` and `%`).
 
-use seforim_engine::chars::{is_quote, is_transparent, is_word_char};
-use seforim_engine::word_rule::keep_second_of_paired_readings;
+use seforim_engine::text_hebrew_chars::{is_quote, is_transparent, is_word_char};
+use seforim_engine::text_word_rule::keep_second_of_paired_readings;
 use seforim_engine::{word_terms, QueryTerm, WordKind};
 
 /// FtsLib allowed `~3`; the engine's fuzzy distance stops at 2.

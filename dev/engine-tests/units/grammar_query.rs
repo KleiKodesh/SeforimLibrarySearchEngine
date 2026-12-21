@@ -1,11 +1,11 @@
-//! The tests of `seforim_engine::grammar_query`, over the public API.
+//! The tests of `seforim_engine::search_grammar`, over the public API.
 
 use tantivy::collector::DocSetCollector;
 use tantivy::query::MatchedTermsSink;
 use tantivy::schema::{Schema, TEXT};
 use tantivy::{doc, Index, IndexWriter};
 
-use seforim_engine::grammar_query::HebrewGrammarQuery;
+use seforim_engine::search_grammar::HebrewGrammarQuery;
 
 fn build_index(lines: &[&str]) -> tantivy::Result<(Index, tantivy::schema::Field)> {
     let mut schema_builder = Schema::builder();

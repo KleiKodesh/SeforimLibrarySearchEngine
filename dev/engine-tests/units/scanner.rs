@@ -1,4 +1,4 @@
-//! The tests of `seforim_engine::scanner`, over the public API.
+//! The tests of `seforim_engine::text_html_word_scanner`, over the public API.
 
 use seforim_engine::*;
 
@@ -199,7 +199,7 @@ fn rule6_term_bytes() {
     let s = spans(&heb(&[ALEF, "\u{05F4}", BET, " ", &"\u{05D0}".repeat(64)]));
     assert_eq!((s[0].1.term_bytes, s[0].1.letters), (5, 2));
     assert_eq!(s[1].1.term_bytes, 128);
-    assert!(!chars::is_indexable_len(s[1].1.term_bytes));
+    assert!(!text_hebrew_chars::is_indexable_len(s[1].1.term_bytes));
 }
 
 #[test]
@@ -261,7 +261,7 @@ fn scan_all(f: fn(&str, bool, &mut dyn FnMut(&str, WordSpan)) -> usize, text: &s
     (out, n)
 }
 fn new_impl(t: &str, k: bool, cb: &mut dyn FnMut(&str, WordSpan)) -> usize {
-    seforim_engine::scanner::scan_with(t, k, cb)
+    seforim_engine::text_html_word_scanner::scan_with(t, k, cb)
 }
 fn old_impl(t: &str, k: bool, cb: &mut dyn FnMut(&str, WordSpan)) -> usize {
     crate::scanner_reference::scan_with(t, k, cb)

@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::user_regex`, over the public API.
+//! The tests of `seforim_engine::search_regex`, over the public API.
 
-use seforim_engine::user_regex::*;
+use seforim_engine::search_regex::*;
 use seforim_engine::Automaton;
 
 fn accepts(pattern: &str, term: &str) -> bool {

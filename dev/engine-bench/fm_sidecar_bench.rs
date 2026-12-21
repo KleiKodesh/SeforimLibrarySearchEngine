@@ -7,7 +7,7 @@
 
 use std::time::Instant;
 
-use seforim_engine::index::LineIndex;
+use seforim_engine::index_lines::LineIndex;
 
 fn main() {
     let dir = std::path::PathBuf::from(

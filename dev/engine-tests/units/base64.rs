@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::base64`, over the public API.
+//! The tests of `seforim_engine::util_base64`, over the public API.
 
-use seforim_engine::base64::*;
+use seforim_engine::util_base64::*;
 
 #[test]
 fn round_trip() {

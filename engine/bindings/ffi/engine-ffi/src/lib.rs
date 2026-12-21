@@ -441,11 +441,11 @@ pub unsafe extern "C" fn se_index_create(
 }
 
 /// The schema in the index options of `se_index_create` / `se_user_index_create`.
-unsafe fn se_index_schema(ptr: *const u8, len: usize) -> Result<seforim_engine::schema::SchemaSpec, String> {
+unsafe fn se_index_schema(ptr: *const u8, len: usize) -> Result<seforim_engine::index_schema::SchemaSpec, String> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Opts {
-        schema: seforim_engine::schema::SchemaSpec,
+        schema: seforim_engine::index_schema::SchemaSpec,
     }
     let o: Opts = if msgpack() {
         in_value(ptr, len).map_err(|e| format!("invalid index options: {e}"))?
@@ -886,7 +886,7 @@ pub unsafe extern "C" fn se_writer_memory_budget(writer: *const LineWriter) -> u
 #[no_mangle]
 pub extern "C" fn se_thread_background_begin() {
     guard((), || {
-        seforim_engine::resources::begin_background();
+        seforim_engine::index_writer_resources::begin_background();
         Ok(())
     })
 }
@@ -895,7 +895,7 @@ pub extern "C" fn se_thread_background_begin() {
 #[no_mangle]
 pub extern "C" fn se_thread_background_end() {
     guard((), || {
-        seforim_engine::resources::end_background();
+        seforim_engine::index_writer_resources::end_background();
         Ok(())
     })
 }
@@ -2167,9 +2167,9 @@ pub unsafe extern "C" fn se_search_close(search: *mut SearchResult) {
 }
 
 // ---------------------------------------------------------------------------
-// autocomplete (seforim_engine::complete)
+// autocomplete (seforim_engine::autocomplete)
 
-/// Opens an autocomplete session (`seforim_engine::complete`): the words
+/// Opens an autocomplete session (`seforim_engine::autocomplete`): the words
 /// that follow what the user is typing, offered when one continuation is
 /// left. `options_json` (may be empty): `{"ranks":[{"books":[..]|null,
 /// "position_ranges":[[a,b],..]|null},..],"line_limit":50,"min_words":2,
@@ -2294,7 +2294,7 @@ mod tests {
 
     /// Index options with the engine's sample line schema.
     fn sample_options() -> String {
-        let spec = seforim_engine::schema::sample_line_spec(true, false);
+        let spec = seforim_engine::index_schema::sample_line_spec(true, false);
         format!(r#"{{"schema":{}}}"#, spec.to_json())
     }
     use std::ffi::CStr;

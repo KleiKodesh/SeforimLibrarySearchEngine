@@ -1,7 +1,7 @@
-//! The tests of `seforim_engine::wildcard`, over the public API.
+//! The tests of `seforim_engine::search_wildcard`, over the public API.
 
 use seforim_engine::Automaton;
-use seforim_engine::wildcard::*;
+use seforim_engine::search_wildcard::*;
 
 fn matches(pattern: &str, term: &str) -> bool {
     let a = WildcardAutomaton::new(WildcardPattern::parse(pattern).unwrap());
@@ -105,11 +105,11 @@ fn trailing_geresh_is_zero_width_when_quotes_are_ignored() {
 }
 
 /// A vocalized pattern (typed marks left, see
-/// [`seforim_engine::walk::required_marks_form`]) over marked terms.
+/// [`seforim_engine::search_automaton::required_marks_form`]) over marked terms.
 fn matches_marked(pattern: &str, term: &str) -> bool {
-    let p = WildcardPattern::parse(&seforim_engine::chars::canonical_marks(pattern)).unwrap();
+    let p = WildcardPattern::parse(&seforim_engine::text_hebrew_chars::canonical_marks(pattern)).unwrap();
     assert!(p.requires_marks());
-    WildcardAutomaton::new(p).accepts(seforim_engine::chars::canonical_marks(term).as_bytes())
+    WildcardAutomaton::new(p).accepts(seforim_engine::text_hebrew_chars::canonical_marks(term).as_bytes())
 }
 
 #[test]

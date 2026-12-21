@@ -1,4 +1,4 @@
-//! The tests of `seforim_engine::background_merge`, over the public API.
+//! The tests of `seforim_engine::index_merge_after_update`, over the public API.
 
 use seforim_engine::{IndexOptions, LineDoc, LineIndex};
 
@@ -18,9 +18,9 @@ fn positions(index: &LineIndex) -> Vec<(u64, u64, u64)> {
     let searcher = index.searcher();
     let mut out = Vec::new();
     for segment in searcher.segment_readers() {
-        let ids = seforim_engine::index::fast_u64(segment, index.fields().line_id).unwrap();
-        let pos = seforim_engine::index::fast_u64(segment, index.fields().position).unwrap();
-        let books = seforim_engine::index::fast_u64(segment, index.fields().book_id).unwrap();
+        let ids = seforim_engine::index_lines::fast_u64(segment, index.fields().line_id).unwrap();
+        let pos = seforim_engine::index_lines::fast_u64(segment, index.fields().position).unwrap();
+        let books = seforim_engine::index_lines::fast_u64(segment, index.fields().book_id).unwrap();
         for doc in segment.doc_ids_alive() {
             out.push((pos.first(doc).unwrap(), books.first(doc).unwrap(), ids.first(doc).unwrap()));
         }

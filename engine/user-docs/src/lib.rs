@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use seforim_engine::schema::{FieldSpec, FieldType, SchemaSpec};
+use seforim_engine::index_schema::{FieldSpec, FieldType, SchemaSpec};
 use seforim_engine::{Error, ExtraKind, ExtraValue, IndexExtension, IndexOptions, IndexRules, LineDoc, LineIndex, LineWriter, Result, WriterState};
 use serde::{Deserialize, Serialize};
 
@@ -219,7 +219,7 @@ pub fn create(dir: &Path, library: &SchemaSpec) -> Result<LineIndex> {
 /// Tests: a user index on the engine's sample schema.
 #[doc(hidden)]
 pub fn create_sample(dir: &Path, options: IndexOptions) -> Result<LineIndex> {
-    create(dir, &seforim_engine::schema::sample_line_spec(options.positions, options.keep_marks))
+    create(dir, &seforim_engine::index_schema::sample_line_spec(options.positions, options.keep_marks))
 }
 
 /// Opens an existing user index (an error when `dir` holds another kind).

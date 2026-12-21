@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::schema`, over the public API.
+//! The tests of `seforim_engine::index_schema`, over the public API.
 
-use seforim_engine::schema::*;
+use seforim_engine::index_schema::*;
 use seforim_engine::*;
 
 fn spec(json: &str) -> Result<SchemaSpec> {

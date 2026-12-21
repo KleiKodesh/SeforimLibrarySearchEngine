@@ -6,8 +6,8 @@
 //! Test data is built from `\u` escapes only.
 
 
-use seforim_engine::index::{IndexOptions, LineDoc, LineIndex};
-use seforim_engine::options::SearchOptions;
+use seforim_engine::index_lines::{IndexOptions, LineDoc, LineIndex};
+use seforim_engine::search_options::SearchOptions;
 use seforim_engine::{CancelToken, Error, NOTICE_FM_SIDECAR_UNUSABLE};
 
 fn line(id: u64, text: &str) -> LineDoc {
@@ -296,7 +296,7 @@ fn unusable_sidecar_falls_back_to_the_walk_with_a_notice() {
 
     // corrupt (garbage), truncated, and stale (built over another dictionary)
     let good = std::fs::read(&path).unwrap();
-    let stale = seforim_engine::fm_index::build([s(&[ALEF, BET]).as_str()]).unwrap();
+    let stale = seforim_engine::index_term_substring::build([s(&[ALEF, BET]).as_str()]).unwrap();
     for bad in [vec![7u8; 100], good[..good.len() / 2].to_vec(), stale] {
         // a fresh index object: no cached sidecar (the file is broken before
         // the open: the open's page warmer reads the sidecar)
@@ -347,7 +347,7 @@ fn a_broken_sidecar_is_remembered_until_the_file_changes() {
     assert_eq!(opens(), after_first);
     // another broken content (other size): re-checked, a new reason
     let mut bytes = vec![0u8; 50];
-    bytes[..4].copy_from_slice(&seforim_engine::fm_index::MAGIC.to_le_bytes());
+    bytes[..4].copy_from_slice(&seforim_engine::index_term_substring::MAGIC.to_le_bytes());
     std::fs::write(&path, &bytes).unwrap();
     let second = index.fm_sidecar_problem().expect("unusable");
     assert_ne!(second, first);
@@ -391,14 +391,14 @@ fn cancel_stops_an_fm_expansion() {
     let token = CancelToken::new();
     token.cancel();
     let core = s(&[SHIN, LAMED]);
-    let q = seforim_engine::wildcard::HebrewWildcardQuery::new(index.fields().text, &format!("*{core}*")).unwrap();
-    let r = seforim_engine::fm_expand::expand_wildcard(&[(&fm, &*inverted)], &q.automaton(), &core, false, 2000, false, Some(&token));
+    let q = seforim_engine::search_wildcard::HebrewWildcardQuery::new(index.fields().text, &format!("*{core}*")).unwrap();
+    let r = seforim_engine::search_wildcard_leading::expand_wildcard(&[(&fm, &*inverted)], &q.automaton(), &core, false, 2000, false, Some(&token));
     assert!(matches!(r, Err(Error::Cancelled)));
     let word = s(&[ALEF, BET, SHIN, LAMED, ALEF]);
-    let r = seforim_engine::fm_expand::expand_fuzzy_quote_free(&[(&fm, &*inverted)], &word, 1, 2000, false, Some(&token));
+    let r = seforim_engine::search_wildcard_leading::expand_fuzzy_quote_free(&[(&fm, &*inverted)], &word, 1, 2000, false, Some(&token));
     assert!(matches!(r, Err(Error::Cancelled)));
     // uncancelled, the same expansion runs
-    let r = seforim_engine::fm_expand::expand_wildcard(&[(&fm, &*inverted)], &q.automaton(), &core, false, 2000, false, None);
+    let r = seforim_engine::search_wildcard_leading::expand_wildcard(&[(&fm, &*inverted)], &q.automaton(), &core, false, 2000, false, None);
     assert!(!r.unwrap().0.is_empty());
     // and a search cancelled up front stops on the FM path too
     let o = SearchOptions { ..ftslib_syntax::opts_plain(&format!("*{core}*")) };
@@ -566,7 +566,7 @@ fn a_leftover_temp_file_is_removed_on_open_and_before_a_build() {
     let lines = corpus();
     let (dir, index) = index_over(&lines, false);
     let seg = index.searcher().segment_readers()[0].segment_id();
-    let tmp = seforim_engine::fm_sidecar::sidecar_path(dir.path(), seg).with_extension("fmi.tmp");
+    let tmp = seforim_engine::index_term_substring_file::sidecar_path(dir.path(), seg).with_extension("fmi.tmp");
     let other = dir.path().join("0123.fmi.99999-3.tmp");
     // an interrupted build left these behind
     std::fs::write(&tmp, b"half").unwrap();
@@ -647,8 +647,8 @@ fn a_temp_file_of_a_live_build_is_never_removed() {
 #[test]
 fn a_cancelled_fm_build_stops() {
     let flag = std::sync::atomic::AtomicBool::new(true);
-    let r = seforim_engine::fm_index::build_cancellable(["ab", "cd"], Some(&flag));
-    assert!(r.is_err_and(|e| e.0 == seforim_engine::fm_index::BUILD_CANCELLED));
+    let r = seforim_engine::index_term_substring::build_cancellable(["ab", "cd"], Some(&flag));
+    assert!(r.is_err_and(|e| e.0 == seforim_engine::index_term_substring::BUILD_CANCELLED));
 }
 
 #[test]

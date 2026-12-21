@@ -1,7 +1,7 @@
-//! The tests of `seforim_engine::marks`, over the public API.
+//! The tests of `seforim_engine::search_ignore_nikud`, over the public API.
 
-use seforim_engine::marks::*;
-use seforim_engine::set_automaton::SetAutomaton;
+use seforim_engine::search_ignore_nikud::*;
+use seforim_engine::search_term_set_automaton::SetAutomaton;
 use seforim_engine::Automaton;
 
 fn matches<A: Automaton>(a: &A, s: &str) -> bool

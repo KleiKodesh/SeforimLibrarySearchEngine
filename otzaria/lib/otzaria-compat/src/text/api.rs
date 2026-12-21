@@ -3,7 +3,7 @@
 //! `query_word_spans`, `generate_highlight_pattern`, `generate_literal_highlight_pattern`,
 //! `generate_smart_highlight_pattern`, `parse_user_regex`, `prepare_user_regex_matcher`),
 //! step for step. The user regex reuses this crate's own port of Otzaria's parser
-//! ([`seforim_engine::user_regex`], [`seforim_engine::line_regex`]).
+//! ([`seforim_engine::search_regex`], [`seforim_engine::search_regex_line`]).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -154,13 +154,13 @@ pub struct UserRegexMatcher(DisplayMatcher);
 
 enum DisplayMatcher {
     Terms(PreparedHighlightMatcher),
-    Line(seforim_engine::line_regex::LinePlan),
+    Line(seforim_engine::search_regex_line::LinePlan),
 }
 
 impl UserRegexMatcher {
     /// Otzaria's `prepare_user_regex_matcher`: `None` when the query is not a valid `/.../`.
     pub fn prepare(raw: &str) -> Option<Self> {
-        match seforim_engine::user_regex::parse(raw) {
+        match seforim_engine::search_regex::parse(raw) {
             Ok(regex) => {
                 let branches = regex
                     .words
@@ -172,8 +172,8 @@ impl UserRegexMatcher {
                     .ok()
                     .map(|m| UserRegexMatcher(DisplayMatcher::Terms(m)))
             }
-            Err(seforim_engine::user_regex::UserRegexError::LineKind) => {
-                seforim_engine::user_regex::parse_line(raw)
+            Err(seforim_engine::search_regex::UserRegexError::LineKind) => {
+                seforim_engine::search_regex::parse_line(raw)
                     .ok()
                     .map(|p| UserRegexMatcher(DisplayMatcher::Line(p)))
             }
@@ -186,7 +186,7 @@ impl UserRegexMatcher {
         convert(match &self.0 {
             DisplayMatcher::Terms(matcher) => matcher.find_matches(data, &[]),
             DisplayMatcher::Line(plan) => {
-                let view = seforim_engine::line_regex::LineView::of(data, true);
+                let view = seforim_engine::search_regex_line::LineView::of(data, true);
                 plan.find(&view.text)
                     .iter()
                     .map(|range| {
@@ -246,7 +246,7 @@ fn quoteless_variant(token: &str) -> Option<String> {
 fn plain_terms(terms: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(terms.len());
     for t in terms {
-        let plain = seforim_engine::chars::strip_term_marks(t).into_owned();
+        let plain = seforim_engine::text_hebrew_chars::strip_term_marks(t).into_owned();
         if !out.contains(&plain) {
             out.push(plain);
         }

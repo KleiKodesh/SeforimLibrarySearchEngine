@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::resources`, over the public API.
+//! The tests of `seforim_engine::index_writer_resources`, over the public API.
 
-use seforim_engine::resources::*;
+use seforim_engine::index_writer_resources::*;
 
 #[test]
 fn budgets_stay_in_range() {

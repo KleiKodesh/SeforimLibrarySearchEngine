@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::tokenizer`, over the public API.
+//! The tests of `seforim_engine::text_tokenizer`, over the public API.
 
-use seforim_engine::tokenizer::*;
+use seforim_engine::text_tokenizer::*;
 use tantivy::tokenizer::{Token, TokenStream, Tokenizer, TokenizerManager};
 
 fn tokens(text: &str) -> Vec<Token> {

@@ -1,4 +1,4 @@
-//! C ABI of the generic documents index (`seforim_engine::documents`): an
+//! C ABI of the generic documents index (`seforim_engine::index_documents`): an
 //! index over a schema the host declares, a query tree that names its fields,
 //! and every match with the columns, term positions and scores asked for.
 
@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::ptr;
 
 use seforim_engine::CancelToken;
-use seforim_engine::documents::{ColumnValues, DocIndex, DocQuery, DocWriter, InputDoc, MatchRequest, Matches};
-use seforim_engine::schema::SchemaSpec;
+use seforim_engine::index_documents::{ColumnValues, DocIndex, DocQuery, DocWriter, InputDoc, MatchRequest, Matches};
+use seforim_engine::index_schema::SchemaSpec;
 
 use crate::{err, guard, in_value, in_value_or_default, out_value, str_arg};
 

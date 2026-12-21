@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::options`, over the public API.
+//! The tests of `seforim_engine::search_options`, over the public API.
 
-use seforim_engine::options::*;
+use seforim_engine::search_options::*;
 use seforim_engine::*;
 
 /// The per-word `fuzzy_distance` is 0..=2 (Otzaria refuses a larger
@@ -46,7 +46,7 @@ fn ktiv_rules_ftslib_uses_ftslib_variants() {
     );
     let o: SearchOptions = serde_json::from_str(&json).unwrap();
     assert_eq!(o.ktiv_rules, KtivRulesSpec::Otzaria);
-    let want: Vec<String> = seforim_engine::ftslib_ketiv::ftslib_ketiv_variants(word, 40)
+    let want: Vec<String> = seforim_engine::search_spelling_variants::ftslib_ketiv_variants(word, 40)
         .into_iter()
         .map(|v| format!("*{v}*"))
         .collect();

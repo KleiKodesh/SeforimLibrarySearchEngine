@@ -25,82 +25,82 @@
 // [`tokenizer`].
 //
 // Still to port: query parser + expanders, snippet window locator, searcher.
-pub mod chars;
-pub mod divine_names;
-pub mod exact_terms;
-pub mod ftslib_ketiv;
-pub mod fuzzy;
-pub mod grammar;
-pub mod grammar_query;
-pub mod html_tags;
-pub mod marks;
-pub mod prepared;
-pub mod query_terms;
-pub mod quote_free;
-pub mod scanner;
-pub mod set_automaton;
-pub mod snippet;
-pub mod tokenizer;
-pub mod line_edges;
-pub mod line_regex;
-pub mod user_regex;
-pub mod variants;
-pub mod walk;
-pub mod wildcard;
-pub mod word_rule;
+pub mod text_hebrew_chars;
+pub mod search_divine_name_placeholders;
+pub mod search_term_list;
+pub mod search_spelling_variants;
+pub mod search_fuzzy;
+pub mod search_grammar_forms;
+pub mod search_grammar;
+pub mod text_html_block_tags;
+pub mod search_ignore_nikud;
+pub mod search_query_groups;
+pub mod search_word_terms;
+pub mod search_ignore_quotes;
+pub mod text_html_word_scanner;
+pub mod search_term_set_automaton;
+pub mod results_snippets;
+pub mod text_tokenizer;
+pub mod search_cross_line_edges;
+pub mod search_regex_line;
+pub mod search_regex;
+pub mod search_word_variants;
+pub mod search_automaton;
+pub mod search_wildcard;
+pub mod text_word_rule;
 
-pub use wildcard::{HebrewWildcardQuery, WildcardPattern, WildcardRejected};
+pub use search_wildcard::{HebrewWildcardQuery, WildcardPattern, WildcardRejected};
 
-pub use exact_terms::ExactTermsQuery;
-pub use fuzzy::HebrewFuzzyQuery;
-pub use grammar_query::HebrewGrammarQuery;
-pub use prepared::{PreparedQueryGroups, PreparedTerm};
-pub use query_terms::{word_terms, QueryTerm, WordKind};
-pub use scanner::{scan, scan_with, word_count, TextToken, TextTokens, WordSpan};
-pub use snippet::{MatchMode, Proximity, SnippetDescriptor, SnippetWindowLocator, DEFAULT_CONTEXT_WORDS, MARK_STRIDE};
-pub use set_automaton::SetAutomaton;
+pub use search_term_list::ExactTermsQuery;
+pub use search_fuzzy::HebrewFuzzyQuery;
+pub use search_grammar::HebrewGrammarQuery;
+pub use search_query_groups::{PreparedQueryGroups, PreparedTerm};
+pub use search_word_terms::{word_terms, QueryTerm, WordKind};
+pub use text_html_word_scanner::{scan, scan_with, word_count, TextToken, TextTokens, WordSpan};
+pub use results_snippets::{MatchMode, Proximity, SnippetDescriptor, SnippetWindowLocator, DEFAULT_CONTEXT_WORDS, MARK_STRIDE};
+pub use search_term_set_automaton::SetAutomaton;
 /// The trait every dictionary walk of this crate implements.
 pub use tantivy_fst::Automaton;
-pub use user_regex::{HebrewRegexQuery, UserRegex, UserRegexError};
-pub use tokenizer::{register_hebrew_tokenizer, HebrewTokenizer, HEBREW_TOKENIZER_NAME};
-pub use marks::MarkFree;
-pub use walk::{HebrewWalkAutomaton, HebrewWalkQuery, KtivRules, TypoMode, WalkOptions, DEFAULT_MAX_EXPANDED_TERMS};
-pub mod background_merge;
-pub mod base64;
-pub mod build_memory;
-pub mod complete;
-pub mod documents;
-pub mod experiments;
-pub mod fm_expand;
-pub mod fm_index;
-pub mod fm_sidecar;
+pub use search_regex::{HebrewRegexQuery, UserRegex, UserRegexError};
+pub use text_tokenizer::{register_hebrew_tokenizer, HebrewTokenizer, HEBREW_TOKENIZER_NAME};
+pub use search_ignore_nikud::MarkFree;
+pub use search_automaton::{HebrewWalkAutomaton, HebrewWalkQuery, KtivRules, TypoMode, WalkOptions, DEFAULT_MAX_EXPANDED_TERMS};
+pub mod index_merge_after_update;
+pub mod util_base64;
+pub mod index_build_memory;
+pub mod autocomplete;
+pub mod index_documents;
+pub mod index_build_experiments;
+pub mod search_wildcard_leading;
+pub mod index_term_substring;
+pub mod index_term_substring_file;
 #[cfg(test)]
 pub(crate) mod test_syntax;
-pub mod index;
-pub mod options;
-pub mod pools;
-pub mod relevance;
-pub mod resort;
-pub mod schema;
-pub mod resources;
-pub(crate) mod section_scope;
-pub(crate) mod cross_line;
-pub(crate) mod positioned;
-pub(crate) mod stream;
+pub mod index_lines;
+pub mod search_options;
+pub mod search_worker_pools;
+pub mod results_order;
+pub mod index_reorder;
+pub mod index_schema;
+pub mod index_writer_resources;
+pub(crate) mod search_same_section;
+pub(crate) mod search_cross_line;
+pub(crate) mod results_snippets_from_positions;
+pub(crate) mod search_streamed_hits;
 pub mod search;
 
-pub use complete::{Completion, CompletionOptions, CompletionRank, CompletionSession, CompletionStep};
-pub use fm_index::FmIndex;
+pub use autocomplete::{Completion, CompletionOptions, CompletionRank, CompletionSession, CompletionStep};
+pub use index_term_substring::FmIndex;
 /// Otzaria's `keep_second_of_paired_readings` (its query sanitizer): every
 /// paired reading `(X) [Y]` becomes ` Y `. The query parser runs it; hosts
 /// that number the query's words themselves run it first.
-pub use crate::word_rule::keep_second_of_paired_readings as reduce_paired_readings;
-/// Otzaria's user-regex kind of a query (see `crate::user_regex::classify`).
-pub use index::{ExtraKind, ExtraSink, ExtraValue, GroupResolver, IndexExtension, IndexOptions, IndexRules, LineDoc, LineHook, LineIndex, LineWriter, Sources, WriterState, LINE_FLAG_NO_CROSS};
-pub use options::{ExcludeOptions, FtsLibGrammar, PhraseOptions, ProximityBase, SearchOptions, WordForm, WordMatchSpec, WordOptions, WordSpec};
-pub use fm_sidecar::{FmSidecarStats, NOTICE_FM_SIDECAR_UNUSABLE};
-pub use resort::{ResortProgressFn, ResortStage};
-pub use relevance::{Bm25Source, Candidate, NeedTexts, ResultsOrder, SpellingPhrase, NOTICE_RELEVANCE_NEEDS_POSITIONS};
+pub use crate::text_word_rule::keep_second_of_paired_readings as reduce_paired_readings;
+/// Otzaria's user-regex kind of a query (see `crate::search_regex::classify`).
+pub use index_lines::{ExtraKind, ExtraSink, ExtraValue, GroupResolver, IndexExtension, IndexOptions, IndexRules, LineDoc, LineHook, LineIndex, LineWriter, Sources, WriterState, LINE_FLAG_NO_CROSS};
+pub use search_options::{ExcludeOptions, FtsLibGrammar, PhraseOptions, ProximityBase, SearchOptions, WordForm, WordMatchSpec, WordOptions, WordSpec};
+pub use index_term_substring_file::{FmSidecarStats, NOTICE_FM_SIDECAR_UNUSABLE};
+pub use index_reorder::{ResortProgressFn, ResortStage};
+pub use results_order::{Bm25Source, Candidate, NeedTexts, ResultsOrder, SpellingPhrase, NOTICE_RELEVANCE_NEEDS_POSITIONS};
 pub use search::{
     CancelToken, ExcludeSpec, SearchPaths, GroupSpec, HitCounts, PlacedHit, ProximitySpec, SearchInfo,
     SearchRequest, SearchResult, Snippet, SnippetSession, HitLines, KtivRulesSpec, TypoModeSpec, WalkOptionsSpec, WordWindow,
@@ -374,7 +374,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let options = IndexOptions { positions: false, keep_marks: false };
         drop(build(dir.path(), options, &[line(1, 0, 1, "abc")]));
-        let file = dir.path().join(crate::schema::SCHEMA_FILE);
+        let file = dir.path().join(crate::index_schema::SCHEMA_FILE);
         let good = std::fs::read_to_string(&file).unwrap();
         assert_eq!(LineIndex::open(dir.path()).unwrap().options(), options);
         let open_err = |content: Option<&str>| {
@@ -392,11 +392,11 @@ mod tests {
         }
         // a spec naming a field the index does not hold, or lacking a required role
         assert!(open_err(Some(&good.replace("\"line_id\"", "\"other\""))).contains("no field 'other'"));
-        let mut spec = crate::schema::SchemaSpec::from_json(&good).unwrap();
-        spec.roles.remove(&crate::schema::Role::Group);
+        let mut spec = crate::index_schema::SchemaSpec::from_json(&good).unwrap();
+        spec.roles.remove(&crate::index_schema::Role::Group);
         assert!(open_err(Some(&spec.to_json())).contains("role Group"));
         // a spec that disagrees with the index: positions on an index built without
-        let mut spec = crate::schema::SchemaSpec::from_json(&good).unwrap();
+        let mut spec = crate::index_schema::SchemaSpec::from_json(&good).unwrap();
         spec.fields.iter_mut().find(|f| f.name == "text").unwrap().positions = true;
         assert!(open_err(Some(&spec.to_json())).contains("does not match"));
         assert!(LineIndex::open(dir.path()).is_ok());
@@ -1157,9 +1157,9 @@ mod tests {
             bits[(p >> 3) as usize] |= 1 << (p & 7);
         }
         let skip = crate::search::PositionSet(std::sync::Arc::new(bits));
-        let parsed: crate::options::SearchOptions = serde_json::from_value(serde_json::json!({
+        let parsed: crate::search_options::SearchOptions = serde_json::from_value(serde_json::json!({
             "terms": [{"text": "alpha"}],
-            "skip_positions": crate::base64::encode(&skip.0),
+            "skip_positions": crate::util_base64::encode(&skip.0),
         }))
         .unwrap();
         assert_eq!(parsed.skip_positions.as_ref(), Some(&skip));
@@ -1283,7 +1283,7 @@ mod tests {
         assert!(index.catalog_ordered(&searcher()));
         // the raw doc order of the merged segment is ascending position
         let s = searcher();
-        let col = crate::index::fast_u64(s.segment_reader(0), index.fields.position).unwrap();
+        let col = crate::index_lines::fast_u64(s.segment_reader(0), index.fields.position).unwrap();
         let raw: Vec<u64> = (0..n as u32).map(|d| col.first(d).unwrap()).collect();
         assert_eq!(raw, (0..n).collect::<Vec<_>>());
         assert_eq!(positions(index.search(&req("alph*")).unwrap()), before);
@@ -1955,8 +1955,8 @@ mod tests {
         kept.sort();
         let mut expected = vec![
             "\u{05E9}\u{05DC}\u{05D5}\u{05DD}".to_string(),
-            crate::chars::canonical_marks(SHALOM_V),
-            crate::chars::canonical_marks(SHALOM_PATAH),
+            crate::text_hebrew_chars::canonical_marks(SHALOM_V),
+            crate::text_hebrew_chars::canonical_marks(SHALOM_PATAH),
             "\u{05E9}\u{05DC}\u{05D5}\u{05DF}".to_string(),
         ];
         expected.sort();
@@ -2384,7 +2384,7 @@ mod tests {
     /// flavours and on layouts of one to five segments built deterministically
     /// (one indexing thread, a commit per segment: pairs across a segment
     /// boundary). Every search crossing lines in a test also asserts the two
-    /// passes' pairs equal inside `cross_line::find`.
+    /// passes' pairs equal inside `search_cross_line::find`.
     #[test]
     fn cross_line_chained_pass_equals_legacy() {
         const Q: &str = "\u{05e7}";
@@ -2421,7 +2421,7 @@ mod tests {
                 SearchOptions { max_word_distance: Some(1), ..base(format!("{XF} {XB}")) },
                 base(format!("{XA} {XB} {XC}")),
                 base(format!("{XA} {Q}")),
-                SearchOptions { word_match: Some(crate::options::WordMatchSpec::AtLeast { count: 2 }), ..base(format!("{XA} {XB} {XC}")) },
+                SearchOptions { word_match: Some(crate::search_options::WordMatchSpec::AtLeast { count: 2 }), ..base(format!("{XA} {XB} {XC}")) },
                 {
                     let mut o = base(format!("{XA} {XB}"));
                     o.terms.extend(crate::test_syntax::negative(XF));
@@ -2525,7 +2525,7 @@ mod tests {
             _ => 1,
         };
         let mut docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, book(i), t, false)).collect();
-        crate::index::set_rule_scope_keys(&mut docs, &[(6, 4)].into());
+        crate::index_lines::set_rule_scope_keys(&mut docs, &[(6, 4)].into());
         (texts, docs)
     }
 
@@ -2636,7 +2636,7 @@ mod tests {
                 id += 1;
             }
         }
-        crate::index::set_rule_scope_keys(&mut docs, &anchors);
+        crate::index_lines::set_rule_scope_keys(&mut docs, &anchors);
         let texts: Vec<String> = docs.iter().map(|d| d.text.clone()).collect();
         for positions in [true, false] {
             let dir = tempfile::tempdir().unwrap();
@@ -2711,7 +2711,7 @@ mod tests {
             "\u{05de}\u{05ea}\u{05e2}\u{05e1}\u{05e7} \u{05d5}\u{05d2}\u{05dd} \u{05d0}\u{05d9}\u{05e0}\u{05d5} \u{05de}\u{05ea}\u{05db}\u{05d5}\u{05d9}\u{05df} \u{05d1}\u{05d0}\u{05d5}\u{05ea}\u{05d4} \u{05e9}\u{05d5}\u{05e8}\u{05d4}".into(),
         ];
         let mut docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 7, t, false)).collect();
-        crate::index::set_rule_scope_keys(&mut docs, &Default::default());
+        crate::index_lines::set_rule_scope_keys(&mut docs, &Default::default());
         (texts, docs)
     }
 

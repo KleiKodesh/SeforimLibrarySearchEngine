@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::fm_expand`, over the public API.
+//! The tests of `seforim_engine::search_wildcard_leading`, over the public API.
 
-use seforim_engine::fm_expand::*;
+use seforim_engine::search_wildcard_leading::*;
 
 #[test]
 fn swap_is_one_edit() {

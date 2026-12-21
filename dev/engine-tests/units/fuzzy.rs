@@ -1,10 +1,10 @@
-//! The tests of `seforim_engine::fuzzy`, over the public API.
+//! The tests of `seforim_engine::search_fuzzy`, over the public API.
 
 use tantivy::collector::Count;
 use tantivy::schema::{Schema, STRING};
 use tantivy::{doc, Index, IndexWriter};
 
-use seforim_engine::fuzzy::*;
+use seforim_engine::search_fuzzy::*;
 use tantivy::query::MatchedTermsSink;
 use tantivy::schema::Field;
 

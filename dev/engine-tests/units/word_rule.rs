@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::word_rule`, over the public API.
+//! The tests of `seforim_engine::text_word_rule`, over the public API.
 
-use seforim_engine::word_rule::*;
+use seforim_engine::text_word_rule::*;
 
 fn words(text: &str) -> Vec<String> {
     let n = Normalizer::default();

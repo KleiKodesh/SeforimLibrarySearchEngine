@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::html_tags`, over the public API.
+//! The tests of `seforim_engine::text_html_block_tags`, over the public API.
 
-use seforim_engine::html_tags::*;
+use seforim_engine::text_html_block_tags::*;
 
 fn cv(s: &str) -> Vec<char> {
     s.chars().collect()

@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::divine_names`, over the public API.
+//! The tests of `seforim_engine::search_divine_name_placeholders`, over the public API.
 
-use seforim_engine::divine_names::*;
+use seforim_engine::search_divine_name_placeholders::*;
 
 const FULL: &str = "\u{05D9}\u{05D4}\u{05D5}\u{05D4}";
 const Q: &str = "\u{05D9}\u{05E7}\u{05D5}\u{05E7}";

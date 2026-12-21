@@ -1,21 +1,21 @@
-//! Test oracle of the production scanner (`seforim_engine::scanner::scan_with`): the
+//! Test oracle of the production scanner (`seforim_engine::text_html_word_scanner::scan_with`): the
 //! same output computed the slow, obvious way, so a property test can check
 //! the single-pass scanner against it on every input.
 //!
 //! 1. FtsLib's HTML layer turns the raw text into visible elements: every
 //!    char outside a tag, a break for each entity (at its `&`) and for each
 //!    word-breaking tag (at its `>`). Inline tags vanish, and so does a
-//!    `<sup>` that `html_tags::is_transparent_sup` accepts.
+//!    `<sup>` that `text_html_block_tags::is_transparent_sup` accepts.
 //! 2. The elements become a plain string (a break is a space) and Otzaria's
 //!    own functions, verbatim ([`crate::word_rule`]), cut it into words,
 //!    find the paired readings and normalize each word.
 //! 3. Offsets map back to the raw text: a word's raw end is where the
 //!    element after its last char starts (trailing inline tags included).
 
-use seforim_engine::chars;
-use seforim_engine::html_tags;
-use seforim_engine::scanner::WordSpan;
-use seforim_engine::word_rule::{next_token_boundaries, paired_reading_after, Normalizer};
+use seforim_engine::text_hebrew_chars;
+use seforim_engine::text_html_block_tags;
+use seforim_engine::text_html_word_scanner::WordSpan;
+use seforim_engine::text_word_rule::{next_token_boundaries, paired_reading_after, Normalizer};
 
 const TAG_NAME_CAP: usize = 16;
 
@@ -48,15 +48,15 @@ fn elements(text: &str) -> (Vec<Elem>, usize) {
         let (b, u, c) = table[i];
         if in_tag {
             if c == '>' {
-                let breaks = if html_tags::is_script_tag(&tag_name) {
+                let breaks = if text_html_block_tags::is_script_tag(&tag_name) {
                     if text[tag_lt + 1..].starts_with('/') {
                         !std::mem::take(&mut sup_transparent)
                     } else {
-                        sup_transparent = html_tags::is_transparent_sup(text, tag_lt, b);
+                        sup_transparent = text_html_block_tags::is_transparent_sup(text, tag_lt, b);
                         !sup_transparent
                     }
                 } else {
-                    html_tags::is_word_break_tag(&tag_name)
+                    text_html_block_tags::is_word_break_tag(&tag_name)
                 };
                 if breaks {
                     out.push(Elem { c: ' ', byte: b, utf16: u, width: 0 });
@@ -88,7 +88,7 @@ fn elements(text: &str) -> (Vec<Elem>, usize) {
             i += 1;
             continue;
         }
-        let width = if chars::is_word_mark(c) { 0 } else { c.len_utf16() };
+        let width = if text_hebrew_chars::is_word_mark(c) { 0 } else { c.len_utf16() };
         out.push(Elem { c, byte: b, utf16: u, width });
         i += 1;
     }

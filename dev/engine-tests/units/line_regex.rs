@@ -1,7 +1,7 @@
-//! The tests of `seforim_engine::line_regex`, over the public API.
+//! The tests of `seforim_engine::search_regex_line`, over the public API.
 
-use seforim_engine::line_regex::*;
-use seforim_engine::user_regex::{classify, parse_line};
+use seforim_engine::search_regex_line::*;
+use seforim_engine::search_regex::{classify, parse_line};
 
 #[test]
 fn plan_clauses_and_matching() {
@@ -81,7 +81,7 @@ fn matches(raw: &str, line: &str) -> Vec<String> {
 
 #[test]
 fn an_edge_line_anchor_makes_a_line_pattern() {
-    use seforim_engine::user_regex::{parse, UserRegexError};
+    use seforim_engine::search_regex::{parse, UserRegexError};
     for raw in [
         format!("/^{SEFER}/"),
         format!("/{SEFER}$/"),

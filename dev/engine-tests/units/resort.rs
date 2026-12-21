@@ -1,9 +1,9 @@
-//! The tests of `seforim_engine::resort`, over the public API.
+//! The tests of `seforim_engine::index_reorder`, over the public API.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use seforim_engine::resort::ResortStage;
+use seforim_engine::index_reorder::ResortStage;
 use seforim_engine::{CancelToken, Error, GroupSpec, IndexOptions, LineDoc, LineIndex, SearchRequest};
 
 fn line(id: u64, position: u64, book: u64, text: &str) -> LineDoc {
@@ -46,7 +46,7 @@ fn resort_moves_books_and_keeps_every_hit() {
         let stamp = index.order_stamp().unwrap();
         let stages = Arc::new(Mutex::new(Vec::new()));
         let seen = stages.clone();
-        let progress: seforim_engine::resort::ResortProgressFn = Arc::new(move |stage, _, _| seen.lock().unwrap().push(stage));
+        let progress: seforim_engine::index_reorder::ResortProgressFn = Arc::new(move |stage, _, _| seen.lock().unwrap().push(stage));
         // book 3 to the front, book 1 to the end; 9 has no lines
         let w = index.writer(60_000_000, 1).unwrap();
         let lines = w.resort_and_close(&[3, 9, 2, 4, 1], None, Some(progress)).unwrap();
@@ -137,7 +137,7 @@ fn cancelled_resort_leaves_the_old_index() {
     let inside = token.clone();
     let calls = Arc::new(AtomicU64::new(0));
     let counted = calls.clone();
-    let progress: seforim_engine::resort::ResortProgressFn = Arc::new(move |stage, _, _| {
+    let progress: seforim_engine::index_reorder::ResortProgressFn = Arc::new(move |stage, _, _| {
         counted.fetch_add(1, Ordering::Relaxed);
         if stage == ResortStage::Plan {
             inside.cancel();

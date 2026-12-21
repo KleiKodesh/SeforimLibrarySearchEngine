@@ -10,7 +10,7 @@ namespace SeforimSearch.Engine
     /// Indexed exactly as the same documents given to <see cref="DocumentsWriter.Add(string)"/>.
     /// Fill it document by document (<see cref="BeginDocument"/> then the field values), hand it
     /// to <see cref="DocumentsWriter.Add(DocumentBatch)"/>, then <see cref="Clear"/> to reuse it.
-    /// Layout: seforim-engine <c>documents.rs</c> (module batch).
+    /// Layout: seforim-engine <c>index_documents.rs</c> (module batch).
     /// </summary>
     public sealed class DocumentBatch
     {

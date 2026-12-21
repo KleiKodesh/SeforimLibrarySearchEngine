@@ -1,7 +1,7 @@
-//! The tests of `seforim_engine::quote_free`, over the public API.
+//! The tests of `seforim_engine::search_ignore_quotes`, over the public API.
 
-use seforim_engine::quote_free::*;
-use seforim_engine::set_automaton::SetAutomaton;
+use seforim_engine::search_ignore_quotes::*;
+use seforim_engine::search_term_set_automaton::SetAutomaton;
 use seforim_engine::Automaton;
 
 fn matches<A: Automaton>(a: &A, s: &str) -> bool

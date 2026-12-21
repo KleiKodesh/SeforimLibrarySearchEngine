@@ -7,8 +7,8 @@
 //! a word has no term, the index has no FM-index or a group has more terms
 //! than the cap, AND across the groups, rows restricted to the ranges.
 
-use seforim_engine::index::{IndexOptions, LineDoc, LineIndex};
-use seforim_engine::options::SearchOptions;
+use seforim_engine::index_lines::{IndexOptions, LineDoc, LineIndex};
+use seforim_engine::search_options::SearchOptions;
 
 fn line(id: u64, position: u64, book: u64, text: &str) -> LineDoc {
     LineDoc { line_id: id, position, book_id: book, text: text.into(), scope_key: None, no_cross: false, extra: Vec::new() }

@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::chars`, over the public API.
+//! The tests of `seforim_engine::text_hebrew_chars`, over the public API.
 
-use seforim_engine::chars::*;
+use seforim_engine::text_hebrew_chars::*;
 
 #[test]
 fn word_chars() {

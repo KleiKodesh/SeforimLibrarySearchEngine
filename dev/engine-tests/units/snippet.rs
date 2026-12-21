@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::snippet`, over the public API.
+//! The tests of `seforim_engine::results_snippets`, over the public API.
 
-use seforim_engine::snippet::*;
+use seforim_engine::results_snippets::*;
 use seforim_engine::*;
 
 fn utf16(s: &str) -> Vec<u16> {
@@ -376,7 +376,7 @@ fn inline_tags_inside_window_offsets() {
 /// and term).
 fn postings_of(text: &str, terms: &[String]) -> Vec<(u32, u32)> {
     let mut out = Vec::new();
-    seforim_engine::scanner::scan_with(text, false, |w, s| {
+    seforim_engine::text_html_word_scanner::scan_with(text, false, |w, s| {
         if let Some(i) = terms.iter().position(|t| t == w) {
             out.push((s.position as u32, i as u32));
         }

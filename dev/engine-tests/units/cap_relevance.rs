@@ -7,8 +7,8 @@
 
 use std::time::Instant;
 
-use seforim_engine::index::{IndexOptions, LineDoc, LineIndex};
-use seforim_engine::options::SearchOptions;
+use seforim_engine::index_lines::{IndexOptions, LineDoc, LineIndex};
+use seforim_engine::search_options::SearchOptions;
 
 /// `(word, doc count)`: the word gets that many lines.
 fn index_of(words: &[(&str, usize)], keep_marks: bool) -> (tempfile::TempDir, LineIndex) {

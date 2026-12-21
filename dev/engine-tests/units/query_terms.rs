@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::query_terms`, over the public API.
+//! The tests of `seforim_engine::search_word_terms`, over the public API.
 
-use seforim_engine::query_terms::*;
+use seforim_engine::search_word_terms::*;
 
 const SHALOM: &str = "\u{05E9}\u{05DC}\u{05D5}\u{05DD}";
 

@@ -114,9 +114,9 @@ pub fn parse(q: &str, stars: StarMode) -> Result<Parsed, String> {
 
 /// Parses `q`; `regex` off reads a wrapped `/re/` as plain text.
 pub fn parse_with(q: &str, stars: StarMode, regex: bool) -> Result<Parsed, String> {
-    let q = seforim_engine::word_rule::keep_second_of_paired_readings(q).into_owned();
-    if regex && seforim_engine::user_regex::is_wrapped(&q) {
-        match seforim_engine::user_regex::parse(&q) {
+    let q = seforim_engine::text_word_rule::keep_second_of_paired_readings(q).into_owned();
+    if regex && seforim_engine::search_regex::is_wrapped(&q) {
+        match seforim_engine::search_regex::parse(&q) {
             Ok(_) => {
                 // one regex word per whitespace part of the pattern
                 let inner = q.trim();
@@ -131,7 +131,7 @@ pub fn parse_with(q: &str, stars: StarMode, regex: bool) -> Result<Parsed, Strin
                     .collect();
                 return Ok(Parsed { terms, line_regex: None });
             }
-            Err(UserRegexError::LineKind) if seforim_engine::user_regex::parse_line(&q).is_ok() => {
+            Err(UserRegexError::LineKind) if seforim_engine::search_regex::parse_line(&q).is_ok() => {
                 return Ok(Parsed { terms: Vec::new(), line_regex: Some(q) });
             }
             Err(_) => {}
@@ -221,7 +221,7 @@ fn word_spec(raw: &str, stars: StarMode) -> WordSpec {
     let mut text = if prefixes || suffixes { raw.trim_matches('%') } else { raw };
     let mut fuzzy = None;
     if let Some(tilde) = text.rfind('~') {
-        let suffix = text[tilde + 1..].trim_end_matches(|c: char| seforim_engine::chars::is_quote(c));
+        let suffix = text[tilde + 1..].trim_end_matches(|c: char| seforim_engine::text_hebrew_chars::is_quote(c));
         let b = suffix.as_bytes();
         if b.is_empty() || (b.len() == 1 && (b'1'..=b'9').contains(&b[0])) {
             let d = if b.is_empty() { 1 } else { b[0] - b'0' };

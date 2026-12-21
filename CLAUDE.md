@@ -63,7 +63,7 @@ in one or two lines. Remove entries that turn out to be wrong.
   and per-term positions) in Rust, C ABI, C#, Dart; (2) the line index runs on a host-declared
   schema through roles (doc key, sort key, group key, scope key, flags, text), hosts keep a thin
   line profile; (3) usage rules move out. FtsLib parity (116 searches) gates each step.
-  Done: step 1 (`schema.rs`, `documents.rs`, ABI 42) and step 2 (2026-12-04, ABI 43, format
+  Done: step 1 (`index_schema.rs`, `index_documents.rs`, ABI 42) and step 2 (2026-12-04, ABI 43, format
   `tantivy22`: `LineIndex::create(dir, &SchemaSpec)`, fields through roles, `index::fast_u64` by
   handle; hosts' `IndexOptions` holds the line profile; Rust tests use `create_sample` /
   `schema::sample_line_spec`). Step 3a (2026-12-04, ABI 44): the scope key is the host's
@@ -290,7 +290,7 @@ seforim.db knowledge). Hits carry no TOC entry; the host reads it by line id.
   to check the distance only on the overall tightest window and drop such lines).
 - **Index WITH positions = hits decided from positions, word-tightest window** (user,
   issue #21): every search decides each hit during the search from the postings
-  (`stream.rs`, `tokenize_occurrences` + `passes_tokenized`), streams them in batches
+  (`search_streamed_hits.rs`, `tokenize_occurrences` + `passes_tokenized`), streams them in batches
   (`search_streaming` / `pull`, `se_search_stream`), totals exact with no text. The
   window spans the fewest WORD positions (`set_word_span`), a NAMED DEVIATION from
   FtsLib's fewest-UTF-16 rule (0.1-3% of hits show another occurrence). Distance
@@ -311,13 +311,13 @@ seforim.db knowledge). Hits carry no TOC entry; the host reads it by line id.
   (ours `tantivy10`), our scanner = FtsLib's, so there is ONE model (the old `word_model` option is gone).
   A dropped one-letter word is a bug (a x b checks x).
 - FM index codes are u16 (sigma up to 65536); suffix-sort keys pack codes at the
-  alphabet's own bit width (`sort_key_bits` in `fm_index.rs`). On a keep_marks dictionary the FM text is the mark-free form.
+  alphabet's own bit width (`sort_key_bits` in `index_term_substring.rs`). On a keep_marks dictionary the FM text is the mark-free form.
 - **keep_marks = Design 1 (user's decision):** terms keep their marks (canonical order),
   every walk reads them zero-width (`MarkFree`) unless match_nikud / match_teamim
   require typed marks; the cap groups mark-free forms. Vocalized mode filters to lines
   carrying a mark (`marked` field), as Otzaria's textVocalized. Old exact-marks mode gone.
 - **Divine-name spellings, always on** (user, issue #39): a literal query word in one spelling
-  also searches the others of its class (the engine's Hebrew text layer `divine_names.rs` = FtsLib `DivineNames.cs`,
+  also searches the others of its class (the engine's Hebrew text layer `search_divine_name_placeholders.rs` = FtsLib `DivineNames.cs`,
   query-side, no index change, no ktiv on the alternatives). Classes (user-approved from the
   seforim.db survey): tetragrammaton (full, U+05E7 / U+05D3 placeholders, double yod) and Elohim
   with U+05E7 for U+05D4 (fixed suffix list). Excluded other words: U+05E9 + U+05D3 form,
@@ -407,9 +407,9 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   merged could not be found in the SegmentManager" (two full builds died this way; the
   first error was lost to a `| tail`). `merge_all` now sets `NoMergePolicy`, reads ids
   from `index.searchable_segment_ids()`, and retries if an in-flight merge wins.
-- **Leading-`*` goes through the FM-index sidecar; fuzzy through the FST walk since 2026-12-07 (appendix A; `SEFORIM_FUZZY_PATH=fm` for A/B)** (`engine/src/fm_index.rs`,
-  a port of FtsLib's `FmIndex.cs`; `fm_sidecar.rs` builds `<segment>.fmi` after the merge;
-  `fm_expand.rs` = FtsLib's `IsFmWildcard` / `ExpandWildcardWithFm` / `ExpandFuzzy`).
+- **Leading-`*` goes through the FM-index sidecar; fuzzy through the FST walk since 2026-12-07 (appendix A; `SEFORIM_FUZZY_PATH=fm` for A/B)** (`engine/src/index_term_substring.rs`,
+  a port of FtsLib's `FmIndex.cs`; `index_term_substring_file.rs` builds `<segment>.fmi` after the merge;
+  `search_wildcard_leading.rs` = FtsLib's `IsFmWildcard` / `ExpandWildcardWithFm` / `ExpandFuzzy`).
   The user's instruction: "build an fm index like in fts lib", not a trigram index. The
   sidecar only finds candidates (its text is quote-stripped); each is verified with the
   walk's own automaton and capped with the walk's order, so FM == walk (the
@@ -435,7 +435,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   measured slower (run 46339044079: 281 vs 200 ms common phrase total): reading positions of every
   line holding a slot term costs more than the bitmap AND + positions of the candidate pairs only. In tests `cross_line::find` runs both and asserts equal pairs.
 - Cross-line joins CONTENT words (Otzaria `content_range`): line-edge enumerators are
-  skipped via the `line_first` / `line_last` fields (`engine/src/line_edges.rs`).
+  skipped via the `line_first` / `line_last` fields (`engine/src/search_cross_line_edges.rs`).
 - `%` is FtsLib's GrammarExpander (its own 34/32 tables), NOT the Otzaria walk options.
 - FtsLibDump off Windows uses `KitveiHakodesh.Core.Portable` (KitveiHakodesh repo: plain
   net10.0 project linking Core's own FTS / seforim.db / catalog sources; registry and kernel32
@@ -530,7 +530,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   2026-10-28): every hit is kept; speed comes from doing the work once, not from dropping hits.
 
 - Benchmark span query vs FtsLib-style post-filter for very broad expansions.
-- Relevance / generation order (`relevance.rs`) is scored AFTER the search, for the hits
+- Relevance / generation order (`results_order.rs`) is scored AFTER the search, for the hits
   only, from the sinks' terms: the walks run inside scorer creation, so the terms exist
   only after collection. Otzaria's score depends on its query shape (tiers, phrase BM25,
   span bonus, fuzzy floors); phrases use tantivy's own `PhraseScorer` (made public).
@@ -539,7 +539,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   Otzaria's sources: `github.com/Otzaria/otzaria` (Dart) and
   `github.com/Otzaria/otzaria_search_engine` v5.0.0 (Rust `hebrew_query.rs`,
   `api/search_engine.rs`, `lexicons.rs`); clone them into the scratchpad to port.
-- Done: result order option (catalog / Otzaria relevance / generation, `relevance.rs`);
+- Done: result order option (catalog / Otzaria relevance / generation, `results_order.rs`);
   exact totals + per-book counts (`SearchResult::counts` / `count_batch`);
   cancellation (`CancelToken`, pull-based streaming); user regex `/.../` term kinds
   (Word; several words AND-ed, not Otzaria's Sequence, ABI 46; Line only in a book's text, rejected in library search since ABI 45); vocalized walks (keep_marks); ktiv_rules (otzaria / ftslib);
@@ -547,7 +547,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   negative query (`ExcludeSpec`); תרגום ארמי as a HOST lexicon (Dart demo
   `translation_lexicon.dart`) and ראשי תיבות (host `acronym_lexicon.dart` + engine
   `phrase_alternatives`): app assets/dictionaries stay out of the engine.
-- **Snippets from positions** (`positioned.rs`, `locate_lines`): the scan itself stays
+- **Snippets from positions** (`results_snippets_from_positions.rs`, `locate_lines`): the scan itself stays
   (FtsLib scores windows by character span and needs UTF-16/visible offsets), so the
   gain is bounded (15-24% on long lines, nothing on short ones); a cost rule picks the
   path per batch. Postings hold a term TWICE at one position when a paired reading

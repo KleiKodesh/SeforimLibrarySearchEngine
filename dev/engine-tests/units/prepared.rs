@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::prepared`, over the public API.
+//! The tests of `seforim_engine::search_query_groups`, over the public API.
 
-use seforim_engine::prepared::*;
+use seforim_engine::search_query_groups::*;
 
 #[test]
 fn groups_share_terms_and_keep_first_seen_order() {

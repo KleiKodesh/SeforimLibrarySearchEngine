@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use seforim_engine::user_regex::{self, UserRegexKind};
+use seforim_engine::search_regex::{self, UserRegexKind};
 use otzaria_compat::text::{self as otzaria, HighlightMatch, HighlightPattern};
 use serde_json::{json, Value};
 
@@ -184,7 +184,7 @@ fn user_regex_plan_and_matcher_equal_the_old_engine() {
     let mut failures = Vec::new();
     for (i, raw) in strings(&input["regex"]).iter().enumerate() {
         let g = &golden["regex"][i];
-        let plan = user_regex::plan(raw);
+        let plan = search_regex::plan(raw);
         let kind = match plan.kind {
             UserRegexKind::Invalid => "invalid",
             UserRegexKind::SingleWord => "singleWord",

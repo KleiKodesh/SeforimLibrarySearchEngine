@@ -1,7 +1,7 @@
-//! The tests of `seforim_engine::set_automaton`, over the public API.
+//! The tests of `seforim_engine::search_term_set_automaton`, over the public API.
 
 use seforim_engine::Automaton;
-use seforim_engine::set_automaton::*;
+use seforim_engine::search_term_set_automaton::*;
 
 fn matches(a: &SetAutomaton, s: &str) -> bool {
     let mut state = a.start();

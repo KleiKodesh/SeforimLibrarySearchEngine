@@ -1,4 +1,4 @@
-//! The tests of `seforim_engine::variants`, over the public API.
+//! The tests of `seforim_engine::search_word_variants`, over the public API.
 
 
 #[test]
@@ -19,12 +19,12 @@ fn query_words_hold_only_term_quotes() {
         assert_eq!(words.len(), 4);
         for w in &words {
             assert!(w.chars().any(is_term_quote), "{}", w.escape_unicode());
-            assert!(!w.chars().any(|c| seforim_engine::chars::is_quote(c) && !is_term_quote(c)), "{}", w.escape_unicode());
+            assert!(!w.chars().any(|c| seforim_engine::text_hebrew_chars::is_quote(c) && !is_term_quote(c)), "{}", w.escape_unicode());
         }
     }
 }
-use seforim_engine::variants::*;
-use seforim_engine::chars::is_term_quote;
+use seforim_engine::search_word_variants::*;
+use seforim_engine::text_hebrew_chars::is_term_quote;
 
 fn has(word: &str, variant: &str) -> bool {
     ktiv_male_haser_variants_limited(word, 1000).contains(&variant.to_string())

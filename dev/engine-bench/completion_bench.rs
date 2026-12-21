@@ -26,7 +26,7 @@ fn main() {
         let mut answer = json!({});
         if let Some(text) = request["tokens"].as_str() {
             let mut words = Vec::new();
-            seforim_engine::scanner::scan(text, |w, _| words.push(w.to_string()));
+            seforim_engine::text_html_word_scanner::scan(text, |w, _| words.push(w.to_string()));
             answer = json!(words);
         } else {
             if !request["open"].is_null() {

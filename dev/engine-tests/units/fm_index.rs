@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::fm_index`, over the public API.
+//! The tests of `seforim_engine::index_term_substring`, over the public API.
 
-use seforim_engine::fm_index::*;
+use seforim_engine::index_term_substring::*;
 
 /// The sidecar format's header flag bits (offset 32): row id = rank + 1, wide (u32) chars table.
 const FLAG_ROWID_IS_RANK_PLUS_ONE: u32 = 1;
@@ -51,7 +51,7 @@ fn fuzzy_swap_is_one_edit() {
             .enumerate()
             .filter_map(|(i, t)| {
                 let (a, b): (Vec<char>, Vec<char>) = ("abcd".chars().collect(), t.chars().collect());
-                seforim_engine::fm_expand::levenshtein_within(&a, &b, max).map(|d| (i as u32 + 1, d as u32))
+                seforim_engine::search_wildcard_leading::levenshtein_within(&a, &b, max).map(|d| (i as u32 + 1, d as u32))
             })
             .collect();
         assert_eq!(fm.find_fuzzy("abcd", max), want, "max {max}");

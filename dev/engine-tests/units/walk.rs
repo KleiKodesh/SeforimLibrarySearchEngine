@@ -1,8 +1,8 @@
-//! The tests of `seforim_engine::walk`, over the public API.
+//! The tests of `seforim_engine::search_automaton`, over the public API.
 
-use seforim_engine::walk::*;
+use seforim_engine::search_automaton::*;
 use seforim_engine::*;
-use seforim_engine::quote_free::QuoteFree;
+use seforim_engine::search_ignore_quotes::QuoteFree;
 use std::collections::BTreeSet;
 use tantivy::schema::Field;
 
@@ -655,8 +655,8 @@ fn nikud_and_teamim_are_independent_classes() {
     let meteg = "\u{05D1}\u{05BD}\u{05E8}";
     assert!(acc(&marked(meteg, WalkOptions { match_nikud: true, ..Default::default() }), "\u{05D1}\u{05E8}"));
     assert!(!acc(&marked(meteg, WalkOptions { match_teamim: true, ..Default::default() }), "\u{05D1}\u{05E8}"));
-    assert!(seforim_engine::chars::is_taam('\u{05BD}') && seforim_engine::chars::is_taam('\u{05C4}') && seforim_engine::chars::is_taam('\u{05C5}'));
-    assert!(seforim_engine::chars::is_nikud('\u{05BC}') && seforim_engine::chars::is_nikud('\u{05C7}') && !seforim_engine::chars::is_nikud('\u{05BD}'));
+    assert!(seforim_engine::text_hebrew_chars::is_taam('\u{05BD}') && seforim_engine::text_hebrew_chars::is_taam('\u{05C4}') && seforim_engine::text_hebrew_chars::is_taam('\u{05C5}'));
+    assert!(seforim_engine::text_hebrew_chars::is_nikud('\u{05BC}') && seforim_engine::text_hebrew_chars::is_nikud('\u{05C7}') && !seforim_engine::text_hebrew_chars::is_nikud('\u{05BD}'));
 }
 
 #[test]
@@ -860,7 +860,7 @@ fn ktiv_ftslib_rules_accept_exactly_ftslib_forms() {
         let want: BTreeSet<String> =
             expected.iter().map(|s| s.to_string()).chain([word.to_string()]).collect();
         let mut universe = want.clone();
-        universe.extend(variants::ktiv_male_haser_variants_limited(word, 1000));
+        universe.extend(search_word_variants::ktiv_male_haser_variants_limited(word, 1000));
         let chars: Vec<char> = word.chars().collect();
         for i in 0..=chars.len() {
             for ins in ['\u{05D5}', '\u{05D9}'] {

@@ -7,7 +7,7 @@ use std::ffi::c_char;
 use std::ptr;
 
 use otzaria_compat::text::{self as otzaria, BookNoteRow, HighlightMatch, HighlightPattern, UserRegexMatcher};
-use seforim_engine::user_regex::{self, UserRegexKind};
+use seforim_engine::search_regex::{self, UserRegexKind};
 
 use crate::{guard, in_value, in_value_or_default, out_value, str_arg};
 
@@ -49,7 +49,7 @@ pub unsafe extern "C" fn se_text_helper(request: *const u8, len: usize) -> *mut 
             TextRequest::QueryWordSpans { query } => out_value(&otzaria::query_word_spans(&query)),
             TextRequest::LiteralHighlightPattern { query } => out_value(&otzaria::literal_highlight_pattern(&query)),
             TextRequest::UserRegexPlan { raw } => {
-                let plan = user_regex::plan(&raw);
+                let plan = search_regex::plan(&raw);
                 let kind = match plan.kind {
                     UserRegexKind::Invalid => "invalid",
                     UserRegexKind::SingleWord => "single_word",

@@ -37,7 +37,7 @@ Binding for every contributor: people, Claude and any other agent.
   project names.
 - The demos are the test projects, so a `lib` holds no tests: Dart tests in `otzaria/demo/test`,
   C# checks in `kitveihakodesh/demo` (`SelfTest*.cs`); the engine's Rust tests in `dev/engine-tests`.
-- Needed docs live at the root (`ENGINE-REFERENCE.md`), with no `docs/` folder.
+- Needed docs live at the root (`CAPABILITIES.md`, `USE-CASES.md`, `ENGINE-REFERENCE.md`), with no `docs/` folder.
 
 ### File names and grouping (maintainer, 2026-12-21)
 

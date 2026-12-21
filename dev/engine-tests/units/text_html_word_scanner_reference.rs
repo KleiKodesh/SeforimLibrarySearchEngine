@@ -5,7 +5,7 @@
 //! 1. FtsLib's HTML layer turns the raw text into visible elements: every
 //!    char outside a tag, a break for each entity (at its `&`) and for each
 //!    word-breaking tag (at its `>`). Inline tags vanish, and so does a
-//!    `<sup>` that `text_html_block_tags::is_transparent_sup` accepts.
+//!    `<sup>` that `text_html_word_scanner::is_transparent_sup` accepts.
 //! 2. The elements become a plain string (a break is a space) and Otzaria's
 //!    own functions, verbatim ([`crate::word_rule`]), cut it into words,
 //!    find the paired readings and normalize each word.
@@ -13,7 +13,7 @@
 //!    element after its last char starts (trailing inline tags included).
 
 use seforim_engine::text_hebrew_chars;
-use seforim_engine::text_html_block_tags;
+use seforim_engine::text_html_word_scanner as text_html_block_tags;
 use seforim_engine::text_html_word_scanner::WordSpan;
 use seforim_engine::text_word_rule::{next_token_boundaries, paired_reading_after, Normalizer};
 

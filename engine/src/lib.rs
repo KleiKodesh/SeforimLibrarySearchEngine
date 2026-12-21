@@ -39,8 +39,6 @@ pub mod search_fuzzy;
 pub mod search_grammar_forms;
 #[path = "search/grammar.rs"]
 pub mod search_grammar;
-#[path = "text/html_block_tags.rs"]
-pub mod text_html_block_tags;
 #[path = "search/ignore_nikud.rs"]
 pub mod search_ignore_nikud;
 #[path = "search/query_groups.rs"]

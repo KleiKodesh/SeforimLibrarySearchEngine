@@ -27,7 +27,7 @@ use regex_automata::{meta::Regex as LineRegex, Input};
 use regex_syntax::hir::{Class, Hir, HirKind, Look, Repetition};
 
 use crate::text_hebrew_chars::{fold_presentation_form, is_indexable_len, is_invisible, is_quote, is_transparent, is_word_mark};
-use crate::text_html_block_tags::tag_breaks_word;
+use crate::text_html_word_scanner::tag_breaks_word;
 use crate::text_html_word_scanner::skip_entity;
 use crate::search_regex::{cost, literal_text};
 

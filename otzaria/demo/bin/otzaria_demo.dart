@@ -1,14 +1,15 @@
 import 'dart:io';
 
 import 'package:otzaria_demo/book_updates.dart';
-import 'package:otzaria_demo/otzaria_query.dart';
+import 'package:otzaria_demo/otzaria_query.dart' hide splitQueryWords;
+import 'package:otzaria_demo/otzaria_query.dart' as oq show splitQueryWords;
 import 'package:otzaria_demo/seforim_db.dart';
 import 'package:otzaria_demo/note_ids.dart';
 import 'package:otzaria_demo/acronym_lexicon.dart';
 import 'package:otzaria_demo/facets.dart';
 import 'package:otzaria_demo/grouping.dart';
 import 'package:otzaria_demo/snippet_texts.dart';
-import 'package:seforim_search/seforim_search.dart' hide splitQueryWords;
+import 'package:seforim_search/seforim_search.dart';
 
 const _usage = '''
 otzaria_demo build  [--db path] [--index dir] [--max-lines N] [--max-books N] [--keep-marks] [--no-positions]
@@ -311,7 +312,7 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
   }
   final index = SeforimIndex.open(dir);
   final info = index.info();
-  final words = splitQueryWords(query);
+  final words = oq.splitQueryWords(query);
   // a,b alternatives per word (Otzaria's alternativeWords map).
   final alts = <int, List<String>>{};
   final mainWords = <String>[];
@@ -341,7 +342,7 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
   // (Otzaria's negative options as the app sends them, per word).
   final negWords = <String>[];
   final negAlts = <int, List<String>>{};
-  for (final w in splitQueryWords(o['exclude'] ?? '')) {
+  for (final w in oq.splitQueryWords(o['exclude'] ?? '')) {
     final parts = w.split(',').where((p) => p.isNotEmpty).toList();
     if (parts.isEmpty) continue;
     if (parts.length > 1) negAlts[negWords.length] = parts.sublist(1);

@@ -1,6 +1,6 @@
 // SeforimSemanticSearch through se_sss_*: every call of the Dart API against the small
 // installed set `sss-fixture` writes (mock embedding; a native library built with
-// `--no-default-features --features otzaria,semantic-test`). Needs SEFORIM_SSS_FIXTURE
+// `--no-default-features --features semantic-test`). Needs SEFORIM_SSS_FIXTURE
 // (the fixture's printed JSON, saved to a file) and SEFORIM_SEARCH_NATIVE; skipped without.
 
 import 'dart:convert';

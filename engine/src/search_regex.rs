@@ -337,6 +337,27 @@ pub fn plan(query: &str) -> UserRegexPlan {
     UserRegexPlan { kind, pattern, words, reason: None }
 }
 
+/// A whole-term matcher of one word pattern of a plan ([`UserRegexPlan::words`]):
+/// matches a term only as a whole, case-insensitively (linear time, unlike a
+/// backtracking host regex).
+#[derive(Debug, Clone)]
+pub struct WholeTermRegex(regex::Regex);
+
+impl WholeTermRegex {
+    pub fn new(word: &str) -> Result<WholeTermRegex, String> {
+        regex::RegexBuilder::new(&format!(r"\A(?:{word})\z"))
+            .case_insensitive(true)
+            .build()
+            .map(WholeTermRegex)
+            .map_err(|e| e.to_string())
+    }
+
+    /// True when the whole `term` matches.
+    pub fn is_match(&self, term: &str) -> bool {
+        self.0.is_match(term)
+    }
+}
+
 /// Parses a wrapped query of Otzaria's `Line` kind into its line plan
 /// (Otzaria's `parse` + `line_plan`). `Err(Invalid)` when it is a term regex
 /// (a `Word` / `Sequence`) or cannot compile.

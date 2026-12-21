@@ -6,7 +6,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import '../otzaria_text.dart' show BookNoteRow, libraryBookTextFingerprint;
 import 'data_source.dart';
 import 'note_ids.dart';
 
@@ -455,15 +454,16 @@ class SeforimSqlDb implements SeforimDataSource {
   /// feed; the next query's LIMIT shrinks to what fit.
   static const bookLinesChunkBytes = 32000000;
 
-  /// Otzaria's `libraryBookContentFingerprint` (otzaria_search_engine 7.2.0): the
-  /// `textHash` the old engine stamps on book [bookId], byte-identical, so an index
-  /// stamped by it stays valid. Its read step for step: null when [dbTitle] is given and
-  /// is not the book's title, when the book has no rows or its text is empty; rows in
-  /// `lineIndex, id` order (a TEXT value's own bytes, a BLOB frame decoded, NULL empty);
-  /// with [withNotes] (the old engine's library source) and a `line_note` table with its
-  /// five columns, the notes' bodies put back in their lines. The text is assembled and
-  /// hashed by the engine (`libraryBookTextFingerprint`).
-  int? bookContentFingerprint(int bookId, {String? dbTitle, bool withNotes = true}) => _readSnapshot(() {
+  /// Book [bookId]'s stored text as Otzaria's `libraryBookContentFingerprint`
+  /// (otzaria_search_engine 7.2.0) reads it, for the host's textHash (Otzaria's:
+  /// package seforim_search_sqlite's `bookContentFingerprint`). Null when [dbTitle] is
+  /// given and is not the book's title. `rows` in `lineIndex, id` order (a TEXT value's
+  /// own bytes, a BLOB frame decoded, NULL empty); with [withNotes] and a `line_note`
+  /// table with its five columns, `notes` = its rows in `lineIndex, noteIndex` order.
+  ({List<Uint8List> rows, List<({int lineIndex, int charPos, bool hasMarker, String body})> notes})? bookContentRows(
+          int bookId,
+          {String? dbTitle, bool withNotes = true}) =>
+      _readSnapshot(() {
         if (dbTitle != null && _select('SELECT 1 FROM book WHERE id = ? AND title = ?', [bookId, dbTitle]).isEmpty) {
           return null;
         }
@@ -481,7 +481,7 @@ class SeforimSqlDb implements SeforimDataSource {
           throw FormatException('$where: a row that is neither TEXT nor BLOB');
         }
 
-        final notes = <BookNoteRow>[];
+        final notes = <({int lineIndex, int charPos, bool hasMarker, String body})>[];
         final noteColumns = withNotes
             ? _select("SELECT count(*) FROM pragma_table_info('line_note')"
                 " WHERE name IN ('lineId', 'noteIndex', 'charPos', 'hasMarker', 'body')").first[0] as int
@@ -499,7 +499,12 @@ class SeforimSqlDb implements SeforimDataSource {
             final bytes = value(r[4] as String, r[5] as Uint8List?, where);
             final String body;
             try {
-              body = utf8.decode(bytes);
+              // Dart's decoder drops leading BOMs; the old engine kept them
+              var at = 0;
+              while (at + 2 < bytes.length && bytes[at] == 0xEF && bytes[at + 1] == 0xBB && bytes[at + 2] == 0xBF) {
+                at += 3;
+              }
+              body = '\uFEFF' * (at ~/ 3) + utf8.decode(at == 0 ? bytes : bytes.sublist(at));
             } on FormatException {
               throw FormatException('$where is not valid UTF-8');
             }
@@ -514,7 +519,7 @@ class SeforimSqlDb implements SeforimDataSource {
               [bookId]).indexed)
             value(r[0] as String, r[1] as Uint8List?, 'book $bookId row $i')
         ];
-        return libraryBookTextFingerprint(rows, notes);
+        return (rows: rows, notes: notes);
       });
 
   /// One book's lines in reading order.

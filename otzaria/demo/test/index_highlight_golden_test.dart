@@ -9,6 +9,8 @@ import 'dart:io';
 
 import 'package:otzaria_demo/otzaria_query.dart';
 import 'package:seforim_search/seforim_search.dart';
+import 'package:seforim_search_sqlite/seforim_search_sqlite.dart'
+    show generateIndexFuzzyHighlightPattern, generateIndexHighlightPattern, generateIndexSmartHighlightPattern, fuzzyIndexHighlightTokens, smartIndexHighlightWords, HighlightMatch, HighlightPattern;
 import 'package:test/test.dart';
 
 String _nativePath() {

@@ -1,8 +1,8 @@
-// Otzaria's text / query helpers and book stamps against otzaria_search_engine 7.2.0's
-// own output on the same inputs (goldens written by calling the old engine). The Rust
-// side compares every helper exhaustively (otzaria/lib/otzaria-compat/tests/otzaria_helpers.rs); this
-// checks the Dart API and the C ABI plumbing, the pure Dart stamps and the DB read of
-// the library book fingerprint.
+// Otzaria's text / query helpers (pure Dart, lib/src/otzaria_text*.dart) and book stamps
+// against otzaria_search_engine 7.2.0's own output on the same inputs. The goldens
+// (dev/otzaria-text/) were written by the old engine and checked against the former
+// Rust port; the user-regex analysis and line matcher come from the engine's C ABI
+// (se_regex_plan, se_line_regex_*).
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -11,7 +11,6 @@ import 'package:seforim_search/seforim_search.dart';
 import 'package:seforim_search_sqlite/seforim_search_sqlite.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
-
 String? _nativePath() {
   final env = Platform.environment['SEFORIM_SEARCH_NATIVE'];
   if (env != null) return env;
@@ -34,34 +33,24 @@ List<Object> _matches(List<HighlightMatch> ms) => [
     ];
 
 void main() {
-  const shared = 'otzaria-compat/tests/fixtures/otzaria_helpers';
+  const shared = '../../dev/otzaria-text';
   setUpAll(() => SeforimNative.load(_nativePath()));
 
-  test('query helpers equal the old engine', () {
-    final input = _json('$shared/inputs.json');
-    final golden = _json('$shared/golden.json');
-    final queries = (input['queries'] as List).cast<String>();
-    for (var i = 0; i < queries.length; i++) {
-      final q = queries[i];
-      final g = golden['queries'][i] as Map<String, dynamic>;
-      expect(sanitizeQuery(q), g['sanitize'], reason: 'sanitize $i');
-      expect(splitQueryWords(q), g['split'], reason: 'split $i');
-      expect([for (final s in queryWordSpans(q)) [s.word, s.start, s.end]], g['spans'], reason: 'spans $i');
-      expect(generateLiteralHighlightPattern(q), g['literal'], reason: 'literal $i');
-      final smart = generateSmartHighlightPattern(query: q, exact: true);
-      expect(smart?.combinedPattern, (g['smartExact'] as Map?)?['combined'], reason: 'smart $i');
-    }
-  });
+  Map<String, dynamic>? pattern(HighlightPattern? p, List<String> texts) => p == null
+      ? null
+      : {
+          'combined': p.combinedPattern,
+          'words': p.wordPatterns,
+          'eligible': p.wordBoundaryEligible,
+          'crossLine': p.matcher.allowsCrossLine(),
+          'find': [for (final t in texts) _matches(p.matcher.findMatches(t, requireTokenBoundaries: p.wordBoundaryEligible))],
+          'findNoBounds': [for (final t in texts) _matches(p.matcher.findMatches(t))],
+          'findWords': [
+            for (final t in texts) _matches(p.matcher.findWordMatches(t, requireTokenBoundaries: p.wordBoundaryEligible))
+          ],
+        };
 
-  test('highlight patterns and their matchers equal the old engine', () {
-    final input = _json('$shared/inputs.json');
-    final golden = _json('$shared/golden.json');
-    final texts = (input['texts'] as List).cast<String>();
-    final cases = (input['highlight'] as List).cast<Map<String, dynamic>>();
-    for (var i = 0; i < cases.length; i++) {
-      final c = cases[i];
-      final g = golden['highlight'][i] as Map<String, dynamic>?;
-      final p = generateHighlightPattern(
+  HighlightPattern? highlightCase(Map<String, dynamic> c) => generateHighlightPattern(
         query: c['query'] as String,
         distance: c['distance'] as int,
         customSpacing: (c['customSpacing'] as Map).cast<String, String>(),
@@ -73,21 +62,64 @@ void main() {
         },
         anyOrder: c['anyOrder'] as bool,
       );
-      if (g == null) {
-        expect(p, isNull, reason: 'highlight $i');
-        continue;
-      }
-      expect(p!.combinedPattern, g['combined'], reason: 'combined $i');
-      expect(p.wordPatterns, g['words'], reason: 'words $i');
-      expect(p.wordBoundaryEligible, g['eligible'], reason: 'eligible $i');
-      expect(p.matcher.allowsCrossLine(), g['crossLine'], reason: 'crossLine $i');
-      expect([for (final t in texts) _matches(p.matcher.findMatches(t, requireTokenBoundaries: p.wordBoundaryEligible))],
-          g['find'],
-          reason: 'find $i');
-      expect([for (final t in texts) _matches(p.matcher.findWordMatches(t, requireTokenBoundaries: p.wordBoundaryEligible))],
-          g['findWords'],
-          reason: 'findWords $i');
+
+  test('query helpers equal the old engine', () {
+    final input = _json('$shared/inputs.json');
+    final golden = _json('$shared/golden.json');
+    final texts = (input['texts'] as List).cast<String>();
+    final queries = (input['queries'] as List).cast<String>();
+    for (var i = 0; i < queries.length; i++) {
+      final q = queries[i];
+      final g = golden['queries'][i] as Map<String, dynamic>;
+      expect(sanitizeQuery(q), g['sanitize'], reason: 'sanitize $i');
+      expect(splitQueryWords(q), g['split'], reason: 'split $i');
+      expect([for (final s in queryWordSpans(q)) [s.word, s.start, s.end]], g['spans'], reason: 'spans $i');
+      expect(generateLiteralHighlightPattern(q), g['literal'], reason: 'literal $i');
+      expect(pattern(generateSmartHighlightPattern(query: q, exact: true), texts), g['smartExact'], reason: 'smartExact $i');
+      expect(pattern(generateSmartHighlightPattern(query: q, exact: false), texts), g['smartFuzzy'],
+          reason: 'smartFuzzy $i');
     }
+  });
+
+  test('highlight patterns and their matchers equal the old engine', () {
+    final input = _json('$shared/inputs.json');
+    final golden = _json('$shared/golden.json');
+    final texts = (input['texts'] as List).cast<String>();
+    final cases = (input['highlight'] as List).cast<Map<String, dynamic>>();
+    for (var i = 0; i < cases.length; i++) {
+      expect(pattern(highlightCase(cases[i]), texts), golden['highlight'][i], reason: 'highlight $i');
+    }
+  });
+
+  test('highlighting speed (printed; numbers that count come from CI)', () {
+    final input = _json('$shared/inputs.json');
+    final texts = (input['texts'] as List).cast<String>();
+    final cases = (input['highlight'] as List).cast<Map<String, dynamic>>();
+    var n = 0;
+    final both = Stopwatch()..start();
+    for (var r = 0; r < 200; r++) {
+      for (final c in cases) {
+        final p = highlightCase(c);
+        if (p == null) continue;
+        for (final t in texts) {
+          n += p.matcher.findMatches(t, requireTokenBoundaries: p.wordBoundaryEligible).length;
+        }
+      }
+    }
+    both.stop();
+    final patterns = [for (final c in cases) highlightCase(c)].whereType<HighlightPattern>().toList();
+    final find = Stopwatch()..start();
+    for (var r = 0; r < 200; r++) {
+      for (final p in patterns) {
+        for (final t in texts) {
+          n += p.matcher.findMatches(t, requireTokenBoundaries: p.wordBoundaryEligible).length;
+        }
+      }
+    }
+    find.stop();
+    print('TIMING dart: build+find 200 rounds ${both.elapsedMilliseconds} ms; '
+        'find only 200 rounds ${find.elapsedMilliseconds} ms ($n matches)');
+    expect(n, greaterThan(0));
   });
 
   test('user regex plan and matcher equal the old engine', () {
@@ -103,7 +135,24 @@ void main() {
       expect(plan.words, g['words'], reason: 'words $i');
       final m = prepareUserRegexMatcher(regex[i]);
       expect(m == null ? null : [for (final t in texts) _matches(m.findMatches(t))], g['find'], reason: 'find $i');
+      if (m == null) continue;
+      // a user regex paints phrase matches only, whatever the caller asks, never across lines
+      final bounds = List.filled(8, false);
+      expect([for (final t in texts) _matches(m.findWordMatches(t, requireTokenBoundaries: bounds))], g['find'],
+          reason: 'findWords $i');
+      expect([for (final t in texts) _matches(m.findMatches(t, requireTokenBoundaries: bounds))], g['find'],
+          reason: 'find with bounds $i');
+      expect(m.allowsCrossLine(), isFalse, reason: 'crossLine $i');
     }
+  });
+
+  test('a nested quantifier in a user regex runs in linear time', () {
+    final m = prepareUserRegexMatcher('/(\u05d0+)+\u05d1/')!;
+    final line = '${'\u05d0' * 60}\u05d2 ${'\u05d0' * 3}\u05d1';
+    final watch = Stopwatch()..start();
+    final found = m.findMatches(line);
+    expect(watch.elapsedMilliseconds, lessThan(2000));
+    expect([for (final f in found) [f.start, f.end]], [[62, 66]]);
   });
 
   test('stamps equal the old engine', () {
@@ -125,8 +174,8 @@ void main() {
   });
 
   test('library book textHash equals the old engine (rows, BOM, data URIs, notes)', () {
-    final spec = _json('test/fixtures/otzaria_books.json');
-    final golden = _json('test/fixtures/otzaria_books_golden.json');
+    final spec = _json('$shared/books.json');
+    final golden = _json('$shared/books_golden.json');
     final tmp = Directory.systemTemp.createTempSync('se_otzaria_books_');
     try {
       final path = '${tmp.path}/seforim.db';

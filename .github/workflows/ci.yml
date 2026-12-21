@@ -37,7 +37,7 @@ jobs:
       - name: Build the test library and the fixture
         run: |
           set -o pipefail
-          cargo build --release --locked -p engine-ffi --no-default-features --features otzaria,semantic-test --target-dir target/sss-test 2>&1 | tail -3
+          cargo build --release --locked -p engine-ffi --no-default-features --features semantic-test --target-dir target/sss-test 2>&1 | tail -3
           cargo run --release --locked -p sss-fixture -- "$RUNNER_TEMP/sss-fixture" > "$RUNNER_TEMP/sss-fixture.json"
           case "$RUNNER_OS" in
             Windows) lib=seforim_search_native.dll ;;
@@ -72,6 +72,25 @@ jobs:
       - run: cargo test --locked -p engine-tests
       # the C ABI round trip in both wire formats (JSON default, MessagePack opt-in; ABI 39; se_writer_refresh, ABI 41)
       - run: cargo test --locked -p engine-ffi --test json_wire --test msgpack_wire --test docs_json --test docs_msgpack
+
+  # Otzaria's text / query helpers (Dart, otzaria/lib) against the old engine's goldens
+  # (dev/otzaria-text), the engine's user-regex plan and matchers through the C ABI,
+  # and the helpers' highlighting speed (printed: TIMING)
+  otzaria-text:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/engine-sources
+      - uses: Swatinem/rust-cache@v2
+      - uses: dart-lang/setup-dart@v1
+      - run: cargo build --release --locked -p engine-ffi
+      - name: dart analyze + test
+        working-directory: otzaria/lib
+        run: |
+          dart pub get >/dev/null
+          dart analyze
+          dart test test/otzaria_text_test.dart -r expanded
 
   # our tantivy copy's own unit tests (its fork repo runs no Actions), both term
   # dictionaries (FST default, quickwit SSTable), Linux + Windows; includes the

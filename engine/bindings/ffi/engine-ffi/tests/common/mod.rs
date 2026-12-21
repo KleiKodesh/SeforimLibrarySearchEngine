@@ -139,13 +139,32 @@ pub fn round_trip(msgpack: bool) {
         assert_eq!(take(msgpack, se_index_line_texts(lib, ids.as_ptr(), 2)), json!(["alpha", null]));
         se_index_close(lib);
 
-        // a helper request and result (Otzaria's text helpers: feature `otzaria`)
-        #[cfg(feature = "otzaria")]
-        {
-            let h = enc(msgpack, &json!({"op": "split_query_words", "query": "a b"}));
-            let words = take(msgpack, se_text_helper(h.as_ptr(), h.len()));
-            assert_eq!(words, json!(["a", "b"]));
+        // a user regex plan, and the line matcher of a pattern that spans a space
+        let q = "/al.ha/";
+        let plan = take(msgpack, se_regex_plan(q.as_ptr(), q.len()));
+        assert_eq!((&plan["kind"], plan["words"].as_array().map(Vec::len)), (&json!("word"), Some(1)));
+        let q = "/a b/";
+        assert_eq!(take(msgpack, se_regex_plan(q.as_ptr(), q.len()))["kind"], json!("words"));
+        let q = "/a[ ,]b/";
+        assert_eq!(take(msgpack, se_regex_plan(q.as_ptr(), q.len()))["kind"], json!("line"));
+        let m = se_line_regex_open(q.as_ptr(), q.len());
+        assert!(!m.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        // UTF-16 ranges into the source, markup included ("\u{1D400}" is two units)
+        let text = "\u{1D400} <i>a</i> b, xa a  b";
+        assert_eq!(take(msgpack, se_line_regex_find(m, text.as_ptr(), text.len())), json!([[6, 13], [18, 22]]));
+        se_line_regex_free(m);
+        // a word pattern of the plan as a whole-term matcher (case-insensitive)
+        let w = plan["words"][0].as_str().unwrap().to_string();
+        let t = se_term_regex_open(w.as_ptr(), w.len());
+        assert!(!t.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        for (term, want) in [("ALPHA", 1), ("alxha", 1), ("alpha2", 0), ("xalpha", 0)] {
+            assert_eq!(se_term_regex_is_match(t, term.as_ptr(), term.len()), want, "{term}");
         }
+        se_term_regex_free(t);
+        let bad = "(";
+        assert!(se_term_regex_open(bad.as_ptr(), bad.len()).is_null());
+        let word = "/alpha/";
+        assert!(se_line_regex_open(word.as_ptr(), word.len()).is_null(), "a word pattern has no line matcher");
         scope_keys(msgpack, &base.join("scope").to_string_lossy());
     }
     let _ = std::fs::remove_dir_all(base);

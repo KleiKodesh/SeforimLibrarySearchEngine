@@ -85,8 +85,11 @@ in one or two lines. Remove entries that turn out to be wrong.
   indexes are refused (rebuild). Stage 8 (2026-12-07, ABI 50): search option `relevance_params`
   (tier boosts + fuzzy floors, each optional, defaults = Otzaria's; Rust + Dart, not C#); the
   per-group rank is the host's `base_books` / `book_generations`. Stage 9: cleanup
-  (`sample_line_spec` without app columns). Step 3 done
-  (stages 1-9). Left: none.
+  (`sample_line_spec` without app columns). Stage 10 (2026-12-21, ABI 68): Otzaria's text /
+  query helpers and the book textHash are Dart in `otzaria/lib/lib/src/otzaria_text*.dart`
+  (goldens `dev/otzaria-text/`); crate `otzaria-compat` and feature `otzaria` are gone; the
+  engine keeps the generic user-regex plan, whole-term matcher and line matcher
+  (`se_regex_plan`, `se_term_regex_*`, `se_line_regex_*`). Step 3 done (stages 1-10). Left: none.
 - **THE INDEX IS THE BARE MINIMUM (engine + seforim.db in tandem).** The engine is
   always used together with the seforim.db SQLite DB, so the index stores only the
   postings (+freqs/positions when built with positions, for span/slop) plus
@@ -597,7 +600,7 @@ FAISS: `git submodule update --init engine/tantivy engine/SeforimSemanticSearch`
 `OTZARIA_FAISS_DIR=$(dev/faiss/fetch_prebuilt.sh [<triple>])` (hashes pinned in `dev/faiss/SHA256SUMS`; CI: action
 `.github/actions/engine-sources`; the Dart hook's cargo source fetches it itself). Queries embed with ONNX Runtime,
 loaded at run time (feature `onnx`, default). Tests: CI job `sss-bindings` (engine-ffi with
-`--no-default-features --features otzaria,semantic-test`: the hash stand-in embeds; fixture `dev/sss-fixture`).
+`--no-default-features --features semantic-test`: the hash stand-in embeds; fixture `dev/sss-fixture`).
 
 ## README rule (user, 2026-12-21) - binding for every contributor and agent
 

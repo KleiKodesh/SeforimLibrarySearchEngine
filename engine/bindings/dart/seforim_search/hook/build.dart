@@ -162,8 +162,8 @@ Future<File> _cargoBuild(BuildInput input, BuildOutputBuilder output, String car
   output.dependencies.addAll([
     workspace.uri.resolve('Cargo.lock'),
     workspace.uri.resolve('Cargo.toml'),
-    for (final crate in ['engine/bindings/ffi/engine-ffi', 'engine/src', 'otzaria/lib/otzaria-compat', 'engine/user-docs', 'engine/tantivy']) workspace.uri.resolve('$crate/Cargo.toml'),
-    for (final crate in ['engine/bindings/ffi/engine-ffi', 'engine/src', 'otzaria/lib/otzaria-compat', 'engine/user-docs', 'engine/tantivy']) workspace.uri.resolve(crate == 'engine/src' ? '$crate/' : '$crate/src/'),
+    for (final crate in ['engine/bindings/ffi/engine-ffi', 'engine/src', 'engine/user-docs', 'engine/tantivy']) workspace.uri.resolve('$crate/Cargo.toml'),
+    for (final crate in ['engine/bindings/ffi/engine-ffi', 'engine/src', 'engine/user-docs', 'engine/tantivy']) workspace.uri.resolve(crate == 'engine/src' ? '$crate/' : '$crate/src/'),
     // SeforimSemanticSearch (submodule), compiled into engine-ffi
     for (final crate in _sssCrates) workspace.uri.resolve('engine/SeforimSemanticSearch/crates/$crate/Cargo.toml'),
     for (final crate in _sssCrates) workspace.uri.resolve('engine/SeforimSemanticSearch/crates/$crate/src/'),

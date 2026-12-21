@@ -1,7 +1,7 @@
 using System;
-using SeforimSearch.Engine.Native;
+using KitveiHakodesh.Search.Native;
 
-namespace SeforimSearch.Engine
+namespace KitveiHakodesh.Search
 {
     /// <summary>
     /// Puts the CALLING OS thread into the OS background mode (low CPU, and where the OS

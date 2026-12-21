@@ -28,7 +28,7 @@ namespace SeforimSearch.Demo.Host
         /// <summary>Index with positions: the window decided during the search, as word
         /// positions (word-level descriptor). Null once the descriptor above is final (always
         /// on an index without positions). Demo host side: not part of Core's DTO.</summary>
-        public SeforimSearch.Engine.WordWindow? Window { get; set; }
+        public KitveiHakodesh.Search.WordWindow? Window { get; set; }
 
         /// <summary>Turns <see cref="Window"/> into the final descriptor with the line text
         /// (<see cref="FtsWindowFinisher.Finish"/>). Null when nothing is pending.</summary>

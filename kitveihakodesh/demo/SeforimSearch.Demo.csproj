@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    The demo CLI and selftest: the engine package (kitveihakodesh/lib, SeforimSearch.Engine) fed
+    The demo CLI and selftest: the engine package (kitveihakodesh/lib, KitveiHakodesh.Search) fed
     from seforim.db. SeforimDb/ reads seforim.db (schema probe, zstd line content, catalog order,
     footnote ids, provenance fingerprint, the pooled corpus, the related-forms lexicon) on
     Microsoft.Data.Sqlite: the demo's own SQLite (the engine package holds none). Host/ holds
@@ -25,7 +25,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\lib\SeforimSearch.Engine.csproj" />
+    <ProjectReference Include="..\lib\KitveiHakodesh.Search.csproj" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">

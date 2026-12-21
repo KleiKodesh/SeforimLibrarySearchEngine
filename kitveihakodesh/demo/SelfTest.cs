@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
 using SeforimSearch.Demo.Host;
 using SeforimSearch.Demo.SeforimDbFullTextSearch;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
 
 namespace SeforimSearch.Demo
 {

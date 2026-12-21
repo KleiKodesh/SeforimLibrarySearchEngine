@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Threading;
-using SeforimSearch.Engine.Native;
+using KitveiHakodesh.Search.Native;
 
-namespace SeforimSearch.Engine
+namespace KitveiHakodesh.Search
 {
     /// <summary>One place an autocomplete looks, as the search's own filters; both null =
     /// the whole library.</summary>

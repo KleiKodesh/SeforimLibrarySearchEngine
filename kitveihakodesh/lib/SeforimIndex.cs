@@ -1,9 +1,9 @@
 using System;
 using System.Threading;
 using System.Collections.Generic;
-using SeforimSearch.Engine.Native;
+using KitveiHakodesh.Search.Native;
 
-namespace SeforimSearch.Engine
+namespace KitveiHakodesh.Search
 {
     /// <summary>
     /// A line index on disk. Thread safety: searches may run concurrently from

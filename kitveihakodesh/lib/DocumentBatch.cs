@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 
-namespace SeforimSearch.Engine
+namespace KitveiHakodesh.Search
 {
     /// <summary>
     /// Documents to add, written compactly: each distinct string (field names, stored texts,

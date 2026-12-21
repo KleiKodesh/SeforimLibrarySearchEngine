@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
-using SeforimSearch.Engine.Native;
+using KitveiHakodesh.Search.Native;
 
-namespace SeforimSearch.Engine
+namespace KitveiHakodesh.Search
 {
     /// <summary>Which indexes of a set a search reads (<see cref="SearchOptions.Sources"/>,
     /// <see cref="SeforimIndex.AttachPeers"/>).</summary>

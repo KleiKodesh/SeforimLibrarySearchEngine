@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using SeforimSearch.Engine.Native;
+using KitveiHakodesh.Search.Native;
 
-namespace SeforimSearch.Engine.Semantic
+namespace KitveiHakodesh.Search.Semantic
 {
     /// <summary>An error of a SeforimSemanticSearch call, with the API's error kind.</summary>
     public sealed class SemanticSearchException : Exception

@@ -100,7 +100,7 @@ namespace SeforimSearch.Demo.Host
             int maxWordDistance,
             bool requireOrdered,
             int contextWords,
-            SeforimSearch.Engine.WalkOptions? wordOptions,
+            KitveiHakodesh.Search.WalkOptions? wordOptions,
             FtsTermTable terms,
             CancellationToken cancellationToken = default,
             Action<string>? onStage = null,
@@ -123,10 +123,10 @@ namespace SeforimSearch.Demo.Host
 
             var searchOptions = new TantivySearchOptions
             {
-                WordOptions = wordOptions ?? new SeforimSearch.Engine.WalkOptions
+                WordOptions = wordOptions ?? new KitveiHakodesh.Search.WalkOptions
                 {
                     IgnoreQuotes = true,
-                    KtivRules = SeforimSearch.Engine.KtivRules.FtsLib, // FtsLib's KetivExpander
+                    KtivRules = KitveiHakodesh.Search.KtivRules.FtsLib, // FtsLib's KetivExpander
                 },
                 MaxWordDistance = maxWordDistance >= int.MaxValue ? (int?)null : maxWordDistance,
                 RequireOrdered = requireOrdered,

@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
 using SeforimSearch.Demo.SeforimDbFullTextSearch;
 
 namespace SeforimSearch.Demo.Host

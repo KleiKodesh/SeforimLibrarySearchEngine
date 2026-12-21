@@ -6,7 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using SeforimSearch.Engine.Semantic;
+using KitveiHakodesh.Search.Semantic;
 
 namespace SeforimSearch.Demo
 {
@@ -22,7 +22,7 @@ namespace SeforimSearch.Demo
             NativeLibrary.SetDllImportResolver(typeof(SemanticEngine).Assembly,
                 (name, _, _) => name == "seforim_search_native" ? NativeLibrary.Load(native) : IntPtr.Zero);
 
-            if (args.Length > 2 && args[2] == "--msgpack") SeforimSearch.Engine.NativeAbi.UseMessagePack();
+            if (args.Length > 2 && args[2] == "--msgpack") KitveiHakodesh.Search.NativeAbi.UseMessagePack();
 
             using var doc = JsonDocument.Parse(File.ReadAllText(args[0]));
             string vectors = doc.RootElement.GetProperty("vectors_dir").GetString()!;

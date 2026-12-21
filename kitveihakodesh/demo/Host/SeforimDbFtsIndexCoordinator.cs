@@ -83,7 +83,7 @@ namespace SeforimSearch.Demo.Host
 
         /// <summary>Demo only: Otzaria's per-word options for the streamed searches (the CLI's
         /// --prefixes etc.). Null = Core's behaviour (FtsLib's ketiv rules, quotes ignored).</summary>
-        public SeforimSearch.Engine.WalkOptions? WordOptions { get; set; }
+        public KitveiHakodesh.Search.WalkOptions? WordOptions { get; set; }
 
         public bool HasDb => _source == null ? _engine != null : _source.IsAvailable;
 

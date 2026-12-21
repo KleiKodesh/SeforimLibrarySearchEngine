@@ -4,7 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
 
 namespace SeforimSearch.Demo.SeforimDbFullTextSearch
 {

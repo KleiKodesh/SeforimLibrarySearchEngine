@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 
-namespace SeforimSearch.Engine
+namespace KitveiHakodesh.Search
 {
     /// <summary>Thrown when the native engine reports an error.</summary>
     public sealed class SeforimEngineException : Exception

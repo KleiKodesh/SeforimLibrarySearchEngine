@@ -46,8 +46,8 @@ def main():
     versions = {
         "engine/src/Cargo.toml": grab("engine/src/Cargo.toml", r'^version\s*=\s*"([^"]+)"'),
         "otzaria/pubspec.yaml": grab("otzaria/pubspec.yaml", r"^version:\s*([^\s#]+)"),
-        "kitveihakodesh/lib/SeforimSearch.Engine.csproj": grab(
-            "kitveihakodesh/lib/SeforimSearch.Engine.csproj", r"<Version>([^<]+)</Version>"),
+        "kitveihakodesh/lib/KitveiHakodesh.Search.csproj": grab(
+            "kitveihakodesh/lib/KitveiHakodesh.Search.csproj", r"<Version>([^<]+)</Version>"),
     }
     version = versions["engine/src/Cargo.toml"]
     if len(set(versions.values())) != 1:

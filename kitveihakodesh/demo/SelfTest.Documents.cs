@@ -1,7 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
 
 namespace SeforimSearch.Demo
 {

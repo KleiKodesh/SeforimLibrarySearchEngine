@@ -189,7 +189,7 @@ in one or two lines. Remove entries that turn out to be wrong.
 - **C# must build and run on .NET 10 AND .NET Framework 4.8.** Package =
   netstandard2.0; demo = `net10.0;net48`, x64.
 - **The C# demo's host layer (`Host/`) keeps FtsLib / Core class and member names** (step-for-step port).
-- **The C# package (`SeforimSearch.Engine`) supports ONLY what KitveiHakodesh uses** (user,
+- **The C# package (`KitveiHakodesh.Search`) supports ONLY what KitveiHakodesh uses** (user,
   2026-11-16; KHS reaches it through FtsLib.Tantivy and its folder indexes; verify in KHS's
   CSharpBackend + vue-frontend before adding/removing), e.g. full-text search (search, stream, group
   terms, locate, counts, index build / update), the user index set (issue #44, user 2026-12-01)

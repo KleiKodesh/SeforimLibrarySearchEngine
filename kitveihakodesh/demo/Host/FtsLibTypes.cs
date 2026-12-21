@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
 using SeforimSearch.Demo.SeforimDbFullTextSearch;
 
 // The demo's host types, named after FtsLib's (KitveiHakodesh Core) so the ported
@@ -41,7 +41,7 @@ namespace SeforimSearch.Demo.Host
         /// <summary>The word-level descriptor decided from the index positions during the
         /// search (index with positions): the line passed, its window is known, and no text
         /// was read (<see cref="Content"/> is empty). Null: FtsLib's path (text read, located).</summary>
-        internal SeforimSearch.Engine.WordWindow? Window { get; set; }
+        internal KitveiHakodesh.Search.WordWindow? Window { get; set; }
 
         /// <summary>The hit's index in its search's hits (-1 unknown): lets the engine
         /// locate the snippet from the index positions without looking the line up.</summary>

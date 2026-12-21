@@ -164,7 +164,7 @@ namespace SeforimSearch.Demo
 
             // FtsLib's '^' marker: ktiv with FtsLib's rules on that typed word ('|' is no word)
             var t = FtsQuerySyntax.Terms("a | ^b c *^d e+");
-            bool Ketiv(SeforimSearch.Engine.WordOptions w) => w.KtivMaleHaser == true && w.KtivRules == SeforimSearch.Engine.KtivRules.FtsLib;
+            bool Ketiv(KitveiHakodesh.Search.WordOptions w) => w.KtivMaleHaser == true && w.KtivRules == KitveiHakodesh.Search.KtivRules.FtsLib;
             Check(t.Count == 4 && Ketiv(t[0].Options.AlternativeWords.Single().Options) && !Ketiv(t[0].Options)
                   && !Ketiv(t[1].Options) && Ketiv(t[2].Options) && !Ketiv(t[3].Options), "ketiv words");
             // end to end on the fixture: '^' finds what the ktiv walk finds, and is not dropped silently

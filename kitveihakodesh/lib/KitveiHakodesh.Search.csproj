@@ -13,8 +13,8 @@
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <RootNamespace>SeforimSearch.Engine</RootNamespace>
-    <PackageId>SeforimSearch.Engine</PackageId>
+    <RootNamespace>KitveiHakodesh.Search</RootNamespace>
+    <PackageId>KitveiHakodesh.Search</PackageId>
     <Version>0.3.0</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <Description>Hebrew full-text search engine (tantivy) with FtsLib-compatible snippets.</Description>
@@ -103,13 +103,13 @@
       <_SeNeedFetch Condition="'$(_SeCommit)' != '' and ('$(_SeCommit)' != '$(_SeFetchedCommit)' or !Exists('$(_SeNativeDll)'))">true</_SeNeedFetch>
     </PropertyGroup>
     <Error Condition="'$(_SeCommit)' == '' and !Exists('$(_SeNativeDll)')"
-           Text="SeforimSearch.Engine: no native library in $(NativeLibDir) and no git commit to fetch one for. Build the engine with cargo, or build from a git checkout." />
-    <Message Importance="high" Text="SeforimSearch.Engine: fetching the native library of $(_SeCommit)" Condition="'$(_SeNeedFetch)' == 'true'" />
+           Text="KitveiHakodesh.Search: no native library in $(NativeLibDir) and no git commit to fetch one for. Build the engine with cargo, or build from a git checkout." />
+    <Message Importance="high" Text="KitveiHakodesh.Search: fetching the native library of $(_SeCommit)" Condition="'$(_SeNeedFetch)' == 'true'" />
     <DownloadFile Condition="'$(_SeNeedFetch)' == 'true'" ContinueOnError="true" SkipUnchangedFiles="false" Retries="3" RetryDelayMilliseconds="3000"
                   DestinationFolder="$(NativeLibDir)" DestinationFileName="$([System.IO.Path]::GetFileName('$(_SeNativeTemp)'))"
                   SourceUrl="https://github.com/Otzaria/SeforimSearchEngine/releases/download/native-$(_SeCommit)/seforim_search_native.dll" />
     <Error Condition="'$(_SeNeedFetch)' == 'true' and !Exists('$(_SeNativeTemp)')"
-           Text="SeforimSearch.Engine: no prebuilt native library for commit $(_SeCommit) (release native-$(_SeCommit)). Wait for the native-windows-dll-per-commit workflow of that commit, build the engine with cargo, or pass -p:SeforimFetchPrebuiltNative=false." />
+           Text="KitveiHakodesh.Search: no prebuilt native library for commit $(_SeCommit) (release native-$(_SeCommit)). Wait for the native-windows-dll-per-commit workflow of that commit, build the engine with cargo, or pass -p:SeforimFetchPrebuiltNative=false." />
     <Copy Condition="'$(_SeNeedFetch)' == 'true'" SourceFiles="$(_SeNativeTemp)" DestinationFiles="$(_SeNativeDll)" Retries="5" RetryDelayMilliseconds="200" />
     <Delete Condition="'$(_SeNeedFetch)' == 'true'" Files="$(_SeNativeTemp)" />
     <WriteLinesToFile Condition="'$(_SeNeedFetch)' == 'true'" File="$(_SeNativeStamp)" Lines="$(_SeCommit)" Overwrite="true" />

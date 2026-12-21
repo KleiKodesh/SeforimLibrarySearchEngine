@@ -4,9 +4,9 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
-using SeforimSearch.Engine.Native;
+using KitveiHakodesh.Search.Native;
 
-namespace SeforimSearch.Engine
+namespace KitveiHakodesh.Search
 {
     /// <summary>
     /// The C ABI check: the native library's <c>se_abi_version()</c> must equal
@@ -80,7 +80,7 @@ namespace SeforimSearch.Engine
             if (loaded == expected) return;
             string where = string.IsNullOrEmpty(path) ? "seforim_search_native (path unknown)" : path;
             throw new SeforimEngineException(
-                "seforim_search_native ABI mismatch: the .NET package SeforimSearch.Engine needs ABI " + expected +
+                "seforim_search_native ABI mismatch: the .NET package KitveiHakodesh.Search needs ABI " + expected +
                 ", the library at \"" + where + "\" has ABI " +
                 (loaded == 0 ? "0 (older than ABI versioning)" : loaded.ToString()) +
                 ". Use the native library built for this package version.");
@@ -88,7 +88,7 @@ namespace SeforimSearch.Engine
     }
 }
 
-namespace SeforimSearch.Engine.Native
+namespace KitveiHakodesh.Search.Native
 {
     /// <summary>A u32 buffer owned by the native library (see se_buffer_free).</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -488,7 +488,7 @@ namespace SeforimSearch.Engine.Native
     }
 }
 
-namespace SeforimSearch.Engine.Native
+namespace KitveiHakodesh.Search.Native
 {
     /// <summary>Owns a native index pointer; freed exactly once.</summary>
     internal sealed class IndexHandle : SafeHandle
@@ -666,7 +666,7 @@ namespace SeforimSearch.Engine.Native
     }
 }
 
-namespace SeforimSearch.Engine.Semantic
+namespace KitveiHakodesh.Search.Semantic
 {
     /// <summary>SeforimSemanticSearch's C ABI (se_sss_*, engine/src/ffi.rs) in seforim_search_native.
     /// Strings cross as UTF-8 pointer + length; results in the wire format (free as the rest).</summary>

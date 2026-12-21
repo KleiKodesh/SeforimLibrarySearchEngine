@@ -5,7 +5,7 @@ using System.Linq;
 using System.Text;
 using SeforimSearch.Demo.Host;
 using SeforimSearch.Demo.SeforimDbFullTextSearch;
-using SeforimSearch.Engine;
+using KitveiHakodesh.Search;
 
 namespace SeforimSearch.Demo
 {

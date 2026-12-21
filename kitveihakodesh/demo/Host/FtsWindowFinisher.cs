@@ -39,7 +39,7 @@ namespace SeforimSearch.Demo.Host
             var pending = new List<int>();
             for (int i = 0; i < hits.Count; i++) if (hits[i].Window is { IsNone: false }) pending.Add(i);
             if (pending.Count == 0) return;
-            var windows = new SeforimSearch.Engine.WordWindow[pending.Count];
+            var windows = new KitveiHakodesh.Search.WordWindow[pending.Count];
             var lineTexts = new string[pending.Count];
             for (int k = 0; k < pending.Count; k++)
             {

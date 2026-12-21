@@ -1,6 +1,6 @@
 /// Dart binding for the seforim_search_native Hebrew full-text engine.
 ///
-/// Mirrors the C# package `SeforimSearch.Engine`: [SeforimIndex],
+/// Mirrors the C# package `KitveiHakodesh.Search`: [SeforimIndex],
 /// [IndexWriter], [SearchSession] and the request/result models.
 library;
 

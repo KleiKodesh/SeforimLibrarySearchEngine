@@ -83,8 +83,8 @@ in one or two lines. Remove entries that turn out to be wrong.
   `otzaria-compat` (engine-ffi feature `otzaria`, default on) writes the chunk-recipe columns
   through the core's generic `LineDoc.extra` / `LineHook`; core unit tests compile its
   `chunk_columns.rs` via `#[path]` (a dev-dependency would be a second copy of the core; gone in stage 4).
-  Stage 3 (no ABI change): Otzaria's text / query helpers moved `hebrew-fts/src/otzaria/` ->
-  `otzaria-compat/src/text/` (hebrew-fts no longer depends on seforim-vectors); their FFI glue
+  Stage 3 (no ABI change): Otzaria's text / query helpers moved `engine/hebrew-fts/src/otzaria/` ->
+  `otzaria/otzaria-compat/src/text/` (hebrew-fts no longer depends on seforim-vectors); their FFI glue
   (`otzaria_text.rs`, `semantic_aux.rs`) is `cfg(feature = "otzaria")`, so 18 se_* symbols are
   absent with `--no-default-features`.
   Stage 4 (2026-12-07, no ABI change): the semantic resolver and semantic-only search moved to
@@ -175,12 +175,12 @@ in one or two lines. Remove entries that turn out to be wrong.
   FtsLib: `CSharpBackend\FtsLib-Csharp\FtsLib`. Core: `CSharpBackend\KitveiHakodesh.Core`.
   Check on-disk vs git HEAD (`git status`) first; files were once deleted on disk.
 - **No database code in Rust / tantivy.** Anything that needs SQLite or knows the
-  seforim.db schema lives in the C# host side (`csharp/SeforimSearch.SeforimDb`, the demo's
+  seforim.db schema lives in the C# host side (`kitveihakodesh/csharp/SeforimSearch.SeforimDb`, the demo's
   seforim.db code; the engine package has no SQLite). The engine is
   fed lines and texts by the host. This includes a short snippet's neighbour
   context: "it has to do with the seforim db", so no neighbour helper in Rust; the
   host reads the neighbours and shows them as plain context (user's rule).
-- **tantivy/ is our modified copy** ("KleiKodesh version", the user dislikes "fork"
+- **engine/tantivy/ is our modified copy** ("KleiKodesh version", the user dislikes "fork"
   meaning anything online). Commit straight to its `main`, no branches. It is a git submodule
   (origin = KleiKodesh/tantivy); after tantivy commits, push it, then `git add tantivy` here.
 - **Engine changes belong IN tantivy when they reuse what the engine already computes**
@@ -228,7 +228,7 @@ in one or two lines. Remove entries that turn out to be wrong.
 - **Run a QA subagent before EVERY commit**: it reviews the staged diff (correctness,
   FtsLib parity, README kept current, no AI co-author line). Fix what it finds, then commit.
 - **NEVER add Claude as co-author** (no `Co-Authored-By: Claude` or any AI attribution
-  line) in ANY commit or PR, in this repo AND in tantivy/. No exceptions, ever.
+  line) in ANY commit or PR, in this repo AND in engine/tantivy/. No exceptions, ever.
 - **Keep README.md / docs/DETAILS.md current automatically**: every commit that adds, changes or
   removes a feature, option, layout item, known difference or open item updates
   README.md in the SAME commit. Never leave it for later; don't wait to be asked.
@@ -271,20 +271,20 @@ Stale: Since 2026-12-07 (appendix G) a capped ktiv walk keeps the fewest-change 
 ## How the parts fit
 
 ```
-tantivy/ (our copy)   MatchedTermsSink · shortest-first capped walk · SpanQuery
+engine/tantivy/ (our copy)   MatchedTermsSink · shortest-first capped walk · SpanQuery
    ↑
-hebrew-fts/           tokenizer (FtsLib scanner) · walks · wildcard · snippet locator
+engine/hebrew-fts/           tokenizer (FtsLib scanner) · walks · wildcard · snippet locator
    ↑
-seforim-engine/       line index fed by host · search in catalog order · snippet session
+engine/seforim-engine/       line index fed by host · search in catalog order · snippet session
                       · FM-index sidecar (FtsLib FmIndex) for leading-* and fuzzy
    ↑
-engine-ffi/           C ABI → seforim_search_native.dll
+engine/engine-ffi/           C ABI → seforim_search_native.dll
    ↑
-csharp/SeforimSearch.Engine/   netstandard2.0 P/Invoke package
+engine/bindings/csharp/SeforimSearch.Engine/   netstandard2.0 P/Invoke package
    ↑
-csharp/SeforimSearch.Demo/     CLI + selftest; Host/ = host logic ported from Core / FtsLib
+kitveihakodesh/csharp/SeforimSearch.Demo/     CLI + selftest; Host/ = host logic ported from Core / FtsLib
                                (build / updates, coordinator, batch plan, snippet texts);
-                               reads seforim.db through csharp/SeforimSearch.SeforimDb/
+                               reads seforim.db through kitveihakodesh/csharp/SeforimSearch.SeforimDb/
                                (seforim.db code copied from Core, sqlite + zstd)
 ```
 
@@ -441,7 +441,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   merged could not be found in the SegmentManager" (two full builds died this way; the
   first error was lost to a `| tail`). `merge_all` now sets `NoMergePolicy`, reads ids
   from `index.searchable_segment_ids()`, and retries if an in-flight merge wins.
-- **Leading-`*` goes through the FM-index sidecar; fuzzy through the FST walk since 2026-12-07 (appendix A; `SEFORIM_FUZZY_PATH=fm` for A/B)** (`seforim-engine/src/fm_index.rs`,
+- **Leading-`*` goes through the FM-index sidecar; fuzzy through the FST walk since 2026-12-07 (appendix A; `SEFORIM_FUZZY_PATH=fm` for A/B)** (`engine/seforim-engine/src/fm_index.rs`,
   a port of FtsLib's `FmIndex.cs`; `fm_sidecar.rs` builds `<segment>.fmi` after the merge;
   `fm_expand.rs` = FtsLib's `IsFmWildcard` / `ExpandWildcardWithFm` / `ExpandFuzzy`).
   The user's instruction: "build an fm index like in fts lib", not a trigram index. The
@@ -469,7 +469,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   measured slower (run 46339044079: 281 vs 200 ms common phrase total): reading positions of every
   line holding a slot term costs more than the bitmap AND + positions of the candidate pairs only. In tests `cross_line::find` runs both and asserts equal pairs.
 - Cross-line joins CONTENT words (Otzaria `content_range`): line-edge enumerators are
-  skipped via the `line_first` / `line_last` fields (`hebrew-fts/src/line_edges.rs`).
+  skipped via the `line_first` / `line_last` fields (`engine/hebrew-fts/src/line_edges.rs`).
 - `%` is FtsLib's GrammarExpander (its own 34/32 tables), NOT the Otzaria walk options.
 - FtsLibDump off Windows uses `KitveiHakodesh.Core.Portable` (KitveiHakodesh repo: plain
   net10.0 project linking Core's own FTS / seforim.db / catalog sources; registry and kernel32

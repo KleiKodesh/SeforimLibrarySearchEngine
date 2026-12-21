@@ -30,7 +30,7 @@ Created by pcinfogmach for use with the Otzaria and Kitvei HaKodesh programs.
 - ✅ User index: documents outside the library
 - ✅ C ABI with thin C# and Dart APIs; prebuilt native libraries published per commit
 - ✅ CI on Linux and Windows; live tests on macOS too
-- ⬜ Folder layout: `engine/`, `otzaria/`, `kitveihakodesh/`
+- ✅ Folder layout: `engine/`, `otzaria/`, `kitveihakodesh/`
 - ⬜ SeforimSemanticSearch as a submodule, compiled into the same native library, with its own C ABI and C# / Dart APIs
 - ⬜ Combined search: one call that searches full-text and semantic and ranks by both
 - ⬜ A lock so Otzaria and Kitvei HaKodesh can use the same data at the same time

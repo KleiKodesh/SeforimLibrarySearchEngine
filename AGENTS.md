@@ -18,7 +18,7 @@ often.
 - **The index is the bare minimum.** No seforim.db / SQLite code in Rust or tantivy; the
   host reads the DB and feeds lines.
 - **No hacks, ever, even if a hack looks faster or simpler.** We own all the source code:
-  the engine, our tantivy copy (`tantivy/`), FtsLib / KitveiHakodesh Core and the hosts. So
+  the engine, our tantivy copy (`engine/tantivy/`), FtsLib / KitveiHakodesh Core and the hosts. So
   any feature that is needed is built in properly, at the right layer, even when that means
   changing tantivy or FtsLib. Never approximate a feature by composing existing calls,
   post-filtering, host-side workarounds or shortcuts that drop correctness.
@@ -34,7 +34,7 @@ often.
   dictionaries, grouping and display of results) stays in the host and never moves into
   the engine.
 - **Never add an AI co-author or any AI attribution line** to a commit or PR, in this repo
-  or in `tantivy/`.
+  or in `engine/tantivy/`.
 - **Quick tests only** (unit tests, small fixtures, builds). Full-DB rebuilds, parity sets
   and benchmarks only when the user explicitly asks.
 - **Commit only your own work:** stage explicit paths (never `git add -A` / `.`), and never

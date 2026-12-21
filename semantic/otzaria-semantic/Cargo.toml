@@ -7,12 +7,12 @@ description = "Semantic search over the seforim-engine line index: Otzaria's chu
 license = "MIT"
 
 [dependencies]
-seforim-engine = { path = "../../seforim-engine" }
+seforim-engine = { path = "../../engine/seforim-engine" }
 seforim-vectors = { path = "../seforim-vectors" }
-otzaria-compat = { path = "../../otzaria-compat" }
-user-docs = { path = "../../user-docs" }
-hebrew-fts = { path = "../../hebrew-fts" }
-tantivy = { path = "../../tantivy" }
+otzaria-compat = { path = "../../otzaria/otzaria-compat" }
+user-docs = { path = "../../engine/user-docs" }
+hebrew-fts = { path = "../../engine/hebrew-fts" }
+tantivy = { path = "../../engine/tantivy" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 unicode-general-category = "1.0"
@@ -24,4 +24,4 @@ regex = { version = "1", default-features = false, features = ["std", "unicode"]
 
 [dev-dependencies]
 tempfile = "3"
-ftslib-syntax = { path = "../../test-support/ftslib-syntax" }
+ftslib-syntax = { path = "../../engine/test-support/ftslib-syntax" }

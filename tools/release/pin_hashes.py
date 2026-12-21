@@ -1,4 +1,4 @@
-"""Writes dart/seforim_search/lib/src/hook/asset_hashes.g.dart from a
+"""Writes engine/bindings/dart/seforim_search/lib/src/hook/asset_hashes.g.dart from a
 release's SHA256SUMS (lines "<sha256>  <file>").
 
     python -I -X utf8 tools/release/pin_hashes.py <tag> <SHA256SUMS> [out.dart]
@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from targets import TARGETS, release_file  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DEFAULT_OUT = os.path.join(ROOT, "dart", "seforim_search", "lib", "src", "hook", "asset_hashes.g.dart")
+DEFAULT_OUT = os.path.join(ROOT, "engine", "bindings", "dart", "seforim_search", "lib", "src", "hook", "asset_hashes.g.dart")
 
 
 def main():

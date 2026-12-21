@@ -71,7 +71,7 @@ jobs:
         shell: bash
         run: |
           set -u +e +o pipefail
-          DEMO=csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo.exe
+          DEMO=kitveihakodesh/csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo.exe
           mkdir -p C:/bench/logs
           export BUILD_ONLY=1 BUILD_WRAP="python -I -u tools/bench/memsample.py --"
           for v in ${{ inputs.windows_variants }}; do
@@ -111,7 +111,7 @@ jobs:
         if: inputs.linux_variants != ''
         run: |
           set -u +e +o pipefail
-          DEMO=csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo
+          DEMO=kitveihakodesh/csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo
           mkdir -p /mnt/bench/logs
           export BUILD_ONLY=1 BUILD_WRAP="python -I -u tools/bench/memsample.py --"
           for v in ${{ inputs.linux_variants }}; do
@@ -129,7 +129,7 @@ jobs:
         if: inputs.heaptrack_variant != ''
         run: |
           set -u +e +o pipefail
-          DEMO=csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo
+          DEMO=kitveihakodesh/csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo
           mkdir -p /mnt/bench/logs /mnt/bench/ht
           export BUILD_ONLY=1 BUILD_WRAP="heaptrack -o /mnt/bench/ht/ours"
           bash tools/bench/buildexp_variant.sh "${{ inputs.heaptrack_variant }}" "$DEMO" /mnt/bench/data/seforim.db /mnt/bench/indexes/x /mnt/bench/logs

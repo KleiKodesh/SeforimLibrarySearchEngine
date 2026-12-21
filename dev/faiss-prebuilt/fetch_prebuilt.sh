@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Downloads SeforimSemanticSearch's prebuilt static FAISS for a Rust target into
 # .faiss/faiss-<target>/ (gitignored); the engine's semantic search (SeforimSemanticSearch) links it:
-#   OTZARIA_FAISS_DIR=$(dev/faiss/fetch_prebuilt.sh [<target>]) cargo build ...
+#   OTZARIA_FAISS_DIR=$(dev/faiss-prebuilt/fetch_prebuilt.sh [<target>]) cargo build ...
 # The release is the one for the submodule's own build_faiss.sh as committed (tag
 # faiss-<FAISS tag>-<first 12 hex of the script's SHA-256>); the archive is checked against
-# the hash pinned in dev/faiss/SHA256SUMS (a new release tag: update that file from the
+# the hash pinned in dev/faiss-prebuilt/SHA256SUMS (a new release tag: update that file from the
 # release's SHA256SUMS). Default target: the host's. Needs git, curl, tar, and zstd (else
 # Python's zstandard). Prints the prefix.
 set -euo pipefail
@@ -29,8 +29,8 @@ fi
 mkdir -p "$dest"
 base="https://github.com/Otzaria/SeforimSemanticSearch/releases/download/$tag"
 curl -fsSL --retry 3 -o "$work/faiss-$target.tar.zst" "$base/faiss-$target.tar.zst"
-want="$(grep " $tag/faiss-$target.tar.zst\$" "$root/dev/faiss/SHA256SUMS" | cut -d' ' -f1)"
-[ -n "$want" ] || { echo "no pinned hash for $tag/faiss-$target.tar.zst in dev/faiss/SHA256SUMS" >&2; exit 1; }
+want="$(grep " $tag/faiss-$target.tar.zst\$" "$root/dev/faiss-prebuilt/SHA256SUMS" | cut -d' ' -f1)"
+[ -n "$want" ] || { echo "no pinned hash for $tag/faiss-$target.tar.zst in dev/faiss-prebuilt/SHA256SUMS" >&2; exit 1; }
 got="$(sha "$work/faiss-$target.tar.zst" | cut -d' ' -f1)"
 [ "$got" = "$want" ] || { echo "faiss-$target.tar.zst: SHA-256 $got, pinned $want" >&2; exit 1; }
 rm -rf "$prefix"

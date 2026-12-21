@@ -176,7 +176,7 @@ const _sssCrates = ['api', 'engine', 'line-keys', 'seforim-text'];
 /// the engine's semantic search links SeforimSemanticSearch's prebuilt static FAISS, found
 /// through OTZARIA_FAISS_DIR (or `OTZARIA_FAISS_DIR_<triple>`). Hooks see only part of the
 /// environment, so when neither is visible this fetches it for [triple] into the workspace's
-/// `.faiss/faiss-<triple>` with dev/faiss/fetch_prebuilt.sh (bash, git, curl, tar; on Windows
+/// `.faiss/faiss-<triple>` with dev/faiss-prebuilt/fetch_prebuilt.sh (bash, git, curl, tar; on Windows
 /// Git for Windows' bash), or, without bash, uses that folder if a fetch already filled it.
 Future<Map<String, String>> _faissEnvironment(Directory workspace, String triple) async {
   final env = Platform.environment;
@@ -188,15 +188,15 @@ Future<Map<String, String>> _faissEnvironment(Directory workspace, String triple
   String? failure;
   final bash = await _findBash();
   if (bash != null) {
-    final fetch = await Process.run(bash, ['dev/faiss/fetch_prebuilt.sh', triple], workingDirectory: workspace.path);
+    final fetch = await Process.run(bash, ['dev/faiss-prebuilt/fetch_prebuilt.sh', triple], workingDirectory: workspace.path);
     if (fetch.exitCode == 0) return {'OTZARIA_FAISS_DIR': fetched.path};
-    failure = 'dev/faiss/fetch_prebuilt.sh $triple failed (exit ${fetch.exitCode}):\n${fetch.stderr}';
+    failure = 'dev/faiss-prebuilt/fetch_prebuilt.sh $triple failed (exit ${fetch.exitCode}):\n${fetch.stderr}';
   } else {
-    failure = 'no bash found to run dev/faiss/fetch_prebuilt.sh';
+    failure = 'no bash found to run dev/faiss-prebuilt/fetch_prebuilt.sh';
   }
   if (File.fromUri(fetched.uri.resolve('TARGET')).existsSync()) return {'OTZARIA_FAISS_DIR': fetched.path};
   throw StateError('seforim_search: no FAISS for $triple: $failure\n'
-      'Run dev/faiss/fetch_prebuilt.sh $triple in the workspace, or set OTZARIA_FAISS_DIR.');
+      'Run dev/faiss-prebuilt/fetch_prebuilt.sh $triple in the workspace, or set OTZARIA_FAISS_DIR.');
 }
 
 /// bash: on PATH off Windows; on Windows Git for Windows' (beside git, or its default folder),

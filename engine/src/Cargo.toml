@@ -34,7 +34,7 @@ unicode-general-category = "1.0"
 # The C ABI's MessagePack wire format.
 rmp-serde = "1"
 # SeforimSemanticSearch (submodule engine/SeforimSemanticSearch), C ABI se_sss_* (ffi.rs). Its IVF
-# search links a prebuilt static FAISS: OTZARIA_FAISS_DIR=$(dev/faiss/fetch_prebuilt.sh [<triple>]).
+# search links a prebuilt static FAISS: OTZARIA_FAISS_DIR=$(dev/faiss-prebuilt/fetch_prebuilt.sh [<triple>]).
 seforim-semantic = { path = "../SeforimSemanticSearch/crates/api", features = ["faiss-ivf"] }
 
 [features]

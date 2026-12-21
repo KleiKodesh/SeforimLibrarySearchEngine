@@ -4,5 +4,5 @@ target/
 target-*/
 __pycache__/
 native-artifacts/
-# prebuilt static FAISS prefixes (dev/faiss/fetch_prebuilt.sh)
+# prebuilt static FAISS prefixes (dev/faiss-prebuilt/fetch_prebuilt.sh)
 .faiss/

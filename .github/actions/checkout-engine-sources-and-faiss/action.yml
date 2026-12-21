@@ -1,5 +1,5 @@
 name: Engine sources + FAISS
-description: Checks out the submodules the main workspace builds from (engine/tantivy, engine/SeforimSemanticSearch), fetches SeforimSemanticSearch's prebuilt static FAISS for a target into .faiss/ (dev/faiss/fetch_prebuilt.sh) and sets OTZARIA_FAISS_DIR, which the engine's semantic search links.
+description: Checks out the submodules the main workspace builds from (engine/tantivy, engine/SeforimSemanticSearch), fetches SeforimSemanticSearch's prebuilt static FAISS for a target into .faiss/ (dev/faiss-prebuilt/fetch_prebuilt.sh) and sets OTZARIA_FAISS_DIR, which the engine's semantic search links.
 inputs:
   target:
     description: Rust target triple (empty = the host's)
@@ -11,7 +11,7 @@ runs:
     - shell: bash
       run: |
         git submodule update --init engine/tantivy engine/SeforimSemanticSearch
-        prefix="$(dev/faiss/fetch_prebuilt.sh ${{ inputs.target }})"
+        prefix="$(dev/faiss-prebuilt/fetch_prebuilt.sh ${{ inputs.target }})"
         # Windows: a native path (D:/a/...), which cargo's build scripts read from any shell
         if command -v cygpath >/dev/null; then prefix="$(cygpath -m "$prefix")"; fi
         echo "OTZARIA_FAISS_DIR=$prefix" >> "$GITHUB_ENV"

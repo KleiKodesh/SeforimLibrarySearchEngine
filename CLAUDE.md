@@ -281,6 +281,10 @@ in one or two lines. Remove entries that turn out to be wrong.
   each response"). First line = the answer. Then only the facts that matter, as short bullets
   or a small table; numbers, file:line and caveats kept, said once. No restating the question,
   no background the user knows, no narration of steps. More detail only when asked.
+- **CODE LAYOUT: GENERIC API + APP FOLDERS, NO PACKAGES** (user, 2026-12-21): Dart and C# are source folders
+  the apps import directly (e.g. a submodule), not packages. One generic folder per language exposes only the
+  engine API; app logic lives in its own folder (`otzaria` for Dart, KitveiHakodesh for C#), split by concern
+  (build, updates, db, ...).
 - **EVERY SEARCH IS CANCELLABLE** (user, 2026-12-20): every engine path checks the cancel token; in the
   packages a new search cancels the previous one, and any search can be cancelled on demand (a Cancel button).
 - **Orchestrator acts on decisions** (user, 2026-12-20): the main session delegates work to subagents;

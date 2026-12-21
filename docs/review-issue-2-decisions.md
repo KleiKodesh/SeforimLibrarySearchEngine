@@ -31,6 +31,8 @@ decided with the project owner item by item. Kept here so the issue can be answe
 | NE-034 index info in Dart | Done | `IndexBuildRecord`: typed view of the build record (indexed books, text hashes, pending / skipped). No engine change: the record is our Dart builder's. |
 | NE-036 / NE-037 snippet tags | Done (NE-036 fixed; NE-037 n/a: no HTML renderer in our code) | Rule: snippets carry no tags except the highlight marks; marks end at word bounds. |
 | NE-039 findPdfWordMatches | App's job | The engine returns data: each hit's matched word positions (`se_search_hit_positions`). Turning positions into boxes on the page is the app's, with PDFium, as KitveiHakodesh does (word numbering of the page text + PDFium drawing). |
+| Code layout (from NE-046 discussion) | Doing | No Dart / C# packages: a generic engine-API folder per language, plus app folders (Dart `otzaria`, C# KitveiHakodesh) imported as source and split by concern. |
+| NE-046 book map at full build | Decided (after the layout move) | The full build records each book's text fingerprint, so a new seforim.db re-indexes only changed books. |
 | NE-066 Dart tests in CI | Done (2320608) | Dart test + analyze for all three packages; non-blocking clippy. |
 | C# PRAGMA under a non-English locale | Fixed (6e719bc) | Numbers formatted with the invariant culture. |
 

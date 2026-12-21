@@ -196,7 +196,12 @@ once into an in-memory tree and built from it). Hot paths are binary in both mod
 
 `se_call` ops. Stateless: `exists`, `user_id_base`, `reduce_paired_readings`,
 `find_all_matches` (binary), `progress_new`, `matcher_open`, `sanitize_query`,
-`user_regex_plan`, `book_content_fingerprint`. Line / user index: `info`, `num_lines`,
+`user_regex_plan`, `book_content_fingerprint`, `thread_background {on}` (the calling
+thread into / out of the OS background mode for a build, as the old
+`se_thread_background_begin` / `_end`: nesting-safe, pair on the same thread). Rows of
+`book_content_fingerprint` and writer `chunk_keys` are raw content AS STORED (bytes, not
+necessarily UTF-8): a text string, a MessagePack `bin`, or in JSON `{"base64": "..."}`;
+decoded once in the engine (ABI 75). Line / user index: `info`, `num_lines`,
 `reload`, `release_memory`, `order_stamp`, `merge_start`, `merge_state`, `merge_wait`,
 `merge_stop`, `fm_build`, `fm_status`, `fm_auto_repair`, `scope_of`, `scope_before`,
 `line_hashes` (binary u64), `line_texts`, `line_sources`, `documents`, `attach_users`,

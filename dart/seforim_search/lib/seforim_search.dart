@@ -18,7 +18,7 @@ import 'src/ffi.dart';
 
 /// The C ABI version this package speaks (engine-ffi `SE_ABI_VERSION`;
 /// tools/release/check_sync.py keeps them in sync).
-const int seforimAbiVersion = 74;
+const int seforimAbiVersion = 75;
 
 /// Hit fields of a search ([SearchSession] batches), the `SE_HIT_*` mask.
 abstract final class HitFields {
@@ -40,11 +40,13 @@ class EngineError implements Exception {
   String toString() => 'EngineError($code): $message';
 }
 
-Never _fail(Ffi f) {
+EngineError _error(Ffi f) {
   final e = lastError(f);
   final code = e['cancelled'] == true ? EngineError.cancelled : (e['code'] as int? ?? 0);
-  throw EngineError(code == 0 ? EngineError.other : code, e['message'] as String? ?? 'native call failed');
+  return EngineError(code == 0 ? EngineError.other : code, e['message'] as String? ?? 'native call failed');
 }
+
+Never _fail(Ffi f) => throw _error(f);
 
 void _ok(Ffi f, int status) {
   if (status != 0) _fail(f);
@@ -85,12 +87,16 @@ abstract final class Engine {
   /// its ABI.
   static Map<String, Object?> load([String? path]) {
     Ffi.load(path);
-    final a = about();
-    if (a['abi'] != seforimAbiVersion) {
+    return checkAbi(about(), Ffi.I.path);
+  }
+
+  /// [about] when its ABI is this package's, else an [EngineError] naming both.
+  static Map<String, Object?> checkAbi(Map<String, Object?> about, String libraryPath) {
+    if (about['abi'] != seforimAbiVersion) {
       throw EngineError(EngineError.other,
-          'native library ABI ${a['abi']} at ${Ffi.I.path}; this package needs ABI $seforimAbiVersion');
+          'native library ABI ${about['abi']} at $libraryPath; this package needs ABI $seforimAbiVersion');
     }
-    return a;
+    return about;
   }
 
   /// `{abi, engine, wire}`.
@@ -101,6 +107,15 @@ abstract final class Engine {
 
   /// A stateless op with a binary reply (`find_all_matches`).
   static Uint8List callBinary(Map<String, Object?> op) => _callBinOn(0, op);
+
+  /// An op on any handle by its number (e.g. from another isolate).
+  static Object? callOn(int handle, Map<String, Object?> op) => _callOn(handle, op);
+
+  /// Closes any handle by its number (one whose owner [Handle.detach]ed it).
+  static void closeHandle(int h) => Ffi.I.close(h);
+
+  /// Cancels the token of handle [c] (any isolate).
+  static void cancelHandle(int c) => _ok(Ffi.I, Ffi.I.cancel(c));
 }
 
 Object? _callOn(int h, Map<String, Object?> op) => using((a) {
@@ -115,18 +130,29 @@ Uint8List _callBinOn(int h, Map<String, Object?> op) => using((a) {
 
 /// A native handle, closed by [close] (idempotent) or by the GC.
 abstract class Handle {
-  Handle(this.handle) {
-    _closer.attach(this, handle, detach: this);
+  Handle(this.handle, {bool owned = true}) : _owned = owned {
+    if (owned) _closer.attach(this, handle, detach: this);
   }
+
+  final bool _owned;
 
   /// The process-wide handle (usable from any isolate).
   final int handle;
   bool _closed = false;
   bool get isClosed => _closed;
 
+  /// Hands the handle to the caller: this object no longer closes it (the
+  /// caller closes it with [Engine.closeHandle]).
+  int detach() {
+    if (!_closed && _owned) _closer.detach(this);
+    _closed = true;
+    return handle;
+  }
+
   void close() {
     if (_closed) return;
     _closed = true;
+    if (!_owned) return;
     _closer.detach(this);
     Ffi.I.close(handle);
   }
@@ -135,14 +161,17 @@ abstract class Handle {
 /// Any engine object reached by `se_call` ops (completion, matches, matcher,
 /// progress, ...): the handle from a `{"handle"}` reply.
 class EngineObject extends Handle {
-  EngineObject(super.handle);
+  EngineObject(super.handle, {super.owned});
   Object? call(Map<String, Object?> op) => _callOn(handle, op);
   Uint8List callBinary(Map<String, Object?> op) => _callBinOn(handle, op);
 }
 
 /// A cancel token (any thread): pass it to searches and long calls.
 class Cancel extends Handle {
-  Cancel._(super.handle);
+  Cancel._(super.handle, {super.owned});
+
+  /// A token another owner (isolate) holds: cancels, never closes it.
+  factory Cancel.borrow(int handle) => Cancel._(handle, owned: false);
   factory Cancel() => Cancel._(using((a) {
         final out = a<Uint64>();
         _ok(Ffi.I, Ffi.I.cancelNew(out));
@@ -200,8 +229,9 @@ class Index extends Handle {
       final out = a<Uint64>();
       final st = Ffi.I.searchOpen(handle, p, n, token.handle, out);
       if (st != 0) {
+        final e = _error(Ffi.I); // read before the cancel is freed (a call clears it)
         own?.close();
-        _fail(Ffi.I);
+        throw e;
       }
       return out.value;
     });

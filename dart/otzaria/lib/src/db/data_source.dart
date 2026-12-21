@@ -6,7 +6,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:seforim_search/src/semantic.dart';
+import '../semantic/semantic.dart';
 
 /// A line's book and line index ([SeforimDataSource.lineLocations]).
 typedef LineLocation = ({int bookId, int lineIndex});

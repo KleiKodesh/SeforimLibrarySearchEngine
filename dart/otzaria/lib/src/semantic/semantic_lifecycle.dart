@@ -12,14 +12,14 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:otzaria/src/semantic/semantic_catalog.dart';
-import 'package:otzaria/src/semantic/semantic_disk.dart';
-import 'package:otzaria/src/semantic/semantic_download.dart';
-import 'package:otzaria/src/semantic/semantic_engine_models.dart';
-import 'package:otzaria/src/semantic/semantic_failure.dart';
-import 'package:seforim_search/src/otzaria/semantic_models.dart';
-import 'package:otzaria/src/semantic/semantic_release_locator.dart';
-import 'package:otzaria/src/semantic/semantic_zip.dart';
+import 'semantic_catalog.dart';
+import 'semantic_disk.dart';
+import 'semantic_download.dart';
+import 'semantic_engine_models.dart';
+import 'semantic_failure.dart';
+import 'semantic_models.dart';
+import 'semantic_release_locator.dart';
+import 'semantic_zip.dart';
 
 String _join(String a, String b) => '$a${Platform.pathSeparator}$b';
 

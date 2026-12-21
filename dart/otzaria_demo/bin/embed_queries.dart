@@ -13,7 +13,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:otzaria/otzaria.dart';
-import 'package:seforim_search/legacy.dart';
 
 void main(List<String> args) {
   String? opt(String name) {
@@ -22,7 +21,7 @@ void main(List<String> args) {
   }
 
   String need(String name) => opt(name) ?? (throw ArgumentError('missing $name'));
-  SeforimNative.load(opt('--native'));
+  OtzariaLibrary.loadEngine(opt('--native'));
   final db = SeforimDb.open(need('--db'));
   final words = int.parse(opt('--words') ?? '5');
   final lines = [for (final p in need('--lines').split(',')) if (p.trim().isNotEmpty) int.parse(p.trim())];

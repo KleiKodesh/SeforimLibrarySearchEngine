@@ -1,4 +1,4 @@
-"""Compares two substring dumps (FtsLibDump substring / SeforimSearch.Demo substring).
+"""Compares two substring dumps (FtsLibDump substring / KitveiHakodesh.Demo substring).
 
 python -I -X utf8 tools/parity/substring_compare.py ftslib.txt ours.txt
 Prints only counts and case numbers (queries as code points), exit 1 on a difference.

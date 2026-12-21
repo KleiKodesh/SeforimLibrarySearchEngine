@@ -208,7 +208,7 @@
   twin and its plain term count once). Parity with the real FtsLib:
   `tools/parity/substring_fixture.py` (a 3,200-line fixture: acronyms, nikud,
   maqaf, inline tags; 71 cases of one to 40 ranges) run through `FtsLibDump
-  substring` and `SeforimSearch.Demo substring`, compared by
+  substring` and `KitveiHakodesh.Demo substring`, compared by
   `substring_compare.py`: identical on both index flavours (19 declined,
   929 candidates).
 - **Decline instead of truncating** (issue G-K1): option `decline_over_cap`
@@ -431,7 +431,7 @@
     Core's behaviour); the rest of Core's coordinator is in the C# demo
     section ("Core's coordinator, drop-in").
 - **Non-blocking search** (issue #16, in our packages): Dart `SearchWorker`
-  (`dart/seforim_search/lib/src/async_search.dart`): a worker isolate that opens
+  (`dart/otzaria/lib/src/engine/async_search.dart`): a worker isolate that opens
   its own index and serves searches one at a time, reused across searches (pool
   several for parallel ones). `searchStream(options, cancel:, pageSize:)` streams
   `HitBatch`es (request id, offset, hit count, hits), pulled page by page; the
@@ -565,7 +565,7 @@
     `Phrase`, `GapToNext`, `AlternativeWords`; no `regex`: the C# package has no user regex), Dart
     `SearchOptions(terms: [WordSpec(...)], lineRegex: ...)` (`WordSpec` with every flag,
     `alternatives` as `WordSpec` or `String`; `LexicalDictionary.expand` fills the positive terms).
-    Each demo parses its own syntax: the C# demo's `Host/FtsQuerySyntax.cs` (a port of `terms(q)`:
+    Each demo parses its own syntax: the C# app's `csharp/KitveiHakodesh/Search/FtsQuerySyntax.cs` (a port of `terms(q)`:
     `-`, `"..."`, `|`, `%`, `~N`, `*`, `?`, `>N`, FtsLib's `^`; used by `TantivySeforimIndex`; the
     selftest "query syntax": every parity query searches, `-word` / `>N` equal their flags); the Dart demo's `otzaria_query.dart` builds terms directly (phrase ids, regex words /
     line regex, negative words, alternatives; Otzaria's edge-star mapping `otzariaWord`).
@@ -884,7 +884,7 @@
   and values, and read keys sorted by code point as Otzaria does (serde_json
   BTreeMap), so the caps and reverse lists do not follow the file's order.
 - **Morphology (Otzaria's MagicDictionary)** is host code, not engine code
-  (issue #10): the Dart `LexicalDictionary` (`dart/seforim_search/lib/src/db/lexical_dictionary.dart`, over the host's SQL connection;
+  (issue #10): the Dart `LexicalDictionary` (`dart/otzaria/lib/src/lexicon/lexical_dictionary.dart`, over the host's SQL connection;
   Otzaria's lexical search expansion) ports `rust/src/magic/*` of
   otzaria_search_engine 5babbce step for step: opens
   a `lexical.db` read-only (Otzaria finds it next to seforim.db; demo

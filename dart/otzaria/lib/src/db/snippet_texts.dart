@@ -10,7 +10,7 @@
 // statement, SeforimDataSource.snippetTexts). Host code: it knows seforim.db.
 import 'dart:async';
 
-import 'package:otzaria/src/db/data_source.dart';
+import 'data_source.dart';
 
 /// Leading hits whose texts ride along with the search (Core's
 /// `SeedSnippetTextHitCount`): about a screenful or two.

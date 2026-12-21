@@ -3,8 +3,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:seforim_search/legacy.dart';
-import 'package:otzaria/otzaria.dart';
+import '../../otzaria.dart';
 
 
 

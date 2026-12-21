@@ -1,16 +1,28 @@
-# C# package and demo
+# C#: engine API, KitveiHakodesh app, demo and test project
 
 [Back to README](../README.md)
 
-- **Layout:** the demo uses the engine package directly; its host logic (ported from
-  KitveiHakodesh Core / FtsLib) is in `csharp/SeforimSearch.Demo/Host`, and its seforim.db
-  reads in `csharp/SeforimSearch.SeforimDb` (`SeforimDbSqliteDataSource(dbPath)`: pooled
-  `SeforimDbFtsCorpus` leases with line texts in catalog order, per-book reads + content
-  hashes for updates, snippet texts with neighbours, placements, catalog order, book
-  position ranges, footnotes as virtual ids; unreadable rows are reported to
-  `SeforimDbFtsUnreadableRows.Current`; `SeforimDbSqliteRelatedFormLexicon(path)` /
-  `.FindNextToApp()` for the related-forms artifact). KitveiHakodesh runs on the engine
-  through its own drop-in (`FtsLib.Tantivy`).
+- **Layout: three projects, each with a thin API.**
+  - `csharp/SeforimSearch.Engine`: the engine API, ONE file (`Engine.cs`, netstandard2.0) over the
+    simple C ABI (`engine-ffi/src/api.rs`, `semantic/ffi/simple.rs`). MessagePack only (the process
+    switches at load): each request is written once straight into MessagePack, each reply decoded once
+    into its typed class; hit batches, locate output, positions and documents columns are binary,
+    read through spans. Words + per-word flags, no query syntax. Every search is cancellable (its
+    CancellationToken, `SearchSession.Cancel`, `SeforimIndex.CancelCurrentSearch`; a new search on an
+    index cancels the previous one).
+  - `csharp/KitveiHakodesh`: all KitveiHakodesh logic over the engine, split by concern: `Db/`
+    (seforim.db reading: `SeforimDbSqliteDataSource(dbPath)`, pooled `SeforimDbFtsCorpus` leases with
+    line texts in catalog order, per-book reads + content hashes for updates, snippet texts with
+    neighbours, placements, catalog order, book position ranges, footnotes as virtual ids, unreadable
+    rows reported to `SeforimDbFtsUnreadableRows.Current`, the related-forms lexicon), `Build/` (index
+    build, per-book updates, build memory), `Search/` (Core's coordinator, FtsLib's batch plan and
+    snippet texts, query syntax, related forms). Its app API is `KitveiHakodeshSearch` (open on a
+    seforim.db + index folder; `Build`, `StreamSearch`, `SnippetTexts`, `Search`, `Count`,
+    `SubstringCandidates`, `Cancel`).
+  - `csharp/KitveiHakodesh.Demo`: the KitveiHakodesh demo and test project. A thin CLI over the app
+    API (`build`, `search`, `count`, `dump`, `substring`, `load`) and the C# tests (`selftest`).
+  KitveiHakodesh itself runs on the engine through its own drop-in (`FtsLib.Tantivy`). No package is
+  published: hosts import these projects as source.
 - **Scope: what KitveiHakodesh's UI uses, nothing more** (user's rule): the C#
   package and demo carry Core's FTS operations (search, stream, snippet texts,
   status, progress, reset, lines / in-book search, index build / update), the user index set
@@ -18,9 +30,10 @@
   (`VectorKnnIndex`), Otzaria's own vector set for Otzaria libraries (`OtzariaVectors`: open,
   install, semantic search, host rows, book chunk keys) and the Meivin query model
   (`QueryModel`). Not on the C# side (the C ABI and Dart keep them; `NativeAbi.Expected`
-  equals `SE_ABI_VERSION`): Otzaria's hybrid and downloader, user regex `/.../` (incl. the line kind), the engine's
-  relevance / generation ORDER and the all-matches snippet mode / find in an open text: no
-  KitveiHakodesh caller uses them (its 'relevance' sort runs in its frontend on each hit's
+  equals `SE_ABI_VERSION`): Otzaria's hybrid and downloader, user regex, the engine's
+  relevance / generation ORDER, the all-matches snippet mode / find in an open text, async
+  wrappers, the JSON wire format, word-level windows (`finish_windows`), text count batches,
+  re-sort, release memory and FM auto-repair: no KitveiHakodesh caller uses them (its 'relevance' sort runs in its frontend on each hit's
   word distance, which the C# hits keep). The opt-in per-hit BM25 score (`WithScores`, user
   index sets) IS on the C# side: KitveiHakodesh's folder search sorts by it.
 - **Core's coordinator, drop-in** (`SeforimDbFtsIndexCoordinator`): Core's
@@ -54,7 +67,7 @@
   searches in flight (and refuses new ones) before it closes the engine,
   where Core closes it under them.
   Selftest: substring find, coordinator lifecycle, related forms, `^`.
-- **DB code** (`csharp/SeforimSearch.SeforimDb`), copied from KitveiHakodesh Core with namespace renames only:
+- **DB code** (`csharp/KitveiHakodesh/Db`), copied from KitveiHakodesh Core with namespace renames only:
   - schema probe (3 DB shapes), zstd codec, catalog tree order, content
     fingerprint
   - corpus reads, and `SeforimDbFtsSearcher` (batch plan, every hit keeps the
@@ -70,19 +83,14 @@
     most 200 ids per request, short rows' context in the same statement,
     lookahead 60 ahead / 20 behind, in-flight requests shared, LRU of 1500.
     `search --page-size N --pages N` shows the results page by page through it.
-  - index with positions: `TantivySeforimIndex.Search` asks for word-level
-    descriptors and reads no text; such hits arrive pending (`FtsHit.Window`,
-    `FtsHit.Finisher`), the first 100 are finished in the batch with their
-    seeded texts, the rest when the page shows them
-    (`FtsSnippetTextCache.EnsureFinished`: texts, finish, then the short rows'
-    context) or all at once (`SeforimDbFtsSearcher.FinishPending`, used by the
-    parity dump). A finished row's new matched terms reach the receiver
-    through `OnNewTerms` / the returned list. An unreadable row on such an
-    index stays a hit (the index decided it) and is counted when its text is
-    read. Index without positions: Core's path unchanged.
-- **FtsLib's names in the demo's host layer:** `FtsDocumentPlacement`,
+  - every hit's descriptor is final when the hit is built: the batch's texts are read and located as
+    their lines (`LocateLines` with each hit's index; on an index with positions the matched words
+    come from the postings). An unreadable row on such an index stays a hit with an empty window
+    (the index decided it) and is counted. Counting where the text decides (index without positions):
+    the hits' texts are located batch by batch and the passing ones counted per book.
+- **FtsLib's names in the app layer:** `FtsDocumentPlacement`,
   `SearchResult`, `SnippetDescriptor` (the query string is parsed by the
-  demo's `Host/FtsQuerySyntax.cs`, FtsLib's `QueryParser` rules, and goes to the engine
+  app's `Search/FtsQuerySyntax.cs`, FtsLib's `QueryParser` rules, and goes to the engine
   as `SearchOptions.Terms`), and
   `TantivySeforimIndex` (`Search`, `LocateSnippetWindow`, resumable
   `BuildLines`, `GetResumeState`). Batches go to the engine as lines

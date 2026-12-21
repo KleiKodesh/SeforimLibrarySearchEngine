@@ -1,9 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    The engine API package: a thin, safe .NET wrapper over the native
-    seforim_search_native library (Rust: tantivy fork + hebrew-fts +
-    seforim-engine, built from ../../engine-ffi).
+    The engine API: ONE thin file (Engine.cs) over the native library's simple C ABI
+    (seforim_search_native, built from ../../engine-ffi), MessagePack only, only what
+    KitveiHakodesh uses. Not published: hosts import this project as source.
 
     netstandard2.0 so ONE build serves .NET (Core) 5+ / .NET 10 AND
     .NET Framework 4.8.
@@ -16,20 +16,20 @@
     <RootNamespace>SeforimSearch.Engine</RootNamespace>
     <PackageId>SeforimSearch.Engine</PackageId>
     <Version>0.3.0</Version>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
     <Description>Hebrew full-text search engine (tantivy) with FtsLib-compatible snippets.</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
 
-  <!-- IAsyncEnumerable for netstandard2.0 / net48 (SearchBatchesAsync, issue #16). -->
   <ItemGroup>
-    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="8.0.0" />
+    <!-- the KitveiHakodesh demo and test project checks scope keys step by step -->
+    <InternalsVisibleTo Include="KitveiHakodesh.Demo" />
   </ItemGroup>
 
+  <!-- Span / BinaryPrimitives for netstandard2.0 / net48 (binary hit batches read in place). -->
   <ItemGroup>
-    <!-- the demo's selftest checks the writer's scope keys step by step (LastScopeKey) -->
-    <InternalsVisibleTo Include="SeforimSearch.Demo" />
+    <PackageReference Include="System.Memory" Version="4.5.5" />
   </ItemGroup>
 
   <!-- The native library.

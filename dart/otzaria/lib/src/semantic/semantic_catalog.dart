@@ -11,7 +11,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
-import 'package:seforim_search/src/otzaria/semantic_models.dart';
+import 'semantic_models.dart';
 
 /// Folder prefix of a catalog model inside the host's model directory.
 const kSemanticCatalogFolderPrefix = 'semantic-catalog-';

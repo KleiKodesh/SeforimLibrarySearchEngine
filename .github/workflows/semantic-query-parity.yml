@@ -12,7 +12,7 @@ on:
         default: master
   push:
     branches: [master]
-    paths: ["semantic/semantic-query/**", "semantic/ffi/query.rs", "engine-ffi/tests/query_model.rs", "dart/seforim_search/test/query_model_test.dart", "dart/seforim_search/test/otzaria_backend_test.dart", "dart/seforim_search/lib/**", "dart/seforim_search/pubspec.yaml", "engine-ffi/src/**", "semantic/ffi/**", "semantic/seforim-vectors/**", "semantic/otzaria-semantic/**", ".github/workflows/semantic-query-parity.yml"]
+    paths: ["semantic/semantic-query/**", "semantic/ffi/query.rs", "engine-ffi/tests/query_model.rs", "dart/otzaria_demo/test/query_model_test.dart", "dart/otzaria_demo/test/otzaria_backend_test.dart", "dart/seforim_search/lib/**", "dart/seforim_search/pubspec.yaml", "dart/otzaria/lib/**", "dart/otzaria/pubspec.yaml", "engine-ffi/src/**", "semantic/ffi/**", "semantic/seforim-vectors/**", "semantic/otzaria-semantic/**", ".github/workflows/semantic-query-parity.yml"]
 
 jobs:
   parity:
@@ -49,7 +49,7 @@ jobs:
           start=$SECONDS
           cargo build --release -p semantic-query --example embed_dump 2>&1 | tail -3
           cargo build --release -p engine-ffi 2>&1 | tail -3
-          (cd dart/seforim_search && dart pub get >/dev/null)
+          (cd dart/otzaria_demo && dart pub get >/dev/null)
           echo "rust build: $((SECONDS-start)) s"; start=$SECONDS
           dotnet build kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo -v q -p:SeforimFetchPrebuiltNative=false 2>&1 | tail -3
           # ... and runs this commit's native library, built above.
@@ -114,7 +114,7 @@ jobs:
           # Dart QueryModel on real models (Pardes has no passage role: its graph is "" and the test skips)
           for spec in "meivin query.int8.onnx" "daas model.onnx"; do
             set -- $spec
-            echo "== dart: $1"; (cd dart/seforim_search && SEFORIM_TEST_REQUIRE=1 SEFORIM_TEST_ARTIFACT_SET="$O/artifact-$1" SEFORIM_TEST_QUERY_MODEL="$M/$1" SEFORIM_TEST_QUERY_GRAPH="$2" dart test test/query_model_test.dart test/otzaria_backend_test.dart -r expanded) || fail=1
+            echo "== dart: $1"; (cd dart/otzaria_demo && SEFORIM_TEST_REQUIRE=1 SEFORIM_TEST_ARTIFACT_SET="$O/artifact-$1" SEFORIM_TEST_QUERY_MODEL="$M/$1" SEFORIM_TEST_QUERY_GRAPH="$2" dart test test/query_model_test.dart test/otzaria_backend_test.dart -r expanded) || fail=1
           done
           exit $fail
 
@@ -158,7 +158,7 @@ jobs:
           start=$SECONDS
           cargo build --release -p semantic-query --example embed_dump 2>&1 | tail -3
           cargo build --release -p engine-ffi 2>&1 | tail -3
-          (cd dart/seforim_search && dart pub get >/dev/null)
+          (cd dart/otzaria_demo && dart pub get >/dev/null)
           echo "build: $((SECONDS-start)) s"; start=$SECONDS
           M="$RUNNER_TEMP/models"; mkdir -p "$M/meivin" "$M/daas" "$RUNNER_TEMP/ort"
           gh release download model-meivin-qa491-int8-v1 -R Otzaria/otzaria-semantic-search -D "$M/meivin" -p query.int8.onnx -p document.fp32.onnx -p INFERENCE_CONTRACT.json -p model.json -p tokenizer.json
@@ -206,6 +206,6 @@ jobs:
             check "$1 passages: rust vs the published contract" $CMP "$O/ref-$1-p.jsonl" "$O/rust-$1-p.jsonl"
             export SEFORIM_TEST_ORT="$ORT" SEFORIM_TEST_QUERY_MODEL="$M/$1" SEFORIM_TEST_QUERY_GRAPH="$2" SEFORIM_TEST_ARTIFACT_OUT="$O/artifact-$1" SEFORIM_TEST_ARTIFACT_SET="$O/artifact-$1"
             check "c abi: $1" cargo test --release -p engine-ffi --test query_model -q
-            echo "== dart: $1"; (cd dart/seforim_search && SEFORIM_TEST_REQUIRE=1 dart test test/query_model_test.dart -r expanded) || fail=1
+            echo "== dart: $1"; (cd dart/otzaria_demo && SEFORIM_TEST_REQUIRE=1 dart test test/query_model_test.dart -r expanded) || fail=1
           done
           exit $fail

@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    KitveiHakodesh demo AND test project: a very thin CLI over the KitveiHakodesh app API
+    (build, search, dump, load) plus the selftests (`selftest`), which are the C# tests.
+    Builds and runs on both .NET 10 and .NET Framework 4.8.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net10.0;net48</TargetFrameworks>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget Condition="'$(OS)' == 'Windows_NT'">x64</PlatformTarget>
+    <RuntimeIdentifier Condition="'$(TargetFramework)' == 'net48'">win-x64</RuntimeIdentifier>
+    <RootNamespace>KitveiHakodesh.Demo</RootNamespace>
+    <Description>KitveiHakodesh demo and test project.</Description>
+    <NoWarn>$(NoWarn);CS0436;CS1591;CS8600;CS8601;CS8602;CS8603;CS8604;CS8618;CS8625</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\KitveiHakodesh\KitveiHakodesh.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <Using Include="KitveiHakodesh.Compat" />
+  </ItemGroup>
+
+</Project>

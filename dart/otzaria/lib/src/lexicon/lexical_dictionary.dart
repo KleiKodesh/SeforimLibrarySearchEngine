@@ -1,10 +1,10 @@
 import 'dart:collection';
 
-import 'package:seforim_search/legacy.dart' show SearchOptions, WordOptions;
+import '../engine/engine.dart' show SearchOptions, WordOptions;
 import 'lexicon_text.dart' show normalizeLexiconWord;
-import 'package:otzaria/src/db/seforim_sql_db.dart' show SqlReadConnection;
+import '../db/seforim_sql_db.dart' show SqlReadConnection;
 
-import 'package:otzaria/src/lexicon/lexical_blacklist.dart';
+import 'lexical_blacklist.dart';
 
 /// Otzaria's lexical search expansion: a port of its `MagicDictionary`
 /// (otzaria_search_engine 5babbce, unchanged since 0d7a33f;

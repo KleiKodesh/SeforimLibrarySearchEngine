@@ -9,12 +9,12 @@ import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 
-import 'package:seforim_search/legacy.dart';
+import '../engine/engine.dart';
 import 'index_format.dart';
-import 'package:otzaria/src/update/book_updates.dart';
-import 'package:otzaria/src/db/note_ids.dart';
-import 'package:otzaria/src/db/data_source.dart';
-import 'package:otzaria/src/db/seforim_sql_db.dart' show SeforimSqlDb;
+import '../update/book_updates.dart';
+import '../db/note_ids.dart';
+import '../db/data_source.dart';
+import '../db/seforim_sql_db.dart' show SeforimSqlDb;
 
 /// Lines per commit of [buildIndexFromDb]: the disjoint full build merges 4
 /// adjacent segments as it goes after each commit (buildexp run 46266702608).

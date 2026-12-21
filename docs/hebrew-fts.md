@@ -174,7 +174,7 @@
   is a host text helper (`se_reduce_paired_readings`). FtsLib's syntax
   parser lives in the test-only crate `test-support/ftslib-syntax`
   (`tokenize_query`, `quoted_phrases`, `terms(q)`), and in the C# demo's
-  `Host/FtsQuerySyntax.cs`.
+  `csharp/KitveiHakodesh/Search/FtsQuerySyntax.cs`.
 - **User regex queries `/.../`** (`user_regex.rs`, Otzaria's
   `user_regex.rs` `parse` / `fold_pattern` / `prepare_term_part` and its
   `term_automaton`; the app decides a regex and its kind and sends one

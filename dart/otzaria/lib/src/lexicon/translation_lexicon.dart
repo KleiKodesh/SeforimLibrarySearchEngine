@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:otzaria/src/lexicon/lexicon_text.dart';
+import 'lexicon_text.dart';
 
 /// Port of Otzaria's `TranslationLexicon` (otzaria_search_engine v5.0.0,
 /// `rust/src/lexicons.rs`): Aramaic↔Hebrew single-word translations from the

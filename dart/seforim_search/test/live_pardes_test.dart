@@ -9,7 +9,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:seforim_search/legacy.dart';
+import 'package:seforim_search/semantic.dart';
+import 'package:seforim_search/seforim_search.dart';
 import 'package:test/test.dart';
 
 String? _nativePath() {
@@ -17,7 +18,7 @@ String? _nativePath() {
   if (env != null) return env;
   var dir = Directory.current;
   for (var i = 0; i < 5; i++) {
-    final f = File('${dir.path}/target/release/${SeforimNative.defaultFileName}');
+    final f = File('${dir.path}/target/release/libseforim_search_native.so');
     if (f.existsSync()) return f.path;
     dir = dir.parent;
   }
@@ -39,7 +40,7 @@ void main() {
   }
 
   test('pardes pack: reference hits through Dart', () {
-    SeforimNative.load(native);
+    Engine.load(native);
     final queries = [for (final l in File('$refDir/queries.txt').readAsLinesSync()) l.trim()];
     final want = [
       for (final l in File('$refDir/hits.txt').readAsLinesSync())
@@ -51,16 +52,18 @@ void main() {
     final n = queries.length;
     final dims = raw.lengthInBytes ~/ 4 ~/ n;
 
-    QueryModel.initRuntime(ort);
-    final model = QueryModel.open('$pack/pardes-model');
-    final set = VectorKnnIndex.open('$pack/pardes.vec.lucene', ['vec', 'vec_base'], 'line_id', 'book_id');
+    semanticCall(0, 'query_runtime_init', {'path': ort});
+    final model = SemanticObject.open('query_model', '$pack/pardes-model');
+    final set = SemanticObject.open(
+        'knn', '$pack/pardes.vec.lucene', {'vector_fields': ['vec', 'vec_base'], 'id_field': 'line_id', 'group_field': 'book_id'});
+    List<int> search(Float32List v) => [for (final h in (set.call('knn', {'query': v}) as Map)['hits'] as List) (h as Map)['id'] as int];
     try {
-      expect(model.dimension, dims);
-      final info = set.info();
+      expect((model.call('dims') as Map)['dims'], dims);
+      final info = set.call('info') as Map;
       stdout.writeln('pack: ${info['vectors']} vectors, ${info['dims']} dims');
       expect(info['dims'], dims);
       expect(info['vectors'] as int, greaterThan(1000000), reason: 'pack too small');
-      expect(set.prefetch(), greaterThan(0));
+      expect((set.call('prefetch') as Map)['count'] as int, greaterThan(0));
 
       var same = 0, top10 = 0, overlap = 0;
       final sw = Stopwatch()..start();
@@ -70,11 +73,11 @@ void main() {
         for (var i = 0; i < dims; i++) {
           v[i] = reference.getFloat32((q * dims + i) * 4, Endian.little);
         }
-        final got = [for (final h in set.search(v).hits) h.id];
+        final got = search(v);
         if (_eq(got, want[q])) same++;
         if (got.length >= 10 && _eq(got.sublist(0, 10), want[q].sublist(0, 10))) top10++;
         // The engine's own query vector, end to end (int8 kernels differ by CPU: overlap, not order).
-        final ours = [for (final h in set.search(model.embed(queries[q])).hits) h.id];
+        final ours = search(model.embed([queries[q]]).first);
         final wantTop = want[q].take(10).toSet();
         overlap += ours.take(10).where(wantTop.contains).length;
       }
@@ -89,7 +92,7 @@ void main() {
       model.close();
     }
     // A closed set refuses further use.
-    expect(() => set.info(), throwsStateError);
+    expect(() => set.call('info'), throwsA(isA<EngineError>()));
   }, timeout: const Timeout(Duration(minutes: 30)));
 }
 

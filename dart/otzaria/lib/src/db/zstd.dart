@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
-import 'package:otzaria/otzaria.dart' show zstdFrameDictionaryId;
+import '../../otzaria.dart' show zstdFrameDictionaryId;
 
 /// Minimal dart:ffi binding to the system libzstd (dictionary decompression
 /// only). No pub.dev zstd package exposes dictionaries portably, and libzstd

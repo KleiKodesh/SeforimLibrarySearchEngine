@@ -5,7 +5,7 @@
 ## Parity with FtsLib
 
 `tools/parity/` runs KitveiHakodesh Core's own searcher on an FtsLib index
-(`FtsLibDump`) and our demo (`SeforimSearch.Demo dump`) on the same DB and
+(`FtsLibDump`) and our demo (`KitveiHakodesh.Demo dump`) on the same DB and
 query list, then diffs every hit with `compare.py`. The diff covers hit
 order, word distance, snippet window, flags (short bit included), and each
 mark's offsets and term. Query sets: `tools/parity/queries-*.txt` (diff10,
@@ -125,7 +125,7 @@ Full comparison on any machine (index builds, parity, speed, Otzaria hit counts,
 
 On GitHub Actions: the manual workflow [fullrun](../.github/workflows/fullrun.yml) (`gh workflow run fullrun.yml`) runs the full-DB correctness checks through `run-all.sh`: seforim.db from a pinned Otzaria release (input `db_tag`, cached), our positions / no-positions, FtsLib and Otzaria index builds, the FtsLib parity sets (fail on a regression: no positions any difference, positions hit set and order), the Otzaria hit-count comparison and the full-DB cross-line + sameSection check (`tools/bench/verify_xl_ss.py`). Speed stays local; times the workflow prints are not representative. Per search type speed, ours (positions + keep marks) vs Otzaria in one job: the manual workflow [typespeed](../.github/workflows/typespeed.yml) (`tools/bench/typespeed.py`, queries `tools/bench/typespeed-queries.json`; results in `bench-results/typespeed/`). One artifact `fullrun-report` holds every log, every parity diff in full, the hit-count table, the verification output, the build reports, the regenerated specs and `summary.json`: `gh run download <run id> -n fullrun-report`.
 
-- `SeforimSearch.Demo build` prints progress, then each stage's time
+- `KitveiHakodesh.Demo build` prints progress, then each stage's time
   (indexing, merge into one segment, FM-index sidecar), the total, and the
   index size in total and per file type.
 - `python -I tools/report/search_report.py <demo exe> <index> <queries> <out> [--runs N]`
@@ -137,7 +137,7 @@ On GitHub Actions: the manual workflow [fullrun](../.github/workflows/fullrun.ym
   reports each stage as the median of N runs (every run in `search-<n>.log`).
 - Load mode (issue #31): `python -I tools/report/search_report.py <demo exe> <index> <queries> <out>
   --load N [--db <seforim.db>] [--rounds R] [--commit-every MS] [--update-lines K]` copies the
-  index to `<out>/load-index`, runs `SeforimSearch.Demo load` (N concurrent searcher threads, each
+  index to `<out>/load-index`, runs `KitveiHakodesh.Demo load` (N concurrent searcher threads, each
   running every query R times through the streaming path, while one writer re-indexes K lines,
   delete + add of the same documents, and commits every MS ms; defaults 3 / 1000 / 100), and writes
   `load-report.md` / `.json` (per query first-batch and total p50 / p95 / max, hit counts stable;

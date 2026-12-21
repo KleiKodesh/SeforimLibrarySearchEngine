@@ -9,8 +9,8 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
-import 'package:otzaria/src/semantic/semantic_failure.dart';
-import 'package:seforim_search/src/otzaria/semantic_models.dart';
+import 'semantic_failure.dart';
+import 'semantic_models.dart';
 
 /// A delta chain is used only with at most [maxSteps] deltas whose bytes are
 /// at most [maxBaseSizeRatio] of the base's; otherwise the base is downloaded.

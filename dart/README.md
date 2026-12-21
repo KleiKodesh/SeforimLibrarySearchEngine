@@ -4,9 +4,9 @@ Three folders:
 
 | Folder | What |
 |---|---|
-| `seforim_search/` | The ENGINE API: one thin public file `lib/seforim_search.dart` over the simple C ABI (`engine-ffi/src/api.rs`): `Engine`, `Index` (open / call / search / writer), `SearchSession` (counts + first page in one pass, binary hit batches read as typed views, info, session ops, cancel; a new search cancels the previous), `Writer`, `Cancel`, `EngineError`; semantic in `lib/semantic.dart`. JSON wire format, encoded and decoded once. `lib/legacy.dart` = the old per-function binding, transitional until `otzaria` is ported to the thin API. |
-| `otzaria/` | ALL Otzaria-specific logic, by concern: `db/` (seforim.db over `package:sqlite3`, zstd, snippet texts, note ids, library), `build/`, `update/`, `lexicon/`, `text/`, `catalog/`, `query/`, `semantic/`. Barrel `package:otzaria/otzaria.dart`. |
-| `otzaria_demo/` | The Otzaria demo AND test project: a thin CLI over the otzaria app API, and the app-level tests (`test/`). |
+| `seforim_search/` | The ENGINE API: one thin public file `lib/seforim_search.dart` over the simple C ABI (`engine-ffi/src/api.rs`): `Engine`, `Index` (open / call / search / writer), `SearchSession` (counts + first page in one pass, binary hit batches read as typed views, info, session ops, cancel; a new search cancels the previous), `Writer`, `Cancel`, `EngineError`; semantic in `lib/semantic.dart`. JSON wire format, encoded and decoded once. Nothing else is public. |
+| `otzaria/` | ALL Otzaria-specific logic, by concern: `db/` (seforim.db over `package:sqlite3`, zstd, snippet texts, note ids, library), `build/`, `update/`, `lexicon/`, `text/`, `catalog/`, `query/`, `semantic/`, plus `engine/` (Otzaria's typed layer over the thin API: `SeforimIndex`, `SearchOptions`, sessions, workers) and `app/` (the thin app API `OtzariaLibrary` and the demo's commands). Barrel `package:otzaria/otzaria.dart`. |
+| `otzaria_demo/` | The Otzaria demo AND test project: `bin/otzaria_demo.dart` only runs `runOtzariaCli` (the commands live in `otzaria/lib/src/app/`), and the app-level tests (`test/`) go through the app API. |
 
 ## Build and run
 
@@ -32,33 +32,52 @@ Library lookup:
 
 Run `search` with no options to see the full option list.
 
-## API (`package:seforim_search`)
+## Engine API (`package:seforim_search`)
 
 ```dart
-SeforimNative.load(path);                       // optional; otherwise loaded on first use
-final index = SeforimIndex.create(dir, const IndexOptions(positions: true, keepMarks: false));
-final w = index.openWriter(heapBytes: 50000000, threads: 0);
-w.add(LineDocument(lineId:, position:, bookId:, text:));   // bare minimum: placement comes from SQLite
-w.delete(lineId); w.commit('payload'); w.rollback(); w.mergeAndClose(); w.close();
-index.buildFmSidecar();  // after mergeAndClose: FM-index for leading-* and fuzzy (index.hasFmSidecar)
-index.info();                                   // IndexInfo(numLines, positions, keepMarks, payload)
-SeforimIndex.exists(dir); SeforimIndex.open(dir); SeforimIndex.nativeVersion;
-SeforimIndex.reducePairedReadings(query);        // (X) [Y] -> Y, the engine's own rule, before numbering words
+Engine.load(path);                               // optional; else SEFORIM_SEARCH_NATIVE / native asset / OS lookup
+Engine.about();                                  // {abi, engine, wire}
+final index = Index.open(dir, kind: 'lines', create: true, schema: spec);
+index.call({'op': 'info'});                      // any index op (JSON in, JSON out); callBinary for binary replies
+final w = index.writer({'heap_bytes': 50000000});
+w.feed(Writer.feedPackedLines, bytes: packed); w.op({'op': 'delete', 'line_id': 7}); w.commit('payload');
+w.mergeAndClose();                               // or resortAndClose(books, cancel:, progress:)
+final s = index.search({'terms': [...], ...}, fields: HitFields.standard, cancel: Cancel());
+final batch = s.next();                          // HitBatch: positions / lineIds / bookIds / ... typed views, counts
+s.info(); s.call({'op': 'pull', 'min_hits': 1000}); s.cancel(); s.close();
+// a new search on an index cancels the previous one (cancelPrevious: false keeps it)
+final o = SemanticObject.open('vectors', path, {'index': index.handle}); o.call('search', {...});
+```
 
-// The public API: the query string (FtsLib syntax * ? % ~N | stays in it),
-// options for every word, and per-word overrides (null = inherit).
-final s = index.search(SearchOptions('תורה שלו* שבת~1 משה | אהרן',
-    grammarPrefixes: true, prefixMaxLetters: 4,
-    words: {0: WordOptions(ktivMaleHaser: true, alternatives: ['אורייתא'])},
-    maxWordDistance: 5, requireOrdered: false, contextWords: 8));
-// low-level form (slots built by hand): index.searchRequest(SearchRequest(groups: [...]))
-s.hitCount; s.hits(offset, count); s.allHits();          // PlacedHit(position, lineId, bookId), in SearchOptions.order (catalog by default)
-// hits: negative offset / count throw ArgumentError; allHits(pageSize:) must be > 0 (checked at the call)
-s.locateBatch(texts); s.locate(text);                    // Snippet? (null = filtered out)
-s.countNeedsText; s.countBatch(texts); s.counts();       // exact totals: HitCounts(total, byBook, validated, exact)
-index.search(options, cancel: t);                       // t = SearchCancelToken(); t.cancel() -> SearchCancelledException
-s.takeNewTerms();                                        // term table, indexed by SnippetMark.termId
-s.close(); index.close();
+Errors throw `EngineError(code, message)` (code: other, cancelled, staleResume,
+needsRebuild, newerEngine). Handles are closed by `close()` or a finalizer.
+
+## App API (`package:otzaria/otzaria.dart`: `OtzariaLibrary`)
+
+```dart
+OtzariaLibrary.loadEngine(nativePath);
+final st = OtzariaLibrary.status(indexDir);       // missing / building / ready / outdated / unreadable
+if (OtzariaLibrary.needsBuild(indexDir)) {
+  await for (final p in OtzariaLibrary.buildOrUpdate(dbPath, indexDir)) print(p);
+}
+final app = await OtzariaLibrary.open(indexDir, dbPath: dbPath);
+await for (final page in app.search(options, pageSize: 50, withCounts: true)) { /* page.results */ }
+app.cancel();                                    // also: a new search cancels the previous one
+await app.counts(options); await app.findInBook(bookId, words); await app.texts(ids);
+await app.close();
+```
+
+Below it, `app.library` (`SeforimLibrary`: user documents, semantic, resort)
+and the typed engine layer (`SeforimIndex`, `SearchOptions`, `SearchSession`,
+`SearchWorker`) stay public:
+
+```dart
+final index = SeforimIndex.create(dir, const IndexOptions(positions: true, keepMarks: false));
+final w = index.openWriter();
+w.add(LineDocument(lineId:, position:, bookId:, text:)); w.commit('payload'); w.mergeAndClose();
+final s = index.search(SearchOptions(terms: [WordSpec('word')], grammarPrefixes: true, contextWords: 8));
+s.hitCount; s.hits(offset, count); s.locateBatch(texts); s.counts(); s.takeNewTerms(); s.close();
+index.search(options, cancel: t);                // t = SearchCancelToken(); t.cancel() -> SearchCancelledException
 ```
 
 - **Vector set install / verify** (`vector_set.dart`, issue #18). Finding and downloading a release
@@ -87,9 +106,7 @@ s.close(); index.close();
   lexicon text rules (`normalizeLexiconWord`, `foldPresentationForms`, `sortedKeys`) live in the
   package too.
 - **Offsets.** `Snippet.start`, `end` and the marks are UTF-16 offsets, so they index Dart strings directly.
-- **Freeing.** Every handle (index, writer, search) has a `NativeFinalizer`. `close()` frees the handle and detaches the finalizer, so a handle is never freed twice, and calling `close()` again does nothing.
-- **Lifetimes.** A writer or session keeps a reference to its index, so the index cannot be garbage-collected first. An explicit `index.close()` must still come last.
-- **Errors.** Native failures throw `SeforimEngineException`, carrying the message from `se_last_error`.
+- **Errors.** In `otzaria`, engine failures throw `SeforimEngineException` (`SearchCancelledException`, `StaleResumeException`), typed from the engine's `EngineError`.
 
 ## Host API (`package:otzaria/otzaria.dart`)
 
@@ -204,7 +221,7 @@ final docs = await lib.documents();                 // key, stamp, book id, line
 
 ## Otzaria → engine mapping
 
-The current Otzaria app is [github.com/Otzaria/otzaria](https://github.com/Otzaria/otzaria). Its query building is in the Rust package `otzaria_search_engine`. Its Dart model is in `lib/search/models/search_configuration.dart` and `lib/search/search_query_builder.dart`. The mapping is in `otzaria_demo/lib/otzaria_query.dart`.
+The current Otzaria app is [github.com/Otzaria/otzaria](https://github.com/Otzaria/otzaria). Its query building is in the Rust package `otzaria_search_engine`. Its Dart model is in `lib/search/models/search_configuration.dart` and `lib/search/search_query_builder.dart`. The mapping is in `otzaria/lib/src/query/otzaria_query.dart`.
 
 | Otzaria | Engine |
 |---|---|

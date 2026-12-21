@@ -1,10 +1,9 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:otzaria/otzaria.dart';
+import '../../otzaria.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-import 'package:otzaria/src/db/zstd.dart';
 
 /// Default DB path resolution (see repo CLAUDE.md): Otzaria, then Zayit.
 /// (The KitveiHakodesh registry key is Windows/C#-only and skipped here.)

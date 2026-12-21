@@ -3,7 +3,7 @@
 python -I -X utf8 tools/parity/substring_fixture.py <out dir>
 Writes <out dir>/seforim.db and <out dir>/substring-cases.txt. Then compare
   FtsLibDump substring <db> <ftslib index> <cases> ftslib.txt
-  SeforimSearch.Demo substring --db <db> --index <ours> --cases <cases> --out ours.txt
+  KitveiHakodesh.Demo substring --db <db> --index <ours> --cases <cases> --out ours.txt
 (see docs/differences-from-ftslib-otzaria.md "Parity with FtsLib"). Hebrew is built from
 code points only (no Hebrew literal in this file).
 """

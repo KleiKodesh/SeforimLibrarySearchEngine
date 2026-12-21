@@ -1,7 +1,6 @@
 import 'dart:io';
 
-import 'package:otzaria/otzaria.dart' show PdfPageText, UserDocuments;
-import 'package:seforim_search/legacy.dart';
+import 'package:otzaria/otzaria.dart';
 import 'package:test/test.dart';
 
 import 'support/fts_terms.dart';

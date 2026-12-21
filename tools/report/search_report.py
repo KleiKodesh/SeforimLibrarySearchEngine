@@ -20,7 +20,7 @@ for even N). Every run is appended to search-<n>.log.
 Load mode (issue #31):
   python -I tools/report/search_report.py <demo exe> <index dir> <queries.txt> <out dir> --load N
       [--db <seforim.db>] [--rounds R] [--commit-every MS] [--update-lines K]
-  N concurrent searchers (SeforimSearch.Demo load) each run every query R times (default 3)
+  N concurrent searchers (KitveiHakodesh.Demo load) each run every query R times (default 3)
   while one writer re-indexes K lines (default 100; delete + add of the same documents) and
   commits every MS ms (default 1000). The updates change the index, so the index is COPIED
   to <out dir>/load-index first and the copy is deleted afterwards. Per query: first-batch
@@ -40,7 +40,7 @@ Stages per query (all in ms):
   first      time to the first batch of results (what the user waits for).
              One definition for every engine: from the search call to the first
              page (256 hits with line text + snippet) in the caller's hands, in a
-             process that has already opened the index (ours: SeforimSearch.Demo
+             process that has already opened the index (ours: KitveiHakodesh.Demo
              search opens it before the clock; FtsLib: FtsLibDump creates the
              engine before the clock; Otzaria: the driver opens its index and
              line source before the clock, first batch = a --limit 256 call).
@@ -128,7 +128,7 @@ def main(exe, index, queries, out, ftslib_db=None, runs=1, db=None):
 
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     size = sum(f2.stat().st_size for f2 in Path(index).iterdir() if f2.is_file())
-    engine = "FtsLib (KitveiHakodesh Core searcher)" if ftslib_db else "tantivy engine (SeforimSearch.Demo)"
+    engine = "FtsLib (KitveiHakodesh Core searcher)" if ftslib_db else "tantivy engine (KitveiHakodesh.Demo)"
     md = [f"# Search timing report ({stamp})", "",
           f"Engine: {engine}. Runs per query: {runs}" + (" (median, after one warm-up)" if runs > 1 else "") + f". Index: `{index}` ({size / 1e6:,.1f} MB). Runner: `{exe}`.", "",
           "| # | query | dist | exit | engine hits | shown hits | weight ms | walks + collect ms | host ms | first batch ms | total ms | process ms |",

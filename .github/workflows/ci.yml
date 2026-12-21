@@ -55,7 +55,7 @@ jobs:
         shell: bash
         run: cargo test --lib ${{ matrix.features && format('--features {0}', matrix.features) || '' }}
 
-  # the C# selftest (small fixture) in both wire formats
+  # the KitveiHakodesh demo and test project: selftest (small fixture), MessagePack
   csharp-selftest:
     runs-on: windows-latest
     timeout-minutes: 90
@@ -66,11 +66,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: '10.0.x' }
       - run: cargo build --release --locked -p engine-ffi
-      - run: dotnet build csharp/SeforimSearch.Demo -c Release -f net10.0 -p:SeforimFetchPrebuiltNative=false
-      - name: selftest (JSON)
-        run: dotnet run --no-build --project csharp/SeforimSearch.Demo -c Release -f net10.0 -- selftest
-      - name: selftest (MessagePack)
-        run: dotnet run --no-build --project csharp/SeforimSearch.Demo -c Release -f net10.0 -- selftest --msgpack
+      - run: dotnet build csharp/KitveiHakodesh.Demo -c Release -f net10.0 -p:SeforimFetchPrebuiltNative=false
+      - name: selftest
+        run: dotnet run --no-build --project csharp/KitveiHakodesh.Demo -c Release -f net10.0 -- selftest
+      - run: dotnet build csharp/KitveiHakodesh.Demo -c Release -f net48 -p:SeforimFetchPrebuiltNative=false
 
   # the Dart packages' tests and analysis against the freshly built native library
   dart-tests:

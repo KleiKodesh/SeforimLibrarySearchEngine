@@ -475,7 +475,7 @@ in f32 step for step (`meivinL2Normalize`). Otzaria's recipe: `"[QUERY] " + quer
 rules from the JSON, Metaspace, `[CLS] .. [SEP]`, right truncation to
 `query_max_tokens`), `input_ids` + `attention_mask` int64 (`token_type_ids`
 zeros only when declared), first output, L2-normalized. The tokenizer gives
-Otzaria's golden token ids on all 41 golden cases. Tests (`dart/seforim_search/test/meivin_*`): the tokenizer on a tiny
+Otzaria's golden token ids on all 41 golden cases. Tests (`dart/otzaria_demo/test/meivin_*`): the tokenizer on a tiny
 fixture + the golden ids, the f32 normalization, the recipes; with the installed model
 and onnxruntime (`OTZARIA_ONNX_RUNTIME`) every golden query's ids and a vector close to
 the fp32 reference (the installed graph is int8); every golden vector within 1e-5 only with
@@ -526,6 +526,6 @@ passage model when loaded), `semanticPassageHighlights` (plan, embed and mark on
 worker). `SeforimLibrary` in its ready-made style: `openVectors`, `loadEmbedder`,
 `embedQuery`, `hybridSearch(query, {options})` (one call: the worker's embedder and
 vector set, texts read from the data source and the user index) and
-`passageHighlights`. Tests: `dart/seforim_search/test/async_hybrid_test.dart`.
+`passageHighlights`. Tests: `dart/otzaria_demo/test/async_hybrid_test.dart`.
 
 **Native build.** Pure Rust (no C++ library, no static C runtime); AVX2 is chosen at run time, NEON is the aarch64 baseline.

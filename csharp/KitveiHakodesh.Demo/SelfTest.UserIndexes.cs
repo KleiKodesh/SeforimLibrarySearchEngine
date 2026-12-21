@@ -1,0 +1,168 @@
+using KitveiHakodesh.Search;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using SeforimSearch.Engine;
+
+namespace KitveiHakodesh.Demo
+{
+    internal static partial class SelfTest
+    {
+        /// <summary>User indexes (issue #44): two indexes searched as one set with no library, a
+        /// path-prefix filter inside one index and across both, stored (PDF pages) vs not stored
+        /// (Word paragraphs) text, FM sidecars over both, and equality with one combined index.</summary>
+        private static void UserSpaceIndexSetTest(string unusedDb, string dir)
+        {
+            string root = Path.Combine(dir, "user-indexes-" + Guid.NewGuid().ToString("N"));
+            UserDocumentLine[] L(params string[] texts) =>
+                texts.Select((t, i) => new UserDocumentLine(t, locator: i + 1)).ToArray();
+            using var a = UserSpaceIndex.Create(Path.Combine(root, "a"));
+            using var b = UserSpaceIndex.Create(Path.Combine(root, "b"));
+            using var all = UserSpaceIndex.Create(Path.Combine(root, "all"));
+            void Put(UserSpaceIndex[] targets, string path, bool store, params string[] texts)
+            {
+                foreach (var t in targets)
+                {
+                    var w = t.Index.OpenWriter(50_000_000, 1);
+                    w.PutDocument(path, "s1", L(texts), store);
+                    w.Commit();
+                    w.Dispose();
+                }
+            }
+            Put(new[] { a, all }, @"D:\Torah\a.docx", false, "alpha beta gamma delta", "alpha alpha beta", "gamma only");
+            Put(new[] { a, all }, @"D:\Torah\sub\b.pdf", true, "beta alpha", "delta epsilon zeta eta theta alpha");
+            Put(new[] { b, all }, @"E:\Books\c.txt", true, "alpha", "beta beta beta alpha", "x y z", "alpha beta");
+            Put(new[] { b, all }, @"E:\Books\d.txt", true, "gamma alpha beta delta delta");
+
+            var set = new UserSpaceIndexSet(new[] { a, b });
+            Check(set.Documents().Count == 4, "the set lists the documents of both indexes");
+            Check(set.Documents().Any(d => d.Path == "D:/Torah/a.docx" && !d.Stored && d.Lines == 3), "path normalized, not stored");
+            Check(UserSpaceIndex.NormalizePath(@"D:\Torah\a.docx") == "D:/Torah/a.docx", "NormalizePath");
+            long idBase = UserSpaceIndex.IdBase;
+
+            List<long> Hits(SeforimIndex index, SearchOptions o)
+            {
+                using var s = index.Search(o);
+                return s.AllHits().Select(h => h.LineId).ToList();
+            }
+
+            // one search over the union equals one combined index: same lines
+            foreach (var q in new[] { "alpha", "alpha beta", "*lpha", "gam*" })
+            {
+                var union = Hits(set.Index, new SearchOptions(FtsQuerySyntax.Terms(q)));
+                var one = Hits(all.Index, new SearchOptions(FtsQuerySyntax.Terms(q)));
+                Check(union.Count > 0, "union finds " + q);
+                Check(union.OrderBy(x => x).SequenceEqual(one.OrderBy(x => x)), "union == combined index for " + q);
+                Check(union.All(id => id >= idBase), "user line ids are in the user range");
+            }
+            // counts per document through the set
+            Check(Hits(set.Index, new SearchOptions(FtsQuerySyntax.Terms("alpha"))).Count == 8, "8 lines hold alpha");
+
+            // opt-in per-hit score: the set scores every hit as one combined index does; off, none
+            foreach (var q in new[] { "alpha", "alpha beta", "*lpha" })
+            {
+                List<PlacedHit> Scored(SeforimIndex index, bool on)
+                {
+                    using var s = index.Search(new SearchOptions(FtsQuerySyntax.Terms(q)) { WithScores = on });
+                    return s.AllHits().ToList();
+                }
+                var set1 = Scored(set.Index, true);
+                var one1 = Scored(all.Index, true);
+                Check(set1.Count > 0 && set1.All(h => h.Score.HasValue && h.Score.Value > 0), "scores present for " + q);
+                Check(set1.Select(h => (h.LineId, h.Score)).SequenceEqual(one1.Select(h => (h.LineId, h.Score))),
+                    "set scores == combined index scores for " + q);
+                Check(Scored(set.Index, false).All(h => !h.Score.HasValue), "no scores when off");
+                Check(Scored(set.Index, false).Select(h => h.LineId).SequenceEqual(set1.Select(h => h.LineId)), "order unchanged by the flag");
+            }
+
+            // path-prefix filter: across both indexes, inside one, whole segments, a file
+            int N(params string[] prefixes) => Hits(set.Index, new SearchOptions(FtsQuerySyntax.Terms("alpha")) { PathPrefixes = prefixes }).Count;
+            Check(N(@"D:\Torah") == 4, "folder, backslashes");
+            Check(N("D:/Torah/sub") == 2, "nested folder inside one index");
+            Check(N("D:/Torah/sub/b.pdf") == 2, "one file");
+            Check(N("D:/Tor") == 0, "whole segments only");
+            Check(N("E:/Books", "D:/Torah/sub") == 6, "two folders over two indexes");
+
+            // hits -> path + locator + line; stored text from the index, the rest from the host
+            var hits = Hits(set.Index, new SearchOptions(FtsQuerySyntax.Terms("alpha")) { PathPrefixes = new[] { "D:/Torah/a.docx" } });
+            var src = set.LineSources(hits);
+            Check(src.Count == 2 && src.All(s => s != null && s.Path == "D:/Torah/a.docx" && !s.Stored), "sources of a not-stored document");
+            Check(src.Select(s => s!.Locator).OrderBy(x => x).SequenceEqual(new long[] { 1, 2 }), "locator = paragraph number");
+            Check(set.LineTexts(hits).All(t => t == null), "a not-stored line has no engine text: the host reads it");
+            var pdf = Hits(set.Index, new SearchOptions(FtsQuerySyntax.Terms("epsilon")));
+            Check(set.LineTexts(pdf)[0] == "delta epsilon zeta eta theta alpha", "stored text");
+            using (var session = set.Index.Search(new SearchOptions(FtsQuerySyntax.Terms("alpha beta")) { PathPrefixes = new[] { "D:/Torah/a.docx" } }))
+            {
+                var h = session.AllHits().First();
+                // the host's text (from FastDocView by locator) is located as a library line's would be
+                var snippet = session.LocateLines(new[] { new HitLines(-1, new[] { (h.LineId, h.LineId == hits[0] ? "alpha beta gamma delta" : "alpha alpha beta") }) })[0];
+                Check(snippet != null && snippet.Marks.Length > 0, "snippet located from the host's text");
+            }
+
+            // sources: the whole set, the lead alone
+            Check(Hits(set.Index, new SearchOptions(FtsQuerySyntax.Terms("alpha")) { Sources = UserSources.User }).Count == 8, "user sources");
+            Check(Hits(set.Index, new SearchOptions(FtsQuerySyntax.Terms("alpha")) { Sources = UserSources.Library }).Count == 4, "lead alone");
+
+            // FM sidecars over both indexes: leading-* through each sidecar equals the walk
+            foreach (var u in new[] { a, b })
+            {
+                var w = u.Index.OpenWriter(50_000_000, 1);
+                w.MergeAndClose();
+                Check(u.Index.BuildFmSidecar(), "FM sidecar built");
+            }
+            var set2 = new UserSpaceIndexSet(new[] { b, a });
+            Check(Hits(set2.Index, new SearchOptions(FtsQuerySyntax.Terms("*lpha"))).Count == Hits(all.Index, new SearchOptions(FtsQuerySyntax.Terms("*lpha"))).Count,
+                "FM expansion across indexes");
+
+            // delete a document; the path filter follows
+            var wd = a.Index.OpenWriter(50_000_000, 1);
+            Check(wd.DeleteDocuments(new[] { @"D:\Torah\sub\b.pdf", "none" }) == 1, "delete by path");
+            wd.Commit();
+            wd.Dispose();
+            Check(set2.Documents().Count == 3, "documents after delete");
+
+            // the same file in two indexes of a set is refused
+            using var dup = UserSpaceIndex.Create(Path.Combine(root, "dup"));
+            Put(new[] { dup }, "E:/Books/c.txt", true, "alpha");
+            Check(Throws<SeforimEngineException>(() => new UserSpaceIndexSet(new[] { b, dup })), "a document in two indexes");
+
+            // a user index of an older layout (the registry wrapper before stage 7): the open names the
+            // rebuild by its error code (SeforimErrorCode.NeedsRebuild), OpenOrRebuild creates it fresh and empty
+            string oldDir = Path.Combine(root, "old");
+            using (var old = UserSpaceIndex.Create(oldDir))
+            {
+                var wo = old.Index.OpenWriter(50_000_000, 1);
+                wo.Commit("\u0001se-user-docs:{}");
+                wo.Dispose();
+            }
+            SeforimEngineException? needs = null;
+            try { UserSpaceIndex.Open(oldDir).Dispose(); }
+            catch (SeforimEngineException e) { needs = e; }
+            Check(needs != null && needs.Code == SeforimErrorCode.NeedsRebuild && needs.NeedsRebuild, "old layout: needs rebuild: " + needs?.Message);
+            using (var fresh = UserSpaceIndex.OpenOrRebuild(oldDir, new IndexOptions(), out bool rebuilt))
+            {
+                Check(rebuilt && fresh.Index.Documents().Count == 0, "old layout rebuilt empty");
+                Put(new[] { fresh }, "c:/a.txt", true, "alpha");
+            }
+            using (var again = UserSpaceIndex.OpenOrRebuild(oldDir, new IndexOptions(), out bool rebuilt2))
+                Check(!rebuilt2 && again.Index.Documents().Count == 1, "a rebuilt index opens plainly");
+
+            // same-section scopes come from the host rule (C ABI 49): a new scope at each heading line
+            // and wherever the host's section (a PDF page) changes, within one document
+            using var sc = UserSpaceIndex.Create(Path.Combine(root, "scopes"));
+            var ws = sc.Index.OpenWriter(50_000_000, 1);
+            ws.PutDocument("c:/a.txt", "s", new[] { new UserDocumentLine("<h1>one</h1>"), new UserDocumentLine("alpha"),
+                new UserDocumentLine("beta"), new UserDocumentLine("<h2>two</h2>"), new UserDocumentLine("gamma") });
+            ws.PutDocument("c:/b.pdf", "s", new[] { new UserDocumentLine("delta", sectionId: 1),
+                new UserDocumentLine("epsilon", sectionId: 1), new UserDocumentLine("zeta", sectionId: 2) });
+            ws.Commit();
+            ws.Dispose();
+            int S(string q) => Hits(sc.Index, new SearchOptions(FtsQuerySyntax.Terms(q)) { SameSection = true }).Count;
+            Check(S("alpha beta") > 0, "same section: alpha and beta under one heading");
+            Check(S("alpha gamma") == 0, "same section: a heading opens a new scope");
+            Check(S("delta epsilon") > 0, "same section: one PDF page");
+            Check(S("epsilon zeta") == 0, "same section: a page change opens a new scope");
+        }
+    }
+}

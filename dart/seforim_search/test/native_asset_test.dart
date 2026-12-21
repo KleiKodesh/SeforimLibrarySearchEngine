@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:seforim_search/legacy.dart';
+import 'package:seforim_search/seforim_search.dart';
 import 'package:test/test.dart';
 
 /// Loads the library with no path: through the native asset the build hook
@@ -10,7 +10,6 @@ void main() {
     if (Platform.environment['SEFORIM_SEARCH_NATIVE'] != null) {
       return markTestSkipped('SEFORIM_SEARCH_NATIVE overrides the asset');
     }
-    final native = SeforimNative.load();
-    expect(native.nativeVersion, isNotEmpty);
+    expect(Engine.load()['engine'], isNotEmpty);
   });
 }

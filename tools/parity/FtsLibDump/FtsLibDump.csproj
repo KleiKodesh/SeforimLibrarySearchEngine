@@ -3,7 +3,7 @@
   <!--
     Parity reference: runs KitveiHakodesh Core's OWN searcher (FtsLib engine) on an
     existing FtsLib index and dumps every hit as one JSON line, in the same format
-    as SeforimSearch.Demo's `dump` command, for a side-by-side diff.
+    as KitveiHakodesh.Demo's `dump` command, for a side-by-side diff.
 
     KitveiHakodesh comes from the sibling checkout ..\KleiKodeshProject (current code);
     override with -p:KitveiHakodeshDir=<...\KitveiHakodesh>.

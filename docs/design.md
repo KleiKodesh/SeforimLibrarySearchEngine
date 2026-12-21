@@ -98,8 +98,8 @@ C ABI (`engine-ffi/src/documents.rs`): `se_docs_create` / `_open` /
 and structured results follow the process wire format (JSON or MessagePack); match
 data is copied into host buffers. C#: `SeforimSearch.Engine/DocumentsIndex.cs`
 (`DocumentsIndex`, `DocumentsWriter`, `DocumentMatches`; specs, documents and
-queries as JSON text). Dart: `seforim_search/lib/src/documents.dart` (the same
-three classes; specs, documents and queries as maps).
+queries as JSON text). Dart: the thin API `Index.open(dir, kind:
+'documents', schema:)` with `call` ops and a `writer` (`seforim_search/lib/seforim_search.dart`; specs, documents and queries as maps).
 Compact batch (`seforim-engine/src/documents/batch.rs`): `se_docs_writer_add_batch`
 takes documents in a binary layout where each distinct string (field names, stored texts,
 tokens) is sent once per batch and numbers are varints; it decodes into the same values as

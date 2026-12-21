@@ -6,9 +6,8 @@
 
 import 'dart:io';
 
-import 'package:seforim_search/legacy.dart';
 
-import 'package:otzaria/otzaria.dart';
+import '../../otzaria.dart';
 
 String _ms(num ms) => ms < 1000 ? '${ms.toStringAsFixed(ms < 100 ? 1 : 0)} ms' : '${(ms / 60000).toStringAsFixed(2)} min';
 

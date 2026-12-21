@@ -196,7 +196,7 @@ new decisions, edit or remove changed ones (no stale entry), in the same commit 
   FtsLib: `CSharpBackend\FtsLib-Csharp\FtsLib`. Core: `CSharpBackend\KitveiHakodesh.Core`.
   Check on-disk vs git HEAD (`git status`) first; files were once deleted on disk.
 - **No database code in Rust / tantivy.** Anything that needs SQLite or knows the
-  seforim.db schema lives in the C# host side (`csharp/SeforimSearch.SeforimDb`, the demo's
+  seforim.db schema lives in the C# host side (`csharp/KitveiHakodesh/Db`, the app's
   seforim.db code; the engine package has no SQLite). The engine is
   fed lines and texts by the host. This includes a short snippet's neighbour
   context: "it has to do with the seforim db", so no neighbour helper in Rust; the
@@ -230,7 +230,7 @@ new decisions, edit or remove changed ones (no stale entry), in the same commit 
   expanded onto each negative word by the host).
 - **C# must build and run on .NET 10 AND .NET Framework 4.8.** Package =
   netstandard2.0; demo = `net10.0;net48`, x64.
-- **The C# demo's host layer (`Host/`) keeps FtsLib / Core class and member names** (step-for-step port).
+- **The C# app layer (`csharp/KitveiHakodesh`) keeps FtsLib / Core class and member names** (step-for-step port).
 - **The C# package (`SeforimSearch.Engine`) supports ONLY what KitveiHakodesh uses** (user,
   2026-11-16; KHS reaches it through FtsLib.Tantivy and its folder indexes; verify in KHS's
   CSharpBackend + vue-frontend before adding/removing), e.g. full-text search (search, stream, group
@@ -258,9 +258,9 @@ new decisions, edit or remove changed ones (no stale entry), in the same commit 
   details live in code comments and docs/ files, history in git.
 - **One SQLite per host app** (user, 2026-11-16): the C# engine package holds no SQLite / zstd;
   each host feeds it from its own DB code (KitveiHakodesh through its own `FtsLib.Tantivy`
-  drop-in; the demo through `SeforimSearch.SeforimDb`). The FtsLib-shaped facade project
+  drop-in; the demo through `csharp/KitveiHakodesh/Db`). The FtsLib-shaped facade project
   (`SeforimSearch.FtsFacade`) was deleted 2026-12-02 (user): obsolete once KHS had its drop-in;
-  its host logic lives on in the demo's `Host/` folder.
+  its host logic lives on in `csharp/KitveiHakodesh`.
 - **C ABI version (issue #17):** every C ABI change (function added / removed / renamed,
   signature, struct layout, JSON shape, enum / flag value) bumps engine-ffi `SE_ABI_VERSION`,
   Dart `seforimAbiVersion` and C# `NativeAbi.Expected` together, in the same commit;
@@ -324,12 +324,14 @@ seforim-engine/       line index fed by host · search in catalog order · snipp
    ↑
 engine-ffi/           C ABI → seforim_search_native.dll
    ↑
-csharp/SeforimSearch.Engine/   netstandard2.0 P/Invoke package
+csharp/SeforimSearch.Engine/   thin engine API: one file Engine.cs over the simple C ABI,
+                               MessagePack only, only what KitveiHakodesh uses
    ↑
-csharp/SeforimSearch.Demo/     CLI + selftest; Host/ = host logic ported from Core / FtsLib
-                               (build / updates, coordinator, batch plan, snippet texts);
-                               reads seforim.db through csharp/SeforimSearch.SeforimDb/
-                               (seforim.db code copied from Core, sqlite + zstd)
+csharp/KitveiHakodesh/         all KitveiHakodesh logic (Db/ seforim.db code from Core, sqlite
+                               + zstd; Build/ build + updates; Search/ coordinator, batch plan,
+                               snippet texts); thin app API KitveiHakodeshSearch
+   ↑
+csharp/KitveiHakodesh.Demo/    demo and test project: thin CLI over the app API + selftest
 ```
 
 Search flow: the app parses its own syntax into words + flags (`SearchOptions.terms`;
@@ -443,7 +445,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   extra segment) or with cross-line hits appended. Costs ~50 % more indexing time.
 - C# corpus pool: `SeforimDbFtsCorpus` is a LEASE on a pooled `SeforimDbCorpusConnection`
   (idempotent Dispose; lazy sequences counted, an abandoned one closes the connection).
-  Run `SeforimSearch.Demo selftest` (both TFMs) after touching it.
+  Run `KitveiHakodesh.Demo selftest` (both TFMs) after touching it.
 - Index MUST be merged to one segment after a build: every walk repeats per segment
   (*יצח* 4.8 s on 37 segments → 1.1 s on 1), and the FM-index sidecar needs one segment.
 - **A slot's terms come only from segments where its scorer was built**, and an AND skips
@@ -519,7 +521,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   net10.0 project linking Core's own FTS / seforim.db / catalog sources; registry and kernel32
   calls behind `OperatingSystem.IsWindows()`). New Core code reached from the FTS path must keep
   that guard, or the Mac benchmark breaks. The demo's `PlatformTarget` is x64 on Windows only.
-- Parity is checked with `tools/parity` (FtsLibDump + `SeforimSearch.Demo dump` +
+- Parity is checked with `tools/parity` (FtsLibDump + `KitveiHakodesh.Demo dump` +
   compare.py) against the installed FtsLib index at
   `%LOCALAPPDATA%\KleiKodesh\KitveiHakodeshService\FtsIndex`. Rerun it after any
   tokenizer / walk / snippet change.

@@ -10,7 +10,7 @@ Console.OutputEncoding = Encoding.UTF8;
 // FtsLibDump build <seforim.db> <new index dir>
 //   Builds an FtsLib index with Core's own indexer (the app's path: background
 //   priority for the lines phase, as the app runs it) and prints each stage's
-//   time and the index size per file, in the same shape as SeforimSearch.Demo build.
+//   time and the index size per file, in the same shape as KitveiHakodesh.Demo build.
 if (args.Length > 0 && args[0] == "build")
 {
     string bdb = args[1], bindex = args[2];
@@ -51,7 +51,7 @@ if (args.Length > 0 && args[0] == "build")
 
 // FtsLibDump search <seforim.db> <index dir> [--distance N] <query words...>
 //   Times one search through Core's searcher, reading EVERY hit (the same loop as
-//   SeforimSearch.Demo search), and prints "search: N hits in X ms (first batch Y ms)".
+//   KitveiHakodesh.Demo search), and prints "search: N hits in X ms (first batch Y ms)".
 if (args.Length > 0 && args[0] == "search")
 {
     string sdb = args[1], sindex = args[2];
@@ -64,7 +64,7 @@ if (args.Length > 0 && args[0] == "search")
         words.Add(args[i]);
     }
     // First batch = from the search call to the first page in the caller's hands, the
-    // engine object created before the clock (same definition as SeforimSearch.Demo
+    // engine object created before the clock (same definition as KitveiHakodesh.Demo
     // search and the Otzaria driver). --repeat N: search 1 = cold, then warm.
     var open = System.Diagnostics.Stopwatch.StartNew();
     using var sengine = new SeforimDbFtsEngine(sindex, sdb);
@@ -90,7 +90,7 @@ if (args.Length > 0 && args[0] == "search")
 //   Issue G-K1 parity: Core's SubstringCandidates (FtsLib FindSubstringCandidates) per case
 //   line "query TAB book:first..last,...", one output line per case: the query, TAB, then
 //   DECLINED or "book:lineIndex:lineId" candidates joined by spaces, in the answer's order
-//   (the same format as SeforimSearch.Demo substring).
+//   (the same format as KitveiHakodesh.Demo substring).
 if (args.Length > 0 && args[0] == "substring")
 {
     using var xengine = new SeforimDbFtsEngine(args[2], args[1]);

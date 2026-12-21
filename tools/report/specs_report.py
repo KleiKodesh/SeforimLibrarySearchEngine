@@ -169,7 +169,7 @@ md.append(f"""## Engines compared
 | Per-book updates by seforim.db `contentHash` (delete by book, crash-safe pending record) + background full merge / repack at low priority, restarted on open (issue #29) | built; unit tests; full-DB not measured |
 | Search before the commit (C ABI 41): `se_writer_refresh` writes the queued lines to segments without committing (tantivy `IndexWriter::flush`) and shows them on the handle (`IndexReader::reload_from_writer`); queued deletes apply to the view; rollback, crash or close leave the last commit | built; unit tests (tantivy, engine, C ABI, C# selftest); full-DB not measured |
 | Hits decided from positions during the search, streamed in batches (issue #21): exact totals with no text, word-tightest window | done |
-| Non-blocking search in the packages (Dart worker isolate `SearchWorker`, also serving the index writer (#38), C# `SearchAsync` / `IAsyncEnumerable` batches) | done |
+| Non-blocking search in the packages (Dart worker isolate `SearchWorker`, also serving the index writer (#38), C# streamed `SearchStreaming` + `Next` batches, cancellable) | done |
 | Release rebuildable caches without closing the index (`releaseMemory`, #40) | done |
 | Cold start: an opened index warms its dictionaries, fast fields, norms and FM sidecar into the OS page cache on a background thread (tantivy `PageWarmer`), no search, no API | done |
 | Packaging (issue #17): C ABI version check at load (`se_abi_version`), Dart Native Assets hook (SHA-256 pinned prebuilt download / cargo / local file), NuGet RIDs win/linux/osx x64+arm64, release workflow + sync check | done |

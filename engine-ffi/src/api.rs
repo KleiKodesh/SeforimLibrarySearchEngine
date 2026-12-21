@@ -95,7 +95,9 @@ impl SeBytes {
 #[no_mangle]
 pub unsafe extern "C" fn se_free(buf: SeBytes) {
     if !buf.ptr.is_null() {
-        drop(Box::from_raw(ptr::slice_from_raw_parts_mut(buf.ptr, buf.len)));
+        drop(Box::from_raw(ptr::slice_from_raw_parts_mut(
+            buf.ptr, buf.len,
+        )));
     }
 }
 
@@ -112,7 +114,7 @@ pub unsafe extern "C" fn se_free(buf: SeBytes) {
 pub mod handles {
     use std::any::Any;
     use std::collections::HashMap;
-        use std::sync::{Arc, Mutex, MutexGuard};
+    use std::sync::{Arc, Mutex, MutexGuard};
 
     pub struct Slot {
         pub kind: &'static str,
@@ -134,7 +136,9 @@ pub mod handles {
     fn insert_obj(kind: &'static str, obj: Box<dyn Any + Send + Sync>, parent: u64) -> u64 {
         let parent = if parent == 0 { None } else { slot(parent).ok() };
         let h = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        reg().get_or_insert_with(HashMap::new).insert(h, Arc::new(Slot { kind, parent, obj }));
+        reg()
+            .get_or_insert_with(HashMap::new)
+            .insert(h, Arc::new(Slot { kind, parent, obj }));
         h
     }
 
@@ -151,7 +155,11 @@ pub mod handles {
 
     /// The live slot of a handle (a clone of its `Arc`).
     pub fn slot(h: u64) -> Result<Arc<Slot>, String> {
-        reg().as_ref().and_then(|m| m.get(&h)).cloned().ok_or_else(|| format!("invalid handle {h}"))
+        reg()
+            .as_ref()
+            .and_then(|m| m.get(&h))
+            .cloned()
+            .ok_or_else(|| format!("invalid handle {h}"))
     }
 
     fn checked(h: u64, kinds: &[&str]) -> Result<Arc<Slot>, String> {
@@ -159,7 +167,11 @@ pub mod handles {
         if kinds.contains(&s.kind) {
             Ok(s)
         } else {
-            Err(format!("handle {h} is a {}, expected {}", s.kind, kinds.join(" or ")))
+            Err(format!(
+                "handle {h} is a {}, expected {}",
+                s.kind,
+                kinds.join(" or ")
+            ))
         }
     }
 
@@ -170,17 +182,24 @@ pub mod handles {
 
     /// Unregisters a handle; the object is freed once no call holds it.
     pub fn remove(h: u64) -> Result<Arc<Slot>, String> {
-        reg().as_mut().and_then(|m| m.remove(&h)).ok_or_else(|| format!("invalid handle {h}"))
+        reg()
+            .as_mut()
+            .and_then(|m| m.remove(&h))
+            .ok_or_else(|| format!("invalid handle {h}"))
     }
 
     impl Slot {
         /// The shared object of this slot.
         pub fn get<T: Any>(&self) -> Result<&T, String> {
-            self.obj.downcast_ref::<T>().ok_or_else(|| format!("a {} handle does not hold that object", self.kind))
+            self.obj
+                .downcast_ref::<T>()
+                .ok_or_else(|| format!("a {} handle does not hold that object", self.kind))
         }
         /// The locked object of this slot.
         pub fn locked<T: Any>(&self) -> Result<&Mutex<T>, String> {
-            self.obj.downcast_ref::<Mutex<T>>().ok_or_else(|| format!("a {} handle does not hold that object", self.kind))
+            self.obj
+                .downcast_ref::<Mutex<T>>()
+                .ok_or_else(|| format!("a {} handle does not hold that object", self.kind))
         }
     }
 
@@ -200,7 +219,10 @@ pub mod handles {
         /// A part of the object (same lifetime).
         pub fn map<U>(self, f: impl FnOnce(&T) -> &U) -> Shared<U> {
             let p = f(&self) as *const U;
-            Shared { p, _slot: self._slot }
+            Shared {
+                p,
+                _slot: self._slot,
+            }
         }
         pub fn slot(&self) -> &Arc<Slot> {
             &self._slot
@@ -251,7 +273,10 @@ pub mod handles {
     pub fn line_index(h: u64) -> Result<Shared<seforim_engine::LineIndex>, String> {
         let s = checked(h, &[super::KIND_INDEX, super::KIND_USER])?;
         if s.kind == super::KIND_USER {
-            let u = Shared::<crate::UserIndex> { p: s.get::<crate::UserIndex>()?, _slot: s };
+            let u = Shared::<crate::UserIndex> {
+                p: s.get::<crate::UserIndex>()?,
+                _slot: s,
+            };
             Ok(u.map(|u| &*u.0))
         } else {
             let p = s.get::<seforim_engine::LineIndex>()? as *const _;
@@ -279,7 +304,9 @@ fn cancel_of(c: u64) -> Result<Option<CancelToken>, String> {
     if c == 0 {
         return Ok(None);
     }
-    Ok(Some((*handles::shared::<CancelToken>(c, &[KIND_CANCEL])?).clone()))
+    Ok(Some(
+        (*handles::shared::<CancelToken>(c, &[KIND_CANCEL])?).clone(),
+    ))
 }
 
 // ── wire format / errors / calls ────────────────────────────────────────
@@ -300,7 +327,10 @@ pub(crate) unsafe fn request<T: DeserializeOwned>(p: *const u8, len: usize) -> R
 ///
 /// # Safety
 /// As [`request`].
-pub(crate) unsafe fn options<T: DeserializeOwned + Default>(p: *const u8, len: usize) -> Result<T, String> {
+pub(crate) unsafe fn options<T: DeserializeOwned + Default>(
+    p: *const u8,
+    len: usize,
+) -> Result<T, String> {
     crate::in_value_or_default(p, len).map_err(|e| format!("invalid options: {e}"))
 }
 
@@ -461,8 +491,14 @@ fn texts(t: &[String]) -> Texts {
 }
 fn opt_texts(t: &[Option<String>]) -> Texts {
     Texts {
-        ptrs: t.iter().map(|s| s.as_ref().map_or(ptr::null(), |s| s.as_ptr())).collect(),
-        lens: t.iter().map(|s| s.as_ref().map_or(0, String::len)).collect(),
+        ptrs: t
+            .iter()
+            .map(|s| s.as_ref().map_or(ptr::null(), |s| s.as_ptr()))
+            .collect(),
+        lens: t
+            .iter()
+            .map(|s| s.as_ref().map_or(0, String::len))
+            .collect(),
     }
 }
 
@@ -489,7 +525,13 @@ struct OpenOpts {
 /// # Safety
 /// `path` valid for `path_len`, `opts` for `opts_len`; `out_h` valid.
 #[no_mangle]
-pub unsafe extern "C" fn se_open(path: *const u8, path_len: usize, opts: *const u8, opts_len: usize, out_h: *mut u64) -> i32 {
+pub unsafe extern "C" fn se_open(
+    path: *const u8,
+    path_len: usize,
+    opts: *const u8,
+    opts_len: usize,
+    out_h: *mut u64,
+) -> i32 {
     run(|| {
         let o: OpenOpts = options(opts, opts_len)?;
         let dir = std::path::PathBuf::from(crate::str_arg(path, path_len)?);
@@ -522,7 +564,10 @@ pub unsafe extern "C" fn se_open(path: *const u8, path_len: usize, opts: *const 
                     _ => {
                         let index = LineIndex::open(&dir).map_err(crate::err)?;
                         if !index.is_user_index() {
-                            return Err(format!("{} is a library index, not a user index", dir.display()));
+                            return Err(format!(
+                                "{} is a library index, not a user index",
+                                dir.display()
+                            ));
                         }
                         user_docs::init(&index).map_err(crate::err)?;
                         index
@@ -559,7 +604,13 @@ fn close_handle(h: u64) -> bool {
 /// session, ...) keeps its index alive. 0, -1 for an unknown handle.
 #[no_mangle]
 pub extern "C" fn se_close(h: u64) -> i32 {
-    run(|| if close_handle(h) { Ok(()) } else { Err(format!("invalid handle {h}")) })
+    run(|| {
+        if close_handle(h) {
+            Ok(())
+        } else {
+            Err(format!("invalid handle {h}"))
+        }
+    })
 }
 
 // ── cancel ──────────────────────────────────────────────────────────────
@@ -572,7 +623,12 @@ pub extern "C" fn se_close(h: u64) -> i32 {
 /// `out_c` valid.
 #[no_mangle]
 pub unsafe extern "C" fn se_cancel_new(out_c: *mut u64) -> i32 {
-    run(|| put_h(out_c, handles::insert_shared(KIND_CANCEL, CancelToken::new(), 0)))
+    run(|| {
+        put_h(
+            out_c,
+            handles::insert_shared(KIND_CANCEL, CancelToken::new(), 0),
+        )
+    })
 }
 
 /// Cancels a token (any thread, returns at once): the searches and calls
@@ -608,7 +664,11 @@ pub extern "C" fn se_cancel_free(c: u64) -> i32 {
 /// with the `otzaria` feature: `matcher_open {request}` (the `se_matcher_open`
 /// request) -> `{"handle"}` (0 = nothing to match), `sanitize_query {query}`,
 /// `user_regex_plan {pattern}` (as `se_text_helper`), `book_content_fingerprint
-/// {rows: [text], notes}` -> `{"fingerprint": u64 | null}`.
+/// {rows: [row], notes}` -> `{"fingerprint": u64 | null}` (a row = raw content
+/// as stored: text, MessagePack bin or JSON `{"base64": ...}`). Always:
+/// `thread_background {on}` puts the CALLING thread into (or out of) the OS
+/// background mode, as se_thread_background_begin / _end (nesting-safe, pair
+/// on the same thread).
 ///
 /// Line / user index: `info`, `num_lines`, `reload`, `release_memory`,
 /// `order_stamp` -> `{"stamp"}`, `merge_start {books?, record?}` ->
@@ -647,9 +707,14 @@ pub unsafe extern "C" fn se_call(h: u64, req: *const u8, req_len: usize, out: *m
                 #[cfg(feature = "otzaria")]
                 KIND_MATCHER => match request::<MatcherOp>(req, req_len)? {
                     MatcherOp::Find { text } => {
-                        let m = handles::lock::<crate::otzaria_text::DisplayMatcher>(h, &[KIND_MATCHER])?;
+                        let m = handles::lock::<crate::otzaria_text::DisplayMatcher>(
+                            h,
+                            &[KIND_MATCHER],
+                        )?;
                         let found = match &*m {
-                            crate::otzaria_text::DisplayMatcher::UserRegex(m) => m.find_matches(&text),
+                            crate::otzaria_text::DisplayMatcher::UserRegex(m) => {
+                                m.find_matches(&text)
+                            }
                         };
                         reply(&crate::otzaria_text::matches_out(found))?
                     }
@@ -662,7 +727,11 @@ pub unsafe extern "C" fn se_call(h: u64, req: *const u8, req_len: usize, out: *m
                             done: u64,
                             total: u64,
                         }
-                        let mut v = P { stage: 0, done: 0, total: 0 };
+                        let mut v = P {
+                            stage: 0,
+                            done: 0,
+                            total: 0,
+                        };
                         let p = handles::shared::<ResortProgress>(h, &[KIND_PROGRESS])?;
                         crate::se_resort_progress_get(&*p, &mut v.stage, &mut v.done, &mut v.total);
                         reply(&v)?
@@ -706,9 +775,12 @@ enum StatelessOp {
     UserRegexPlan {
         pattern: String,
     },
+    ThreadBackground {
+        on: bool,
+    },
     #[cfg(feature = "otzaria")]
     BookContentFingerprint {
-        rows: Vec<String>,
+        rows: Vec<Row>,
         #[serde(default)]
         notes: Vec<crate::otzaria_text::NoteArg>,
     },
@@ -716,9 +788,13 @@ enum StatelessOp {
 
 unsafe fn stateless(op: StatelessOp) -> Result<Vec<u8>, String> {
     match op {
-        StatelessOp::Exists { path } => one("exists", LineIndex::exists(std::path::Path::new(&path))),
+        StatelessOp::Exists { path } => {
+            one("exists", LineIndex::exists(std::path::Path::new(&path)))
+        }
         StatelessOp::UserIdBase => one("value", user_docs::USER_ID_BASE),
-        StatelessOp::ReducePairedReadings { query } => one("query", seforim_engine::reduce_paired_readings(&query)),
+        StatelessOp::ReducePairedReadings { query } => {
+            one("query", seforim_engine::reduce_paired_readings(&query))
+        }
         StatelessOp::FindAllMatches { text, words, flags } => {
             let t = texts(&words);
             Ok(sebuf(crate::se_find_all_matches(
@@ -730,21 +806,105 @@ unsafe fn stateless(op: StatelessOp) -> Result<Vec<u8>, String> {
                 flags,
             ))?)
         }
-        StatelessOp::ProgressNew => one("handle", handles::insert_shared(KIND_PROGRESS, ResortProgress::default(), 0)),
+        StatelessOp::ProgressNew => one(
+            "handle",
+            handles::insert_shared(KIND_PROGRESS, ResortProgress::default(), 0),
+        ),
         #[cfg(feature = "otzaria")]
         StatelessOp::MatcherOpen { request } => {
-            let h = crate::otzaria_text::open_matcher(request).map_or(0, |m| handles::insert_locked(KIND_MATCHER, m, 0));
+            let h = crate::otzaria_text::open_matcher(request)
+                .map_or(0, |m| handles::insert_locked(KIND_MATCHER, m, 0));
             one("handle", h)
         }
         #[cfg(feature = "otzaria")]
-        StatelessOp::SanitizeQuery { query } => reply(&crate::otzaria_text::text_helper(crate::otzaria_text::TextRequest::SanitizeQuery { query })),
+        StatelessOp::SanitizeQuery { query } => reply(&crate::otzaria_text::text_helper(
+            crate::otzaria_text::TextRequest::SanitizeQuery { query },
+        )),
         #[cfg(feature = "otzaria")]
-        StatelessOp::UserRegexPlan { pattern } => reply(&crate::otzaria_text::text_helper(crate::otzaria_text::TextRequest::UserRegexPlan { pattern })),
+        StatelessOp::UserRegexPlan { pattern } => reply(&crate::otzaria_text::text_helper(
+            crate::otzaria_text::TextRequest::UserRegexPlan { pattern },
+        )),
         #[cfg(feature = "otzaria")]
-        StatelessOp::BookContentFingerprint { rows, notes } => {
-            one("fingerprint", crate::otzaria_text::book_fingerprint(rows.iter().map(|r| r.as_bytes()), notes))
+        StatelessOp::BookContentFingerprint { rows, notes } => one(
+            "fingerprint",
+            crate::otzaria_text::book_fingerprint(rows.iter().map(|r| r.0.as_slice()), notes),
+        ),
+        StatelessOp::ThreadBackground { on } => {
+            if on {
+                seforim_engine::resources::begin_background();
+            } else {
+                seforim_engine::resources::end_background();
+            }
+            empty()
         }
     }
+}
+
+/// One row of raw content AS STORED (bytes, not necessarily UTF-8): a text
+/// string (its UTF-8 bytes), MessagePack `bin`, or `{"base64": "..."}`
+/// (JSON's way to send bytes). Decoded once, here.
+pub(crate) struct Row(pub(crate) Vec<u8>);
+
+impl<'de> Deserialize<'de> for Row {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = Row;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a row: text, bytes or {\"base64\": text}")
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Row, E> {
+                Ok(Row(v.as_bytes().to_vec()))
+            }
+            fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Row, E> {
+                Ok(Row(v.into_bytes()))
+            }
+            fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> Result<Row, E> {
+                Ok(Row(v.to_vec()))
+            }
+            fn visit_byte_buf<E: serde::de::Error>(self, v: Vec<u8>) -> Result<Row, E> {
+                Ok(Row(v))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Row, A::Error> {
+                let mut out = None;
+                while let Some(k) = m.next_key::<String>()? {
+                    if k != "base64" || out.is_some() {
+                        return Err(serde::de::Error::custom(format!(
+                            "unexpected row key `{k}`"
+                        )));
+                    }
+                    let s: String = m.next_value()?;
+                    out = Some(base64_decode(&s).map_err(serde::de::Error::custom)?);
+                }
+                out.map(Row)
+                    .ok_or_else(|| serde::de::Error::custom("row map without `base64`"))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+/// Standard base64 (padding optional).
+fn base64_decode(s: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(s.len() / 4 * 3);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in s.bytes().filter(|&c| c != b'=') {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return Err(format!("invalid base64 byte {c}")),
+        };
+        acc = (acc << 6) | v as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Deserialize)]
@@ -858,7 +1018,9 @@ unsafe fn index_op(h: u64, op: IndexOp) -> Result<Vec<u8>, String> {
             empty()
         }
         IndexOp::ScopeOf { key } => one("value", ix.scope_of(key).map_err(e)?),
-        IndexOp::ScopeBefore { group, sort } => one("value", ix.scope_before(group, sort).map_err(e)?),
+        IndexOp::ScopeBefore { group, sort } => {
+            one("value", ix.scope_before(group, sort).map_err(e)?)
+        }
         IndexOp::LineHashes { ids } => Ok(le64(&crate::line_hashes(&ix, &ids)?)),
         IndexOp::LineTexts { ids } => reply(&ix.line_texts(&ids).map_err(e)?),
         IndexOp::LineSources { ids } => reply(&ix.line_sources(&ids).map_err(e)?),
@@ -904,11 +1066,20 @@ fn completion_op(h: u64, op: CompletionOp) -> Result<Vec<u8>, String> {
             empty()
         }
         CompletionOp::AddTexts { texts, missing } => {
-            s.add_texts(texts.into_iter().map(|(id, t)| (id, Some(t))).chain(missing.into_iter().map(|id| (id, None))));
+            s.add_texts(
+                texts
+                    .into_iter()
+                    .map(|(id, t)| (id, Some(t)))
+                    .chain(missing.into_iter().map(|id| (id, None))),
+            );
             empty()
         }
         CompletionOp::Next { cancel } => {
-            let parent = s.slot().parent.clone().ok_or("the completion has no index")?;
+            let parent = s
+                .slot()
+                .parent
+                .clone()
+                .ok_or("the completion has no index")?;
             let ix: &LineIndex = match parent.kind {
                 KIND_USER => &parent.get::<UserIndex>()?.0,
                 _ => parent.get::<LineIndex>()?,
@@ -961,8 +1132,19 @@ fn docs_op(h: u64, op: DocsOp) -> Result<Vec<u8>, String> {
             ix.reload().map_err(crate::err)?;
             empty()
         }
-        DocsOp::Terms { field, prefix, limit } => reply(&ix.terms(&field, &prefix, limit as usize).map_err(crate::err)?),
-        DocsOp::Search { query, request, cancel } => {
+        DocsOp::Terms {
+            field,
+            prefix,
+            limit,
+        } => reply(
+            &ix.terms(&field, &prefix, limit as usize)
+                .map_err(crate::err)?,
+        ),
+        DocsOp::Search {
+            query,
+            request,
+            cancel,
+        } => {
             let token = cancel_of(cancel)?;
             let m = ix
                 .search_cancellable(&query, &request.unwrap_or_default(), token.as_ref())
@@ -1012,26 +1194,33 @@ fn matches_op(h: u64, op: MatchesOp) -> Result<Vec<u8>, String> {
             _ => Err(format!("column {column} is not numeric")),
         },
         MatchesOp::Blobs { column } => {
-            let (c, l, b): (Vec<u32>, Vec<u32>, Vec<u8>) = match crate::documents::column(mm, column)? {
-                ColumnValues::Numbers(_) => return Err(format!("column {column} is numeric")),
-                ColumnValues::Strings(v) => (
-                    v.iter().map(|x| x.len() as u32).collect(),
-                    v.iter().flatten().map(|s| s.len() as u32).collect(),
-                    v.iter().flatten().flat_map(|s| s.as_bytes().iter().copied()).collect(),
-                ),
-                ColumnValues::Bytes(v) => (
-                    v.iter().map(|x| x.len() as u32).collect(),
-                    v.iter().flatten().map(|s| s.len() as u32).collect(),
-                    v.iter().flatten().flatten().copied().collect(),
-                ),
-            };
+            let (c, l, b): (Vec<u32>, Vec<u32>, Vec<u8>) =
+                match crate::documents::column(mm, column)? {
+                    ColumnValues::Numbers(_) => return Err(format!("column {column} is numeric")),
+                    ColumnValues::Strings(v) => (
+                        v.iter().map(|x| x.len() as u32).collect(),
+                        v.iter().flatten().map(|s| s.len() as u32).collect(),
+                        v.iter()
+                            .flatten()
+                            .flat_map(|s| s.as_bytes().iter().copied())
+                            .collect(),
+                    ),
+                    ColumnValues::Bytes(v) => (
+                        v.iter().map(|x| x.len() as u32).collect(),
+                        v.iter().flatten().map(|s| s.len() as u32).collect(),
+                        v.iter().flatten().flatten().copied().collect(),
+                    ),
+                };
             let mut out = le32(&c);
             out.extend(le32(&l));
             out.extend(b);
             Ok(out)
         }
         MatchesOp::Positions { term } => {
-            let p = mm.positions.get(term as usize).ok_or_else(|| format!("no term {term}"))?;
+            let p = mm
+                .positions
+                .get(term as usize)
+                .ok_or_else(|| format!("no term {term}"))?;
             let mut out = le32(&p.counts);
             out.extend(le32(&p.values));
             Ok(out)
@@ -1048,8 +1237,17 @@ fn matches_op(h: u64, op: MatchesOp) -> Result<Vec<u8>, String> {
         }
         MatchesOp::Document { address } => {
             let held = handles::shared::<Matches>(h, &[KIND_MATCHES])?;
-            let parent = held.slot().parent.clone().ok_or("the matches have no documents index")?;
-            reply(&parent.get::<DocIndex>()?.document(mm, address).map_err(crate::err)?)
+            let parent = held
+                .slot()
+                .parent
+                .clone()
+                .ok_or("the matches have no documents index")?;
+            reply(
+                &parent
+                    .get::<DocIndex>()?
+                    .document(mm, address)
+                    .map_err(crate::err)?,
+            )
         }
     }
 }
@@ -1118,14 +1316,24 @@ struct SearchOpen {
 /// # Safety
 /// `req` valid for `req_len`; `out_s` valid.
 #[no_mangle]
-pub unsafe extern "C" fn se_search_open(h: u64, req: *const u8, req_len: usize, cancel: u64, out_s: *mut u64) -> i32 {
+pub unsafe extern "C" fn se_search_open(
+    h: u64,
+    req: *const u8,
+    req_len: usize,
+    cancel: u64,
+    out_s: *mut u64,
+) -> i32 {
     run(|| {
         let r: SearchOpen = request(req, req_len)?;
         let index = line_index(h)?;
         let fields = field_mask(r.fields)?;
         let token = cancel_of(cancel)?;
-        let mut result = index.search_options_streaming(&r.search, token.clone()).map_err(crate::err)?;
-        result.pull(r.first_page.unwrap_or(100) as usize, None).map_err(crate::err)?;
+        let mut result = index
+            .search_options_streaming(&r.search, token.clone())
+            .map_err(crate::err)?;
+        result
+            .pull(r.first_page.unwrap_or(100) as usize, None)
+            .map_err(crate::err)?;
         let s = Session {
             result,
             cursor: 0,
@@ -1150,7 +1358,13 @@ fn session(s: u64) -> Result<Held<Session>, String> {
 }
 
 /// Writes a batch of hits `[start, start + n)` (taken in already).
-fn write_batch(s: &mut Session, start: usize, n: usize, fields: u32, track: bool) -> Result<Vec<u8>, String> {
+fn write_batch(
+    s: &mut Session,
+    start: usize,
+    n: usize,
+    fields: u32,
+    track: bool,
+) -> Result<Vec<u8>, String> {
     let r = &s.result;
     let hits = &r.hits[start..start + n];
     let counts = r.counts();
@@ -1193,13 +1407,16 @@ fn write_batch(s: &mut Session, start: usize, n: usize, fields: u32, track: bool
         }
     };
     if fields & SE_HIT_POSITION != 0 {
-        hits.iter().for_each(|h| out.extend_from_slice(&h.position.to_le_bytes()));
+        hits.iter()
+            .for_each(|h| out.extend_from_slice(&h.position.to_le_bytes()));
     }
     if fields & SE_HIT_LINE != 0 {
-        hits.iter().for_each(|h| out.extend_from_slice(&h.line_id.to_le_bytes()));
+        hits.iter()
+            .for_each(|h| out.extend_from_slice(&h.line_id.to_le_bytes()));
     }
     if fields & SE_HIT_BOOK != 0 {
-        hits.iter().for_each(|h| out.extend_from_slice(&h.book_id.to_le_bytes()));
+        hits.iter()
+            .for_each(|h| out.extend_from_slice(&h.book_id.to_le_bytes()));
     }
     if fields & SE_HIT_NEXT_LINE != 0 {
         hits.iter()
@@ -1216,7 +1433,9 @@ fn write_batch(s: &mut Session, start: usize, n: usize, fields: u32, track: bool
     if fields & SE_HIT_WINDOW != 0 {
         let w = r.word_windows(start, n).map_err(crate::err)?;
         for i in 0..n {
-            let (a, b, c) = w.get(i).map_or((u32::MAX, u32::MAX, u32::MAX), |w| (w.matcher, w.left, w.right));
+            let (a, b, c) = w.get(i).map_or((u32::MAX, u32::MAX, u32::MAX), |w| {
+                (w.matcher, w.left, w.right)
+            });
             for x in [a, b, c] {
                 out.extend_from_slice(&x.to_le_bytes());
             }
@@ -1245,12 +1464,15 @@ pub unsafe extern "C" fn se_next(s: u64, max_hits: u64, out: *mut SeBytes) -> i3
         let want = if max_hits == 0 {
             0
         } else {
-            sess.cursor.saturating_add(max_hits.min(usize::MAX as u64) as usize)
+            sess.cursor
+                .saturating_add(max_hits.min(usize::MAX as u64) as usize)
         };
         if max_hits > 0 {
             sess.result.pull(want, None).map_err(crate::err)?;
         } else {
-            sess.result.pull(0, Some(std::time::Duration::ZERO)).map_err(crate::err)?;
+            sess.result
+                .pull(0, Some(std::time::Duration::ZERO))
+                .map_err(crate::err)?;
         }
         let have = sess.result.hits.len();
         let end = if max_hits == 0 { have } else { want.min(have) };
@@ -1283,7 +1505,9 @@ pub unsafe extern "C" fn se_session_info(s: u64, out: *mut SeBytes) -> i32 {
     }
     run(|| {
         let mut sess = session(s)?;
-        sess.result.pull(0, Some(std::time::Duration::ZERO)).map_err(crate::err)?;
+        sess.result
+            .pull(0, Some(std::time::Duration::ZERO))
+            .map_err(crate::err)?;
         let r = &sess.result;
         let v = Info {
             counts: r.counts(),
@@ -1390,7 +1614,12 @@ fn neg() -> i64 {
 /// # Safety
 /// `req` valid for `req_len`; `out` valid.
 #[no_mangle]
-pub unsafe extern "C" fn se_session_call(s: u64, req: *const u8, req_len: usize, out: *mut SeBytes) -> i32 {
+pub unsafe extern "C" fn se_session_call(
+    s: u64,
+    req: *const u8,
+    req_len: usize,
+    out: *mut SeBytes,
+) -> i32 {
     run(|| {
         let op: SessionOp = request(req, req_len)?;
         let bytes = session_op(s, op)?;
@@ -1403,26 +1632,51 @@ unsafe fn session_op(s: u64, op: SessionOp) -> Result<Vec<u8>, String> {
     let sr: *mut SearchResult = &mut sess.result;
     let clamp = |c: u64| c.min(usize::MAX as u64) as usize;
     match op {
-        SessionOp::Page { offset, count, fields } => {
+        SessionOp::Page {
+            offset,
+            count,
+            fields,
+        } => {
             let len = sess.result.hits.len();
             let start = clamp(offset).min(len);
             let end = start.saturating_add(clamp(count)).min(len);
-            let fields = if fields.is_none() { sess.fields } else { field_mask(fields)? };
+            let fields = if fields.is_none() {
+                sess.fields
+            } else {
+                field_mask(fields)?
+            };
             write_batch(&mut sess, start, end - start, fields, false)
         }
         SessionOp::Windows { offset, count } => {
-            let w = sess.result.word_windows(clamp(offset), clamp(count)).map_err(crate::err)?;
-            Ok(w.iter().flat_map(|w| [w.matcher, w.left, w.right]).flat_map(u32::to_le_bytes).collect())
+            let w = sess
+                .result
+                .word_windows(clamp(offset), clamp(count))
+                .map_err(crate::err)?;
+            Ok(w.iter()
+                .flat_map(|w| [w.matcher, w.left, w.right])
+                .flat_map(u32::to_le_bytes)
+                .collect())
         }
         SessionOp::Scores { offset, count } => {
-            let Some(sc) = sess.result.scores() else { return Ok(Vec::new()) };
+            let Some(sc) = sess.result.scores() else {
+                return Ok(Vec::new());
+            };
             let a = clamp(offset).min(sc.len());
             let b = a.saturating_add(clamp(count)).min(sc.len());
             Ok(sc[a..b].iter().flat_map(|x| x.to_le_bytes()).collect())
         }
-        SessionOp::Pull { min_hits, timeout_ms } => {
-            let timeout = (timeout_ms >= 0).then(|| std::time::Duration::from_millis(timeout_ms as u64));
-            one("complete", sess.result.pull(clamp(min_hits), timeout).map_err(crate::err)?)
+        SessionOp::Pull {
+            min_hits,
+            timeout_ms,
+        } => {
+            let timeout =
+                (timeout_ms >= 0).then(|| std::time::Duration::from_millis(timeout_ms as u64));
+            one(
+                "complete",
+                sess.result
+                    .pull(clamp(min_hits), timeout)
+                    .map_err(crate::err)?,
+            )
         }
         SessionOp::SetMatchMode { mode } => {
             st(crate::se_search_set_match_mode(sr, mode) as i64)?;
@@ -1435,11 +1689,24 @@ unsafe fn session_op(s: u64, op: SessionOp) -> Result<Vec<u8>, String> {
         SessionOp::CountNeedsText => one("needs_text", sess.result.count_needs_text()),
         SessionOp::Locate { texts: t } => {
             let a = texts(&t);
-            sebuf(crate::se_search_locate_batch(sr, a.ptrs.as_ptr(), a.lens.as_ptr(), t.len()))
+            sebuf(crate::se_search_locate_batch(
+                sr,
+                a.ptrs.as_ptr(),
+                a.lens.as_ptr(),
+                t.len(),
+            ))
         }
         SessionOp::CountBatch { texts: t } => {
             let a = texts(&t);
-            one("passed", st(crate::se_search_count_batch(sr, a.ptrs.as_ptr(), a.lens.as_ptr(), t.len()))?)
+            one(
+                "passed",
+                st(crate::se_search_count_batch(
+                    sr,
+                    a.ptrs.as_ptr(),
+                    a.lens.as_ptr(),
+                    t.len(),
+                ))?,
+            )
         }
         SessionOp::LocatePairs { items } => {
             let (l, n): (Vec<String>, Vec<Option<String>>) = items.into_iter().unzip();
@@ -1509,7 +1776,11 @@ unsafe fn session_op(s: u64, op: SessionOp) -> Result<Vec<u8>, String> {
                 a.lens.as_ptr(),
             ))
         }
-        SessionOp::HitPositions { line_ids } => sebuf(crate::se_search_hit_positions(sr, line_ids.as_ptr(), line_ids.len())),
+        SessionOp::HitPositions { line_ids } => sebuf(crate::se_search_hit_positions(
+            sr,
+            line_ids.as_ptr(),
+            line_ids.len(),
+        )),
     }
 }
 
@@ -1558,7 +1829,12 @@ struct WriterOpts {
 /// # Safety
 /// `opts` valid for `opts_len`; `out_w` valid.
 #[no_mangle]
-pub unsafe extern "C" fn se_writer_new(h: u64, opts: *const u8, opts_len: usize, out_w: *mut u64) -> i32 {
+pub unsafe extern "C" fn se_writer_new(
+    h: u64,
+    opts: *const u8,
+    opts_len: usize,
+    out_w: *mut u64,
+) -> i32 {
     run(|| {
         let o: WriterOpts = options(opts, opts_len)?;
         let w = match handles::kind(h)? {
@@ -1566,17 +1842,24 @@ pub unsafe extern "C" fn se_writer_new(h: u64, opts: *const u8, opts_len: usize,
                 let ix = line_index(h)?;
                 let heap = o.heap_bytes.unwrap_or(0) as usize;
                 let threads = o.threads.unwrap_or(0) as usize;
-                let writer = if o.auto.unwrap_or(o.heap_bytes.is_none() && o.threads.is_none()) {
+                let writer = if o
+                    .auto
+                    .unwrap_or(o.heap_bytes.is_none() && o.threads.is_none())
+                {
                     ix.writer_auto().map_err(crate::err)?
                 } else {
-                    ix.writer_with(heap, threads, o.low_priority).map_err(crate::err)?
+                    ix.writer_with(heap, threads, o.low_priority)
+                        .map_err(crate::err)?
                 };
                 handles::insert_locked(KIND_WRITER, Some(crate::with_app_rules(writer)?), h)
             }
             KIND_DOCS => {
                 let ix = handles::shared::<DocIndex>(h, &[KIND_DOCS])?;
                 let w = ix
-                    .writer(o.heap_bytes.unwrap_or(64 << 20) as usize, o.threads.unwrap_or(1) as usize)
+                    .writer(
+                        o.heap_bytes.unwrap_or(64 << 20) as usize,
+                        o.threads.unwrap_or(1) as usize,
+                    )
                     .map_err(crate::err)?;
                 handles::insert_locked(KIND_DOCS_WRITER, w, h)
             }
@@ -1611,7 +1894,8 @@ pub unsafe extern "C" fn se_writer_feed(w: u64, kind: u32, bytes: *const u8, len
         SE_FEED_LINES => {
             let mut held = line_writer(w)?;
             let lw = held.as_mut().ok_or("the writer is closed")?;
-            let lines: Vec<FeedLine> = crate::in_value(bytes, len).map_err(|e| format!("invalid lines: {e}"))?;
+            let lines: Vec<FeedLine> =
+                crate::in_value(bytes, len).map_err(|e| format!("invalid lines: {e}"))?;
             for (i, l) in lines.into_iter().enumerate() {
                 let doc = seforim_engine::LineDoc {
                     line_id: crate::check_id("line_id", l.line_id)?,
@@ -1644,7 +1928,10 @@ pub unsafe extern "C" fn se_writer_feed(w: u64, kind: u32, bytes: *const u8, len
             }
             let count = u64::from_le_bytes(data[..8].try_into().unwrap()) as usize;
             let rec = std::mem::size_of::<SeLineRecord>();
-            let need = count.checked_mul(rec).and_then(|n| n.checked_add(8)).ok_or("packed lines: count too large")?;
+            let need = count
+                .checked_mul(rec)
+                .and_then(|n| n.checked_add(8))
+                .ok_or("packed lines: count too large")?;
             if data.len() < need {
                 return Err("packed lines: shorter than its records".into());
             }
@@ -1663,7 +1950,13 @@ pub unsafe extern "C" fn se_writer_feed(w: u64, kind: u32, bytes: *const u8, len
                 });
             }
             let t = &data[need..];
-            st(crate::se_writer_add_lines(lw, records.as_ptr(), count, t.as_ptr(), t.len()))?;
+            st(crate::se_writer_add_lines(
+                lw,
+                records.as_ptr(),
+                count,
+                t.as_ptr(),
+                t.len(),
+            ))?;
             Ok(())
         }
         SE_FEED_DOCS | SE_FEED_DOCS_BATCH => {
@@ -1706,7 +1999,7 @@ enum WriterOp {
     MemoryBudget,
     ChunkKeys {
         line_ids: Vec<u64>,
-        rows: Vec<String>,
+        rows: Vec<Row>,
         #[serde(default)]
         notes: Vec<crate::semantic_vectors::NoteIn>,
     },
@@ -1728,8 +2021,8 @@ enum WriterOp {
 /// Writer ops (`req` = `{"op": ..., args}` in the wire format). Line / user
 /// index writer: `delete {line_id}`, `delete_book {book_id}`, `refresh`,
 /// `rollback`, `scope_of {key}` / `scope_before {group, sort}` -> `{"value"}`,
-/// `memory_budget` -> `{"bytes"}`, `chunk_keys {line_ids, rows: [text],
-/// notes}` (as `se_writer_book_chunk_keys`); user documents: `put_document
+/// `memory_budget` -> `{"bytes"}`, `chunk_keys {line_ids, rows: [row],
+/// notes}` (rows as `book_content_fingerprint`) (as `se_writer_book_chunk_keys`); user documents: `put_document
 /// {document}` -> `{"book_id"}`, `doc_begin {document}` -> `{"book_id"}`,
 /// `doc_lines {lines}` -> `{"lines"}`, `doc_end` -> `{"lines"}`,
 /// `delete_documents {paths}` -> `{"deleted"}`. Documents writer: `delete
@@ -1738,7 +2031,12 @@ enum WriterOp {
 /// # Safety
 /// `req` valid for `req_len`; `out` valid.
 #[no_mangle]
-pub unsafe extern "C" fn se_writer_op(w: u64, req: *const u8, req_len: usize, out: *mut SeBytes) -> i32 {
+pub unsafe extern "C" fn se_writer_op(
+    w: u64,
+    req: *const u8,
+    req_len: usize,
+    out: *mut SeBytes,
+) -> i32 {
     run(|| {
         let op: WriterOp = request(req, req_len)?;
         let bytes = writer_op(w, op)?;
@@ -1771,7 +2069,9 @@ unsafe fn writer_op(w: u64, op: WriterOp) -> Result<Vec<u8>, String> {
     let lw = held.as_mut().ok_or("the writer is closed")?;
     let lwp: *mut LineWriter = lw;
     match op {
-        WriterOp::Delete { line_id: Some(id), .. } => {
+        WriterOp::Delete {
+            line_id: Some(id), ..
+        } => {
             st(crate::se_writer_delete(lwp, id) as i64)?;
             empty()
         }
@@ -1788,29 +2088,54 @@ unsafe fn writer_op(w: u64, op: WriterOp) -> Result<Vec<u8>, String> {
             empty()
         }
         WriterOp::ScopeOf { key } => one("value", lw.scope_of(key).map_err(e)?),
-        WriterOp::ScopeBefore { group, sort } => one("value", lw.scope_before(group, sort).map_err(e)?),
+        WriterOp::ScopeBefore { group, sort } => {
+            one("value", lw.scope_before(group, sort).map_err(e)?)
+        }
         WriterOp::MemoryBudget => one("bytes", lw.memory_budget_per_thread() as u64),
-        WriterOp::ChunkKeys { line_ids, rows, notes } => {
+        WriterOp::ChunkKeys {
+            line_ids,
+            rows,
+            notes,
+        } => {
             if rows.len() != line_ids.len() {
                 return Err("`rows` and `line_ids` differ in length".into());
             }
             for &l in &line_ids {
                 crate::check_id("line_id", l)?;
             }
-            let notes: Vec<_> = notes.into_iter().map(crate::semantic_vectors::NoteIn::into_note).collect();
-            let rows: Vec<&[u8]> = rows.iter().map(|r| r.as_bytes()).collect();
+            let notes: Vec<_> = notes
+                .into_iter()
+                .map(crate::semantic_vectors::NoteIn::into_note)
+                .collect();
+            let rows: Vec<&[u8]> = rows.iter().map(|r| r.0.as_slice()).collect();
             #[cfg(feature = "otzaria")]
             otzaria_semantic::set_book_chunk_keys(lw, &line_ids, &rows, &notes).map_err(e)?;
             #[cfg(not(feature = "otzaria"))]
-            return Err(format!("built without the otzaria feature ({} rows, {} notes)", rows.len(), notes.len()));
+            return Err(format!(
+                "built without the otzaria feature ({} rows, {} notes)",
+                rows.len(),
+                notes.len()
+            ));
             #[cfg(feature = "otzaria")]
             empty()
         }
-        WriterOp::PutDocument { document: d } => one("book_id", lw.put_document_opts(&d.path, &d.stamp, &d.lines, d.store_text).map_err(e)? as i64),
-        WriterOp::DocBegin { document: d } => one("book_id", lw.begin_document(&d.path, &d.stamp, d.store_text).map_err(e)? as i64),
-        WriterOp::DocLines { lines } => one("lines", lw.add_document_lines(&lines).map_err(e)? as i64),
+        WriterOp::PutDocument { document: d } => one(
+            "book_id",
+            lw.put_document_opts(&d.path, &d.stamp, &d.lines, d.store_text)
+                .map_err(e)? as i64,
+        ),
+        WriterOp::DocBegin { document: d } => one(
+            "book_id",
+            lw.begin_document(&d.path, &d.stamp, d.store_text)
+                .map_err(e)? as i64,
+        ),
+        WriterOp::DocLines { lines } => {
+            one("lines", lw.add_document_lines(&lines).map_err(e)? as i64)
+        }
         WriterOp::DocEnd => one("lines", lw.end_document().map_err(e)? as i64),
-        WriterOp::DeleteDocuments { paths } => one("deleted", lw.delete_documents(&paths).map_err(e)? as i64),
+        WriterOp::DeleteDocuments { paths } => {
+            one("deleted", lw.delete_documents(&paths).map_err(e)? as i64)
+        }
         _ => Err(format!("not an op of a {kind} (or a missing `line_id`)")),
     }
 }
@@ -1846,29 +2171,59 @@ fn take_writer(w: u64) -> Result<Box<LineWriter>, String> {
 /// # Safety
 /// `opts` valid for `opts_len`; `out` valid or null.
 #[no_mangle]
-pub unsafe extern "C" fn se_writer_save(w: u64, mode: u32, opts: *const u8, opts_len: usize, cancel: u64, out: *mut SeBytes) -> i32 {
+pub unsafe extern "C" fn se_writer_save(
+    w: u64,
+    mode: u32,
+    opts: *const u8,
+    opts_len: usize,
+    cancel: u64,
+    out: *mut SeBytes,
+) -> i32 {
     run(|| {
         let o: SaveOpts = options(opts, opts_len)?;
         let kind = handles::kind(w)?;
         let mut lines = None;
         match (kind, mode) {
-            (KIND_WRITER, SE_SAVE_COMMIT) => line_writer(w)?.as_mut().ok_or("the writer is closed")?.commit(o.payload.as_deref()).map_err(crate::err)?,
-            (KIND_DOCS_WRITER, SE_SAVE_COMMIT) => handles::lock::<DocWriter>(w, &[KIND_DOCS_WRITER])?.commit(o.payload.as_deref()).map_err(crate::err)?,
+            (KIND_WRITER, SE_SAVE_COMMIT) => line_writer(w)?
+                .as_mut()
+                .ok_or("the writer is closed")?
+                .commit(o.payload.as_deref())
+                .map_err(crate::err)?,
+            (KIND_DOCS_WRITER, SE_SAVE_COMMIT) => {
+                handles::lock::<DocWriter>(w, &[KIND_DOCS_WRITER])?
+                    .commit(o.payload.as_deref())
+                    .map_err(crate::err)?
+            }
             (KIND_WRITER, SE_SAVE_MERGE_AND_CLOSE) => {
                 let writer = take_writer(w)?;
                 // the old export consumes the writer
                 st(crate::se_writer_merge_and_close(Box::into_raw(writer)) as i64)?;
             }
             (KIND_WRITER, SE_SAVE_RESORT_AND_CLOSE) => {
-                let progress = if o.progress == 0 { None } else { Some(handles::shared::<ResortProgress>(o.progress, &[KIND_PROGRESS])?) };
-                let token = if cancel == 0 { None } else { Some(handles::shared::<CancelToken>(cancel, &[KIND_CANCEL])?) };
+                let progress = if o.progress == 0 {
+                    None
+                } else {
+                    Some(handles::shared::<ResortProgress>(
+                        o.progress,
+                        &[KIND_PROGRESS],
+                    )?)
+                };
+                let token = if cancel == 0 {
+                    None
+                } else {
+                    Some(handles::shared::<CancelToken>(cancel, &[KIND_CANCEL])?)
+                };
                 let writer = take_writer(w)?;
                 let n = crate::se_writer_resort_and_close(
                     Box::into_raw(writer),
                     o.books.as_ptr(),
                     o.books.len(),
-                    token.as_deref().map_or(ptr::null(), |t| t as *const CancelToken),
-                    progress.as_deref().map_or(ptr::null(), |p| p as *const ResortProgress),
+                    token
+                        .as_deref()
+                        .map_or(ptr::null(), |t| t as *const CancelToken),
+                    progress
+                        .as_deref()
+                        .map_or(ptr::null(), |p| p as *const ResortProgress),
                 );
                 lines = Some(st(n)?);
             }

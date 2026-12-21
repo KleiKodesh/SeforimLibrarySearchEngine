@@ -1,7 +1,5 @@
-import 'package:seforim_search/legacy.dart';
-import 'package:otzaria/otzaria.dart';
+import '../../otzaria.dart';
 
-import 'package:otzaria/src/lexicon/acronym_lexicon.dart';
 
 /// Otzaria's search modes (`SearchMode`).
 enum SearchMode { exact, advanced, fuzzy }

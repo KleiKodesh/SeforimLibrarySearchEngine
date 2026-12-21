@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'lexicon_text.dart' show normalizeLexiconWord;
 
-import 'package:otzaria/src/query/otzaria_query.dart' show splitQueryWords;
+import '../query/otzaria_query.dart' show splitQueryWords;
 
 /// Port of Otzaria's `AcronymLexicon` (otzaria_search_engine v5.0.0,
 /// `rust/src/lexicons.rs`) over the app's `assets/Acronyms.json`

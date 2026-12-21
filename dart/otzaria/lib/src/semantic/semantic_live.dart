@@ -13,9 +13,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:seforim_search/legacy.dart';
 
-import 'package:otzaria/otzaria.dart';
+import '../../otzaria.dart';
 
 String _hex(Uint8List b) {
   final sb = StringBuffer();

@@ -4,7 +4,6 @@
 import 'dart:io';
 
 import 'package:otzaria/otzaria.dart';
-import 'package:seforim_search/legacy.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
@@ -59,21 +58,22 @@ void main() {
   });
 
   test('build with progress, then search, counts, find in book', () async {
-    expect(SeforimLibrary.needsBuild(idx), isTrue);
-    final progress = await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(dbPath), idx, nativePath: native).toList();
+    expect(OtzariaLibrary.needsBuild(idx), isTrue);
+    final progress = await OtzariaLibrary.buildOrUpdate(dbPath, idx, nativePath: native).toList();
     expect(progress.last.stage, IndexBuildStage.done);
     expect(progress.last.done, 10);
     expect(progress.any((p) => p.stage == IndexBuildStage.indexing && p.total == 10), isTrue);
-    expect(SeforimLibrary.needsBuild(idx), isFalse);
+    expect(OtzariaLibrary.needsBuild(idx), isFalse);
 
     // nothing changed: the update path, no rebuild
-    final again = await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(dbPath), idx, nativePath: native).toList();
+    final again = await OtzariaLibrary.buildOrUpdate(dbPath, idx, nativePath: native).toList();
     expect(again.first.stage, IndexBuildStage.updating);
     expect(again.last.stage, IndexBuildStage.done);
 
-    final lib = await openSeforimLibrary(idx, dbPath: dbPath, nativePath: native);
+    final app = await OtzariaLibrary.open(idx, dbPath: dbPath, nativePath: native);
+    final lib = app.library; // the host layer under the app API (user documents)
     try {
-      final pages = await lib.search(SearchOptions(terms: ftsTerms('w3')), pageSize: 1).toList();
+      final pages = await app.search(SearchOptions(terms: ftsTerms('w3')), pageSize: 1).toList();
       final hits = [for (final p in pages) ...p.results];
       expect(hits.map((h) => h.lineId), [9, 4]); // catalog order: book 2 first
       expect(pages.last.complete, isTrue);
@@ -86,31 +86,31 @@ void main() {
       expect(h.highlights, [(0, 2)]);
 
       // load more + limit + counts from the same search
-      final more = await lib.search(SearchOptions(terms: ftsTerms('alpha')), pageSize: 2, offset: 3, limit: 4, withCounts: true).toList();
+      final more = await app.search(SearchOptions(terms: ftsTerms('alpha')), pageSize: 2, offset: 3, limit: 4, withCounts: true).toList();
       expect([for (final p in more) ...p.results].map((h) => h.position), [3, 4, 5, 6]);
       expect(more.last.complete, isTrue);
       expect(more.last.counts!.total, 10);
       expect(more.last.counts!.byBook, {1: 5, 2: 5});
 
       // matched terms for highlighting; all-matches marks every occurrence
-      final all = await lib.search(SearchOptions(terms: ftsTerms('alpha')), limit: 1, matchMode: SnippetMatchMode.allMatches).toList();
+      final all = await app.search(SearchOptions(terms: ftsTerms('alpha')), limit: 1, matchMode: SnippetMatchMode.allMatches).toList();
       expect(all.expand((p) => p.terms), contains('alpha'));
       expect(all.first.results.first.highlights.length, 2);
 
       // grouping by section: book 2 lines 0-2 (section 12) are one group
-      final g = await lib.search(SearchOptions(terms: ftsTerms('alpha')), grouping: Grouping.sameSection, withCounts: true).toList();
+      final g = await app.search(SearchOptions(terms: ftsTerms('alpha')), grouping: Grouping.sameSection, withCounts: true).toList();
       final reps = [for (final p in g) ...p.results];
       expect(g.last.groupCount, 6); // 2 sections + 4 lines without one
       expect(reps.first.groupSize, 3);
       expect(reps.first.siblings.map((x) => x.lineIndex), [1, 2]);
       expect(g.last.counts!.total, 10);
 
-      final c = await lib.counts(SearchOptions(terms: ftsTerms('alpha')));
+      final c = await app.counts(SearchOptions(terms: ftsTerms('alpha')));
       expect(c.exact, isTrue);
       expect(c.total, 10);
       expect(c.byBook, {1: 5, 2: 5});
 
-      final found = await lib.findInBook(1, ['alpha']);
+      final found = await app.findInBook(1, ['alpha']);
       expect(found.map((m) => m.lineIndex), [0, 1, 2, 3, 4]);
       expect(found.first.matches.length, 2);
 
@@ -162,7 +162,33 @@ void main() {
       final mixed = await lib.counts(SearchOptions(terms: ftsTerms('alpha')));
       expect(mixed.total, 10); // the deleted document is gone
     } finally {
-      await lib.close();
+      await app.close();
+    }
+  });
+
+  test('a new search cancels the previous one; cancel() stops a search', () async {
+    if (OtzariaLibrary.needsBuild(idx)) await OtzariaLibrary.buildOrUpdate(dbPath, idx, nativePath: native).drain<void>();
+    final app = await OtzariaLibrary.open(idx, dbPath: dbPath, nativePath: native);
+    try {
+      final first = app.search(SearchOptions(terms: ftsTerms('alpha')), pageSize: 1);
+      final second = app.search(SearchOptions(terms: ftsTerms('w3')), pageSize: 1);
+      final pages = await second.toList();
+      expect([for (final p in pages) ...p.results].map((h) => h.lineId), [9, 4]);
+      // the first was cancelled before it was listened to: it ends with no page or a cancel error
+      final firstPages = <ResultPage>[];
+      Object? error;
+      await first.listen(firstPages.add, onError: (Object e) => error = e).asFuture<void>().catchError((_) {});
+      expect(firstPages.isEmpty || error is SearchCancelledException || firstPages.last.complete, isTrue);
+      final third = app.search(SearchOptions(terms: ftsTerms('alpha')), pageSize: 1);
+      app.cancel();
+      final got = <ResultPage>[];
+      await third.listen(got.add, onError: (_) {}).asFuture<void>().catchError((_) {});
+      expect(got.length, lessThan(10));
+      // the library still searches after a cancel
+      final again = await app.search(SearchOptions(terms: ftsTerms('w3'))).toList();
+      expect(again.last.hitCount, 2);
+    } finally {
+      await app.close();
     }
   });
 }

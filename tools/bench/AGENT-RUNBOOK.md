@@ -35,7 +35,7 @@ Recovery: rerun the same command; finished units are skipped (`OUT_DIR/.done/`).
 ## Slowness analysis (when ours is slower than FtsLib or Otzaria on any query or stage)
 
 - Use the per-query stages in `sb-<set>-pos/search-report.md`: weight, walks+collect, host (text fetch + locate + widening), first batch, total; compare with FtsLib/Otzaria first batch and total.
-- Profile the first page: `SeforimSearch.Demo search --index <idx> --db <db> --repeat 3 <query>` with `SEFORIM_ENGINE_TIMING=1` (cold vs warm: search 1 vs later), and the stage split collect / sort / host / locate.
+- Profile the first page: `KitveiHakodesh.Demo search --index <idx> --db <db> --repeat 3 <query>` with `SEFORIM_ENGINE_TIMING=1` (cold vs warm: search 1 vs later), and the stage split collect / sort / host / locate.
 - Find the cause with evidence (numbers, logs), write it in an analysis section of the report, propose fixes. Do NOT change engine code without the user's OK.
 
 ## TODO for the next agent (not finished in the first version)

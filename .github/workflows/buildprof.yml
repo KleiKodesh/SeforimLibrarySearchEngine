@@ -66,7 +66,7 @@ jobs:
           set -u +e +o pipefail
           export SEFORIM_ENGINE_TIMING=1
           DB=C:/bench/data/seforim.db
-          DEMO=csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo.exe
+          DEMO=csharp/KitveiHakodesh.Demo/bin/Release/net10.0/KitveiHakodesh.Demo.exe
           OTZ=tools/bench/otzaria-driver/target/release/otzaria-driver.exe
           mkdir -p C:/bench/logs C:/bench/indexes
           nproc; wmic cpu get Name,NumberOfCores,NumberOfLogicalProcessors 2>/dev/null | tr -d '\r' || true
@@ -134,7 +134,7 @@ jobs:
           set -u +e +o pipefail
           export SEFORIM_ENGINE_TIMING=1 DOTNET_PerfMapEnabled=1
           DB=/mnt/bench/data/seforim.db
-          DEMO=csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo
+          DEMO=csharp/KitveiHakodesh.Demo/bin/Release/net10.0/KitveiHakodesh.Demo
           OTZ=tools/bench/otzaria-driver/target/release/otzaria-driver
           PERF=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -n1); [ -x "$PERF" ] || PERF=perf
           echo "PERF=$PERF" >> "$GITHUB_ENV"

@@ -1,9 +1,8 @@
-import 'dart:ffi';
 import 'dart:io';
 
 import 'package:code_assets/code_assets.dart';
 import 'package:hooks/hooks.dart';
-import 'package:seforim_search/legacy.dart';
+import 'package:seforim_search/seforim_search.dart';
 import 'package:seforim_search/src/hook/native_source.dart';
 import 'package:test/test.dart';
 
@@ -14,7 +13,7 @@ String? _nativePath() {
   if (env != null) return env;
   var dir = Directory.current;
   for (var i = 0; i < 5; i++) {
-    final f = File('${dir.path}/target/release/${SeforimNative.defaultFileName}');
+    final f = File('${dir.path}/target/release/${Platform.isWindows ? 'seforim_search_native.dll' : Platform.isMacOS ? 'libseforim_search_native.dylib' : 'libseforim_search_native.so'}');
     if (f.existsSync()) return f.path;
     dir = dir.parent;
   }
@@ -30,24 +29,14 @@ void main() {
     test('the loaded library has this package\'s ABI', () {
       final path = _nativePath();
       if (path == null) return markTestSkipped('native library not built');
-      final lib = DynamicLibrary.open(path);
-      expect(SeforimNative.abiVersionOf(lib), seforimAbiVersion);
-      SeforimNative.checkAbi(lib, path); // no throw
+      expect(Engine.load(path)['abi'], seforimAbiVersion);
     });
 
-    test('a mismatch names both versions and the loaded path', () {
-      final path = _nativePath();
-      if (path == null) return markTestSkipped('native library not built');
-      final lib = DynamicLibrary.open(path);
+    test('a library of another ABI is refused with both versions named', () {
       expect(
-        () => SeforimNative.checkAbi(lib, 'requested-name', expected: seforimAbiVersion + 1),
-        throwsA(isA<NativeAbiMismatchException>()
-            .having((e) => e.expected, 'expected', seforimAbiVersion + 1)
-            .having((e) => e.loaded, 'loaded', seforimAbiVersion)
-            .having((e) => e.message, 'message', contains('ABI ${seforimAbiVersion + 1}'))
-            .having((e) => e.message, 'message', contains('has ABI $seforimAbiVersion'))
-            .having((e) => e.path.toLowerCase(), 'path', contains('seforim_search_native'))),
-      );
+          () => Engine.checkAbi({'abi': seforimAbiVersion - 1}, '/x/lib.so'),
+          throwsA(isA<EngineError>().having((e) => e.message, 'message',
+              allOf(contains('ABI ${seforimAbiVersion - 1} at /x/lib.so'), contains('needs ABI $seforimAbiVersion')))));
     });
   });
 

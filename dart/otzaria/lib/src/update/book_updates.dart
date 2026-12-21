@@ -1,11 +1,11 @@
 // Issue #29: the per-book index update, Otzaria's rule (book.contentHash).
 import 'dart:convert';
 
-import 'package:seforim_search/legacy.dart';
+import '../engine/engine.dart';
 
-import 'package:otzaria/src/build/index_builder.dart';
-import 'package:otzaria/src/db/note_ids.dart';
-import 'package:otzaria/src/db/data_source.dart';
+import '../build/index_builder.dart';
+import '../db/note_ids.dart';
+import '../db/data_source.dart';
 
 /// [updateChangedBooks] stopped by its `cancelled` callback (the books not
 /// committed yet are redone by the next call).

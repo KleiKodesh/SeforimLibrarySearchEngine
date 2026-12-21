@@ -62,7 +62,7 @@ jobs:
         working-directory: otzaria/demo
         run: |
           dart pub get >/dev/null
-          SEFORIM_SSS_FIXTURE="$RUNNER_TEMP/semantic-test-library.json" SEFORIM_SEARCH_NATIVE="$SSS_NATIVE" dart test test/sss_test.dart -r expanded
+          SEFORIM_SEMANTIC_TEST_LIBRARY="$RUNNER_TEMP/semantic-test-library.json" SEFORIM_SEARCH_NATIVE="$SSS_NATIVE" dart test test/sss_test.dart -r expanded
 
   # the engine's unit tests (index build / per-book update / search), Linux + Windows
   engine-tests:

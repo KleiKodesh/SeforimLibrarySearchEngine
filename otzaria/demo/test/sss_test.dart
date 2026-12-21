@@ -1,6 +1,6 @@
 // SeforimSemanticSearch through se_sss_*: every call of the Dart API against the small
 // installed set `dev/semantic-test-library` writes (mock embedding; a native library built with
-// `--no-default-features --features semantic-test`). Needs SEFORIM_SSS_FIXTURE
+// `--no-default-features --features semantic-test`). Needs SEFORIM_SEMANTIC_TEST_LIBRARY
 // (the fixture's printed JSON, saved to a file) and SEFORIM_SEARCH_NATIVE; skipped without.
 
 import 'dart:convert';
@@ -11,9 +11,9 @@ import 'package:seforim_search/seforim_semantic_search.dart';
 import 'package:test/test.dart';
 
 void main() {
-  final fixturePath = Platform.environment['SEFORIM_SSS_FIXTURE'];
+  final fixturePath = Platform.environment['SEFORIM_SEMANTIC_TEST_LIBRARY'];
   final native = Platform.environment['SEFORIM_SEARCH_NATIVE'];
-  final skip = fixturePath == null || native == null ? 'set SEFORIM_SSS_FIXTURE and SEFORIM_SEARCH_NATIVE' : false;
+  final skip = fixturePath == null || native == null ? 'set SEFORIM_SEMANTIC_TEST_LIBRARY and SEFORIM_SEARCH_NATIVE' : false;
   late Map<String, Object?> fixture;
   late String vectors;
   late List<(int, String)> lines;

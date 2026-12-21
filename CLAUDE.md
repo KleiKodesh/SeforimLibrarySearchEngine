@@ -560,35 +560,9 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
 - Otzaria's Acronyms.json has no רמב"ם entry (it has רמב"ן etc.); check the asset
   before assuming the code is wrong.
 
-## Folder rule (user, 2026-12-21) - binding for every contributor and agent
+## Folder rule, README rule, commit procedure
 
-### Folder layout
-
-- `engine/` is the Rust engine and holds only capabilities: generic search functions with no app's
-  names, schema, syntax, display rules or defaults.
-- The C ABI (FFI) is part of the engine: one file in `engine/`, built into the one engine library.
-- Each app's binding is one thin file over the C ABI, with no usage in it, kept in that app's `lib`:
-  the Dart binding in `otzaria/lib`, the C# binding in `kitveihakodesh/lib`. There is no bindings folder.
-- `otzaria/` (`lib`, `demo`) holds Otzaria's usage, written in Dart.
-- `kitveihakodesh/` (`lib`, `demo`) holds Kitvei HaKodesh's usage, written in C#.
-- `dev/` is the one folder for all development material: tools, scripts, benchmarks and their
-  results, debug data and test data.
-- The demos double as each side's test project.
-- No other folders, and never scatter new ones around. A new top-level folder needs the maintainer's OK.
-- Folder names are plain and language-neutral (`lib`, `demo`), never `src`, `code`, `library` or
-  project names.
-- Unit tests stay where the build tools expect them (cargo `tests/`, Dart `test/`) (not yet
-  confirmed by the maintainer).
-- Needed docs live at the root (`DETAILS.md`), with no `docs/` folder.
-
-### Capabilities vs usage
-
-- Capabilities are Rust. Usage is C# or Dart.
-- Code that mixes the two gets split into a generic Rust capability and the app's own code. It never
-  just moves to another folder.
-- Nothing is allowed to break these rules.
-
-Never edit the SeforimSemanticSearch submodule here. README stays short; details go in DETAILS.md.
+In `CONTRIBUTING.md` (the one source; binding for every contributor and agent).
 
 ## SeforimSemanticSearch (part of the engine)
 
@@ -601,10 +575,3 @@ FAISS: `git submodule update --init engine/tantivy engine/SeforimSemanticSearch`
 `.github/actions/checkout-engine-sources-and-faiss`; the Dart hook's cargo source fetches it itself). Queries embed with ONNX Runtime,
 loaded at run time (feature `onnx`, default). Tests: CI job `sss-bindings` (the engine with
 `--no-default-features --features semantic-test`: the hash stand-in embeds; fixture `dev/semantic-test-library`).
-
-## README rule (user, 2026-12-21) - binding for every contributor and agent
-
-README.md stays short and in the style of Otzaria/SeforimSemanticSearch's README: title + one-paragraph description,
-"Created by ..." line, "How the engine works" as numbered bold-label points, "Roadmap" as a checklist (done / open
-marks), then the closing links. Keep it current: the commit that finishes a roadmap item flips its mark, and a new
-planned item gets an open line. Details go in DETAILS.md, never in the README.

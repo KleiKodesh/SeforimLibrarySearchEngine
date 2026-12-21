@@ -285,7 +285,9 @@ in one or two lines. Remove entries that turn out to be wrong.
   the apps import directly (e.g. a submodule), not packages. One generic folder per language exposes only the
   engine API; app logic lives in its own folder (`otzaria` for Dart, KitveiHakodesh for C#), split by concern
   (build, updates, db, ...). The engine itself exposes a SIMPLE usage-level C ABI (few calls), so each
-  language wrapper is one small thin file.
+  language wrapper is one small thin file. Wire format JSON or MessagePack, switchable by a flag (Otzaria JSON,
+  KitveiHakodesh MessagePack); NOTHING is parsed twice: decode straight from the app's format into Rust structs,
+  encode straight from Rust structs (no JSON<->msgpack conversion). Hit batches are binary.
 - **EVERY SEARCH IS CANCELLABLE** (user, 2026-12-20): every engine path checks the cancel token; in the
   packages a new search cancels the previous one, and any search can be cancelled on demand (a Cancel button).
 - **Orchestrator acts on decisions** (user, 2026-12-20): the main session delegates work to subagents;

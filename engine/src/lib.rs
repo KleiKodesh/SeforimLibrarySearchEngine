@@ -67,7 +67,7 @@ pub use search_ignore_nikud::MarkFree;
 pub use search_options_automaton::{HebrewWalkAutomaton, HebrewWalkQuery, KtivRules, TypoMode, WalkOptions, DEFAULT_MAX_EXPANDED_TERMS};
 pub mod index_merge_after_update;
 pub mod util_base64;
-pub mod index_build_memory_trim;
+pub mod indexing_ram_cleanup;
 pub mod inline_suggest;
 pub mod index_documents;
 pub mod search_term_substring_expansion;

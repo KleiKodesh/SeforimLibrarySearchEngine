@@ -25,8 +25,6 @@
 // [`tokenizer`].
 //
 // Still to port: query parser + expanders, snippet window locator, searcher.
-#[path = "tokenization/character_classifier.rs"]
-pub mod text_hebrew_chars;
 #[path = "search/divine_name_placeholders.rs"]
 pub mod search_divine_name_placeholders;
 #[path = "search/explicit_terms.rs"]
@@ -47,14 +45,10 @@ pub mod search_query_groups;
 pub mod search_word_terms;
 #[path = "search/ignore_quotes.rs"]
 pub mod search_ignore_quotes;
-#[path = "tokenization/html_tokenizer.rs"]
-pub mod text_html_word_scanner;
 #[path = "search/term_set_automaton.rs"]
 pub mod search_term_set_automaton;
 #[path = "results/snippets.rs"]
 pub mod results_snippets;
-#[path = "tokenization/tokenizer.rs"]
-pub mod text_tokenizer;
 #[path = "search/cross_line_edges.rs"]
 pub mod search_cross_line_edges;
 #[path = "search/regex_line.rs"]
@@ -67,8 +61,6 @@ pub mod search_word_variants;
 pub mod search_options_automaton;
 #[path = "search/wildcard.rs"]
 pub mod search_wildcard;
-#[path = "tokenization/word_rule.rs"]
-pub mod text_word_rule;
 
 pub use search_wildcard::{HebrewWildcardQuery, WildcardPattern, WildcardRejected};
 
@@ -92,6 +84,11 @@ pub mod indexing_merge_after_update;
 pub mod util_base64;
 #[path = "indexing/ram_cleanup.rs"]
 pub mod indexing_ram_cleanup;
+pub mod tokenizer;
+pub use tokenizer::{
+    character_classifier as text_hebrew_chars, html_tokenizer as text_html_word_scanner,
+    index_tokenizer as text_tokenizer, plain_text_tokenizer as text_word_rule,
+};
 #[path = "inline_suggest/suggest.rs"]
 pub mod inline_suggest;
 #[path = "index/documents.rs"]

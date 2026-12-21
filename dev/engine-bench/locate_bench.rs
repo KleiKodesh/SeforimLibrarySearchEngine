@@ -2,7 +2,7 @@
 //! realistic seforim.db-like lines (HTML tags, nikud, quotes, entities).
 //!
 //! ```text
-//! cargo run --release -p seforim-engine --example locate_bench [lines_file]
+//! cargo run --release -p engine-bench --example locate_bench [lines_file]
 //! ```
 //! `lines_file`: optional UTF-8 file, one line text per line (real texts);
 //! without it a synthetic ~2.2 KB line is used.

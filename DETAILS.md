@@ -996,7 +996,7 @@ way: every query, collector and statistic sees one index with more segments.
   that commit leaves the old book whole (a tantivy commit is atomic). Use the commit
   payload as the host's pending/done record (e.g. the last finished book) to resume.
   The book's delete is one call, `LineWriter::delete_book` (issue #29, below). Tested in
-  `engine/seforim-engine/tests/book_update_atomicity.rs`.
+  `dev/engine-tests/book_update_atomicity.rs`.
 - **Per-book updates and the background merge** (issue #29, Otzaria's rule). Engine:
   `LineWriter::delete_book(book_id)` deletes every line of a book (a delete query on the
   `book_id` fast field, no new index field; C ABI `se_writer_delete_book`, C#
@@ -1655,7 +1655,7 @@ way: every query, collector and statistic sees one index with more segments.
     packed straight into the output. Same `.fmi` bytes as before. Full library
     (1.97M terms, SSD copy, peak private bytes): 768 -> 123 MB, under a plain
     one-segment merge (198 MB); time 0.07-0.09 -> 0.10-0.11 min.
-    Measure with `cargo run --release -p seforim-engine --example fm_sidecar_bench -- <index copy>`.
+    Measure with `cargo run --release -p engine-bench --example fm_sidecar_bench -- <index copy>`.
   - It serves the shapes FtsLib served with it: leading-`*` wildcards of
     the form `*core` and `*core*` (no `?`, core of 2+ letters) and fuzzy
     words. It also serves Otzaria's open-letter word options (advanced
@@ -2209,7 +2209,7 @@ stay available):
   exit handlers), for the engine's own parallel indexing-side work; a normal-priority
   search pool joins it with issue #24. No indexing-side code is parallel yet (the FM
   sidecar build is single-threaded and runs at normal priority, above).
-- Micro benchmark: `cargo run --release -p seforim-engine --example
+- Micro benchmark: `cargo run --release -p engine-bench --example
   writer_resources_bench -- [lines] [rounds]` (auto vs fixed, watcher
   overhead, simulated pressure).
 
@@ -2410,7 +2410,7 @@ The snippet locator (`SnippetWindowLocator`, FtsLib's too) has a match mode
   quotes): a quote-free word finds the quoted token, a typed quote needs it
   unless ignore-quotes; the same in both engines (tested on both sides).
 
-Speed (`cargo run --release -p seforim-engine --example find_all_bench`, a
+Speed (`cargo run --release -p engine-bench --example find_all_bench`, a
 1,048,579-unit book-like page: vocalized words, tags, entities, quotes;
 one call per page, best of 30; this machine was shared with other builds,
 so absolute numbers are noisy, ratios hold): one word (20,311 matches): Rust 33.6 ms; from Dart through FFI 47.0 ms, the
@@ -2457,7 +2457,7 @@ counts right and wrong suggestions (`dev/bench/completion_bench.py`).
 
 The host loop that reads every hit spends most of its engine time locating
 snippets. Measured single-thread on 2.2 KB HTML lines
-(`cargo run --release -p seforim-engine --example locate_bench`): the scanner
+(`cargo run --release -p engine-bench --example locate_bench`): the scanner
 went from ~100 to ~380 MB/s and the full locate from ~70 to ~250 MB/s, with
 byte-identical output (the old scanner is kept as a test-only reference and
 compared on ~65 edge cases plus 20,000 random strings). `locate_many` splits
@@ -2507,7 +2507,7 @@ capped walk, a word with all its prefixes). So a batch takes the positions
 only when its texts average more than `1500 + 2 x terms` bytes
 (`PositionSource::pays_off`); otherwise the text path, same snippets.
 
-Measured (`cargo run --release -p seforim-engine --example positions_bench`,
+Measured (`cargo run --release -p engine-bench --example positions_bench`,
 full-index-v8, the first 4000 hits of each query with their seforim.db
 texts, 8 cores, median of 15 runs; the same snippets checked on every run):
 

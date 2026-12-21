@@ -1,8 +1,8 @@
 //! Times the stages of a search on an existing index.
 //!
 //! ```text
-//! cargo run --release -p seforim-engine --example bench -- <index-dir> '<request json>'
-//! cargo run --release -p seforim-engine --example bench -- <index-dir> --build-fm
+//! cargo run --release -p engine-bench --example bench -- <index-dir> '<request json>'
+//! cargo run --release -p engine-bench --example bench -- <index-dir> --build-fm
 //! ```
 //!
 //! `--build-fm` builds (or rebuilds) the FM-index sidecar over the index's

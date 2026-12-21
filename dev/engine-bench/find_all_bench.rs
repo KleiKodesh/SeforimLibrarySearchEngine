@@ -3,7 +3,7 @@
 //! quotes), one call per page as a host would make it.
 //!
 //! ```text
-//! cargo run --release -p seforim-engine --example find_all_bench [out_text_file]
+//! cargo run --release -p engine-bench --example find_all_bench [out_text_file]
 //! ```
 //! `out_text_file`: also writes the text (UTF-8) there, for the C# / Dart
 //! benchmarks to read the same page.

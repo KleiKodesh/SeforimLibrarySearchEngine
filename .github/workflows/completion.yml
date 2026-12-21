@@ -54,7 +54,7 @@ jobs:
         with: { db_tag: "${{ inputs.db_tag || 'v37-20261105163520' }}" }
       - name: engine tests
         timeout-minutes: 40
-        run: cargo test --release -p seforim-engine
+        run: cargo test --release -p seforim-engine -p engine-tests
       - name: index (as the app builds it, no positions)
         timeout-minutes: 50
         shell: bash
@@ -64,7 +64,7 @@ jobs:
           dev/bench/run-all.sh --steps detect,db,build-tools,build-indexes
       - name: build the bench
         timeout-minutes: 20
-        run: cargo build --release -p seforim-engine --example completion_bench
+        run: cargo build --release -p engine-bench --example completion_bench
       - name: autocomplete
         timeout-minutes: 45
         shell: bash

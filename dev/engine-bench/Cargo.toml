@@ -1,0 +1,58 @@
+[package]
+name = "engine-bench"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "Development only: the engine's benchmark and statistics programs (cargo run --release -p engine-bench --example <name>)."
+license = "MIT"
+publish = false
+autotests = false
+autobins = false
+autoexamples = false
+autobenches = false
+
+[dependencies]
+seforim-engine = { path = "../../engine/seforim-engine" }
+tantivy = { path = "../../engine/tantivy" }
+serde_json = "1"
+tempfile = "3"
+
+[[example]]
+name = "bench"
+path = "bench.rs"
+
+[[example]]
+name = "cold_start_bench"
+path = "cold_start_bench.rs"
+
+[[example]]
+name = "completion_bench"
+path = "completion_bench.rs"
+
+[[example]]
+name = "find_all_bench"
+path = "find_all_bench.rs"
+
+[[example]]
+name = "fm_sidecar_bench"
+path = "fm_sidecar_bench.rs"
+
+[[example]]
+name = "locate_bench"
+path = "locate_bench.rs"
+
+[[example]]
+name = "positions_bench"
+path = "positions_bench.rs"
+
+[[example]]
+name = "search_pool_bench"
+path = "search_pool_bench.rs"
+
+[[example]]
+name = "termstats"
+path = "termstats.rs"
+
+[[example]]
+name = "writer_resources_bench"
+path = "writer_resources_bench.rs"

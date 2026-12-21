@@ -2,9 +2,9 @@
 //! cache, without and with tantivy's `PageWarmer` (`LineIndex::open` warms).
 //!
 //! ```text
-//! cargo run --release -p seforim-engine --example cold_start_bench -- build <dir> <lines>
-//! cargo run --release -p seforim-engine --example cold_start_bench -- run <dir> cold
-//! cargo run --release -p seforim-engine --example cold_start_bench -- run <dir> warm
+//! cargo run --release -p engine-bench --example cold_start_bench -- build <dir> <lines>
+//! cargo run --release -p engine-bench --example cold_start_bench -- run <dir> cold
+//! cargo run --release -p engine-bench --example cold_start_bench -- run <dir> warm
 //! ```
 //!
 //! `build` writes a synthetic line index (random letter words, positions,

@@ -1,7 +1,7 @@
 //! Issue #20: rebuilds the FM-index sidecar of an existing (merged) index, to measure the
 //! build's time and peak memory from outside (e.g. a private-bytes sampler on this process).
 //!
-//!     cargo run --release -p seforim-engine --example fm_sidecar_bench -- <index dir>
+//!     cargo run --release -p engine-bench --example fm_sidecar_bench -- <index dir>
 //!
 //! Removes the index's `.fmi` files first (work on a COPY of the index), then builds.
 

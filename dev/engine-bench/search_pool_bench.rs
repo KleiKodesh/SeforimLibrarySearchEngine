@@ -2,7 +2,7 @@
 //! cross-line pairs) at several batch sizes, short and
 //! long lines, on a synthetic in-temp-dir index.
 //!
-//!     cargo run --release -p seforim-engine --example search_pool_bench -- [rounds]
+//!     cargo run --release -p engine-bench --example search_pool_bench -- [rounds]
 //!
 //! Prints, per row, the best of `rounds` (alternated across rows) in ms and
 //! the batch's text bytes. Run it once per build to compare the sequential

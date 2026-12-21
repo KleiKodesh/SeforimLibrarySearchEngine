@@ -1,5 +1,5 @@
 # Cold start: first searches with the index's files out of the OS page cache, without and with
-# tantivy's PageWarmer (engine/seforim-engine/examples/cold_start_bench.rs). The page cache is cleared
+# tantivy's PageWarmer (dev/engine-bench/cold_start_bench.rs). The page cache is cleared
 # before every run (linux: drop_caches, macos: purge, windows: the example's `purge`, RAMMap's
 # empty standby list), cold and warm alternating, 3 rounds each.
 # Results are printed into the job log and the job summary.
@@ -15,7 +15,7 @@ on:
     branches: ["claude/**"]
     paths:
       - .github/workflows/coldstart.yml
-      - engine/seforim-engine/examples/cold_start_bench.rs
+      - dev/engine-bench/cold_start_bench.rs
 
 jobs:
   bench:
@@ -32,7 +32,7 @@ jobs:
         with: { submodules: recursive }
       - uses: Swatinem/rust-cache@v2
       - name: build the bench
-        run: cargo build --release -p seforim-engine --example cold_start_bench 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
+        run: cargo build --release -p engine-bench --example cold_start_bench 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
       - name: build the index
         run: |
           target/release/examples/cold_start_bench build "$RUNNER_TEMP/idx" "${{ inputs.lines || '4000000' }}" 2>&1 | tee index.log

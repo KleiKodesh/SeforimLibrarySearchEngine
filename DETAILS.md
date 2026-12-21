@@ -767,7 +767,7 @@ way: every query, collector and statistic sees one index with more segments.
     its position (Otzaria's `RemoveLongFilter`, which keeps `len < 128`).
     Index, query parser and snippet locator count the same words, so index
     positions = the locator's positions and FtsLib's distance = Otzaria's.
-  - `scanner_reference.rs` runs Otzaria's own functions (`word_rule.rs`,
+  - `dev/engine-tests/units/scanner_reference.rs` runs Otzaria's own functions (`word_rule.rs`,
     verbatim) on the visible text; a property test keeps the single-pass
     scanner equal to it.
   - Two variants: `hebrew` strips nikud and te'amim, `hebrew_marked` keeps

@@ -1,4 +1,4 @@
-//! Test oracle of the production scanner ([`crate::scanner::scan_with`]): the
+//! Test oracle of the production scanner (`seforim_engine::scanner::scan_with`): the
 //! same output computed the slow, obvious way, so a property test can check
 //! the single-pass scanner against it on every input.
 //!
@@ -11,12 +11,11 @@
 //!    find the paired readings and normalize each word.
 //! 3. Offsets map back to the raw text: a word's raw end is where the
 //!    element after its last char starts (trailing inline tags included).
-#![cfg(test)]
 
-use crate::chars;
-use crate::html_tags;
-use crate::scanner::WordSpan;
-use crate::word_rule::{next_token_boundaries, paired_reading_after, Normalizer};
+use seforim_engine::chars;
+use seforim_engine::html_tags;
+use seforim_engine::scanner::WordSpan;
+use seforim_engine::word_rule::{next_token_boundaries, paired_reading_after, Normalizer};
 
 const TAG_NAME_CAP: usize = 16;
 
@@ -85,7 +84,7 @@ fn elements(text: &str) -> (Vec<Elem>, usize) {
         }
         if c == '&' {
             out.push(Elem { c: ' ', byte: b, utf16: u, width: 1 });
-            html_tags::skip_entity(&table, len, &mut i);
+            skip_entity(&table, len, &mut i);
             i += 1;
             continue;
         }
@@ -145,4 +144,28 @@ pub fn scan_with(text: &str, keep_marks: bool, mut on_word: impl FnMut(&str, Wor
         pos = end;
     }
     total_utf16
+}
+
+/// Advances `i` past a well-formed entity's closing `;` (entity = `&` at
+/// `chars[*i]`, then a ≤10-unit name/number, then `;`). Leaves `i` unchanged
+/// when malformed, so the caller consumes just the `&`.
+///
+/// No whitespace-vs-other classification: the scanner treats EVERY entity as a
+/// word separator (the corpus has only whitespace and punctuation entities).
+///
+/// `chars` is the scanner's `(byte, utf16, char)` table; the ≤10 limit counts
+/// UTF-16 units, matching the C# original.
+pub(crate) fn skip_entity(chars: &[(usize, usize, char)], len: usize, i: &mut usize) {
+    let start = *i + 1;
+    let mut end = start;
+    if start >= len {
+        return;
+    }
+    let start_u16 = chars[start].1;
+    while end < len && chars[end].1 - start_u16 < 10 && chars[end].2 != ';' {
+        end += 1;
+    }
+    if end < len && chars[end].2 == ';' && end > start {
+        *i = end; // caller's loop increment moves past the ';'
+    }
 }

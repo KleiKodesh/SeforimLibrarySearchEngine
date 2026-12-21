@@ -440,6 +440,7 @@ dependencies = [
  "ftslib-syntax",
  "seforim-engine",
  "serde_json",
+ "tantivy",
  "tempfile",
 ]
 

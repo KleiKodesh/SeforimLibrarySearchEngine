@@ -42,17 +42,3 @@ pub fn decode(text: &str) -> std::result::Result<Vec<u8>, String> {
     }
     Ok(out)
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn round_trip() {
-        for len in 0..20 {
-            let bytes: Vec<u8> = (0..len).map(|i| (i * 37 + 11) as u8).collect();
-            assert_eq!(super::decode(&super::encode(&bytes)).unwrap(), bytes);
-        }
-        assert_eq!(super::encode(b"Man"), "TWFu");
-        assert_eq!(super::encode(b"Ma"), "TWE=");
-        assert!(super::decode("a b").is_err());
-    }
-}

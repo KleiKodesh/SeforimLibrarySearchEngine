@@ -50,7 +50,7 @@ pub const MIN_BUDGET_PER_THREAD: usize = 15_000_000;
 /// 46315698852: 256 MB vs 512 MB, same build time, lower peak RSS).
 pub const MAX_BUDGET_PER_THREAD: usize = 256_000_000;
 /// The moderate budget per thread while the user is active (issue #19
-/// follow-up): measured with `dev/micro-benchmarks/indexing_auto_resources.rs`, see
+/// follow-up): measured with `dev/micro-benchmarks/indexing_throttle.rs`, see
 /// [`active_budget_per_thread`].
 pub const ACTIVE_BUDGET_PER_THREAD: usize = 64_000_000;
 /// Budget per thread when the free RAM is unknown.

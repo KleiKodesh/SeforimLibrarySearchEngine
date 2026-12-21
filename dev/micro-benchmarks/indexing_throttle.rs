@@ -1,7 +1,7 @@
 //! Issue #19 micro benchmark: indexing a synthetic corpus with the writer's
 //! auto mode vs fixed settings, and the watcher's overhead.
 //!
-//!     cargo run --release -p micro-benchmarks --example indexing_auto_resources -- [lines] [rounds]
+//!     cargo run --release -p micro-benchmarks --example indexing_throttle -- [lines] [rounds]
 //!
 //! Modes (each round runs every mode once, interleaved):
 //! - fixed-200MB: the demos' old default (200 MB total, min(cores, 4) threads, normal priority)
@@ -21,7 +21,7 @@
 use std::time::Instant;
 
 use seforim_engine::index::lines::{IndexOptions, LineDoc, LineIndex, LineWriter};
-use seforim_engine::indexing::auto_resources::{self, Load};
+use seforim_engine::indexing::throttle::{self, Load};
 
 fn corpus(lines: usize) -> Vec<String> {
     // deterministic pseudo-random words over a 26-letter alphabet
@@ -71,14 +71,14 @@ fn run(mode: &str, texts: &[String]) -> Run {
     let dir = tempfile::tempdir().unwrap();
     let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
     let start = Instant::now();
-    let threads = auto_resources::auto_threads();
+    let threads = throttle::auto_threads();
     let mut w = match mode {
         "fixed-200MB" => {
             let t = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4);
             index.writer(200_000_000, t).unwrap()
         }
         "fixed-auto-config" => index
-            .writer_with(auto_resources::idle_budget_per_thread(threads) * threads, threads, true)
+            .writer_with(throttle::idle_budget_per_thread(threads) * threads, threads, true)
             .unwrap(),
         m if m.starts_with("active-") => {
             let mb: usize = m["active-".len()..m.len() - 2].parse().unwrap();
@@ -111,13 +111,13 @@ fn main() {
     let lines: usize = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(300_000);
     let rounds: usize = args.get(2).and_then(|a| a.parse().ok()).unwrap_or(3);
     let texts = corpus(lines);
-    let threads = auto_resources::auto_threads();
+    let threads = throttle::auto_threads();
     println!(
         "lines {lines}, rounds {rounds}, cores {}, auto threads {threads}, idle budget/thread {} MB, free RAM {} MB, watcher {}",
         std::thread::available_parallelism().map_or(1, |n| n.get()),
-        auto_resources::idle_budget_per_thread(threads) / 1_000_000,
-        auto_resources::available_memory().map_or(0, |b| b / 1_000_000),
-        auto_resources::HAS_WATCHER
+        throttle::idle_budget_per_thread(threads) / 1_000_000,
+        throttle::available_memory().map_or(0, |b| b / 1_000_000),
+        throttle::HAS_WATCHER
     );
     let filter = args.get(3).cloned().unwrap_or_default();
     let modes: Vec<&str> = [

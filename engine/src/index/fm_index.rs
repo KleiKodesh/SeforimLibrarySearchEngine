@@ -1326,9 +1326,9 @@ impl Repair {
         let spawned = std::thread::Builder::new()
             .name("seforim-fm-repair".into())
             .spawn(move || {
-                crate::indexing::auto_resources::begin_background();
+                crate::indexing::throttle::begin_background();
                 let outcome = repair.build_in_background(&cache, &searcher, text, &dir);
-                crate::indexing::auto_resources::end_background();
+                crate::indexing::throttle::end_background();
                 let mut state = repair.state();
                 state.running = false;
                 if let Some(reason) = outcome {

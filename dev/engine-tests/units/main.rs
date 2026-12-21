@@ -12,7 +12,7 @@ mod index {
     mod schema;
 }
 mod indexing {
-    mod auto_resources;
+    mod throttle;
     mod merge_after_update;
     mod reorder;
 }

@@ -335,7 +335,7 @@ fn merge_all_commits_pending_changes() {
 /// `test_lowering_the_memory_budget_flushes_the_segment`).
 #[test]
 fn auto_writer_follows_the_load() {
-    use seforim_engine::indexing::auto_resources::{Load, MIN_BUDGET_PER_THREAD};
+    use seforim_engine::indexing::throttle::{Load, MIN_BUDGET_PER_THREAD};
     let dir = tempfile::tempdir().unwrap();
     let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
     let mut w = index.writer_auto().unwrap();

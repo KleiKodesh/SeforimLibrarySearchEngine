@@ -54,8 +54,8 @@ name = "term_dictionary_stats"
 path = "term_dictionary_stats.rs"
 
 [[example]]
-name = "indexing_auto_resources"
-path = "indexing_auto_resources.rs"
+name = "indexing_throttle"
+path = "indexing_throttle.rs"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

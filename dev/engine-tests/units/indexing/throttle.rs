@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::indexing::auto_resources`, over the public API.
+//! The tests of `seforim_engine::indexing::throttle`, over the public API.
 
-use seforim_engine::indexing::auto_resources::*;
+use seforim_engine::indexing::throttle::*;
 
 #[test]
 fn budgets_stay_in_range() {

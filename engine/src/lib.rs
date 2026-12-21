@@ -85,11 +85,9 @@ pub(crate) mod search_cross_line;
 pub(crate) mod results_snippets_from_positions;
 pub(crate) mod search_streamed_hits;
 pub mod search;
-// User indexes: a host's own documents as line indexes searched with a library (issue #44).
-pub mod index_user_documents;
 // The C ABI: the exports of the native library seforim_search_native.
 pub mod ffi;
-// The C ABI and user indexes name the engine by its crate name, as hosts' Rust does.
+// The C ABI names the engine by its crate name, as hosts' Rust does.
 extern crate self as seforim_engine;
 
 pub use inline_suggest::{Completion, CompletionOptions, CompletionRank, CompletionSession, CompletionStep};
@@ -99,7 +97,7 @@ pub use index_term_substring::FmIndex;
 /// that number the query's words themselves run it first.
 pub use crate::text_word_rule::keep_second_of_paired_readings as reduce_paired_readings;
 /// Otzaria's user-regex kind of a query (see `crate::search_regex::classify`).
-pub use index_lines::{ExtraKind, ExtraSink, ExtraValue, GroupResolver, IndexExtension, IndexOptions, IndexRules, LineDoc, LineHook, LineIndex, LineWriter, Sources, WriterState, LINE_FLAG_NO_CROSS};
+pub use index_lines::{ExtraKind, ExtraSink, ExtraValue, IndexExtension, IndexOptions, IndexRules, LineDoc, LineHook, LineIndex, LineWriter, Sources, WriterState, LINE_FLAG_NO_CROSS};
 pub use search_options::{ExcludeOptions, FtsLibGrammar, PhraseOptions, ProximityBase, SearchOptions, WordForm, WordMatchSpec, WordOptions, WordSpec};
 pub use index_term_substring_file::{FmSidecarStats, NOTICE_FM_SIDECAR_UNUSABLE};
 pub use indexing_reorder::{ResortProgressFn, ResortStage};

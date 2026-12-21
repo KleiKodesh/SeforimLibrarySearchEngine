@@ -136,7 +136,7 @@ void main() {
       final onTxt = u.firstWhere((h) => h.userSource!.key == 'c:/notes.txt');
       expect(onTxt.lineIndex, 1);
       expect(onTxt.before, 'first line'); // short row: same-document context
-      final libOnly = [for (final p in await lib.search(SearchOptions(terms: ftsTerms('omega'), sources: SearchSources.library)).toList()) ...p.results];
+      final libOnly = [for (final p in await lib.search(SearchOptions(terms: ftsTerms('omega'), sources: SearchSources.own)).toList()) ...p.results];
       expect(libOnly, isEmpty);
       await lib.updateUserDocuments(delete: ['c:/notes.txt'], threads: 1, lowPriority: true); // economy mode
       final left = [for (final p in await lib.search(SearchOptions(terms: ftsTerms('omega'))).toList()) ...p.results];

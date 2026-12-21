@@ -1193,11 +1193,8 @@ use std::ffi::{c_char, CString};
 use std::path::PathBuf;
 use std::ptr;
 
-use crate::index_user_documents as user_docs;
-use user_docs::{UserDocsIndex, UserDocsWriter};
-
 use seforim_engine::{
-    CancelToken, CompletionOptions, CompletionSession, HitLines, LineDoc, LineIndex, LineWriter, SearchOptions, SearchRequest, SearchResult, Snippet, WordWindow,
+    CancelToken, ExtraKind, ExtraValue, CompletionOptions, CompletionSession, HitLines, LineDoc, LineIndex, LineWriter, SearchOptions, SearchRequest, SearchResult, Snippet, WordWindow,
 };
 
 thread_local! {
@@ -1241,7 +1238,7 @@ pub extern "C" fn se_version() -> *const c_char {
 /// value they were built for (`NativeAbi.Expected` / `seforimAbiVersion`) and
 /// refuse to load a library with another value. `dev/release/check_sync.py`
 /// fails CI when the three disagree.
-pub const SE_ABI_VERSION: u32 = 68; // 68: Otzaria's text helpers leave the engine (they are Dart in otzaria/lib): se_text_helper, se_matcher_open / _find / _free and se_book_content_fingerprint removed, feature `otzaria` gone; se_regex_plan (a user regex query's kind and folded patterns), se_term_regex_open / _is_match / _free (a whole-term matcher of one word pattern) and se_line_regex_open / _find / _free (the line matcher of a pattern that spans spaces, UTF-16 ranges) added; 67: the old semantic C ABI removed (its code lives on branch old-semantic): se_vectors_*, se_semantic_search / _nearest / _moved_query / _artifact_check, se_hybrid_*, se_knn_*, se_query_*, se_oxv_*, se_passage_*, se_live_keys_*, se_writer_book_chunk_keys, se_index_line_hashes; writers no longer write the chunk-recipe columns; 66: SeforimSemanticSearch C ABI (se_sss_*, src/sss.rs): open / close, vectors_info, coverage, covered_books (+ stamp), window_span, library_version, info, model_info, reload, search, similar, nearest, embed, query_tokens, highlights, highlights_now, compact, verify, retire_previous, update_start / _progress / _cancel / _wait / _free, cancel tokens, se_sss_last_error (kind JSON); 65: se_vectors_verify (Otzaria verifySemanticVectors, the sidecar scrub: a failing segment condemned by its verdict file `segments/<id>.corrupt`; opens, dir info and installs pass a condemned generation over; installs and compactions settle verdicts; a compaction condemns a damaged source); 64: autocomplete session (se_completion_open / _set_text / _add_texts / _next / _close); 63: hybrid page / window meta `group_count` (Otzaria 7.6.1: under grouping the groups, `total_count` their lines) and `timings` (Otzaria SemanticTimings: expansions, lexical_ms, semantic_ms, embed_ms, scan_ms, resolve_ms, fuse_ms, hydrate_ms, page_ms, total_ms; absent in the fallback without a vector set); 62: Otzaria 7.6.1 hybrid `grouping` (same_section / identical_text; hit `merged_count`, `merged`), `order` (relevance / catalogue / generation with `book_ranks`), `metadata_bonus` per book, se_hybrid_set_lexical_count (a later page turns the lexical count on); 61: Otzaria semanticCoveredBooks (se_vectors_covered_books, se_vectors_coverage_add_named_book_rows, coverage book JSON `name`; coverage counts live vectors only, alias rows through a live vector), retirePreviousSemanticGeneration / retirePreviousOpenedSemanticGeneration (se_vectors_retire_previous), se_vectors_compact refuses a policy out of range (`invalid`, policy.<option>); 60: se_semantic_nearest (Otzaria semanticNearest: points, top_k, books, exclude, min_score, best / per-point pools, max_candidates, rescore), se_hybrid_set_vector (Otzaria votes on a session: unshown results ranked again), se_semantic_moved_query (Otzaria's Rocchio vote vector), hybrid option `lexical_count` and meta `lexical_count_skipped`; 59: se_semantic_artifact_check (Otzaria openSemanticArtifact identity check: model.json vs the set identity, the graph package checksum among query_packages, tokenizer checksum, dims); 58: se_query_embed_batch (texts as a query or a stored passage, Otzaria semanticEmbed(texts, asPassage)), se_query_tokens_batch, se_query_token_counts (Otzaria semanticQueryTokens); Otzaria embedding_text_version 4; 57: semantic query model (se_query_runtime_init, se_query_model_open / _close / _dims, se_query_embed, se_query_tokens: Otzaria model.json and Pardes pardes-model.json); 56: se_docs_writer_add_batch (a compact binary batch of documents: strings once, field names once, varint numbers; indexed exactly as se_docs_writer_add); 55: streamed user document put (se_writer_doc_begin / se_writer_doc_lines / se_writer_doc_end: a document's lines fed in batches, one open document per writer, a commit while one is open fails); 54: se_search_hit_positions (lazy matched-token positions of chosen hits, from the index positions); 53: Lucene byte-vector index searched as Lucene 10.5 does (se_knn_open / _close / _info / _search / _prefetch; Pardes's pardes.vec.lucene); 52: se_docs_search takes a cancel token (null = none); documents query `fuzzy` takes optional `max_expansions` (one cap over the whole index) and `expansion_rank` (`edits` | `relative_similarity`: Lucene's order, terms of similarity <= 0 dropped); 51: documents search request `presence` (terms whose presence is read per match as a bit set), se_docs_matches_presence_words / se_docs_matches_presence; request `flags` (sub-queries whose match is read per match as a bit set), se_docs_matches_flag_words / se_docs_matches_flags; 50: search option `relevance_params` (the relevance order's scoring parameters `tier_boosts`, `fuzzy_exact`, `fuzzy_exact_bm25`, `fuzzy_lexical`, `fuzzy_edit`, `fuzzy_phrase`, each optional; unset = the previous ranking); 49: se_writer_put_document lines take `scope_key` (the index within the document of the line opening the line's scope, the host's value; absent = the line's own scope) instead of `section_id`, unknown line fields are refused; the engine no longer applies the heading rule to user documents (hosts apply ScopeKeys); 48: the library takes words + flags only (appendix H step 5): search options `query`, `user_regex`, `words` and `exclude.query` / `exclude.words` removed, phrase alternatives take `terms` (words) instead of `query`, a string alternative / form is a plain word (no syntax read), a request is the SearchOptions form when it has `terms`; se_user_regex_kind removed (the app decides a regex's kind); 47: search option `terms` (appendix H: the words with their flags, no query syntax; beside the transitional `query`, never both) with word flags `wildcard`, `ftslib_grammar`, `regex`, `exclude`, `phrase`, `gap_to_next`, alternatives / forms as a string or a word object, and `line_regex`; a request with `terms` is the SearchOptions form; 46: a user regex of several words is AND-ed word walks (distance / order only from the distance options, no longer Otzaria's adjacent ordered Sequence): se_user_regex_kind returns "words" instead of "sequence"; 45: the line kind of user regex is rejected in library search (an unsupported error; it runs in one book's text): se_search_line_status, se_search_line_match_batch, se_search_line_scan_batch and se_search_copy_line_hits removed (se_user_regex_kind still returns "line"); 44: a line's scope key is the host's value: se_writer_add_line parameter `section_of` -> `scope_key`, SE_LINE_HAS_SECTION_OF -> SE_LINE_HAS_SCOPE_KEY (2, the value itself, no longer an anchor line), SeLineRecord.section_of -> scope_key (layout unchanged); the engine no longer computes sections (no heading rule: without the flag a line is its own scope); se_index_scope_of / se_index_scope_before (as searches see the index) and se_writer_scope_of / se_writer_scope_before (the last commit only) read stored scope values back; 43: the line index runs on a host-declared schema: se_index_create / se_user_index_create options are `{"schema": <schema spec>}` (required; `positions` / `keep_marks` keys removed, read from the text field), roles `marked`, `first_word`, `last_word` in the schema spec, an index without a stored schema spec does not open (rebuild); 42: the generic documents index over a host-declared schema (se_docs_create / _open / _close / _info / _reload, se_docs_writer_open / _add / _delete / _commit / _rollback / _merge / _close, se_docs_search, se_docs_matches_free / _count / _addresses / _scores / _column_size / _numbers / _blobs / _positions_size / _positions / _document, se_docs_terms); 41: se_writer_refresh (the lines added so far become searchable on this handle without a commit: near-real-time search during a build; C# LineWriter.Refresh, Dart IndexWriter.refresh); 40: search option `skip_positions` (base64 bitmap of catalog positions the caller holds: such lines are no hits; FtsLib's skipPositions); 39: optional MessagePack wire format (se_set_wire_format / se_wire_format, SE_WIRE_JSON 0 default, SE_WIRE_MSGPACK 1, process-wide): every JSON result becomes a length-prefixed MessagePack blob (8-byte LE length, then rmp-serde named maps with the JSON keys) freed with se_msgpack_free, and every JSON request is read as MessagePack; nothing goes through JSON on that path; 38: opt-in per-hit BM25 score over the union's global statistics (search option `with_scores`, se_search_copy_scores; not with order "relevance"); 37: user indexes as a SET (issue #44): se_index_attach_users (any number, one search over their union, a user index may lead the set so no library is needed), documents carry their PATH (JSON `key` is now `path`; `key` still read by se_writer_put_document), path-prefix filter `path_prefixes` in the search options, se_writer_put_document `store_text` (false = the host supplies the text), `stored` in documents / line sources, se_user_id_base is 2^62 and ids are 2^62 + (hash of the path << 22) + line (unique across every user index), se_index_attach_user replaces the whole set; 36: se_writer_add_line / SeLineRecord field `section_id` becomes `section_of` (flag 2 `SE_LINE_HAS_SECTION_OF`: the line whose section a footnote line takes); the engine computes each line's section by Otzaria's rule (a new section at each heading line), hosts no longer feed TOC entries; 35: Otzaria-compat option `otzaria_compat` of se_semantic_search / se_hybrid_open options (default off; re-check of column hits, search plans, line hash uses, moved windows), result fields `unverified` / `stale`, hit field `stale`, hybrid meta `unverified`, se_vectors_library_changed; 34: host rows' notes (se_vectors_add_rows / se_hybrid_add_rows) carry `row` (index in the call) and `line_index` = the database lineIndex; the resolver reads a line from its whole book's rows (Otzaria's whole-book read); 33: se_index_line_hashes (index columns `line_hash` per line and `text_hash` per book, Otzaria's lineHash / textHash; identical-text grouping from the index); 32: lazy semantic resolver like Otzaria (issue #18): index column `chunk_key` (se_writer_book_chunk_keys at build and per-book update), se_vectors_add_rows / se_hybrid_add_rows (`need_rows` of se_semantic_search / se_hybrid_page / se_hybrid_window), se_vectors_map_book / se_vectors_map_book_rows / se_vectors_set_mapping removed, info `books_mapped` = set books the index holds; 31: se_vectors_coverage_add_book_rows (a coverage book from its raw rows + notes, Otzaria semantic_coverage), se_passage_window_texts (a semantic hit's embedded window text, Otzaria embedded_window_texts), se_vectors_book_lines (a book's lines and heading-count sections as Otzaria indexes them), live keys for compaction (se_live_keys_open / _add_book_rows / _free, se_vectors_compact takes `live`: Otzaria's live_library_version re-anchoring), issue #18; 30: search word option `fuzzy_distance` (0..=2, 0 = Otzaria's distance-0 fuzzy word), hybrid `fuzzy_max_distance` 0 accepted (Otzaria's smart search; several words on an index without positions: the adjacency boost from the line texts); 29: hybrid session options `retrieval`, `lexical_mode`, `fuzzy_max_distance`, `match_nikud`, `match_teamim`; page fields `lexical_truncated`, `total_count`, `counts_are_exact`, `requested_mode`, `executed_mode`, `semantic_available`, `fallback_reason`, `fallback_kind`, `candidate_window_truncated`, `stale_dropped`; hit fields `matched_window`, `section_id`; no vector set = Otzaria's lexical fallback; se_hybrid_window (otzaria_search_engine 7.2.0 search_semantic port, issue #18); 28: se_vectors_coverage_add_book requires one section per line, a passage target's missing section means no context window (Otzaria context_window); 27: semantic passage highlights (se_passage_plan, se_passage_mark), vector set directory info and coverage (se_vectors_dir_info, se_vectors_coverage_open / _add_book / _result / _free; vector install error kind `missing`), otzaria_search_engine 7.2.0 port (issue #18); 26: search request fuzzy group field `exact_quotes` (default off: Otzaria's quote-transparent fuzzy rule); 25: se_search_group_terms, index highlight matchers (se_matcher_open kinds index_highlight / index_fuzzy / index_smart, se_text_helper ops fuzzy_index_highlight_tokens / smart_index_highlight_words); 24: Otzaria's text / query helpers (se_text_helper, se_matcher_open / _find / _free, se_book_content_fingerprint, otzaria_search_engine 7.2.0 port); 23: se_vectors_compact (vector set compaction, Otzaria sidecar port, issue #18); 22: se_hybrid_open options `ranking` (Otzaria's RankingProfile) and `foundational_books` replace `fusion` / the penalties (issue #18); 21: Otzaria's hybrid search session (se_hybrid_open, se_hybrid_page, se_hybrid_add_texts, se_hybrid_close; se_search_fuse_semantic removed, issue #18); 20: se_vectors_install report `needs_compaction` (Otzaria sidecar compaction policy, issue #18); 19: user index (se_user_index_create / _open / _handle / _close, se_index_attach_user, se_writer_put_document, se_writer_delete_documents, se_index_documents, se_index_line_sources, se_index_line_texts, se_user_id_base), search option `sources`, info `user_index` (issue #44); 18: se_oxv_verify and se_vectors_install take a cancel token, se_vectors_install the query model's model.json (issue #18); 17: se_oxv_verify, se_vectors_install (vector set install, Otzaria sidecar port, issue #18); 16: se_vectors_map_book_rows (Otzaria's text check + newline-row split, issue #18); 15: semantic search like Otzaria over its own vector set (se_vectors_open, se_vectors_close, se_vectors_map_book, se_vectors_set_mapping; se_vectors_info / se_semantic_search JSON changed; se_vectors_update and se_vectors_import_oxv removed, issue #18); 14: search options `position_ranges`, `decline_over_cap`, `substring`, info `declined` (issue G-K1); 13: Otzaria vector import (se_oxv_expand, se_oxv_info, se_vectors_import_oxv), several vectors (chunks) per line (se_vectors_update `chunks`, hit `chunk`, info `vectors`, option `chunk_penalty`, issue #18); 12: se_index_release_memory (issue #40); 11: semantic search (se_vectors_update, se_vectors_info, se_semantic_search, se_search_fuse_semantic)
+pub const SE_ABI_VERSION: u32 = 69; // 69: the user documents layer leaves the engine (app usage): se_user_id_base, se_user_index_create / _open / _handle / _close, se_index_attach_user / _users, se_writer_put_document, se_writer_doc_begin / _lines / _end, se_writer_delete_documents, se_index_documents, se_index_line_sources, se_index_line_texts, index info `user_index` and search option `path_prefixes` removed, ids from 2^62 no longer refused; generic se_shared_index_create / _open / _handle / _close, se_index_attach_peers, se_index_set_rules, se_writer_add_lines_values (values of the schema's own columns), se_index_stored_texts; 68: Otzaria's text helpers leave the engine (they are Dart in otzaria/lib): se_text_helper, se_matcher_open / _find / _free and se_book_content_fingerprint removed, feature `otzaria` gone; se_regex_plan (a user regex query's kind and folded patterns), se_term_regex_open / _is_match / _free (a whole-term matcher of one word pattern) and se_line_regex_open / _find / _free (the line matcher of a pattern that spans spaces, UTF-16 ranges) added; 67: the old semantic C ABI removed (its code lives on branch old-semantic): se_vectors_*, se_semantic_search / _nearest / _moved_query / _artifact_check, se_hybrid_*, se_knn_*, se_query_*, se_oxv_*, se_passage_*, se_live_keys_*, se_writer_book_chunk_keys, se_index_line_hashes; writers no longer write the chunk-recipe columns; 66: SeforimSemanticSearch C ABI (se_sss_*, src/sss.rs): open / close, vectors_info, coverage, covered_books (+ stamp), window_span, library_version, info, model_info, reload, search, similar, nearest, embed, query_tokens, highlights, highlights_now, compact, verify, retire_previous, update_start / _progress / _cancel / _wait / _free, cancel tokens, se_sss_last_error (kind JSON); 65: se_vectors_verify (Otzaria verifySemanticVectors, the sidecar scrub: a failing segment condemned by its verdict file `segments/<id>.corrupt`; opens, dir info and installs pass a condemned generation over; installs and compactions settle verdicts; a compaction condemns a damaged source); 64: autocomplete session (se_completion_open / _set_text / _add_texts / _next / _close); 63: hybrid page / window meta `group_count` (Otzaria 7.6.1: under grouping the groups, `total_count` their lines) and `timings` (Otzaria SemanticTimings: expansions, lexical_ms, semantic_ms, embed_ms, scan_ms, resolve_ms, fuse_ms, hydrate_ms, page_ms, total_ms; absent in the fallback without a vector set); 62: Otzaria 7.6.1 hybrid `grouping` (same_section / identical_text; hit `merged_count`, `merged`), `order` (relevance / catalogue / generation with `book_ranks`), `metadata_bonus` per book, se_hybrid_set_lexical_count (a later page turns the lexical count on); 61: Otzaria semanticCoveredBooks (se_vectors_covered_books, se_vectors_coverage_add_named_book_rows, coverage book JSON `name`; coverage counts live vectors only, alias rows through a live vector), retirePreviousSemanticGeneration / retirePreviousOpenedSemanticGeneration (se_vectors_retire_previous), se_vectors_compact refuses a policy out of range (`invalid`, policy.<option>); 60: se_semantic_nearest (Otzaria semanticNearest: points, top_k, books, exclude, min_score, best / per-point pools, max_candidates, rescore), se_hybrid_set_vector (Otzaria votes on a session: unshown results ranked again), se_semantic_moved_query (Otzaria's Rocchio vote vector), hybrid option `lexical_count` and meta `lexical_count_skipped`; 59: se_semantic_artifact_check (Otzaria openSemanticArtifact identity check: model.json vs the set identity, the graph package checksum among query_packages, tokenizer checksum, dims); 58: se_query_embed_batch (texts as a query or a stored passage, Otzaria semanticEmbed(texts, asPassage)), se_query_tokens_batch, se_query_token_counts (Otzaria semanticQueryTokens); Otzaria embedding_text_version 4; 57: semantic query model (se_query_runtime_init, se_query_model_open / _close / _dims, se_query_embed, se_query_tokens: Otzaria model.json and Pardes pardes-model.json); 56: se_docs_writer_add_batch (a compact binary batch of documents: strings once, field names once, varint numbers; indexed exactly as se_docs_writer_add); 55: streamed user document put (se_writer_doc_begin / se_writer_doc_lines / se_writer_doc_end: a document's lines fed in batches, one open document per writer, a commit while one is open fails); 54: se_search_hit_positions (lazy matched-token positions of chosen hits, from the index positions); 53: Lucene byte-vector index searched as Lucene 10.5 does (se_knn_open / _close / _info / _search / _prefetch; Pardes's pardes.vec.lucene); 52: se_docs_search takes a cancel token (null = none); documents query `fuzzy` takes optional `max_expansions` (one cap over the whole index) and `expansion_rank` (`edits` | `relative_similarity`: Lucene's order, terms of similarity <= 0 dropped); 51: documents search request `presence` (terms whose presence is read per match as a bit set), se_docs_matches_presence_words / se_docs_matches_presence; request `flags` (sub-queries whose match is read per match as a bit set), se_docs_matches_flag_words / se_docs_matches_flags; 50: search option `relevance_params` (the relevance order's scoring parameters `tier_boosts`, `fuzzy_exact`, `fuzzy_exact_bm25`, `fuzzy_lexical`, `fuzzy_edit`, `fuzzy_phrase`, each optional; unset = the previous ranking); 49: se_writer_put_document lines take `scope_key` (the index within the document of the line opening the line's scope, the host's value; absent = the line's own scope) instead of `section_id`, unknown line fields are refused; the engine no longer applies the heading rule to user documents (hosts apply ScopeKeys); 48: the library takes words + flags only (appendix H step 5): search options `query`, `user_regex`, `words` and `exclude.query` / `exclude.words` removed, phrase alternatives take `terms` (words) instead of `query`, a string alternative / form is a plain word (no syntax read), a request is the SearchOptions form when it has `terms`; se_user_regex_kind removed (the app decides a regex's kind); 47: search option `terms` (appendix H: the words with their flags, no query syntax; beside the transitional `query`, never both) with word flags `wildcard`, `ftslib_grammar`, `regex`, `exclude`, `phrase`, `gap_to_next`, alternatives / forms as a string or a word object, and `line_regex`; a request with `terms` is the SearchOptions form; 46: a user regex of several words is AND-ed word walks (distance / order only from the distance options, no longer Otzaria's adjacent ordered Sequence): se_user_regex_kind returns "words" instead of "sequence"; 45: the line kind of user regex is rejected in library search (an unsupported error; it runs in one book's text): se_search_line_status, se_search_line_match_batch, se_search_line_scan_batch and se_search_copy_line_hits removed (se_user_regex_kind still returns "line"); 44: a line's scope key is the host's value: se_writer_add_line parameter `section_of` -> `scope_key`, SE_LINE_HAS_SECTION_OF -> SE_LINE_HAS_SCOPE_KEY (2, the value itself, no longer an anchor line), SeLineRecord.section_of -> scope_key (layout unchanged); the engine no longer computes sections (no heading rule: without the flag a line is its own scope); se_index_scope_of / se_index_scope_before (as searches see the index) and se_writer_scope_of / se_writer_scope_before (the last commit only) read stored scope values back; 43: the line index runs on a host-declared schema: se_index_create / se_user_index_create options are `{"schema": <schema spec>}` (required; `positions` / `keep_marks` keys removed, read from the text field), roles `marked`, `first_word`, `last_word` in the schema spec, an index without a stored schema spec does not open (rebuild); 42: the generic documents index over a host-declared schema (se_docs_create / _open / _close / _info / _reload, se_docs_writer_open / _add / _delete / _commit / _rollback / _merge / _close, se_docs_search, se_docs_matches_free / _count / _addresses / _scores / _column_size / _numbers / _blobs / _positions_size / _positions / _document, se_docs_terms); 41: se_writer_refresh (the lines added so far become searchable on this handle without a commit: near-real-time search during a build; C# LineWriter.Refresh, Dart IndexWriter.refresh); 40: search option `skip_positions` (base64 bitmap of catalog positions the caller holds: such lines are no hits; FtsLib's skipPositions); 39: optional MessagePack wire format (se_set_wire_format / se_wire_format, SE_WIRE_JSON 0 default, SE_WIRE_MSGPACK 1, process-wide): every JSON result becomes a length-prefixed MessagePack blob (8-byte LE length, then rmp-serde named maps with the JSON keys) freed with se_msgpack_free, and every JSON request is read as MessagePack; nothing goes through JSON on that path; 38: opt-in per-hit BM25 score over the union's global statistics (search option `with_scores`, se_search_copy_scores; not with order "relevance"); 37: user indexes as a SET (issue #44): se_index_attach_users (any number, one search over their union, a user index may lead the set so no library is needed), documents carry their PATH (JSON `key` is now `path`; `key` still read by se_writer_put_document), path-prefix filter `path_prefixes` in the search options, se_writer_put_document `store_text` (false = the host supplies the text), `stored` in documents / line sources, se_user_id_base is 2^62 and ids are 2^62 + (hash of the path << 22) + line (unique across every user index), se_index_attach_user replaces the whole set; 36: se_writer_add_line / SeLineRecord field `section_id` becomes `section_of` (flag 2 `SE_LINE_HAS_SECTION_OF`: the line whose section a footnote line takes); the engine computes each line's section by Otzaria's rule (a new section at each heading line), hosts no longer feed TOC entries; 35: Otzaria-compat option `otzaria_compat` of se_semantic_search / se_hybrid_open options (default off; re-check of column hits, search plans, line hash uses, moved windows), result fields `unverified` / `stale`, hit field `stale`, hybrid meta `unverified`, se_vectors_library_changed; 34: host rows' notes (se_vectors_add_rows / se_hybrid_add_rows) carry `row` (index in the call) and `line_index` = the database lineIndex; the resolver reads a line from its whole book's rows (Otzaria's whole-book read); 33: se_index_line_hashes (index columns `line_hash` per line and `text_hash` per book, Otzaria's lineHash / textHash; identical-text grouping from the index); 32: lazy semantic resolver like Otzaria (issue #18): index column `chunk_key` (se_writer_book_chunk_keys at build and per-book update), se_vectors_add_rows / se_hybrid_add_rows (`need_rows` of se_semantic_search / se_hybrid_page / se_hybrid_window), se_vectors_map_book / se_vectors_map_book_rows / se_vectors_set_mapping removed, info `books_mapped` = set books the index holds; 31: se_vectors_coverage_add_book_rows (a coverage book from its raw rows + notes, Otzaria semantic_coverage), se_passage_window_texts (a semantic hit's embedded window text, Otzaria embedded_window_texts), se_vectors_book_lines (a book's lines and heading-count sections as Otzaria indexes them), live keys for compaction (se_live_keys_open / _add_book_rows / _free, se_vectors_compact takes `live`: Otzaria's live_library_version re-anchoring), issue #18; 30: search word option `fuzzy_distance` (0..=2, 0 = Otzaria's distance-0 fuzzy word), hybrid `fuzzy_max_distance` 0 accepted (Otzaria's smart search; several words on an index without positions: the adjacency boost from the line texts); 29: hybrid session options `retrieval`, `lexical_mode`, `fuzzy_max_distance`, `match_nikud`, `match_teamim`; page fields `lexical_truncated`, `total_count`, `counts_are_exact`, `requested_mode`, `executed_mode`, `semantic_available`, `fallback_reason`, `fallback_kind`, `candidate_window_truncated`, `stale_dropped`; hit fields `matched_window`, `section_id`; no vector set = Otzaria's lexical fallback; se_hybrid_window (otzaria_search_engine 7.2.0 search_semantic port, issue #18); 28: se_vectors_coverage_add_book requires one section per line, a passage target's missing section means no context window (Otzaria context_window); 27: semantic passage highlights (se_passage_plan, se_passage_mark), vector set directory info and coverage (se_vectors_dir_info, se_vectors_coverage_open / _add_book / _result / _free; vector install error kind `missing`), otzaria_search_engine 7.2.0 port (issue #18); 26: search request fuzzy group field `exact_quotes` (default off: Otzaria's quote-transparent fuzzy rule); 25: se_search_group_terms, index highlight matchers (se_matcher_open kinds index_highlight / index_fuzzy / index_smart, se_text_helper ops fuzzy_index_highlight_tokens / smart_index_highlight_words); 24: Otzaria's text / query helpers (se_text_helper, se_matcher_open / _find / _free, se_book_content_fingerprint, otzaria_search_engine 7.2.0 port); 23: se_vectors_compact (vector set compaction, Otzaria sidecar port, issue #18); 22: se_hybrid_open options `ranking` (Otzaria's RankingProfile) and `foundational_books` replace `fusion` / the penalties (issue #18); 21: Otzaria's hybrid search session (se_hybrid_open, se_hybrid_page, se_hybrid_add_texts, se_hybrid_close; se_search_fuse_semantic removed, issue #18); 20: se_vectors_install report `needs_compaction` (Otzaria sidecar compaction policy, issue #18); 19: user index (se_user_index_create / _open / _handle / _close, se_index_attach_user, se_writer_put_document, se_writer_delete_documents, se_index_documents, se_index_line_sources, se_index_line_texts, se_user_id_base), search option `sources`, info `user_index` (issue #44); 18: se_oxv_verify and se_vectors_install take a cancel token, se_vectors_install the query model's model.json (issue #18); 17: se_oxv_verify, se_vectors_install (vector set install, Otzaria sidecar port, issue #18); 16: se_vectors_map_book_rows (Otzaria's text check + newline-row split, issue #18); 15: semantic search like Otzaria over its own vector set (se_vectors_open, se_vectors_close, se_vectors_map_book, se_vectors_set_mapping; se_vectors_info / se_semantic_search JSON changed; se_vectors_update and se_vectors_import_oxv removed, issue #18); 14: search options `position_ranges`, `decline_over_cap`, `substring`, info `declined` (issue G-K1); 13: Otzaria vector import (se_oxv_expand, se_oxv_info, se_vectors_import_oxv), several vectors (chunks) per line (se_vectors_update `chunks`, hit `chunk`, info `vectors`, option `chunk_penalty`, issue #18); 12: se_index_release_memory (issue #40); 11: semantic search (se_vectors_update, se_vectors_info, se_semantic_search, se_search_fuse_semantic)
 
 /// The C ABI version of this library (see [`SE_ABI_VERSION`]).
 #[no_mangle]
@@ -1362,18 +1359,6 @@ fn check_id(name: &str, value: u64) -> Result<u64, String> {
     } else {
         Ok(value)
     }
-}
-
-/// A line added directly (not through `se_writer_put_document`) keeps below
-/// the user documents' id range.
-fn check_line_ids(line: &LineDoc) -> Result<(), String> {
-    if user_docs::is_user_id(line.line_id) || user_docs::is_user_id(line.book_id) {
-        return Err(format!(
-            "line {} / book {}: ids from 2^62 to 2^63 are the user indexes' (put_document)",
-            line.line_id, line.book_id
-        ));
-    }
-    Ok(())
 }
 
 #[doc(hidden)]
@@ -1581,7 +1566,7 @@ pub unsafe extern "C" fn se_index_create(
     })
 }
 
-/// The schema in the index options of `se_index_create` / `se_user_index_create`.
+/// The schema in the index options of `se_index_create` / `se_shared_index_create`.
 unsafe fn se_index_schema(ptr: *const u8, len: usize) -> Result<seforim_engine::index_schema::SchemaSpec, String> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -1611,8 +1596,6 @@ pub unsafe extern "C" fn se_index_open(dir: *const u8, dir_len: usize) -> *mut L
     guard(ptr::null_mut(), || {
         let dir = PathBuf::from(str_arg(dir, dir_len)?);
         let index = LineIndex::open(&dir).map_err(err)?;
-        // a user index opened as a plain index keeps its rules and resolver
-        user_docs::init(&index).map_err(err)?;
         Ok(Box::into_raw(Box::new(index)))
     })
 }
@@ -1637,7 +1620,7 @@ pub unsafe extern "C" fn se_index_close(index: *mut LineIndex) {
     }
 }
 
-/// JSON: `{"num_lines":N,"positions":bool,"keep_marks":bool,"line_data":bool,"user_index":bool,"payload":string|null}`
+/// JSON: `{"num_lines":N,"positions":bool,"keep_marks":bool,"line_data":bool,"payload":string|null}`
 /// (`line_data`: the per-line content edges, flags and section key exist, for
 /// cross-line matching and the same-section scope).
 /// The payload is what the host committed with its last commit.
@@ -1655,7 +1638,6 @@ pub unsafe extern "C" fn se_index_info(index: *const LineIndex) -> *mut c_char {
             positions: bool,
             keep_marks: bool,
             line_data: bool,
-            user_index: bool,
             payload: Option<String>,
         }
         let info = Info {
@@ -1663,7 +1645,6 @@ pub unsafe extern "C" fn se_index_info(index: *const LineIndex) -> *mut c_char {
             positions: options.positions,
             keep_marks: options.keep_marks,
             line_data: index.has_line_data(),
-            user_index: index.is_user_index(),
             payload: index.committed_payload().map_err(err)?,
         };
         out_value(&info)
@@ -2066,7 +2047,6 @@ pub unsafe extern "C" fn se_writer_add(
             no_cross: false,
             extra: Vec::new(),
         };
-        check_line_ids(&doc)?;
         writer.add(&doc).map_err(err)?;
         Ok(0)
     })
@@ -2115,7 +2095,6 @@ pub unsafe extern "C" fn se_writer_add_line(
             no_cross: flags & SE_LINE_NO_CROSS != 0,
             extra: Vec::new(),
         };
-        check_line_ids(&doc)?;
         writer.add(&doc).map_err(err)?;
         Ok(0)
     })
@@ -2204,7 +2183,6 @@ pub unsafe extern "C" fn se_writer_add_lines(
                 no_cross: r.flags & SE_LINE_NO_CROSS != 0,
                 extra: Vec::new(),
             };
-            check_line_ids(&doc).map_err(fail)?;
             writer.add(&doc).map_err(|e| fail(err(e)))?;
         }
         Ok(count as i64)
@@ -3429,680 +3407,221 @@ unsafe fn completion_slice<'a, T>(ptr: *const T, len: usize, name: &str) -> Resu
 }
 
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    /// Index options with the engine's sample line schema.
-    fn sample_options() -> String {
-        let spec = seforim_engine::index_schema::sample_line_spec(true, false);
-        format!(r#"{{"schema":{}}}"#, spec.to_json())
-    }
-    use std::ffi::CStr;
+// ── Shared indexes, peers, rules, host-valued columns ──────────────────
 
-    #[test]
-    fn user_index_through_c_abi() {
-        let base = std::env::temp_dir().join(format!("se_ffi_user_{}", std::process::id()));
-        let (l, u) = (base.join("lib").to_string_lossy().into_owned(), base.join("user").to_string_lossy().into_owned());
-        let s = |p: *mut c_char| -> String {
-            assert!(!p.is_null(), "{:?}", unsafe { CStr::from_ptr(se_last_error()) });
-            let v = unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
-            unsafe { se_string_free(p) };
-            v
-        };
-        unsafe {
-            let sample = sample_options();
-            let lib = se_index_create(l.as_ptr(), l.len(), sample.as_ptr(), sample.len());
-            let w = se_writer_open(lib, 30_000_000, 1);
-            let text = "alpha beta";
-            assert_eq!(se_writer_add(w, 1, 0, 1, text.as_ptr(), text.len()), 0);
-            assert_eq!(se_writer_put_document(w, b"{}".as_ptr(), 2), -1); // a library takes no documents
-            assert_eq!(se_writer_commit(w, ptr::null(), 0), 0);
-            se_writer_close(w);
-            let sample = sample_options();
-            let user = se_user_index_create(u.as_ptr(), u.len(), sample.as_ptr(), sample.len());
-            assert!(!user.is_null());
-            let uh = se_user_index_handle(user);
-            let w = se_writer_open(uh, 30_000_000, 1);
-            let doc = r#"{"path":"c:\\a.pdf","stamp":"h1","lines":[{"text":"gamma","locator":1},{"text":"alpha","locator":2}]}"#;
-            let book = se_writer_put_document(w, doc.as_ptr(), doc.len());
-            assert!(book as u64 >= se_user_id_base());
-            let line = |n: u64| ((book as u64 - se_user_id_base()) << 22) + se_user_id_base() + n;
-            // a second document streamed in two batches
-            assert_eq!(se_writer_doc_lines(w, b"[]".as_ptr(), 2), -1); // no open document
-            let begin = r#"{"path":"c:/s.pdf","stamp":"h2"}"#;
-            let sbook = se_writer_doc_begin(w, begin.as_ptr(), begin.len());
-            assert!(sbook as u64 >= se_user_id_base(), "{:?}", CStr::from_ptr(se_last_error()));
-            assert_eq!(se_writer_commit(w, ptr::null(), 0), -1); // one is open
-            let b1 = r#"[{"text":"delta","locator":1}]"#;
-            let b2 = r#"[{"text":"epsilon","locator":2,"scope_key":0}]"#;
-            assert_eq!(se_writer_doc_lines(w, b1.as_ptr(), b1.len()), 1);
-            assert_eq!(se_writer_doc_lines(w, b2.as_ptr(), b2.len()), 2);
-            assert_eq!(se_writer_doc_end(w), 2);
-            assert_eq!(se_writer_doc_end(w), -1);
-            assert_eq!(se_writer_commit(w, ptr::null(), 0), 0);
-            se_writer_close(w);
-            assert_eq!(se_index_attach_user(lib, user), 0);
-            se_user_index_close(user); // the library keeps it
-            let docs = s(se_index_documents(lib));
-            assert!(docs.contains(r#""path":"c:/s.pdf","stamp":"h2","book_id":"#) && docs.contains(r#""lines":2,"stored":true"#), "{docs}");
-            assert!(docs.contains("\"path\":\"c:/a.pdf\"") && docs.contains("\"stamp\":\"h1\"") && docs.contains("\"stored\":true"), "{docs}");
-            for (sources, want, prefix) in [
-                ("all", vec![1, line(1)], "null"),
-                ("user", vec![line(1)], "null"),
-                ("library", vec![1], "null"),
-                ("all", vec![line(1)], r#"["c:/"]"#),
-                ("all", vec![], r#"["c:/b"]"#),
-            ] {
-                let q = format!(r#"{{"terms":[{{"text":"alpha"}}],"sources":"{sources}","path_prefixes":{prefix}}}"#);
-                let r = se_search(lib, q.as_ptr(), q.len());
-                assert!(!r.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
-                let n = se_search_hit_count(r);
-                let mut out = vec![0u64; n as usize * 3];
-                se_search_copy_hits(r, 0, n, out.as_mut_ptr());
-                let ids: Vec<u64> = out.chunks(3).map(|c| c[1]).collect();
-                assert_eq!(ids, want, "{sources}");
-                se_search_close(r);
-            }
-            let ids = [line(1), 1];
-            let src = s(se_index_line_sources(lib, ids.as_ptr(), 2));
-            assert_eq!(src, r#"[{"path":"c:/a.pdf","locator":2,"line":1,"stored":true},null]"#);
-            assert_eq!(s(se_index_line_texts(lib, ids.as_ptr(), 2)), r#"["alpha",null]"#);
-            se_index_close(lib);
-        }
-        let _ = std::fs::remove_dir_all(base);
-    }
+/// An index handle that can be shared: attached to other indexes as a peer
+/// (`se_index_attach_peers`) and used through `se_shared_index_handle`. The
+/// index lives while this handle or any index it is attached to does.
+pub struct SharedIndex(std::sync::Arc<LineIndex>);
 
-    #[test]
-    fn roundtrip_through_c_abi() {
-        let dir = std::env::temp_dir().join(format!("se_ffi_{}", std::process::id()));
-        let d = dir.to_string_lossy().into_owned();
-        unsafe {
-            let sample = sample_options();
-            let index = se_index_create(d.as_ptr(), d.len(), sample.as_ptr(), sample.len());
-            assert!(!index.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
-            let writer = se_writer_open(index, 30_000_000, 1);
-            let text = "והתורה ניתנה למשה";
-            assert_eq!(se_writer_add(writer, 7, 0, 1, text.as_ptr(), text.len()), 0);
-            let payload = "done=1";
-            assert_eq!(se_writer_commit(writer, payload.as_ptr(), payload.len()), 0);
-            se_writer_close(writer);
-
-            let info = se_index_info(index);
-            let info_s = CStr::from_ptr(info).to_str().unwrap().to_string();
-            se_string_free(info);
-            assert!(info_s.contains("\"payload\":\"done=1\""), "{info_s}");
-
-            let req = r#"{"groups":[{"kind":"word","word":"תורה","options":{"grammar_prefixes":true}}]}"#;
-            let search = se_search(index, req.as_ptr(), req.len());
-            assert!(!search.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
-            assert_eq!(se_search_hit_count(search), 1);
-            let mut hits = [0u64; 3];
-            assert_eq!(se_search_copy_hits(search, 0, 1, hits.as_mut_ptr()), 1);
-            assert_eq!(hits[1], 7);
-
-            let ptrs = [text.as_ptr()];
-            let lens = [text.len()];
-            let buf = se_search_locate_batch(search, ptrs.as_ptr(), lens.as_ptr(), 1);
-            let data = std::slice::from_raw_parts(buf.data, buf.len).to_vec();
-            se_buffer_free(buf);
-            assert_eq!(data[0], 1); // passed
-            assert_eq!(data[7], 1); // one mark
-            assert_eq!(&data[8..10], &[0, 6]); // והתורה at 0, length 6
-
-            let terms = se_search_take_new_terms(search);
-            assert_eq!(CStr::from_ptr(terms).to_str().unwrap(), r#"["והתורה"]"#);
-            se_string_free(terms);
-
-            // exact counts: no text-level filter, so exact without texts
-            assert_eq!(se_search_count_needs_text(search), 0);
-            let c = se_search_counts(search);
-            assert_eq!(
-                CStr::from_ptr(c).to_str().unwrap(),
-                r#"{"total":1,"books":[[1,1]],"validated":1,"exact":true}"#
-            );
-            se_string_free(c);
-            assert_eq!(se_search_count_batch(search, ptrs.as_ptr(), lens.as_ptr(), 1), 1);
-            assert_eq!(se_search_count_batch(search, ptrs.as_ptr(), lens.as_ptr(), 1), -1);
-            assert_eq!(se_last_error_cancelled(), 0);
-            se_search_close(search);
-
-            // resume: the one line is at position 0, so after it nothing is left
-            let resumed = req.replacen('{', r#"{"after_position":0,"#, 1);
-            let search = se_search(index, resumed.as_ptr(), resumed.len());
-            assert!(!search.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
-            assert_eq!(se_search_hit_count(search), 0);
-            se_search_close(search);
-
-            // cancellation: a cancelled token stops the session's locates and
-            // counts, and a search started with it fails at once
-            let token = se_cancel_token_new();
-            let search = se_search_cancellable(index, req.as_ptr(), req.len(), token);
-            assert!(!search.is_null());
-            se_cancel_token_cancel(token);
-            let buf = se_search_locate_batch(search, ptrs.as_ptr(), lens.as_ptr(), 1);
-            assert!(buf.data.is_null());
-            assert_eq!(se_last_error_cancelled(), 1);
-            assert_eq!(se_search_count_batch(search, ptrs.as_ptr(), lens.as_ptr(), 1), -1);
-            assert_eq!(se_last_error_cancelled(), 1);
-            se_search_close(search);
-            assert!(se_search_cancellable(index, req.as_ptr(), req.len(), token).is_null());
-            assert_eq!(se_last_error_cancelled(), 1);
-            se_cancel_token_free(token);
-
-            // the public SearchOptions object: per-word override wins
-            for (json, hits) in [
-                (r#"{"terms":[{"text":"תורה"}],"grammar_prefixes":true}"#, 1),
-                (r#"{"terms":[{"text":"תורה","grammar_prefixes":false}],"grammar_prefixes":true}"#, 0),
-                (r#"{"terms":[{"text":"ספר","alternatives":[{"text":"תורה","ftslib_grammar":{"prefixes":true,"suffixes":false}}]}]}"#, 1),
-                // a negative word: the global options are its default, its own override wins
-                (r#"{"terms":[{"text":"ניתנה"},{"text":"תורה","exclude":true}]}"#, 1),
-                (r#"{"terms":[{"text":"ניתנה"},{"text":"תורה","exclude":true}],"grammar_prefixes":true}"#, 0),
-                (r#"{"terms":[{"text":"ניתנה"},{"text":"תורה","exclude":true,"grammar_prefixes":true}]}"#, 0),
-                (r#"{"terms":[{"text":"ניתנה"},{"text":"תורה","exclude":true,"grammar_prefixes":false}],"grammar_prefixes":true}"#, 1),
-                (r#"{"terms":[{"text":"ניתנה"},{"text":"ספר","exclude":true,"alternatives":["למשה"]}]}"#, 0),
-                (r#"{"terms":[{"text":"ניתנה"}],"exclude":{"phrase_alternatives":[{"terms":[{"text":"ניתנה"},{"text":"למשה"}]}]}}"#, 0),
-            ] {
-                let search = se_search(index, json.as_ptr(), json.len());
-                assert!(!search.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
-                assert_eq!(se_search_hit_count(search), hits, "{json}");
-                se_search_close(search);
-            }
-            // index options are strict: an unknown key or a wrong type is an error
-            let other = format!("{d}_opts");
-            for bad in [r#"{"positions":true}"#, r#"{"schema":1}"#, "{}", "", "[]", "null", "{"] {
-                let i = se_index_create(other.as_ptr(), other.len(), bad.as_ptr(), bad.len());
-                assert!(i.is_null(), "{bad}");
-                let e = CStr::from_ptr(se_last_error()).to_str().unwrap().to_string();
-                assert!(e.starts_with("invalid index options"), "{bad}: {e}");
-            }
-            let _ = std::fs::remove_dir_all(&other);
-
-            // proximity gaps: u32::MAX is unbounded (no overflow, same hits as
-            // MAX - 1); a value outside u32 is rejected with an error
-            let gap = |g: &str| format!(r#"{{"terms":[{{"text":"והתורה"}},{{"text":"למשה"}}],"proximity":{{"mode":"ordered","gaps":[{g}]}}}}"#);
-            let hits_of = |json: String| {
-                let search = se_search(index, json.as_ptr(), json.len());
-                assert!(!search.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
-                let n = se_search_hit_count(search);
-                se_search_close(search);
-                n
-            };
-            assert_eq!(hits_of(gap("4294967295")), hits_of(gap("4294967294")));
-            assert_eq!(hits_of(gap("4294967295")), 1);
-            for bad in ["4294967296", "-1", "1.5"] {
-                let json = gap(bad);
-                assert!(se_search(index, json.as_ptr(), json.len()).is_null(), "{bad}");
-                let e = CStr::from_ptr(se_last_error()).to_str().unwrap().to_string();
-                assert!(e.contains("u32"), "{bad}: {e}");
-            }
-            se_index_close(index);
-        }
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn abi_edges() {
-        unsafe {
-            // a helper's text output keeps an embedded NUL (ptr + length)
-            let q = "a b";
-            let mut n = usize::MAX;
-            let out = se_reduce_paired_readings(q.as_ptr(), q.len(), &mut n);
-            assert!(!out.is_null());
-            assert_eq!(std::slice::from_raw_parts(out, n), b"a b");
-            se_bytes_free(out, n);
-            let out = se_reduce_paired_readings(ptr::null(), 0, &mut n);
-            assert!(!out.is_null());
-            assert_eq!(n, 0);
-            se_bytes_free(out, n);
-            assert!(se_reduce_paired_readings(q.as_ptr(), q.len(), ptr::null_mut()).is_null());
-
-            // ids above i64::MAX are rejected at ingest; i64::MAX itself is fine
-            let dir = std::env::temp_dir().join(format!("se_ffi_edges_{}", std::process::id()));
-            let d = dir.to_string_lossy().into_owned();
-            let sample = sample_options();
-            let index = se_index_create(d.as_ptr(), d.len(), sample.as_ptr(), sample.len());
-            assert!(!index.is_null());
-            let writer = se_writer_open(index, 30_000_000, 1);
-            let text = "abc";
-            let big = i64::MAX as u64 + 1;
-            for (id, pos, book) in [(big, 0, 0), (0, big, 0), (0, 0, big), (u64::MAX, 0, 0)] {
-                assert_eq!(se_writer_add(writer, id, pos, book, text.as_ptr(), text.len()), -1);
-                let e = CStr::from_ptr(se_last_error()).to_str().unwrap().to_string();
-                assert!(e.contains("out of range"), "{e}");
-            }
-            assert_eq!(se_writer_add_line(writer, 1, 0, 0, big, SE_LINE_HAS_SCOPE_KEY, text.as_ptr(), text.len()), -1);
-            // without the flag `scope_key` is not read
-            assert_eq!(se_writer_add_line(writer, 1, 0, 0, big, 0, text.as_ptr(), text.len()), 0);
-            assert_eq!(se_writer_delete(writer, big), -1);
-            // the library's ids stay below the user range (2^62)
-            assert_eq!(se_writer_add(writer, i64::MAX as u64, 0, 0, text.as_ptr(), text.len()), -1);
-            let max = se_user_id_base() - 1;
-            assert_eq!(se_writer_add(writer, max, max, max, text.as_ptr(), text.len()), 0);
-            // a batch: texts concatenated, each record takes its text_len bytes
-            let rec = |id: u64, len: u64, flags: u32| SeLineRecord {
-                line_id: id,
-                position: id,
-                book_id: 1,
-                scope_key: 9,
-                text_len: len,
-                flags,
-                reserved: 0,
-            };
-            let texts = "abcde";
-            let recs = [rec(10, 2, SE_LINE_HAS_SCOPE_KEY), rec(11, 0, SE_LINE_NO_CROSS), rec(12, 3, 0)];
-            assert_eq!(se_writer_add_lines(writer, recs.as_ptr(), 3, texts.as_ptr(), texts.len()), 3);
-            assert_eq!(se_writer_add_lines(writer, ptr::null(), 0, ptr::null(), 0), 0);
-            // a text past the buffer, a leftover byte, an id out of range: -1 naming the record
-            let over = [rec(13, 2, 0), rec(14, 9, 0)];
-            assert_eq!(se_writer_add_lines(writer, over.as_ptr(), 2, texts.as_ptr(), texts.len()), -1);
-            assert!(se_last_error_message().contains("take Some(11) bytes"), "{}", se_last_error_message());
-            assert_eq!(se_writer_add_lines(writer, over.as_ptr(), 1, texts.as_ptr(), texts.len()), -1);
-            assert!(se_last_error_message().contains("take Some(2) bytes"), "{}", se_last_error_message());
-            let bad = [rec(big, 1, 0)];
-            assert_eq!(se_writer_add_lines(writer, bad.as_ptr(), 1, texts.as_ptr(), 1), -1);
-            assert!(se_last_error_message().contains("record 0: line_id"), "{}", se_last_error_message());
-            // a good call clears the error
-            assert_eq!(se_writer_add_lines(writer, ptr::null(), 0, ptr::null(), 0), 0);
-            assert_eq!(se_last_error_message(), "");
-            se_writer_close(writer);
-            se_index_close(index);
-            let _ = std::fs::remove_dir_all(dir);
-
-            // the last error is per thread: an error on another thread is not seen here
-            let null_str = se_reduce_paired_readings(ptr::null(), 1, &mut n);
-            assert!(null_str.is_null());
-            let here = se_last_error_message();
-            assert!(!here.is_empty());
-            let other = std::thread::spawn(|| {
-                let before = se_last_error_message();
-                let mut n = 0usize;
-                se_reduce_paired_readings(ptr::null(), 0, &mut n);
-                se_bytes_free(ptr::null_mut(), 0);
-                (before, se_last_error_message())
-            })
-            .join()
-            .unwrap();
-            assert_eq!(other, (String::new(), String::new()));
-            assert_eq!(se_last_error_message(), here);
-        }
-    }
-
-    /// Issues #14 / #23: a session's all-matches mode and find in an open text.
-    #[test]
-    fn all_matches_through_c_abi() {
-        let a = "\u{05d0}\u{05d1}";
-        let text = format!("{a} \u{05d2}\u{05d3} <b>{a}</b> x {a}");
-        let dir = std::env::temp_dir().join(format!("se_ffi_all_{}", std::process::id()));
-        let d = dir.to_string_lossy().into_owned();
-        unsafe {
-            let sample = sample_options();
-            let index = se_index_create(d.as_ptr(), d.len(), sample.as_ptr(), sample.len());
-            assert!(!index.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
-            let writer = se_writer_open(index, 30_000_000, 1);
-            assert_eq!(se_writer_add(writer, 1, 0, 1, text.as_ptr(), text.len()), 0);
-            assert_eq!(se_writer_commit(writer, ptr::null(), 0), 0);
-            se_writer_close(writer);
-            let req = format!(r#"{{"groups":[{{"kind":"word","word":"{a}"}}],"context_words":0}}"#);
-            let search = se_search(index, req.as_ptr(), req.len());
-            assert!(!search.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
-            let (ptrs, lens) = ([text.as_ptr()], [text.len()]);
-            let locate = |search| {
-                let buf = se_search_locate_batch(search, ptrs.as_ptr(), lens.as_ptr(), 1);
-                let v = std::slice::from_raw_parts(buf.data, buf.len).to_vec();
-                se_buffer_free(buf);
-                v
-            };
-            let best = locate(search);
-            assert_eq!(best[7], 1); // one mark in a 0-context window
-            assert_eq!(se_search_set_match_mode(search, 1), 0);
-            let all = locate(search);
-            let len16 = text.encode_utf16().count() as u32;
-            assert_eq!((all[4], all[5]), (0, len16)); // the whole text
-            assert_eq!(all[7], 3);
-            let starts: Vec<u32> = all[8..].chunks(3).map(|m| m[0]).collect();
-            assert_eq!(starts, vec![0, 9, 18]);
-            assert_eq!(se_search_set_match_mode(search, 0), 0);
-            assert_eq!(locate(search), best);
-            assert_eq!(se_search_set_match_mode(search, 7), -1);
-            se_search_close(search);
-            se_index_close(index);
-
-            // no session
-            let words = [a.as_ptr()];
-            let wl = [a.len()];
-            let buf = se_find_all_matches(text.as_ptr(), text.len(), words.as_ptr(), wl.as_ptr(), 1, 0);
-            let v = std::slice::from_raw_parts(buf.data, buf.len).to_vec();
-            se_buffer_free(buf);
-            // a mark spans to the next visible char (closing tag included), as every locate
-            assert_eq!(v, vec![0, 2, 0, 9, 6, 0, 18, 2, 0]);
-            let buf = se_find_all_matches(text.as_ptr(), text.len(), words.as_ptr(), wl.as_ptr(), 0, 0);
-            assert_eq!(buf.len, 0);
-            se_buffer_free(buf);
-        }
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// Issue #31: a second writer on the same index (same handle, or another
-    /// handle on the same directory) returns null with tantivy's lockfile
-    /// error in `se_last_error()`; the first writer is untouched.
-    #[test]
-    fn second_writer_returns_lock_error() {
-        let dir = std::env::temp_dir().join(format!("se_ffi_lock_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let d = dir.to_string_lossy().into_owned();
-        unsafe {
-            let sample = sample_options();
-            let index = se_index_create(d.as_ptr(), d.len(), sample.as_ptr(), sample.len());
-            assert!(!index.is_null(), "{}", se_last_error_message());
-            let other = se_index_open(d.as_ptr(), d.len());
-            assert!(!other.is_null(), "{}", se_last_error_message());
-            let first = se_writer_open(index, 30_000_000, 1);
-            assert!(!first.is_null(), "{}", se_last_error_message());
-            for handle in [index as *const LineIndex, other as *const LineIndex] {
-                assert!(se_writer_open(handle, 30_000_000, 1).is_null());
-                let message = se_last_error_message();
-                assert!(message.contains("LockBusy"), "{message}");
-            }
-            let text = "alpha";
-            assert_eq!(se_writer_add(first, 1, 0, 1, text.as_ptr(), text.len()), 0);
-            assert_eq!(se_writer_commit(first, ptr::null(), 0), 0);
-            se_writer_close(first);
-            let again = se_writer_open(other, 30_000_000, 1);
-            assert!(!again.is_null(), "{}", se_last_error_message());
-            se_writer_close(again);
-            se_index_close(other);
-            se_index_close(index);
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    fn se_last_error_message() -> String {
-        unsafe { CStr::from_ptr(se_last_error()).to_str().unwrap().to_string() }
-    }
-
-}
-
-// ── User documents (issue #44) ──────────────────────────────────────────
-
-/// A user index (host documents that are not in the library: text files,
-/// PDFs, attached libraries) in its own directory. Its documents are
-/// written with `se_writer_put_document` / `se_writer_delete_documents` on a
-/// writer of `se_user_index_handle(user)`; every other index call (writer,
-/// info, FM sidecar, background merge, search alone) takes that handle too.
-/// Ids (internal, unique across every user index, nothing to choose): book
-/// `2^62 + n`, line and position `2^62 + (n << 22) + line`, `n` = 40 bits of a
-/// hash of the document's path; the library's ids stay below 2^62
-/// (`se_user_id_base`). A document is identified by its PATH (`\` and `/`
-/// alike, stored with `/`).
-pub struct UserIndex(std::sync::Arc<LineIndex>);
-
-/// The first id of the user range (2^62): a hit with a line id from here to
-/// 2^63 is a user document's line.
-#[no_mangle]
-pub extern "C" fn se_user_id_base() -> u64 {
-    user_docs::USER_ID_BASE
-}
-
-/// Creates a fresh user index in `dir` (wiping it). `options_json` as in
-/// `se_index_create`: it must be the library's schema spec to be attached.
+/// Creates a fresh index in `dir` (options as `se_index_create`) as a
+/// shareable handle. Null on error (`se_last_error`).
 ///
 /// # Safety
 /// Pointers must be valid for their lengths.
 #[no_mangle]
-pub unsafe extern "C" fn se_user_index_create(
+pub unsafe extern "C" fn se_shared_index_create(
     dir: *const u8,
     dir_len: usize,
     options_json: *const u8,
     options_len: usize,
-) -> *mut UserIndex {
+) -> *mut SharedIndex {
     guard(ptr::null_mut(), || {
-        // the options are parsed (and checked) exactly as se_index_create does
         let spec = se_index_schema(options_json, options_len)?;
         let dir = PathBuf::from(str_arg(dir, dir_len)?);
-        let index = user_docs::create(&dir, &spec).map_err(err)?;
-        Ok(Box::into_raw(Box::new(UserIndex(std::sync::Arc::new(index)))))
+        let index = LineIndex::create(&dir, &spec).map_err(err)?;
+        Ok(Box::into_raw(Box::new(SharedIndex(std::sync::Arc::new(index)))))
     })
 }
 
-/// Opens an existing user index (an error for a library index). A user
-/// index of an older layout is not read: the error message then starts with
-/// `index needs rebuild: ` (a contract, `user_docs::REBUILD_PREFIX`; also from
-/// `se_index_open` on such an index): the host deletes the directory, creates
-/// the index fresh and feeds its documents again.
+/// Opens an existing index as a shareable handle. Null on error.
 ///
 /// # Safety
 /// Pointers must be valid for their lengths.
 #[no_mangle]
-pub unsafe extern "C" fn se_user_index_open(dir: *const u8, dir_len: usize) -> *mut UserIndex {
+pub unsafe extern "C" fn se_shared_index_open(dir: *const u8, dir_len: usize) -> *mut SharedIndex {
     guard(ptr::null_mut(), || {
         let dir = PathBuf::from(str_arg(dir, dir_len)?);
         let index = LineIndex::open(&dir).map_err(err)?;
-        if !index.is_user_index() {
-            return Err(format!("{} is a library index, not a user index", dir.display()));
-        }
-        user_docs::init(&index).map_err(err)?;
-        Ok(Box::into_raw(Box::new(UserIndex(std::sync::Arc::new(index)))))
+        Ok(Box::into_raw(Box::new(SharedIndex(std::sync::Arc::new(index)))))
     })
 }
 
-/// The user index as an index handle for every other index call. Valid
-/// while `user` is open; never pass it to `se_index_close`.
+/// The shared index as an index handle for every `se_index_*` / writer /
+/// search call (valid while `shared` is open; never `se_index_close` it).
 ///
 /// # Safety
-/// `user` must be live.
+/// `shared` must be a live shared index or null.
 #[no_mangle]
-pub unsafe extern "C" fn se_user_index_handle(user: *const UserIndex) -> *const LineIndex {
-    match user.as_ref() {
+pub unsafe extern "C" fn se_shared_index_handle(shared: *const SharedIndex) -> *const LineIndex {
+    match shared.as_ref() {
         Some(u) => std::sync::Arc::as_ptr(&u.0),
         None => ptr::null(),
     }
 }
 
-/// Closes the host's handle (an index it is attached to keeps it open until
-/// detached or closed).
+/// Frees the handle (indexes it is attached to keep the index).
 ///
 /// # Safety
-/// `user` must come from `se_user_index_create/open`, closed once.
+/// `shared` must be a live shared index or null; not used afterwards.
 #[no_mangle]
-pub unsafe extern "C" fn se_user_index_close(user: *mut UserIndex) {
-    if !user.is_null() {
-        drop(Box::from_raw(user));
+pub unsafe extern "C" fn se_shared_index_close(shared: *mut SharedIndex) {
+    if !shared.is_null() {
+        drop(Box::from_raw(shared));
     }
 }
 
-/// Attaches ONE user index to an index, replacing the whole attached set
-/// (null `user` detaches all): see `se_index_attach_users`.
+/// Attaches a SET of peers to `index`, replacing the earlier set (count 0
+/// detaches): a search with sources `all` (default) then reads `index` and
+/// every peer as ONE index (one union of segments: every cap, count and
+/// statistic is global); `user` reads the peers alone (with `index` too
+/// when its rules say it is a peer). Every peer must have `index`'s options
+/// and extend its fields. Ids must be unique across the set (the host's).
 ///
 /// # Safety
-/// `index` and `user` (or null) must be live.
+/// `index` must be live; `peers` must hold `count` live shared indexes.
 #[no_mangle]
-pub unsafe extern "C" fn se_index_attach_user(index: *const LineIndex, user: *const UserIndex) -> i32 {
+pub unsafe extern "C" fn se_index_attach_peers(index: *const LineIndex, peers: *const *const SharedIndex, count: usize) -> i32 {
     guard(-1, || {
         let index = index.as_ref().ok_or("null index")?;
-        index.attach_user_index(user.as_ref().map(|u| u.0.clone())).map_err(err)?;
-        Ok(0)
-    })
-}
-
-/// Attaches a SET of user indexes (replaces the earlier set; count 0
-/// detaches). A search with `"sources":"all"` (the default) reads the index
-/// and every attached one as ONE index (the union of their segments: one
-/// expansion cap, global BM25, exact counts); `"library"` reads the index
-/// alone, `"user"` the user indexes of the set. With no library, lead with a
-/// user index: attach the others to `se_user_index_handle(first)`. A
-/// document may be in only one index of the set. Same options and fields
-/// required. 0 = ok, -1 on error.
-///
-/// # Safety
-/// `index` must be live; `users` valid for `count` live user indexes.
-#[no_mangle]
-pub unsafe extern "C" fn se_index_attach_users(index: *const LineIndex, users: *const *const UserIndex, count: usize) -> i32 {
-    guard(-1, || {
-        let index = index.as_ref().ok_or("null index")?;
-        let list = if count == 0 { &[][..] } else { std::slice::from_raw_parts(users, count) };
+        let list = if count == 0 { &[][..] } else { std::slice::from_raw_parts(peers, count) };
         let mut set = Vec::with_capacity(count);
         for u in list {
-            set.push(u.as_ref().ok_or("null user index")?.0.clone());
+            set.push(u.as_ref().ok_or("null peer index")?.0.clone());
         }
-        index.attach_user_indexes(set).map_err(err)?;
+        index.attach_peers(set).map_err(err)?;
         Ok(0)
     })
 }
 
-/// Adds or replaces a user document (visible after `se_writer_commit`, which
-/// writes the documents list atomically with the lines). JSON:
-/// `{"path":"c:/a.pdf","stamp":"<host hash>","store_text":true,"lines":[{"text":"...",
-/// "locator":3,"section_id":null,"no_cross":false}]}` (`locator`, e.g. a page or a
-/// paragraph number, defaults to 0; `store_text` defaults to true: false indexes the
-/// text without keeping it, the host reads it by locator; `key` is read as `path`).
-/// Returns the document's book id (kept on a replace), -1 on error (a library
-/// index's writer included).
+/// Sets the index's rules (kept while the handle is open; set them again
+/// after every open), JSON `{"full_build":bool,"refresh":bool,"resort":bool,
+/// "peer":bool}`, each optional (absent = unchanged; the defaults allow the
+/// full build, refresh and re-sort, and the index is not a peer).
+/// `full_build` false: the auto writer never runs the one-feed full build;
+/// `refresh` / `resort` false: those calls are refused; `peer` true: a
+/// search with sources `user` reads this index too.
 ///
 /// # Safety
-/// `writer` must be live; the JSON valid for its length.
+/// `index` must be live; `json` valid for `json_len`.
 #[no_mangle]
-pub unsafe extern "C" fn se_writer_put_document(writer: *mut LineWriter, json: *const u8, json_len: usize) -> i64 {
+pub unsafe extern "C" fn se_index_set_rules(index: *const LineIndex, json: *const u8, json_len: usize) -> i32 {
     guard(-1, || {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct Doc {
-            #[serde(alias = "key")]
-            path: String,
-            #[serde(default)]
-            stamp: String,
-            #[serde(default = "store_by_default")]
-            store_text: bool,
-            lines: Vec<user_docs::DocLine>,
+        struct Rules {
+            full_build: Option<bool>,
+            refresh: Option<bool>,
+            resort: Option<bool>,
+            peer: Option<bool>,
         }
-        fn store_by_default() -> bool {
-            true
-        }
-        let d: Doc = in_value(json, json_len).map_err(|e| format!("invalid document: {e}"))?;
-        let w = writer.as_mut().ok_or("null writer")?;
-        Ok(w.put_document_opts(&d.path, &d.stamp, &d.lines, d.store_text).map_err(err)? as i64)
+        let index = index.as_ref().ok_or("null index")?;
+        let r: Rules = in_value(json, json_len).map_err(|e| format!("invalid rules: {e}"))?;
+        let mut rules = index.rules();
+        rules.full_build = r.full_build.unwrap_or(rules.full_build);
+        rules.refresh = r.refresh.unwrap_or(rules.refresh);
+        rules.resort = r.resort.unwrap_or(rules.resort);
+        rules.peer = r.peer.unwrap_or(rules.peer);
+        index.set_rules(rules);
+        Ok(0)
     })
 }
 
-/// Begins a STREAMED put of a user document (same result as
-/// `se_writer_put_document`, its lines fed by `se_writer_doc_lines` in batches
-/// and closed by `se_writer_doc_end`). JSON:
-/// `{"path":"c:/a.pdf","stamp":"<host hash>","store_text":true}` (defaults as
-/// `se_writer_put_document`). The old lines of the path are deleted here.
-/// One open document per writer: a begin, put, delete or commit while one is
-/// open fails (`se_writer_rollback` drops it). Returns the book id, -1 on error.
+/// Queues lines with values of the schema's host columns (fields outside
+/// the roles): JSON array of `{"line_id","position","book_id","text",
+/// "scope_key"?,"no_cross"?,"values"?:{"<field>": value}}`; a value is a
+/// string for a text or facet field (a facet as `/a/b`) and an array of
+/// numbers for a u64 field. Lines are checked whole before any is queued
+/// (an unknown field or a wrong value type adds none). Returns the number of
+/// lines queued, -1 on error.
 ///
 /// # Safety
-/// `writer` must be live; the JSON valid for its length.
+/// `writer` must be live; `json` valid for `json_len`.
 #[no_mangle]
-pub unsafe extern "C" fn se_writer_doc_begin(writer: *mut LineWriter, json: *const u8, json_len: usize) -> i64 {
+pub unsafe extern "C" fn se_writer_add_lines_values(writer: *mut LineWriter, json: *const u8, json_len: usize) -> i64 {
     guard(-1, || {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct Begin {
-            #[serde(alias = "key")]
-            path: String,
+        struct Line {
+            line_id: u64,
+            position: u64,
+            book_id: u64,
             #[serde(default)]
-            stamp: String,
-            #[serde(default = "store_by_default")]
-            store_text: bool,
+            text: String,
+            #[serde(default)]
+            scope_key: Option<u64>,
+            #[serde(default)]
+            no_cross: bool,
+            #[serde(default)]
+            values: std::collections::BTreeMap<String, serde_json::Value>,
         }
-        fn store_by_default() -> bool {
-            true
+        let lines: Vec<Line> = in_value(json, json_len).map_err(|e| format!("invalid lines: {e}"))?;
+        let w = writer.as_mut().ok_or("null writer")?;
+        let mut docs = Vec::with_capacity(lines.len());
+        for (i, l) in lines.into_iter().enumerate() {
+            let fail = |e: String| format!("line {i}: {e}");
+            let mut extra = Vec::with_capacity(l.values.len());
+            for (name, v) in l.values {
+                let value = match v {
+                    serde_json::Value::String(s) => {
+                        if let Some(f) = w.extra_field(&name, ExtraKind::Text).ok().flatten() {
+                            (f, ExtraValue::Text(s))
+                        } else if let Some(f) = w.extra_field(&name, ExtraKind::Facet).ok().flatten() {
+                            (f, ExtraValue::Facet(s))
+                        } else {
+                            return Err(fail(format!("{name} is not a text or facet column of the schema")));
+                        }
+                    }
+                    serde_json::Value::Array(a) => {
+                        let f = w
+                            .extra_field(&name, ExtraKind::U64)
+                            .map_err(err)
+                            .map_err(fail)?
+                            .ok_or_else(|| fail(format!("{name} is not a u64 column of the schema")))?;
+                        let n = a.iter().map(|x| x.as_u64().ok_or_else(|| fail(format!("{name}: numbers only")))).collect::<Result<Vec<_>, _>>()?;
+                        (f, ExtraValue::U64s(n))
+                    }
+                    _ => return Err(fail(format!("{name}: a string or an array of numbers"))),
+                };
+                extra.push(value);
+            }
+            docs.push(LineDoc {
+                line_id: check_id("line_id", l.line_id).map_err(fail)?,
+                position: check_id("position", l.position).map_err(fail)?,
+                book_id: check_id("book_id", l.book_id).map_err(fail)?,
+                text: l.text,
+                scope_key: l.scope_key.map(|k| check_id("scope_key", k)).transpose().map_err(fail)?,
+                no_cross: l.no_cross,
+                extra,
+            });
         }
-        let d: Begin = in_value(json, json_len).map_err(|e| format!("invalid document: {e}"))?;
-        let w = writer.as_mut().ok_or("null writer")?;
-        Ok(w.begin_document(&d.path, &d.stamp, d.store_text).map_err(err)? as i64)
+        for d in &docs {
+            w.add(d).map_err(err)?;
+        }
+        Ok(docs.len() as i64)
     })
 }
 
-/// Adds the next lines of the open document: JSON array of lines as in
-/// `se_writer_put_document` (`[{"text":"...","locator":3,"scope_key":0}]`); line
-/// indexes continue across batches, `scope_key` is an index within the whole
-/// document. A refused batch adds no line. Returns the document's line count
-/// so far, -1 on error (no open document included).
+/// The stored values of text column `field` for these line ids (as
+/// searches see the index; the peers are not read): JSON array, one string
+/// or null (no such line, no value) per id.
 ///
 /// # Safety
-/// `writer` must be live; the JSON valid for its length.
+/// `index` must be live; pointers valid for their lengths.
 #[no_mangle]
-pub unsafe extern "C" fn se_writer_doc_lines(writer: *mut LineWriter, json: *const u8, json_len: usize) -> i64 {
-    guard(-1, || {
-        let lines: Vec<user_docs::DocLine> = in_value(json, json_len).map_err(|e| format!("invalid lines: {e}"))?;
-        let w = writer.as_mut().ok_or("null writer")?;
-        Ok(w.add_document_lines(&lines).map_err(err)? as i64)
-    })
-}
-
-/// Ends the open document (visible after `se_writer_commit`). Returns its line
-/// count, -1 on error (no open document included).
-///
-/// # Safety
-/// `writer` must be live.
-#[no_mangle]
-pub unsafe extern "C" fn se_writer_doc_end(writer: *mut LineWriter) -> i64 {
-    guard(-1, || {
-        let w = writer.as_mut().ok_or("null writer")?;
-        Ok(w.end_document().map_err(err)? as i64)
-    })
-}
-
-/// Deletes the user documents at these paths (JSON array of strings;
-/// unknown paths skipped). Returns how many were indexed, -1 on error.
-///
-/// # Safety
-/// `writer` must be live; the JSON valid for its length.
-#[no_mangle]
-pub unsafe extern "C" fn se_writer_delete_documents(writer: *mut LineWriter, keys_json: *const u8, keys_len: usize) -> i64 {
-    guard(-1, || {
-        let keys: Vec<String> = in_value(keys_json, keys_len).map_err(|e| format!("invalid keys: {e}"))?;
-        let w = writer.as_mut().ok_or("null writer")?;
-        Ok(w.delete_documents(&keys).map_err(err)? as i64)
-    })
-}
-
-/// The user documents of a user index and of the user indexes attached to
-/// it (none: `[]`), by book id: JSON
-/// `[{"path":"...","stamp":"...","book_id":N,"lines":N,"stored":bool}]`.
-///
-/// # Safety
-/// `index` must be live.
-#[no_mangle]
-pub unsafe extern "C" fn se_index_documents(index: *const LineIndex) -> *mut c_char {
+pub unsafe extern "C" fn se_index_stored_texts(
+    index: *const LineIndex,
+    field: *const u8,
+    field_len: usize,
+    ids: *const u64,
+    count: usize,
+) -> *mut c_char {
     guard(ptr::null_mut(), || {
         let index = index.as_ref().ok_or("null index")?;
-        Ok(out_value(&index.documents().map_err(err)?)?)
-    })
-}
-
-/// Where each line comes from: JSON array, one entry per id,
-/// `{"path":"...","locator":N,"line":N,"stored":bool}` for a user line, null for
-/// a library line or an unknown id.
-///
-/// # Safety
-/// `index` must be live; `ids` valid for `count` values.
-#[no_mangle]
-pub unsafe extern "C" fn se_index_line_sources(index: *const LineIndex, ids: *const u64, count: usize) -> *mut c_char {
-    guard(ptr::null_mut(), || {
-        let index = index.as_ref().ok_or("null index")?;
+        let field = str_arg(field, field_len)?;
         let ids = if count == 0 { &[][..] } else { std::slice::from_raw_parts(ids, count) };
-        Ok(out_value(&index.line_sources(ids).map_err(err)?)?)
+        Ok(out_value(&index.stored_text(field, ids).map_err(err)?)?)
     })
 }
 
-
-/// The stored texts of user lines (the user index keeps them; library
-/// texts come from the host's database): JSON array of strings, null for a
-/// line without one (a library line, an unknown id, or a document put with
-/// `store_text` false, `stored` false in `se_index_line_sources`: the host
-/// supplies that text, as for a library line).
-///
-/// # Safety
-/// `index` must be live; `ids` valid for `count` values.
-#[no_mangle]
-pub unsafe extern "C" fn se_index_line_texts(index: *const LineIndex, ids: *const u64, count: usize) -> *mut c_char {
-    guard(ptr::null_mut(), || {
-        let index = index.as_ref().ok_or("null index")?;
-        let ids = if count == 0 { &[][..] } else { std::slice::from_raw_parts(ids, count) };
-        Ok(out_value(&index.line_texts(ids).map_err(err)?)?)
-    })
-}

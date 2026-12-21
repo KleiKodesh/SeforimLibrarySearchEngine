@@ -175,10 +175,6 @@ pub struct SearchOptions {
     /// attached peers, or both (default; this index alone when no
     /// peer is attached).
     pub sources: crate::index_lines::Sources,
-    /// Only the groups these prefixes name (see `SearchRequest::group_prefixes`;
-    /// JSON key `path_prefixes`); none = no filter.
-    #[serde(rename = "path_prefixes")]
-    pub group_prefixes: Option<Vec<String>>,
     /// Each hit carries its BM25 score over the union's global statistics (see
     /// `SearchRequest::with_scores`); the order stays the requested one.
     pub with_scores: bool,
@@ -234,7 +230,6 @@ impl Default for SearchOptions {
             decline_over_cap: false,
             substring: false,
             sources: Default::default(),
-            group_prefixes: None,
             with_scores: false,
         }
     }
@@ -479,7 +474,6 @@ impl SearchOptions {
         }
         let mut request = self.terms_options()?.to_request_inner(keep_marks)?;
         request.sources = self.sources;
-        request.group_prefixes = self.group_prefixes.clone();
         request.with_scores = self.with_scores;
         Ok(request)
     }
@@ -806,7 +800,6 @@ impl SearchOptions {
             lexical_fuzzy: self.lexical_fuzzy,
             fuzzy_phrase_from_texts: false,
             sources: self.sources,
-            group_prefixes: self.group_prefixes.clone(),
             with_scores: self.with_scores,
         })
     }

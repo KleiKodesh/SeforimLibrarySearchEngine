@@ -156,7 +156,7 @@ if (pdf.isEmpty) {                                  // scanned: Otzaria's OCR si
 }
 await lib.updateUserDocuments(put: [txt, pdf], delete: removedPaths); // one commit, merge, FM sidecar (threads: / lowPriority: = economy indexing)
 final docs = await lib.documents();                 // key, stamp, book id, lines (indexed paths + stamps)
-// searches read both (SearchOptions.sources: all / library / user);
+// searches read both (SearchOptions.sources: all / own / peers);
 // a user hit has userSource (key, locator = PDF page, line), its text and
 // snippet from the user index, short-row context from the same document
 ```
@@ -179,10 +179,17 @@ final docs = await lib.documents();                 // key, stamp, book id, line
   `textHash` (FNV-1a 64 over the raw UTF-8, never 0; `fingerprintHex`);
   `fileStamp` = FNV-1a of path, size and mtime. The stamp is the host's
   string; compare it with `documents()` to find changed files.
-- Worker level (`SearchWorker`): `openUserIndex`, `closeUserIndex`,
-  `hasUserIndex`, `documents`, `lineSources`, `lineTexts`, `openUserWriter`
-  (`AsyncIndexWriter.putDocument` / `deleteDocuments`, commit,
-  `mergeAndClose`), `buildUserFmSidecar`, `reloadUser`, `info`.
+- The user index is host usage (`db/user_index.dart`, `UserIndex` on a
+  `SearchWorker`): the library's schema + a stored `doc_text` + a `path`
+  facet, ids 2^62 + (hash of the path << 22) + line, the documents registry
+  in the commit payload, `booksUnder(paths)` for a path filter
+  (`SearchOptions.books`). It runs on the engine's generic worker calls:
+  `openShared` / `attachPeers` / `closeShared` / `sharedInfo` /
+  `reloadShared` / `buildSharedFmSidecar` / `sharedStoredTexts` /
+  `openSharedWriter` (`AsyncIndexWriter.addLinesWithValues`, `deleteBook`,
+  `commit(payload)`). Synchronously: `SeforimIndex.createShared` /
+  `openShared`, `attachPeers`, `setRules`, `storedTexts`,
+  `IndexWriter.addLinesWithValues`, `IndexOptions.extraFields`.
 - sameSection grouping keys a user line by document + locator (one PDF page).
 - A grouped hit's siblings carry their `userSource` too (a sibling in a user PDF opens at its page).
 

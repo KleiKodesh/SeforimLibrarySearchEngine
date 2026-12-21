@@ -2,6 +2,7 @@ using SeforimSearch.Demo.Host;
 using System;
 using System.IO;
 using System.Linq;
+using SeforimSearch.Demo.SeforimDbFullTextSearch;
 using SeforimSearch.Engine;
 
 namespace SeforimSearch.Demo
@@ -80,7 +81,7 @@ namespace SeforimSearch.Demo
                 string? message = null;
                 try { w.Refresh(); }
                 catch (SeforimEngineException e) { message = e.Message; }
-                Check(message != null && message.Contains("refresh is refused"), "refresh on a user index is refused: " + message);
+                Check(message != null && message.Contains("refresh is refused"), "refresh on a user index is refused (its rules): " + message);
                 w.Commit();
             }
         }

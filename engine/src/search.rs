@@ -541,12 +541,6 @@ pub struct SearchRequest {
     /// Which indexes of the set the search reads (issue #44, see
     /// [`LineIndex::attach_peers`]).
     pub sources: crate::index_lines::Sources,
-    /// Only the groups these prefixes name: each index of the set read turns
-    /// them into group ids with its [`crate::index_lines::GroupResolver`] (an index
-    /// without one gives none), intersected with `books`. None = no filter.
-    /// JSON key `path_prefixes` (e.g. the folders and files of a peer set).
-    #[serde(rename = "path_prefixes")]
-    pub group_prefixes: Option<Vec<String>>,
     /// Opt-in per-hit score (default off, free when off): every hit carries
     /// its BM25 score (`SearchResult::scores`), computed over the statistics
     /// of the whole union searched (the library and every attached user
@@ -590,7 +584,6 @@ impl Default for SearchRequest {
             lexical_fuzzy: false,
             fuzzy_phrase_from_texts: false,
             sources: Default::default(),
-            group_prefixes: None,
             with_scores: false,
         }
     }
@@ -2988,8 +2981,7 @@ impl LineIndex {
     /// (issue #44): the set is this index plus its attached peers, one union.
     /// `Own` reads this index alone, `Peers` the peers (this index too when
     /// its rules make it one): without that, the first peer leads and the
-    /// rest are its peers. `group_prefixes` become group ids through each
-    /// read index's resolver, intersected with `books`.
+    /// rest are its peers.
     fn plan(&self, request: &SearchRequest) -> Result<Plan> {
         use crate::index_lines::Sources;
         let attached = self.peers();
@@ -3005,22 +2997,6 @@ impl LineIndex {
         };
         let mut request = request.clone();
         request.sources = Sources::Own;
-        if let Some(prefixes) = request.group_prefixes.take() {
-            let mut books: Vec<u64> = Vec::new();
-            let first: &LineIndex = lead.as_deref().unwrap_or(self);
-            let members = std::iter::once(first).chain(peers.iter().map(|p| p.as_ref()));
-            for ix in members {
-                if let Some(resolver) = ix.group_resolver() {
-                    books.extend(resolver.groups_under(ix, &prefixes)?);
-                }
-            }
-            books.sort_unstable();
-            books.dedup();
-            if let Some(given) = &request.books {
-                books.retain(|b| given.contains(b));
-            }
-            request.books = Some(books);
-        }
         Ok(Plan { lead, peers, request })
     }
 

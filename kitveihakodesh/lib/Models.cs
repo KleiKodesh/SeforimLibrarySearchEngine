@@ -41,12 +41,28 @@ namespace SeforimSearch.Engine
 
         /// <summary>The declared fields' names in order (what <see cref="ToWire"/> declares): an index whose stored
         /// fields do not start with these was built from an older schema.</summary>
-        internal List<string> FieldNames()
+        public List<string> FieldNames()
         {
             var names = new List<string> { "line_id", "position", "book_id", "text" };
             if (KeepMarks) names.Add("marked");
             names.AddRange(LineColumns);
+            foreach (var f in ExtraFields) names.Add(f.Name);
             return names;
+        }
+
+        /// <summary>The caller's own columns after the line profile, in order (part of the index format): a
+        /// stored text column, an indexed facet. Their values go in <see cref="LineDocument.Values"/>
+        /// (<see cref="SeforimIndexWriter.AddLines"/>); a stored text reads back with
+        /// <see cref="SeforimIndex.StoredTexts"/>. Indexes searched together must agree on the fields before
+        /// them.</summary>
+        public List<IndexField> ExtraFields { get; } = new List<IndexField>();
+
+        /// <summary>A copy (the same settings and extra fields).</summary>
+        public IndexOptions Clone()
+        {
+            var o = new IndexOptions { Positions = Positions, KeepMarks = KeepMarks };
+            o.ExtraFields.AddRange(ExtraFields);
+            return o;
         }
 
         /// <summary>The line index's schema: the engine holds no field names, so this package
@@ -63,6 +79,9 @@ namespace SeforimSearch.Engine
             if (KeepMarks) Number(w, "marked", indexed: true, fast: false);
             foreach (string name in LineColumns)
                 Number(w, name, indexed: false, fast: true);
+            foreach (var f in ExtraFields)
+                w.BeginObject().Field("name", f.Name).Field("type", f.Kind == IndexFieldKind.Facet ? "facet" : "text")
+                    .Field("indexed", f.Indexed).Field("stored", f.Stored).End();
             w.End().Name("roles").BeginObject()
                 .Field("key", "line_id").Field("sort", "position").Field("group", "book_id").Field("text", "text")
                 .Field("first_word", "line_first").Field("last_word", "line_last")
@@ -73,6 +92,28 @@ namespace SeforimSearch.Engine
 
         private static void Number(WireWriter w, string name, bool indexed, bool fast) =>
             w.BeginObject().Field("name", name).Field("type", "u64").Field("indexed", indexed).Field("fast", fast).End();
+    }
+
+    /// <summary>The type of a caller's own column (<see cref="IndexOptions.ExtraFields"/>).</summary>
+    public enum IndexFieldKind
+    {
+        /// <summary>A text value (stored to read back; indexed with the plain tokenizer).</summary>
+        Text = 0,
+        /// <summary>A facet path (<c>/a/b</c>): every ancestor is a term.</summary>
+        Facet = 1,
+    }
+
+    /// <summary>A caller's own column of a line index.</summary>
+    public sealed class IndexField
+    {
+        public IndexField(string name, IndexFieldKind kind, bool indexed, bool stored)
+        {
+            Name = name ?? throw new ArgumentNullException(nameof(name)); Kind = kind; Indexed = indexed; Stored = stored;
+        }
+        public string Name { get; }
+        public IndexFieldKind Kind { get; }
+        public bool Indexed { get; }
+        public bool Stored { get; }
     }
 
     /// <summary>The state of an open index.</summary>
@@ -106,6 +147,9 @@ namespace SeforimSearch.Engine
         /// <summary>No phrase continues into or out of this line (cross-line matching). The line's
         /// word count is computed by the engine.</summary>
         public bool NoCross;
+        /// <summary>Values of the index's own columns (<see cref="IndexOptions.ExtraFields"/>), field name to
+        /// value (a facet as <c>/a/b</c>); only <see cref="SeforimIndexWriter.AddLines"/> writes them.</summary>
+        public IReadOnlyList<KeyValuePair<string, string>>? Values;
     }
 
     /// <summary>How the typo option (שגיאות כתיב) expands a word.</summary>
@@ -538,15 +582,9 @@ namespace SeforimSearch.Engine
         /// same-section fields.</summary>
         public List<WordSpec> Terms { get; } = new List<WordSpec>();
 
-        /// <summary>Which indexes of a user index set the search reads (issue #44): the whole set
-        /// (default; a library first when the index leading the set is one), the library alone
-        /// or the user indexes alone.</summary>
-        public UserSources Sources { get; set; } = UserSources.All;
-
-        /// <summary>Only documents under these paths of the user indexes (a folder or a file, whole
-        /// path segments, <c>\</c> or <c>/</c>; also inside ONE index). Null = no filter. Library
-        /// lines never match a path filter.</summary>
-        public IReadOnlyList<string>? PathPrefixes { get; set; }
+        /// <summary>Which indexes of a set the search reads (<see cref="SeforimIndex.AttachPeers"/>): the
+        /// index and its peers as one (default), the index alone, or the peers alone.</summary>
+        public SearchSources Sources { get; set; } = SearchSources.All;
 
         /// <summary>Opt-in per-hit score (<see cref="PlacedHit.Score"/>): BM25 over the statistics of every
         /// index searched together, summed over the query's words (a wildcard / fuzzy / grammar word scores as one
@@ -698,13 +736,7 @@ namespace SeforimSearch.Engine
                 w.Name("proximity_base").BeginObject().Field("distance", ProximityBaseDistance.Value)
                     .Field("any_order", ProximityBaseAnyOrder).End();
             }
-            if (Sources != UserSources.All) w.Field("sources", Sources == UserSources.Library ? "library" : "user");
-            if (PathPrefixes != null)
-            {
-                w.Name("path_prefixes").BeginArray();
-                foreach (var prefix in PathPrefixes) w.String(prefix ?? "");
-                w.End();
-            }
+            if (Sources != SearchSources.All) w.Field("sources", Sources == SearchSources.Own ? "library" : "user");
             if (WithScores) w.Field("with_scores", true);
             if (CrossLine) w.Field("cross_line", true);
             if (WordWindows) w.Field("word_windows", true);

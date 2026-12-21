@@ -103,131 +103,81 @@ final class ResortProgressCell implements Finalizable {
 /// Native memory is released by [close], or by a finalizer if the object is
 /// garbage-collected first. Never both: [close] detaches the finalizer.
 final class SeforimIndex implements Finalizable {
-  SeforimIndex._(this._handle) : _user = nullptr {
+  SeforimIndex._(this._handle) : _shared = nullptr {
     _n.indexCloseFinalizer.attach(this, _handle, detach: this);
   }
 
-  SeforimIndex._ofUser(Pointer<Void> user)
-      : _user = user,
-        _handle = _n.userIndexHandle(user) {
-    _n.userIndexCloseFinalizer.attach(this, user, detach: this);
+  SeforimIndex._ofShared(Pointer<Void> shared)
+      : _shared = shared,
+        _handle = _n.sharedIndexHandle(shared) {
+    _n.sharedIndexCloseFinalizer.attach(this, shared, detach: this);
   }
 
   static SeforimNative get _n => SeforimNative.instance;
   Pointer<Void> _handle;
 
-  /// A user index's own handle (nullptr for a library index).
-  Pointer<Void> _user;
+  /// A shareable index's own handle (nullptr otherwise).
+  Pointer<Void> _shared;
 
-  /// The first id of the user range (2^62): a line id from here is
-  /// a user document's line (issue #44).
-  static int get userIdBase => _n.userIdBase();
+  /// True for a shareable index ([createShared] / [openShared]): one that can
+  /// be attached to other indexes as a peer ([attachPeers]).
+  bool get isShared => _shared != nullptr;
 
-  /// True for an id of the user range.
-  static bool isUserId(int id) => id >= userIdBase && id < 2 * userIdBase;
-
-  /// True for a user index ([createUser]).
-  bool get isUserIndex => _user != nullptr;
-
-  /// Creates a fresh USER index in [directory], WIPING it (issue #44): host
-  /// documents that are not in the library (text files, PDFs, attached
-  /// libraries), each with a key, a stamp and per-line locators, written
-  /// with [IndexWriter.putDocument]. [options] must equal the library's.
-  /// Attach it with [attachUserIndex].
-  static SeforimIndex createUser(String directory, [IndexOptions options = const IndexOptions()]) {
+  /// Creates a fresh SHAREABLE index in [directory], WIPING it: an index other
+  /// indexes can search with them as one ([attachPeers]). Otherwise as [create].
+  static SeforimIndex createShared(String directory, [IndexOptions options = const IndexOptions()]) {
     return using((a) {
       final (d, dl) = utf8Native(directory, a);
       final (o, ol) = utf8Native(jsonEncode(options.toJson()), a);
-      return SeforimIndex._ofUser(_n.checkPtr(_n.userIndexCreate(d, dl, o, ol)));
+      return SeforimIndex._ofShared(_n.checkPtr(_n.sharedIndexCreate(d, dl, o, ol)));
     });
   }
 
-  /// Opens an existing user index (throws for a library index).
-  /// [openUser], or, when the index has an older layout the engine no
-  /// longer reads ([isIndexNeedsRebuild]), [createUser] with [options] (the
-  /// library's) in its place. `rebuilt` true: the index is new and empty, so
-  /// [documents] is empty and the host feeds every document again (a
-  /// stamp-based sync re-puts them all).
-  ///
-  /// An index whose stored schema (`schema_spec.json` beside it) does not start
-  /// with the fields [options] declares now (built before a column was
-  /// added: it would open, but could not be searched together with an index
-  /// built now) is rebuilt too.
-  static (SeforimIndex, bool rebuilt) openUserOrRebuild(String directory, IndexOptions options) {
-    if (!_hasFieldsOf(directory, options)) return (createUser(directory, options), true);
-    try {
-      return (openUser(directory), false);
-    } catch (e) {
-      if (!isIndexNeedsRebuild(e)) rethrow;
-      return (createUser(directory, options), true);
-    }
-  }
-
-  /// The stored schema's field names start with those [options] declares, in
-  /// order; an index without the file is left to [openUser] to judge.
-  static bool _hasFieldsOf(String directory, IndexOptions options) {
-    final file = File('$directory${Platform.pathSeparator}schema_spec.json');
-    if (!file.existsSync()) return true;
-    List<String> names(Object? schema) => [
-          for (final f in ((schema as Map)['fields'] as List)) (f as Map)['name'] as String,
-        ];
-    final stored = names(jsonDecode(file.readAsStringSync()));
-    final wanted = names(options.toJson()['schema']);
-    if (stored.length < wanted.length) return false;
-    for (var i = 0; i < wanted.length; i++) {
-      if (stored[i] != wanted[i]) return false;
-    }
-    return true;
-  }
-
-  static SeforimIndex openUser(String directory) {
+  /// Opens an existing index as a SHAREABLE one ([createShared]).
+  static SeforimIndex openShared(String directory) {
     return using((a) {
       final (d, dl) = utf8Native(directory, a);
-      return SeforimIndex._ofUser(_n.checkPtr(_n.userIndexOpen(d, dl)));
+      return SeforimIndex._ofShared(_n.checkPtr(_n.sharedIndexOpen(d, dl)));
     });
   }
 
-  /// Attaches a user index to this library index (null detaches): a search
-  /// with [SearchSources.all] (the default) reads both, library hits first,
-  /// as one search (one expansion cap, exact counts); [SearchSources.library]
-  /// and [SearchSources.user] read one. The library keeps the user index
-  /// open until detached or closed.
-  void attachUserIndex(SeforimIndex? user) {
-    if (user != null && !user.isUserIndex) throw ArgumentError('not a user index (createUser / openUser)');
-    if (user != null) user.handle; // throws when closed
-    _n.checkStatus(_n.indexAttachUser(handle, user?._user ?? nullptr));
-  }
-
-  /// The user documents (of this user index, or of the attached one), by book id.
-  List<UserDocumentInfo> documents() => [
-        for (final d in jsonDecode(_n.takeString(_n.indexDocuments(handle))) as List)
-          UserDocumentInfo.fromJson(d as Map<String, dynamic>)
-      ];
-
-  /// Where each line comes from: the user document key, locator and line
-  /// number, or null for a library line / unknown id.
-  List<UserLineSource?> lineSources(List<int> lineIds) {
-    final json = using((a) {
-      final p = a<Uint64>(lineIds.isEmpty ? 1 : lineIds.length);
-      p.asTypedList(lineIds.length).setAll(0, lineIds);
-      return _n.takeString(_n.indexLineSources(handle, p, lineIds.length));
+  /// Attaches [peers] (shareable indexes, [createShared]) to this index,
+  /// replacing the earlier set (empty detaches): a search with
+  /// [SearchSources.all] (the default) reads this index and its peers as ONE
+  /// index (one expansion cap, global counts and statistics), this index's
+  /// hits first; [SearchSources.own] and [SearchSources.peers] read one side.
+  /// The peers must have this index's schema and allow it ([IndexRules.peer]);
+  /// they stay open while attached, even after [close] on their objects.
+  void attachPeers(List<SeforimIndex> peers) {
+    for (final p in peers) {
+      if (!p.isShared) throw ArgumentError('not a shareable index (createShared / openShared)');
+      p.handle; // throws when closed
+    }
+    using((a) {
+      final arr = a<Pointer<Void>>(peers.isEmpty ? 1 : peers.length);
+      for (var i = 0; i < peers.length; i++) {
+        arr[i] = peers[i]._shared;
+      }
+      _n.checkStatus(_n.indexAttachPeers(handle, arr, peers.length));
     });
-    return [
-      for (final o in jsonDecode(json) as List)
-        o == null
-            ? null
-            : UserLineSource(
-                key: o['path'] as String, stored: (o['stored'] as bool?) ?? true, locator: (o['locator'] as num).toInt(), line: (o['line'] as num).toInt())
-    ];
   }
 
-  /// The stored texts of user lines (the user index keeps them); null for a
-  /// line the user index does not hold (library texts come from seforim.db).
-  List<String?> lineTexts(List<int> lineIds) {
+  /// Sets this index's write rules (fields left null keep their value).
+  void setRules(IndexRules rules) {
+    using((a) {
+      final (j, jl) = utf8Native(jsonEncode(rules.toJson()), a);
+      _n.checkStatus(_n.indexSetRules(handle, j, jl));
+    });
+  }
+
+  /// The stored text of the column [field] ([IndexField.stored]) of each line
+  /// of this index; null for a line without one or not in this index.
+  List<String?> storedTexts(String field, List<int> lineIds) {
     final json = using((a) {
+      final (f, fl) = utf8Native(field, a);
       final p = a<Uint64>(lineIds.isEmpty ? 1 : lineIds.length);
       p.asTypedList(lineIds.length).setAll(0, lineIds);
-      return _n.takeString(_n.indexLineTexts(handle, p, lineIds.length));
+      return _n.takeString(_n.indexStoredTexts(handle, f, fl, p, lineIds.length));
     });
     return [for (final o in jsonDecode(json) as List) o as String?];
   }
@@ -475,10 +425,10 @@ final class SeforimIndex implements Finalizable {
   /// Frees the index. Close writers and sessions first.
   void close() {
     if (_handle == nullptr) return;
-    if (_user != nullptr) {
-      _n.userIndexCloseFinalizer.detach(this);
-      _n.userIndexClose(_user);
-      _user = nullptr;
+    if (_shared != nullptr) {
+      _n.sharedIndexCloseFinalizer.detach(this);
+      _n.sharedIndexClose(_shared);
+      _shared = nullptr;
     } else {
       _n.indexCloseFinalizer.detach(this);
       _n.indexClose(_handle);
@@ -597,76 +547,33 @@ final class IndexWriter implements Finalizable {
     _scopes.groupDeleted(bookId);
   }
 
-  /// Adds or replaces the user document [key] (a user index's writer only;
-  /// issue #44). Visible after [commit], which writes the documents list
-  /// atomically with the lines. Returns the document's book id (kept on a
-  /// replace).
-  int putDocument(String key, String stamp, List<UserDocumentLine> lines) {
-    final json = jsonEncode({
-      'path': key,
-      'stamp': stamp,
-      'lines': documentLinesJson(lines),
-    });
+  /// Queues [lines] with values of the index's own columns
+  /// ([LineDocument.values], [IndexOptions.extraFields]) in one call. The
+  /// lines are checked whole first: an unknown column or a wrong value adds
+  /// none. [LineDocument.scopeKey] is stored as given (no section rule; null =
+  /// the line's own scope). Returns how many were added.
+  int addLinesWithValues(List<LineDocument> lines) {
+    final json = jsonEncode([
+      for (final l in lines)
+        {
+          'line_id': l.lineId,
+          'position': l.position,
+          'book_id': l.bookId,
+          'text': l.text,
+          if (l.scopeKey != null) 'scope_key': l.scopeKey,
+          if (l.noCross) 'no_cross': true,
+          if (l.values != null && l.values!.isNotEmpty) 'values': l.values,
+        }
+    ]);
     return using((a) {
       final (j, jl) = utf8Native(json, a);
-      final r = _n.writerPutDocument(_h, j, jl);
+      final r = _n.writerAddLinesValues(_h, j, jl);
       if (r < 0) _n.checkStatus(-1);
       return r;
     });
   }
 
-  DocumentLinesEncoder? _openDocument;
-
-  /// Begins a STREAMED put of the user document [key] (C ABI 55): the same
-  /// result as [putDocument], its lines fed by [addDocumentLines] in batches
-  /// and closed by [endDocument]. One open document per writer: a begin,
-  /// put, delete or commit while one is open throws. Returns the book id.
-  int beginDocument(String key, String stamp) {
-    final json = jsonEncode({'path': key, 'stamp': stamp});
-    final r = using((a) {
-      final (j, jl) = utf8Native(json, a);
-      return _n.writerDocBegin(_h, j, jl);
-    });
-    if (r < 0) _n.checkStatus(-1);
-    _openDocument = DocumentLinesEncoder();
-    return r;
-  }
-
-  /// Adds the next lines of the open document (scope keys carry on from
-  /// the previous batch); returns the document's line count so far. A
-  /// refused batch adds no line, but the scope state has moved on: [rollback].
-  int addDocumentLines(List<UserDocumentLine> lines) {
-    final enc = _openDocument;
-    if (enc == null) throw StateError('no open document: beginDocument first');
-    final json = jsonEncode(enc.add(lines));
-    final r = using((a) {
-      final (j, jl) = utf8Native(json, a);
-      return _n.writerDocLines(_h, j, jl);
-    });
-    if (r < 0) _n.checkStatus(-1);
-    return r;
-  }
-
-  /// Ends the open document (visible after [commit]); returns its line count.
-  int endDocument() {
-    final r = _n.writerDocEnd(_h);
-    if (r < 0) _n.checkStatus(-1);
-    _openDocument = null;
-    return r;
-  }
-
-  /// Deletes the user documents with these keys (unknown keys skipped);
-  /// returns how many were indexed. Visible after [commit].
-  int deleteDocuments(List<String> keys) {
-    return using((a) {
-      final (j, jl) = utf8Native(jsonEncode(keys), a);
-      final r = _n.writerDeleteDocuments(_h, j, jl);
-      if (r < 0) _n.checkStatus(-1);
-      return r;
-    });
-  }
-
-  /// Commits; [payload] is stored atomically with the documents.
+  /// Commits; [payload] is stored atomically with the lines.
   void commit([String? payload]) {
     if (payload == null) {
       _n.checkStatus(_n.writerCommit(_h, nullptr, 0));
@@ -683,7 +590,7 @@ final class IndexWriter implements Finalizable {
   /// payload and the resume point stay those of the last [commit], and a
   /// rollback, a crash or closing the writer without a commit leaves exactly
   /// that commit. Each call cuts a segment: call it at a pace, not per line.
-  /// Not for a user index.
+  /// Refused on an index whose rules forbid it ([SeforimIndex.setRules]).
   void refresh() => _n.checkStatus(_n.writerRefresh(_h));
 
   /// Drops everything queued since the last commit.
@@ -693,7 +600,6 @@ final class IndexWriter implements Finalizable {
       _n.checkStatus(_n.writerRollback(_h));
     } finally {
       _scopes.reset();
-      _openDocument = null;
     }
   }
 

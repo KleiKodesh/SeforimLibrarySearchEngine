@@ -351,9 +351,6 @@ pub struct LineIndex {
     /// The rules code built on the engine set for this index
     /// ([`LineIndex::set_rules`]).
     pub(crate) rules: std::sync::RwLock<IndexRules>,
-    /// The host's rule turning group prefixes into group ids
-    /// ([`LineIndex::set_group_resolver`]).
-    pub(crate) group_resolver: std::sync::RwLock<Option<std::sync::Arc<dyn GroupResolver>>>,
     /// Each book's first and last doc in the catalog-ordered segment, built
     /// on the first book-filtered scan and kept for that segment (see
     /// `LineIndex::scope_doc_ranges`).
@@ -440,7 +437,6 @@ impl LineIndex {
             extensions: Default::default(),
             peers: Default::default(),
             rules: Default::default(),
-            group_resolver: Default::default(),
             book_docs: Default::default(),
             _page_warmer: page_warmer,
         })
@@ -543,17 +539,6 @@ impl LineIndex {
     /// them again after every open). Writers opened later follow them.
     pub fn set_rules(&self, rules: IndexRules) {
         *self.rules.write().unwrap_or_else(|e| e.into_inner()) = rules;
-    }
-
-    /// Installs the rule that turns a request's group prefixes
-    /// ([`crate::SearchRequest::group_prefixes`]) into group ids of this index.
-    pub fn set_group_resolver(&self, resolver: Option<std::sync::Arc<dyn GroupResolver>>) {
-        *self.group_resolver.write().unwrap_or_else(|e| e.into_inner()) = resolver;
-    }
-
-    /// The installed group resolver ([`Self::set_group_resolver`]).
-    pub fn group_resolver(&self) -> Option<std::sync::Arc<dyn GroupResolver>> {
-        self.group_resolver.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Builds the FM-index sidecar over the term dictionary (FtsLib's
@@ -2053,13 +2038,6 @@ impl Default for IndexRules {
     fn default() -> Self {
         IndexRules { full_build: true, refresh: true, resort: true, peer: false }
     }
-}
-
-/// A host's rule turning group prefixes into the group ids of one index
-/// ([`LineIndex::set_group_resolver`]); a search filters to the union of the
-/// ids every index of its set gives.
-pub trait GroupResolver: Send + Sync {
-    fn groups_under(&self, index: &LineIndex, prefixes: &[String]) -> Result<Vec<u64>>;
 }
 
 /// State kept with a [`LineWriter`] by code built on the engine

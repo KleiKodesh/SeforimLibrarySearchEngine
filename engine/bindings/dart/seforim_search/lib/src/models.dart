@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 /// How an index is built. Fixed at creation.
 class IndexOptions {
-  const IndexOptions({this.positions = true, this.keepMarks = false});
+  const IndexOptions({this.positions = true, this.keepMarks = false, this.extraFields = const []});
 
   /// Store word positions. Off: a smaller index; word distance is still
   /// validated from the line text by the snippet locator.
@@ -14,6 +14,20 @@ class IndexOptions {
   /// [WalkOptions.matchNikud] / [WalkOptions.matchTeamim] ask for them, so
   /// default results equal the mark-stripped index's.
   final bool keepMarks;
+
+  /// The caller's own columns after the line profile's (values written with
+  /// [IndexWriter.addLinesWithValues], text read back with
+  /// [SeforimIndex.storedTexts]). Part of the index format.
+  final List<IndexField> extraFields;
+
+  /// A copy with [extra] appended to [extraFields].
+  IndexOptions withExtraFields(List<IndexField> extra) =>
+      IndexOptions(positions: positions, keepMarks: keepMarks, extraFields: [...extraFields, ...extra]);
+
+  /// The schema's field names, in order.
+  List<String> fieldNames() => [
+        for (final f in ((toJson()['schema'] as Map)['fields'] as List)) (f as Map)['name'] as String,
+      ];
 
   /// The line index's schema: the engine holds no field names, so this
   /// package declares them (the line profile) and tells the engine which
@@ -37,6 +51,7 @@ class IndexOptions {
           if (keepMarks) number('marked', indexed: true, fast: false),
           for (final name in const ['line_first', 'line_last', 'line_flags', 'section_id'])
             number(name),
+          for (final f in extraFields) f.toJson(),
         ],
         'roles': {
           'key': 'line_id',
@@ -55,74 +70,63 @@ class IndexOptions {
 }
 
 /// The state of an open index.
-/// Which indexes a search reads (issue #44).
+/// Which indexes a search reads ([SeforimIndex.attachPeers]).
 enum SearchSources {
-  /// The library and the attached user index, library hits first (the
-  /// library alone when none is attached).
+  /// This index and its peers, this index's hits first.
   all,
 
-  /// The library index only.
-  library,
+  /// This index only.
+  own,
 
-  /// The attached user index only.
-  user,
+  /// The peers only.
+  peers;
+
+  /// The wire value (`library` / `user` for own / peers).
+  String? get wire => switch (this) { all => null, own => 'library', peers => 'user' };
 }
 
-/// One line of a user document (issue #44).
-class UserDocumentLine {
-  const UserDocumentLine(this.text, {this.locator = 0, this.sectionId, this.noCross = false});
-  final String text;
+/// The type of a caller's own column ([IndexOptions.extraFields]).
+enum IndexFieldKind {
+  /// A text value (stored to read back; indexed with the plain tokenizer).
+  text,
 
-  /// The host's locator of the line, e.g. a PDF page.
-  final int locator;
+  /// A hierarchical facet (`/a/b`): with [IndexField.indexed], each ancestor is a term.
+  facet,
+}
 
-  /// The host's section (a PDF page): a new same-section scope starts
-  /// wherever it changes, besides the heading rule ([ScopeKeyRule]).
-  final int? sectionId;
-  final bool noCross;
+/// A caller's own column of a line index.
+class IndexField {
+  const IndexField(this.name, this.kind, {this.indexed = false, this.stored = false});
+  final String name;
+  final IndexFieldKind kind;
+  final bool indexed, stored;
 
-  /// The line's wire form; [scopeKey] = the index (in the document) of the
-  /// line opening its scope, omitted when it is the line itself.
-  Map<String, Object?> toJson({int? scopeKey}) => {
-        'text': text,
-        'locator': locator,
-        if (scopeKey != null) 'scope_key': scopeKey,
-        if (noCross) 'no_cross': true,
+  Map<String, Object?> toJson() =>
+      {'name': name, 'type': kind == IndexFieldKind.facet ? 'facet' : 'text', 'indexed': indexed, 'stored': stored};
+}
+
+/// An index's write rules ([SeforimIndex.setRules]); null keeps the current value.
+class IndexRules {
+  const IndexRules({this.fullBuild, this.refresh, this.resort, this.peer});
+
+  /// May a writer run a full (resumable) build.
+  final bool? fullBuild;
+
+  /// May a writer refresh (search uncommitted lines).
+  final bool? refresh;
+
+  /// May a writer re-sort the index.
+  final bool? resort;
+
+  /// May the index be attached as a peer.
+  final bool? peer;
+
+  Map<String, Object?> toJson() => {
+        if (fullBuild != null) 'full_build': fullBuild,
+        if (refresh != null) 'refresh': refresh,
+        if (resort != null) 'resort': resort,
+        if (peer != null) 'peer': peer,
       };
-}
-
-/// A user document of the user index.
-class UserDocumentInfo {
-  const UserDocumentInfo({required this.key, required this.stamp, required this.bookId, required this.lines, this.stored = true});
-
-  /// The document's (normalized) path.
-  final String key;
-
-  /// False: the index holds no line text, the host reads it by locator.
-  final bool stored;
-  final String stamp;
-  final int bookId;
-  final int lines;
-
-  factory UserDocumentInfo.fromJson(Map<String, dynamic> j) => UserDocumentInfo(
-      key: j['path'] as String,
-      stored: (j['stored'] as bool?) ?? true,
-      stamp: j['stamp'] as String,
-      bookId: (j['book_id'] as num).toInt(),
-      lines: (j['lines'] as num).toInt());
-}
-
-/// Where a user line comes from.
-class UserLineSource {
-  const UserLineSource({required this.key, required this.locator, required this.line, this.stored = true});
-
-  /// The document's (normalized) path.
-  final String key;
-  final bool stored;
-  final int locator;
-
-  /// The line's number in its document (0-based).
-  final int line;
 }
 
 class IndexInfo {
@@ -154,8 +158,14 @@ class LineDocument {
     this.sectionOf,
     this.scopeKey,
     this.noCross = false,
+    this.values,
   });
   final int lineId;
+
+  /// Values of the index's own columns ([IndexOptions.extraFields]), field
+  /// name to value (a facet as `/a/b`); only [IndexWriter.addLinesWithValues]
+  /// writes them.
+  final Map<String, String>? values;
 
   /// The line whose section this line belongs to (same-section scope): a
   /// footnote line's anchor line, added before it (Otzaria indexes a note
@@ -505,7 +515,7 @@ class SearchRequest {
         if (proximity != null) 'proximity': proximity!.toJson(),
         if (exclude != null) 'exclude': exclude!.toJson(),
         if (books != null) 'books': books,
-        if (sources != SearchSources.all) 'sources': sources.name,
+        if (sources != SearchSources.all) 'sources': sources.wire,
         if (phraseAlternatives.isNotEmpty)
           'phrase_alternatives': [
             for (final p in phraseAlternatives) [for (final g in p) g.toJson()]
@@ -917,7 +927,7 @@ class SearchOptions {
         if (proximity != null) 'proximity': proximity!.toJson(),
         if (exclude != null) 'exclude': exclude!.toJson(),
         if (books != null) 'books': books,
-        if (sources != SearchSources.all) 'sources': sources.name,
+        if (sources != SearchSources.all) 'sources': sources.wire,
         if (positionRanges != null) 'position_ranges': [for (final r in positionRanges!) [r.$1, r.$2]],
         if (skipPositions != null) 'skip_positions': base64Encode(skipPositions!),
         if (declineOverCap) 'decline_over_cap': true,

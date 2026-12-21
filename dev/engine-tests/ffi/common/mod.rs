@@ -65,42 +65,46 @@ pub fn round_trip(msgpack: bool) {
         assert_eq!(info["num_lines"], 1);
         assert_eq!(info["positions"], true);
 
-        let user = se_user_index_create(u.as_ptr(), u.len(), opts.as_ptr(), opts.len());
+        // a shareable peer: the library's schema plus a stored text column and a facet
+        let mut peer_schema = schema.clone();
+        let fields = peer_schema["fields"].as_array_mut().unwrap();
+        fields.push(json!({"name": "note", "type": "text", "indexed": false, "stored": true}));
+        fields.push(json!({"name": "tag", "type": "facet", "indexed": true}));
+        let popts = enc(msgpack, &json!({"schema": peer_schema}));
+        let user = se_shared_index_create(u.as_ptr(), u.len(), popts.as_ptr(), popts.len());
         assert!(!user.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
-        let uh = se_user_index_handle(user);
+        let uh = se_shared_index_handle(user);
+        let rules = enc(msgpack, &json!({"peer": true, "refresh": false}));
+        assert_eq!(se_index_set_rules(uh, rules.as_ptr(), rules.len()), 0);
         let w = se_writer_open(uh, 30_000_000, 1);
-        let doc = enc(msgpack, &json!({"path": "c:\\a.pdf", "stamp": "h1", "lines": [{"text": "gamma", "locator": 1}, {"text": "alpha", "locator": 2}]}));
-        let book = se_writer_put_document(w, doc.as_ptr(), doc.len());
-        assert!(book as u64 >= se_user_id_base(), "{:?}", CStr::from_ptr(se_last_error()));
-        let line = |n: u64| ((book as u64 - se_user_id_base()) << 22) + se_user_id_base() + n;
-        let doc2 = enc(msgpack, &json!({"path": "c:/b.pdf", "lines": [{"text": "delta", "locator": 1}]}));
-        assert!(se_writer_put_document(w, doc2.as_ptr(), doc2.len()) >= 0);
-        // ABI 55: a document streamed in batches (deleted with b.pdf below)
-        let begin = enc(msgpack, &json!({"path": "c:/s.pdf", "stamp": "h3", "store_text": false}));
-        assert!(se_writer_doc_begin(w, begin.as_ptr(), begin.len()) >= 0, "{:?}", CStr::from_ptr(se_last_error()));
-        let b1 = enc(msgpack, &json!([{"text": "zeta", "locator": 1}]));
-        let b2 = enc(msgpack, &json!([{"text": "eta", "locator": 1, "scope_key": 0}]));
-        assert_eq!(se_writer_doc_lines(w, b1.as_ptr(), b1.len()), 1);
-        assert_eq!(se_writer_doc_lines(w, b2.as_ptr(), b2.len()), 2);
-        assert_eq!(se_writer_doc_end(w), 2);
-        let keys = enc(msgpack, &json!(["c:/b.pdf", "c:/s.pdf", "c:/none"]));
-        assert_eq!(se_writer_delete_documents(w, keys.as_ptr(), keys.len()), 2);
-        assert_eq!(se_writer_commit(w, ptr::null(), 0), 0);
+        let big = 1u64 << 62;
+        let book = big;
+        let line = |n: u64| big + n;
+        let lines = enc(
+            msgpack,
+            &json!([
+                {"line_id": line(0), "position": line(0), "book_id": book, "text": "gamma", "values": {"note": "gamma", "tag": "/c/a"}},
+                {"line_id": line(1), "position": line(1), "book_id": book, "text": "alpha", "scope_key": line(0), "values": {"note": "alpha", "tag": "/c/a"}},
+                {"line_id": line(5), "position": line(5), "book_id": book + 1, "text": "delta", "values": {"tag": "/c/b"}},
+            ]),
+        );
+        assert_eq!(se_writer_add_lines_values(w, lines.as_ptr(), lines.len()), 3, "{:?}", CStr::from_ptr(se_last_error()));
+        assert_eq!(se_writer_delete_book(w, book + 1), 0);
+        let host = "host registry";
+        assert_eq!(se_writer_commit(w, host.as_ptr(), host.len()), 0);
         se_writer_close(w);
-        assert_eq!(se_index_attach_user(lib, user), 0);
-        se_user_index_close(user);
+        assert_eq!(take(msgpack, se_index_info(uh))["payload"], "host registry");
+        let peers = [user as *const _];
+        assert_eq!(se_index_attach_peers(lib, peers.as_ptr(), 1), 0, "{:?}", CStr::from_ptr(se_last_error()));
 
-        let docs = take(msgpack, se_index_documents(lib));
-        assert_eq!(docs, json!([{"path": "c:/a.pdf", "stamp": "h1", "book_id": book, "lines": 2, "stored": true}]));
-
-        for (sources, want, prefix) in [
+        for (sources, want, books) in [
             ("all", vec![1, line(1)], Value::Null),
             ("user", vec![line(1)], Value::Null),
             ("library", vec![1], Value::Null),
-            ("all", vec![line(1)], json!(["c:/"])),
-            ("all", vec![], json!(["c:/b"])),
+            ("all", vec![line(1)], json!([book])),
+            ("all", vec![], json!([book + 1])),
         ] {
-            let q = enc(msgpack, &json!({"terms": ftslib_query_syntax::terms("alpha"), "sources": sources, "path_prefixes": prefix}));
+            let q = enc(msgpack, &json!({"terms": ftslib_query_syntax::terms("alpha"), "sources": sources, "books": books}));
             let r = se_search(lib, q.as_ptr(), q.len());
             assert!(!r.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
             let n = se_search_hit_count(r);
@@ -132,11 +136,13 @@ pub fn round_trip(msgpack: bool) {
         se_search_close(r);
 
         let ids = [line(1), 1];
-        assert_eq!(
-            take(msgpack, se_index_line_sources(lib, ids.as_ptr(), 2)),
-            json!([{"path": "c:/a.pdf", "locator": 2, "line": 1, "stored": true}, null])
-        );
-        assert_eq!(take(msgpack, se_index_line_texts(lib, ids.as_ptr(), 2)), json!(["alpha", null]));
+        let f = "note";
+        assert_eq!(take(msgpack, se_index_stored_texts(uh, f.as_ptr(), f.len(), ids.as_ptr(), 2)), json!(["alpha", null]));
+        se_shared_index_close(user); // the library still holds its peer
+        let q = enc(msgpack, &json!({"terms": ftslib_query_syntax::terms("gamma"), "sources": "user"}));
+        let r = se_search(lib, q.as_ptr(), q.len());
+        assert_eq!(se_search_hit_count(r), 1);
+        se_search_close(r);
         se_index_close(lib);
 
         // a user regex plan, and the line matcher of a pattern that spans a space

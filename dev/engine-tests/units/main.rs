@@ -8,7 +8,6 @@ mod indexing_merge_after_update;
 mod indexing_reorder;
 mod index_schema;
 mod index_term_substring;
-mod index_user_documents;
 mod ffi;
 mod indexing_auto_resources;
 mod results_order;

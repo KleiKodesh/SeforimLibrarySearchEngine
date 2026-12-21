@@ -135,50 +135,41 @@ final class SearchWorker {
   /// [SeforimIndex.buildFmSidecar] on the worker.
   Future<bool> buildFmSidecar() => _call('index', 'buildFmSidecar');
 
-  // -- the user index (issue #44) --
+  // -- shareable indexes and peers --
 
-  /// Opens the user index at [directory] on the worker (with [create], a
-  /// fresh one: [SeforimIndex.createUser], WIPING the directory; else
-  /// [SeforimIndex.openUser]) and attaches it to the worker's library
-  /// index: searches then read both ([SearchOptions.sources]). A user index
-  /// already open is detached and closed first. [options] must equal the
-  /// library's. Returns true when the index had an older layout and was
-  /// created fresh in its place ([SeforimIndex.openUserOrRebuild], with the
-  /// library's options): the host feeds every document again.
-  Future<bool> openUserIndex(String directory, {bool create = false, IndexOptions options = const IndexOptions()}) =>
-      _call<bool>('user', 'open', (directory, create, options));
+  /// Opens the shareable index at [directory] on the worker (with [create], a
+  /// fresh one, WIPING the directory: [SeforimIndex.createShared]; else
+  /// [SeforimIndex.openShared]) and sets [rules] when given. Returns its id
+  /// for [attachPeers] and the calls below.
+  Future<int> openShared(String directory,
+          {bool create = false, IndexOptions options = const IndexOptions(), IndexRules? rules}) =>
+      _call<int>('shared', 'open', (directory, create, options, rules));
 
-  /// Detaches and closes the user index (no-op without one).
-  Future<void> closeUserIndex() => _call('user', 'close');
+  /// [SeforimIndex.attachPeers] on the worker's index with these shareable
+  /// indexes ([openShared] ids; empty detaches).
+  Future<void> attachPeers(List<int> sharedIds) => _call('shared', 'attach', sharedIds);
 
-  /// True while a user index is attached.
-  Future<bool> hasUserIndex() => _call('user', 'has');
+  /// Closes a shareable index (attached, it stays open until detached).
+  Future<void> closeShared(int sharedId) => _call('shared', 'close', sharedId);
 
-  /// [SeforimIndex.documents] (the attached user index's documents).
-  Future<List<UserDocumentInfo>> documents() => _call('index', 'documents');
+  /// [SeforimIndex.info] of a shareable index (its payload included).
+  Future<IndexInfo> sharedInfo(int sharedId) => _call('shared', 'info', sharedId);
 
-  /// [SeforimIndex.lineSources]: key, locator and line number of user lines
-  /// (null for a library line).
-  Future<List<UserLineSource?>> lineSources(List<int> lineIds) => _call('index', 'lineSources', lineIds);
+  /// [SeforimIndex.reload] of a shareable index.
+  Future<void> reloadShared(int sharedId) => _call('shared', 'reload', sharedId);
 
-  /// [SeforimIndex.lineTexts]: the stored texts of user lines (null for a
-  /// library line: those come from the host's database).
-  Future<List<String?>> lineTexts(List<int> lineIds) => _call('index', 'lineTexts', lineIds);
+  /// [SeforimIndex.buildFmSidecar] of a shareable index (after its merge).
+  Future<bool> buildSharedFmSidecar(int sharedId) => _call('shared', 'buildFmSidecar', sharedId);
 
-  /// [openWriter] on the attached user index: [AsyncIndexWriter.putDocument]
-  /// / [AsyncIndexWriter.deleteDocuments], commit, then
-  /// [AsyncIndexWriter.mergeAndClose] and [buildUserFmSidecar] after a large
-  /// change. A commit is seen by the next search.
-  Future<AsyncIndexWriter> openUserWriter({int heapBytes = 0, int threads = 0, bool lowPriority = false}) async {
-    final id = await _call<int>('openUserWriter', heapBytes, threads, lowPriority);
+  /// [SeforimIndex.storedTexts] of a shareable index.
+  Future<List<String?>> sharedStoredTexts(int sharedId, String field, List<int> lineIds) =>
+      _call('shared', 'storedTexts', (sharedId, field, lineIds));
+
+  /// [openWriter] on a shareable index.
+  Future<AsyncIndexWriter> openSharedWriter(int sharedId, {int heapBytes = 0, int threads = 0, bool lowPriority = false}) async {
+    final id = await _call<int>('openSharedWriter', sharedId, (heapBytes, threads), lowPriority);
     return AsyncIndexWriter._(this, id);
   }
-
-  /// [SeforimIndex.buildFmSidecar] on the user index (after its merge).
-  Future<bool> buildUserFmSidecar() => _call('user', 'buildFmSidecar');
-
-  /// [SeforimIndex.reload] on the user index.
-  Future<void> reloadUser() => _call('user', 'reload');
 
   /// [SeforimIndex.reload] on the worker.
   Future<void> reload() => _call('index', 'reload');
@@ -449,12 +440,8 @@ final class AsyncIndexWriter {
   /// [IndexWriter.delete].
   Future<void> delete(int lineId) => _call('delete', lineId);
 
-  /// [IndexWriter.putDocument] (a user index's writer: [SearchWorker.openUserWriter]).
-  Future<int> putDocument(String key, String stamp, List<UserDocumentLine> lines) =>
-      _call('putDocument', key, (stamp, lines));
-
-  /// [IndexWriter.deleteDocuments] (a user index's writer).
-  Future<int> deleteDocuments(List<String> keys) => _call('deleteDocuments', keys);
+  /// [IndexWriter.addLinesWithValues].
+  Future<int> addLinesWithValues(List<LineDocument> lines) => _call('addLinesWithValues', lines);
 
   /// [IndexWriter.deleteBook].
   Future<void> deleteBook(int bookId) => _call('deleteBook', bookId);
@@ -506,14 +493,8 @@ void _workerMain((SendPort, String, String?) args) {
   final sessions = <int, SearchSession>{};
   var nextSession = 1;
   final writers = <int, IndexWriter>{};
-  SeforimIndex? user;
-  void closeUser() {
-    final u = user;
-    if (u == null) return;
-    user = null;
-    index.attachUserIndex(null);
-    u.close();
-  }
+  final shared = <int, SeforimIndex>{};
+  SeforimIndex sharedOf(Object? id) => shared[id as int] ?? (throw StateError('shareable index is closed'));
 
   control.listen((m) {
     final (id, op, a, b, c) = m as (int, String, Object?, Object?, Object?);
@@ -580,42 +561,41 @@ void _workerMain((SendPort, String, String?) args) {
           final wid = nextSession++;
           writers[wid] = index.openWriter(heapBytes: a as int, threads: b as int, lowPriority: c as bool);
           value = wid;
-        case 'openUserWriter':
-          final u = user ?? (throw StateError('no user index is open (openUserIndex)'));
+        case 'openSharedWriter':
+          final (heap, threads) = b as (int, int);
+          final w = sharedOf(a).openWriter(heapBytes: heap, threads: threads, lowPriority: c as bool);
           final wid = nextSession++;
-          writers[wid] = u.openWriter(heapBytes: a as int, threads: b as int, lowPriority: c as bool);
+          writers[wid] = w;
           value = wid;
-        case 'user':
+        case 'shared':
           switch (a as String) {
             case 'open':
-              final (dir, create, options) = b as (String, bool, IndexOptions);
-              closeUser();
-              var rebuilt = false;
-              final SeforimIndex u;
-              if (create) {
-                u = SeforimIndex.createUser(dir, options);
-              } else {
-                final i = index.info();
-                (u, rebuilt) = SeforimIndex.openUserOrRebuild(dir, IndexOptions(positions: i.positions, keepMarks: i.keepMarks));
-              }
-              value = rebuilt;
+              final (dir, create, options, rules) = b as (String, bool, IndexOptions, IndexRules?);
+              final x = create ? SeforimIndex.createShared(dir, options) : SeforimIndex.openShared(dir);
               try {
-                index.attachUserIndex(u);
+                if (rules != null) x.setRules(rules);
               } catch (_) {
-                u.close();
+                x.close();
                 rethrow;
               }
-              user = u;
+              final xid = nextSession++;
+              shared[xid] = x;
+              value = xid;
+            case 'attach':
+              index.attachPeers([for (final x in (b as List).cast<int>()) sharedOf(x)]);
             case 'close':
-              closeUser();
-            case 'has':
-              value = user != null;
-            case 'buildFmSidecar':
-              value = (user ?? (throw StateError('no user index is open'))).buildFmSidecar();
+              shared.remove(b as int)?.close();
+            case 'info':
+              value = sharedOf(b).info();
             case 'reload':
-              (user ?? (throw StateError('no user index is open'))).reload();
+              sharedOf(b).reload();
+            case 'buildFmSidecar':
+              value = sharedOf(b).buildFmSidecar();
+            case 'storedTexts':
+              final (xid, field, ids) = b as (int, String, List<int>);
+              value = sharedOf(xid).storedTexts(field, ids);
             default:
-              throw StateError('unknown user op $a');
+              throw StateError('unknown shared op $a');
           }
         case 'writer':
           final wid = a as int;
@@ -628,11 +608,8 @@ void _workerMain((SendPort, String, String?) args) {
               w.addAll((x as List).cast<LineDocument>());
             case 'delete':
               w.delete(x as int);
-            case 'putDocument':
-              final (stamp, lines) = y as (String, List<UserDocumentLine>);
-              value = w.putDocument(x as String, stamp, lines);
-            case 'deleteDocuments':
-              value = w.deleteDocuments((x as List).cast<String>());
+            case 'addLinesWithValues':
+              value = w.addLinesWithValues((x as List).cast<LineDocument>());
             case 'deleteBook':
               w.deleteBook(x as int);
             case 'commit':
@@ -666,12 +643,6 @@ void _workerMain((SendPort, String, String?) args) {
               value = index.numLines;
             case 'info':
               value = index.info();
-            case 'documents':
-              value = index.documents();
-            case 'lineSources':
-              value = index.lineSources((b as List).cast<int>());
-            case 'lineTexts':
-              value = index.lineTexts((b as List).cast<int>());
             case 'startBackgroundMerge':
               value = index.startBackgroundMerge((b as List?)?.cast<int>());
             case 'recordBackgroundMerge':
@@ -696,8 +667,11 @@ void _workerMain((SendPort, String, String?) args) {
             s.close();
           }
           sessions.clear();
-          closeUser();
           index.close();
+          for (final x in shared.values) {
+            x.close();
+          }
+          shared.clear();
           control.close();
         default:
           throw StateError('unknown worker op $op');

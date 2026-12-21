@@ -102,7 +102,7 @@ the wire documents and indexes them through the same path (test
 ### The line index on the host's schema
 
 The line index (search, walks, snippets, cross-line, same-scope, sidecar) has no
-field names in Rust. `se_index_create` / `se_user_index_create` take
+field names in Rust. `se_index_create` / `se_shared_index_create` take
 `{"schema": <schema spec>}` (C ABI 43; the old `positions` / `keep_marks` keys are
 gone) and the index reads its fields through roles: `key` (the document's id),
 `sort` (its place in the host's order; the index sort key), `group` (what a search
@@ -152,33 +152,34 @@ constants are public.
 (Stages 2, 4 and 5 also moved the old semantic code out of the core; that code later left master.)
 Stage 6 (C ABI 49): user documents' lines carry the host's `scope_key`; no heading rule is
 left in Rust.
-Stage 7 (no ABI change): the user-documents registry left the core for the workspace crate
-`index_user_documents` (engine/src, was the user-docs crate; public core API only): `Registry`, the id layout
-(`USER_ID_BASE`, `doc_number`), `normalize_path`, the process-wide number pool,
-`user_spec` (the library's schema + `doc_text` stored text + `path` facet), `create` /
-`open` / `init`, and the traits `UserDocsIndex` (`documents`, `line_sources`, `line_texts`,
-`attach_user_indexes`, `is_user_index`) and `UserDocsWriter` (`put_document[_opts]`,
-`delete_documents`). A user index is a plain `LineIndex::create(dir, spec)`. The core keeps
-generic capabilities only: **peer indexes** (`LineIndex::attach_peers` / `peers`: one search over
-the union, options + field-prefix check; `Sources::{All, Own, Peers}`, JSON `all` / `library` /
-`user`), **index rules** (`LineIndex::set_rules(IndexRules { full_build, refresh, resort,
-peer })`, set again after each open), a **group resolver** (`GroupResolver`, the request's
-`group_prefixes`, JSON key `path_prefixes`, become group ids per index of the set), **commit
-payload sections** (`WriterState` via `LineWriter::state`: its section is saved atomically with
-the commit, `after_commit` / `after_rollback` run, then it is dropped; `LineIndex::
-payload_section`, `committed_payload` = the host part). The user-range id check on directly
-added lines moved to the C ABI (`se_writer_add*`). A user index written before stage 7 (the old
-payload wrapper) does not open (re-putting into it would duplicate its lines): the error message
-starts with the fixed prefix `index needs rebuild: ` (a C ABI contract, `user_docs::REBUILD_PREFIX`,
-from `se_user_index_open` / `se_index_open`); on it the host deletes the directory, creates the
-index fresh and feeds its documents again. The packages do it: Dart
-`SeforimIndex.openUserOrRebuild` (and `SearchWorker.openUserIndex` / `SeforimLibrary.openUserIndex`,
-which return `true` when they rebuilt; `isIndexNeedsRebuild`, `indexNeedsRebuildPrefix`), C#
-`UserSpaceIndex.OpenOrRebuild(dir, options, out rebuilt)` (`SeforimEngineException.NeedsRebuild`).
-A rebuilt index has no documents, so a stamp-based sync re-puts every file. Both packages also
-rebuild a user index whose stored `schema_spec.json` field names do not start with the fields the
-host's `IndexOptions` declares now (built before a line column was added: it would open, but
-`attach_peers` refuses it beside an index built now).
+Stage 7 (no ABI change): the user-documents registry left the core for a workspace crate.
+Stage 11 (C ABI 69): the user documents are app usage; the crate and its C exports are gone
+(`se_user_*`, `se_index_attach_user[s]`, `se_writer_put_document`, `se_writer_doc_*`,
+`se_writer_delete_documents`, `se_index_documents`, `se_index_line_sources`,
+`se_index_line_texts`, the search option `path_prefixes`, the core's `GroupResolver` /
+`group_prefixes`, the info `user_index` and the C ABI's refusal of ids from 2^62). The core and
+the C ABI keep generic capabilities only: **shareable indexes** (`se_shared_index_create` /
+`_open` / `_handle` / `_close`: an index other indexes can hold), **peer indexes**
+(`LineIndex::attach_peers`, `se_index_attach_peers`: one search over the union, options +
+field-prefix check; `Sources::{All, Own, Peers}`, JSON `all` / `library` / `user`), **index
+rules** (`LineIndex::set_rules(IndexRules { full_build, refresh, resort, peer })`,
+`se_index_set_rules`, set again after each open), **own columns** (the schema's extra fields:
+`se_writer_add_lines_values` writes text / facet / u64 values with the lines, checked whole
+first; `LineIndex::stored_text` / `se_index_stored_texts` read stored text back) and the
+**commit payload**. A book filter (`books`) covers the peers too, so a path filter is the host's
+list of the books under the paths.
+
+The usage (the schema: the library's + a stored `doc_text` + a `path` facet; the id layout
+2^62 + (40-bit hash of the path << 22) + line; the documents registry in the commit payload;
+path rules; the process-wide number pool; the rebuild of an older layout) is each app's own
+code: C# `kitveihakodesh/demo/SeforimDb/UserSpaceIndex.cs` (`UserSpaceIndex`,
+`UserSpaceWriter`, `UserSpaceIndexSet`, `UserSpaceIndex.AttachTo(library, users)`), Dart
+`engine/bindings/dart/seforim_search/lib/src/db/user_index.dart` (`UserIndex` on a
+`SearchWorker`; it moves to `otzaria/lib` with the rest of `db/`). Both write the registry as
+`{"docs":{path:{"stored","no","stamp","lines","loc":[[first line, locator]...]}}}`; an index
+whose payload is not that (one written before stage 11) or whose stored `schema_spec.json` field
+names do not start with the fields declared now is created fresh (`rebuilt` true): a stamp-based
+sync re-puts every file.
 Stage 8 (C ABI 50): relevance parameters. The relevance order is a named scoring capability
 whose constants are host parameters: search option `relevance_params` (Rust
 `relevance::RelevanceParams`, Dart `RelevanceParams`; not in C#, which has no relevance order)
@@ -342,7 +343,6 @@ _Generated by `dev/full-library-runs/benchmark_results_report.py` from the same 
 | `engine/tantivy/` | Our modified copy of tantivy 0.27.0 (the "KleiKodesh version"). Git submodule → github.com/KleiKodesh/tantivy (separate repo, plain commits on `main`). After tantivy commits, `git add tantivy` here to move the pointer. Clone with `--recurse-submodules`. | — |
 | `engine/src/` | Hebrew layer: tokenizer, walks, wildcard, snippet locator. | tantivy |
 | `engine/src/` | The engine. **No database code**: the host feeds lines and texts. Includes the FM-index sidecar (FtsLib's `FmIndex`) for leading-`*` and the open-letter word options. Fuzzy words go through the FST walk (Levenshtein DFA) by default; `SEFORIM_FUZZY_PATH=fm` forces the sidecar for A/B runs. | the engine's Hebrew text layer |
-| `engine/src/index_user_documents.rs` | User documents (issue #44, stage 7): the registry, id layout, path rules and number pool over the core's generic peers, index rules, group resolver and commit payload sections. Linked by engine-ffi. | seforim-engine |
 | `engine/src/ffi.rs` | C ABI → `seforim_search_native.dll / .so / .dylib` (the engine crate built as a cdylib; Rust users name it `seforim_engine = { package = "seforim-engine" }`). | — |
 | `dev/release/`, `.github/workflows/` | Release targets, hash pinning, sync check, third-party notices; release + CI workflows; per-commit Windows DLL (`native-windows-dll-per-commit.yml`). | — |
 | `engine/bindings/dart/seforim_search/` | Dart package over the native library (`dart:ffi`, finalizers); Native Assets build hook (`hook/build.dart`). | native lib |
@@ -2688,6 +2688,11 @@ aside.
 
 ## User index: documents outside the library (issue #44)
 
+Since C ABI 68 everything in this section above the engine's generic peers, rules, own
+columns and commit payload is the APPS' code (C# `kitveihakodesh/demo/SeforimDb/UserSpaceIndex.cs`,
+Dart `db/user_index.dart`), on the generic API (Step 3, stage 10); the C exports and Rust names
+below are those of the app layer's earlier home and are kept as its design record.
+
 A host can index documents that are not in seforim.db (a user's folders of
 Word files and PDFs, attached libraries) in SEPARATE user indexes, each with
 its own directory (one per picked folder). The library index stays prebuilt
@@ -2700,8 +2705,8 @@ or file formats is in the engine: the host extracts the text and feeds lines.
   and per-line locators (a PDF page, a FastDocView paragraph number).
   `delete_documents(paths)`, `LineIndex::documents()` (path, stamp, lines,
   stored). The registry (path -> number, stamp, locators, stored flag) is in
-  the user index's commit payload (section `user_docs`), so it lands atomically
-  with the lines. All of it is `engine/src/index_user_documents.rs` (stage 7; was the `user-docs` crate).
+  the user index's commit payload, so it lands atomically
+  with the lines. All of it is the apps' code (stage 11).
 - **Streamed put** (ABI 55): `begin_document(path, stamp, store_text)` ->
   book id, `add_document_lines(batch)` (indexes and `scope_key` continue over
   the whole document), `end_document()`; the same result as one

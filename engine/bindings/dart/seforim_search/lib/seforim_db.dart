@@ -21,3 +21,4 @@ export 'src/db/index_builder.dart';
 export 'src/db/library.dart';
 export 'src/db/grouping.dart';
 export 'src/db/user_documents.dart';
+export 'src/db/user_index.dart';

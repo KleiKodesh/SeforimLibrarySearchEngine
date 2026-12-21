@@ -11,6 +11,7 @@ import 'data_source.dart';
 import 'grouping.dart';
 import 'index_builder.dart';
 import 'user_documents.dart';
+import 'user_index.dart';
 
 /// One ready result: where it is, its text and the highlighted snippet.
 final class SearchHit {
@@ -118,6 +119,7 @@ final class SeforimLibrary {
   final String indexDir;
   Map<int, String>? _titles;
   Map<int, String>? _userTitles;
+  UserIndex? _user;
 
   /// Builds the index when missing or stale, else applies the per-book
   /// update; progress until [IndexBuildStage.done]. [open] opens the host's
@@ -168,29 +170,35 @@ final class SeforimLibrary {
   /// [documents] is then empty and the host feeds every document again
   /// ([updateUserDocuments]; a stamp-based sync re-puts them all).
   Future<bool> openUserIndex(String directory, {bool create = false}) async {
-    var options = const IndexOptions();
-    if (create) {
-      final i = await worker.info();
-      options = IndexOptions(positions: i.positions, keepMarks: i.keepMarks);
-    }
-    _userTitles = null;
-    return worker.openUserIndex(directory, create: create, options: options);
+    await closeUserIndex();
+    final i = await worker.info();
+    final (u, rebuilt) =
+        await UserIndex.open(worker, directory, create: create, library: IndexOptions(positions: i.positions, keepMarks: i.keepMarks));
+    _user = u;
+    return rebuilt;
   }
 
   /// Detaches and closes the user index.
-  Future<void> closeUserIndex() {
+  Future<void> closeUserIndex() async {
     _userTitles = null;
-    return worker.closeUserIndex();
+    final u = _user;
+    _user = null;
+    await u?.close();
   }
 
+  /// The open user index (null without one).
+  UserIndex? get userIndex => _user;
+
   /// The user index's documents (key, stamp, book id, line count).
-  Future<List<UserDocumentInfo>> documents() => worker.documents();
+  Future<List<UserDocumentInfo>> documents() async => _user?.documents() ?? const [];
 
   /// Where user lines come from (null for a library line).
-  Future<List<UserLineSource?>> lineSources(List<int> lineIds) => worker.lineSources(lineIds);
+  Future<List<UserLineSource?>> lineSources(List<int> lineIds) async =>
+      _user?.lineSources(lineIds) ?? List<UserLineSource?>.filled(lineIds.length, null);
 
   /// The stored texts of user lines (null for a library line).
-  Future<List<String?>> userLineTexts(List<int> lineIds) => worker.lineTexts(lineIds);
+  Future<List<String?>> userLineTexts(List<int> lineIds) async =>
+      await _user?.lineTexts(lineIds) ?? List<String?>.filled(lineIds.length, null);
 
   /// Adds or replaces the documents [put] (by key) and deletes the documents
   /// [delete] in ONE commit of the user index; with [merge] (default) then
@@ -205,30 +213,17 @@ final class SeforimLibrary {
       int threads = 0,
       bool lowPriority = false}) async {
     _userTitles = null;
-    final w = await worker.openUserWriter(threads: threads, lowPriority: lowPriority);
-    var deleted = 0;
-    try {
-      if (delete.isNotEmpty) deleted = await w.deleteDocuments(delete);
-      for (final d in put) {
-        await w.putDocument(d.key, d.stamp, d.lines);
-      }
-      await w.commit();
-    } catch (_) {
-      await w.close();
-      rethrow;
-    }
-    if (merge) {
-      await w.mergeAndClose();
-      await worker.reloadUser();
-      await worker.buildUserFmSidecar();
-    } else {
-      await w.close();
-    }
-    return deleted;
+    final u = _user ?? (throw StateError('no user index is open (openUserIndex)'));
+    return u.update(
+        put: [for (final d in put) (d.key, d.stamp, d.lines, true)],
+        delete: delete,
+        merge: merge,
+        threads: threads,
+        lowPriority: lowPriority);
   }
 
   Future<Map<int, String>> _userBookTitles() async =>
-      _userTitles ??= {for (final d in await worker.documents()) d.bookId: d.key};
+      _userTitles ??= {for (final d in await documents()) d.bookId: d.key};
 
   /// The texts of [ids]: library lines from [source], user lines from the
   /// user index (it stores them).
@@ -239,7 +234,7 @@ final class SeforimLibrary {
     }
     final out = lib.isEmpty ? <int, String>{} : Map<int, String>.of(await source.lineTexts(lib));
     if (user.isNotEmpty) {
-      final t = await worker.lineTexts(user);
+      final t = await userLineTexts(user);
       for (var i = 0; i < user.length; i++) {
         if (t[i] case final x?) out[user[i]] = x;
       }
@@ -257,7 +252,7 @@ final class SeforimLibrary {
     final where = lib.isEmpty ? <int, LineLocation>{} : Map<int, LineLocation>.of(await source.lineLocations(lib));
     final sources = <int, UserLineSource>{};
     if (user.isNotEmpty) {
-      final s = await worker.lineSources(user);
+      final s = await lineSources(user);
       for (var i = 0; i < user.length; i++) {
         if (s[i] case final x?) {
           sources[user[i]] = x;
@@ -268,15 +263,10 @@ final class SeforimLibrary {
     return (where, sources);
   }
 
-  // the user id range (SeforimIndex.userIdBase, README "User index"): a
-  // constant here, so an id check needs no native call on this isolate
-  static const _userBase = 1 << 62;
-  // (2 * _userBase would overflow Dart's signed 64-bit int)
-  static bool _isUser(int id) => id >= _userBase;
-
-  // user ids: book 2^62 + n, line 2^62 + (n << 22) + line, n = a hash of the
-  // document's path (README "User index")
-  static int _userBookOf(int lineId) => _userBase + ((lineId - _userBase) >> 22);
+  // the user id layout (user_index.dart)
+  static const _userBase = userIdBase;
+  static bool _isUser(int id) => isUserId(id);
+  static int _userBookOf(int lineId) => userBookOf(lineId);
 
   /// The sameSection key of a user line: its document + locator (e.g. one
   /// PDF page). Negative, so it never meets a library TOC entry id.

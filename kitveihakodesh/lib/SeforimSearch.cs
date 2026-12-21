@@ -16,7 +16,7 @@ namespace SeforimSearch.Engine
     public static class NativeAbi
     {
         /// <summary>The C ABI version this package was built for.</summary>
-        public const int Expected = 68;
+        public const int Expected = 69;
 
         private static readonly object Gate = new object();
         private static volatile bool _checked;
@@ -141,48 +141,30 @@ namespace SeforimSearch.Engine.Native
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern void se_buffer_free(SeBuffer buffer);
 
-        // ── User indexes (issue #44) ──
+        // ── Shared indexes, peers, rules, host columns ──
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern ulong se_user_id_base();
+        public static extern SharedIndexHandle se_shared_index_create(byte* dir, UIntPtr dirLen, byte* options, UIntPtr optionsLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern UserIndexHandle se_user_index_create(byte* dir, UIntPtr dirLen, byte* options, UIntPtr optionsLen);
+        public static extern SharedIndexHandle se_shared_index_open(byte* dir, UIntPtr dirLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern UserIndexHandle se_user_index_open(byte* dir, UIntPtr dirLen);
+        public static extern IntPtr se_shared_index_handle(SharedIndexHandle shared);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern IntPtr se_user_index_handle(UserIndexHandle user);
+        public static extern void se_shared_index_close(IntPtr shared);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern void se_user_index_close(IntPtr user);
+        public static extern int se_index_attach_peers(IndexHandle index, IntPtr* peers, UIntPtr count);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int se_index_attach_users(IndexHandle index, IntPtr* users, UIntPtr count);
+        public static extern int se_index_set_rules(IndexHandle index, byte* json, UIntPtr jsonLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern long se_writer_put_document(WriterHandle writer, byte* json, UIntPtr jsonLen);
+        public static extern long se_writer_add_lines_values(WriterHandle writer, byte* json, UIntPtr jsonLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern long se_writer_doc_begin(WriterHandle writer, byte* json, UIntPtr jsonLen);
-
-        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern long se_writer_doc_lines(WriterHandle writer, byte* json, UIntPtr jsonLen);
-
-        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern long se_writer_doc_end(WriterHandle writer);
-
-        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern long se_writer_delete_documents(WriterHandle writer, byte* json, UIntPtr jsonLen);
-
-        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern IntPtr se_index_documents(IndexHandle index);
-
-        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern IntPtr se_index_line_sources(IndexHandle index, ulong* ids, UIntPtr count);
-
-        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern IntPtr se_index_line_texts(IndexHandle index, ulong* ids, UIntPtr count);
+        public static extern IntPtr se_index_stored_texts(IndexHandle index, byte* field, UIntPtr fieldLen, ulong* ids, UIntPtr count);
 
         // ── Index ──
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -520,13 +502,13 @@ namespace SeforimSearch.Engine.Native
         protected override bool ReleaseHandle() { NativeMethods.se_index_close(handle); return true; }
     }
 
-    /// <summary>Owns a native user index pointer (issue #44); freed exactly once. The index
-    /// stays open inside every index it was attached to.</summary>
-    internal sealed class UserIndexHandle : SafeHandle
+    /// <summary>Owns a native shareable index pointer; freed exactly once. The index stays
+    /// open inside every index it is attached to as a peer.</summary>
+    internal sealed class SharedIndexHandle : SafeHandle
     {
-        public UserIndexHandle() : base(IntPtr.Zero, true) { }
+        public SharedIndexHandle() : base(IntPtr.Zero, true) { }
         public override bool IsInvalid => handle == IntPtr.Zero;
-        protected override bool ReleaseHandle() { NativeMethods.se_user_index_close(handle); return true; }
+        protected override bool ReleaseHandle() { NativeMethods.se_shared_index_close(handle); return true; }
     }
 
     /// <summary>Owns a native writer pointer; freed exactly once.</summary>

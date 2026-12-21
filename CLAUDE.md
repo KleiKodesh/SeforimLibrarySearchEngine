@@ -82,7 +82,13 @@ in one or two lines. Remove entries that turn out to be wrong.
   query helpers and the book textHash are Dart in `otzaria/lib/lib/src/otzaria_text*.dart`
   (goldens `dev/otzaria-text/`); crate `otzaria-compat` and feature `otzaria` are gone; the
   engine keeps the generic user-regex plan, whole-term matcher and line matcher
-  (`se_regex_plan`, `se_term_regex_*`, `se_line_regex_*`). Step 3 done (stages 1-10). Left: none.
+  (`se_regex_plan`, `se_term_regex_*`, `se_line_regex_*`). Stage 11 (2026-12-21, ABI 69): the user documents are app
+  usage: `index_user_documents.rs`, its C exports, `GroupResolver` / `path_prefixes` are gone;
+  the C ABI has generic shareable indexes + peers + rules + own columns (`se_shared_index_*`,
+  `se_index_attach_peers`, `se_index_set_rules`, `se_writer_add_lines_values`,
+  `se_index_stored_texts`); the registry / id layout / path rules are C#
+  `kitveihakodesh/demo/SeforimDb/UserSpaceIndex.cs` and Dart `db/user_index.dart`. Step 3 done
+  (stages 1-11). Left: none.
 - **THE INDEX IS THE BARE MINIMUM (engine + seforim.db in tandem).** The engine is
   always used together with the seforim.db SQLite DB, so the index stores only the
   postings (+freqs/positions when built with positions, for span/slop) plus

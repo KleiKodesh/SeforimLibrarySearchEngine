@@ -1,6 +1,6 @@
 """Full-DB verification of cross-line and sameSection. ASCII output only.
-usage: python -I -X utf8 dev/bench/verify_xl_ss.py <native lib> <pos index> <seforim.db> <out json>
-Run by dev/bench/run-all.sh (step verify-xl). Exit 1 when sameSection differs from the
+usage: python -I -X utf8 dev/full-library-runs/verify_cross_line_same_section.py <native lib> <pos index> <seforim.db> <out json>
+Run by dev/full-library-runs/run-all.sh (step verify-xl). Exit 1 when sameSection differs from the
 recount (missing / extra lines, every id listed in the json), a cross-line search loses an
 in-line hit, or a cross-line pair joins two books.
 sameSection: recomputed independently from per-word hits + Otzaria's sections (5babbce

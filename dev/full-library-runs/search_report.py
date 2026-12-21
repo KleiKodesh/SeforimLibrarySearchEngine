@@ -3,8 +3,8 @@ with the engine's stage timing on, keeps the FULL log, and writes a Markdown
 report with one row per query.
 
 Usage:
-  python -I dev/report/search_report.py <demo exe> <index dir> <queries.txt> <out dir>
-  python -I dev/report/search_report.py <FtsLibDump exe> <ftslib index> <queries.txt> <out dir> --ftslib <seforim.db>
+  python -I dev/full-library-runs/search_report.py <demo exe> <index dir> <queries.txt> <out dir>
+  python -I dev/full-library-runs/search_report.py <FtsLibDump exe> <ftslib index> <queries.txt> <out dir> --ftslib <seforim.db>
   the demo form takes [--db <seforim.db>] (passed to the demo; without it the demo
   looks in the Otzaria / Zayit data folders); either form takes [--runs N]
 
@@ -18,7 +18,7 @@ runs per query; each stage is the median of the N (mean of the two middle values
 for even N). Every run is appended to search-<n>.log.
 
 Load mode (issue #31):
-  python -I dev/report/search_report.py <demo exe> <index dir> <queries.txt> <out dir> --load N
+  python -I dev/full-library-runs/search_report.py <demo exe> <index dir> <queries.txt> <out dir> --load N
       [--db <seforim.db>] [--rounds R] [--commit-every MS] [--update-lines K]
   N concurrent searchers (SeforimSearch.Demo load) each run every query R times (default 3)
   while one writer re-indexes K lines (default 100; delete + add of the same documents) and

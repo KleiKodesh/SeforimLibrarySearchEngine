@@ -1,14 +1,14 @@
 """Hit-count comparison ours vs Otzaria (search_engine 5babbce) (same queries, equivalent options).
 
-usage: python3 -I -X utf8 dev/bench/hitcount.py <native lib> <ours pos index> <results dir> [seforim.db]
+usage: python3 -I -X utf8 dev/full-library-runs/hitcount.py <native lib> <ours pos index> <results dir> [seforim.db]
 With seforim.db, each row also counts ours over the real books only (`books` = every book id of
 the DB): the schema-7 footnotes are indexed as virtual notes books (issue #13), which Otzaria does
 not index. A row whose difference is only those notes is classified "notes" automatically.
-Reads <results dir>/sb-<set>-otz/search-report.json (otz_report.py), runs ours through the
+Reads <results dir>/sb-<set>-otz/search-report.json (otzaria_search_timing.py), runs ours through the
 native library (C ABI, Otzaria-mode options: one word plain; several words ordered
 proximity with gaps = the distance (1000 when none) and cross_line; `w~k` fuzzy with
 ignore_quotes), writes <results dir>/hc/ours-<set>.json and <results dir>/otz-hitcount.json
-(read by dev/report/specs_report.py). Rows with a difference take the hand
+(read by dev/full-library-runs/specs_report.py). Rows with a difference take the hand
 classification from hitcount-classes.json when present, else "unclassified".
 ASCII output only.
 """
@@ -44,7 +44,7 @@ def reduce_paired(d, q):
     return out
 
 
-def translate(q, d):  # mirrors otz_report.translate
+def translate(q, d):  # mirrors otzaria_search_timing.translate
     w = q.split()
     if any(c in q for c in "*?%|") or q.startswith('"') or '" ' in q:
         return None

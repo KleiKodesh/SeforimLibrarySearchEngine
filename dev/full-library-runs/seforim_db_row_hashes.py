@@ -1,7 +1,7 @@
 """Per-row content hashes of some books of a seforim.db, to compare two copies of the DB
 (e.g. the CI release download against a local Otzaria install) without printing text.
 
-usage: python -I row_hashes.py <seforim.db> <book id>[,<book id>...]
+usage: python -I seforim_db_row_hashes.py <seforim.db> <book id>[,<book id>...]
 prints: book <id> rows <n> notes <n> sha <whole-book sha256[:16]>, then one line per row:
   <book> <lineIndex> <line id> <len> <sha256[:12]> <starts-with-BOM 0/1>
 Content as Otzaria reads it: TEXT rows as their UTF-8 bytes, BLOB rows zstd-decoded with

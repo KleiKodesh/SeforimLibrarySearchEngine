@@ -1,6 +1,6 @@
 """Otzaria (search_engine 5babbce) engine search timing over a parity query file, written in the
-search-report.json shape so dev/report/compare_report.py can chart it.
-usage: python -I otz_report.py <driver exe> <db> <index> <queries.txt> <out dir> [runs]
+search-report.json shape so dev/full-library-runs/compare_report.py can chart it.
+usage: python -I otzaria_search_timing.py <driver exe> <db> <index> <queries.txt> <out dir> [runs]
 Translation (FtsLib syntax -> Otzaria):
   one word, no operator           -> exact
   N words, no TAB distance        -> advanced, distance 1000 (any order in the line)

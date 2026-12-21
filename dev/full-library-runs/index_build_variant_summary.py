@@ -1,11 +1,11 @@
 """Build-experiment summary (buildexp workflow, TESTING ONLY): one row per variant from
 <log dir>/build-<variant>.log and <log dir>/search-<variant>/search-report.json.
 Times: ms below one second, minutes otherwise. Prints ASCII only (query text left out:
-q0 = common word, q1 = leading-* (FM), q2 = fuzzy; see buildexp-queries.txt).
-With the memory sampler (memsample.py, memexp workflow) it adds the build's peaks: anon / private
+q0 = common word, q1 = leading-* (FM), q2 = fuzzy; see index-build-variant-queries.txt).
+With the memory sampler (memory_sampler.py, memexp workflow) it adds the build's peaks: anon / private
 WS, file / shared WS and their sum (MB, the max over the sampler's windows) and the window of the
 total peak, with the deltas against the baseline (--base, default base).
-usage: python -I buildexp_summary.py <log dir> [--base VARIANT]
+usage: python -I index_build_variant_summary.py <log dir> [--base VARIANT]
 """
 import json
 import re

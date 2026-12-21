@@ -41,8 +41,8 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > dev/bench/bench.local.env
-          dev/bench/run-all.sh --steps db
+          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > dev/full-library-runs/full-library.local.env
+          dev/full-library-runs/run-all.sh --steps db
           rm -f /c/bench/data/seforim.db
 
   windows:
@@ -58,8 +58,8 @@ jobs:
       - name: tools + DB
         shell: bash
         run: |
-          printf 'TOOLS="engine demo otzaria"\n' >> dev/bench/bench.local.env
-          dev/bench/run-all.sh --steps detect,db,build-tools
+          printf 'TOOLS="engine demo otzaria"\n' >> dev/full-library-runs/full-library.local.env
+          dev/full-library-runs/run-all.sh --steps detect,db,build-tools
       - name: builds (timing + CPU sampler)
         shell: bash
         run: |
@@ -72,7 +72,7 @@ jobs:
           nproc; wmic cpu get Name,NumberOfCores,NumberOfLogicalProcessors 2>/dev/null | tr -d '\r' || true
           for b in ${{ inputs.windows_builds }}; do
             rm -rf C:/bench/indexes/*; rm -f C:/bench/sampler.stop
-            pwsh -NoProfile -File dev/bench/cpu_sampler.ps1 -Every 15 > C:/bench/logs/sampler-$b.log 2>&1 &
+            pwsh -NoProfile -File dev/full-library-runs/cpu_sampler.ps1 -Every 15 > C:/bench/logs/sampler-$b.log 2>&1 &
             sp=$!
             echo "== build $b $(date +%T)"; t0=$SECONDS
             case $b in
@@ -127,8 +127,8 @@ jobs:
           CARGO_PROFILE_RELEASE_STRIP: none
           CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
         run: |
-          printf 'OUT_DIR=/mnt/bench\nDB_TAG=%s\nTOOLS="engine demo otzaria"\n' "${{ inputs.db_tag }}" > dev/bench/bench.local.env
-          dev/bench/run-all.sh --steps detect,db,build-tools
+          printf 'OUT_DIR=/mnt/bench\nDB_TAG=%s\nTOOLS="engine demo otzaria"\n' "${{ inputs.db_tag }}" > dev/full-library-runs/full-library.local.env
+          dev/full-library-runs/run-all.sh --steps detect,db,build-tools
       - name: builds under perf
         run: |
           set -u +e +o pipefail

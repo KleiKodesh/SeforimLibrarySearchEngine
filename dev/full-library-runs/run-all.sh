@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # One-command benchmark: ours (positions / no positions / keep marks) vs FtsLib vs
 # Otzaria (otzaria_search_engine 5babbce) on the full seforim.db. macOS, Linux, Windows (Git Bash).
-# See dev/bench/README.md and dev/bench/AGENT-RUNBOOK.md.
+# See dev/full-library-runs/README.md and dev/full-library-runs/AGENT-RUNBOOK.md.
 #
-#   dev/bench/run-all.sh [--steps a,b,...] [--db PATH] [--out DIR] [--force] [--dry-run]
+#   dev/full-library-runs/run-all.sh [--steps a,b,...] [--db PATH] [--out DIR] [--force] [--dry-run]
 #
-# Steps (in this order; default = STEPS in bench.env):
+# Steps (in this order; default = STEPS in full-library.env):
 #   detect         inventory: OS/arch, tools, submodules, DB, binaries, indexes, results; prints the plan
 #   bootstrap      install missing prerequisites (brew on macOS, apt/dnf on Linux, winget on Windows)
-#   db             find seforim.db or download it (get_db.py)
+#   db             find seforim.db or download it (find_or_download_seforim_db.py)
 #   build-tools    native engine (cargo), C# demo, FtsLibDump, Otzaria driver
 #   build-indexes  ours pos, nopos, keep_marks; FtsLib; Otzaria (sequential; INDEXES picks)
 #   parity         FtsLib parity sets (FtsLibDump dump vs demo dump, compare.py)
@@ -17,7 +17,7 @@
 #                  positions index while a writer commits small updates (search_report.py --load)
 #   hitcount       Otzaria hit-count comparison (needs the Otzaria speed runs)
 #   verify-xl      full-DB check of cross-line + sameSection against an independent recount
-#                  (verify_xl_ss.py; not in the default STEPS)
+#                  (verify_cross_line_same_section.py; not in the default STEPS)
 #   report         FTS-SPECS-AND-COMPARISONS.md + README/CLAUDE.md Specs blocks
 # Resume-safe: a finished unit leaves $OUT_DIR/.done/<unit>; it is skipped next time
 # unless --force (an index is also rebuilt when its recorded format changed).
@@ -26,8 +26,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 cd "$ROOT"
 
-source "$HERE/bench.env"
-[ -f "$HERE/bench.local.env" ] && source "$HERE/bench.local.env"
+source "$HERE/full-library.env"
+[ -f "$HERE/full-library.local.env" ] && source "$HERE/full-library.local.env"
 
 FORCE=0; DRY=0; ARG_STEPS=""; ARG_DB=""; ARG_OUT=""
 while [ $# -gt 0 ]; do
@@ -69,7 +69,7 @@ IDX_MARKS="${IDX_MARKS:-$OUT_DIR/indexes/ours-marks}"
 IDX_FTSLIB="${IDX_FTSLIB:-$OUT_DIR/indexes/ftslib}"
 IDX_OTZARIA="${IDX_OTZARIA:-$OUT_DIR/indexes/otzaria}"
 KITVEI_DIR="${KITVEI_DIR:-$ROOT/../KleiKodeshProject/KitveiHakodesh}"
-# FtsLib baseline = KITVEI_REF (bench.env: the last KitveiHakodesh commit on SQLite FTS5).
+# FtsLib baseline = KITVEI_REF (full-library.env: the last KitveiHakodesh commit on SQLite FTS5).
 if [ -n "${KITVEI_REF:-}" ] && [ -d "$KITVEI_DIR" ]; then
   kfail() { echo "KITVEI_REF: $1 failed (KitveiHakodesh at $KITVEI_REF)" >&2; exit 1; }
   KHS_REPO="$(git -C "$KITVEI_DIR" rev-parse --show-toplevel 2>/dev/null)" || kfail "finding the KitveiHakodesh git repo"
@@ -134,7 +134,7 @@ detect() {
   echo "zstd: $(ver zstd --version) (only needed to unpack a downloaded DB on Python < 3.14 without the zstandard module)"
   echo "submodule tantivy: $([ -f engine/tantivy/Cargo.toml ] && echo ok || echo 'NOT INITIALISED (git submodule update --init --recursive)')"
   echo "KitveiHakodesh: $([ -d "$KITVEI_DIR/CSharpBackend" ] && echo "ok ($KITVEI_DIR)" || echo "MISSING ($KITVEI_DIR)")"
-  local db; db="$("$PY" -I "$(wp "$HERE/get_db.py")" "$(wp "$OUT_DIR/data")" --db "$DB_PATH" --find-only | tail -n1)"
+  local db; db="$("$PY" -I "$(wp "$HERE/find_or_download_seforim_db.py")" "$(wp "$OUT_DIR/data")" --db "$DB_PATH" --find-only | tail -n1)"
   echo "seforim.db: $db"
   for b in "$NATIVE" "$DEMO" "$FTS" "$OTZ"; do echo "binary: $([ -f "$b" ] && echo "built  " || echo "missing") $b"; done
   for i in pos:$IDX_POS:$FMT_OURS nopos:$IDX_NOPOS:$FMT_OURS marks:$IDX_MARKS:$FMT_OURS ftslib:$IDX_FTSLIB:$FMT_FTS otzaria:$IDX_OTZARIA:$FMT_OTZ; do
@@ -173,14 +173,14 @@ DB=""
 resolve_db() {
   [ -n "$DB" ] && return 0
   if [ $DRY = 1 ]; then DB="${DB_PATH:-<seforim.db: found or downloaded by step db>}"; return 0; fi
-  DB="$("$PY" -I "$(wp "$HERE/get_db.py")" "$(wp "$OUT_DIR/data")" --db "$DB_PATH" --find-only | tail -n1)"
+  DB="$("$PY" -I "$(wp "$HERE/find_or_download_seforim_db.py")" "$(wp "$OUT_DIR/data")" --db "$DB_PATH" --find-only | tail -n1)"
   [ -f "$DB" ] || { echo "seforim.db not found: run step db (or pass --db)"; exit 1; }
 }
 
 step_db() {
   if [ $DRY = 1 ]; then echo "  [plan] db: find seforim.db (--db, Otzaria/Zayit defaults, $OUT_DIR/data) or download it"; return; fi
   mkdir -p "$LOGS"
-  "$PY" -I "$(wp "$HERE/get_db.py")" "$(wp "$OUT_DIR/data")" --db "$DB_PATH" --tag "${DB_TAG:-}" 2>&1 | tee "$LOGS/db.log"
+  "$PY" -I "$(wp "$HERE/find_or_download_seforim_db.py")" "$(wp "$OUT_DIR/data")" --db "$DB_PATH" --tag "${DB_TAG:-}" 2>&1 | tee "$LOGS/db.log"
   [ ${PIPESTATUS[0]} = 0 ] || { echo "seforim.db: not available (see $LOGS/db.log)"; exit 1; }
 }
 
@@ -243,17 +243,17 @@ step_speed() {
   resolve_db
   for s in $SPEED_SETS; do
     local Q; Q="$(qfile "$s")"
-    inlist otz "$SPEED_ENGINES" && { done_ok "speed-$s-otz" || { run "speed-$s-otz" "sb-$s-otz" "$PY" -I "$(wp "$HERE/otz_report.py")" "$(wp "$OTZ")" "$DB" "$(wp "$IDX_OTZARIA")" "$Q" "$(wp "$OUT_DIR/sb-$s-otz")" "$RUNS" && [ $DRY = 0 ] && mark "speed-$s-otz"; }; }
-    inlist pos "$SPEED_ENGINES" && { done_ok "speed-$s-pos" || { run "speed-$s-pos" "sb-$s-pos" "$PY" -I -X utf8 dev/report/search_report.py "$(wp "$DEMO")" "$(wp "$IDX_POS")" "$Q" "$(wp "$OUT_DIR/sb-$s-pos")" --db "$DB" --runs "$RUNS" && [ $DRY = 0 ] && mark "speed-$s-pos"; }; }
-    inlist nopos "$SPEED_ENGINES" && { done_ok "speed-$s-nopos" || { run "speed-$s-nopos" "sb-$s-nopos" "$PY" -I -X utf8 dev/report/search_report.py "$(wp "$DEMO")" "$(wp "$IDX_NOPOS")" "$Q" "$(wp "$OUT_DIR/sb-$s-nopos")" --db "$DB" --runs "$RUNS" && [ $DRY = 0 ] && mark "speed-$s-nopos"; }; }
-    inlist fts "$SPEED_ENGINES" && { done_ok "speed-$s-fts" || { run "speed-$s-fts" "sb-$s-fts" "$PY" -I -X utf8 dev/report/search_report.py "$(wp "$FTS")" "$(wp "$IDX_FTSLIB")" "$Q" "$(wp "$OUT_DIR/sb-$s-fts")" --ftslib "$DB" --runs "$RUNS" && [ $DRY = 0 ] && mark "speed-$s-fts"; }; }
+    inlist otz "$SPEED_ENGINES" && { done_ok "speed-$s-otz" || { run "speed-$s-otz" "sb-$s-otz" "$PY" -I "$(wp "$HERE/otzaria_search_timing.py")" "$(wp "$OTZ")" "$DB" "$(wp "$IDX_OTZARIA")" "$Q" "$(wp "$OUT_DIR/sb-$s-otz")" "$RUNS" && [ $DRY = 0 ] && mark "speed-$s-otz"; }; }
+    inlist pos "$SPEED_ENGINES" && { done_ok "speed-$s-pos" || { run "speed-$s-pos" "sb-$s-pos" "$PY" -I -X utf8 dev/full-library-runs/search_report.py "$(wp "$DEMO")" "$(wp "$IDX_POS")" "$Q" "$(wp "$OUT_DIR/sb-$s-pos")" --db "$DB" --runs "$RUNS" && [ $DRY = 0 ] && mark "speed-$s-pos"; }; }
+    inlist nopos "$SPEED_ENGINES" && { done_ok "speed-$s-nopos" || { run "speed-$s-nopos" "sb-$s-nopos" "$PY" -I -X utf8 dev/full-library-runs/search_report.py "$(wp "$DEMO")" "$(wp "$IDX_NOPOS")" "$Q" "$(wp "$OUT_DIR/sb-$s-nopos")" --db "$DB" --runs "$RUNS" && [ $DRY = 0 ] && mark "speed-$s-nopos"; }; }
+    inlist fts "$SPEED_ENGINES" && { done_ok "speed-$s-fts" || { run "speed-$s-fts" "sb-$s-fts" "$PY" -I -X utf8 dev/full-library-runs/search_report.py "$(wp "$FTS")" "$(wp "$IDX_FTSLIB")" "$Q" "$(wp "$OUT_DIR/sb-$s-fts")" --ftslib "$DB" --runs "$RUNS" && [ $DRY = 0 ] && mark "speed-$s-fts"; }; }
   done
 }
 
 step_load() {
   resolve_db
   local Q; Q="$(qfile "$LOAD_SET")"
-  done_ok load || { run load sb-load-pos "$PY" -I -X utf8 dev/report/search_report.py "$(wp "$DEMO")" "$(wp "$IDX_POS")" "$Q" "$(wp "$OUT_DIR/sb-load-pos")" --db "$DB" --load "$LOAD_SEARCHERS" --rounds "$LOAD_ROUNDS" --commit-every "$LOAD_COMMIT_MS" --update-lines "$LOAD_UPDATE_LINES" && [ $DRY = 0 ] && mark load; }
+  done_ok load || { run load sb-load-pos "$PY" -I -X utf8 dev/full-library-runs/search_report.py "$(wp "$DEMO")" "$(wp "$IDX_POS")" "$Q" "$(wp "$OUT_DIR/sb-load-pos")" --db "$DB" --load "$LOAD_SEARCHERS" --rounds "$LOAD_ROUNDS" --commit-every "$LOAD_COMMIT_MS" --update-lines "$LOAD_UPDATE_LINES" && [ $DRY = 0 ] && mark load; }
 }
 
 step_hitcount() {
@@ -265,7 +265,7 @@ step_hitcount() {
 step_verify_xl() {
   resolve_db
   done_ok verify-xl && { echo "verify-xl: done (skipped)"; return; }
-  run verify-xl verify-xl "$PY" -I -X utf8 "$(wp "$HERE/verify_xl_ss.py")" "$(wp "$NATIVE")" "$(wp "$IDX_POS")" "$(wp "$DB")" "$(wp "$OUT_DIR/verify-xl.json")" && [ $DRY = 0 ] && mark verify-xl
+  run verify-xl verify-xl "$PY" -I -X utf8 "$(wp "$HERE/verify_cross_line_same_section.py")" "$(wp "$NATIVE")" "$(wp "$IDX_POS")" "$(wp "$DB")" "$(wp "$OUT_DIR/verify-xl.json")" && [ $DRY = 0 ] && mark verify-xl
 }
 
 publish_results() {
@@ -299,7 +299,7 @@ publish_results() {
 step_report() {
   [ $DRY = 0 ] && detect > "$OUT_DIR/machine.txt" 2>&1
   [ $DRY = 0 ] && publish_results
-  run report report "$PY" -I -X utf8 dev/report/specs_report.py "$(wp "$RESULTS_DIR")"
+  run report report "$PY" -I -X utf8 dev/full-library-runs/specs_report.py "$(wp "$RESULTS_DIR")"
 }
 
 # ---------------- main ----------------

@@ -2,7 +2,7 @@
 query, and parity, for several engines on the same seforim.db.
 
 Usage:
-  python -I dev/report/compare_report.py <out dir> \\
+  python -I dev/full-library-runs/compare_report.py <out dir> \\
       --engine "<name>" <search-report.json> <build log> [--engine ...] \\
       [--parity "<name>" <compare.py output>] ...
 

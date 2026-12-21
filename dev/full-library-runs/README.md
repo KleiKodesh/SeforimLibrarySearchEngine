@@ -7,9 +7,9 @@ parity, search speed, Otzaria hit counts, and the generated report
 ```
 git clone --recursive https://github.com/Otzaria/SeforimSearchEngine.git
 cd SeforimSearchEngine
-dev/bench/run-all.sh --steps detect           # inventory + plan, changes nothing
-dev/bench/run-all.sh --steps bootstrap        # install missing prerequisites
-dev/bench/run-all.sh                          # everything (resume-safe)
+dev/full-library-runs/run-all.sh --steps detect           # inventory + plan, changes nothing
+dev/full-library-runs/run-all.sh --steps bootstrap        # install missing prerequisites
+dev/full-library-runs/run-all.sh                          # everything (resume-safe)
 ```
 
 Windows: run it in Git Bash, or `powershell -ExecutionPolicy Bypass -File tools\bench\run-all.ps1 <same args>`.
@@ -40,9 +40,9 @@ Feature specs and the latest numbers: [FTS-SPECS-AND-COMPARISONS.md](../../FTS-S
 | `speed` | every query of every speed set through each engine as a separate process: one warm-up, then RUNS (3) timed runs, median; every hit is read; strictly sequential | speed |
 | `load` | load mode (issue #31): LOAD_SEARCHERS (4) concurrent searches, each running the LOAD_SET query set LOAD_ROUNDS (3) times, on a COPY of the positions index while one writer re-indexes LOAD_UPDATE_LINES (100) lines and commits every LOAD_COMMIT_MS (1000) ms; first-batch and total p50 / p95 / max per query, hit counts stable, commit latency (`search_report.py --load`) | sb-load-pos |
 | `hitcount` | ours vs Otzaria hit counts with equivalent options (`hitcount.py`); differences carry the hand classification in `hitcount-classes.json` (our bug / Otzaria bug / deliberate deviation / not equivalent query / mixed), else `unclassified` | Otzaria parity of results |
-| `report` | publishes this run's small result files from `OUT_DIR` into `RESULTS_DIR` (committed `bench-results/`), then `dev/report/specs_report.py` regenerates the specs md + README/CLAUDE.md blocks from there; `machine.txt` holds the machine inventory | one report |
+| `report` | publishes this run's small result files from `OUT_DIR` into `RESULTS_DIR` (committed `bench-results/`), then `dev/full-library-runs/specs_report.py` regenerates the specs md + README/CLAUDE.md blocks from there; `machine.txt` holds the machine inventory | one report |
 
-**Timing definitions** (see `dev/report/search_report.py`): total = the whole search call
+**Timing definitions** (see `dev/full-library-runs/search_report.py`): total = the whole search call
 from the host's side, every hit read; first batch = from the search call to the first page
 (256 hits with text + snippet) in the caller's hands, index already open; stages (ours):
 weight, walks+collect, host (text fetch + locate + widening). Units: ms below one second,
@@ -53,12 +53,12 @@ minutes otherwise.
 `queries-words.txt` (14: word-model edge cases), `queries-rules.txt` (21: tokenizer rules),
 `queries-ketiv.txt` (12, run with `--ketiv`). A TAB after a query gives the word distance.
 
-**Otzaria mapping** (`otz_report.py`): one word = exact; several words = advanced with the TAB
+**Otzaria mapping** (`otzaria_search_timing.py`): one word = exact; several words = advanced with the TAB
 distance, or 1000 (anywhere in the line); `w~k` = fuzzy k; wildcards, `%`, `|` and quoted
 phrases have no Otzaria equivalent and are `n/a`.
 
-**Speed per search type** (`typespeed.py`, workflow [typespeed](../../.github/workflows/search-speed-vs-otzaria.yml)):
-ours (C ABI, positions + keep-marks index) vs Otzaria on `typespeed-queries.json`: every search type
+**Speed per search type** (`search_speed_by_type.py`, workflow [typespeed](../../.github/workflows/search-speed-vs-otzaria.yml)):
+ours (C ABI, positions + keep-marks index) vs Otzaria on `search-speed-by-type-queries.json`: every search type
 (single word, AND, phrase, distance in order / any order, prefix / suffix / infix by option and
 FtsLib syntax, fuzzy 1 and 2, nikud ignored / required, grammar, ktiv, negative, cross-line,
 same section, book filter), common / medium / rare queries, each with ours' request and the
@@ -93,9 +93,9 @@ xcode-select --install                      # clang + SDK for Rust's C deps (zst
 # Homebrew from https://brew.sh, then:
 git clone --recursive --shallow-submodules https://github.com/Otzaria/SeforimSearchEngine.git
 cd SeforimSearchEngine
-dev/bench/run-all.sh --steps bootstrap    # git, python, zstd, rustup, .NET 10 SDK
-dev/bench/run-all.sh --steps detect       # inventory: OS, CPU, cores, RAM, disk, tools
-dev/bench/run-all.sh                      # everything (or step by step, see section 2)
+dev/full-library-runs/run-all.sh --steps bootstrap    # git, python, zstd, rustup, .NET 10 SDK
+dev/full-library-runs/run-all.sh --steps detect       # inventory: OS, CPU, cores, RAM, disk, tools
+dev/full-library-runs/run-all.sh                      # everything (or step by step, see section 2)
 ```
 
 What differs from Windows: the native engine is `libseforim_search_native.dylib` (copied
@@ -108,7 +108,7 @@ throttles on battery).
 
 ## 4. Running
 
-Configuration: `dev/bench/bench.env` (copy to `bench.local.env` for local overrides):
+Configuration: `dev/full-library-runs/full-library.env` (copy to `full-library.local.env` for local overrides):
 `DB_PATH`, `OUT_DIR` (default `~/seforim-bench`), `RESULTS_DIR` (default `bench-results/`), `KITVEI_DIR`, `KITVEI_REF`, index dirs, `STEPS`, `RUNS`,
 sets. Flags: `--steps a,b`, `--db PATH`, `--out DIR`, `--force`, `--dry-run`.
 

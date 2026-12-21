@@ -1,5 +1,5 @@
 # Per-row content hashes of some books of a release seforim.db (manual): compares the CI copy
-# with a local one (dev/bench/row_hashes.py prints hashes only, no text).
+# with a local one (dev/full-library-runs/seforim_db_row_hashes.py prints hashes only, no text).
 name: seforim-db-ci-copy-matches-local
 
 on:
@@ -33,8 +33,8 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > dev/bench/bench.local.env
-          dev/bench/run-all.sh --steps db
+          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > dev/full-library-runs/full-library.local.env
+          dev/full-library-runs/run-all.sh --steps db
       - name: unpack
         shell: bash
         run: |
@@ -44,7 +44,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          python -I dev/bench/row_hashes.py C:/bench/data/seforim.db "${{ inputs.books }}" | tee hashes.txt | grep '^book'
+          python -I dev/full-library-runs/seforim_db_row_hashes.py C:/bench/data/seforim.db "${{ inputs.books }}" | tee hashes.txt | grep '^book'
           python -I -c "import sqlite3;c=sqlite3.connect('file:C:/bench/data/seforim.db?mode=ro',uri=True);print(c.execute('select * from schema_meta').fetchall())"
           echo "--- rows"
           sed 's/^/ROW /' hashes.txt | grep -v '^ROW book'

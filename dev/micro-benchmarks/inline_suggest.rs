@@ -1,4 +1,4 @@
-//! Autocomplete on a real index, driven by dev/bench/completion_bench.py
+//! Autocomplete on a real index, driven by dev/full-library-runs/inline_suggest_quality.py
 //! (which holds the library and feeds the texts).
 //!
 //! ```text

@@ -2,7 +2,7 @@
 # disjoint build since 2026-11-30) against other variants on the full-DB positions build. Windows:
 # one job per variant, all in parallel; each job builds the baseline too on its own runner and
 # reports the variant as a delta against it. Linux: the variants in one job, in order.
-# Variants (dev/bench/buildexp_variant.sh): base | lpcN (commit every N lines) | parts joined
+# Variants (dev/full-library-runs/index_build_variant.sh): base | lpcN (commit every N lines) | parts joined
 # with +. Per variant: the build report (stages, segments before the final merge,
 # peak working set, index size), a short search timing on the resulting index (common word,
 # leading-* via FM, fuzzy via FM; median of 3) and the hits of the buildexp + diff10 queries,
@@ -43,8 +43,8 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > dev/bench/bench.local.env
-          dev/bench/run-all.sh --steps db
+          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > dev/full-library-runs/full-library.local.env
+          dev/full-library-runs/run-all.sh --steps db
           rm -f /c/bench/data/seforim.db
 
   plan:
@@ -74,8 +74,8 @@ jobs:
       - name: tools + DB
         shell: bash
         run: |
-          printf 'TOOLS="engine demo"\n' >> dev/bench/bench.local.env
-          dev/bench/run-all.sh --steps detect,db,build-tools
+          printf 'TOOLS="engine demo"\n' >> dev/full-library-runs/full-library.local.env
+          dev/full-library-runs/run-all.sh --steps detect,db,build-tools
       - name: variants
         shell: bash
         run: |
@@ -86,12 +86,12 @@ jobs:
           mkdir -p C:/bench/logs
           nproc
           for v in base ${{ matrix.variant }}; do
-            bash dev/bench/buildexp_variant.sh "$v" "$DEMO" "$DB" C:/bench/indexes/x C:/bench/logs
+            bash dev/full-library-runs/index_build_variant.sh "$v" "$DEMO" "$DB" C:/bench/indexes/x C:/bench/logs
           done
       - name: summary
         if: always()
         shell: bash
-        run: python -I dev/bench/buildexp_summary.py C:/bench/logs
+        run: python -I dev/full-library-runs/index_build_variant_summary.py C:/bench/logs
 
   linux:
     if: inputs.linux_variants != ''
@@ -114,8 +114,8 @@ jobs:
           df -h / /mnt; nproc; free -g; grep -m1 'model name' /proc/cpuinfo
       - name: tools + DB
         run: |
-          printf 'OUT_DIR=/mnt/bench\nDB_TAG=%s\nTOOLS="engine demo"\n' "${{ inputs.db_tag }}" > dev/bench/bench.local.env
-          dev/bench/run-all.sh --steps detect,db,build-tools
+          printf 'OUT_DIR=/mnt/bench\nDB_TAG=%s\nTOOLS="engine demo"\n' "${{ inputs.db_tag }}" > dev/full-library-runs/full-library.local.env
+          dev/full-library-runs/run-all.sh --steps detect,db,build-tools
       - name: variants
         run: |
           set -u +e +o pipefail
@@ -123,8 +123,8 @@ jobs:
           DEMO=kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo
           mkdir -p /mnt/bench/logs
           for v in ${{ inputs.linux_variants }}; do
-            bash dev/bench/buildexp_variant.sh "$v" "$DEMO" /mnt/bench/data/seforim.db /mnt/bench/indexes/x /mnt/bench/logs
+            bash dev/full-library-runs/index_build_variant.sh "$v" "$DEMO" /mnt/bench/data/seforim.db /mnt/bench/indexes/x /mnt/bench/logs
           done
       - name: summary
         if: always()
-        run: python -I dev/bench/buildexp_summary.py /mnt/bench/logs
+        run: python -I dev/full-library-runs/index_build_variant_summary.py /mnt/bench/logs

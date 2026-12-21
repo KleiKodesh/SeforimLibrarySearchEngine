@@ -1,6 +1,6 @@
 """Find seforim.db on this machine, or download it from Otzaria's official release.
 
-usage: python3 -I dev/bench/get_db.py <data dir> [--db PATH] [--find-only] [--tag RELEASE_TAG]
+usage: python3 -I dev/full-library-runs/find_or_download_seforim_db.py <data dir> [--db PATH] [--find-only] [--tag RELEASE_TAG]
 --tag pins the release (e.g. v37-20261105163520; CI does); default = the latest.
 Prints the resolved path on the LAST stdout line. Exit 0 = found/downloaded, 1 = not found.
 

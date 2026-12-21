@@ -15,7 +15,7 @@ At the end it prints, per window, the duration, the peak of each kind and the to
 peak, plus the smaps groups at that peak (Linux). Every 1 s one MEM timeline line is printed.
 All sampler lines start with "MEM" and are ASCII. Exit code = the child's.
 
-usage: memsample.py [--mark REGEX] [--interval-ms 200] -- cmd args...
+usage: memory_sampler.py [--mark REGEX] [--interval-ms 200] -- cmd args...
 """
 import ctypes
 import os

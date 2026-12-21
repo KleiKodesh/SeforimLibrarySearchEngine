@@ -7,7 +7,7 @@ the same `seforim.db`.
 ## Build
 
 ```
-cargo build --release   # or: dev/bench/run-all.sh --steps build-tools
+cargo build --release   # or: dev/full-library-runs/run-all.sh --steps build-tools
 ```
 
 `Cargo.lock` is a copy of the Otzaria crate's lock, so dependency versions match the app.

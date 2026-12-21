@@ -15,20 +15,20 @@ Background: [DETAILS.md](../../DETAILS.md) (what is tested and why). Repo rules:
 ## Steps
 
 1. `git submodule update --init --recursive` (if `detect` says a submodule is missing).
-2. `dev/bench/run-all.sh --steps detect` -> read the inventory and plan. Missing tools: `--steps bootstrap` (or install by hand, see README section 3).
-3. `dev/bench/run-all.sh --steps db` (finds or downloads seforim.db; ~1.9 GB download, resumable).
-4. `dev/bench/run-all.sh --steps build-tools` (15-25 min first time). Must end with `all requested steps done`.
-5. `dev/bench/run-all.sh --steps build-indexes` (~1 h total; run in the background, watch `OUT_DIR/logs/build-*.log`).
+2. `dev/full-library-runs/run-all.sh --steps detect` -> read the inventory and plan. Missing tools: `--steps bootstrap` (or install by hand, see README section 3).
+3. `dev/full-library-runs/run-all.sh --steps db` (finds or downloads seforim.db; ~1.9 GB download, resumable).
+4. `dev/full-library-runs/run-all.sh --steps build-tools` (15-25 min first time). Must end with `all requested steps done`.
+5. `dev/full-library-runs/run-all.sh --steps build-indexes` (~1 h total; run in the background, watch `OUT_DIR/logs/build-*.log`).
 6. `--steps parity` (~30 min). Every compare log must say identical; a difference is analysed (our gap or FtsLib bug) before anything is fixed, and reported.
 7. `--steps speed` (1-3 h). Nothing else on the machine.
    Then `--steps load` (a few minutes; copies the positions index first, ~1.7 GB free disk): every query must say hits stable, 0 errors.
 8. `--steps hitcount` (~10 min). New non-zero diffs come out `unclassified`: analyse (diff lines, read samples) and add the class + reason to `hitcount-classes.json`.
 9. `--steps report`. It first publishes the run's small result files into `bench-results/` (`RESULTS_DIR`); the generator then writes the machine (`OUT_DIR/machine.txt`: OS, CPU, cores, RAM, disk), the FtsLib / Otzaria build rows (from `logs/build-ftslib.log`, `logs/build-otzaria.log`; reference numbers only when a log is missing) and the parity table (from the compare logs) into FTS-SPECS-AND-COMPARISONS.md; check them.
-10. Results now on the current index format: set `MEASURED_FTSLIB` and drop the rerun items from `STALE` in `dev/report/specs_report.py`, rerun `--steps report`. Commit `bench-results/`, FTS-SPECS-AND-COMPARISONS.md, DETAILS.md, CLAUDE.md (+ hitcount-classes.json if changed) and push.
+10. Results now on the current index format: set `MEASURED_FTSLIB` and drop the rerun items from `STALE` in `dev/full-library-runs/specs_report.py`, rerun `--steps report`. Commit `bench-results/`, FTS-SPECS-AND-COMPARISONS.md, DETAILS.md, CLAUDE.md (+ hitcount-classes.json if changed) and push.
 
 ## GitHub Actions (correctness only)
 
-`gh workflow run full-library-correctness.yml [-f db_tag=<SeforimLibrary tag>] [-f parity_sets="..."]` runs steps db, build-tools, build-indexes, parity (`PARITY_STRICT=1`), Otzaria counts (`SPEED_ENGINES=otz RUNS=1`), hitcount and verify-xl on windows runners (jobs `db`, `parity`, `otzaria`, `report`), configured through `bench.local.env` (`TOOLS`, `INDEXES`, `SPEED_ENGINES`, `PARITY_STRICT`, `DB_TAG`). No speed numbers: runner times are not representative. Fetch the result with `gh run download <run id> -n fullrun-report` (logs with exit codes, `parity/*-diffs.json`, `otz-hitcount.json`, `verify-xl.json`, `specs/`, `summary.json`, `summary.md`). Its results are not published into `bench-results/` automatically.
+`gh workflow run full-library-correctness.yml [-f db_tag=<SeforimLibrary tag>] [-f parity_sets="..."]` runs steps db, build-tools, build-indexes, parity (`PARITY_STRICT=1`), Otzaria counts (`SPEED_ENGINES=otz RUNS=1`), hitcount and verify-xl on windows runners (jobs `db`, `parity`, `otzaria`, `report`), configured through `full-library.local.env` (`TOOLS`, `INDEXES`, `SPEED_ENGINES`, `PARITY_STRICT`, `DB_TAG`). No speed numbers: runner times are not representative. Fetch the result with `gh run download <run id> -n fullrun-report` (logs with exit codes, `parity/*-diffs.json`, `otz-hitcount.json`, `verify-xl.json`, `specs/`, `summary.json`, `summary.md`). Its results are not published into `bench-results/` automatically.
 
 Recovery: rerun the same command; finished units are skipped (`OUT_DIR/.done/`). `--force` redoes all requested units; delete one marker to redo one unit. An index is rebuilt automatically when its format string changed.
 
@@ -41,6 +41,6 @@ Recovery: rerun the same command; finished units are skipped (`OUT_DIR/.done/`).
 ## TODO for the next agent (not finished in the first version)
 
 - Not yet run on a real Mac/Linux (cross-checked from Windows only: `dotnet build -r osx-arm64 / osx-x64 / linux-x64` of the demo and the portable FtsLibDump compile; the portable FtsLibDump gives the same dump as the Windows one; `cargo check --target aarch64-apple-darwin` needs Apple's clang for `zstd-sys`, so the Rust side was not compiled for macOS; no `cfg(windows)` code exists in our crates or the driver, and the rust-lld setting is scoped to the Windows target): bootstrap (brew/apt), cargo builds, `.dylib/.so` loading by the demo, Otzaria driver build, DB download + zstd unpack (tested only the find path). First Mac run: report anything that breaks here.
-- `get_db.py` download path not run end to end (needs 1.9 GB); the split-manifest branch untested.
+- `find_or_download_seforim_db.py` download path not run end to end (needs 1.9 GB); the split-manifest branch untested.
 - hitcount: the old classification was made on tantivy9/fts8; rows may change.
 - Not yet verified: a full run through run-all (only `detect`, `build-tools` and `--dry-run` were run).

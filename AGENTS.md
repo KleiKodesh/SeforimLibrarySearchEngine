@@ -42,7 +42,7 @@ often.
 - **Fix every in-scope gap** you or your review find before committing; report only real
   decisions.
 - **Keep README.md / DETAILS.md current** in the same commit as any feature change.
-- **Specs are generated:** run `python -I -X utf8 dev/report/specs_report.py`; never
+- **Specs are generated:** run `python -I -X utf8 dev/full-library-runs/specs_report.py`; never
   hand-edit between the `SPECS:BEGIN` / `SPECS:END` markers.
 - **Hebrew text can trigger a network filter (HTTP 418):** keep Hebrew out of prompts and
   output; refer to it by unicode escapes or file:line.

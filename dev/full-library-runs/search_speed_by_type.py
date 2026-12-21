@@ -3,11 +3,11 @@
 one machine, one run (comparable with each other). ASCII output only (queries by id).
 
 usage:
-  python -I -X utf8 dev/bench/typespeed.py <native lib> <ours index> <otzaria driver> <otzaria index>
+  python -I -X utf8 dev/full-library-runs/search_speed_by_type.py <native lib> <ours index> <otzaria driver> <otzaria index>
          <seforim.db> <queries.json> <out dir> [warm runs, default 5]
-  (internal) typespeed.py ours-one <native lib> <index> <seforim.db> <request.json> <runs>
+  (internal) search_speed_by_type.py ours-one <native lib> <index> <seforim.db> <request.json> <runs>
 
-Queries: dev/bench/typespeed-queries.json, one entry per search type with common / medium /
+Queries: dev/full-library-runs/search-speed-by-type-queries.json, one entry per search type with common / medium /
 rare queries; each query has ours' request (SearchOptions JSON) and the Otzaria driver arguments.
 "books": "top:N" in either side is replaced by the N books with the most lines.
 

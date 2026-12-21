@@ -1,10 +1,10 @@
 """Line-level diff of the Otzaria hit-count rows: ours vs the Otzaria driver, per query. ASCII only.
 
-usage: python -I -X utf8 dev/bench/hitcount_diff.py <native lib> <ours pos index> <otzaria driver>
+usage: python -I -X utf8 dev/full-library-runs/hitcount_diff.py <native lib> <ours pos index> <otzaria driver>
        <otzaria index> <seforim.db> <otz-hitcount.json> <out json> [sample per side, default 8] [rows: set:n,...]
 
 For every non-equal row of otz-hitcount.json (or the listed rows): runs Otzaria with the row's mode
-(as otz_report.py) for every hit, maps its (book, segment) to line ids, runs ours as hitcount.py, maps
+(as otzaria_search_timing.py) for every hit, maps its (book, segment) to line ids, runs ours as hitcount.py, maps
 our footnote hits (virtual notes lines, id >= 2^52) to their parent line (Otzaria rehydrates a
 line's notes into the line), and prints:
   ours raw / ours distinct parent lines / Otzaria / both / ours-only / otz-only, and how many of our
@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 import hitcount as H  # noqa: E402
-import otz_report as O  # noqa: E402
+import otzaria_search_timing as O  # noqa: E402
 
 R = 1 << 52
 

@@ -1,6 +1,6 @@
 # Full-DB correctness run on GitHub Actions (manual): index builds (both flavours + FtsLib +
 # Otzaria), the FtsLib parity sets, the Otzaria hit-count comparison and the cross-line +
-# sameSection verification, all through dev/bench/run-all.sh. Search speed runs in the parity
+# sameSection verification, all through dev/full-library-runs/run-all.sh. Search speed runs in the parity
 # job for all four engines (ours both flavours, FtsLib, Otzaria) on that one runner, so they compare
 # with each other (user's rule); absolute times are a shared runner's, not a user machine's.
 # Result: one artifact `fullrun-report` (logs, parity diffs, hit counts, verification,
@@ -38,8 +38,8 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > dev/bench/bench.local.env
-          dev/bench/run-all.sh --steps db
+          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > dev/full-library-runs/full-library.local.env
+          dev/full-library-runs/run-all.sh --steps db
           rm -f /c/bench/data/seforim.db
 
   parity:
@@ -53,7 +53,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: KleiKodesh/KleiKodeshProject
-          # FtsLib baseline: the last commit on SQLite FTS5 (= dev/bench/bench.env KITVEI_REF)
+          # FtsLib baseline: the last commit on SQLite FTS5 (= dev/full-library-runs/full-library.env KITVEI_REF)
           ref: 952146ddc143c0f949eb192e40eae7ba53985e98
           path: kkp
           sparse-checkout: KitveiHakodesh
@@ -65,7 +65,7 @@ jobs:
       - name: run (db, tools, indexes pos/nopos/ftslib/otzaria, parity, speed of all four engines on this one machine)
         shell: bash
         run: |
-          cat >> dev/bench/bench.local.env <<EOF
+          cat >> dev/full-library-runs/full-library.local.env <<EOF
           KITVEI_DIR=$(cygpath -u "$GITHUB_WORKSPACE")/kkp/KitveiHakodesh
           TOOLS="engine demo ftslibdump otzaria"
           INDEXES="pos nopos ftslib otzaria"
@@ -74,7 +74,7 @@ jobs:
           PARITY_SETS="${{ inputs.parity_sets }}"
           PARITY_STRICT=1
           EOF
-          dev/bench/run-all.sh --steps detect,db,build-tools,build-indexes,parity,speed
+          dev/full-library-runs/run-all.sh --steps detect,db,build-tools,build-indexes,parity,speed
       - name: explain the positions-flavour parity differences (line by line, into the log)
         if: always()
         shell: bash
@@ -97,20 +97,20 @@ jobs:
       - name: run (db, tools, indexes pos/otzaria, Otzaria counts, hit counts, cross-line + sameSection)
         shell: bash
         run: |
-          cat >> dev/bench/bench.local.env <<EOF
+          cat >> dev/full-library-runs/full-library.local.env <<EOF
           TOOLS="engine demo otzaria"
           INDEXES="pos otzaria"
           SPEED_ENGINES="otz"
           RUNS=1
           EOF
-          dev/bench/run-all.sh --steps detect,db,build-tools,build-indexes,speed,hitcount,verify-xl
+          dev/full-library-runs/run-all.sh --steps detect,db,build-tools,build-indexes,speed,hitcount,verify-xl
       - name: hit-count line-level diff vs Otzaria (sampled differing line ids + features, into the log)
         if: always()
         shell: bash
         run: |
           [ -f C:/bench/otz-hitcount.json ] || exit 0
           mkdir -p C:/bench/logs
-          python -I -X utf8 dev/bench/hitcount_diff.py target/release/seforim_search_native.dll C:/bench/indexes/ours-pos dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe C:/bench/indexes/otzaria C:/bench/data/seforim.db C:/bench/otz-hitcount.json C:/bench/hc-diff.json 8 2>&1 | tee C:/bench/logs/hitcount-diff.log
+          python -I -X utf8 dev/full-library-runs/hitcount_diff.py target/release/seforim_search_native.dll C:/bench/indexes/ours-pos dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe C:/bench/indexes/otzaria C:/bench/data/seforim.db C:/bench/otz-hitcount.json C:/bench/hc-diff.json 8 2>&1 | tee C:/bench/logs/hitcount-diff.log
       - if: always()
         uses: ./.github/actions/full-library-upload-results
         with: { name: part-otzaria }
@@ -129,10 +129,10 @@ jobs:
           set -o pipefail; rc=0
           mkdir -p out/logs results
           for p in parts/*/; do cp -r "$p"/. out/; done
-          printf 'OUT_DIR=%s\nRESULTS_DIR=%s\n' "$PWD/out" "$PWD/results" > dev/bench/bench.local.env
-          dev/bench/run-all.sh --steps report 2>&1 | tee out/logs/report-step.log || true
+          printf 'OUT_DIR=%s\nRESULTS_DIR=%s\n' "$PWD/out" "$PWD/results" > dev/full-library-runs/full-library.local.env
+          dev/full-library-runs/run-all.sh --steps report 2>&1 | tee out/logs/report-step.log || true
           mkdir -p out/specs && cp FTS-SPECS-AND-COMPARISONS.md DETAILS.md out/specs/ && cp -r results out/specs/bench-results
-          python3 -I -X utf8 dev/bench/ci_summary.py out out/summary.json out/summary.md || rc=1
+          python3 -I -X utf8 dev/full-library-runs/run_summary.py out out/summary.json out/summary.md || rc=1
           printf '\nJobs: parity %s, otzaria %s\n' "${{ needs.parity.result }}" "${{ needs.otzaria.result }}" >> out/summary.md
           cat out/summary.md >> "$GITHUB_STEP_SUMMARY"
           [ "${{ needs.parity.result }}" = success ] && [ "${{ needs.otzaria.result }}" = success ] || rc=1

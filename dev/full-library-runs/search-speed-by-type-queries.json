@@ -1,5 +1,5 @@
 {
- "_note": "Search-speed queries per type (dev/bench/typespeed.py). Generated; words: common / medium / rare.",
+ "_note": "Search-speed queries per type (dev/full-library-runs/search_speed_by_type.py). Generated; words: common / medium / rare.",
  "types": [
   {
    "id": "single",

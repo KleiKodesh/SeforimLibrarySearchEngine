@@ -1,9 +1,9 @@
 """Summarise a full-DB run (CI workflow full-library-correctness.yml, or any run-all OUT_DIR).
 
-usage: python -I -X utf8 dev/bench/ci_summary.py <out dir> [<summary.json> <summary.md>]
+usage: python -I -X utf8 dev/full-library-runs/run_summary.py <out dir> [<summary.json> <summary.md>]
 Reads <out dir>/logs/*.log (last line `EXIT <code> (<min> min)`), parity/*-diffs.json
 (compare.py --diff-out), otz-hitcount.json (hitcount.py) and verify-xl.json
-(verify_xl_ss.py); writes a machine-readable summary.json and a markdown report (the
+(verify_cross_line_same_section.py); writes a machine-readable summary.json and a markdown report (the
 workflow appends it to $GITHUB_STEP_SUMMARY). Exit 1 when any unit failed.
 Times from a shared GitHub runner are NOT representative: speed is measured locally only.
 """
@@ -11,7 +11,7 @@ import json, re, sys
 from pathlib import Path
 
 NOTE = ("Times below come from a shared GitHub runner and are NOT representative; "
-        "speed benchmarks run locally only (dev/bench/AGENT-RUNBOOK.md).")
+        "speed benchmarks run locally only (dev/full-library-runs/AGENT-RUNBOOK.md).")
 
 
 def units(out):

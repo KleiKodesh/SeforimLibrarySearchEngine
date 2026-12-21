@@ -1,5 +1,5 @@
 name: full-library-setup
-description: Toolchains, cargo cache, the cached seforim.db archive and bench.local.env for full-library-correctness.yml
+description: Toolchains, cargo cache, the cached seforim.db archive and full-library.local.env for full-library-correctness.yml
 inputs:
   db_tag: { required: true, description: Otzaria/SeforimLibrary release tag }
 runs:
@@ -22,4 +22,4 @@ runs:
         key: seforim-db-${{ inputs.db_tag }}
         fail-on-cache-miss: true
     - shell: bash
-      run: printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > dev/bench/bench.local.env
+      run: printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > dev/full-library-runs/full-library.local.env

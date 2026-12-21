@@ -1,6 +1,6 @@
 """Autocomplete on the full library: speed per letter and how good the suggestions are.
 
-  completion_bench.py <inline_suggest exe> <index dir> <seforim.db> <out.json> [limits] [quotes per group]
+  inline_suggest_quality.py <inline_suggest exe> <index dir> <seforim.db> <out.json> [limits] [quotes per group]
 
 Quotes are pieces of real lines (random, fixed seed), typed letter by letter up to 6 words, from the base
 books of each rank and from all other books; then a list of very common openings. Per letter: the engine's

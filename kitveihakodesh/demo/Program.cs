@@ -149,7 +149,7 @@ namespace SeforimSearch.Demo
 
             // First batch = from the search call to the first page (256 hits with line text
             // and snippet) in the caller's hands, the index already open (the same definition
-            // as FtsLibDump search and the Otzaria driver; see dev/report/search_report.py).
+            // as FtsLibDump search and the Otzaria driver; see dev/full-library-runs/search_report.py).
             // The seforim.db connection is opened (pooled) inside the first search.
             // --repeat N: N searches in this process (search 1 = cold, then warm).
             var openSw = Stopwatch.StartNew();
@@ -415,7 +415,7 @@ namespace SeforimSearch.Demo
         /// <summary>KitveiHakodesh's order: Otzaria, then Zayit (registry choice omitted
         /// to stay cross-platform; pass --db to override). Each app's data folder per OS:
         /// %APPDATA% (Windows), ~/Library/Application Support (macOS),
-        /// ~/.local/share (Linux); the same list as dev/bench/get_db.py.</summary>
+        /// ~/.local/share (Linux); the same list as dev/full-library-runs/find_or_download_seforim_db.py.</summary>
         private static string? ResolveSeforimDb()
         {
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

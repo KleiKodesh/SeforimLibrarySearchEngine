@@ -9,7 +9,7 @@ name = "otzaria-reference-engine"
 path = "main.rs"
 
 # Standalone workspace: not a member of the repo's workspace, so normal engine builds
-# never compile Otzaria's engine. Built by dev/bench/run-all.sh (step build-tools).
+# never compile Otzaria's engine. Built by dev/full-library-runs/run-all.sh (step build-tools).
 [workspace]
 
 [dependencies]

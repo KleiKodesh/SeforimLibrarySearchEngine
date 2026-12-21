@@ -1,10 +1,14 @@
 [package]
-name = "sss-fixture"
+name = "semantic-test-library"
 version = "0.1.0"
 edition = "2021"
 description = "Writes a small installed SeforimSemanticSearch set (mock embedding) for the se_sss_* binding tests"
 license = "MIT"
 publish = false
+
+[[bin]]
+name = "semantic-test-library"
+path = "main.rs"
 
 [dependencies]
 # The submodule's own test fixture and stand-in GitHub (tests/support), reused as they are.

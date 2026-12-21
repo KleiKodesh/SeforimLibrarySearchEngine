@@ -105,7 +105,7 @@ FAISS: `git submodule update --init engine/tantivy engine/SeforimSemanticSearch`
 `OTZARIA_FAISS_DIR=$(dev/faiss/fetch_prebuilt.sh [<triple>])` (hashes pinned in `dev/faiss/SHA256SUMS`; CI: action
 `.github/actions/checkout-engine-sources-and-faiss`; the Dart hook's cargo source fetches it itself). Queries embed with ONNX Runtime,
 loaded at run time (feature `onnx`, default). Tests: CI job `sss-bindings` (the engine with
-`--no-default-features --features semantic-test`: the hash stand-in embeds; fixture `dev/sss-fixture`).
+`--no-default-features --features semantic-test`: the hash stand-in embeds; fixture `dev/semantic-test-library`).
 
 ## README rule (user, 2026-12-21) - binding for every contributor and agent
 

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["engine/src", "dev/ftslib-query-syntax", "dev/engine-tests", "dev/micro-benchmarks", "dev/sss-fixture"]
+members = ["engine/src", "dev/ftslib-query-syntax", "dev/engine-tests", "dev/micro-benchmarks", "dev/semantic-test-library"]
 # engine/tantivy/ is a separate workspace (our fork); members depend on it by path.
 exclude = ["engine/tantivy", "engine/SeforimSemanticSearch"]
 

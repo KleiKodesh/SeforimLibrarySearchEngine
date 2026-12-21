@@ -42,7 +42,7 @@ default = ["onnx"]
 # Semantic search embeds queries with ONNX Runtime, loaded at run time from the host (nothing linked).
 onnx = ["seforim-semantic/onnx-backend"]
 # Binding tests only (`--no-default-features --features semantic-test`): the hash stand-in
-# embeds instead of ONNX (with both, ONNX wins), over the set dev/sss-fixture writes.
+# embeds instead of ONNX (with both, ONNX wins), over the set dev/semantic-test-library writes.
 semantic-test = ["seforim-semantic/mock-embedding"]
 
 [target.'cfg(windows)'.dependencies]

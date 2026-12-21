@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Checks of the thin C# API over SeforimSemanticSearch (kitveihakodesh/lib: SeforimSearch.cs + Engine/SemanticEngine.cs)
-       against the small fixture set dev/sss-fixture writes. Run:
+       against the small fixture set dev/semantic-test-library writes. Run:
        dotnet run (Release, SeforimFetchPrebuiltNative=false) with the args: fixture.json, then the
        native library built without default features and with otzaria + semantic-test. -->
   <PropertyGroup>

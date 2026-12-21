@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using SeforimSearch.Engine.Semantic;
 
-// Every call of the C# SeforimSemanticSearch API against the sss-fixture set (mock embedding).
+// Every call of the C# SeforimSemanticSearch API against the semantic-test-library set (mock embedding).
 // Args: <fixture.json> <native library path> [--msgpack]. Exit 0 = all checks passed.
 if (args.Length < 2) { Console.Error.WriteLine("usage: <fixture.json> <native library>"); return 2; }
 string native = Path.GetFullPath(args[1]);

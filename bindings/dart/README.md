@@ -1,12 +1,12 @@
 # Dart side
 
-Three packages:
+Three packages: one here, two in `otzaria/` (Otzaria's own code for the engine).
 
 | Folder | What |
 |---|---|
 | `seforim_search/` | `dart:ffi` binding to `seforim_search_native` (the C ABI in `bindings/c/engine-ffi/src/lib.rs`). Mirrors the C# `SeforimSearch.Engine` package. Also the host layer (`seforim_db.dart`) over a pluggable `SeforimDataSource`: no SQLite dependency. |
-| `seforim_search_sqlite/` | The ready-made sqlite side: `SeforimDb` (`SeforimSqlDb` over a `package:sqlite3` connection + libzstd), `defaultDbPath`, `openSeforimLibrary`, and `LexicalDb` (`LexicalDictionary` over `package:sqlite3`). Depends on `seforim_search` and `package:sqlite3`. |
-| `otzaria_demo/` | A console app that does what Otzaria's full-text search does, on this engine. It reads seforim.db with `package:sqlite3` and decodes zstd through `libzstd`. |
+| `otzaria/lib/` (`seforim_search_sqlite`) | The ready-made sqlite side: `SeforimDb` (`SeforimSqlDb` over a `package:sqlite3` connection + libzstd), `defaultDbPath`, `openSeforimLibrary`, and `LexicalDb` (`LexicalDictionary` over `package:sqlite3`). Depends on `seforim_search` and `package:sqlite3`. |
+| `otzaria/demo/` (`otzaria_demo`) | A console app that does what Otzaria's full-text search does, on this engine. It reads seforim.db with `package:sqlite3` and decodes zstd through `libzstd`. |
 
 ## Build and run
 

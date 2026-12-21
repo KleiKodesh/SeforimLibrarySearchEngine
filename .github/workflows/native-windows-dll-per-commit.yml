@@ -35,6 +35,9 @@ jobs:
           set -o pipefail
           cargo build --release --locked -p seforim-engine 2>&1 | tee build.log
           ls -l target/release/seforim_search_native.dll
+      - name: Imports only Windows and the Visual C++ redistributable
+        if: steps.have.outputs.skip != '1'
+        run: python -I -X utf8 dev/release/windows_imports.py target/release/seforim_search_native.dll
       - name: Release
         if: steps.have.outputs.skip != '1'
         env: { GH_TOKEN: "${{ github.token }}" }

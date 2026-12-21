@@ -56,6 +56,10 @@ jobs:
           mkdir out
           read built rel < <(python -I -c "import sys; sys.path.insert(0,'dev/release'); from targets import *; print(built_file('${{ matrix.name }}'), release_file('${{ matrix.name }}'))" | tr -d '\r')
           cp "target/${{ matrix.triple }}/release/$built" "out/$rel"
+      - name: imports only Windows and the Visual C++ redistributable
+        if: startsWith(matrix.name, 'windows')
+        shell: bash
+        run: python -I -X utf8 dev/release/windows_imports.py out/seforim_search_native-${{ matrix.name }}.dll
       - uses: actions/upload-artifact@v4
         with:
           name: native-${{ matrix.name }}

@@ -408,7 +408,7 @@ impl LineIndex {
         // role's field when it is written and the merge keeps that order, so
         // the merged single segment needs no sort at search time (see
         // [`LineIndex::catalog_ordered`]). Recorded in meta.json's settings.
-        let index = Index::create(crate::index_build_memory::open(dir)?, schema, settings)?;
+        let index = Index::create(crate::index_build_memory_trim::open(dir)?, schema, settings)?;
         crate::register_hebrew_tokenizer(index.tokenizers());
         spec.save(dir)?;
         Self::wrap(index, fields, options, dir, false)
@@ -456,7 +456,7 @@ impl LineIndex {
             crate::Error::Unsupported("the index has no schema spec (built by an older engine): rebuild it".into())
         })?;
         let options = options_of(&spec)?;
-        let index = Index::open(crate::index_build_memory::open(dir)?)?;
+        let index = Index::open(crate::index_build_memory_trim::open(dir)?)?;
         // a sidecar build stopped mid-way (the process ended) left its temp file
         crate::index_term_substring_file::remove_leftover_temps(dir);
         crate::register_hebrew_tokenizer(index.tokenizers());
@@ -573,8 +573,8 @@ impl LineIndex {
         let _build = self.fm_repair.build_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.fm.clear();
         // the build's merge buffers are freed: hand them back to the OS before
-        // the sidecar's own peak (crate::index_build_memory)
-        crate::index_build_memory::release_heap();
+        // the sidecar's own peak (crate::index_build_memory_trim)
+        crate::index_build_memory_trim::release_heap();
         let built = crate::index_term_substring_file::build(&self.reader.searcher(), self.fields.text, &self.dir);
         // a search during the build may have cached the file being replaced
         self.fm.clear();
@@ -1036,7 +1036,7 @@ impl WriterParts {
             writer.full_build = Some(FullBuild {
                 merges: Vec::new(),
                 ranges: Default::default(),
-                _trim: crate::index_build_memory::BuildTrim::start(),
+                _trim: crate::index_build_memory_trim::BuildTrim::start(),
             });
         }
         Ok(writer)
@@ -1152,7 +1152,7 @@ struct FullBuild {
     /// Each committed segment's position range and docs, by segment id.
     ranges: std::collections::HashMap<tantivy::index::SegmentId, (u64, u64, u32)>,
     /// Keeps the mapping trimmer running while the build writer is open.
-    _trim: crate::index_build_memory::BuildTrim,
+    _trim: crate::index_build_memory_trim::BuildTrim,
 }
 
 /// Each field's type as a host-valued column; the role fields take none.
@@ -1903,7 +1903,7 @@ impl LineWriter {
         // a full build: the indexing arenas are freed by the commit; hand
         // that memory back to the OS before the final merge's own peak
         if self.full_build.is_some() {
-            crate::index_build_memory::release_heap();
+            crate::index_build_memory_trim::release_heap();
             if self.timing.is_some() {
                 eprintln!("engine timing: heap released before the final merge");
             }

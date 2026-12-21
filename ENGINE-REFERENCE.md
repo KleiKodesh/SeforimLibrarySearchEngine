@@ -2095,7 +2095,7 @@ stay available):
   `--lines-per-commit`, Dart `fullBuildLinesPerCommit`; progress still every
   20,000 lines in C#, every batch in Dart) and feed at normal priority. Memory:
   while the build writer is open the index mappings' pages are dropped from the
-  working set every 500 ms (`engine/src/index_build_memory.rs`: unix
+  working set every 500 ms (`engine/src/index_build_memory_trim.rs`: unix
   `MADV_DONTNEED`, Windows `VirtualUnlock`; the pages stay in the OS file
   cache), the heap goes back to the OS before the final merge and the FM sidecar
   (`malloc_trim` / `HeapCompact`), the budget per thread is capped at 256 MB, and

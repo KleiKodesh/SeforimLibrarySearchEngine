@@ -530,7 +530,7 @@ impl DocIndex {
         } else {
             fs::create_dir_all(dir)?;
         }
-        let index = Index::create(crate::index_build_memory::open(dir)?, schema, settings)?;
+        let index = Index::create(crate::index_build_memory_trim::open(dir)?, schema, settings)?;
         spec.save(dir)?;
         Self::wrap(index, spec, dir)
     }
@@ -540,7 +540,7 @@ impl DocIndex {
         let Some(spec) = SchemaSpec::load(dir)? else {
             return bad("the index has no schema spec");
         };
-        let index = Index::open(crate::index_build_memory::open(dir)?)?;
+        let index = Index::open(crate::index_build_memory_trim::open(dir)?)?;
         Self::wrap(index, spec, dir)
     }
 

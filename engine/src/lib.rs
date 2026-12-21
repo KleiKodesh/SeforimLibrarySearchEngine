@@ -18,10 +18,8 @@ pub mod index {
     pub mod fm_index;
     pub mod lines;
     pub mod merge_updates;
-    pub mod ram_cleanup;
     pub mod schema;
     pub mod sort;
-    pub mod throttle;
 }
 pub mod inline_suggest;
 pub mod results {
@@ -40,6 +38,7 @@ pub mod search {
     pub mod word_matching;
 }
 pub mod tokenizer;
+pub mod throttle;
 pub mod worker_pools;
 // The C ABI names the engine by its crate name, as hosts' Rust does.
 extern crate self as seforim_engine;

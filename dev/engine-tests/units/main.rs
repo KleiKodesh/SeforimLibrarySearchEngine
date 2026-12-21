@@ -12,7 +12,6 @@ mod index {
     mod merge_updates;
     mod schema;
     mod sort;
-    mod throttle;
 }
 mod inline_suggest;
 mod results {
@@ -40,6 +39,7 @@ mod search {
         mod word_variants;
     }
 }
+mod throttle;
 mod tokenizer {
     mod character_classifier;
     mod html_tokenizer;

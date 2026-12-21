@@ -2008,7 +2008,7 @@ pub unsafe extern "C" fn se_writer_memory_budget(writer: *const LineWriter) -> u
 #[no_mangle]
 pub extern "C" fn se_thread_background_begin() {
     guard((), || {
-        seforim_engine::index::throttle::begin_background();
+        seforim_engine::throttle::begin_background();
         Ok(())
     })
 }
@@ -2017,7 +2017,7 @@ pub extern "C" fn se_thread_background_begin() {
 #[no_mangle]
 pub extern "C" fn se_thread_background_end() {
     guard((), || {
-        seforim_engine::index::throttle::end_background();
+        seforim_engine::throttle::end_background();
         Ok(())
     })
 }

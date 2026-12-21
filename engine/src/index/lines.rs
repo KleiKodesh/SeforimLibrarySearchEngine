@@ -405,7 +405,7 @@ impl LineIndex {
         // role's field when it is written and the merge keeps that order, so
         // the merged single segment needs no sort at search time (see
         // [`LineIndex::catalog_ordered`]). Recorded in meta.json's settings.
-        let index = Index::create(crate::index::ram_cleanup::open(dir)?, schema, settings)?;
+        let index = Index::create(crate::throttle::ram_cleanup::open(dir)?, schema, settings)?;
         crate::register_hebrew_tokenizer(index.tokenizers());
         spec.save(dir)?;
         Self::wrap(index, fields, options, dir, false)
@@ -452,7 +452,7 @@ impl LineIndex {
             crate::Error::Unsupported("the index has no schema spec (built by an older engine): rebuild it".into())
         })?;
         let options = options_of(&spec)?;
-        let index = Index::open(crate::index::ram_cleanup::open(dir)?)?;
+        let index = Index::open(crate::throttle::ram_cleanup::open(dir)?)?;
         // a sidecar build stopped mid-way (the process ended) left its temp file
         crate::index::fm_index::file::remove_leftover_temps(dir);
         crate::register_hebrew_tokenizer(index.tokenizers());
@@ -558,8 +558,8 @@ impl LineIndex {
         let _build = self.fm_repair.build_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.fm.clear();
         // the build's merge buffers are freed: hand them back to the OS before
-        // the sidecar's own peak (crate::index::ram_cleanup)
-        crate::index::ram_cleanup::release_heap();
+        // the sidecar's own peak (crate::throttle::ram_cleanup)
+        crate::throttle::ram_cleanup::release_heap();
         let built = crate::index::fm_index::file::build(&self.reader.searcher(), self.fields.text, &self.dir);
         // a search during the build may have cached the file being replaced
         self.fm.clear();
@@ -890,7 +890,7 @@ impl LineIndex {
         }
     }
 
-    /// Starts a writer in the auto mode (issue #19, see [`crate::index::throttle`]):
+    /// Starts a writer in the auto mode (issue #19, see [`crate::throttle`]):
     /// one thread per core in the OS background mode, and a memory budget
     /// that follows the machine (large while idle, the minimum under memory
     /// pressure or while the user is active; lowering it flushes the
@@ -973,7 +973,7 @@ impl WriterParts {
 
     /// The full-build writer (see [`LineIndex::writer_auto`]).
     fn writer_auto(&self) -> Result<LineWriter> {
-        use crate::index::throttle;
+        use crate::throttle;
         // an index whose rules refuse the full build takes edits, not one
         // catalog-ordered feed: its auto writer keeps the earlier behaviour
         // (threads per core, background mode, tantivy's merge policy)
@@ -1021,7 +1021,7 @@ impl WriterParts {
             writer.full_build = Some(FullBuild {
                 merges: Vec::new(),
                 ranges: Default::default(),
-                _trim: crate::index::ram_cleanup::BuildTrim::start(),
+                _trim: crate::throttle::ram_cleanup::BuildTrim::start(),
             });
         }
         Ok(writer)
@@ -1034,7 +1034,7 @@ pub struct LineWriter {
     fields: LineFields,
     threads: usize,
     /// The auto mode's resource watcher (stops when the writer drops).
-    watcher: Option<crate::index::throttle::Watcher>,
+    watcher: Option<crate::throttle::Watcher>,
     /// The index's shared reader, reloaded after every commit, rollback
     /// and merge (issue #22).
     reader: SharedReader,
@@ -1137,7 +1137,7 @@ struct FullBuild {
     /// Each committed segment's position range and docs, by segment id.
     ranges: std::collections::HashMap<tantivy::index::SegmentId, (u64, u64, u32)>,
     /// Keeps the mapping trimmer running while the build writer is open.
-    _trim: crate::index::ram_cleanup::BuildTrim,
+    _trim: crate::throttle::ram_cleanup::BuildTrim,
 }
 
 /// Each field's type as a host-valued column; the role fields take none.
@@ -1682,7 +1682,7 @@ impl LineWriter {
 
     /// Forces the auto mode's load (for tests and benchmarks; `None` returns
     /// to the OS signals). No effect on a fixed writer.
-    pub fn simulate_load(&self, load: Option<crate::index::throttle::Load>) {
+    pub fn simulate_load(&self, load: Option<crate::throttle::Load>) {
         if let Some(w) = &self.watcher {
             w.simulate(load);
         }
@@ -1888,7 +1888,7 @@ impl LineWriter {
         // a full build: the indexing arenas are freed by the commit; hand
         // that memory back to the OS before the final merge's own peak
         if self.full_build.is_some() {
-            crate::index::ram_cleanup::release_heap();
+            crate::throttle::ram_cleanup::release_heap();
             if self.timing.is_some() {
                 eprintln!("engine timing: heap released before the final merge");
             }

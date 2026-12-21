@@ -1,7 +1,7 @@
 //! Issue #19 micro benchmark: indexing a synthetic corpus with the writer's
 //! auto mode vs fixed settings, and the watcher's overhead.
 //!
-//!     cargo run --release -p micro-benchmarks --example index_throttle -- [lines] [rounds]
+//!     cargo run --release -p micro-benchmarks --example throttle -- [lines] [rounds]
 //!
 //! Modes (each round runs every mode once, interleaved):
 //! - fixed-200MB: the demos' old default (200 MB total, min(cores, 4) threads, normal priority)
@@ -21,7 +21,7 @@
 use std::time::Instant;
 
 use seforim_engine::index::lines::{IndexOptions, LineDoc, LineIndex, LineWriter};
-use seforim_engine::index::throttle::{self, Load};
+use seforim_engine::throttle::{self, Load};
 
 fn corpus(lines: usize) -> Vec<String> {
     // deterministic pseudo-random words over a 26-letter alphabet

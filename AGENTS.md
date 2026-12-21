@@ -71,3 +71,10 @@ reverted other agents' work. So:
 folders); `otzaria/` = only-Otzaria; `kitveihakodesh/` = only-Kitvei HaKodesh. App-specific work goes ONLY in its
 app's folder; nothing app-specific in `engine/`; no semantic code mixed into core full-text files; unsure = ask the
 maintainer first. Never edit the SeforimSemanticSearch submodule here. README stays short; details go in docs/.
+
+## README rule (user, 2026-12-21) - binding for every contributor and agent
+
+README.md stays short and in the style of Otzaria/SeforimSemanticSearch's README: title + one-paragraph description,
+"Created by ..." line, "How the engine works" as numbered bold-label points, "Roadmap" as a checklist (done / open
+marks), then the closing links. Keep it current: the commit that finishes a roadmap item flips its mark, and a new
+planned item gets an open line. Details go in docs/, never in the README.

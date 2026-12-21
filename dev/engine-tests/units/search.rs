@@ -1269,6 +1269,8 @@ fn fuzzy_quote_is_not_an_edit_when_ignored() {
             w.merge_all().unwrap();
             assert!(index.build_fm_sidecar().unwrap());
         }
+        // fuzzy words take the walk by default: the FM pass asks for the FM path
+        index.set_search_paths(SearchPaths { fuzzy_through_fm: fm, ..Default::default() });
         assert!(index.search(&fuzzy(false, true)).unwrap().hits.is_empty(), "fm={fm}: quote counts as an edit");
         for (ignore, exact) in [(true, false), (true, true), (false, false)] {
             let mut r = index.search(&fuzzy(ignore, exact)).unwrap();
@@ -1663,6 +1665,10 @@ fn marks_index_default_search_equals_the_stripped_index() {
         let marked = build_one_segment(d2.path(), IndexOptions { positions, keep_marks: true }, &lines);
         // the FM sidecar serves a marks index too (its text is mark-free)
         assert!(stripped.build_fm_sidecar().unwrap() && marked.build_fm_sidecar().unwrap());
+        // fuzzy words take the walk by default: the FM fuzzy query below asks for the FM path
+        for index in [&stripped, &marked] {
+            index.set_search_paths(SearchPaths { fuzzy_through_fm: true, ..Default::default() });
+        }
         let queries: Vec<SearchOptions> = vec![
             ftslib_query_syntax::opts_plain(&SHALOM),
             ftslib_query_syntax::opts_plain(&SHALOM_V), // typed marks ignored

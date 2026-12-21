@@ -168,7 +168,7 @@ fn name_forms(word: &str) -> Vec<String> {
     if word.chars().any(crate::text_hebrew_chars::is_term_mark) {
         return out;
     }
-    let mut add = |form: String, out: &mut Vec<String>| {
+    let add = |form: String, out: &mut Vec<String>| {
         if form != word && !out.contains(&form) {
             out.push(form);
         }

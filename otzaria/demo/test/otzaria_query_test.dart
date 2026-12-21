@@ -1,7 +1,7 @@
 import 'dart:io';
 
-import 'package:seforim_search/otzaria_query.dart';
-import 'package:seforim_search/seforim_search.dart' show SeforimIndex, LineDocument;
+import 'package:otzaria_search/otzaria_query.dart';
+import 'package:otzaria_search/otzaria_search.dart' show SeforimIndex, LineDocument;
 import 'package:test/test.dart';
 
 import 'terms_view.dart';

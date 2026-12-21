@@ -3,12 +3,12 @@ import 'dart:io';
 
 import 'package:code_assets/code_assets.dart';
 import 'package:hooks/hooks.dart';
-import 'package:seforim_search/seforim_search.dart';
-import 'package:seforim_search/src/hook/native_source.dart';
+import 'package:otzaria_search/otzaria_search.dart';
+import 'package:otzaria_search/native_source.dart';
 import 'package:test/test.dart';
 
 // ignore: avoid_relative_lib_imports
-import '../../lib/hook/build.dart' as hook;
+import '../../hook/build.dart' as hook;
 
 String? _nativePath() {
   final env = Platform.environment['SEFORIM_SEARCH_NATIVE'];
@@ -82,7 +82,7 @@ void main() {
         final assets = output.assets.code;
         expect(assets, hasLength(1));
         // testCodeBuildHook runs the hook as the package in the current directory (this
-        // demo); under the app's build it is package:seforim_search/seforim_search_native.
+        // demo); under the app's build it is package:otzaria_search/seforim_search_native.
         expect(assets.single.id, endsWith('/seforim_search_native'));
         expect(File.fromUri(assets.single.file!).readAsBytesSync(), [9, 8, 7]);
       });

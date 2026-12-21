@@ -45,7 +45,7 @@ def main():
     errors = []
     versions = {
         "engine/src/Cargo.toml": grab("engine/src/Cargo.toml", r'^version\s*=\s*"([^"]+)"'),
-        "otzaria/lib/pubspec.yaml": grab("otzaria/lib/pubspec.yaml", r"^version:\s*([^\s#]+)"),
+        "otzaria/pubspec.yaml": grab("otzaria/pubspec.yaml", r"^version:\s*([^\s#]+)"),
         "kitveihakodesh/lib/SeforimSearch.Engine.csproj": grab(
             "kitveihakodesh/lib/SeforimSearch.Engine.csproj", r"<Version>([^<]+)</Version>"),
     }
@@ -55,20 +55,20 @@ def main():
 
     abis = {
         "engine SE_ABI_VERSION": grab("engine/src/ffi.rs", r"pub const SE_ABI_VERSION: u32 = (\d+);"),
-        "Dart seforimAbiVersion": grab("otzaria/lib/lib/src/native.dart", r"const int seforimAbiVersion = (\d+);"),
+        "Dart seforimAbiVersion": grab("otzaria/lib/native.dart", r"const int seforimAbiVersion = (\d+);"),
         "C# NativeAbi.Expected": grab("kitveihakodesh/lib/SeforimSearch.cs", r"public const int Expected = (\d+);"),
     }
     if len(set(abis.values())) != 1:
         errors.append("ABI versions differ: " + ", ".join(f"{k}={v}" for k, v in abis.items()))
 
     formats = {
-        "Dart indexSchemaVersion": grab("otzaria/lib/lib/src/index_format.dart", r"const String indexSchemaVersion = '([^']+)';"),
+        "Dart indexSchemaVersion": grab("otzaria/lib/index_format.dart", r"const String indexSchemaVersion = '([^']+)';"),
         "C# IndexFormatVersion": grab("kitveihakodesh/demo/Host/TantivySeforimIndex.cs", r'public const string IndexFormatVersion = "([^"]+)";'),
     }
     if len(set(formats.values())) != 1:
         errors.append("index format versions differ: " + ", ".join(f"{k}={v}" for k, v in formats.items()))
 
-    hashes_src = read("otzaria/lib/lib/src/hook/asset_hashes.g.dart")
+    hashes_src = read("otzaria/lib/native_asset_hashes.g.dart")
     m = re.search(r"const String\? releaseTag = (null|'([^']*)');", hashes_src)
     if not m:
         errors.append("asset_hashes.g.dart: no releaseTag line")

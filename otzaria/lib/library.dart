@@ -6,7 +6,7 @@
 // low-level calls.
 import 'dart:async';
 
-import '../../seforim_search.dart';
+import 'otzaria_search.dart';
 import 'data_source.dart';
 import 'grouping.dart';
 import 'index_builder.dart';

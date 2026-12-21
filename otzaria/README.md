@@ -2,7 +2,7 @@
 
 | Folder | What |
 |---|---|
-| `otzaria/lib/` (package `seforim_search`) | `dart:ffi` binding to `seforim_search_native` (the C ABI in `engine/src/ffi.rs`; `lib/src/native.dart`), the API over it (mirrors the C# `kitveihakodesh/lib`), the host layer (`seforim_db.dart`) over a pluggable `SeforimDataSource`, and `seforim_search_sqlite.dart`: the ready-made sqlite side (`SeforimDb` = `SeforimSqlDb` over a `package:sqlite3` connection + libzstd, `defaultDbPath`, `openSeforimLibrary`, `LexicalDb`) and Otzaria's text / query helpers. |
+| `otzaria/lib/` (package `otzaria_search`) | `dart:ffi` binding to `seforim_search_native` (the C ABI in `engine/src/ffi.rs`; `lib/native.dart`), the API over it (mirrors the C# `kitveihakodesh/lib`), the host layer (`seforim_db.dart`) over a pluggable `SeforimDataSource`, and `seforim_db_sqlite.dart`: the ready-made sqlite side (`SeforimDb` = `SeforimSqlDb` over a `package:sqlite3` connection + libzstd, `defaultDbPath`, `openSeforimLibrary`, `LexicalDb`) and Otzaria's text / query helpers. |
 | `otzaria/demo/` (`otzaria_demo`) | A console app that does what Otzaria's full-text search does, on this engine. It reads seforim.db with `package:sqlite3` and decodes zstd through `libzstd`. Its `test/` folder holds the tests of `otzaria/lib`. |
 
 ## Build and run
@@ -25,7 +25,7 @@ Library lookup:
 
 Run `search` with no options to see the full option list.
 
-## API (`package:seforim_search`)
+## API (`package:otzaria_search`)
 
 ```dart
 SeforimNative.load(path);                       // optional; otherwise loaded on first use
@@ -55,7 +55,7 @@ s.close(); index.close();
 ```
 
 - **Lexical search expansion** (Otzaria's lexical.db / MagicDictionary, `LexicalDictionary` over the
-  host's `SqlReadConnection`; `LexicalDb` in `seforim_search_sqlite.dart` = `package:sqlite3`; never in the
+  host's `SqlReadConnection`; `LexicalDb` in `seforim_db_sqlite.dart` = `package:sqlite3`; never in the
   engine): `LexicalDb.open(path)` / `tryOpen` (null when
   missing or not a lexical.db) opens Otzaria's `lexical.db` read-only (Otzaria ships it next to seforim.db
   and loads it when present; the host passes the path). `recallForms(word)` (searched) and
@@ -73,13 +73,13 @@ s.close(); index.close();
 - **Lifetimes.** A writer or session keeps a reference to its index, so the index cannot be garbage-collected first. An explicit `index.close()` must still come last.
 - **Errors.** Native failures throw `SeforimEngineException`, carrying the message from `se_last_error`.
 
-## Host API (`package:seforim_search/seforim_db.dart`)
+## Host API (`package:otzaria_search/seforim_db.dart`)
 
 The ready-made layer a screen calls directly; seforim.db is read by line id
 through a `SeforimDataSource` (the engine itself stays free of SQLite, and so
 does this package). A host with its own database layer implements the
 interface over it (one connection, its own sqlite library); otherwise
-`package:seforim_search/seforim_search_sqlite.dart` gives `SeforimDb` and `openSeforimLibrary`.
+`package:otzaria_search/seforim_db_sqlite.dart` gives `SeforimDb` and `openSeforimLibrary`.
 
 A host whose layer is SQLite only plugs in its CONNECTION: `SeforimSqlDb(path,
 opener)` holds every seforim.db query (schema probe, catalog order, notes
@@ -107,7 +107,7 @@ if (SeforimLibrary.needsBuild(indexDir)) {
   }
 }
 final lib = await SeforimLibrary.open(indexDir, source: myDataSource);
-// or: await openSeforimLibrary(indexDir, dbPath: dbPath) (seforim_search_sqlite.dart)
+// or: await openSeforimLibrary(indexDir, dbPath: dbPath) (seforim_db_sqlite.dart)
 await for (final page in lib.search(SearchOptions(query))) {
   // page.results: SearchHit = book title, line index, ref, text, snippet + highlights,
   // short-row context; page.hitCount (total once page.complete)
@@ -135,7 +135,7 @@ await lib.close();
 - Below it, public for hosts that need them: `SnippetTextCache`, the note id
   scheme, `updateChangedBooks`, `buildIndexFromDb` (all over
   `SeforimDataSource`); `SeforimDb` (schema probe, zstd) in
-  `seforim_search_sqlite.dart`, which the demo re-exports.
+  `seforim_db_sqlite.dart`, which the demo re-exports.
 
 ### User documents (issue #44)
 
@@ -189,7 +189,7 @@ final docs = await lib.documents();                 // key, stamp, book id, line
 
 ## Otzaria → engine mapping
 
-The current Otzaria app is [github.com/Otzaria/otzaria](https://github.com/Otzaria/otzaria). Its query building is in the Rust package `otzaria_search_engine`. Its Dart model is in `lib/search/models/search_configuration.dart` and `lib/search/search_query_builder.dart`. The mapping is in `otzaria/lib/lib/otzaria_query.dart`.
+The current Otzaria app is [github.com/Otzaria/otzaria](https://github.com/Otzaria/otzaria). Its query building is in the Rust package `otzaria_search_engine`. Its Dart model is in `lib/search/models/search_configuration.dart` and `lib/search/search_query_builder.dart`. The mapping is in `otzaria/lib/otzaria_query.dart`.
 
 | Otzaria | Engine |
 |---|---|
@@ -227,7 +227,7 @@ The current Otzaria app is [github.com/Otzaria/otzaria](https://github.com/Otzar
 
 - Scope `sameSection` (demo `--scope section`) and cross-line matching (demo `--cross-line`; hits with
   `nextLineId` are located with `locatePairs`) are built in the engine, not yet tested.
-- **Regex queries** (`/…/`), the semantic and smart query modes (semantic: SeforimSemanticSearch, `seforim_semantic_search.dart`, opt-in).
+- **Regex queries** (`/…/`), the semantic and smart query modes (semantic: SeforimSemanticSearch, `semantic_search.dart`, opt-in).
 - **Totals.** `hitCount` counts lines *before* the distance/order filter. The exact total and per-book counts
   come from `counts()`: exact at once when no text-level check applies (`countNeedsText` false), else after
   feeding every hit's text with `countBatch` (the demo's `--count`).

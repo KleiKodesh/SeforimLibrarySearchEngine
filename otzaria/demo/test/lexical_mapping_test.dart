@@ -1,7 +1,7 @@
 import 'dart:io';
 
-import 'package:seforim_search/otzaria_query.dart';
-import 'package:seforim_search/seforim_search_sqlite.dart';
+import 'package:otzaria_search/otzaria_query.dart';
+import 'package:otzaria_search/seforim_db_sqlite.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 

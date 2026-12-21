@@ -7,9 +7,9 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:seforim_search/otzaria_query.dart';
-import 'package:seforim_search/seforim_search.dart';
-import 'package:seforim_search/seforim_search_sqlite.dart'
+import 'package:otzaria_search/otzaria_query.dart';
+import 'package:otzaria_search/otzaria_search.dart';
+import 'package:otzaria_search/seforim_db_sqlite.dart'
     show generateIndexFuzzyHighlightPattern, generateIndexHighlightPattern, generateIndexSmartHighlightPattern, fuzzyIndexHighlightTokens, smartIndexHighlightWords, HighlightMatch, HighlightPattern;
 import 'package:test/test.dart';
 

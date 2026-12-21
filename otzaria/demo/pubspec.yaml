@@ -1,5 +1,5 @@
 name: otzaria_demo
-description: Otzaria-style full-text search over seforim.db on the seforim_search engine.
+description: Otzaria-style full-text search over seforim.db on the otzaria_search engine.
 version: 0.1.0
 publish_to: none
 
@@ -9,8 +9,8 @@ environment:
 dependencies:
   ffi: ^2.1.0
   sqlite3: any
-  seforim_search:
-    path: ../lib
+  otzaria_search:
+    path: ..
 
 dev_dependencies:
   code_assets: ^2.1.0
@@ -21,5 +21,5 @@ dev_dependencies:
 # The engine's native library from the workspace with cargo (see otzaria/lib/pubspec.yaml).
 hooks:
   user_defines:
-    seforim_search:
+    otzaria_search:
       source: cargo

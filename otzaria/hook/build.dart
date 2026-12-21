@@ -1,6 +1,6 @@
 // Native Assets build hook: provides the seforim_search_native library for
 // the target OS / architecture. Sources (user-define `source`, see
-// lib/src/hook/native_source.dart and README): prebuilt (default: download
+// lib/native_source.dart and README): prebuilt (default: download
 // from the GitHub release of this package version, SHA-256 pinned), cargo
 // (build from the repository's Rust workspace), file (a local library).
 import 'dart:ffi' show Abi;
@@ -8,14 +8,14 @@ import 'dart:io';
 
 import 'package:code_assets/code_assets.dart';
 import 'package:hooks/hooks.dart';
-import 'package:seforim_search/src/hook/native_source.dart';
+import 'package:otzaria_search/native_source.dart';
 
 void main(List<String> args) async {
   await build(args, (input, output) async {
     if (!input.config.buildCodeAssets) return;
     final code = input.config.code;
     final target = targetName(code);
-    final workspace = Directory.fromUri(input.packageRoot.resolve('../../'));
+    final workspace = Directory.fromUri(input.packageRoot.resolve('../'));
     // the engine crate and the submodules it builds from (git submodule update --init engine/tantivy engine/SeforimSemanticSearch)
     final hasSources = [
       'engine/src/Cargo.toml',
@@ -32,14 +32,14 @@ void main(List<String> args) async {
       await _bundle(input, output, code, target, cargo, hasSources);
     } catch (e) {
       if (!optional) rethrow;
-      stderr.writeln('seforim_search: no native library bundled (optional): $e');
+      stderr.writeln('otzaria_search: no native library bundled (optional): $e');
     }
   });
 }
 
 Future<void> _bundle(BuildInput input, BuildOutputBuilder output, CodeConfig code, String target, String? cargo,
     bool hasSources) async {
-  final workspace = Directory.fromUri(input.packageRoot.resolve('../../'));
+  final workspace = Directory.fromUri(input.packageRoot.resolve('../'));
   {
     final source = NativeSource.resolve(
       userDefines: input.userDefines,
@@ -55,16 +55,16 @@ Future<void> _bundle(BuildInput input, BuildOutputBuilder output, CodeConfig cod
     final File library;
     switch (source) {
       case LocalFileSource(:final file, :final sha256):
-        if (!file.existsSync()) throw StateError('seforim_search: source: file: ${file.path} does not exist');
+        if (!file.existsSync()) throw StateError('otzaria_search: source: file: ${file.path} does not exist');
         if (sha256 != null) await verifySha256(file, sha256);
         output.dependencies.add(file.uri);
         library = file;
       case PrebuiltSource():
         library = await _download(input, source, libName);
       case CargoSource():
-        if (cargo == null) throw StateError('seforim_search: source: cargo, but cargo was not found (PATH or ~/.cargo/bin)');
+        if (cargo == null) throw StateError('otzaria_search: source: cargo, but cargo was not found (PATH or ~/.cargo/bin)');
         if (!hasSources) {
-          throw StateError('seforim_search: source: cargo needs the Rust workspace next to the package '
+          throw StateError('otzaria_search: source: cargo needs the Rust workspace next to the package '
               '(a checkout of $releaseRepository); none at ${workspace.path}');
         }
         library = await _cargoBuild(input, output, cargo, workspace, target, libName);
@@ -82,7 +82,7 @@ Future<void> _bundle(BuildInput input, BuildOutputBuilder output, CodeConfig cod
 String _packageVersion(Uri packageRoot) {
   final pubspec = File.fromUri(packageRoot.resolve('pubspec.yaml')).readAsStringSync();
   final m = RegExp(r'^version:\s*([^\s#]+)', multiLine: true).firstMatch(pubspec);
-  if (m == null) throw StateError('seforim_search: no version in pubspec.yaml');
+  if (m == null) throw StateError('otzaria_search: no version in pubspec.yaml');
   return m.group(1)!;
 }
 
@@ -118,7 +118,7 @@ Future<File> _download(BuildInput input, PrebuiltSource source, String libName) 
   try {
     final response = await (await client.getUrl(source.url)).close();
     if (response.statusCode != 200) {
-      throw HttpException('seforim_search: download of ${source.url} failed: HTTP ${response.statusCode}');
+      throw HttpException('otzaria_search: download of ${source.url} failed: HTTP ${response.statusCode}');
     }
     await response.pipe(partial.openWrite()).timeout(const Duration(minutes: 10));
   } finally {
@@ -143,20 +143,20 @@ Future<File> _download(BuildInput input, PrebuiltSource source, String libName) 
 Future<File> _cargoBuild(BuildInput input, BuildOutputBuilder output, String cargo, Directory workspace,
     String target, String libName) async {
   final triple = rustTriple(target);
-  if (triple == null) throw UnsupportedError('seforim_search: no Rust target for $target');
+  if (triple == null) throw UnsupportedError('otzaria_search: no Rust target for $target');
   final host = _hostTarget();
   final crossArgs = triple == host ? <String>[] : ['--target', triple];
   final result = await Process.run(cargo, ['build', '--release', '--locked', '-p', 'seforim-engine', ...crossArgs],
       workingDirectory: workspace.path, environment: await _faissEnvironment(workspace, triple));
   if (result.exitCode != 0) {
-    throw StateError('seforim_search: cargo build failed (exit ${result.exitCode}):\n${result.stderr}');
+    throw StateError('otzaria_search: cargo build failed (exit ${result.exitCode}):\n${result.stderr}');
   }
   final targetDir = Platform.environment['CARGO_TARGET_DIR'];
   final targetUri = targetDir == null
       ? workspace.uri.resolve('target/')
       : Directory(targetDir).absolute.uri;
   final built = File.fromUri(targetUri.resolve(triple == host ? 'release/$libName' : '$triple/release/$libName'));
-  if (!built.existsSync()) throw StateError('seforim_search: cargo built no ${built.path}');
+  if (!built.existsSync()) throw StateError('otzaria_search: cargo built no ${built.path}');
   final out = File.fromUri(input.outputDirectory.resolve(libName));
   built.copySync(out.path);
   output.dependencies.addAll([
@@ -195,7 +195,7 @@ Future<Map<String, String>> _faissEnvironment(Directory workspace, String triple
     failure = 'no bash found to run dev/faiss-prebuilt/fetch_prebuilt.sh';
   }
   if (File.fromUri(fetched.uri.resolve('TARGET')).existsSync()) return {'OTZARIA_FAISS_DIR': fetched.path};
-  throw StateError('seforim_search: no FAISS for $triple: $failure\n'
+  throw StateError('otzaria_search: no FAISS for $triple: $failure\n'
       'Run dev/faiss-prebuilt/fetch_prebuilt.sh $triple in the workspace, or set OTZARIA_FAISS_DIR.');
 }
 

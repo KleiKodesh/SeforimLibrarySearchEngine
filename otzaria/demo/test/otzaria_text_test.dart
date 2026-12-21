@@ -1,4 +1,4 @@
-// Otzaria's text / query helpers (pure Dart, lib/src/otzaria_text*.dart) and book stamps
+// Otzaria's text / query helpers (pure Dart, lib/otzaria_text*.dart) and book stamps
 // against otzaria_search_engine 7.2.0's own output on the same inputs. The goldens
 // (dev/otzaria-text/) were written by the old engine and checked against the former
 // Rust port; the user-regex analysis and line matcher come from the engine's C ABI
@@ -7,8 +7,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:seforim_search/seforim_search.dart';
-import 'package:seforim_search/seforim_search_sqlite.dart';
+import 'package:otzaria_search/otzaria_search.dart';
+import 'package:otzaria_search/seforim_db_sqlite.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 String? _nativePath() {

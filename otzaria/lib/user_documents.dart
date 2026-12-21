@@ -8,7 +8,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import '../../seforim_search.dart';
+import 'otzaria_search.dart';
 import 'user_index.dart';
 
 /// One user document: the host's key (e.g. a file path), its stamp (the

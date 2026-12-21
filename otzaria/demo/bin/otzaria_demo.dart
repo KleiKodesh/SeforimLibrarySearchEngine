@@ -1,11 +1,11 @@
 import 'dart:io';
 
 import 'package:otzaria_demo/update_command.dart';
-import 'package:seforim_search/otzaria_query.dart' hide splitQueryWords;
-import 'package:seforim_search/otzaria_query.dart' as oq show splitQueryWords;
-import 'package:seforim_search/acronym_lexicon.dart';
-import 'package:seforim_search/facets.dart';
-import 'package:seforim_search/seforim_search.dart';
+import 'package:otzaria_search/otzaria_query.dart' hide splitQueryWords;
+import 'package:otzaria_search/otzaria_query.dart' as oq show splitQueryWords;
+import 'package:otzaria_search/acronym_lexicon.dart';
+import 'package:otzaria_search/facets.dart';
+import 'package:otzaria_search/otzaria_search.dart';
 
 const _usage = '''
 otzaria_demo build  [--db path] [--index dir] [--max-lines N] [--max-books N] [--keep-marks] [--no-positions]

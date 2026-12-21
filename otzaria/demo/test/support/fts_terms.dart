@@ -4,7 +4,7 @@
 // `*` / `?` wildcard; `word~N` fuzzy; `%word` / `word%` FtsLib grammar;
 // `-word` negative; `"a b"` one phrase. [words] sets a word's own options by
 // its typed index (the old per-word overrides).
-import 'package:seforim_search/seforim_search.dart';
+import 'package:otzaria_search/otzaria_search.dart';
 
 List<WordSpec> ftsTerms(String q, {Map<int, WordOptions> words = const {}}) {
   final out = <WordSpec>[];

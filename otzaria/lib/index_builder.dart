@@ -8,7 +8,7 @@ import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 
-import '../../seforim_search.dart';
+import 'otzaria_search.dart';
 import 'book_updates.dart';
 import 'note_ids.dart';
 import 'data_source.dart';

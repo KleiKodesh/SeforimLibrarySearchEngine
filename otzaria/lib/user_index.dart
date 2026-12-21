@@ -11,8 +11,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import '../../seforim_search.dart';
-import '../scope_keys.dart';
+import 'otzaria_search.dart';
+import 'scope_keys.dart';
 
 /// The first id of user lines and documents (2^62); library ids stay below.
 const int userIdBase = 1 << 62;

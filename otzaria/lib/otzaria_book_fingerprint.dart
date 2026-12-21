@@ -6,7 +6,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:seforim_search/seforim_db.dart' show SeforimSqlDb;
+import 'package:otzaria_search/seforim_db.dart' show SeforimSqlDb;
 
 /// One `line_note` row of a book: rows with a NULL body or a non-integer `lineIndex` /
 /// `noteIndex` are left out by the reader, [charPos] is -1 when not an integer.

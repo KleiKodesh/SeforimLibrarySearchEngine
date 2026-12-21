@@ -1,4 +1,4 @@
-name: seforim_search
+name: otzaria_search
 description: Dart binding (dart:ffi) for the seforim_search_native Hebrew full-text and semantic engine, plus the seforim.db (SQLite) data source Otzaria uses.
 version: 0.3.0
 publish_to: none
@@ -23,5 +23,5 @@ dev_dependencies:
 # pubspec (default prebuilt download; see README "Dart package").
 hooks:
   user_defines:
-    seforim_search:
+    otzaria_search:
       source: cargo

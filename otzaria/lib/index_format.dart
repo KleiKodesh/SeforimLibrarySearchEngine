@@ -4,5 +4,5 @@
 /// [indexSchemaVersion] is the engine's indexing-output version (the same value
 /// as the C# host's `TantivySeforimIndex.IndexFormatVersion`; dev/release/check_sync.py
 /// checks it): bumped whenever the indexing output changes.
-const String indexFormat = 'seforim_search';
+const String indexFormat = 'otzaria_search';
 const String indexSchemaVersion = 'tantivy23';

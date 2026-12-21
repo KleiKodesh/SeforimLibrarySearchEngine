@@ -10,7 +10,8 @@ these rules; `CLAUDE.md` (the agents' working knowledge) and `AGENTS.md` point h
 - The C ABI (FFI) is part of the engine: one file in `engine/`, built into the one engine library.
 - Each app's binding is one thin file over the C ABI, with no usage in it, kept in that app's `lib`:
   the Dart binding in `otzaria/lib`, the C# binding in `kitveihakodesh/lib`. There is no bindings folder.
-- `otzaria/` (`lib`, `demo`) holds Otzaria's usage, written in Dart.
+- `otzaria/` (`lib`, `demo`) holds Otzaria's usage, written in Dart. It is the Dart package `otzaria_search`
+  (`otzaria/pubspec.yaml`; `otzaria/hook/` is the folder Dart's native-assets build requires).
 - `kitveihakodesh/` (`lib`, `demo`) holds Kitvei HaKodesh's usage, written in C#.
 - `dev/` is the one folder for all development material: tools, scripts, benchmarks and their
   results, debug data and test data.

@@ -95,10 +95,10 @@ jobs:
       - run: cargo build --release --locked -p seforim-engine
       - name: dart analyze + test
         run: |
-          (cd otzaria/lib && dart pub get >/dev/null && dart analyze)
+          (cd otzaria && dart pub get >/dev/null)
           cd otzaria/demo
           dart pub get >/dev/null
-          dart analyze
+          (cd .. && dart analyze)   # the package and the demo
           dart test -r expanded
 
   # our tantivy copy's own unit tests (its fork repo runs no Actions), both term

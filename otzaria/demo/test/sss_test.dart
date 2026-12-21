@@ -6,8 +6,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:seforim_search/seforim_search.dart';
-import 'package:seforim_search/seforim_semantic_search.dart';
+import 'package:otzaria_search/otzaria_search.dart';
+import 'package:otzaria_search/semantic_search.dart';
 import 'package:test/test.dart';
 
 void main() {

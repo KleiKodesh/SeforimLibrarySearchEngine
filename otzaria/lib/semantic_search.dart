@@ -1,13 +1,16 @@
-// Thin Dart API over SeforimSemanticSearch's C ABI (se_sss_*, engine/src/ffi.rs), in the
-// same native library as the full-text engine. Kept in its own folder; import it with
-// `package:seforim_search/seforim_semantic_search.dart`. Results are the API's own JSON.
+/// Semantic search: SeforimSemanticSearch (Otzaria's semantic library, submodule
+/// engine/SeforimSemanticSearch) through its C ABI (se_sss_*, engine/src/ffi.rs), in the same
+/// native library as the full-text engine: open an installed set, search, similar lines,
+/// nearest, highlights, embeddings, updates, compaction, verification. Results are the API's
+/// own JSON. Import `package:otzaria_search/semantic_search.dart`.
+library;
 
 import 'dart:convert';
 import 'dart:ffi';
 
 import 'package:ffi/ffi.dart';
 
-import '../native.dart';
+import 'native.dart';
 
 /// An error of a se_sss_* call, with the API's error kind.
 class SemanticSearchException extends SeforimEngineException {

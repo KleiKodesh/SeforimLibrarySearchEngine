@@ -2,7 +2,7 @@
 // (SeforimLibrary, SeforimIndexBuilder, updateChangedBooks, the snippet-text
 // cache). The package holds no SQLite code: a host plugs in ITS OWN database
 // layer (one connection, its own sqlite library) by implementing
-// [SeforimDataSource]; package:seforim_search_sqlite is the ready-made one.
+// [SeforimDataSource]; package:otzaria_search/seforim_db_sqlite.dart is the ready-made one.
 import 'dart:async';
 
 /// A line's book and line index ([SeforimDataSource.lineLocations]).

@@ -77,7 +77,7 @@ final class SearchWorker {
     });
     try {
       final isolate = await Isolate.spawn(_workerMain, (receive.sendPort, directory, nativePath),
-          debugName: 'seforim_search worker', onExit: receive.sendPort);
+          debugName: 'otzaria_search worker', onExit: receive.sendPort);
       final send = await ready.future;
       return worker = SearchWorker._(isolate, send, receive);
     } catch (_) {

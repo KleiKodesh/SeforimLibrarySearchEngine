@@ -1,7 +1,7 @@
 // seforim.db's reads over the HOST's own SQLite connection: schema probe,
 // catalog order, the line feed, notes books, snippet texts. The host plugs in
 // its database layer as a [SeforimSqlConnection] (its sqlite library, its
-// line-content decoder); package:seforim_search_sqlite is the ready-made one.
+// line-content decoder); package:otzaria_search/seforim_db_sqlite.dart is the ready-made one.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -456,7 +456,7 @@ class SeforimSqlDb implements SeforimDataSource {
 
   /// Book [bookId]'s stored text as Otzaria's `libraryBookContentFingerprint`
   /// (otzaria_search_engine 7.2.0) reads it, for the host's textHash (Otzaria's:
-  /// package seforim_search_sqlite's `bookContentFingerprint`). Null when [dbTitle] is
+  /// seforim_db_sqlite.dart's `bookContentFingerprint`). Null when [dbTitle] is
   /// given and is not the book's title. `rows` in `lineIndex, id` order (a TEXT value's
   /// own bytes, a BLOB frame decoded, NULL empty); with [withNotes] and a `line_note`
   /// table with its five columns, `notes` = its rows in `lineIndex, noteIndex` order.

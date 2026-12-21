@@ -1,7 +1,7 @@
 // Issue #29: the per-book index update, Otzaria's rule (book.contentHash).
 import 'dart:convert';
 
-import '../../seforim_search.dart';
+import 'otzaria_search.dart';
 
 import 'note_ids.dart';
 import 'data_source.dart';

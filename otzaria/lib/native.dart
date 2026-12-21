@@ -61,7 +61,7 @@ class NativeAbiMismatchException extends SeforimEngineException {
 /// package's build hook bundles (`hook/build.dart`). Throws when no asset is
 /// bundled (e.g. a plain `dart compile` without hooks).
 @Native<Pointer<Utf8> Function()>(
-    symbol: 'se_native_library_path', assetId: 'package:seforim_search/seforim_search_native')
+    symbol: 'se_native_library_path', assetId: 'package:otzaria_search/seforim_search_native')
 external Pointer<Utf8> _assetLibraryPath();
 
 /// `SeBuffer {u32* data; usize len; usize cap}` — returned by value.

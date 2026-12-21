@@ -79,7 +79,7 @@ in one or two lines. Remove entries that turn out to be wrong.
   (tier boosts + fuzzy floors, each optional, defaults = Otzaria's; Rust + Dart, not C#); the
   per-group rank is the host's `base_books` / `book_generations`. Stage 9: cleanup
   (`sample_line_spec` without app columns). Stage 10 (2026-12-21, ABI 68): Otzaria's text /
-  query helpers and the book textHash are Dart in `otzaria/lib/lib/src/otzaria_text*.dart`
+  query helpers and the book textHash are Dart in `otzaria/lib/otzaria_text*.dart`
   (goldens `dev/otzaria-text/`); crate `otzaria-compat` and feature `otzaria` are gone; the
   engine keeps the generic user-regex plan, whole-term matcher and line matcher
   (`se_regex_plan`, `se_term_regex_*`, `se_line_regex_*`). Stage 11 (2026-12-21, ABI 69): the user documents are app
@@ -567,7 +567,7 @@ In `CONTRIBUTING.md` (the one source; binding for every contributor and agent).
 
 Submodule `engine/SeforimSemanticSearch` (Otzaria's, like this engine; never edit it here) is compiled into
 the engine crate (engine/src), the one native library `seforim_search_native`, in every build and release: its C ABI se_sss_* is
-in `engine/src/ffi.rs` (mod sss); bindings C# `kitveihakodesh/lib/SeforimSearch.cs` (SssNative) + `SemanticEngine.cs`, Dart `otzaria/lib/lib/src/sss`.
+in `engine/src/ffi.rs` (mod sss); bindings C# `kitveihakodesh/lib/SeforimSearch.cs` (SssNative) + `SemanticEngine.cs`, Dart `otzaria/lib/semantic_search.dart`.
 Every main-workspace build needs the submodule checked out (cargo loads its manifests) and its prebuilt static
 FAISS: `git submodule update --init engine/tantivy engine/SeforimSemanticSearch`, then
 `OTZARIA_FAISS_DIR=$(dev/faiss-prebuilt/fetch_prebuilt.sh [<triple>])` (hashes pinned in `dev/faiss-prebuilt/SHA256SUMS`; CI: action

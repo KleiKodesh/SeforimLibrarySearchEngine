@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:seforim_search/seforim_search.dart';
+import 'package:otzaria_search/otzaria_search.dart';
 import 'package:test/test.dart';
 
 String? _nativePath() {

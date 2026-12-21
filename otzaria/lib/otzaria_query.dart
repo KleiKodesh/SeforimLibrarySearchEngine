@@ -1,5 +1,5 @@
-import 'seforim_search.dart';
-import 'seforim_search_sqlite.dart';
+import 'otzaria_search.dart';
+import 'seforim_db_sqlite.dart';
 
 import 'acronym_lexicon.dart';
 

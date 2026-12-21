@@ -6,7 +6,7 @@
 /// ```yaml
 /// hooks:
 ///   user_defines:
-///     seforim_search:
+///     otzaria_search:
 ///       source: prebuilt   # default; or: cargo, file
 ///       path: native/seforim_search_native.dll   # source: file (string, or a map per OS)
 ///       sha256: <hex>      # optional for source: file
@@ -21,9 +21,9 @@ import 'package:code_assets/code_assets.dart';
 import 'package:crypto/crypto.dart';
 import 'package:hooks/hooks.dart';
 
-import 'asset_hashes.g.dart';
+import 'native_asset_hashes.g.dart';
 
-/// The Dart native asset name (`package:seforim_search/seforim_search_native`).
+/// The Dart native asset name (`package:otzaria_search/seforim_search_native`).
 const String assetName = 'seforim_search_native';
 
 /// The GitHub repository whose releases hold the prebuilt libraries.
@@ -69,7 +69,7 @@ String? rustTriple(String target) => const {
 sealed class NativeSource {
   const NativeSource();
 
-  /// Reads the `seforim_search` user-defines. [packageVersion] is this
+  /// Reads the `otzaria_search` user-defines. [packageVersion] is this
   /// package's pubspec version; [hasCargo] / [hasSources] decide the fallback
   /// when no prebuilt library is pinned for the target.
   static NativeSource resolve({
@@ -93,7 +93,7 @@ sealed class NativeSource {
         final path = perOs('path');
         final base = userDefines.baseUri(['path']);
         if (path == null || base == null) {
-          throw ArgumentError('seforim_search: source: file needs a path user-define');
+          throw ArgumentError('otzaria_search: source: file needs a path user-define');
         }
         final file = File(Uri.file(path).isAbsolute ? path : base.resolve(path).toFilePath());
         return LocalFileSource(file, sha256: perOs('sha256'));
@@ -106,7 +106,7 @@ sealed class NativeSource {
         if (hash == null) {
           if (hasCargo && hasSources) return const CargoSource();
           throw UnsupportedError(
-              'seforim_search: no prebuilt native library pinned for $target in release $tag '
+              'otzaria_search: no prebuilt native library pinned for $target in release $tag '
               '(pinned release: ${releaseTag ?? 'none'}). Build it with cargo (source: cargo, '
               'from a checkout of $releaseRepository) or point source: file at a library.');
         }
@@ -114,7 +114,7 @@ sealed class NativeSource {
         return PrebuiltSource(
             Uri.parse(pattern.replaceAll('{tag}', tag).replaceAll('{file}', file)), file, hash);
       default:
-        throw ArgumentError.value(source, 'source', 'seforim_search: expected prebuilt, cargo or file');
+        throw ArgumentError.value(source, 'source', 'otzaria_search: expected prebuilt, cargo or file');
     }
   }
 }
@@ -146,6 +146,6 @@ Future<String> sha256Of(File file) async => (await sha256.bind(file.openRead()).
 Future<void> verifySha256(File file, String expected) async {
   final actual = await sha256Of(file);
   if (actual != expected.toLowerCase()) {
-    throw StateError('seforim_search: SHA-256 of ${file.path} is $actual, expected $expected; refusing to use it.');
+    throw StateError('otzaria_search: SHA-256 of ${file.path} is $actual, expected $expected; refusing to use it.');
   }
 }

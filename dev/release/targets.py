@@ -1,7 +1,7 @@
 """The release targets: one native library per row, shared by the release
 workflow, pin_hashes.py and check_sync.py.
 
-name = Dart target name (lib/src/hook/native_source.dart `targetName`),
+name = Dart target name (lib/native_source.dart `targetName`),
 triple = Rust target, rid = .NET runtime id (None = not in the NuGet package),
 required = must be in every release (desktop); mobile rows are best effort.
 """

@@ -9,9 +9,9 @@
 /// where they occur.
 library;
 
-import 'package:seforim_search/seforim_search.dart';
+import 'package:otzaria_search/otzaria_search.dart';
 
-import 'seforim_search_sqlite.dart';
+import 'seforim_db_sqlite.dart';
 
 /// Otzaria `SearchCatalogueOrderHelper._orderedTopCategories`: the fixed
 /// order of the top categories (titles with gershayim / geresh folded to

@@ -4,7 +4,7 @@
 // `textHash`), so an app switches by changing its import. Pure Dart over the engine's
 // generic regex capabilities ([regexPlan], [LineRegex]); byte-identical to the old engine
 // (golden tests: test/otzaria_text_test.dart).
-import 'package:seforim_search/seforim_search.dart' show LineRegex, SeforimEngineException, TermRegex, regexPlan;
+import 'package:otzaria_search/otzaria_search.dart' show LineRegex, SeforimEngineException, TermRegex, regexPlan;
 
 import 'otzaria_text_display.dart';
 import 'otzaria_text_matcher.dart';

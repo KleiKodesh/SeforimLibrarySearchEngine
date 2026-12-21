@@ -47,10 +47,10 @@ jobs:
           echo "SSS_NATIVE=$(pwd -W 2>/dev/null || pwd)/target/sss-test/release/$lib" >> "$GITHUB_ENV"
       - name: C# (JSON, then MessagePack)
         run: |
-          p=dev/SeforimSearch.Semantic.Tests
-          dotnet build $p -c Release -p:SeforimFetchPrebuiltNative=false -nologo -v q
-          dotnet run --no-build --project $p -c Release -- "$RUNNER_TEMP/semantic-test-library.json" "$SSS_NATIVE"
-          dotnet run --no-build --project $p -c Release -- "$RUNNER_TEMP/semantic-test-library.json" "$SSS_NATIVE" --msgpack
+          p=kitveihakodesh/demo
+          dotnet build $p -c Release -f net10.0 -p:SeforimFetchPrebuiltNative=false -nologo -v q
+          dotnet run --no-build --project $p -c Release -f net10.0 -- semantic-selftest "$RUNNER_TEMP/semantic-test-library.json" "$SSS_NATIVE"
+          dotnet run --no-build --project $p -c Release -f net10.0 -- semantic-selftest "$RUNNER_TEMP/semantic-test-library.json" "$SSS_NATIVE" --msgpack
       - name: Dart
         working-directory: engine/bindings/dart/seforim_search
         run: |

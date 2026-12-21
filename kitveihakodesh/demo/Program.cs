@@ -14,6 +14,7 @@ namespace SeforimSearch.Demo
     ///   build  [--db path] [--index dir] [--max-lines N] [--no-positions] [--keep-marks] [--heap-mb N] [--lines-per-commit N]
     ///   search [--db path] [--index dir] [--prefixes] [--suffixes] [--distance N] [--page-size N] [--pages N] query...
     ///   selftest [--dir path] [--keep] [--msgpack]   (C# corpus-pool and end-to-end tests on a small fixture)
+    ///   semantic-selftest fixture.json native-library [--msgpack]   (the semantic search API on dev/semantic-test-library's set; .NET 10)
     ///   count  [--db path] [--index dir] [--prefixes] [--suffixes] [--distance N] [--ordered] [--cancel-after MS] query...
     ///   load   [--db path] [--index dir] --queries file [--searchers N] [--rounds R] [--commit-every MS] [--update-lines K] [--update-from P]
     ///          (issue #31: N concurrent searches while a writer commits K re-indexed lines every MS ms; see LoadCommand)
@@ -29,11 +30,12 @@ namespace SeforimSearch.Demo
             Console.OutputEncoding = Encoding.UTF8;
             if (args.Length == 0)
             {
-                Console.Error.WriteLine("usage: build|search|count|dump|load|resort|update|substring|selftest [--db path] [--index dir] ...");
+                Console.Error.WriteLine("usage: build|search|count|dump|load|resort|update|substring|selftest|semantic-selftest [--db path] [--index dir] ...");
                 return 2;
             }
             string command = args[0];
             if (command == "selftest") return SelfTest.Run(args);
+            if (command == "semantic-selftest") return SelfTest.RunSemantic(args.Skip(1).ToArray());
             string? db = Option(args, "--db") ?? ResolveSeforimDb();
             string index = Option(args, "--index") ?? Path.Combine(AppContext.BaseDirectory, "TantivyIndex");
             if (db == null || !File.Exists(db))

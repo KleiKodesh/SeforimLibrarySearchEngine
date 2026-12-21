@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.92"
 description = "Query to vector for semantic search: the source's ONNX model with its settings and tokenizer (Otzaria's model.json, Pardes's pardes-model.json), run through a host-supplied ONNX Runtime."
-license = "MIT"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 seforim-vectors = { path = "../seforim-vectors" }

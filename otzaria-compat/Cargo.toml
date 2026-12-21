@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.88"
 description = "Otzaria-specific usage on top of the seforim-engine core: chunk columns, Otzaria's text helpers, the semantic resolver and semantic search"
-license = "MIT"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 seforim-engine = { path = "../seforim-engine" }

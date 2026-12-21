@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.88"
 description = "User documents (a host's own files) as line indexes searched with a library: the registry, id layout, path rules and number pool, on seforim-engine's generic capabilities"
-license = "MIT"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 seforim-engine = { path = "../seforim-engine" }

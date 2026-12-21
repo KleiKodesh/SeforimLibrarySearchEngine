@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.88"
 description = "The search engine: a tantivy line index fed by the host, catalog-order search with per-group matched words, and FtsLib snippet location over host-supplied texts. No database code: the host owns the corpus."
-license = "MIT"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 tantivy = { path = "../tantivy" }

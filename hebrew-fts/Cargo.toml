@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.88"
 description = "Hebrew FTS layer for tantivy — a faithful port of KitveiHakodesh's FtsLib (C#): tokenizer, Hebrew/Aramaic walks, snippet locator."
-license = "MIT"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 tantivy = { path = "../tantivy" }

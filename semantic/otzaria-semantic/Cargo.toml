@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.88"
 description = "Semantic search over the seforim-engine line index: Otzaria's chunk columns and resolver, semantic search, hybrid fusion, passage highlights"
-license = "MIT"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 seforim-engine = { path = "../../seforim-engine" }

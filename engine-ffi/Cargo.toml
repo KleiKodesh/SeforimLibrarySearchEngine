@@ -4,7 +4,7 @@ version = "0.3.0"
 edition = "2021"
 rust-version = "1.88"
 description = "C ABI over seforim-engine: the native library the C# (and later Dart) packages bind to."
-license = "MIT"
+license = "GPL-3.0-or-later"
 
 [lib]
 name = "seforim_search_native"

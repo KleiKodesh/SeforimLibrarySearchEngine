@@ -290,4 +290,12 @@ Details: [docs/packaging.md](docs/packaging.md).
 | [FTS-SPECS-AND-COMPARISONS.md](FTS-SPECS-AND-COMPARISONS.md) | Full specs, charts, speed and hit-count comparisons. |
 | [tools/bench/README.md](tools/bench/README.md) | Running the benchmarks on any machine. |
 
-License: MIT ([LICENSE](LICENSE)); third-party notices in `THIRD-PARTY-NOTICES.md`.
+
+Third-party notices: `THIRD-PARTY-NOTICES.md`.
+
+## License
+
+GPL-3.0, the same license as Otzaria ([LICENSE](LICENSE)). **No warranty and no responsibility:** the
+authors take no responsibility for any use of this software or its results; use it at your own risk.
+The copyright holder, pcinfogmach, reserves the full right to use this code in KitveiHakodesh and in any
+other application of his under any terms. Details: [NOTICE](NOTICE). `tantivy/` keeps its own MIT license.

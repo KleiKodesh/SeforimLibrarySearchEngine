@@ -8,6 +8,9 @@ Review-issue answers are in [review-issue-2-decisions.md](review-issue-2-decisio
 
 ## 2026-12-21
 
+- **License: GPL-3.0 (same as Otzaria)**, with an explicit no-warranty / no-responsibility statement;
+  the copyright holder pcinfogmach reserves full rights to use the code in KitveiHakodesh and any other
+  app of his. See NOTICE.
 - **Four thin layers, source folders, no packages.** (1) Rust engine with a small usage-level C ABI;
   (2) one thin engine-wrapper file per language (`dart/seforim_search`, `csharp/SeforimSearch.Engine`);
   (3) app logic (`dart/otzaria`, `csharp/KitveiHakodesh`), split by concern, each with a thin app API;

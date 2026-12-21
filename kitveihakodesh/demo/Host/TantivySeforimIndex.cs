@@ -604,6 +604,7 @@ namespace SeforimSearch.Demo.Host
         {
             bool verifyFirst = resume, sawFirst = false, capped = false;
             int sinceCommit = 0;
+            var scopes = SectionRule(writer);
             while (queue.TryTake(out var doc))
             {
                 ct.ThrowIfCancellationRequested();
@@ -618,7 +619,7 @@ namespace SeforimSearch.Demo.Host
                 }
                 if (maxLines > 0 && state.LinesDone >= maxLines) { capped = true; break; }
 
-                writer.Add(ToLineDocument(id, state.LinesDone, bookId, text));
+                AddLine(writer, scopes, ToLineDocument(id, state.LinesDone, bookId, text));
                 state.LinesDone++;
                 state.LastLineId = id;
                 if (++sinceCommit >= linesPerCommit)
@@ -652,19 +653,37 @@ namespace SeforimSearch.Demo.Host
         }
 
         /// <summary>The document the build writes for one corpus line at catalog
-        /// <paramref name="position"/>.</summary>
+        /// <paramref name="position"/>. Its scope key (same-section search) is not set: the
+        /// writer's caller sets it with its <see cref="SectionScopeKeys"/> rule
+        /// (<see cref="AddLine"/>).</summary>
         private static LineDocument ToLineDocument(long id, long position, long bookId, string text) =>
             new LineDocument
             {
                 // Otzaria's rule: a heading interrupts the text, no phrase continues into or out of it.
                 // A footnote (virtual notes-book line, issue #13) is a text of its own: never joined.
-                // Sections: the engine applies Otzaria's rule (a new section at each heading line);
-                // a footnote takes its anchor line's section, as Otzaria indexes a note in its line.
                 LineId = id, Position = position, BookId = bookId, Text = text,
-                SectionOf = global::SeforimSearch.Demo.SeforimDb.SeforimDbNoteIds.IsVirtual(id)
-                    ? global::SeforimSearch.Demo.SeforimDb.SeforimDbNoteIds.SourceLineOf(id) : (long?)null,
-                NoCross = text.StartsWith("<h", StringComparison.Ordinal) || global::SeforimSearch.Demo.SeforimDb.SeforimDbNoteIds.IsVirtual(id),
+                NoCross = SectionScopeKeys.IsHeading(text) || global::SeforimSearch.Demo.SeforimDb.SeforimDbNoteIds.IsVirtual(id),
             };
+
+        /// <summary>The line whose section a line takes (Otzaria indexes a footnote inside its
+        /// line): a footnote's anchor line, else null (the heading rule decides).</summary>
+        public static long? SectionAnchor(long id) =>
+            global::SeforimSearch.Demo.SeforimDb.SeforimDbNoteIds.IsVirtual(id)
+                ? global::SeforimSearch.Demo.SeforimDb.SeforimDbNoteIds.SourceLineOf(id) : (long?)null;
+
+        /// <summary>A section rule for <paramref name="writer"/> (one per writer, fed in feed
+        /// order; it continues from the writer's last commit).</summary>
+        public static SectionScopeKeys SectionRule(SeforimIndexWriter writer) =>
+            new SectionScopeKeys(writer.ScopeOf, writer.ScopeBefore);
+
+        /// <summary>Adds <paramref name="line"/> with its scope key from <paramref name="scopes"/>
+        /// (Otzaria's sections: a new section at each heading line, a footnote in its anchor's).</summary>
+        public static void AddLine(SeforimIndexWriter writer, SectionScopeKeys scopes, LineDocument line)
+        {
+            line.ScopeKey = scopes.Next(line.LineId, line.BookId, line.Position, line.Text, SectionAnchor(line.LineId));
+            writer.Add(line);
+            scopes.Accept();
+        }
 
         /// <summary>Reads the documents of the lines at catalog positions
         /// [<paramref name="first"/>, first + <paramref name="count"/>) from seforim.db: the same

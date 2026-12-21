@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using SeforimSearch.Demo.SeforimDbFullTextSearch;
 using SeforimSearch.Engine;
 
 namespace SeforimSearch.Demo
@@ -152,10 +153,21 @@ namespace SeforimSearch.Demo
             // and wherever the host's section (a PDF page) changes, within one document
             using var sc = UserSpaceIndex.Create(Path.Combine(root, "scopes"));
             var ws = sc.Index.OpenWriter(50_000_000, 1);
-            ws.PutDocument("c:/a.txt", "s", new[] { new UserDocumentLine("<h1>one</h1>"), new UserDocumentLine("alpha"),
-                new UserDocumentLine("beta"), new UserDocumentLine("<h2>two</h2>"), new UserDocumentLine("gamma") });
-            ws.PutDocument("c:/b.pdf", "s", new[] { new UserDocumentLine("delta", sectionId: 1),
-                new UserDocumentLine("epsilon", sectionId: 1), new UserDocumentLine("zeta", sectionId: 2) });
+            UserDocumentLine[] Scoped(params (string Text, long? Section)[] lines)
+            {
+                var scopes = new DocumentSectionScopes();
+                return lines.Select(l => new UserDocumentLine(l.Text, scopeKey: scopes.Next(l.Text, l.Section))).ToArray();
+            }
+            ws.PutDocument("c:/a.txt", "s", Scoped(("<h1>one</h1>", null), ("alpha", null), ("beta", null),
+                ("<h2>two</h2>", null), ("gamma", null)));
+            ws.PutDocument("c:/b.pdf", "s", Scoped(("delta", 1), ("epsilon", 1), ("zeta", 2)));
+            // streamed in batches: the rule's state carries over from batch to batch
+            var streamed = new DocumentSectionScopes();
+            ws.BeginDocument("c:/c.pdf", "s");
+            ws.AddDocumentLines(new[] { new UserDocumentLine("iota", scopeKey: streamed.Next("iota", 1)) });
+            ws.AddDocumentLines(new[] { new UserDocumentLine("kappa", scopeKey: streamed.Next("kappa", 1)),
+                new UserDocumentLine("lambda", scopeKey: streamed.Next("lambda", 2)) });
+            ws.EndDocument();
             ws.Commit();
             ws.Dispose();
             int S(string q) => Hits(sc.Index, new SearchOptions(FtsQuerySyntax.Terms(q)) { SameSection = true }).Count;
@@ -163,6 +175,18 @@ namespace SeforimSearch.Demo
             Check(S("alpha gamma") == 0, "same section: a heading opens a new scope");
             Check(S("delta epsilon") > 0, "same section: one PDF page");
             Check(S("epsilon zeta") == 0, "same section: a page change opens a new scope");
+            Check(S("iota kappa") > 0, "same section: one page across two batches");
+            Check(S("kappa lambda") == 0, "same section: a page change across batches");
+            // a caller's own key is used as is: no key = each line its own scope
+            using var raw = UserSpaceIndex.Create(Path.Combine(root, "scopes-raw"));
+            var wr = raw.Index.OpenWriter(50_000_000, 1);
+            wr.PutDocument("c:/r.txt", "s", new[] { new UserDocumentLine("alpha"), new UserDocumentLine("beta"),
+                new UserDocumentLine("gamma", scopeKey: 1), new UserDocumentLine("delta", scopeKey: 1) });
+            wr.Commit();
+            wr.Dispose();
+            int R(string q) => Hits(raw.Index, new SearchOptions(FtsQuerySyntax.Terms(q)) { SameSection = true }).Count;
+            Check(R("alpha beta") == 0, "no scope key: each line is a scope of its own");
+            Check(R("beta delta") > 0, "the caller's scope keys are stored as given");
         }
     }
 }

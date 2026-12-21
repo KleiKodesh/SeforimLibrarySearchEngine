@@ -100,19 +100,12 @@ namespace SeforimSearch.Engine
         public long BookId;
         /// <summary>The raw line text (HTML allowed).</summary>
         public string Text;
-        /// <summary>The line whose section this line belongs to (same-section scope): a footnote
-        /// line's anchor line, added before it (Otzaria indexes a note inside its line). Null
-        /// (every other line): the writer applies Otzaria's rule, a new section at each heading
-        /// line (text starting with &lt;h). The rule runs in this package's writer (the engine
-        /// stores the key it is given), over the lines in the order they are added.</summary>
-        public long? SectionOf;
         /// <summary>The line's scope key (same-section scope: the lines sharing a key form one
-        /// scope), when the caller decides it itself: stored as is, and the lines after it
-        /// continue from it as from a computed key. Null (the default): the writer computes
-        /// it (see <see cref="SectionOf"/>).</summary>
+        /// scope), decided by the caller (its own section rule): stored as is. Null (the default):
+        /// the line is a scope of its own.</summary>
         public long? ScopeKey;
-        /// <summary>No phrase continues into or out of this line (cross-line matching): set
-        /// for headings (Otzaria's rule). The line's word count is computed by the engine.</summary>
+        /// <summary>No phrase continues into or out of this line (cross-line matching). The line's
+        /// word count is computed by the engine.</summary>
         public bool NoCross;
     }
 

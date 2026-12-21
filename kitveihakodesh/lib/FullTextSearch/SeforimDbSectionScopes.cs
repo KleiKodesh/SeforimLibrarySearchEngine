@@ -1,17 +1,21 @@
 using System;
 using System.Collections.Generic;
 
-namespace SeforimSearch.Engine
+namespace SeforimSearch.Demo.SeforimDbFullTextSearch
 {
     /// <summary>
-    /// The scope key of each line a writer is fed (same-section search: the lines sharing a
-    /// key form one scope). Since C ABI 44 the engine computes no sections: this is the host
-    /// rule (Otzaria's sections), one state machine per writer, fed in feed order. A new scope
-    /// starts at each heading line (text starting with <c>&lt;h</c>); a plain line continues
-    /// its group's last scope; a line with an anchor (a footnote) takes its anchor's scope.
-    /// The two index lookups (the last commit) are injected.
+    /// The scope key of each seforim.db line a writer is fed (same-section search: the lines
+    /// sharing a key form one scope). The engine stores the key it is given and computes none
+    /// (C ABI 44): this is the host's section rule (Otzaria's sections), one state machine per
+    /// writer, fed in feed order. A new scope starts at each heading line (text starting with
+    /// <c>&lt;h</c>); a plain line continues its group's last scope; a line with an anchor (a
+    /// footnote) takes its anchor's scope. The two index lookups (the writer's last commit:
+    /// <c>SeforimIndexWriter.ScopeOf</c> / <c>ScopeBefore</c>) are injected.
+    /// Use: <c>line.ScopeKey = rule.Next(...)</c>, <c>writer.Add(line)</c>, then
+    /// <see cref="Accept"/>; <see cref="GroupDeleted"/> after <c>DeleteBook</c>, <see cref="Reset"/>
+    /// after a rollback.
     /// </summary>
-    internal sealed class ScopeKeys
+    public sealed class SectionScopeKeys
     {
         private readonly Func<long, long?> _scopeOf;
         private readonly Func<long, long, long?> _scopeBefore;
@@ -27,7 +31,7 @@ namespace SeforimSearch.Engine
         /// <param name="scopeOf">The stored scope key of a line id as of the last commit, or null.</param>
         /// <param name="scopeBefore">The stored scope key of the group's line with the greatest sort
         /// value below the given one as of the last commit, or null.</param>
-        public ScopeKeys(Func<long, long?> scopeOf, Func<long, long, long?> scopeBefore)
+        public SectionScopeKeys(Func<long, long?> scopeOf, Func<long, long, long?> scopeBefore)
         {
             _scopeOf = scopeOf ?? throw new ArgumentNullException(nameof(scopeOf));
             _scopeBefore = scopeBefore ?? throw new ArgumentNullException(nameof(scopeBefore));
@@ -122,7 +126,34 @@ namespace SeforimSearch.Engine
 
         /// <summary>A heading line: the text starts with the two chars <c>&lt;h</c> (ordinal,
         /// case-sensitive, no trimming).</summary>
-        internal static bool IsHeading(string? text) =>
+        public static bool IsHeading(string? text) =>
             text != null && text.Length >= 2 && text[0] == '<' && text[1] == 'h';
+    }
+
+    /// <summary>
+    /// The scope keys of one user document's lines, fed in order (whole or batch after batch:
+    /// the state carries over): the <see cref="SectionScopeKeys"/> rule within the one document
+    /// (line indexes as ids, the document as one group, nothing committed before it) and a new
+    /// scope wherever the host's section changes (a PDF page). <see cref="Next"/> returns the
+    /// index (within the document) of the line opening the line's scope, or null when that is
+    /// the line itself: the value of <c>UserDocumentLine.ScopeKey</c> (C ABI 49).
+    /// </summary>
+    public sealed class DocumentSectionScopes
+    {
+        private readonly SectionScopeKeys _rule = new SectionScopeKeys(_ => null, (_, __) => null);
+        private long _next;
+        private long? _lastSection;
+
+        /// <summary>The scope of the document's next line (<paramref name="text"/>, in host section
+        /// <paramref name="section"/>, null = none).</summary>
+        public long? Next(string? text, long? section)
+        {
+            long i = _next++;
+            bool sectionChange = i > 0 && section != _lastSection;
+            _lastSection = section;
+            long scope = _rule.Next(i, 0, i, text, null, sectionChange ? i : (long?)null);
+            _rule.Accept();
+            return scope == i ? (long?)null : scope;
+        }
     }
 }

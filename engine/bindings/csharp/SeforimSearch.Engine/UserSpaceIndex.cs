@@ -21,17 +21,18 @@ namespace SeforimSearch.Engine
     /// <summary>One line of a user document.</summary>
     public readonly struct UserDocumentLine
     {
-        public UserDocumentLine(string text, long locator = 0, long? sectionId = null, bool noCross = false)
+        public UserDocumentLine(string text, long locator = 0, long? scopeKey = null, bool noCross = false)
         {
-            Text = text; Locator = locator; SectionId = sectionId; NoCross = noCross;
+            Text = text; Locator = locator; ScopeKey = scopeKey; NoCross = noCross;
         }
         /// <summary>The line's text (indexed; kept only when the document is put with <c>storeText</c>).</summary>
         public string Text { get; }
         /// <summary>The host's locator of the line: a PDF page number, a FastDocView paragraph number.</summary>
         public long Locator { get; }
-        /// <summary>The host's section (a PDF page): a new same-section scope starts wherever it changes,
-        /// besides the heading rule (<see cref="ScopeKeys"/>, applied per document by <c>PutDocument</c>).</summary>
-        public long? SectionId { get; }
+        /// <summary>The line's same-section scope, decided by the host's own section rule: the index (0-based,
+        /// within the document) of the line opening the scope, at most the line's own index. Null: the line
+        /// opens a scope of its own (C ABI 49).</summary>
+        public long? ScopeKey { get; }
         /// <summary>No phrase continues into or out of this line.</summary>
         public bool NoCross { get; }
     }
@@ -299,7 +300,7 @@ namespace SeforimSearch.Engine
         {
             var w = new WireWriter();
             w.BeginObject().Field("path", path).Field("stamp", stamp ?? "").Field("store_text", storeText).Name("lines");
-            new DocumentScopes().Write(w, lines);
+            WriteLines(w, lines);
             byte[] json = w.End().ToBytes();
             fixed (byte* j = json)
             {
@@ -309,7 +310,7 @@ namespace SeforimSearch.Engine
             }
         }
 
-        private DocumentScopes? _openDocument;
+        private bool _openDocument;
 
         /// <summary>Begins a STREAMED put of the document at <paramref name="path"/> (C ABI 55): the same result
         /// as <see cref="PutDocument"/>, its lines fed by <see cref="AddDocumentLines"/> in batches and closed by
@@ -322,19 +323,18 @@ namespace SeforimSearch.Engine
             long r;
             fixed (byte* j = json) r = NativeMethods.se_writer_doc_begin(_handle, j, (UIntPtr)json.Length);
             if (r < 0) throw new SeforimEngineException(Interop.LastError());
-            _openDocument = new DocumentScopes();
+            _openDocument = true;
             return r;
         }
 
-        /// <summary>Adds the next lines of the open document. Line indexes and the scope rule (a new scope where
-        /// <see cref="UserDocumentLine.SectionId"/> changes, also against the previous batch's last line) carry
-        /// over from batch to batch. Returns the document's line count so far. A refused batch adds no line,
-        /// but the scope state has moved on: <see cref="Rollback"/>.</summary>
+        /// <summary>Adds the next lines of the open document. Line indexes (and so
+        /// <see cref="UserDocumentLine.ScopeKey"/>) continue over the whole document. Returns the document's line
+        /// count so far.</summary>
         public long AddDocumentLines(IReadOnlyList<UserDocumentLine> batch)
         {
-            var scopes = _openDocument ?? throw new InvalidOperationException("no open document: BeginDocument first");
+            if (!_openDocument) throw new InvalidOperationException("no open document: BeginDocument first");
             var w = new WireWriter();
-            scopes.Write(w, batch);
+            WriteLines(w, batch);
             byte[] json = w.ToBytes();
             long r;
             fixed (byte* j = json) r = NativeMethods.se_writer_doc_lines(_handle, j, (UIntPtr)json.Length);
@@ -347,38 +347,23 @@ namespace SeforimSearch.Engine
         {
             long r = NativeMethods.se_writer_doc_end(_handle);
             if (r < 0) throw new SeforimEngineException(Interop.LastError());
-            _openDocument = null;
+            _openDocument = false;
             return r;
         }
 
-        /// <summary>A document's lines in their wire form, batch after batch. Scopes (C ABI 49): the ScopeKeys
-        /// rule within this one document (line indexes as ids, the document as one group, nothing committed
-        /// before it) and a new scope wherever the host's section changes; the wire value is the index of the
-        /// line opening the scope.</summary>
-        private sealed class DocumentScopes
+        /// <summary>Writes a document's <paramref name="lines"/> as one JSON array, each line's scope key as the
+        /// host gave it (<see cref="UserDocumentLine.ScopeKey"/>, C ABI 49).</summary>
+        private static void WriteLines(WireWriter w, IReadOnlyList<UserDocumentLine> lines)
         {
-            private readonly ScopeKeys _scopes = new ScopeKeys(_ => null, (_, __) => null);
-            private long _next;
-            private long? _lastSection;
-
-            /// <summary>Writes <paramref name="lines"/> as one JSON array.</summary>
-            public void Write(WireWriter w, IReadOnlyList<UserDocumentLine> lines)
+            w.BeginArray();
+            foreach (var l in lines)
             {
-                w.BeginArray();
-                foreach (var l in lines)
-                {
-                    long i = _next++;
-                    bool sectionChange = i > 0 && l.SectionId != _lastSection;
-                    _lastSection = l.SectionId;
-                    long scope = _scopes.Next(i, 0, i, l.Text, null, sectionChange ? i : (long?)null);
-                    _scopes.Accept();
-                    w.BeginObject().Field("text", l.Text ?? "").Field("locator", l.Locator);
-                    if (scope != i) w.Field("scope_key", scope);
-                    if (l.NoCross) w.Field("no_cross", true);
-                    w.End();
-                }
+                w.BeginObject().Field("text", l.Text ?? "").Field("locator", l.Locator);
+                if (l.ScopeKey is long scope) w.Field("scope_key", scope);
+                if (l.NoCross) w.Field("no_cross", true);
                 w.End();
             }
+            w.End();
         }
 
         /// <summary>Deletes the documents at these paths (unknown paths are skipped); returns how many were

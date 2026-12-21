@@ -77,7 +77,8 @@ in one or two lines. Remove entries that turn out to be wrong.
   `tantivy22`: `LineIndex::create(dir, &SchemaSpec)`, fields through roles, `index::fast_u64` by
   handle; hosts' `IndexOptions` holds the line profile; Rust tests use `create_sample` /
   `schema::sample_line_spec`). Step 3a (2026-12-04, ABI 44): the scope key is the host's
-  (`LineDoc.scope_key`; the section rule lives in the C# / Dart package writers, `ScopeKeys`;
+  (`LineDoc.scope_key`; the section rule is app usage: C# `SectionScopeKeys` in `kitveihakodesh/lib`,
+  Dart `ScopeKeyRule` (moving to `otzaria/lib`); the wrappers only pass the key and expose the
   lookups `scope_of` / `scope_before`). Stage 2 of decision 2 (2026-12-07, no ABI change): crate
   `otzaria-compat` (engine-ffi feature `otzaria`, default on) writes the chunk-recipe columns
   through the core's generic `LineDoc.extra` / `LineHook`; core unit tests compile its
@@ -97,8 +98,8 @@ in one or two lines. Remove entries that turn out to be wrong.
   core keeps the generic BM25 window `LineIndex::bm25_window` / `Bm25Source` over per-word
   spelling sets and no longer depends on seforim-vectors. Without the feature `se_hybrid_open`
   errors (null). Stage 6 (ABI 49): user-docs `put_document` lines carry `scope_key` (index of
-  the opening line in the document, None = itself); C# / Dart apply `ScopeKeys` per document (+ a
-  new scope at a host section change); Rust has no heading rule left (test-only
+  the opening line in the document, None = itself); the apps apply their section rule per document (+ a
+  new scope at a host section change; C# `DocumentSectionScopes`); Rust has no heading rule left (test-only
   `set_rule_scope_keys` stays for library tests). Stage 7 (2026-12-07, no ABI change): crate
   `user-docs` holds the registry, id layout, path rules, number pool and `put_document` (traits
   `UserDocsIndex` / `UserDocsWriter`; `user_docs::create` / `open` / `init`); the core has generic
@@ -482,9 +483,9 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
 - Bump `TantivySeforimIndex.IndexFormatVersion` AND Dart `indexSchemaVersion` (check_sync.py) whenever indexing output changes, or
   BuildLines keeps the stale index.
 - The same-section scope's section is OTZARIA'S (user, 2026-11-30, ported from 5babbce
-  `reference_of_line`): a new section at each heading line (`<h`), computed by the HOST
-  packages' writers while a book is fed in order (since ABI 44; before: Rust `SectionTracker`),
-  key = the opening line's id; a footnote takes its anchor's (`SectionOf`). Hosts no longer feed `line_toc` (the TOC entry
+  `reference_of_line`): a new section at each heading line (`<h`), computed by the APPS
+  while a book is fed in order (since ABI 44; before: Rust `SectionTracker`; C# `SectionScopeKeys` in
+  kitveihakodesh/lib), key = the opening line's id; a footnote takes its anchor's. Hosts no longer feed `line_toc` (the TOC entry
   is still the host's display grouping, read from SQLite by line id). Since format `tantivy21`.
 - Line index stays out of the index (host reads it from SQLite). Sections were
   first kept out too; the user later decided a per-line section fast field so the

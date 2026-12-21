@@ -412,15 +412,10 @@ namespace SeforimSearch.Engine
     public sealed unsafe partial class SeforimIndexWriter : IDisposable
     {
         private readonly WriterHandle _handle;
-        private readonly ScopeKeys _scopeKeys;
-
-        /// <summary>The scope key sent with the last added line (the selftest reads it).</summary>
-        internal long LastScopeKey { get; private set; }
 
         internal SeforimIndexWriter(WriterHandle handle)
         {
             _handle = handle;
-            _scopeKeys = new ScopeKeys(ScopeOf, ScopeBefore);
         }
 
         /// <summary>The current memory budget per indexing thread, in bytes (it moves in
@@ -428,23 +423,21 @@ namespace SeforimSearch.Engine
         public long MemoryBudgetPerThread => (long)NativeMethods.se_writer_memory_budget(_handle);
 
         /// <summary>Queues a line. Not visible to searches until <see cref="Commit"/>. Its scope
-        /// key (same-section scope) is <see cref="LineDocument.ScopeKey"/> when set, else the
-        /// writer's rule over the lines in the order they are added (<see cref="ScopeKeys"/>).</summary>
+        /// key (same-section scope) is <see cref="LineDocument.ScopeKey"/> (the caller's section
+        /// rule); unset, the line is a scope of its own.</summary>
         public void Add(in LineDocument line)
         {
             byte[] text = Interop.ToUtf8(line.Text);
-            long scopeKey = _scopeKeys.Next(line.LineId, line.BookId, line.Position, line.Text, line.SectionOf, line.ScopeKey);
-            LastScopeKey = scopeKey;
-            uint flags = (line.NoCross ? NativeMethods.SE_LINE_NO_CROSS : 0u) | NativeMethods.SE_LINE_HAS_SCOPE_KEY;
+            uint flags = (line.NoCross ? NativeMethods.SE_LINE_NO_CROSS : 0u)
+                         | (line.ScopeKey.HasValue ? NativeMethods.SE_LINE_HAS_SCOPE_KEY : 0u);
             fixed (byte* t = text)
                 Interop.Check(NativeMethods.se_writer_add_line(_handle, (ulong)line.LineId, (ulong)line.Position,
-                    (ulong)line.BookId, (ulong)scopeKey, flags, t, (UIntPtr)text.Length));
-            _scopeKeys.Accept();
+                    (ulong)line.BookId, (ulong)(line.ScopeKey ?? 0), flags, t, (UIntPtr)text.Length));
         }
 
         /// <summary>The stored scope key of a line as of the last commit (lines queued or
-        /// deleted since are not seen), or null.</summary>
-        internal long? ScopeOf(long lineId)
+        /// deleted since are not seen), or null: what a host's section rule continues from.</summary>
+        public long? ScopeOf(long lineId)
         {
             int r = NativeMethods.se_writer_scope_of(_handle, (ulong)lineId, out ulong value);
             if (r < 0) throw Interop.Fail(Interop.LastError());
@@ -453,7 +446,7 @@ namespace SeforimSearch.Engine
 
         /// <summary>The stored scope key of the book's line with the greatest position below
         /// <paramref name="position"/> as of the last commit, or null.</summary>
-        internal long? ScopeBefore(long bookId, long position)
+        public long? ScopeBefore(long bookId, long position)
         {
             int r = NativeMethods.se_writer_scope_before(_handle, (ulong)bookId, (ulong)position, out ulong value);
             if (r < 0) throw Interop.Fail(Interop.LastError());
@@ -468,7 +461,6 @@ namespace SeforimSearch.Engine
         public void DeleteBook(long bookId)
         {
             Interop.Check(NativeMethods.se_writer_delete_book(_handle, (ulong)bookId));
-            _scopeKeys.GroupDeleted(bookId);
         }
 
         /// <summary>Commits; <paramref name="payload"/> is stored atomically with the
@@ -497,7 +489,7 @@ namespace SeforimSearch.Engine
         {
             // also when it failed: the queued lines are gone either way
             try { Interop.Check(NativeMethods.se_writer_rollback(_handle)); }
-            finally { _scopeKeys.Reset(); _openDocument = null; }
+            finally { _openDocument = false; }
         }
 
         /// <summary>Commits pending adds and deletes (keeping the last payload), merges

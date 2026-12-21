@@ -138,6 +138,7 @@ namespace SeforimSearch.Demo.Host
             long[]? repackOrder = report.Repack ? order.ToArray() : null;
             using (var writer = Engine().OpenWriter(UpdateLinesPerCommit > 0 ? 64_000_000 : 30_000_000, 2))
             {
+                var scopes = SectionRule(writer);
                 if (repackOrder != null) Engine().RecordBackgroundMerge(repackOrder);
                 state.Pending = string.Join(",", books.Select(b => b.ToString(CultureInfo.InvariantCulture)));
                 writer.Commit(state.Serialize());
@@ -150,6 +151,8 @@ namespace SeforimSearch.Demo.Host
                     ct.ThrowIfCancellationRequested();
                     writer.DeleteBook(book);
                     writer.DeleteBook(SeforimDbNoteIds.EncodeBook(book));
+                    scopes.GroupDeleted(book);
+                    scopes.GroupDeleted(SeforimDbNoteIds.EncodeBook(book));
                     if (current.TryGetValue(book, out var stamp))
                     {
                         foreach (long id in new[] { book, SeforimDbNoteIds.EncodeBook(book) })
@@ -159,7 +162,7 @@ namespace SeforimSearch.Demo.Host
                             long position = range.First - 1;
                             foreach (var (lineId, text) in corpus.ReadBookDocuments(id, ct))
                             {
-                                writer.Add(ToLineDocument(lineId, position++, id, text));
+                                AddLine(writer, scopes, ToLineDocument(lineId, position++, id, text));
                                 sinceCommit++;
                                 report.LinesWritten++;
                             }

@@ -1301,23 +1301,28 @@ way: every query, collector and statistic sees one index with more segments.
     `<h`); the heading belongs to the section it opens; the lines before a
     book's first heading are one section. This rule is usage, so it lives in
     the hosts (C ABI 44): the engine stores the u64 scope key a host gives
-    per line and knows no headings. The C# and Dart packages compute it in
-    their line writers while a book's lines are fed in order (C#
-    `ScopeKeys`, Dart `scope_keys.dart`; key = the opening line's id, unique
-    across books), so their callers are unchanged. A footnote line (a virtual
-    notes book) takes its anchor line's section (`SectionOf` / `sectionOf`,
-    set from the note id), as Otzaria indexes a note inside its line. A
+    per line and knows no headings, and the C# wrapper only passes the key
+    it is given (`LineDocument.ScopeKey`; unset = the line's own scope). The
+    apps compute it while a book's lines are fed in order: C# `SectionScopeKeys`
+    (kitveihakodesh/lib, `SeforimDbSectionScopes.cs`; the demo's
+    `TantivySeforimIndex.AddLine`), Dart `scope_keys.dart` (still in the Dart
+    package's writer; moving to otzaria/lib); key = the opening line's id,
+    unique across books. A footnote line (a virtual notes book) takes its
+    anchor line's section (the anchor passed to the rule, set from the note
+    id), as Otzaria indexes a note inside its line. A
     writer that resumes a book an earlier writer left half fed continues the
     committed section, read through the engine's generic lookups
     (`se_writer_scope_of`: a document's stored scope; `se_writer_scope_before`:
     the scope of the group's last document before a sort key; both read the
-    last commit, `se_index_scope_of` / `_before` the current view); a per-book
+    last commit, C# `SeforimIndexWriter.ScopeOf` / `ScopeBefore`;
+    `se_index_scope_of` / `_before` the current view); a per-book
     update (delete the book, feed it again) recomputes it. User documents
     (C ABI 49): each `put_document` line carries `scope_key` = the index,
     within the document, of the line opening its scope (absent = itself;
-    the engine stores that line's id); the C# `PutDocument` and Dart
-    `putDocument` apply the same `ScopeKeys` rule per document, plus a new
-    scope wherever the line's host section (a PDF page) changes. The engine
+    the engine stores that line's id); C# `UserDocumentLine.ScopeKey` is sent
+    as given (the app's `DocumentSectionScopes` applies the same rule per
+    document, plus a new scope wherever the line's host section, a PDF page,
+    changes); Dart `putDocument` still applies `ScopeKeys` itself. The engine
     holds no heading rule at all.
   - Two passes, as Otzaria: (1) per word, the set of sections its lines fall
     in (Otzaria's `SectionIdsCollector`, every (word, segment) pair on its
@@ -2759,7 +2764,7 @@ or file formats is in the engine: the host extracts the text and feeds lines.
   or end without one too; a rollback drops it. C ABI `se_writer_doc_begin` /
   `se_writer_doc_lines` / `se_writer_doc_end`; C# `BeginDocument` /
   `AddDocumentLines` / `EndDocument`, Dart `beginDocument` / `addDocumentLines`
-  / `endDocument` (the `ScopeKeys` state carries over between batches).
+  / `endDocument` (line indexes, and so `scope_key`, carry over between batches).
 - **Path field:** every line carries its path as an indexed `path` FACET
   (each ancestor folder is a term of the line, so a folder is one term query;
   schema = the library's + `doc_text` + `path`, in that order). The folder

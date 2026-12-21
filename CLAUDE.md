@@ -323,7 +323,7 @@ seforim.db knowledge). Hits carry no TOC entry; the host reads it by line id.
   require typed marks; the cap groups mark-free forms. Vocalized mode filters to lines
   carrying a mark (`marked` field), as Otzaria's textVocalized. Old exact-marks mode gone.
 - **Divine-name spellings, always on** (user, issue #39): a literal query word in one spelling
-  also searches the others of its class (the engine's Hebrew text layer `search::word_matching::divine_name_placeholders` = FtsLib `DivineNames.cs`,
+  also searches the others of its class (the engine's Hebrew text layer `search::term_expansion::divine_name_placeholders` = FtsLib `DivineNames.cs`,
   query-side, no index change, no ktiv on the alternatives). Classes (user-approved from the
   seforim.db survey): tetragrammaton (full, U+05E7 / U+05D3 placeholders, double yod) and Elohim
   with U+05E7 for U+05D4 (fixed suffix list). Excluded other words: U+05E9 + U+05D3 form,

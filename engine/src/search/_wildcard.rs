@@ -24,7 +24,7 @@ use tantivy::query::{EnableScoring, MatchedTermsSink, Query, SpanTermSource, Wei
 use tantivy::schema::Field;
 use tantivy_fst::Automaton;
 
-use crate::search::word_matching::options_automaton::DEFAULT_MAX_EXPANDED_TERMS;
+use crate::search::term_expansion::options_automaton::DEFAULT_MAX_EXPANDED_TERMS;
 
 /// Why a pattern is not searchable. The caller skips the AND slot (FtsLib's
 /// `rejected`), unlike a supported pattern that matches nothing, which makes
@@ -56,7 +56,7 @@ pub struct WildcardPattern {
     /// letters; every other mark of a term is free (zero width), and a char
     /// a `*` matches may carry any marks or none. False: the pattern has no
     /// mark (on a marks-keeping index the walk reads it through
-    /// [`MarkFree`](crate::search::word_matching::ignore_nikud::MarkFree)).
+    /// [`MarkFree`](crate::search::term_expansion::ignore_nikud::MarkFree)).
     free_marks: bool,
 }
 
@@ -130,7 +130,7 @@ impl WildcardPattern {
     }
 
     /// True when the pattern carries typed marks it requires (vocalized
-    /// matching, see [`crate::search::word_matching::options_automaton::required_marks_form`]): its automaton
+    /// matching, see [`crate::search::term_expansion::options_automaton::required_marks_form`]): its automaton
     /// then reads a term's marks itself, so it runs on the marked term.
     pub fn requires_marks(&self) -> bool {
         self.free_marks
@@ -256,7 +256,7 @@ impl WildcardAutomaton {
         let tokens = &self.pattern.tokens;
         if pending == HOLD_MARK {
             // a free mark: skipped, back where it began
-            if crate::search::word_matching::ignore_nikud::is_mark_char(held(config), byte) {
+            if crate::search::term_expansion::ignore_nikud::is_mark_char(held(config), byte) {
                 self.close_into(pack(v, t, off, used, 0), out);
             }
             return;
@@ -264,14 +264,14 @@ impl WildcardAutomaton {
         if pending > 0 {
             // continuation byte of a char a star is consuming (a mark is
             // zero width, never a star's char: the free-mark path reads it)
-            if byte & 0xC0 == 0x80 && !crate::search::word_matching::ignore_nikud::is_mark_char(held(config), byte) {
+            if byte & 0xC0 == 0x80 && !crate::search::term_expansion::ignore_nikud::is_mark_char(held(config), byte) {
                 self.close_into(pack(v, t, 0, used, pending - 1), out);
             }
             return;
         }
         // Vocalized: any mark of the term may be free (a typed one is also
         // read by its literal below, as required).
-        if self.pattern.free_marks && crate::search::word_matching::ignore_nikud::is_mark_lead(byte) {
+        if self.pattern.free_marks && crate::search::term_expansion::ignore_nikud::is_mark_lead(byte) {
             let hold = with_held(pack(v, t, off, used, HOLD_MARK), byte);
             if !out.contains(&hold) {
                 out.push(hold);
@@ -413,15 +413,15 @@ impl HebrewWildcardQuery {
     }
 
     /// The index keeps marks in its terms (`keep_marks`): the pattern then
-    /// reads them as zero width ([`crate::search::word_matching::ignore_nikud::MarkFree`]), so it matches
+    /// reads them as zero width ([`crate::search::term_expansion::ignore_nikud::MarkFree`]), so it matches
     /// what it matches on the mark-stripped index. A pattern with typed
     /// (required) marks reads them itself ([`WildcardPattern::requires_marks`]).
     pub fn set_marked_terms(&mut self, marked_terms: bool) {
         self.marked_terms = marked_terms;
     }
 
-    fn plan<'s>(&'s self, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::search::word_matching::ignore_nikud::WeightPlan<'s> {
-        crate::search::word_matching::ignore_nikud::WeightPlan {
+    fn plan<'s>(&'s self, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::search::term_expansion::ignore_nikud::WeightPlan<'s> {
+        crate::search::term_expansion::ignore_nikud::WeightPlan {
             field: self.field,
             sink: self.matched_terms_sink.as_ref(),
             cap: Some(self.max_expansions),

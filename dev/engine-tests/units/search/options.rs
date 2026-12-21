@@ -46,7 +46,7 @@ fn ktiv_rules_ftslib_uses_ftslib_variants() {
     );
     let o: SearchOptions = serde_json::from_str(&json).unwrap();
     assert_eq!(o.ktiv_rules, KtivRulesSpec::Otzaria);
-    let want: Vec<String> = seforim_engine::search::word_matching::spelling_variants::ftslib_ketiv_variants(word, 40)
+    let want: Vec<String> = seforim_engine::search::term_expansion::spelling_variants::ftslib_ketiv_variants(word, 40)
         .into_iter()
         .map(|v| format!("*{v}*"))
         .collect();

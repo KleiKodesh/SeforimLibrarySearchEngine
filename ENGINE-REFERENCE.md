@@ -675,7 +675,7 @@ fields after them). The user index searches together with the library this
 way: every query, collector and statistic sees one index with more segments.
 
 ### seforim-engine `hebrew` module (formerly crate the engine's Hebrew text layer)
-- **Divine-name placeholder spellings** (`search::word_matching::divine_name_placeholders`, issue #39; FtsLib
+- **Divine-name placeholder spellings** (`search::term_expansion::divine_name_placeholders`, issue #39; FtsLib
   `DivineNames.cs`, same table): two classes. Tetragrammaton: the full spelling
   U+05D9 U+05D4 U+05D5 U+05D4, the placeholders with U+05E7 or U+05D3 in places 2 and 4,
   and the double yod U+05D9 U+05D9. Elohim: U+05D0 U+05DC [U+05D5] X U+05D9 + suffix
@@ -838,7 +838,7 @@ way: every query, collector and statistic sees one index with more segments.
 - **Words + flags, no query syntax (appendix H).** The library reads no
   query syntax: each app parses its own (`*`, `?`, `~N`, `%`, `-`, `|`,
   `"..."`, `>N`, `/regex/`) into words with flags. What stays in the
-  library is text normalisation (`search::word_matching::word_terms` `word_terms`): the word
+  library is text normalisation (`search::term_expansion::word_terms` `word_terms`): the word
   rule cuts a word into sub-words exactly as the index tokenizer (maqaf,
   punctuation; `*` / `?` count as word chars in a wildcard), quotes and
   marks fold as in the index, and a literal of 128 bytes or more is
@@ -1702,7 +1702,7 @@ way: every query, collector and statistic sees one index with more segments.
     term: Otzaria's `contains_attached_marks` on the raw line).
   - Default search on it: every walk (word walks, wildcard, `%`, fuzzy
     DFA, user regex, FM verification) reads the marks as zero width
-    (`seforim_engine::search::word_matching::ignore_nikud::MarkFree`, a walk state around any term automaton)
+    (`seforim_engine::search::term_expansion::ignore_nikud::MarkFree`, a walk state around any term automaton)
     and the cap counts the mark-free forms (tantivy `ZeroWidthChars`: the
     vocalized spellings of a word are one slot, summed doc counts), so the
     lines are those of the mark-stripped index. The plain fast path stays
@@ -2957,7 +2957,7 @@ every differing query.
   `*`, no `?`) and a `%` word: each variant is expanded like the typed
   pattern and ORed in its slot. The rules are a per-word option,
   `ktiv_rules`: `otzaria` (default, Otzaria's vav / yod rules) or `ftslib`,
-  a step-for-step port of FtsLib's `KetivExpander` (`engine/src/search/word_matching.rs`:
+  a step-for-step port of FtsLib's `KetivExpander` (`engine/src/search/term_expansion.rs`:
   preserved suffixes, edge vav / yod consonantal, single deletions, bare
   skeleton, base-3 insertion masks over the first 4 gaps, original-stem
   insertions, cap 40 distinct forms in FtsLib's order), whose forms are the

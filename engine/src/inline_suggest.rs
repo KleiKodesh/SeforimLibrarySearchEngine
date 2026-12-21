@@ -147,7 +147,7 @@ fn is_word(typed: &str, found: &str) -> bool {
 }
 
 /// The other spellings of a divine name, for autocomplete: the search's own
-/// table ([`crate::search::word_matching::divine_name_placeholders::divine_name_alternatives`]), and the forms
+/// table ([`crate::search::term_expansion::divine_name_placeholders::divine_name_alternatives`]), and the forms
 /// a writer uses that the search leaves out: with or without the vav in the
 /// Elohim forms, and the he or dalet with a geresh for the Tetragrammaton. After
 /// up to two prefix letters, unmarked words only for the extras. Written as
@@ -164,7 +164,7 @@ fn name_forms(word: &str) -> Vec<String> {
         "\u{05D3}'",
         "\u{05D3}\u{05F3}",
     ];
-    let mut out = crate::search::word_matching::divine_name_placeholders::divine_name_alternatives(word);
+    let mut out = crate::search::term_expansion::divine_name_placeholders::divine_name_alternatives(word);
     if word.chars().any(crate::tokenizer::character_classifier::is_term_mark) {
         return out;
     }
@@ -207,7 +207,7 @@ fn name_forms(word: &str) -> Vec<String> {
                 None
             };
             if let Some(other) = other {
-                for form in crate::search::word_matching::divine_name_placeholders::divine_name_alternatives(&other) {
+                for form in crate::search::term_expansion::divine_name_placeholders::divine_name_alternatives(&other) {
                     add(form, &mut out);
                 }
                 add(other, &mut out);
@@ -828,7 +828,7 @@ impl CompletionSession {
 fn word_terms(inverted: &InvertedIndexReader, word: &str, forms: &[String], marked: bool) -> Result<Option<Vec<TermInfo>>> {
     let quoted = word.chars().any(crate::tokenizer::character_classifier::is_term_quote);
     let all = std::iter::once(word).chain(forms.iter().map(|f| f.as_str()));
-    let exact = crate::search::word_matching::ignore_quotes::QuoteFree::new(crate::SetAutomaton::from_strings(all), !quoted);
+    let exact = crate::search::term_expansion::ignore_quotes::QuoteFree::new(crate::SetAutomaton::from_strings(all), !quoted);
     terms_of(inverted, &exact, marked, usize::MAX)
 }
 

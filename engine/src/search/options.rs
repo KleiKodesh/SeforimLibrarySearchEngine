@@ -15,7 +15,7 @@
 //! ([`GroupSpec`]) and their walk options ([`WalkOptionsSpec`], [`TypoModeSpec`],
 //! [`KtivRulesSpec`]), [`ProximitySpec`] and [`ExcludeSpec`].
 
-use crate::search::word_matching::options_automaton::required_marks_form;
+use crate::search::term_expansion::options_automaton::required_marks_form;
 use crate::{QueryTerm, WordKind, DEFAULT_CONTEXT_WORDS};
 use serde::{Deserialize, Serialize};
 
@@ -905,7 +905,7 @@ fn group(term: QueryTerm, o: WalkOptionsSpec) -> GroupSpec {
             // the word's options but no ktiv variants (FtsLib adds the
             // ketiv variants of the typed word only), ORed in the slot
             let name_options = WalkOptionsSpec { ktiv_male_haser: false, ..o };
-            let names: Vec<GroupSpec> = crate::search::word_matching::divine_name_placeholders::divine_name_alternatives(&word)
+            let names: Vec<GroupSpec> = crate::search::term_expansion::divine_name_placeholders::divine_name_alternatives(&word)
                 .into_iter()
                 .map(|word| GroupSpec::Word { word, options: name_options })
                 .collect();
@@ -1014,12 +1014,12 @@ fn star_core(pattern: &str) -> Option<(&str, &str, &str)> {
 /// The ktiv male / haser variants of `word`, the word itself left out.
 fn ktiv_variants(word: &str, rules: KtivRulesSpec) -> Vec<String> {
     match rules {
-        KtivRulesSpec::FtsLib => crate::search::word_matching::spelling_variants::ftslib_ketiv_variants(
+        KtivRulesSpec::FtsLib => crate::search::term_expansion::spelling_variants::ftslib_ketiv_variants(
             word,
-            crate::search::word_matching::spelling_variants::FTSLIB_KTIV_MAX_VARIANTS,
+            crate::search::term_expansion::spelling_variants::FTSLIB_KTIV_MAX_VARIANTS,
         ),
         KtivRulesSpec::Otzaria => {
-            crate::search::word_matching::word_variants::ktiv_male_haser_variants(word).into_iter().filter(|v| v != word).collect()
+            crate::search::term_expansion::word_variants::ktiv_male_haser_variants(word).into_iter().filter(|v| v != word).collect()
         }
     }
 }

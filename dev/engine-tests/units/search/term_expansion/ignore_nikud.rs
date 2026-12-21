@@ -1,7 +1,7 @@
-//! The tests of `seforim_engine::search::word_matching::ignore_nikud`, over the public API.
+//! The tests of `seforim_engine::search::term_expansion::ignore_nikud`, over the public API.
 
-use seforim_engine::search::word_matching::ignore_nikud::*;
-use seforim_engine::search::word_matching::term_set_automaton::SetAutomaton;
+use seforim_engine::search::term_expansion::ignore_nikud::*;
+use seforim_engine::search::term_expansion::term_set_automaton::SetAutomaton;
 use seforim_engine::Automaton;
 
 fn matches<A: Automaton>(a: &A, s: &str) -> bool

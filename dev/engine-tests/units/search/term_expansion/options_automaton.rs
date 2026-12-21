@@ -1,11 +1,11 @@
-//! The tests of `seforim_engine::search::word_matching::options_automaton`, over the public API.
+//! The tests of `seforim_engine::search::term_expansion::options_automaton`, over the public API.
 
 mod expansion_cap;
 
-use seforim_engine::search::word_matching::options_automaton::*;
+use seforim_engine::search::term_expansion::options_automaton::*;
 use seforim_engine::*;
-use seforim_engine::search::word_matching::ignore_quotes::QuoteFree;
-use seforim_engine::search::word_matching::word_variants;
+use seforim_engine::search::term_expansion::ignore_quotes::QuoteFree;
+use seforim_engine::search::term_expansion::word_variants;
 use std::collections::BTreeSet;
 use tantivy::schema::Field;
 
@@ -858,7 +858,7 @@ fn ktiv_ftslib_rules_accept_exactly_ftslib_forms() {
         ktiv_rules: KtivRules::FtsLib,
         ..Default::default()
     };
-    for &(word, expected) in crate::search::word_matching::spelling_variants::FTSLIB_CASES {
+    for &(word, expected) in crate::search::term_expansion::spelling_variants::FTSLIB_CASES {
         let a = walk(word, k);
         let want: BTreeSet<String> =
             expected.iter().map(|s| s.to_string()).chain([word.to_string()]).collect();

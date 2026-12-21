@@ -471,7 +471,7 @@ fn spellings(searcher: &Searcher, field: Field, word: &str, marked_terms: bool) 
     if quoted && !marked_terms {
         return Ok(out);
     }
-    let automaton = crate::search::word_matching::ignore_quotes::QuoteFree::new(crate::SetAutomaton::from_strings([word]), !quoted);
+    let automaton = crate::search::term_expansion::ignore_quotes::QuoteFree::new(crate::SetAutomaton::from_strings([word]), !quoted);
     let mut add = |key: &[u8]| {
         if let Ok(term) = std::str::from_utf8(key) {
             if !out.iter().any(|known| known == term) {
@@ -1508,7 +1508,7 @@ struct Vocalized {
 /// The terms of a word under vocalized matching ([`Vocalized`]), the
 /// required form first.
 fn vocalized_spellings(searcher: &Searcher, field: Field, word: &str, v: Vocalized) -> Result<Vec<String>> {
-    use crate::search::word_matching::options_automaton::{required_marks_form, HebrewWalkAutomaton, WalkOptions};
+    use crate::search::term_expansion::options_automaton::{required_marks_form, HebrewWalkAutomaton, WalkOptions};
     let typed = required_marks_form(word, v.match_nikud, v.match_teamim);
     let options = WalkOptions { match_nikud: v.match_nikud, match_teamim: v.match_teamim, marked_terms: true, ..Default::default() };
     let automaton = HebrewWalkAutomaton::new(&typed, &options);

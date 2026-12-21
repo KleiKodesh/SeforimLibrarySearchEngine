@@ -1,4 +1,4 @@
-//! The tests of `seforim_engine::search::word_matching::word_variants`, over the public API.
+//! The tests of `seforim_engine::search::term_expansion::word_variants`, over the public API.
 
 
 #[test]
@@ -23,7 +23,7 @@ fn query_words_hold_only_term_quotes() {
         }
     }
 }
-use seforim_engine::search::word_matching::word_variants::*;
+use seforim_engine::search::term_expansion::word_variants::*;
 use seforim_engine::tokenizer::character_classifier::is_term_quote;
 
 fn has(word: &str, variant: &str) -> bool {

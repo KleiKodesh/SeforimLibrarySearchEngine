@@ -26,7 +26,7 @@ mod search {
     mod _regex;
     mod searcher;
     mod _wildcard;
-    mod word_matching {
+    mod term_expansion {
         mod divine_name_placeholders;
         mod ignore_nikud;
         mod ignore_quotes;

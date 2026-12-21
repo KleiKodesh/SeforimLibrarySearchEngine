@@ -1423,7 +1423,7 @@ impl LineIndex {
                 let Some(cores) = q.substring_cores() else { return Ok(None) };
                 let Some(sidecars) = sidecars()? else { return Ok(None) };
                 let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, &**inv)).collect();
-                let pinned = crate::search::word_matching::ignore_nikud::exact_forms(word);
+                let pinned = crate::search::term_expansion::ignore_nikud::exact_forms(word);
                 let accepts = q.acceptor();
                 let rank = q.expansion_rank();
                 expansion::expand_cores(

@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::search::word_matching::divine_name_placeholders`, over the public API.
+//! The tests of `seforim_engine::search::term_expansion::divine_name_placeholders`, over the public API.
 
-use seforim_engine::search::word_matching::divine_name_placeholders::*;
+use seforim_engine::search::term_expansion::divine_name_placeholders::*;
 
 const FULL: &str = "\u{05D9}\u{05D4}\u{05D5}\u{05D4}";
 const Q: &str = "\u{05D9}\u{05E7}\u{05D5}\u{05E7}";

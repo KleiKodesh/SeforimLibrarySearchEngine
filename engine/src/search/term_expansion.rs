@@ -1,4 +1,5 @@
-//! Word matching: how one query word is matched against the index.
+//! Term expansion (word matching): how one query word is matched against the index, i.e.
+//! expanded into the index terms it stands for.
 //!
 //! - [`word_terms`]: a typed word into its index terms.
 //! - [`ignore_nikud`]: nikud and te'amim ignored or kept.
@@ -141,7 +142,7 @@ pub mod ignore_nikud {
 //!
 //! A search that matches marks (Otzaria's `match_nikud` / `match_teamim`)
 //! is the word walk itself with the typed marks required on their letters
-//! and every other mark free ([`crate::search::word_matching::options_automaton`]).
+//! and every other mark free ([`crate::search::term_expansion::options_automaton`]).
 
 use tantivy::termdict::ZeroWidthChars;
 use tantivy_fst::Automaton;
@@ -1263,9 +1264,9 @@ use tantivy::query::{
 use tantivy::schema::Field;
 use tantivy_fst::Automaton;
 
-use crate::search::word_matching::ignore_quotes::QuoteFree;
-use crate::search::word_matching::term_set_automaton::SetAutomaton;
-use crate::search::word_matching::word_variants;
+use crate::search::term_expansion::ignore_quotes::QuoteFree;
+use crate::search::term_expansion::term_set_automaton::SetAutomaton;
+use crate::search::term_expansion::word_variants;
 
 /// A word with ≤ this many letters counts as "short" (raises the advanced
 /// prefix/suffix allowances).
@@ -1327,7 +1328,7 @@ pub struct WalkOptions {
     pub ignore_quotes: bool,
     /// Off (default, Otzaria): an index term also matches by its quote-free
     /// form, so `רמבם` finds `רמב"ם` (Otzaria's quote-free twin token, done at
-    /// query time by [`crate::search::word_matching::ignore_quotes::QuoteFree`]). On: index terms must
+    /// query time by [`crate::search::term_expansion::ignore_quotes::QuoteFree`]). On: index terms must
     /// match as written.
     pub exact_quotes: bool,
     /// שגיאות כתיב (Otzaria's typo option), expanded per [`TypoMode`].
@@ -1347,7 +1348,7 @@ pub struct WalkOptions {
     pub match_teamim: bool,
     /// Set by the engine: the index keeps marks in its terms (its
     /// `keep_marks` layout). The walk then reads every mark as zero width
-    /// ([`crate::search::word_matching::ignore_nikud::MarkFree`]) unless the word requires typed marks.
+    /// ([`crate::search::term_expansion::ignore_nikud::MarkFree`]) unless the word requires typed marks.
     pub marked_terms: bool,
 
     // ── Limits, set by the caller (Otzaria). None = the defaults below. ──
@@ -1562,9 +1563,9 @@ fn core_variants(word: &str, options: &WalkOptions, edits: bool) -> BTreeSet<Str
     if options.ktiv_male_haser && options.ktiv_rules == KtivRules::FtsLib {
         // FtsLib's ExpandGroup: the word, then KetivExpander.Expand(word).
         set = word_variants::expand_set(&set, |w| {
-            let mut forms: BTreeSet<String> = crate::search::word_matching::spelling_variants::ftslib_ketiv_variants(
+            let mut forms: BTreeSet<String> = crate::search::term_expansion::spelling_variants::ftslib_ketiv_variants(
                 w,
-                crate::search::word_matching::spelling_variants::FTSLIB_KTIV_MAX_VARIANTS,
+                crate::search::term_expansion::spelling_variants::FTSLIB_KTIV_MAX_VARIANTS,
             )
             .into_iter()
             .collect();
@@ -1963,7 +1964,7 @@ impl HebrewWalkAutomaton {
     /// letters (vocalized matching; see [`required_marks_form`]) and every
     /// other mark of a term is free. A word without marks matches mark-free
     /// terms only: on an index that keeps marks, wrap it in
-    /// [`MarkFree`](crate::search::word_matching::ignore_nikud::MarkFree) ([`HebrewWalkQuery`] does).
+    /// [`MarkFree`](crate::search::term_expansion::ignore_nikud::MarkFree) ([`HebrewWalkQuery`] does).
     pub fn new(word: &str, options: &WalkOptions) -> HebrewWalkAutomaton {
         Self::build(word, options, true)
     }
@@ -2168,7 +2169,7 @@ impl HebrewWalkAutomaton {
             } else if is_two_byte_lead(b) {
                 for &(b2, t2) in self.core.edges(t) {
                     // a typed (required) mark is not a character to edit
-                    if !crate::search::word_matching::ignore_nikud::is_mark_char(b, b2) {
+                    if !crate::search::term_expansion::ignore_nikud::is_mark_char(b, b2) {
                         f(char_key(b, Some(b2)), t2);
                     }
                 }
@@ -2179,9 +2180,9 @@ impl HebrewWalkAutomaton {
     /// Calls `f(node)` for every mark the core trie spells from `node`.
     fn for_each_child_mark(&self, node: u32, mut f: impl FnMut(u32)) {
         for &(b, t) in self.core.edges(node) {
-            if crate::search::word_matching::ignore_nikud::is_mark_lead(b) {
+            if crate::search::term_expansion::ignore_nikud::is_mark_lead(b) {
                 for &(b2, t2) in self.core.edges(t) {
-                    if crate::search::word_matching::ignore_nikud::is_mark_char(b, b2) {
+                    if crate::search::term_expansion::ignore_nikud::is_mark_char(b, b2) {
                         f(t2);
                     }
                 }
@@ -2238,7 +2239,7 @@ impl HebrewWalkAutomaton {
         match pending(config) {
             PEND_EDIT_LEAD => {
                 // a free mark is never a typo edit (Otzaria counts letters)
-                if is_continuation(byte) && !(self.free_marks && crate::search::word_matching::ignore_nikud::is_mark_char(data(config) as u8, byte)) {
+                if is_continuation(byte) && !(self.free_marks && crate::search::term_expansion::ignore_nikud::is_mark_char(data(config) as u8, byte)) {
                     let base = pack(TAG_CORE, PEND_NONE, value(config)) | gate;
                     self.typo_after_char(base, char_key(data(config) as u8, Some(byte)), out);
                 }
@@ -2270,7 +2271,7 @@ impl HebrewWalkAutomaton {
             }
             // Resolving a possible free mark: <lead> <tail>.
             PEND_MARK => {
-                if crate::search::word_matching::ignore_nikud::is_mark_char(data(config) as u8, byte) {
+                if crate::search::term_expansion::ignore_nikud::is_mark_char(data(config) as u8, byte) {
                     // Mark skipped; back to where we were.
                     self.close_into(pack(t, PEND_NONE, value(config)) | gate, out);
                 }
@@ -2301,7 +2302,7 @@ impl HebrewWalkAutomaton {
             TAG_CORE => value(config) == SetAutomaton::ROOT && config & EDITED == 0,
             _ => false,
         };
-        if self.free_marks && !no_letter_yet && crate::search::word_matching::ignore_nikud::is_mark_lead(byte) {
+        if self.free_marks && !no_letter_yet && crate::search::term_expansion::ignore_nikud::is_mark_lead(byte) {
             let pend = with_data(pack(t, PEND_MARK, value(config)) | gate, byte as u16);
             if !out.contains(&pend) {
                 out.push(pend);
@@ -2503,7 +2504,7 @@ impl HebrewWalkQuery {
     }
 
     /// The word's automaton, and whether it must read marks as zero width
-    /// ([`MarkFree`](crate::search::word_matching::ignore_nikud::MarkFree)): on an index that keeps marks,
+    /// ([`MarkFree`](crate::search::term_expansion::ignore_nikud::MarkFree)): on an index that keeps marks,
     /// a word with no required mark (see [`required_marks_form`]) matches
     /// every vocalization, exactly what the mark-stripped index matches; a
     /// word with required marks walks them itself (vocalized matching).
@@ -2515,13 +2516,13 @@ impl HebrewWalkQuery {
         (automaton, o.marked_terms && !required)
     }
 
-    fn plan<'s>(&'s self, mark_free: bool, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::search::word_matching::ignore_nikud::WeightPlan<'s> {
-        crate::search::word_matching::ignore_nikud::WeightPlan {
+    fn plan<'s>(&'s self, mark_free: bool, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::search::term_expansion::ignore_nikud::WeightPlan<'s> {
+        crate::search::term_expansion::ignore_nikud::WeightPlan {
             field: self.field,
             sink: self.matched_terms_sink.as_ref(),
             cap: Some(self.max_expansions),
             segments,
-            pinned: crate::search::word_matching::ignore_nikud::exact_forms(&self.word),
+            pinned: crate::search::term_expansion::ignore_nikud::exact_forms(&self.word),
             marked_terms: self.options.marked_terms,
             mark_free,
             rank: self.overflow_rank(mark_free),
@@ -2562,8 +2563,8 @@ impl HebrewWalkQuery {
         type Accepts = Box<dyn Fn(&[u8]) -> bool + Send + Sync>;
         let (exact, list): (Accepts, Accepts) = if mark_free {
             let (e, l) = (
-                crate::search::word_matching::ignore_nikud::MarkFree::new(exact),
-                crate::search::word_matching::ignore_nikud::MarkFree::new(list),
+                crate::search::term_expansion::ignore_nikud::MarkFree::new(exact),
+                crate::search::term_expansion::ignore_nikud::MarkFree::new(list),
             );
             (Box::new(move |t| run(&e, t)), Box::new(move |t| run(&l, t)))
         } else {
@@ -2603,7 +2604,7 @@ impl HebrewWalkQuery {
                             quote_free,
                         );
                         if mark_free {
-                            let a = crate::search::word_matching::ignore_nikud::MarkFree::new(a);
+                            let a = crate::search::term_expansion::ignore_nikud::MarkFree::new(a);
                             Box::new(move |t: &[u8]| run(&a, t)) as Accepts
                         } else {
                             Box::new(move |t: &[u8]| run(&a, t)) as Accepts
@@ -2654,7 +2655,7 @@ impl HebrewWalkQuery {
     pub fn acceptor(&self) -> Box<dyn Fn(&[u8]) -> bool> {
         let (automaton, mark_free) = self.automaton();
         if mark_free {
-            let automaton = crate::search::word_matching::ignore_nikud::MarkFree::new(automaton);
+            let automaton = crate::search::term_expansion::ignore_nikud::MarkFree::new(automaton);
             Box::new(move |term| run(&automaton, term))
         } else {
             Box::new(move |term| run(&automaton, term))
@@ -2665,7 +2666,7 @@ impl HebrewWalkQuery {
     pub fn accepts(&self, term: &[u8]) -> bool {
         let (automaton, mark_free) = self.automaton();
         if mark_free {
-            run(&crate::search::word_matching::ignore_nikud::MarkFree::new(automaton), term)
+            run(&crate::search::term_expansion::ignore_nikud::MarkFree::new(automaton), term)
         } else {
             run(&automaton, term)
         }

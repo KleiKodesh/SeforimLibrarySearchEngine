@@ -33,7 +33,7 @@ pub mod search {
     pub mod order;
     pub mod searcher;
     pub mod snippets;
-    pub mod word_matching;
+    pub mod term_expansion;
 }
 pub mod tokenizer;
 pub mod throttle;
@@ -64,11 +64,11 @@ pub use search::snippets::session::{
     HitLines, Snippet, SnippetSession, WordWindow, SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_TRAILING_ELLIPSIS,
 };
 pub use search::_wildcard::{HebrewWildcardQuery, WildcardPattern, WildcardRejected};
-pub use search::word_matching::ignore_nikud::MarkFree;
-pub use search::word_matching::options_automaton::{HebrewWalkAutomaton, HebrewWalkQuery, KtivRules, TypoMode, WalkOptions, DEFAULT_MAX_EXPANDED_TERMS};
-pub use search::word_matching::term_set_automaton::SetAutomaton;
-pub use search::word_matching::term_set_automaton::explicit_terms::ExactTermsQuery;
-pub use search::word_matching::word_terms::{word_terms, QueryTerm, WordKind};
+pub use search::term_expansion::ignore_nikud::MarkFree;
+pub use search::term_expansion::options_automaton::{HebrewWalkAutomaton, HebrewWalkQuery, KtivRules, TypoMode, WalkOptions, DEFAULT_MAX_EXPANDED_TERMS};
+pub use search::term_expansion::term_set_automaton::SetAutomaton;
+pub use search::term_expansion::term_set_automaton::explicit_terms::ExactTermsQuery;
+pub use search::term_expansion::word_terms::{word_terms, QueryTerm, WordKind};
 pub use tokenizer::html_tokenizer::{scan, scan_with, word_count, TextToken, TextTokens, WordSpan};
 pub use tokenizer::index_tokenizer::{register_hebrew_tokenizer, HebrewTokenizer, HEBREW_TOKENIZER_NAME};
 /// Otzaria's `keep_second_of_paired_readings` (its query sanitizer): every

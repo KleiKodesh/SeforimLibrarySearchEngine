@@ -46,8 +46,8 @@ use tantivy::query::{EnableScoring, MatchedTermsSink, Query, SpanTermSource, Wei
 use tantivy::schema::Field;
 use tantivy_fst::Automaton;
 
-use crate::search::word_matching::ignore_quotes::QuoteFree;
-use crate::search::word_matching::options_automaton::DEFAULT_MAX_EXPANDED_TERMS;
+use crate::search::term_expansion::ignore_quotes::QuoteFree;
+use crate::search::term_expansion::options_automaton::DEFAULT_MAX_EXPANDED_TERMS;
 
 /// Otzaria's `MAX_BOUNDED_REPEAT`: a bounded repetition above it is
 /// unbounded for the walk (the verifier keeps the bound).
@@ -784,7 +784,7 @@ impl HebrewRegexQuery {
 
     /// The index keeps marks in its terms (`keep_marks`): the folded pattern
     /// (marks dropped) then reads them as zero width
-    /// ([`crate::search::word_matching::ignore_nikud::MarkFree`]), matching what it matches on the
+    /// ([`crate::search::term_expansion::ignore_nikud::MarkFree`]), matching what it matches on the
     /// mark-stripped index.
     pub fn set_marked_terms(&mut self, marked_terms: bool) {
         self.marked_terms = marked_terms;
@@ -805,8 +805,8 @@ impl HebrewRegexQuery {
         QuoteFree::new(self.automaton.clone(), true)
     }
 
-    fn plan<'s>(&'s self, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::search::word_matching::ignore_nikud::WeightPlan<'s> {
-        crate::search::word_matching::ignore_nikud::WeightPlan {
+    fn plan<'s>(&'s self, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::search::term_expansion::ignore_nikud::WeightPlan<'s> {
+        crate::search::term_expansion::ignore_nikud::WeightPlan {
             field: self.field,
             sink: self.matched_terms_sink.as_ref(),
             cap: Some(self.max_expansions),

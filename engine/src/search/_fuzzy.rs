@@ -4,7 +4,7 @@
 //! [`AutomatonWeight`] configured the FtsLib way: capped at
 //! [`DEFAULT_MAX_EXPANDED_TERMS`] across all segments, closest (edit distance) first,
 //! then shortest (the intra-word quote is zero-width, and the marks on an
-//! index that keeps them, see [`crate::search::word_matching::ignore_nikud::zero_width_chars`]), then most
+//! index that keeps them, see [`crate::search::term_expansion::ignore_nikud::zero_width_chars`]), then most
 //! frequent. With a [`MatchedTermsSink`]
 //! attached the matched forms come back with the search.
 //!
@@ -21,8 +21,8 @@ use tantivy::query::{
 use tantivy::schema::Field;
 use tantivy_fst::Automaton;
 
-use crate::search::word_matching::ignore_quotes::QuoteFree;
-use crate::search::word_matching::options_automaton::DEFAULT_MAX_EXPANDED_TERMS;
+use crate::search::term_expansion::ignore_quotes::QuoteFree;
+use crate::search::term_expansion::options_automaton::DEFAULT_MAX_EXPANDED_TERMS;
 
 /// A Levenshtein DFA as a tantivy automaton. With `transparent_quotes` the
 /// canonical quote byte `"` is skipped (the state does not move), so an
@@ -41,7 +41,7 @@ pub struct LevenshteinDfa {
     /// Otzaria's `QuoteTransparent` rule (quotes not ignored): a term is as
     /// far as the closer of its form as written and its quote-free form (with
     /// at least one letter). The walk wraps the DFA in
-    /// [`QuoteFree`](crate::search::word_matching::ignore_quotes::QuoteFree) for the same rule.
+    /// [`QuoteFree`](crate::search::term_expansion::ignore_quotes::QuoteFree) for the same rule.
     quote_free_terms: bool,
 }
 
@@ -52,7 +52,7 @@ impl LevenshteinDfa {
     pub fn distance(&self, term: &[u8]) -> Distance {
         let unmarked;
         let term = if self.transparent_marks {
-            unmarked = crate::search::word_matching::ignore_nikud::strip_mark_bytes(term);
+            unmarked = crate::search::term_expansion::ignore_nikud::strip_mark_bytes(term);
             unmarked.as_ref()
         } else {
             term
@@ -143,7 +143,7 @@ impl Automaton for SharedDfa {
 ///
 /// A word that carries marks is a VOCALIZED fuzzy word (`match_nikud` /
 /// `match_teamim` on an index that keeps marks; the marks left are the
-/// required ones, see [`crate::search::word_matching::options_automaton::required_marks_form`]): Otzaria's rule,
+/// required ones, see [`crate::search::term_expansion::options_automaton::required_marks_form`]): Otzaria's rule,
 /// the typo variants match mark-free (marks never count as edits), and the
 /// exact typed form needs its typed marks. This query then matches the typo
 /// variants only (one edit or more, measured on the mark-free forms); the
@@ -281,14 +281,14 @@ impl HebrewFuzzyQuery {
     /// The walk plan: the shared weight setup of every walk (sink, cap,
     /// pinned exact forms, cap across segments, zero-width chars, the
     /// mark-free wrap), ranked closest first by the edit distance.
-    fn plan<'a>(&'a self, dfa: &Arc<LevenshteinDfa>, segments: Option<&'a [tantivy::SegmentReader]>) -> crate::search::word_matching::ignore_nikud::WeightPlan<'a> {
+    fn plan<'a>(&'a self, dfa: &Arc<LevenshteinDfa>, segments: Option<&'a [tantivy::SegmentReader]>) -> crate::search::term_expansion::ignore_nikud::WeightPlan<'a> {
         let dfa = dfa.clone();
-        crate::search::word_matching::ignore_nikud::WeightPlan {
+        crate::search::term_expansion::ignore_nikud::WeightPlan {
             field: self.field,
             sink: self.matched_terms_sink.as_ref(),
             cap: Some(self.max_expansions),
             segments,
-            pinned: crate::search::word_matching::ignore_nikud::exact_forms(&self.mark_free_word()),
+            pinned: crate::search::term_expansion::ignore_nikud::exact_forms(&self.mark_free_word()),
             marked_terms: self.marked_terms,
             mark_free: self.marked_terms,
             rank: Some(Arc::new(move |key: &[u8]| match dfa.distance(key) {

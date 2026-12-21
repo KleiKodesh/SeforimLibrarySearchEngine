@@ -105,7 +105,7 @@ fn trailing_geresh_is_zero_width_when_quotes_are_ignored() {
 }
 
 /// A vocalized pattern (typed marks left, see
-/// [`seforim_engine::search::word_matching::options_automaton::required_marks_form`]) over marked terms.
+/// [`seforim_engine::search::term_expansion::options_automaton::required_marks_form`]) over marked terms.
 fn matches_marked(pattern: &str, term: &str) -> bool {
     let p = WildcardPattern::parse(&seforim_engine::tokenizer::character_classifier::canonical_marks(pattern)).unwrap();
     assert!(p.requires_marks());

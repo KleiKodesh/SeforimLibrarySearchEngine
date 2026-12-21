@@ -20,7 +20,7 @@ namespace SeforimSearch.Demo
     /// commits every MS ms. Searches see each commit as soon as it lands (the writer reloads the
     /// index's shared reader); a running search keeps its snapshot.
     ///
-    /// Output (stderr, one line per event, parsed by tools/report/search_report.py --load):
+    /// Output (stderr, one line per event, parsed by dev/report/search_report.py --load):
     ///   load-search q=&lt;n&gt; searcher=&lt;s&gt; round=&lt;r&gt; hits=&lt;h&gt; first=&lt;ms&gt; total=&lt;ms&gt; [error=...]
     ///   load-commit n=&lt;i&gt; lines=&lt;k&gt; ms=&lt;ms&gt;
     ///   load: done in &lt;ms&gt; ms, &lt;searches&gt; searches, &lt;commits&gt; commits, &lt;errors&gt; errors

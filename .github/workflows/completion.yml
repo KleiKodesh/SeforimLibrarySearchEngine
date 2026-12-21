@@ -1,6 +1,6 @@
 # Autocomplete (engine/seforim-engine/src/complete.rs) on the full library, on an index built as the app builds it
 # (no positions): time per typed letter, lines read, right and wrong suggestions, per line limit.
-# Prints the tables into the log (tools/bench/completion_bench.py).
+# Prints the tables into the log (dev/bench/completion_bench.py).
 name: completion
 
 on:
@@ -39,8 +39,8 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag || 'v37-20261105163520' }}" > tools/bench/bench.local.env
-          tools/bench/run-all.sh --steps db
+          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag || 'v37-20261105163520' }}" > dev/bench/bench.local.env
+          dev/bench/run-all.sh --steps db
           rm -f /c/bench/data/seforim.db
 
   completion:
@@ -59,9 +59,9 @@ jobs:
         timeout-minutes: 50
         shell: bash
         run: |
-          printf 'TOOLS="engine demo"\nINDEXES="nopos"\n' >> tools/bench/bench.local.env
+          printf 'TOOLS="engine demo"\nINDEXES="nopos"\n' >> dev/bench/bench.local.env
           mkdir -p /c/bench
-          tools/bench/run-all.sh --steps detect,db,build-tools,build-indexes
+          dev/bench/run-all.sh --steps detect,db,build-tools,build-indexes
       - name: build the bench
         timeout-minutes: 20
         run: cargo build --release -p seforim-engine --example completion_bench
@@ -69,8 +69,8 @@ jobs:
         timeout-minutes: 45
         shell: bash
         run: |
-          python -X utf8 tools/bench/completion_bench.py target/release/examples/completion_bench.exe C:/bench/indexes/ours-nopos \
-            "$(python -I tools/bench/get_db.py C:/bench/data --find-only | tail -n1)" C:/bench/completion.json "${{ inputs.limits || '50' }}" "${{ inputs.quotes || '150' }}"
+          python -X utf8 dev/bench/completion_bench.py target/release/examples/completion_bench.exe C:/bench/indexes/ours-nopos \
+            "$(python -I dev/bench/get_db.py C:/bench/data --find-only | tail -n1)" C:/bench/completion.json "${{ inputs.limits || '50' }}" "${{ inputs.quotes || '150' }}"
       - if: always()
         uses: actions/upload-artifact@v4
         with:

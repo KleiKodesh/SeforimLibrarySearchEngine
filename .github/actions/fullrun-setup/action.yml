@@ -13,11 +13,11 @@ runs:
       with:
         workspaces: |
           . -> target
-          tools/bench/otzaria-driver -> target
+          dev/bench/otzaria-driver -> target
     - uses: actions/cache/restore@v4
       with:
         path: C:/bench/data/seforim-schema7.db.zst
         key: seforim-db-${{ inputs.db_tag }}
         fail-on-cache-miss: true
     - shell: bash
-      run: printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > tools/bench/bench.local.env
+      run: printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > dev/bench/bench.local.env

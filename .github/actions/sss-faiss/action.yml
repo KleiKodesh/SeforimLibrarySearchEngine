@@ -11,4 +11,4 @@ runs:
     - shell: bash
       run: |
         git submodule update --init engine/SeforimSemanticSearch
-        echo "OTZARIA_FAISS_DIR=$(tools/faiss/fetch_prebuilt.sh ${{ inputs.target }})" >> "$GITHUB_ENV"
+        echo "OTZARIA_FAISS_DIR=$(dev/faiss/fetch_prebuilt.sh ${{ inputs.target }})" >> "$GITHUB_ENV"

@@ -1,9 +1,9 @@
 # Index-build RAM A/B (manual, testing only). One job per variant and OS, all in parallel. Each
 # job builds its baseline (default base = the engine's defaults) and then baseline+variant on the
-# same runner, both under tools/bench/memsample.py, then the buildexp search timing and hit dump
+# same runner, both under dev/bench/memsample.py, then the buildexp search timing and hit dump
 # (hit-set parity vs the baseline: the index must not change). The summary prints per variant:
 # build / merge time, peak anon (Linux) or private WS (Windows), peak file-backed / shared WS,
-# their sum, and the deltas against the job's own baseline. Variants: tools/bench/buildexp_variant.sh
+# their sum, and the deltas against the job's own baseline. Variants: dev/bench/buildexp_variant.sh
 # (legacy = the full build before the disjoint default). Everything is printed into the job logs.
 name: memexp
 
@@ -44,8 +44,8 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > tools/bench/bench.local.env
-          tools/bench/run-all.sh --steps db
+          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > dev/bench/bench.local.env
+          dev/bench/run-all.sh --steps db
           rm -f /c/bench/data/seforim.db
 
   plan:
@@ -77,22 +77,22 @@ jobs:
       - name: tools + DB
         shell: bash
         run: |
-          printf 'TOOLS="engine demo"\n' >> tools/bench/bench.local.env
-          tools/bench/run-all.sh --steps detect,db,build-tools
+          printf 'TOOLS="engine demo"\n' >> dev/bench/bench.local.env
+          dev/bench/run-all.sh --steps detect,db,build-tools
       - name: baseline and variant under the sampler
         shell: bash
         run: |
           set -u +e +o pipefail
           DEMO=kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo.exe
           mkdir -p C:/bench/logs
-          export BUILD_WRAP="python -I -u tools/bench/memsample.py --"
+          export BUILD_WRAP="python -I -u dev/bench/memsample.py --"
           for v in "${{ inputs.base }}" "${{ inputs.base }}+${{ matrix.variant }}"; do
-            bash tools/bench/buildexp_variant.sh "$v" "$DEMO" C:/bench/data/seforim.db C:/bench/indexes/x C:/bench/logs
+            bash dev/bench/buildexp_variant.sh "$v" "$DEMO" C:/bench/data/seforim.db C:/bench/indexes/x C:/bench/logs
           done
       - name: summary
         if: always()
         shell: bash
-        run: python -I tools/bench/buildexp_summary.py C:/bench/logs --base "${{ inputs.base }}"
+        run: python -I dev/bench/buildexp_summary.py C:/bench/logs --base "${{ inputs.base }}"
 
   linux:
     needs: plan
@@ -121,17 +121,17 @@ jobs:
           df -h / /mnt; nproc; free -m; grep -m1 'model name' /proc/cpuinfo
       - name: tools + DB
         run: |
-          printf 'OUT_DIR=/mnt/bench\nDB_TAG=%s\nTOOLS="engine demo"\n' "${{ inputs.db_tag }}" > tools/bench/bench.local.env
-          tools/bench/run-all.sh --steps detect,db,build-tools
+          printf 'OUT_DIR=/mnt/bench\nDB_TAG=%s\nTOOLS="engine demo"\n' "${{ inputs.db_tag }}" > dev/bench/bench.local.env
+          dev/bench/run-all.sh --steps detect,db,build-tools
       - name: baseline and variant under the sampler
         run: |
           set -u +e +o pipefail
           DEMO=kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo
           mkdir -p /mnt/bench/logs
-          export BUILD_WRAP="python -I -u tools/bench/memsample.py --"
+          export BUILD_WRAP="python -I -u dev/bench/memsample.py --"
           for v in "${{ inputs.base }}" "${{ inputs.base }}+${{ matrix.variant }}"; do
-            bash tools/bench/buildexp_variant.sh "$v" "$DEMO" /mnt/bench/data/seforim.db /mnt/bench/indexes/x /mnt/bench/logs
+            bash dev/bench/buildexp_variant.sh "$v" "$DEMO" /mnt/bench/data/seforim.db /mnt/bench/indexes/x /mnt/bench/logs
           done
       - name: summary
         if: always()
-        run: python -I tools/bench/buildexp_summary.py /mnt/bench/logs --base "${{ inputs.base }}"
+        run: python -I dev/bench/buildexp_summary.py /mnt/bench/logs --base "${{ inputs.base }}"

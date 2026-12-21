@@ -58,8 +58,8 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ matrix.db_tag }}" > tools/bench/bench.local.env
-          tools/bench/run-all.sh --steps db
+          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ matrix.db_tag }}" > dev/bench/bench.local.env
+          dev/bench/run-all.sh --steps db
           rm -f /c/bench/data/seforim.db
 
   latency:
@@ -90,10 +90,10 @@ jobs:
       - name: tools + full positions index (for --hybrid)
         shell: bash
         run: |
-          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\nTOOLS="engine demo"\nINDEXES="pos"\n' "${{ steps.tags.outputs.db }}" > tools/bench/bench.local.env
+          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\nTOOLS="engine demo"\nINDEXES="pos"\n' "${{ steps.tags.outputs.db }}" > dev/bench/bench.local.env
           set -o pipefail
           mkdir -p C:/bench/logs
-          tools/bench/run-all.sh --steps detect,db,build-tools,build-indexes 2>&1 | tee C:/bench/logs/build.log
+          dev/bench/run-all.sh --steps detect,db,build-tools,build-indexes 2>&1 | tee C:/bench/logs/build.log
       - name: download + expand the vector release, download the query model
         shell: bash
         run: |

@@ -47,8 +47,8 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > tools/bench/bench.local.env
-          tools/bench/run-all.sh --steps db
+          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > dev/bench/bench.local.env
+          dev/bench/run-all.sh --steps db
           rm -f /c/bench/data/seforim.db
 
   eval:
@@ -67,10 +67,10 @@ jobs:
       - name: seforim.db + native engine (for the Dart demo)
         shell: bash
         run: |
-          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\nTOOLS="engine"\n' "${{ inputs.db_tag }}" > tools/bench/bench.local.env
+          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\nTOOLS="engine"\n' "${{ inputs.db_tag }}" > dev/bench/bench.local.env
           set -o pipefail
           mkdir -p C:/bench/logs
-          tools/bench/run-all.sh --steps detect,db,build-tools 2>&1 | sed 's/[^ -~]/?/g' | tee C:/bench/logs/build.log
+          dev/bench/run-all.sh --steps detect,db,build-tools 2>&1 | sed 's/[^ -~]/?/g' | tee C:/bench/logs/build.log
       - name: hash_eval example (release, target-cpu native)
         shell: bash
         run: |

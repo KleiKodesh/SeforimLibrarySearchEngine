@@ -5,7 +5,7 @@
 # Its own workspace and Cargo.lock, so the main workspace never needs the submodule.
 # NOT shipped: SeforimSemanticSearch is under its own personal-use license; no release
 # artifact is built from here until its holder gives written permission.
-# FAISS: OTZARIA_FAISS_DIR=$(tools/faiss/fetch_prebuilt.sh) (its prebuilt release).
+# FAISS: OTZARIA_FAISS_DIR=$(dev/faiss/fetch_prebuilt.sh) (its prebuilt release).
 [workspace]
 members = [".", "fixture"]
 resolver = "2"

@@ -1,5 +1,5 @@
 # Release: on a version tag v<version>, build seforim_search_native for every
-# target in tools/release/targets.py, attach them (+ SHA256SUMS, the pinned
+# target in dev/release/targets.py, attach them (+ SHA256SUMS, the pinned
 # Dart hashes file and the NuGet package) to the GitHub release, and open a
 # pull request that pins the hashes in the Dart package.
 # Cutting a release: see README "Releasing". Nothing here runs without a tag push.
@@ -22,9 +22,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - if: github.ref_type == 'tag'
-        run: python3 -I -X utf8 tools/release/check_sync.py --tag "${GITHUB_REF_NAME}"
+        run: python3 -I -X utf8 dev/release/check_sync.py --tag "${GITHUB_REF_NAME}"
       - if: github.ref_type != 'tag'
-        run: python3 -I -X utf8 tools/release/check_sync.py
+        run: python3 -I -X utf8 dev/release/check_sync.py
 
   desktop:
     needs: check
@@ -52,7 +52,7 @@ jobs:
         shell: bash
         run: |
           mkdir out
-          read built rel < <(python -I -c "import sys; sys.path.insert(0,'tools/release'); from targets import *; print(built_file('${{ matrix.name }}'), release_file('${{ matrix.name }}'))" | tr -d '\r')
+          read built rel < <(python -I -c "import sys; sys.path.insert(0,'dev/release'); from targets import *; print(built_file('${{ matrix.name }}'), release_file('${{ matrix.name }}'))" | tr -d '\r')
           cp "target/${{ matrix.triple }}/release/$built" "out/$rel"
       - uses: actions/upload-artifact@v4
         with:
@@ -91,7 +91,7 @@ jobs:
       - name: collect
         run: |
           mkdir out
-          read built rel < <(python3 -I -c "import sys; sys.path.insert(0,'tools/release'); from targets import *; print(built_file('${{ matrix.name }}'), release_file('${{ matrix.name }}'))")
+          read built rel < <(python3 -I -c "import sys; sys.path.insert(0,'dev/release'); from targets import *; print(built_file('${{ matrix.name }}'), release_file('${{ matrix.name }}'))")
           if [[ "${{ matrix.name }}" == ios* ]]; then
             install_name_tool -id "@rpath/$built" "target/${{ matrix.triple }}/release/$built"
           fi
@@ -112,14 +112,14 @@ jobs:
       - name: hashes
         run: |
           cd dist && sha256sum seforim_search_native-* > SHA256SUMS && cat SHA256SUMS && cd ..
-          python3 -I -X utf8 tools/release/pin_hashes.py "${GITHUB_REF_NAME}" dist/SHA256SUMS
+          python3 -I -X utf8 dev/release/pin_hashes.py "${GITHUB_REF_NAME}" dist/SHA256SUMS
           cp bindings/dart/seforim_search/lib/src/hook/asset_hashes.g.dart dist/
-          python3 -I -X utf8 tools/release/check_sync.py --tag "${GITHUB_REF_NAME}" --pinned
+          python3 -I -X utf8 dev/release/check_sync.py --tag "${GITHUB_REF_NAME}" --pinned
       - name: NuGet package (all RIDs)
         run: |
           python3 -I - <<'EOF'
           import os, shutil, sys
-          sys.path.insert(0, 'tools/release')
+          sys.path.insert(0, 'dev/release')
           from targets import TARGETS, release_file, built_file
           for name, _, rid, _ in TARGETS:
               if rid:

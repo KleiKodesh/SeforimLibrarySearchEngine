@@ -42,7 +42,7 @@ often.
 - **Fix every in-scope gap** you or your review find before committing; report only real
   decisions.
 - **Keep README.md / DETAILS.md current** in the same commit as any feature change.
-- **Specs are generated:** run `python -I -X utf8 tools/report/specs_report.py`; never
+- **Specs are generated:** run `python -I -X utf8 dev/report/specs_report.py`; never
   hand-edit between the `SPECS:BEGIN` / `SPECS:END` markers.
 - **Hebrew text can trigger a network filter (HTTP 418):** keep Hebrew out of prompts and
   output; refer to it by unicode escapes or file:line.
@@ -67,10 +67,22 @@ reverted other agents' work. So:
 
 ## Folder rule (user, 2026-12-21) - binding for every contributor and agent
 
-`engine/` = generic core only (full-text engine, C ABI, thin C#/Dart APIs, SeforimSemanticSearch in its own
-folders); `otzaria/` = only-Otzaria; `kitveihakodesh/` = only-Kitvei HaKodesh. App-specific work goes ONLY in its
-app's folder; nothing app-specific in `engine/`; no semantic code mixed into core full-text files; unsure = ask the
-maintainer first. Never edit the SeforimSemanticSearch submodule here. README stays short; details go in DETAILS.md.
+- `engine/`: the Rust engine = CAPABILITIES only: generic search functions any app could use, with
+  no app's names, schema, syntax, display rules or defaults in them.
+- `bindings/` (`c`, `csharp`, `dart`): a thin API over the Rust capabilities. No usage.
+- `otzaria/` (`lib`, `demo`): Otzaria's USAGE, in Dart.
+- `kitveihakodesh/` (`lib`, `demo`): Kitvei HaKodesh's USAGE, in C#.
+- `dev/`: EVERYTHING for development: tools, scripts, benchmarks and their results, debug and test
+  data, parity checks. Never another folder for these, anywhere in the repo (only the unit tests a
+  build tool wants beside its code stay there: cargo `tests/`, Dart `test/`).
+- `semantic/`: the old semantic code, temporary; deleted once the app's C# port replaces it.
+
+No other folders: never strew new folders about; a new top-level folder needs the maintainer's OK.
+Capabilities are Rust; usage is C# or Dart. Code that mixes the two is SPLIT into a capability
+(engine) and usage (the app's folder), never just moved to another folder. Unsure? Ask the
+maintainer before writing.
+
+Never edit the SeforimSemanticSearch submodule here. README stays short; details go in DETAILS.md.
 
 ## SeforimSemanticSearch (opt-in, not shipped)
 
@@ -79,8 +91,8 @@ shipped until its holder gives written permission. Nothing in the main workspace
 releases never need it). The opt-in library is `bindings/c/semantic-ffi/` (own cargo workspace and Cargo.lock): every
 engine-ffi export plus the se_sss_* C ABI (`src/sss.rs`), built as `sss_native` and loaded under the usual
 `seforim_search_native` file name (copy it); no release workflow builds it. Bindings: `bindings/{csharp/SeforimSearch.Engine/Semantic,dart/seforim_search/lib/src/sss}`.
-FAISS: `OTZARIA_FAISS_DIR=$(tools/faiss/fetch_prebuilt.sh [<triple>])` (its prebuilt release, hashes pinned in
-`tools/faiss/SHA256SUMS`). Tests: CI job `sss-bindings` (feature `test-support`, fixture `bindings/c/semantic-ffi/fixture`).
+FAISS: `OTZARIA_FAISS_DIR=$(dev/faiss/fetch_prebuilt.sh [<triple>])` (its prebuilt release, hashes pinned in
+`dev/faiss/SHA256SUMS`). Tests: CI job `sss-bindings` (feature `test-support`, fixture `bindings/c/semantic-ffi/fixture`).
 
 ## README rule (user, 2026-12-21) - binding for every contributor and agent
 

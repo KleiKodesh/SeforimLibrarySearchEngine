@@ -5,7 +5,7 @@ namespace SeforimSearch.Engine
 {
     /// <summary>
     /// The C ABI check: the native library's <c>se_abi_version()</c> must equal
-    /// <see cref="Expected"/> (engine-ffi <c>SE_ABI_VERSION</c>; tools/release/check_sync.py
+    /// <see cref="Expected"/> (engine-ffi <c>SE_ABI_VERSION</c>; dev/release/check_sync.py
     /// keeps them in sync). Every public entry point runs <see cref="EnsureLoaded"/> once.
     /// </summary>
     public static class NativeAbi

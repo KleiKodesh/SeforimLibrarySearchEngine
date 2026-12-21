@@ -57,7 +57,7 @@ namespace SeforimSearch.Demo
         }
 
         /// <summary><c>substring --cases file --out file</c> (issue G-K1 parity with FtsLib, the same
-        /// format as tools/parity FtsLibDump substring): each case line is
+        /// format as dev/parity FtsLibDump substring): each case line is
         /// <c>query TAB book:first..last,book:first..last</c>; each output line is the query, TAB,
         /// then DECLINED or the candidates as <c>book:lineIndex:lineId</c> joined by spaces, in
         /// the answer's order (Core's SubstringCandidates).</summary>
@@ -149,7 +149,7 @@ namespace SeforimSearch.Demo
 
             // First batch = from the search call to the first page (256 hits with line text
             // and snippet) in the caller's hands, the index already open (the same definition
-            // as FtsLibDump search and the Otzaria driver; see tools/report/search_report.py).
+            // as FtsLibDump search and the Otzaria driver; see dev/report/search_report.py).
             // The seforim.db connection is opened (pooled) inside the first search.
             // --repeat N: N searches in this process (search 1 = cold, then warm).
             var openSw = Stopwatch.StartNew();
@@ -253,7 +253,7 @@ namespace SeforimSearch.Demo
         }
 
         /// <summary>
-        /// Parity dump (same format as tools/parity/FtsLibDump): for each query in
+        /// Parity dump (same format as dev/parity/FtsLibDump): for each query in
         /// --queries (one per line, optional "\t&lt;maxWordDistance&gt;"), writes
         /// --out/&lt;n&gt;.jsonl with a header line and one JSON line per hit.
         /// </summary>
@@ -415,7 +415,7 @@ namespace SeforimSearch.Demo
         /// <summary>KitveiHakodesh's order: Otzaria, then Zayit (registry choice omitted
         /// to stay cross-platform; pass --db to override). Each app's data folder per OS:
         /// %APPDATA% (Windows), ~/Library/Application Support (macOS),
-        /// ~/.local/share (Linux); the same list as tools/bench/get_db.py.</summary>
+        /// ~/.local/share (Linux); the same list as dev/bench/get_db.py.</summary>
         private static string? ResolveSeforimDb()
         {
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

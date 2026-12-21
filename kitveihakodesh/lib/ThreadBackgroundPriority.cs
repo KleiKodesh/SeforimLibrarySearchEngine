@@ -10,7 +10,7 @@ namespace KitveiHakodesh.Search
     /// Apple background QoS, Android background nice), unlike Thread.Priority, which only
     /// touches the CPU on Windows and does nothing on Linux. For a host thread that feeds a
     /// writer in the background (the full build no longer does: it runs at normal priority,
-    /// see TantivySeforimIndex.BuildLines):
+    /// see LineIndexAdapter.BuildLines):
     /// <code>using (BackgroundPriority.Enter()) { ... writer.Add(...) ... }</code>
     /// Nesting-safe. MUST be disposed on the thread that entered it (no await inside the
     /// scope). Commits and the FM sidecar build leave the mode for their duration by

@@ -7,7 +7,7 @@ using SeforimSearch.Demo.SeforimDbFullTextSearch;
 
 namespace SeforimSearch.Demo.Host
 {
-    public sealed partial class TantivySeforimIndex
+    public sealed partial class LineIndexAdapter
     {
         /// <summary>From this many ranges on, FtsLib runs one query over their span and assigns
         /// each row to its range (kept here: the row order and range assignment follow it).</summary>

@@ -114,7 +114,7 @@ namespace SeforimSearch.Demo.Host
 
         public bool RequireOrdered { get; set; }
 
-        public int ContextWords { get; set; } = TantivySeforimIndex.DefaultContextWords;
+        public int ContextWords { get; set; } = LineIndexAdapter.DefaultContextWords;
 
         /// <summary>Expansion cap per query word, one cap across all segments (null: 2000,
         /// FtsLib's; 0: uncapped). Whether it was hit: SearchInfo.Truncated.</summary>
@@ -128,7 +128,7 @@ namespace SeforimSearch.Demo.Host
     /// SnippetDescriptors; BuildLines
     /// builds or resumes the index from the corpus.
     /// </summary>
-    public sealed partial class TantivySeforimIndex : IDisposable
+    public sealed partial class LineIndexAdapter : IDisposable
     {
         /// <summary>The file whose presence means a searchable index.</summary>
         public const string IndexFileName = "meta.json";
@@ -145,7 +145,7 @@ namespace SeforimSearch.Demo.Host
         private readonly object _openLock = new object();
 
         /// <param name="source">seforim.db as the host reads it (the host layer holds no SQL of its own).</param>
-        public TantivySeforimIndex(string indexPath, SeforimDbSqliteDataSource source)
+        public LineIndexAdapter(string indexPath, SeforimDbSqliteDataSource source)
         {
             _indexPath = indexPath ?? throw new ArgumentNullException(nameof(indexPath));
             _source = source ?? throw new ArgumentNullException(nameof(source));

@@ -139,13 +139,13 @@ namespace SeforimSearch.Demo.Host
         public SeforimDbFtsEngine(string indexPath, SeforimDbSqliteDataSource source)
         {
             _source = source ?? throw new System.ArgumentNullException(nameof(source));
-            Index = new TantivySeforimIndex(indexPath, source);
+            Index = new LineIndexAdapter(indexPath, source);
         }
 
         /// <summary>The data source this engine reads.</summary>
         public SeforimDbSqliteDataSource Source => _source;
 
-        public TantivySeforimIndex Index { get; }
+        public LineIndexAdapter Index { get; }
 
         /// <summary>A lease on the database; Dispose ends it (a pooling source keeps the database open).</summary>
         public SeforimDbFtsCorpus OpenCorpus() => _source.OpenCorpus();

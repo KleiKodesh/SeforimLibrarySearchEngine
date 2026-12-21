@@ -17,7 +17,7 @@ namespace SeforimSearch.Demo.Host
     /// (background build with progress, rebuild when the DB changed, reset, shutdown, idle
     /// release) and the searches (streamed, one-shot, in-book / commentary substring find).
     ///
-    /// What differs inside, not in the shape: the build is <see cref="TantivySeforimIndex.BuildLines"/>
+    /// What differs inside, not in the shape: the build is <see cref="LineIndexAdapter.BuildLines"/>
     /// (resumable, merged to one segment + FM sidecar at the end), a DB change goes through the
     /// per-book update (issue #29) before falling back to a full rebuild, and the substring find
     /// is the engine's substring query over position ranges (issue G-K1).
@@ -154,7 +154,7 @@ namespace SeforimSearch.Demo.Host
                 try
                 {
                     var state = engine.Index.ReadBuildState();
-                    string fingerprint = _source!.ContentFingerprint(TantivySeforimIndex.IndexFormatVersion);
+                    string fingerprint = _source!.ContentFingerprint(LineIndexAdapter.IndexFormatVersion);
                     if (state != null && state.Complete && state.Fingerprint == fingerprint)
                     {
                         _isReady = true;
@@ -254,7 +254,7 @@ namespace SeforimSearch.Demo.Host
                 {
                     var state = GetEngine().Index.ReadBuildState();
                     if (state == null || !state.Complete) return false;
-                    string fingerprint = _source!.ContentFingerprint(TantivySeforimIndex.IndexFormatVersion);
+                    string fingerprint = _source!.ContentFingerprint(LineIndexAdapter.IndexFormatVersion);
                     if (state.Fingerprint == fingerprint) return false;
                     change = _source!.DescribeFingerprintChange(state.Fingerprint, fingerprint) ?? "changed";
                 }

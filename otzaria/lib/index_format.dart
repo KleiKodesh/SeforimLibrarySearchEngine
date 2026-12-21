@@ -2,7 +2,7 @@
 /// know whether this engine opens it as is (a different value: rebuild it).
 ///
 /// [indexSchemaVersion] is the engine's indexing-output version (the same value
-/// as the C# host's `TantivySeforimIndex.IndexFormatVersion`; dev/release/check_sync.py
+/// as the C# host's `LineIndexAdapter.IndexFormatVersion`; dev/release/check_sync.py
 /// checks it): bumped whenever the indexing output changes.
 const String indexFormat = 'otzaria_search';
 const String indexSchemaVersion = 'tantivy23';

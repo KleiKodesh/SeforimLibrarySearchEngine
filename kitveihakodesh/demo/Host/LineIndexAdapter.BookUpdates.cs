@@ -10,7 +10,7 @@ using SeforimSearch.Demo.SeforimDbFullTextSearch;
 
 namespace SeforimSearch.Demo.Host
 {
-    /// <summary>What <see cref="TantivySeforimIndex.UpdateChangedBooks"/> did.</summary>
+    /// <summary>What <see cref="LineIndexAdapter.UpdateChangedBooks"/> did.</summary>
     public sealed class BookUpdateReport
     {
         /// <summary>False: a per-book update cannot serve this change (no complete index, the
@@ -31,7 +31,7 @@ namespace SeforimSearch.Demo.Host
               $"background {(Repack ? "repack" : "merge")} {(MergeStarted ? "started" : "not needed")}; {Elapsed.TotalMilliseconds:F0} ms";
     }
 
-    public sealed partial class TantivySeforimIndex
+    public sealed partial class LineIndexAdapter
     {
         /// <summary>Lines per commit of a per-book update: a commit always ends on a book boundary
         /// (issue #32: never commit mid-book); one book larger than this is one commit.</summary>

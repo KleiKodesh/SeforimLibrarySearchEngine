@@ -552,7 +552,7 @@ INSERT INTO book (id, categoryId, title, orderIndex) VALUES (1, 1, 'book one', 2
             Check(engine.Index.IsBuilt, "built");
             string meta = File.ReadAllText(Path.Combine(index, "meta.json"));
             Check(meta.Contains("sort_by_field") && meta.Contains("\"position\""), "index not sorted by position");
-            Check(TantivySeforimIndex.IndexFormatVersion == "tantivy23", "format version");
+            Check(LineIndexAdapter.IndexFormatVersion == "tantivy23", "format version");
 
             // ABI edges: a helper's text output is pointer + length (an embedded NUL
             // survives); ids live in 0..=long.MaxValue, a negative id is rejected

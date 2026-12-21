@@ -63,7 +63,7 @@ namespace SeforimSearch.Demo.Host
         /// Words of context a snippet shows per side when the caller does not say. The engine's
         /// default, surfaced here so a host can offer it without referencing the engine.
         /// </summary>
-        public const int DefaultContextWords = TantivySeforimIndex.DefaultContextWords;
+        public const int DefaultContextWords = LineIndexAdapter.DefaultContextWords;
 
         /// <summary>
         /// How many leading hits of a search get their snippet texts sent along
@@ -194,7 +194,7 @@ namespace SeforimSearch.Demo.Host
         /// snippet texts attached (<see cref="SeedSnippetTexts"/>).
         /// </summary>
         private static SeforimDbFtsHitBatch BuildBatch(
-            TantivySeforimIndex index,
+            LineIndexAdapter index,
             Func<SeforimDbFtsCorpus> corpus,
             IReadOnlyList<SearchResult> results,
             bool requireOrdered,
@@ -333,7 +333,7 @@ namespace SeforimSearch.Demo.Host
         /// it with its neighbour lines as plain context.
         /// </summary>
         private static bool TryBuildHit(
-            TantivySeforimIndex index,
+            LineIndexAdapter index,
             SearchResult hit,
             bool requireOrdered,
             int contextWords,

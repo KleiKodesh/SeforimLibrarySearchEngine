@@ -513,7 +513,7 @@ namespace SeforimSearch.Demo.SeforimDbFullTextSearch
         /// Each book's run of index positions: books in result order, a book's lines in reading
         /// order, so a book is the contiguous run [First, First + Count - 1]. Positions are
         /// FtsLib's (its rowid, from 1), as Core; the engine's own positions are these minus one
-        /// (TantivySeforimIndex.Search converts). (Core 277de7a9.)
+        /// (LineIndexAdapter.Search converts). (Core 277de7a9.)
         /// </summary>
         public Dictionary<long, (long First, long Count)> BookPositionRanges()
         {

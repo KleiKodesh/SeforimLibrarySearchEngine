@@ -18,7 +18,7 @@ _args = [a for i, a in enumerate(sys.argv[1:], 1) if a != "--prefix" and sys.arg
 SP = _args[0] if _args else os.path.join(ROOT, "dev", "full-library-runs", "results")
 P = sys.argv[sys.argv.index("--prefix") + 1] if "--prefix" in sys.argv else ""
 OUT = os.path.join(ROOT, "BENCHMARK-RESULTS.md")
-INDEX_FORMAT = "tantivy23"   # C# TantivySeforimIndex.IndexFormatVersion
+INDEX_FORMAT = "tantivy23"   # C# LineIndexAdapter.IndexFormatVersion
 FTSLIB_FORMAT = "fts14"       # KitveiHakodesh SeforimDbFtsIndexer.IndexFormatVersion
 MEASURED_FTSLIB = "fts14"     # FtsLib format of the runs in the results dir (= FTSLIB_FORMAT once rerun)
 # Results measured on an older index format, to rerun on the full DB (set to [] once rerun).

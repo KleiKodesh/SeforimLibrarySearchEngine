@@ -78,14 +78,14 @@ namespace SeforimSearch.Demo
                 try
                 {
                     using var writer = engine.Index.OpenWriter(30_000_000, 1);
-                    var scopes = TantivySeforimIndex.SectionRule(writer);
+                    var scopes = LineIndexAdapter.SectionRule(writer);
                     while (!stop.Token.WaitHandle.WaitOne(commitEvery))
                     {
                         var sw = Stopwatch.StartNew();
                         foreach (var d in docs)
                         {
                             writer.Delete(d.LineId);
-                            TantivySeforimIndex.AddLine(writer, scopes, d);
+                            LineIndexAdapter.AddLine(writer, scopes, d);
                         }
                         engine.Index.CommitKeepingBuildState(writer);
                         int n = Interlocked.Increment(ref commits);

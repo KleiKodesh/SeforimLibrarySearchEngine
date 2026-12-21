@@ -92,7 +92,7 @@ if [ "$PLAT" = windows ]; then FTS_TFM=net10.0-windows10.0.19041; else FTS_TFM=n
 FTS="$ROOT/dev/ftslib-parity/FtsLibDump/bin/Release/$FTS_TFM/FtsLibDump$EXE_SUF"
 OTZ="$HERE/../otzaria-reference-engine/target/release/otzaria-reference-engine$EXE_SUF"
 
-FMT_OURS="$(grep -o 'IndexFormatVersion = "[a-z0-9]*"' kitveihakodesh/demo/Host/TantivySeforimIndex.cs | cut -d'"' -f2)"
+FMT_OURS="$(grep -o 'IndexFormatVersion = "[a-z0-9]*"' kitveihakodesh/demo/Host/LineIndexAdapter.cs | cut -d'"' -f2)"
 FMT_FTS="$(grep -o 'IndexFormatVersion = "[a-z0-9]*"' "$KITVEI_DIR/CSharpBackend/KitveiHakodesh.Core/SeforimDbFullTextSearch/SeforimDbFtsIndexer.cs" 2>/dev/null | cut -d'"' -f2)"
 FMT_OTZ="otzaria-5babbce"
 

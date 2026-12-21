@@ -8,7 +8,7 @@ using SeforimSearch.Demo.SeforimDbFullTextSearch;
 namespace SeforimSearch.Demo.Host
 {
     /// <summary>
-    /// One row returned by <see cref="TantivySeforimIndex.Search"/>
+    /// One row returned by <see cref="LineIndexAdapter.Search"/>
     /// (FtsLib's SearchResult): the matched line's id, content and placement.
     /// The snippet state lives in the search's session, which the result carries.
     /// </summary>

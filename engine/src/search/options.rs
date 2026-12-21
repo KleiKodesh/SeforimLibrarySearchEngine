@@ -15,7 +15,7 @@ use crate::search::word_matching::options_automaton::required_marks_form;
 use crate::{QueryTerm, WordKind, DEFAULT_CONTEXT_WORDS};
 use serde::{Deserialize, Serialize};
 
-use crate::results::order::ResultsOrder;
+use crate::search::order::ResultsOrder;
 use crate::search::run::{ExcludeSpec, GroupSpec, KtivRulesSpec, ProximitySpec, SearchRequest, TypoModeSpec, WalkOptionsSpec};
 use crate::{Error, Result};
 
@@ -118,7 +118,7 @@ pub struct SearchOptions {
     pub base_books: Vec<u64>,
     /// For `"relevance"`: the scoring parameters (`tier_boosts`,
     /// `fuzzy_exact`, ...), each optional; unset = the default ranking.
-    pub relevance_params: crate::results::order::RelevanceParams,
+    pub relevance_params: crate::search::order::RelevanceParams,
     /// Cross-line matching: a match may continue from the end of a line onto
     /// the start of the next line of the same book (see
     /// `SearchRequest::cross_line`). Off by default (FtsLib).

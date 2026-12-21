@@ -1,4 +1,4 @@
-//! The tests of `seforim_engine::results::snippets::from_positions`, over the public API.
+//! The tests of `seforim_engine::search::snippets::from_positions`, over the public API.
 
 use seforim_engine::{HitLines, IndexOptions, LineDoc, LineIndex, SearchPaths, SearchRequest, WordWindow};
 

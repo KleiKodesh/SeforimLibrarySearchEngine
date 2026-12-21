@@ -59,7 +59,7 @@ use tantivy::schema::IndexRecordOption;
 use tantivy::{DocId, DocSet, Searcher, Term, TERMINATED};
 
 use crate::index::lines::{LineIndex, LINE_FLAG_LEADING_MARKER, LINE_FLAG_NO_CROSS, LINE_FLAG_TRAILING_MARKER};
-use crate::results::snippets::from_positions::{marked_postings, DocKey, PositionSource, NONE};
+use crate::search::snippets::from_positions::{marked_postings, DocKey, PositionSource, NONE};
 use crate::search::run::{CancelToken, PlacedHit};
 use crate::search::same_section::{SectionColumns, SectionKey};
 use crate::{Error, Result};

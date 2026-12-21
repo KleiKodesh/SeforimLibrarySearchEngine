@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::results::order`, over the public API.
+//! The tests of `seforim_engine::search::order`, over the public API.
 
-use seforim_engine::results::order::*;
+use seforim_engine::search::order::*;
 use seforim_engine::*;
 use tantivy::{Score, Term};
 

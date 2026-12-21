@@ -22,18 +22,16 @@ pub mod index {
     pub mod sort;
 }
 pub mod inline_suggest;
-pub mod results {
-    pub mod order;
-    pub mod snippets;
-}
 pub mod search {
     pub mod cross_line;
     pub mod fuzzy;
     pub mod grammar;
     pub mod options;
+    pub mod order;
     pub mod regex;
     pub mod run;
     pub(crate) mod same_section;
+    pub mod snippets;
     pub mod wildcard;
     pub mod word_matching;
 }
@@ -51,9 +49,9 @@ pub use index::lines::{
 };
 pub use index::sort::{ResortProgressFn, ResortStage};
 pub use inline_suggest::{Completion, CompletionOptions, CompletionRank, CompletionSession, CompletionStep};
-pub use results::order::{Bm25Source, Candidate, NeedTexts, ResultsOrder, SpellingPhrase, NOTICE_RELEVANCE_NEEDS_POSITIONS};
-pub use results::snippets::{MatchMode, Proximity, SnippetDescriptor, SnippetWindowLocator, DEFAULT_CONTEXT_WORDS, MARK_STRIDE};
-pub use results::snippets::query_groups::{PreparedQueryGroups, PreparedTerm};
+pub use search::order::{Bm25Source, Candidate, NeedTexts, ResultsOrder, SpellingPhrase, NOTICE_RELEVANCE_NEEDS_POSITIONS};
+pub use search::snippets::{MatchMode, Proximity, SnippetDescriptor, SnippetWindowLocator, DEFAULT_CONTEXT_WORDS, MARK_STRIDE};
+pub use search::snippets::query_groups::{PreparedQueryGroups, PreparedTerm};
 pub use search::fuzzy::HebrewFuzzyQuery;
 pub use search::grammar::HebrewGrammarQuery;
 pub use search::options::{ExcludeOptions, FtsLibGrammar, PhraseOptions, ProximityBase, SearchOptions, WordForm, WordMatchSpec, WordOptions, WordSpec};

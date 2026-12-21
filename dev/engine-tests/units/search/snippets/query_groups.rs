@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::results::snippets::query_groups`, over the public API.
+//! The tests of `seforim_engine::search::snippets::query_groups`, over the public API.
 
-use seforim_engine::results::snippets::query_groups::*;
+use seforim_engine::search::snippets::query_groups::*;
 
 #[test]
 fn groups_share_terms_and_keep_first_seen_order() {

@@ -1659,7 +1659,7 @@ fn bm25_window(
         let marked: Option<std::collections::HashSet<DocId>> = match vocalized {
             Some(v) => {
                 let mut set = std::collections::HashSet::new();
-                if let Some(mut p) = crate::results::snippets::from_positions::marked_postings(segment, v.marked)? {
+                if let Some(mut p) = crate::search::snippets::from_positions::marked_postings(segment, v.marked)? {
                     let mut doc = p.doc();
                     while doc != tantivy::TERMINATED {
                         set.insert(doc);

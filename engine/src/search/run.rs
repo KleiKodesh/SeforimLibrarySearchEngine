@@ -25,7 +25,7 @@ use crate::search::same_section::{self, DocSetQuery, SectionColumns, SectionKey}
 use crate::index::fm_index::FmIndex;
 use crate::index::lines::LineIndex;
 use crate::search::options::SearchOptions;
-use crate::results::order::{self, ResultsOrder};
+use crate::search::order::{self, ResultsOrder};
 use crate::{Error, Result};
 
 /// Cancels a running search from another thread (Otzaria's
@@ -466,7 +466,7 @@ pub struct SearchRequest {
     pub base_books: Vec<u64>,
     /// For the relevance order: the host's scoring parameters (tier boosts,
     /// fuzzy floors); unset fields keep Otzaria's values.
-    pub relevance_params: crate::results::order::RelevanceParams,
+    pub relevance_params: crate::search::order::RelevanceParams,
     /// Otzaria's vocalized mode (`match_nikud` / `match_taamim` on, for the
     /// query or for any of its words): only lines that carry an attached
     /// mark can match, as Otzaria then searches its vocalized field
@@ -528,7 +528,7 @@ pub struct SearchRequest {
     pub max_expanded_terms: usize,
     /// Otzaria's fuzzy mode with its magic dictionary loaded
     /// (`build_lexical_fuzzy_query`): relevance scores the fuzzy slots as
-    /// its lexical query does (see `crate::results::order`). Recall is the
+    /// its lexical query does (see `crate::search::order`). Recall is the
     /// slots' own. Off: its plain fuzzy builder's score.
     #[serde(default)]
     pub lexical_fuzzy: bool,
@@ -749,7 +749,7 @@ pub struct SnippetSession {
     cross_line: bool,
     /// An index with positions: the matched terms' postings, for
     /// [`try_locate_lines`](Self::try_locate_lines). None: text path only.
-    positions: Option<crate::results::snippets::from_positions::PositionSource>,
+    positions: Option<crate::search::snippets::from_positions::PositionSource>,
     /// See [`force_positions`](Self::force_positions).
     force_positions: bool,
     /// Terms matched only by [`GroupSpec::Unmarked`] members: their marks
@@ -767,7 +767,7 @@ pub struct SnippetSession {
     word_windows: bool,
 }
 
-/// Term id -> ordinal maps of a positioned locate (see `crate::results::snippets::from_positions`):
+/// Term id -> ordinal maps of a positioned locate (see `crate::search::snippets::from_positions`):
 /// one per matcher and per negative filter. Empty: the text path.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct TermMaps<'a> {
@@ -1103,7 +1103,7 @@ impl SnippetSession {
     /// as [`try_locate_many`](Self::try_locate_many) on the joined texts.
     ///
     /// On an index with positions the matched words come from the postings
-    /// (see `crate::results::snippets::from_positions`): no word of the text is hashed and the scan
+    /// (see `crate::search::snippets::from_positions`): no word of the text is hashed and the scan
     /// stops after the last word a window can use. A line the index does not
     /// hold, or a text that disagrees with its positions, is located from
     /// the text. Cross-line pairs go through
@@ -1746,7 +1746,7 @@ impl SearchResult {
     }
 
     /// Notices about how the search was served, not errors:
-    /// [`NOTICE_RELEVANCE_NEEDS_POSITIONS`](crate::results::order::NOTICE_RELEVANCE_NEEDS_POSITIONS)
+    /// [`NOTICE_RELEVANCE_NEEDS_POSITIONS`](crate::search::order::NOTICE_RELEVANCE_NEEDS_POSITIONS)
     /// (relevance order asked for a phrase / proximity / multi-word fuzzy
     /// query on an index without positions: the hits are in catalog order),
     /// [`NOTICE_FM_SIDECAR_UNUSABLE`](crate::index::fm_index::file::NOTICE_FM_SIDECAR_UNUSABLE)
@@ -1784,7 +1784,7 @@ impl SearchResult {
     /// With [`SearchRequest::fuzzy_phrase_from_texts`] on an index without
     /// positions: the adjacency boost the scores leave out, as each typed
     /// word's spelling terms (in order; within one word of each other, worth
-    /// [`crate::results::order::FUZZY_BOOST_PHRASE`] when the line holds them).
+    /// [`crate::search::order::FUZZY_BOOST_PHRASE`] when the line holds them).
     pub fn text_phrase(&self) -> Option<&[Vec<String>]> {
         self.text_phrase.as_deref()
     }
@@ -3815,7 +3815,7 @@ impl LineIndex {
             !self.options.positions && request.phrase_alternatives.iter().any(|p| p.len() > 1);
         session.count_needs_text = main_needs_text || phrase_needs_text || !session.negative.is_empty();
         if self.options.positions && !session.matchers.is_empty() {
-            session.positions = Some(crate::results::snippets::from_positions::PositionSource::new(
+            session.positions = Some(crate::search::snippets::from_positions::PositionSource::new(
                 searcher.clone(),
                 self.fields.text,
                 self.fields.line_id,
@@ -4154,7 +4154,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::search::cross_line::{CrossIndex, CrossInput, CrossMatcher, CrossRule};
-use crate::results::snippets::from_positions::{DocKey, PositionSource};
+use crate::search::snippets::from_positions::{DocKey, PositionSource};
 use crate::search::same_section::SectionKey;
 use crate::search::run::{decide_tokenized, CancelToken, Matcher, NegativeFilter, PlacedHit, PlacedSegmentCollector, TermMaps, WordWindow};
 use crate::{Error, Result};

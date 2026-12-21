@@ -1,9 +1,9 @@
-//! The tests of `seforim_engine::results::snippets`, over the public API.
+//! The tests of `seforim_engine::search::snippets`, over the public API.
 
 mod from_positions;
 mod query_groups;
 
-use seforim_engine::results::snippets::*;
+use seforim_engine::search::snippets::*;
 use seforim_engine::*;
 
 fn utf16(s: &str) -> Vec<u16> {

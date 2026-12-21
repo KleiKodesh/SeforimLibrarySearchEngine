@@ -1909,7 +1909,7 @@ way: every query, collector and statistic sees one index with more segments.
 - **Result order** (Otzaria's `ResultsOrder`; `order` in `SearchOptions`,
   Dart `order` / `bookGenerations` / `baseBooks`, not in C#; the C# package supports only what KitveiHakodesh's UI uses, so it has none:
   KitveiHakodesh sorts by each hit's word distance in its frontend), Otzaria demo `--order catalog|relevance`;
-  `engine/src/results/order.rs`). Catalog order stays the default and
+  `engine/src/search/order.rs`). Catalog order stays the default and
   costs nothing: no score, no doc id kept.
   - `generation`: Otzaria's `OrderKind::Generation`: books by the
     generation order the host gives per book (Otzaria's app pushes its

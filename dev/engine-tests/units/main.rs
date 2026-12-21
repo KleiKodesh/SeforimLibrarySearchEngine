@@ -14,11 +14,9 @@ mod index {
     mod sort;
 }
 mod inline_suggest;
-mod results {
+mod search {
     mod order;
     mod snippets;
-}
-mod search {
     mod cross_line {
         mod edges;
     }

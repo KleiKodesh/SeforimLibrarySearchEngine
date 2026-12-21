@@ -166,7 +166,7 @@ grouping, sorting by word distance for display, highlighting; downloads, setting
 - One walk, two outputs: a bitset of lines with any matched word (the hits) + the list of
   matched words (`MatchedTermsSink`). The word list says which postings to read for positions
   and what to highlight. Two paths today:
-  1. Stream (`search::run::streamed_hits` -> `results::snippets::from_positions` occurrences): reads positions only for candidate
+  1. Stream (`search::run::streamed_hits` -> `search::snippets::from_positions` occurrences): reads positions only for candidate
      lines, per listed word, per chunk.
   2. SpanQuery: each slot opens every listed word's postings and merges them line by line
      (cost grows with the word count). Used for per-pair distance (proximity, gaps;

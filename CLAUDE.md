@@ -553,7 +553,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   negative query (`ExcludeSpec`); תרגום ארמי as a HOST lexicon (Dart demo
   `translation_lexicon.dart`) and ראשי תיבות (host `acronym_lexicon.dart` + engine
   `phrase_alternatives`): app assets/dictionaries stay out of the engine.
-- **Snippets from positions** (`results::snippets::from_positions`, `locate_lines`): the scan itself stays
+- **Snippets from positions** (`search::snippets::from_positions`, `locate_lines`): the scan itself stays
   (FtsLib scores windows by character span and needs UTF-16/visible offsets), so the
   gain is bounded (15-24% on long lines, nothing on short ones); a cost rule picks the
   path per batch. Postings hold a term TWICE at one position when a paired reading

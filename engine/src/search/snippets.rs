@@ -27,7 +27,7 @@
 //! Sections: [`query_groups`] (the prepared query: term -> group map),
 //! [`from_positions`] (snippets located from the index positions).
 
-use crate::results::snippets::query_groups::PreparedQueryGroups;
+use crate::search::snippets::query_groups::PreparedQueryGroups;
 use crate::tokenizer::html_tokenizer::{TextToken, TextTokens};
 
 /// Words of context on each side of the match (FtsLib

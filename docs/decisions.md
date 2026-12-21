@@ -13,6 +13,7 @@ Review-issue answers are in [review-issue-2-decisions.md](review-issue-2-decisio
   (3) app logic (`dart/otzaria`, `csharp/KitveiHakodesh`), split by concern, each with a thin app API;
   (4) demo + test projects (`dart/otzaria_demo`, `csharp/KitveiHakodesh.Demo`) that only call the app API.
   Why: Otzaria and KitveiHakodesh import the code as source (submodule) and compile it with the app.
+  No packages are published (no pub.dev, no NuGet); the code is imported and used as is.
 - **Simple C ABI** (about 20 calls: `se_open`, `se_close`, `se_call`, `se_search_open`, `se_next`,
   `se_session_info`, `se_session_call`, `se_cancel_*`, `se_writer_*`, `se_error`, `se_free`; semantic
   `se_sem_*`). The old exports are deleted once the hosts are ported. Why: thin wrappers.

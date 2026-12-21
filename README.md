@@ -251,16 +251,21 @@ Key search options (each per word unless global; full list in
 
 Details: [docs/engine-and-c-abi.md](docs/engine-and-c-abi.md), [docs/user-index.md](docs/user-index.md).
 
-## Packaging and releases
+## Using the code (no packages)
 
-- C ABI version `SE_ABI_VERSION` (now 74) = Dart `seforimAbiVersion` = C#
-  `NativeAbi.Expected`; every ABI change bumps all three; packages refuse a mismatch at load.
-- Dart: Native Assets build hook (prebuilt download with pinned SHA-256, cargo, or a local file).
-- NuGet: native libraries for win / linux / osx x64 + arm64.
+**No packages are published** (no pub.dev, no NuGet). The apps import this repository's code and use it as
+is, e.g. as a git submodule compiled with the app: Dart through a `path:` dependency on the folders
+(`dart/seforim_search`, `dart/otzaria`), C# through a project reference (`csharp/SeforimSearch.Engine`,
+`csharp/KitveiHakodesh`).
+
+- The native library (`seforim_search_native`) is built from source (cargo) or taken from this repo's
+  prerelease binaries; the Dart build hook does either (prebuilt download with a pinned SHA-256, cargo, or a
+  local file).
+- C ABI version `SE_ABI_VERSION` (now 74) = Dart `seforimAbiVersion` = C# `NativeAbi.Expected`; every ABI
+  change bumps all three; the wrappers refuse a mismatch at load.
 - `tools/release/check_sync.py` (CI) keeps versions, ABI copies and pinned hashes in sync.
-- Per-commit Windows DLL prereleases for submodule hosts; versioned releases only on a tag.
 
-Details and the release steps: [docs/packaging.md](docs/packaging.md).
+Details: [docs/packaging.md](docs/packaging.md).
 
 ## More documentation
 

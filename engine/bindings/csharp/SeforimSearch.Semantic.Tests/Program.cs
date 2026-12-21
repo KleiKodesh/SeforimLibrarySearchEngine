@@ -100,7 +100,7 @@ using (var index = SeforimSearch.Engine.SeforimIndex.Create(ftDir))
     using (var combined = CombinedSearch.Run(index, Words(), engine, query, fullTextPool: 50, semanticPool: 50))
     {
         var need = combined.NeedLines();
-        Check(need.Contains(1004), "combined: need_lines lists the full-text candidates");
+        Check(System.Linq.Enumerable.Contains(need, 1004L), "combined: need_lines lists the full-text candidates");
         var before = combined.Page(0, 1000);
         Check(before.UnmappedLines == need.Count && before.FullTextTotal > 0, "combined: unmapped before add_lines");
         var map = new List<(long, long)>();

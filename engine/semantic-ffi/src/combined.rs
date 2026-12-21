@@ -526,19 +526,20 @@ mod tests {
         assert_eq!(out.len(), 4, "book 1 line 1 and book 2 line 7 deduped, a second window dropped");
         assert_eq!(out[0].found_by, FoundBy::Both);
         assert_eq!(out[1].found_by, FoundBy::Both);
-        // (1,1): ft rank 2 + sem rank 2; (2,7): ft rank 3 + sem rank 1 -> 1/62+1/62 > 1/63+1/61
-        assert_eq!((out[0].book_id, out[0].line_index), (1, Some(1)));
-        assert_eq!((out[1].book_id, out[1].line_index), (2, Some(7)));
-        assert_eq!(out[0].fulltext_rank, Some(2));
-        assert_eq!(out[0].semantic_rank, Some(2));
-        assert_eq!(out[0].fulltext_score, Some(3.0));
-        assert_eq!(out[0].semantic_score, Some(0.8));
-        assert_eq!(out[0].line_id, Some(11));
+        // (2,7): ft rank 3 + sem rank 1 -> 1/63+1/61 just above (1,1): ft rank 2 + sem rank 2 -> 2/62
+        assert_eq!((out[0].book_id, out[0].line_index), (2, Some(7)));
+        assert_eq!((out[1].book_id, out[1].line_index), (1, Some(1)));
+        assert_eq!(out[1].fulltext_rank, Some(2));
+        assert_eq!(out[1].semantic_rank, Some(2));
+        assert_eq!(out[1].fulltext_score, Some(3.0));
+        assert_eq!(out[1].semantic_score, Some(0.8));
+        assert_eq!(out[1].line_id, Some(11));
+        assert_eq!(out[0].semantic_window, Some(0));
         assert_eq!(out[2].found_by, FoundBy::Fulltext);
         assert_eq!(out[3].found_by, FoundBy::Semantic);
         assert_eq!(out[3].semantic_rank, Some(3), "ranks count lines, not windows");
-        let expected = 1.0 / 62.0 + 1.0 / 62.0;
-        assert!((out[0].score - expected).abs() < 1e-12);
+        assert!((out[0].score - (1.0 / 63.0 + 1.0 / 61.0)).abs() < 1e-12);
+        assert!((out[1].score - 2.0 / 62.0).abs() < 1e-12);
     }
 
     #[test]

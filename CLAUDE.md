@@ -285,7 +285,8 @@ in one or two lines. Remove entries that turn out to be wrong.
   the apps import directly (e.g. a submodule), not packages. One generic folder per language exposes only the
   engine API; app logic lives in its own folder (`otzaria` for Dart, KitveiHakodesh for C#), split by concern
   (build, updates, db, ...). Three folders per language: engine API (thin), app logic, demo (demo -> app ->
-  engine). The engine itself exposes a SIMPLE usage-level C ABI (few calls), so each
+  engine). The app folder also exposes a thin API (open library, build / update, search, page, cancel); the
+  demo only runs it (very thin, no logic of its own). The engine itself exposes a SIMPLE usage-level C ABI (few calls), so each
   language wrapper is one small thin file. Wire format JSON or MessagePack, switchable by a flag (Otzaria JSON,
   KitveiHakodesh MessagePack); NOTHING is parsed twice: decode straight from the app's format into Rust structs,
   encode straight from Rust structs (no JSON<->msgpack conversion). Hit batches are binary.

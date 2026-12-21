@@ -13,7 +13,7 @@ use crate::{guard, in_value, in_value_or_default, out_value, str_arg};
 
 #[derive(serde::Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
-enum TextRequest {
+pub(crate) enum TextRequest {
     SanitizeQuery { query: String },
     UserRegexPlan { pattern: String },
 }
@@ -31,32 +31,53 @@ enum TextRequest {
 pub unsafe extern "C" fn se_text_helper(request: *const u8, len: usize) -> *mut c_char {
     guard(ptr::null_mut(), || {
         let request: TextRequest = in_value(request, len)?;
-        match request {
-            TextRequest::SanitizeQuery { query } => out_value(&otzaria::sanitize_query(&query)),
-            TextRequest::UserRegexPlan { pattern } => {
-                let plan = user_regex::plan(&pattern);
-                let kind = match plan.kind {
-                    UserRegexKind::Invalid => "invalid",
-                    UserRegexKind::SingleWord => "single_word",
-                    UserRegexKind::WordSequence => "word_sequence",
-                    UserRegexKind::CrossSpace => "cross_space",
-                };
-                #[derive(serde::Serialize)]
-                struct Plan {
-                    kind: &'static str,
-                    pattern: String,
-                    words: Vec<String>,
-                    reason: Option<String>,
-                }
-                out_value(&Plan { kind, pattern: plan.pattern, words: plan.words, reason: plan.reason })
-            }
-        }
+        out_value(&text_helper(request))
     })
+}
+
+/// `se_text_helper`'s reply (shared with the simple ABI).
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub(crate) enum TextReply {
+    Text(String),
+    Plan { kind: &'static str, pattern: String, words: Vec<String>, reason: Option<String> },
+}
+
+pub(crate) fn text_helper(request: TextRequest) -> TextReply {
+    match request {
+        TextRequest::SanitizeQuery { query } => TextReply::Text(otzaria::sanitize_query(&query).into()),
+        TextRequest::UserRegexPlan { pattern } => {
+            let plan = user_regex::plan(&pattern);
+            let kind = match plan.kind {
+                UserRegexKind::Invalid => "invalid",
+                UserRegexKind::SingleWord => "single_word",
+                UserRegexKind::WordSequence => "word_sequence",
+                UserRegexKind::CrossSpace => "cross_space",
+            };
+            TextReply::Plan { kind, pattern: plan.pattern, words: plan.words, reason: plan.reason }
+        }
+    }
+}
+
+/// A matcher from its request (None = nothing to match).
+pub(crate) fn open_matcher(request: MatcherRequest) -> Option<DisplayMatcher> {
+    match request {
+        MatcherRequest::UserRegex { pattern } => UserRegexMatcher::prepare(&pattern).map(DisplayMatcher::UserRegex),
+    }
+}
+
+/// Otzaria's book content fingerprint over row slices and note rows.
+pub(crate) fn book_fingerprint<'a>(rows: impl Iterator<Item = &'a [u8]>, notes: Vec<NoteArg>) -> Option<u64> {
+    let notes: Vec<BookNoteRow> = notes
+        .into_iter()
+        .map(|NoteArg(line_index, char_pos, has_marker, body)| BookNoteRow { line_index, char_pos, has_marker, body })
+        .collect();
+    otzaria::book_content_fingerprint(rows, &notes)
 }
 
 #[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-enum MatcherRequest {
+pub(crate) enum MatcherRequest {
     /// `prepareUserRegexMatcher` on the bare pattern (no slashes).
     UserRegex { pattern: String },
 }
@@ -67,7 +88,7 @@ pub enum DisplayMatcher {
 }
 
 /// `[[start, end, [[word_start, word_end], ...]], ...]`.
-fn matches_out(ms: Vec<HighlightMatch>) -> impl serde::Serialize {
+pub(crate) fn matches_out(ms: Vec<HighlightMatch>) -> impl serde::Serialize {
     ms.into_iter().map(|m| (m.start, m.end, m.word_ranges.iter().map(|r| (r.start, r.end)).collect::<Vec<_>>())).collect::<Vec<_>>()
 }
 
@@ -140,7 +161,7 @@ pub unsafe extern "C" fn se_matcher_free(matcher: *mut DisplayMatcher) {
 }
 
 #[derive(serde::Deserialize)]
-struct NoteArg(i64, i64, bool, String);
+pub(crate) struct NoteArg(i64, i64, bool, String);
 
 /// Otzaria's `libraryBookContentFingerprint` after the read (`textHash`, byte-identical to
 /// otzaria_search_engine 7.2.0): `rows` is the book's stored rows in `lineIndex, id` order

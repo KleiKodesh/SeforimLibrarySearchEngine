@@ -12,7 +12,7 @@ use seforim_vectors::lucene::{quantize_int8, KnnOptions, LuceneVectorSet};
 use crate::{err, guard, in_value, in_value_or_default, out_value, str_arg};
 
 #[derive(serde::Deserialize)]
-struct OpenRequest {
+pub(crate) struct OpenRequest {
     /// Byte vector fields, in the order searches name them by index.
     vector_fields: Vec<String>,
     /// Long stored field holding each vector's id (e.g. a line id).
@@ -23,14 +23,14 @@ struct OpenRequest {
 
 #[derive(serde::Deserialize)]
 #[serde(default)]
-struct SearchRequest {
-    k: usize,
+pub(crate) struct SearchRequest {
+    pub(crate) k: usize,
     /// Field indexes to search; empty = all.
-    fields: Vec<usize>,
+    pub(crate) fields: Vec<usize>,
     /// Only vectors of these groups; absent = all.
-    groups: Option<Vec<i64>>,
-    exact_limit: usize,
-    exact_share: usize,
+    pub(crate) groups: Option<Vec<i64>>,
+    pub(crate) exact_limit: usize,
+    pub(crate) exact_share: usize,
 }
 
 impl Default for SearchRequest {
@@ -40,7 +40,7 @@ impl Default for SearchRequest {
 }
 
 #[derive(serde::Serialize)]
-struct Hit {
+pub(crate) struct Hit {
     id: i64,
     group: i64,
     score: f32,
@@ -48,7 +48,7 @@ struct Hit {
 }
 
 #[derive(serde::Serialize)]
-struct SearchResult {
+pub(crate) struct SearchResult {
     hits: Vec<Hit>,
     short: bool,
 }
@@ -117,6 +117,13 @@ pub unsafe extern "C" fn se_knn_search(set: *const LuceneVectorSet, query: *cons
         }
         let q = quantize_int8(std::slice::from_raw_parts(query, dims));
         let r: SearchRequest = in_value_or_default(request, request_len)?;
+        out_value(&knn_search_of(set, &q, r)?)
+    })
+}
+
+/// [`se_knn_search`] on a quantized query and a decoded request.
+pub(crate) fn knn_search_of(set: &LuceneVectorSet, q: &[i8], r: SearchRequest) -> Result<SearchResult, String> {
+    {
         let options = KnnOptions {
             k: r.k,
             fields: r.fields,
@@ -124,10 +131,10 @@ pub unsafe extern "C" fn se_knn_search(set: *const LuceneVectorSet, query: *cons
             exact_limit: r.exact_limit,
             exact_share: r.exact_share,
         };
-        let found = set.search_knn(&q, &options).map_err(err)?;
-        out_value(&SearchResult {
+        let found = set.search_knn(q, &options).map_err(err)?;
+        Ok(SearchResult {
             hits: found.hits.into_iter().map(|h| Hit { id: h.id, group: h.group, score: h.score, field: h.field }).collect(),
             short: found.short,
         })
-    })
+    }
 }

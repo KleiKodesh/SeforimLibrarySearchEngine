@@ -17,7 +17,7 @@ use crate::{book_notes_arg, book_rows_arg, guard, in_value, out_value, str_arg, 
 
 /// A short line's context: its book's lines around it, with their sections.
 #[derive(serde::Deserialize)]
-struct PassageContext {
+pub(crate) struct PassageContext {
     lines: Vec<String>,
     #[serde(default)]
     sections: Vec<u64>,
@@ -25,7 +25,7 @@ struct PassageContext {
 }
 
 #[derive(serde::Deserialize)]
-struct PassageTarget {
+pub(crate) struct PassageTarget {
     text: String,
     #[serde(default)]
     window: u8,
@@ -34,7 +34,7 @@ struct PassageTarget {
 }
 
 #[derive(serde::Deserialize)]
-struct PlanRequest {
+pub(crate) struct PlanRequest {
     query: String,
     targets: Vec<PassageTarget>,
     #[serde(default)]
@@ -88,6 +88,13 @@ fn chunker_of(identity: u64) -> Result<Chunker, String> {
 pub unsafe extern "C" fn se_passage_plan(request: *const u8, len: usize) -> *mut c_char {
     guard(ptr::null_mut(), || {
         let r: PlanRequest = in_value(request, len)?;
+        passage_plan_with(&r, |p| out_value(p))?
+    })
+}
+
+/// [`se_passage_plan`]'s plan, handed to `f` (to encode it).
+pub(crate) fn passage_plan_with<R>(r: &PlanRequest, f: impl FnOnce(&PlanOut<'_>) -> R) -> Result<R, String> {
+    {
         let chunker = chunker_of(r.chunking_identity)?;
         let texts: Vec<String> = r.targets.iter().map(|t| display_text(&chunker, t)).collect();
         let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
@@ -98,12 +105,12 @@ pub unsafe extern "C" fn se_passage_plan(request: *const u8, len: usize) -> *mut
             .zip(&texts)
             .map(|(l, text)| PlanLine { text, chosen: &l.chosen, clauses: &l.clauses, out_of_budget: l.out_of_budget })
             .collect();
-        out_value(&PlanOut { query_text: &plan.query_text, needs_query_vector: plan.needs_query_vector, lines })
-    })
+        Ok(f(&PlanOut { query_text: &plan.query_text, needs_query_vector: plan.needs_query_vector, lines }))
+    }
 }
 
 #[derive(serde::Deserialize)]
-struct WindowTextsRequest {
+pub(crate) struct WindowTextsRequest {
     targets: Vec<PassageTarget>,
     #[serde(default)]
     chunking_identity: u64,
@@ -121,14 +128,18 @@ struct WindowTextsRequest {
 pub unsafe extern "C" fn se_passage_window_texts(request: *const u8, len: usize) -> *mut c_char {
     guard(ptr::null_mut(), || {
         let r: WindowTextsRequest = in_value(request, len)?;
-        let chunker = chunker_of(r.chunking_identity)?;
-        let texts: Vec<Option<String>> = r.targets.iter().map(|t| window_text(&chunker, t)).collect();
-        Ok(out_value(&texts)?)
+        out_value(&window_texts_of(&r)?)
     })
 }
 
+/// [`se_passage_window_texts`]'s texts.
+pub(crate) fn window_texts_of(r: &WindowTextsRequest) -> Result<Vec<Option<String>>, String> {
+    let chunker = chunker_of(r.chunking_identity)?;
+    Ok(r.targets.iter().map(|t| window_text(&chunker, t)).collect())
+}
+
 #[derive(serde::Deserialize)]
-struct MarkLine {
+pub(crate) struct MarkLine {
     text: String,
     #[serde(default)]
     chosen: Vec<usize>,
@@ -137,7 +148,7 @@ struct MarkLine {
 }
 
 #[derive(serde::Deserialize)]
-struct MarkRequest {
+pub(crate) struct MarkRequest {
     query: String,
     #[serde(default)]
     query_vector: Vec<f32>,
@@ -158,6 +169,13 @@ struct MarkRequest {
 pub unsafe extern "C" fn se_passage_mark(request: *const u8, len: usize) -> *mut c_char {
     guard(ptr::null_mut(), || {
         let r: MarkRequest = in_value(request, len)?;
+        out_value(&passage_mark_of(&r))
+    })
+}
+
+/// [`se_passage_mark`]'s marks.
+pub(crate) fn passage_mark_of(r: &MarkRequest) -> Vec<MarkOut> {
+    {
         let budget = r.max_chars.unwrap_or(PASSAGE_SNIPPET_BYTES);
         let out: Vec<_> = r
             .lines
@@ -171,8 +189,8 @@ pub unsafe extern "C" fn se_passage_mark(request: *const u8, len: usize) -> *mut
                 MarkOut { is_highlighted: !h.snippet_html.is_empty(), snippet_html: h.snippet_html, span_score: h.span_score }
             })
             .collect();
-        out_value(&out)
-    })
+        out
+    }
 }
 
 /// What a vector set's directory holds, from its small files alone (Otzaria
@@ -213,7 +231,7 @@ pub unsafe extern "C" fn se_vectors_coverage_open(dir: *const u8, dir_len: usize
 }
 
 #[derive(serde::Deserialize)]
-struct CoverageBook {
+pub(crate) struct CoverageBook {
     lines: Vec<String>,
     sections: Vec<u64>,
     #[serde(default)]
@@ -232,6 +250,14 @@ pub unsafe extern "C" fn se_vectors_coverage_add_book(counter: *mut CoverageCoun
     guard(-1, || {
         let counter = counter.as_mut().ok_or_else(|| "null coverage counter".to_string())?;
         let book: CoverageBook = in_value(book_json, len)?;
+        coverage_add_book_of(counter, &book)?;
+        Ok(0)
+    })
+}
+
+/// [`se_vectors_coverage_add_book`] on a decoded book.
+pub(crate) fn coverage_add_book_of(counter: &mut CoverageCounter, book: &CoverageBook) -> Result<(), String> {
+    {
         // Every line has its section, as every Otzaria document has its sectionId (its key
         // recomputation fails on one without).
         if book.sections.len() != book.lines.len() {
@@ -242,8 +268,8 @@ pub unsafe extern "C" fn se_vectors_coverage_add_book(counter: *mut CoverageCoun
             Some(name) => counter.add_named_book(name, &lines),
             None => counter.add_book(&lines),
         };
-        Ok(0)
-    })
+        Ok(())
+    }
 }
 
 /// One book from its raw rows and `line_note` rows, as [`crate::se_writer_book_chunk_keys`]
@@ -386,11 +412,7 @@ pub unsafe extern "C" fn se_vectors_book_lines(
     guard(ptr::null_mut(), || {
         let rows = book_rows_arg(content, content_len, offsets, row_count)?;
         let notes = book_notes_arg(notes_json, notes_len)?;
-        let lines: Vec<_> = seforim_vectors::chunker::book_lines(&rows, &notes)
-            .into_iter()
-            .map(|l| BookLineOut { row: l.row, sub: l.sub, text: l.text, section: l.section })
-            .collect();
-        Ok(out_value(&lines)?)
+        Ok(out_value(&book_lines_of(&rows, &notes))?)
     })
 }
 
@@ -476,7 +498,7 @@ pub unsafe extern "C" fn se_live_keys_free(live: *mut HostLiveKeys) {
 }
 
 #[derive(serde::Serialize)]
-struct PlanLine<'a> {
+pub(crate) struct PlanLine<'a> {
     text: &'a String,
     chosen: &'a Vec<usize>,
     clauses: &'a Vec<String>,
@@ -484,23 +506,31 @@ struct PlanLine<'a> {
 }
 
 #[derive(serde::Serialize)]
-struct PlanOut<'a> {
+pub(crate) struct PlanOut<'a> {
     query_text: &'a String,
     needs_query_vector: bool,
     lines: Vec<PlanLine<'a>>,
 }
 
 #[derive(serde::Serialize)]
-struct MarkOut {
+pub(crate) struct MarkOut {
     snippet_html: String,
     is_highlighted: bool,
     span_score: Option<f32>,
 }
 
 #[derive(serde::Serialize)]
-struct BookLineOut {
+pub(crate) struct BookLineOut {
     row: usize,
     sub: usize,
     text: String,
     section: u64,
+}
+
+/// [`se_vectors_book_lines`]'s lines.
+pub(crate) fn book_lines_of(rows: &[&[u8]], notes: &[seforim_vectors::chunker::BookNote]) -> Vec<BookLineOut> {
+    seforim_vectors::chunker::book_lines(rows, notes)
+        .into_iter()
+        .map(|l| BookLineOut { row: l.row, sub: l.sub, text: l.text, section: l.section })
+        .collect()
 }

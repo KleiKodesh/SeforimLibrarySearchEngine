@@ -54,6 +54,17 @@ pub unsafe extern "C" fn se_docs_close(index: *mut DocIndex) {
     }
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct DocsInfo<'a> {
+    spec: &'a SchemaSpec,
+    num_docs: u64,
+    payload: Option<String>,
+}
+
+pub(crate) fn docs_info(index: &DocIndex) -> Result<DocsInfo<'_>, String> {
+    Ok(DocsInfo { spec: index.spec(), num_docs: index.num_docs(), payload: index.committed_payload().map_err(err)? })
+}
+
 /// `{"spec": <the schema spec>, "num_docs": n, "payload": <last commit's payload or null>}`.
 ///
 /// # Safety
@@ -61,14 +72,7 @@ pub unsafe extern "C" fn se_docs_close(index: *mut DocIndex) {
 #[no_mangle]
 pub unsafe extern "C" fn se_docs_info(index: *const DocIndex) -> *mut c_char {
     guard(ptr::null_mut(), || {
-        let index = index.as_ref().ok_or("null index")?;
-        #[derive(serde::Serialize)]
-        struct Info<'a> {
-            spec: &'a SchemaSpec,
-            num_docs: u64,
-            payload: Option<String>,
-        }
-        out_value(&Info { spec: index.spec(), num_docs: index.num_docs(), payload: index.committed_payload().map_err(err)? })
+        out_value(&docs_info(index.as_ref().ok_or("null index")?)?)
     })
 }
 
@@ -302,7 +306,7 @@ unsafe fn copy<T: Copy>(from: &[T], out: *mut T) -> Result<u64, String> {
     Ok(from.len() as u64)
 }
 
-fn column(m: &Matches, column: u32) -> Result<&ColumnValues, String> {
+pub(crate) fn column(m: &Matches, column: u32) -> Result<&ColumnValues, String> {
     m.columns.get(column as usize).ok_or_else(|| format!("no column {column} (the request named {})", m.columns.len()))
 }
 

@@ -247,23 +247,32 @@ pub(crate) unsafe fn book_rows_arg<'a>(content: *const u8, content_len: usize, o
 /// # Safety
 /// `notes_json` null with 0 or valid UTF-8 for `notes_len`.
 pub(crate) unsafe fn book_notes_arg(notes_json: *const u8, notes_len: usize) -> Result<Vec<seforim_vectors::chunker::BookNote>, String> {
-    #[derive(serde::Deserialize)]
-    struct Note {
-        line_index: i64,
-        #[serde(default = "minus_one")]
-        char_pos: i64,
-        #[serde(default)]
-        has_marker: bool,
-        body: String,
+    let notes: Vec<NoteIn> = in_value_or_default(notes_json, notes_len)?;
+    Ok(notes.into_iter().map(NoteIn::into_note).collect())
+}
+
+/// A host `line_note` row as the calls take it (`row` = the row of the call it belongs to,
+/// for host rows).
+#[derive(serde::Deserialize)]
+pub(crate) struct NoteIn {
+    #[serde(default)]
+    pub row: Option<i64>,
+    line_index: i64,
+    #[serde(default = "minus_one")]
+    char_pos: i64,
+    #[serde(default)]
+    has_marker: bool,
+    body: String,
+}
+
+fn minus_one() -> i64 {
+    -1
+}
+
+impl NoteIn {
+    pub(crate) fn into_note(self) -> seforim_vectors::chunker::BookNote {
+        seforim_vectors::chunker::BookNote { line_index: self.line_index, char_pos: self.char_pos, has_marker: self.has_marker, body: self.body }
     }
-    fn minus_one() -> i64 {
-        -1
-    }
-    let notes: Vec<Note> = in_value_or_default(notes_json, notes_len)?;
-    Ok(notes
-        .into_iter()
-        .map(|n| seforim_vectors::chunker::BookNote { line_index: n.line_index, char_pos: n.char_pos, has_marker: n.has_marker, body: n.body })
-        .collect())
 }
 
 /// The open vector set: JSON `{"path","generation":N,"recovered_from_previous":bool,
@@ -415,13 +424,13 @@ pub unsafe extern "C" fn se_hybrid_page(session: *mut HybridSession, offset: u32
 }
 
 #[derive(serde::Serialize)]
-struct NeedTexts {
-    need_texts: Vec<u64>,
+pub(crate) struct NeedTexts {
+    pub need_texts: Vec<u64>,
 }
 
 #[derive(serde::Serialize)]
-struct NeedRows {
-    need_rows: Vec<u64>,
+pub(crate) struct NeedRows {
+    pub need_rows: Vec<u64>,
 }
 
 /// One fused window of a hybrid session (`window` candidates, at most

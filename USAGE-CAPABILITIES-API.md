@@ -163,6 +163,67 @@ fusion with normal search. Open: the Dart binding of `se_knn_*`.
   seforim.db through the app's own SQLite.
 - **Web**: through a server.
 
+## Simple C ABI
+
+ABI 74 (`engine-ffi/src/api.rs`, built on the same Rust internals as the older per-function
+exports, which stay until the hosts are ported, then go in one ABI bump). Opaque `u64`
+handles; every call returns `i32` (0 ok, -1 error); `se_error(out)` gives `{code, cancelled,
+message}` (codes as `se_last_error_code`). Results are `SeBytes {ptr, len}`, freed with
+`se_free`.
+
+**Wire format, both kept:** control data (requests, replies, errors, the batch's counts block)
+is JSON (default; Otzaria) or MessagePack (`se_set_wire_format(1)`, process-wide; KitveiHakodesh),
+named maps with the same keys. Each request is decoded ONCE straight into its Rust type and each
+reply encoded straight from its Rust value: no JSON inside MessagePack, no conversion between the
+formats, nothing parsed twice (a search request, whose type depends on its `terms` key, is read
+once into an in-memory tree and built from it). Hot paths are binary in both modes.
+
+| call | what |
+|---|---|
+| `se_about(out)` | `{abi, engine, wire}` |
+| `se_open(path, opts, out_h)` | `{kind: lines\|user\|documents, create, schema, fm_auto_repair}` |
+| `se_close(h)` | any handle (index, writer, session, matches, completion, matcher, progress, cancel) |
+| `se_call(h, req, out)` | `{op, ...}`; `h` = 0 for stateless ops |
+| `se_search_open(h, req, cancel, out_s)` | `{search, fields, first_page}`: one pass, counts + first page before it returns |
+| `se_next(s, max_hits, out)` | the next hits, binary batch (below); blocks until `max_hits` more or complete |
+| `se_session_info(s, out)` | `{counts, info, group_terms, hits_in, complete, cursor, count_needs_text}` |
+| `se_session_call(s, req, out)` | session ops (close with `se_close`) |
+| `se_cancel_new(out_c)`, `se_cancel(c)`, `se_cancel_free(c)` | cancel tokens, any thread |
+| `se_writer_new(h, opts, out_w)` | `{auto, heap_bytes, threads, low_priority}` (documents: `{heap_bytes, threads}`) |
+| `se_writer_feed(w, kind, bytes, len)` | 1 lines (wire format), 2 packed lines (u64 count + 48-byte `SeLineRecord`s + texts), 3 documents (wire format), 4 documents binary batch |
+| `se_writer_op(w, req, out)` | `delete`, `delete_book`, `refresh`, `rollback`, `merge` (documents), `scope_of`, `scope_before`, `memory_budget`, `chunk_keys`, `put_document`, `doc_begin`, `doc_lines`, `doc_end`, `delete_documents` |
+| `se_writer_save(w, mode, opts, cancel, out)` | 0 commit `{payload}`, 1 merge and close, 2 re-sort and close `{books, progress}` |
+
+`se_call` ops. Stateless: `exists`, `user_id_base`, `reduce_paired_readings`,
+`find_all_matches` (binary), `progress_new`, `matcher_open`, `sanitize_query`,
+`user_regex_plan`, `book_content_fingerprint`. Line / user index: `info`, `num_lines`,
+`reload`, `release_memory`, `order_stamp`, `merge_start`, `merge_state`, `merge_wait`,
+`merge_stop`, `fm_build`, `fm_status`, `fm_auto_repair`, `scope_of`, `scope_before`,
+`line_hashes` (binary u64), `line_texts`, `line_sources`, `documents`, `attach_users`,
+`completion_open`. Completion (a session handle, as KitveiHakodesh uses it): `set_text`,
+`add_texts`, `next`. Matcher: `find`. Progress: `get`. Documents index: `info`, `reload`,
+`terms`, `search` (-> a matches handle). Matches, binary: `addresses` (u64), `scores` (f32),
+`numbers {column}` (u32 count per match, u64 values), `blobs {column}` (u32 count per match,
+u32 length per value, bytes), `positions {term}` (u32 counts, u32 values), `presence` /
+`flags` (u32 words per match, u64 words); `count`, `document {address}`.
+
+Session ops. Binary: `page {offset, count, fields}` (a batch, cursor unmoved), `windows`
+(3 x u32 per hit), `scores` (f32), `locate {texts}`, `locate_lines {hits}`, `locate_pairs
+{items}`, `finish_windows {items}` (the u32 snippet output of `se_search_locate_*`),
+`hit_positions {line_ids}`. Wire format: `pull`, `set_match_mode`, `take_new_terms`,
+`group_terms`, `counts`, `info`, `count_needs_text`, `count_batch`, `count_batch_pairs`.
+
+**Hit batch** (`se_next`, `page`), little-endian: header of 48 bytes = u32 magic `0x31424553`
+("SEB1"), u16 header size (48), u16 flags (1 DONE: no hit after this batch, 2 COUNTS_CHANGED,
+4 TERMS_CHANGED, 8 COUNTS_EXACT, 16 COMPLETE: every hit taken in), u32 n hits, u32 field mask,
+u64 index of the first hit, u64 hits taken in so far, u64 counts total, u32 J = trailing
+block length, u32 reserved. Then one array per mask bit in bit order, each zero-padded to 8
+bytes: 1 position u64, 2 line id u64, 4 book id u64, 8 next line id u64 (`u64::MAX` none),
+16 score f32 (NaN: no scores), 32 window 3 x u32 (matcher, left, right; `u32::MAX` x3 none;
+needs `word_windows`). Then J bytes: the counts `{total, books, validated, exact}` in the wire
+format, present when COUNTS_CHANGED. Every hit is kept and streamed; counts come from the
+same pass and never shrink; a cancel ends the next call with code 2.
+
 ## Host usage (not engine)
 
 Reading seforim.db (texts, TOC, neighbour lines, line index); dictionaries and their UI;

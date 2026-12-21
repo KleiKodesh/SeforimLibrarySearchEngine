@@ -181,7 +181,10 @@ final session = index.searchStreaming(SearchOptions(/* terms, options */));
 // or SearchWorker for a non-blocking search on a worker isolate
 ```
 
-C ABI: open with `se_index_open`, search with `se_search` (results read with the `se_search_*` calls), read
+C ABI: the simple C ABI (ABI 74, `engine-ffi/src/api.rs`; see USAGE-CAPABILITIES-API.md "Simple C ABI"):
+`se_open` / `se_close` / `se_call` over `u64` handles, `se_search_open` + `se_next` binary hit batches, `se_writer_new` /
+`_feed` / `_op` / `_save`. The older per-function exports (`se_index_open`, `se_search`, `se_search_*`, ...) stay until the
+hosts are ported. Read
 results, free every returned buffer; JSON (or MessagePack) requests and results. Check
 `se_abi_version()` at load, and `se_last_error_code()` after a failure (0 none, 1 other,
 2 cancelled, 3 stale resume, 4 needs rebuild, 5 index from a newer engine). Details: [docs/engine-and-c-abi.md](docs/engine-and-c-abi.md).
@@ -241,7 +244,7 @@ Details: [docs/engine-and-c-abi.md](docs/engine-and-c-abi.md), [docs/user-index.
 
 ## Packaging and releases
 
-- C ABI version `SE_ABI_VERSION` (now 67) = Dart `seforimAbiVersion` = C#
+- C ABI version `SE_ABI_VERSION` (now 74) = Dart `seforimAbiVersion` = C#
   `NativeAbi.Expected`; every ABI change bumps all three; packages refuse a mismatch at load.
 - Dart: Native Assets build hook (prebuilt download with pinned SHA-256, cargo, or a local file).
 - NuGet: native libraries for win / linux / osx x64 + arm64.

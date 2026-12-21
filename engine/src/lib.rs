@@ -17,13 +17,11 @@ pub mod index {
     pub mod documents;
     pub mod fm_index;
     pub mod lines;
-    pub mod schema;
-    pub mod sort;
-}
-pub mod indexing {
-    pub mod throttle;
     pub mod merge_updates;
     pub mod ram_cleanup;
+    pub mod schema;
+    pub mod sort;
+    pub mod throttle;
 }
 pub mod inline_suggest;
 pub mod results {

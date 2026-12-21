@@ -9,12 +9,10 @@ mod index {
     mod documents;
     mod fm_index;
     mod lines;
+    mod merge_updates;
     mod schema;
     mod sort;
-}
-mod indexing {
     mod throttle;
-    mod merge_updates;
 }
 mod inline_suggest;
 mod results {

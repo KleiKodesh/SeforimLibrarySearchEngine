@@ -51,7 +51,7 @@ fn fuzzy_swap_is_one_edit() {
             .enumerate()
             .filter_map(|(i, t)| {
                 let (a, b): (Vec<char>, Vec<char>) = ("abcd".chars().collect(), t.chars().collect());
-                seforim_engine::search_wildcard_leading::levenshtein_within(&a, &b, max).map(|d| (i as u32 + 1, d as u32))
+                seforim_engine::search_term_substring_expansion::levenshtein_within(&a, &b, max).map(|d| (i as u32 + 1, d as u32))
             })
             .collect();
         assert_eq!(fm.find_fuzzy("abcd", max), want, "max {max}");

@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::search_wildcard_leading`, over the public API.
+//! The tests of `seforim_engine::search_term_substring_expansion`, over the public API.
 
-use seforim_engine::search_wildcard_leading::*;
+use seforim_engine::search_term_substring_expansion::*;
 
 #[test]
 fn swap_is_one_edit() {

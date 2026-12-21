@@ -18,7 +18,7 @@ use tantivy::query::{
 use tantivy::{DocId, Score, SegmentOrdinal, SegmentReader};
 
 use crate::search_cross_line::{self, CrossInput, CrossMatcher, CrossRule};
-use crate::search_wildcard_leading;
+use crate::search_term_substring_expansion;
 use crate::search_same_section::{self, DocSetQuery, SectionColumns, SectionKey};
 use crate::index_term_substring::FmIndex;
 use crate::index_lines::LineIndex;
@@ -2743,7 +2743,7 @@ impl LineIndex {
         };
         match group {
             GroupSpec::Wildcard { pattern, ignore_quotes } => {
-                let Some((core, suffix_only)) = search_wildcard_leading::fm_wildcard_shape(pattern, *ignore_quotes) else {
+                let Some((core, suffix_only)) = search_term_substring_expansion::fm_wildcard_shape(pattern, *ignore_quotes) else {
                     return Ok(None);
                 };
                 let parsed = if *ignore_quotes {
@@ -2755,7 +2755,7 @@ impl LineIndex {
                 let Ok(q) = parsed else { return Ok(None) };
                 let Some(sidecars) = sidecars()? else { return Ok(None) };
                 let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, &**inv)).collect();
-                let terms = search_wildcard_leading::expand_wildcard(
+                let terms = search_term_substring_expansion::expand_wildcard(
                     &parts,
                     &q.automaton(),
                     &core,
@@ -2777,7 +2777,7 @@ impl LineIndex {
                 let Some(sidecars) = sidecars()? else { return Ok(None) };
                 let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, &**inv)).collect();
                 let terms = if *ignore_quotes {
-                    search_wildcard_leading::expand_fuzzy_quote_free(
+                    search_term_substring_expansion::expand_fuzzy_quote_free(
                         &parts,
                         q.word(),
                         q.distance_limit(),
@@ -2786,7 +2786,7 @@ impl LineIndex {
                         walk.cancel,
                     )?
                 } else {
-                    search_wildcard_leading::expand_fuzzy(
+                    search_term_substring_expansion::expand_fuzzy(
                         &parts,
                         &q.automaton(),
                         q.word(),
@@ -2802,7 +2802,7 @@ impl LineIndex {
                 // checked by `substring_declined` before any slot is built
                 let Some(sidecars) = sidecars()? else { return Ok(Some((Vec::new(), true))) };
                 let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, &**inv)).collect();
-                Ok(Some(search_wildcard_leading::expand_substring(
+                Ok(Some(search_term_substring_expansion::expand_substring(
                     &parts,
                     fragment,
                     cap,
@@ -2822,7 +2822,7 @@ impl LineIndex {
                 let pinned = crate::search_ignore_nikud::exact_forms(word);
                 let accepts = q.acceptor();
                 let rank = q.expansion_rank();
-                search_wildcard_leading::expand_cores(
+                search_term_substring_expansion::expand_cores(
                     &parts,
                     &*accepts,
                     &cores,

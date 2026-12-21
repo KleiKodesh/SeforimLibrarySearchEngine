@@ -405,7 +405,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   from `index.searchable_segment_ids()`, and retries if an in-flight merge wins.
 - **Leading-`*` goes through the FM-index sidecar; fuzzy through the FST walk since 2026-12-07 (appendix A; `SEFORIM_FUZZY_PATH=fm` for A/B)** (`engine/src/index_term_substring.rs`,
   a port of FtsLib's `FmIndex.cs`; `index_term_substring_file.rs` builds `<segment>.fmi` after the merge;
-  `search_wildcard_leading.rs` = FtsLib's `IsFmWildcard` / `ExpandWildcardWithFm` / `ExpandFuzzy`).
+  `search_term_substring_expansion.rs` = FtsLib's `IsFmWildcard` / `ExpandWildcardWithFm` / `ExpandFuzzy`).
   The user's instruction: "build an fm index like in fts lib", not a trigram index. The
   sidecar only finds candidates (its text is quote-stripped); each is verified with the
   walk's own automaton and capped with the walk's order, so FM == walk (the

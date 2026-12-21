@@ -238,7 +238,7 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
 - Drop: at least 2 letters; `*` limits 3 / 4 / 7; at most 4 `?`. The walk cap is the only
   limit.
 - Today: `engine/src/search_wildcard.rs` (`MIN_ANCHOR_LENGTH`, the `*` budget,
-  `WildcardRejected`); check `engine/src/search_wildcard_leading.rs` for the same limits.
+  `WildcardRejected`); check `engine/src/search_term_substring_expansion.rs` for the same limits.
 - How: remove them; verify FM == walk without the budget; update the tests that assert the
   limits; FtsLib parity breaks on purpose (README "differences", compare allows it); measure
   one-letter `a*` / `*a*` with the cap (must stay under a second).
@@ -246,7 +246,7 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
 ## Appendix G: the cap keeps the most relevant (DONE 2026-12-07)
 
 - Done: tantivy's existing rank hook (`set_expansion_rank`, full walk only on overflow) carries
-  a ktiv rank (the engine's Hebrew text layer `search_automaton.rs` `ktiv_rank`: tier = fewest ktiv changes); fuzzy already
+  a ktiv rank (the engine's Hebrew text layer `search_options_automaton.rs` `ktiv_rank`: tier = fewest ktiv changes); fuzzy already
   ranked by distance; wildcard / affix / regex = shortest then doc count; FM `expand_cores` takes
   the walk's rank. Tests: `engine/src/cap_relevance_tests.rs`. No tantivy change.
 
@@ -260,8 +260,8 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
   - nikud / quotes ignored: the typed form, then the kind's own order;
   - regex by word: shortest first, then doc count;
   - dictionary expander: each alternative its own walk and cap, the typed word's first.
-- Code: tantivy shortest-first capped walk, `engine/src/search_automaton.rs`,
-  `engine/src/search_wildcard_leading.rs` (same cut order); candidates from all segments merged
+- Code: tantivy shortest-first capped walk, `engine/src/search_options_automaton.rs`,
+  `engine/src/search_term_substring_expansion.rs` (same cut order); candidates from all segments merged
   before the cut.
 - How: a rank key per kind; fuzzy walks distance 0, then 1, then 2; FM uses the same key;
   tests per kind on a tiny index with a small cap (e.g. 5), asserting kept and cut words;

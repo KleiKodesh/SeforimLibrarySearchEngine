@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::search_automaton`, over the public API.
+//! The tests of `seforim_engine::search_options_automaton`, over the public API.
 
-use seforim_engine::search_automaton::*;
+use seforim_engine::search_options_automaton::*;
 use seforim_engine::*;
 use seforim_engine::search_ignore_quotes::QuoteFree;
 use std::collections::BTreeSet;

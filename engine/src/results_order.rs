@@ -1507,7 +1507,7 @@ struct Vocalized {
 /// The terms of a word under vocalized matching ([`Vocalized`]), the
 /// required form first.
 fn vocalized_spellings(searcher: &Searcher, field: Field, word: &str, v: Vocalized) -> Result<Vec<String>> {
-    use crate::search_automaton::{required_marks_form, HebrewWalkAutomaton, WalkOptions};
+    use crate::search_options_automaton::{required_marks_form, HebrewWalkAutomaton, WalkOptions};
     let typed = required_marks_form(word, v.match_nikud, v.match_teamim);
     let options = WalkOptions { match_nikud: v.match_nikud, match_teamim: v.match_teamim, marked_terms: true, ..Default::default() };
     let automaton = HebrewWalkAutomaton::new(&typed, &options);

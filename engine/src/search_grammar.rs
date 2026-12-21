@@ -52,7 +52,7 @@ impl HebrewGrammarQuery {
             matched_terms_sink: None,
             ignore_quotes: false,
             marked_terms: false,
-            max_expansions: crate::search_automaton::DEFAULT_MAX_EXPANDED_TERMS,
+            max_expansions: crate::search_options_automaton::DEFAULT_MAX_EXPANDED_TERMS,
         }
     }
 

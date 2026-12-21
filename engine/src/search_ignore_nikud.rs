@@ -16,7 +16,7 @@
 //!
 //! A search that matches marks (Otzaria's `match_nikud` / `match_teamim`)
 //! is the word walk itself with the typed marks required on their letters
-//! and every other mark free ([`crate::search_automaton`]).
+//! and every other mark free ([`crate::search_options_automaton`]).
 
 use tantivy::termdict::ZeroWidthChars;
 use tantivy_fst::Automaton;

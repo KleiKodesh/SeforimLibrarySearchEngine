@@ -2027,7 +2027,7 @@ pub unsafe extern "C" fn se_writer_memory_budget(writer: *const LineWriter) -> u
 #[no_mangle]
 pub extern "C" fn se_thread_background_begin() {
     guard((), || {
-        seforim_engine::index_writer_resources::begin_background();
+        seforim_engine::index_writer_auto_resources::begin_background();
         Ok(())
     })
 }
@@ -2036,7 +2036,7 @@ pub extern "C" fn se_thread_background_begin() {
 #[no_mangle]
 pub extern "C" fn se_thread_background_end() {
     guard((), || {
-        seforim_engine::index_writer_resources::end_background();
+        seforim_engine::index_writer_auto_resources::end_background();
         Ok(())
     })
 }

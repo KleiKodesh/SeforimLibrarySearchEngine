@@ -24,7 +24,7 @@ use tantivy::query::{EnableScoring, MatchedTermsSink, Query, SpanTermSource, Wei
 use tantivy::schema::Field;
 use tantivy_fst::Automaton;
 
-use crate::search_automaton::DEFAULT_MAX_EXPANDED_TERMS;
+use crate::search_options_automaton::DEFAULT_MAX_EXPANDED_TERMS;
 
 /// Why a pattern is not searchable. The caller skips the AND slot (FtsLib's
 /// `rejected`), unlike a supported pattern that matches nothing, which makes
@@ -130,7 +130,7 @@ impl WildcardPattern {
     }
 
     /// True when the pattern carries typed marks it requires (vocalized
-    /// matching, see [`crate::search_automaton::required_marks_form`]): its automaton
+    /// matching, see [`crate::search_options_automaton::required_marks_form`]): its automaton
     /// then reads a term's marks itself, so it runs on the marked term.
     pub fn requires_marks(&self) -> bool {
         self.free_marks

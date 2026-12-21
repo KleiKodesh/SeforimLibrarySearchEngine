@@ -590,7 +590,7 @@ impl LineIndex {
 
     /// The FM-index sidecar of the index's current single segment, when it
     /// has a usable one (opened once and cached), for a host that expands
-    /// words itself ([`crate::search_wildcard_leading`]).
+    /// words itself ([`crate::search_term_substring_expansion`]).
     pub fn fm_sidecar(&self) -> Option<std::sync::Arc<crate::FmIndex>> {
         self.fm.get(&self.dir, &self.reader.searcher(), self.fields.text)
     }
@@ -905,7 +905,7 @@ impl LineIndex {
         }
     }
 
-    /// Starts a writer in the auto mode (issue #19, see [`crate::index_writer_resources`]):
+    /// Starts a writer in the auto mode (issue #19, see [`crate::index_writer_auto_resources`]):
     /// one thread per core in the OS background mode, and a memory budget
     /// that follows the machine (large while idle, the minimum under memory
     /// pressure or while the user is active; lowering it flushes the
@@ -988,7 +988,7 @@ impl WriterParts {
 
     /// The full-build writer (see [`LineIndex::writer_auto`]).
     fn writer_auto(&self) -> Result<LineWriter> {
-        use crate::index_writer_resources;
+        use crate::index_writer_auto_resources;
         // an index whose rules refuse the full build takes edits, not one
         // catalog-ordered feed: its auto writer keeps the earlier behaviour
         // (threads per core, background mode, tantivy's merge policy)
@@ -999,7 +999,7 @@ impl WriterParts {
         // interleave the positions over all their segments, and every merge
         // of those is a k-way doc-id remap (buildexp run 46266702608: 762
         // segments, 519 overlapping, an 8.58 min final merge on Windows).
-        let threads = if legacy { index_writer_resources::auto_threads() } else { 1 };
+        let threads = if legacy { index_writer_auto_resources::auto_threads() } else { 1 };
         // Normal priority: the build is the work the user waits for. The OS
         // background mode starved tantivy's merges on Windows (buildprof run
         // 46244427221: a 9.75 min final merge at ~0.3 cores). Per-book
@@ -1007,11 +1007,11 @@ impl WriterParts {
         let low_priority = legacy;
         let options = IndexWriterOptions::builder()
             .num_worker_threads(threads)
-            .memory_budget_per_thread(index_writer_resources::idle_budget_per_thread(threads))
+            .memory_budget_per_thread(index_writer_auto_resources::idle_budget_per_thread(threads))
             .low_priority_threads(low_priority)
             .build();
         let writer = self.index.writer_with_options(options)?;
-        let watcher = index_writer_resources::Watcher::start(writer.memory_budget(), threads);
+        let watcher = index_writer_auto_resources::Watcher::start(writer.memory_budget(), threads);
         let timing = BuildTiming::from_env(threads, writer.memory_budget().per_thread(), low_priority);
         let mut writer = LineWriter {
             writer,
@@ -1049,7 +1049,7 @@ pub struct LineWriter {
     fields: LineFields,
     threads: usize,
     /// The auto mode's resource watcher (stops when the writer drops).
-    watcher: Option<crate::index_writer_resources::Watcher>,
+    watcher: Option<crate::index_writer_auto_resources::Watcher>,
     /// The index's shared reader, reloaded after every commit, rollback
     /// and merge (issue #22).
     reader: SharedReader,
@@ -1697,7 +1697,7 @@ impl LineWriter {
 
     /// Forces the auto mode's load (for tests and benchmarks; `None` returns
     /// to the OS signals). No effect on a fixed writer.
-    pub fn simulate_load(&self, load: Option<crate::index_writer_resources::Load>) {
+    pub fn simulate_load(&self, load: Option<crate::index_writer_auto_resources::Load>) {
         if let Some(w) = &self.watcher {
             w.simulate(load);
         }

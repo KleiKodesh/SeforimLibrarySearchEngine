@@ -1,6 +1,0 @@
-  stage: lines (read DB + tokenize + FTS5 insert, background priority): 495.0s
-  stage: compact (FTS5 optimize + VACUUM): 59.9s
-  stage: term dictionary (terms.db + FM sidecar + trigram sidecar): 18.8s
-build: complete in 574.3s
-index size: 817.0 MB in 7 files
-EXIT 0 (9 min)

@@ -78,8 +78,7 @@ in one or two lines. Remove entries that turn out to be wrong.
   handle; hosts' `IndexOptions` holds the line profile; Rust tests use `create_sample` /
   `schema::sample_line_spec`). Step 3a (2026-12-04, ABI 44): the scope key is the host's
   (`LineDoc.scope_key`; the section rule lives in the C# / Dart package writers, `ScopeKeys`;
-  lookups `scope_of` / `scope_before`; shared cases `testdata/scope_keys.json`, KHS must run them
-  too if it ever feeds keys itself). Stage 2 of decision 2 (2026-12-07, no ABI change): crate
+  lookups `scope_of` / `scope_before`). Stage 2 of decision 2 (2026-12-07, no ABI change): crate
   `otzaria-compat` (engine-ffi feature `otzaria`, default on) writes the chunk-recipe columns
   through the core's generic `LineDoc.extra` / `LineHook`; core unit tests compile its
   `chunk_columns.rs` via `#[path]` (a dev-dependency would be a second copy of the core; gone in stage 4).

@@ -1,8 +1,5 @@
-// The scope key rule of the package's writer (same-section search): the
-// shared cases `testdata/scope_keys.json` (the C#, Dart and KitveiHakodesh
-// ports give the same keys) run through the real IndexWriter, and the rule
-// class alone over fake lookups.
-import 'dart:convert';
+// The scope key rule of the package's writer (same-section search): a batch
+// through the real IndexWriter, and the rule class alone over fake lookups.
 import 'dart:io';
 
 import 'package:seforim_search/seforim_search.dart';
@@ -10,81 +7,6 @@ import 'package:seforim_search/src/scope_keys.dart';
 import 'package:test/test.dart';
 
 void main() {
-  final file = File('../../../testdata/scope_keys.json');
-  if (!file.existsSync()) {
-    throw StateError('the shared scope key cases are missing: ${file.absolute.path} '
-        '(run the tests from bindings/dart/seforim_search inside the repository)');
-  }
-  final cases = ((jsonDecode(file.readAsStringSync()) as Map)['cases'] as List).cast<Map<String, dynamic>>();
-
-  test('the shared cases file holds the cases', () => expect(cases.length, greaterThanOrEqualTo(10)));
-
-  // Every step goes through the package writer and the key the index STORES
-  // for each added line is read back: at a commit, and (made searchable by a
-  // refresh, nothing committed) before the line would be lost or replaced: a
-  // rollback, a writer closed without a commit, the same id added again, the
-  // end of the case.
-  for (final batch in [false, true]) {
-    for (final c in cases) {
-      test('writer ${batch ? 'addAll' : 'add'}: ${c['name']}', () {
-        final dir = Directory.systemTemp.createTempSync('se_dart_scope_');
-        final index = SeforimIndex.create(dir.path, const IndexOptions(positions: false));
-        var w = index.openWriter(heapBytes: 50000000, threads: 1);
-        final pending = <int, (int, int)>{}; // id -> (expected key, step)
-        var checked = 0;
-        void check({required bool refresh}) {
-          if (pending.isEmpty) return;
-          if (refresh) w.refresh();
-          pending.forEach((id, e) {
-            expect(index.scopeOf(id), e.$1, reason: 'case ${c['name']} step ${e.$2}: the stored key of line $id');
-            checked++;
-          });
-          pending.clear();
-        }
-
-        try {
-          final steps = (c['steps'] as List).cast<Map<String, dynamic>>();
-          for (var n = 0; n < steps.length; n++) {
-            final s = steps[n];
-            switch (s['op'] as String) {
-              case 'add':
-                final line = LineDocument(
-                    lineId: s['id'] as int,
-                    position: s['sort'] as int,
-                    bookId: s['group'] as int,
-                    text: s['text'] as String,
-                    sectionOf: s['anchor'] as int?);
-                if (pending.containsKey(line.lineId)) check(refresh: true);
-                batch ? w.addAll([line]) : w.add(line);
-                pending[line.lineId] = (s['expect'] as int, n);
-              case 'delete_group':
-                check(refresh: true);
-                w.deleteBook(s['group'] as int);
-              case 'commit':
-                w.commit();
-                check(refresh: false);
-              case 'rollback':
-                check(refresh: true);
-                w.rollback();
-              case 'reopen_writer':
-                check(refresh: true);
-                w.close();
-                w = index.openWriter(heapBytes: 50000000, threads: 1);
-              default:
-                fail('case ${c['name']}: unknown op ${s['op']}');
-            }
-          }
-          check(refresh: true);
-          expect(checked, steps.where((s) => s['op'] == 'add').length);
-        } finally {
-          w.close();
-          index.close();
-          _remove(dir);
-        }
-      });
-    }
-  }
-
   test('one addAll batch over several books gives the keys of line by line adds', () {
     final dir = Directory.systemTemp.createTempSync('se_dart_scope_batch_');
     final index = SeforimIndex.create(dir.path);

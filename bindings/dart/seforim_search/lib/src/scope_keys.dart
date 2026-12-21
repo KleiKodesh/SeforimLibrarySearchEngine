@@ -4,8 +4,7 @@ import 'models.dart';
 /// engine stores the key the host gives and computes none (C ABI 44), so the
 /// rule lives here. It is Otzaria's section rule: a new scope at each heading
 /// line (text starting with `<h`), a footnote line takes its anchor line's
-/// scope, the key is the id of the line that opens the scope. The shared
-/// cases `testdata/scope_keys.json` keep every host's port identical.
+/// scope, the key is the id of the line that opens the scope.
 ///
 /// One instance per writer, fed every added line in feed order. The two
 /// lookups read the index as of the writer's LAST COMMIT

@@ -56,7 +56,7 @@ namespace SeforimSearch.Demo
                 ("user index set (issue #44): union of user indexes, path prefix, stored / not stored text, FM", UserSpaceIndexSetTest),
                 ("refresh (C ABI 41): search before the first commit, rollback, close without a commit, book update, user index refused", RefreshTest),
                 ("documents index (C ABI 42): host-declared schema, columns, positions, scores, delete by query", DocumentsIndexTest),
-                ("scope keys (C ABI 44): the writer's rule over testdata/scope_keys.json, a caller's key, the lookups", ScopeKeysTest),
+                ("scope keys (C ABI 44): a caller's key, the lookups", ScopeKeysTest),
                 ("query syntax (appendix H): FtsLib syntax parsed to terms, every parity query searches; -word and >N = their flags", QuerySyntaxTest),
                 ("autocomplete (C ABI 64): texts asked and fed, first rank decides, open, missing line, cancel", CompletionTest),
             };

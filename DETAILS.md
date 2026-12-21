@@ -1312,10 +1312,7 @@ way: every query, collector and statistic sees one index with more segments.
     (`se_writer_scope_of`: a document's stored scope; `se_writer_scope_before`:
     the scope of the group's last document before a sort key; both read the
     last commit, `se_index_scope_of` / `_before` the current view); a per-book
-    update (delete the book, feed it again) recomputes it. One shared file,
-    `testdata/scope_keys.json` (12 cases generated from the former Rust rule),
-    keeps the C#, Dart and KitveiHakodesh ports identical: the Rust reference
-    test, the C# selftest and the Dart test all run it. User documents
+    update (delete the book, feed it again) recomputes it. User documents
     (C ABI 49): each `put_document` line carries `scope_key` = the index,
     within the document, of the line opening its scope (absent = itself;
     the engine stores that line's id); the C# `PutDocument` and Dart

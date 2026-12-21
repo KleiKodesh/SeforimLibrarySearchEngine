@@ -9,8 +9,7 @@ namespace SeforimSearch.Engine
     /// rule (Otzaria's sections), one state machine per writer, fed in feed order. A new scope
     /// starts at each heading line (text starting with <c>&lt;h</c>); a plain line continues
     /// its group's last scope; a line with an anchor (a footnote) takes its anchor's scope.
-    /// The shared cases <c>testdata/scope_keys.json</c> keep it identical to the Dart and
-    /// KitveiHakodesh ports. The two index lookups (the last commit) are injected.
+    /// The two index lookups (the last commit) are injected.
     /// </summary>
     internal sealed class ScopeKeys
     {

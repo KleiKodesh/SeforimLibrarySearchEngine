@@ -1,4 +1,4 @@
-# Autocomplete (engine/src/autocomplete.rs) on the full library, on an index built as the app builds it
+# Autocomplete (engine/src/inline_suggest.rs) on the full library, on an index built as the app builds it
 # (no positions): time per typed letter, lines read, right and wrong suggestions, per line limit.
 # Prints the tables into the log (dev/bench/completion_bench.py).
 name: completion

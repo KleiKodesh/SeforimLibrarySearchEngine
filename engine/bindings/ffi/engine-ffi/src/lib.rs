@@ -2167,9 +2167,9 @@ pub unsafe extern "C" fn se_search_close(search: *mut SearchResult) {
 }
 
 // ---------------------------------------------------------------------------
-// autocomplete (seforim_engine::autocomplete)
+// inline suggest (seforim_engine::inline_suggest)
 
-/// Opens an autocomplete session (`seforim_engine::autocomplete`): the words
+/// Opens an autocomplete session (`seforim_engine::inline_suggest`): the words
 /// that follow what the user is typing, offered when one continuation is
 /// left. `options_json` (may be empty): `{"ranks":[{"books":[..]|null,
 /// "position_ranges":[[a,b],..]|null},..],"line_limit":50,"min_words":2,

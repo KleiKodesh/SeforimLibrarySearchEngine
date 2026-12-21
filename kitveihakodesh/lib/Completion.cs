@@ -125,7 +125,7 @@ namespace SeforimSearch.Engine
     }
 
     /// <summary>
-    /// One typing run of autocomplete (engine <c>seforim_engine::autocomplete</c>). It keeps the
+    /// One typing run of autocomplete (engine <c>seforim_engine::inline_suggest</c>). It keeps the
     /// index as it was when opened; all it holds is in memory and freed by
     /// <see cref="Dispose"/>. Not thread-safe: use it from one thread at a time.
     /// </summary>

@@ -68,7 +68,7 @@ pub use search_automaton::{HebrewWalkAutomaton, HebrewWalkQuery, KtivRules, Typo
 pub mod index_merge_after_update;
 pub mod util_base64;
 pub mod index_build_memory;
-pub mod autocomplete;
+pub mod inline_suggest;
 pub mod index_documents;
 pub mod index_build_experiments;
 pub mod search_wildcard_leading;
@@ -89,7 +89,7 @@ pub(crate) mod results_snippets_from_positions;
 pub(crate) mod search_streamed_hits;
 pub mod search;
 
-pub use autocomplete::{Completion, CompletionOptions, CompletionRank, CompletionSession, CompletionStep};
+pub use inline_suggest::{Completion, CompletionOptions, CompletionRank, CompletionSession, CompletionStep};
 pub use index_term_substring::FmIndex;
 /// Otzaria's `keep_second_of_paired_readings` (its query sanitizer): every
 /// paired reading `(X) [Y]` becomes ` Y `. The query parser runs it; hosts

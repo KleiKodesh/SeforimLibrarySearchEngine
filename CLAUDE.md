@@ -597,20 +597,29 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
 
 ## Folder rule (user, 2026-12-21) - binding for every contributor and agent
 
-- `engine/`: the Rust engine = CAPABILITIES only: generic search functions any app could use, with
-  no app's names, schema, syntax, display rules or defaults in them.
-- `bindings/` (`c`, `csharp`, `dart`): a thin API over the Rust capabilities. No usage.
-- `otzaria/` (`lib`, `demo`): Otzaria's USAGE, in Dart.
-- `kitveihakodesh/` (`lib`, `demo`): Kitvei HaKodesh's USAGE, in C#.
-- `dev/`: EVERYTHING for development: tools, scripts, benchmarks and their results, debug and test
-  data, parity checks. Never another folder for these, anywhere in the repo (only the unit tests a
-  build tool wants beside its code stay there: cargo `tests/`, Dart `test/`).
-- `semantic/`: the old semantic code, temporary; deleted once the app's C# port replaces it.
+### Folder layout
 
-No other folders: never strew new folders about; a new top-level folder needs the maintainer's OK.
-Capabilities are Rust; usage is C# or Dart. Code that mixes the two is SPLIT into a capability
-(engine) and usage (the app's folder), never just moved to another folder. Unsure? Ask the
-maintainer before writing.
+- `engine/` is the Rust engine and holds only capabilities: generic search functions with no app's
+  names, schema, syntax, display rules or defaults.
+- `bindings/` (`c`, `csharp`, `dart`) is only a thin layer over the Rust, with no usage in it.
+- `otzaria/` (`lib`, `demo`) holds Otzaria's usage, written in Dart.
+- `kitveihakodesh/` (`lib`, `demo`) holds Kitvei HaKodesh's usage, written in C#.
+- `dev/` is the one folder for all development material: tools, scripts, benchmarks and their
+  results, debug data and test data.
+- The demos double as each side's test project.
+- No other folders, and never scatter new ones around. A new top-level folder needs the maintainer's OK.
+- Folder names are plain and language-neutral (`lib`, `demo`), never `src`, `code`, `library` or
+  project names.
+- Unit tests stay where the build tools expect them (cargo `tests/`, Dart `test/`) (not yet
+  confirmed by the maintainer).
+- Needed docs live at the root (`DETAILS.md`), with no `docs/` folder.
+
+### Capabilities vs usage
+
+- Capabilities are Rust. Usage is C# or Dart.
+- Code that mixes the two gets split into a generic Rust capability and the app's own code. It never
+  just moves to another folder.
+- Nothing is allowed to break these rules.
 
 Never edit the SeforimSemanticSearch submodule here. README stays short; details go in DETAILS.md.
 

@@ -15,7 +15,7 @@ runs:
       with:
         workspaces: |
           . -> target
-          dev/bench/otzaria-driver -> target
+          dev/otzaria-reference-engine -> target
     - uses: actions/cache/restore@v4
       with:
         path: C:/bench/data/seforim-schema7.db.zst

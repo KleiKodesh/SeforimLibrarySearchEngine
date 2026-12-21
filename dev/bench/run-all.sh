@@ -90,7 +90,7 @@ NATIVE="$ROOT/target/release/$LIB"
 DEMO="$ROOT/kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo$EXE_SUF"
 if [ "$PLAT" = windows ]; then FTS_TFM=net10.0-windows10.0.19041; else FTS_TFM=net10.0; fi
 FTS="$ROOT/dev/parity/FtsLibDump/bin/Release/$FTS_TFM/FtsLibDump$EXE_SUF"
-OTZ="$HERE/otzaria-driver/target/release/otzaria-driver$EXE_SUF"
+OTZ="$HERE/../otzaria-reference-engine/target/release/otzaria-reference-engine$EXE_SUF"
 
 FMT_OURS="$(grep -o 'IndexFormatVersion = "[a-z0-9]*"' kitveihakodesh/demo/Host/TantivySeforimIndex.cs | cut -d'"' -f2)"
 FMT_FTS="$(grep -o 'IndexFormatVersion = "[a-z0-9]*"' "$KITVEI_DIR/CSharpBackend/KitveiHakodesh.Core/SeforimDbFullTextSearch/SeforimDbFtsIndexer.cs" 2>/dev/null | cut -d'"' -f2)"
@@ -192,7 +192,7 @@ step_build_tools() {
     else run dotnet-demo build-dotnet-demo dotnet build kitveihakodesh/demo -c Release -f net10.0 -p:PlatformTarget=AnyCPU; fi
   fi
   inlist ftslibdump "$TOOLS" && run dotnet-ftslibdump build-dotnet-ftslibdump dotnet build dev/parity/FtsLibDump -c Release "-p:KitveiHakodeshDir=$(wp "$KITVEI_DIR")"
-  inlist otzaria "$TOOLS" && run cargo-otzaria build-cargo-otzaria cargo build --release --manifest-path "$(wp "$HERE/otzaria-driver/Cargo.toml")"
+  inlist otzaria "$TOOLS" && run cargo-otzaria build-cargo-otzaria cargo build --release --manifest-path "$(wp "$HERE/../otzaria-reference-engine/Cargo.toml")"
   return 0
 }
 

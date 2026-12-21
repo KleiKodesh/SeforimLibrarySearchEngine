@@ -97,7 +97,7 @@ jobs:
         with:
           workspaces: |
             . -> target
-            dev/bench/otzaria-driver -> target
+            dev/otzaria-reference-engine -> target
       - name: disk
         run: |
           sudo mkdir -p /mnt/bench && sudo chown "$USER" /mnt/bench
@@ -122,7 +122,7 @@ jobs:
         run: |
           set -u +e +o pipefail
           rm -rf /mnt/bench/indexes/otz; mkdir -p /mnt/bench/logs
-          python -I -u dev/bench/memsample.py -- dev/bench/otzaria-driver/target/release/otzaria-driver build /mnt/bench/data/seforim.db /mnt/bench/indexes/otz 2>&1 | sed -u 's/[^ -~]/?/g' | tee /mnt/bench/logs/build-otzaria.log
+          python -I -u dev/bench/memsample.py -- dev/otzaria-reference-engine/target/release/otzaria-reference-engine build /mnt/bench/data/seforim.db /mnt/bench/indexes/otz 2>&1 | sed -u 's/[^ -~]/?/g' | tee /mnt/bench/logs/build-otzaria.log
           echo "EXIT ${PIPESTATUS[0]}"
           du -sm /mnt/bench/indexes/otz; rm -rf /mnt/bench/indexes/otz
       - name: heaptrack

@@ -41,7 +41,7 @@ fn main() -> ExitCode {
 }
 
 fn usage() -> String {
-    "usage:\n  otzaria-driver build <seforim.db> <index dir>\n  otzaria-driver search <seforim.db> <index dir> --mode exact|advanced|fuzzy [--distance N] [--options k1,k2] [--exclude \"words\"] [--match all|any|most|atleast] [--match-count N] [--limit N] [--repeat N] [--clear-cache] [--scope word|paragraph|section] [--any-order] [--nikud] [--books id,id] <query...>".into()
+    "usage:\n  otzaria-reference-engine build <seforim.db> <index dir>\n  otzaria-reference-engine search <seforim.db> <index dir> --mode exact|advanced|fuzzy [--distance N] [--options k1,k2] [--exclude \"words\"] [--match all|any|most|atleast] [--match-count N] [--limit N] [--repeat N] [--clear-cache] [--scope word|paragraph|section] [--any-order] [--nikud] [--books id,id] <query...>".into()
 }
 
 fn run(args: &[String]) -> Res<()> {

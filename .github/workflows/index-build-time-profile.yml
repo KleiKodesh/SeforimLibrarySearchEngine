@@ -67,7 +67,7 @@ jobs:
           export SEFORIM_ENGINE_TIMING=1
           DB=C:/bench/data/seforim.db
           DEMO=kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo.exe
-          OTZ=dev/bench/otzaria-driver/target/release/otzaria-driver.exe
+          OTZ=dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe
           mkdir -p C:/bench/logs C:/bench/indexes
           nproc; wmic cpu get Name,NumberOfCores,NumberOfLogicalProcessors 2>/dev/null | tr -d '\r' || true
           for b in ${{ inputs.windows_builds }}; do
@@ -114,7 +114,7 @@ jobs:
           key: buildprof-symbols
           workspaces: |
             . -> target
-            dev/bench/otzaria-driver -> target
+            dev/otzaria-reference-engine -> target
       - name: perf
         run: |
           sudo apt-get update -q
@@ -135,7 +135,7 @@ jobs:
           export SEFORIM_ENGINE_TIMING=1 DOTNET_PerfMapEnabled=1
           DB=/mnt/bench/data/seforim.db
           DEMO=kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo
-          OTZ=dev/bench/otzaria-driver/target/release/otzaria-driver
+          OTZ=dev/otzaria-reference-engine/target/release/otzaria-reference-engine
           PERF=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -n1); [ -x "$PERF" ] || PERF=perf
           echo "PERF=$PERF" >> "$GITHUB_ENV"
           mkdir -p /mnt/bench/logs /mnt/bench/perf

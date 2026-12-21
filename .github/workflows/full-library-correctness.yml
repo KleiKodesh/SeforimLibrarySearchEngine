@@ -110,7 +110,7 @@ jobs:
         run: |
           [ -f C:/bench/otz-hitcount.json ] || exit 0
           mkdir -p C:/bench/logs
-          python -I -X utf8 dev/bench/hitcount_diff.py target/release/seforim_search_native.dll C:/bench/indexes/ours-pos dev/bench/otzaria-driver/target/release/otzaria-driver.exe C:/bench/indexes/otzaria C:/bench/data/seforim.db C:/bench/otz-hitcount.json C:/bench/hc-diff.json 8 2>&1 | tee C:/bench/logs/hitcount-diff.log
+          python -I -X utf8 dev/bench/hitcount_diff.py target/release/seforim_search_native.dll C:/bench/indexes/ours-pos dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe C:/bench/indexes/otzaria C:/bench/data/seforim.db C:/bench/otz-hitcount.json C:/bench/hc-diff.json 8 2>&1 | tee C:/bench/logs/hitcount-diff.log
       - if: always()
         uses: ./.github/actions/full-library-upload-results
         with: { name: part-otzaria }

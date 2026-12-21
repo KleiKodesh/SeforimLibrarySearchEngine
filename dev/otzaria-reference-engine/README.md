@@ -1,4 +1,4 @@
-# otzaria-driver
+# otzaria-reference-engine
 
 Headless driver for Otzaria's search engine (`search_engine` 7.0.1 + 38, commit 5babbce = the Otzaria app pin, at
 git dependency in `Cargo.toml`, unmodified) to benchmark it against SeforimdbSerachEngine on
@@ -18,8 +18,8 @@ Features: `default-features = false, features = ["sqlite-bundled"]` (no semantic
 ## Commands
 
 ```
-target/release/otzaria-driver build  <seforim.db> <index dir>
-target/release/otzaria-driver search <seforim.db> <index dir> --mode exact <query...>
+target/release/otzaria-reference-engine build  <seforim.db> <index dir>
+target/release/otzaria-reference-engine search <seforim.db> <index dir> --mode exact <query...>
   [--mode exact|advanced|fuzzy] [--distance N] [--options k1,k2] [--exclude "words"]
   [--match all|any|most|atleast] [--match-count N] [--limit N] [--repeat N] [--clear-cache]
   [--scope word|paragraph|section] [--any-order] [--nikud] [--books id,id]

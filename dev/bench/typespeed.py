@@ -1,5 +1,5 @@
 """Search speed per search type: ours (C ABI, positions + keep-marks index) vs Otzaria
-(search_engine 5babbce through dev/bench/otzaria-driver), same queries, equivalent options,
+(search_engine 5babbce through dev/otzaria-reference-engine), same queries, equivalent options,
 one machine, one run (comparable with each other). ASCII output only (queries by id).
 
 usage:

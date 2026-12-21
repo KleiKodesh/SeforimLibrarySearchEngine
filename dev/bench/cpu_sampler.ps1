@@ -2,7 +2,7 @@
 # running process named in $Names: wall time since first seen, cores used over the last interval,
 # thread count, working set, and the busiest threads (cores each over the interval). Stops when
 # the file $Stop exists. Prints one line per sample (the job log keeps it).
-param([string[]]$Names = @('SeforimSearch.Demo', 'otzaria-driver'), [int]$Every = 15, [string]$Stop = 'C:/bench/sampler.stop')
+param([string[]]$Names = @('SeforimSearch.Demo', 'otzaria-reference-engine'), [int]$Every = 15, [string]$Stop = 'C:/bench/sampler.stop')
 $last = @{}
 $first = @{}
 while (-not (Test-Path $Stop)) {

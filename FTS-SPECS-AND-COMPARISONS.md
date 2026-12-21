@@ -20,7 +20,7 @@ Current index formats: ours `tantivy23`, FtsLib `fts14`.
 | ours, positions | this repo: modified tantivy + the engine's Hebrew walks, index with positions (span queries) |
 | ours, no positions | same engine, index without positions; distance/order checked on the text by the locator |
 | FtsLib | KitveiHakodesh FtsLib (SQLite FTS5, `detail=none`, index fts14) |
-| Otzaria | otzaria_search_engine 5babbce (tantivy), driven by dev/bench/otzaria-driver |
+| Otzaria | otzaria_search_engine 5babbce (tantivy), driven by dev/otzaria-reference-engine |
 
 ## Feature specs (ours)
 

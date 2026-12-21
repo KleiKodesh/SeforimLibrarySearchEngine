@@ -1,8 +1,12 @@
 [package]
-name = "otzaria-driver"
+name = "otzaria-reference-engine"
 version = "0.1.0"
 edition = "2021"
 publish = false
+
+[[bin]]
+name = "otzaria-reference-engine"
+path = "main.rs"
 
 # Standalone workspace: not a member of the repo's workspace, so normal engine builds
 # never compile Otzaria's engine. Built by dev/bench/run-all.sh (step build-tools).

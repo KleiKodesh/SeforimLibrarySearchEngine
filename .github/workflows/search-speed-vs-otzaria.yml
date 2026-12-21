@@ -1,6 +1,6 @@
 # Search speed per search type, ours vs Otzaria, on ONE runner in ONE job (comparable with each
 # other; absolute times are a shared runner's). Builds ours with the app's options (positions +
-# keep marks) and Otzaria's index (search_engine 5babbce, dev/bench/otzaria-driver), then runs
+# keep marks) and Otzaria's index (search_engine 5babbce, dev/otzaria-reference-engine), then runs
 # dev/bench/typespeed.py over dev/bench/typespeed-queries.json (every search type, common /
 # medium / rare queries): first page and total, cold and warm (median), hit counts, ours' stages.
 # Results are printed into the log (artifact downloads may be blocked): the report, and the
@@ -76,7 +76,7 @@ jobs:
           mkdir -p /c/bench/typespeed
           export TYPESPEED_MACHINE="$(grep -E '^(OS|CPU):' /c/bench/machine.txt | tr '\n' ';' | sed 's/[^ -~]/?/g')"
           python -I -X utf8 dev/bench/typespeed.py target/release/seforim_search_native.dll C:/bench/indexes/ours-marks \
-            dev/bench/otzaria-driver/target/release/otzaria-driver.exe C:/bench/indexes/otzaria \
+            dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe C:/bench/indexes/otzaria \
             "$(python -I dev/bench/get_db.py C:/bench/data --find-only | tail -n1)" dev/bench/typespeed-queries.json \
             C:/bench/typespeed "${{ inputs.warm_runs }}" 2>&1 | tee /c/bench/typespeed/typespeed.log
       - name: print results into the log

@@ -85,7 +85,7 @@ def main(lib, index, drv, otzix, db, hc, outp, per="8", only=""):
     if not ix:
         raise SystemExit("index open failed")
     L = Lines(db)
-    sys.path.insert(0, str(ROOT / "dev/parity"))
+    sys.path.insert(0, str(ROOT / "dev/ftslib-parity"))
     from explain_pos_diffs import Texts, load as eload, locate, session  # noqa: E402
     de = eload(lib)
     ixe = de.se_index_open(index.encode(), len(index.encode()))
@@ -94,7 +94,7 @@ def main(lib, index, drv, otzix, db, hc, outp, per="8", only=""):
     res = []
     offset = None
     for st, rs in rows.items():
-        qs = [l for l in (ROOT / f"dev/parity/queries-{st}.txt").read_text(encoding="utf-8").splitlines()
+        qs = [l for l in (ROOT / f"dev/ftslib-parity/queries-{st}.txt").read_text(encoding="utf-8").splitlines()
               if l.strip() and not l.startswith("#")]
         for r in rs:
             key = f"{st}:{r['n']}"

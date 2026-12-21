@@ -1,10 +1,10 @@
 """Issue G-K1 parity fixture: a small Zayit-shaped seforim.db and substring cases.
 
-python -I -X utf8 dev/parity/substring_fixture.py <out dir>
+python -I -X utf8 dev/ftslib-parity/substring_fixture.py <out dir>
 Writes <out dir>/seforim.db and <out dir>/substring-cases.txt. Then compare
   FtsLibDump substring <db> <ftslib index> <cases> ftslib.txt
   SeforimSearch.Demo substring --db <db> --index <ours> --cases <cases> --out ours.txt
-(see dev/parity/README or the main README "Parity with FtsLib"). Hebrew is built from
+(see dev/ftslib-parity/README or the main README "Parity with FtsLib"). Hebrew is built from
 code points only (no Hebrew literal in this file).
 """
 import os

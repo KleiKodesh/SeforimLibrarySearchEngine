@@ -444,7 +444,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   net10.0 project linking Core's own FTS / seforim.db / catalog sources; registry and kernel32
   calls behind `OperatingSystem.IsWindows()`). New Core code reached from the FTS path must keep
   that guard, or the Mac benchmark breaks. The demo's `PlatformTarget` is x64 on Windows only.
-- Parity is checked with `dev/parity` (FtsLibDump + `SeforimSearch.Demo dump` +
+- Parity is checked with `dev/ftslib-parity` (FtsLibDump + `SeforimSearch.Demo dump` +
   compare.py) against the installed FtsLib index at
   `%LOCALAPPDATA%\KleiKodesh\KitveiHakodeshService\FtsIndex`. Rerun it after any
   tokenizer / walk / snippet change.

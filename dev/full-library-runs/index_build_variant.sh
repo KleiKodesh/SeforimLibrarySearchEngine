@@ -42,7 +42,7 @@ if [ "$rc" = 0 ] && [ "${BUILD_ONLY:-0}" != 1 ]; then
   # hit-set parity: every hit (line, book, window, marks) of the buildexp queries and the
   # parity diff10 set (first 200k hits each), in result order; the summary compares each hash with base's
   pd=$logs/parity-$v; rm -rf "$pd"; mkdir -p "$pd"
-  cat "$here/index-build-variant-queries.txt" "$here/../parity/queries-diff10.txt" > "$pd/queries.txt"
+  cat "$here/index-build-variant-queries.txt" "$here/../ftslib-parity/queries-diff10.txt" > "$pd/queries.txt"
   "$demo" dump --db "$db" --index "$ix" --queries "$pd/queries.txt" --out "$pd/out" --max-hits 200000 2>&1     | sed 's/[^ -~]/?/g' | sed -E 's/"[^"]*"/q/' | tee -a "$log"
   for f in $(ls "$pd/out" | sort -n); do
     echo "PARITY $f $(wc -l < "$pd/out/$f") $(md5sum < "$pd/out/$f" | cut -c1-32)"

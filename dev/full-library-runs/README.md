@@ -22,7 +22,7 @@ An AI agent follows [AGENT-RUNBOOK.md](AGENT-RUNBOOK.md).
 | ours, positions | this repo: modified tantivy (`engine/tantivy/` submodule) + the engine's Hebrew text layer walks; index with positions (span queries for distance) | `TantivySeforimIndex.IndexFormatVersion` (tantivy12 at the time of writing) |
 | ours, no positions | same engine; distance/order checked on the line text by the locator | same |
 | ours, keep marks | positions index that keeps nikud/te'amim (vocalized walks); build only | same |
-| FtsLib | KitveiHakodesh's FtsLib (SQLite FTS5, `detail=none`) through Core's own searcher (`dev/parity/FtsLibDump`) | sibling checkout `../KleiKodeshProject` at `KITVEI_REF` (the last commit on FTS5; run-all makes a worktree of it), `SeforimDbFtsIndexer.IndexFormatVersion` |
+| FtsLib | KitveiHakodesh's FtsLib (SQLite FTS5, `detail=none`) through Core's own searcher (`dev/ftslib-parity/FtsLibDump`) | sibling checkout `../KleiKodeshProject` at `KITVEI_REF` (the last commit on FTS5; run-all makes a worktree of it), `SeforimDbFtsIndexer.IndexFormatVersion` |
 | Otzaria | `otzaria_search_engine` commit 5babbce (7.0.1 + 38, the Otzaria app pin), unmodified, through `dev/otzaria-reference-engine` (cargo git dependency, `rev`) | Otzaria's own tantivy index |
 
 Feature specs and the latest numbers: [FTS-SPECS-AND-COMPARISONS.md](../../FTS-SPECS-AND-COMPARISONS.md).
@@ -36,7 +36,7 @@ Feature specs and the latest numbers: [FTS-SPECS-AND-COMPARISONS.md](../../FTS-S
 | `db` | finds seforim.db or downloads it (below) | the corpus |
 | `build-tools` | `cargo build --release -p seforim-engine`, C# demo, FtsLibDump, Otzaria driver | |
 | `build-indexes` | ours pos, nopos, keep_marks; FtsLib; Otzaria, one at a time; each log has total time, stage times (indexing, merge, FM sidecar) and size per file type | build cost and index size |
-| `parity` | for every set: FtsLibDump dumps FtsLib's hits (first 20,000), the demo dumps ours (pos and nopos), `dev/parity/compare.py` diffs lines, snippets and marks | the engine must return exactly what FtsLib returns |
+| `parity` | for every set: FtsLibDump dumps FtsLib's hits (first 20,000), the demo dumps ours (pos and nopos), `dev/ftslib-parity/compare.py` diffs lines, snippets and marks | the engine must return exactly what FtsLib returns |
 | `speed` | every query of every speed set through each engine as a separate process: one warm-up, then RUNS (3) timed runs, median; every hit is read; strictly sequential | speed |
 | `load` | load mode (issue #31): LOAD_SEARCHERS (4) concurrent searches, each running the LOAD_SET query set LOAD_ROUNDS (3) times, on a COPY of the positions index while one writer re-indexes LOAD_UPDATE_LINES (100) lines and commits every LOAD_COMMIT_MS (1000) ms; first-batch and total p50 / p95 / max per query, hit counts stable, commit latency (`search_report.py --load`) | sb-load-pos |
 | `hitcount` | ours vs Otzaria hit counts with equivalent options (`hitcount.py`); differences carry the hand classification in `hitcount-classes.json` (our bug / Otzaria bug / deliberate deviation / not equivalent query / mixed), else `unclassified` | Otzaria parity of results |
@@ -48,7 +48,7 @@ from the host's side, every hit read; first batch = from the search call to the 
 weight, walks+collect, host (text fetch + locate + widening). Units: ms below one second,
 minutes otherwise.
 
-**Query sets** (`dev/parity/`): `queries-diff10.txt` (10 queries that once differed),
+**Query sets** (`dev/ftslib-parity/`): `queries-diff10.txt` (10 queries that once differed),
 `queries-large.txt` (61: broad words, phrases, wildcards, fuzzy, grammar `%`, OR, distance),
 `queries-words.txt` (14: word-model edge cases), `queries-rules.txt` (21: tokenizer rules),
 `queries-ketiv.txt` (12, run with `--ketiv`). A TAB after a query gives the word distance.

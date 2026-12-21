@@ -57,7 +57,7 @@ namespace SeforimSearch.Demo
         }
 
         /// <summary><c>substring --cases file --out file</c> (issue G-K1 parity with FtsLib, the same
-        /// format as dev/parity FtsLibDump substring): each case line is
+        /// format as dev/ftslib-parity FtsLibDump substring): each case line is
         /// <c>query TAB book:first..last,book:first..last</c>; each output line is the query, TAB,
         /// then DECLINED or the candidates as <c>book:lineIndex:lineId</c> joined by spaces, in
         /// the answer's order (Core's SubstringCandidates).</summary>
@@ -253,7 +253,7 @@ namespace SeforimSearch.Demo
         }
 
         /// <summary>
-        /// Parity dump (same format as dev/parity/FtsLibDump): for each query in
+        /// Parity dump (same format as dev/ftslib-parity/FtsLibDump): for each query in
         /// --queries (one per line, optional "\t&lt;maxWordDistance&gt;"), writes
         /// --out/&lt;n&gt;.jsonl with a header line and one JSON line per hit.
         /// </summary>

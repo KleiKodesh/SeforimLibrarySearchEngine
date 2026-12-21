@@ -1,6 +1,6 @@
 """Explain the positions-flavour parity differences line by line. ASCII output only.
 
-usage: python -I -X utf8 dev/parity/explain_pos_diffs.py <native lib> <pos index> <nopos index>
+usage: python -I -X utf8 dev/ftslib-parity/explain_pos_diffs.py <native lib> <pos index> <nopos index>
        <seforim.db> <parity dir> [per query, default 5]
 
 For every query of <parity dir>/<set>-pos-diffs.json (compare.py --diff-out) that has a word

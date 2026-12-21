@@ -63,7 +63,7 @@ class Buf(C.Structure):
 
 
 def ours_one(lib, index, db, req_file, runs):
-    sys.path.insert(0, str(HERE.parent / "parity"))
+    sys.path.insert(0, str(HERE.parent / "ftslib-parity"))
     from explain_pos_diffs import Texts  # seforim.db line text (inline / zstd sidecar)
     d = C.CDLL(lib)
     d.se_index_open.restype = C.c_void_p; d.se_index_open.argtypes = [C.c_char_p, C.c_size_t]

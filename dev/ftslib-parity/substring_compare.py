@@ -1,6 +1,6 @@
 """Compares two substring dumps (FtsLibDump substring / SeforimSearch.Demo substring).
 
-python -I -X utf8 dev/parity/substring_compare.py ftslib.txt ours.txt
+python -I -X utf8 dev/ftslib-parity/substring_compare.py ftslib.txt ours.txt
 Prints only counts and case numbers (queries as code points), exit 1 on a difference.
 """
 import sys

@@ -11,14 +11,14 @@ namespace SeforimSearch.Demo
     {
         /// <summary>Appendix H: the demo's FtsLib-syntax parser (<see cref="FtsQuerySyntax"/>)
         /// sends <see cref="SearchOptions.Terms"/> (the library reads no syntax); every parity query
-        /// (dev/parity/queries*.txt) searches without error on an index built from the queries'
+        /// (dev/ftslib-parity/queries*.txt) searches without error on an index built from the queries'
         /// own words and most find lines; <c>-word</c> and <c>&gt;N</c> equal their explicit flags.</summary>
         private static void QuerySyntaxTest(string unusedDb, string dir)
         {
             string? parity = null;
             for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Parent)
-                if (Directory.Exists(Path.Combine(d.FullName, "dev", "parity"))) { parity = Path.Combine(d.FullName, "dev", "parity"); break; }
-            Check(parity != null, "dev/parity not found above " + AppContext.BaseDirectory);
+                if (Directory.Exists(Path.Combine(d.FullName, "dev", "ftslib-parity"))) { parity = Path.Combine(d.FullName, "dev", "ftslib-parity"); break; }
+            Check(parity != null, "dev/ftslib-parity not found above " + AppContext.BaseDirectory);
             var queries = new List<(string Query, int? Distance)>();
             foreach (var file in Directory.GetFiles(parity!, "queries*.txt").OrderBy(f => f, StringComparer.Ordinal))
                 foreach (var line in File.ReadAllLines(file))

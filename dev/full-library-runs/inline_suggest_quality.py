@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "parity"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "ftslib-parity"))
 from explain_pos_diffs import Texts
 
 # rank -> root categories (the quote marks of the names vary: compared without them)

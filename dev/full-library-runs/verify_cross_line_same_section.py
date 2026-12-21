@@ -53,7 +53,7 @@ class Sections:
     """Otzaria's section of a line, books read whole on first use (texts decoded as the hosts)."""
 
     def __init__(self, dbp):
-        sys.path.insert(0, str(ROOT / "dev/parity"))
+        sys.path.insert(0, str(ROOT / "dev/ftslib-parity"))
         from explain_pos_diffs import Texts
         self.texts = Texts(dbp)
         self.db = self.texts.db
@@ -104,7 +104,7 @@ def main(lib, index, dbp, outp):
     sections = Sections(dbp)
     qs = []
     for st in ("large", "words", "rules"):
-        for n, l in enumerate((ROOT / f"dev/parity/queries-{st}.txt").read_text(encoding="utf-8").splitlines()):
+        for n, l in enumerate((ROOT / f"dev/ftslib-parity/queries-{st}.txt").read_text(encoding="utf-8").splitlines()):
             if not l.strip() or l.startswith("#"):
                 continue
             q, _, dist = l.partition("\t")

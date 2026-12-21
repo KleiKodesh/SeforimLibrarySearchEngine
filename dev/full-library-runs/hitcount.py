@@ -74,7 +74,7 @@ def main(lib, index, out, db=None):
             print(f"{st}: no Otzaria run ({rep}), skipped", flush=True)
             continue
         otz = json.loads(rep.read_text(encoding="utf-8"))["rows"]
-        qs = [l for l in (ROOT / f"dev/parity/queries-{st}.txt").read_text(encoding="utf-8").splitlines()
+        qs = [l for l in (ROOT / f"dev/ftslib-parity/queries-{st}.txt").read_text(encoding="utf-8").splitlines()
               if l.strip() and not l.startswith("#")]
         ours, rows = {}, []
         for r in otz:

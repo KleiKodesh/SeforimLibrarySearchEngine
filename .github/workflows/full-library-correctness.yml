@@ -80,7 +80,7 @@ jobs:
         shell: bash
         run: |
           [ -d C:/bench/parity ] || exit 0
-          python -I -X utf8 dev/parity/explain_pos_diffs.py target/release/seforim_search_native.dll             C:/bench/indexes/ours-pos C:/bench/indexes/ours-nopos C:/bench/data/seforim.db C:/bench/parity 5             2>&1 | tee C:/bench/logs/explain-pos-diffs.log
+          python -I -X utf8 dev/ftslib-parity/explain_pos_diffs.py target/release/seforim_search_native.dll             C:/bench/indexes/ours-pos C:/bench/indexes/ours-nopos C:/bench/data/seforim.db C:/bench/parity 5             2>&1 | tee C:/bench/logs/explain-pos-diffs.log
       - if: always()
         uses: ./.github/actions/full-library-upload-results
         with: { name: part-parity }

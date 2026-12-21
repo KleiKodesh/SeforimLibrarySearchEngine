@@ -89,7 +89,7 @@ fi
 NATIVE="$ROOT/target/release/$LIB"
 DEMO="$ROOT/kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo$EXE_SUF"
 if [ "$PLAT" = windows ]; then FTS_TFM=net10.0-windows10.0.19041; else FTS_TFM=net10.0; fi
-FTS="$ROOT/dev/parity/FtsLibDump/bin/Release/$FTS_TFM/FtsLibDump$EXE_SUF"
+FTS="$ROOT/dev/ftslib-parity/FtsLibDump/bin/Release/$FTS_TFM/FtsLibDump$EXE_SUF"
 OTZ="$HERE/../otzaria-reference-engine/target/release/otzaria-reference-engine$EXE_SUF"
 
 FMT_OURS="$(grep -o 'IndexFormatVersion = "[a-z0-9]*"' kitveihakodesh/demo/Host/TantivySeforimIndex.cs | cut -d'"' -f2)"
@@ -191,7 +191,7 @@ step_build_tools() {
     if [ $PLAT = windows ]; then run dotnet-demo build-dotnet-demo dotnet build kitveihakodesh/demo -c Release
     else run dotnet-demo build-dotnet-demo dotnet build kitveihakodesh/demo -c Release -f net10.0 -p:PlatformTarget=AnyCPU; fi
   fi
-  inlist ftslibdump "$TOOLS" && run dotnet-ftslibdump build-dotnet-ftslibdump dotnet build dev/parity/FtsLibDump -c Release "-p:KitveiHakodeshDir=$(wp "$KITVEI_DIR")"
+  inlist ftslibdump "$TOOLS" && run dotnet-ftslibdump build-dotnet-ftslibdump dotnet build dev/ftslib-parity/FtsLibDump -c Release "-p:KitveiHakodeshDir=$(wp "$KITVEI_DIR")"
   inlist otzaria "$TOOLS" && run cargo-otzaria build-cargo-otzaria cargo build --release --manifest-path "$(wp "$HERE/../otzaria-reference-engine/Cargo.toml")"
   return 0
 }
@@ -213,7 +213,7 @@ step_build_indexes() {
   return 0
 }
 
-qfile() { echo "dev/parity/queries-$1.txt"; }
+qfile() { echo "dev/ftslib-parity/queries-$1.txt"; }
 
 step_parity() {
   resolve_db
@@ -232,7 +232,7 @@ step_parity() {
         # PARITY_STRICT=1 fails the unit on a regression: no positions = FtsLib's path, so any
         # difference; positions = compare.py's positions rule (word-tightest window, issue #21).
         local st=""; [ "${PARITY_STRICT:-0}" = 1 ] && { [ $fl = pos ] && st="--strict positions --max-hits $PARITY_MAX_HITS" || st="--strict all"; }
-        run "parity-$s-$fl-compare" "parity-$s-$fl-compare" "$PY" -I -X utf8 dev/parity/compare.py "$(wp "$ref")" "$(wp "$o")" --diff-out "$(wp "$OUT_DIR/parity/$s-$fl-diffs.json")" $st || ok=0
+        run "parity-$s-$fl-compare" "parity-$s-$fl-compare" "$PY" -I -X utf8 dev/ftslib-parity/compare.py "$(wp "$ref")" "$(wp "$o")" --diff-out "$(wp "$OUT_DIR/parity/$s-$fl-diffs.json")" $st || ok=0
       done
       [ $DRY = 0 ] && [ $ok = 1 ] && mark "parity-$s"
     else echo "parity $s: done (skipped)"; fi

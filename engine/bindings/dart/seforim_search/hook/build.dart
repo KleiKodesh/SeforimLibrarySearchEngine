@@ -183,7 +183,9 @@ Future<Map<String, String>> _faissEnvironment(Directory workspace, String triple
   if (set('OTZARIA_FAISS_DIR') || set('OTZARIA_FAISS_DIR_$triple') || set('OTZARIA_FAISS_DIR_${triple.replaceAll('-', '_')}')) {
     return const {};
   }
-  final fetch = await Process.run('bash', ['dev/faiss/fetch_prebuilt.sh', triple], workingDirectory: workspace.path);
+  // Prints the prefix; on Windows as a native path (cygpath -m), as cargo reads it.
+  const script = r'p="$(dev/faiss/fetch_prebuilt.sh "$1")" && if command -v cygpath >/dev/null; then cygpath -m "$p"; else echo "$p"; fi';
+  final fetch = await Process.run('bash', ['-c', script, 'fetch_prebuilt', triple], workingDirectory: workspace.path);
   if (fetch.exitCode != 0) {
     throw StateError('seforim_search: fetching FAISS for $triple failed (exit ${fetch.exitCode}); '
         'set OTZARIA_FAISS_DIR to a prefix dev/faiss/fetch_prebuilt.sh installed:\n${fetch.stderr}');

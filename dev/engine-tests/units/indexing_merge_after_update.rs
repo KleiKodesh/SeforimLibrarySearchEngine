@@ -1,4 +1,4 @@
-//! The tests of `seforim_engine::index_merge_after_update`, over the public API.
+//! The tests of `seforim_engine::indexing_merge_after_update`, over the public API.
 
 use seforim_engine::{IndexOptions, LineDoc, LineIndex};
 

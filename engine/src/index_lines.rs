@@ -340,8 +340,8 @@ pub struct LineIndex {
     /// The internal paths searches take ([`LineIndex::set_search_paths`]).
     pub(crate) paths: std::sync::RwLock<crate::search::SearchPaths>,
     /// The background full merge after an update (issue #29, see
-    /// [`crate::index_merge_after_update`]).
-    pub(crate) bg: std::sync::Arc<crate::index_merge_after_update::Scheduler>,
+    /// [`crate::indexing_merge_after_update`]).
+    pub(crate) bg: std::sync::Arc<crate::indexing_merge_after_update::Scheduler>,
     /// Host-side state attached to this index ([`LineIndex::extension`]),
     /// one per type, released by `release_memory`.
     pub(crate) extensions: std::sync::Mutex<Vec<std::sync::Arc<dyn IndexExtension>>>,
@@ -436,7 +436,7 @@ impl LineIndex {
             fm,
             fm_repair: std::sync::Arc::new(crate::index_term_substring_file::Repair::new(true)),
             paths: Default::default(),
-            bg: crate::index_merge_after_update::scheduler_for(dir),
+            bg: crate::indexing_merge_after_update::scheduler_for(dir),
             extensions: Default::default(),
             peers: Default::default(),
             rules: Default::default(),
@@ -905,7 +905,7 @@ impl LineIndex {
         }
     }
 
-    /// Starts a writer in the auto mode (issue #19, see [`crate::index_writer_auto_resources`]):
+    /// Starts a writer in the auto mode (issue #19, see [`crate::indexing_auto_resources`]):
     /// one thread per core in the OS background mode, and a memory budget
     /// that follows the machine (large while idle, the minimum under memory
     /// pressure or while the user is active; lowering it flushes the
@@ -988,7 +988,7 @@ impl WriterParts {
 
     /// The full-build writer (see [`LineIndex::writer_auto`]).
     fn writer_auto(&self) -> Result<LineWriter> {
-        use crate::index_writer_auto_resources;
+        use crate::indexing_auto_resources;
         // an index whose rules refuse the full build takes edits, not one
         // catalog-ordered feed: its auto writer keeps the earlier behaviour
         // (threads per core, background mode, tantivy's merge policy)
@@ -999,7 +999,7 @@ impl WriterParts {
         // interleave the positions over all their segments, and every merge
         // of those is a k-way doc-id remap (buildexp run 46266702608: 762
         // segments, 519 overlapping, an 8.58 min final merge on Windows).
-        let threads = if legacy { index_writer_auto_resources::auto_threads() } else { 1 };
+        let threads = if legacy { indexing_auto_resources::auto_threads() } else { 1 };
         // Normal priority: the build is the work the user waits for. The OS
         // background mode starved tantivy's merges on Windows (buildprof run
         // 46244427221: a 9.75 min final merge at ~0.3 cores). Per-book
@@ -1007,11 +1007,11 @@ impl WriterParts {
         let low_priority = legacy;
         let options = IndexWriterOptions::builder()
             .num_worker_threads(threads)
-            .memory_budget_per_thread(index_writer_auto_resources::idle_budget_per_thread(threads))
+            .memory_budget_per_thread(indexing_auto_resources::idle_budget_per_thread(threads))
             .low_priority_threads(low_priority)
             .build();
         let writer = self.index.writer_with_options(options)?;
-        let watcher = index_writer_auto_resources::Watcher::start(writer.memory_budget(), threads);
+        let watcher = indexing_auto_resources::Watcher::start(writer.memory_budget(), threads);
         let timing = BuildTiming::from_env(threads, writer.memory_budget().per_thread(), low_priority);
         let mut writer = LineWriter {
             writer,
@@ -1049,7 +1049,7 @@ pub struct LineWriter {
     fields: LineFields,
     threads: usize,
     /// The auto mode's resource watcher (stops when the writer drops).
-    watcher: Option<crate::index_writer_auto_resources::Watcher>,
+    watcher: Option<crate::indexing_auto_resources::Watcher>,
     /// The index's shared reader, reloaded after every commit, rollback
     /// and merge (issue #22).
     reader: SharedReader,
@@ -1697,7 +1697,7 @@ impl LineWriter {
 
     /// Forces the auto mode's load (for tests and benchmarks; `None` returns
     /// to the OS signals). No effect on a fixed writer.
-    pub fn simulate_load(&self, load: Option<crate::index_writer_auto_resources::Load>) {
+    pub fn simulate_load(&self, load: Option<crate::indexing_auto_resources::Load>) {
         if let Some(w) = &self.watcher {
             w.simulate(load);
         }
@@ -1751,7 +1751,7 @@ impl LineWriter {
     /// books it does not list go last, in their old order; a book listed
     /// twice is an error).
     /// Each book keeps its lines in their old order and spacing; the books
-    /// are packed in the new order from position 0 (see [`crate::index_reorder`]).
+    /// are packed in the new order from position 0 (see [`crate::indexing_reorder`]).
     ///
     /// Pending adds and deletes are committed first (keeping the payload).
     /// Then ONE reordering merge writes every line in the new order into a
@@ -1774,13 +1774,13 @@ impl LineWriter {
         mut self,
         book_order: &[u64],
         cancel: Option<crate::CancelToken>,
-        progress: Option<crate::index_reorder::ResortProgressFn>,
+        progress: Option<crate::indexing_reorder::ResortProgressFn>,
     ) -> Result<u64> {
         if !self.rules.resort {
             // e.g. an index whose sort values ARE its keys (issue #44)
             return Err(crate::Error::Unsupported("this index keeps its document order (its rules): it is never re-sorted".into()));
         }
-        use crate::index_reorder::ResortStage;
+        use crate::indexing_reorder::ResortStage;
         let report = |stage: ResortStage, done: u64, total: u64| {
             if let Some(p) = &progress {
                 p(stage, done, total);
@@ -1803,7 +1803,7 @@ impl LineWriter {
             let (schema, fields) = (self.writer.index().schema(), self.fields);
             let failed = plan_error.clone();
             let plan: tantivy::indexer::ReorderPlanFn = Box::new(move |readers| {
-                crate::index_reorder::plan(readers, &schema, fields, &order).map_err(|e| {
+                crate::indexing_reorder::plan(readers, &schema, fields, &order).map_err(|e| {
                     *failed.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.to_string());
                     tantivy::TantivyError::InvalidArgument(e.to_string())
                 })

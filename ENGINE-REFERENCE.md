@@ -984,7 +984,7 @@ way: every query, collector and statistic sees one index with more segments.
   by position; a grown book's lines may interleave with the next book's for that while.
   Counts stay exact while books are pending (Otzaria's behaviour, no stale flag). A DB
   without `book.contentHash`, an index format change or an index without the record whose
-  DB already changed falls back to the full rebuild. Tests: `engine/src/index_merge_after_update.rs`
+  DB already changed falls back to the full rebuild. Tests: `engine/src/indexing_merge_after_update.rs`
   (same-count update keeps every other line, grown and new books repacked, removed book,
   restart on open after a crash, writer stops the merge), C# selftest "per-book update",
   Dart `otzaria_demo/test/book_updates_test.dart` (both: changed / grown / removed books,
@@ -1019,7 +1019,7 @@ way: every query, collector and statistic sees one index with more segments.
   794 MB: whole fast-field columns and the new positions held at once, 16-24 bytes per
   line in the plan, unbounded per-term buffers); time 1.91 min with the sidecar (was
   1.46-1.77 min). The FM sidecar rebuild after it peaked at 770 MB, the same as a build's
-  sidecar step; since issue #20 it peaks at 123 MB (see FM-index sidecar). Tests: `engine/src/index_reorder.rs`,
+  sidecar step; since issue #20 it peaks at 123 MB (see FM-index sidecar). Tests: `engine/src/indexing_reorder.rs`,
   tantivy `indexer/reorder.rs`, Dart `resortAndClose`.
 - **Index:** create or open; positions optional; add/delete/commit lines
   (`line_id`, `position`, `book_id`, text indexed but not stored; see the
@@ -2119,7 +2119,7 @@ stay available):
   (`merge_all`, an explicit merge) and the FM sidecar build run at normal
   priority: a reader waits for them, and a throttled single-threaded tail
   drags.
-- **Memory, event based** (`engine/src/index_writer_auto_resources.rs`): one small
+- **Memory, event based** (`engine/src/indexing_auto_resources.rs`): one small
   watcher thread per auto writer blocks on the OS signal (about one wakeup
   per second) and moves the writer's live budget in three tiers: under memory
   pressure the minimum (15 MB per thread); while the user is active (no
@@ -2127,7 +2127,7 @@ stay available):
   eighth of the free RAM (never below 15 MB); idle, a quarter of the free RAM
   shared by the threads (at most 256 MB per thread). A worker above a lowered
   budget flushes its segment at its next batch and frees its buffer. The
-  moderate value is the knee measured with `index_writer_auto_resources` (300k
+  moderate value is the knee measured with `indexing_auto_resources` (300k
   synthetic lines, 8 threads): 15 MB/thread 0.7-2.2 min and 67-85 segments,
   32 MB 0.4-0.6 min, 64 MB 0.1-0.5 min and 8 segments, 128 MB 0.1-0.2 min;
   peak process memory 160 MB at 15 MB/thread, 320-380 MB at 64 MB (busy machine,
@@ -2155,7 +2155,7 @@ stay available):
   search pool joins it with issue #24. No indexing-side code is parallel yet (the FM
   sidecar build is single-threaded and runs at normal priority, above).
 - Micro benchmark: `cargo run --release -p micro-benchmarks --example
-  index_writer_auto_resources -- [lines] [rounds]` (auto vs fixed, watcher
+  indexing_auto_resources -- [lines] [rounds]` (auto vs fixed, watcher
   overhead, simulated pressure).
 
 ### C# demo (`kitveihakodesh/demo`)

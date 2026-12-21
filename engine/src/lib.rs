@@ -65,7 +65,7 @@ pub use search_regex::{HebrewRegexQuery, UserRegex, UserRegexError};
 pub use text_tokenizer::{register_hebrew_tokenizer, HebrewTokenizer, HEBREW_TOKENIZER_NAME};
 pub use search_ignore_nikud::MarkFree;
 pub use search_options_automaton::{HebrewWalkAutomaton, HebrewWalkQuery, KtivRules, TypoMode, WalkOptions, DEFAULT_MAX_EXPANDED_TERMS};
-pub mod index_merge_after_update;
+pub mod indexing_merge_after_update;
 pub mod util_base64;
 pub mod indexing_ram_cleanup;
 pub mod inline_suggest;
@@ -77,9 +77,9 @@ pub mod index_lines;
 pub mod search_options;
 pub mod search_worker_pools;
 pub mod results_order;
-pub mod index_reorder;
+pub mod indexing_reorder;
 pub mod index_schema;
-pub mod index_writer_auto_resources;
+pub mod indexing_auto_resources;
 pub(crate) mod search_same_section;
 pub(crate) mod search_cross_line;
 pub(crate) mod results_snippets_from_positions;
@@ -102,7 +102,7 @@ pub use crate::text_word_rule::keep_second_of_paired_readings as reduce_paired_r
 pub use index_lines::{ExtraKind, ExtraSink, ExtraValue, GroupResolver, IndexExtension, IndexOptions, IndexRules, LineDoc, LineHook, LineIndex, LineWriter, Sources, WriterState, LINE_FLAG_NO_CROSS};
 pub use search_options::{ExcludeOptions, FtsLibGrammar, PhraseOptions, ProximityBase, SearchOptions, WordForm, WordMatchSpec, WordOptions, WordSpec};
 pub use index_term_substring_file::{FmSidecarStats, NOTICE_FM_SIDECAR_UNUSABLE};
-pub use index_reorder::{ResortProgressFn, ResortStage};
+pub use indexing_reorder::{ResortProgressFn, ResortStage};
 pub use results_order::{Bm25Source, Candidate, NeedTexts, ResultsOrder, SpellingPhrase, NOTICE_RELEVANCE_NEEDS_POSITIONS};
 pub use search::{
     CancelToken, ExcludeSpec, SearchPaths, GroupSpec, HitCounts, PlacedHit, ProximitySpec, SearchInfo,

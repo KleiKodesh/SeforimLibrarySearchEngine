@@ -1,0 +1,14 @@
+name: Engine sources + FAISS
+description: Checks out the submodules the main workspace builds from (engine/tantivy, engine/SeforimSemanticSearch), fetches SeforimSemanticSearch's prebuilt static FAISS for a target into .faiss/ (dev/faiss/fetch_prebuilt.sh) and sets OTZARIA_FAISS_DIR, which engine-ffi's semantic search links.
+inputs:
+  target:
+    description: Rust target triple (empty = the host's)
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        git submodule update --init engine/tantivy engine/SeforimSemanticSearch
+        echo "OTZARIA_FAISS_DIR=$(dev/faiss/fetch_prebuilt.sh ${{ inputs.target }})" >> "$GITHUB_ENV"

@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace SeforimSearch.Engine.Semantic
 {
-    /// <summary>SeforimSemanticSearch's C ABI (se_sss_*, engine/bindings/ffi/semantic-ffi) in seforim_search_native.
+    /// <summary>SeforimSemanticSearch's C ABI (se_sss_*, engine-ffi src/sss.rs) in seforim_search_native.
     /// Strings cross as UTF-8 pointer + length; results in the wire format (free as the rest).</summary>
     internal static unsafe class SssNative
     {

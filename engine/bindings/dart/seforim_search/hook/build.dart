@@ -15,8 +15,13 @@ void main(List<String> args) async {
     if (!input.config.buildCodeAssets) return;
     final code = input.config.code;
     final target = targetName(code);
-    final workspace = Directory.fromUri(input.packageRoot.resolve('../../../'));
-    final hasSources = File.fromUri(workspace.uri.resolve('engine/bindings/ffi/engine-ffi/Cargo.toml')).existsSync();
+    final workspace = Directory.fromUri(input.packageRoot.resolve('../../../../'));
+    // engine-ffi and the submodules it builds from (git submodule update --init engine/tantivy engine/SeforimSemanticSearch)
+    final hasSources = [
+      'engine/bindings/ffi/engine-ffi/Cargo.toml',
+      'engine/tantivy/Cargo.toml',
+      'engine/SeforimSemanticSearch/crates/api/Cargo.toml',
+    ].every((f) => File.fromUri(workspace.uri.resolve(f)).existsSync());
     final cargo = _findCargo();
 
     // `optional: true`: a library that cannot be had (no file, no pinned
@@ -34,7 +39,7 @@ void main(List<String> args) async {
 
 Future<void> _bundle(BuildInput input, BuildOutputBuilder output, CodeConfig code, String target, String? cargo,
     bool hasSources) async {
-  final workspace = Directory.fromUri(input.packageRoot.resolve('../../../'));
+  final workspace = Directory.fromUri(input.packageRoot.resolve('../../../../'));
   {
     final source = NativeSource.resolve(
       userDefines: input.userDefines,
@@ -142,7 +147,7 @@ Future<File> _cargoBuild(BuildInput input, BuildOutputBuilder output, String car
   final host = _hostTarget();
   final crossArgs = triple == host ? <String>[] : ['--target', triple];
   final result = await Process.run(cargo, ['build', '--release', '--locked', '-p', 'engine-ffi', ...crossArgs],
-      workingDirectory: workspace.path);
+      workingDirectory: workspace.path, environment: await _faissEnvironment(workspace, triple));
   if (result.exitCode != 0) {
     throw StateError('seforim_search: cargo build failed (exit ${result.exitCode}):\n${result.stderr}');
   }
@@ -159,8 +164,32 @@ Future<File> _cargoBuild(BuildInput input, BuildOutputBuilder output, String car
     workspace.uri.resolve('Cargo.toml'),
     for (final crate in ['engine/bindings/ffi/engine-ffi', 'engine/src', 'otzaria/lib/otzaria-compat', 'engine/user-docs', 'engine/tantivy']) workspace.uri.resolve('$crate/Cargo.toml'),
     for (final crate in ['engine/bindings/ffi/engine-ffi', 'engine/src', 'otzaria/lib/otzaria-compat', 'engine/user-docs', 'engine/tantivy']) workspace.uri.resolve(crate == 'engine/src' ? '$crate/' : '$crate/src/'),
+    // SeforimSemanticSearch (submodule), compiled into engine-ffi
+    for (final crate in _sssCrates) workspace.uri.resolve('engine/SeforimSemanticSearch/crates/$crate/Cargo.toml'),
+    for (final crate in _sssCrates) workspace.uri.resolve('engine/SeforimSemanticSearch/crates/$crate/src/'),
   ]);
   return out;
+}
+
+const _sssCrates = ['api', 'engine', 'line-keys', 'seforim-text'];
+
+/// engine-ffi's semantic search links SeforimSemanticSearch's prebuilt static FAISS, found
+/// through OTZARIA_FAISS_DIR (or `OTZARIA_FAISS_DIR_<triple>`). When neither is set, fetches
+/// it for [triple] with dev/faiss/fetch_prebuilt.sh (needs bash, git, curl, tar; on Windows
+/// Git for Windows' bash on PATH) and returns the variable for cargo.
+Future<Map<String, String>> _faissEnvironment(Directory workspace, String triple) async {
+  final env = Platform.environment;
+  bool set(String name) => (env[name] ?? '').isNotEmpty;
+  if (set('OTZARIA_FAISS_DIR') || set('OTZARIA_FAISS_DIR_$triple') || set('OTZARIA_FAISS_DIR_${triple.replaceAll('-', '_')}')) {
+    return const {};
+  }
+  final fetch = await Process.run('bash', ['dev/faiss/fetch_prebuilt.sh', triple], workingDirectory: workspace.path);
+  if (fetch.exitCode != 0) {
+    throw StateError('seforim_search: fetching FAISS for $triple failed (exit ${fetch.exitCode}); '
+        'set OTZARIA_FAISS_DIR to a prefix dev/faiss/fetch_prebuilt.sh installed:\n${fetch.stderr}');
+  }
+  final prefix = '${fetch.stdout}'.trim().split('\n').last.trim();
+  return {'OTZARIA_FAISS_DIR': prefix};
 }
 
 String? _hostTarget() {

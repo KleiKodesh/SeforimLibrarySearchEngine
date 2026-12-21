@@ -1,14 +1,14 @@
 //! `sss-fixture <dir>`: installs the submodule's test library (its `tests/support` fixture,
 //! served by its stand-in GitHub, mock embedding) into `<dir>/vectors` through the API's own
 //! update, then prints `{"vectors_dir", "library_version", "lines": [[book_id, text]...]}`.
-//! The C# and Dart binding tests open that set through `se_sss_*` (a `sss-test-support`
+//! The C# and Dart binding tests open that set through `se_sss_*` (a `semantic-test`
 //! build of the native library).
 
 #[allow(dead_code, unused_imports)]
-#[path = "../../../../../SeforimSemanticSearch/crates/api/tests/support/github.rs"]
+#[path = "../../../engine/SeforimSemanticSearch/crates/api/tests/support/github.rs"]
 mod github;
 #[allow(dead_code, unused_imports)]
-#[path = "../../../../../SeforimSemanticSearch/crates/api/tests/support/fixture.rs"]
+#[path = "../../../engine/SeforimSemanticSearch/crates/api/tests/support/fixture.rs"]
 mod fixture;
 
 use seforim_semantic::{Engine, ReleaseSource, UpdateRequest};

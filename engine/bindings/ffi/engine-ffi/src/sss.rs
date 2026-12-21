@@ -1,6 +1,6 @@
 //! C ABI over SeforimSemanticSearch (the submodule `engine/SeforimSemanticSearch`, crate
 //! `seforim-semantic`): every public capability of its host API as `se_sss_*`.
-//! Built into this crate's opt-in library (not shipped); kept in this folder,
+//! Part of the engine's native library; kept in its own file,
 //! apart from the full-text C ABI. Requests and results are the API's own types in the wire
 //! format (`se_set_wire_format`: JSON or MessagePack), as the rest of the ABI.
 //!
@@ -20,7 +20,7 @@ use seforim_semantic::{
     OpenRequest, ReleaseSource, SearchRequest, SimilarRequest, Update, UpdateRequest,
 };
 
-use engine_ffi::{guard, in_value, in_value_or_default, out_value, str_arg};
+use crate::{guard, in_value, in_value_or_default, out_value, str_arg};
 
 thread_local! {
     static SSS_ERROR: RefCell<Option<CString>> = const { RefCell::new(None) };

@@ -144,9 +144,8 @@ Only in chosen books; word distance; in order; Otzaria proximity; cross-line; sa
 
 ### Semantic
 
-SeforimSemanticSearch (submodule `engine/SeforimSemanticSearch`) through the opt-in library
-`engine/bindings/ffi/semantic-ffi` (`se_sss_*`, C# `Semantic/`, Dart `seforim_semantic_search.dart`); not in
-releases (its license).
+SeforimSemanticSearch (submodule `engine/SeforimSemanticSearch`), compiled into the engine's native library
+(`se_sss_*` in engine-ffi `src/sss.rs`, C# `Semantic/`, Dart `seforim_semantic_search.dart`).
 
 ## API
 

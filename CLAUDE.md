@@ -587,15 +587,17 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
 
 Never edit the SeforimSemanticSearch submodule here. README stays short; details go in DETAILS.md.
 
-## SeforimSemanticSearch (opt-in, not shipped)
+## SeforimSemanticSearch (part of the engine)
 
-Submodule `engine/SeforimSemanticSearch` (never edit it here) is under its own personal-use license: it is NOT
-shipped until its holder gives written permission. Nothing in the main workspace depends on it (core builds and
-releases never need it). The opt-in library is `engine/bindings/ffi/semantic-ffi/` (own cargo workspace and Cargo.lock): every
-engine-ffi export plus the se_sss_* C ABI (`src/sss.rs`), built as `sss_native` and loaded under the usual
-`seforim_search_native` file name (copy it); no release workflow builds it. Bindings: `bindings/{csharp/SeforimSearch.Engine/Semantic,dart/seforim_search/lib/src/sss}`.
-FAISS: `OTZARIA_FAISS_DIR=$(dev/faiss/fetch_prebuilt.sh [<triple>])` (its prebuilt release, hashes pinned in
-`dev/faiss/SHA256SUMS`). Tests: CI job `sss-bindings` (feature `test-support`, fixture `engine/bindings/ffi/semantic-ffi/fixture`).
+Submodule `engine/SeforimSemanticSearch` (Otzaria's, like this engine; never edit it here) is compiled into
+engine-ffi, the one native library `seforim_search_native`, in every build and release: its C ABI se_sss_* is
+`engine/bindings/ffi/engine-ffi/src/sss.rs`; bindings `engine/bindings/{csharp/SeforimSearch.Engine/Semantic,dart/seforim_search/lib/src/sss}`.
+Every main-workspace build needs the submodule checked out (cargo loads its manifests) and its prebuilt static
+FAISS: `git submodule update --init engine/tantivy engine/SeforimSemanticSearch`, then
+`OTZARIA_FAISS_DIR=$(dev/faiss/fetch_prebuilt.sh [<triple>])` (hashes pinned in `dev/faiss/SHA256SUMS`; CI: action
+`.github/actions/engine-sources`; the Dart hook's cargo source fetches it itself). Queries embed with ONNX Runtime,
+loaded at run time (feature `onnx`, default). Tests: CI job `sss-bindings` (engine-ffi with
+`--no-default-features --features otzaria,semantic-test`: the hash stand-in embeds; fixture `dev/sss-fixture`).
 
 ## README rule (user, 2026-12-21) - binding for every contributor and agent
 

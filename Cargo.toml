@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["engine/src", "engine/bindings/ffi/engine-ffi", "engine/user-docs", "dev/ftslib-syntax", "dev/engine-tests", "dev/engine-bench", "otzaria/lib/otzaria-compat"]
+members = ["engine/src", "engine/bindings/ffi/engine-ffi", "engine/user-docs", "dev/ftslib-syntax", "dev/engine-tests", "dev/engine-bench", "dev/sss-fixture", "otzaria/lib/otzaria-compat"]
 # engine/tantivy/ is a separate workspace (our fork); members depend on it by path.
-exclude = ["engine/tantivy", "engine/SeforimSemanticSearch", "engine/bindings/ffi/semantic-ffi"]
+exclude = ["engine/tantivy", "engine/SeforimSemanticSearch"]
 
 # Faster dev builds: skip debuginfo (biggest codegen+link cost); tantivy is
 # built once and cached, only our crates recompile per edit.

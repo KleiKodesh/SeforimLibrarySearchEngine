@@ -23,7 +23,7 @@ jobs:
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
-      - run: git submodule update --init engine/tantivy
+      - uses: ./.github/actions/engine-sources
       - name: Skip when this commit's release exists
         id: have
         env: { GH_TOKEN: "${{ github.token }}" }

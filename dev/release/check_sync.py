@@ -44,31 +44,31 @@ def main():
     args = sys.argv[1:]
     errors = []
     versions = {
-        "bindings/c/engine-ffi/Cargo.toml": grab("bindings/c/engine-ffi/Cargo.toml", r'^version\s*=\s*"([^"]+)"'),
-        "bindings/dart/seforim_search/pubspec.yaml": grab("bindings/dart/seforim_search/pubspec.yaml", r"^version:\s*([^\s#]+)"),
-        "bindings/csharp/SeforimSearch.Engine/SeforimSearch.Engine.csproj": grab(
-            "bindings/csharp/SeforimSearch.Engine/SeforimSearch.Engine.csproj", r"<Version>([^<]+)</Version>"),
+        "engine/bindings/c/engine-ffi/Cargo.toml": grab("engine/bindings/c/engine-ffi/Cargo.toml", r'^version\s*=\s*"([^"]+)"'),
+        "engine/bindings/dart/seforim_search/pubspec.yaml": grab("engine/bindings/dart/seforim_search/pubspec.yaml", r"^version:\s*([^\s#]+)"),
+        "engine/bindings/csharp/SeforimSearch.Engine/SeforimSearch.Engine.csproj": grab(
+            "engine/bindings/csharp/SeforimSearch.Engine/SeforimSearch.Engine.csproj", r"<Version>([^<]+)</Version>"),
     }
-    version = versions["bindings/c/engine-ffi/Cargo.toml"]
+    version = versions["engine/bindings/c/engine-ffi/Cargo.toml"]
     if len(set(versions.values())) != 1:
         errors.append("package versions differ: " + ", ".join(f"{k}={v}" for k, v in versions.items()))
 
     abis = {
-        "engine-ffi SE_ABI_VERSION": grab("bindings/c/engine-ffi/src/lib.rs", r"pub const SE_ABI_VERSION: u32 = (\d+);"),
-        "Dart seforimAbiVersion": grab("bindings/dart/seforim_search/lib/src/native.dart", r"const int seforimAbiVersion = (\d+);"),
-        "C# NativeAbi.Expected": grab("bindings/csharp/SeforimSearch.Engine/NativeAbi.cs", r"public const int Expected = (\d+);"),
+        "engine-ffi SE_ABI_VERSION": grab("engine/bindings/c/engine-ffi/src/lib.rs", r"pub const SE_ABI_VERSION: u32 = (\d+);"),
+        "Dart seforimAbiVersion": grab("engine/bindings/dart/seforim_search/lib/src/native.dart", r"const int seforimAbiVersion = (\d+);"),
+        "C# NativeAbi.Expected": grab("engine/bindings/csharp/SeforimSearch.Engine/NativeAbi.cs", r"public const int Expected = (\d+);"),
     }
     if len(set(abis.values())) != 1:
         errors.append("ABI versions differ: " + ", ".join(f"{k}={v}" for k, v in abis.items()))
 
     formats = {
-        "Dart indexSchemaVersion": grab("bindings/dart/seforim_search/lib/src/index_format.dart", r"const String indexSchemaVersion = '([^']+)';"),
+        "Dart indexSchemaVersion": grab("engine/bindings/dart/seforim_search/lib/src/index_format.dart", r"const String indexSchemaVersion = '([^']+)';"),
         "C# IndexFormatVersion": grab("kitveihakodesh/demo/Host/TantivySeforimIndex.cs", r'public const string IndexFormatVersion = "([^"]+)";'),
     }
     if len(set(formats.values())) != 1:
         errors.append("index format versions differ: " + ", ".join(f"{k}={v}" for k, v in formats.items()))
 
-    hashes_src = read("bindings/dart/seforim_search/lib/src/hook/asset_hashes.g.dart")
+    hashes_src = read("engine/bindings/dart/seforim_search/lib/src/hook/asset_hashes.g.dart")
     m = re.search(r"const String\? releaseTag = (null|'([^']*)');", hashes_src)
     if not m:
         errors.append("asset_hashes.g.dart: no releaseTag line")

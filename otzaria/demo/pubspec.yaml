@@ -10,7 +10,7 @@ dependencies:
   ffi: ^2.1.0
   sqlite3: any
   seforim_search:
-    path: ../../bindings/dart/seforim_search
+    path: ../../engine/bindings/dart/seforim_search
   seforim_search_sqlite:
     path: ../lib
 

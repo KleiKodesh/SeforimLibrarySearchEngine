@@ -270,9 +270,9 @@ engine/seforim-engine/           tokenizer (FtsLib scanner) · walks · wildcard
 engine/seforim-engine/       line index fed by host · search in catalog order · snippet session
                       · FM-index sidecar (FtsLib FmIndex) for leading-* and fuzzy
    ↑
-bindings/c/engine-ffi/           C ABI → seforim_search_native.dll
+engine/bindings/c/engine-ffi/           C ABI → seforim_search_native.dll
    ↑
-bindings/csharp/SeforimSearch.Engine/   netstandard2.0 P/Invoke package
+engine/bindings/csharp/SeforimSearch.Engine/   netstandard2.0 P/Invoke package
    ↑
 kitveihakodesh/demo/     CLI + selftest; Host/ = host logic ported from Core / FtsLib
                                (build / updates, coordinator, batch plan, snippet texts);
@@ -594,7 +594,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
 
 - `engine/` is the Rust engine and holds only capabilities: generic search functions with no app's
   names, schema, syntax, display rules or defaults.
-- `bindings/` (`c`, `csharp`, `dart`) is only a thin layer over the Rust, with no usage in it.
+- `engine/bindings/` (`c`, `csharp`, `dart`) is only a thin layer over the Rust, with no usage in it.
 - `otzaria/` (`lib`, `demo`) holds Otzaria's usage, written in Dart.
 - `kitveihakodesh/` (`lib`, `demo`) holds Kitvei HaKodesh's usage, written in C#.
 - `dev/` is the one folder for all development material: tools, scripts, benchmarks and their
@@ -620,11 +620,11 @@ Never edit the SeforimSemanticSearch submodule here. README stays short; details
 
 Submodule `engine/SeforimSemanticSearch` (never edit it here) is under its own personal-use license: it is NOT
 shipped until its holder gives written permission. Nothing in the main workspace depends on it (core builds and
-releases never need it). The opt-in library is `bindings/c/semantic-ffi/` (own cargo workspace and Cargo.lock): every
+releases never need it). The opt-in library is `engine/bindings/c/semantic-ffi/` (own cargo workspace and Cargo.lock): every
 engine-ffi export plus the se_sss_* C ABI (`src/sss.rs`), built as `sss_native` and loaded under the usual
 `seforim_search_native` file name (copy it); no release workflow builds it. Bindings: `bindings/{csharp/SeforimSearch.Engine/Semantic,dart/seforim_search/lib/src/sss}`.
 FAISS: `OTZARIA_FAISS_DIR=$(dev/faiss/fetch_prebuilt.sh [<triple>])` (its prebuilt release, hashes pinned in
-`dev/faiss/SHA256SUMS`). Tests: CI job `sss-bindings` (feature `test-support`, fixture `bindings/c/semantic-ffi/fixture`).
+`dev/faiss/SHA256SUMS`). Tests: CI job `sss-bindings` (feature `test-support`, fixture `engine/bindings/c/semantic-ffi/fixture`).
 
 ## README rule (user, 2026-12-21) - binding for every contributor and agent
 

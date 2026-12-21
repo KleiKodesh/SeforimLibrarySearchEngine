@@ -1,5 +1,5 @@
 name: SeforimSemanticSearch + FAISS
-description: Checks out the engine/SeforimSemanticSearch submodule and fetches its prebuilt static FAISS for a target into .faiss/ and sets OTZARIA_FAISS_DIR for the opt-in library bindings/c/semantic-ffi.
+description: Checks out the engine/SeforimSemanticSearch submodule and fetches its prebuilt static FAISS for a target into .faiss/ and sets OTZARIA_FAISS_DIR for the opt-in library engine/bindings/c/semantic-ffi.
 inputs:
   target:
     description: Rust target triple (empty = the host's)

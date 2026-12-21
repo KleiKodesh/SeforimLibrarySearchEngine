@@ -3,7 +3,7 @@
 # prerelease `native-<full sha>`, so a host fetches the DLL of its pinned commit without a Rust
 # toolchain (release assets, not workflow artifacts: some networks block artifact downloads).
 # A host puts it at target/release/seforim_search_native.dll, where
-# bindings/csharp/SeforimSearch.Engine picks it up.
+# engine/bindings/csharp/SeforimSearch.Engine picks it up.
 name: native-windows
 
 on:

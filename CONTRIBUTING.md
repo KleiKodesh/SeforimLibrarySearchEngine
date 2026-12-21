@@ -6,7 +6,7 @@ Binding for every contributor, person or agent (user, 2026-12-21):
 
 - `engine/` is the Rust engine and holds only capabilities: generic search functions with no app's
   names, schema, syntax, display rules or defaults.
-- `bindings/` (`c`, `csharp`, `dart`) is only a thin layer over the Rust, with no usage in it.
+- `engine/bindings/` (`c`, `csharp`, `dart`) is only a thin layer over the Rust, with no usage in it.
 - `otzaria/` (`lib`, `demo`) holds Otzaria's usage, written in Dart.
 - `kitveihakodesh/` (`lib`, `demo`) holds Kitvei HaKodesh's usage, written in C#.
 - `dev/` is the one folder for all development material: tools, scripts, benchmarks and their

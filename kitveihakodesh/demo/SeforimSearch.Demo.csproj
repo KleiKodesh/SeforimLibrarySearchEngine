@@ -25,7 +25,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\bindings\csharp\SeforimSearch.Engine\SeforimSearch.Engine.csproj" />
+    <ProjectReference Include="..\..\engine\bindings\csharp\SeforimSearch.Engine\SeforimSearch.Engine.csproj" />
     <ProjectReference Include="..\lib\SeforimSearch.SeforimDb.csproj" />
   </ItemGroup>
 

@@ -9,7 +9,7 @@ environment:
 dependencies:
   ffi: ^2.1.0
   seforim_search:
-    path: ../../bindings/dart/seforim_search
+    path: ../../engine/bindings/dart/seforim_search
   sqlite3: ^3.0.0
 
 dev_dependencies:

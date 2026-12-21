@@ -7,11 +7,11 @@ name: semantic-live
 #           through the engine (manifest + model identity), opened with Otzaria's openSemanticArtifact; library
 #           lines must find themselves in semantic, hybrid and hybrid semantic-only search, and every test
 #           query gets hits. Path: Dart -> C ABI -> Rust; then the same searches from Rust straight through the
-#           C ABI (bindings/c/engine-ffi/tests/live_otzaria.rs, from the Dart leg's replay): same vectors, same hits.
+#           C ABI (engine/bindings/c/engine-ffi/tests/live_otzaria.rs, from the Dart leg's replay): same vectors, same hits.
 #  pardes:  Pardes's semantic pack (pack 8, the one KitveiHakodesh's reference hits are of) through the C ABI
-#           from Rust (bindings/c/engine-ffi/tests/live_pardes.rs): Pardes's reference query vectors must give the
+#           from Rust (engine/bindings/c/engine-ffi/tests/live_pardes.rs): Pardes's reference query vectors must give the
 #           reference k-NN hits, the engine's own query vectors their top 10; the same through Dart
-#           (bindings/dart/seforim_search/test/live_pardes_test.dart, VectorKnnIndex + QueryModel).
+#           (engine/bindings/dart/seforim_search/test/live_pardes_test.dart, VectorKnnIndex + QueryModel).
 #  Zayit:   no vectors of its own to download (semantic/supported-models.json: zayit models []); its library
 #           searches by meaning with the Pardes pack, covered by the pardes job.
 on:
@@ -24,8 +24,8 @@ on:
     - cron: "23 1 * * 0"
   push:
     branches: [master]
-    paths: ["semantic/**", "bindings/c/engine-ffi/src/**", "bindings/c/engine-ffi/tests/live_pardes.rs", "bindings/c/engine-ffi/tests/live_otzaria.rs",
-            "bindings/dart/seforim_search/test/live_pardes_test.dart", "bindings/dart/seforim_search/lib/**",
+    paths: ["semantic/**", "engine/bindings/c/engine-ffi/src/**", "engine/bindings/c/engine-ffi/tests/live_pardes.rs", "engine/bindings/c/engine-ffi/tests/live_otzaria.rs",
+            "engine/bindings/dart/seforim_search/test/live_pardes_test.dart", "engine/bindings/dart/seforim_search/lib/**",
             "otzaria/demo/**", ".github/workflows/semantic-live.yml"]
 
 # Heavy (about 10 GB of downloads per leg): one run at a time; pushes meanwhile leave only the newest one waiting.
@@ -205,7 +205,7 @@ jobs:
         run: |
           W="$RUNNER_TEMP/pardes"
           cargo build --release -p engine-ffi 2>&1 | tail -1
-          cd bindings/dart/seforim_search && dart pub get >/dev/null
+          cd engine/bindings/dart/seforim_search && dart pub get >/dev/null
           SEFORIM_TEST_REQUIRE=1 SEFORIM_TEST_ORT="$W/ort/$(basename ${{ matrix.ort }})" SEFORIM_TEST_PARDES_PACK="$W/pack" \
           SEFORIM_TEST_PARDES_REF="$GITHUB_WORKSPACE/kkp/KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata" \
             dart test test/live_pardes_test.dart -r expanded

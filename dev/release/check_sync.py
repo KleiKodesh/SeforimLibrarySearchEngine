@@ -6,8 +6,8 @@ native hashes are out of sync.
     python -I -X utf8 dev/release/check_sync.py --pinned     # after pinning: hashes = this version
 
 Checks:
-- engine-ffi Cargo.toml, dart pubspec.yaml and the C# csproj carry ONE version;
-- engine-ffi SE_ABI_VERSION == Dart seforimAbiVersion == C# NativeAbi.Expected;
+- the engine crate (engine/src) Cargo.toml, dart pubspec.yaml and the C# csproj carry ONE version;
+- SE_ABI_VERSION (engine/src/ffi.rs) == Dart seforimAbiVersion == C# NativeAbi.Expected;
 - Dart indexSchemaVersion == the C# host's IndexFormatVersion;
 - the pinned hashes file names a release tag no newer than the version, lists
   only known targets with 64-hex hashes, and (when it is this version's tag)
@@ -44,17 +44,17 @@ def main():
     args = sys.argv[1:]
     errors = []
     versions = {
-        "engine/bindings/ffi/engine-ffi/Cargo.toml": grab("engine/bindings/ffi/engine-ffi/Cargo.toml", r'^version\s*=\s*"([^"]+)"'),
+        "engine/src/Cargo.toml": grab("engine/src/Cargo.toml", r'^version\s*=\s*"([^"]+)"'),
         "engine/bindings/dart/seforim_search/pubspec.yaml": grab("engine/bindings/dart/seforim_search/pubspec.yaml", r"^version:\s*([^\s#]+)"),
         "kitveihakodesh/lib/SeforimSearch.Engine.csproj": grab(
             "kitveihakodesh/lib/SeforimSearch.Engine.csproj", r"<Version>([^<]+)</Version>"),
     }
-    version = versions["engine/bindings/ffi/engine-ffi/Cargo.toml"]
+    version = versions["engine/src/Cargo.toml"]
     if len(set(versions.values())) != 1:
         errors.append("package versions differ: " + ", ".join(f"{k}={v}" for k, v in versions.items()))
 
     abis = {
-        "engine-ffi SE_ABI_VERSION": grab("engine/bindings/ffi/engine-ffi/src/lib.rs", r"pub const SE_ABI_VERSION: u32 = (\d+);"),
+        "engine SE_ABI_VERSION": grab("engine/src/ffi.rs", r"pub const SE_ABI_VERSION: u32 = (\d+);"),
         "Dart seforimAbiVersion": grab("engine/bindings/dart/seforim_search/lib/src/native.dart", r"const int seforimAbiVersion = (\d+);"),
         "C# NativeAbi.Expected": grab("kitveihakodesh/lib/SeforimSearch.cs", r"public const int Expected = (\d+);"),
     }
@@ -105,7 +105,7 @@ def main():
         for e in errors:
             print("  - " + e)
         sys.exit(1)
-    print(f"check_sync: ok (version {version}, ABI {abis['engine-ffi SE_ABI_VERSION']}, pinned {pinned_tag})")
+    print(f"check_sync: ok (version {version}, ABI {abis['engine SE_ABI_VERSION']}, pinned {pinned_tag})")
 
 
 if __name__ == "__main__":

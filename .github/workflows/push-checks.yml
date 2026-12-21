@@ -15,10 +15,10 @@ jobs:
       - uses: ./.github/actions/checkout-engine-sources-and-faiss
       - run: python3 -I -X utf8 dev/release/check_sync.py
       - run: python3 -I -X utf8 dev/release/third_party.py --check
-      - run: cargo build --release --locked -p engine-ffi
+      - run: cargo build --release --locked -p seforim-engine
 
   # SeforimSemanticSearch through se_sss_*: the C# and Dart APIs against the small fixture set
-  # (dev/sss-fixture, mock embedding), on every desktop OS: engine-ffi built with the test feature
+  # (dev/sss-fixture, mock embedding), on every desktop OS: the engine built with the test feature
   # `semantic-test` (the hash stand-in embeds instead of ONNX).
   sss-bindings:
     strategy:
@@ -37,7 +37,7 @@ jobs:
       - name: Build the test library and the fixture
         run: |
           set -o pipefail
-          cargo build --release --locked -p engine-ffi --no-default-features --features semantic-test --target-dir target/sss-test 2>&1 | tail -3
+          cargo build --release --locked -p seforim-engine --no-default-features --features semantic-test --target-dir target/sss-test 2>&1 | tail -3
           cargo run --release --locked -p sss-fixture -- "$RUNNER_TEMP/sss-fixture" > "$RUNNER_TEMP/sss-fixture.json"
           case "$RUNNER_OS" in
             Windows) lib=seforim_search_native.dll ;;
@@ -71,7 +71,7 @@ jobs:
       # the engine's tests (all in dev/engine-tests, over its public API: units/ per module, plus the scenario tests)
       - run: cargo test --locked -p engine-tests
       # the C ABI round trip in both wire formats (JSON default, MessagePack opt-in; ABI 39; se_writer_refresh, ABI 41)
-      - run: cargo test --locked -p engine-ffi --test json_wire --test msgpack_wire --test docs_json --test docs_msgpack
+      - run: cargo test --locked -p engine-tests --test json_wire --test msgpack_wire --test docs_json --test docs_msgpack
 
   # Otzaria's text / query helpers (Dart, otzaria/lib) against the old engine's goldens
   # (dev/otzaria-text), the engine's user-regex plan and matchers through the C ABI,
@@ -81,10 +81,10 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/engine-sources
+      - uses: ./.github/actions/checkout-engine-sources-and-faiss
       - uses: Swatinem/rust-cache@v2
       - uses: dart-lang/setup-dart@v1
-      - run: cargo build --release --locked -p engine-ffi
+      - run: cargo build --release --locked -p seforim-engine
       - name: dart analyze + test
         working-directory: otzaria/lib
         run: |
@@ -125,7 +125,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: '10.0.x' }
-      - run: cargo build --release --locked -p engine-ffi
+      - run: cargo build --release --locked -p seforim-engine
       - run: dotnet build kitveihakodesh/demo -c Release -f net10.0 -p:SeforimFetchPrebuiltNative=false
       - name: selftest (JSON)
         run: dotnet run --no-build --project kitveihakodesh/demo -c Release -f net10.0 -- selftest

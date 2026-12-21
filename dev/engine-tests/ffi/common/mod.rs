@@ -5,7 +5,7 @@
 use std::ffi::{c_char, CStr};
 use std::ptr;
 
-use seforim_search_native::*;
+use seforim_engine::ffi::*;
 use serde_json::{json, Value};
 
 /// A request of this shape in the wire format (MessagePack: rmp-serde named maps).

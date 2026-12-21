@@ -34,7 +34,7 @@ Feature specs and the latest numbers: [FTS-SPECS-AND-COMPARISONS.md](../../FTS-S
 | `detect` | OS/arch, CPU/RAM/disk, tools, submodules, seforim.db, built binaries, indexes (with their format), finished results; then the plan | never redo work; reuse what exists |
 | `bootstrap` | installs git, Rust (rustup), .NET 10 SDK, Python 3, zstd (brew / apt / dnf / winget); `git submodule update --init --recursive` | clean machine |
 | `db` | finds seforim.db or downloads it (below) | the corpus |
-| `build-tools` | `cargo build --release -p engine-ffi`, C# demo, FtsLibDump, Otzaria driver | |
+| `build-tools` | `cargo build --release -p seforim-engine`, C# demo, FtsLibDump, Otzaria driver | |
 | `build-indexes` | ours pos, nopos, keep_marks; FtsLib; Otzaria, one at a time; each log has total time, stage times (indexing, merge, FM sidecar) and size per file type | build cost and index size |
 | `parity` | for every set: FtsLibDump dumps FtsLib's hits (first 20,000), the demo dumps ours (pos and nopos), `dev/parity/compare.py` diffs lines, snippets and marks | the engine must return exactly what FtsLib returns |
 | `speed` | every query of every speed set through each engine as a separate process: one warm-up, then RUNS (3) timed runs, median; every hit is read; strictly sequential | speed |

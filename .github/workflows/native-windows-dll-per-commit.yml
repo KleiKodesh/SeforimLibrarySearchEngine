@@ -33,7 +33,7 @@ jobs:
         if: steps.have.outputs.skip != '1'
         run: |
           set -o pipefail
-          cargo build --release --locked -p engine-ffi 2>&1 | tee build.log
+          cargo build --release --locked -p seforim-engine 2>&1 | tee build.log
           ls -l target/release/seforim_search_native.dll
       - name: Release
         if: steps.have.outputs.skip != '1'

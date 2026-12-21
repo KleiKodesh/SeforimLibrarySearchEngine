@@ -85,6 +85,12 @@ pub(crate) mod search_cross_line;
 pub(crate) mod results_snippets_from_positions;
 pub(crate) mod search_streamed_hits;
 pub mod search;
+// User indexes: a host's own documents as line indexes searched with a library (issue #44).
+pub mod index_user_documents;
+// The C ABI: the exports of the native library seforim_search_native.
+pub mod ffi;
+// The C ABI and user indexes name the engine by its crate name, as hosts' Rust does.
+extern crate self as seforim_engine;
 
 pub use inline_suggest::{Completion, CompletionOptions, CompletionRank, CompletionSession, CompletionStep};
 pub use index_term_substring::FmIndex;

@@ -186,7 +186,7 @@ step_db() {
 
 inlist() { case " $2 " in *" $1 "*) return 0;; esac; return 1; }
 step_build_tools() {
-  inlist engine "$TOOLS" && run cargo-engine build-cargo-engine cargo build --release -p engine-ffi
+  inlist engine "$TOOLS" && run cargo-engine build-cargo-engine cargo build --release -p seforim-engine
   if inlist demo "$TOOLS"; then
     if [ $PLAT = windows ]; then run dotnet-demo build-dotnet-demo dotnet build kitveihakodesh/demo -c Release
     else run dotnet-demo build-dotnet-demo dotnet build kitveihakodesh/demo -c Release -f net10.0 -p:PlatformTarget=AnyCPU; fi

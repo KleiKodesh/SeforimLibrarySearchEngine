@@ -51,7 +51,7 @@ namespace SeforimSearch.Engine
     }
 
     /// <summary>
-    /// A generic documents index (engine-ffi <c>se_docs_*</c>): an index over a schema the host
+    /// A generic documents index (engine/src/ffi.rs <c>se_docs_*</c>): an index over a schema the host
     /// declares, a query tree that names its fields, and every match with the columns, term
     /// positions and scores asked for. Schema specs, queries, requests and documents are JSON
     /// text built by the host; with <see cref="NativeAbi.UseMessagePack"/> on they are re-encoded

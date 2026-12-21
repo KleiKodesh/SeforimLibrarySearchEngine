@@ -1,13 +1,18 @@
 [package]
 name = "seforim-engine"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.88"
 description = "The search engine (with its Hebrew text layer, module `hebrew`): a tantivy line index fed by the host, catalog-order search with per-group matched words, and FtsLib snippet location over host-supplied texts. No database code: the host owns the corpus."
 license = "MIT"
 
+# The native library hosts load (C ABI in ffi.rs); the Rust crate name is seforim_search_native,
+# so Rust users depend on it as `seforim_engine = { package = "seforim-engine", path = ... }`.
 [lib]
+name = "seforim_search_native"
 path = "lib.rs"
+crate-type = ["cdylib", "rlib"]
+doctest = false
 
 [dependencies]
 tantivy = { path = "../tantivy" }
@@ -26,6 +31,19 @@ serde_json = "1"
 rayon = "1.12"
 fs4 = "0.13.1"
 unicode-general-category = "1.0"
+# The C ABI's MessagePack wire format.
+rmp-serde = "1"
+# SeforimSemanticSearch (submodule engine/SeforimSemanticSearch), C ABI se_sss_* (ffi.rs). Its IVF
+# search links a prebuilt static FAISS: OTZARIA_FAISS_DIR=$(dev/faiss/fetch_prebuilt.sh [<triple>]).
+seforim-semantic = { path = "../SeforimSemanticSearch/crates/api", features = ["faiss-ivf"] }
+
+[features]
+default = ["onnx"]
+# Semantic search embeds queries with ONNX Runtime, loaded at run time from the host (nothing linked).
+onnx = ["seforim-semantic/onnx-backend"]
+# Binding tests only (`--no-default-features --features semantic-test`): the hash stand-in
+# embeds instead of ONNX (with both, ONNX wins), over the set dev/sss-fixture writes.
+semantic-test = ["seforim-semantic/mock-embedding"]
 
 [target.'cfg(windows)'.dependencies]
 winapi = { version = "0.3.9", features = ["handleapi", "heapapi", "memoryapi", "minwindef", "synchapi", "sysinfoapi", "winbase", "winerror", "winnt", "winuser"] }

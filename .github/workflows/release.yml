@@ -49,7 +49,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo build --release --locked -p engine-ffi --target ${{ matrix.triple }} 2>&1 | tee build.log
+          cargo build --release --locked -p seforim-engine --target ${{ matrix.triple }} 2>&1 | tee build.log
       - name: collect
         shell: bash
         run: |
@@ -85,13 +85,13 @@ jobs:
         if: startsWith(matrix.name, 'android')
         run: |
           cargo install cargo-ndk --locked
-          cargo ndk -t ${{ matrix.abi }} --platform 24 build --release --locked -p engine-ffi
+          cargo ndk -t ${{ matrix.abi }} --platform 24 build --release --locked -p seforim-engine
       - name: build (ios)
         if: startsWith(matrix.name, 'ios')
         # One deployment target for rustc and the C code (zstd-sys): without it cc
         # builds for the runner's SDK and the device link misses ___chkstk_darwin.
         env: { IPHONEOS_DEPLOYMENT_TARGET: '13.0' }
-        run: cargo build --release --locked -p engine-ffi --target ${{ matrix.triple }}
+        run: cargo build --release --locked -p seforim-engine --target ${{ matrix.triple }}
       - name: collect
         run: |
           mkdir out

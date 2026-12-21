@@ -12,7 +12,7 @@ autoexamples = false
 autobenches = false
 
 [dependencies]
-seforim-engine = { path = "../../engine/src" }
+seforim_engine = { package = "seforim-engine", path = "../../engine/src" }
 tantivy = { path = "../../engine/tantivy" }
 serde_json = "1"
 tempfile = "3"

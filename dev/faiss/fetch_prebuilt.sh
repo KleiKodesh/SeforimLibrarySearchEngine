@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Downloads SeforimSemanticSearch's prebuilt static FAISS for a Rust target into
-# .faiss/faiss-<target>/ (gitignored); engine-ffi's semantic search (SeforimSemanticSearch) links it:
+# .faiss/faiss-<target>/ (gitignored); the engine's semantic search (SeforimSemanticSearch) links it:
 #   OTZARIA_FAISS_DIR=$(dev/faiss/fetch_prebuilt.sh [<target>]) cargo build ...
 # The release is the one for the submodule's own build_faiss.sh as committed (tag
 # faiss-<FAISS tag>-<first 12 hex of the script's SHA-256>); the archive is checked against

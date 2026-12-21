@@ -1,4 +1,5 @@
-//! C ABI over `seforim-engine`.
+//! The engine's C ABI: the exports of the native library `seforim_search_native` (this crate
+//! built as a cdylib), which the C# and Dart bindings call.
 //!
 //! Conventions (stable for C#, Dart, C):
 //! - Objects are opaque pointers: `se_*_open/create` returns one (null on
@@ -38,13 +39,1153 @@
 //!   - Rollback drops everything queued since the last commit (never seen by
 //!     searches); a crash before a commit loses only that queue.
 
-mod documents;
+// The generic documents index (se_docs_*).
+mod documents {
+//! C ABI of the generic documents index (`seforim_engine::index_documents`): an
+//! index over a schema the host declares, a query tree that names its fields,
+//! and every match with the columns, term positions and scores asked for.
+
+use std::ffi::c_char;
+use std::path::PathBuf;
+use std::ptr;
+
+use seforim_engine::CancelToken;
+use seforim_engine::index_documents::{ColumnValues, DocIndex, DocQuery, DocWriter, InputDoc, MatchRequest, Matches};
+use seforim_engine::index_schema::SchemaSpec;
+
+use super::{err, guard, in_value, in_value_or_default, out_value, str_arg};
+
+/// Creates a fresh documents index in `dir` (wiping it) with the schema
+/// `spec_json`: `{"fields":[{"name","type","indexed","fast","stored",
+/// "positions","tokenizer"}],"roles":{role: field}}`. Types: `u64`, `i64`,
+/// `f64`, `text`, `facet`, `bytes`. Roles: `key`, `sort` (the index sort key),
+/// `group`, `scope`, `flags`, `text`. Null on error.
+///
+/// # Safety
+/// Pointers must be valid for their lengths.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_create(dir: *const u8, dir_len: usize, spec_json: *const u8, spec_len: usize) -> *mut DocIndex {
+    guard(ptr::null_mut(), || {
+        let dir = PathBuf::from(str_arg(dir, dir_len)?);
+        let spec: SchemaSpec = in_value(spec_json, spec_len).map_err(|e| format!("schema spec: {e}"))?;
+        spec.validate().map_err(err)?;
+        Ok(Box::into_raw(Box::new(DocIndex::create(&dir, spec).map_err(err)?)))
+    })
+}
+
+/// Opens a documents index with the schema it was created with. Null on error.
+///
+/// # Safety
+/// `dir` must be valid for `dir_len`.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_open(dir: *const u8, dir_len: usize) -> *mut DocIndex {
+    guard(ptr::null_mut(), || {
+        let dir = PathBuf::from(str_arg(dir, dir_len)?);
+        Ok(Box::into_raw(Box::new(DocIndex::open(&dir).map_err(err)?)))
+    })
+}
+
+/// Closes an index handle. Its writers stay usable and its matches keep their
+/// data; `se_docs_matches_document` needs an open index handle.
+///
+/// # Safety
+/// `index` must come from `se_docs_create` / `se_docs_open`, not freed twice.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_close(index: *mut DocIndex) {
+    if !index.is_null() {
+        drop(Box::from_raw(index));
+    }
+}
+
+/// `{"spec": <the schema spec>, "num_docs": n, "payload": <last commit's payload or null>}`.
+///
+/// # Safety
+/// `index` must be a live documents index.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_info(index: *const DocIndex) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        let index = index.as_ref().ok_or("null index")?;
+        #[derive(serde::Serialize)]
+        struct Info<'a> {
+            spec: &'a SchemaSpec,
+            num_docs: u64,
+            payload: Option<String>,
+        }
+        out_value(&Info { spec: index.spec(), num_docs: index.num_docs(), payload: index.committed_payload().map_err(err)? })
+    })
+}
+
+/// Shows the latest commit (another process's too) to the searches that
+/// start after it. 0 on success, -1 on error.
+///
+/// # Safety
+/// `index` must be a live documents index.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_reload(index: *const DocIndex) -> i32 {
+    guard(-1, || {
+        index.as_ref().ok_or("null index")?.reload().map_err(err)?;
+        Ok(0)
+    })
+}
+
+/// Opens the index's one writer. `heap_bytes` is the indexing memory budget
+/// (at least 15 MB per thread); `num_threads` 0 = the engine's choice.
+///
+/// # Safety
+/// `index` must be a live documents index.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_writer_open(index: *const DocIndex, heap_bytes: u64, num_threads: u32) -> *mut DocWriter {
+    guard(ptr::null_mut(), || {
+        let index = index.as_ref().ok_or("null index")?;
+        Ok(Box::into_raw(Box::new(index.writer(heap_bytes as usize, num_threads as usize).map_err(err)?)))
+    })
+}
+
+/// Adds documents: `docs_json` is an array of `{field: value | [values]}`.
+/// Text: a string (the field's tokenizer splits it) or `{"text","tokens":
+/// [{"text","position"}]}` (tokenized by the host). Bytes: a base64 string (in
+/// both wire formats). Facet:
+/// `/a/b`. Returns how many were added, or -1 on error (the documents before
+/// the failing one stay added until a rollback).
+///
+/// # Safety
+/// `writer` must be a live documents writer; `docs_json` valid for its length.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_writer_add(writer: *mut DocWriter, docs_json: *const u8, docs_len: usize) -> i64 {
+    guard(-1, || {
+        let writer = writer.as_mut().ok_or("null writer")?;
+        let docs: Vec<InputDoc> = in_value(docs_json, docs_len)?;
+        let n = docs.len();
+        for doc in docs {
+            writer.add_input(doc).map_err(err)?;
+        }
+        Ok(n as i64)
+    })
+}
+
+/// Adds a compact binary batch of documents (layout: seforim-engine
+/// `documents::batch`): each distinct string once, field names once, numbers as
+/// varints; indexed exactly as the same documents through `se_docs_writer_add`.
+/// Returns how many were added, or -1 on error (the documents before the failing
+/// one stay added until a rollback).
+///
+/// # Safety
+/// `writer` must be a live documents writer; `batch` valid for `batch_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_writer_add_batch(writer: *mut DocWriter, batch: *const u8, batch_len: usize) -> i64 {
+    guard(-1, || {
+        let writer = writer.as_mut().ok_or("null writer")?;
+        let bytes: &[u8] = if batch.is_null() || batch_len == 0 { &[] } else { std::slice::from_raw_parts(batch, batch_len) };
+        Ok(writer.add_batch(bytes).map_err(err)? as i64)
+    })
+}
+
+/// Deletes every document matching the query tree `query_json` (see
+/// `se_docs_search`); `{"type":"all"}` deletes everything. 0 / -1.
+///
+/// # Safety
+/// As `se_docs_writer_add`.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_writer_delete(writer: *mut DocWriter, query_json: *const u8, query_len: usize) -> i32 {
+    guard(-1, || {
+        let writer = writer.as_mut().ok_or("null writer")?;
+        let query: DocQuery = in_value(query_json, query_len)?;
+        match query {
+            DocQuery::All => writer.delete_all(),
+            query => writer.delete(&query),
+        }
+        .map_err(err)?;
+        Ok(0)
+    })
+}
+
+/// Commits (with an optional payload stored atomically with the commit) and
+/// shows the commit to new searches. 0 / -1.
+///
+/// # Safety
+/// `writer` must be a live documents writer; `payload` valid for its length
+/// (null = no payload; plain UTF-8 text in both wire formats).
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_writer_commit(writer: *mut DocWriter, payload: *const u8, payload_len: usize) -> i32 {
+    guard(-1, || {
+        let writer = writer.as_mut().ok_or("null writer")?;
+        let payload = if payload.is_null() { None } else { Some(str_arg(payload, payload_len)?) };
+        writer.commit(payload).map_err(err)?;
+        Ok(0)
+    })
+}
+
+/// Drops everything added or deleted since the last commit. 0 / -1.
+///
+/// # Safety
+/// `writer` must be a live documents writer.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_writer_rollback(writer: *mut DocWriter) -> i32 {
+    guard(-1, || {
+        writer.as_mut().ok_or("null writer")?.rollback().map_err(err)?;
+        Ok(0)
+    })
+}
+
+/// Merges the committed segments into one, purging deleted documents. 0 / -1.
+///
+/// # Safety
+/// `writer` must be a live documents writer.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_writer_merge(writer: *mut DocWriter) -> i32 {
+    guard(-1, || {
+        writer.as_mut().ok_or("null writer")?.merge_all().map_err(err)?;
+        Ok(0)
+    })
+}
+
+/// Closes the writer (uncommitted changes are dropped).
+///
+/// # Safety
+/// `writer` must come from `se_docs_writer_open`, not freed twice.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_writer_close(writer: *mut DocWriter) {
+    if !writer.is_null() {
+        drop(Box::from_raw(writer));
+    }
+}
+
+/// Runs a query tree and returns EVERY match (no cap), in index order
+/// (segment, then document: the sort key's order inside a segment).
+///
+/// `query_json` nodes, by `"type"`: `all`; `term {field, value}`; `terms
+/// {field, values}`; `prefix {field, value}`; `wildcard {field, pattern}` (`*`,
+/// `?`, `\` escapes); `regex {field, pattern}`; `fuzzy {field, value, distance,
+/// transposition, prefix, max_expansions, expansion_rank}` (the last two
+/// optional: one cap over the whole index (0 = none; refused in a delete), `"edits"` or Lucene's
+/// `"relative_similarity"` order, which also drops terms of similarity <= 0); `range {field, min, max}` (inclusive, one may be
+/// absent); `bool {must, should, must_not}`; `const {query, score}`; `boost
+/// {query, boost}`. A text value is one term as the dictionary holds it.
+///
+/// `request_json` (may be empty): `{"fast": [field], "positions": [{"field",
+/// "value"}], "scores": bool}`: the columns, the terms whose positions are
+/// read per match, and whether scores are computed.
+///
+/// `cancel` (may be null, from `se_cancel_token_new`): cancelling it stops the
+/// search, which then returns null with a cancelled error.
+///
+/// # Safety
+/// `index` must be a live documents index; pointers valid for their lengths;
+/// `cancel` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_search(
+    index: *const DocIndex,
+    query_json: *const u8,
+    query_len: usize,
+    request_json: *const u8,
+    request_len: usize,
+    cancel: *const CancelToken,
+) -> *mut Matches {
+    guard(ptr::null_mut(), || {
+        let index = index.as_ref().ok_or("null index")?;
+        let query: DocQuery = in_value(query_json, query_len)?;
+        let request: MatchRequest = in_value_or_default(request_json, request_len)?;
+        Ok(Box::into_raw(Box::new(index.search_cancellable(&query, &request, cancel.as_ref()).map_err(err)?)))
+    })
+}
+
+/// Frees a search's matches.
+///
+/// # Safety
+/// `matches` must come from `se_docs_search`, not freed twice.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_matches_free(matches: *mut Matches) {
+    if !matches.is_null() {
+        drop(Box::from_raw(matches));
+    }
+}
+
+/// How many matches.
+///
+/// # Safety
+/// `matches` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_matches_count(matches: *const Matches) -> u64 {
+    guard(0, || Ok(matches.as_ref().ok_or("null matches")?.addresses.len() as u64))
+}
+
+/// Copies every match's address (for `se_docs_matches_document`). Returns the count.
+///
+/// # Safety
+/// `out` must hold `se_docs_matches_count` u64.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_matches_addresses(matches: *const Matches, out: *mut u64) -> u64 {
+    guard(0, || {
+        let m = matches.as_ref().ok_or("null matches")?;
+        copy(&m.addresses, out)
+    })
+}
+
+/// Copies every match's score. Returns the count: 0 when the search ran
+/// without `"scores": true`.
+///
+/// # Safety
+/// `out` must hold `se_docs_matches_count` f32.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_matches_scores(matches: *const Matches, out: *mut f32) -> u64 {
+    guard(0, || {
+        let m = matches.as_ref().ok_or("null matches")?;
+        copy(&m.scores, out)
+    })
+}
+
+unsafe fn copy<T: Copy>(from: &[T], out: *mut T) -> Result<u64, String> {
+    if from.is_empty() {
+        return Ok(0);
+    }
+    if out.is_null() {
+        return Err("null output buffer".into());
+    }
+    std::slice::from_raw_parts_mut(out, from.len()).copy_from_slice(from);
+    Ok(from.len() as u64)
+}
+
+fn column(m: &Matches, column: u32) -> Result<&ColumnValues, String> {
+    m.columns.get(column as usize).ok_or_else(|| format!("no column {column} (the request named {})", m.columns.len()))
+}
+
+/// The size of requested fast field number `column` (its index in the
+/// request's `fast`): `out_values` = values over all matches, `out_bytes` =
+/// their total bytes (0 for a numeric column). 0 / -1.
+///
+/// # Safety
+/// `matches` must be live; the out pointers valid.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_matches_column_size(
+    matches: *const Matches,
+    column_index: u32,
+    out_values: *mut u64,
+    out_bytes: *mut u64,
+) -> i32 {
+    guard(-1, || {
+        let m = matches.as_ref().ok_or("null matches")?;
+        let (values, bytes) = match column(m, column_index)? {
+            ColumnValues::Numbers(v) => (v.values.len(), 0),
+            ColumnValues::Strings(v) => (v.iter().map(Vec::len).sum(), v.iter().flatten().map(String::len).sum()),
+            ColumnValues::Bytes(v) => (v.iter().map(Vec::len).sum(), v.iter().flatten().map(Vec::len).sum()),
+        };
+        *out_values.as_mut().ok_or("null out_values")? = values as u64;
+        *out_bytes.as_mut().ok_or("null out_bytes")? = bytes as u64;
+        Ok(0)
+    })
+}
+
+/// Copies a numeric column: `counts[i]` = how many values match `i` has (0 =
+/// none), `values` = all the values in match order (u64 as is, i64 as its
+/// two's complement bits, f64 as its IEEE bits). 0 / -1.
+///
+/// # Safety
+/// `counts` must hold `se_docs_matches_count` u32 and `values` the column's
+/// value count (`se_docs_matches_column_size`).
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_matches_numbers(
+    matches: *const Matches,
+    column_index: u32,
+    counts: *mut u32,
+    values: *mut u64,
+) -> i32 {
+    guard(-1, || {
+        let m = matches.as_ref().ok_or("null matches")?;
+        let ColumnValues::Numbers(v) = column(m, column_index)? else {
+            return Err(format!("column {column_index} is not numeric"));
+        };
+        copy(&v.counts, counts)?;
+        copy(&v.values, values)?;
+        Ok(0)
+    })
+}
+
+/// Copies a text or bytes column: `counts[i]` = how many values match `i`
+/// has, `lengths[j]` = value `j`'s byte length, `bytes` = the values one after
+/// another (text as UTF-8). 0 / -1.
+///
+/// # Safety
+/// `counts` must hold `se_docs_matches_count` u32, `lengths` the column's
+/// value count and `bytes` its byte count (`se_docs_matches_column_size`).
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_matches_blobs(
+    matches: *const Matches,
+    column_index: u32,
+    counts: *mut u32,
+    lengths: *mut u32,
+    bytes: *mut u8,
+) -> i32 {
+    guard(-1, || {
+        let m = matches.as_ref().ok_or("null matches")?;
+        let (c, l, b): (Vec<u32>, Vec<u32>, Vec<u8>) = match column(m, column_index)? {
+            ColumnValues::Numbers(_) => return Err(format!("column {column_index} is numeric")),
+            ColumnValues::Strings(v) => (
+                v.iter().map(|x| x.len() as u32).collect(),
+                v.iter().flatten().map(|s| s.len() as u32).collect(),
+                v.iter().flatten().flat_map(|s| s.as_bytes().iter().copied()).collect(),
+            ),
+            ColumnValues::Bytes(v) => (
+                v.iter().map(|x| x.len() as u32).collect(),
+                v.iter().flatten().map(|s| s.len() as u32).collect(),
+                v.iter().flatten().flatten().copied().collect(),
+            ),
+        };
+        copy(&c, counts)?;
+        copy(&l, lengths)?;
+        copy(&b, bytes)?;
+        Ok(0)
+    })
+}
+
+/// How many positions requested term number `term` (its index in the
+/// request's `positions`) has over all matches.
+///
+/// # Safety
+/// `matches` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_matches_positions_size(matches: *const Matches, term: u32) -> u64 {
+    guard(0, || {
+        let m = matches.as_ref().ok_or("null matches")?;
+        let p = m.positions.get(term as usize).ok_or_else(|| format!("no term {term}"))?;
+        Ok(p.values.len() as u64)
+    })
+}
+
+/// Copies a requested term's positions: `counts[i]` = how many times match
+/// `i` holds the term (0 = it does not), `values` = the positions in match
+/// order, ascending per match. On a field without positions a match holding
+/// the term has the one position 0. 0 / -1.
+///
+/// # Safety
+/// `counts` must hold `se_docs_matches_count` u32 and `values`
+/// `se_docs_matches_positions_size` u32.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_matches_positions(matches: *const Matches, term: u32, counts: *mut u32, values: *mut u32) -> i32 {
+    guard(-1, || {
+        let m = matches.as_ref().ok_or("null matches")?;
+        let p = m.positions.get(term as usize).ok_or_else(|| format!("no term {term}"))?;
+        copy(&p.counts, counts)?;
+        copy(&p.values, values)?;
+        Ok(0)
+    })
+}
+
+/// u64 words per match of the requested `presence` bit sets: ceil(terms / 64),
+/// 0 when the request listed no presence terms.
+///
+/// # Safety
+/// `matches` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_matches_presence_words(matches: *const Matches) -> u64 {
+    guard(0, || {
+        let m = matches.as_ref().ok_or("null matches")?;
+        Ok(m.presence_words as u64)
+    })
+}
+
+/// Copies the presence bit sets: `se_docs_matches_presence_words` u64 per
+/// match, in match order; presence term `i` is bit `i % 64` of the match's
+/// word `i / 64`. 0 / -1.
+///
+/// # Safety
+/// `out` must hold `se_docs_matches_count` * `se_docs_matches_presence_words` u64.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_matches_presence(matches: *const Matches, out: *mut u64) -> i32 {
+    guard(-1, || {
+        let m = matches.as_ref().ok_or("null matches")?;
+        copy(&m.presence, out)?;
+        Ok(0)
+    })
+}
+
+/// u64 words per match of the requested `flags` bit sets: ceil(queries / 64),
+/// 0 when the request listed no flag queries.
+///
+/// # Safety
+/// `matches` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_matches_flag_words(matches: *const Matches) -> u64 {
+    guard(0, || {
+        let m = matches.as_ref().ok_or("null matches")?;
+        Ok(m.flag_words as u64)
+    })
+}
+
+/// Copies the flag bit sets: `se_docs_matches_flag_words` u64 per match, in
+/// match order; flag query `i` is bit `i % 64` of the match's word `i / 64`.
+/// 0 / -1.
+///
+/// # Safety
+/// `out` must hold `se_docs_matches_count` * `se_docs_matches_flag_words` u64.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_matches_flags(matches: *const Matches, out: *mut u64) -> i32 {
+    guard(-1, || {
+        let m = matches.as_ref().ok_or("null matches")?;
+        copy(&m.flags, out)?;
+        Ok(0)
+    })
+}
+
+/// The stored fields of the match at `address`, as `{field: [values]}`, read
+/// from the view of the index its search ran on.
+///
+/// # Safety
+/// `index` and `matches` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_matches_document(index: *const DocIndex, matches: *const Matches, address: u64) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        let index = index.as_ref().ok_or("null index")?;
+        let m = matches.as_ref().ok_or("null matches")?;
+        out_value(&index.document(m, address).map_err(err)?)
+    })
+}
+
+/// A text field's terms starting with `prefix`, in dictionary order, as
+/// `[[term, documents], ...]` (documents summed over segments; a deleted
+/// document counts until a merge). `limit` 0 = all.
+///
+/// # Safety
+/// `index` must be live; pointers valid for their lengths.
+#[no_mangle]
+pub unsafe extern "C" fn se_docs_terms(
+    index: *const DocIndex,
+    field: *const u8,
+    field_len: usize,
+    prefix: *const u8,
+    prefix_len: usize,
+    limit: u64,
+) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        let index = index.as_ref().ok_or("null index")?;
+        let terms = index.terms(str_arg(field, field_len)?, str_arg(prefix, prefix_len)?, limit as usize).map_err(err)?;
+        out_value(&terms)
+    })
+}
+}
 pub use documents::*;
+
 // SeforimSemanticSearch (submodule engine/SeforimSemanticSearch) as se_sss_*.
-mod sss;
+mod sss {
+//! C ABI over SeforimSemanticSearch (the submodule `engine/SeforimSemanticSearch`, crate
+//! `seforim-semantic`): every public capability of its host API as `se_sss_*`.
+//! Part of the engine's native library; kept in its own file,
+//! apart from the full-text C ABI. Requests and results are the API's own types in the wire
+//! format (`se_set_wire_format`: JSON or MessagePack), as the rest of the ABI.
+//!
+//! Errors: the usual null / -1 with `se_last_error()`; `se_sss_last_error()` gives the same
+//! error as `{"kind", "message", ...}` (kinds: invalid, not_found, engine, update, io,
+//! network, rate_limited (+ `reset_at_unix`), insufficient_space (+ `needed`, `available`),
+//! busy, onnx_runtime_unavailable, model_missing, cancelled).
+
+use std::cell::RefCell;
+use std::ffi::{c_char, CString};
+use std::path::PathBuf;
+use std::ptr;
+use std::time::{Duration, UNIX_EPOCH};
+
+use seforim_semantic::{
+    CancellationToken, CompactPolicy, Engine, Error, HighlightRequest, NearestRequest,
+    OpenRequest, ReleaseSource, SearchRequest, SimilarRequest, Update, UpdateRequest,
+};
+
+use super::{guard, in_value, in_value_or_default, out_value, str_arg};
+
+thread_local! {
+    static SSS_ERROR: RefCell<Option<CString>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` like engine-ffi's `guard`, keeping the API error's kind for `se_sss_last_error`.
+fn sss_guard<T>(fallback: T, f: impl FnOnce() -> Result<T, Failure>) -> T {
+    SSS_ERROR.with(|e| *e.borrow_mut() = None);
+    let mut detail = None;
+    let out = guard(fallback, || {
+        f().map_err(|failure| {
+            let message = failure.message();
+            detail = Some(failure.json());
+            message
+        })
+    });
+    if let Some(json) = detail {
+        SSS_ERROR.with(|e| *e.borrow_mut() = CString::new(json).ok());
+    }
+    out
+}
+
+/// A failure of a call: the API's error, or a bad argument at the boundary.
+enum Failure {
+    Api(Error),
+    Arg(String),
+}
+
+impl From<Error> for Failure {
+    fn from(e: Error) -> Self {
+        Failure::Api(e)
+    }
+}
+
+impl From<String> for Failure {
+    fn from(e: String) -> Self {
+        Failure::Arg(e)
+    }
+}
+
+impl From<&str> for Failure {
+    fn from(e: &str) -> Self {
+        Failure::Arg(e.to_owned())
+    }
+}
+
+impl Failure {
+    fn message(&self) -> String {
+        match self {
+            Failure::Api(e) => e.to_string(),
+            Failure::Arg(m) => m.clone(),
+        }
+    }
+
+    fn json(&self) -> String {
+        let message = self.message();
+        let mut v = serde_json::json!({ "kind": "invalid", "message": message });
+        if let Failure::Api(e) = self {
+            v["kind"] = match e {
+                Error::Invalid(_) => "invalid",
+                Error::NotFound(_) => "not_found",
+                Error::Engine(_) => "engine",
+                Error::Update(_) => "update",
+                Error::Io(_) => "io",
+                Error::Network(_) => "network",
+                Error::RateLimited { .. } => "rate_limited",
+                Error::InsufficientSpace { .. } => "insufficient_space",
+                Error::Busy(_) => "busy",
+                Error::OnnxRuntimeUnavailable(_) => "onnx_runtime_unavailable",
+                Error::ModelMissing(_) => "model_missing",
+                Error::Cancelled => "cancelled",
+            }
+            .into();
+            match e {
+                Error::RateLimited { reset_at, .. } => {
+                    v["reset_at_unix"] = reset_at
+                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs())
+                        .into();
+                }
+                Error::InsufficientSpace { needed, available } => {
+                    v["needed"] = (*needed).into();
+                    v["available"] = (*available).into();
+                }
+                _ => {}
+            }
+        }
+        v.to_string()
+    }
+}
+
+fn out<T: serde::Serialize + ?Sized>(v: &T) -> Result<*mut c_char, Failure> {
+    out_value(v).map_err(Failure::Arg)
+}
+
+unsafe fn path_arg(p: *const u8, len: usize) -> Result<PathBuf, Failure> {
+    Ok(PathBuf::from(str_arg(p, len)?))
+}
+
+/// `cancel` may be null (the call cannot be cancelled).
+unsafe fn token(cancel: *const CancellationToken) -> CancellationToken {
+    cancel.as_ref().cloned().unwrap_or_default()
+}
+
+unsafe fn engine<'a>(e: *const Engine) -> Result<&'a Engine, Failure> {
+    e.as_ref().ok_or_else(|| "null engine".into())
+}
+
+/// The last `se_sss_*` error as JSON (`{"kind", "message", ...}`), or null when the last
+/// `se_sss_*` call on this thread did not fail. Owned by the thread: do not free.
+#[no_mangle]
+pub extern "C" fn se_sss_last_error() -> *const c_char {
+    SSS_ERROR.with(|e| e.borrow().as_ref().map_or(ptr::null(), |s| s.as_ptr()))
+}
+
+// ── Cancellation ────────────────────────────────────────────────────────
+
+/// A cancellation token for the calls that take one. Free with `se_sss_cancel_free`.
+#[no_mangle]
+pub extern "C" fn se_sss_cancel_new() -> *mut CancellationToken {
+    Box::into_raw(Box::new(CancellationToken::new()))
+}
+
+/// Cancels from any thread; a running call stops with kind `cancelled`.
+///
+/// # Safety
+/// `cancel` from `se_sss_cancel_new`, live.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_cancel(cancel: *const CancellationToken) {
+    if let Some(c) = cancel.as_ref() {
+        c.cancel();
+    }
+}
+
+/// # Safety
+/// `cancel` from `se_sss_cancel_new`, not freed twice.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_cancel_free(cancel: *mut CancellationToken) {
+    if !cancel.is_null() {
+        drop(Box::from_raw(cancel));
+    }
+}
+
+// ── Opening ─────────────────────────────────────────────────────────────
+
+/// Opens an installed set: `{"vectors_dir", "onnx_runtime"?, "scan_threads"?}`. Null on error.
+///
+/// # Safety
+/// `request` valid for `request_len`.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_open(request: *const u8, request_len: usize) -> *mut Engine {
+    sss_guard(ptr::null_mut(), || {
+        let r: OpenRequest = in_value(request, request_len)?;
+        let engine = Engine::open(r)?;
+        Ok(Box::into_raw(Box::new(engine)))
+    })
+}
+
+/// # Safety
+/// `engine` from `se_sss_open`, no call running on it, not freed twice.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_close(engine: *mut Engine) {
+    if !engine.is_null() {
+        drop(Box::from_raw(engine));
+    }
+}
+
+/// What `vectors_dir` holds without opening it (`VectorsInfo`), or `null` (the JSON value)
+/// when nothing is installed. Null pointer on error.
+///
+/// # Safety
+/// `dir` valid for `dir_len`.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_vectors_info(dir: *const u8, dir_len: usize) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || out(&Engine::vectors_info(&path_arg(dir, dir_len)?)?))
+}
+
+/// Coverage of the installed set at `dir` against its key file (`Coverage`).
+///
+/// # Safety
+/// `dir` valid for `dir_len`; `cancel` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_coverage(dir: *const u8, dir_len: usize, cancel: *const CancellationToken) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || out(&Engine::coverage(&path_arg(dir, dir_len)?, &token(cancel))?))
+}
+
+/// The books the set at `dir` covers (`CoveredBooks`).
+///
+/// # Safety
+/// `dir` valid for `dir_len`; `cancel` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_covered_books(dir: *const u8, dir_len: usize, cancel: *const CancellationToken) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || out(&Engine::covered_books(&path_arg(dir, dir_len)?, &token(cancel))?))
+}
+
+/// A cheap stamp of what `se_sss_covered_books` would return (a string or `null`).
+///
+/// # Safety
+/// `dir` valid for `dir_len`.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_covered_books_stamp(dir: *const u8, dir_len: usize) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || out(&Engine::covered_books_stamp(&path_arg(dir, dir_len)?)?))
+}
+
+/// The span of window `window` of `text` in UTF-16 units (`{"start", "end"}`), or `null`.
+///
+/// # Safety
+/// `text` valid for `text_len`.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_window_span(text: *const u8, text_len: usize, window: u8) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || {
+        let span = seforim_semantic::window_span(str_arg(text, text_len)?, window);
+        out(&span.map(|r| serde_json::json!({ "start": r.start, "end": r.end })))
+    })
+}
+
+// ── An open engine ──────────────────────────────────────────────────────
+
+/// The library version the open set is for; -1 on error.
+///
+/// # Safety
+/// `engine` live.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_library_version(engine_: *const Engine) -> i64 {
+    sss_guard(-1, || Ok(engine(engine_)?.library_version()? as i64))
+}
+
+/// `Info` of the open set.
+///
+/// # Safety
+/// `engine` live.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_info(engine_: *const Engine) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || out(&engine(engine_)?.info()?))
+}
+
+/// `ModelInfo` of the query model.
+///
+/// # Safety
+/// `engine` live.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_model_info(engine_: *const Engine) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || out(&engine(engine_)?.model_info()))
+}
+
+/// Takes up a newer installed generation (`ReloadResult`).
+///
+/// # Safety
+/// `engine` live.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_reload(engine_: *const Engine) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || out(&engine(engine_)?.reload()?))
+}
+
+/// Search by text: `SearchRequest` `{"query", "k", "offset", "books"?}` → `SearchResult`.
+///
+/// # Safety
+/// `engine` live, `request` valid for `request_len`, `cancel` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_search(engine_: *const Engine, request: *const u8, request_len: usize, cancel: *const CancellationToken) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || {
+        let r: SearchRequest = in_value(request, request_len)?;
+        out(&engine(engine_)?.search(&r, &token(cancel))?)
+    })
+}
+
+/// Lines like a line: `SimilarRequest` `{"book_id", "line_index", "k", "books"?}` → `SearchResult`.
+///
+/// # Safety
+/// As `se_sss_search`.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_similar(engine_: *const Engine, request: *const u8, request_len: usize, cancel: *const CancellationToken) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || {
+        let r: SimilarRequest = in_value(request, request_len)?;
+        out(&engine(engine_)?.similar(&r, &token(cancel))?)
+    })
+}
+
+/// Nearest lines to points (texts or vectors): `NearestRequest` → `NearestResponse`.
+///
+/// # Safety
+/// As `se_sss_search`.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_nearest(engine_: *const Engine, request: *const u8, request_len: usize, cancel: *const CancellationToken) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || {
+        let r: NearestRequest = in_value(request, request_len)?;
+        out(&engine(engine_)?.nearest(&r, &token(cancel))?)
+    })
+}
+
+#[derive(serde::Deserialize)]
+struct Texts {
+    texts: Vec<String>,
+    #[serde(default)]
+    as_passage: bool,
+}
+
+/// Embeds texts: `{"texts": [...], "as_passage": false}` → `[[f32...]...]`.
+///
+/// # Safety
+/// As `se_sss_search`.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_embed(engine_: *const Engine, request: *const u8, request_len: usize, cancel: *const CancellationToken) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || {
+        let r: Texts = in_value(request, request_len)?;
+        let texts: Vec<&str> = r.texts.iter().map(String::as_str).collect();
+        out(&engine(engine_)?.embed(&texts, r.as_passage, &token(cancel))?)
+    })
+}
+
+/// Each text's length as a query in model tokens: `{"texts": [...]}` → `QueryTokens`.
+///
+/// # Safety
+/// `engine` live, `request` valid for `request_len`.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_query_tokens(engine_: *const Engine, request: *const u8, request_len: usize) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || {
+        let r: Texts = in_value(request, request_len)?;
+        let texts: Vec<&str> = r.texts.iter().map(String::as_str).collect();
+        out(&engine(engine_)?.query_tokens(&texts)?)
+    })
+}
+
+/// Highlights: `{"query", "texts": [...]}` → `[{"start", "end", "score"} | null, ...]`.
+///
+/// # Safety
+/// As `se_sss_search`.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_highlights(engine_: *const Engine, request: *const u8, request_len: usize, cancel: *const CancellationToken) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || {
+        let r: HighlightRequest = in_value(request, request_len)?;
+        out(&engine(engine_)?.highlights(&r, &token(cancel))?)
+    })
+}
+
+/// The highlights ready now (cached), and which are pending: `QuickHighlights`.
+///
+/// # Safety
+/// `engine` live, `request` valid for `request_len`.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_highlights_now(engine_: *const Engine, request: *const u8, request_len: usize) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || {
+        let r: HighlightRequest = in_value(request, request_len)?;
+        out(&engine(engine_)?.highlights_now(&r)?)
+    })
+}
+
+/// Compacts the set when the policy says so: `CompactPolicy` (all optional) → `CompactResult`.
+///
+/// # Safety
+/// `engine` live, `policy` valid for `policy_len` (empty = defaults), `cancel` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_compact(engine_: *const Engine, policy: *const u8, policy_len: usize, cancel: *const CancellationToken) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || {
+        let p: CompactPolicy = in_value_or_default(policy, policy_len)?;
+        out(&engine(engine_)?.compact(&p, &token(cancel))?)
+    })
+}
+
+/// Checks every byte of the set: `VerifyResult`.
+///
+/// # Safety
+/// `engine` live, `cancel` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_verify(engine_: *const Engine, cancel: *const CancellationToken) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || out(&engine(engine_)?.verify(&token(cancel))?))
+}
+
+/// Removes the generation before the open one: `RetireResult`.
+///
+/// # Safety
+/// `engine` live, `cancel` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_retire_previous(engine_: *const Engine, cancel: *const CancellationToken) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || out(&engine(engine_)?.retire_previous(&token(cancel))?))
+}
+
+// ── Updates ─────────────────────────────────────────────────────────────
+
+#[derive(serde::Deserialize)]
+struct UpdateIn {
+    vectors_dir: PathBuf,
+    library_version: u32,
+    #[serde(default)]
+    library_tag: Option<String>,
+    catalog_url: String,
+    api_base: String,
+    #[serde(default)]
+    web_base: Option<String>,
+    #[serde(default)]
+    cached_releases: Option<String>,
+    /// Waits before each retry of a cut download, in milliseconds; absent = the defaults.
+    #[serde(default)]
+    network_retry_delays_ms: Option<Vec<u64>>,
+    /// Retry while another install holds the set, after this many ms; absent = the
+    /// default; negative = fail with kind `busy` instead.
+    #[serde(default)]
+    busy_retry_delay_ms: Option<i64>,
+}
+
+/// Starts an update check on its own thread (`Engine::check_for_updates`):
+/// `{"vectors_dir", "library_version", "library_tag"?, "catalog_url", "api_base",
+/// "web_base"?, "cached_releases"?, "network_retry_delays_ms"?, "busy_retry_delay_ms"?}`.
+/// Poll `se_sss_update_progress`, `se_sss_update_cancel`, then `se_sss_update_wait`; free
+/// with `se_sss_update_free` (cancels and waits). Null on error.
+///
+/// # Safety
+/// `request` valid for `request_len`.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_update_start(request: *const u8, request_len: usize) -> *mut Update {
+    sss_guard(ptr::null_mut(), || {
+        let r: UpdateIn = in_value(request, request_len)?;
+        let mut u = UpdateRequest::new(
+            r.vectors_dir,
+            r.library_version,
+            r.catalog_url,
+            ReleaseSource { api_base: r.api_base, web_base: r.web_base, cached_releases: r.cached_releases },
+        );
+        u.library_tag = r.library_tag;
+        if let Some(d) = r.network_retry_delays_ms {
+            u.network_retry_delays = d.into_iter().map(Duration::from_millis).collect();
+        }
+        match r.busy_retry_delay_ms {
+            Some(ms) if ms < 0 => u.busy_retry_delay = None,
+            Some(ms) => u.busy_retry_delay = Some(Duration::from_millis(ms as u64)),
+            None => {}
+        }
+        Ok(Box::into_raw(Box::new(Engine::check_for_updates(u))))
+    })
+}
+
+/// The check's `Progress` now.
+///
+/// # Safety
+/// `update` live.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_update_progress(update: *const Update) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || out(&update.as_ref().ok_or("null update")?.progress()))
+}
+
+/// Asks the check to stop.
+///
+/// # Safety
+/// `update` live.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_update_cancel(update: *const Update) {
+    if let Some(u) = update.as_ref() {
+        u.cancel();
+    }
+}
+
+/// Blocks until the check ends: its `UpdateOutcome` (once), or null with the error.
+///
+/// # Safety
+/// `update` live.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_update_wait(update: *const Update) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || out(&update.as_ref().ok_or("null update")?.wait()?))
+}
+
+/// Cancels the check if it runs, waits, frees.
+///
+/// # Safety
+/// `update` from `se_sss_update_start`, not freed twice.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_update_free(update: *mut Update) {
+    if !update.is_null() {
+        drop(Box::from_raw(update));
+    }
+}
+}
 pub use sss::*;
+
 // The user-regex plan and matchers (se_regex_plan, se_term_regex_*, se_line_regex_*).
-mod regex_text;
+mod regex_text {
+//! C ABI of the engine's user-regex analysis and matchers, for a host that shows a
+//! `/.../` query's matches in a line's text: the query's plan (its kind and folded
+//! patterns, `seforim_engine::search_regex::plan`), a whole-term matcher of one word
+//! pattern (`search_regex::WholeTermRegex`) and the line matcher of a pattern that spans
+//! spaces (`search_regex::parse_line` + `search_regex_line::LineView`).
+
+use std::ffi::c_char;
+use std::ptr;
+
+use seforim_engine::search_regex_line::{LinePlan, LineView};
+use seforim_engine::search_regex::{self, UserRegexKind, WholeTermRegex};
+
+use super::{guard, out_value, str_arg};
+
+/// The plan of a user regex query (`/.../`, as the engine reads it in search): JSON
+/// `{kind, pattern, words, reason}`. `kind`: `invalid` (`reason` says why), `word` (one
+/// word, `words` = its pattern), `words` (several words, each a word pattern) or `line`
+/// (spans spaces: match it on a line's text with `se_line_regex_open`). `pattern` is
+/// the whole folded pattern (Rust regex syntax; an edge `^` / `$` printed `\A` / `\z`).
+/// Returns a JSON string (free with `se_string_free`), null on error.
+///
+/// # Safety
+/// `query` must be valid for `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn se_regex_plan(query: *const u8, len: usize) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        let plan = search_regex::plan(str_arg(query, len)?);
+        let kind = match plan.kind {
+            UserRegexKind::Invalid => "invalid",
+            UserRegexKind::SingleWord => "word",
+            UserRegexKind::WordSequence => "words",
+            UserRegexKind::CrossSpace => "line",
+        };
+        #[derive(serde::Serialize)]
+        struct Plan {
+            kind: &'static str,
+            pattern: String,
+            words: Vec<String>,
+            reason: Option<String>,
+        }
+        out_value(&Plan { kind, pattern: plan.pattern, words: plan.words, reason: plan.reason })
+    })
+}
+
+/// The line matcher of a user regex query of kind `line` (see `se_regex_plan`). Null
+/// (with `se_last_error`) for any other kind or a pattern that cannot compile. Free
+/// with `se_line_regex_free`.
+///
+/// # Safety
+/// `query` must be valid for `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn se_line_regex_open(query: *const u8, len: usize) -> *mut LinePlan {
+    guard(ptr::null_mut(), || {
+        let plan = search_regex::parse_line(str_arg(query, len)?).map_err(|e| e.to_string())?;
+        Ok(Box::into_raw(Box::new(plan)))
+    })
+}
+
+/// The matches of a line matcher in `text` (a line's text, markup included): JSON
+/// `[[start, end], ...]`, UTF-16 offsets into `text`. Returns a JSON string (free with
+/// `se_string_free`), null on error.
+///
+/// # Safety
+/// `matcher` must come from `se_line_regex_open`; `text` valid for `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn se_line_regex_find(matcher: *const LinePlan, text: *const u8, len: usize) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        let plan = matcher.as_ref().ok_or("null matcher")?;
+        let view = LineView::of(str_arg(text, len)?, true);
+        let found: Vec<(u32, u32)> = plan.find(&view.text).iter().map(|r| view.source_range(r)).collect();
+        out_value(&found)
+    })
+}
+
+/// Frees a line matcher (null is ignored).
+///
+/// # Safety
+/// `matcher` must come from `se_line_regex_open` and not be used afterwards.
+#[no_mangle]
+pub unsafe extern "C" fn se_line_regex_free(matcher: *mut LinePlan) {
+    if !matcher.is_null() {
+        drop(Box::from_raw(matcher));
+    }
+}
+
+/// A whole-term matcher of one word pattern of a plan (`se_regex_plan` `words`):
+/// a term matches only as a whole, case-insensitively, in linear time. Null (with
+/// `se_last_error`) when the pattern does not compile. Free with `se_term_regex_free`.
+///
+/// # Safety
+/// `pattern` must be valid for `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn se_term_regex_open(pattern: *const u8, len: usize) -> *mut WholeTermRegex {
+    guard(ptr::null_mut(), || {
+        let regex = WholeTermRegex::new(str_arg(pattern, len)?)?;
+        Ok(Box::into_raw(Box::new(regex)))
+    })
+}
+
+/// 1 when the whole `term` matches, 0 when not, -1 on error.
+///
+/// # Safety
+/// `matcher` must come from `se_term_regex_open`; `term` valid for `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn se_term_regex_is_match(matcher: *const WholeTermRegex, term: *const u8, len: usize) -> i32 {
+    guard(-1, || {
+        let regex = matcher.as_ref().ok_or("null matcher")?;
+        Ok(i32::from(regex.is_match(str_arg(term, len)?)))
+    })
+}
+
+/// Frees a whole-term matcher (null is ignored).
+///
+/// # Safety
+/// `matcher` must come from `se_term_regex_open` and not be used afterwards.
+#[no_mangle]
+pub unsafe extern "C" fn se_term_regex_free(matcher: *mut WholeTermRegex) {
+    if !matcher.is_null() {
+        drop(Box::from_raw(matcher));
+    }
+}
+}
 pub use regex_text::*;
 
 use std::cell::RefCell;
@@ -52,6 +1193,7 @@ use std::ffi::{c_char, CString};
 use std::path::PathBuf;
 use std::ptr;
 
+use crate::index_user_documents as user_docs;
 use user_docs::{UserDocsIndex, UserDocsWriter};
 
 use seforim_engine::{
@@ -362,10 +1504,12 @@ fn has_query_key<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Erro
     Ok(true)
 }
 
+/// Whether a request has `"terms"` (the [`SearchOptions`] form); public for its wire test.
+#[doc(hidden)]
 #[derive(serde::Deserialize)]
-struct QueryProbe {
+pub struct QueryProbe {
     #[serde(default, deserialize_with = "has_query_key")]
-    terms: bool,
+    pub terms: bool,
 }
 
 /// A search request read in the wire format (`se_search*`): the
@@ -2961,27 +4105,4 @@ pub unsafe extern "C" fn se_index_line_texts(index: *const LineIndex, ids: *cons
         let ids = if count == 0 { &[][..] } else { std::slice::from_raw_parts(ids, count) };
         Ok(out_value(&index.line_texts(ids).map_err(err)?)?)
     })
-}
-
-/// A `terms` request (untagged alternatives + flattened word flags) read in
-/// MessagePack exactly as `in_value` reads it on the MessagePack wire (the
-/// wire switch itself is process-wide, so it is not flipped here).
-#[cfg(test)]
-mod terms_wire_tests {
-    use super::*;
-
-    #[test]
-    fn terms_request_round_trips_through_messagepack() {
-        let json = r#"{"terms":[{"text":"ab","wildcard":"ab*","gap_to_next":1},{"text":"cd","alternatives":["ef",{"text":"gh","fuzzy_distance":1}]},{"text":"x","exclude":true,"ftslib_grammar":{"prefixes":true,"suffixes":false}}]}"#;
-        let options: SearchOptions = serde_json::from_str(json).unwrap();
-        let bytes = rmp_serde::to_vec_named(&options).unwrap();
-        let probe: QueryProbe = rmp_serde::from_slice(&bytes).unwrap();
-        assert!(probe.terms);
-        let back: SearchOptions = rmp_serde::from_slice(&bytes).unwrap();
-        assert_eq!(format!("{:?}", back.terms), format!("{:?}", options.terms));
-        assert_eq!(format!("{:?}", back.to_request(false).unwrap()), format!("{:?}", options.to_request(false).unwrap()));
-        // the JSON wire picks the options form too
-        let probe: QueryProbe = serde_json::from_str(json).unwrap();
-        assert!(probe.terms);
-    }
 }

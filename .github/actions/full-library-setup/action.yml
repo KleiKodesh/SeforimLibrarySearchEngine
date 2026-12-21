@@ -5,7 +5,7 @@ inputs:
 runs:
   using: composite
   steps:
-    # engine-ffi links FAISS (semantic search): submodules + the prebuilt, OTZARIA_FAISS_DIR
+    # the engine links FAISS (semantic search): submodules + the prebuilt, OTZARIA_FAISS_DIR
     - uses: ./.github/actions/checkout-engine-sources-and-faiss
     - uses: actions/setup-python@v5
       with: { python-version: "3.14" }

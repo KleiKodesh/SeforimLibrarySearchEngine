@@ -10,7 +10,7 @@ namespace SeforimSearch.Engine
 {
     /// <summary>
     /// The C ABI check: the native library's <c>se_abi_version()</c> must equal
-    /// <see cref="Expected"/> (engine-ffi <c>SE_ABI_VERSION</c>; dev/release/check_sync.py
+    /// <see cref="Expected"/> (<c>SE_ABI_VERSION</c> in engine/src/ffi.rs; dev/release/check_sync.py
     /// keeps them in sync). Every public entry point runs <see cref="EnsureLoaded"/> once.
     /// </summary>
     public static class NativeAbi
@@ -100,7 +100,7 @@ namespace SeforimSearch.Engine.Native
     }
 
     /// <summary>
-    /// The C ABI of seforim_search_native (engine/bindings/ffi/engine-ffi/src/lib.rs). Strings
+    /// The C ABI of seforim_search_native (engine/src/ffi.rs). Strings
     /// cross as UTF-8 pointer + length; status calls return 0 / -1 with the
     /// message in se_last_error.
     /// </summary>
@@ -398,7 +398,7 @@ namespace SeforimSearch.Engine.Native
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern void se_search_close(IntPtr search);
 
-        // ── Documents index (engine/bindings/ffi/engine-ffi/src/documents.rs) ──
+        // ── Documents index (engine/src/ffi.rs) ──
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern DocsIndexHandle se_docs_create(byte* dir, UIntPtr dirLen, byte* spec, UIntPtr specLen);
 
@@ -686,7 +686,7 @@ namespace SeforimSearch.Engine.Native
 
 namespace SeforimSearch.Engine.Semantic
 {
-    /// <summary>SeforimSemanticSearch's C ABI (se_sss_*, engine-ffi src/sss.rs) in seforim_search_native.
+    /// <summary>SeforimSemanticSearch's C ABI (se_sss_*, engine/src/ffi.rs) in seforim_search_native.
     /// Strings cross as UTF-8 pointer + length; results in the wire format (free as the rest).</summary>
     internal static unsafe class SssNative
     {

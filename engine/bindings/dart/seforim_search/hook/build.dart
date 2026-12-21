@@ -16,9 +16,9 @@ void main(List<String> args) async {
     final code = input.config.code;
     final target = targetName(code);
     final workspace = Directory.fromUri(input.packageRoot.resolve('../../../../'));
-    // engine-ffi and the submodules it builds from (git submodule update --init engine/tantivy engine/SeforimSemanticSearch)
+    // the engine crate and the submodules it builds from (git submodule update --init engine/tantivy engine/SeforimSemanticSearch)
     final hasSources = [
-      'engine/bindings/ffi/engine-ffi/Cargo.toml',
+      'engine/src/Cargo.toml',
       'engine/tantivy/Cargo.toml',
       'engine/SeforimSemanticSearch/crates/api/Cargo.toml',
     ].every((f) => File.fromUri(workspace.uri.resolve(f)).existsSync());
@@ -146,7 +146,7 @@ Future<File> _cargoBuild(BuildInput input, BuildOutputBuilder output, String car
   if (triple == null) throw UnsupportedError('seforim_search: no Rust target for $target');
   final host = _hostTarget();
   final crossArgs = triple == host ? <String>[] : ['--target', triple];
-  final result = await Process.run(cargo, ['build', '--release', '--locked', '-p', 'engine-ffi', ...crossArgs],
+  final result = await Process.run(cargo, ['build', '--release', '--locked', '-p', 'seforim-engine', ...crossArgs],
       workingDirectory: workspace.path, environment: await _faissEnvironment(workspace, triple));
   if (result.exitCode != 0) {
     throw StateError('seforim_search: cargo build failed (exit ${result.exitCode}):\n${result.stderr}');
@@ -162,9 +162,9 @@ Future<File> _cargoBuild(BuildInput input, BuildOutputBuilder output, String car
   output.dependencies.addAll([
     workspace.uri.resolve('Cargo.lock'),
     workspace.uri.resolve('Cargo.toml'),
-    for (final crate in ['engine/bindings/ffi/engine-ffi', 'engine/src', 'engine/user-docs', 'engine/tantivy']) workspace.uri.resolve('$crate/Cargo.toml'),
-    for (final crate in ['engine/bindings/ffi/engine-ffi', 'engine/src', 'engine/user-docs', 'engine/tantivy']) workspace.uri.resolve(crate == 'engine/src' ? '$crate/' : '$crate/src/'),
-    // SeforimSemanticSearch (submodule), compiled into engine-ffi
+    for (final crate in ['engine/src', 'engine/tantivy']) workspace.uri.resolve('$crate/Cargo.toml'),
+    for (final crate in ['engine/src', 'engine/tantivy']) workspace.uri.resolve(crate == 'engine/src' ? '$crate/' : '$crate/src/'),
+    // SeforimSemanticSearch (submodule), compiled into the engine
     for (final crate in _sssCrates) workspace.uri.resolve('engine/SeforimSemanticSearch/crates/$crate/Cargo.toml'),
     for (final crate in _sssCrates) workspace.uri.resolve('engine/SeforimSemanticSearch/crates/$crate/src/'),
   ]);
@@ -173,7 +173,7 @@ Future<File> _cargoBuild(BuildInput input, BuildOutputBuilder output, String car
 
 const _sssCrates = ['api', 'engine', 'line-keys', 'seforim-text'];
 
-/// engine-ffi's semantic search links SeforimSemanticSearch's prebuilt static FAISS, found
+/// the engine's semantic search links SeforimSemanticSearch's prebuilt static FAISS, found
 /// through OTZARIA_FAISS_DIR (or `OTZARIA_FAISS_DIR_<triple>`). Hooks see only part of the
 /// environment, so when neither is visible this fetches it for [triple] into the workspace's
 /// `.faiss/faiss-<triple>` with dev/faiss/fetch_prebuilt.sh (bash, git, curl, tar; on Windows

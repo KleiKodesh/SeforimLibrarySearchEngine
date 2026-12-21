@@ -429,25 +429,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
-name = "engine-ffi"
-version = "0.3.0"
-dependencies = [
- "ftslib-syntax",
- "rmp-serde",
- "seforim-engine",
- "seforim-semantic",
- "serde",
- "serde_json",
- "user-docs",
-]
-
-[[package]]
 name = "engine-tests"
 version = "0.1.0"
 dependencies = [
  "fs4",
  "ftslib-syntax",
+ "rmp-serde",
  "seforim-engine",
+ "serde",
  "serde_json",
  "tantivy",
  "tempfile",
@@ -1437,7 +1426,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "seforim-engine"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "fs4",
  "levenshtein_automata",
@@ -1447,7 +1436,9 @@ dependencies = [
  "regex",
  "regex-automata",
  "regex-syntax",
+ "rmp-serde",
  "rustc-hash",
+ "seforim-semantic",
  "serde",
  "serde_json",
  "tantivy",
@@ -2049,18 +2040,6 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
-]
-
-[[package]]
-name = "user-docs"
-version = "0.1.0"
-dependencies = [
- "ftslib-syntax",
- "seforim-engine",
- "serde",
- "serde_json",
- "tantivy",
- "tempfile",
 ]
 
 [[package]]

@@ -1,4 +1,4 @@
-// Thin Dart API over SeforimSemanticSearch's C ABI (se_sss_*, engine-ffi src/sss.rs), in the
+// Thin Dart API over SeforimSemanticSearch's C ABI (se_sss_*, engine/src/ffi.rs), in the
 // same native library as the full-text engine. Kept in its own folder; import it with
 // `package:seforim_search/seforim_semantic_search.dart`. Results are the API's own JSON.
 

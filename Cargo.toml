@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["engine/src", "engine/bindings/ffi/engine-ffi", "engine/user-docs", "dev/ftslib-syntax", "dev/engine-tests", "dev/micro-benchmarks", "dev/sss-fixture"]
+members = ["engine/src", "dev/ftslib-syntax", "dev/engine-tests", "dev/micro-benchmarks", "dev/sss-fixture"]
 # engine/tantivy/ is a separate workspace (our fork); members depend on it by path.
 exclude = ["engine/tantivy", "engine/SeforimSemanticSearch"]
 
@@ -11,7 +11,7 @@ debug = 0
 
 # Native library size (measured 2026-11, win-x64): fat LTO + one codegen unit
 # 8.92 MB -> 8.35 MB, same or faster in snippet_locate / find_all_matches. opt-level
-# "s" (7.22 MB) was rejected: find_all ~23% slower. panic stays "unwind": engine-ffi
+# "s" (7.22 MB) was rejected: find_all ~23% slower. panic stays "unwind": the C ABI (engine/src/ffi.rs)
 # catches panics at the C boundary. strip only matters off Windows (PDB is separate).
 [profile.release]
 lto = "fat"

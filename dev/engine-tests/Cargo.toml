@@ -12,12 +12,14 @@ autoexamples = false
 autobenches = false
 
 [dependencies]
-seforim-engine = { path = "../../engine/src" }
+seforim_engine = { package = "seforim-engine", path = "../../engine/src" }
 ftslib-syntax = { path = "../ftslib-syntax" }
 serde_json = "1"
 tantivy = { path = "../../engine/tantivy" }
 fs4 = "0.13.1"
 tempfile = "3"
+rmp-serde = "1"
+serde = "1"
 
 [[test]]
 name = "all_matches"
@@ -34,6 +36,23 @@ path = "otzaria_cases.rs"
 [[test]]
 name = "terms_flags"
 path = "terms_flags.rs"
+
+# The C ABI (ffi.rs) round trip in both wire formats (JSON default, MessagePack opt-in).
+[[test]]
+name = "json_wire"
+path = "ffi/json_wire.rs"
+
+[[test]]
+name = "msgpack_wire"
+path = "ffi/msgpack_wire.rs"
+
+[[test]]
+name = "docs_json"
+path = "ffi/docs_json.rs"
+
+[[test]]
+name = "docs_msgpack"
+path = "ffi/docs_msgpack.rs"
 
 [[test]]
 name = "units"

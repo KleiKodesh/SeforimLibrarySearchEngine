@@ -1,7 +1,7 @@
-//! The tests of `seforim_engine::search::wildcard`, over the public API.
+//! The tests of `seforim_engine::search::_wildcard`, over the public API.
 
 use seforim_engine::Automaton;
-use seforim_engine::search::wildcard::*;
+use seforim_engine::search::_wildcard::*;
 
 fn matches(pattern: &str, term: &str) -> bool {
     let a = WildcardAutomaton::new(WildcardPattern::parse(pattern).unwrap());

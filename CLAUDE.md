@@ -441,7 +441,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   measured slower (run 46339044079: 281 vs 200 ms common phrase total): reading positions of every
   line holding a slot term costs more than the bitmap AND + positions of the candidate pairs only. In tests `cross_line::find` runs both and asserts equal pairs.
 - Cross-line joins CONTENT words (Otzaria `content_range`): line-edge enumerators are
-  skipped via the `line_first` / `line_last` fields (`engine/src/search/cross_line.rs`).
+  skipped via the `line_first` / `line_last` fields (`engine/src/search/_cross_line.rs`).
 - `%` is FtsLib's GrammarExpander (its own 34/32 tables), NOT the Otzaria walk options.
 - FtsLibDump off Windows uses `KitveiHakodesh.Core.Portable` (KitveiHakodesh repo: plain
   net10.0 project linking Core's own FTS / seforim.db / catalog sources; registry and kernel32

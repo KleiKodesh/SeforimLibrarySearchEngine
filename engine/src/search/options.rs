@@ -1231,7 +1231,7 @@ fn spec_terms(spec: &WordSpec, keep_marks: bool) -> Vec<Term> {
 /// user regex rules: folded, case-insensitive). Errors when it is invalid
 /// or not one word.
 fn word_regex(pattern: &str) -> Result<String> {
-    match crate::search::regex::parse(&format!("/{pattern}/")) {
+    match crate::search::_regex::parse(&format!("/{pattern}/")) {
         Ok(re) if re.words.len() == 1 => Ok(re.words.into_iter().next().unwrap_or_default()),
         Ok(_) | Err(crate::UserRegexError::LineKind) => Err(Error::Unsupported(format!(
             "a word's regex matches one word (several words: several words; a line pattern: `line_regex`): {pattern:?}"

@@ -32,7 +32,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use crate::tokenizer::html_tokenizer::TextTokens;
-use crate::search::wildcard::{WildcardAutomaton, WildcardPattern};
+use crate::search::_wildcard::{WildcardAutomaton, WildcardPattern};
 use serde::{Deserialize, Serialize};
 use tantivy::columnar::Column;
 use tantivy::postings::{SegmentPostings, TermInfo};

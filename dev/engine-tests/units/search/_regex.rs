@@ -1,8 +1,8 @@
-//! The tests of `seforim_engine::search::regex`, over the public API.
+//! The tests of `seforim_engine::search::_regex`, over the public API.
 
 mod line;
 
-use seforim_engine::search::regex::*;
+use seforim_engine::search::_regex::*;
 use seforim_engine::Automaton;
 
 fn accepts(pattern: &str, term: &str) -> bool {

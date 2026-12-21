@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::search::cross_line::edges`, over the public API.
+//! The tests of `seforim_engine::search::_cross_line::edges`, over the public API.
 
-use seforim_engine::search::cross_line::edges::*;
+use seforim_engine::search::_cross_line::edges::*;
 
 const A: &str = "\u{05D0}";
 const B: &str = "\u{05D1}";

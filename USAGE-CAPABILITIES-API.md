@@ -230,14 +230,14 @@ Otzaria; the book-view `UserRegexMatcher` and `user_regex_plan` keep Otzaria's k
 
 ## Appendix F: drop the wildcard limits
 
-**Done (2026-12-07).** `search/wildcard.rs` has no anchor / `?` / `*` limit (`?` is an optional token
+**Done (2026-12-07).** `search/_wildcard.rs` has no anchor / `?` / `*` limit (`?` is an optional token
 in the automaton, no variant expansion); `WildcardRejected::NoLetters` only for a pattern with
 no required letter; FM serves a one-letter core and equals the walk (`fm_sidecar_equals_the_walk`
 covers one-letter cores at the cap's cut); README "Differences from FtsLib" names the break.
 
 - Drop: at least 2 letters; `*` limits 3 / 4 / 7; at most 4 `?`. The walk cap is the only
   limit.
-- Today: `engine/src/search/wildcard.rs` (`MIN_ANCHOR_LENGTH`, the `*` budget,
+- Today: `engine/src/search/_wildcard.rs` (`MIN_ANCHOR_LENGTH`, the `*` budget,
   `WildcardRejected`); check `engine/src/index/fm_index.rs` (`expansion`) for the same limits.
 - How: remove them; verify FM == walk without the budget; update the tests that assert the
   limits; FtsLib parity breaks on purpose (README "differences", compare allows it); measure
@@ -272,7 +272,7 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
 - Change: the engine takes flags per word; it does not parse query syntax. The app's UI
   parses `*`, `?`, `~1`, `%`, `>N`, `-`, `|`, `/regex/` into flags. One thing, one way (today
   `*word` and `advanced_prefixes` are two ways with different limits).
-- Was: the engine parsed syntax (`engine/src/query_parser.rs`, `search/regex.rs`);
+- Was: the engine parsed syntax (`engine/src/query_parser.rs`, `search/_regex.rs`);
   flags in `engine/src/search/options.rs`. KitveiHakodesh sent an FtsLib-syntax string.
 - How: list every syntax item and its flag; add missing flags to `WordOptions` (wildcard
   pattern, optional letter, fuzzy distance, gap to next word, exclude); the query = a list

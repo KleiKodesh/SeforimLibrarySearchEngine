@@ -115,8 +115,8 @@ pub fn parse(q: &str, stars: StarMode) -> Result<Parsed, String> {
 /// Parses `q`; `regex` off reads a wrapped `/re/` as plain text.
 pub fn parse_with(q: &str, stars: StarMode, regex: bool) -> Result<Parsed, String> {
     let q = seforim_engine::tokenizer::plain_text_tokenizer::keep_second_of_paired_readings(q).into_owned();
-    if regex && seforim_engine::search::regex::is_wrapped(&q) {
-        match seforim_engine::search::regex::parse(&q) {
+    if regex && seforim_engine::search::_regex::is_wrapped(&q) {
+        match seforim_engine::search::_regex::parse(&q) {
             Ok(_) => {
                 // one regex word per whitespace part of the pattern
                 let inner = q.trim();
@@ -131,7 +131,7 @@ pub fn parse_with(q: &str, stars: StarMode, regex: bool) -> Result<Parsed, Strin
                     .collect();
                 return Ok(Parsed { terms, line_regex: None });
             }
-            Err(UserRegexError::LineKind) if seforim_engine::search::regex::parse_line(&q).is_ok() => {
+            Err(UserRegexError::LineKind) if seforim_engine::search::_regex::parse_line(&q).is_ok() => {
                 return Ok(Parsed { terms: Vec::new(), line_regex: Some(q) });
             }
             Err(_) => {}

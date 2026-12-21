@@ -1376,7 +1376,7 @@ const HE_PREFIX: [&str; 1] = ["ה"];
 
 /// סיומות דקדוקיות: Otzaria's `GRAM_SUFFIX_ALTS` (hebrew_query.rs), possessive,
 /// plural and the rare יות/יא/תא endings. Not FtsLib's `%` table
-/// ([`forms::SUFFIXES`](crate::search::grammar::forms::SUFFIXES)), which stays FtsLib's.
+/// ([`forms::SUFFIXES`](crate::search::_grammar::forms::SUFFIXES)), which stays FtsLib's.
 const GRAM_SUFFIXES: [&str; 32] = [
     "ותי", "ותיך", "ותיו", "ותיה", "ותינו", "ותיכם", "ותיכן", "ותיהם", "ותיהן", "יות", "יי",
     "יך", "יו", "יה", "יא", "תא", "ינו", "יכם", "יכן", "יהם", "יהן", "י", "ך", "ו", "ה", "נו",

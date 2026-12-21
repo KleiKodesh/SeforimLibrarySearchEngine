@@ -30,7 +30,7 @@
 //! - Otzaria's third kind, `Line` (a pattern crossing spaces explicitly,
 //!   inner anchors / `\b`, or a word made only of wildcards among several),
 //!   is matched on each line's TEXT: `parse` reports it as
-//!   [`UserRegexError::LineKind`] and [`parse_line`] compiles it (`crate::search::regex::line`).
+//!   [`UserRegexError::LineKind`] and [`parse_line`] compiles it (`crate::search::_regex::line`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -320,7 +320,7 @@ pub fn plan(query: &str) -> UserRegexPlan {
     };
     let pattern = Hir::concat(elements.clone()).to_string();
     if spans_space {
-        return match crate::search::regex::line::LinePlan::new(&elements) {
+        return match crate::search::_regex::line::LinePlan::new(&elements) {
             Ok(_) => UserRegexPlan { kind: UserRegexKind::CrossSpace, pattern, words: Vec::new(), reason: None },
             Err(e) => invalid(e),
         };
@@ -361,12 +361,12 @@ impl WholeTermRegex {
 /// Parses a wrapped query of Otzaria's `Line` kind into its line plan
 /// (Otzaria's `parse` + `line_plan`). `Err(Invalid)` when it is a term regex
 /// (a `Word` / `Sequence`) or cannot compile.
-pub fn parse_line(query: &str) -> Result<crate::search::regex::line::LinePlan, UserRegexError> {
+pub fn parse_line(query: &str) -> Result<crate::search::_regex::line::LinePlan, UserRegexError> {
     let (elements, _, spans_space) = split(query)?;
     if !spans_space {
         return Err(UserRegexError::Invalid("not a line pattern".into()));
     }
-    crate::search::regex::line::LinePlan::new(&elements).map_err(UserRegexError::Invalid)
+    crate::search::_regex::line::LinePlan::new(&elements).map_err(UserRegexError::Invalid)
 }
 
 /// Otzaria's `parse` up to the kind: the top-level elements (edge
@@ -849,7 +849,7 @@ pub mod line {
 //!   come back as UTF-16 ranges into the host's text (for highlighting).
 //! - Line anchors (Otzaria 7.0.0): a pattern that asserts `^` (`\A`) or `$`
 //!   (`\z`) also runs on the line without its leading (trailing) numbering
-//!   (`crate::search::cross_line::edges::content_range`: `(x) ` / `[x] ` at the start, `{x}`
+//!   (`crate::search::_cross_line::edges::content_range`: `(x) ` / `[x] ` at the start, `{x}`
 //!   at the end), so `^` holds past an enumerator and `$` before a closing
 //!   one; a `[x]` glued to the word is part of it and is not skipped. One
 //!   match per anchor: where the pattern holds past the enumerator, the match
@@ -862,7 +862,7 @@ use regex_syntax::hir::{Class, Hir, HirKind, Look, Repetition};
 use crate::tokenizer::character_classifier::{fold_presentation_form, is_indexable_len, is_invisible, is_quote, is_transparent, is_word_mark};
 use crate::tokenizer::html_tokenizer::tag_breaks_word;
 use crate::tokenizer::html_tokenizer::skip_entity;
-use crate::search::regex::{cost, literal_text};
+use crate::search::_regex::{cost, literal_text};
 
 /// Otzaria's `LINE_REGEX_SIZE_LIMIT`.
 const LINE_REGEX_SIZE_LIMIT: usize = 8 << 20;
@@ -957,7 +957,7 @@ impl LinePlan {
     fn edges(&self, view: &str) -> [usize; 4] {
         let mut edges = [0, 0, view.len(), view.len()];
         if self.starts_line || self.ends_line {
-            let content = crate::search::cross_line::edges::content_range(view);
+            let content = crate::search::_cross_line::edges::content_range(view);
             // The index keeps `[x]` glued to a word inside that word's term: skip it only spaced.
             let (lead, tail) = (&view[..content.start], &view[content.end..]);
             if self.starts_line && !lead.ends_with(']') {

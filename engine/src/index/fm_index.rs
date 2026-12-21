@@ -1640,8 +1640,8 @@ pub mod expansion {
 use std::cmp::Reverse;
 
 use crate::tokenizer::character_classifier::strip_term_marks;
-use crate::search::fuzzy::{Distance, LevenshteinDfa};
-use crate::search::wildcard::WildcardAutomaton;
+use crate::search::_fuzzy::{Distance, LevenshteinDfa};
+use crate::search::_wildcard::WildcardAutomaton;
 use crate::search::word_matching::ignore_nikud::{strip_mark_bytes, zero_width_chars};
 use tantivy::termdict::TermDictionary;
 use tantivy::InvertedIndexReader;

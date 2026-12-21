@@ -19,9 +19,9 @@ use tantivy::query::{
 };
 use tantivy::{DocId, Score, SegmentOrdinal, SegmentReader};
 
-use crate::search::cross_line::{self, CrossInput, CrossMatcher, CrossRule};
+use crate::search::_cross_line::{self as cross_line, CrossInput, CrossMatcher, CrossRule};
 use crate::index::fm_index::expansion;
-use crate::search::same_section::{self, DocSetQuery, SectionColumns, SectionKey};
+use crate::search::_same_section::{self as same_section, DocSetQuery, SectionColumns, SectionKey};
 use crate::index::fm_index::FmIndex;
 use crate::index::lines::LineIndex;
 use crate::search::options::SearchOptions;
@@ -4153,9 +4153,9 @@ use tantivy::{DocId, DocSet, Score, SegmentReader, TERMINATED};
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::search::cross_line::{CrossIndex, CrossInput, CrossMatcher, CrossRule};
+use crate::search::_cross_line::{CrossIndex, CrossInput, CrossMatcher, CrossRule};
 use crate::search::snippets::from_positions::{DocKey, PositionSource};
-use crate::search::same_section::SectionKey;
+use crate::search::_same_section::SectionKey;
 use crate::search::run::{decide_tokenized, CancelToken, Matcher, NegativeFilter, PlacedHit, PlacedSegmentCollector, TermMaps, WordWindow};
 use crate::{Error, Result};
 
@@ -4339,7 +4339,7 @@ impl Source {
     }
 }
 
-/// A streamed cross-line search's pass (see `crate::search::cross_line`): the
+/// A streamed cross-line search's pass (see `crate::search::_cross_line`): the
 /// lines `L` of each chunk, from the one before (`lo`) to the chunk's last
 /// in-line hit, are decided with the chunk; `L + 1` may be the next chunk's
 /// first line (read from the index, not from the chunk).
@@ -4353,7 +4353,7 @@ pub(crate) struct CrossRun {
     pub drop_sections: Option<Arc<HashSet<SectionKey>>>,
     pub marked: Option<tantivy::schema::Field>,
     pub inline_exact: bool,
-    pub columns: crate::search::cross_line::CrossColumns,
+    pub columns: crate::search::_cross_line::CrossColumns,
     /// The first line `L` not decided yet.
     pub lo: u64,
 }
@@ -4376,7 +4376,7 @@ impl CrossRun {
             .iter()
             .map(|(terms, m, rule)| CrossMatcher { terms, prepared: &m.prepared, rule: rule.clone(), matcher: m })
             .collect();
-        let out = crate::search::cross_line::find(
+        let out = crate::search::_cross_line::find(
             &self.ix,
             &self.searcher,
             &CrossInput {

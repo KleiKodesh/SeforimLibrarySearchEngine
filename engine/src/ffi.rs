@@ -1066,15 +1066,15 @@ pub use sss::*;
 mod regex_text {
 //! C ABI of the engine's user-regex analysis and matchers, for a host that shows a
 //! `/.../` query's matches in a line's text: the query's plan (its kind and folded
-//! patterns, `seforim_engine::search::regex::plan`), a whole-term matcher of one word
+//! patterns, `seforim_engine::search::_regex::plan`), a whole-term matcher of one word
 //! pattern (`regex::WholeTermRegex`) and the line matcher of a pattern that spans
 //! spaces (`regex::parse_line` + `line::LineView`).
 
 use std::ffi::c_char;
 use std::ptr;
 
-use seforim_engine::search::regex::line::{LinePlan, LineView};
-use seforim_engine::search::regex::{self, UserRegexKind, WholeTermRegex};
+use seforim_engine::search::_regex::line::{LinePlan, LineView};
+use seforim_engine::search::_regex::{self as regex, UserRegexKind, WholeTermRegex};
 
 use super::{guard, out_value, str_arg};
 

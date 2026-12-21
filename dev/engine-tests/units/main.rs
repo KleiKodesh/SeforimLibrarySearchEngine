@@ -1,5 +1,5 @@
 //! The engine's tests over its public API: the folders and files mirror the engine's modules
-//! (units/search/regex.rs tests `search::regex`, units/search/regex/line.rs `search::regex::line`);
+//! (units/search/_regex.rs tests `search::_regex`, units/search/_regex/line.rs `search::_regex::line`);
 //! a test that is no module's own sits under the module it checks (search/run.rs: the search
 //! scenarios; index/fm_index/equals_walk.rs: FM sidecar == walk; ...).
 
@@ -17,15 +17,15 @@ mod inline_suggest;
 mod search {
     mod order;
     mod snippets;
-    mod cross_line {
+    mod _cross_line {
         mod edges;
     }
-    mod fuzzy;
-    mod grammar;
+    mod _fuzzy;
+    mod _grammar;
     mod options;
-    mod regex;
+    mod _regex;
     mod run;
-    mod wildcard;
+    mod _wildcard;
     mod word_matching {
         mod divine_name_placeholders;
         mod ignore_nikud;

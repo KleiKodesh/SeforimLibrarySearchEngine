@@ -61,7 +61,7 @@ use tantivy::{DocId, DocSet, Searcher, Term, TERMINATED};
 use crate::index::lines::{LineIndex, LINE_FLAG_LEADING_MARKER, LINE_FLAG_NO_CROSS, LINE_FLAG_TRAILING_MARKER};
 use crate::search::snippets::from_positions::{marked_postings, DocKey, PositionSource, NONE};
 use crate::search::run::{CancelToken, PlacedHit};
-use crate::search::same_section::{SectionColumns, SectionKey};
+use crate::search::_same_section::{SectionColumns, SectionKey};
 use crate::{Error, Result};
 
 /// The rule a way of matching applies across the break.
@@ -1161,7 +1161,7 @@ impl PlainView {
             match bytes[i] {
                 b'<' => {
                     if let Some(close) = raw[i + 1..].find('>') {
-                        if crate::search::regex::line::is_breaking_tag_name(&raw[i + 1..i + 1 + close]) {
+                        if crate::search::_regex::line::is_breaking_tag_name(&raw[i + 1..i + 1 + close]) {
                             view.push(' ', i);
                         }
                         i += close + 2;

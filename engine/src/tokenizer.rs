@@ -1113,12 +1113,12 @@ impl TextTokens {
     /// of `right`'s first token.
     ///
     /// The join is between CONTENT words (Otzaria's `content_range`, see
-    /// [`crate::search::cross_line::edges`]): `left`'s trailing enumerator and `right`'s
+    /// [`crate::search::_cross_line::edges`]): `left`'s trailing enumerator and `right`'s
     /// leading one get no token, and `right`'s first content word follows
     /// `left`'s last content word directly. When either line has no content
     /// word, every word is kept.
     pub fn tokenize_pair(&mut self, left: &str, right: &str) -> usize {
-        let edges = crate::search::cross_line::edges::line_edges(left).last.zip(crate::search::cross_line::edges::line_edges(right).first);
+        let edges = crate::search::_cross_line::edges::line_edges(left).last.zip(crate::search::_cross_line::edges::line_edges(right).first);
         self.tokenize(left);
         if let Some((last, _)) = edges {
             // the trailing enumerator's words are the line's last tokens

@@ -832,7 +832,7 @@ impl LineIndex {
         for extension in extensions {
             extension.release();
         }
-        crate::search::regex::clear_cache();
+        crate::search::_regex::clear_cache();
         self.reader.reload()
     }
 
@@ -1371,7 +1371,7 @@ impl LineWriter {
         if let (Some(first), Some(last), Some(flags)) = (f.line_first, f.line_last, f.line_flags) {
             // the content words a phrase may continue from / into (Otzaria's
             // content_range: line-edge enumerators skipped)
-            let edges = crate::search::cross_line::edges::line_edges(&line.text);
+            let edges = crate::search::_cross_line::edges::line_edges(&line.text);
             document.add_u64(first, edges.first.map_or(0, |p| p as u64 + 1));
             document.add_u64(last, edges.last.map_or(0, |p| p as u64 + 1));
             let mut bits = if line.no_cross { LINE_FLAG_NO_CROSS } else { 0 };

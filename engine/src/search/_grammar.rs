@@ -1,6 +1,6 @@
 //! A tantivy query for Hebrew grammar expansion (`%word`, `word%`, `%word%`).
 //!
-//! The candidate forms ([`crate::search::grammar::forms::build_candidates`]) are compiled
+//! The candidate forms ([`crate::search::_grammar::forms::build_candidates`]) are compiled
 //! into a byte-trie automaton; tantivy's term-dictionary walk then visits only
 //! branches spelling a candidate, so the index itself verifies which forms
 //! exist — FtsLib's generate-then-verify, in one focused walk. Attach a
@@ -9,7 +9,7 @@
 use tantivy::query::{EnableScoring, MatchedTermsSink, Query, Weight};
 use tantivy::schema::Field;
 
-use crate::search::grammar::forms::build_candidates;
+use crate::search::_grammar::forms::build_candidates;
 use crate::search::word_matching::term_set_automaton::SetAutomaton;
 
 /// Matches every indexed form of a Hebrew base word under grammatical

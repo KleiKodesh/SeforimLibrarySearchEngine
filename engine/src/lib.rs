@@ -23,16 +23,16 @@ pub mod index {
 }
 pub mod inline_suggest;
 pub mod search {
-    pub mod cross_line;
-    pub mod fuzzy;
-    pub mod grammar;
+    pub mod _cross_line;
+    pub mod _fuzzy;
+    pub mod _grammar;
+    pub mod _regex;
+    pub(crate) mod _same_section;
+    pub mod _wildcard;
     pub mod options;
     pub mod order;
-    pub mod regex;
     pub mod run;
-    pub(crate) mod same_section;
     pub mod snippets;
-    pub mod wildcard;
     pub mod word_matching;
 }
 pub mod tokenizer;
@@ -52,16 +52,16 @@ pub use inline_suggest::{Completion, CompletionOptions, CompletionRank, Completi
 pub use search::order::{Bm25Source, Candidate, NeedTexts, ResultsOrder, SpellingPhrase, NOTICE_RELEVANCE_NEEDS_POSITIONS};
 pub use search::snippets::{MatchMode, Proximity, SnippetDescriptor, SnippetWindowLocator, DEFAULT_CONTEXT_WORDS, MARK_STRIDE};
 pub use search::snippets::query_groups::{PreparedQueryGroups, PreparedTerm};
-pub use search::fuzzy::HebrewFuzzyQuery;
-pub use search::grammar::HebrewGrammarQuery;
+pub use search::_fuzzy::HebrewFuzzyQuery;
+pub use search::_grammar::HebrewGrammarQuery;
 pub use search::options::{ExcludeOptions, FtsLibGrammar, PhraseOptions, ProximityBase, SearchOptions, WordForm, WordMatchSpec, WordOptions, WordSpec};
-pub use search::regex::{HebrewRegexQuery, UserRegex, UserRegexError};
+pub use search::_regex::{HebrewRegexQuery, UserRegex, UserRegexError};
 pub use search::run::{
     CancelToken, ExcludeSpec, SearchPaths, GroupSpec, HitCounts, PlacedHit, ProximitySpec, SearchInfo,
     SearchRequest, SearchResult, Snippet, SnippetSession, HitLines, KtivRulesSpec, TypoModeSpec, WalkOptionsSpec, WordWindow,
     SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_TRAILING_ELLIPSIS,
 };
-pub use search::wildcard::{HebrewWildcardQuery, WildcardPattern, WildcardRejected};
+pub use search::_wildcard::{HebrewWildcardQuery, WildcardPattern, WildcardRejected};
 pub use search::word_matching::ignore_nikud::MarkFree;
 pub use search::word_matching::options_automaton::{HebrewWalkAutomaton, HebrewWalkQuery, KtivRules, TypoMode, WalkOptions, DEFAULT_MAX_EXPANDED_TERMS};
 pub use search::word_matching::term_set_automaton::SetAutomaton;

@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::search::grammar::forms`, over the public API.
+//! The tests of `seforim_engine::search::_grammar::forms`, over the public API.
 
-use seforim_engine::search::grammar::forms::*;
+use seforim_engine::search::_grammar::forms::*;
 
 #[test]
 fn bare_word_always_included() {

@@ -998,7 +998,7 @@ impl MainWeights {
                 let dfa = q.automaton();
                 let fuzzy_terms = m.terms[i]
                     .iter()
-                    .filter(|t| matches!(dfa.distance(t.as_bytes()), crate::search::fuzzy::Distance::Exact(0)))
+                    .filter(|t| matches!(dfa.distance(t.as_bytes()), crate::search::_fuzzy::Distance::Exact(0)))
                     .cloned()
                     .collect();
                 return Ok(Some(FuzzyWeights {
@@ -1030,7 +1030,7 @@ impl MainWeights {
                 let dfa = q.automaton();
                 m.terms[i]
                     .iter()
-                    .filter(|t| matches!(dfa.distance(t.as_bytes()), crate::search::fuzzy::Distance::Exact(_)))
+                    .filter(|t| matches!(dfa.distance(t.as_bytes()), crate::search::_fuzzy::Distance::Exact(_)))
                     .cloned()
                     .collect()
             };

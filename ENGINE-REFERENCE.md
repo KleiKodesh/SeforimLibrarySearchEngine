@@ -849,7 +849,7 @@ way: every query, collector and statistic sees one index with more segments.
   parser lives in the test-only crate `dev/ftslib-query-syntax`
   (`tokenize_query`, `quoted_phrases`, `terms(q)`), and in the C# demo's
   `Host/FtsQuerySyntax.cs`.
-- **User regex queries `/.../`** (`search/regex.rs`, Otzaria's
+- **User regex queries `/.../`** (`search/_regex.rs`, Otzaria's
   `search_regex.rs` `parse` / `fold_pattern` / `prepare_term_part` and its
   `term_automaton`; the app decides a regex and its kind (ABI 48: the
   `user_regex` option and `se_user_regex_kind` are gone) and sends one
@@ -906,7 +906,7 @@ way: every query, collector and statistic sees one index with more segments.
     naming the line regex. It runs in one book's text, the book view: Otzaria's
     `prepareUserRegexMatcher` / `findMatches` (Dart, `otzaria/lib/otzaria_text.dart`,
     over the C ABI `se_term_regex_*` / `se_line_regex_*`), ported as Otzaria does
-    it (`engine/src/search/regex.rs`: `LinePlan`, `LineView`). The app tells the
+    it (`engine/src/search/_regex.rs`: `LinePlan`, `LineView`). The app tells the
     user before searching. Why: Otzaria's library
     path counted unverified candidates in its totals and its full scan returned nothing; no
     host but our Dart demo fed it (KitveiHakodesh and C# never use it), so the candidate /
@@ -1167,7 +1167,7 @@ way: every query, collector and statistic sees one index with more segments.
     locator's test (no snippet, no term table) and adds the passing lines.
     `exact` turns true when every hit is counted. This is FtsLib's path.
 - **Cross-line matching** (Otzaria's `continues_to_next_line`,
-  `search/cross_line.rs`; `cross_line` in `SearchOptions` / `SearchRequest`, C#
+  `search/_cross_line.rs`; `cross_line` in `SearchOptions` / `SearchRequest`, C#
   `CrossLine`, Dart `crossLine`, Otzaria demo `--cross-line`; off by
   default, so FtsLib mode is unchanged). A match may start at the end of
   line L and end at the start of line L+1 of the same book (L+1 = the next
@@ -1175,9 +1175,9 @@ way: every query, collector and statistic sees one index with more segments.
   main query's rule (Otzaria's ordered or any-order proximity, per-pair
   gaps in order, FtsLib's distance / order, words anywhere, partial
   matching) and each phrase alternative (so several user-regex words under a distance rule too).
-  `engine/src/search/cross_line.rs`:
+  `engine/src/search/_cross_line.rs`:
   - The two lines are one virtual line of their content words (Otzaria's
-    `content_range`, `engine/src/search/cross_line.rs`): L's positions up to
+    `content_range`, `engine/src/search/_cross_line.rs`): L's positions up to
     its last content word, then L+1's from its first content word, right
     after it; a trailing enumerator of L and a leading one of L+1 (`(x)`,
     `[x]`, `{x}`, `(49):`; 1-5 letters, digits, quotes or `*`; a `(X) [Y]`
@@ -2546,7 +2546,7 @@ line not in the index or a match only across a line break. Throws on an index
 without positions. Test `positioned::tests::hit_positions_span_the_word_window`.
 
 Cross-line matching on an index with positions decides every candidate pair
-on the joined positions (`search/cross_line.rs`: `L` up to its last content word,
+on the joined positions (`search/_cross_line.rs`: `L` up to its last content word,
 `L + 1` from its first content word, from the `line_last` / `line_first`
 fields; `SnippetWindowLocator::tokenize_occurrences_across`), running the
 way of matching's own matcher across the break: FtsLib's distance and

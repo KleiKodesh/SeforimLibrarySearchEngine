@@ -6,10 +6,12 @@ on:
   push:
     branches: [master]
   pull_request:
+  # a full check of a commit that a later push does not cancel (the event is in the group)
+  workflow_dispatch:
 
 # Only the newest commit of a branch is checked: a newer push cancels the older run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -80,7 +82,8 @@ jobs:
 
   # Otzaria's text / query helpers (Dart, otzaria/lib) against the old engine's goldens
   # (dev/otzaria-text), the engine's user-regex plan and matchers through the C ABI,
-  # and the helpers' highlighting speed (printed: TIMING)
+  # and the helpers' highlighting speed (printed: TIMING); the rest of otzaria/lib's tests
+  # (the seforim.db library, lexical.db) and the demo's (otzaria/demo/test)
   otzaria-text:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -95,7 +98,12 @@ jobs:
         run: |
           dart pub get >/dev/null
           dart analyze
-          dart test test/otzaria_text_test.dart -r expanded
+          dart test -r expanded
+      - name: demo tests
+        working-directory: otzaria/demo
+        run: |
+          dart pub get >/dev/null
+          dart test -r expanded
 
   # our tantivy copy's own unit tests (its fork repo runs no Actions), both term
   # dictionaries (FST default, quickwit SSTable), Linux + Windows; includes the

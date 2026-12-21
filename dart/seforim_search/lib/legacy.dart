@@ -5,7 +5,6 @@
 library;
 
 export 'src/models.dart';
-export 'src/index_format.dart';
 export 'src/native.dart' show SeforimNative, SeforimEngineException, SeforimErrorCode, NativeAbiMismatchException, seforimAbiVersion, SearchCancelledException, StaleResumeException, indexNeedsRebuildPrefix, isIndexNeedsRebuild, isIndexFromNewerEngine;
 export 'src/index.dart' hide writerResortAndCloseAt;
 export 'src/session.dart';
@@ -21,7 +20,4 @@ export 'src/semantic_nearest.dart';
 export 'src/semantic_lifecycle.dart';
 export 'src/meivin_embedder.dart';
 export 'src/meivin_tokenizer.dart';
-export 'src/otzaria_text.dart';
 
-export 'src/lexical/lexicon_text.dart';
-export 'src/lexical/translation_lexicon.dart';

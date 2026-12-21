@@ -2,7 +2,7 @@
 /// names and fields (its app's `semantic_engine_models.dart`).
 library;
 
-import 'semantic_failure.dart';
+import 'package:otzaria/src/semantic/semantic_failure.dart';
 
 enum SemanticBackendState { notInBuild, notConfigured, ready, other }
 

@@ -1,6 +1,6 @@
-import 'package:seforim_search/seforim_db.dart' show LexicalDictionary;
+import 'package:otzaria/otzaria.dart' show LexicalDictionary;
 
-import 'seforim_db.dart' show SqliteReadConnection;
+import 'package:otzaria/src/db/seforim_db.dart' show SqliteReadConnection;
 
 /// Otzaria's lexical.db ([LexicalDictionary]) through package:sqlite3.
 class LexicalDb extends LexicalDictionary {

@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:seforim_search/seforim_search.dart';
+import 'package:seforim_search/legacy.dart';
 import 'package:test/test.dart';
 
 final _env = Platform.environment;

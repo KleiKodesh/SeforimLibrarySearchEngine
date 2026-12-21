@@ -1,4 +1,4 @@
-// The Otzaria-shaped lifecycle layer (package:seforim_search/otzaria_semantic.dart)
+// The Otzaria-shaped lifecycle layer (package:otzaria semantic/)
 // on local fixtures: catalog, release locator (a fake GitHub), downloads,
 // staged import, model install, vectors update with deltas, model switching,
 // update frequency. No network and no native library.
@@ -8,7 +8,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:seforim_search/otzaria_semantic.dart';
+import 'package:otzaria/otzaria.dart';
 import 'package:test/test.dart';
 
 String sha(List<int> b) => sha256.convert(b).toString();

@@ -3,8 +3,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:seforim_search/otzaria_semantic.dart';
-import 'package:seforim_search/seforim_search.dart';
+import 'package:otzaria/otzaria.dart';
+import 'package:seforim_search/legacy.dart';
 import 'package:test/test.dart';
 
 void main() {

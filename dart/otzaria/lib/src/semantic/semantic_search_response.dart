@@ -7,8 +7,8 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
-import '../semantic.dart';
-import 'semantic_failure.dart';
+import 'package:seforim_search/src/semantic.dart';
+import 'package:otzaria/src/semantic/semantic_failure.dart';
 
 enum SemanticRetrievalMode { hybrid, semanticOnly, lexicalOnly }
 

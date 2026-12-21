@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:seforim_search/seforim_search.dart';
+import 'package:seforim_search/legacy.dart';
 import 'package:test/test.dart';
 
 import 'support/fts_terms.dart';

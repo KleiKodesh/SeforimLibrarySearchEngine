@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:code_assets/code_assets.dart';
 import 'package:hooks/hooks.dart';
-import 'package:seforim_search/seforim_search.dart';
+import 'package:seforim_search/legacy.dart';
 import 'package:seforim_search/src/hook/native_source.dart';
 import 'package:test/test.dart';
 

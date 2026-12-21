@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:seforim_search/seforim_search.dart';
+import 'package:seforim_search/legacy.dart';
 import 'package:test/test.dart';
 
 // Otzaria 7.6.1's session lifecycle on the install fixtures (seforim-vectors install_tests.rs):

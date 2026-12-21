@@ -10,7 +10,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
-import 'package:seforim_search/otzaria_semantic.dart';
+import 'package:otzaria/otzaria.dart';
 import 'package:test/test.dart';
 
 class _Auth extends http.BaseClient {

@@ -1,4 +1,4 @@
-import 'package:otzaria_demo/grouping.dart';
+import 'package:otzaria/otzaria.dart';
 import 'package:test/test.dart';
 
 void main() {

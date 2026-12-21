@@ -1,7 +1,7 @@
 import 'dart:ffi';
 import 'dart:io';
 
-import 'package:seforim_search/seforim_search.dart';
+import 'package:seforim_search/legacy.dart';
 import 'package:seforim_search/src/native.dart' show SeBuffer;
 import 'package:test/test.dart';
 

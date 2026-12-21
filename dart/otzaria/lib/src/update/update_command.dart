@@ -1,12 +1,12 @@
-// Issue #29: the per-book update now lives in package:seforim_search_sqlite/seforim_search_sqlite.dart;
+// Issue #29: the per-book update now lives in package:otzaria (update/book_updates.dart);
 // the demo keeps its `update` command here.
 import 'dart:async';
 import 'dart:io';
 
-import 'package:seforim_search/seforim_search.dart';
-import 'package:seforim_search_sqlite/seforim_search_sqlite.dart';
+import 'package:seforim_search/legacy.dart';
+import 'package:otzaria/otzaria.dart';
 
-export 'package:seforim_search_sqlite/seforim_search_sqlite.dart';
+
 
 /// The demo's `update [--wait] [--watch]` command: one update, optionally
 /// waiting for the background merge; `--watch` polls the DB file stamp

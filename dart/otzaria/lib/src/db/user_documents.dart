@@ -8,7 +8,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import '../../seforim_search.dart';
+import 'package:seforim_search/legacy.dart';
 
 /// One user document: the host's key (e.g. a file path), its stamp (the
 /// host's change marker) and its lines.

@@ -1,16 +1,7 @@
 import 'dart:io';
 
-import 'package:otzaria_demo/book_updates.dart';
-import 'package:otzaria_demo/otzaria_query.dart';
-import 'package:otzaria_demo/seforim_db.dart';
-import 'package:otzaria_demo/note_ids.dart';
-import 'package:otzaria_demo/acronym_lexicon.dart';
-import 'package:otzaria_demo/facets.dart';
-import 'package:otzaria_demo/grouping.dart';
-import 'package:otzaria_demo/snippet_texts.dart';
-import 'package:otzaria_demo/semantic_commands.dart';
-import 'package:otzaria_demo/semantic_live.dart';
-import 'package:seforim_search/seforim_search.dart';
+import 'package:otzaria/otzaria.dart';
+import 'package:seforim_search/legacy.dart';
 
 const _usage = '''
 otzaria_demo build  [--db path] [--index dir] [--max-lines N] [--max-books N] [--keep-marks] [--no-positions]

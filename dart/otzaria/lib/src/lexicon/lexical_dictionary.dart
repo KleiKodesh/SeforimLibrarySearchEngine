@@ -1,9 +1,10 @@
 import 'dart:collection';
 
-import '../../seforim_search.dart' show normalizeLexiconWord, SearchOptions, WordOptions;
-import 'seforim_sql_db.dart' show SqlReadConnection;
+import 'package:seforim_search/legacy.dart' show SearchOptions, WordOptions;
+import 'lexicon_text.dart' show normalizeLexiconWord;
+import 'package:otzaria/src/db/seforim_sql_db.dart' show SqlReadConnection;
 
-import 'lexical_blacklist.dart';
+import 'package:otzaria/src/lexicon/lexical_blacklist.dart';
 
 /// Otzaria's lexical search expansion: a port of its `MagicDictionary`
 /// (otzaria_search_engine 5babbce, unchanged since 0d7a33f;
@@ -20,7 +21,7 @@ import 'lexical_blacklist.dart';
 /// the blacklisted ones go as [WordOptions.unmarkedLexicalForms] (see
 /// [formsFor], [expand]). Otzaria's downloader stays app code: the host opens
 /// lexical.db with its own SQLite layer ([SqlReadConnection]; the ready-made
-/// sqlite one: package:seforim_search_sqlite's `LexicalDb`).
+/// sqlite one: db/seforim_db.dart's `LexicalDb`).
 class LexicalDictionary {
   /// Reads lexical.db through [connection] (the host's read-only SQL
   /// connection; [close] closes it, so a shared connection's `close` must be a no-op). Throws, closing it, when it is not a

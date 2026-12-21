@@ -85,14 +85,11 @@ jobs:
       - uses: dart-lang/setup-dart@v1
       - run: cargo build --release --locked -p engine-ffi
       - name: pub get
-        run: for d in seforim_search seforim_search_sqlite otzaria_demo; do (cd dart/$d && dart pub get); done
+        run: for d in seforim_search otzaria otzaria_demo; do (cd dart/$d && dart pub get); done
       - name: dart analyze
-        run: for d in seforim_search seforim_search_sqlite otzaria_demo; do (cd dart/$d && dart analyze) || exit 1; done
+        run: for d in seforim_search otzaria otzaria_demo; do (cd dart/$d && dart analyze) || exit 1; done
       - name: dart test (seforim_search)
         working-directory: dart/seforim_search
-        run: dart test
-      - name: dart test (seforim_search_sqlite)
-        working-directory: dart/seforim_search_sqlite
         run: dart test
       - name: dart test (otzaria_demo)
         working-directory: dart/otzaria_demo

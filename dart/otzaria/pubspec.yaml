@@ -1,0 +1,25 @@
+name: otzaria
+description: Otzaria's search on the seforim_search engine - seforim.db reading, index build and per-book update, lexicons, query mapping, catalog facets, semantic lifecycle - behind a thin app API.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  crypto: ^3.0.6
+  ffi: ^2.1.0
+  http: ^1.2.0
+  seforim_search:
+    path: ../seforim_search
+  sqlite3: ^3.0.0
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0
+
+# Developing inside the repository: the engine's native library from cargo.
+hooks:
+  user_defines:
+    seforim_search:
+      source: cargo

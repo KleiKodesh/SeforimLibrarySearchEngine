@@ -1,10 +1,10 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:seforim_search/seforim_db.dart';
+import 'package:otzaria/otzaria.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-import 'zstd.dart';
+import 'package:otzaria/src/db/zstd.dart';
 
 /// Default DB path resolution (see repo CLAUDE.md): Otzaria, then Zayit.
 /// (The KitveiHakodesh registry key is Windows/C#-only and skipped here.)

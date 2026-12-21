@@ -9,7 +9,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
-import 'native.dart';
+import 'package:seforim_search/src/native.dart';
 
 SeforimNative get _n => SeforimNative.instance;
 

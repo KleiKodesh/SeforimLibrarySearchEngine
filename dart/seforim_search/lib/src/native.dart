@@ -5,6 +5,9 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import '../seforim_search.dart' show seforimAbiVersion;
+export '../seforim_search.dart' show seforimAbiVersion;
+
 /// The kind of a native engine error (C ABI `se_last_error_code`).
 enum SeforimErrorCode {
   /// No native error (thrown by the package itself).
@@ -79,7 +82,6 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (engine-ffi `SE_ABI_VERSION`;
 /// `tools/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 74;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.

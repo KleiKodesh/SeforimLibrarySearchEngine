@@ -2,9 +2,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:otzaria_demo/book_updates.dart';
-import 'package:otzaria_demo/seforim_db.dart';
-import 'package:seforim_search/seforim_search.dart';
+import 'package:otzaria/otzaria.dart';
+import 'package:seforim_search/legacy.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 

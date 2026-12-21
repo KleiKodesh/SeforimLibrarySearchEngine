@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:seforim_search/seforim_search.dart' show normalizeLexiconWord;
+import 'lexicon_text.dart' show normalizeLexiconWord;
 
-import 'otzaria_query.dart' show splitQueryWords;
+import 'package:otzaria/src/query/otzaria_query.dart' show splitQueryWords;
 
 /// Port of Otzaria's `AcronymLexicon` (otzaria_search_engine v5.0.0,
 /// `rust/src/lexicons.rs`) over the app's `assets/Acronyms.json`

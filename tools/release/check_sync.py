@@ -55,7 +55,7 @@ def main():
 
     abis = {
         "engine-ffi SE_ABI_VERSION": grab("engine-ffi/src/lib.rs", r"pub const SE_ABI_VERSION: u32 = (\d+);"),
-        "Dart seforimAbiVersion": grab("dart/seforim_search/lib/src/native.dart", r"const int seforimAbiVersion = (\d+);"),
+        "Dart seforimAbiVersion": grab("dart/seforim_search/lib/seforim_search.dart", r"const int seforimAbiVersion = (\d+);"),
         "C# NativeAbi.Expected": grab("csharp/SeforimSearch.Engine/NativeAbi.cs", r"public const int Expected = (\d+);"),
     }
     if len(set(abis.values())) != 1:
@@ -63,7 +63,7 @@ def main():
 
     formats = {
         "engine stamp INDEX_FORMAT": grab("seforim-engine/src/stamp.rs", r'pub const INDEX_FORMAT: &str = "([^"]+)";'),
-        "Dart indexSchemaVersion": grab("dart/seforim_search/lib/src/index_format.dart", r"const String indexSchemaVersion = '([^']+)';"),
+        "Dart indexSchemaVersion": grab("dart/otzaria/lib/src/build/index_format.dart", r"const String indexSchemaVersion = '([^']+)';"),
         "C# IndexFormatVersion": grab("csharp/SeforimSearch.Demo/Host/TantivySeforimIndex.cs", r'public const string IndexFormatVersion = "([^"]+)";'),
     }
     if len(set(formats.values())) != 1:

@@ -1,7 +1,7 @@
 import 'dart:io';
 
-import 'package:seforim_search/seforim_db.dart' show PdfPageText, UserDocuments;
-import 'package:seforim_search/seforim_search.dart';
+import 'package:otzaria/otzaria.dart' show PdfPageText, UserDocuments;
+import 'package:seforim_search/legacy.dart';
 import 'package:test/test.dart';
 
 import 'support/fts_terms.dart';

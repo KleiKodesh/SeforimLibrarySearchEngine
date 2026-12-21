@@ -1,4 +1,4 @@
-import 'package:seforim_search/seforim_search.dart';
+import 'package:otzaria/otzaria.dart';
 import 'package:test/test.dart';
 
 // Otzaria's own lexicon tests (lexicons.rs), ported.

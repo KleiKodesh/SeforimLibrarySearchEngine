@@ -5,7 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:seforim_search/seforim_db.dart';
+import 'package:otzaria/otzaria.dart';
 import 'package:test/test.dart';
 
 void main() {

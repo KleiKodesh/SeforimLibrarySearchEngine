@@ -1,5 +1,4 @@
-import 'package:otzaria_demo/acronym_lexicon.dart';
-import 'package:otzaria_demo/otzaria_query.dart';
+import 'package:otzaria/otzaria.dart';
 import 'package:test/test.dart';
 
 // Otzaria's own AcronymLexicon tests (lexicons.rs), ported.

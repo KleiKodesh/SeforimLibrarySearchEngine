@@ -1,5 +1,4 @@
-import 'package:otzaria_demo/otzaria_query.dart';
-import 'package:seforim_search/seforim_search.dart';
+import 'package:otzaria/otzaria.dart';
 import 'package:test/test.dart';
 
 // The demo maps Otzaria's Aramaic translation option onto the package's

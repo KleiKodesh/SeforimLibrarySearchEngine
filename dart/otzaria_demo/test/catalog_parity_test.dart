@@ -8,7 +8,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:seforim_search/otzaria_semantic.dart';
+import 'package:otzaria/otzaria.dart';
 import 'package:test/test.dart';
 
 import 'otzaria_lifecycle_test.dart' show catalog, profile, identityJson, fileEntry, bytes;

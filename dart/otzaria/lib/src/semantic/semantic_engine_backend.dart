@@ -9,18 +9,18 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import '../index.dart';
-import '../native.dart';
-import '../query_model.dart';
-import '../semantic.dart';
-import '../semantic_artifact.dart';
-import '../semantic_lifecycle.dart';
-import '../semantic_nearest.dart';
-import '../semantic_passages.dart';
-import '../vector_set.dart';
-import 'semantic_engine_models.dart';
-import 'semantic_failure.dart';
-import 'semantic_search_response.dart';
+import 'package:seforim_search/src/index.dart';
+import 'package:seforim_search/src/native.dart';
+import 'package:seforim_search/src/query_model.dart';
+import 'package:seforim_search/src/semantic.dart';
+import 'package:seforim_search/src/semantic_artifact.dart';
+import 'package:seforim_search/src/semantic_lifecycle.dart';
+import 'package:seforim_search/src/semantic_nearest.dart';
+import 'package:seforim_search/src/semantic_passages.dart';
+import 'package:seforim_search/src/vector_set.dart';
+import 'package:otzaria/src/semantic/semantic_engine_models.dart';
+import 'package:otzaria/src/semantic/semantic_failure.dart';
+import 'package:otzaria/src/semantic/semantic_search_response.dart';
 
 /// A hybrid or semantic-only search (the fields of Otzaria's
 /// `SemanticSearchRequest` this engine runs).

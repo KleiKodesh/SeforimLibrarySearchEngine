@@ -68,7 +68,7 @@ Tests: `otzaria-compat/tests/otzaria_helpers.rs` compares every helper with gold
 by the old engine itself (`tests/fixtures/otzaria_helpers/`: 33 queries incl. paired
 readings, quotes, gershayim, marks, entities, digits, divine-name placeholders;
 15 user regexes of every kind; matches on 9 texts with markup and marks).
-`dart/seforim_search_sqlite/test/otzaria_text_test.dart` checks the Dart API through the
+`dart/otzaria_demo/test/otzaria_text_test.dart` checks the Dart API through the
 C ABI on the same goldens, the pure stamps, and the library book `textHash` on a small
 DB (BOM, data URIs, rows with line breaks, notes with and without `charPos`, a note
 inside a row's second line, invalid UTF-8, NULL rows, title check) against the old

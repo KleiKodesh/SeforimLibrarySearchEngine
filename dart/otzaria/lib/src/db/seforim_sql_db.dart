@@ -1,15 +1,15 @@
 // seforim.db's reads over the HOST's own SQLite connection: schema probe,
 // catalog order, the line feed, notes books, snippet texts. The host plugs in
 // its database layer as a [SeforimSqlConnection] (its sqlite library, its
-// line-content decoder); package:seforim_search_sqlite is the ready-made one.
-import '../semantic.dart';
+// line-content decoder); db/seforim_db.dart is the ready-made one.
+import 'package:seforim_search/src/semantic.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import '../otzaria_text.dart' show BookNoteRow, libraryBookTextFingerprint;
-import 'data_source.dart';
-import 'note_ids.dart';
+import 'package:otzaria/src/text/otzaria_text.dart' show BookNoteRow, libraryBookTextFingerprint;
+import 'package:otzaria/src/db/data_source.dart';
+import 'package:otzaria/src/db/note_ids.dart';
 
 /// A read-only SQL connection the host owns (its own sqlite library).
 abstract interface class SqlReadConnection {

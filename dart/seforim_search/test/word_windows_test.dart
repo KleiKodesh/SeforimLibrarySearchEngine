@@ -3,7 +3,7 @@
 // snippet located on the same text; sync and worker isolate.
 import 'dart:io';
 
-import 'package:seforim_search/seforim_search.dart';
+import 'package:seforim_search/legacy.dart';
 import 'package:test/test.dart';
 
 import 'support/fts_terms.dart';

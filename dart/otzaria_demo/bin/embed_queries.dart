@@ -12,8 +12,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:otzaria_demo/seforim_db.dart';
-import 'package:seforim_search/seforim_search.dart';
+import 'package:otzaria/otzaria.dart';
+import 'package:seforim_search/legacy.dart';
 
 void main(List<String> args) {
   String? opt(String name) {

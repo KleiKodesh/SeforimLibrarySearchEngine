@@ -8,11 +8,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import '../../seforim_search.dart';
-import 'data_source.dart';
-import 'grouping.dart';
-import 'index_builder.dart';
-import 'user_documents.dart';
+import 'package:seforim_search/legacy.dart';
+import 'package:otzaria/src/db/data_source.dart';
+import 'package:otzaria/src/db/grouping.dart';
+import 'package:otzaria/src/build/index_builder.dart';
+import 'package:otzaria/src/db/user_documents.dart';
 
 /// One ready result: where it is, its text and the highlighted snippet.
 final class SearchHit {

@@ -9,9 +9,9 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
-import 'semantic_failure.dart';
-import 'semantic_models.dart';
-import 'semantic_release_locator.dart';
+import 'package:otzaria/src/semantic/semantic_failure.dart';
+import 'package:seforim_search/src/otzaria/semantic_models.dart';
+import 'package:otzaria/src/semantic/semantic_release_locator.dart';
 
 /// Downloads [url] to [destPath]. [resumeIdentity] names the content (an
 /// interrupted download resumes only into the same identity). When given,

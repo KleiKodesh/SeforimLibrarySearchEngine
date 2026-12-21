@@ -2,7 +2,7 @@
 
 Hebrew full-text search over the Otzaria / Zayit `seforim.db`, built on a modified
 tantivy, returning **exactly** what KitveiHakodesh's FtsLib returns, plus Otzaria's
-search options. Read `README.md` for the architecture; this file is the working
+search options. Read `docs/DETAILS.md` for the architecture; this file is the working
 knowledge: rules the user set, how the parts fit, and lessons learned the hard way.
 
 **Purpose:** a new and improved search engine for Otzaria, and one engine that unifies
@@ -229,7 +229,7 @@ in one or two lines. Remove entries that turn out to be wrong.
   FtsLib parity, README kept current, no AI co-author line). Fix what it finds, then commit.
 - **NEVER add Claude as co-author** (no `Co-Authored-By: Claude` or any AI attribution
   line) in ANY commit or PR, in this repo AND in tantivy/. No exceptions, ever.
-- **Keep README.md current automatically**: every commit that adds, changes or
+- **Keep README.md / docs/DETAILS.md current automatically**: every commit that adds, changes or
   removes a feature, option, layout item, known difference or open item updates
   README.md in the SAME commit. Never leave it for later; don't wait to be asked.
 - **One SQLite per host app** (user, 2026-11-16): the C# engine package holds no SQLite / zstd;
@@ -595,3 +595,10 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   3 words). Test acronyms with the Hebrew ״, which the sanitizer folds to `"`.
 - Otzaria's Acronyms.json has no רמב"ם entry (it has רמב"ן etc.); check the asset
   before assuming the code is wrong.
+
+## Folder rule (user, 2026-12-21) - binding for every contributor and agent
+
+`engine/` = generic core only (full-text engine, C ABI, thin C#/Dart APIs, SeforimSemanticSearch in its own
+folders); `otzaria/` = only-Otzaria; `kitveihakodesh/` = only-Kitvei HaKodesh. App-specific work goes ONLY in its
+app's folder; nothing app-specific in `engine/`; no semantic code mixed into core full-text files; unsure = ask the
+maintainer first. Never edit the SeforimSemanticSearch submodule here. README stays short; details go in docs/.

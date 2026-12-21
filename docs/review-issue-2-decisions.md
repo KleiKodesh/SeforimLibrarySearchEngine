@@ -26,9 +26,11 @@ decided with the project owner item by item. Kept here so the issue can be answe
 | NE-029 memory cap per search session | Skipped | A new search cancels the previous one, so only one session is alive: nothing piles up. |
 | NE-030 results cache in Dart | App's job | Useful for scroll persistence, but that is app logic, not the search engine. |
 | NE-031 orderStamp getter | Done (ABI 72) | `se_index_order_stamp` / Dart `orderStamp`: same stamp a search reports. |
-| NE-032 row ranges -> position ranges | Doing (engine) | Mapping the host's own line ids to the engine's is engine logic: the search takes a filter on the host's ids, no host translation. |
+| NE-032 row ranges -> position ranges | Done (ABI 73) | Mapping the host's own line ids to the engine's is engine logic: the search takes a filter on the host's ids, no host translation. |
 | NE-033 per-hit text status / renumbering detection | App's job | The window is short (an update in progress). The app knows which books are mid-update and filters those hits by line id. |
+| NE-034 index info in Dart | Done | `IndexBuildRecord`: typed view of the build record (indexed books, text hashes, pending / skipped). No engine change: the record is our Dart builder's. |
+| NE-036 / NE-037 snippet tags | Doing | Rule: snippets carry no tags except the highlight marks; marks end at word bounds. |
 | NE-066 Dart tests in CI | Done (2320608) | Dart test + analyze for all three packages; non-blocking clippy. |
 | C# PRAGMA under a non-English locale | Fixed (6e719bc) | Numbers formatted with the invariant culture. |
 
-Open items continue from NE-034 in the issue's order.
+Open items continue from NE-039 in the issue's order.

@@ -64,12 +64,12 @@ jobs:
           dev/bench/run-all.sh --steps detect,db,build-tools,build-indexes
       - name: build the bench
         timeout-minutes: 20
-        run: cargo build --release -p engine-bench --example completion_bench
+        run: cargo build --release -p micro-benchmarks --example inline_suggest
       - name: autocomplete
         timeout-minutes: 45
         shell: bash
         run: |
-          python -X utf8 dev/bench/completion_bench.py target/release/examples/completion_bench.exe C:/bench/indexes/ours-nopos \
+          python -X utf8 dev/bench/completion_bench.py target/release/examples/inline_suggest.exe C:/bench/indexes/ours-nopos \
             "$(python -I dev/bench/get_db.py C:/bench/data --find-only | tail -n1)" C:/bench/completion.json "${{ inputs.limits || '50' }}" "${{ inputs.quotes || '150' }}"
       - if: always()
         uses: actions/upload-artifact@v4

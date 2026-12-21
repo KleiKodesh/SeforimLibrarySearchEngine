@@ -414,7 +414,7 @@ feed, DB chunks capped at 2,000 lines / 32 MB and engine batches at 1,000 lines 
 add time printed. `specs_report.py` carries the stage peaks into FTS-SPECS's build table.
 
 Release profile (workspace `Cargo.toml`): fat LTO, `codegen-units = 1`, `strip = "symbols"`.
-Measured win-x64: `seforim_search_native.dll` 8.92 MB -> 8.35 MB, locate_bench / find_all_bench
+Measured win-x64: `seforim_search_native.dll` 8.92 MB -> 8.35 MB, snippet_locate / find_all_matches
 same or faster (find_all one word best 24.1 -> 21.3 ms); release build ~7.4 -> ~13.5 min from clean.
 Rejected: opt-level "s" (7.22 MB, find_all ~23% slower); panic = "abort" (engine-ffi catches panics
 at the C boundary).
@@ -1461,7 +1461,7 @@ way: every query, collector and statistic sees one index with more segments.
     core, built once on first use; `pools::search_pool`) from a measured
     cut-off: 32 KiB of text. Positions reads use the same pool. The old per-call
     thread spawn cost about 1 ms a batch (16 short lines: 0.04 ms, 32: 1.1
-    ms); see `examples/search_pool_bench.rs` and `search_worker_pools.rs` for the numbers.
+    ms); see `examples/search_worker_pools.rs` and `search_worker_pools.rs` for the numbers.
   - It applies the word-distance and order filters. A short window's
     neighbour context is the host's job, presentation only (no neighbour or
     DB logic in the engine, and no second locate).
@@ -1628,7 +1628,7 @@ way: every query, collector and statistic sees one index with more segments.
     packed straight into the output. Same `.fmi` bytes as before. Full library
     (1.97M terms, SSD copy, peak private bytes): 768 -> 123 MB, under a plain
     one-segment merge (198 MB); time 0.07-0.09 -> 0.10-0.11 min.
-    Measure with `cargo run --release -p engine-bench --example fm_sidecar_bench -- <index copy>`.
+    Measure with `cargo run --release -p micro-benchmarks --example term_substring_build -- <index copy>`.
   - It serves the shapes FtsLib served with it: leading-`*` wildcards of
     the form `*core` and `*core*` (no `?`, core of 2+ letters) and fuzzy
     words. It also serves Otzaria's open-letter word options (advanced
@@ -2155,7 +2155,7 @@ stay available):
   eighth of the free RAM (never below 15 MB); idle, a quarter of the free RAM
   shared by the threads (at most 256 MB per thread). A worker above a lowered
   budget flushes its segment at its next batch and frees its buffer. The
-  moderate value is the knee measured with `writer_resources_bench` (300k
+  moderate value is the knee measured with `index_writer_resources` (300k
   synthetic lines, 8 threads): 15 MB/thread 0.7-2.2 min and 67-85 segments,
   32 MB 0.4-0.6 min, 64 MB 0.1-0.5 min and 8 segments, 128 MB 0.1-0.2 min;
   peak process memory 160 MB at 15 MB/thread, 320-380 MB at 64 MB (busy machine,
@@ -2182,8 +2182,8 @@ stay available):
   exit handlers), for the engine's own parallel indexing-side work; a normal-priority
   search pool joins it with issue #24. No indexing-side code is parallel yet (the FM
   sidecar build is single-threaded and runs at normal priority, above).
-- Micro benchmark: `cargo run --release -p engine-bench --example
-  writer_resources_bench -- [lines] [rounds]` (auto vs fixed, watcher
+- Micro benchmark: `cargo run --release -p micro-benchmarks --example
+  index_writer_resources -- [lines] [rounds]` (auto vs fixed, watcher
   overhead, simulated pressure).
 
 ### C# demo (`kitveihakodesh/demo`)
@@ -2382,7 +2382,7 @@ The snippet locator (`SnippetWindowLocator`, FtsLib's too) has a match mode
   quotes): a quote-free word finds the quoted token, a typed quote needs it
   unless ignore-quotes; the same in both engines (tested on both sides).
 
-Speed (`cargo run --release -p engine-bench --example find_all_bench`, a
+Speed (`cargo run --release -p micro-benchmarks --example find_all_matches`, a
 1,048,579-unit book-like page: vocalized words, tags, entities, quotes;
 one call per page, best of 30; this machine was shared with other builds,
 so absolute numbers are noisy, ratios hold): one word (20,311 matches): Rust 33.6 ms; from Dart through FFI 47.0 ms, the
@@ -2392,7 +2392,7 @@ benchmark) 77.9 ms in that run (74 ms vs 199 ms in a busier run); from C#
 54 ms (.NET 10) / 61 ms (.NET Framework 4.8), encode + FFI + copy
 included. Two-word phrase: Rust 49 ms. Issue #23's own figures (another
 machine): Dart 22.9 ms, the old Rust prepared matcher 62.5 ms. The default
-best-window locate is unchanged (`locate_bench` before/after, alternated:
+best-window locate is unchanged (`snippet_locate` before/after, alternated:
 full locate 38.7 vs 39.0 µs per 2.2 KB line, within noise).
 
 ## Autocomplete (Rust only so far)
@@ -2429,7 +2429,7 @@ counts right and wrong suggestions (`dev/bench/completion_bench.py`).
 
 The host loop that reads every hit spends most of its engine time locating
 snippets. Measured single-thread on 2.2 KB HTML lines
-(`cargo run --release -p engine-bench --example locate_bench`): the scanner
+(`cargo run --release -p micro-benchmarks --example snippet_locate`): the scanner
 went from ~100 to ~380 MB/s and the full locate from ~70 to ~250 MB/s, with
 byte-identical output (the old scanner is kept as a test-only reference and
 compared on ~65 edge cases plus 20,000 random strings). `locate_many` splits
@@ -2479,7 +2479,7 @@ capped walk, a word with all its prefixes). So a batch takes the positions
 only when its texts average more than `1500 + 2 x terms` bytes
 (`PositionSource::pays_off`); otherwise the text path, same snippets.
 
-Measured (`cargo run --release -p engine-bench --example positions_bench`,
+Measured (`cargo run --release -p micro-benchmarks --example snippets_from_positions`,
 full-index-v8, the first 4000 hits of each query with their seforim.db
 texts, 8 cores, median of 15 runs; the same snippets checked on every run):
 

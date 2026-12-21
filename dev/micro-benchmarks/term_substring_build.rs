@@ -1,7 +1,7 @@
 //! Issue #20: rebuilds the FM-index sidecar of an existing (merged) index, to measure the
 //! build's time and peak memory from outside (e.g. a private-bytes sampler on this process).
 //!
-//!     cargo run --release -p engine-bench --example fm_sidecar_bench -- <index dir>
+//!     cargo run --release -p micro-benchmarks --example term_substring_build -- <index dir>
 //!
 //! Removes the index's `.fmi` files first (work on a COPY of the index), then builds.
 
@@ -13,7 +13,7 @@ fn main() {
     let dir = std::path::PathBuf::from(
         std::env::args()
             .nth(1)
-            .expect("usage: fm_sidecar_bench <index dir>"),
+            .expect("usage: term_substring_build <index dir>"),
     );
     for entry in std::fs::read_dir(&dir).expect("index dir").flatten() {
         if entry.path().extension().is_some_and(|e| e == "fmi") {

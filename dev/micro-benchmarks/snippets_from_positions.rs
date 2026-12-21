@@ -3,9 +3,9 @@
 //! positions), checking both give the same snippets.
 //!
 //! ```text
-//! positions_bench <index-dir> @req.json ids <n> <out.txt>          write the first n hit line ids
-//! positions_bench <index-dir> @req.json bench <texts.jsonl>        text path vs locate_lines (automatic)
-//! positions_bench <index-dir> @req.json bench-forced <texts.jsonl> the same, positions read for every batch
+//! snippets_from_positions <index-dir> @req.json ids <n> <out.txt>          write the first n hit line ids
+//! snippets_from_positions <index-dir> @req.json bench <texts.jsonl>        text path vs locate_lines (automatic)
+//! snippets_from_positions <index-dir> @req.json bench-forced <texts.jsonl> the same, positions read for every batch
 //! ```
 //!
 //! `texts.jsonl`: one `[line_id, "text"]` per line (the host's SQLite texts).

@@ -52,7 +52,7 @@ pub const MAX_BUDGET_PER_THREAD: usize = 256_000_000;
 /// The cap before the disjoint build (`crate::index_build_experiments::legacy_build`, A/B only).
 const LEGACY_MAX_BUDGET_PER_THREAD: usize = 512_000_000;
 /// The moderate budget per thread while the user is active (issue #19
-/// follow-up): measured with `writer_resources_bench`, see
+/// follow-up): measured with `dev/micro-benchmarks/index_writer_resources.rs`, see
 /// [`active_budget_per_thread`].
 pub const ACTIVE_BUDGET_PER_THREAD: usize = 64_000_000;
 /// Budget per thread when the free RAM is unknown.

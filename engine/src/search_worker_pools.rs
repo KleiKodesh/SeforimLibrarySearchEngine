@@ -51,7 +51,7 @@ pub fn search_pool() -> &'static rayon::ThreadPool {
 /// whose texts hold fewer bytes than this runs sequentially on the caller's
 /// thread; from here on it is split across [`search_pool`].
 ///
-/// Measured (issue #24, `examples/search_pool_bench.rs`, 8 cores, best of 2x10
+/// Measured (issue #24, `dev/micro-benchmarks/search_worker_pools.rs`, 8 cores, best of 2x10
 /// alternated, sequential vs pool): the pool loses below ~12 KB (16 short
 /// lines, 1.5 KB: 0.026 vs 0.119 ms; 6 KB: 0.070 vs 0.131 ms; 12 KB: 0.129
 /// vs 0.150 ms), wins from ~24 KB (0.259 vs 0.192 ms) and clearly from ~35 KB

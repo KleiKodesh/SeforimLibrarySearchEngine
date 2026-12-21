@@ -2,7 +2,7 @@
 //! terms contain a given substring (the trigram-candidate count for `*x*`).
 //!
 //! ```text
-//! cargo run --release -p engine-bench --example termstats -- <index-dir> [core ...]
+//! cargo run --release -p micro-benchmarks --example term_dictionary_stats -- <index-dir> [core ...]
 //! ```
 
 use std::time::Instant;

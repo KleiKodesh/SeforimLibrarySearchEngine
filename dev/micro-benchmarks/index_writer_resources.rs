@@ -1,7 +1,7 @@
 //! Issue #19 micro benchmark: indexing a synthetic corpus with the writer's
 //! auto mode vs fixed settings, and the watcher's overhead.
 //!
-//!     cargo run --release -p engine-bench --example writer_resources_bench -- [lines] [rounds]
+//!     cargo run --release -p micro-benchmarks --example index_writer_resources -- [lines] [rounds]
 //!
 //! Modes (each round runs every mode once, interleaved):
 //! - fixed-200MB: the demos' old default (200 MB total, min(cores, 4) threads, normal priority)

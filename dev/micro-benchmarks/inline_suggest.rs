@@ -2,7 +2,7 @@
 //! (which holds the library and feeds the texts).
 //!
 //! ```text
-//! completion_bench <index-dir>      one JSON request per stdin line, one JSON answer per stdout line
+//! inline_suggest <index-dir>      one JSON request per stdin line, one JSON answer per stdout line
 //!   {"tokens": "text"}              -> ["word", ...]            the line's words as the index has them
 //!   {"open": {CompletionOptions}}   -> {"ms"}                   a new session
 //!   {"text": "typed so far"}        -> {"ms", "step"}           set_text + next

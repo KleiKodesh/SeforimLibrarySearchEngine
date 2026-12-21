@@ -743,6 +743,7 @@ class SearchOptions {
     this.lexicalFuzzy = false,
     this.proximityBase,
     this.positionRanges,
+    this.docKeys,
     this.skipPositions,
     this.declineOverCap = false,
     this.substring = false,
@@ -857,6 +858,13 @@ class SearchOptions {
   /// hits. Null = every position. Combined with [books].
   List<(int, int)>? positionRanges;
 
+  /// Filtered search by the host's own doc keys (the key-role field, e.g.
+  /// line ids): inclusive `(first, last)` ranges of key values (one id =
+  /// `(id, id)`), any order, overlaps allowed; an empty list = no hits. Null
+  /// = every key. Resolved in the engine: no translation into positions.
+  /// Combined with [books], [positionRanges] and [skipPositions].
+  List<(int, int)>? docKeys;
+
   /// Catalog positions the caller already holds (FtsLib's skipPositions): a
   /// bitmap, bit `p & 7` of byte `p >> 3` = engine position `p` (0-based). A
   /// line at a set position is no hit. Null = none.
@@ -922,6 +930,7 @@ class SearchOptions {
         if (books != null) 'books': books,
         if (sources != SearchSources.all) 'sources': sources.name,
         if (positionRanges != null) 'position_ranges': [for (final r in positionRanges!) [r.$1, r.$2]],
+        if (docKeys != null) 'doc_keys': [for (final r in docKeys!) [r.$1, r.$2]],
         if (skipPositions != null) 'skip_positions': base64Encode(skipPositions!),
         if (declineOverCap) 'decline_over_cap': true,
         if (substring) 'substring': true,

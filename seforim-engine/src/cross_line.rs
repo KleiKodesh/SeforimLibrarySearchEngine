@@ -903,7 +903,7 @@ fn line_checks(pair: &Pair, columns: &[LineColumns], inline: &HashSet<u64>, inpu
     {
         return false;
     }
-    if input.books.is_some_and(|b| !b.admits(book, position)) {
+    if input.books.is_some_and(|b| !b.admits(book, position, if b.reads_key() { lc.line_id.first(left.1).unwrap_or(0) } else { 0 })) {
         return false;
     }
     if let (Some(drop), Some(sections)) = (input.drop_sections, &lc.sections) {

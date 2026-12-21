@@ -177,6 +177,15 @@
   admit the line), so it covers every way of matching, cross-line pairs (by
   their first line) and the counts. A catalog-ordered scan
   jumps between the scope's doc ranges instead of checking every candidate.
+- **Filtered search by the host's doc keys** (ABI 73): `doc_keys`
+  (`[[first, last], ...]` of key-role values, e.g. line ids; one id =
+  `[id, id]`; inclusive, any order, overlaps allowed; Dart `docKeys`): only
+  lines whose key lies in a range come back (an empty list = no hits). The
+  engine resolves the keys itself, so the host never translates its ids into
+  positions: per segment the key field's term index gives the matching docs
+  (only keys present are visited), which narrow the scan's doc ranges like
+  position ranges, and every hit is checked against the key column in the
+  same `HitScope` (with books, position ranges and skipped positions).
 - **Skip held positions** (FtsLib's `skipPositions`):
   `skip_positions` (base64 bitmap, bit `p & 7` of byte `p >> 3` = position
   `p`, 0-based; C# `SkipPositions` byte[], Dart `skipPositions` Uint8List): a

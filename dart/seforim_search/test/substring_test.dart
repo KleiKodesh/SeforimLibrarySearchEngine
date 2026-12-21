@@ -59,6 +59,16 @@ void main() {
     expect(ids(SearchOptions(terms: ftsTerms('omega'), positionRanges: [])), isEmpty);
   });
 
+  test('doc keys: the host ids filter like their translated position ranges', () {
+    // line ids 10..15 sit at positions 0..5
+    expect(ids(SearchOptions(terms: ftsTerms('fgh'), substring: true, docKeys: [(14, 99), (11, 12)])), [11, 12, 14, 15]);
+    expect(ids(SearchOptions(terms: ftsTerms('fgh'), substring: true, docKeys: [(14, 99), (11, 12)])),
+        ids(SearchOptions(terms: ftsTerms('fgh'), substring: true, positionRanges: [(4, 9), (1, 2)])));
+    expect(ids(SearchOptions(terms: ftsTerms('omega'), docKeys: [(13, 13)])), [13]);
+    expect(ids(SearchOptions(terms: ftsTerms('omega'), docKeys: [(15, 15)], positionRanges: [(0, 3)])), isEmpty);
+    expect(ids(SearchOptions(terms: ftsTerms('omega'), docKeys: [])), isEmpty);
+  });
+
   test('declined: no indexable term, or over the cap', () {
     expect(ids(SearchOptions(terms: ftsTerms('!!!'), substring: true)), isNull);
     expect(ids(SearchOptions(terms: ftsTerms('fgh'), substring: true, declineOverCap: true, maxExpandedTerms: 4)), isNull);

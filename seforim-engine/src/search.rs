@@ -445,6 +445,17 @@ pub struct SearchRequest {
     /// come in any order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position_ranges: Option<Vec<(u64, u64)>>,
+    /// Filtered search by the host's own doc keys (the `Key` role field,
+    /// e.g. line ids): only lines whose key lies in one of these inclusive
+    /// `[first, last]` ranges come back (one id = `[id, id]`; an empty list
+    /// = no hits). None = every key. The engine resolves the keys itself
+    /// (the host never translates them into positions): each segment's
+    /// matching docs are read once from the key field's term index, so the
+    /// scan jumps between them as for position ranges, and every hit is
+    /// checked against the key column. Checked with `books`,
+    /// `position_ranges` and `skip_positions` (all must admit a line).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc_keys: Option<Vec<(u64, u64)>>,
     /// Catalog positions the caller already holds (FtsLib's `skipPositions`,
     /// `FtsPositionSet`): a line at a set position is no hit, checked with
     /// the book filter and the ranges. A search whose settings were loosened
@@ -584,6 +595,7 @@ impl Default for SearchRequest {
             required_phrase_gaps: Vec::new(),
             books: None,
             position_ranges: None,
+            doc_keys: None,
             skip_positions: None,
             decline_over_cap: false,
             order: ResultsOrder::Catalog,
@@ -1993,6 +2005,8 @@ pub(crate) struct HitScope {
     skip: Option<PositionSet>,
     /// Sorted by start, overlapping ranges merged.
     ranges: Option<Vec<(u64, u64)>>,
+    /// Host doc-key ranges (`SearchRequest::doc_keys`), merged like `ranges`.
+    keys: Option<Vec<(u64, u64)>>,
 }
 
 /// A set of catalog positions as a bitmap (FtsLib's `FtsPositionSet`):
@@ -2028,9 +2042,10 @@ impl HitScope {
     /// The scope of `request`; None when it restricts nothing.
     pub(crate) fn of(request: &SearchRequest) -> Option<Arc<HitScope>> {
         let mut scope = Self::new(request.books.as_deref(), request.position_ranges.as_deref());
-        if let Some(skip) = &request.skip_positions {
+        if request.skip_positions.is_some() || request.doc_keys.is_some() {
             let mut s = scope.map(|s| Arc::try_unwrap(s).unwrap_or_else(|a| (*a).clone())).unwrap_or_default();
-            s.skip = Some(skip.clone());
+            s.skip = request.skip_positions.clone();
+            s.keys = request.doc_keys.as_deref().map(merge_ranges);
             scope = Some(Arc::new(s));
         }
         scope
@@ -2040,19 +2055,13 @@ impl HitScope {
         if books.is_none() && ranges.is_none() {
             return None;
         }
-        let ranges = ranges.map(|r| {
-            let mut v: Vec<(u64, u64)> = r.iter().copied().filter(|(a, b)| a <= b).collect();
-            v.sort_unstable();
-            let mut merged: Vec<(u64, u64)> = Vec::with_capacity(v.len());
-            for (a, b) in v {
-                match merged.last_mut() {
-                    Some(last) if a <= last.1.saturating_add(1) => last.1 = last.1.max(b),
-                    _ => merged.push((a, b)),
-                }
-            }
-            merged
-        });
-        Some(Arc::new(HitScope { books: books.map(|b| b.iter().copied().collect()), skip: None, ranges }))
+        let ranges = ranges.map(merge_ranges);
+        Some(Arc::new(HitScope { books: books.map(|b| b.iter().copied().collect()), skip: None, ranges, keys: None }))
+    }
+
+    /// The check reads the hit's doc key (a doc-key filter).
+    pub(crate) fn reads_key(&self) -> bool {
+        self.keys.is_some()
     }
 
     /// The check reads the hit's book id (a book filter).
@@ -2065,22 +2074,41 @@ impl HitScope {
         self.ranges.is_some() || self.skip.is_some()
     }
 
-    /// True when a line of `book_id` at `position` is in scope.
-    pub(crate) fn admits(&self, book_id: u64, position: u64) -> bool {
+    /// True when a line of `book_id` at `position` with doc key `key` is in
+    /// scope (`key` is read only when [`reads_key`](Self::reads_key)).
+    pub(crate) fn admits(&self, book_id: u64, position: u64, key: u64) -> bool {
+        if self.keys.as_ref().is_some_and(|k| !in_ranges(k, key)) {
+            return false;
+        }
         if self.books.as_ref().is_some_and(|b| !b.contains(&book_id)) {
             return false;
         }
         if self.skip.as_ref().is_some_and(|s| s.contains(position)) {
             return false;
         }
-        match &self.ranges {
-            None => true,
-            Some(r) => {
-                let i = r.partition_point(|&(first, _)| first <= position);
-                i > 0 && r[i - 1].1 >= position
-            }
+        self.ranges.as_ref().is_none_or(|r| in_ranges(r, position))
+    }
+}
+
+/// Inclusive ranges sorted by start, empty ones dropped, overlapping or
+/// adjacent ones merged.
+fn merge_ranges(r: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut v: Vec<(u64, u64)> = r.iter().copied().filter(|(a, b)| a <= b).collect();
+    v.sort_unstable();
+    let mut merged: Vec<(u64, u64)> = Vec::with_capacity(v.len());
+    for (a, b) in v {
+        match merged.last_mut() {
+            Some(last) if a <= last.1.saturating_add(1) => last.1 = last.1.max(b),
+            _ => merged.push((a, b)),
         }
     }
+    merged
+}
+
+/// Whether `value` lies in one of the merged ranges `r`.
+fn in_ranges(r: &[(u64, u64)], value: u64) -> bool {
+    let i = r.partition_point(|&(first, _)| first <= value);
+    i > 0 && r[i - 1].1 >= value
 }
 
 /// The parts of `a` inside `b` (both sorted by start after this sorts them).
@@ -2208,7 +2236,8 @@ impl SegmentCollector for PlacedSegmentCollector {
         }
         if let Some(scope) = scope {
             let book_id = if scope.reads_book() { get(&self.columns[2]) } else { 0 };
-            if !scope.admits(book_id, position) {
+            let key = if scope.reads_key() { get(&self.columns[1]) } else { 0 };
+            if !scope.admits(book_id, position, key) {
                 return;
             }
         }
@@ -2418,6 +2447,9 @@ impl LineIndex {
             }
             out = intersect_ranges(out, by_position);
         }
+        if let Some(keys) = &scope.keys {
+            out = intersect_ranges(out, self.key_doc_runs(segment, keys)?);
+        }
         out.sort_unstable();
         let mut merged: Vec<(DocId, DocId)> = Vec::with_capacity(out.len());
         for (a, b) in out {
@@ -2427,6 +2459,41 @@ impl LineIndex {
             }
         }
         Ok(merged)
+    }
+
+    /// The runs of docs in `segment` whose doc key (the `Key` role field,
+    /// indexed) lies in `keys` (merged ranges), read from the key field's
+    /// term index: only the keys present are visited, one posting list each.
+    fn key_doc_runs(&self, segment: &SegmentReader, keys: &[(u64, u64)]) -> Result<Vec<(DocId, DocId)>> {
+        use tantivy::DocSet;
+        let inverted = segment.inverted_index(self.fields.line_id)?;
+        let mut docs: Vec<DocId> = Vec::new();
+        for &(first, last) in keys {
+            let lo = tantivy::Term::from_field_u64(self.fields.line_id, first);
+            let mut stream = inverted.terms().range().ge(lo.serialized_value_bytes());
+            if last < u64::MAX {
+                let hi = tantivy::Term::from_field_u64(self.fields.line_id, last + 1);
+                stream = stream.lt(hi.serialized_value_bytes());
+            }
+            let mut stream = stream.into_stream()?;
+            while stream.advance() {
+                let mut postings = inverted.read_postings_from_terminfo(stream.value(), tantivy::schema::IndexRecordOption::Basic)?;
+                let mut doc = postings.doc();
+                while doc != tantivy::TERMINATED {
+                    docs.push(doc);
+                    doc = postings.advance();
+                }
+            }
+        }
+        docs.sort_unstable();
+        let mut runs: Vec<(DocId, DocId)> = Vec::new();
+        for d in docs {
+            match runs.last_mut() {
+                Some(last) if d <= last.1.saturating_add(1) => last.1 = last.1.max(d),
+                _ => runs.push((d, d)),
+            }
+        }
+        Ok(runs)
     }
 
     /// Each book's first and last doc in `segment`, read once per segment.

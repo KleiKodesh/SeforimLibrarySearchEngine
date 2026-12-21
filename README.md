@@ -220,7 +220,7 @@ Key search options (each per word unless global; full list in
 | `match_nikud`, `match_teamim` | Vocalized matching (index built with `keep_marks`). |
 | `ignore_quotes`, `exact_quotes` | Gershayim handling. |
 | `max_word_distance`, `require_ordered`, `proximity`, `word_match` | Distance, order, per-pair gaps, all / any / at least N. |
-| `exclude`, `books`, `sources`, `path_prefixes`, `position_ranges` | Negative words, book / source filters. |
+| `exclude`, `books`, `sources`, `path_prefixes`, `position_ranges`, `doc_keys` | Negative words, book / source / position filters; `doc_keys` filters by the host's own ids (ranges, resolved in the engine). |
 | `max_expanded_terms` | Walk cap (default 2000, 0 = uncapped). |
 | `order`, `relevance_params`, `with_scores` | Catalog (default), relevance or generation order; BM25 per hit. |
 

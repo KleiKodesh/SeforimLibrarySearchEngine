@@ -707,7 +707,7 @@ impl CompletionSession {
                     }
                 }
                 let admitted = filter.as_ref().is_none_or(|(scope, columns)| {
-                    scope.admits(columns.book.first(target).unwrap_or(0), columns.position.first(target).unwrap_or(0))
+                    scope.admits(columns.book.first(target).unwrap_or(0), columns.position.first(target).unwrap_or(0), 0)
                 });
                 if admitted && alive.is_none_or(|a| a.is_alive(target)) {
                     kept.push((ord, target));

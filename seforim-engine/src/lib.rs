@@ -1183,6 +1183,78 @@ mod tests {
         }
     }
 
+    /// `doc_keys` (the host's own key values, resolved in the engine) equals
+    /// the old host-side translation into position ranges: same hits, exact
+    /// counts, streamed pulls and resume, on the scan and the collected path,
+    /// both index flavours, with several segments too. Keys are scattered
+    /// over the catalog order on purpose.
+    #[test]
+    fn doc_key_filter_equals_translated_position_ranges() {
+        let key_of = |i: u64| 1000 + (i * 37) % 400;
+        let docs: Vec<LineDoc> = (0..400u64)
+            .map(|i| line(key_of(i), i, 1 + i / 9, if i % 4 == 0 { "alpha beta" } else { "alpha gamma" }))
+            .collect();
+        let key_sets: Vec<Vec<(u64, u64)>> = vec![
+            vec![(1000, 1040)],
+            vec![(1100, 1100), (1203, 1203), (1399, 1399), (5000, 6000)],
+            vec![(1300, 1250), (1350, 1399), (1390, 1500)],
+            vec![],
+        ];
+        let translate = |keys: &[(u64, u64)]| -> Vec<(u64, u64)> {
+            docs.iter().filter(|d| keys.iter().any(|&(a, b)| a <= d.line_id && d.line_id <= b)).map(|d| (d.position, d.position)).collect()
+        };
+        for positions in [true, false] {
+            for merged in [true, false] {
+                let dir = tempfile::tempdir().unwrap();
+                let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+                let mut w = index.writer(50_000_000, 1).unwrap();
+                for (n, d) in docs.iter().enumerate() {
+                    w.add(d).unwrap();
+                    if !merged && n % 150 == 149 {
+                        w.commit(None).unwrap();
+                    }
+                }
+                w.commit(None).unwrap();
+                if merged {
+                    w.merge_all().unwrap();
+                } else {
+                    drop(w);
+                }
+                index.reload().unwrap();
+                let ids = |r: &SearchResult| r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>();
+                for keys in &key_sets {
+                    for (word_, books, after) in [("alpha", None, None), ("beta", None, None), ("alpha", Some(vec![3u64, 20, 40]), None), ("alpha", None, Some(120u64))] {
+                        let base = SearchRequest { groups: vec![word(word_, false)], books: books.clone(), after_position: after, ..Default::default() };
+                        let by_keys = SearchRequest { doc_keys: Some(keys.clone()), ..base.clone() };
+                        let by_positions = SearchRequest { position_ranges: Some(translate(keys)), ..base.clone() };
+                        for no_scan in [false, true] {
+                            index.test_only_no_scan.store(no_scan, std::sync::atomic::Ordering::Relaxed);
+                            let want = index.search(&by_positions).unwrap();
+                            let got = index.search(&by_keys).unwrap();
+                            let ctx = format!("positions={positions} merged={merged} {keys:?} {word_} {books:?} {after:?} no_scan={no_scan}");
+                            assert_eq!(ids(&got), ids(&want), "{ctx}");
+                            assert!(got.hits.iter().all(|h| keys.iter().any(|&(a, b)| a <= h.line_id && h.line_id <= b)), "{ctx}");
+                            let (gc, wc) = (got.counts(), want.counts());
+                            assert_eq!((gc.total, &gc.books, gc.exact), (wc.total, &wc.books, wc.exact), "{ctx}");
+                            // streamed: first pull, then the rest
+                            let mut s = index.search_streaming(&by_keys, None).unwrap();
+                            s.pull(usize::MAX, None).unwrap();
+                            assert!(s.is_complete(), "{ctx}");
+                            assert_eq!(ids(&s), ids(&want), "{ctx}");
+                            assert_eq!(s.counts().total, wc.total, "{ctx}");
+                        }
+                        index.test_only_no_scan.store(false, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+            }
+        }
+        // the JSON option
+        let parsed: crate::options::SearchOptions =
+            serde_json::from_value(serde_json::json!({"terms": [{"text": "alpha"}], "doc_keys": [[1, 2], [7, 7]]})).unwrap();
+        assert_eq!(parsed.doc_keys, Some(vec![(1, 2), (7, 7)]));
+        assert_eq!(parsed.to_request(false).unwrap().doc_keys, Some(vec![(1, 2), (7, 7)]));
+    }
+
     /// `skip_positions` (FtsLib's `skipPositions`): a line at a set position
     /// is no hit, on the scan, the collected path and both index flavours,
     /// with a book filter too; the bitmap comes as base64 in the options.

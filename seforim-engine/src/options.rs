@@ -157,6 +157,10 @@ pub struct SearchOptions {
     /// Filtered search by catalog position: inclusive `[first, last]`
     /// ranges (see `SearchRequest::position_ranges`). None = every position.
     pub position_ranges: Option<Vec<(u64, u64)>>,
+    /// Filtered search by the host's own doc keys: inclusive `[first, last]`
+    /// ranges of key values (see `SearchRequest::doc_keys`). None = every key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc_keys: Option<Vec<(u64, u64)>>,
     /// Catalog positions the caller already holds (see
     /// `SearchRequest::skip_positions`). None = none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -231,6 +235,7 @@ impl Default for SearchOptions {
             lexical_fuzzy: false,
             proximity_base: None,
             position_ranges: None,
+            doc_keys: None,
             skip_positions: None,
             decline_over_cap: false,
             substring: false,
@@ -574,6 +579,7 @@ impl SearchOptions {
                 context_words: self.context_words,
                 books: self.books.clone(),
                 position_ranges: self.position_ranges.clone(),
+                doc_keys: self.doc_keys.clone(),
                 skip_positions: self.skip_positions.clone(),
                 after_position: self.after_position,
                 resume_stamp: self.resume_stamp.clone(),
@@ -607,6 +613,7 @@ impl SearchOptions {
                 context_words: self.context_words,
                 books: self.books.clone(),
                 position_ranges: self.position_ranges.clone(),
+                doc_keys: self.doc_keys.clone(),
                 skip_positions: self.skip_positions.clone(),
                 decline_over_cap: self.decline_over_cap,
                 word_windows: self.word_windows,
@@ -795,6 +802,7 @@ impl SearchOptions {
             proximity: None,
             books: self.books.clone(),
             position_ranges: self.position_ranges.clone(),
+            doc_keys: self.doc_keys.clone(),
             skip_positions: self.skip_positions.clone(),
             decline_over_cap: self.decline_over_cap,
             order: self.order,

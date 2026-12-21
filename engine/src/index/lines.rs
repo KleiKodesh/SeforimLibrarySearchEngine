@@ -1736,7 +1736,7 @@ impl LineWriter {
     /// books it does not list go last, in their old order; a book listed
     /// twice is an error).
     /// Each book keeps its lines in their old order and spacing; the books
-    /// are packed in the new order from position 0 (see [`crate::indexing::sort`]).
+    /// are packed in the new order from position 0 (see [`crate::index::sort`]).
     ///
     /// Pending adds and deletes are committed first (keeping the payload).
     /// Then ONE reordering merge writes every line in the new order into a
@@ -1759,13 +1759,13 @@ impl LineWriter {
         mut self,
         book_order: &[u64],
         cancel: Option<crate::CancelToken>,
-        progress: Option<crate::indexing::sort::ResortProgressFn>,
+        progress: Option<crate::index::sort::ResortProgressFn>,
     ) -> Result<u64> {
         if !self.rules.resort {
             // e.g. an index whose sort values ARE its keys (issue #44)
             return Err(crate::Error::Unsupported("this index keeps its document order (its rules): it is never re-sorted".into()));
         }
-        use crate::indexing::sort::ResortStage;
+        use crate::index::sort::ResortStage;
         let report = |stage: ResortStage, done: u64, total: u64| {
             if let Some(p) = &progress {
                 p(stage, done, total);
@@ -1788,7 +1788,7 @@ impl LineWriter {
             let (schema, fields) = (self.writer.index().schema(), self.fields);
             let failed = plan_error.clone();
             let plan: tantivy::indexer::ReorderPlanFn = Box::new(move |readers| {
-                crate::indexing::sort::plan(readers, &schema, fields, &order).map_err(|e| {
+                crate::index::sort::plan(readers, &schema, fields, &order).map_err(|e| {
                     *failed.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.to_string());
                     tantivy::TantivyError::InvalidArgument(e.to_string())
                 })

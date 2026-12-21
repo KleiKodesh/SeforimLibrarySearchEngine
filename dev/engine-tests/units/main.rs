@@ -10,11 +10,11 @@ mod index {
     mod fm_index;
     mod lines;
     mod schema;
+    mod sort;
 }
 mod indexing {
     mod throttle;
     mod merge_updates;
-    mod sort;
 }
 mod inline_suggest;
 mod results {

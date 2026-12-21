@@ -1037,7 +1037,7 @@ way: every query, collector and statistic sees one index with more segments.
   794 MB: whole fast-field columns and the new positions held at once, 16-24 bytes per
   line in the plan, unbounded per-term buffers); time 1.91 min with the sidecar (was
   1.46-1.77 min). The FM sidecar rebuild after it peaked at 770 MB, the same as a build's
-  sidecar step; since issue #20 it peaks at 123 MB (see FM-index sidecar). Tests: `engine/src/indexing/sort.rs`,
+  sidecar step; since issue #20 it peaks at 123 MB (see FM-index sidecar). Tests: `engine/src/index/sort.rs`,
   tantivy `indexer/reorder.rs`, Dart `resortAndClose`.
 - **Index:** create or open; positions optional; add/delete/commit lines
   (`line_id`, `position`, `book_id`, text indexed but not stored; see the

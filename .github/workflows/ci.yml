@@ -47,7 +47,7 @@ jobs:
           echo "SSS_NATIVE=$(pwd -W 2>/dev/null || pwd)/target/sss-test/release/$lib" >> "$GITHUB_ENV"
       - name: C# (JSON, then MessagePack)
         run: |
-          p=engine/bindings/csharp/SeforimSearch.Semantic.Tests
+          p=dev/SeforimSearch.Semantic.Tests
           dotnet build $p -c Release -p:SeforimFetchPrebuiltNative=false -nologo -v q
           dotnet run --no-build --project $p -c Release -- "$RUNNER_TEMP/sss-fixture.json" "$SSS_NATIVE"
           dotnet run --no-build --project $p -c Release -- "$RUNNER_TEMP/sss-fixture.json" "$SSS_NATIVE" --msgpack

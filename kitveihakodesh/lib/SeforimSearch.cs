@@ -1,5 +1,92 @@
+// The C# binding of the engine's C ABI (seforim_search_native; engine/src/ffi.rs): P/Invoke
+// declarations, safe handles, the ABI version check and SeforimSemanticSearch's se_sss_* calls.
+// One file, thin; the API over it is in Engine/.
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
+using SeforimSearch.Engine.Native;
+
+namespace SeforimSearch.Engine
+{
+    /// <summary>
+    /// The C ABI check: the native library's <c>se_abi_version()</c> must equal
+    /// <see cref="Expected"/> (engine-ffi <c>SE_ABI_VERSION</c>; dev/release/check_sync.py
+    /// keeps them in sync). Every public entry point runs <see cref="EnsureLoaded"/> once.
+    /// </summary>
+    public static class NativeAbi
+    {
+        /// <summary>The C ABI version this package was built for.</summary>
+        public const int Expected = 67;
+
+        private static readonly object Gate = new object();
+        private static volatile bool _checked;
+
+        /// <summary>The loaded library's ABI version (0 = older than ABI versioning).</summary>
+        public static int Loaded
+        {
+            get
+            {
+                try { return (int)NativeMethods.se_abi_version(); }
+                catch (EntryPointNotFoundException) { return 0; }
+            }
+        }
+
+        /// <summary>The path the native library was loaded from ("" when unknown).</summary>
+        public static string LoadedPath
+        {
+            get
+            {
+                try { return Interop.FromUtf8Z(NativeMethods.se_native_library_path()); }
+                catch (EntryPointNotFoundException) { return ""; }
+            }
+        }
+
+        /// <summary>Checks the loaded library once; throws <see cref="SeforimEngineException"/>
+        /// naming both versions and the library path on a mismatch.</summary>
+        public static void EnsureLoaded()
+        {
+            if (_checked) return;
+            lock (Gate)
+            {
+                if (_checked) return;
+                Verify(Loaded, LoadedPath, Expected);
+                _checked = true;
+            }
+        }
+
+        /// <summary>Switches the engine's structured data to MessagePack (ABI 39,
+        /// <c>se_set_wire_format(1)</c>): every request this package builds is written as
+        /// MessagePack and every result is read from MessagePack, with no JSON text anywhere
+        /// between the engine and the caller. Process-wide; call it once at startup, before
+        /// opening any index. Public types and behaviour are unchanged. Without it the engine
+        /// speaks JSON (the default, as for the Dart package and tools).</summary>
+        public static void UseMessagePack()
+        {
+            EnsureLoaded();
+            lock (Gate)
+            {
+                if (Wire.MessagePack) return;
+                Interop.Check(NativeMethods.se_set_wire_format(1));
+                Wire.SetMessagePack();
+            }
+        }
+
+        /// <summary>True after <see cref="UseMessagePack"/>.</summary>
+        public static bool MessagePackEnabled => Wire.MessagePack;
+
+        /// <summary>Throws unless <paramref name="loaded"/> == <paramref name="expected"/>.</summary>
+        public static void Verify(int loaded, string path, int expected = Expected)
+        {
+            if (loaded == expected) return;
+            string where = string.IsNullOrEmpty(path) ? "seforim_search_native (path unknown)" : path;
+            throw new SeforimEngineException(
+                "seforim_search_native ABI mismatch: the .NET package SeforimSearch.Engine needs ABI " + expected +
+                ", the library at \"" + where + "\" has ABI " +
+                (loaded == 0 ? "0 (older than ABI versioning)" : loaded.ToString()) +
+                ". Use the native library built for this package version.");
+        }
+    }
+}
 
 namespace SeforimSearch.Engine.Native
 {
@@ -416,5 +503,228 @@ namespace SeforimSearch.Engine.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern void se_completion_close(IntPtr session);
+    }
+}
+
+namespace SeforimSearch.Engine.Native
+{
+    /// <summary>Owns a native index pointer; freed exactly once.</summary>
+    internal sealed class IndexHandle : SafeHandle
+    {
+        public IndexHandle() : base(IntPtr.Zero, true) { }
+
+        /// <summary>A view of an index the engine owns elsewhere (a user index's own handle):
+        /// never closed from here.</summary>
+        internal IndexHandle(IntPtr borrowed) : base(IntPtr.Zero, false) { SetHandle(borrowed); }
+        public override bool IsInvalid => handle == IntPtr.Zero;
+        protected override bool ReleaseHandle() { NativeMethods.se_index_close(handle); return true; }
+    }
+
+    /// <summary>Owns a native user index pointer (issue #44); freed exactly once. The index
+    /// stays open inside every index it was attached to.</summary>
+    internal sealed class UserIndexHandle : SafeHandle
+    {
+        public UserIndexHandle() : base(IntPtr.Zero, true) { }
+        public override bool IsInvalid => handle == IntPtr.Zero;
+        protected override bool ReleaseHandle() { NativeMethods.se_user_index_close(handle); return true; }
+    }
+
+    /// <summary>Owns a native writer pointer; freed exactly once.</summary>
+    internal sealed class WriterHandle : SafeHandle
+    {
+        public WriterHandle() : base(IntPtr.Zero, true) { }
+        public override bool IsInvalid => handle == IntPtr.Zero;
+        protected override bool ReleaseHandle() { NativeMethods.se_writer_close(handle); return true; }
+
+        /// <summary>Hands the pointer to a native call that consumes it.</summary>
+        public IntPtr Detach()
+        {
+            IntPtr h = handle;
+            SetHandleAsInvalid();
+            return h;
+        }
+    }
+
+    /// <summary>Owns a native search pointer; freed exactly once.</summary>
+    internal sealed class SearchHandle : SafeHandle
+    {
+        public SearchHandle() : base(IntPtr.Zero, true) { }
+        public override bool IsInvalid => handle == IntPtr.Zero;
+        protected override bool ReleaseHandle() { NativeMethods.se_search_close(handle); return true; }
+    }
+
+    /// <summary>Owns a native autocomplete session; freed exactly once.</summary>
+    internal sealed class CompletionHandle : SafeHandle
+    {
+        public CompletionHandle() : base(IntPtr.Zero, true) { }
+        public override bool IsInvalid => handle == IntPtr.Zero;
+        protected override bool ReleaseHandle() { NativeMethods.se_completion_close(handle); return true; }
+    }
+
+    /// <summary>Owns a native cancel token; freed exactly once (a search holding
+    /// it keeps its own reference inside the engine).</summary>
+    internal sealed class CancelTokenHandle : SafeHandle
+    {
+        public CancelTokenHandle() : base(IntPtr.Zero, true) { }
+        public override bool IsInvalid => handle == IntPtr.Zero;
+        protected override bool ReleaseHandle() { NativeMethods.se_cancel_token_free(handle); return true; }
+    }
+
+    /// <summary>Owns a native documents index pointer; freed exactly once.</summary>
+    internal sealed class DocsIndexHandle : SafeHandle
+    {
+        public DocsIndexHandle() : base(IntPtr.Zero, true) { }
+        public override bool IsInvalid => handle == IntPtr.Zero;
+        protected override bool ReleaseHandle() { NativeMethods.se_docs_close(handle); return true; }
+    }
+
+    /// <summary>Owns a native documents writer pointer; freed exactly once.</summary>
+    internal sealed class DocsWriterHandle : SafeHandle
+    {
+        public DocsWriterHandle() : base(IntPtr.Zero, true) { }
+        public override bool IsInvalid => handle == IntPtr.Zero;
+        protected override bool ReleaseHandle() { NativeMethods.se_docs_writer_close(handle); return true; }
+    }
+
+    /// <summary>Owns a documents search's matches; freed exactly once.</summary>
+    internal sealed class DocsMatchesHandle : SafeHandle
+    {
+        public DocsMatchesHandle() : base(IntPtr.Zero, true) { }
+        public override bool IsInvalid => handle == IntPtr.Zero;
+        protected override bool ReleaseHandle() { NativeMethods.se_docs_matches_free(handle); return true; }
+    }
+
+    /// <summary>UTF-8 marshalling and native-error helpers.</summary>
+    internal static class Interop
+    {
+        private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
+
+        public static byte[] ToUtf8(string? s) => s == null ? Array.Empty<byte>() : Utf8.GetBytes(s);
+
+        public static unsafe string FromUtf8Z(IntPtr p)
+        {
+            if (p == IntPtr.Zero) return "";
+            byte* b = (byte*)p;
+            int len = 0;
+            while (b[len] != 0) len++;
+            return Utf8.GetString(b, len);
+        }
+
+        /// <summary>The native library's last error for this thread.</summary>
+        public static string LastError()
+        {
+            string message = FromUtf8Z(NativeMethods.se_last_error());
+            return message.Length == 0 ? "unknown native error" : message;
+        }
+
+        /// <summary>The exception for the last native error: an
+        /// <see cref="OperationCanceledException"/> when the search was cancelled.</summary>
+        public static Exception Fail(string message) =>
+            NativeMethods.se_last_error_cancelled() != 0
+                ? new OperationCanceledException(message)
+                : new SeforimEngineException(message);
+
+        /// <summary>Throws when a status call failed.</summary>
+        public static void Check(int status)
+        {
+            if (status != 0) throw Fail(LastError());
+        }
+
+        /// <summary>Throws when a handle-returning call failed.</summary>
+        public static T Check<T>(T handle) where T : SafeHandle
+        {
+            if (handle.IsInvalid) throw Fail(LastError());
+            return handle;
+        }
+
+        /// <summary>Reads and frees an engine-owned JSON string.</summary>
+        public static string TakeString(IntPtr p)
+        {
+            if (p == IntPtr.Zero) throw Fail(LastError());
+            try { return FromUtf8Z(p); }
+            finally { NativeMethods.se_string_free(p); }
+        }
+
+        /// <summary>Copies and frees engine-owned UTF-8 bytes given as pointer + length
+        /// (an embedded NUL is kept).</summary>
+        public static unsafe string TakeBytes(IntPtr p, UIntPtr len)
+        {
+            if (p == IntPtr.Zero) throw Fail(LastError());
+            try { return Utf8.GetString((byte*)p, checked((int)(ulong)len)); }
+            finally { NativeMethods.se_bytes_free(p, len); }
+        }
+
+        /// <summary>Copies and frees an engine-owned u32 buffer.</summary>
+        public static uint[] TakeBuffer(SeBuffer buffer)
+        {
+            if (buffer.Data == IntPtr.Zero && (ulong)buffer.Len == 0 && (ulong)buffer.Cap == 0)
+            {
+                // Either an empty result or an error; errors leave a message.
+                string error = FromUtf8Z(NativeMethods.se_last_error());
+                if (error.Length != 0) throw Fail(error);
+                return Array.Empty<uint>();
+            }
+            try
+            {
+                int len = checked((int)(ulong)buffer.Len);
+                var result = new uint[len];
+                if (len > 0)
+                {
+                    var asInts = new int[len];
+                    Marshal.Copy(buffer.Data, asInts, 0, len);
+                    Buffer.BlockCopy(asInts, 0, result, 0, len * 4);
+                }
+                return result;
+            }
+            finally
+            {
+                NativeMethods.se_buffer_free(buffer);
+            }
+        }
+    }
+}
+
+namespace SeforimSearch.Engine.Semantic
+{
+    /// <summary>SeforimSemanticSearch's C ABI (se_sss_*, engine-ffi src/sss.rs) in seforim_search_native.
+    /// Strings cross as UTF-8 pointer + length; results in the wire format (free as the rest).</summary>
+    internal static unsafe class SssNative
+    {
+        private const string Lib = "seforim_search_native";
+
+        // An explicit static constructor (no beforefieldinit) runs before the first call of any
+        // se_sss_* below: the ABI check every public entry point of the package makes.
+        static SssNative() => NativeAbi.EnsureLoaded();
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_last_error();
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_cancel_new();
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void se_sss_cancel(IntPtr cancel);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void se_sss_cancel_free(IntPtr cancel);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_open(byte* request, UIntPtr len);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void se_sss_close(IntPtr engine);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_vectors_info(byte* dir, UIntPtr len);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_coverage(byte* dir, UIntPtr len, IntPtr cancel);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_covered_books(byte* dir, UIntPtr len, IntPtr cancel);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_covered_books_stamp(byte* dir, UIntPtr len);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_window_span(byte* text, UIntPtr len, byte window);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern long se_sss_library_version(IntPtr engine);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_info(IntPtr engine);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_model_info(IntPtr engine);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_reload(IntPtr engine);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_search(IntPtr engine, byte* request, UIntPtr len, IntPtr cancel);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_similar(IntPtr engine, byte* request, UIntPtr len, IntPtr cancel);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_nearest(IntPtr engine, byte* request, UIntPtr len, IntPtr cancel);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_embed(IntPtr engine, byte* request, UIntPtr len, IntPtr cancel);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_query_tokens(IntPtr engine, byte* request, UIntPtr len);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_highlights(IntPtr engine, byte* request, UIntPtr len, IntPtr cancel);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_highlights_now(IntPtr engine, byte* request, UIntPtr len);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_compact(IntPtr engine, byte* policy, UIntPtr len, IntPtr cancel);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_verify(IntPtr engine, IntPtr cancel);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_retire_previous(IntPtr engine, IntPtr cancel);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_update_start(byte* request, UIntPtr len);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_update_progress(IntPtr update);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void se_sss_update_cancel(IntPtr update);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_update_wait(IntPtr update);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void se_sss_update_free(IntPtr update);
     }
 }

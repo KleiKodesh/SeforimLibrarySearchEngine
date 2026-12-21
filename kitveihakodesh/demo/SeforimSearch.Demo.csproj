@@ -1,9 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    The demo CLI and selftest: the engine package (SeforimSearch.Engine) fed from seforim.db
-    (SeforimSearch.SeforimDb). Host/ holds the demo's host logic ported from KitveiHakodesh
-    Core / FtsLib: index build and per-book updates, FtsLib's batch plan, snippet texts.
+    The demo CLI and selftest: the engine package (kitveihakodesh/lib, SeforimSearch.Engine) fed
+    from seforim.db. SeforimDb/ reads seforim.db (schema probe, zstd line content, catalog order,
+    footnote ids, provenance fingerprint, the pooled corpus, the related-forms lexicon) on
+    Microsoft.Data.Sqlite: the demo's own SQLite (the engine package holds none). Host/ holds
+    the demo's host logic ported from KitveiHakodesh Core / FtsLib: index build and per-book updates, FtsLib's batch plan, snippet texts.
 
     Builds and runs on both .NET 10 and .NET Framework 4.8.
   -->
@@ -19,19 +21,21 @@
     <PlatformTarget Condition="'$(OS)' == 'Windows_NT'">x64</PlatformTarget>
     <RuntimeIdentifier Condition="'$(TargetFramework)' == 'net48'">win-x64</RuntimeIdentifier>
     <RootNamespace>SeforimSearch.Demo</RootNamespace>
-    <!-- CS0436: the net48 polyfills are linked into each project and visible through
-         InternalsVisibleTo; the local copy wins, as intended. -->
-    <NoWarn>$(NoWarn);CS0436;CS1591;CS8600;CS8601;CS8602;CS8603;CS8604;CS8618;CS8625</NoWarn>
+    <NoWarn>$(NoWarn);CS1591;CS8600;CS8601;CS8602;CS8603;CS8604;CS8618;CS8625</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\engine\bindings\csharp\SeforimSearch.Engine\SeforimSearch.Engine.csproj" />
-    <ProjectReference Include="..\lib\SeforimSearch.SeforimDb.csproj" />
+    <ProjectReference Include="..\lib\SeforimSearch.Engine.csproj" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
-    <Compile Include="..\lib\Compat\NetFrameworkPolyfills.cs" Link="Compat\NetFrameworkPolyfills.cs" />
     <Using Include="SeforimSearch.Demo.Compat" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">

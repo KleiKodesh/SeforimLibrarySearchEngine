@@ -130,7 +130,7 @@ jobs:
                   os.makedirs(f'native-artifacts/{rid}', exist_ok=True)
                   shutil.copy(f'dist/{release_file(name)}', f'native-artifacts/{rid}/{built_file(name)}')
           EOF
-          dotnet pack engine/bindings/csharp/SeforimSearch.Engine/SeforimSearch.Engine.csproj -c Release -o dist
+          dotnet pack kitveihakodesh/lib/SeforimSearch.Engine.csproj -c Release -o dist
       - name: GitHub release
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |

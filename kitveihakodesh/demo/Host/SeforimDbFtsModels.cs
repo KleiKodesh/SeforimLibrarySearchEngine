@@ -134,7 +134,7 @@ namespace SeforimSearch.Demo.Host
         /// <summary>seforim.db as the host reads it (the host layer holds no SQL of its own).</summary>
         private readonly SeforimDbSqliteDataSource _source;
 
-        /// <param name="source">The host's seforim.db layer (default: SeforimSearch.SeforimDb's
+        /// <param name="source">The host's seforim.db layer (default: the demo's SeforimDb/
         /// SeforimDbSqliteDataSource). Not owned: Dispose only releases its idle connections.</param>
         public SeforimDbFtsEngine(string indexPath, SeforimDbSqliteDataSource source)
         {

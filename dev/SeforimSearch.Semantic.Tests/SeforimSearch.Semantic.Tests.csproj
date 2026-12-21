@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Checks of the thin C# API over SeforimSemanticSearch (Semantic/ in SeforimSearch.Engine)
+  <!-- Checks of the thin C# API over SeforimSemanticSearch (kitveihakodesh/lib: SeforimSearch.cs + Engine/SemanticEngine.cs)
        against the small fixture set dev/sss-fixture writes. Run:
        dotnet run (Release, SeforimFetchPrebuiltNative=false) with the args: fixture.json, then the
        native library built without default features and with otzaria + semantic-test. -->
@@ -11,6 +11,6 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\SeforimSearch.Engine\SeforimSearch.Engine.csproj" />
+    <ProjectReference Include="..\..\kitveihakodesh\lib\SeforimSearch.Engine.csproj" />
   </ItemGroup>
 </Project>

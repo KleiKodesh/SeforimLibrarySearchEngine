@@ -206,7 +206,7 @@ in one or two lines. Remove entries that turn out to be wrong.
   README.md in the SAME commit. Never leave it for later; don't wait to be asked.
 - **One SQLite per host app** (user, 2026-11-16): the C# engine package holds no SQLite / zstd;
   each host feeds it from its own DB code (KitveiHakodesh through its own `FtsLib.Tantivy`
-  drop-in; the demo through `SeforimSearch.SeforimDb`). The FtsLib-shaped facade project
+  drop-in; the demo through its own `kitveihakodesh/demo/SeforimDb/`). The FtsLib-shaped facade project
   (`SeforimSearch.FtsFacade`) was deleted 2026-12-02 (user): obsolete once KHS had its drop-in;
   its host logic lives on in the demo's `Host/` folder.
 - **Multi-platform**: any native OS through one C ABI; web goes through a server.
@@ -246,11 +246,11 @@ engine/src/       line index fed by host · search in catalog order · snippet s
    ↑
 engine/bindings/ffi/engine-ffi/           C ABI → seforim_search_native.dll
    ↑
-engine/bindings/csharp/SeforimSearch.Engine/   netstandard2.0 P/Invoke package
+kitveihakodesh/lib/      SeforimSearch.cs (thin binding) + .NET API, netstandard2.0
    ↑
 kitveihakodesh/demo/     CLI + selftest; Host/ = host logic ported from Core / FtsLib
                                (build / updates, coordinator, batch plan, snippet texts);
-                               reads seforim.db through kitveihakodesh/lib/
+                               reads seforim.db through its SeforimDb/
                                (seforim.db code copied from Core, sqlite + zstd)
 ```
 
@@ -591,7 +591,7 @@ Never edit the SeforimSemanticSearch submodule here. README stays short; details
 
 Submodule `engine/SeforimSemanticSearch` (Otzaria's, like this engine; never edit it here) is compiled into
 engine-ffi, the one native library `seforim_search_native`, in every build and release: its C ABI se_sss_* is
-`engine/bindings/ffi/engine-ffi/src/sss.rs`; bindings `engine/bindings/{csharp/SeforimSearch.Engine/Semantic,dart/seforim_search/lib/src/sss}`.
+`engine/bindings/ffi/engine-ffi/src/sss.rs`; bindings C# `kitveihakodesh/lib/SeforimSearch.cs` (SssNative) + `SemanticEngine.cs`, Dart `engine/bindings/dart/seforim_search/lib/src/sss`.
 Every main-workspace build needs the submodule checked out (cargo loads its manifests) and its prebuilt static
 FAISS: `git submodule update --init engine/tantivy engine/SeforimSemanticSearch`, then
 `OTZARIA_FAISS_DIR=$(dev/faiss/fetch_prebuilt.sh [<triple>])` (hashes pinned in `dev/faiss/SHA256SUMS`; CI: action

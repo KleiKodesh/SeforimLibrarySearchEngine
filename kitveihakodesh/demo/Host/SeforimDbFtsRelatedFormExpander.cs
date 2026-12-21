@@ -58,7 +58,7 @@ namespace SeforimSearch.Demo.Host
         private readonly SeforimDbSqliteRelatedFormLexicon? _lexicon;
 
         /// <param name="lexicon">The artifact as the host reads it (the host layer holds no SQL of its own;
-        /// default: SeforimSearch.SeforimDb's SeforimDbSqliteRelatedFormLexicon, which also finds
+        /// default: the demo's SeforimDb/ SeforimDbSqliteRelatedFormLexicon, which also finds
         /// it next to the app), or null for "not installed": the expander is then inert rather
         /// than broken.</param>
         public SeforimDbFtsRelatedFormExpander(SeforimDbSqliteRelatedFormLexicon? lexicon)

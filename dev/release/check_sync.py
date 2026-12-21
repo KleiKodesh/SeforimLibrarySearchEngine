@@ -46,8 +46,8 @@ def main():
     versions = {
         "engine/bindings/ffi/engine-ffi/Cargo.toml": grab("engine/bindings/ffi/engine-ffi/Cargo.toml", r'^version\s*=\s*"([^"]+)"'),
         "engine/bindings/dart/seforim_search/pubspec.yaml": grab("engine/bindings/dart/seforim_search/pubspec.yaml", r"^version:\s*([^\s#]+)"),
-        "engine/bindings/csharp/SeforimSearch.Engine/SeforimSearch.Engine.csproj": grab(
-            "engine/bindings/csharp/SeforimSearch.Engine/SeforimSearch.Engine.csproj", r"<Version>([^<]+)</Version>"),
+        "kitveihakodesh/lib/SeforimSearch.Engine.csproj": grab(
+            "kitveihakodesh/lib/SeforimSearch.Engine.csproj", r"<Version>([^<]+)</Version>"),
     }
     version = versions["engine/bindings/ffi/engine-ffi/Cargo.toml"]
     if len(set(versions.values())) != 1:
@@ -56,7 +56,7 @@ def main():
     abis = {
         "engine-ffi SE_ABI_VERSION": grab("engine/bindings/ffi/engine-ffi/src/lib.rs", r"pub const SE_ABI_VERSION: u32 = (\d+);"),
         "Dart seforimAbiVersion": grab("engine/bindings/dart/seforim_search/lib/src/native.dart", r"const int seforimAbiVersion = (\d+);"),
-        "C# NativeAbi.Expected": grab("engine/bindings/csharp/SeforimSearch.Engine/NativeAbi.cs", r"public const int Expected = (\d+);"),
+        "C# NativeAbi.Expected": grab("kitveihakodesh/lib/SeforimSearch.cs", r"public const int Expected = (\d+);"),
     }
     if len(set(abis.values())) != 1:
         errors.append("ABI versions differ: " + ", ".join(f"{k}={v}" for k, v in abis.items()))

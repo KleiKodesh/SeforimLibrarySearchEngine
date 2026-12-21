@@ -40,7 +40,7 @@ Feature specs and the latest numbers: [BENCHMARK-RESULTS.md](../../BENCHMARK-RES
 | `speed` | every query of every speed set through each engine as a separate process: one warm-up, then RUNS (3) timed runs, median; every hit is read; strictly sequential | speed |
 | `load` | load mode (issue #31): LOAD_SEARCHERS (4) concurrent searches, each running the LOAD_SET query set LOAD_ROUNDS (3) times, on a COPY of the positions index while one writer re-indexes LOAD_UPDATE_LINES (100) lines and commits every LOAD_COMMIT_MS (1000) ms; first-batch and total p50 / p95 / max per query, hit counts stable, commit latency (`search_report.py --load`) | sb-load-pos |
 | `hitcount` | ours vs Otzaria hit counts with equivalent options (`hitcount.py`); differences carry the hand classification in `hitcount-classes.json` (our bug / Otzaria bug / deliberate deviation / not equivalent query / mixed), else `unclassified` | Otzaria parity of results |
-| `report` | publishes this run's small result files from `OUT_DIR` into `RESULTS_DIR` (committed `bench-results/`), then `dev/full-library-runs/benchmark_results_report.py` regenerates the specs md + README/CLAUDE.md blocks from there; `machine.txt` holds the machine inventory | one report |
+| `report` | publishes this run's small result files from `OUT_DIR` into `RESULTS_DIR` (committed `dev/full-library-runs/results/`), then `dev/full-library-runs/benchmark_results_report.py` regenerates the specs md + README/CLAUDE.md blocks from there; `machine.txt` holds the machine inventory | one report |
 
 **Timing definitions** (see `dev/full-library-runs/search_report.py`): total = the whole search call
 from the host's side, every hit read; first batch = from the search call to the first page
@@ -65,7 +65,7 @@ same section, book filter), common / medium / rare queries, each with ours' requ
 Otzaria driver's arguments. Per query and engine: first page (256 hits with snippets) and total,
 cold (first search in a fresh process) and warm (median), hit counts, ours' stages
 (engine-first / text / locate / rest); Otzaria's page cache is cleared before each run
-(`--clear-cache`), its cached repeat is reported apart. Results: `bench-results/typespeed/`.
+(`--clear-cache`), its cached repeat is reported apart. Results: `dev/full-library-runs/results/typespeed/`.
 
 ## 3. What you need
 
@@ -109,7 +109,7 @@ throttles on battery).
 ## 4. Running
 
 Configuration: `dev/full-library-runs/full-library.env` (copy to `full-library.local.env` for local overrides):
-`DB_PATH`, `OUT_DIR` (default `~/seforim-bench`), `RESULTS_DIR` (default `bench-results/`), `KITVEI_DIR`, `KITVEI_REF`, index dirs, `STEPS`, `RUNS`,
+`DB_PATH`, `OUT_DIR` (default `~/seforim-bench`), `RESULTS_DIR` (default `dev/full-library-runs/results/`), `KITVEI_DIR`, `KITVEI_REF`, index dirs, `STEPS`, `RUNS`,
 sets. Flags: `--steps a,b`, `--db PATH`, `--out DIR`, `--force`, `--dry-run`.
 
 Outputs in `OUT_DIR`: `logs/` (full log of every unit with `EXIT <code> (<min>)`),
@@ -120,7 +120,7 @@ redo that unit, or `--force`).
 Reading the report: BENCHMARK-RESULTS.md has build tables, parity, per-set speed
 charts and per-query stage tables, and the hit-count table with classes.
 
-Copying results back: commit `bench-results/` (see its README), `BENCHMARK-RESULTS.md`,
+Copying results back: commit `dev/full-library-runs/results/`, `BENCHMARK-RESULTS.md`,
 `README.md`, `CLAUDE.md` (the generated blocks) by explicit path. Never commit indexes or the DB. To keep raw runs,
 zip `OUT_DIR` without `indexes/` and `data/`.
 
@@ -159,8 +159,8 @@ Background: sections 1-2 above (what is tested and why). Repo rules: `CONTRIBUTI
 7. `--steps speed` (1-3 h). Nothing else on the machine.
    Then `--steps load` (a few minutes; copies the positions index first, ~1.7 GB free disk): every query must say hits stable, 0 errors.
 8. `--steps hitcount` (~10 min). New non-zero diffs come out `unclassified`: analyse (diff lines, read samples) and add the class + reason to `hitcount-classes.json`.
-9. `--steps report`. It first publishes the run's small result files into `bench-results/` (`RESULTS_DIR`); the generator then writes the machine (`OUT_DIR/machine.txt`: OS, CPU, cores, RAM, disk), the FtsLib / Otzaria build rows (from `logs/build-ftslib.log`, `logs/build-otzaria.log`; reference numbers only when a log is missing) and the parity table (from the compare logs) into BENCHMARK-RESULTS.md; check them.
-10. Results now on the current index format: set `MEASURED_FTSLIB` and drop the rerun items from `STALE` in `dev/full-library-runs/benchmark_results_report.py`, rerun `--steps report`. Commit `bench-results/`, BENCHMARK-RESULTS.md, ENGINE-REFERENCE.md, CLAUDE.md (+ hitcount-classes.json if changed) and push.
+9. `--steps report`. It first publishes the run's small result files into `dev/full-library-runs/results/` (`RESULTS_DIR`); the generator then writes the machine (`OUT_DIR/machine.txt`: OS, CPU, cores, RAM, disk), the FtsLib / Otzaria build rows (from `logs/build-ftslib.log`, `logs/build-otzaria.log`; reference numbers only when a log is missing) and the parity table (from the compare logs) into BENCHMARK-RESULTS.md; check them.
+10. Results now on the current index format: set `MEASURED_FTSLIB` and drop the rerun items from `STALE` in `dev/full-library-runs/benchmark_results_report.py`, rerun `--steps report`. Commit `dev/full-library-runs/results/`, BENCHMARK-RESULTS.md, ENGINE-REFERENCE.md, CLAUDE.md (+ hitcount-classes.json if changed) and push.
 
 ### GitHub Actions (correctness only)
 

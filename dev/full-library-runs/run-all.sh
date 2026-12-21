@@ -61,7 +61,7 @@ for c in python3 python; do "$c" -c "import sys" >/dev/null 2>&1 && { PY="$c"; b
 wp() { if [ "$PLAT" = windows ] && command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
 
 OUT_DIR="${OUT_DIR/#\~/$HOME}"
-RESULTS_DIR="${RESULTS_DIR:-$ROOT/bench-results}"; RESULTS_DIR="${RESULTS_DIR/#\~/$HOME}"
+RESULTS_DIR="${RESULTS_DIR:-$ROOT/dev/full-library-runs/results}"; RESULTS_DIR="${RESULTS_DIR/#\~/$HOME}"
 LOGS="$OUT_DIR/logs"; DONE="$OUT_DIR/.done"
 IDX_POS="${IDX_POS:-$OUT_DIR/indexes/ours-pos}"
 IDX_NOPOS="${IDX_NOPOS:-$OUT_DIR/indexes/ours-nopos}"
@@ -269,7 +269,7 @@ step_verify_xl() {
 }
 
 publish_results() {
-  # Copy this run's small result files from OUT_DIR into RESULTS_DIR (committed bench-results/),
+  # Copy this run's small result files from OUT_DIR into RESULTS_DIR (dev/full-library-runs/results/, committed),
   # so any machine or session regenerates the docs. Only files this run produced are replaced;
   # build and compare logs keep just the lines benchmark_results_report.py reads (full logs stay in OUT_DIR).
   mkdir -p "$RESULTS_DIR/logs"

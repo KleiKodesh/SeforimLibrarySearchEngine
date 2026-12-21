@@ -5,7 +5,7 @@
 # medium / rare queries): first page and total, cold and warm (median), hit counts, ours' stages.
 # Results are printed into the log (artifact downloads may be blocked): the report, and the
 # result folder as base64 tar.gz between TYPESPEED-B64-BEGIN / -END (strip the timestamps,
-# `base64 -d | tar xz`); publish it as bench-results/typespeed/.
+# `base64 -d | tar xz`); publish it as dev/full-library-runs/results/typespeed/.
 name: search-speed-vs-otzaria
 
 on:

@@ -131,8 +131,8 @@ in one or two lines. Remove entries that turn out to be wrong.
   index builds, FtsLib parity, speed comparison with charts (ours both flavours, FtsLib,
   Otzaria) and the Otzaria hit-count comparison. Regenerate it with
   `python -I -X utf8 dev/full-library-runs/benchmark_results_report.py` (no argument: reads the committed
-  `bench-results/`) after every build, parity or speed run, and update its specs table with
-  every feature change, in the same commit. Full-run results go to `bench-results/` (the
+  `dev/full-library-runs/results/`) after every build, parity or speed run, and update its specs table with
+  every feature change, in the same commit. Full-run results go to `dev/full-library-runs/results/` (the
   run-all `report` step publishes them there), NEVER only to a scratchpad: scratchpads vanish
   and the measured numbers were once lost that way. A new stale note goes into the script's
   `STALE` list, never by hand into the generated blocks.

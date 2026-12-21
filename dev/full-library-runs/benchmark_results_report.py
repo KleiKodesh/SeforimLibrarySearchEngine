@@ -5,7 +5,7 @@ consistent. Rerun it whenever new runs land or the engine changes.
 
     python -I -X utf8 dev/full-library-runs/benchmark_results_report.py [<results dir>] [--prefix P]
 
-<results dir> (default: bench-results/ at the repo root, committed, so any machine or
+<results dir> (default: dev/full-library-runs/results/, committed, so any machine or
 session regenerates the docs with the measured numbers) holds the run dirs
 <P>sb-<set>-<engine>, logs/<P>build-<flavour>.log, logs/<P>parity-<set>-<flavour>-compare.log,
 otz-hitcount.json and machine.txt. dev/full-library-runs/run-all.sh writes them there with an empty
@@ -15,7 +15,7 @@ import json, os, re, statistics, sys, datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _args = [a for i, a in enumerate(sys.argv[1:], 1) if a != "--prefix" and sys.argv[i - 1] != "--prefix"]
-SP = _args[0] if _args else os.path.join(ROOT, "bench-results")
+SP = _args[0] if _args else os.path.join(ROOT, "dev", "full-library-runs", "results")
 P = sys.argv[sys.argv.index("--prefix") + 1] if "--prefix" in sys.argv else ""
 OUT = os.path.join(ROOT, "BENCHMARK-RESULTS.md")
 INDEX_FORMAT = "tantivy23"   # C# TantivySeforimIndex.IndexFormatVersion
@@ -77,7 +77,7 @@ def load(set_, pattern):
         return None
     rows = [r for r in d.get("rows", []) if r.get("exit", 1) == 0 and r.get("total_ms") is not None]
     # "summary": aggregates as originally measured, kept by runs reconstructed from rounded per-query
-    # values (bench-results/README.md); a real run has none and the aggregates are computed.
+    # values (the results README); a real run has none and the aggregates are computed.
     return {"rows": {r["n"]: r for r in rows}, "all": d.get("rows", []), "summary": d.get("summary", {})}
 
 
@@ -343,7 +343,7 @@ _ts = os.path.join(SP, "typespeed", "typespeed.json")
 if os.path.exists(_ts):
     _d = json.load(open(_ts, encoding="utf-8"))
     md.append("## Search speed per search type, ours vs Otzaria\n")
-    md.append(_d["meta"] + " Full tables, ours' stages and charts: `bench-results/typespeed/typespeed-report.md` "
+    md.append(_d["meta"] + " Full tables, ours' stages and charts: `dev/full-library-runs/results/typespeed/typespeed-report.md` "
               "(workflow search-speed-vs-otzaria.yml). Warm medians; first = first page of 256 hits with snippets, total = every "
               "hit known (Otzaria: one call, first = total, page cache cleared before each run).\n")
     md.append("| type | query | ours hits | Otzaria hits | ours first | ours total | Otzaria |")

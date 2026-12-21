@@ -284,7 +284,8 @@ in one or two lines. Remove entries that turn out to be wrong.
 - **CODE LAYOUT: GENERIC API + APP FOLDERS, NO PACKAGES** (user, 2026-12-21): Dart and C# are source folders
   the apps import directly (e.g. a submodule), not packages. One generic folder per language exposes only the
   engine API; app logic lives in its own folder (`otzaria` for Dart, KitveiHakodesh for C#), split by concern
-  (build, updates, db, ...).
+  (build, updates, db, ...). The engine itself exposes a SIMPLE usage-level C ABI (few calls), so each
+  language wrapper is one small thin file.
 - **EVERY SEARCH IS CANCELLABLE** (user, 2026-12-20): every engine path checks the cancel token; in the
   packages a new search cancels the previous one, and any search can be cancelled on demand (a Cancel button).
 - **Orchestrator acts on decisions** (user, 2026-12-20): the main session delegates work to subagents;

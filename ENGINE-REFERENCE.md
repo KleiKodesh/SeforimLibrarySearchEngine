@@ -463,14 +463,21 @@ with `/openmp`.
 They cannot be linked statically here: MSVC has no static OpenMP runtime, and a static C++
 runtime would need FAISS rebuilt `/MT` (in SeforimSemanticSearch) with a `+crt-static`
 engine. Without them Windows refuses to load the library (.NET: `DllNotFoundException`
-for `seforim_search_native` "or one of its dependencies"). A host either has the
-redistributable installed (the 2019 or newer one: `vcruntime140_1.dll` is not in 2015 /
-2017's, so checking for `vcruntime140.dll` alone is not enough) or puts its DLLs beside
-the app; then `vcomp140.dll` (the redistributable's `Microsoft.VC143.OpenMP`
-folder) must be among them, beside `msvcp140.dll`, `vcruntime140.dll` and
-`vcruntime140_1.dll` (`Microsoft.VC143.CRT`). The release and per-commit workflows check
-every Windows build's imports (`dev/release/windows_imports.py`): a DLL outside Windows
-and the redistributable fails the build by name.
+for `seforim_search_native` "or one of its dependencies"). Hosts must not rely on an installed
+redistributable (many PCs have none, or a 2015 / 2017 one without `vcruntime140_1.dll`): they ship
+the four DLLs beside the library (Microsoft's app-local deployment). The per-commit release
+`native-<sha>` (`native-windows-dll-per-commit.yml`) carries them beside the library: x64,
+copied by `dev/release/vc_runtime.py` from the Visual Studio that built it (`VC\Redist\MSVC\<default
+version>\x64\Microsoft.VC14x.CRT` and `...OpenMP`), so they are never older than its toolset; dispatch
+the workflow with `sha` to add them to an older release. Kitvei HaKodesh fetches them with the library
+(its `KitveiHakodesh.Core.csproj`, target `FetchEngineVcRuntime`) into every output beside
+`seforim_search_native.dll`. The tagged release (`release.yml`, x64 + arm64) does not carry them yet:
+a host of those builds ships them itself, matching the arch. Every Windows build's imports are checked
+(`dev/release/windows_imports.py`; `--shipped DIR` also requires every redistributable import in DIR,
+same machine type): a DLL outside Windows and the redistributable fails the build by name. A new
+native dependency is added to the shipped set (`vc_runtime.py`) and to this check in the same commit.
+ONNX Runtime is not in the library (the engine has no ONNX code); Kitvei HaKodesh's semantic query
+model ships its own `onnxruntime.dll` (static MSVC runtime, so it needs no redistributable).
 
 **Always in sync** (`dev/release/check_sync.py`, CI on every push / PR,
 `.github/workflows/push-checks.yml`): one version in engine/src `Cargo.toml`, the Dart

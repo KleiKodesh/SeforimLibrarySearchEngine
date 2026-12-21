@@ -2,12 +2,17 @@
 when one is neither a Windows system DLL nor part of the Visual C++ redistributable, the
 only runtime a host has to provide (ENGINE-REFERENCE.md, "Windows runtime").
 
-    python -I -X utf8 dev/release/windows_imports.py target/release/seforim_search_native.dll
+    python -I -X utf8 dev/release/windows_imports.py target/release/seforim_search_native.dll [--shipped DIR]
+
+With --shipped DIR (the folder a host ships beside the library, filled by vc_runtime.py), every
+redistributable import must also be in DIR, built for the library's machine type: the host then
+needs no installed redistributable.
 
 Reads the PE import and delay-load import tables itself (no dumpbin), so it runs on
 any OS. A new dependency (a DLL a crate or a static library starts to name) fails
 here with its name, instead of as DllNotFoundException in the host.
 """
+import os
 import re
 import struct
 import sys
@@ -64,20 +69,41 @@ def imports(path):
     return names
 
 
+def machine(path):
+    with open(path, "rb") as f:
+        data = f.read(4096)
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    return struct.unpack_from("<H", data, pe + 4)[0]
+
+
 def main():
-    if len(sys.argv) != 2:
+    args = sys.argv[1:]
+    shipped = None
+    if len(args) == 3 and args[1] == "--shipped":
+        shipped = {f.lower(): os.path.join(args[2], f) for f in os.listdir(args[2])}
+        args = args[:1]
+    if len(args) != 1:
         raise SystemExit(__doc__)
-    names = sorted(set(imports(sys.argv[1])), key=str.lower)
+    names = sorted(set(imports(args[0])), key=str.lower)
     bad = []
+    unshipped = []
     for n in names:
         kind = "Windows" if SYSTEM.match(n) else "VC++ redistributable" if REDIST.match(n) else None
         print(f"{n:45} {kind or 'not listed'}")
         if kind is None:
             bad.append(n)
+        elif shipped is not None and REDIST.match(n):
+            path = shipped.get(n.lower())
+            if path is None or machine(path) != machine(args[0]):
+                unshipped.append(n)
+    if unshipped:
+        print(f"{args[0]} imports redistributable DLLs not shipped (same machine type) in {sys.argv[3]}: "
+              f"{', '.join(unshipped)}. Add them to dev/release/vc_runtime.py.")
     if bad:
-        print(f"{sys.argv[1]} imports DLLs outside the lists above: {', '.join(bad)}. A DLL every Windows "
+        print(f"{args[0]} imports DLLs outside the lists above: {', '.join(bad)}. A DLL every Windows "
               "has: add it to SYSTEM. Anything else: link it statically, or ship it beside the library and "
               "document it (ENGINE-REFERENCE.md).")
+    if bad or unshipped:
         sys.exit(1)
 
 

@@ -75,6 +75,14 @@ README.md stays short and in the style of Otzaria/SeforimSemanticSearch's README
 marks), then the closing links. Keep it current: the commit that finishes a roadmap item flips its mark, and a new
 planned item gets an open line. Details go in ENGINE-REFERENCE.md, never in the README.
 
+### Windows runtime DLLs (maintainer, 2026-12-21)
+
+- The Windows library imports the Visual C++ runtime: `vcruntime140.dll`, `vcruntime140_1.dll`,
+  `msvcp140.dll`, `vcomp140.dll`. Hosts never rely on an installed redistributable: they ship these
+  beside the library. The per-commit release `native-<sha>` carries them (x64, `dev/release/vc_runtime.py`).
+- Any new native dependency is added, in the same commit, to the shipped set (`vc_runtime.py`) and to
+  the import check (`dev/release/windows_imports.py`). Details: ENGINE-REFERENCE.md, "Windows runtime".
+
 ### Working in this repo
 
 - Never add an AI co-author or any AI attribution line to a commit or PR, here or in `engine/tantivy/`.

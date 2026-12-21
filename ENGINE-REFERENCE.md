@@ -981,7 +981,7 @@ way: every query, collector and statistic sees one index with more segments.
   `SeforimIndex.StartBackgroundMerge` / `RecordBackgroundMerge` / `BackgroundMergeRunning` /
   `BackgroundMergePending` / `WaitBackgroundMerge` / `StopBackgroundMerge`, Dart the same in
   lowerCamelCase. Hosts (C# `TantivySeforimIndex.UpdateChangedBooks`, demo `update [--wait]
-  [--watch]`; Dart `updateChangedBooks` in `otzaria_demo/lib/book_updates.dart`, demo
+  [--watch]`; Dart `updateChangedBooks` in `otzaria/demo/lib/update_command.dart`, demo
   `update [--wait] [--watch]`): the payload records each book's seforim.db
   `book.contentHash` and line counts (an index built before records them at its first update
   while its DB is unchanged); on app start and on a DB change (`--watch`: the DB file stamp,
@@ -3016,7 +3016,7 @@ every differing query.
   - Category (facet) counts, Otzaria's search navigation tree, a one-snapshot
     result page (counts + category counts + one page grouped by book then
     section) and the count status label (exact / partial / truncated) are
-    host-side in the Dart demo (`lib/facets.dart`, issue #11): the engine's
+    host-side in the Dart package (`otzaria/lib/lib/facets.dart`, issue #11): the engine's
     per-book counts summed up seforim.db's category tree; no engine change.
 - Full-DB rerun pending for index format `tantivy16` / FtsLib `fts12`
   (unterminated `<`, cross-line content edges, fuzzy swap = one edit; doc

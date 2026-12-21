@@ -11,8 +11,7 @@ library;
 
 import 'package:seforim_search/seforim_search.dart';
 
-import 'grouping.dart';
-import 'seforim_db.dart';
+import 'seforim_search_sqlite.dart';
 
 /// Otzaria `SearchCatalogueOrderHelper._orderedTopCategories`: the fixed
 /// order of the top categories (titles with gershayim / geresh folded to

@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:seforim_search/seforim_search.dart' show normalizeLexiconWord, sortedKeys;
+import 'seforim_search.dart' show normalizeLexiconWord, sortedKeys;
 
 import 'otzaria_query.dart' show splitQueryWords;
 

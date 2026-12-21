@@ -2,8 +2,8 @@
 // result pages, page grouping by book then section, count status label.
 import 'dart:io';
 
-import 'package:otzaria_demo/facets.dart';
-import 'package:otzaria_demo/seforim_db.dart';
+import 'package:seforim_search/facets.dart';
+import 'package:seforim_search/seforim_search_sqlite.dart';
 import 'package:seforim_search/seforim_search.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';

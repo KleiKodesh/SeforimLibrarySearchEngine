@@ -1,5 +1,5 @@
-// Issue #29: the per-book update now lives in package:seforim_search/seforim_search_sqlite.dart;
-// the demo keeps its `update` command here.
+// The demo's `update` command (issue #29); the per-book update itself is in
+// package:seforim_search/seforim_search_sqlite.dart.
 import 'dart:async';
 import 'dart:io';
 

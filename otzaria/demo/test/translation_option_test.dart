@@ -1,4 +1,4 @@
-import 'package:otzaria_demo/otzaria_query.dart';
+import 'package:seforim_search/otzaria_query.dart';
 import 'package:seforim_search/seforim_search.dart';
 import 'package:test/test.dart';
 

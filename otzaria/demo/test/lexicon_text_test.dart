@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:otzaria_demo/acronym_lexicon.dart';
+import 'package:seforim_search/acronym_lexicon.dart';
 import 'package:seforim_search/seforim_search.dart';
 import 'package:test/test.dart';
 

@@ -3,8 +3,7 @@
 // LRU eviction, seeds, lookahead.
 import 'dart:async';
 
-import 'package:otzaria_demo/seforim_db.dart';
-import 'package:otzaria_demo/snippet_texts.dart';
+import 'package:seforim_search/seforim_search_sqlite.dart';
 import 'package:test/test.dart';
 
 void main() {

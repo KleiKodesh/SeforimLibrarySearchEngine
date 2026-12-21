@@ -2,7 +2,7 @@
 
 Hebrew full-text search over the Otzaria / Zayit `seforim.db`, built on a modified
 tantivy, returning **exactly** what KitveiHakodesh's FtsLib returns, plus Otzaria's
-search options. Read `docs/DETAILS.md` for the architecture; this file is the working
+search options. Read `DETAILS.md` for the architecture; this file is the working
 knowledge: rules the user set, how the parts fit, and lessons learned the hard way.
 
 **Purpose:** a new and improved search engine for Otzaria, and one engine that unifies
@@ -229,7 +229,7 @@ in one or two lines. Remove entries that turn out to be wrong.
   FtsLib parity, README kept current, no AI co-author line). Fix what it finds, then commit.
 - **NEVER add Claude as co-author** (no `Co-Authored-By: Claude` or any AI attribution
   line) in ANY commit or PR, in this repo AND in engine/tantivy/. No exceptions, ever.
-- **Keep README.md / docs/DETAILS.md current automatically**: every commit that adds, changes or
+- **Keep README.md / DETAILS.md current automatically**: every commit that adds, changes or
   removes a feature, option, layout item, known difference or open item updates
   README.md in the SAME commit. Never leave it for later; don't wait to be asked.
 - **One SQLite per host app** (user, 2026-11-16): the C# engine package holds no SQLite / zstd;
@@ -601,7 +601,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
 `engine/` = generic core only (full-text engine, C ABI, thin C#/Dart APIs, SeforimSemanticSearch in its own
 folders); `otzaria/` = only-Otzaria; `kitveihakodesh/` = only-Kitvei HaKodesh. App-specific work goes ONLY in its
 app's folder; nothing app-specific in `engine/`; no semantic code mixed into core full-text files; unsure = ask the
-maintainer first. Never edit the SeforimSemanticSearch submodule here. README stays short; details go in docs/.
+maintainer first. Never edit the SeforimSemanticSearch submodule here. README stays short; details go in DETAILS.md.
 
 ## SeforimSemanticSearch (opt-in, not shipped)
 
@@ -618,4 +618,4 @@ FAISS: `OTZARIA_FAISS_DIR=$(tools/faiss/fetch_prebuilt.sh [<triple>])` (its preb
 README.md stays short and in the style of Otzaria/SeforimSemanticSearch's README: title + one-paragraph description,
 "Created by ..." line, "How the engine works" as numbered bold-label points, "Roadmap" as a checklist (done / open
 marks), then the closing links. Keep it current: the commit that finishes a roadmap item flips its mark, and a new
-planned item gets an open line. Details go in docs/, never in the README.
+planned item gets an open line. Details go in DETAILS.md, never in the README.

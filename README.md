@@ -37,6 +37,6 @@ Created by pcinfogmach for use with the Otzaria and Kitvei HaKodesh programs.
 - ⬜ A lock so Otzaria and Kitvei HaKodesh can use the same data at the same time
 - ⬜ The old semantic code leaves this repository once Kitvei HaKodesh's C# port of it is proven
 
-- Design, specs, parity and history: [docs/DETAILS.md](docs/DETAILS.md)
+- Design, specs, parity and history: [DETAILS.md](DETAILS.md)
 - License: [LICENSE](LICENSE); contributions: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Third-party notices: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

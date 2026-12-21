@@ -41,7 +41,7 @@ often.
   reset the shared git index; other sessions may be editing the tree.
 - **Fix every in-scope gap** you or your review find before committing; report only real
   decisions.
-- **Keep README.md / docs/DETAILS.md current** in the same commit as any feature change.
+- **Keep README.md / DETAILS.md current** in the same commit as any feature change.
 - **Specs are generated:** run `python -I -X utf8 tools/report/specs_report.py`; never
   hand-edit between the `SPECS:BEGIN` / `SPECS:END` markers.
 - **Hebrew text can trigger a network filter (HTTP 418):** keep Hebrew out of prompts and
@@ -70,7 +70,7 @@ reverted other agents' work. So:
 `engine/` = generic core only (full-text engine, C ABI, thin C#/Dart APIs, SeforimSemanticSearch in its own
 folders); `otzaria/` = only-Otzaria; `kitveihakodesh/` = only-Kitvei HaKodesh. App-specific work goes ONLY in its
 app's folder; nothing app-specific in `engine/`; no semantic code mixed into core full-text files; unsure = ask the
-maintainer first. Never edit the SeforimSemanticSearch submodule here. README stays short; details go in docs/.
+maintainer first. Never edit the SeforimSemanticSearch submodule here. README stays short; details go in DETAILS.md.
 
 ## SeforimSemanticSearch (opt-in, not shipped)
 
@@ -87,4 +87,4 @@ FAISS: `OTZARIA_FAISS_DIR=$(tools/faiss/fetch_prebuilt.sh [<triple>])` (its preb
 README.md stays short and in the style of Otzaria/SeforimSemanticSearch's README: title + one-paragraph description,
 "Created by ..." line, "How the engine works" as numbered bold-label points, "Roadmap" as a checklist (done / open
 marks), then the closing links. Keep it current: the commit that finishes a roadmap item flips its mark, and a new
-planned item gets an open line. Details go in docs/, never in the README.
+planned item gets an open line. Details go in DETAILS.md, never in the README.

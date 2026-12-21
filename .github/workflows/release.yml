@@ -42,7 +42,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/engine-sources
-        with: { target: ${{ matrix.triple }} }
+        with:
+          target: ${{ matrix.triple }}
       - run: rustup target add ${{ matrix.triple }}
       - name: build
         shell: bash
@@ -77,7 +78,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/engine-sources
-        with: { target: ${{ matrix.triple }} }
+        with:
+          target: ${{ matrix.triple }}
       - run: rustup target add ${{ matrix.triple }}
       - name: build (android)
         if: startsWith(matrix.name, 'android')

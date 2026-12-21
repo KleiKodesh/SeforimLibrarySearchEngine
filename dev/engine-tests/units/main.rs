@@ -13,7 +13,7 @@ mod index {
 }
 mod indexing {
     mod throttle;
-    mod merge_after_update;
+    mod merge_updates;
     mod reorder;
 }
 mod inline_suggest;

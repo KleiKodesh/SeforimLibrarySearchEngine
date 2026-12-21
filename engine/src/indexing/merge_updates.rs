@@ -195,7 +195,7 @@ fn run(parts: &WriterParts, order: Option<&[u64]>, cancel: &CancelToken) -> Resu
 
 impl LineIndex {
     /// Starts the background full merge (issue #29; see
-    /// [`crate::indexing::merge_after_update`]). `book_order` = None: a plain merge to one
+    /// [`crate::indexing::merge_updates`]). `book_order` = None: a plain merge to one
     /// segment (nothing to do on one segment); Some: a repack in that book
     /// order (the re-sort's rules: every book keeps its lines' order and
     /// spacing, books not listed go last in their old order), run even on one

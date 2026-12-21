@@ -1002,7 +1002,7 @@ way: every query, collector and statistic sees one index with more segments.
   by position; a grown book's lines may interleave with the next book's for that while.
   Counts stay exact while books are pending (Otzaria's behaviour, no stale flag). A DB
   without `book.contentHash`, an index format change or an index without the record whose
-  DB already changed falls back to the full rebuild. Tests: `engine/src/indexing/merge_after_update.rs`
+  DB already changed falls back to the full rebuild. Tests: `engine/src/indexing/merge_updates.rs`
   (same-count update keeps every other line, grown and new books repacked, removed book,
   restart on open after a crash, writer stops the merge), C# selftest "per-book update",
   Dart `otzaria_demo/test/book_updates_test.dart` (both: changed / grown / removed books,

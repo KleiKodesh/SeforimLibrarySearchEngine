@@ -21,7 +21,7 @@ pub mod index {
 }
 pub mod indexing {
     pub mod throttle;
-    pub mod merge_after_update;
+    pub mod merge_updates;
     pub mod ram_cleanup;
     pub mod reorder;
 }

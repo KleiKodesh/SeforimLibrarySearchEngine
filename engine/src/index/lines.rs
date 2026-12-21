@@ -340,8 +340,8 @@ pub struct LineIndex {
     /// The internal paths searches take ([`LineIndex::set_search_paths`]).
     pub(crate) paths: std::sync::RwLock<crate::search::run::SearchPaths>,
     /// The background full merge after an update (issue #29, see
-    /// [`crate::indexing::merge_after_update`]).
-    pub(crate) bg: std::sync::Arc<crate::indexing::merge_after_update::Scheduler>,
+    /// [`crate::indexing::merge_updates`]).
+    pub(crate) bg: std::sync::Arc<crate::indexing::merge_updates::Scheduler>,
     /// Host-side state attached to this index ([`LineIndex::extension`]),
     /// one per type, released by `release_memory`.
     pub(crate) extensions: std::sync::Mutex<Vec<std::sync::Arc<dyn IndexExtension>>>,
@@ -433,7 +433,7 @@ impl LineIndex {
             fm,
             fm_repair: std::sync::Arc::new(crate::index::fm_index::file::Repair::new(true)),
             paths: Default::default(),
-            bg: crate::indexing::merge_after_update::scheduler_for(dir),
+            bg: crate::indexing::merge_updates::scheduler_for(dir),
             extensions: Default::default(),
             peers: Default::default(),
             rules: Default::default(),

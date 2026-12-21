@@ -41,6 +41,7 @@ use std::thread::JoinHandle;
 use serde::{Deserialize, Serialize};
 
 use crate::index::lines::WriterParts;
+use crate::index::locks::update::{self, Phase, UpdateLock};
 use crate::search::searcher::CancelToken;
 use crate::{Error, LineIndex, Result};
 
@@ -138,7 +139,9 @@ impl Scheduler {
         self.last_error.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    fn spawn(self: &Arc<Self>, parts: WriterParts, order: Option<Vec<u64>>) -> Result<()> {
+    /// `lock`: the update lock the merge holds until it ends (its sidecar
+    /// build included).
+    fn spawn(self: &Arc<Self>, parts: WriterParts, order: Option<Vec<u64>>, lock: UpdateLock) -> Result<()> {
         let keep = self.clone();
         let cancel = CancelToken::new();
         let done = Arc::new(AtomicBool::new(false));
@@ -155,6 +158,8 @@ impl Scheduler {
                     Err(Error::Cancelled) => {}
                     Err(e) => *last_error.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.to_string()),
                 }
+                // the update lock goes before the merge counts as done
+                drop(lock);
                 d.store(true, Ordering::Release);
                 // keeps the scheduler (and so the per-directory entry) alive while it runs
                 drop(keep);
@@ -171,7 +176,7 @@ fn run(parts: &WriterParts, order: Option<&[u64]>, cancel: &CancelToken) -> Resu
     let _background = tantivy::indexer::BackgroundPriority::enter();
     CancelToken::check(Some(cancel))?;
     const HEAP: usize = 15_000_000;
-    let writer = parts.writer_with(HEAP, 1, true)?;
+    let writer = parts.writer_with(HEAP, 1, true, Phase::Merging)?;
     match order {
         // the re-sort commits, merges, publishes and rebuilds the sidecar
         Some(order) => {
@@ -181,7 +186,7 @@ fn run(parts: &WriterParts, order: Option<&[u64]>, cancel: &CancelToken) -> Resu
             if parts.num_segments()? > 1 {
                 writer.merge_all_in_background()?;
                 // the merged-away files: a writer collects them when it opens
-                drop(parts.writer_with(HEAP, 1, true)?);
+                drop(parts.writer_with(HEAP, 1, true, Phase::Merging)?);
             } else {
                 drop(writer);
             }
@@ -204,8 +209,19 @@ impl LineIndex {
     /// repack at its next check, a plain merge waited for). Returns at once;
     /// false when there is nothing to do. The request is recorded beside the
     /// index, so an interrupted merge restarts at the next open.
+    ///
+    /// The merge holds the directory's update lock until it ends
+    /// ([`crate::index::locks::update`]): [`crate::Error::Busy`] while
+    /// another process holds it.
     pub fn start_background_merge(&self, book_order: Option<Vec<u64>>) -> Result<bool> {
+        self.refuse_read_only()?;
         self.bg.stop();
+        let lock = update::take(&self.dir, Phase::Merging, None)?;
+        self.start_locked(book_order, lock)
+    }
+
+    /// [`Self::start_background_merge`] with the update lock taken.
+    fn start_locked(&self, book_order: Option<Vec<u64>>, lock: UpdateLock) -> Result<bool> {
         let order = book_order.or_else(|| read_pending(&self.dir).and_then(|p| p.book_order));
         if order.is_none() && self.index.searchable_segment_ids()?.len() <= 1 {
             // nothing to merge; the sidecar repair covers a missing sidecar
@@ -213,7 +229,7 @@ impl LineIndex {
             return Ok(false);
         }
         write_pending(&self.dir, &Pending { book_order: order.clone() })?;
-        self.bg.spawn(self.parts(), order)?;
+        self.bg.spawn(self.parts(), order, lock)?;
         Ok(true)
     }
 
@@ -223,8 +239,11 @@ impl LineIndex {
     /// next [`Self::start_background_merge`], which picks the record up).
     /// `book_order` None keeps a recorded order (or records a plain merge).
     pub fn record_background_merge(&self, book_order: Option<Vec<u64>>) -> Result<()> {
+        self.refuse_read_only()?;
         // a merge finishing now would remove the new record
         self.bg.stop();
+        // the record is the update lock holder's
+        let _lock = update::take(&self.dir, Phase::Writing, None)?;
         let order = book_order.or_else(|| read_pending(&self.dir).and_then(|p| p.book_order));
         write_pending(&self.dir, &Pending { book_order: order })
     }
@@ -232,12 +251,20 @@ impl LineIndex {
     /// Restarts a background merge that did not finish (its record exists)
     /// or one the index needs (more than one segment). [`LineIndex::open`]
     /// calls it. Returns true when one started.
+    ///
+    /// Never while another process holds the update lock (that process
+    /// merges when its update ends): false then.
     pub fn resume_background_merge(&self) -> Result<bool> {
+        if self.read_only {
+            return Ok(false);
+        }
         let pending = read_pending(&self.dir).is_some();
         if !pending && self.index.searchable_segment_ids()?.len() <= 1 {
             return Ok(false);
         }
-        self.start_background_merge(None)
+        self.bg.stop();
+        let Some(lock) = update::try_take(&self.dir, Phase::Merging)? else { return Ok(false) };
+        self.start_locked(None, lock)
     }
 
     /// True while the background merge runs.

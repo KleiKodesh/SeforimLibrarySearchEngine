@@ -17,6 +17,7 @@ pub mod index {
     pub mod documents;
     pub mod fm_index;
     pub mod lines;
+    pub mod locks;
     pub mod merge_updates;
     pub mod schema;
     pub mod sort;
@@ -91,6 +92,10 @@ pub enum Error {
     /// index's current order identity: the index changed between the
     /// pages, so the host must restart the search (issue #12).
     StaleResume,
+    /// Another holder has the index (an update in another process, or a
+    /// replace while it is open); the message starts with
+    /// [`crate::index::locks::BUSY_PREFIX`] and names the owner when known.
+    Busy(String),
 }
 
 impl std::fmt::Display for Error {
@@ -101,6 +106,7 @@ impl std::fmt::Display for Error {
             Error::Unsupported(m) => write!(f, "{m}"),
             Error::Cancelled => write!(f, "search cancelled"),
             Error::StaleResume => write!(f, "{STALE_RESUME_MESSAGE}"),
+            Error::Busy(m) => write!(f, "{m}"),
         }
     }
 }

@@ -201,6 +201,13 @@ pub struct DocIndex {
     schema: ResolvedSchema,
     reader: IndexReader,
     dir: PathBuf,
+    /// Opened read-only ([`DocIndex::open_read_only`]).
+    read_only: bool,
+    /// Set by [`DocIndex::create`] when it kept the existing index to
+    /// replace it in place: the first writer deletes every document.
+    replace: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// This handle's shared open lock (clones share it).
+    _open_lock: Option<std::sync::Arc<crate::index::locks::open::OpenLock>>,
 }
 
 /// The tokenizers a field may name.
@@ -515,41 +522,84 @@ pub struct Matches {
 
 impl DocIndex {
     /// Creates a fresh index in `dir`, wiping whatever it held.
+    ///
+    /// When another handle or process has the index open it cannot be
+    /// wiped: with the same schema the existing index is kept and the first
+    /// writer deletes every document (uncommitted), so its commit replaces
+    /// the index at once while readers keep their snapshot until then; with
+    /// another schema [`Error::Busy`] (retry when it is closed). Another
+    /// process's update: [`Error::Busy`].
     pub fn create(dir: &Path, spec: SchemaSpec) -> Result<DocIndex> {
+        use crate::index::locks::{open, update};
         let (schema, settings) = spec.build()?;
         check_tokenizers(&spec, &tokenizers())?;
-        if dir.exists() {
-            for entry in fs::read_dir(dir)? {
-                let path = entry?.path();
-                if path.is_dir() {
-                    fs::remove_dir_all(&path)?;
-                } else {
-                    fs::remove_file(&path)?;
-                }
+        fs::create_dir_all(dir)?;
+        let _update = update::take(dir, update::Phase::Writing, None)?;
+        let Some(exclusive) = open::exclusive(dir)? else {
+            if SchemaSpec::load(dir)?.as_ref() == Some(&spec) && dir.join("meta.json").exists() {
+                let index = Self::open_with(dir, false)?;
+                index.replace.store(true, std::sync::atomic::Ordering::Release);
+                return Ok(index);
             }
-        } else {
-            fs::create_dir_all(dir)?;
-        }
+            return Err(Error::Busy(format!(
+                "{}the index in {} is open in another handle or process and its schema differs: retry when it is closed",
+                crate::index::locks::BUSY_PREFIX,
+                dir.display()
+            )));
+        };
+        crate::index::locks::wipe_contents(dir)?;
         let index = Index::create(crate::throttle::ram_cleanup::open(dir)?, schema, settings)?;
         spec.save(dir)?;
-        Self::wrap(index, spec, dir)
+        drop(exclusive);
+        let open_lock = open::shared(dir, true)?;
+        Self::wrap(index, spec, dir, false, open_lock)
     }
 
     /// Opens an existing index with the schema it was created with.
     pub fn open(dir: &Path) -> Result<DocIndex> {
+        Self::open_with(dir, false)
+    }
+
+    /// Opens an existing index READ-ONLY (a directory that belongs to
+    /// another program): no writer, no lock file created.
+    pub fn open_read_only(dir: &Path) -> Result<DocIndex> {
+        Self::open_with(dir, true)
+    }
+
+    fn open_with(dir: &Path, read_only: bool) -> Result<DocIndex> {
+        let open_lock = crate::index::locks::open::shared(dir, !read_only)?;
         let Some(spec) = SchemaSpec::load(dir)? else {
             return bad("the index has no schema spec");
         };
         let index = Index::open(crate::throttle::ram_cleanup::open(dir)?)?;
-        Self::wrap(index, spec, dir)
+        Self::wrap(index, spec, dir, read_only, open_lock)
     }
 
-    fn wrap(index: Index, spec: SchemaSpec, dir: &Path) -> Result<DocIndex> {
+    fn wrap(
+        index: Index,
+        spec: SchemaSpec,
+        dir: &Path,
+        read_only: bool,
+        open_lock: Option<crate::index::locks::open::OpenLock>,
+    ) -> Result<DocIndex> {
         crate::register_hebrew_tokenizer(index.tokenizers());
         check_tokenizers(&spec, index.tokenizers())?;
         let schema = ResolvedSchema::new(spec, &index.schema())?;
         let reader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
-        Ok(DocIndex { index, schema, reader, dir: dir.to_path_buf() })
+        Ok(DocIndex {
+            index,
+            schema,
+            reader,
+            dir: dir.to_path_buf(),
+            read_only,
+            replace: Default::default(),
+            _open_lock: open_lock.map(std::sync::Arc::new),
+        })
+    }
+
+    /// True when the handle was opened with [`Self::open_read_only`].
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     pub fn dir(&self) -> &Path {
@@ -575,18 +625,48 @@ impl DocIndex {
         Ok(self.reader.reload()?)
     }
 
+    /// True when the last commit on disk is not this handle's snapshot
+    /// (cheap: meta.json's segments and delete stamps; see
+    /// [`crate::LineIndex::changed`]).
+    pub fn changed(&self) -> Result<bool> {
+        crate::index::lines::snapshot_differs(&self.index, &self.reader.searcher())
+    }
+
+    /// Reloads when [`Self::changed`]; true when it did.
+    pub fn reload_if_changed(&self) -> Result<bool> {
+        if !self.changed()? {
+            return Ok(false);
+        }
+        self.reload()?;
+        Ok(true)
+    }
+
     /// The payload of the latest commit.
     pub fn committed_payload(&self) -> Result<Option<String>> {
         Ok(self.index.load_metas()?.payload)
     }
 
+    ///
+    /// The writer holds the directory's update lock while it lives
+    /// ([`crate::index::locks::update`]): [`Error::Busy`] while another
+    /// process updates it.
     pub fn writer(&self, heap_bytes: usize, num_threads: usize) -> Result<DocWriter> {
+        if self.read_only {
+            return bad("the index was opened read-only");
+        }
+        let update = crate::index::locks::update::take(&self.dir, crate::index::locks::update::Phase::Writing, None)?;
         let writer = if num_threads == 0 {
             self.index.writer(heap_bytes)?
         } else {
             self.index.writer_with_num_threads(num_threads, heap_bytes)?
         };
-        Ok(DocWriter { index: self.clone(), writer })
+        if self.replace.swap(false, std::sync::atomic::Ordering::AcqRel) {
+            if let Err(e) = writer.delete_all_documents() {
+                self.replace.store(true, std::sync::atomic::Ordering::Release);
+                return Err(e.into());
+            }
+        }
+        Ok(DocWriter { index: self.clone(), writer, _update: update })
     }
 
     fn term(&self, field: Field, spec: &FieldSpec, value: &Value) -> Result<Term> {
@@ -1033,6 +1113,8 @@ fn wildcard_regex(pattern: &str) -> String {
 pub struct DocWriter {
     index: DocIndex,
     writer: IndexWriter,
+    /// The directory's update lock (dropped after the tantivy writer).
+    _update: crate::index::locks::update::UpdateLock,
 }
 
 /// A text value the host tokenized itself.

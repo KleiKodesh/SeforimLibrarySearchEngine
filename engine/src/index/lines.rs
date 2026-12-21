@@ -357,6 +357,16 @@ pub struct LineIndex {
     pub(crate) book_docs: std::sync::Mutex<Option<(tantivy::index::SegmentId, crate::search::searcher::BookDocs)>>,
     /// The reader's page warmer (it holds only a weak reference): see [`page_warmer`].
     _page_warmer: Option<std::sync::Arc<dyn tantivy::Warmer>>,
+    /// Opened read-only ([`LineIndex::open_read_only`]): no writer, no
+    /// background merge, no sidecar build, nothing written.
+    pub(crate) read_only: bool,
+    /// Set by [`LineIndex::create`] when it could not wipe the directory
+    /// (open elsewhere) and kept the existing index: the first writer
+    /// deletes every line (uncommitted), so its commit replaces the index
+    /// at once.
+    pub(crate) replace: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// This handle's shared open lock (see [`crate::index::locks::open`]).
+    _open_lock: Option<crate::index::locks::open::OpenLock>,
 }
 
 impl Drop for LineIndex {
@@ -385,22 +395,31 @@ impl LineIndex {
     }
 
     fn create_with(dir: &Path, spec: &SchemaSpec) -> Result<LineIndex> {
+        use crate::index::locks::{open, update};
         // every check before the directory is wiped
         let options = options_of(spec)?;
         let (schema, settings) = spec.build()?;
         let fields = line_fields(spec, &schema)?;
-        if dir.exists() {
-            for entry in fs::read_dir(dir)? {
-                let path = entry?.path();
-                if path.is_dir() {
-                    fs::remove_dir_all(&path)?;
-                } else {
-                    fs::remove_file(&path)?;
-                }
+        fs::create_dir_all(dir)?;
+        // no other process may be updating it meanwhile
+        let _update = update::take(dir, update::Phase::Writing, None)?;
+        let Some(exclusive) = open::exclusive(dir)? else {
+            // open elsewhere: replace it in place when the schema is the same
+            // (the first writer deletes every line; readers keep their
+            // snapshot until the commit), else busy
+            if SchemaSpec::load(dir)?.as_ref() == Some(spec) && Self::exists(dir) {
+                let index = Self::open_with(dir, false, false)?;
+                index.stop_background_merge();
+                index.replace.store(true, std::sync::atomic::Ordering::Release);
+                return Ok(index);
             }
-        } else {
-            fs::create_dir_all(dir)?;
-        }
+            return Err(crate::Error::Busy(format!(
+                "{}the index in {} is open in another handle or process and its schema differs: retry when it is closed",
+                crate::index::locks::BUSY_PREFIX,
+                dir.display()
+            )));
+        };
+        crate::index::locks::wipe_contents(dir)?;
         // Doc order = catalog order: every segment is sorted by the sort
         // role's field when it is written and the merge keeps that order, so
         // the merged single segment needs no sort at search time (see
@@ -408,13 +427,25 @@ impl LineIndex {
         let index = Index::create(crate::throttle::ram_cleanup::open(dir)?, schema, settings)?;
         crate::register_hebrew_tokenizer(index.tokenizers());
         spec.save(dir)?;
-        Self::wrap(index, fields, options, dir, false)
+        // the update lock (held) keeps any other wipe out until the shared
+        // lock replaces the exclusive one
+        drop(exclusive);
+        let open_lock = open::shared(dir, true)?;
+        Self::wrap(index, fields, options, dir, false, false, open_lock)
     }
 
     /// `warm`: the reader warms the files a first search reads into the OS
     /// page cache after every open and reload, on a background thread (see
     /// [`page_warmer`]); off for a new index being built.
-    fn wrap(index: Index, fields: LineFields, options: IndexOptions, dir: &Path, warm: bool) -> Result<LineIndex> {
+    fn wrap(
+        index: Index,
+        fields: LineFields,
+        options: IndexOptions,
+        dir: &Path,
+        warm: bool,
+        read_only: bool,
+        open_lock: Option<crate::index::locks::open::OpenLock>,
+    ) -> Result<LineIndex> {
         let fm: std::sync::Arc<crate::index::fm_index::file::FmCache> = Default::default();
         let page_warmer = warm.then(|| page_warmer(fm.clone(), dir.to_path_buf(), fields.text));
         let warmers = page_warmer.iter().map(std::sync::Arc::downgrade).collect();
@@ -431,7 +462,7 @@ impl LineIndex {
             options,
             dir: dir.to_path_buf(),
             fm,
-            fm_repair: std::sync::Arc::new(crate::index::fm_index::file::Repair::new(true)),
+            fm_repair: std::sync::Arc::new(crate::index::fm_index::file::Repair::new(!read_only)),
             paths: Default::default(),
             bg: crate::index::merge_updates::scheduler_for(dir),
             extensions: Default::default(),
@@ -439,22 +470,42 @@ impl LineIndex {
             rules: Default::default(),
             book_docs: Default::default(),
             _page_warmer: page_warmer,
+            read_only,
+            replace: Default::default(),
+            _open_lock: open_lock,
         })
     }
 
     /// Opens an existing index.
     pub fn open(dir: &Path) -> Result<LineIndex> {
-        Self::open_with(dir, true)
+        Self::open_with(dir, true, false)
     }
 
-    fn open_with(dir: &Path, warm: bool) -> Result<LineIndex> {
+    /// Opens an existing index READ-ONLY, for a directory that belongs to
+    /// another program: no writer, no background merge (restart included),
+    /// no FM sidecar build, no garbage collection, no lock file created.
+    /// Searches and reloads work as on any handle.
+    pub fn open_read_only(dir: &Path) -> Result<LineIndex> {
+        Self::open_with(dir, true, true)
+    }
+
+    /// True when the handle was opened with [`Self::open_read_only`].
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    fn open_with(dir: &Path, warm: bool, read_only: bool) -> Result<LineIndex> {
+        // first: a handle never opens an index that is being replaced
+        let open_lock = crate::index::locks::open::shared(dir, !read_only)?;
         let spec = SchemaSpec::load(dir)?.ok_or_else(|| {
             crate::Error::Unsupported("the index has no schema spec (built by an older engine): rebuild it".into())
         })?;
         let options = options_of(&spec)?;
         let index = Index::open(crate::throttle::ram_cleanup::open(dir)?)?;
         // a sidecar build stopped mid-way (the process ended) left its temp file
-        crate::index::fm_index::file::remove_leftover_temps(dir);
+        if !read_only {
+            crate::index::fm_index::file::remove_leftover_temps(dir);
+        }
         crate::register_hebrew_tokenizer(index.tokenizers());
         let schema = index.schema();
         let fields = line_fields(&spec, &schema)?;
@@ -474,11 +525,14 @@ impl LineIndex {
                 )));
             }
         }
-        let index = Self::wrap(index, fields, options, dir, warm)?;
+        let index = Self::wrap(index, fields, options, dir, warm, read_only, open_lock)?;
         // issue #29: an update's merge that did not finish (the process
-        // ended) restarts in the background
+        // ended) restarts in the background, unless another process is
+        // updating the index (it merges itself)
         // (best effort: a read-only or locked index still opens for search)
-        let _ = index.resume_background_merge();
+        if !read_only {
+            let _ = index.resume_background_merge();
+        }
         Ok(index)
     }
 
@@ -553,6 +607,9 @@ impl LineIndex {
         // calling thread opted into background mode (throttled, it drags)
         let _normal = tantivy::indexer::NormalPrioritySection::enter();
         // another LineIndex over this dir may have merged: see the last commit
+        self.refuse_read_only()?;
+        // a sidecar is written by the update lock's holder
+        let _update = crate::index::locks::update::take(&self.dir, crate::index::locks::update::Phase::Writing, None)?;
         self.reader.reload()?;
         // one build at a time (a background rebuild may be running)
         let _build = self.fm_repair.build_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -587,6 +644,7 @@ impl LineIndex {
         crate::index::fm_index::file::FmSidecarStats {
             opens: self.fm.opens.load(Relaxed),
             rebuilds_started: self.fm_repair.starts.load(Relaxed),
+            rebuilds_yielded: self.fm_repair.yields.load(Relaxed),
         }
     }
 
@@ -817,6 +875,39 @@ impl LineIndex {
         self.reader.reload()
     }
 
+    /// True when the last commit on disk is not this handle's snapshot (or
+    /// an attached peer's): another process or handle committed, merged or
+    /// deleted since. Cheap: reads meta.json and compares its segments and
+    /// their delete stamps with the snapshot's; nothing is reloaded. False
+    /// while a writer's refreshed view is on ([`LineWriter::refresh`]).
+    pub fn changed(&self) -> Result<bool> {
+        if !self.reader.is_live() && snapshot_differs(&self.index, &self.reader.reader.searcher())? {
+            return Ok(true);
+        }
+        for peer in self.peers() {
+            if peer.changed()? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Reloads this handle (and every attached peer) that [`Self::changed`]
+    /// finds behind the disk. True when something was reloaded. The way a
+    /// host follows another process's updates: call it before a search
+    /// (throttled) instead of a blind [`Self::reload`], which re-warms.
+    pub fn reload_if_changed(&self) -> Result<bool> {
+        let mut reloaded = false;
+        if !self.reader.is_live() && snapshot_differs(&self.index, &self.reader.reader.searcher())? {
+            self.reader.reload()?;
+            reloaded = true;
+        }
+        for peer in self.peers() {
+            reloaded |= peer.reload_if_changed()?;
+        }
+        Ok(reloaded)
+    }
+
     /// Drops every rebuildable cache without closing the index (issue #40,
     /// Otzaria's `releaseMemory`): the FM sidecar mapping, the compiled
     /// user-regex words, every attached extension's caches
@@ -872,8 +963,17 @@ impl LineIndex {
     ) -> Result<LineWriter> {
         // one writer per index: a running background merge holds it, so it
         // stops first (a plain merge already running is waited for)
+        self.refuse_read_only()?;
         self.bg.stop();
-        self.parts().writer_with(heap_bytes, num_threads, low_priority)
+        self.parts().writer_with(heap_bytes, num_threads, low_priority, crate::index::locks::update::Phase::Writing)
+    }
+
+    /// The error of a write on a read-only handle.
+    pub(crate) fn refuse_read_only(&self) -> Result<()> {
+        if self.read_only {
+            return Err(crate::Error::Unsupported("the index was opened read-only".into()));
+        }
+        Ok(())
     }
 
     /// What a writer needs from the index, cloneable to another thread (the
@@ -887,6 +987,7 @@ impl LineIndex {
             fm: self.fm.clone(),
             dir: self.dir.clone(),
             rules: self.rules(),
+            replace: self.replace.clone(),
         }
     }
 
@@ -897,6 +998,7 @@ impl LineIndex {
     /// workers' segments at their next batch). A running background merge
     /// stops first, as in [`Self::writer_with`].
     pub fn writer_auto(&self) -> Result<LineWriter> {
+        self.refuse_read_only()?;
         self.bg.stop();
         self.parts().writer_auto()
     }
@@ -912,6 +1014,7 @@ pub(crate) struct WriterParts {
     fm: std::sync::Arc<crate::index::fm_index::file::FmCache>,
     dir: PathBuf,
     rules: IndexRules,
+    replace: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl WriterParts {
@@ -940,7 +1043,11 @@ impl WriterParts {
         heap_bytes: usize,
         num_threads: usize,
         low_priority: bool,
+        phase: crate::index::locks::update::Phase,
     ) -> Result<LineWriter> {
+        // one updater per directory across processes (before tantivy's
+        // writer lock, so a busy index names its owner)
+        let update = crate::index::locks::update::take(&self.dir, phase, None)?;
         const MIN_HEAP_PER_THREAD: usize = 15_000_000;
         let heap = heap_bytes.max(MIN_HEAP_PER_THREAD);
         let threads = num_threads.max(1).min(heap / MIN_HEAP_PER_THREAD).max(1);
@@ -950,7 +1057,11 @@ impl WriterParts {
             .low_priority_threads(low_priority)
             .build();
         let mut writer = LineWriter {
-            writer: self.index.writer_with_options(options)?,
+            // the background merge never takes over a replace in place
+            writer: match phase {
+                crate::index::locks::update::Phase::Merging => self.index.writer_with_options(options)?,
+                _ => self.replaced(self.index.writer_with_options(options)?)?,
+            },
             fields: self.fields,
             threads,
             watcher: None,
@@ -964,10 +1075,23 @@ impl WriterParts {
             extra_kinds: extra_kinds(&self.index.schema(), self.fields),
             timing: BuildTiming::from_env(threads, heap / threads, low_priority),
             full_build: None,
+            _update: update,
             _live: LiveView(self.reader.clone()),
         };
         // files a previous merge could not delete (still mapped then)
         writer.collect_garbage();
+        Ok(writer)
+    }
+
+    /// A new tantivy writer of an index [`LineIndex::create`] kept to
+    /// replace in place: every line deleted (uncommitted), once.
+    fn replaced(&self, writer: IndexWriter) -> Result<IndexWriter> {
+        if self.replace.swap(false, std::sync::atomic::Ordering::AcqRel) {
+            if let Err(e) = writer.delete_all_documents() {
+                self.replace.store(true, std::sync::atomic::Ordering::Release);
+                return Err(e.into());
+            }
+        }
         Ok(writer)
     }
 
@@ -990,12 +1114,13 @@ impl WriterParts {
         // 46244427221: a 9.75 min final merge at ~0.3 cores). Per-book
         // updates and the background merge keep low priority (writer_with).
         let low_priority = legacy;
+        let update = crate::index::locks::update::take(&self.dir, crate::index::locks::update::Phase::Writing, None)?;
         let options = IndexWriterOptions::builder()
             .num_worker_threads(threads)
             .memory_budget_per_thread(throttle::idle_budget_per_thread(threads))
             .low_priority_threads(low_priority)
             .build();
-        let writer = self.index.writer_with_options(options)?;
+        let writer = self.replaced(self.index.writer_with_options(options)?)?;
         let watcher = throttle::Watcher::start(writer.memory_budget(), threads);
         let timing = BuildTiming::from_env(threads, writer.memory_budget().per_thread(), low_priority);
         let mut writer = LineWriter {
@@ -1013,6 +1138,7 @@ impl WriterParts {
             extra_kinds: extra_kinds(&self.index.schema(), self.fields),
             timing,
             full_build: None,
+            _update: update,
             _live: LiveView(self.reader.clone()),
         };
         writer.collect_garbage();
@@ -1059,9 +1185,24 @@ pub struct LineWriter {
     /// The full-build state of an auto writer on a library index (merge as
     /// you go, trimmed mappings, heap release); `None` for every other writer.
     full_build: Option<FullBuild>,
+    /// The directory's update lock, held while the writer lives (after the
+    /// tantivy writer is dropped: see [`crate::index::locks::update`]).
+    _update: crate::index::locks::update::UpdateLock,
     /// Ends this writer's refreshed view when the writer goes away without a
     /// commit (declared last: the tantivy writer is dropped before it).
     _live: LiveView,
+}
+
+/// True when the last commit on disk (meta.json) is not `searcher`'s
+/// snapshot: other segments, or other delete stamps on the same segments.
+pub(crate) fn snapshot_differs(index: &Index, searcher: &Searcher) -> Result<bool> {
+    let mut disk: Vec<(tantivy::index::SegmentId, Option<u64>)> =
+        index.searchable_segment_metas()?.iter().map(|m| (m.id(), m.delete_opstamp())).collect();
+    let mut seen: Vec<(tantivy::index::SegmentId, Option<u64>)> =
+        searcher.segment_readers().iter().map(|r| (r.segment_id(), r.delete_opstamp())).collect();
+    disk.sort_unstable();
+    seen.sort_unstable();
+    Ok(disk != seen)
 }
 
 /// A writer's hold on the shared reader's refreshed view

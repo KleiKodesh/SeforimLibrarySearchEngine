@@ -34,6 +34,10 @@ name = "otzaria_cases"
 path = "otzaria_cases.rs"
 
 [[test]]
+name = "multi_process"
+path = "multi_process.rs"
+
+[[test]]
 name = "terms_flags"
 path = "terms_flags.rs"
 

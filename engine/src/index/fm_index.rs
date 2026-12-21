@@ -1168,13 +1168,12 @@ pub(crate) fn build_cancellable(
     // publish atomically: the new file is complete before it takes the
     // sidecar's name, so a search sees the old file (or none), never half
     publish(&path, &bytes)?;
-    // then the sidecars of older segments go
-    for entry in std::fs::read_dir(dir)? {
-        let other = entry?.path();
-        if other != path && other.extension().is_some_and(|e| e == "fmi") {
-            let _ = std::fs::remove_file(other);
-        }
-    }
+    // then the sidecars of segments the index no longer has go: never one
+    // that meta.json lists (another process may have published the index's
+    // newer segment and its sidecar while this snapshot was older)
+    let mut live = searcher.index().searchable_segment_ids()?;
+    live.push(segment.segment_id());
+    remove_dead_sidecars(dir, &live);
     Ok(true)
 }
 
@@ -1237,6 +1236,8 @@ pub(crate) struct Repair {
     pub(crate) cancel: AtomicBool,
     /// How many background builds were started ([`FmSidecarStats`]).
     pub(crate) starts: AtomicUsize,
+    /// How many background builds stopped for another process's update.
+    pub(crate) yields: AtomicUsize,
 }
 
 #[derive(Default)]
@@ -1245,7 +1246,14 @@ struct RepairState {
     /// The last automatic attempt that left no sidecar: its segment and,
     /// when it failed, the reason.
     attempted: Option<(SegmentId, Option<String>)>,
+    /// No automatic build starts before this time: the last attempt was
+    /// put off (another holder of the update lock, a snapshot older than
+    /// the disk, or a yield to another process's update).
+    retry_after: Option<std::time::Instant>,
 }
+
+/// How long the automatic build waits after it was put off.
+const PUT_OFF: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl Repair {
     pub(crate) fn new(auto: bool) -> Repair {
@@ -1256,6 +1264,7 @@ impl Repair {
             build_lock: Mutex::new(()),
             cancel: AtomicBool::new(false),
             starts: AtomicUsize::new(0),
+            yields: AtomicUsize::new(0),
         }
     }
 
@@ -1316,6 +1325,9 @@ impl Repair {
             if state.running || state.attempted.as_ref().is_some_and(|(id, _)| *id == segment) {
                 return;
             }
+            if state.retry_after.is_some_and(|t| std::time::Instant::now() < t) {
+                return;
+            }
             state.running = true;
         }
         self.starts.fetch_add(1, Ordering::Relaxed);
@@ -1331,8 +1343,10 @@ impl Repair {
                 crate::throttle::end_background();
                 let mut state = repair.state();
                 state.running = false;
-                if let Some(reason) = outcome {
-                    state.attempted = Some((segment, reason));
+                match outcome {
+                    Outcome::Done => {}
+                    Outcome::PutOff => state.retry_after = Some(std::time::Instant::now() + PUT_OFF),
+                    Outcome::NoSidecar(reason) => state.attempted = Some((segment, reason)),
                 }
             });
         if let Err(e) = spawned {
@@ -1342,42 +1356,99 @@ impl Repair {
         }
     }
 
-    /// The build itself. None: a sidecar is in place, or a writer opened
-    /// meanwhile (nothing recorded, the next search decides again).
-    /// Some(reason): the attempt left no sidecar.
-    fn build_in_background(
-        &self,
-        cache: &FmCache,
-        searcher: &tantivy::Searcher,
-        text: Field,
-        dir: &Path,
-    ) -> Option<Option<String>> {
+    /// The build itself (see [`Outcome`]).
+    ///
+    /// Across processes: it runs only as the sole holder of the update lock
+    /// (phase `sidecar`; never during an update here or in another process),
+    /// only over the snapshot the disk holds (a stale one is the host's to
+    /// reload), and it YIELDS: a taker in another process that asks
+    /// ([`crate::index::locks::update::yield_wanted`]) stops it at its next
+    /// check, and the lock is released for that taker.
+    fn build_in_background(&self, cache: &FmCache, searcher: &tantivy::Searcher, text: Field, dir: &Path) -> Outcome {
+        use crate::index::locks::update;
         let _build = self.build_lock.lock().unwrap_or_else(|e| e.into_inner());
         // a writer opened after this check is harmless: the file is named by
         // this snapshot's segment and published atomically
         if self.writers.load(Ordering::Acquire) > 0 {
-            return None;
+            return Outcome::Done;
         }
         // an explicit build that ran first may have mended it already
         // (and a search may map the fresh file: do not rename over it)
         if matches!(cache.lookup(dir, searcher, text), FmLookup::Ready(_)) {
-            return None;
+            return Outcome::Done;
+        }
+        // a leftover request (its taker gave up or ended) is removed here
+        let _ = update::yield_wanted(dir);
+        let lock = match update::try_take_alone(dir, update::Phase::Sidecar) {
+            Ok(Some(lock)) => lock,
+            // held (an update here or elsewhere: it builds when it ends)
+            Ok(None) => return Outcome::PutOff,
+            Err(e) => return Outcome::NoSidecar(Some(format!("FM sidecar rebuild failed: {e}"))),
+        };
+        // only the snapshot the disk holds (under the lock: nobody changes it now)
+        let current = searcher.segment_readers().iter().map(|s| s.segment_id()).collect::<Vec<_>>();
+        match searcher.index().searchable_segment_ids() {
+            Ok(on_disk) if on_disk == current => {}
+            _ => return Outcome::PutOff,
         }
         // drop any cached mapping of the file being replaced
         cache.clear();
-        let result = build_cancellable(searcher, text, dir, Some(&self.cancel));
-        if self.cancel.load(Ordering::Relaxed) {
-            // the index was dropped: nothing to record
-            return None;
-        }
+        // stops on the index's drop or a taker's request
+        let stop = AtomicBool::new(false);
+        let finished = AtomicBool::new(false);
+        let yielded = AtomicBool::new(false);
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !finished.load(Ordering::Acquire) {
+                    if self.cancel.load(Ordering::Relaxed) {
+                        stop.store(true, Ordering::Release);
+                        return;
+                    }
+                    if update::yield_wanted(dir) {
+                        yielded.store(true, Ordering::Release);
+                        stop.store(true, Ordering::Release);
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(YIELD_POLL_MS));
+                }
+            });
+            let result = build_cancellable(searcher, text, dir, Some(&stop));
+            finished.store(true, Ordering::Release);
+            result
+        });
+        drop(lock);
         // the next search re-reads the published file
         cache.clear();
+        if self.cancel.load(Ordering::Relaxed) {
+            // the index was dropped: nothing to record
+            return Outcome::Done;
+        }
+        if yielded.load(Ordering::Acquire) && result.is_err() {
+            self.yields.fetch_add(1, Ordering::Relaxed);
+            return Outcome::PutOff;
+        }
         match result {
-            Ok(true) => None,
-            Ok(false) => Some(None),
-            Err(e) => Some(Some(format!("FM sidecar rebuild failed: {e}"))),
+            Ok(true) => Outcome::Done,
+            Ok(false) => Outcome::NoSidecar(None),
+            Err(e) => Outcome::NoSidecar(Some(format!("FM sidecar rebuild failed: {e}"))),
         }
     }
+}
+
+/// How often a running automatic build looks for a taker's request.
+const YIELD_POLL_MS: u64 = 20;
+
+/// What an automatic build did.
+enum Outcome {
+    /// A sidecar is in place, a writer opened meanwhile, or the index was
+    /// dropped: nothing recorded, the next search decides again.
+    Done,
+    /// Put off for [`PUT_OFF`]: the update lock was held, the snapshot was
+    /// older than the disk, or the build yielded to another process.
+    PutOff,
+    /// The attempt left no sidecar (the reason when it failed): recorded,
+    /// never retried for this segment.
+    NoSidecar(Option<String>),
 }
 
 /// An open writer of the index (see [`Repair`]).
@@ -1459,6 +1530,9 @@ pub struct FmSidecarStats {
     /// Background rebuilds the engine started (see
     /// [`LineIndex::set_fm_auto_repair`](crate::LineIndex::set_fm_auto_repair)).
     pub rebuilds_started: usize,
+    /// Background rebuilds that stopped to let another process update the
+    /// index (see [`Repair`]).
+    pub rebuilds_yielded: usize,
 }
 
 impl FmCache {

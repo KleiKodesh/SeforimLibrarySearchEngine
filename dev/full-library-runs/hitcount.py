@@ -8,7 +8,7 @@ Reads <results dir>/sb-<set>-otz/search-report.json (otzaria_search_timing.py), 
 native library (C ABI, Otzaria-mode options: one word plain; several words ordered
 proximity with gaps = the distance (1000 when none) and cross_line; `w~k` fuzzy with
 ignore_quotes), writes <results dir>/hc/ours-<set>.json and <results dir>/otz-hitcount.json
-(read by dev/full-library-runs/specs_report.py). Rows with a difference take the hand
+(read by dev/full-library-runs/benchmark_results_report.py). Rows with a difference take the hand
 classification from hitcount-classes.json when present, else "unclassified".
 ASCII output only.
 """

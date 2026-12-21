@@ -2,7 +2,7 @@
 
 One command runs the whole comparison on the full `seforim.db`: index builds, FtsLib
 parity, search speed, Otzaria hit counts, and the generated report
-([FTS-SPECS-AND-COMPARISONS.md](../../FTS-SPECS-AND-COMPARISONS.md), README / CLAUDE.md Specs blocks).
+([BENCHMARK-RESULTS.md](../../BENCHMARK-RESULTS.md), README / CLAUDE.md Specs blocks).
 
 ```
 git clone --recursive https://github.com/Otzaria/SeforimSearchEngine.git
@@ -25,7 +25,7 @@ An AI agent follows [AGENT-RUNBOOK.md](AGENT-RUNBOOK.md).
 | FtsLib | KitveiHakodesh's FtsLib (SQLite FTS5, `detail=none`) through Core's own searcher (`dev/ftslib-parity/FtsLibDump`) | sibling checkout `../KleiKodeshProject` at `KITVEI_REF` (the last commit on FTS5; run-all makes a worktree of it), `SeforimDbFtsIndexer.IndexFormatVersion` |
 | Otzaria | `otzaria_search_engine` commit 5babbce (7.0.1 + 38, the Otzaria app pin), unmodified, through `dev/otzaria-reference-engine` (cargo git dependency, `rev`) | Otzaria's own tantivy index |
 
-Feature specs and the latest numbers: [FTS-SPECS-AND-COMPARISONS.md](../../FTS-SPECS-AND-COMPARISONS.md).
+Feature specs and the latest numbers: [BENCHMARK-RESULTS.md](../../BENCHMARK-RESULTS.md).
 
 ## 2. What is tested and why
 
@@ -40,7 +40,7 @@ Feature specs and the latest numbers: [FTS-SPECS-AND-COMPARISONS.md](../../FTS-S
 | `speed` | every query of every speed set through each engine as a separate process: one warm-up, then RUNS (3) timed runs, median; every hit is read; strictly sequential | speed |
 | `load` | load mode (issue #31): LOAD_SEARCHERS (4) concurrent searches, each running the LOAD_SET query set LOAD_ROUNDS (3) times, on a COPY of the positions index while one writer re-indexes LOAD_UPDATE_LINES (100) lines and commits every LOAD_COMMIT_MS (1000) ms; first-batch and total p50 / p95 / max per query, hit counts stable, commit latency (`search_report.py --load`) | sb-load-pos |
 | `hitcount` | ours vs Otzaria hit counts with equivalent options (`hitcount.py`); differences carry the hand classification in `hitcount-classes.json` (our bug / Otzaria bug / deliberate deviation / not equivalent query / mixed), else `unclassified` | Otzaria parity of results |
-| `report` | publishes this run's small result files from `OUT_DIR` into `RESULTS_DIR` (committed `bench-results/`), then `dev/full-library-runs/specs_report.py` regenerates the specs md + README/CLAUDE.md blocks from there; `machine.txt` holds the machine inventory | one report |
+| `report` | publishes this run's small result files from `OUT_DIR` into `RESULTS_DIR` (committed `bench-results/`), then `dev/full-library-runs/benchmark_results_report.py` regenerates the specs md + README/CLAUDE.md blocks from there; `machine.txt` holds the machine inventory | one report |
 
 **Timing definitions** (see `dev/full-library-runs/search_report.py`): total = the whole search call
 from the host's side, every hit read; first batch = from the search call to the first page
@@ -117,10 +117,10 @@ Outputs in `OUT_DIR`: `logs/` (full log of every unit with `EXIT <code> (<min>)`
 per-query logs), `otz-hitcount.json`, `machine.txt`, `.done/` (resume markers; delete one to
 redo that unit, or `--force`).
 
-Reading the report: FTS-SPECS-AND-COMPARISONS.md has build tables, parity, per-set speed
+Reading the report: BENCHMARK-RESULTS.md has build tables, parity, per-set speed
 charts and per-query stage tables, and the hit-count table with classes.
 
-Copying results back: commit `bench-results/` (see its README), `FTS-SPECS-AND-COMPARISONS.md`,
+Copying results back: commit `bench-results/` (see its README), `BENCHMARK-RESULTS.md`,
 `README.md`, `CLAUDE.md` (the generated blocks) by explicit path. Never commit indexes or the DB. To keep raw runs,
 zip `OUT_DIR` without `indexes/` and `data/`.
 

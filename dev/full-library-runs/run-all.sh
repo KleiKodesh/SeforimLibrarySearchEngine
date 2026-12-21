@@ -18,7 +18,7 @@
 #   hitcount       Otzaria hit-count comparison (needs the Otzaria speed runs)
 #   verify-xl      full-DB check of cross-line + sameSection against an independent recount
 #                  (verify_cross_line_same_section.py; not in the default STEPS)
-#   report         FTS-SPECS-AND-COMPARISONS.md + README/CLAUDE.md Specs blocks
+#   report         BENCHMARK-RESULTS.md + README/CLAUDE.md Specs blocks
 # Resume-safe: a finished unit leaves $OUT_DIR/.done/<unit>; it is skipped next time
 # unless --force (an index is also rebuilt when its recorded format changed).
 set -u
@@ -271,7 +271,7 @@ step_verify_xl() {
 publish_results() {
   # Copy this run's small result files from OUT_DIR into RESULTS_DIR (committed bench-results/),
   # so any machine or session regenerates the docs. Only files this run produced are replaced;
-  # build and compare logs keep just the lines specs_report.py reads (full logs stay in OUT_DIR).
+  # build and compare logs keep just the lines benchmark_results_report.py reads (full logs stay in OUT_DIR).
   mkdir -p "$RESULTS_DIR/logs"
   local f b
   for f in "$OUT_DIR"/logs/build-{pos,nopos,marks,ftslib,otzaria}.log; do
@@ -299,7 +299,7 @@ publish_results() {
 step_report() {
   [ $DRY = 0 ] && detect > "$OUT_DIR/machine.txt" 2>&1
   [ $DRY = 0 ] && publish_results
-  run report report "$PY" -I -X utf8 dev/full-library-runs/specs_report.py "$(wp "$RESULTS_DIR")"
+  run report report "$PY" -I -X utf8 dev/full-library-runs/benchmark_results_report.py "$(wp "$RESULTS_DIR")"
 }
 
 # ---------------- main ----------------

@@ -23,8 +23,8 @@ Background: [DETAILS.md](../../DETAILS.md) (what is tested and why). Repo rules:
 7. `--steps speed` (1-3 h). Nothing else on the machine.
    Then `--steps load` (a few minutes; copies the positions index first, ~1.7 GB free disk): every query must say hits stable, 0 errors.
 8. `--steps hitcount` (~10 min). New non-zero diffs come out `unclassified`: analyse (diff lines, read samples) and add the class + reason to `hitcount-classes.json`.
-9. `--steps report`. It first publishes the run's small result files into `bench-results/` (`RESULTS_DIR`); the generator then writes the machine (`OUT_DIR/machine.txt`: OS, CPU, cores, RAM, disk), the FtsLib / Otzaria build rows (from `logs/build-ftslib.log`, `logs/build-otzaria.log`; reference numbers only when a log is missing) and the parity table (from the compare logs) into FTS-SPECS-AND-COMPARISONS.md; check them.
-10. Results now on the current index format: set `MEASURED_FTSLIB` and drop the rerun items from `STALE` in `dev/full-library-runs/specs_report.py`, rerun `--steps report`. Commit `bench-results/`, FTS-SPECS-AND-COMPARISONS.md, DETAILS.md, CLAUDE.md (+ hitcount-classes.json if changed) and push.
+9. `--steps report`. It first publishes the run's small result files into `bench-results/` (`RESULTS_DIR`); the generator then writes the machine (`OUT_DIR/machine.txt`: OS, CPU, cores, RAM, disk), the FtsLib / Otzaria build rows (from `logs/build-ftslib.log`, `logs/build-otzaria.log`; reference numbers only when a log is missing) and the parity table (from the compare logs) into BENCHMARK-RESULTS.md; check them.
+10. Results now on the current index format: set `MEASURED_FTSLIB` and drop the rerun items from `STALE` in `dev/full-library-runs/benchmark_results_report.py`, rerun `--steps report`. Commit `bench-results/`, BENCHMARK-RESULTS.md, DETAILS.md, CLAUDE.md (+ hitcount-classes.json if changed) and push.
 
 ## GitHub Actions (correctness only)
 

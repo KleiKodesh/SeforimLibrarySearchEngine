@@ -1,0 +1,36 @@
+# Checks the "Who may edit what" rule (CONTRIBUTING.md): a change to engine/ or
+# kitveihakodesh/ by anyone but pcinfogmach or KleiKodesh turns red and says what to do instead.
+name: who-may-edit
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Restricted folders changed only by their owners
+        env:
+          AUTHOR: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login || github.actor }}
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          case "$AUTHOR" in
+            pcinfogmach|KleiKodesh|dependabot\[bot\]|github-actions\[bot\]) echo "$AUTHOR may edit every folder."; exit 0 ;;
+          esac
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then BASE="$HEAD~1"; fi
+          changed=$(git diff --name-only "$BASE" "$HEAD" -- engine kitveihakodesh || true)
+          if [ -n "$changed" ]; then
+            echo "::error::$AUTHOR changed restricted folders (engine/, kitveihakodesh/). Only pcinfogmach and KleiKodesh may change them. Open a GitHub issue assigned to KleiKodesh instead (CONTRIBUTING.md, 'Who may edit what')."
+            echo "$changed"
+            exit 1
+          fi
+          echo "No restricted folder changed."

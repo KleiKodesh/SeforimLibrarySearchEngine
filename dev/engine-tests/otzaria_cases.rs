@@ -396,7 +396,7 @@ fn per_word_overrides_through_search_options() {
     let lines: &[&str] = &["הספר מלכא", "ספר דמלכא", "הספר דמלכא", "ספר שר", "מטבע מלך"];
     let mut options = SearchOptions {
         grammar_prefixes: true, // every word...
-        ..ftslib_syntax::opts_plain("ספר מלכה")
+        ..ftslib_query_syntax::opts_plain("ספר מלכה")
     };
     let word1 = WordOptions {
         grammar_prefixes: Some(false), // ...but word 1: Aramaic affixes instead
@@ -404,7 +404,7 @@ fn per_word_overrides_through_search_options() {
         aramaic_suffixes: Some(true),
         ..Default::default()
     };
-    ftslib_syntax::set_word(&mut options.terms[1], &word1);
+    ftslib_query_syntax::set_word(&mut options.terms[1], &word1);
     let by_hand = SearchRequest {
         groups: vec![
             wo("ספר", |o| o.grammar_prefixes = true),
@@ -416,8 +416,8 @@ fn per_word_overrides_through_search_options() {
         ..Default::default()
     };
     // alternatives: word 1 of "ספר שר" may also be מלך (its slot ORs them)
-    let mut alts = ftslib_syntax::opts_plain("מטבע שר");
-    ftslib_syntax::set_word(&mut alts.terms[1], &WordOptions { alternatives: vec!["מלך".into()], ..Default::default() });
+    let mut alts = ftslib_query_syntax::opts_plain("מטבע שר");
+    ftslib_query_syntax::set_word(&mut alts.terms[1], &WordOptions { alternatives: vec!["מלך".into()], ..Default::default() });
     for positions in [true, false] {
         let got = matches_options(lines, positions, &options);
         assert_eq!(got, vec![1, 2, 3], "positions={positions}");
@@ -426,7 +426,7 @@ fn per_word_overrides_through_search_options() {
         // without the override, word 1 has only grammar prefixes: no Aramaic forms
         options.terms[1].options = WordOptions::default();
         assert!(matches_options(lines, positions, &options).is_empty(), "positions={positions}");
-        ftslib_syntax::set_word(&mut options.terms[1], &word1);
+        ftslib_query_syntax::set_word(&mut options.terms[1], &word1);
     }
 }
 
@@ -447,9 +447,9 @@ fn negative_word_has_its_own_options() {
         "\u{05E8}\u{05D1}\u{05D9} \u{05DE}\u{05D0}\u{05D9}\u{05E8}",
     ];
     let search = |global_prefixes: bool, word: Option<WordOptions>| {
-        let mut o = SearchOptions { grammar_prefixes: global_prefixes, ..ftslib_syntax::opts_neg(rabbi, amar) };
+        let mut o = SearchOptions { grammar_prefixes: global_prefixes, ..ftslib_query_syntax::opts_neg(rabbi, amar) };
         if let Some(w) = word {
-            ftslib_syntax::set_word(&mut o.terms[1], &w);
+            ftslib_query_syntax::set_word(&mut o.terms[1], &w);
         }
         o
     };
@@ -481,7 +481,7 @@ fn negative_word_has_its_own_options() {
             }],
             ..Default::default()
         }),
-        ..ftslib_syntax::opts_neg("\u{05DB}\u{05EA}\u{05D1}", "\u{05E8}\u{05DE}\u{05D1}\"\u{05DD}")
+        ..ftslib_query_syntax::opts_neg("\u{05DB}\u{05EA}\u{05D1}", "\u{05E8}\u{05DE}\u{05D1}\"\u{05DD}")
     };
     for positions in [true, false] {
         assert_eq!(matches_options(lines, positions, &o), vec![3, 4], "positions={positions}");
@@ -556,7 +556,7 @@ fn one_letter_word_is_matched_at_its_position() {
         "משה ה תורה", // wrong one-letter word
         "משה תורה",   // no one-letter word
     ];
-    let mut o = SearchOptions { ..ftslib_syntax::opts_plain("משה ו תורה") };
+    let mut o = SearchOptions { ..ftslib_query_syntax::opts_plain("משה ו תורה") };
     for positions in [true, false] {
         o.proximity = Some(ProximitySpec::Ordered { gaps: vec![1, 1] });
         assert_eq!(matches_options(lines, positions, &o), vec![1, 2], "ordered positions={positions}");
@@ -575,7 +575,7 @@ fn no_letter_word_merges_its_gaps() {
     let lines: &[&str] = &["משה תורה", "משה ו תורה", "משה אמר ו תורה"];
     let o = SearchOptions {
         proximity: Some(ProximitySpec::Ordered { gaps: vec![0, 1] }),
-        ..ftslib_syntax::opts_plain("משה , תורה")
+        ..ftslib_query_syntax::opts_plain("משה , תורה")
     };
     for positions in [true, false] {
         assert_eq!(matches_options(lines, positions, &o), vec![1, 2], "positions={positions}");
@@ -587,8 +587,8 @@ fn no_letter_word_merges_its_gaps() {
 #[test]
 fn one_letter_words_count_and_expand() {
     let lines: &[&str] = &["משה ו תורה", "א ג", "משה אמר תורה"];
-    let near = SearchOptions { max_word_distance: Some(0), ..ftslib_syntax::opts_plain("משה תורה") };
-    let fuzzy = SearchOptions { ..ftslib_syntax::opts_plain("אב~1") };
+    let near = SearchOptions { max_word_distance: Some(0), ..ftslib_query_syntax::opts_plain("משה תורה") };
+    let fuzzy = SearchOptions { ..ftslib_query_syntax::opts_plain("אב~1") };
     for positions in [true, false] {
         assert!(matches_options(lines, positions, &near).is_empty(), "positions={positions}");
         assert_eq!(matches_options(lines, positions, &fuzzy), vec![2], "positions={positions}");
@@ -607,7 +607,7 @@ fn digit_runs_are_words() {
     ];
     let q = |query: &str, distance: Option<usize>| SearchOptions {
         max_word_distance: distance,
-        ..ftslib_syntax::opts_plain(&query)
+        ..ftslib_query_syntax::opts_plain(&query)
     };
     for positions in [true, false] {
         assert_eq!(matches_options(lines, positions, &q("12", None)), vec![1], "positions={positions}");
@@ -616,7 +616,7 @@ fn digit_runs_are_words() {
         assert_eq!(matches_options(lines, positions, &q("סימן סעיף", Some(1))), vec![1, 2, 3], "positions={positions}");
         let ordered = SearchOptions {
             proximity: Some(ProximitySpec::Ordered { gaps: vec![0, 0] }),
-            ..ftslib_syntax::opts_plain("סימן 12 סעיף")
+            ..ftslib_query_syntax::opts_plain("סימן 12 סעיף")
         };
         assert_eq!(matches_options(lines, positions, &ordered), vec![1], "ordered positions={positions}");
     }
@@ -897,13 +897,13 @@ fn alternative_words_take_the_typo_edits() {
     let query = format!("\u{05E1}\u{05E4}\u{05E8}\u{05D9}\u{05DD} {DQL}");
     let mut with_alt = SearchOptions {
         spelling_errors: true,
-        ..ftslib_syntax::opts_plain(&query)
+        ..ftslib_query_syntax::opts_plain(&query)
     };
     // edits of the alternative: a substitution (line 1), a deletion (line 2)
     with_alt.terms[0].options.alternatives = vec![LLBVT.into()];
     let without = SearchOptions {
         spelling_errors: true,
-        ..ftslib_syntax::opts_plain(&query)
+        ..ftslib_query_syntax::opts_plain(&query)
     };
     for positions in [true, false] {
         assert_eq!(

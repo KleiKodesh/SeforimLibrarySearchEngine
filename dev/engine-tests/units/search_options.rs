@@ -11,15 +11,15 @@ use seforim_engine::*;
 #[test]
 fn word_fuzzy_distance_range_and_quote_free_twin() {
     let fuzzy = |q: &str, d: u8, ignore_quotes: bool| {
-        let mut o = SearchOptions { ignore_quotes, ..ftslib_syntax::opts_plain(q) };
+        let mut o = SearchOptions { ignore_quotes, ..ftslib_query_syntax::opts_plain(q) };
         o.terms[0].options.fuzzy_distance = Some(d);
         o
     };
     assert!(matches!(fuzzy("abcd", 3, false).to_request(false), Err(Error::Unsupported(_))));
     let r = fuzzy("abcd", 2, false).to_request(false).unwrap();
     assert!(matches!(&r.groups[0], GroupSpec::Fuzzy { distance: 2, .. }));
-    let mut negative = ftslib_syntax::opts_plain("abcd");
-    negative.terms.extend(ftslib_syntax::negative("efgh"));
+    let mut negative = ftslib_query_syntax::opts_plain("abcd");
+    negative.terms.extend(ftslib_query_syntax::negative("efgh"));
     negative.terms[1].options.fuzzy_distance = Some(3);
     assert!(matches!(negative.to_request(false), Err(Error::Unsupported(_))));
     // distance 0: no quote, one group; a quote, the twin
@@ -72,7 +72,7 @@ fn ktiv_varies_wildcard_cores_and_grammar_words() {
     // shin lamed vav final-mem: a haser variant exists (vav dropped)
     let word = "\u{05E9}\u{05DC}\u{05D5}\u{05DD}";
     let lower = |q: String, ktiv: bool| {
-        let o = SearchOptions { ktiv_male_haser: ktiv, ..ftslib_syntax::opts_plain(&q) };
+        let o = SearchOptions { ktiv_male_haser: ktiv, ..ftslib_query_syntax::opts_plain(&q) };
         o.to_request(false).unwrap().groups
     };
     let g = lower(format!("*{word}*"), true);
@@ -109,10 +109,10 @@ fn ktiv_varies_wildcard_cores_and_grammar_words() {
 fn exclude_proximity_defaults_to_the_positive_rule() {
     let (a, b, c) = ("\u{05D0}\u{05D1}", "\u{05D2}\u{05D3}", "\u{05D4}\u{05D5}");
     // the negative words: three, as terms; `three()` holds the rest
-    let neg3 = || ftslib_syntax::negative(&format!("{a} {b} {c}"));
+    let neg3 = || ftslib_query_syntax::negative(&format!("{a} {b} {c}"));
     let three = ExcludeOptions::default;
     let ex = |e: ExcludeOptions, p: Option<ProximitySpec>| {
-        let mut o = SearchOptions { proximity: p, exclude: Some(e), ..ftslib_syntax::opts_plain(&format!("{a} {b}")) };
+        let mut o = SearchOptions { proximity: p, exclude: Some(e), ..ftslib_query_syntax::opts_plain(&format!("{a} {b}")) };
         o.terms.extend(neg3());
         o.to_request(false).unwrap().exclude.unwrap().proximity
     };
@@ -135,7 +135,7 @@ fn exclude_proximity_defaults_to_the_positive_rule() {
     let mut o = SearchOptions {
         proximity: ordered(vec![0, 3]),
         exclude: Some(three()),
-        ..ftslib_syntax::opts_plain(&format!("{a} {b} {c}"))
+        ..ftslib_query_syntax::opts_plain(&format!("{a} {b} {c}"))
     };
     o.terms.extend(neg3());
     assert_eq!(o.to_request(false).unwrap().exclude.unwrap().proximity, None);
@@ -144,7 +144,7 @@ fn exclude_proximity_defaults_to_the_positive_rule() {
         max_word_distance: Some(5),
         require_ordered: true,
         exclude: Some(three()),
-        ..ftslib_syntax::opts_plain(&format!("{a} {b}"))
+        ..ftslib_query_syntax::opts_plain(&format!("{a} {b}"))
     };
     o.terms.extend(neg3());
     let e = o.to_request(false).unwrap().exclude.unwrap();
@@ -156,7 +156,7 @@ fn exclude_proximity_defaults_to_the_positive_rule() {
             proximity: p,
             proximity_base: Some(ProximityBase { distance: 3, any_order }),
             exclude: Some(three()),
-            ..ftslib_syntax::opts_plain(&query)
+            ..ftslib_query_syntax::opts_plain(&query)
         };
         o.terms.extend(neg3());
         o.to_request(false).unwrap().exclude.unwrap().proximity
@@ -184,7 +184,7 @@ fn globals_overrides_and_alternatives() {
     let mut o = SearchOptions {
         grammar_prefixes: true,
         ignore_quotes: true,
-        ..ftslib_syntax::opts_plain("משה תורה שלו* | אבג~")
+        ..ftslib_query_syntax::opts_plain("משה תורה שלו* | אבג~")
     };
     o.terms[1].options = word1;
     let r = o.to_request(false).unwrap();
@@ -228,7 +228,7 @@ fn typed_word_index_reaches_every_sub_word() {
     // word 1 is typed as one word and split in two (maqaf); word 2 is
     // split at a comma; the override of word 3 must
     // not shift onto a sub-word
-    let mut o = ftslib_syntax::opts_plain("משה אשר־שמע abc,שלום תורה");
+    let mut o = ftslib_query_syntax::opts_plain("משה אשר־שמע abc,שלום תורה");
     o.terms[1].options.part_of_word = Some(true);
     o.terms[3].options.ktiv_male_haser = Some(true);
     let r = o.to_request(false).unwrap();
@@ -250,7 +250,7 @@ fn typed_word_index_reaches_every_sub_word() {
 #[test]
 fn dropped_words_merge_their_gaps() {
     let prox = |q: &str, p: ProximitySpec| {
-        SearchOptions { proximity: Some(p), ..ftslib_syntax::opts_plain(q) }.to_request(false).map(|r| r.proximity.unwrap())
+        SearchOptions { proximity: Some(p), ..ftslib_query_syntax::opts_plain(q) }.to_request(false).map(|r| r.proximity.unwrap())
     };
     // a no-letter word in the middle: g0 + g1
     assert_eq!(
@@ -295,14 +295,14 @@ fn dropped_words_merge_their_gaps() {
         ProximitySpec::Window { max_span: 2 * 3 - 1 }
     );
     // without a proximity it stays a skipped slot (counted in word distance)
-    let r = ftslib_syntax::opts_plain(&format!("\u{05DE}\u{05E9}\u{05D4} {long} \u{05EA}\u{05D5}\u{05E8}\u{05D4}"))
+    let r = ftslib_query_syntax::opts_plain(&format!("\u{05DE}\u{05E9}\u{05D4} {long} \u{05EA}\u{05D5}\u{05E8}\u{05D4}"))
         .to_request(false)
         .unwrap();
     assert_eq!(r.groups.len(), 3);
     assert!(matches!(r.groups[1], GroupSpec::Unindexed { .. }));
     let r = SearchOptions {
         proximity: Some(ProximitySpec::Ordered { gaps: vec![0, 0] }),
-        ..ftslib_syntax::opts_plain(&format!("\u{05DE}\u{05E9}\u{05D4} {long} \u{05EA}\u{05D5}\u{05E8}\u{05D4}"))
+        ..ftslib_query_syntax::opts_plain(&format!("\u{05DE}\u{05E9}\u{05D4} {long} \u{05EA}\u{05D5}\u{05E8}\u{05D4}"))
     }
     .to_request(false)
     .unwrap();
@@ -313,7 +313,7 @@ fn dropped_words_merge_their_gaps() {
             proximity: Some(ProximitySpec::Ordered { gaps: vec![0, 1] }),
             ..Default::default()
         }),
-        ..ftslib_syntax::opts_neg("משה", "סיני - הר")
+        ..ftslib_query_syntax::opts_neg("משה", "סיני - הר")
     };
     assert_eq!(o.to_request(false).unwrap().exclude.unwrap().proximity, Some(ProximitySpec::Ordered { gaps: vec![1] }));
 }
@@ -358,7 +358,7 @@ fn exclude_words_are_words_with_their_own_options() {
 #[test]
 fn word_match_counts_searched_slots() {
     let min = |q: &str, m: WordMatchSpec| {
-        SearchOptions { word_match: Some(m), ..ftslib_syntax::opts_plain(&q) }.to_request(false).unwrap().min_groups
+        SearchOptions { word_match: Some(m), ..ftslib_query_syntax::opts_plain(&q) }.to_request(false).unwrap().min_groups
     };
     // a no-letter word is not a slot: most of 3 slots = 2
     assert_eq!(min("משה , תורה ספר", WordMatchSpec::MostWords), Some(2));

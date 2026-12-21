@@ -144,9 +144,9 @@ fn otzaria_word_rules_on_both_flavours() {
             let hits: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
             hits.into_iter().filter(|&id| r.session.locate(&texts[id as usize - 1]).is_some()).collect()
         };
-        let q = |s: &str| found(ftslib_syntax::opts_plain(&s));
+        let q = |s: &str| found(ftslib_query_syntax::opts_plain(&s));
         let ordered = |s: &str, gaps: Vec<u32>| {
-            found(SearchOptions { proximity: Some(ProximitySpec::Ordered { gaps }), ..ftslib_syntax::opts_plain(&s) })
+            found(SearchOptions { proximity: Some(ProximitySpec::Ordered { gaps }), ..ftslib_query_syntax::opts_plain(&s) })
         };
         assert_eq!(q("\u{05E4}\u{05D1}\u{05D9}"), [1], "positions={positions}");
         assert_eq!(q("\u{05E4}.\u{05D1}.\u{05D9}"), [1]);
@@ -170,7 +170,7 @@ fn otzaria_word_rules_on_both_flavours() {
         let three = format!("\u{05DE}\u{05E9}\u{05D4} {long} \u{05EA}\u{05D5}\u{05E8}\u{05D4}");
         assert_eq!(ordered(&three, vec![0, 0]), [9]);
         assert_eq!(ordered("\u{05DE}\u{05E9}\u{05D4} \u{05EA}\u{05D5}\u{05E8}\u{05D4}", vec![0]), Vec::<u64>::new());
-        let fts = |s: &str| found(SearchOptions { max_word_distance: Some(0), ..ftslib_syntax::opts_plain(&s) });
+        let fts = |s: &str| found(SearchOptions { max_word_distance: Some(0), ..ftslib_query_syntax::opts_plain(&s) });
         assert_eq!(fts(&three), [9]);
         assert_eq!(fts("\u{05DE}\u{05E9}\u{05D4} \u{05EA}\u{05D5}\u{05E8}\u{05D4}"), Vec::<u64>::new());
     }
@@ -371,7 +371,7 @@ fn truncated_when_a_walk_hits_its_cap() {
     // the cap is per segment: merge to one (build indexes on two threads)
     let w = index.writer(50_000_000, 1).unwrap();
     w.merge_all().unwrap();
-    let q = |s: &str| index.search_options(&ftslib_syntax::opts_plain(&s)).unwrap();
+    let q = |s: &str| index.search_options(&ftslib_query_syntax::opts_plain(&s)).unwrap();
     let r = q("ab*");
     assert!(r.truncated());
     assert!(r.info().truncated);
@@ -405,7 +405,7 @@ fn expansion_cap_is_a_request_option() {
     let dir = tempfile::tempdir().unwrap();
     let index = build(dir.path(), IndexOptions::default(), &lines);
     let q = |s: &str, cap: Option<usize>| {
-        let mut o = ftslib_syntax::opts_plain(&s);
+        let mut o = ftslib_query_syntax::opts_plain(&s);
         if let Some(cap) = cap {
             o.max_expanded_terms = cap;
         }
@@ -449,7 +449,7 @@ fn expansion_cap_ignores_segment_layout() {
         w.commit(None).unwrap();
     }
     let run = || {
-        let o = SearchOptions { max_expanded_terms: 3, ..ftslib_syntax::opts_plain("ab*") };
+        let o = SearchOptions { max_expanded_terms: 3, ..ftslib_query_syntax::opts_plain("ab*") };
         let r = index.search_options(&o).unwrap();
         let mut ids: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
         ids.sort_unstable();
@@ -621,7 +621,7 @@ fn divine_name_spellings_match_each_other() {
         let dir = tempfile::tempdir().unwrap();
         let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
         let run = |q: String| -> Vec<(u64, Vec<String>)> {
-            let mut r = index.search_options(&ftslib_syntax::opts_plain(&q)).unwrap();
+            let mut r = index.search_options(&ftslib_query_syntax::opts_plain(&q)).unwrap();
             let hits = r.hits.clone();
             hits.into_iter()
                 .filter_map(|h| {
@@ -687,8 +687,8 @@ fn unmarked_alternatives_match_without_marks() {
                 unmarked_alternatives: vec![shalom.into()],
                 ..Default::default()
             };
-            let mut o = ftslib_syntax::opts_plain(&query);
-            ftslib_syntax::set_word(&mut o.terms[0], &w);
+            let mut o = ftslib_query_syntax::opts_plain(&query);
+            ftslib_query_syntax::set_word(&mut o.terms[0], &w);
             assert_eq!(
                 run(&o),
                 [
@@ -705,8 +705,8 @@ fn unmarked_alternatives_match_without_marks() {
                 unmarked_alternatives: vec![shalom.into()],
                 ..Default::default()
             };
-            let mut o = ftslib_syntax::opts_plain(&query);
-            ftslib_syntax::set_word(&mut o.terms[0], &w);
+            let mut o = ftslib_query_syntax::opts_plain(&query);
+            ftslib_query_syntax::set_word(&mut o.terms[0], &w);
             assert_eq!(run(&o)[1], (2, vec![shalom.to_string()]), "positions={positions} {query}");
         }
     }
@@ -740,9 +740,9 @@ fn lexical_forms_rank_in_the_lexical_tier() {
         let mut o = SearchOptions {
             order: seforim_engine::ResultsOrder::Relevance,
             lexical_fuzzy: true,
-            ..ftslib_syntax::opts_plain(&format!("{torah}~1"))
+            ..ftslib_query_syntax::opts_plain(&format!("{torah}~1"))
         };
-        ftslib_syntax::set_word(&mut o.terms[0], &forms);
+        ftslib_query_syntax::set_word(&mut o.terms[0], &forms);
         assert_eq!(ids(&o), [3, 2, 1], "positions={positions}");
         // catalog order: the same hits
         assert_eq!(ids(&SearchOptions { order: seforim_engine::ResultsOrder::Catalog, ..o.clone() }), [1, 2, 3]);
@@ -754,7 +754,7 @@ fn lexical_forms_rank_in_the_lexical_tier() {
         // keeps its slot), the form still searched
         let capped = WordOptions { max_expanded_terms: Some(1), ..forms };
         let mut o = o;
-        ftslib_syntax::set_word(&mut o.terms[0], &capped);
+        ftslib_query_syntax::set_word(&mut o.terms[0], &capped);
         let r = index.search_options(&o).unwrap();
         assert!(r.truncated(), "positions={positions}");
         assert_eq!(r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), [3, 2]);
@@ -795,15 +795,15 @@ fn exclude_words_have_their_own_options() {
             let mut o = SearchOptions {
                 grammar_prefixes: prefixes,
                 exclude: Some(ex),
-                ..ftslib_syntax::opts_plain(torah)
+                ..ftslib_query_syntax::opts_plain(torah)
             };
             o.terms.extend(negative);
             o
         };
         let ex = |words: &[(usize, WordOptions)]| {
-            let mut negative = ftslib_syntax::negative(beracha);
+            let mut negative = ftslib_query_syntax::negative(beracha);
             for (i, w) in words {
-                ftslib_syntax::set_word(&mut negative[*i], w);
+                ftslib_query_syntax::set_word(&mut negative[*i], w);
             }
             (negative, ExcludeOptions::default())
         };
@@ -820,7 +820,7 @@ fn exclude_words_have_their_own_options() {
         assert_eq!(passing(&search(false, ex(&[(0, alt)]))), [1, 3, 4, 6], "positions={positions}");
         // phrase alternatives of the negative query: adjacent, in order
         let with_phrase = (
-            ftslib_syntax::negative("\u{05D2}\u{05D3}\u{05D5}\u{05DC}\u{05D4}"),
+            ftslib_query_syntax::negative("\u{05D2}\u{05D3}\u{05D5}\u{05DC}\u{05D4}"),
             ExcludeOptions {
                 phrase_alternatives: vec![PhraseOptions { terms: vec![WordSpec::new(moshe), WordSpec::new(rabbenu)], ..Default::default() }],
                 ..Default::default()
@@ -1236,9 +1236,9 @@ fn resume_with_stale_order_stamp_fails() {
     w.commit(None).unwrap();
     assert_ne!(index.order_stamp().unwrap(), stamp);
     assert!(matches!(index.search(&req(Some(4), Some(stamp.clone()))), Err(Error::StaleResume)));
-    let o = SearchOptions { after_position: Some(4), resume_stamp: Some(stamp.clone()), ..ftslib_syntax::opts_plain("alpha") };
+    let o = SearchOptions { after_position: Some(4), resume_stamp: Some(stamp.clone()), ..ftslib_query_syntax::opts_plain("alpha") };
     assert!(matches!(index.search_options(&o), Err(Error::StaleResume)));
-    let o = SearchOptions { after_position: Some(4), resume_stamp: Some(stamp.clone()), ..ftslib_syntax::opts_plain("/al.*ta/") };
+    let o = SearchOptions { after_position: Some(4), resume_stamp: Some(stamp.clone()), ..ftslib_query_syntax::opts_plain("/al.*ta/") };
     assert!(matches!(index.search_options(&o), Err(Error::StaleResume)));
     assert!(Error::StaleResume.to_string().starts_with("stale resume:"));
     // no stamp: FtsLib's unchecked resume
@@ -1664,21 +1664,21 @@ fn marks_index_default_search_equals_the_stripped_index() {
         // the FM sidecar serves a marks index too (its text is mark-free)
         assert!(stripped.build_fm_sidecar().unwrap() && marked.build_fm_sidecar().unwrap());
         let queries: Vec<SearchOptions> = vec![
-            ftslib_syntax::opts_plain(&SHALOM),
-            ftslib_syntax::opts_plain(&SHALOM_V), // typed marks ignored
-            SearchOptions { grammar_prefixes: true, ..ftslib_syntax::opts_plain(&SHALOM) },
-            SearchOptions { ignore_quotes: true, ktiv_male_haser: true, ..ftslib_syntax::opts_plain(&SHALOM) },
-            SearchOptions { ..ftslib_syntax::opts_plain("*\u{05DC}\u{05D5}\u{05DD}") }, // leading *: FM
-            SearchOptions { ignore_quotes: true, ..ftslib_syntax::opts_plain("\u{05E9}\u{05DC}*") },
-            SearchOptions { ignore_quotes: true, ..ftslib_syntax::opts_plain(&format!("{SHALOM}~1")) }, // FM fuzzy
-            SearchOptions { ..ftslib_syntax::opts_plain(&format!("%{SHALOM}")) },
-            SearchOptions { ..ftslib_syntax::opts("/\u{05E9}\u{05DC}.\u{05DD}/") },
-            SearchOptions { max_word_distance: Some(0), ..ftslib_syntax::opts_plain(&format!("{SHALOM} {OLAM}")) },
+            ftslib_query_syntax::opts_plain(&SHALOM),
+            ftslib_query_syntax::opts_plain(&SHALOM_V), // typed marks ignored
+            SearchOptions { grammar_prefixes: true, ..ftslib_query_syntax::opts_plain(&SHALOM) },
+            SearchOptions { ignore_quotes: true, ktiv_male_haser: true, ..ftslib_query_syntax::opts_plain(&SHALOM) },
+            SearchOptions { ..ftslib_query_syntax::opts_plain("*\u{05DC}\u{05D5}\u{05DD}") }, // leading *: FM
+            SearchOptions { ignore_quotes: true, ..ftslib_query_syntax::opts_plain("\u{05E9}\u{05DC}*") },
+            SearchOptions { ignore_quotes: true, ..ftslib_query_syntax::opts_plain(&format!("{SHALOM}~1")) }, // FM fuzzy
+            SearchOptions { ..ftslib_query_syntax::opts_plain(&format!("%{SHALOM}")) },
+            SearchOptions { ..ftslib_query_syntax::opts("/\u{05E9}\u{05DC}.\u{05DD}/") },
+            SearchOptions { max_word_distance: Some(0), ..ftslib_query_syntax::opts_plain(&format!("{SHALOM} {OLAM}")) },
             SearchOptions {
                 proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
-                ..ftslib_syntax::opts_plain(&format!("{SHALOM} {OLAM}"))
+                ..ftslib_query_syntax::opts_plain(&format!("{SHALOM} {OLAM}"))
             },
-            SearchOptions { spelling_errors: true, ..ftslib_syntax::opts_plain(&SHALOM) },
+            SearchOptions { spelling_errors: true, ..ftslib_query_syntax::opts_plain(&SHALOM) },
         ];
         for o in &queries {
             let a = located_ids(&stripped, &lines, o);
@@ -1694,7 +1694,7 @@ fn vocalized_matching_follows_otzaria() {
     let lines = vocalized_lines();
     let dir = tempfile::tempdir().unwrap();
     let index = build_one_segment(dir.path(), IndexOptions { positions: true, keep_marks: true }, &lines);
-    let nikud = |q: &str| SearchOptions { match_nikud: true, ..ftslib_syntax::opts_plain(&q) };
+    let nikud = |q: &str| SearchOptions { match_nikud: true, ..ftslib_query_syntax::opts_plain(&q) };
     // typed marks required, untyped free; the typed order does not matter
     assert_eq!(located_ids(&index, &lines, &nikud(SHALOM_V)), [2, 3]);
     assert_eq!(located_ids(&index, &lines, &nikud(SHALOM_V_REORDERED)), [2, 3]);
@@ -1705,24 +1705,24 @@ fn vocalized_matching_follows_otzaria() {
     // word); the unmarked line 1 never
     assert_eq!(located_ids(&index, &lines, &nikud(SHALOM)), [2, 3, 4, 5]);
     // te'amim only: the typed nikud is dropped, the vocalized mode stays
-    let teamim = SearchOptions { match_teamim: true, ..ftslib_syntax::opts_plain(&SHALOM_V) };
+    let teamim = SearchOptions { match_teamim: true, ..ftslib_query_syntax::opts_plain(&SHALOM_V) };
     assert_eq!(located_ids(&index, &lines, &teamim), [2, 3, 4, 5]);
     // per word: word 0 vocalized, word 1 free; the whole query vocalized
-    let mut per_word = ftslib_syntax::opts_plain(&format!("{SHALOM_V} {OLAM}"));
+    let mut per_word = ftslib_query_syntax::opts_plain(&format!("{SHALOM_V} {OLAM}"));
     per_word.terms[0].options.match_nikud = Some(true);
     assert_eq!(located_ids(&index, &lines, &per_word), [2]);
-    let mut per_word_plain = ftslib_syntax::opts_plain(&format!("{SHALOM} {OLAM}"));
+    let mut per_word_plain = ftslib_query_syntax::opts_plain(&format!("{SHALOM} {OLAM}"));
     per_word_plain.terms[0].options.match_nikud = Some(true);
     assert_eq!(located_ids(&index, &lines, &per_word_plain), [2, 4, 5]);
     // the negative query is vocalized too (global flags): only lines
     // that carry a mark are excluded
     let ex = SearchOptions {
         match_nikud: true,
-        ..ftslib_syntax::opts_neg(SHALOM, OLAM)
+        ..ftslib_query_syntax::opts_neg(SHALOM, OLAM)
     };
     assert_eq!(located_ids(&index, &lines, &ex), [3]);
     // prefixes take free marks; the typed word keeps its requirement
-    let prefixed = SearchOptions { match_nikud: true, grammar_prefixes: true, ..ftslib_syntax::opts_plain(&SHALOM_V) };
+    let prefixed = SearchOptions { match_nikud: true, grammar_prefixes: true, ..ftslib_query_syntax::opts_plain(&SHALOM_V) };
     assert_eq!(located_ids(&index, &lines, &prefixed), [2, 3, 6]);
     // counts follow the line filter
     let r = index.search_options(&nikud(SHALOM)).unwrap();
@@ -1747,7 +1747,7 @@ fn grapheme_joiner_is_dropped_from_terms() {
     for positions in [true, false] {
         let dir = tempfile::tempdir().unwrap();
         let index = build_one_segment(dir.path(), IndexOptions { positions, keep_marks: true }, &lines);
-        let nikud = |q: &str| SearchOptions { match_nikud: true, ..ftslib_syntax::opts_plain(&q) };
+        let nikud = |q: &str| SearchOptions { match_nikud: true, ..ftslib_query_syntax::opts_plain(&q) };
         for q in [
             BIT_CGJ,
             "\u{05D1}\u{05B4}\u{034F}\u{05BC}\u{05EA}",
@@ -1820,7 +1820,7 @@ fn user_regex_queries_walk_the_dictionary() {
         let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &lines);
         let found = |q: &str| -> Vec<u64> {
             let mut r = index
-                .search_options(&ftslib_syntax::opts(&q))
+                .search_options(&ftslib_query_syntax::opts(&q))
                 .unwrap();
             let hits = r.hits.clone();
             hits.iter()
@@ -1841,7 +1841,7 @@ fn user_regex_queries_walk_the_dictionary() {
                 .search_options(&SearchOptions {
                     max_word_distance,
                     require_ordered,
-                    ..ftslib_syntax::opts("/\u{05e9}\u{05dc}\u{05d5}?\u{05dd} \u{05e2}\u{05d5}\u{05dc}\u{05dd}/")
+                    ..ftslib_query_syntax::opts("/\u{05e9}\u{05dc}\u{05d5}?\u{05dd} \u{05e2}\u{05d5}\u{05dc}\u{05dd}/")
                 })
                 .unwrap();
             let hits = r.hits.clone();
@@ -1858,18 +1858,18 @@ fn user_regex_queries_walk_the_dictionary() {
         // a space is the Line kind: rejected in library search (book view only)
         assert_eq!(found("/a(b/"), Vec::<u64>::new());
         for q in ["/a[ ,]b/", "/^ab/", "/ab$/", "/a\\b b/"] {
-            let e = index.search_options(&ftslib_syntax::opts(&q));
+            let e = index.search_options(&ftslib_query_syntax::opts(&q));
             assert!(matches!(e, Err(seforim_engine::Error::Unsupported(ref m)) if m.contains("line regex")), "{q}");
         }
         // off (FtsLib's default): the slashes are plain text, no regex
-        let plain = ftslib_syntax::opts_plain("/AB[CD]/");
+        let plain = ftslib_query_syntax::opts_plain("/AB[CD]/");
         assert!(index.search_options(&plain).unwrap().hits.is_empty());
         // a bounded Unicode-class repeat walks narrowed, the verifier keeps the bound
         assert_eq!(found("/\\w{3}/"), vec![1, 2, 4]);
         // several regex words are exact on both flavours, counts included
         let mut r = index
             .search_options(&SearchOptions {
-                ..ftslib_syntax::opts("/\u{05e9}\u{05dc}\u{05d5}?\u{05dd} \u{05e2}\u{05d5}\u{05dc}\u{05dd}/")
+                ..ftslib_query_syntax::opts("/\u{05e9}\u{05dc}\u{05d5}?\u{05dd} \u{05e2}\u{05d5}\u{05dc}\u{05dd}/")
             })
             .unwrap();
         // no distance rule: the AND of whole-term walks needs no text on either flavour
@@ -1938,7 +1938,7 @@ fn cross_line_vocalized_skips_unmarked_lines() {
                 }
                 w.commit(None).unwrap();
             }
-            let o = SearchOptions { match_nikud: true, cross_line: true, ..ftslib_syntax::opts_plain(&format!("{A} {B}")) };
+            let o = SearchOptions { match_nikud: true, cross_line: true, ..ftslib_query_syntax::opts_plain(&format!("{A} {B}")) };
             assert_eq!(passing(&index, &o, &texts), vec![(2, true)], "positions={positions} mask={mask:06b}");
         }
     }
@@ -1979,7 +1979,7 @@ fn cross_line_every_split_both_flavours() {
         let ordered = SearchOptions {
             proximity: Some(ProximitySpec::Ordered { gaps: vec![0, 0] }),
             cross_line: true,
-            ..ftslib_syntax::opts_plain(&q.clone())
+            ..ftslib_query_syntax::opts_plain(&q.clone())
         };
         let got = passing(&index, &ordered, &texts);
         assert_eq!(got, vec![(0, true), (2, true), (4, false)], "positions={positions}");
@@ -1998,14 +1998,14 @@ fn cross_line_every_split_both_flavours() {
         let gap = SearchOptions {
             proximity: Some(ProximitySpec::Ordered { gaps: vec![1] }),
             cross_line: true,
-            ..ftslib_syntax::opts_plain(&format!("{XA} {XC}"))
+            ..ftslib_query_syntax::opts_plain(&format!("{XA} {XC}"))
         };
         let got_gap = passing(&index, &gap, &texts);
         assert!(got_gap.contains(&(0, true)) && got_gap.contains(&(2, true)), "positions={positions}");
         let tight = SearchOptions { proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }), ..gap };
         assert!(!passing(&index, &tight, &texts).contains(&(0, true)));
         // words anywhere, exact from the bitmaps
-        let anywhere = SearchOptions { cross_line: true, ..ftslib_syntax::opts_plain(&q.clone()) };
+        let anywhere = SearchOptions { cross_line: true, ..ftslib_query_syntax::opts_plain(&q.clone()) };
         let words = passing(&index, &anywhere, &texts);
         assert!(words.contains(&(0, true)) && words.contains(&(4, false)));
         assert!(!words.iter().any(|&(id, _)| id == 6 || id == 8), "no_cross / other book");
@@ -2038,18 +2038,18 @@ fn quoted_phrases_both_flavours() {
     for positions in [true, false] {
         let dir = tempfile::tempdir().unwrap();
         let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
-        let whole = SearchOptions { ..ftslib_syntax::opts_plain(&format!("\"{XA} {XB}\"")) };
+        let whole = SearchOptions { ..ftslib_query_syntax::opts_plain(&format!("\"{XA} {XB}\"")) };
         let got_whole = passing(&index, &whole, &texts);
         assert_eq!(got_whole, vec![(0, false), (2, true), (5, false)], "positions={positions}");
         // the user's looser distance does not loosen the phrase
         let loose = SearchOptions { max_word_distance: Some(5), ..whole.clone() };
         assert_eq!(passing(&index, &loose, &texts), got_whole);
         // mixed: the phrase in the line, F anywhere in it
-        let mixed = SearchOptions { ..ftslib_syntax::opts_plain(&format!("\"{XA} {XB}\" {XF}")) };
+        let mixed = SearchOptions { ..ftslib_query_syntax::opts_plain(&format!("\"{XA} {XB}\" {XF}")) };
         let got_mixed = passing(&index, &mixed, &texts);
         assert_eq!(got_mixed, vec![(5, false)], "positions={positions}");
         // without quotes the same words are plain words
-        let plain = SearchOptions { ..ftslib_syntax::opts_plain(&format!("{XA} {XB} {XF}")) };
+        let plain = SearchOptions { ..ftslib_query_syntax::opts_plain(&format!("{XA} {XB} {XF}")) };
         assert_eq!(passing(&index, &plain, &texts), vec![(4, false), (5, false)]);
         // a phrase word is literal: a prefix option does not reach it
         let prefixed = SearchOptions { advanced_prefixes: true, ..whole.clone() };
@@ -2057,7 +2057,7 @@ fn quoted_phrases_both_flavours() {
         let unquoted = SearchOptions {
             advanced_prefixes: true,
             proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
-            ..ftslib_syntax::opts_plain(&format!("{XA} {XB}"))
+            ..ftslib_query_syntax::opts_plain(&format!("{XA} {XB}"))
         };
         assert!(passing(&index, &unquoted, &texts).contains(&(6, false)), "positions={positions}");
         by_flavour.push((got_whole, got_mixed));
@@ -2065,10 +2065,10 @@ fn quoted_phrases_both_flavours() {
     assert_eq!(by_flavour[0], by_flavour[1], "both flavours give the same hits");
     // the acronym's gershayim quotes nothing: the words stay plain
     let acronym = format!("{XA}\"{XB}");
-    let o = SearchOptions { ..ftslib_syntax::opts_plain(&format!("{acronym} {XC}")) };
+    let o = SearchOptions { ..ftslib_query_syntax::opts_plain(&format!("{acronym} {XC}")) };
     let r = o.to_request(false).unwrap();
     assert!(r.required_phrases.is_empty() && r.proximity.is_none() && !r.cross_line);
-    let o = SearchOptions { ..ftslib_syntax::opts_plain(&format!("\"{XA} {XB}\" {XC}")) };
+    let o = SearchOptions { ..ftslib_query_syntax::opts_plain(&format!("\"{XA} {XB}\" {XC}")) };
     let r = o.to_request(false).unwrap();
     assert_eq!(r.required_phrases.len(), 1);
     assert_eq!(r.groups.len(), 3);
@@ -2098,9 +2098,9 @@ fn lexical_fuzzy_quoted_part_keeps_its_slots() {
     let forms = WordOptions { lexical_forms: vec![shalom.into()], ..Default::default() };
     let mut fuzzy = SearchOptions {
         lexical_fuzzy: true,
-        ..ftslib_syntax::opts_plain(&format!("\"{torah}~1 {moshe}~1\" {rabbenu}~1"))
+        ..ftslib_query_syntax::opts_plain(&format!("\"{torah}~1 {moshe}~1\" {rabbenu}~1"))
     };
-    ftslib_syntax::set_word(&mut fuzzy.terms[0], &forms);
+    ftslib_query_syntax::set_word(&mut fuzzy.terms[0], &forms);
     let r = fuzzy.to_request(false).unwrap();
     assert_eq!((r.required_phrases.len(), r.required_phrase_gaps.clone()), (1, vec![vec![1]]));
     // outside fuzzy mode: the literal phrase, no gaps sent
@@ -2176,19 +2176,19 @@ fn cross_line_skips_line_edge_enumerators() {
         let phrase = SearchOptions {
             proximity: Some(ProximitySpec::Ordered { gaps: vec![0, 0] }),
             cross_line: true,
-            ..ftslib_syntax::opts_plain(&format!("{XA} {XB} {XC}"))
+            ..ftslib_query_syntax::opts_plain(&format!("{XA} {XB} {XC}"))
         };
         assert_eq!(passing(&index, &phrase, &texts), vec![(0, true), (2, true)], "positions={positions}");
         let gap = SearchOptions {
             proximity: Some(ProximitySpec::Ordered { gaps: vec![1] }),
             cross_line: true,
-            ..ftslib_syntax::opts_plain(&format!("{XA} {XC}"))
+            ..ftslib_query_syntax::opts_plain(&format!("{XA} {XC}"))
         };
         assert_eq!(passing(&index, &gap, &texts), vec![(0, true), (2, true)], "positions={positions}");
-        let anywhere = SearchOptions { cross_line: true, ..ftslib_syntax::opts_plain(&format!("{XA} {Q}")) };
+        let anywhere = SearchOptions { cross_line: true, ..ftslib_query_syntax::opts_plain(&format!("{XA} {Q}")) };
         // line 0 holds q in-line (its own enumerator: in-line words are not edge-limited)
         assert_eq!(passing(&index, &anywhere, &texts), vec![(0, false), (6, true)], "positions={positions}");
-        let none = SearchOptions { cross_line: true, ..ftslib_syntax::opts_plain(&format!("{Q} {XA}")) };
+        let none = SearchOptions { cross_line: true, ..ftslib_query_syntax::opts_plain(&format!("{Q} {XA}")) };
         assert!(!passing(&index, &none, &texts).iter().any(|&(id, _)| id == 8), "positions={positions}");
     }
 }
@@ -2202,7 +2202,7 @@ fn cross_line_deleted_next_line_and_in_line_wins() {
     let o = SearchOptions {
         proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
         cross_line: true,
-        ..ftslib_syntax::opts_plain(&format!("{XA} {XB}"))
+        ..ftslib_query_syntax::opts_plain(&format!("{XA} {XB}"))
     };
     // line 2 is in-line (its next line also continues: in-line wins)
     assert_eq!(passing(&index, &o, &texts), vec![(0, true), (2, false)]);
@@ -2244,7 +2244,7 @@ fn cross_line_chained_pass_equals_legacy() {
         .map(|(i, t)| xline(i as u64, 1 + (i / 13) as u64, t, i % 10 == 7))
         .collect();
     let requests: Vec<SearchOptions> = {
-        let base = |q: String| SearchOptions { cross_line: true, ..ftslib_syntax::opts_plain(&q) };
+        let base = |q: String| SearchOptions { cross_line: true, ..ftslib_query_syntax::opts_plain(&q) };
         vec![
             SearchOptions { proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }), ..base(format!("{XA} {XB}")) },
             SearchOptions {
@@ -2260,7 +2260,7 @@ fn cross_line_chained_pass_equals_legacy() {
             SearchOptions { word_match: Some(seforim_engine::search_options::WordMatchSpec::AtLeast { count: 2 }), ..base(format!("{XA} {XB} {XC}")) },
             {
                 let mut o = base(format!("{XA} {XB}"));
-                o.terms.extend(ftslib_syntax::negative(XF));
+                o.terms.extend(ftslib_query_syntax::negative(XF));
                 o
             },
             SearchOptions { books: Some(vec![2]), ..base(format!("{XB} {XC}")) },
@@ -2325,7 +2325,7 @@ fn resume_after_position_cross_line() {
             proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
             cross_line: true,
             after_position: after,
-            ..ftslib_syntax::opts_plain(&format!("{XA} {XB}"))
+            ..ftslib_query_syntax::opts_plain(&format!("{XA} {XB}"))
         };
         assert_eq!(passing(&index, &o(None), &texts), vec![(0, true), (2, false)]);
         assert_eq!(passing(&index, &o(Some(0)), &texts), vec![(2, false)]);
@@ -2372,7 +2372,7 @@ fn same_section_follows_the_given_scope_keys() {
         let dir = tempfile::tempdir().unwrap();
         let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
         let ids = |o: &SearchOptions| -> Vec<u64> { passing(&index, o, &texts).into_iter().map(|h| h.0).collect() };
-        let same = |q: String| SearchOptions { same_section: true, ..ftslib_syntax::opts_plain(&q) };
+        let same = |q: String| SearchOptions { same_section: true, ..ftslib_query_syntax::opts_plain(&q) };
         assert_eq!(ids(&same(format!("{XA} {XB}"))), vec![0, 1, 4, 6, 7, 8], "positions={positions}");
         // the heading belongs to the section it opens, not to the one before
         assert_eq!(ids(&same(format!("{XF} {XA}"))), vec![0, 2, 3, 4]);
@@ -2382,7 +2382,7 @@ fn same_section_follows_the_given_scope_keys() {
         // negative scope: sections holding the negative word are dropped whole
         let neg = SearchOptions {
             exclude: Some(ExcludeOptions { same_section: true, ..Default::default() }),
-            ..ftslib_syntax::opts_neg(XA, XC)
+            ..ftslib_query_syntax::opts_neg(XA, XC)
         };
         assert_eq!(ids(&neg), vec![0, 8]);
         assert!(!index.search_options(&neg).unwrap().count_needs_text());
@@ -2489,13 +2489,13 @@ fn same_section_equals_a_brute_force_reference() {
             let o = SearchOptions {
                 same_section: true,
                 word_match: (min < q.len()).then_some(WordMatchSpec::AtLeast { count: min }),
-                ..ftslib_syntax::opts_plain(&q.join(" "))
+                ..ftslib_query_syntax::opts_plain(&q.join(" "))
             };
             assert_eq!(ids(&o), reference_same_section(&docs, &q, min, &[]), "query {q:?} min {min} positions={positions}");
         }
         let neg = SearchOptions {
             exclude: Some(ExcludeOptions { same_section: true, ..Default::default() }),
-            ..ftslib_syntax::opts_neg(XA, &format!("{XB} {XC}"))
+            ..ftslib_query_syntax::opts_neg(XA, &format!("{XB} {XC}"))
         };
         assert_eq!(ids(&neg), reference_same_section(&docs, &[XA], 1, &[XB, XC]), "negative positions={positions}");
     }
@@ -2513,7 +2513,7 @@ fn partial_modes_ignore_order_and_count_distinct_words() {
         let ordered = |q: String, m: WordMatchSpec| SearchOptions {
             word_match: Some(m),
             proximity: Some(ProximitySpec::Ordered { gaps: vec![0; 2] }),
-            ..ftslib_syntax::opts_plain(&q)
+            ..ftslib_query_syntax::opts_plain(&q)
         };
         // most of 2 = 2 and at least 2 need both words, in any order
         assert_eq!(ids(&ordered(format!("{XA} {XB}"), WordMatchSpec::MostWords)), vec![0], "positions={positions}");
@@ -2569,7 +2569,7 @@ fn scope_ids(index: &LineIndex, o: &SearchOptions, texts: &[String]) -> Vec<u64>
 #[test]
 fn otzaria_same_section_scope_matches_across_lines_under_one_heading() {
     with_otzaria_scope(|index, texts, positions| {
-        let same = |q: String| SearchOptions { same_section: true, ..ftslib_syntax::opts_plain(&q) };
+        let same = |q: String| SearchOptions { same_section: true, ..ftslib_query_syntax::opts_plain(&q) };
         assert_eq!(scope_ids(index, &same(format!("{S_MITKAVEN} {S_MITASEK}")), texts), vec![2, 3, 6], "positions={positions}");
         // the two words sit in different sections: no hit
         assert_eq!(scope_ids(index, &same(format!("{S_BESHABAT} {S_NADON}")), texts), Vec::<u64>::new(), "positions={positions}");
@@ -2583,7 +2583,7 @@ fn otzaria_same_section_negative_scope_excludes_whole_section() {
         let neg = |ex: String| SearchOptions {
             same_section: true,
             exclude: Some(ExcludeOptions { same_section: true, ..Default::default() }),
-            ..ftslib_syntax::opts_neg(S_MITKAVEN, &ex)
+            ..ftslib_query_syntax::opts_neg(S_MITKAVEN, &ex)
         };
         // section A holds both negative words (on line 3, not a hit line): dropped whole
         assert_eq!(scope_ids(index, &neg(format!("{S_MITASEK} {S_BACHALAVIM}")), texts), vec![6], "positions={positions}");
@@ -2596,7 +2596,7 @@ fn otzaria_same_section_negative_scope_excludes_whole_section() {
 #[test]
 fn otzaria_same_section_scope_count_matches_search() {
     with_otzaria_scope(|index, texts, positions| {
-        let o = SearchOptions { same_section: true, ..ftslib_syntax::opts_plain(&format!("{S_MITKAVEN} {S_MITASEK}")) };
+        let o = SearchOptions { same_section: true, ..ftslib_query_syntax::opts_plain(&format!("{S_MITKAVEN} {S_MITASEK}")) };
         let mut r = index.search_options(&o).unwrap();
         let hit_texts: Vec<&str> = r.hits.iter().map(|h| texts[h.line_id as usize].as_str()).collect();
         if r.count_needs_text() {
@@ -2614,7 +2614,7 @@ fn otzaria_same_section_scope_count_matches_search() {
 fn otzaria_word_match_same_section_counts_distinct_words_per_section() {
     with_otzaria_scope(|index, texts, positions| {
         let q = format!("{S_MITKAVEN} {S_BACHALAVIM} {S_NADON}");
-        let mode = |m: WordMatchSpec| SearchOptions { same_section: true, word_match: Some(m), ..ftslib_syntax::opts_plain(&q.clone()) };
+        let mode = |m: WordMatchSpec| SearchOptions { same_section: true, word_match: Some(m), ..ftslib_query_syntax::opts_plain(&q.clone()) };
         // most of 3 = 2: section A has two words, section B has two
         assert_eq!(scope_ids(index, &mode(WordMatchSpec::MostWords), texts), vec![2, 3, 5, 6], "positions={positions}");
         // all three: no section holds them all
@@ -2629,7 +2629,7 @@ fn otzaria_any_word_in_section_scope_matches_lines_with_any_word() {
         let o = SearchOptions {
             same_section: true,
             word_match: Some(WordMatchSpec::AnyWord),
-            ..ftslib_syntax::opts_plain(&format!("{S_MITKAVEN} {S_BACHALAVIM}"))
+            ..ftslib_query_syntax::opts_plain(&format!("{S_MITKAVEN} {S_BACHALAVIM}"))
         };
         assert_eq!(scope_ids(index, &o, texts), vec![2, 3, 6], "positions={positions}");
     });

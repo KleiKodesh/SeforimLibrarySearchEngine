@@ -238,7 +238,7 @@ mod tests {
     const TORAH: &str = "\u{05EA}\u{05D5}\u{05E8}\u{05D4}";
 
     #[test]
-    fn ftslib_syntax() {
+    fn ftslib_query_syntax() {
         use QueryTerm::*;
         let q = format!(
             "\u{05E9}\u{05DC}\u{05D5}* \u{05E9}?\u{05DC}\u{05D5}\u{05DD} {SHALOM}~ {SHALOM}~2 {SHALOM}~3 %{TORAH} {TORAH}% %{TORAH}% \u{05D0} {TORAH}"

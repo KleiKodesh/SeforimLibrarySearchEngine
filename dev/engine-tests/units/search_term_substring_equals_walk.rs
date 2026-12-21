@@ -147,7 +147,7 @@ fn fm_equals_walk_on_marks_and_quotes() {
                     match_nikud: mask & 1 != 0,
                     match_teamim: mask & 2 != 0,
                     ignore_quotes: mask & 4 != 0,
-                    ..ftslib_syntax::opts_plain(&q.clone())
+                    ..ftslib_query_syntax::opts_plain(&q.clone())
                 };
                 let fm = run(&index, &lines, &o, false);
                 let walk = run(&index, &lines, &o, true);
@@ -216,7 +216,7 @@ fn vocalized_wildcard_and_fuzzy_fm_equals_walk() {
     ];
     for (qi, (query, nikud, teamim, want)) in cases.into_iter().enumerate() {
         for ignore_quotes in [false, true] {
-            let o = SearchOptions { match_nikud: nikud, match_teamim: teamim, ignore_quotes, ..ftslib_syntax::opts_plain(&query) };
+            let o = SearchOptions { match_nikud: nikud, match_teamim: teamim, ignore_quotes, ..ftslib_query_syntax::opts_plain(&query) };
             let walk = run(&index, &lines, &o, true);
             let fm = run(&index, &lines, &o, false);
             assert_eq!(walk.0, want, "case #{qi} ignore_quotes={ignore_quotes}: {:?}", walk.1);
@@ -255,15 +255,15 @@ fn astral_chars_are_fm_indexed() {
                     match_nikud: mask & 1 != 0,
                     match_teamim: mask & 2 != 0,
                     ignore_quotes: mask & 4 != 0,
-                    ..ftslib_syntax::opts_plain(&q.clone())
+                    ..ftslib_query_syntax::opts_plain(&q.clone())
                 };
                 assert_eq!(run(&index, &lines, &o, false), run(&index, &lines, &o, true), "mask={mask}");
             }
         }
         // the astral terms are found through the sidecar
-        let o = SearchOptions { ..ftslib_syntax::opts_plain(&format!("*{}*", s(&[ASTRAL, SHIN]))) };
+        let o = SearchOptions { ..ftslib_query_syntax::opts_plain(&format!("*{}*", s(&[ASTRAL, SHIN]))) };
         assert_eq!(run(&index, &lines, &o, false).0, vec![50]);
-        let o = SearchOptions { ..ftslib_syntax::opts_plain(&format!("*{}", s(&[LAMED, ASTRAL]))) };
+        let o = SearchOptions { ..ftslib_query_syntax::opts_plain(&format!("*{}", s(&[LAMED, ASTRAL]))) };
         assert_eq!(run(&index, &lines, &o, false).0, vec![51]);
     }
 }
@@ -284,10 +284,10 @@ fn unusable_sidecar_falls_back_to_the_walk_with_a_notice() {
     let queries = [format!("*{}*", s(&[SHIN, LAMED])), format!("{}~1", s(&[ALEF, BET, SHIN, LAMED, ALEF]))];
     let expected: Vec<Outcome> = queries
         .iter()
-        .map(|q| run(&index, &lines, &ftslib_syntax::opts_plain(&q.clone()), true))
+        .map(|q| run(&index, &lines, &ftslib_query_syntax::opts_plain(&q.clone()), true))
         .collect();
     let notices = |index: &LineIndex| {
-        index.search_options(&ftslib_syntax::opts_plain(&queries[0].clone())).unwrap().notices().to_vec()
+        index.search_options(&ftslib_query_syntax::opts_plain(&queries[0].clone())).unwrap().notices().to_vec()
     };
     assert!(notices(&index).is_empty());
     let path = fmi_path(dir.path());
@@ -305,7 +305,7 @@ fn unusable_sidecar_falls_back_to_the_walk_with_a_notice() {
         index.set_fm_auto_repair(false); // the file stays broken until the explicit build
         assert!(!index.has_fm_sidecar());
         for (q, want) in queries.iter().zip(&expected) {
-            let o = ftslib_syntax::opts_plain(&q.clone());
+            let o = ftslib_query_syntax::opts_plain(&q.clone());
             assert_eq!(&run(&index, &lines, &o, false), want);
         }
         assert_eq!(notices(&index), [NOTICE_FM_SIDECAR_UNUSABLE.to_string()]);
@@ -337,7 +337,7 @@ fn a_broken_sidecar_is_remembered_until_the_file_changes() {
     let after_first = opens();
     // unchanged broken file: searches and status calls never re-open it
     for _ in 0..3 {
-        let r = index.search_options(&SearchOptions { ..ftslib_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) });
+        let r = index.search_options(&SearchOptions { ..ftslib_query_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) });
         assert_eq!(r.unwrap().notices(), [NOTICE_FM_SIDECAR_UNUSABLE.to_string()]);
         assert_eq!(index.fm_sidecar_problem().as_deref(), Some(first.as_str()));
     }
@@ -375,7 +375,7 @@ fn an_opened_index_warms_its_sidecar_without_a_search() {
     assert_eq!(index.fm_sidecar_stats().opens, 1);
     // a reload of the same segment warms nothing again; searches use the cached sidecar
     index.reload().unwrap();
-    let r = index.search_options(&ftslib_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED])))).unwrap();
+    let r = index.search_options(&ftslib_query_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED])))).unwrap();
     assert!(r.notices().is_empty());
     assert_eq!(index.fm_sidecar_stats().opens, 1);
 }
@@ -401,7 +401,7 @@ fn cancel_stops_an_fm_expansion() {
     let r = seforim_engine::search_wildcard_leading::expand_wildcard(&[(&fm, &*inverted)], &q.automaton(), &core, false, 2000, false, None);
     assert!(!r.unwrap().0.is_empty());
     // and a search cancelled up front stops on the FM path too
-    let o = SearchOptions { ..ftslib_syntax::opts_plain(&format!("*{core}*")) };
+    let o = SearchOptions { ..ftslib_query_syntax::opts_plain(&format!("*{core}*")) };
     assert!(matches!(index.search_options_cancellable(&o, Some(token)), Err(Error::Cancelled)));
 }
 
@@ -436,7 +436,7 @@ fn broken_index(lines: &[LineDoc]) -> (tempfile::TempDir, LineIndex, std::path::
 fn the_engine_mends_a_broken_sidecar_in_the_background() {
     let lines = corpus();
     let (_dir, index, _path) = broken_index(&lines);
-    let o = SearchOptions { ..ftslib_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
+    let o = SearchOptions { ..ftslib_query_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
     let expected = run(&index, &lines, &o, true);
     // the search that meets the broken file walks (same results, notice)
     // and starts the rebuild
@@ -463,7 +463,7 @@ fn a_missing_sidecar_is_built_in_the_background() {
     let lines = corpus();
     let (dir, index) = index_over(&lines, false);
     index.set_fm_auto_repair(true);
-    let o = SearchOptions { ..ftslib_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
+    let o = SearchOptions { ..ftslib_query_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
     let expected = run(&index, &lines, &o, true);
     assert_eq!(run(&index, &lines, &o, false), expected);
     wait_repair(&index);
@@ -482,7 +482,7 @@ fn a_failed_rebuild_is_recorded_and_not_retried() {
     // (as a read-only index directory)
     let blocker = path.clone();
     std::fs::create_dir(&blocker).unwrap();
-    let o = SearchOptions { ..ftslib_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
+    let o = SearchOptions { ..ftslib_query_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
     let expected = run(&index, &lines, &o, true);
     assert_eq!(run(&index, &lines, &o, false), expected);
     wait_repair(&index);
@@ -512,7 +512,7 @@ fn a_failed_rebuild_is_recorded_and_not_retried() {
 fn no_rebuild_on_several_segments_or_while_a_writer_is_open() {
     let lines = corpus();
     let (_dir, index, _path) = broken_index(&lines);
-    let o = SearchOptions { ..ftslib_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
+    let o = SearchOptions { ..ftslib_query_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
     // an open writer holds it off
     let mut w = index.writer(60_000_000, 1).unwrap();
     index.search_options(&o).unwrap();
@@ -540,7 +540,7 @@ fn concurrent_searches_during_a_rebuild_stay_correct() {
     let (_dir, index, _path) = broken_index(&lines);
     let queries = [format!("*{}*", s(&[SHIN, LAMED])), format!("{}~1", s(&[ALEF, BET, SHIN, LAMED, ALEF]))];
     let opts: Vec<SearchOptions> =
-        queries.iter().map(|q| ftslib_syntax::opts_plain(&q.clone())).collect();
+        queries.iter().map(|q| ftslib_query_syntax::opts_plain(&q.clone())).collect();
     let expected: Vec<Outcome> = opts.iter().map(|o| run(&index, &lines, o, true)).collect();
     std::thread::scope(|scope| {
         for t in 0..4 {
@@ -699,7 +699,7 @@ fn an_unusable_sidecar_met_by_an_exclude_word_still_gives_the_notice() {
     std::fs::write(&path, vec![7u8; 100]).unwrap();
     let index = LineIndex::open(dir.path()).unwrap();
     index.set_fm_auto_repair(false);
-    let o = ftslib_syntax::opts_neg(&s(&[SHIN, LAMED]), &format!("*{}", s(&[ALEF, BET])));
+    let o = ftslib_query_syntax::opts_neg(&s(&[SHIN, LAMED]), &format!("*{}", s(&[ALEF, BET])));
     let r = index.search_options(&o).unwrap();
     assert_eq!(r.notices(), [NOTICE_FM_SIDECAR_UNUSABLE.to_string()]);
 }
@@ -783,7 +783,7 @@ fn open_letter_options_fm_equals_walk() {
                         match_nikud: mask & 1 != 0,
                         match_teamim: mask & 2 != 0,
                         ignore_quotes: mask & 4 != 0,
-                        ..ftslib_syntax::opts_plain(&word.clone())
+                        ..ftslib_query_syntax::opts_plain(&word.clone())
                     };
                     set(&mut o);
                     let fm = run(&index, &lines, &o, false);

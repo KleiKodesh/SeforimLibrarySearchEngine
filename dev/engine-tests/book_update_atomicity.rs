@@ -36,7 +36,7 @@ fn finished_segments(dir: &std::path::Path) -> usize {
 }
 
 fn hits(index: &LineIndex, q: &str) -> usize {
-    let o = SearchOptions { ..ftslib_syntax::opts_plain(&q) };
+    let o = SearchOptions { ..ftslib_query_syntax::opts_plain(&q) };
     index.search_options(&o).unwrap().hits.len()
 }
 

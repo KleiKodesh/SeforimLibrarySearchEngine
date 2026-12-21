@@ -5,10 +5,10 @@ use seforim_engine::Error;
 use seforim_engine::{GroupSpec, IndexOptions, LineDoc, LineIndex, SearchOptions, SearchRequest, Sources, WalkOptionsSpec};
 use std::sync::Arc;
 
-/// The test words of FtsLib syntax `q` (`ftslib-syntax` links its own copy
+/// The test words of FtsLib syntax `q` (`ftslib-query-syntax` links its own copy
 /// of the engine: its words cross over as JSON).
 fn opts_plain(q: &str) -> SearchOptions {
-    let t = ftslib_syntax::opts_plain(q).terms;
+    let t = ftslib_query_syntax::opts_plain(q).terms;
     SearchOptions { terms: serde_json::from_value(serde_json::to_value(t).unwrap()).unwrap(), ..Default::default() }
 }
 

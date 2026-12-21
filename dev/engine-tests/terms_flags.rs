@@ -1,6 +1,6 @@
 //! Appendix H: the word flags' own semantics (gap_to_next, exclude, phrase
 //! ids, regex per word, JSON shape); FtsLib-syntax words come from the
-//! dev/ parser `ftslib_syntax::terms`.
+//! dev/ parser `ftslib_query_syntax::terms`.
 //! Queries hold Hebrew: they are read from the parity files or written as
 //! `\u` escapes, never printed.
 
@@ -16,25 +16,25 @@ const D: &str = "\u{05D9}\u{05DB}\u{05DC}";
 /// `gap_to_next` has no limit (`NO_LIMIT`), still in order.
 #[test]
 fn gap_to_next_lowers_to_ordered_gaps() {
-    let r = SearchOptions { terms: ftslib_syntax::terms(&format!("{A} >1 {B}")), ..Default::default() }
+    let r = SearchOptions { terms: ftslib_query_syntax::terms(&format!("{A} >1 {B}")), ..Default::default() }
         .to_request(false)
         .unwrap();
     assert_eq!(r.proximity, Some(ProximitySpec::Ordered { gaps: vec![1] }));
-    let r = SearchOptions { terms: ftslib_syntax::terms(&format!("{A} {B} >2 {C}")), ..Default::default() }
+    let r = SearchOptions { terms: ftslib_query_syntax::terms(&format!("{A} {B} >2 {C}")), ..Default::default() }
         .to_request(false)
         .unwrap();
     assert_eq!(r.proximity, Some(ProximitySpec::Ordered { gaps: vec![ProximitySpec::NO_LIMIT, 2] }));
     // no gap anywhere: no proximity (FtsLib's default)
-    let r = SearchOptions { terms: ftslib_syntax::terms(&format!("{A} {B}")), ..Default::default() }
+    let r = SearchOptions { terms: ftslib_query_syntax::terms(&format!("{A} {B}")), ..Default::default() }
         .to_request(false)
         .unwrap();
     assert_eq!(r.proximity, None);
     // a gap on the last word, or with `proximity`: refused
-    let mut last = ftslib_syntax::terms(&format!("{A} {B}"));
+    let mut last = ftslib_query_syntax::terms(&format!("{A} {B}"));
     last[1].options.gap_to_next = Some(1);
     assert!(SearchOptions { terms: last, ..Default::default() }.to_request(false).is_err());
     let both = SearchOptions {
-        terms: ftslib_syntax::terms(&format!("{A} >1 {B}")),
+        terms: ftslib_query_syntax::terms(&format!("{A} >1 {B}")),
         proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
         ..Default::default()
     };
@@ -44,13 +44,13 @@ fn gap_to_next_lowers_to_ordered_gaps() {
 /// A negative word keeps its own flags (here its wildcard).
 #[test]
 fn exclude_flag_keeps_its_own_wildcard() {
-    let terms = ftslib_syntax::terms(&format!("{A} -{B}* {C}"));
+    let terms = ftslib_query_syntax::terms(&format!("{A} -{B}* {C}"));
     let r = SearchOptions { terms, ..Default::default() }.to_request(false).unwrap();
     assert_eq!(r.groups.len(), 2);
     let ex = r.exclude.expect("negative query");
     assert!(matches!(&ex.groups[..], [GroupSpec::Wildcard { pattern, .. }] if pattern == &format!("{B}*")));
     let r = SearchOptions {
-        terms: ftslib_syntax::terms(&format!("{A} -{B}* {C}")),
+        terms: ftslib_query_syntax::terms(&format!("{A} -{B}* {C}")),
         exclude: Some(seforim_engine::ExcludeOptions { same_section: true, ..Default::default() }),
         ..Default::default()
     }
@@ -68,7 +68,7 @@ fn phrase_ids_are_quoted_phrases() {
     terms[2].options.phrase = Some(3);
     terms[3].options.phrase = Some(3);
     let by_terms = SearchOptions { terms, ..Default::default() };
-    let by_syntax = SearchOptions { terms: ftslib_syntax::terms(&format!("\"{A} {B}\" \"{C} {D}\"")), ..Default::default() };
+    let by_syntax = SearchOptions { terms: ftslib_query_syntax::terms(&format!("\"{A} {B}\" \"{C} {D}\"")), ..Default::default() };
     assert_eq!(format!("{:?}", by_syntax.to_request(false).unwrap()), format!("{:?}", by_terms.to_request(false).unwrap()));
     let r = by_terms.to_request(false).unwrap();
     assert_eq!(r.required_phrases.len(), 2);
@@ -77,7 +77,7 @@ fn phrase_ids_are_quoted_phrases() {
 /// A word's regex: one regex walk per word.
 #[test]
 fn regex_per_word() {
-    let by_terms = SearchOptions { terms: ftslib_syntax::terms("/ab.c d+/"), ..Default::default() };
+    let by_terms = SearchOptions { terms: ftslib_query_syntax::terms("/ab.c d+/"), ..Default::default() };
     let t = by_terms.to_request(false).unwrap();
     assert!(t.groups.iter().all(|g| matches!(g, GroupSpec::Regex { .. })));
     assert_eq!(t.groups.len(), 2);

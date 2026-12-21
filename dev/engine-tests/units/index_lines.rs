@@ -119,7 +119,7 @@ fn scope_lookups_without_a_scope_role() {
 }
 
 fn hits(index: &LineIndex, q: &str) -> usize {
-    let o = ftslib_syntax::opts_plain(&q);
+    let o = ftslib_query_syntax::opts_plain(&q);
     index.search_options(&o).unwrap().hits.len()
 }
 
@@ -167,7 +167,7 @@ fn search_on_an_empty_index_returns_no_hits() {
         let options = IndexOptions { positions, ..IndexOptions::default() };
         let index = LineIndex::create_sample(dir.path(), options).unwrap();
         assert_eq!(hits(&index, "alpha"), 0, "positions={positions}");
-        let o = ftslib_syntax::opts_plain("alpha");
+        let o = ftslib_query_syntax::opts_plain("alpha");
         let mut streamed = index.search_options_streaming(&o, None).unwrap();
         assert!(streamed.pull(usize::MAX, None).unwrap());
         assert!(streamed.hits.is_empty(), "positions={positions}");
@@ -188,7 +188,7 @@ fn shared_reader_reloads_after_our_writes() {
     assert_eq!(index.num_lines().unwrap(), 1);
     assert_eq!(index.searcher().generation().generation_id(), g);
     // a search started before a commit keeps its snapshot
-    let before = index.search_options(&ftslib_syntax::opts_plain("alpha")).unwrap();
+    let before = index.search_options(&ftslib_query_syntax::opts_plain("alpha")).unwrap();
     let snapshot = index.searcher();
     w.add(&doc(2, "alpha gamma")).unwrap();
     w.commit(None).unwrap();

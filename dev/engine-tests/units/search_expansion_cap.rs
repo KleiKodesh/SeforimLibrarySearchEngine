@@ -48,7 +48,7 @@ fn sorted(words: &[&str]) -> Vec<String> {
 }
 
 fn opts(query: &str, cap: usize) -> SearchOptions {
-    SearchOptions { max_expanded_terms: cap, ..ftslib_syntax::opts_plain(&query) }
+    SearchOptions { max_expanded_terms: cap, ..ftslib_query_syntax::opts_plain(&query) }
 }
 
 /// Wildcard: fewest extra letters, then doc count; FM (infix, 2+ letter

@@ -433,7 +433,7 @@ name = "engine-tests"
 version = "0.1.0"
 dependencies = [
  "fs4",
- "ftslib-syntax",
+ "ftslib-query-syntax",
  "rmp-serde",
  "seforim-engine",
  "serde",
@@ -542,7 +542,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ftslib-syntax"
+name = "ftslib-query-syntax"
 version = "0.1.0"
 dependencies = [
  "seforim-engine",

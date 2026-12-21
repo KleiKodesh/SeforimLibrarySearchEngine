@@ -7,7 +7,7 @@ description = "Semantic search over the seforim-engine line index: Otzaria's chu
 license = "MIT"
 
 [dependencies]
-seforim-engine = { path = "../../engine/seforim-engine" }
+seforim-engine = { path = "../../engine/src" }
 seforim-vectors = { path = "../seforim-vectors" }
 otzaria-compat = { path = "../../otzaria/lib/otzaria-compat" }
 user-docs = { path = "../../engine/user-docs" }

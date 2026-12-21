@@ -12,7 +12,7 @@ crate-type = ["cdylib", "rlib"]
 doctest = false
 
 [dependencies]
-seforim-engine = { path = "../../../seforim-engine" }
+seforim-engine = { path = "../../../src" }
 user-docs = { path = "../../../user-docs" }
 otzaria-compat = { path = "../../../../otzaria/lib/otzaria-compat", optional = true }
 otzaria-semantic = { path = "../../../../semantic/otzaria-semantic", optional = true }

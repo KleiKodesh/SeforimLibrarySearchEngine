@@ -82,7 +82,7 @@ in one or two lines. Remove entries that turn out to be wrong.
   `otzaria-compat` (engine-ffi feature `otzaria`, default on) writes the chunk-recipe columns
   through the core's generic `LineDoc.extra` / `LineHook`; core unit tests compile its
   `chunk_columns.rs` via `#[path]` (a dev-dependency would be a second copy of the core; gone in stage 4).
-  Stage 3 (no ABI change): Otzaria's text / query helpers moved `engine/seforim-engine/otzaria/` ->
+  Stage 3 (no ABI change): Otzaria's text / query helpers moved `engine/src/otzaria/` ->
   `otzaria/lib/otzaria-compat/src/text/` (the engine's Hebrew text layer no longer depends on seforim-vectors); their FFI glue
   (`otzaria_text.rs`, `semantic_aux.rs`) is `cfg(feature = "otzaria")`, so 18 se_* symbols are
   absent with `--no-default-features`.
@@ -265,9 +265,9 @@ Stale: Since 2026-12-07 (appendix G) a capped ktiv walk keeps the fewest-change 
 ```
 engine/tantivy/ (our copy)   MatchedTermsSink · shortest-first capped walk · SpanQuery
    ↑
-engine/seforim-engine/           tokenizer (FtsLib scanner) · walks · wildcard · snippet locator
+engine/src/           tokenizer (FtsLib scanner) · walks · wildcard · snippet locator
    ↑
-engine/seforim-engine/       line index fed by host · search in catalog order · snippet session
+engine/src/       line index fed by host · search in catalog order · snippet session
                       · FM-index sidecar (FtsLib FmIndex) for leading-* and fuzzy
    ↑
 engine/bindings/c/engine-ffi/           C ABI → seforim_search_native.dll
@@ -433,7 +433,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   merged could not be found in the SegmentManager" (two full builds died this way; the
   first error was lost to a `| tail`). `merge_all` now sets `NoMergePolicy`, reads ids
   from `index.searchable_segment_ids()`, and retries if an in-flight merge wins.
-- **Leading-`*` goes through the FM-index sidecar; fuzzy through the FST walk since 2026-12-07 (appendix A; `SEFORIM_FUZZY_PATH=fm` for A/B)** (`engine/seforim-engine/fm_index.rs`,
+- **Leading-`*` goes through the FM-index sidecar; fuzzy through the FST walk since 2026-12-07 (appendix A; `SEFORIM_FUZZY_PATH=fm` for A/B)** (`engine/src/fm_index.rs`,
   a port of FtsLib's `FmIndex.cs`; `fm_sidecar.rs` builds `<segment>.fmi` after the merge;
   `fm_expand.rs` = FtsLib's `IsFmWildcard` / `ExpandWildcardWithFm` / `ExpandFuzzy`).
   The user's instruction: "build an fm index like in fts lib", not a trigram index. The
@@ -461,7 +461,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   measured slower (run 46339044079: 281 vs 200 ms common phrase total): reading positions of every
   line holding a slot term costs more than the bitmap AND + positions of the candidate pairs only. In tests `cross_line::find` runs both and asserts equal pairs.
 - Cross-line joins CONTENT words (Otzaria `content_range`): line-edge enumerators are
-  skipped via the `line_first` / `line_last` fields (`engine/seforim-engine/line_edges.rs`).
+  skipped via the `line_first` / `line_last` fields (`engine/src/line_edges.rs`).
 - `%` is FtsLib's GrammarExpander (its own 34/32 tables), NOT the Otzaria walk options.
 - FtsLibDump off Windows uses `KitveiHakodesh.Core.Portable` (KitveiHakodesh repo: plain
   net10.0 project linking Core's own FTS / seforim.db / catalog sources; registry and kernel32

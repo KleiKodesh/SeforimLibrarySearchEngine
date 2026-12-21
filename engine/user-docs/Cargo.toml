@@ -7,7 +7,7 @@ description = "User documents (a host's own files) as line indexes searched with
 license = "MIT"
 
 [dependencies]
-seforim-engine = { path = "../seforim-engine" }
+seforim-engine = { path = "../src" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

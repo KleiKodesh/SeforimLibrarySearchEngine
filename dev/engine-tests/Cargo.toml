@@ -12,7 +12,7 @@ autoexamples = false
 autobenches = false
 
 [dependencies]
-seforim-engine = { path = "../../engine/seforim-engine" }
+seforim-engine = { path = "../../engine/src" }
 ftslib-syntax = { path = "../ftslib-syntax" }
 serde_json = "1"
 tempfile = "3"

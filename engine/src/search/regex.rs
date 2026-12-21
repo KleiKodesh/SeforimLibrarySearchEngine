@@ -47,7 +47,7 @@ use tantivy::schema::Field;
 use tantivy_fst::Automaton;
 
 use crate::search::word_matching::ignore_quotes::QuoteFree;
-use crate::search::options_automaton::DEFAULT_MAX_EXPANDED_TERMS;
+use crate::search::word_matching::options_automaton::DEFAULT_MAX_EXPANDED_TERMS;
 
 /// Otzaria's `MAX_BOUNDED_REPEAT`: a bounded repetition above it is
 /// unbounded for the walk (the verifier keeps the bound).

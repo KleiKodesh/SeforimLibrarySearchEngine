@@ -22,7 +22,7 @@ use tantivy::schema::Field;
 use tantivy_fst::Automaton;
 
 use crate::search::word_matching::ignore_quotes::QuoteFree;
-use crate::search::options_automaton::DEFAULT_MAX_EXPANDED_TERMS;
+use crate::search::word_matching::options_automaton::DEFAULT_MAX_EXPANDED_TERMS;
 
 /// A Levenshtein DFA as a tantivy automaton. With `transparent_quotes` the
 /// canonical quote byte `"` is skipped (the state does not move), so an
@@ -143,7 +143,7 @@ impl Automaton for SharedDfa {
 ///
 /// A word that carries marks is a VOCALIZED fuzzy word (`match_nikud` /
 /// `match_teamim` on an index that keeps marks; the marks left are the
-/// required ones, see [`crate::search::options_automaton::required_marks_form`]): Otzaria's rule,
+/// required ones, see [`crate::search::word_matching::options_automaton::required_marks_form`]): Otzaria's rule,
 /// the typo variants match mark-free (marks never count as edits), and the
 /// exact typed form needs its typed marks. This query then matches the typo
 /// variants only (one edit or more, measured on the mark-free forms); the

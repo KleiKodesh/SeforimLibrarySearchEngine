@@ -1,8 +1,8 @@
-//! The tests of `seforim_engine::search::term_substring_expansion`, over the public API.
+//! The tests of `seforim_engine::index::fm_index::expansion`, over the public API.
 
 mod substring_candidates;
 
-use seforim_engine::search::term_substring_expansion::*;
+use seforim_engine::index::fm_index::expansion::*;
 
 #[test]
 fn swap_is_one_edit() {

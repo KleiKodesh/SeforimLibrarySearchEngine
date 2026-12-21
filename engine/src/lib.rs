@@ -35,14 +35,9 @@ pub mod search {
     pub mod fuzzy;
     pub mod grammar;
     pub mod options;
-    pub mod options_automaton;
-    pub mod query_groups;
     pub mod regex;
     pub mod run;
     pub(crate) mod same_section;
-    pub(crate) mod streamed_hits;
-    pub mod term_set_automaton;
-    pub mod term_substring_expansion;
     pub mod wildcard;
     pub mod word_matching;
 }
@@ -51,31 +46,31 @@ pub mod worker_pools;
 // The C ABI names the engine by its crate name, as hosts' Rust does.
 extern crate self as seforim_engine;
 
+pub use index::fm_index::FmIndex;
+pub use index::fm_index::file::{FmSidecarStats, NOTICE_FM_SIDECAR_UNUSABLE};
 pub use index::lines::{
     ExtraKind, ExtraSink, ExtraValue, IndexExtension, IndexOptions, IndexRules, LineDoc, LineHook, LineIndex, LineWriter,
     Sources, WriterState, LINE_FLAG_NO_CROSS,
 };
-pub use index::fm_index::file::{FmSidecarStats, NOTICE_FM_SIDECAR_UNUSABLE};
-pub use index::fm_index::FmIndex;
 pub use indexing::reorder::{ResortProgressFn, ResortStage};
 pub use inline_suggest::{Completion, CompletionOptions, CompletionRank, CompletionSession, CompletionStep};
 pub use results::order::{Bm25Source, Candidate, NeedTexts, ResultsOrder, SpellingPhrase, NOTICE_RELEVANCE_NEEDS_POSITIONS};
 pub use results::snippets::{MatchMode, Proximity, SnippetDescriptor, SnippetWindowLocator, DEFAULT_CONTEXT_WORDS, MARK_STRIDE};
+pub use results::snippets::query_groups::{PreparedQueryGroups, PreparedTerm};
 pub use search::fuzzy::HebrewFuzzyQuery;
 pub use search::grammar::HebrewGrammarQuery;
 pub use search::options::{ExcludeOptions, FtsLibGrammar, PhraseOptions, ProximityBase, SearchOptions, WordForm, WordMatchSpec, WordOptions, WordSpec};
-pub use search::options_automaton::{HebrewWalkAutomaton, HebrewWalkQuery, KtivRules, TypoMode, WalkOptions, DEFAULT_MAX_EXPANDED_TERMS};
-pub use search::query_groups::{PreparedQueryGroups, PreparedTerm};
 pub use search::regex::{HebrewRegexQuery, UserRegex, UserRegexError};
 pub use search::run::{
     CancelToken, ExcludeSpec, SearchPaths, GroupSpec, HitCounts, PlacedHit, ProximitySpec, SearchInfo,
     SearchRequest, SearchResult, Snippet, SnippetSession, HitLines, KtivRulesSpec, TypoModeSpec, WalkOptionsSpec, WordWindow,
     SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_TRAILING_ELLIPSIS,
 };
-pub use search::term_set_automaton::explicit_terms::ExactTermsQuery;
-pub use search::term_set_automaton::SetAutomaton;
 pub use search::wildcard::{HebrewWildcardQuery, WildcardPattern, WildcardRejected};
 pub use search::word_matching::ignore_nikud::MarkFree;
+pub use search::word_matching::options_automaton::{HebrewWalkAutomaton, HebrewWalkQuery, KtivRules, TypoMode, WalkOptions, DEFAULT_MAX_EXPANDED_TERMS};
+pub use search::word_matching::term_set_automaton::SetAutomaton;
+pub use search::word_matching::term_set_automaton::explicit_terms::ExactTermsQuery;
 pub use search::word_matching::word_terms::{word_terms, QueryTerm, WordKind};
 pub use tokenizer::html_tokenizer::{scan, scan_with, word_count, TextToken, TextTokens, WordSpan};
 pub use tokenizer::index_tokenizer::{register_hebrew_tokenizer, HebrewTokenizer, HEBREW_TOKENIZER_NAME};

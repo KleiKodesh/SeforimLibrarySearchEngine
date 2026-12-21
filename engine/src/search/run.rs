@@ -2,6 +2,8 @@
 //! with its placement in catalog order (or the requested order), and a [`SnippetSession`] holding the
 //! groups' matched words (from the sinks) for FtsLib snippet location over
 //! the texts the host fetches.
+//!
+//! Section: `streamed_hits` (a search whose hits a producer thread streams in batches).
 
 use crate::{
     ExactTermsQuery, HebrewFuzzyQuery, HebrewRegexQuery, HebrewWalkQuery, HebrewWildcardQuery, PreparedQueryGroups,
@@ -18,7 +20,7 @@ use tantivy::query::{
 use tantivy::{DocId, Score, SegmentOrdinal, SegmentReader};
 
 use crate::search::cross_line::{self, CrossInput, CrossMatcher, CrossRule};
-use crate::search::term_substring_expansion;
+use crate::index::fm_index::expansion;
 use crate::search::same_section::{self, DocSetQuery, SectionColumns, SectionKey};
 use crate::index::fm_index::FmIndex;
 use crate::index::lines::LineIndex;
@@ -897,7 +899,7 @@ fn negated(
 
 /// [`locate_tokenized_with`]'s decision for a line loaded from its index
 /// positions ([`SnippetWindowLocator::tokenize_occurrences`]): the same
-/// negatives and matchers, in-line only (issue #21, `crate::search::streamed_hits`).
+/// negatives and matchers, in-line only (issue #21, `crate::search::run::streamed_hits`).
 /// Whether a hit passes, decided on the tokens the locator holds (from the
 /// index positions), with its word-level descriptor: the first matcher that
 /// passes and its best window's word positions.
@@ -1547,9 +1549,9 @@ pub struct SearchResult {
     /// See [`SearchInfo::order_stamp`].
     order_stamp: String,
     /// The hits still being decided from the index positions (issue #21,
-    /// `crate::search::streamed_hits`): `hits` holds the ones decided so far, every one
+    /// `crate::search::run::streamed_hits`): `hits` holds the ones decided so far, every one
     /// passing. None: `hits` is complete.
-    stream: Option<crate::search::streamed_hits::HitStream>,
+    stream: Option<crate::search::run::streamed_hits::HitStream>,
     /// See `SearchRequest::word_windows`: aligned with `hits`. None: not asked.
     windows: Option<Vec<WordWindow>>,
 }
@@ -1611,11 +1613,11 @@ impl SearchResult {
         }
     }
 
-    /// A result whose hits a producer thread streams (see `crate::search::streamed_hits`).
+    /// A result whose hits a producer thread streams (see `crate::search::run::streamed_hits`).
     fn streamed(
         mut session: SnippetSession,
-        source: crate::search::streamed_hits::Source,
-        filter: Option<crate::search::streamed_hits::HitFilter>,
+        source: crate::search::run::streamed_hits::Source,
+        filter: Option<crate::search::run::streamed_hits::HitFilter>,
         relevance: bool,
     ) -> Result<SearchResult> {
         // decided from positions, the hits are exact as they arrive: no text decides
@@ -1632,7 +1634,7 @@ impl SearchResult {
                 // a panic must not read as a complete stream (the sender
                 // dropped): it ends the stream with an error
                 let fail = tx.clone();
-                let run = std::panic::AssertUnwindSafe(|| crate::search::streamed_hits::produce(source, filter, cancel, tx));
+                let run = std::panic::AssertUnwindSafe(|| crate::search::run::streamed_hits::produce(source, filter, cancel, tx));
                 if std::panic::catch_unwind(run).is_err() {
                     let _ = fail.send(Err(Error::Unsupported("internal panic in the search stream".into())));
                 }
@@ -1640,7 +1642,7 @@ impl SearchResult {
             .map_err(Error::Io)?;
         let windows = session.word_windows;
         let mut r = SearchResult::new(Vec::new(), session);
-        r.stream = Some(crate::search::streamed_hits::HitStream { rx });
+        r.stream = Some(crate::search::run::streamed_hits::HitStream { rx });
         if windows {
             r.windows = Some(Vec::new());
         }
@@ -1692,7 +1694,7 @@ impl SearchResult {
         self.stream.is_none()
     }
 
-    fn append(&mut self, batch: crate::search::streamed_hits::Batch) {
+    fn append(&mut self, batch: crate::search::run::streamed_hits::Batch) {
         if let Some(all) = self.windows.as_mut() {
             match &batch.windows {
                 Some(w) => all.extend_from_slice(w),
@@ -2161,7 +2163,7 @@ impl PlacedSegmentCollector {
     }
 
     /// The hits collected so far and their doc ids (aligned), leaving the
-    /// collector empty for the next chunk (`crate::search::streamed_hits`).
+    /// collector empty for the next chunk (`crate::search::run::streamed_hits`).
     pub(crate) fn drain(&mut self) -> (Vec<PlacedHit>, Vec<DocId>) {
         self.take()
     }
@@ -2736,7 +2738,7 @@ impl LineIndex {
         };
         match group {
             GroupSpec::Wildcard { pattern, ignore_quotes } => {
-                let Some((core, suffix_only)) = term_substring_expansion::fm_wildcard_shape(pattern, *ignore_quotes) else {
+                let Some((core, suffix_only)) = expansion::fm_wildcard_shape(pattern, *ignore_quotes) else {
                     return Ok(None);
                 };
                 let parsed = if *ignore_quotes {
@@ -2748,7 +2750,7 @@ impl LineIndex {
                 let Ok(q) = parsed else { return Ok(None) };
                 let Some(sidecars) = sidecars()? else { return Ok(None) };
                 let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, &**inv)).collect();
-                let terms = term_substring_expansion::expand_wildcard(
+                let terms = expansion::expand_wildcard(
                     &parts,
                     &q.automaton(),
                     &core,
@@ -2770,7 +2772,7 @@ impl LineIndex {
                 let Some(sidecars) = sidecars()? else { return Ok(None) };
                 let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, &**inv)).collect();
                 let terms = if *ignore_quotes {
-                    term_substring_expansion::expand_fuzzy_quote_free(
+                    expansion::expand_fuzzy_quote_free(
                         &parts,
                         q.word(),
                         q.distance_limit(),
@@ -2779,7 +2781,7 @@ impl LineIndex {
                         walk.cancel,
                     )?
                 } else {
-                    term_substring_expansion::expand_fuzzy(
+                    expansion::expand_fuzzy(
                         &parts,
                         &q.automaton(),
                         q.word(),
@@ -2795,7 +2797,7 @@ impl LineIndex {
                 // checked by `substring_declined` before any slot is built
                 let Some(sidecars) = sidecars()? else { return Ok(Some((Vec::new(), true))) };
                 let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, &**inv)).collect();
-                Ok(Some(term_substring_expansion::expand_substring(
+                Ok(Some(expansion::expand_substring(
                     &parts,
                     fragment,
                     cap,
@@ -2815,7 +2817,7 @@ impl LineIndex {
                 let pinned = crate::search::word_matching::ignore_nikud::exact_forms(word);
                 let accepts = q.acceptor();
                 let rank = q.expansion_rank();
-                term_substring_expansion::expand_cores(
+                expansion::expand_cores(
                     &parts,
                     &*accepts,
                     &cores,
@@ -3576,12 +3578,12 @@ impl LineIndex {
             after: request.after_position,
         };
         // An index with positions decides every hit from its positions and
-        // streams them (issue #21, `crate::search::streamed_hits`); a catalog-order search
+        // streams them (issue #21, `crate::search::run::streamed_hits`); a catalog-order search
         // of the position-sorted index streams straight from the scorer.
         // Cross-line matching keeps the text path (its pairs need texts).
         let paths = self.search_paths();
         let stream = self.options.positions && paths.decide_by_positions;
-        let mut scan: Option<crate::search::streamed_hits::Source> = None;
+        let mut scan: Option<crate::search::run::streamed_hits::Source> = None;
         // (a cross-line search decides its pairs chunk by chunk, see below)
         // An index without positions streams the same way (FtsLib's FTS5 stream): the
         // scan hands out the candidates in catalog order as they are read, with no
@@ -3608,7 +3610,7 @@ impl LineIndex {
                 Some(scope) => Some(self.scope_doc_ranges(segment, scope)?),
                 None => None,
             };
-            scan = Some(crate::search::streamed_hits::Source::scan(child, scorer, segment, start, ranges));
+            scan = Some(crate::search::run::streamed_hits::Source::scan(child, scorer, segment, start, ranges));
         }
         for (ord, segment) in searcher.segment_readers().iter().enumerate().filter(|_| scan.is_none()) {
             CancelToken::check(cancel.as_ref())?;
@@ -3827,7 +3829,7 @@ impl LineIndex {
 
         // Cross-line matching (see `cross_line`): after the in-line hits.
         let mut cross_keys: Vec<(u32, DocId)> = Vec::new();
-        if let (true, Some(crate::search::streamed_hits::Source::Scorer { cross: slot, .. })) = (cross, scan.as_mut()) {
+        if let (true, Some(crate::search::run::streamed_hits::Source::Scorer { cross: slot, .. })) = (cross, scan.as_mut()) {
             // streamed: the cross-line pass runs per chunk of the scan, on
             // the chunk's lines (issue #21)
             let main_rule = if let Some(p) = &proximity {
@@ -3855,7 +3857,7 @@ impl LineIndex {
                 ));
             }
             let ix = cross_line::CrossIndex::of(self)?;
-            *slot = Some(crate::search::streamed_hits::CrossRun {
+            *slot = Some(crate::search::run::streamed_hits::CrossRun {
                 ix,
                 columns: cross_line::CrossColumns::open(&ix, &searcher, drop_sections.is_some())?,
                 searcher: searcher.clone(),
@@ -4083,10 +4085,10 @@ impl LineIndex {
         session: &mut SnippetSession,
         hits: Vec<PlacedHit>,
         scores: Option<Vec<Score>>,
-    ) -> crate::search::streamed_hits::Source {
+    ) -> crate::search::run::streamed_hits::Source {
         let docs = session.positions.as_mut().map(|p| std::mem::take(&mut p.hit_docs)).unwrap_or_default();
         debug_assert_eq!(docs.len(), hits.len());
-        crate::search::streamed_hits::Source::Hits { hits, docs, scores, at: 0 }
+        crate::search::run::streamed_hits::Source::Hits { hits, docs, scores, at: 0 }
     }
 
     /// The streamed result (issue #21): the hits are decided from their
@@ -4095,14 +4097,14 @@ impl LineIndex {
     fn stream_result(
         &self,
         session: SnippetSession,
-        source: crate::search::streamed_hits::Source,
+        source: crate::search::run::streamed_hits::Source,
         relevance: bool,
     ) -> Result<SearchResult> {
         let filter = match (&session.positions, session.count_needs_text || session.word_windows) {
             (Some(positions), true) => {
                 let mut locator = SnippetWindowLocator::new(0);
                 locator.set_word_span(true);
-                Some(crate::search::streamed_hits::HitFilter {
+                Some(crate::search::run::streamed_hits::HitFilter {
                     matchers: session.matchers.clone(),
                     negative: session.negative.clone(),
                     source: positions.clone(),
@@ -4115,4 +4117,428 @@ impl LineIndex {
         };
         SearchResult::streamed(session, source, filter, relevance)
     }
+}
+
+pub(crate) mod streamed_hits {
+//! Hits decided from the index positions during the search, streamed out in
+//! batches in the search's order (issue #21).
+//!
+//! On an index built with positions the postings already say where every
+//! matched word of a hit sits, so the snippet locator's own rules (the
+//! FtsLib distance / order filters, Otzaria's proximity, partial matching,
+//! the phrase alternatives, the text-level negatives and required phrases)
+//! run on those positions during the search
+//! ([`SnippetWindowLocator::tokenize_occurrences`]): a hit that fails is
+//! dropped before the host ever sees it, so the hit list, the totals and the
+//! per-book counts are exact with no text read, and any page (hit 100 000)
+//! can be fetched at once. The window is the word-tightest one
+//! ([`SnippetWindowLocator::set_word_span`]); the session's locate calls use
+//! the same rule on the displayed rows' texts, so they find the same window.
+//!
+//! The work runs on a producer thread that sends the hits in batches as they
+//! are decided (the first one small, for a fast first page): a catalog-order
+//! scan of the position-sorted index streams straight from the query's
+//! scorer; any other order (relevance, generation, an index of several
+//! segments) collects and sorts first, then streams the decision. The
+//! search's cancel token stops the producer at its next chunk.
+
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
+
+use crate::SnippetWindowLocator;
+use tantivy::fastfield::AliveBitSet;
+use tantivy::query::Scorer;
+use tantivy::{DocId, DocSet, Score, SegmentReader, TERMINATED};
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use crate::search::cross_line::{CrossIndex, CrossInput, CrossMatcher, CrossRule};
+use crate::results::snippets::from_positions::{DocKey, PositionSource};
+use crate::search::same_section::SectionKey;
+use crate::search::run::{decide_tokenized, CancelToken, Matcher, NegativeFilter, PlacedHit, PlacedSegmentCollector, TermMaps, WordWindow};
+use crate::{Error, Result};
+
+/// Candidate hits in the first chunk (a first page arrives fast), doubling
+/// per chunk up to [`LAST_CHUNK`].
+const FIRST_CHUNK: usize = 1024;
+const LAST_CHUNK: usize = 65_536;
+
+/// One batch of decided hits: the hits, each one's `(line id, segment,
+/// doc)`, and their relevance scores (relevance order only).
+pub(crate) struct Batch {
+    pub hits: Vec<PlacedHit>,
+    pub docs: Vec<(u64, u32, DocId)>,
+    pub scores: Option<Vec<Score>>,
+    /// Each hit's word-level descriptor (`SearchRequest::word_windows`),
+    /// aligned with `hits`; None: not asked.
+    pub windows: Option<Vec<WordWindow>>,
+}
+
+/// Where the producer takes its candidate hits from.
+pub(crate) enum Source {
+    /// A catalog-order scan of the one position-sorted segment: the query's
+    /// scorer (its walks already done), and the collector's filters (books,
+    /// sections, resume bound).
+    Scorer {
+        child: PlacedSegmentCollector,
+        scorer: Box<dyn Scorer>,
+        alive: Option<AliveBitSet>,
+        max_doc: DocId,
+        /// Cross-line matching: each chunk's cross-line pairs, decided with it.
+        cross: Option<CrossRun>,
+    },
+    /// Hits already collected and put in the requested order.
+    Hits {
+        hits: Vec<PlacedHit>,
+        docs: Vec<(u64, u32, DocId)>,
+        scores: Option<Vec<Score>>,
+        at: usize,
+    },
+}
+
+/// A scorer limited to doc ranges (inclusive, sorted, disjoint): it seeks
+/// over the gaps, so docs outside every range are never visited.
+struct Ranged {
+    inner: Box<dyn Scorer>,
+    ranges: Vec<(DocId, DocId)>,
+    at: usize,
+    doc: DocId,
+}
+
+impl Ranged {
+    fn new(inner: Box<dyn Scorer>, ranges: Vec<(DocId, DocId)>) -> Ranged {
+        let mut r = Ranged { inner, ranges, at: 0, doc: TERMINATED };
+        let d = r.inner.doc();
+        r.doc = r.settle(d);
+        r
+    }
+
+    /// The first doc at or after `doc` (the inner scorer's) inside a range.
+    fn settle(&mut self, mut doc: DocId) -> DocId {
+        loop {
+            if doc == TERMINATED {
+                return TERMINATED;
+            }
+            while self.at < self.ranges.len() && self.ranges[self.at].1 < doc {
+                self.at += 1;
+            }
+            let Some(&(first, _)) = self.ranges.get(self.at) else {
+                return TERMINATED;
+            };
+            if doc >= first {
+                return doc;
+            }
+            doc = self.inner.seek(first);
+        }
+    }
+}
+
+impl tantivy::DocSet for Ranged {
+    fn advance(&mut self) -> DocId {
+        if self.doc == TERMINATED {
+            return TERMINATED;
+        }
+        let d = self.inner.advance();
+        self.doc = self.settle(d);
+        self.doc
+    }
+
+    fn seek(&mut self, target: DocId) -> DocId {
+        if self.doc == TERMINATED || self.doc >= target {
+            return self.doc;
+        }
+        let d = self.inner.seek(target);
+        self.doc = self.settle(d);
+        self.doc
+    }
+
+    fn doc(&self) -> DocId {
+        self.doc
+    }
+
+    fn size_hint(&self) -> u32 {
+        self.inner.size_hint()
+    }
+}
+
+impl Scorer for Ranged {
+    fn score(&mut self) -> tantivy::Score {
+        self.inner.score()
+    }
+}
+
+impl Source {
+    pub(crate) fn scan(
+        child: PlacedSegmentCollector,
+        mut scorer: Box<dyn Scorer>,
+        segment: &SegmentReader,
+        start: DocId,
+        ranges: Option<Vec<(DocId, DocId)>>,
+    ) -> Source {
+        let max_doc = segment.max_doc();
+        if scorer.doc() < start && start < max_doc {
+            scorer.seek(start);
+        }
+        if let Some(ranges) = ranges {
+            scorer = Box::new(Ranged::new(scorer, ranges));
+        }
+        let alive = segment.alive_bitset().cloned();
+        Source::Scorer {
+            child,
+            scorer,
+            alive,
+            max_doc: if start >= max_doc && start > 0 { 0 } else { max_doc },
+            cross: None,
+        }
+    }
+
+    /// Up to `chunk` candidates (whole), and whether the source is spent.
+    fn next(&mut self, chunk: usize, cancel: Option<&CancelToken>) -> Result<(Batch, bool)> {
+        match self {
+            Source::Scorer { child, scorer, alive, max_doc, cross } => {
+                let doc = if *max_doc == 0 {
+                    TERMINATED
+                } else {
+                    crate::search::run::drain_alive(scorer.as_mut(), alive.as_ref(), cancel, |doc, alive| {
+                        if child.collected() >= chunk {
+                            return std::ops::ControlFlow::Break(());
+                        }
+                        if alive {
+                            child.collect_doc(doc);
+                        }
+                        std::ops::ControlFlow::Continue(())
+                    })?
+                };
+                if doc == TERMINATED {
+                    *max_doc = 0;
+                }
+                let (hits, docs) = child.drain();
+                // segment 0: a scan runs only on the one position-sorted
+                // segment (`LineIndex::catalog_ordered`)
+                let docs: Vec<(u64, u32, DocId)> = hits.iter().zip(docs).map(|(h, d)| (h.line_id, 0, d)).collect();
+                let done = doc == TERMINATED;
+                let batch = Batch { hits, docs, scores: None, windows: None };
+                match cross {
+                    Some(run) => Ok((run.chunk(batch, done, cancel)?, done)),
+                    None => Ok((batch, done)),
+                }
+            }
+            Source::Hits { hits, docs, scores, at } => {
+                let end = (*at + chunk).min(hits.len());
+                let batch = Batch {
+                    hits: hits[*at..end].to_vec(),
+                    docs: docs[*at..end].to_vec(),
+                    scores: scores.as_ref().map(|s| s[*at..end].to_vec()),
+                    windows: None,
+                };
+                *at = end;
+                Ok((batch, end == hits.len()))
+            }
+        }
+    }
+}
+
+/// A streamed cross-line search's pass (see `crate::search::cross_line`): the
+/// lines `L` of each chunk, from the one before (`lo`) to the chunk's last
+/// in-line hit, are decided with the chunk; `L + 1` may be the next chunk's
+/// first line (read from the index, not from the chunk).
+pub(crate) struct CrossRun {
+    pub ix: CrossIndex,
+    pub searcher: tantivy::Searcher,
+    /// Each way of matching: its slots' terms, its matcher, its rule.
+    pub ways: Vec<(Vec<Vec<String>>, Matcher, CrossRule)>,
+    pub books: Option<Arc<crate::search::run::HitScope>>,
+    pub negative: Option<Box<dyn tantivy::query::Weight>>,
+    pub drop_sections: Option<Arc<HashSet<SectionKey>>>,
+    pub marked: Option<tantivy::schema::Field>,
+    pub inline_exact: bool,
+    pub columns: crate::search::cross_line::CrossColumns,
+    /// The first line `L` not decided yet.
+    pub lo: u64,
+}
+
+impl CrossRun {
+    /// The chunk's in-line hits with its cross-line hits merged in, in
+    /// catalog order (in-line hits that continue get `next_line_id`).
+    fn chunk(&mut self, mut batch: Batch, done: bool, cancel: Option<&CancelToken>) -> Result<Batch> {
+        let hi = if done {
+            self.columns.max_position() + 1
+        } else {
+            batch.hits.last().map_or(self.lo, |h| h.position + 1)
+        };
+        if hi <= self.lo {
+            return Ok(batch);
+        }
+        let t = Instant::now();
+        let matchers: Vec<CrossMatcher<'_>> = self
+            .ways
+            .iter()
+            .map(|(terms, m, rule)| CrossMatcher { terms, prepared: &m.prepared, rule: rule.clone(), matcher: m })
+            .collect();
+        let out = crate::search::cross_line::find(
+            &self.ix,
+            &self.searcher,
+            &CrossInput {
+                matchers,
+                inline: &batch.hits,
+                inline_exact: self.inline_exact,
+                books: self.books.as_deref(),
+                negative: self.negative.as_deref(),
+                drop_sections: self.drop_sections.as_deref(),
+                marked: self.marked,
+                cancel,
+                range: Some((self.lo, hi)),
+            },
+            Some(&self.columns),
+        )?;
+        if std::env::var_os("SEFORIM_ENGINE_TIMING").is_some() {
+            eprintln!(
+                "  [timing] cross-line lines {}..{}: {} pairs, {:.1} ms",
+                self.lo,
+                hi,
+                out.hits.len() + out.inline_next.len(),
+                t.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+        self.lo = hi;
+        // a scan runs on an index with positions: every pair is decided
+        // there, none is left for the texts
+        debug_assert!(!out.needs_text);
+        for h in &mut batch.hits {
+            if let Some(&next) = out.inline_next.get(&h.position) {
+                h.next_line_id = Some(next);
+            }
+        }
+        if out.hits.is_empty() {
+            return Ok(batch);
+        }
+        let mut all: Vec<(PlacedHit, (u64, u32, DocId))> = batch.hits.into_iter().zip(batch.docs).collect();
+        all.extend(out.hits.into_iter().map(|(h, (s, d))| (h, (h.line_id, s, d))));
+        all.sort_by_key(|x| x.0.position);
+        let (hits, docs) = all.into_iter().unzip();
+        Ok(Batch { hits, docs, scores: None, windows: None })
+    }
+}
+
+/// The session's matchers and filters, run on each hit's positions.
+pub(crate) struct HitFilter {
+    pub matchers: Vec<Matcher>,
+    pub negative: Vec<NegativeFilter>,
+    pub source: PositionSource,
+    /// The `marked` line flag, when a vocalized negative must know whether
+    /// a line carries a mark (Otzaria's `contains_attached_marks`).
+    pub marked: Option<tantivy::schema::Field>,
+    pub locator: SnippetWindowLocator,
+    /// Keep each passing hit's word-level descriptor (`SearchRequest::word_windows`).
+    pub windows: bool,
+}
+
+impl HitFilter {
+    /// Whether each of `docs` passes, from its positions alone, with its
+    /// word-level descriptor ([`WordWindow::NONE`] for a cross-line pair).
+    fn passes(&mut self, docs: &[(u64, u32, DocId)], crossing: &[bool]) -> Result<Vec<Option<WordWindow>>> {
+        let keys: Vec<Option<DocKey>> = docs.iter().map(|&(_, s, d)| Some((s, d))).collect();
+        let occurrences = self.source.occurrences(&keys)?;
+        let marked = match self.marked {
+            Some(field) => Some(self.source.marked_docs(field, &keys)?),
+            None => None,
+        };
+        let maps = TermMaps { matchers: &self.source.matcher_maps, negatives: &self.source.negative_maps };
+        let mut out = Vec::with_capacity(docs.len());
+        for (i, o) in occurrences.iter().enumerate() {
+            if crossing[i] {
+                // a cross-line pair the cross-line pass already decided on
+                // the joined positions (`next_line_id`): it passes across
+                out.push(Some(WordWindow::NONE));
+                continue;
+            }
+            self.locator.tokenize_occurrences(o);
+            let line_marked = marked.as_ref().is_none_or(|m| m[i]);
+            out.push(decide_tokenized(&self.matchers, &self.negative, &mut self.locator, line_marked, maps));
+        }
+        Ok(out)
+    }
+}
+
+/// Runs the producer: chunks of candidates, each decided (when `filter` is
+/// given; otherwise every hit passes) and sent as one batch. Ends when the
+/// source is spent, the receiver is gone, or the token is cancelled (an
+/// error batch).
+pub(crate) fn produce(
+    mut source: Source,
+    mut filter: Option<HitFilter>,
+    cancel: Option<CancelToken>,
+    tx: Sender<Result<Batch>>,
+) {
+    let timing = std::env::var_os("SEFORIM_ENGINE_TIMING").is_some();
+    let t = Instant::now();
+    let mut chunk = FIRST_CHUNK;
+    let (mut candidates, mut kept) = (0usize, 0usize);
+    loop {
+        let step = (|| -> Result<(Batch, bool)> {
+            CancelToken::check(cancel.as_ref())?;
+            let (mut batch, done) = source.next(chunk, cancel.as_ref())?;
+            candidates += batch.hits.len();
+            if let Some(f) = filter.as_mut().filter(|_| !batch.hits.is_empty()) {
+                let crossing: Vec<bool> = batch.hits.iter().map(|h| h.next_line_id.is_some()).collect();
+                let decided = f.passes(&batch.docs, &crossing)?;
+                let pass: Vec<bool> = decided.iter().map(Option::is_some).collect();
+                let mut keep = pass.iter();
+                batch.hits.retain(|_| *keep.next().unwrap());
+                let mut keep = pass.iter();
+                batch.docs.retain(|_| *keep.next().unwrap());
+                if let Some(s) = batch.scores.as_mut() {
+                    let mut keep = pass.iter();
+                    s.retain(|_| *keep.next().unwrap());
+                }
+                if f.windows {
+                    batch.windows = Some(decided.into_iter().flatten().collect());
+                }
+            }
+            kept += batch.hits.len();
+            Ok((batch, done))
+        })();
+        match step {
+            Ok((batch, done)) => {
+                if tx.send(Ok(batch)).is_err() || done {
+                    break;
+                }
+            }
+            Err(e) => {
+                let _ = tx.send(Err(e));
+                break;
+            }
+        }
+        chunk = (chunk * 2).min(LAST_CHUNK);
+    }
+    if timing {
+        eprintln!(
+            "  [timing] stream: {candidates} candidates, {kept} hits, {:.1} ms",
+            t.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+}
+
+/// The receiving end, held by the search result.
+pub(crate) struct HitStream {
+    pub rx: Receiver<Result<Batch>>,
+}
+
+impl HitStream {
+    /// The next batch: Ok(Some) a batch, Ok(None) the stream is complete,
+    /// Err(None) the wait timed out.
+    pub(crate) fn recv(&self, deadline: Option<Instant>) -> std::result::Result<Option<Batch>, Option<Error>> {
+        let got = match deadline {
+            None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(d) => self.rx.recv_timeout(d.saturating_duration_since(Instant::now()).max(Duration::ZERO)),
+        };
+        match got {
+            Ok(Ok(batch)) => Ok(Some(batch)),
+            Ok(Err(e)) => Err(Some(e)),
+            Err(RecvTimeoutError::Disconnected) => Ok(None),
+            Err(RecvTimeoutError::Timeout) => Err(None),
+        }
+    }
+}
 }

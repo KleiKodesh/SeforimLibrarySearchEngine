@@ -1,6 +1,7 @@
 //! The tests of `seforim_engine::results::snippets`, over the public API.
 
 mod from_positions;
+mod query_groups;
 
 use seforim_engine::results::snippets::*;
 use seforim_engine::*;

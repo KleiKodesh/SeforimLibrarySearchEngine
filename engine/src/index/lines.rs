@@ -575,7 +575,7 @@ impl LineIndex {
 
     /// The FM-index sidecar of the index's current single segment, when it
     /// has a usable one (opened once and cached), for a host that expands
-    /// words itself ([`crate::search::term_substring_expansion`]).
+    /// words itself ([`crate::index::fm_index::expansion`]).
     pub fn fm_sidecar(&self) -> Option<std::sync::Arc<crate::FmIndex>> {
         self.fm.get(&self.dir, &self.reader.searcher(), self.fields.text)
     }

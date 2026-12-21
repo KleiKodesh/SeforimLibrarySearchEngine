@@ -11,7 +11,7 @@
 //! [`SearchOptions::to_request`] lowers it to the low-level
 //! [`SearchRequest`] (kept for hosts that build slots themselves).
 
-use crate::search::options_automaton::required_marks_form;
+use crate::search::word_matching::options_automaton::required_marks_form;
 use crate::{QueryTerm, WordKind, DEFAULT_CONTEXT_WORDS};
 use serde::{Deserialize, Serialize};
 

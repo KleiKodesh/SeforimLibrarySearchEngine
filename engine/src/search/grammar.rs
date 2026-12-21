@@ -10,7 +10,7 @@ use tantivy::query::{EnableScoring, MatchedTermsSink, Query, Weight};
 use tantivy::schema::Field;
 
 use crate::search::grammar::forms::build_candidates;
-use crate::search::term_set_automaton::SetAutomaton;
+use crate::search::word_matching::term_set_automaton::SetAutomaton;
 
 /// Matches every indexed form of a Hebrew base word under grammatical
 /// prefix/suffix expansion (תחיליות/סופיות), per FtsLib's GrammarExpander.
@@ -52,7 +52,7 @@ impl HebrewGrammarQuery {
             matched_terms_sink: None,
             ignore_quotes: false,
             marked_terms: false,
-            max_expansions: crate::search::options_automaton::DEFAULT_MAX_EXPANDED_TERMS,
+            max_expansions: crate::search::word_matching::options_automaton::DEFAULT_MAX_EXPANDED_TERMS,
         }
     }
 
@@ -123,7 +123,7 @@ pub mod forms {
 //!
 //! FtsLib generates prefix/suffix candidate forms and verifies each with an
 //! exact lookup against its term index. Here the candidates feed a byte-trie
-//! automaton instead ([`crate::search::term_set_automaton::SetAutomaton`]), and the
+//! automaton instead ([`crate::search::word_matching::term_set_automaton::SetAutomaton`]), and the
 //! verification is the FST walk itself: the term dictionary yields exactly the
 //! candidates that exist in the index.
 //!

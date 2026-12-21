@@ -1,6 +1,7 @@
 //! The tests of `seforim_engine::index::fm_index`, over the public API.
 
 mod equals_walk;
+mod expansion;
 
 use seforim_engine::index::fm_index::*;
 
@@ -53,7 +54,7 @@ fn fuzzy_swap_is_one_edit() {
             .enumerate()
             .filter_map(|(i, t)| {
                 let (a, b): (Vec<char>, Vec<char>) = ("abcd".chars().collect(), t.chars().collect());
-                seforim_engine::search::term_substring_expansion::levenshtein_within(&a, &b, max).map(|d| (i as u32 + 1, d as u32))
+                seforim_engine::index::fm_index::expansion::levenshtein_within(&a, &b, max).map(|d| (i as u32 + 1, d as u32))
             })
             .collect();
         assert_eq!(fm.find_fuzzy("abcd", max), want, "max {max}");

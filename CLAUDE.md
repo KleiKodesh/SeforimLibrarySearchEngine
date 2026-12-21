@@ -296,7 +296,7 @@ seforim.db knowledge). Hits carry no TOC entry; the host reads it by line id.
   to check the distance only on the overall tightest window and drop such lines).
 - **Index WITH positions = hits decided from positions, word-tightest window** (user,
   issue #21): every search decides each hit during the search from the postings
-  (`search/streamed_hits.rs`, `tokenize_occurrences` + `passes_tokenized`), streams them in batches
+  (`search::run::streamed_hits`, `tokenize_occurrences` + `passes_tokenized`), streams them in batches
   (`search_streaming` / `pull`, `se_search_stream`), totals exact with no text. The
   window spans the fewest WORD positions (`set_word_span`), a NAMED DEVIATION from
   FtsLib's fewest-UTF-16 rule (0.1-3% of hits show another occurrence). Distance
@@ -415,7 +415,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   from `index.searchable_segment_ids()`, and retries if an in-flight merge wins.
 - **Leading-`*` goes through the FM-index sidecar; fuzzy through the FST walk since 2026-12-07 (appendix A; `SEFORIM_FUZZY_PATH=fm` for A/B)** (`engine/src/index/fm_index.rs`,
   a port of FtsLib's `FmIndex.cs`; `index::fm_index::file` builds `<segment>.fmi` after the merge;
-  `search/term_substring_expansion.rs` = FtsLib's `IsFmWildcard` / `ExpandWildcardWithFm` / `ExpandFuzzy`).
+  `index::fm_index::expansion` = FtsLib's `IsFmWildcard` / `ExpandWildcardWithFm` / `ExpandFuzzy`).
   The user's instruction: "build an fm index like in fts lib", not a trigram index. The
   sidecar only finds candidates (its text is quote-stripped); each is verified with the
   walk's own automaton and capped with the walk's order, so FM == walk (the

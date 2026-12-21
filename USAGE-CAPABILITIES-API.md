@@ -166,7 +166,7 @@ grouping, sorting by word distance for display, highlighting; downloads, setting
 - One walk, two outputs: a bitset of lines with any matched word (the hits) + the list of
   matched words (`MatchedTermsSink`). The word list says which postings to read for positions
   and what to highlight. Two paths today:
-  1. Stream (`search/streamed_hits.rs` -> `results::snippets::from_positions` occurrences): reads positions only for candidate
+  1. Stream (`search::run::streamed_hits` -> `results::snippets::from_positions` occurrences): reads positions only for candidate
      lines, per listed word, per chunk.
   2. SpanQuery: each slot opens every listed word's postings and merges them line by line
      (cost grows with the word count). Used for per-pair distance (proximity, gaps;
@@ -238,7 +238,7 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
 - Drop: at least 2 letters; `*` limits 3 / 4 / 7; at most 4 `?`. The walk cap is the only
   limit.
 - Today: `engine/src/search/wildcard.rs` (`MIN_ANCHOR_LENGTH`, the `*` budget,
-  `WildcardRejected`); check `engine/src/search/term_substring_expansion.rs` for the same limits.
+  `WildcardRejected`); check `engine/src/index/fm_index.rs` (`expansion`) for the same limits.
 - How: remove them; verify FM == walk without the budget; update the tests that assert the
   limits; FtsLib parity breaks on purpose (README "differences", compare allows it); measure
   one-letter `a*` / `*a*` with the cap (must stay under a second).
@@ -246,7 +246,7 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
 ## Appendix G: the cap keeps the most relevant (DONE 2026-12-07)
 
 - Done: tantivy's existing rank hook (`set_expansion_rank`, full walk only on overflow) carries
-  a ktiv rank (the engine's Hebrew text layer `search/options_automaton.rs` `ktiv_rank`: tier = fewest ktiv changes); fuzzy already
+  a ktiv rank (the engine's Hebrew text layer `search::word_matching::options_automaton` `ktiv_rank`: tier = fewest ktiv changes); fuzzy already
   ranked by distance; wildcard / affix / regex = shortest then doc count; FM `expand_cores` takes
   the walk's rank. Tests: `engine/src/cap_relevance_tests.rs`. No tantivy change.
 
@@ -260,8 +260,8 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
   - nikud / quotes ignored: the typed form, then the kind's own order;
   - regex by word: shortest first, then doc count;
   - dictionary expander: each alternative its own walk and cap, the typed word's first.
-- Code: tantivy shortest-first capped walk, `engine/src/search/options_automaton.rs`,
-  `engine/src/search/term_substring_expansion.rs` (same cut order); candidates from all segments merged
+- Code: tantivy shortest-first capped walk, `engine/src/search/word_matching.rs` (`options_automaton`),
+  `engine/src/index/fm_index.rs` (`expansion`) (same cut order); candidates from all segments merged
   before the cut.
 - How: a rank key per kind; fuzzy walks distance 0, then 1, then 2; FM uses the same key;
   tests per kind on a tiny index with a small cap (e.g. 5), asserting kept and cut words;

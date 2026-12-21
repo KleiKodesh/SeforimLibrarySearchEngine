@@ -28,18 +28,16 @@ mod search {
     mod fuzzy;
     mod grammar;
     mod options;
-    mod options_automaton;
-    mod query_groups;
     mod regex;
     mod run;
-    mod term_set_automaton;
-    mod term_substring_expansion;
     mod wildcard;
     mod word_matching {
         mod divine_name_placeholders;
         mod ignore_nikud;
         mod ignore_quotes;
+        mod options_automaton;
         pub(crate) mod spelling_variants;
+        mod term_set_automaton;
         mod word_terms;
         mod word_variants;
     }

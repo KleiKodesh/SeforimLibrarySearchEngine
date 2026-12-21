@@ -1,8 +1,8 @@
-//! The tests of `seforim_engine::search::options_automaton`, over the public API.
+//! The tests of `seforim_engine::search::word_matching::options_automaton`, over the public API.
 
 mod expansion_cap;
 
-use seforim_engine::search::options_automaton::*;
+use seforim_engine::search::word_matching::options_automaton::*;
 use seforim_engine::*;
 use seforim_engine::search::word_matching::ignore_quotes::QuoteFree;
 use seforim_engine::search::word_matching::word_variants;

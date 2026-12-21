@@ -11,7 +11,7 @@ import json, re, sys
 from pathlib import Path
 
 NOTE = ("Times below come from a shared GitHub runner and are NOT representative; "
-        "speed benchmarks run locally only (dev/full-library-runs/AGENT-RUNBOOK.md).")
+        "speed benchmarks run locally only (dev/full-library-runs/README.md, agent runbook).")
 
 
 def units(out):

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-command benchmark: ours (positions / no positions / keep marks) vs FtsLib vs
 # Otzaria (otzaria_search_engine 5babbce) on the full seforim.db. macOS, Linux, Windows (Git Bash).
-# See dev/full-library-runs/README.md and dev/full-library-runs/AGENT-RUNBOOK.md.
+# See dev/full-library-runs/README.md (section 5: agent runbook).
 #
 #   dev/full-library-runs/run-all.sh [--steps a,b,...] [--db PATH] [--out DIR] [--force] [--dry-run]
 #

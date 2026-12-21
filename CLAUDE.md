@@ -333,7 +333,7 @@ seforim.db knowledge). Hits carry no TOC entry; the host reads it by line id.
 
 `dev/full-library-runs/run-all.sh` runs everything (builds, indexes, parity, speed, Otzaria hit counts,
 report); config `dev/full-library-runs/full-library.env`. A request like "run the benchmarks" means following
-`dev/full-library-runs/AGENT-RUNBOOK.md` end to end. The inventory step (`--steps detect`) comes first:
+`dev/full-library-runs/README.md` section 5 (agent runbook) end to end. The inventory step (`--steps detect`) comes first:
 reuse the existing environment, DB, binaries, indexes of the current format and finished
 results; never redo work. KitveiHakodesh is the sibling checkout `../KleiKodeshProject`
 pinned to `KITVEI_REF` (full-library.env: KHS 952146d, the last FtsLib on SQLite FTS5; run-all makes a

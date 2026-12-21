@@ -10,13 +10,18 @@
 //!
 //! [`SearchOptions::to_request`] lowers it to the low-level
 //! [`SearchRequest`] (kept for hosts that build slots themselves).
+//!
+//! Also holds the low-level request types: [`SearchRequest`], its slots
+//! ([`GroupSpec`]) and their walk options ([`WalkOptionsSpec`], [`TypoModeSpec`],
+//! [`KtivRulesSpec`]), [`ProximitySpec`] and [`ExcludeSpec`].
 
 use crate::search::word_matching::options_automaton::required_marks_form;
 use crate::{QueryTerm, WordKind, DEFAULT_CONTEXT_WORDS};
 use serde::{Deserialize, Serialize};
 
 use crate::search::order::ResultsOrder;
-use crate::search::runner::{ExcludeSpec, GroupSpec, KtivRulesSpec, ProximitySpec, SearchRequest, TypoModeSpec, WalkOptionsSpec};
+use crate::search::searcher::PositionSet;
+use crate::{Proximity, WalkOptions};
 use crate::{Error, Result};
 
 /// Otzaria's `LEXICAL_FUZZY_PHRASE_SLOP`: the words a quoted phrase of its
@@ -159,7 +164,7 @@ pub struct SearchOptions {
     /// Catalog positions the caller already holds (see
     /// `SearchRequest::skip_positions`). None = none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub skip_positions: Option<crate::search::runner::PositionSet>,
+    pub skip_positions: Option<crate::search::searcher::PositionSet>,
     /// Decline instead of truncating (see `SearchRequest::decline_over_cap`).
     pub decline_over_cap: bool,
     /// FtsLib's substring query (`FindSubstringCandidates`, issue G-K1):
@@ -1404,4 +1409,529 @@ fn push_slot(
         None => (slot, slot),
     });
     pending.append(members);
+}
+
+/// One AND slot of a query.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum GroupSpec {
+    /// A word with Hebrew walk options (prefixes, suffixes, ktiv, …).
+    Word {
+        word: String,
+        #[serde(default)]
+        options: WalkOptionsSpec,
+    },
+    /// A wildcard pattern (`*`, `?`). A rejected pattern (no required
+    /// letter) skips the slot but still counts toward word distance.
+    /// Marks left in the pattern (vocalized matching, needs `keep_marks`)
+    /// are required on their typed letters; every other mark is free.
+    Wildcard {
+        pattern: String,
+        /// The quote is transparent (FtsLib's quote-free terms).
+        #[serde(default)]
+        ignore_quotes: bool,
+    },
+    /// FtsLib's `%word` / `word%` / `%word%`: its GrammarExpander tables
+    /// (34 stacked prefixes, 32 suffixes, sofit stem).
+    Grammar {
+        word: String,
+        prefixes: bool,
+        suffixes: bool,
+        #[serde(default)]
+        ignore_quotes: bool,
+    },
+    /// Levenshtein neighbours of a word (FtsLib `word~N`), closest first,
+    /// capped at 2000 terms. Distance is clamped to 2 (tantivy's DFA limit;
+    /// FtsLib allowed 3). A word with marks left (vocalized matching, needs
+    /// `keep_marks`) matches its typo variants only, mark-free (Otzaria):
+    /// [`SearchOptions`] ORs it with the exact form's
+    /// word walk, typed marks required.
+    Fuzzy {
+        word: String,
+        distance: u8,
+        /// The quote is transparent (התעלם מגרשיים): distances on the
+        /// quote-free forms, as FtsLib's quote-free terms.
+        #[serde(default)]
+        ignore_quotes: bool,
+        /// Off (default, quotes not ignored): Otzaria's `QuoteTransparent`
+        /// rule, the word as typed against each term as written or without
+        /// its quotes, the closer distance wins. On: terms as written only.
+        #[serde(default)]
+        exact_quotes: bool,
+    },
+    /// A literal word too long to be indexed (its term has
+    /// `MAX_TERM_BYTES` bytes or more): it matches no term. It keeps its
+    /// one position: a skipped slot that still counts toward word distance
+    /// (as a rejected wildcard); a proximity rule counts it as one word
+    /// between its neighbours (`SearchOptions` lowers it).
+    Unindexed { word: String },
+    /// One word of a user regex `/.../` (Otzaria's term kinds): a whole-term
+    /// regex walked over the dictionary, quote transparent, capped shortest
+    /// first. `pattern` is a word of [`crate::UserRegex`].
+    Regex { pattern: String },
+    /// FtsLib's substring fragment (`FindSubstringCandidates`, issue G-K1):
+    /// EVERY dictionary term containing `fragment` at any place, with no
+    /// affix budget, read off the FM sidecar (quotes and marks ignored, as
+    /// the sidecar's text). An empty fragment (a word with no indexable
+    /// term) or an index without a usable sidecar cannot be answered: the
+    /// search is declined ([`SearchResult::declined`](crate::SearchResult::declined)). Over the cap: the
+    /// truncated flag, or a decline with `decline_over_cap`.
+    Substring { fragment: String },
+    /// One slot satisfied by any of its alternatives (FtsLib `a | b`).
+    /// Alternatives that cannot search (empty word, rejected wildcard) are
+    /// dropped; if none remain, the slot is skipped.
+    Any { alternatives: Vec<GroupSpec> },
+    /// A member of an [`Any`](GroupSpec::Any) slot that is searched like
+    /// any other but whose terms are not marked in the snippet, unless a
+    /// marked member of the search matched the same term (Otzaria's
+    /// dictionary forms of a blacklisted lemma: they add hits, the
+    /// highlight leaves them out). Costs nothing when unused.
+    Unmarked { group: Box<GroupSpec> },
+    /// A dictionary form of the slot's word (Otzaria's MagicDictionary,
+    /// fed by the host): searched as `group`; in relevance order it scores
+    /// Otzaria's lexical tier (`FUZZY_BOOST_LEXICAL`) beside its fuzzy word.
+    Lexical { group: Box<GroupSpec> },
+    /// `group` with its own expansion cap (one cap across all segments,
+    /// shortest first), instead of the request's `max_expanded_terms`.
+    Capped { group: Box<GroupSpec>, cap: usize },
+}
+
+/// Serializable mirror of [`crate::TypoMode`]: which typo behaviour
+/// `spelling_errors` uses. JSON `"otzaria"` (default) / `"full_edit1"`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TypoModeSpec {
+    /// Exactly Otzaria: the Levenshtein-1 scan for a lone 4+-letter word
+    /// with typo as its only option, Otzaria's sampled list otherwise.
+    #[default]
+    Otzaria,
+    /// Edit distance 1 in every combination (≥4 letters).
+    #[serde(rename = "full_edit1")]
+    FullEdit1,
+}
+
+/// Serializable mirror of [`crate::KtivRules`]: which rules
+/// `ktiv_male_haser` uses. JSON `"otzaria"` (default) / `"ftslib"`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KtivRulesSpec {
+    /// Otzaria's vav / yod rules.
+    #[default]
+    Otzaria,
+    /// FtsLib's `KetivExpander` rules.
+    #[serde(rename = "ftslib")]
+    FtsLib,
+}
+
+/// Serializable mirror of [`WalkOptions`].
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WalkOptionsSpec {
+    pub grammar_prefixes: bool,
+    pub grammar_suffixes: bool,
+    pub aramaic_prefixes: bool,
+    pub aramaic_suffixes: bool,
+    pub ktiv_male_haser: bool,
+    /// Which rules `ktiv_male_haser` uses.
+    pub ktiv_rules: KtivRulesSpec,
+    pub part_of_word: bool,
+    pub advanced_prefixes: bool,
+    pub advanced_suffixes: bool,
+    pub ignore_quotes: bool,
+    /// Index terms must match as written (off: also by their quote-free form).
+    pub exact_quotes: bool,
+    pub spelling_errors: bool,
+    /// Which typo behaviour `spelling_errors` uses.
+    pub typo_mode: TypoModeSpec,
+    /// Set by the engine: the word is one of several in the query.
+    #[serde(skip)]
+    pub phrase_word: bool,
+    /// Otzaria's `match_nikud`: typed nikud required on its letter, untyped
+    /// marks free (needs an index that keeps marks).
+    pub match_nikud: bool,
+    /// Otzaria's `match_taamim`: the same for te'amim.
+    pub match_teamim: bool,
+    /// Caller-set limits (Otzaria). Absent = the walk's defaults.
+    pub prefix_max_letters: Option<u32>,
+    pub suffix_max_letters: Option<u32>,
+    pub part_of_word_max_letters: Option<u32>,
+    pub grammar_prefix_max_letters: Option<u32>,
+}
+
+impl From<WalkOptionsSpec> for WalkOptions {
+    fn from(s: WalkOptionsSpec) -> WalkOptions {
+        WalkOptions {
+            grammar_prefixes: s.grammar_prefixes,
+            grammar_suffixes: s.grammar_suffixes,
+            aramaic_prefixes: s.aramaic_prefixes,
+            aramaic_suffixes: s.aramaic_suffixes,
+            ktiv_male_haser: s.ktiv_male_haser,
+            ktiv_rules: match s.ktiv_rules {
+                KtivRulesSpec::Otzaria => crate::KtivRules::Otzaria,
+                KtivRulesSpec::FtsLib => crate::KtivRules::FtsLib,
+            },
+            part_of_word: s.part_of_word,
+            advanced_prefixes: s.advanced_prefixes,
+            advanced_suffixes: s.advanced_suffixes,
+            ignore_quotes: s.ignore_quotes,
+            exact_quotes: s.exact_quotes,
+            spelling_errors: s.spelling_errors,
+            typo_mode: match s.typo_mode {
+                TypoModeSpec::Otzaria => crate::TypoMode::Otzaria,
+                TypoModeSpec::FullEdit1 => crate::TypoMode::FullEdit1,
+            },
+            phrase_word: s.phrase_word,
+            match_nikud: s.match_nikud,
+            match_teamim: s.match_teamim,
+            marked_terms: false,
+            prefix_max_letters: s.prefix_max_letters,
+            suffix_max_letters: s.suffix_max_letters,
+            part_of_word_max_letters: s.part_of_word_max_letters,
+            grammar_prefix_max_letters: s.grammar_prefix_max_letters,
+        }
+    }
+}
+
+/// Otzaria's word proximity (its `Proximity`, `gap_phrase.rs`), an engine
+/// rule of its own, next to FtsLib's `max_word_distance` / `require_ordered`.
+/// Evaluated with positions on an index that has them (one span query; the
+/// rule is checked on each candidate's positions) and validated on the line
+/// text by the snippet locator on an index without them (the query is then
+/// the AND of the groups). Both give the same lines: the locator checks the
+/// rule on the positions-index hits too, and the index positions are the
+/// locator's tokens (same scanner).
+///
+/// JSON: `{"mode":"ordered","gaps":[2,0]}` / `{"mode":"any_order","distance":2}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum ProximitySpec {
+    /// Groups in query order, at most `gaps[i]` words between group i and
+    /// group i+1 (0 = adjacent). One entry per consecutive pair. Otzaria:
+    /// `distance` for every pair, or its `customSpacing` per pair.
+    Ordered { gaps: Vec<u32> },
+    /// Groups in any order, each at its own word, all inside one window of
+    /// `(k - 1) * (distance + 1)` positions for k groups (last minus first
+    /// position): the span an ordered match with `distance` words between
+    /// each pair can take (Otzaria's `Proximity::any_order`). Otzaria
+    /// ignores any order when customSpacing is set; the host sends
+    /// `Ordered` then.
+    AnyOrder { distance: u32 },
+    /// Groups in any order, each at its own word, all inside one window of
+    /// `max_span` positions (last minus first): what `AnyOrder` resolves
+    /// to. [`SearchOptions`] lowers its typed-word
+    /// `AnyOrder` to this when the query has words the engine drops.
+    Window { max_span: u32 },
+}
+
+impl ProximitySpec {
+    /// An `Ordered` gap with no word limit (the pair keeps its order only):
+    /// what a word without `gap_to_next` gives its pair when another word
+    /// sets one. The span query and the locators saturate on it.
+    pub const NO_LIMIT: u32 = u32::MAX;
+
+    /// The locator's rule for `group_count` groups. Errors when `gaps` does
+    /// not have one entry per consecutive pair.
+    pub(crate) fn resolve(&self, group_count: usize) -> Result<Proximity> {
+        Ok(match self {
+            ProximitySpec::Ordered { gaps } => {
+                if gaps.len() + 1 != group_count {
+                    return Err(Error::Tantivy(tantivy::TantivyError::InvalidArgument(format!(
+                        "proximity gaps must have one entry per consecutive pair: {} groups, {} gaps",
+                        group_count,
+                        gaps.len()
+                    ))));
+                }
+                Proximity::Ordered { gaps: gaps.clone() }
+            }
+            ProximitySpec::AnyOrder { distance } => {
+                let pairs = u32::try_from(group_count.saturating_sub(1)).unwrap_or(u32::MAX);
+                Proximity::AnyOrder {
+                    max_span: pairs.saturating_mul(distance.saturating_add(1)),
+                }
+            }
+            ProximitySpec::Window { max_span } => Proximity::AnyOrder { max_span: *max_span },
+        })
+    }
+}
+
+/// A search.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SearchRequest {
+    /// AND across groups, OR within a group's expansion.
+    pub groups: Vec<GroupSpec>,
+    /// Drop hits whose tightest window has more words between the matched
+    /// slots than this (מרחק בין מילים). None = no limit.
+    pub max_word_distance: Option<usize>,
+    /// Only windows where the groups appear in query order.
+    pub require_ordered: bool,
+    /// Words of context per side of the match.
+    pub context_words: usize,
+    /// Per-pair spacing (Otzaria's customSpacing): `gaps[i]` = max words
+    /// between group i and group i+1 (0 = adjacent). Runs as a span query;
+    /// needs an index with positions. Order follows `require_ordered`.
+    pub gaps: Option<Vec<u32>>,
+    /// Partial matching (Otzaria's wordMatchMode): a line needs only this
+    /// many of the searchable groups (anyWord = 1, mostWords = n/2 + 1,
+    /// atLeast = N; clamped to 1..n). None = all groups (FtsLib). When it
+    /// is below the group count, `max_word_distance`, `require_ordered` and
+    /// `gaps` are not applied (Otzaria: with words allowed to be missing,
+    /// order and distance have no meaning); the snippet is the tightest
+    /// window holding that many groups.
+    pub min_groups: Option<usize>,
+    /// Otzaria's negative query: lines carrying these words are dropped.
+    pub exclude: Option<ExcludeSpec>,
+    /// Whole-phrase alternatives ORed with `groups` (Otzaria's acronym
+    /// expansion, `acronym_alternatives`: רמב"ם ↔ רבי משה בן מיימון). Each
+    /// is a phrase: its words adjacent and in order, all required, whatever
+    /// `min_groups` / distance / order the main query uses. A line matching
+    /// the main query or any phrase is a hit; `locate` tries the main query
+    /// first, then each phrase. With positions a phrase runs as a span
+    /// query (strict). Without positions it runs as an AND checked on the
+    /// text with FtsLib's distance rule (ordered, distance 0), which is
+    /// looser: the tightest window covering the words must be gap-free, so
+    /// a repeated word can fill a gap (רבי משה בן רבי נחמן passes).
+    pub phrase_alternatives: Vec<Vec<GroupSpec>>,
+    /// Quoted phrases a hit must carry besides the query (Otzaria's smart
+    /// search: the query AND every literal phrase): each phrase's slots
+    /// adjacent and in order, in the hit's own line. With positions a
+    /// phrase runs as a span query; without, as an AND whose adjacency is
+    /// checked on the text (a filter that must pass). A phrase whose word
+    /// matches no term matches nothing. Cross-line matching is off when
+    /// there is one (Otzaria's smart search is per line).
+    pub required_phrases: Vec<Vec<GroupSpec>>,
+    /// Per required phrase (aligned with `required_phrases`), the most
+    /// words between each pair of its slots, one entry per pair (Otzaria's
+    /// lexical fuzzy phrase: 1). A missing or empty entry: adjacent. With
+    /// positions the span query takes them; without, the locator's ordered
+    /// proximity checks them on the text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_phrase_gaps: Vec<Vec<u32>>,
+    /// Otzaria's word proximity (see [`ProximitySpec`]). When set it is the
+    /// main query's distance rule and `max_word_distance`,
+    /// `require_ordered` and `gaps` are ignored for the main query (they
+    /// are FtsLib's rule, unchanged when this is None). Partial matching
+    /// (`min_groups` below the group count) wins over it, as in Otzaria.
+    /// Every group must be searchable (a skipped slot would shift the
+    /// pairs): otherwise the main query matches nothing. (`SearchOptions`
+    /// takes the rule per typed word and lowers it here with the dropped
+    /// words already cut out.) Phrase
+    /// alternatives and the negative query keep their own rules.
+    pub proximity: Option<ProximitySpec>,
+    /// Filtered search by book: only lines whose `book_id` is in this set
+    /// come back (an empty set = no hits). None = every book. Checked per
+    /// doc against the `book_id` fast column during collection, so it
+    /// applies to the main query, the phrase alternatives and the negative
+    /// query alike.
+    pub books: Option<Vec<u64>>,
+    /// Filtered search by catalog position (issue G-K1, FtsLib's
+    /// `FindSubstringCandidates` ranges): only lines whose `position` lies
+    /// in one of these inclusive `[first, last]` ranges come back (an empty
+    /// list = no hits). None = every position. Checked with the book filter
+    /// (both must admit a line), per doc against the `position` fast column,
+    /// so it applies to every way of matching alike. Ranges may overlap and
+    /// come in any order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position_ranges: Option<Vec<(u64, u64)>>,
+    /// Catalog positions the caller already holds (FtsLib's `skipPositions`,
+    /// `FtsPositionSet`): a line at a set position is no hit, checked with
+    /// the book filter and the ranges. A search whose settings were loosened
+    /// then returns only the lines that did not pass before. On the wire a
+    /// base64 bitmap: bit `p & 7` of byte `p >> 3` = position `p` (0-based,
+    /// the engine's positions). None = none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skip_positions: Option<PositionSet>,
+    /// Decline instead of truncating (issue G-K1, FtsLib's
+    /// `FindSubstringCandidates` null): when any word's expansion exceeds
+    /// its cap, the search returns no hit and [`SearchResult::declined`](crate::SearchResult::declined)
+    /// instead of the capped (truncated) hits, so the host answers by
+    /// reading the lines itself. A substring word that cannot be answered
+    /// from the index (no indexable fragment, no FM sidecar) declines too,
+    /// whatever this flag. Off (default): capped hits + the truncated flag.
+    #[serde(default)]
+    pub decline_over_cap: bool,
+    /// The order of the hits: catalog (default, costs nothing), Otzaria's
+    /// relevance, or Otzaria's generation order (see `relevance`).
+    pub order: ResultsOrder,
+    /// For the generation order: `(book_id, generation_order)` per book,
+    /// from the host (Otzaria's `generationOrder`); books absent come last.
+    pub book_generations: Vec<(u64, u32)>,
+    /// For the relevance order: the base books (the host's `isBaseBook`),
+    /// first within each tier (issue #6). Ignored by the other orders.
+    pub base_books: Vec<u64>,
+    /// For the relevance order: the host's scoring parameters (tier boosts,
+    /// fuzzy floors); unset fields keep Otzaria's values.
+    pub relevance_params: crate::search::order::RelevanceParams,
+    /// Otzaria's vocalized mode (`match_nikud` / `match_taamim` on, for the
+    /// query or for any of its words): only lines that carry an attached
+    /// mark can match, as Otzaria then searches its vocalized field
+    /// (`textVocalized`), which holds only those lines. Applies to the main
+    /// query and the phrase alternatives. Needs an index built with
+    /// `keep_marks` (it flags those lines).
+    pub vocalized: bool,
+    /// Cross-line matching (see `cross_line`): a match may also start at
+    /// the end of a line and end at the start of the next line of the same
+    /// book, at most one line break, for every way of matching (the main
+    /// query's rule and each phrase alternative). A line found in-line is
+    /// never a cross-line hit (in-line wins). A cross-line hit is reported
+    /// on its first line with `next_line_id` set; the host locates it with
+    /// both lines' texts. Needs an index with per-line data. Off: unchanged.
+    pub cross_line: bool,
+    /// The same-section scope (Otzaria's SameSection, see `section_scope`):
+    /// every slot (or `min_groups` of them) anywhere in one section of the
+    /// host's, the words spread over its lines; the hits are the lines
+    /// holding a query word in such a section. Distance, order, gaps and
+    /// proximity do not apply (as Otzaria); phrase alternatives still add
+    /// their own lines; `cross_line` has no meaning here and is ignored.
+    /// Needs an index with section ids.
+    pub same_section: bool,
+    /// Word-level descriptors (issue #21 follow-up): on an index with
+    /// positions every hit's best window, decided from the positions during
+    /// the search, is kept as a [`WordWindow`](crate::WordWindow) ([`SearchResult::word_windows`](crate::SearchResult::word_windows)),
+    /// and [`SearchResult::finish_windows`](crate::SearchResult::finish_windows) turns it plus the line text into
+    /// the final snippet without searching for the window again. Every hit
+    /// then reads its positions during the search (the decision does anyway
+    /// whenever a text-level rule applies). Off (default): costs nothing.
+    pub word_windows: bool,
+    /// Otzaria's user regex of the `Line` kind (the whole wrapped query,
+    /// `/.../`). Not a library search: a request carrying it is rejected
+    /// with [`Error::Unsupported`]; the line kind runs in one book's text
+    /// (a host's regex-in-book helper).
+    pub line_regex: Option<String>,
+    /// Resume (FtsLib's `afterPosition`): only lines at catalog positions
+    /// strictly after this one; None = from the start. Positions are the
+    /// catalog order, so a catalog-order search resumed after its last
+    /// delivered line continues exactly where it stopped. Applied while
+    /// collecting (a sorted segment seeks straight to the first doc past
+    /// it), to the cross-line hits and to a line regex's lines alike, so
+    /// totals and counts are those of the rest. Costs nothing when None.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_position: Option<u64>,
+    /// The order identity a resume continues (issue #12): the
+    /// [`SearchInfo::order_stamp`](crate::SearchInfo::order_stamp) of the search whose pages are resumed.
+    /// With `after_position` set, a stamp that differs from the index's
+    /// current one (the index was rebuilt or updated between the pages, so
+    /// positions may have moved) fails with [`Error::StaleResume`] instead
+    /// of silently skipping or repeating hits; the host restarts the search.
+    /// None: no check (FtsLib's behaviour). Ignored without `after_position`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_stamp: Option<String>,
+    /// The expansion cap: how many index terms one query word (walk,
+    /// wildcard, fuzzy, `%`, regex word) may expand to, one cap across all
+    /// segments, shortest first (the exact word typed always kept). Default
+    /// 2000 (FtsLib's); 0 = uncapped. Hitting it sets the truncated flag.
+    pub max_expanded_terms: usize,
+    /// Otzaria's fuzzy mode with its magic dictionary loaded
+    /// (`build_lexical_fuzzy_query`): relevance scores the fuzzy slots as
+    /// its lexical query does (see `crate::search::order`). Recall is the
+    /// slots' own. Off: its plain fuzzy builder's score.
+    #[serde(default)]
+    pub lexical_fuzzy: bool,
+    /// Relevance order on an index without positions: fuzzy mode's adjacency
+    /// boost (the typed words within one word of each other, Otzaria's
+    /// `exact_phrase_boost`) is left out of the scores instead of falling back
+    /// to catalog order; the words it reads are returned
+    /// ([`SearchResult::text_phrase`](crate::SearchResult::text_phrase)) for the caller to decide from the line
+    /// texts (the hybrid session's fuzzy side). Not part of the JSON request.
+    #[serde(skip)]
+    pub fuzzy_phrase_from_texts: bool,
+    /// Which indexes of the set the search reads (issue #44, see
+    /// [`LineIndex::attach_peers`](crate::LineIndex::attach_peers)).
+    pub sources: crate::index::lines::Sources,
+    /// Opt-in per-hit score (default off, free when off): every hit carries
+    /// its BM25 score (`SearchResult::scores`), computed over the statistics
+    /// of the whole union searched (the library and every attached user
+    /// index: identical to one combined index), the order staying the
+    /// requested one (the hits are all collected first, so the first hit
+    /// arrives after the collection). See `order::bm25_scores`.
+    /// Not combined with `order: Relevance` (whose scores are Otzaria's).
+    pub with_scores: bool,
+}
+
+impl Default for SearchRequest {
+    fn default() -> Self {
+        SearchRequest {
+            groups: Vec::new(),
+            max_word_distance: None,
+            require_ordered: false,
+            context_words: DEFAULT_CONTEXT_WORDS,
+            gaps: None,
+            min_groups: None,
+            proximity: None,
+            exclude: None,
+            phrase_alternatives: Vec::new(),
+            required_phrases: Vec::new(),
+            required_phrase_gaps: Vec::new(),
+            books: None,
+            position_ranges: None,
+            skip_positions: None,
+            decline_over_cap: false,
+            order: ResultsOrder::Catalog,
+            book_generations: Vec::new(),
+            base_books: Vec::new(),
+            relevance_params: Default::default(),
+            vocalized: false,
+            cross_line: false,
+            same_section: false,
+            word_windows: false,
+            line_regex: None,
+            after_position: None,
+            resume_stamp: None,
+            max_expanded_terms: crate::DEFAULT_MAX_EXPANDED_TERMS,
+            lexical_fuzzy: false,
+            fuzzy_phrase_from_texts: false,
+            sources: Default::default(),
+            with_scores: false,
+        }
+    }
+}
+
+/// Otzaria's negative query (`apply_advanced_negative_query`): the words to
+/// exclude, run as a query of their own with its own distance, order and
+/// spacing, always with every word required (a partial negative would veto
+/// any line carrying one of its words). A line matching it is dropped.
+///
+/// How it is applied: one word, or several with no distance/order limit,
+/// or per-pair `gaps` (span query, needs positions) are excluded in the
+/// query itself. Several words bound by `max_word_distance` /
+/// `require_ordered` are checked on the line text when a snippet is
+/// located (the same way the positive filters work), so such lines are
+/// still in `hits` and come back as `None` from `locate`.
+///
+/// Section-scoped exclusion (Otzaria's SameSection negative scope):
+/// `same_section` drops every line of a section that holds every negative
+/// word (each anywhere in it), through the index's section ids.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExcludeSpec {
+    /// AND across groups, OR within a group's expansion (as `groups`).
+    pub groups: Vec<GroupSpec>,
+    /// Words allowed between the excluded words. None = anywhere in the line.
+    pub max_word_distance: Option<usize>,
+    /// The excluded words must appear in this order.
+    pub require_ordered: bool,
+    /// Per-pair spacing for the excluded words (needs positions).
+    pub gaps: Option<Vec<u32>>,
+    /// Otzaria's proximity for the excluded words (its negative distance /
+    /// customSpacing / any order). When set, `max_word_distance`,
+    /// `require_ordered` and `gaps` are ignored. With positions it is
+    /// excluded in the query (span query); without, on the line text.
+    pub proximity: Option<ProximitySpec>,
+    /// Whole phrases ORed with the negative query (Otzaria's acronym
+    /// expansion of the negative words), each as
+    /// [`SearchRequest::phrase_alternatives`]: adjacent, in order, all
+    /// words. A line carrying one is dropped: in the query (one word, or a
+    /// span query with positions) or, without positions, on the text.
+    pub phrase_alternatives: Vec<Vec<GroupSpec>>,
+    /// Vocalized negative (Otzaria builds the negative on its vocalized
+    /// field when nikud / te'amim matching is on for it): only a line that
+    /// carries an attached mark is excluded (its phrase alternatives too).
+    /// Needs `keep_marks`.
+    pub vocalized: bool,
+    /// Otzaria's SameSection negative scope: a section holding every
+    /// negative word (each anywhere in it; a phrase alternative: its words
+    /// anywhere in it) is dropped whole: none of its lines is a hit.
+    /// Distance, order, gaps and proximity do not apply then. A line with
+    /// no section id is a section of its own. Needs an index with section ids.
+    pub same_section: bool,
 }

@@ -31,7 +31,7 @@ pub mod search {
     pub mod _wildcard;
     pub mod options;
     pub mod order;
-    pub mod runner;
+    pub mod searcher;
     pub mod snippets;
     pub mod word_matching;
 }
@@ -54,12 +54,14 @@ pub use search::snippets::{MatchMode, Proximity, SnippetDescriptor, SnippetWindo
 pub use search::snippets::query_groups::{PreparedQueryGroups, PreparedTerm};
 pub use search::_fuzzy::HebrewFuzzyQuery;
 pub use search::_grammar::HebrewGrammarQuery;
-pub use search::options::{ExcludeOptions, FtsLibGrammar, PhraseOptions, ProximityBase, SearchOptions, WordForm, WordMatchSpec, WordOptions, WordSpec};
+pub use search::options::{
+    ExcludeOptions, ExcludeSpec, FtsLibGrammar, GroupSpec, KtivRulesSpec, PhraseOptions, ProximityBase, ProximitySpec, SearchOptions,
+    SearchRequest, TypoModeSpec, WalkOptionsSpec, WordForm, WordMatchSpec, WordOptions, WordSpec,
+};
 pub use search::_regex::{HebrewRegexQuery, UserRegex, UserRegexError};
-pub use search::runner::{
-    CancelToken, ExcludeSpec, SearchPaths, GroupSpec, HitCounts, PlacedHit, ProximitySpec, SearchInfo,
-    SearchRequest, SearchResult, Snippet, SnippetSession, HitLines, KtivRulesSpec, TypoModeSpec, WalkOptionsSpec, WordWindow,
-    SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_TRAILING_ELLIPSIS,
+pub use search::searcher::{CancelToken, HitCounts, PlacedHit, SearchInfo, SearchPaths, SearchResult};
+pub use search::snippets::session::{
+    HitLines, Snippet, SnippetSession, WordWindow, SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_TRAILING_ELLIPSIS,
 };
 pub use search::_wildcard::{HebrewWildcardQuery, WildcardPattern, WildcardRejected};
 pub use search::word_matching::ignore_nikud::MarkFree;

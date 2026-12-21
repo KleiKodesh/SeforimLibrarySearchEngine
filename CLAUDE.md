@@ -296,7 +296,7 @@ seforim.db knowledge). Hits carry no TOC entry; the host reads it by line id.
   to check the distance only on the overall tightest window and drop such lines).
 - **Index WITH positions = hits decided from positions, word-tightest window** (user,
   issue #21): every search decides each hit during the search from the postings
-  (`search::runner::streamed_hits`, `tokenize_occurrences` + `passes_tokenized`), streams them in batches
+  (`search::searcher::streamed_hits`, `tokenize_occurrences` + `passes_tokenized`), streams them in batches
   (`search_streaming` / `pull`, `se_search_stream`), totals exact with no text. The
   window spans the fewest WORD positions (`set_word_span`), a NAMED DEVIATION from
   FtsLib's fewest-UTF-16 rule (0.1-3% of hits show another occurrence). Distance

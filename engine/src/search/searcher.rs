@@ -1,13 +1,17 @@
-//! Search: one tantivy BooleanQuery of per-group walks, every matching line
-//! with its placement in catalog order (or the requested order), and a [`SnippetSession`] holding the
-//! groups' matched words (from the sinks) for FtsLib snippet location over
-//! the texts the host fetches.
+//! Running a search ([`LineIndex::search`]): one tantivy BooleanQuery of per-group walks, every
+//! matching line with its placement in catalog order (or the requested order), and a
+//! [`SnippetSession`] (in `search::snippets::session`) filled with the groups' matched words (from
+//! the sinks) for FtsLib snippet location over the texts the host fetches.
+//!
+//! Holds: [`CancelToken`], [`PlacedHit`], [`SearchResult`] / [`SearchInfo`] / [`HitCounts`], the hit
+//! scope ([`PositionSet`], books / ranges), [`SearchPaths`], the collectors, and the search itself.
+//! The request types are in `search::options`.
 //!
 //! Section: `streamed_hits` (a search whose hits a producer thread streams in batches).
 
 use crate::{
     ExactTermsQuery, HebrewFuzzyQuery, HebrewRegexQuery, HebrewWalkQuery, HebrewWildcardQuery, PreparedQueryGroups,
-    Proximity, SnippetWindowLocator, WalkOptions, DEFAULT_CONTEXT_WORDS,
+    Proximity, SnippetWindowLocator, WalkOptions,
 };
 use serde::{Deserialize, Serialize};
 use tantivy::collector::{Collector, SegmentCollector};
@@ -24,7 +28,8 @@ use crate::index::fm_index::expansion;
 use crate::search::_same_section::{self as same_section, DocSetQuery, SectionColumns, SectionKey};
 use crate::index::fm_index::FmIndex;
 use crate::index::lines::LineIndex;
-use crate::search::options::SearchOptions;
+use crate::search::options::{GroupSpec, SearchOptions, SearchRequest, WalkOptionsSpec};
+use crate::search::snippets::session::{HitText, Matcher, NegativeFilter, Snippet, SnippetSession, TermTable, WordWindow};
 use crate::search::order::{self, ResultsOrder};
 use crate::{Error, Result};
 
@@ -94,153 +99,6 @@ impl CancelToken {
     }
 }
 
-/// One AND slot of a query.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum GroupSpec {
-    /// A word with Hebrew walk options (prefixes, suffixes, ktiv, …).
-    Word {
-        word: String,
-        #[serde(default)]
-        options: WalkOptionsSpec,
-    },
-    /// A wildcard pattern (`*`, `?`). A rejected pattern (no required
-    /// letter) skips the slot but still counts toward word distance.
-    /// Marks left in the pattern (vocalized matching, needs `keep_marks`)
-    /// are required on their typed letters; every other mark is free.
-    Wildcard {
-        pattern: String,
-        /// The quote is transparent (FtsLib's quote-free terms).
-        #[serde(default)]
-        ignore_quotes: bool,
-    },
-    /// FtsLib's `%word` / `word%` / `%word%`: its GrammarExpander tables
-    /// (34 stacked prefixes, 32 suffixes, sofit stem).
-    Grammar {
-        word: String,
-        prefixes: bool,
-        suffixes: bool,
-        #[serde(default)]
-        ignore_quotes: bool,
-    },
-    /// Levenshtein neighbours of a word (FtsLib `word~N`), closest first,
-    /// capped at 2000 terms. Distance is clamped to 2 (tantivy's DFA limit;
-    /// FtsLib allowed 3). A word with marks left (vocalized matching, needs
-    /// `keep_marks`) matches its typo variants only, mark-free (Otzaria):
-    /// [`SearchOptions`](crate::SearchOptions) ORs it with the exact form's
-    /// word walk, typed marks required.
-    Fuzzy {
-        word: String,
-        distance: u8,
-        /// The quote is transparent (התעלם מגרשיים): distances on the
-        /// quote-free forms, as FtsLib's quote-free terms.
-        #[serde(default)]
-        ignore_quotes: bool,
-        /// Off (default, quotes not ignored): Otzaria's `QuoteTransparent`
-        /// rule, the word as typed against each term as written or without
-        /// its quotes, the closer distance wins. On: terms as written only.
-        #[serde(default)]
-        exact_quotes: bool,
-    },
-    /// A literal word too long to be indexed (its term has
-    /// `MAX_TERM_BYTES` bytes or more): it matches no term. It keeps its
-    /// one position: a skipped slot that still counts toward word distance
-    /// (as a rejected wildcard); a proximity rule counts it as one word
-    /// between its neighbours (`SearchOptions` lowers it).
-    Unindexed { word: String },
-    /// One word of a user regex `/.../` (Otzaria's term kinds): a whole-term
-    /// regex walked over the dictionary, quote transparent, capped shortest
-    /// first. `pattern` is a word of [`crate::UserRegex`].
-    Regex { pattern: String },
-    /// FtsLib's substring fragment (`FindSubstringCandidates`, issue G-K1):
-    /// EVERY dictionary term containing `fragment` at any place, with no
-    /// affix budget, read off the FM sidecar (quotes and marks ignored, as
-    /// the sidecar's text). An empty fragment (a word with no indexable
-    /// term) or an index without a usable sidecar cannot be answered: the
-    /// search is declined ([`SearchResult::declined`]). Over the cap: the
-    /// truncated flag, or a decline with `decline_over_cap`.
-    Substring { fragment: String },
-    /// One slot satisfied by any of its alternatives (FtsLib `a | b`).
-    /// Alternatives that cannot search (empty word, rejected wildcard) are
-    /// dropped; if none remain, the slot is skipped.
-    Any { alternatives: Vec<GroupSpec> },
-    /// A member of an [`Any`](GroupSpec::Any) slot that is searched like
-    /// any other but whose terms are not marked in the snippet, unless a
-    /// marked member of the search matched the same term (Otzaria's
-    /// dictionary forms of a blacklisted lemma: they add hits, the
-    /// highlight leaves them out). Costs nothing when unused.
-    Unmarked { group: Box<GroupSpec> },
-    /// A dictionary form of the slot's word (Otzaria's MagicDictionary,
-    /// fed by the host): searched as `group`; in relevance order it scores
-    /// Otzaria's lexical tier (`FUZZY_BOOST_LEXICAL`) beside its fuzzy word.
-    Lexical { group: Box<GroupSpec> },
-    /// `group` with its own expansion cap (one cap across all segments,
-    /// shortest first), instead of the request's `max_expanded_terms`.
-    Capped { group: Box<GroupSpec>, cap: usize },
-}
-
-/// Serializable mirror of [`crate::TypoMode`]: which typo behaviour
-/// `spelling_errors` uses. JSON `"otzaria"` (default) / `"full_edit1"`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TypoModeSpec {
-    /// Exactly Otzaria: the Levenshtein-1 scan for a lone 4+-letter word
-    /// with typo as its only option, Otzaria's sampled list otherwise.
-    #[default]
-    Otzaria,
-    /// Edit distance 1 in every combination (≥4 letters).
-    #[serde(rename = "full_edit1")]
-    FullEdit1,
-}
-
-/// Serializable mirror of [`crate::KtivRules`]: which rules
-/// `ktiv_male_haser` uses. JSON `"otzaria"` (default) / `"ftslib"`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum KtivRulesSpec {
-    /// Otzaria's vav / yod rules.
-    #[default]
-    Otzaria,
-    /// FtsLib's `KetivExpander` rules.
-    #[serde(rename = "ftslib")]
-    FtsLib,
-}
-
-/// Serializable mirror of [`WalkOptions`].
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct WalkOptionsSpec {
-    pub grammar_prefixes: bool,
-    pub grammar_suffixes: bool,
-    pub aramaic_prefixes: bool,
-    pub aramaic_suffixes: bool,
-    pub ktiv_male_haser: bool,
-    /// Which rules `ktiv_male_haser` uses.
-    pub ktiv_rules: KtivRulesSpec,
-    pub part_of_word: bool,
-    pub advanced_prefixes: bool,
-    pub advanced_suffixes: bool,
-    pub ignore_quotes: bool,
-    /// Index terms must match as written (off: also by their quote-free form).
-    pub exact_quotes: bool,
-    pub spelling_errors: bool,
-    /// Which typo behaviour `spelling_errors` uses.
-    pub typo_mode: TypoModeSpec,
-    /// Set by the engine: the word is one of several in the query.
-    #[serde(skip)]
-    pub phrase_word: bool,
-    /// Otzaria's `match_nikud`: typed nikud required on its letter, untyped
-    /// marks free (needs an index that keeps marks).
-    pub match_nikud: bool,
-    /// Otzaria's `match_taamim`: the same for te'amim.
-    pub match_teamim: bool,
-    /// Caller-set limits (Otzaria). Absent = the walk's defaults.
-    pub prefix_max_letters: Option<u32>,
-    pub suffix_max_letters: Option<u32>,
-    pub part_of_word_max_letters: Option<u32>,
-    pub grammar_prefix_max_letters: Option<u32>,
-}
-
 /// True when `group` has a [`GroupSpec::Unmarked`] member.
 fn has_unmarked(group: &GroupSpec) -> bool {
     match group {
@@ -263,384 +121,6 @@ fn mark_phrase_word(group: &mut GroupSpec) {
     }
 }
 
-impl From<WalkOptionsSpec> for WalkOptions {
-    fn from(s: WalkOptionsSpec) -> WalkOptions {
-        WalkOptions {
-            grammar_prefixes: s.grammar_prefixes,
-            grammar_suffixes: s.grammar_suffixes,
-            aramaic_prefixes: s.aramaic_prefixes,
-            aramaic_suffixes: s.aramaic_suffixes,
-            ktiv_male_haser: s.ktiv_male_haser,
-            ktiv_rules: match s.ktiv_rules {
-                KtivRulesSpec::Otzaria => crate::KtivRules::Otzaria,
-                KtivRulesSpec::FtsLib => crate::KtivRules::FtsLib,
-            },
-            part_of_word: s.part_of_word,
-            advanced_prefixes: s.advanced_prefixes,
-            advanced_suffixes: s.advanced_suffixes,
-            ignore_quotes: s.ignore_quotes,
-            exact_quotes: s.exact_quotes,
-            spelling_errors: s.spelling_errors,
-            typo_mode: match s.typo_mode {
-                TypoModeSpec::Otzaria => crate::TypoMode::Otzaria,
-                TypoModeSpec::FullEdit1 => crate::TypoMode::FullEdit1,
-            },
-            phrase_word: s.phrase_word,
-            match_nikud: s.match_nikud,
-            match_teamim: s.match_teamim,
-            marked_terms: false,
-            prefix_max_letters: s.prefix_max_letters,
-            suffix_max_letters: s.suffix_max_letters,
-            part_of_word_max_letters: s.part_of_word_max_letters,
-            grammar_prefix_max_letters: s.grammar_prefix_max_letters,
-        }
-    }
-}
-
-/// Otzaria's word proximity (its `Proximity`, `gap_phrase.rs`), an engine
-/// rule of its own, next to FtsLib's `max_word_distance` / `require_ordered`.
-/// Evaluated with positions on an index that has them (one span query; the
-/// rule is checked on each candidate's positions) and validated on the line
-/// text by the snippet locator on an index without them (the query is then
-/// the AND of the groups). Both give the same lines: the locator checks the
-/// rule on the positions-index hits too, and the index positions are the
-/// locator's tokens (same scanner).
-///
-/// JSON: `{"mode":"ordered","gaps":[2,0]}` / `{"mode":"any_order","distance":2}`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "mode", rename_all = "snake_case")]
-pub enum ProximitySpec {
-    /// Groups in query order, at most `gaps[i]` words between group i and
-    /// group i+1 (0 = adjacent). One entry per consecutive pair. Otzaria:
-    /// `distance` for every pair, or its `customSpacing` per pair.
-    Ordered { gaps: Vec<u32> },
-    /// Groups in any order, each at its own word, all inside one window of
-    /// `(k - 1) * (distance + 1)` positions for k groups (last minus first
-    /// position): the span an ordered match with `distance` words between
-    /// each pair can take (Otzaria's `Proximity::any_order`). Otzaria
-    /// ignores any order when customSpacing is set; the host sends
-    /// `Ordered` then.
-    AnyOrder { distance: u32 },
-    /// Groups in any order, each at its own word, all inside one window of
-    /// `max_span` positions (last minus first): what `AnyOrder` resolves
-    /// to. [`SearchOptions`](crate::SearchOptions) lowers its typed-word
-    /// `AnyOrder` to this when the query has words the engine drops.
-    Window { max_span: u32 },
-}
-
-impl ProximitySpec {
-    /// An `Ordered` gap with no word limit (the pair keeps its order only):
-    /// what a word without `gap_to_next` gives its pair when another word
-    /// sets one. The span query and the locators saturate on it.
-    pub const NO_LIMIT: u32 = u32::MAX;
-
-    /// The locator's rule for `group_count` groups. Errors when `gaps` does
-    /// not have one entry per consecutive pair.
-    fn resolve(&self, group_count: usize) -> Result<Proximity> {
-        Ok(match self {
-            ProximitySpec::Ordered { gaps } => {
-                if gaps.len() + 1 != group_count {
-                    return Err(Error::Tantivy(tantivy::TantivyError::InvalidArgument(format!(
-                        "proximity gaps must have one entry per consecutive pair: {} groups, {} gaps",
-                        group_count,
-                        gaps.len()
-                    ))));
-                }
-                Proximity::Ordered { gaps: gaps.clone() }
-            }
-            ProximitySpec::AnyOrder { distance } => {
-                let pairs = u32::try_from(group_count.saturating_sub(1)).unwrap_or(u32::MAX);
-                Proximity::AnyOrder {
-                    max_span: pairs.saturating_mul(distance.saturating_add(1)),
-                }
-            }
-            ProximitySpec::Window { max_span } => Proximity::AnyOrder { max_span: *max_span },
-        })
-    }
-}
-
-/// A search.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SearchRequest {
-    /// AND across groups, OR within a group's expansion.
-    pub groups: Vec<GroupSpec>,
-    /// Drop hits whose tightest window has more words between the matched
-    /// slots than this (מרחק בין מילים). None = no limit.
-    pub max_word_distance: Option<usize>,
-    /// Only windows where the groups appear in query order.
-    pub require_ordered: bool,
-    /// Words of context per side of the match.
-    pub context_words: usize,
-    /// Per-pair spacing (Otzaria's customSpacing): `gaps[i]` = max words
-    /// between group i and group i+1 (0 = adjacent). Runs as a span query;
-    /// needs an index with positions. Order follows `require_ordered`.
-    pub gaps: Option<Vec<u32>>,
-    /// Partial matching (Otzaria's wordMatchMode): a line needs only this
-    /// many of the searchable groups (anyWord = 1, mostWords = n/2 + 1,
-    /// atLeast = N; clamped to 1..n). None = all groups (FtsLib). When it
-    /// is below the group count, `max_word_distance`, `require_ordered` and
-    /// `gaps` are not applied (Otzaria: with words allowed to be missing,
-    /// order and distance have no meaning); the snippet is the tightest
-    /// window holding that many groups.
-    pub min_groups: Option<usize>,
-    /// Otzaria's negative query: lines carrying these words are dropped.
-    pub exclude: Option<ExcludeSpec>,
-    /// Whole-phrase alternatives ORed with `groups` (Otzaria's acronym
-    /// expansion, `acronym_alternatives`: רמב"ם ↔ רבי משה בן מיימון). Each
-    /// is a phrase: its words adjacent and in order, all required, whatever
-    /// `min_groups` / distance / order the main query uses. A line matching
-    /// the main query or any phrase is a hit; `locate` tries the main query
-    /// first, then each phrase. With positions a phrase runs as a span
-    /// query (strict). Without positions it runs as an AND checked on the
-    /// text with FtsLib's distance rule (ordered, distance 0), which is
-    /// looser: the tightest window covering the words must be gap-free, so
-    /// a repeated word can fill a gap (רבי משה בן רבי נחמן passes).
-    pub phrase_alternatives: Vec<Vec<GroupSpec>>,
-    /// Quoted phrases a hit must carry besides the query (Otzaria's smart
-    /// search: the query AND every literal phrase): each phrase's slots
-    /// adjacent and in order, in the hit's own line. With positions a
-    /// phrase runs as a span query; without, as an AND whose adjacency is
-    /// checked on the text (a filter that must pass). A phrase whose word
-    /// matches no term matches nothing. Cross-line matching is off when
-    /// there is one (Otzaria's smart search is per line).
-    pub required_phrases: Vec<Vec<GroupSpec>>,
-    /// Per required phrase (aligned with `required_phrases`), the most
-    /// words between each pair of its slots, one entry per pair (Otzaria's
-    /// lexical fuzzy phrase: 1). A missing or empty entry: adjacent. With
-    /// positions the span query takes them; without, the locator's ordered
-    /// proximity checks them on the text.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub required_phrase_gaps: Vec<Vec<u32>>,
-    /// Otzaria's word proximity (see [`ProximitySpec`]). When set it is the
-    /// main query's distance rule and `max_word_distance`,
-    /// `require_ordered` and `gaps` are ignored for the main query (they
-    /// are FtsLib's rule, unchanged when this is None). Partial matching
-    /// (`min_groups` below the group count) wins over it, as in Otzaria.
-    /// Every group must be searchable (a skipped slot would shift the
-    /// pairs): otherwise the main query matches nothing. (`SearchOptions`
-    /// takes the rule per typed word and lowers it here with the dropped
-    /// words already cut out.) Phrase
-    /// alternatives and the negative query keep their own rules.
-    pub proximity: Option<ProximitySpec>,
-    /// Filtered search by book: only lines whose `book_id` is in this set
-    /// come back (an empty set = no hits). None = every book. Checked per
-    /// doc against the `book_id` fast column during collection, so it
-    /// applies to the main query, the phrase alternatives and the negative
-    /// query alike.
-    pub books: Option<Vec<u64>>,
-    /// Filtered search by catalog position (issue G-K1, FtsLib's
-    /// `FindSubstringCandidates` ranges): only lines whose `position` lies
-    /// in one of these inclusive `[first, last]` ranges come back (an empty
-    /// list = no hits). None = every position. Checked with the book filter
-    /// (both must admit a line), per doc against the `position` fast column,
-    /// so it applies to every way of matching alike. Ranges may overlap and
-    /// come in any order.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub position_ranges: Option<Vec<(u64, u64)>>,
-    /// Catalog positions the caller already holds (FtsLib's `skipPositions`,
-    /// `FtsPositionSet`): a line at a set position is no hit, checked with
-    /// the book filter and the ranges. A search whose settings were loosened
-    /// then returns only the lines that did not pass before. On the wire a
-    /// base64 bitmap: bit `p & 7` of byte `p >> 3` = position `p` (0-based,
-    /// the engine's positions). None = none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub skip_positions: Option<PositionSet>,
-    /// Decline instead of truncating (issue G-K1, FtsLib's
-    /// `FindSubstringCandidates` null): when any word's expansion exceeds
-    /// its cap, the search returns no hit and [`SearchResult::declined`]
-    /// instead of the capped (truncated) hits, so the host answers by
-    /// reading the lines itself. A substring word that cannot be answered
-    /// from the index (no indexable fragment, no FM sidecar) declines too,
-    /// whatever this flag. Off (default): capped hits + the truncated flag.
-    #[serde(default)]
-    pub decline_over_cap: bool,
-    /// The order of the hits: catalog (default, costs nothing), Otzaria's
-    /// relevance, or Otzaria's generation order (see `relevance`).
-    pub order: ResultsOrder,
-    /// For the generation order: `(book_id, generation_order)` per book,
-    /// from the host (Otzaria's `generationOrder`); books absent come last.
-    pub book_generations: Vec<(u64, u32)>,
-    /// For the relevance order: the base books (the host's `isBaseBook`),
-    /// first within each tier (issue #6). Ignored by the other orders.
-    pub base_books: Vec<u64>,
-    /// For the relevance order: the host's scoring parameters (tier boosts,
-    /// fuzzy floors); unset fields keep Otzaria's values.
-    pub relevance_params: crate::search::order::RelevanceParams,
-    /// Otzaria's vocalized mode (`match_nikud` / `match_taamim` on, for the
-    /// query or for any of its words): only lines that carry an attached
-    /// mark can match, as Otzaria then searches its vocalized field
-    /// (`textVocalized`), which holds only those lines. Applies to the main
-    /// query and the phrase alternatives. Needs an index built with
-    /// `keep_marks` (it flags those lines).
-    pub vocalized: bool,
-    /// Cross-line matching (see `cross_line`): a match may also start at
-    /// the end of a line and end at the start of the next line of the same
-    /// book, at most one line break, for every way of matching (the main
-    /// query's rule and each phrase alternative). A line found in-line is
-    /// never a cross-line hit (in-line wins). A cross-line hit is reported
-    /// on its first line with `next_line_id` set; the host locates it with
-    /// both lines' texts. Needs an index with per-line data. Off: unchanged.
-    pub cross_line: bool,
-    /// The same-section scope (Otzaria's SameSection, see `section_scope`):
-    /// every slot (or `min_groups` of them) anywhere in one section of the
-    /// host's, the words spread over its lines; the hits are the lines
-    /// holding a query word in such a section. Distance, order, gaps and
-    /// proximity do not apply (as Otzaria); phrase alternatives still add
-    /// their own lines; `cross_line` has no meaning here and is ignored.
-    /// Needs an index with section ids.
-    pub same_section: bool,
-    /// Word-level descriptors (issue #21 follow-up): on an index with
-    /// positions every hit's best window, decided from the positions during
-    /// the search, is kept as a [`WordWindow`] ([`SearchResult::word_windows`]),
-    /// and [`SearchResult::finish_windows`] turns it plus the line text into
-    /// the final snippet without searching for the window again. Every hit
-    /// then reads its positions during the search (the decision does anyway
-    /// whenever a text-level rule applies). Off (default): costs nothing.
-    pub word_windows: bool,
-    /// Otzaria's user regex of the `Line` kind (the whole wrapped query,
-    /// `/.../`). Not a library search: a request carrying it is rejected
-    /// with [`Error::Unsupported`]; the line kind runs in one book's text
-    /// (a host's regex-in-book helper).
-    pub line_regex: Option<String>,
-    /// Resume (FtsLib's `afterPosition`): only lines at catalog positions
-    /// strictly after this one; None = from the start. Positions are the
-    /// catalog order, so a catalog-order search resumed after its last
-    /// delivered line continues exactly where it stopped. Applied while
-    /// collecting (a sorted segment seeks straight to the first doc past
-    /// it), to the cross-line hits and to a line regex's lines alike, so
-    /// totals and counts are those of the rest. Costs nothing when None.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after_position: Option<u64>,
-    /// The order identity a resume continues (issue #12): the
-    /// [`SearchInfo::order_stamp`] of the search whose pages are resumed.
-    /// With `after_position` set, a stamp that differs from the index's
-    /// current one (the index was rebuilt or updated between the pages, so
-    /// positions may have moved) fails with [`Error::StaleResume`] instead
-    /// of silently skipping or repeating hits; the host restarts the search.
-    /// None: no check (FtsLib's behaviour). Ignored without `after_position`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resume_stamp: Option<String>,
-    /// The expansion cap: how many index terms one query word (walk,
-    /// wildcard, fuzzy, `%`, regex word) may expand to, one cap across all
-    /// segments, shortest first (the exact word typed always kept). Default
-    /// 2000 (FtsLib's); 0 = uncapped. Hitting it sets the truncated flag.
-    pub max_expanded_terms: usize,
-    /// Otzaria's fuzzy mode with its magic dictionary loaded
-    /// (`build_lexical_fuzzy_query`): relevance scores the fuzzy slots as
-    /// its lexical query does (see `crate::search::order`). Recall is the
-    /// slots' own. Off: its plain fuzzy builder's score.
-    #[serde(default)]
-    pub lexical_fuzzy: bool,
-    /// Relevance order on an index without positions: fuzzy mode's adjacency
-    /// boost (the typed words within one word of each other, Otzaria's
-    /// `exact_phrase_boost`) is left out of the scores instead of falling back
-    /// to catalog order; the words it reads are returned
-    /// ([`SearchResult::text_phrase`]) for the caller to decide from the line
-    /// texts (the hybrid session's fuzzy side). Not part of the JSON request.
-    #[serde(skip)]
-    pub fuzzy_phrase_from_texts: bool,
-    /// Which indexes of the set the search reads (issue #44, see
-    /// [`LineIndex::attach_peers`]).
-    pub sources: crate::index::lines::Sources,
-    /// Opt-in per-hit score (default off, free when off): every hit carries
-    /// its BM25 score (`SearchResult::scores`), computed over the statistics
-    /// of the whole union searched (the library and every attached user
-    /// index: identical to one combined index), the order staying the
-    /// requested one (the hits are all collected first, so the first hit
-    /// arrives after the collection). See `order::bm25_scores`.
-    /// Not combined with `order: Relevance` (whose scores are Otzaria's).
-    pub with_scores: bool,
-}
-
-impl Default for SearchRequest {
-    fn default() -> Self {
-        SearchRequest {
-            groups: Vec::new(),
-            max_word_distance: None,
-            require_ordered: false,
-            context_words: DEFAULT_CONTEXT_WORDS,
-            gaps: None,
-            min_groups: None,
-            proximity: None,
-            exclude: None,
-            phrase_alternatives: Vec::new(),
-            required_phrases: Vec::new(),
-            required_phrase_gaps: Vec::new(),
-            books: None,
-            position_ranges: None,
-            skip_positions: None,
-            decline_over_cap: false,
-            order: ResultsOrder::Catalog,
-            book_generations: Vec::new(),
-            base_books: Vec::new(),
-            relevance_params: Default::default(),
-            vocalized: false,
-            cross_line: false,
-            same_section: false,
-            word_windows: false,
-            line_regex: None,
-            after_position: None,
-            resume_stamp: None,
-            max_expanded_terms: crate::DEFAULT_MAX_EXPANDED_TERMS,
-            lexical_fuzzy: false,
-            fuzzy_phrase_from_texts: false,
-            sources: Default::default(),
-            with_scores: false,
-        }
-    }
-}
-
-/// Otzaria's negative query (`apply_advanced_negative_query`): the words to
-/// exclude, run as a query of their own with its own distance, order and
-/// spacing, always with every word required (a partial negative would veto
-/// any line carrying one of its words). A line matching it is dropped.
-///
-/// How it is applied: one word, or several with no distance/order limit,
-/// or per-pair `gaps` (span query, needs positions) are excluded in the
-/// query itself. Several words bound by `max_word_distance` /
-/// `require_ordered` are checked on the line text when a snippet is
-/// located (the same way the positive filters work), so such lines are
-/// still in `hits` and come back as `None` from `locate`.
-///
-/// Section-scoped exclusion (Otzaria's SameSection negative scope):
-/// `same_section` drops every line of a section that holds every negative
-/// word (each anywhere in it), through the index's section ids.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ExcludeSpec {
-    /// AND across groups, OR within a group's expansion (as `groups`).
-    pub groups: Vec<GroupSpec>,
-    /// Words allowed between the excluded words. None = anywhere in the line.
-    pub max_word_distance: Option<usize>,
-    /// The excluded words must appear in this order.
-    pub require_ordered: bool,
-    /// Per-pair spacing for the excluded words (needs positions).
-    pub gaps: Option<Vec<u32>>,
-    /// Otzaria's proximity for the excluded words (its negative distance /
-    /// customSpacing / any order). When set, `max_word_distance`,
-    /// `require_ordered` and `gaps` are ignored. With positions it is
-    /// excluded in the query (span query); without, on the line text.
-    pub proximity: Option<ProximitySpec>,
-    /// Whole phrases ORed with the negative query (Otzaria's acronym
-    /// expansion of the negative words), each as
-    /// [`SearchRequest::phrase_alternatives`]: adjacent, in order, all
-    /// words. A line carrying one is dropped: in the query (one word, or a
-    /// span query with positions) or, without positions, on the text.
-    pub phrase_alternatives: Vec<Vec<GroupSpec>>,
-    /// Vocalized negative (Otzaria builds the negative on its vocalized
-    /// field when nikud / te'amim matching is on for it): only a line that
-    /// carries an attached mark is excluded (its phrase alternatives too).
-    /// Needs `keep_marks`.
-    pub vocalized: bool,
-    /// Otzaria's SameSection negative scope: a section holding every
-    /// negative word (each anywhere in it; a phrase alternative: its words
-    /// anywhere in it) is dropped whole: none of its lines is a hit.
-    /// Distance, order, gaps and proximity do not apply then. A line with
-    /// no section id is a section of its own. Needs an index with section ids.
-    pub same_section: bool,
-}
-
 /// One matching line (hits come in the requested order, catalog by default): only the ids the index keeps. The
 /// host fetches its text (and any placement: line index, section) from
 /// SQLite by `line_id` and locates the snippet through the session.
@@ -655,877 +135,6 @@ pub struct PlacedHit {
     /// ([`SnippetSession::locate_pair`]). None otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_line_id: Option<u64>,
-}
-
-/// Snippet flag: "…" before the window.
-pub const SNIPPET_FLAG_LEADING_ELLIPSIS: u32 = 1;
-/// Snippet flag: "…" after the window.
-pub const SNIPPET_FLAG_TRAILING_ELLIPSIS: u32 = 2;
-
-/// A located snippet that passed the match and word-distance filters
-/// (FtsLib's descriptor, as copied onto `FtsHit`). Offsets are UTF-16 units
-/// into the text the host passed in.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Snippet {
-    /// Raw span of the tightest window (smaller = closer).
-    pub score: usize,
-    /// Words between the matched slots in the tightest window.
-    pub word_distance: usize,
-    /// Words the window spans after context expansion; fewer than the
-    /// context means "short". What to do then is the host's business (the
-    /// KitveiHakodesh host joins the line with its neighbours and locates
-    /// again); the engine only locates the text it is given.
-    pub window_word_count: usize,
-    pub start: usize,
-    pub end: usize,
-    /// (start, length, termId) triples; termId indexes the session's term table.
-    pub marks: Vec<u32>,
-    pub flags: u32,
-    /// A cross-line snippet: the offsets are into the two lines joined as
-    /// `line + "\n" + next_line`, and this is the UTF-16 offset of that
-    /// `\n` (the line break; a renderer shows it as `<br>`). None: an
-    /// in-line snippet, offsets into the line itself.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub break_at: Option<usize>,
-}
-
-impl Snippet {
-    /// True when the window holds fewer words than `context_words`.
-    pub fn is_short(&self, context_words: usize) -> bool {
-        self.window_word_count < context_words
-    }
-}
-
-/// One search's matched-term strings, numbered in first-seen order.
-#[derive(Debug, Default)]
-struct TermTable {
-    ids: std::collections::HashMap<String, u32>,
-    terms: Vec<String>,
-    sent: usize,
-}
-
-impl TermTable {
-    fn id_of(&mut self, term: &str) -> u32 {
-        if let Some(&id) = self.ids.get(term) {
-            return id;
-        }
-        let id = self.terms.len() as u32;
-        self.terms.push(term.to_string());
-        self.ids.insert(term.to_string(), id);
-        id
-    }
-}
-
-/// The per-search state for snippet location: the prepared term→group map
-/// (built once from the groups' sinks), the filters, and the term table.
-pub struct SnippetSession {
-    /// The main query's matcher (None when it cannot match), then one per
-    /// phrase alternative. `locate` takes the first that passes.
-    matchers: Vec<Matcher>,
-    /// Main-query settings, used to build its matcher.
-    original_group_count: usize,
-    require_ordered: bool,
-    max_word_distance: usize,
-    /// Groups a window must cover (0 = all). See `SearchRequest::min_groups`.
-    min_groups: usize,
-    context_words: usize,
-    keep_marks: bool,
-    /// Text-level negative filters (see [`ExcludeSpec`]): the negative
-    /// query and its phrase alternatives; a line any of them finds is dropped.
-    negative: Vec<NegativeFilter>,
-    terms: TermTable,
-    locator: SnippetWindowLocator,
-    /// One locator per `locate_many` worker, kept across batches.
-    pool: Vec<SnippetWindowLocator>,
-    /// True when some hits may fail the text-level checks (FtsLib's
-    /// distance / order, proximity without positions, a looser phrase
-    /// alternative, the text-level negative): an exact count then needs
-    /// the lines' texts. False: every hit passes, the hit list is exact.
-    count_needs_text: bool,
-    /// The search's cancel token (None: not cancellable).
-    cancel: Option<CancelToken>,
-    /// Cross-line matching is on: a next line's text given with a hit may
-    /// complete its match (see [`locate_pair`](Self::locate_pair)).
-    cross_line: bool,
-    /// An index with positions: the matched terms' postings, for
-    /// [`try_locate_lines`](Self::try_locate_lines). None: text path only.
-    positions: Option<crate::search::snippets::from_positions::PositionSource>,
-    /// See [`force_positions`](Self::force_positions).
-    force_positions: bool,
-    /// Terms matched only by [`GroupSpec::Unmarked`] members: their marks
-    /// are dropped. Empty (the usual case): nothing is checked.
-    unmarked: std::collections::HashSet<String>,
-    /// Each query group's matched index terms, by group (see
-    /// [`group_terms`](Self::group_terms)).
-    group_terms: Vec<Vec<String>>,
-    /// See [`set_match_mode`](Self::set_match_mode).
-    match_mode: crate::MatchMode,
-    /// The locators pick the word-tightest window (an index with
-    /// positions, issue #21; see `SnippetWindowLocator::set_word_span`).
-    word_span: bool,
-    /// See `SearchRequest::word_windows`.
-    word_windows: bool,
-}
-
-/// Term id -> ordinal maps of a positioned locate (see `crate::search::snippets::from_positions`):
-/// one per matcher and per negative filter. Empty: the text path.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct TermMaps<'a> {
-    pub matchers: &'a [Vec<u32>],
-    pub negatives: &'a [Vec<u32>],
-}
-
-impl TermMaps<'_> {
-    fn matcher(&self, i: usize) -> &[u32] {
-        self.matchers.get(i).map_or(&[], |m| m.as_slice())
-    }
-    fn negative(&self, i: usize) -> &[u32] {
-        self.negatives.get(i).map_or(&[], |m| m.as_slice())
-    }
-}
-
-/// One way a line can match: prepared terms plus the filters to apply.
-#[derive(Clone)]
-pub(crate) struct Matcher {
-    pub(crate) prepared: PreparedQueryGroups,
-    original_group_count: usize,
-    require_ordered: bool,
-    max_word_distance: usize,
-    min_groups: usize,
-    /// Otzaria's proximity: replaces the three FtsLib filters above.
-    proximity: Option<Proximity>,
-    /// Across a line break, the rule a span query applied in-line (per-pair
-    /// gaps, a phrase alternative) is checked on the joined text: the
-    /// locator's own proximity, so both index flavours give the same
-    /// cross-line hits. None: the in-line rule.
-    cross_proximity: Option<Proximity>,
-}
-
-impl Matcher {
-    /// A passing snippet with marks holding THIS matcher's term ordinals,
-    /// over the text the locator last tokenized (`crossing`: two lines
-    /// joined by `tokenize_pair`; the window must cross the break).
-    /// `map`: the positioned locate's term map (see [`TermMaps`]).
-    pub(crate) fn locate(&self, locator: &mut SnippetWindowLocator, crossing: bool, map: &[u32]) -> Option<Snippet> {
-        if let Some(proximity) = self.cross_proximity.as_ref().filter(|_| crossing) {
-            let d = locator.locate_proximity_tokenized_mapped(&self.prepared, map, proximity);
-            return SnippetSession::raw(d, usize::MAX);
-        }
-        if let Some(proximity) = &self.proximity {
-            let d = locator.locate_proximity_tokenized_mapped(&self.prepared, map, proximity);
-            return SnippetSession::raw(d, usize::MAX);
-        }
-        locator.set_min_groups(self.min_groups);
-        let d = locator.locate_tokenized_within(
-            &self.prepared,
-            map,
-            self.require_ordered,
-            self.original_group_count,
-            self.max_word_distance,
-        );
-        SnippetSession::raw(d, self.max_word_distance)
-    }
-}
-
-/// One hit's texts: the line, and the next line's when the match may
-/// continue onto it (cross-line matching).
-type HitText<'a> = (&'a str, Option<&'a str>);
-
-/// First matcher that passes, with its index. The line alone first (an
-/// in-line match wins); then, given the next line's text and cross-line
-/// matching on, the two lines joined (the snippet's `break_at` set). The
-/// negative filter reads the line alone (the hit's line, as the index-level
-/// negative query).
-fn locate_with(
-    matchers: &[Matcher],
-    negative: &[NegativeFilter],
-    locator: &mut SnippetWindowLocator,
-    (text, next): HitText<'_>,
-) -> Option<(usize, Snippet)> {
-    if text.is_empty() {
-        return None; // the locator never matches an empty text
-    }
-    // Scan the text once; the negative filter and every matcher reuse the
-    // tokens (they depend on the text only, not on the query).
-    locator.tokenize(text);
-    locate_tokenized_with(matchers, negative, locator, (text, next), TermMaps::default())
-}
-
-/// [`locate_with`] over the text the locator already tokenized (plainly,
-/// or from the positions with `maps`).
-fn locate_tokenized_with(
-    matchers: &[Matcher],
-    negative: &[NegativeFilter],
-    locator: &mut SnippetWindowLocator,
-    (text, next): HitText<'_>,
-    maps: TermMaps<'_>,
-) -> Option<(usize, Snippet)> {
-    if negated(negative, locator, || crate::tokenizer::character_classifier::contains_attached_marks(text), maps) {
-        return None;
-    }
-    if let Some(found) =
-        matchers.iter().enumerate().find_map(|(i, m)| m.locate(locator, false, maps.matcher(i)).map(|s| (i, s)))
-    {
-        return Some(found);
-    }
-    let next = next.filter(|n| !n.is_empty())?;
-    let at = locator.tokenize_pair(text, next);
-    matchers.iter().enumerate().find_map(|(i, m)| {
-        m.locate(locator, true, &[]).map(|mut s| {
-            s.break_at = Some(at);
-            (i, s)
-        })
-    })
-}
-
-/// True when the text-level negatives drop the tokenized line (an excluded
-/// phrase present, a required one absent). `marked`: whether the line
-/// carries an attached mark (asked only for a vocalized negative).
-fn negated(
-    negative: &[NegativeFilter],
-    locator: &mut SnippetWindowLocator,
-    marked: impl Fn() -> bool,
-    maps: TermMaps<'_>,
-) -> bool {
-    negative.iter().enumerate().any(|(i, n)| {
-        // a vocalized negative sees only lines that carry a mark (Otzaria's
-        // vocalized field)
-        if n.required {
-            return !n.excludes(locator, 0, maps.negative(i));
-        }
-        (!n.vocalized || marked()) && n.excludes(locator, 0, maps.negative(i))
-    })
-}
-
-/// [`locate_tokenized_with`]'s decision for a line loaded from its index
-/// positions ([`SnippetWindowLocator::tokenize_occurrences`]): the same
-/// negatives and matchers, in-line only (issue #21, `crate::search::runner::streamed_hits`).
-/// Whether a hit passes, decided on the tokens the locator holds (from the
-/// index positions), with its word-level descriptor: the first matcher that
-/// passes and its best window's word positions.
-pub(crate) fn decide_tokenized(
-    matchers: &[Matcher],
-    negative: &[NegativeFilter],
-    locator: &mut SnippetWindowLocator,
-    marked: bool,
-    maps: TermMaps<'_>,
-) -> Option<WordWindow> {
-    if negated(negative, locator, || marked, maps) {
-        return None;
-    }
-    for (i, m) in matchers.iter().enumerate() {
-        if m.locate(locator, false, maps.matcher(i)).is_some() {
-            // no window known: no descriptor (finishing then locates from the text)
-            return Some(match locator.last_window_positions() {
-                Some((left, right)) => WordWindow { matcher: i as u32, left: left as u32, right: right as u32 },
-                None => WordWindow::NONE,
-            });
-        }
-    }
-    None
-}
-
-/// A hit's word-level descriptor (see `SearchRequest::word_windows`): which
-/// way of matching passed (`matcher`, an index into the session's ways) and
-/// its best window as the word positions of the first and last matched
-/// words. Decided from the index positions with no text; turned into text
-/// offsets by [`SearchResult::finish_windows`]. [`WordWindow::NONE`]: no
-/// word-level descriptor (a cross-line pair: located from its two lines).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WordWindow {
-    pub matcher: u32,
-    pub left: u32,
-    pub right: u32,
-}
-
-impl WordWindow {
-    pub const NONE: WordWindow = WordWindow { matcher: u32::MAX, left: u32::MAX, right: u32::MAX };
-
-    /// False for [`WordWindow::NONE`].
-    pub fn is_some(&self) -> bool {
-        self.matcher != u32::MAX
-    }
-}
-
-/// One hit for [`SnippetSession::try_locate_lines`]: its lines, and the
-/// hit's index in [`SearchResult::hits`] when known (the line whose id is
-/// that hit's `line_id` then needs no lookup).
-#[derive(Debug, Clone, Copy)]
-pub struct HitLines<'a> {
-    pub hit: Option<usize>,
-    /// `(line_id, text)` in document order; empty texts are skipped.
-    pub lines: &'a [(u64, &'a str)],
-}
-
-/// A hit's lines joined as FtsLib's `JoinWithNeighbourLines` does: the
-/// non-empty texts, single spaces between.
-fn join_lines<'a>(lines: &[(u64, &'a str)]) -> std::borrow::Cow<'a, str> {
-    let mut texts = lines.iter().map(|l| l.1).filter(|t| !t.is_empty());
-    let Some(first) = texts.next() else { return std::borrow::Cow::Borrowed("") };
-    let mut rest = texts.peekable();
-    if rest.peek().is_none() {
-        return std::borrow::Cow::Borrowed(first);
-    }
-    let mut s = first.to_string();
-    for t in rest {
-        s.push(' ');
-        s.push_str(t);
-    }
-    std::borrow::Cow::Owned(s)
-}
-
-/// The excluded words checked on the line text: a line where they appear
-/// within the limits is dropped.
-#[derive(Clone)]
-pub(crate) struct NegativeFilter {
-    prepared: PreparedQueryGroups,
-    max_word_distance: usize,
-    require_ordered: bool,
-    /// Otzaria's proximity: replaces the two FtsLib limits above.
-    proximity: Option<Proximity>,
-    /// Vocalized (see [`ExcludeSpec::vocalized`]): only a line carrying a
-    /// mark can be excluded.
-    vocalized: bool,
-    /// A required quoted phrase (`SearchRequest::required_phrases`), not a
-    /// negative: the line is dropped when it does NOT carry it.
-    required: bool,
-}
-
-impl NegativeFilter {
-    /// True when `text` carries the excluded words within the limits.
-    /// Reads the text the locator last tokenized.
-    fn excludes(&self, locator: &mut SnippetWindowLocator, min_groups: usize, map: &[u32]) -> bool {
-        if let Some(proximity) = &self.proximity {
-            return locator.locate_proximity_tokenized_mapped(&self.prepared, map, proximity).is_match;
-        }
-        // the negative always needs ALL its words, whatever the positive's mode
-        locator.set_min_groups(0);
-        // any occurrence set within the distance excludes (the locator's rule)
-        let d = locator.locate_tokenized_within(&self.prepared, map, self.require_ordered, 0, self.max_word_distance);
-        let hit = d.is_match && d.word_distance <= self.max_word_distance;
-        locator.set_min_groups(min_groups);
-        hit
-    }
-}
-
-impl SnippetSession {
-    /// What the locate calls return for a passing hit (issues #14 / #23):
-    /// [`MatchMode::BestWindow`](crate::MatchMode) (the default, the
-    /// snippet window) or `AllMatches` (the whole text, `start` 0, `end` its
-    /// UTF-16 length, and the marks of EVERY full occurrence of the passing
-    /// matcher in the text, by the best window's occurrence rule). Which hits pass, the order and the
-    /// counts do not change. All matches locates from the text (an index
-    /// with positions is not read).
-    pub fn set_match_mode(&mut self, mode: crate::MatchMode) {
-        self.match_mode = mode;
-        self.locator.set_match_mode(mode);
-        self.pool.iter_mut().for_each(|l| l.set_match_mode(mode));
-    }
-
-    /// The current match mode (see [`set_match_mode`](Self::set_match_mode)).
-    pub fn match_mode(&self) -> crate::MatchMode {
-        self.match_mode
-    }
-
-    /// Locates the snippet in one matched line. None when the line does not
-    /// pass (not all groups present, wrong order, too far apart, or the
-    /// excluded words present).
-    pub fn locate(&mut self, text: &str) -> Option<Snippet> {
-        self.locate_pair(text, None)
-    }
-
-    /// [`locate`](Self::locate) for a hit whose match may continue onto the
-    /// next line (`next`: that line's text, for a hit with `next_line_id`;
-    /// ignored unless the search has cross-line matching on). The line
-    /// alone is tried first; a cross-line snippet's offsets are into
-    /// `text + "\n" + next` and its `break_at` is the `\n`'s offset.
-    pub fn locate_pair(&mut self, text: &str, next: Option<&str>) -> Option<Snippet> {
-        let next = next.filter(|_| self.cross_line);
-        let (i, s) = locate_with(&self.matchers, &self.negative, &mut self.locator, (text, next))?;
-        Some(self.number_marks(i, s))
-    }
-
-    /// Locates a batch of matched lines across all cores (one locator per
-    /// thread; the prepared map is shared read-only), then numbers the marks'
-    /// terms in document order. Same results as calling [`locate`](Self::locate)
-    /// on each text in turn, term ids included. Once the search's cancel
-    /// token is cancelled every entry is None; use
-    /// [`try_locate_many`](Self::try_locate_many) to see the cancellation.
-    pub fn locate_many(&mut self, texts: &[&str]) -> Vec<Option<Snippet>> {
-        let n = texts.len();
-        self.try_locate_many(texts).unwrap_or_else(|_| vec![None; n])
-    }
-
-    /// [`try_locate_many`](Self::try_locate_many) for hits given with their
-    /// next line's text when they have one (see [`locate_pair`](Self::locate_pair)).
-    pub fn try_locate_pairs(&mut self, texts: &[(&str, Option<&str>)]) -> Result<Vec<Option<Snippet>>> {
-        if self.matchers.is_empty() {
-            return Ok(vec![None; texts.len()]);
-        }
-        let items: Vec<HitText<'_>> = if self.cross_line {
-            texts.to_vec()
-        } else {
-            texts.iter().map(|&(t, _)| (t, None)).collect()
-        };
-        let located = self.run_many(&items, locate_with)?;
-        Ok(located
-            .into_iter()
-            .map(|r| {
-                r.map(|(i, s)| self.number_marks(i, s))
-            })
-            .collect())
-    }
-
-    /// [`locate_many`](Self::locate_many), stopping with
-    /// [`Error::Cancelled`] when the search's token is cancelled (checked
-    /// per chunk of work).
-    pub fn try_locate_many(&mut self, texts: &[&str]) -> Result<Vec<Option<Snippet>>> {
-        if self.matchers.is_empty() {
-            return Ok(vec![None; texts.len()]);
-        }
-        // Snippets with marks still holding the query's term ORDINALS.
-        let items: Vec<HitText<'_>> = texts.iter().map(|&t| (t, None)).collect();
-        let located = self.run_many(&items, locate_with)?;
-        // Ordinals -> search-wide term ids, in document order (deterministic).
-        Ok(located
-            .into_iter()
-            .map(|r| {
-                r.map(|(i, s)| self.number_marks(i, s))
-            })
-            .collect())
-    }
-
-    /// Locates a batch of hits given as their LINES: each hit is one or more
-    /// `(line_id, text)` lines in document order (the matched line, and for
-    /// a short window its neighbour lines), located over the non-empty texts
-    /// joined by single spaces, offsets into that joined text (FtsLib's
-    /// `JoinWithNeighbourLines`; one line: the line itself). Same snippets
-    /// as [`try_locate_many`](Self::try_locate_many) on the joined texts.
-    ///
-    /// On an index with positions the matched words come from the postings
-    /// (see `crate::search::snippets::from_positions`): no word of the text is hashed and the scan
-    /// stops after the last word a window can use. A line the index does not
-    /// hold, or a text that disagrees with its positions, is located from
-    /// the text. Cross-line pairs go through
-    /// [`try_locate_pairs`](Self::try_locate_pairs).
-    pub fn try_locate_lines(&mut self, hits: &[HitLines<'_>]) -> Result<Vec<Option<Snippet>>> {
-        let joined: Vec<std::borrow::Cow<'_, str>> = hits.iter().map(|h| join_lines(h.lines)).collect();
-        // all matches needs every word of the text: the text path
-        let all = self.match_mode == crate::MatchMode::AllMatches;
-        if self.positions.is_none() || self.matchers.is_empty() || all {
-            let refs: Vec<&str> = joined.iter().map(|j| j.as_ref()).collect();
-            return self.try_locate_many(&refs);
-        }
-        CancelToken::check(self.cancel.as_ref())?;
-        let timing = std::env::var_os("SEFORIM_ENGINE_TIMING").is_some();
-        let t = std::time::Instant::now();
-        let source = self.positions.as_mut().unwrap();
-        // only where it should be faster (see `PositionSource::pays_off`)
-        let bytes: usize = joined.iter().map(|j| j.len()).sum();
-        if !self.force_positions && !source.pays_off(hits.len(), bytes) {
-            if timing {
-                eprintln!("  [timing] positions: {} hits, text path", hits.len());
-            }
-            let refs: Vec<&str> = joined.iter().map(|j| j.as_ref()).collect();
-            return self.try_locate_many(&refs);
-        }
-        // every non-empty line, flat, with its hit
-        let mut ids: Vec<(u64, Option<usize>)> = Vec::new();
-        for h in hits {
-            ids.extend(h.lines.iter().filter(|l| !l.1.is_empty()).map(|l| (l.0, h.hit)));
-        }
-        let source = self.positions.as_mut().unwrap();
-        let docs = source.docs_of(&ids)?;
-        let t_docs = t.elapsed().as_secs_f64() * 1000.0;
-        let occurrences = source.occurrences(&docs)?;
-        if timing {
-            eprintln!(
-                "  [timing] positions: {} lines, {} terms, docs {t_docs:.2} ms, postings {:.2} ms",
-                ids.len(),
-                source.terms.len(),
-                t.elapsed().as_secs_f64() * 1000.0 - t_docs
-            );
-        }
-        // per hit: its text, line starts and per-line occurrences (None: text path)
-        let mut items: Vec<(&str, Option<(Vec<usize>, Vec<&[(u32, u32)]>)>)> = Vec::with_capacity(hits.len());
-        let mut flat = 0;
-        for (h, text) in hits.iter().zip(&joined) {
-            let mut starts = Vec::new();
-            let mut occ: Vec<&[(u32, u32)]> = Vec::new();
-            let mut found = true;
-            let mut at = 0;
-            for &(_, t) in h.lines.iter().filter(|l| !l.1.is_empty()) {
-                found &= docs[flat].is_some();
-                starts.push(at);
-                occ.push(&occurrences[flat]);
-                at += t.len() + 1;
-                flat += 1;
-            }
-            items.push((text.as_ref(), found.then_some((starts, occ))));
-        }
-        // `run_items` borrows the session mutably: share what it reads
-        let source = self.positions.as_ref().unwrap();
-        let (terms, mm, nm) = (source.terms.clone(), source.matcher_maps.clone(), source.negative_maps.clone());
-        let fallbacks = source.fallbacks.clone();
-        let t_run = std::time::Instant::now();
-        let located = self.run_items(
-            &items,
-            |i| i.0.len(),
-            |m, n, l, (text, positioned)| {
-                if text.is_empty() {
-                    return None;
-                }
-                let maps = TermMaps { matchers: &mm, negatives: &nm };
-                match positioned {
-                    Some((starts, occ)) if l.tokenize_positioned(text, starts, occ, &terms[..]) => {
-                        locate_tokenized_with(m, n, l, (text, None), maps)
-                    }
-                    _ => {
-                        fallbacks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        locate_with(m, n, l, (text, None))
-                    }
-                }
-            },
-        )?;
-        if timing {
-            eprintln!(
-                "  [timing] positioned locate: prepare {:.2} ms, locate {:.2} ms",
-                (t_run - t).as_secs_f64() * 1000.0,
-                t_run.elapsed().as_secs_f64() * 1000.0
-            );
-        }
-        Ok(located
-            .into_iter()
-            .map(|r| {
-                r.map(|(i, s)| self.number_marks(i, s))
-            })
-            .collect())
-    }
-
-    /// Turns word-level descriptors (see `SearchRequest::word_windows`)
-    /// into final snippets: each item is a hit's [`WordWindow`], its line's
-    /// text and, for a hit with `next_line_id`, the next line's text. The
-    /// window is NOT searched again: the text is tokenized, the descriptor's
-    /// word positions name the best window, and only the context expansion,
-    /// the occurrence marks and the UTF-16 offsets are computed, by the same
-    /// rules as [`try_locate_lines`](Self::try_locate_lines) (so the result
-    /// equals the located snippet). An item with [`WordWindow::NONE`] (a
-    /// cross-line pair) is located from its texts as
-    /// [`try_locate_pairs`](Self::try_locate_pairs) does. None: the text
-    /// disagrees with the positions (the line changed since indexing).
-    pub fn try_finish_windows(&mut self, items: &[(WordWindow, &str, Option<&str>)]) -> Result<Vec<Option<Snippet>>> {
-        let mut out = Vec::with_capacity(items.len());
-        for &(w, text, next) in items {
-            CancelToken::check(self.cancel.as_ref())?;
-            let usable = w.is_some() && (w.matcher as usize) < self.matchers.len();
-            if !usable {
-                out.push(self.locate_pair(text, next));
-                continue;
-            }
-            if text.is_empty() {
-                out.push(None);
-                continue;
-            }
-            let i = w.matcher as usize;
-            self.locator.tokenize(text);
-            self.locator.force_window_positions(Some((w.left as usize, w.right as usize)));
-            let located = self.matchers[i].locate(&mut self.locator, false, &[]);
-            self.locator.force_window_positions(None);
-            out.push(located.map(|s| self.number_marks(i, s)));
-        }
-        Ok(out)
-    }
-
-    /// [`try_locate_lines`](Self::try_locate_lines), every entry None once
-    /// the search is cancelled.
-    pub fn locate_lines(&mut self, hits: &[HitLines<'_>]) -> Vec<Option<Snippet>> {
-        let n = hits.len();
-        self.try_locate_lines(hits).unwrap_or_else(|_| vec![None; n])
-    }
-
-    /// The token positions of the matched words that form each line's match,
-    /// read from the index positions with no text (lazy: only the lines
-    /// asked; nothing is computed during the search). A position is the
-    /// 0-based ordinal of a token in the line's indexed text as the index
-    /// tokenizer counts them (every word the tokenizer emits, the first one
-    /// 0), the same numbering as [`WordWindow`] and the postings.
-    ///
-    /// Each entry is the sorted, distinct positions of the matched tokens of
-    /// the line's best window (the window the snippets pick, tightest in
-    /// word positions): for a phrase / near / distance / ordered match only
-    /// the occurrences that form it; for a single-group query the one
-    /// occurrence the window chose. Wildcard, prefix, fuzzy and expansion
-    /// words count by the index terms their walks matched (the session's
-    /// matched terms), like the snippet marks. The way of matching is the
-    /// first that passes (main query, then phrase alternatives); negatives
-    /// are not re-checked (the line is a hit already).
-    ///
-    /// None: the line is not in the index, no way of matching passes on its
-    /// positions, or the match exists only across a line break (a
-    /// cross-line hit: no in-line window). Err(Unsupported): the index has
-    /// no positions.
-    pub fn try_hit_positions(&mut self, line_ids: &[u64]) -> Result<Vec<Option<Vec<u32>>>> {
-        if self.matchers.is_empty() || line_ids.is_empty() {
-            // nothing can match (no positions are read)
-            return Ok(vec![None; line_ids.len()]);
-        }
-        let Some(source) = self.positions.as_mut() else {
-            return Err(Error::Unsupported("hit positions need an index with positions".into()));
-        };
-        let lines: Vec<(u64, Option<usize>)> = line_ids.iter().map(|&id| (id, None)).collect();
-        let docs = source.docs_of(&lines)?;
-        let occurrences = source.occurrences(&docs)?;
-        let maps = source.matcher_maps.clone();
-        let mut out = Vec::with_capacity(line_ids.len());
-        for (doc, o) in docs.iter().zip(&occurrences) {
-            CancelToken::check(self.cancel.as_ref())?;
-            if doc.is_none() || o.is_empty() {
-                out.push(None);
-                continue;
-            }
-            self.locator.tokenize_occurrences(o);
-            let mut found = None;
-            for (i, m) in self.matchers.iter().enumerate() {
-                let map = maps.get(i).map_or(&[][..], |m| m.as_slice());
-                if let Some(s) = m.locate(&mut self.locator, false, map) {
-                    // after tokenize_occurrences a mark's start IS its word position
-                    let window = self.locator.last_window_positions();
-                    let mut p: Vec<u32> = s
-                        .marks
-                        .chunks_exact(3)
-                        .map(|c| c[0])
-                        .filter(|&pos| window.is_none_or(|(l, r)| (l..=r).contains(&(pos as usize))))
-                        .collect();
-                    p.sort_unstable();
-                    p.dedup();
-                    found = Some(p);
-                    break;
-                }
-            }
-            out.push(found);
-        }
-        Ok(out)
-    }
-
-    /// Each hit's (segment, doc), aligned with the hits (positions index).
-    fn set_hit_docs(&mut self, hits: &[PlacedHit], docs: Vec<(u32, DocId)>) {
-        if let Some(p) = self.positions.as_mut() {
-            p.hit_docs = hits.iter().zip(docs).map(|(h, (s, d))| (h.line_id, s, d)).collect();
-        }
-    }
-
-    /// Benchmarks and tests: read the positions for every batch, even
-    /// where the cost model expects the text path to be faster.
-    #[doc(hidden)]
-    pub fn force_positions(&mut self, on: bool) {
-        self.force_positions = on;
-    }
-
-    /// Hits [`try_locate_lines`](Self::try_locate_lines) located from the
-    /// text on a positions index (their positions could not be used).
-    #[doc(hidden)]
-    pub fn positioned_fallbacks(&self) -> usize {
-        self.positions.as_ref().map_or(0, |p| p.fallbacks.load(std::sync::atomic::Ordering::Relaxed))
-    }
-
-    /// True when [`try_locate_lines`](Self::try_locate_lines) reads the
-    /// matched words from the index positions.
-    #[doc(hidden)]
-    pub fn locates_from_positions(&self) -> bool {
-        self.positions.is_some() && !self.matchers.is_empty()
-    }
-
-    /// Whether each text passes (the same test as [`locate`](Self::locate)
-    /// returning Some), across all cores; the term table is not touched.
-    /// Each hit comes with its next line's text when it has one.
-    pub fn passes_pairs(&mut self, texts: &[(&str, Option<&str>)]) -> Result<Vec<bool>> {
-        if self.matchers.is_empty() {
-            return Ok(vec![false; texts.len()]);
-        }
-        let items: Vec<HitText<'_>> = if self.cross_line {
-            texts.to_vec()
-        } else {
-            texts.iter().map(|&(t, _)| (t, None)).collect()
-        };
-        self.run_many(&items, |m, n, l, t| locate_with(m, n, l, t).is_some())
-    }
-
-    /// Matcher `i`'s snippet with its marks' term ordinals numbered as
-    /// search-wide term ids, the marks of unmarked-only terms dropped.
-    fn number_marks(&mut self, i: usize, mut s: Snippet) -> Snippet {
-        let prepared = &self.matchers[i].prepared;
-        if !self.unmarked.is_empty() {
-            let unmarked = &self.unmarked;
-            let mut kept = Vec::with_capacity(s.marks.len());
-            for m in s.marks.chunks_exact(3) {
-                if !unmarked.contains(prepared.term_at(m[2] as usize)) {
-                    kept.extend_from_slice(m);
-                }
-            }
-            s.marks = kept;
-        }
-        for m in s.marks.chunks_exact_mut(3) {
-            m[2] = self.terms.id_of(prepared.term_at(m[2] as usize));
-        }
-        s
-    }
-
-    /// True when an exact count needs the hits' texts (see
-    /// [`SearchResult::count_batch`]); false when every hit passes.
-    pub fn count_needs_text(&self) -> bool {
-        self.count_needs_text
-    }
-
-    /// Runs `f` on every text, in parallel for large batches (one locator
-    /// per worker, kept across calls), results in input order. Stops with
-    /// [`Error::Cancelled`] when the token is cancelled (checked per chunk).
-    fn run_many<T: Send>(
-        &mut self,
-        texts: &[HitText<'_>],
-        f: impl Fn(&[Matcher], &[NegativeFilter], &mut SnippetWindowLocator, HitText<'_>) -> T + Sync,
-    ) -> Result<Vec<T>> {
-        let size = |t: &HitText<'_>| t.0.len() + t.1.map_or(0, str::len);
-        self.run_items(texts, size, |m, n, l, &t| f(m, n, l, t))
-    }
-
-    /// [`run_many`](Self::run_many) over any items, `size` giving each
-    /// one's work in bytes.
-    fn run_items<I: Sync, T: Send>(
-        &mut self,
-        texts: &[I],
-        size: impl Fn(&I) -> usize,
-        f: impl Fn(&[Matcher], &[NegativeFilter], &mut SnippetWindowLocator, &I) -> T + Sync,
-    ) -> Result<Vec<T>> {
-        let cancel = self.cancel.as_ref();
-        CancelToken::check(cancel)?;
-        let matchers = &self.matchers;
-        let negative = self.negative.as_slice();
-        let total: usize = texts.iter().map(&size).sum();
-        let threads = crate::worker_pools::search_pool().current_num_threads().min(texts.len().max(1));
-        let mut located: Vec<T> = Vec::with_capacity(texts.len());
-        // a small batch runs on the caller's thread (worker_pools::PARALLEL_MIN_BYTES)
-        if threads <= 1 || !crate::worker_pools::parallel(total, crate::worker_pools::PARALLEL_MIN_BYTES) {
-            for t in texts {
-                located.push(f(matchers, negative, &mut self.locator, t));
-            }
-            CancelToken::check(cancel)?;
-        } else {
-            // Work is split by BYTES, not by text count: locate cost is linear
-            // in the text length, and count-based chunks left one thread with
-            // the long lines. Contiguous chunks of ~1/8 of a thread's share are
-            // handed out through an atomic counter (dynamic balancing), and
-            // their results are reassembled by chunk index, so the output
-            // order — and with it the term-id numbering below — is exactly
-            // the sequential one.
-            let target = (total / (threads * 8)).max(1);
-            let mut bounds = vec![0usize];
-            let mut acc = 0usize;
-            for (i, t) in texts.iter().enumerate() {
-                acc += size(t);
-                if acc >= target && i + 1 < texts.len() {
-                    bounds.push(i + 1);
-                    acc = 0;
-                }
-            }
-            bounds.push(texts.len());
-            let chunks = bounds.len() - 1;
-            let next = std::sync::atomic::AtomicUsize::new(0);
-            // Locators are kept across calls (one per worker): their scratch
-            // buffers are already grown, so a batch allocates nothing per line.
-            let (context, keep_marks) = (self.context_words, self.keep_marks);
-            while self.pool.len() < threads {
-                let mut locator = if keep_marks {
-                    SnippetWindowLocator::keeping_marks(context)
-                } else {
-                    SnippetWindowLocator::new(context)
-                };
-                locator.set_match_mode(self.match_mode);
-                locator.set_word_span(self.word_span);
-                self.pool.push(locator);
-            }
-            let mut parts: Vec<Option<Vec<T>>> = (0..chunks).map(|_| None).collect();
-            let mut done: Vec<Vec<(usize, Vec<T>)>> = (0..threads).map(|_| Vec::new()).collect();
-            let f = &f;
-            // the persistent search pool: one task per locator, chunks taken
-            // from the shared counter
-            crate::worker_pools::search_pool().scope(|scope| {
-                let (bounds, next) = (&bounds, &next);
-                for (locator, done) in self.pool[..threads].iter_mut().zip(done.iter_mut()) {
-                    scope.spawn(move |_| loop {
-                        let c = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        if c >= chunks || cancel.is_some_and(|t| t.is_cancelled()) {
-                            break;
-                        }
-                        let part = &texts[bounds[c]..bounds[c + 1]];
-                        let res: Vec<_> = part.iter().map(|t| f(matchers, negative, locator, t)).collect();
-                        done.push((c, res));
-                    });
-                }
-            });
-            for (c, res) in done.into_iter().flatten() {
-                parts[c] = Some(res);
-            }
-            for p in parts {
-                // a chunk left undone: the token was cancelled
-                located.extend(p.ok_or(Error::Cancelled)?);
-            }
-        }
-        Ok(located)
-    }
-
-    /// A passing descriptor as a Snippet whose marks carry term ordinals.
-    fn raw(d: crate::SnippetDescriptor<'_>, max_word_distance: usize) -> Option<Snippet> {
-        if !d.is_match || d.word_distance > max_word_distance {
-            return None;
-        }
-        Some(Snippet {
-            score: d.score,
-            word_distance: d.word_distance,
-            window_word_count: d.window_word_count,
-            start: d.snap_start,
-            end: d.snap_end,
-            marks: d.mark_ranges.iter().map(|&v| v as u32).collect(),
-            flags: (if d.leading_ellipsis { SNIPPET_FLAG_LEADING_ELLIPSIS } else { 0 })
-                | (if d.trailing_ellipsis { SNIPPET_FLAG_TRAILING_ELLIPSIS } else { 0 }),
-            break_at: None,
-        })
-    }
-
-    /// Words of context per side this session uses.
-    pub fn context_words(&self) -> usize {
-        self.context_words
-    }
-
-    /// True when the index keeps marks (the session's tokenizer does too).
-    pub fn keeps_marks(&self) -> bool {
-        self.keep_marks
-    }
-
-    /// Terms added to the term table since the previous call, in id order.
-    pub fn take_new_terms(&mut self) -> Vec<String> {
-        let fresh = self.terms.terms[self.terms.sent..].to_vec();
-        self.terms.sent = self.terms.terms.len();
-        fresh
-    }
-
-    /// Every term so far, by id.
-    pub fn all_terms(&self) -> &[String] {
-        &self.terms.terms
-    }
-
-    /// The index terms each of the request's groups matched (the walks'
-    /// `MatchedTermsSink` sets), aligned with `SearchRequest::groups`: a
-    /// group that was not searched or matched nothing has an empty list.
-    /// Always one list per group (all empty when the search returned before the
-    /// main query's terms were read); empty for a line-regex search.
-    pub fn group_terms(&self) -> &[Vec<String>] {
-        &self.group_terms
-    }
-
-    /// Every group's matched words, in query order (skipped slots absent).
-    pub fn group_count(&self) -> usize {
-        self.matchers.first().map(|m| m.prepared.group_count()).unwrap_or(0)
-    }
 }
 
 /// What a search returns: every matching line in the requested order
@@ -1549,9 +158,9 @@ pub struct SearchResult {
     /// See [`SearchInfo::order_stamp`].
     order_stamp: String,
     /// The hits still being decided from the index positions (issue #21,
-    /// `crate::search::runner::streamed_hits`): `hits` holds the ones decided so far, every one
+    /// `crate::search::searcher::streamed_hits`): `hits` holds the ones decided so far, every one
     /// passing. None: `hits` is complete.
-    stream: Option<crate::search::runner::streamed_hits::HitStream>,
+    stream: Option<crate::search::searcher::streamed_hits::HitStream>,
     /// See `SearchRequest::word_windows`: aligned with `hits`. None: not asked.
     windows: Option<Vec<WordWindow>>,
 }
@@ -1613,11 +222,11 @@ impl SearchResult {
         }
     }
 
-    /// A result whose hits a producer thread streams (see `crate::search::runner::streamed_hits`).
+    /// A result whose hits a producer thread streams (see `crate::search::searcher::streamed_hits`).
     fn streamed(
         mut session: SnippetSession,
-        source: crate::search::runner::streamed_hits::Source,
-        filter: Option<crate::search::runner::streamed_hits::HitFilter>,
+        source: crate::search::searcher::streamed_hits::Source,
+        filter: Option<crate::search::searcher::streamed_hits::HitFilter>,
         relevance: bool,
     ) -> Result<SearchResult> {
         // decided from positions, the hits are exact as they arrive: no text decides
@@ -1634,7 +243,7 @@ impl SearchResult {
                 // a panic must not read as a complete stream (the sender
                 // dropped): it ends the stream with an error
                 let fail = tx.clone();
-                let run = std::panic::AssertUnwindSafe(|| crate::search::runner::streamed_hits::produce(source, filter, cancel, tx));
+                let run = std::panic::AssertUnwindSafe(|| crate::search::searcher::streamed_hits::produce(source, filter, cancel, tx));
                 if std::panic::catch_unwind(run).is_err() {
                     let _ = fail.send(Err(Error::Unsupported("internal panic in the search stream".into())));
                 }
@@ -1642,7 +251,7 @@ impl SearchResult {
             .map_err(Error::Io)?;
         let windows = session.word_windows;
         let mut r = SearchResult::new(Vec::new(), session);
-        r.stream = Some(crate::search::runner::streamed_hits::HitStream { rx });
+        r.stream = Some(crate::search::searcher::streamed_hits::HitStream { rx });
         if windows {
             r.windows = Some(Vec::new());
         }
@@ -1694,7 +303,7 @@ impl SearchResult {
         self.stream.is_none()
     }
 
-    fn append(&mut self, batch: crate::search::runner::streamed_hits::Batch) {
+    fn append(&mut self, batch: crate::search::searcher::streamed_hits::Batch) {
         if let Some(all) = self.windows.as_mut() {
             match &batch.windows {
                 Some(w) => all.extend_from_slice(w),
@@ -2163,7 +772,7 @@ impl PlacedSegmentCollector {
     }
 
     /// The hits collected so far and their doc ids (aligned), leaving the
-    /// collector empty for the next chunk (`crate::search::runner::streamed_hits`).
+    /// collector empty for the next chunk (`crate::search::searcher::streamed_hits`).
     pub(crate) fn drain(&mut self) -> (Vec<PlacedHit>, Vec<DocId>) {
         self.take()
     }
@@ -3578,12 +2187,12 @@ impl LineIndex {
             after: request.after_position,
         };
         // An index with positions decides every hit from its positions and
-        // streams them (issue #21, `crate::search::runner::streamed_hits`); a catalog-order search
+        // streams them (issue #21, `crate::search::searcher::streamed_hits`); a catalog-order search
         // of the position-sorted index streams straight from the scorer.
         // Cross-line matching keeps the text path (its pairs need texts).
         let paths = self.search_paths();
         let stream = self.options.positions && paths.decide_by_positions;
-        let mut scan: Option<crate::search::runner::streamed_hits::Source> = None;
+        let mut scan: Option<crate::search::searcher::streamed_hits::Source> = None;
         // (a cross-line search decides its pairs chunk by chunk, see below)
         // An index without positions streams the same way (FtsLib's FTS5 stream): the
         // scan hands out the candidates in catalog order as they are read, with no
@@ -3610,7 +2219,7 @@ impl LineIndex {
                 Some(scope) => Some(self.scope_doc_ranges(segment, scope)?),
                 None => None,
             };
-            scan = Some(crate::search::runner::streamed_hits::Source::scan(child, scorer, segment, start, ranges));
+            scan = Some(crate::search::searcher::streamed_hits::Source::scan(child, scorer, segment, start, ranges));
         }
         for (ord, segment) in searcher.segment_readers().iter().enumerate().filter(|_| scan.is_none()) {
             CancelToken::check(cancel.as_ref())?;
@@ -3829,7 +2438,7 @@ impl LineIndex {
 
         // Cross-line matching (see `cross_line`): after the in-line hits.
         let mut cross_keys: Vec<(u32, DocId)> = Vec::new();
-        if let (true, Some(crate::search::runner::streamed_hits::Source::Scorer { cross: slot, .. })) = (cross, scan.as_mut()) {
+        if let (true, Some(crate::search::searcher::streamed_hits::Source::Scorer { cross: slot, .. })) = (cross, scan.as_mut()) {
             // streamed: the cross-line pass runs per chunk of the scan, on
             // the chunk's lines (issue #21)
             let main_rule = if let Some(p) = &proximity {
@@ -3857,7 +2466,7 @@ impl LineIndex {
                 ));
             }
             let ix = cross_line::CrossIndex::of(self)?;
-            *slot = Some(crate::search::runner::streamed_hits::CrossRun {
+            *slot = Some(crate::search::searcher::streamed_hits::CrossRun {
                 ix,
                 columns: cross_line::CrossColumns::open(&ix, &searcher, drop_sections.is_some())?,
                 searcher: searcher.clone(),
@@ -4085,10 +2694,10 @@ impl LineIndex {
         session: &mut SnippetSession,
         hits: Vec<PlacedHit>,
         scores: Option<Vec<Score>>,
-    ) -> crate::search::runner::streamed_hits::Source {
+    ) -> crate::search::searcher::streamed_hits::Source {
         let docs = session.positions.as_mut().map(|p| std::mem::take(&mut p.hit_docs)).unwrap_or_default();
         debug_assert_eq!(docs.len(), hits.len());
-        crate::search::runner::streamed_hits::Source::Hits { hits, docs, scores, at: 0 }
+        crate::search::searcher::streamed_hits::Source::Hits { hits, docs, scores, at: 0 }
     }
 
     /// The streamed result (issue #21): the hits are decided from their
@@ -4097,14 +2706,14 @@ impl LineIndex {
     fn stream_result(
         &self,
         session: SnippetSession,
-        source: crate::search::runner::streamed_hits::Source,
+        source: crate::search::searcher::streamed_hits::Source,
         relevance: bool,
     ) -> Result<SearchResult> {
         let filter = match (&session.positions, session.count_needs_text || session.word_windows) {
             (Some(positions), true) => {
                 let mut locator = SnippetWindowLocator::new(0);
                 locator.set_word_span(true);
-                Some(crate::search::runner::streamed_hits::HitFilter {
+                Some(crate::search::searcher::streamed_hits::HitFilter {
                     matchers: session.matchers.clone(),
                     negative: session.negative.clone(),
                     source: positions.clone(),
@@ -4156,7 +2765,8 @@ use std::sync::Arc;
 use crate::search::_cross_line::{CrossIndex, CrossInput, CrossMatcher, CrossRule};
 use crate::search::snippets::from_positions::{DocKey, PositionSource};
 use crate::search::_same_section::SectionKey;
-use crate::search::runner::{decide_tokenized, CancelToken, Matcher, NegativeFilter, PlacedHit, PlacedSegmentCollector, TermMaps, WordWindow};
+use crate::search::searcher::{CancelToken, PlacedHit, PlacedSegmentCollector};
+use crate::search::snippets::session::{decide_tokenized, Matcher, NegativeFilter, TermMaps, WordWindow};
 use crate::{Error, Result};
 
 /// Candidate hits in the first chunk (a first page arrives fast), doubling
@@ -4300,7 +2910,7 @@ impl Source {
                 let doc = if *max_doc == 0 {
                     TERMINATED
                 } else {
-                    crate::search::runner::drain_alive(scorer.as_mut(), alive.as_ref(), cancel, |doc, alive| {
+                    crate::search::searcher::drain_alive(scorer.as_mut(), alive.as_ref(), cancel, |doc, alive| {
                         if child.collected() >= chunk {
                             return std::ops::ControlFlow::Break(());
                         }
@@ -4348,7 +2958,7 @@ pub(crate) struct CrossRun {
     pub searcher: tantivy::Searcher,
     /// Each way of matching: its slots' terms, its matcher, its rule.
     pub ways: Vec<(Vec<Vec<String>>, Matcher, CrossRule)>,
-    pub books: Option<Arc<crate::search::runner::HitScope>>,
+    pub books: Option<Arc<crate::search::searcher::HitScope>>,
     pub negative: Option<Box<dyn tantivy::query::Weight>>,
     pub drop_sections: Option<Arc<HashSet<SectionKey>>>,
     pub marked: Option<tantivy::schema::Field>,

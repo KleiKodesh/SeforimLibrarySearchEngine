@@ -38,7 +38,7 @@ use tantivy::query::{ConstScorer, EmptyScorer, EnableScoring, Explanation, Query
 use tantivy::{DocId, DocSet, Score, Searcher, SegmentReader, TERMINATED};
 
 use crate::index::lines::LineIndex;
-use crate::search::runner::CancelToken;
+use crate::search::searcher::CancelToken;
 use crate::{Error, Result};
 
 /// A section: the line id of its opening line.
@@ -104,7 +104,7 @@ pub(crate) fn collect(
                 let mut scorer = weights[w].scorer(segment, 1.0)?;
                 let mut docs = Vec::new();
                 let mut sections = HashSet::new();
-                crate::search::runner::drain_alive(scorer.as_mut(), segment.alive_bitset(), cancel, |doc, alive| {
+                crate::search::searcher::drain_alive(scorer.as_mut(), segment.alive_bitset(), cancel, |doc, alive| {
                     if alive {
                         sections.insert(columns.key(doc));
                         if keep_docs {

@@ -23,7 +23,7 @@ use tantivy::tokenizer::{PreTokenizedString, Token};
 use tantivy::{DocAddress, DocSet, Index, IndexReader, IndexWriter, ReloadPolicy, Term, TERMINATED};
 
 use crate::index::schema::{FieldSpec, FieldType, ResolvedSchema, SchemaSpec};
-use crate::search::runner::CancelToken;
+use crate::search::searcher::CancelToken;
 use crate::{Error, Result};
 
 /// A compact binary batch of documents to add (formerly documents/batch.rs).

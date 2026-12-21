@@ -993,7 +993,7 @@ fn skip_positions_drop_held_lines() {
     for p in (0..120u64).filter(|p| p % 3 == 0) {
         bits[(p >> 3) as usize] |= 1 << (p & 7);
     }
-    let skip = seforim_engine::search::runner::PositionSet(std::sync::Arc::new(bits));
+    let skip = seforim_engine::search::searcher::PositionSet(std::sync::Arc::new(bits));
     let parsed: seforim_engine::search::options::SearchOptions = serde_json::from_value(serde_json::json!({
         "terms": [{"text": "alpha"}],
         "skip_positions": seforim_engine::base64::encode(&skip.0),

@@ -66,7 +66,8 @@ use tantivy::query::{Bm25StatisticsProvider, Bm25Weight, PhraseScorer, SimpleUni
 use tantivy::schema::{Field, IndexRecordOption};
 use tantivy::{DocId, DocSet, InvertedIndexReader, Score, Searcher, SegmentReader, Term};
 
-use crate::search::runner::{CancelToken, GroupSpec, PlacedHit};
+use crate::search::options::GroupSpec;
+use crate::search::searcher::{CancelToken, PlacedHit};
 use crate::{Error, Result};
 
 /// The order of the hits (Otzaria's `ResultsOrder`). JSON `"catalog"`

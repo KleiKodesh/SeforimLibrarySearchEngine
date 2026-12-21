@@ -45,13 +45,13 @@ this section only describes how the engine implements it.
 
 ### Schema spec and the documents index
 
-`engine/src/index_schema.rs`: `SchemaSpec`, the schema a host declares as JSON
+`engine/src/index/schema.rs`: `SchemaSpec`, the schema a host declares as JSON
 (`{"fields":[{"name","type","indexed","fast","stored","positions","tokenizer"}],
 "roles":{"key"|"sort"|"group"|"scope"|"flags"|"text"|"marked"|"first_word"|"last_word": field}}`; types `u64`,
 `i64`, `f64`, `text`, `facet`, `bytes`). It is stored beside the index
 (`schema_spec.json`) and read back on open; the `sort` role is the index sort key.
 
-`engine/src/index_documents.rs`: `DocIndex` / `DocWriter` over that spec.
+`engine/src/index/documents.rs`: `DocIndex` / `DocWriter` over that spec.
 - Documents are `{field: value | [values]}`. A text value is a string (the
   field's tokenizer splits it; `raw` keeps it whole) or
   `{"text","tokens":[{"text","position"}]}` when the host tokenizes itself.
@@ -92,7 +92,7 @@ data is copied into host buffers. C#: `kitveihakodesh/lib/DocumentsIndex.cs`
 (`DocumentsIndex`, `DocumentsWriter`, `DocumentMatches`; specs, documents and
 queries as JSON text). Dart: `seforim_search/lib/src/documents.dart` (the same
 three classes; specs, documents and queries as maps).
-Compact batch (ABI 56, `engine/src/index_documents.rs`, module `batch`): `se_docs_writer_add_batch`
+Compact batch (ABI 56, `engine/src/index/documents.rs`, module `batch`): `se_docs_writer_add_batch`
 takes documents in a binary layout where each distinct string (field names, stored texts,
 tokens) is sent once per batch and numbers are varints; it decodes into the same values as
 the wire documents and indexes them through the same path (test
@@ -888,7 +888,7 @@ way: every query, collector and statistic sees one index with more segments.
     naming the line regex. It runs in one book's text, the book view: Otzaria's
     `prepareUserRegexMatcher` / `findMatches` (Dart, `otzaria/lib/lib/src/otzaria_text.dart`,
     over the C ABI `se_term_regex_*` / `se_line_regex_*`), ported as Otzaria does
-    it (`engine/src/search_regex_line.rs`: `LinePlan`, `LineView`). The app tells the
+    it (`engine/src/search/regex_line.rs`: `LinePlan`, `LineView`). The app tells the
     user before searching. Why: Otzaria's library
     path counted unverified candidates in its totals and its full scan returned nothing; no
     host but our Dart demo fed it (KitveiHakodesh and C# never use it), so the candidate /
@@ -984,7 +984,7 @@ way: every query, collector and statistic sees one index with more segments.
   by position; a grown book's lines may interleave with the next book's for that while.
   Counts stay exact while books are pending (Otzaria's behaviour, no stale flag). A DB
   without `book.contentHash`, an index format change or an index without the record whose
-  DB already changed falls back to the full rebuild. Tests: `engine/src/indexing_merge_after_update.rs`
+  DB already changed falls back to the full rebuild. Tests: `engine/src/indexing/merge_after_update.rs`
   (same-count update keeps every other line, grown and new books repacked, removed book,
   restart on open after a crash, writer stops the merge), C# selftest "per-book update",
   Dart `otzaria_demo/test/book_updates_test.dart` (both: changed / grown / removed books,
@@ -1019,7 +1019,7 @@ way: every query, collector and statistic sees one index with more segments.
   794 MB: whole fast-field columns and the new positions held at once, 16-24 bytes per
   line in the plan, unbounded per-term buffers); time 1.91 min with the sidecar (was
   1.46-1.77 min). The FM sidecar rebuild after it peaked at 770 MB, the same as a build's
-  sidecar step; since issue #20 it peaks at 123 MB (see FM-index sidecar). Tests: `engine/src/indexing_reorder.rs`,
+  sidecar step; since issue #20 it peaks at 123 MB (see FM-index sidecar). Tests: `engine/src/indexing/reorder.rs`,
   tantivy `indexer/reorder.rs`, Dart `resortAndClose`.
 - **Index:** create or open; positions optional; add/delete/commit lines
   (`line_id`, `position`, `book_id`, text indexed but not stored; see the
@@ -1157,9 +1157,9 @@ way: every query, collector and statistic sees one index with more segments.
   main query's rule (Otzaria's ordered or any-order proximity, per-pair
   gaps in order, FtsLib's distance / order, words anywhere, partial
   matching) and each phrase alternative (so several user-regex words under a distance rule too).
-  `engine/src/search_cross_line.rs`:
+  `engine/src/search/cross_line.rs`:
   - The two lines are one virtual line of their content words (Otzaria's
-    `content_range`, `engine/src/search_cross_line_edges.rs`): L's positions up to
+    `content_range`, `engine/src/search/cross_line_edges.rs`): L's positions up to
     its last content word, then L+1's from its first content word, right
     after it; a trailing enumerator of L and a leading one of L+1 (`(x)`,
     `[x]`, `{x}`, `(49):`; 1-5 letters, digits, quotes or `*`; a `(X) [Y]`
@@ -1891,7 +1891,7 @@ way: every query, collector and statistic sees one index with more segments.
 - **Result order** (Otzaria's `ResultsOrder`; `order` in `SearchOptions`,
   Dart `order` / `bookGenerations` / `baseBooks`, not in C#; the C# package supports only what KitveiHakodesh's UI uses, so it has none:
   KitveiHakodesh sorts by each hit's word distance in its frontend), Otzaria demo `--order catalog|relevance`;
-  `engine/src/results_order.rs`). Catalog order stays the default and
+  `engine/src/results/order.rs`). Catalog order stays the default and
   costs nothing: no score, no doc id kept.
   - `generation`: Otzaria's `OrderKind::Generation`: books by the
     generation order the host gives per book (Otzaria's app pushes its
@@ -2095,7 +2095,7 @@ stay available):
   `--lines-per-commit`, Dart `fullBuildLinesPerCommit`; progress still every
   20,000 lines in C#, every batch in Dart) and feed at normal priority. Memory:
   while the build writer is open the index mappings' pages are dropped from the
-  working set every 500 ms (`engine/src/indexing_ram_cleanup.rs`: unix
+  working set every 500 ms (`engine/src/indexing/ram_cleanup.rs`: unix
   `MADV_DONTNEED`, Windows `VirtualUnlock`; the pages stay in the OS file
   cache), the heap goes back to the OS before the final merge and the FM sidecar
   (`malloc_trim` / `HeapCompact`), the budget per thread is capped at 256 MB, and
@@ -2119,7 +2119,7 @@ stay available):
   (`merge_all`, an explicit merge) and the FM sidecar build run at normal
   priority: a reader waits for them, and a throttled single-threaded tail
   drags.
-- **Memory, event based** (`engine/src/indexing_auto_resources.rs`): one small
+- **Memory, event based** (`engine/src/indexing/auto_resources.rs`): one small
   watcher thread per auto writer blocks on the OS signal (about one wakeup
   per second) and moves the writer's live budget in three tiers: under memory
   pressure the minimum (15 MB per thread); while the user is active (no
@@ -2149,7 +2149,7 @@ stay available):
 - Linux: leaving `SCHED_IDLE` needs `RLIMIT_NICE` headroom (often 0), so
   without it the CPU side is `SCHED_BATCH` (reversible, weaker); the idle I/O
   class applies either way.
-- Pools (`engine/src/search_worker_pools.rs`): `indexing_pool()`, a lazily built rayon pool,
+- Pools (`engine/src/search/worker_pools.rs`): `indexing_pool()`, a lazily built rayon pool,
   one thread per core, each worker in the OS background mode for its life (start /
   exit handlers), for the engine's own parallel indexing-side work; a normal-priority
   search pool joins it with issue #24. No indexing-side code is parallel yet (the FM
@@ -2490,7 +2490,7 @@ sees it, so the totals and per-book counts are exact without text and any
 page (hit 100 000) is there at once. When nothing is left to check (one
 word, a plain AND, spans already on positions) no position is read: the
 hits pass as they come. The hits are streamed (see "Cancellation and
-streaming"). Code: `engine/src/search_streamed_hits.rs`.
+streaming"). Code: `engine/src/search/streamed_hits.rs`.
 
 **Word-level descriptors** (option `word_windows`, ABI 10; C#
 `SearchOptions.WordWindows`, Dart `wordWindows`): every hit then keeps the
@@ -2939,7 +2939,7 @@ every differing query.
   `*`, no `?`) and a `%` word: each variant is expanded like the typed
   pattern and ORed in its slot. The rules are a per-word option,
   `ktiv_rules`: `otzaria` (default, Otzaria's vav / yod rules) or `ftslib`,
-  a step-for-step port of FtsLib's `KetivExpander` (`engine/src/search_spelling_variants.rs`:
+  a step-for-step port of FtsLib's `KetivExpander` (`engine/src/search/spelling_variants.rs`:
   preserved suffixes, edge vav / yod consonantal, single deletions, bare
   skeleton, base-3 insertion masks over the first 4 gaps, original-stem
   insertions, cap 40 distinct forms in FtsLib's order), whose forms are the

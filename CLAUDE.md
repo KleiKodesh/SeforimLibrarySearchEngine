@@ -409,7 +409,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   merged could not be found in the SegmentManager" (two full builds died this way; the
   first error was lost to a `| tail`). `merge_all` now sets `NoMergePolicy`, reads ids
   from `index.searchable_segment_ids()`, and retries if an in-flight merge wins.
-- **Leading-`*` goes through the FM-index sidecar; fuzzy through the FST walk since 2026-12-07 (appendix A; `SEFORIM_FUZZY_PATH=fm` for A/B)** (`engine/src/index_term_substring.rs`,
+- **Leading-`*` goes through the FM-index sidecar; fuzzy through the FST walk since 2026-12-07 (appendix A; `SEFORIM_FUZZY_PATH=fm` for A/B)** (`engine/src/index/term_substring.rs`,
   a port of FtsLib's `FmIndex.cs`; `index_term_substring_file.rs` builds `<segment>.fmi` after the merge;
   `search_term_substring_expansion.rs` = FtsLib's `IsFmWildcard` / `ExpandWildcardWithFm` / `ExpandFuzzy`).
   The user's instruction: "build an fm index like in fts lib", not a trigram index. The
@@ -437,7 +437,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   measured slower (run 46339044079: 281 vs 200 ms common phrase total): reading positions of every
   line holding a slot term costs more than the bitmap AND + positions of the candidate pairs only. In tests `cross_line::find` runs both and asserts equal pairs.
 - Cross-line joins CONTENT words (Otzaria `content_range`): line-edge enumerators are
-  skipped via the `line_first` / `line_last` fields (`engine/src/search_cross_line_edges.rs`).
+  skipped via the `line_first` / `line_last` fields (`engine/src/search/cross_line_edges.rs`).
 - `%` is FtsLib's GrammarExpander (its own 34/32 tables), NOT the Otzaria walk options.
 - FtsLibDump off Windows uses `KitveiHakodesh.Core.Portable` (KitveiHakodesh repo: plain
   net10.0 project linking Core's own FTS / seforim.db / catalog sources; registry and kernel32

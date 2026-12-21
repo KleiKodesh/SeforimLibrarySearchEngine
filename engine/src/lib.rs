@@ -25,28 +25,51 @@
 // [`tokenizer`].
 //
 // Still to port: query parser + expanders, snippet window locator, searcher.
+#[path = "text/hebrew_chars.rs"]
 pub mod text_hebrew_chars;
+#[path = "search/divine_name_placeholders.rs"]
 pub mod search_divine_name_placeholders;
+#[path = "search/explicit_terms.rs"]
 pub mod search_explicit_terms;
+#[path = "search/spelling_variants.rs"]
 pub mod search_spelling_variants;
+#[path = "search/fuzzy.rs"]
 pub mod search_fuzzy;
+#[path = "search/grammar_forms.rs"]
 pub mod search_grammar_forms;
+#[path = "search/grammar.rs"]
 pub mod search_grammar;
+#[path = "text/html_block_tags.rs"]
 pub mod text_html_block_tags;
+#[path = "search/ignore_nikud.rs"]
 pub mod search_ignore_nikud;
+#[path = "search/query_groups.rs"]
 pub mod search_query_groups;
+#[path = "search/word_terms.rs"]
 pub mod search_word_terms;
+#[path = "search/ignore_quotes.rs"]
 pub mod search_ignore_quotes;
+#[path = "text/html_word_scanner.rs"]
 pub mod text_html_word_scanner;
+#[path = "search/term_set_automaton.rs"]
 pub mod search_term_set_automaton;
+#[path = "results/snippets.rs"]
 pub mod results_snippets;
+#[path = "text/tokenizer.rs"]
 pub mod text_tokenizer;
+#[path = "search/cross_line_edges.rs"]
 pub mod search_cross_line_edges;
+#[path = "search/regex_line.rs"]
 pub mod search_regex_line;
+#[path = "search/regex.rs"]
 pub mod search_regex;
+#[path = "search/word_variants.rs"]
 pub mod search_word_variants;
+#[path = "search/options_automaton.rs"]
 pub mod search_options_automaton;
+#[path = "search/wildcard.rs"]
 pub mod search_wildcard;
+#[path = "text/word_rule.rs"]
 pub mod text_word_rule;
 
 pub use search_wildcard::{HebrewWildcardQuery, WildcardPattern, WildcardRejected};
@@ -65,24 +88,42 @@ pub use search_regex::{HebrewRegexQuery, UserRegex, UserRegexError};
 pub use text_tokenizer::{register_hebrew_tokenizer, HebrewTokenizer, HEBREW_TOKENIZER_NAME};
 pub use search_ignore_nikud::MarkFree;
 pub use search_options_automaton::{HebrewWalkAutomaton, HebrewWalkQuery, KtivRules, TypoMode, WalkOptions, DEFAULT_MAX_EXPANDED_TERMS};
+#[path = "indexing/merge_after_update.rs"]
 pub mod indexing_merge_after_update;
+#[path = "base64.rs"]
 pub mod util_base64;
+#[path = "indexing/ram_cleanup.rs"]
 pub mod indexing_ram_cleanup;
 pub mod inline_suggest;
+#[path = "index/documents.rs"]
 pub mod index_documents;
+#[path = "search/term_substring_expansion.rs"]
 pub mod search_term_substring_expansion;
+#[path = "index/term_substring.rs"]
 pub mod index_term_substring;
+#[path = "index/term_substring_file.rs"]
 pub mod index_term_substring_file;
+#[path = "index/lines.rs"]
 pub mod index_lines;
+#[path = "search/options.rs"]
 pub mod search_options;
+#[path = "search/worker_pools.rs"]
 pub mod search_worker_pools;
+#[path = "results/order.rs"]
 pub mod results_order;
+#[path = "indexing/reorder.rs"]
 pub mod indexing_reorder;
+#[path = "index/schema.rs"]
 pub mod index_schema;
+#[path = "indexing/auto_resources.rs"]
 pub mod indexing_auto_resources;
+#[path = "search/same_section.rs"]
 pub(crate) mod search_same_section;
+#[path = "search/cross_line.rs"]
 pub(crate) mod search_cross_line;
+#[path = "results/snippets_from_positions.rs"]
 pub(crate) mod results_snippets_from_positions;
+#[path = "search/streamed_hits.rs"]
 pub(crate) mod search_streamed_hits;
 pub mod search;
 // The C ABI: the exports of the native library seforim_search_native.

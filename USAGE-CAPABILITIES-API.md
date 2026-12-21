@@ -199,7 +199,7 @@ grouping, sorting by word distance for display, highlighting; downloads, setting
 
 ## Appendix C: divine names audit (done 2026-12-07)
 
-- Result: `engine/src/search_divine_name_placeholders.rs` equals KitveiHakodesh's FtsLib `Search/DivineNames.cs`
+- Result: `engine/src/search/divine_name_placeholders.rs` equals KitveiHakodesh's FtsLib `Search/DivineNames.cs`
   byte for byte (compared by escapes): prefixes (7, up to 2), the tetragrammaton forms (4),
   the Elohim rule and its 10 suffixes, the 3 excluded (prefix, form) pairs. Nothing missing,
   extra or in another class; issue #39's approved / excluded / not-built classes hold in both.
@@ -223,7 +223,7 @@ scan returned 0); KitveiHakodesh and C# never used it. README "User regex" says 
 **Done (2026-12-07, ABI 46).** A user regex of several words (`/abc de.*/`) is no longer
 Otzaria's Sequence: each word is its own regex word walk (walk-time cap, matched-words sink,
 shortest first), AND-ed like plain words, in any order; distance and order come only from
-`max_word_distance` / `require_ordered` / `proximity` (`engine/src/search_options.rs`).
+`max_word_distance` / `require_ordered` / `proximity` (`engine/src/search/options.rs`).
 `se_user_regex_kind` returned `"words"` (was `"sequence"`; removed in ABI 48). README names the difference from
 Otzaria; the book-view `UserRegexMatcher` and `user_regex_plan` keep Otzaria's kinds. Tests:
 `user_regex_queries_walk_the_dictionary` (both flavours), Dart user regex test.
@@ -237,8 +237,8 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
 
 - Drop: at least 2 letters; `*` limits 3 / 4 / 7; at most 4 `?`. The walk cap is the only
   limit.
-- Today: `engine/src/search_wildcard.rs` (`MIN_ANCHOR_LENGTH`, the `*` budget,
-  `WildcardRejected`); check `engine/src/search_term_substring_expansion.rs` for the same limits.
+- Today: `engine/src/search/wildcard.rs` (`MIN_ANCHOR_LENGTH`, the `*` budget,
+  `WildcardRejected`); check `engine/src/search/term_substring_expansion.rs` for the same limits.
 - How: remove them; verify FM == walk without the budget; update the tests that assert the
   limits; FtsLib parity breaks on purpose (README "differences", compare allows it); measure
   one-letter `a*` / `*a*` with the cap (must stay under a second).
@@ -260,8 +260,8 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
   - nikud / quotes ignored: the typed form, then the kind's own order;
   - regex by word: shortest first, then doc count;
   - dictionary expander: each alternative its own walk and cap, the typed word's first.
-- Code: tantivy shortest-first capped walk, `engine/src/search_options_automaton.rs`,
-  `engine/src/search_term_substring_expansion.rs` (same cut order); candidates from all segments merged
+- Code: tantivy shortest-first capped walk, `engine/src/search/options_automaton.rs`,
+  `engine/src/search/term_substring_expansion.rs` (same cut order); candidates from all segments merged
   before the cut.
 - How: a rank key per kind; fuzzy walks distance 0, then 1, then 2; FM uses the same key;
   tests per kind on a tiny index with a small cap (e.g. 5), asserting kept and cut words;
@@ -273,7 +273,7 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
   parses `*`, `?`, `~1`, `%`, `>N`, `-`, `|`, `/regex/` into flags. One thing, one way (today
   `*word` and `advanced_prefixes` are two ways with different limits).
 - Was: the engine parsed syntax (`engine/src/query_parser.rs`, `search_regex.rs`);
-  flags in `engine/src/search_options.rs`. KitveiHakodesh sent an FtsLib-syntax string.
+  flags in `engine/src/search/options.rs`. KitveiHakodesh sent an FtsLib-syntax string.
 - How: list every syntax item and its flag; add missing flags to `WordOptions` (wildcard
   pattern, optional letter, fuzzy distance, gap to next word, exclude); the query = a list
   of words + flags; remove the syntax parser from the engine API, no parser helper in the
@@ -287,4 +287,4 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
   still on the engine's tokenizer); `tests/terms_equivalence.rs`: every parity query lowers
   alike. Decided (2026-12-07): a host with FtsLib syntax keeps `*word` / `word*` / `*word*`
   as FtsLib wildcards (`terms(q)`, KitveiHakodesh parity); `terms_with_flags` is the
-  Otzaria-style mapping to `advanced_prefixes` / `advanced_suffixes` / `part_of_word`. Step 3 done (2026-12-07, no ABI change): the C# / Dart packages take typed `terms` (`WordSpec`); the C# demo parses FtsLib syntax (`Host/FtsQuerySyntax.cs`, selftest: every parity query gives the same hits and matched terms as the query string), the Dart demo builds Otzaria-style terms (`otzaria_query.dart`). The string constructors stay until step 5. Step 2 done (2026-12-07, tests only, no behaviour change): the Rust tests (seforim-engine unit + integration, engine-ffi) search on `terms` from `ftslib-query-syntax` (`opts(q)` / `opts_plain(q)` = the `query` path without `user_regex`, `negative(q)`, `opts_neg(q, neg)`, `set_word` = a per-word override kept on top of the syntax flags; the engine's unit tests reach it through `src/test_syntax.rs`, words crossing as JSON); per-word `words` / `exclude.query` overrides became flags on the `WordSpec`; FFI test JSON sends `terms`. Step 5 done (2026-12-07, breaking, ABI 48): the library exposes words + flags only. Removed: `SearchOptions.query`, `user_regex`, the `words` index map, `ExcludeOptions.query` / `words`, `PhraseOptions.query` (now `terms`, words), string alternatives / forms in syntax (a string = a plain word), the query-path lowering, `se_user_regex_kind` (the app decides a regex's kind), C# `SearchOptions(string)` / `ExcludeOptions(string)` / `Query`, Dart `SearchOptions(query)` / `userRegex` / `words` / `userRegexKind`. FtsLib's operator parsing (`tokenize_query`, `quoted_phrases`, the fuzzy clamp) moved into `dev/ftslib-query-syntax`; the library keeps text normalisation (`engine/src/search_word_terms.rs` `word_terms`), the paired-reading reduction and regex pattern compilation. The hybrid session's lexical side builds words (`semantic.rs`). `tests/terms_equivalence.rs` became `tests/terms_flags.rs` (flag semantics only). Appendix H is done.
+  Otzaria-style mapping to `advanced_prefixes` / `advanced_suffixes` / `part_of_word`. Step 3 done (2026-12-07, no ABI change): the C# / Dart packages take typed `terms` (`WordSpec`); the C# demo parses FtsLib syntax (`Host/FtsQuerySyntax.cs`, selftest: every parity query gives the same hits and matched terms as the query string), the Dart demo builds Otzaria-style terms (`otzaria_query.dart`). The string constructors stay until step 5. Step 2 done (2026-12-07, tests only, no behaviour change): the Rust tests (seforim-engine unit + integration, engine-ffi) search on `terms` from `ftslib-query-syntax` (`opts(q)` / `opts_plain(q)` = the `query` path without `user_regex`, `negative(q)`, `opts_neg(q, neg)`, `set_word` = a per-word override kept on top of the syntax flags; the engine's unit tests reach it through `src/test_syntax.rs`, words crossing as JSON); per-word `words` / `exclude.query` overrides became flags on the `WordSpec`; FFI test JSON sends `terms`. Step 5 done (2026-12-07, breaking, ABI 48): the library exposes words + flags only. Removed: `SearchOptions.query`, `user_regex`, the `words` index map, `ExcludeOptions.query` / `words`, `PhraseOptions.query` (now `terms`, words), string alternatives / forms in syntax (a string = a plain word), the query-path lowering, `se_user_regex_kind` (the app decides a regex's kind), C# `SearchOptions(string)` / `ExcludeOptions(string)` / `Query`, Dart `SearchOptions(query)` / `userRegex` / `words` / `userRegexKind`. FtsLib's operator parsing (`tokenize_query`, `quoted_phrases`, the fuzzy clamp) moved into `dev/ftslib-query-syntax`; the library keeps text normalisation (`engine/src/search/word_terms.rs` `word_terms`), the paired-reading reduction and regex pattern compilation. The hybrid session's lexical side builds words (`semantic.rs`). `tests/terms_equivalence.rs` became `tests/terms_flags.rs` (flag semantics only). Appendix H is done.

@@ -1,6 +1,6 @@
 """Writes BENCHMARK-RESULTS.md at the repo root from the latest build logs
 and search_report.py JSON runs, and rewrites the generated specs summary between
-the SPECS markers in DETAILS.md and CLAUDE.md from the same data, so the three stay
+the SPECS markers in ENGINE-REFERENCE.md and CLAUDE.md from the same data, so the three stay
 consistent. Rerun it whenever new runs land or the engine changes.
 
     python -I -X utf8 dev/full-library-runs/benchmark_results_report.py [<results dir>] [--prefix P]
@@ -452,7 +452,7 @@ else:
 open(OUT, "w", encoding="utf-8", newline="\n").write("\n".join(md))
 print("wrote", OUT)
 
-# ---- generated summaries in DETAILS.md and CLAUDE.md (between the SPECS markers) ----
+# ---- generated summaries in ENGINE-REFERENCE.md and CLAUDE.md (between the SPECS markers) ----
 def speed_lines():
     out = []
     for set_, title in SETS:
@@ -533,5 +533,5 @@ def splice(path, block):
         print("no SPECS markers in", path)
 
 
-splice(os.path.join(ROOT, "DETAILS.md"), readme_block)
+splice(os.path.join(ROOT, "ENGINE-REFERENCE.md"), readme_block)
 splice(os.path.join(ROOT, "CLAUDE.md"), claude_block)

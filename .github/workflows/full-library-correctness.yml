@@ -131,7 +131,7 @@ jobs:
           for p in parts/*/; do cp -r "$p"/. out/; done
           printf 'OUT_DIR=%s\nRESULTS_DIR=%s\n' "$PWD/out" "$PWD/results" > dev/full-library-runs/full-library.local.env
           dev/full-library-runs/run-all.sh --steps report 2>&1 | tee out/logs/report-step.log || true
-          mkdir -p out/specs && cp BENCHMARK-RESULTS.md DETAILS.md out/specs/ && cp -r results out/specs/bench-results
+          mkdir -p out/specs && cp BENCHMARK-RESULTS.md ENGINE-REFERENCE.md out/specs/ && cp -r results out/specs/bench-results
           python3 -I -X utf8 dev/full-library-runs/run_summary.py out out/summary.json out/summary.md || rc=1
           printf '\nJobs: parity %s, otzaria %s\n' "${{ needs.parity.result }}" "${{ needs.otzaria.result }}" >> out/summary.md
           cat out/summary.md >> "$GITHUB_STEP_SUMMARY"

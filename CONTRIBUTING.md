@@ -19,7 +19,7 @@ these rules; `CLAUDE.md` (the agents' working knowledge) and `AGENTS.md` point h
   project names.
 - The demos are the test projects, so a `lib` holds no tests: Dart tests in `otzaria/demo/test`,
   C# checks in `kitveihakodesh/demo` (`SelfTest*.cs`); the engine's Rust tests in `dev/engine-tests`.
-- Needed docs live at the root (`DETAILS.md`), with no `docs/` folder.
+- Needed docs live at the root (`ENGINE-REFERENCE.md`), with no `docs/` folder.
 
 ### Capabilities vs usage
 
@@ -35,7 +35,7 @@ Never edit the SeforimSemanticSearch submodule from here; changes go to its own 
 README.md stays short and in the style of Otzaria/SeforimSemanticSearch's README: title + one-paragraph description,
 "Created by ..." line, "How the engine works" as numbered bold-label points, "Roadmap" as a checklist (done / open
 marks), then the closing links. Keep it current: the commit that finishes a roadmap item flips its mark, and a new
-planned item gets an open line. Details go in DETAILS.md, never in the README.
+planned item gets an open line. Details go in ENGINE-REFERENCE.md, never in the README.
 
 ### Working in this repo
 

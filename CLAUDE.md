@@ -2,18 +2,11 @@
 
 Hebrew full-text search over the Otzaria / Zayit `seforim.db`, built on a modified
 tantivy, returning **exactly** what KitveiHakodesh's FtsLib returns, plus Otzaria's
-search options. Read `DETAILS.md` for the architecture; this file is the working
+search options. Read `ENGINE-REFERENCE.md` for the architecture; this file is the working
 knowledge: rules the user set, how the parts fit, and lessons learned the hard way.
 
-**Purpose:** a new and improved search engine for Otzaria, and one engine that unifies
-the search of the KleiKodesh project (KitveiHakodesh, today on FtsLib) with Otzaria,
-so both apps share the same engine, index format and results.
-
-**The two main changes** (the reason this engine exists; keep them central):
-1. **Custom FST walks**: every search option is an automaton walked over the term
-   dictionary, shortest first, capped inside the walk.
-2. **Matched FST terms returned with the search** (`MatchedTermsSink`): the hits plus
-   the words the walks matched, in one pass, with no separate query.
+**Purpose and the two main changes** (custom FST walks; matched FST terms returned with the
+search): ENGINE-REFERENCE.md, sections "Purpose" and "The main changes" - keep them central.
 
 **Keep this file learning.** When a session teaches something non-obvious (a rule the
 user states, a trap hit, a decision made and why), add it to the right section below
@@ -204,7 +197,7 @@ in one or two lines. Remove entries that turn out to be wrong.
   diff holds only your changes before committing.
 - **Run a QA subagent before EVERY commit**: it reviews the staged diff (correctness,
   FtsLib parity, README kept current). Fix what it finds, then commit.
-- **Keep README.md / DETAILS.md current automatically**: every commit that adds, changes or
+- **Keep README.md / ENGINE-REFERENCE.md current automatically**: every commit that adds, changes or
   removes a feature, option, layout item, known difference or open item updates
   README.md in the SAME commit. Never leave it for later; don't wait to be asked.
 - **One SQLite per host app** (user, 2026-11-16): the C# engine package holds no SQLite / zstd;

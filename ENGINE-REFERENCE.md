@@ -1,14 +1,9 @@
-# SeforimDB Search Engine
+# Seforim search engine: engine reference
 
-A Hebrew full-text search engine for the Otzaria / Zayit `seforim.db`, built on
-tantivy and made to return **exactly what KitveiHakodesh's FtsLib returns**:
-the same matches, catalog order, snippets and highlights. It adds Otzaria's
-search options (prefixes, suffixes, ktiv, nikud, …) as fast walks over the
-term dictionary.
-
-Runs on any native platform (Windows, macOS, Linux, Android, iOS) through one
-C library. From .NET it's a package that works on both .NET 10 and .NET
-Framework 4.8.
+The technical reference of the engine: what the index stores, how it works, every part, each
+feature, and the measured parity with FtsLib. Introduction and roadmap: [README.md](README.md);
+governing design: [USAGE-CAPABILITIES-API.md](USAGE-CAPABILITIES-API.md); measured numbers:
+[BENCHMARK-RESULTS.md](BENCHMARK-RESULTS.md); rules: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## What the index stores (the bare minimum; the text stays in seforim.db)
 

@@ -23,7 +23,7 @@ pub mod indexing {
     pub mod throttle;
     pub mod merge_updates;
     pub mod ram_cleanup;
-    pub mod reorder;
+    pub mod sort;
 }
 pub mod inline_suggest;
 pub mod results {
@@ -52,7 +52,7 @@ pub use index::lines::{
     ExtraKind, ExtraSink, ExtraValue, IndexExtension, IndexOptions, IndexRules, LineDoc, LineHook, LineIndex, LineWriter,
     Sources, WriterState, LINE_FLAG_NO_CROSS,
 };
-pub use indexing::reorder::{ResortProgressFn, ResortStage};
+pub use indexing::sort::{ResortProgressFn, ResortStage};
 pub use inline_suggest::{Completion, CompletionOptions, CompletionRank, CompletionSession, CompletionStep};
 pub use results::order::{Bm25Source, Candidate, NeedTexts, ResultsOrder, SpellingPhrase, NOTICE_RELEVANCE_NEEDS_POSITIONS};
 pub use results::snippets::{MatchMode, Proximity, SnippetDescriptor, SnippetWindowLocator, DEFAULT_CONTEXT_WORDS, MARK_STRIDE};

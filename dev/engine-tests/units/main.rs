@@ -14,7 +14,7 @@ mod index {
 mod indexing {
     mod throttle;
     mod merge_updates;
-    mod reorder;
+    mod sort;
 }
 mod inline_suggest;
 mod results {

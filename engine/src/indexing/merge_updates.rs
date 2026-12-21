@@ -11,7 +11,7 @@
 //! Two kinds:
 //! - a plain merge (no book order): the lines keep their positions;
 //! - a REPACK (a book order given): one reordering merge (the re-sort of
-//!   [`crate::indexing::reorder`]) that renumbers the positions densely in that book
+//!   [`crate::indexing::sort`]) that renumbers the positions densely in that book
 //!   order. Needed when an update changed a book's line count, added or
 //!   removed a book: the host gives the changed books' new lines their
 //!   catalog positions in the CURRENT seforim.db numbering, which can
@@ -26,7 +26,7 @@
 //! whole; the partial files go at the next writer's garbage collection).
 //!
 //! Memory: a plain merge needs what [`crate::LineWriter::merge_all`] needs;
-//! a repack the same (see [`crate::indexing::reorder`]). Disk: old and new segment
+//! a repack the same (see [`crate::indexing::sort`]). Disk: old and new segment
 //! coexist until the publish (about twice the index).
 //!
 //! One writer per index: [`LineIndex::writer_with`] / [`LineIndex::writer_auto`]

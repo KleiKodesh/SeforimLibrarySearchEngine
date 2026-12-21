@@ -103,7 +103,7 @@ engine-ffi, the one native library `seforim_search_native`, in every build and r
 Every main-workspace build needs the submodule checked out (cargo loads its manifests) and its prebuilt static
 FAISS: `git submodule update --init engine/tantivy engine/SeforimSemanticSearch`, then
 `OTZARIA_FAISS_DIR=$(dev/faiss/fetch_prebuilt.sh [<triple>])` (hashes pinned in `dev/faiss/SHA256SUMS`; CI: action
-`.github/actions/engine-sources`; the Dart hook's cargo source fetches it itself). Queries embed with ONNX Runtime,
+`.github/actions/checkout-engine-sources-and-faiss`; the Dart hook's cargo source fetches it itself). Queries embed with ONNX Runtime,
 loaded at run time (feature `onnx`, default). Tests: CI job `sss-bindings` (engine-ffi with
 `--no-default-features --features semantic-test`: the hash stand-in embeds; fixture `dev/sss-fixture`).
 

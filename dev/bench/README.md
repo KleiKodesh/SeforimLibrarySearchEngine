@@ -57,7 +57,7 @@ minutes otherwise.
 distance, or 1000 (anywhere in the line); `w~k` = fuzzy k; wildcards, `%`, `|` and quoted
 phrases have no Otzaria equivalent and are `n/a`.
 
-**Speed per search type** (`typespeed.py`, workflow [typespeed](../../.github/workflows/typespeed.yml)):
+**Speed per search type** (`typespeed.py`, workflow [typespeed](../../.github/workflows/search-speed-vs-otzaria.yml)):
 ours (C ABI, positions + keep-marks index) vs Otzaria on `typespeed-queries.json`: every search type
 (single word, AND, phrase, distance in order / any order, prefix / suffix / infix by option and
 FtsLib syntax, fuzzy 1 and 2, nikud ignored / required, grammar, ktiv, negative, cross-line,

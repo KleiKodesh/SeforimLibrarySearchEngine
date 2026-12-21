@@ -78,7 +78,7 @@
 
   <!-- Prebuilt Windows library for submodule hosts (KitveiHakodesh): when no library is in
        $(NativeLibDir), or the one there was fetched for another commit, download the DLL that
-       .github/workflows/native-windows.yml attached to the prerelease native-<this checkout's
+       .github/workflows/native-windows-dll-per-commit.yml attached to the prerelease native-<this checkout's
        commit>, so a host builds without a Rust toolchain. A DLL with no .sha stamp beside it
        (cargo-built) is never replaced; a cargo build over a fetched DLL must delete the stamp.
        Opt out: SeforimFetchPrebuiltNative=false. Needs MSBuild 16.8+ (DownloadFile). Runs before
@@ -109,7 +109,7 @@
                   DestinationFolder="$(NativeLibDir)" DestinationFileName="$([System.IO.Path]::GetFileName('$(_SeNativeTemp)'))"
                   SourceUrl="https://github.com/Otzaria/SeforimSearchEngine/releases/download/native-$(_SeCommit)/seforim_search_native.dll" />
     <Error Condition="'$(_SeNeedFetch)' == 'true' and !Exists('$(_SeNativeTemp)')"
-           Text="SeforimSearch.Engine: no prebuilt native library for commit $(_SeCommit) (release native-$(_SeCommit)). Wait for the native-windows workflow of that commit, build the engine with cargo, or pass -p:SeforimFetchPrebuiltNative=false." />
+           Text="SeforimSearch.Engine: no prebuilt native library for commit $(_SeCommit) (release native-$(_SeCommit)). Wait for the native-windows-dll-per-commit workflow of that commit, build the engine with cargo, or pass -p:SeforimFetchPrebuiltNative=false." />
     <Copy Condition="'$(_SeNeedFetch)' == 'true'" SourceFiles="$(_SeNativeTemp)" DestinationFiles="$(_SeNativeDll)" Retries="5" RetryDelayMilliseconds="200" />
     <Delete Condition="'$(_SeNeedFetch)' == 'true'" Files="$(_SeNativeTemp)" />
     <WriteLinesToFile Condition="'$(_SeNeedFetch)' == 'true'" File="$(_SeNativeStamp)" Lines="$(_SeCommit)" Overwrite="true" />

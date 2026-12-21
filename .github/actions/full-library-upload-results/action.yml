@@ -1,4 +1,4 @@
-name: fullrun-upload
+name: full-library-upload-results
 description: Upload a fullrun job's OUT_DIR results (logs, diffs, reports), without indexes, DB or dumps
 inputs:
   name: { required: true, description: artifact name }

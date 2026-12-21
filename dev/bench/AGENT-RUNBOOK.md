@@ -28,7 +28,7 @@ Background: [DETAILS.md](../../DETAILS.md) (what is tested and why). Repo rules:
 
 ## GitHub Actions (correctness only)
 
-`gh workflow run fullrun.yml [-f db_tag=<SeforimLibrary tag>] [-f parity_sets="..."]` runs steps db, build-tools, build-indexes, parity (`PARITY_STRICT=1`), Otzaria counts (`SPEED_ENGINES=otz RUNS=1`), hitcount and verify-xl on windows runners (jobs `db`, `parity`, `otzaria`, `report`), configured through `bench.local.env` (`TOOLS`, `INDEXES`, `SPEED_ENGINES`, `PARITY_STRICT`, `DB_TAG`). No speed numbers: runner times are not representative. Fetch the result with `gh run download <run id> -n fullrun-report` (logs with exit codes, `parity/*-diffs.json`, `otz-hitcount.json`, `verify-xl.json`, `specs/`, `summary.json`, `summary.md`). Its results are not published into `bench-results/` automatically.
+`gh workflow run full-library-correctness.yml [-f db_tag=<SeforimLibrary tag>] [-f parity_sets="..."]` runs steps db, build-tools, build-indexes, parity (`PARITY_STRICT=1`), Otzaria counts (`SPEED_ENGINES=otz RUNS=1`), hitcount and verify-xl on windows runners (jobs `db`, `parity`, `otzaria`, `report`), configured through `bench.local.env` (`TOOLS`, `INDEXES`, `SPEED_ENGINES`, `PARITY_STRICT`, `DB_TAG`). No speed numbers: runner times are not representative. Fetch the result with `gh run download <run id> -n fullrun-report` (logs with exit codes, `parity/*-diffs.json`, `otz-hitcount.json`, `verify-xl.json`, `specs/`, `summary.json`, `summary.md`). Its results are not published into `bench-results/` automatically.
 
 Recovery: rerun the same command; finished units are skipped (`OUT_DIR/.done/`). `--force` redoes all requested units; delete one marker to redo one unit. An index is rebuilt automatically when its format string changed.
 

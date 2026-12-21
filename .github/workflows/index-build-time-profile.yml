@@ -6,7 +6,7 @@
 # linux: the same builds under `perf record` (sampling, no call graphs): time per thread kind and
 #   the top functions overall and per thread kind, printed into the log.
 # Everything key is printed into the job logs (artifact downloads may be blocked).
-name: buildprof
+name: index-build-time-profile
 
 on:
   workflow_dispatch:
@@ -25,7 +25,7 @@ env:
   PYTHONUTF8: "1"
 
 jobs:
-  db: # as fullrun.yml's: the seforim.db archive cached for this tag
+  db: # as full-library-correctness.yml's: the seforim.db archive cached for this tag
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -53,7 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
-      - uses: ./.github/actions/fullrun-setup
+      - uses: ./.github/actions/full-library-setup
         with: { db_tag: "${{ inputs.db_tag }}" }
       - name: tools + DB
         shell: bash

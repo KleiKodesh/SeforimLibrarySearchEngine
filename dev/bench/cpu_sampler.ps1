@@ -1,4 +1,4 @@
-# CPU / thread / memory sampler for build profiling (buildprof.yml). Every $Every seconds, for each
+# CPU / thread / memory sampler for build profiling (index-build-time-profile.yml). Every $Every seconds, for each
 # running process named in $Names: wall time since first seen, cores used over the last interval,
 # thread count, working set, and the busiest threads (cores each over the interval). Stops when
 # the file $Stop exists. Prints one line per sample (the job log keeps it).

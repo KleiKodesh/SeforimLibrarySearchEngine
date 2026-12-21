@@ -344,7 +344,7 @@ if os.path.exists(_ts):
     _d = json.load(open(_ts, encoding="utf-8"))
     md.append("## Search speed per search type, ours vs Otzaria\n")
     md.append(_d["meta"] + " Full tables, ours' stages and charts: `bench-results/typespeed/typespeed-report.md` "
-              "(workflow typespeed.yml). Warm medians; first = first page of 256 hits with snippets, total = every "
+              "(workflow search-speed-vs-otzaria.yml). Warm medians; first = first page of 256 hits with snippets, total = every "
               "hit known (Otzaria: one call, first = total, page cache cleared before each run).\n")
     md.append("| type | query | ours hits | Otzaria hits | ours first | ours total | Otzaria |")
     md.append("|---|---|---|---|---|---|---|")

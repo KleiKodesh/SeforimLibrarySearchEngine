@@ -5,7 +5,7 @@
 # with each other (user's rule); absolute times are a shared runner's, not a user machine's.
 # Result: one artifact `fullrun-report` (logs, parity diffs, hit counts, verification,
 # build reports, regenerated specs, summary.json). Fetch: gh run download <run id> -n fullrun-report
-name: fullrun
+name: full-library-correctness
 
 on:
   workflow_dispatch:
@@ -60,7 +60,7 @@ jobs:
       - name: KitveiHakodesh submodules Core needs (FastDocView + its SeekableDeflate, TextEncodingDetection)
         shell: bash
         run: git -C kkp submodule update --init --recursive KitveiHakodesh/FastDocView
-      - uses: ./.github/actions/fullrun-setup
+      - uses: ./.github/actions/full-library-setup
         with: { db_tag: "${{ inputs.db_tag }}" }
       - name: run (db, tools, indexes pos/nopos/ftslib/otzaria, parity, speed of all four engines on this one machine)
         shell: bash
@@ -82,7 +82,7 @@ jobs:
           [ -d C:/bench/parity ] || exit 0
           python -I -X utf8 dev/parity/explain_pos_diffs.py target/release/seforim_search_native.dll             C:/bench/indexes/ours-pos C:/bench/indexes/ours-nopos C:/bench/data/seforim.db C:/bench/parity 5             2>&1 | tee C:/bench/logs/explain-pos-diffs.log
       - if: always()
-        uses: ./.github/actions/fullrun-upload
+        uses: ./.github/actions/full-library-upload-results
         with: { name: part-parity }
 
   otzaria:
@@ -92,7 +92,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
-      - uses: ./.github/actions/fullrun-setup
+      - uses: ./.github/actions/full-library-setup
         with: { db_tag: "${{ inputs.db_tag }}" }
       - name: run (db, tools, indexes pos/otzaria, Otzaria counts, hit counts, cross-line + sameSection)
         shell: bash
@@ -112,7 +112,7 @@ jobs:
           mkdir -p C:/bench/logs
           python -I -X utf8 dev/bench/hitcount_diff.py target/release/seforim_search_native.dll C:/bench/indexes/ours-pos dev/bench/otzaria-driver/target/release/otzaria-driver.exe C:/bench/indexes/otzaria C:/bench/data/seforim.db C:/bench/otz-hitcount.json C:/bench/hc-diff.json 8 2>&1 | tee C:/bench/logs/hitcount-diff.log
       - if: always()
-        uses: ./.github/actions/fullrun-upload
+        uses: ./.github/actions/full-library-upload-results
         with: { name: part-otzaria }
 
   report:

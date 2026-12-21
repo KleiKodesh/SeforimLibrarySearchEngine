@@ -1,7 +1,7 @@
 # Autocomplete (engine/src/inline_suggest.rs) on the full library, on an index built as the app builds it
 # (no positions): time per typed letter, lines read, right and wrong suggestions, per line limit.
 # Prints the tables into the log (dev/bench/completion_bench.py).
-name: completion
+name: inline-suggest-full-library
 
 on:
   push:
@@ -50,7 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
-      - uses: ./.github/actions/fullrun-setup
+      - uses: ./.github/actions/full-library-setup
         with: { db_tag: "${{ inputs.db_tag || 'v37-20261105163520' }}" }
       - name: engine tests
         timeout-minutes: 40

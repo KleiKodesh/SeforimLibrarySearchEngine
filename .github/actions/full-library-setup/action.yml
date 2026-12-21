@@ -1,12 +1,12 @@
-name: fullrun-setup
-description: Toolchains, cargo cache, the cached seforim.db archive and bench.local.env for fullrun.yml
+name: full-library-setup
+description: Toolchains, cargo cache, the cached seforim.db archive and bench.local.env for full-library-correctness.yml
 inputs:
   db_tag: { required: true, description: Otzaria/SeforimLibrary release tag }
 runs:
   using: composite
   steps:
     # engine-ffi links FAISS (semantic search): submodules + the prebuilt, OTZARIA_FAISS_DIR
-    - uses: ./.github/actions/engine-sources
+    - uses: ./.github/actions/checkout-engine-sources-and-faiss
     - uses: actions/setup-python@v5
       with: { python-version: "3.14" }
     - uses: actions/setup-dotnet@v4

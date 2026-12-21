@@ -6,7 +6,7 @@
 # Results are printed into the log (artifact downloads may be blocked): the report, and the
 # result folder as base64 tar.gz between TYPESPEED-B64-BEGIN / -END (strip the timestamps,
 # `base64 -d | tar xz`); publish it as bench-results/typespeed/.
-name: typespeed
+name: search-speed-vs-otzaria
 
 on:
   workflow_dispatch:
@@ -50,7 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
-      - uses: ./.github/actions/fullrun-setup
+      - uses: ./.github/actions/full-library-setup
         with: { db_tag: "${{ inputs.db_tag }}" }
       - name: tools and indexes (ours positions + keep marks, Otzaria)
         shell: bash

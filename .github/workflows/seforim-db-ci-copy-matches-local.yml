@@ -1,6 +1,6 @@
 # Per-row content hashes of some books of a release seforim.db (manual): compares the CI copy
 # with a local one (dev/bench/row_hashes.py prints hashes only, no text).
-name: dbcheck
+name: seforim-db-ci-copy-matches-local
 
 on:
   workflow_dispatch:

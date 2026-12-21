@@ -1,15 +1,11 @@
-# Index-build A/B (manual, testing only): the engine's full build (base = the defaults, the
-# disjoint build since 2026-11-30) against other variants on the full-DB positions build. Windows:
-# one job per variant, all in parallel; each job builds the baseline too on its own runner and
-# reports the variant as a delta against it. Linux: the variants in one job, in order.
-# Variants (dev/bench/buildexp_variant.sh): base | legacy (the full build before the disjoint
-# default: SEFORIM_EXP_LEGACY_BUILD=1 + --lines-per-commit 20000) | lpcN (commit every N lines)
-# | parts joined with +. Per variant: the build report (stages, segments before the final merge,
-# peak working set, index size), a short search timing on the resulting index (common word,
-# leading-* via FM, fuzzy via FM; median of 3) and the hits of the buildexp + diff10 queries,
-# whose hashes the summary compares with base's (hit-set parity). Everything key is printed into
-# the job logs (artifact downloads may be blocked).
-name: buildexp
+# Index-build RAM A/B (manual, testing only). One job per variant and OS, all in parallel. Each
+# job builds its baseline (default base = the engine's defaults) and then baseline+variant on the
+# same runner, both under dev/bench/memsample.py, then the buildexp search timing and hit dump
+# (hit-set parity vs the baseline: the index must not change). The summary prints per variant:
+# build / merge time, peak anon (Linux) or private WS (Windows), peak file-backed / shared WS,
+# their sum, and the deltas against the job's own baseline. Variants: dev/bench/buildexp_variant.sh
+# (legacy = the full build before the disjoint default). Everything is printed into the job logs.
+name: index-build-memory-variants
 
 on:
   workflow_dispatch:
@@ -17,18 +13,22 @@ on:
       db_tag:
         description: Otzaria/SeforimLibrary release tag of seforim.db
         default: v37-20261105163520
+      base:
+        description: baseline variant (each variant runs as base+variant)
+        default: base
       windows_variants:
-        description: windows variants (one parallel job each, each with its own baseline)
+        description: windows variants (one parallel job each; empty = none)
         default: legacy
       linux_variants:
-        description: linux variants (empty = no linux job)
-        default: base legacy
+        description: linux variants (one parallel job each; empty = none)
+        default: legacy
 
 env:
   PYTHONUTF8: "1"
+  SEFORIM_ENGINE_TIMING: "1"
 
 jobs:
-  db: # as fullrun.yml's: the seforim.db archive cached for this tag
+  db: # as full-library-correctness.yml's: the seforim.db archive cached for this tag
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -50,52 +50,58 @@ jobs:
 
   plan:
     runs-on: ubuntu-latest
-    outputs: { variants: "${{ steps.v.outputs.variants }}" }
+    outputs:
+      windows: "${{ steps.v.outputs.windows }}"
+      linux: "${{ steps.v.outputs.linux }}"
     steps:
       - id: v
         run: |
-          echo "variants=$(for v in ${{ inputs.windows_variants }}; do [ "$v" = base ] || echo "$v"; done | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+          echo "windows=$(for v in ${{ inputs.windows_variants }}; do echo "$v"; done | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+          echo "linux=$(for v in ${{ inputs.linux_variants }}; do echo "$v"; done | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
 
   windows:
     needs: [db, plan]
-    if: needs.plan.outputs.variants != '[]'
+    if: needs.plan.outputs.windows != '[]'
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON(needs.plan.outputs.variants) }}
+        variant: ${{ fromJSON(needs.plan.outputs.windows) }}
     name: windows ${{ matrix.variant }}
     runs-on: windows-latest
     timeout-minutes: 360
-    env: { OUT: C:/bench }
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
-      - uses: ./.github/actions/fullrun-setup
+      - uses: ./.github/actions/full-library-setup
         with: { db_tag: "${{ inputs.db_tag }}" }
       - name: tools + DB
         shell: bash
         run: |
           printf 'TOOLS="engine demo"\n' >> dev/bench/bench.local.env
           dev/bench/run-all.sh --steps detect,db,build-tools
-      - name: variants
+      - name: baseline and variant under the sampler
         shell: bash
         run: |
           set -u +e +o pipefail
-          export SEFORIM_ENGINE_TIMING=1
-          DB=C:/bench/data/seforim.db
           DEMO=kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo.exe
           mkdir -p C:/bench/logs
-          nproc
-          for v in base ${{ matrix.variant }}; do
-            bash dev/bench/buildexp_variant.sh "$v" "$DEMO" "$DB" C:/bench/indexes/x C:/bench/logs
+          export BUILD_WRAP="python -I -u dev/bench/memsample.py --"
+          for v in "${{ inputs.base }}" "${{ inputs.base }}+${{ matrix.variant }}"; do
+            bash dev/bench/buildexp_variant.sh "$v" "$DEMO" C:/bench/data/seforim.db C:/bench/indexes/x C:/bench/logs
           done
       - name: summary
         if: always()
         shell: bash
-        run: python -I dev/bench/buildexp_summary.py C:/bench/logs
+        run: python -I dev/bench/buildexp_summary.py C:/bench/logs --base "${{ inputs.base }}"
 
   linux:
-    if: inputs.linux_variants != ''
+    needs: plan
+    if: needs.plan.outputs.linux != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.plan.outputs.linux) }}
+    name: linux ${{ matrix.variant }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
@@ -112,20 +118,20 @@ jobs:
       - name: disk
         run: |
           sudo mkdir -p /mnt/bench && sudo chown "$USER" /mnt/bench
-          df -h / /mnt; nproc; free -g; grep -m1 'model name' /proc/cpuinfo
+          df -h / /mnt; nproc; free -m; grep -m1 'model name' /proc/cpuinfo
       - name: tools + DB
         run: |
           printf 'OUT_DIR=/mnt/bench\nDB_TAG=%s\nTOOLS="engine demo"\n' "${{ inputs.db_tag }}" > dev/bench/bench.local.env
           dev/bench/run-all.sh --steps detect,db,build-tools
-      - name: variants
+      - name: baseline and variant under the sampler
         run: |
           set -u +e +o pipefail
-          export SEFORIM_ENGINE_TIMING=1
           DEMO=kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo
           mkdir -p /mnt/bench/logs
-          for v in ${{ inputs.linux_variants }}; do
+          export BUILD_WRAP="python -I -u dev/bench/memsample.py --"
+          for v in "${{ inputs.base }}" "${{ inputs.base }}+${{ matrix.variant }}"; do
             bash dev/bench/buildexp_variant.sh "$v" "$DEMO" /mnt/bench/data/seforim.db /mnt/bench/indexes/x /mnt/bench/logs
           done
       - name: summary
         if: always()
-        run: python -I dev/bench/buildexp_summary.py /mnt/bench/logs
+        run: python -I dev/bench/buildexp_summary.py /mnt/bench/logs --base "${{ inputs.base }}"

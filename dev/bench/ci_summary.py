@@ -1,4 +1,4 @@
-"""Summarise a full-DB run (CI workflow fullrun.yml, or any run-all OUT_DIR).
+"""Summarise a full-DB run (CI workflow full-library-correctness.yml, or any run-all OUT_DIR).
 
 usage: python -I -X utf8 dev/bench/ci_summary.py <out dir> [<summary.json> <summary.md>]
 Reads <out dir>/logs/*.log (last line `EXIT <code> (<min> min)`), parity/*-diffs.json

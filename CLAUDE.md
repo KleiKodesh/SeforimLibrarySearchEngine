@@ -388,7 +388,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   runner, 6.1 min on Linux. On Windows the auto writer's low-priority background mode starves
   tantivy's background merges (positions build: 804 segments before the final merge vs 38 on Linux, 27 with
   `--heap-mb`), its 9.75 min final merge spends ~5.5 min at 0.3 cores; 398 commits (every 20,000 lines)
-  cost 4.8 min on the single feeding thread. Profile with `.github/workflows/buildprof.yml`.
+  cost 4.8 min on the single feeding thread. Profile with `.github/workflows/index-build-time-profile.yml`.
 - **Full build = disjoint build** (2026-11-30, `writer_auto` on a library index): one indexing thread
   over the catalog-ordered feed gives disjoint segments that tantivy's sorted merge stacks; merge 4
   adjacent as you go, commit every 1M lines, normal priority, trim mappings + release heap. memexp run
@@ -598,7 +598,7 @@ engine-ffi, the one native library `seforim_search_native`, in every build and r
 Every main-workspace build needs the submodule checked out (cargo loads its manifests) and its prebuilt static
 FAISS: `git submodule update --init engine/tantivy engine/SeforimSemanticSearch`, then
 `OTZARIA_FAISS_DIR=$(dev/faiss/fetch_prebuilt.sh [<triple>])` (hashes pinned in `dev/faiss/SHA256SUMS`; CI: action
-`.github/actions/engine-sources`; the Dart hook's cargo source fetches it itself). Queries embed with ONNX Runtime,
+`.github/actions/checkout-engine-sources-and-faiss`; the Dart hook's cargo source fetches it itself). Queries embed with ONNX Runtime,
 loaded at run time (feature `onnx`, default). Tests: CI job `sss-bindings` (engine-ffi with
 `--no-default-features --features semantic-test`: the hash stand-in embeds; fixture `dev/sss-fixture`).
 

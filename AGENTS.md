@@ -41,6 +41,12 @@ often.
   readers, viewers, highlighting widgets, downloaders, seforim.db / SQLite reading, app
   dictionaries, grouping and display of results) stays in the host and never moves into
   the engine.
+- **Four thin layers, source folders, no packages.** (1) Rust engine with a small usage-level C ABI
+  (JSON or MessagePack by flag, nothing parsed twice, hits binary); (2) one thin engine-wrapper file per
+  language; (3) app logic folders (`dart/otzaria`, `csharp/KitveiHakodesh`), split by concern, each with a
+  thin app API; (4) demo + test projects (`dart/otzaria_demo`, `csharp/KitveiHakodesh.Demo`) that only call
+  the app API. Apps import the folders as source.
+- **Every search is cancellable**; a new search cancels the previous one; cancel never waits on a lock.
 - **Never add an AI co-author or any AI attribution line** to a commit or PR, in this repo
   or in `tantivy/`.
 - **Quick tests only** (unit tests, small fixtures, builds). Full-DB rebuilds, parity sets

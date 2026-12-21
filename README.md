@@ -264,6 +264,8 @@ Details and the release steps: [docs/packaging.md](docs/packaging.md).
 
 ## More documentation
 
+- [docs/decisions.md](docs/decisions.md): the project's decisions, newest first.
+
 | Doc | Contents |
 |---|---|
 | [docs/design.md](docs/design.md) | Design rules, capabilities vs usage, host-declared schema. |

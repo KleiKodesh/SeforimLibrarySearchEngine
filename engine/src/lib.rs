@@ -25,38 +25,22 @@
 // [`tokenizer`].
 //
 // Still to port: query parser + expanders, snippet window locator, searcher.
-#[path = "search/divine_name_placeholders.rs"]
-pub mod search_divine_name_placeholders;
-#[path = "search/explicit_terms.rs"]
-pub mod search_explicit_terms;
-#[path = "search/spelling_variants.rs"]
-pub mod search_spelling_variants;
 #[path = "search/fuzzy.rs"]
 pub mod search_fuzzy;
-#[path = "search/grammar_forms.rs"]
-pub mod search_grammar_forms;
 #[path = "search/grammar.rs"]
 pub mod search_grammar;
-#[path = "search/ignore_nikud.rs"]
-pub mod search_ignore_nikud;
+pub use search_grammar::forms as search_grammar_forms;
 #[path = "search/query_groups.rs"]
 pub mod search_query_groups;
-#[path = "search/word_terms.rs"]
-pub mod search_word_terms;
-#[path = "search/ignore_quotes.rs"]
-pub mod search_ignore_quotes;
 #[path = "search/term_set_automaton.rs"]
 pub mod search_term_set_automaton;
+pub use search_term_set_automaton::explicit_terms as search_explicit_terms;
 #[path = "results/snippets.rs"]
 pub mod results_snippets;
-#[path = "search/cross_line_edges.rs"]
-pub mod search_cross_line_edges;
-#[path = "search/regex_line.rs"]
-pub mod search_regex_line;
+pub use results_snippets::from_positions as results_snippets_from_positions;
 #[path = "search/regex.rs"]
 pub mod search_regex;
-#[path = "search/word_variants.rs"]
-pub mod search_word_variants;
+pub use search_regex::line as search_regex_line;
 #[path = "search/options_automaton.rs"]
 pub mod search_options_automaton;
 #[path = "search/wildcard.rs"]
@@ -89,6 +73,14 @@ pub use tokenizer::{
     character_classifier as text_hebrew_chars, html_tokenizer as text_html_word_scanner,
     index_tokenizer as text_tokenizer, plain_text_tokenizer as text_word_rule,
 };
+#[path = "search/word_matching.rs"]
+pub mod search_word_matching;
+pub use search_word_matching::word_terms as search_word_terms;
+pub use search_word_matching::ignore_nikud as search_ignore_nikud;
+pub use search_word_matching::ignore_quotes as search_ignore_quotes;
+pub use search_word_matching::spelling_variants as search_spelling_variants;
+pub use search_word_matching::word_variants as search_word_variants;
+pub use search_word_matching::divine_name_placeholders as search_divine_name_placeholders;
 #[path = "inline_suggest/suggest.rs"]
 pub mod inline_suggest;
 #[path = "index/documents.rs"]
@@ -97,8 +89,7 @@ pub mod index_documents;
 pub mod search_term_substring_expansion;
 #[path = "index/term_substring.rs"]
 pub mod index_term_substring;
-#[path = "index/term_substring_file.rs"]
-pub mod index_term_substring_file;
+pub use index_term_substring::file as index_term_substring_file;
 #[path = "index/lines.rs"]
 pub mod index_lines;
 #[path = "search/options.rs"]
@@ -117,8 +108,7 @@ pub mod indexing_auto_resources;
 pub(crate) mod search_same_section;
 #[path = "search/cross_line.rs"]
 pub(crate) mod search_cross_line;
-#[path = "results/snippets_from_positions.rs"]
-pub(crate) mod results_snippets_from_positions;
+pub use search_cross_line::edges as search_cross_line_edges;
 #[path = "search/streamed_hits.rs"]
 pub(crate) mod search_streamed_hits;
 #[path = "search/run.rs"]

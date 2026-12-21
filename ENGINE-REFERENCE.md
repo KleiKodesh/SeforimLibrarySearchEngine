@@ -905,7 +905,7 @@ way: every query, collector and statistic sees one index with more segments.
     naming the line regex. It runs in one book's text, the book view: Otzaria's
     `prepareUserRegexMatcher` / `findMatches` (Dart, `otzaria/lib/otzaria_text.dart`,
     over the C ABI `se_term_regex_*` / `se_line_regex_*`), ported as Otzaria does
-    it (`engine/src/search/regex_line.rs`: `LinePlan`, `LineView`). The app tells the
+    it (`engine/src/search/regex.rs`: `LinePlan`, `LineView`). The app tells the
     user before searching. Why: Otzaria's library
     path counted unverified candidates in its totals and its full scan returned nothing; no
     host but our Dart demo fed it (KitveiHakodesh and C# never use it), so the candidate /
@@ -1176,7 +1176,7 @@ way: every query, collector and statistic sees one index with more segments.
   matching) and each phrase alternative (so several user-regex words under a distance rule too).
   `engine/src/search/cross_line.rs`:
   - The two lines are one virtual line of their content words (Otzaria's
-    `content_range`, `engine/src/search/cross_line_edges.rs`): L's positions up to
+    `content_range`, `engine/src/search/cross_line.rs`): L's positions up to
     its last content word, then L+1's from its first content word, right
     after it; a trailing enumerator of L and a leading one of L+1 (`(x)`,
     `[x]`, `{x}`, `(49):`; 1-5 letters, digits, quotes or `*`; a `(X) [Y]`
@@ -2956,7 +2956,7 @@ every differing query.
   `*`, no `?`) and a `%` word: each variant is expanded like the typed
   pattern and ORed in its slot. The rules are a per-word option,
   `ktiv_rules`: `otzaria` (default, Otzaria's vav / yod rules) or `ftslib`,
-  a step-for-step port of FtsLib's `KetivExpander` (`engine/src/search/spelling_variants.rs`:
+  a step-for-step port of FtsLib's `KetivExpander` (`engine/src/search/word_matching.rs`:
   preserved suffixes, edge vav / yod consonantal, single deletions, bare
   skeleton, base-3 insertion masks over the first 4 gaps, original-stem
   insertions, cap 40 distinct forms in FtsLib's order), whose forms are the

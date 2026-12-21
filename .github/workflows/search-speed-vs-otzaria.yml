@@ -1,10 +1,14 @@
-# Search speed per search type, ours vs Otzaria, on ONE runner in ONE job (comparable with each
-# other; absolute times are a shared runner's). Builds ours with the app's options (positions +
-# keep marks) and Otzaria's index (search_engine 5babbce, dev/otzaria-reference-engine), then runs
-# dev/full-library-runs/search_speed_by_type.py over dev/full-library-runs/search-speed-by-type-queries.json (every search type, common /
-# medium / rare queries): first page and total, cold and warm (median), hit counts, ours' stages.
-# Results are printed into the log (artifact downloads may be blocked): the report, and the
-# result folder as base64 tar.gz between TYPESPEED-B64-BEGIN / -END (strip the timestamps,
+# First-page search speed per search type (CONTRIBUTING.md "Search speed": the first page within 100 ms
+# warm, every query and search type, through the C# and the Dart host), beside Otzaria's engine, on
+# ONE runner in ONE job (comparable with each other; absolute times are a shared runner's). Builds ours
+# with the app's options (positions + keep marks) and Otzaria's index (search_engine 5babbce,
+# dev/otzaria-reference-engine), the C# demo and the Dart demo (AOT, `dart build cli`), then runs
+# dev/full-library-runs/search_speed_by_type.py over dev/full-library-runs/search-speed-by-type-queries.json:
+# per query, the first page warm (median) and cold through the Dart simple API (SeforimLibrary.search),
+# the C# simple API (SeforimIndex.SearchStreaming + page texts + locate), the engine's C ABI (stages,
+# for profiling) and Otzaria's engine.
+# Results are printed into the log (artifact downloads may be blocked): the report, and the result
+# folder as base64 tar.gz between TYPESPEED-B64-BEGIN / -END (strip the timestamps,
 # `base64 -d | tar xz`); publish it as dev/full-library-runs/results/typespeed/.
 name: search-speed-vs-otzaria
 
@@ -17,6 +21,12 @@ on:
       warm_runs:
         description: warm runs per query (after one cold run)
         default: "5"
+      page:
+        description: first-page size (rows)
+        default: "50"
+      only:
+        description: only these query or type ids (comma separated; empty = all)
+        default: ""
 
 env:
   OUT: C:/bench
@@ -52,6 +62,7 @@ jobs:
         with: { submodules: recursive }
       - uses: ./.github/actions/full-library-setup
         with: { db_tag: "${{ inputs.db_tag }}" }
+      - uses: dart-lang/setup-dart@v1
       - name: tools and indexes (ours positions + keep marks, Otzaria)
         shell: bash
         run: |
@@ -69,16 +80,32 @@ jobs:
         shell: bash
         run: |
           for f in /c/bench/logs/build-*.log; do echo "===== $f"; grep -E 'stage: |index size: |build: |EXIT |^ +\.[a-z]+ +[0-9.]+ MB' "$f" | sed 's/[^ -~]/?/g' || true; done
-      - name: search speed per type (ours vs Otzaria, same runner)
+      - name: Dart demo (AOT bundle; the engine library from the cargo build above)
+        shell: bash
+        run: |
+          set -o pipefail
+          (cd otzaria && dart pub get >/dev/null)
+          cd otzaria/demo
+          dart pub get >/dev/null
+          dart build cli -o C:/bench/dartcli 2>&1 | tail -20
+          ls C:/bench/dartcli/bundle/bin
+      - name: first-page speed per type (Dart, C#, engine, Otzaria; same runner)
         shell: bash
         run: |
           set -o pipefail
           mkdir -p /c/bench/typespeed
           export TYPESPEED_MACHINE="$(grep -E '^(OS|CPU):' /c/bench/machine.txt | tr '\n' ';' | sed 's/[^ -~]/?/g')"
-          python -I -X utf8 dev/full-library-runs/search_speed_by_type.py target/release/seforim_search_native.dll C:/bench/indexes/ours-marks \
-            dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe C:/bench/indexes/otzaria \
-            "$(python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --find-only | tail -n1)" dev/full-library-runs/search-speed-by-type-queries.json \
-            C:/bench/typespeed "${{ inputs.warm_runs }}" 2>&1 | tee /c/bench/typespeed/typespeed.log
+          only=()
+          [ -n "${{ inputs.only }}" ] && only=(--only "${{ inputs.only }}")
+          python -I -X utf8 dev/full-library-runs/search_speed_by_type.py --lib "$PWD/target/release/seforim_search_native.dll" \
+            --index C:/bench/indexes/ours-marks \
+            --db "$(python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --find-only | tail -n1)" \
+            --queries dev/full-library-runs/search-speed-by-type-queries.json --out C:/bench/typespeed \
+            --runs "${{ inputs.warm_runs }}" --page "${{ inputs.page }}" \
+            --dart C:/bench/dartcli/bundle/bin/otzaria_demo.exe \
+            --cs "$PWD/kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo.exe" \
+            --otz dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe --otz-index C:/bench/indexes/otzaria \
+            "${only[@]}" 2>&1 | tee /c/bench/typespeed/typespeed.log
       - name: print results into the log
         if: always()
         shell: bash
@@ -88,12 +115,13 @@ jobs:
           for f in /c/bench/logs/build-marks.log /c/bench/logs/build-otzaria.log; do
             [ -f "$f" ] && grep -E 'stage: |index size: |build: |EXIT |^ +\.[a-z]+ +[0-9.]+ MB' "$f" > /c/bench/typespeed/logs/$(basename "$f") || true
           done
-          # engine stage timings of the queries that ask for them (ours_env SEFORIM_ENGINE_TIMING)
-          for f in /c/bench/typespeed/q-*-ours.log; do
-            grep -q '\[timing\]' "$f" 2>/dev/null && { echo "===== $(basename "$f")"; grep -E '\[timing\]|^\{' "$f" | sed 's/[^ -~]/?/g'; }  || true
+          # the engine's stage timings (one SEFORIM_ENGINE_TIMING run per query), kept with the results
+          for f in /c/bench/typespeed/q-*-{dart,cs,engine,otz}.log; do cp "$f" /c/bench/typespeed/logs/ 2>/dev/null || true; done
+          for f in /c/bench/typespeed/q-*-engine-timing.log; do
+            grep -E '\[timing\]|^\{' "$f" | sed 's/[^ -~]/?/g' > "/c/bench/typespeed/logs/$(basename "$f")" || true
           done
           echo "TYPESPEED-B64-BEGIN"
-          tar czf - -C /c/bench typespeed/typespeed.json typespeed/typespeed-report.md typespeed/machine.txt typespeed/logs 2>/dev/null | base64 -w 0 | fold -w 4000 || true
+          tar czf - -C /c/bench typespeed/typespeed.json typespeed/typespeed-report.md typespeed/machine.txt typespeed/logs typespeed/generations.json 2>/dev/null | base64 -w 0 | fold -w 4000 || true
           echo; echo "TYPESPEED-B64-END"
       - if: always()
         uses: actions/upload-artifact@v4

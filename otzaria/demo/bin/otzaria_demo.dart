@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:otzaria_demo/update_command.dart';
@@ -10,6 +11,8 @@ import 'package:otzaria_search/otzaria_search.dart';
 const _usage = '''
 otzaria_demo build  [--db path] [--index dir] [--max-lines N] [--max-books N] [--keep-marks] [--no-positions]
 otzaria_demo search [--db path] [--index dir] [options] <query>
+otzaria_demo typespeed [--db path] [--index dir] [search options] [--runs N] [--page N] [--dump-request file] <query>
+                    first-page time through the simple API (SeforimLibrary.search): 1 cold + N warm runs, JSON lines
 otzaria_demo update [--db path] [--index dir] [--wait] [--watch]
                     per-book update by book.contentHash, then the background merge
 
@@ -40,7 +43,9 @@ search options (Otzaria names):
   --group section     (Otzaria's grouping; limit/offset then count groups)
   --limit N (100: rows per page) --offset N (0) --pages N (1: pages shown one after another)  --context N (8)
   --count             exact totals: all lines passing every filter, and per book
-  --order catalog|relevance  results order (Otzaria's sortBy; default catalog)
+  --order catalog|relevance|generation  results order (Otzaria's sortBy; default catalog)
+  --generations file  generation order: {"bookId": generation} (the app's chronologicalOrderForBook)
+  --books 1,2,3       only these book ids
   word alternatives: write a,b in the query (Otzaria sets them per word in the UI)
   library paths: --native path (seforim_search_native), --zstd path (libzstd)
 ''';
@@ -53,7 +58,7 @@ Map<String, String?> _parse(List<String> args, List<String> rest) {
     'match-count', 'exclude', 'exclude-scope', 'exclude-options', 'dictionary', 'acronyms', 'group', 'group-scan',
     'order', 'scope', 'lexical', 'max-books', 'books', 'k', 'ort', 'model', 'query-file', 'vectors', 'line', //
     'lines', 'query', 'threads', 'repeat', 'chunking-identity', 'report', 'graph', 'identity', 'queries', 'segment', 'manifest', //
-    'replay',
+    'replay', 'runs', 'page', 'dump-request', 'generations',
   };
   for (var i = 0; i < args.length; i++) {
     final a = args[i];
@@ -96,6 +101,8 @@ Future<void> main(List<String> args) async {
         } finally {
           index.close();
         }
+      case 'typespeed':
+        await _typespeed(db, indexDir, o, rest.join(' '));
       case 'search':
         db.clearUnreadable();
         await _search(db, indexDir, o, rest.join(' '));
@@ -308,105 +315,8 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
   }
   final index = SeforimIndex.open(dir);
   final info = index.info();
-  final words = oq.splitQueryWords(query);
-  // a,b alternatives per word (Otzaria's alternativeWords map).
-  final alts = <int, List<String>>{};
-  final mainWords = <String>[];
-  for (var i = 0; i < words.length; i++) {
-    final parts = words[i].split(',').where((p) => p.isNotEmpty).toList();
-    mainWords.add(parts.first);
-    if (parts.length > 1) alts[i] = parts.sublist(1);
-  }
-  const flagToOption = {
-    'grammar-prefixes': OtzariaOption.grammaticalPrefixes,
-    'grammar-suffixes': OtzariaOption.grammaticalSuffixes,
-    'prefixes': OtzariaOption.prefixes,
-    'suffixes': OtzariaOption.suffixes,
-    'ktiv': OtzariaOption.fullOrDefective,
-    'partial': OtzariaOption.partial,
-    'typos': OtzariaOption.typoTolerance,
-    'ignore-gershayim': OtzariaOption.ignoreGershayim,
-    'aramaic-prefixes': OtzariaOption.aramaicPrefixes,
-    'aramaic-suffixes': OtzariaOption.aramaicSuffixes,
-    'nikud': OtzariaOption.nikud,
-    'teamim': OtzariaOption.teamim,
-    'translation': OtzariaOption.aramaicTranslation,
-    'acronym': OtzariaOption.acronyms,
-  };
-  // The negative words: a,b alternatives per word (negativeAlternativeWords)
-  // and, with --exclude-options, their own option set on every negative word
-  // (Otzaria's negative options as the app sends them, per word).
-  final negWords = <String>[];
-  final negAlts = <int, List<String>>{};
-  for (final w in oq.splitQueryWords(o['exclude'] ?? '')) {
-    final parts = w.split(',').where((p) => p.isNotEmpty).toList();
-    if (parts.isEmpty) continue;
-    if (parts.length > 1) negAlts[negWords.length] = parts.sublist(1);
-    negWords.add(parts.first);
-  }
-  final negOptions = o['exclude-options']
-      ?.split(',')
-      .map((f) => f.trim())
-      .where((f) => f.isNotEmpty)
-      .map((f) => flagToOption[f] ?? (throw ArgumentError('--exclude-options: unknown option "$f"')))
-      .toSet();
-  final contextWords = _int(o, 'context') ?? 8;
-  final req = OtzariaSearch(
-    query: mainWords.join(' '),
-    mode: SearchMode.values.byName(o['mode'] ?? 'advanced'),
-    globalOptions: {
-      for (final e in flagToOption.entries)
-        if (o.containsKey(e.key)) e.value: true
-    },
-    alternativeWords: alts,
-    distance: _int(o, 'distance') ?? 0,
-    anyOrder: o.containsKey('any-order'),
-    wordMatchMode: switch (o['match'] ?? 'all') {
-      'any' => WordMatchMode.anyWord,
-      'most' => WordMatchMode.mostWords,
-      'atleast' => WordMatchMode.atLeast,
-      _ => WordMatchMode.all,
-    },
-    wordMatchCount: _int(o, 'match-count') ?? 1,
-    negativeQuery: negWords.join(' '),
-    negativeWordOptions: negOptions == null ? null : {for (var i = 0; i < negWords.length; i++) i: negOptions},
-    negativeAlternativeWords: negAlts,
-    acronymLexicon: o['acronyms'] == null ? null : AcronymLexicon.load(o['acronyms']!),
-    translations: o['dictionary'] == null ? null : TranslationLexicon.load(o['dictionary']!),
-    magicDictionary: o['lexical'] == null ? null : LexicalDb.open(o['lexical']!),
-    negativeScope: switch (o['exclude-scope'] ?? 'distance') {
-      'paragraph' => NegativeScope.sameParagraph,
-      'section' => NegativeScope.sameSection,
-      _ => NegativeScope.wordDistance,
-    },
-    fuzzyDistance: _int(o, 'fuzzy-distance') ?? 1,
-    prefixMaxLetters: _int(o, 'prefix-max'),
-    suffixMaxLetters: _int(o, 'suffix-max'),
-    partOfWordMaxLetters: _int(o, 'partial-max'),
-    grammarPrefixMaxLetters: _int(o, 'grammar-prefix-max'),
-    marksIndex: info.keepMarks,
-    customSpacing:
-        o['spacing'] == null ? null : {for (final (i, g) in o['spacing']!.split(',').indexed) i: int.parse(g.trim())},
-  );
-  final request = req.toOptions(contextWords: contextWords);
-  final bookFilter = o['book'] == null ? null : db.booksMatching(o['book']!);
-  // filtered search by book: done by the engine (book_id is in the index)
-  if (bookFilter != null) request.books = bookFilter.toList();
-  // Otzaria's sortBy. Its generation order needs the app's per-book
-  // generationOrder (chronologicalOrderForBook), which this demo does not port.
-  request.order = switch (o['order'] ?? 'catalog') {
-    'relevance' => ResultsOrder.relevance,
-    'catalog' || 'catalogue' => ResultsOrder.catalog,
-    final other => throw ArgumentError('--order: catalog or relevance, not "$other"'),
-  };
-  // relevance: base books (isBaseBook) first within each tier (issue #6)
-  if (request.order == ResultsOrder.relevance) request.baseBooks.addAll(db.baseBooks());
-  req.warnings.toSet().forEach((w) => stderr.writeln('warning: $w'));
-  request.crossLine = o.containsKey('cross-line');
-  request.sameSection = o['scope'] == 'section';
-  // positions index: each hit keeps the window decided during the search
-  // (word-level descriptor); display only finishes it with the text
-  request.wordWindows = info.positions;
+  final request = _buildRequest(db, info, o, query);
+  final contextWords = request.contextWords;
 
   if (request.lineRegex != null) {
     // Otzaria's Line kind (a pattern crossing spaces, ^, $, \b) is not a
@@ -502,6 +412,153 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
 
 /// The result page through [SearchWorker] (issue #16): the same hits,
 /// snippets and output as the sync path, with the engine on a worker isolate.
+/// `typespeed`: the time to the first page of ready results through the simple API the app calls
+/// ([SeforimLibrary.search]: worker isolate, streamed search, the page's texts from seforim.db,
+/// located snippets, short rows' context, references and titles). The clock starts at the search
+/// call and stops when the first [ResultPage] (`--page` rows, default 50) is in the caller's hands;
+/// the subscription is then cancelled (the rest of the list is not a goal). The library (worker +
+/// index) is opened before the clock, timed apart. Run 0 = cold (the process's first search), then
+/// `--runs` warm runs (default 5). One JSON line per run on stdout.
+Future<void> _typespeed(SeforimDb db, String dir, Map<String, String?> o, String query) async {
+  final openWatch = Stopwatch()..start();
+  final lib = await SeforimLibrary.open(dir, source: db, nativePath: o['native']);
+  final info = await lib.worker.info();
+  stdout.writeln(jsonEncode({'open_ms': openWatch.elapsedMicroseconds / 1000}));
+  try {
+    final request = _buildRequest(db, info, o, query);
+    if (o['dump-request'] != null) File(o['dump-request']!).writeAsStringSync(jsonEncode(request.toJson()));
+    final page = _int(o, 'page') ?? 50, runs = _int(o, 'runs') ?? 5;
+    for (var run = 0; run <= runs; run++) {
+      final sw = Stopwatch()..start();
+      final first = await lib.search(request, pageSize: page).first;
+      final ms = sw.elapsedMicroseconds / 1000;
+      stdout.writeln(jsonEncode({
+        'run': run,
+        'first_ms': ms,
+        'rows': first.results.length,
+        'snippets': first.results.where((h) => h.snippet != null).length,
+        'hits_so_far': first.hitCount,
+        'complete': first.complete,
+      }));
+    }
+  } finally {
+    await lib.close();
+  }
+}
+
+/// The engine request of the `search` options (Otzaria's query model, [OtzariaSearch]).
+SearchOptions _buildRequest(SeforimDb db, IndexInfo info, Map<String, String?> o, String query) {
+  final words = oq.splitQueryWords(query);
+  // a,b alternatives per word (Otzaria's alternativeWords map).
+  final alts = <int, List<String>>{};
+  final mainWords = <String>[];
+  for (var i = 0; i < words.length; i++) {
+    final parts = words[i].split(',').where((p) => p.isNotEmpty).toList();
+    mainWords.add(parts.first);
+    if (parts.length > 1) alts[i] = parts.sublist(1);
+  }
+  const flagToOption = {
+    'grammar-prefixes': OtzariaOption.grammaticalPrefixes,
+    'grammar-suffixes': OtzariaOption.grammaticalSuffixes,
+    'prefixes': OtzariaOption.prefixes,
+    'suffixes': OtzariaOption.suffixes,
+    'ktiv': OtzariaOption.fullOrDefective,
+    'partial': OtzariaOption.partial,
+    'typos': OtzariaOption.typoTolerance,
+    'ignore-gershayim': OtzariaOption.ignoreGershayim,
+    'aramaic-prefixes': OtzariaOption.aramaicPrefixes,
+    'aramaic-suffixes': OtzariaOption.aramaicSuffixes,
+    'nikud': OtzariaOption.nikud,
+    'teamim': OtzariaOption.teamim,
+    'translation': OtzariaOption.aramaicTranslation,
+    'acronym': OtzariaOption.acronyms,
+  };
+  // The negative words: a,b alternatives per word (negativeAlternativeWords)
+  // and, with --exclude-options, their own option set on every negative word
+  // (Otzaria's negative options as the app sends them, per word).
+  final negWords = <String>[];
+  final negAlts = <int, List<String>>{};
+  for (final w in oq.splitQueryWords(o['exclude'] ?? '')) {
+    final parts = w.split(',').where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) continue;
+    if (parts.length > 1) negAlts[negWords.length] = parts.sublist(1);
+    negWords.add(parts.first);
+  }
+  final negOptions = o['exclude-options']
+      ?.split(',')
+      .map((f) => f.trim())
+      .where((f) => f.isNotEmpty)
+      .map((f) => flagToOption[f] ?? (throw ArgumentError('--exclude-options: unknown option "$f"')))
+      .toSet();
+  final contextWords = _int(o, 'context') ?? 8;
+  final req = OtzariaSearch(
+    // a user regex /.../ goes whole (Otzaria's UserRegexQuery); else the words without their a,b alternatives
+    query: isUserRegex(query) ? query.trim() : mainWords.join(' '),
+    mode: SearchMode.values.byName(o['mode'] ?? 'advanced'),
+    globalOptions: {
+      for (final e in flagToOption.entries)
+        if (o.containsKey(e.key)) e.value: true
+    },
+    alternativeWords: alts,
+    distance: _int(o, 'distance') ?? 0,
+    anyOrder: o.containsKey('any-order'),
+    wordMatchMode: switch (o['match'] ?? 'all') {
+      'any' => WordMatchMode.anyWord,
+      'most' => WordMatchMode.mostWords,
+      'atleast' => WordMatchMode.atLeast,
+      _ => WordMatchMode.all,
+    },
+    wordMatchCount: _int(o, 'match-count') ?? 1,
+    negativeQuery: negWords.join(' '),
+    negativeWordOptions: negOptions == null ? null : {for (var i = 0; i < negWords.length; i++) i: negOptions},
+    negativeAlternativeWords: negAlts,
+    acronymLexicon: o['acronyms'] == null ? null : AcronymLexicon.load(o['acronyms']!),
+    translations: o['dictionary'] == null ? null : TranslationLexicon.load(o['dictionary']!),
+    magicDictionary: o['lexical'] == null ? null : LexicalDb.open(o['lexical']!),
+    negativeScope: switch (o['exclude-scope'] ?? 'distance') {
+      'paragraph' => NegativeScope.sameParagraph,
+      'section' => NegativeScope.sameSection,
+      _ => NegativeScope.wordDistance,
+    },
+    fuzzyDistance: _int(o, 'fuzzy-distance') ?? 1,
+    prefixMaxLetters: _int(o, 'prefix-max'),
+    suffixMaxLetters: _int(o, 'suffix-max'),
+    partOfWordMaxLetters: _int(o, 'partial-max'),
+    grammarPrefixMaxLetters: _int(o, 'grammar-prefix-max'),
+    marksIndex: info.keepMarks,
+    customSpacing:
+        o['spacing'] == null ? null : {for (final (i, g) in o['spacing']!.split(',').indexed) i: int.parse(g.trim())},
+  );
+  final request = req.toOptions(contextWords: contextWords);
+  final bookFilter = o['book'] == null ? null : db.booksMatching(o['book']!);
+  // filtered search by book: done by the engine (book_id is in the index)
+  if (bookFilter != null) request.books = bookFilter.toList();
+  // --books 1,2,3: these book ids (the speed harness's book filters)
+  if (o['books'] != null) request.books = [for (final b in o['books']!.split(',')) int.parse(b.trim())];
+  // Otzaria's sortBy
+  request.order = switch (o['order'] ?? 'catalog') {
+    'relevance' => ResultsOrder.relevance,
+    'catalog' || 'catalogue' => ResultsOrder.catalog,
+    'generation' => ResultsOrder.generation,
+    final other => throw ArgumentError('--order: catalog, relevance or generation, not "$other"'),
+  };
+  // generation order: the app's per-book generation (chronologicalOrderForBook) from a JSON
+  // file {"bookId": generation} (--generations); books absent come last
+  if (request.order == ResultsOrder.generation && o['generations'] != null) {
+    final m = jsonDecode(File(o['generations']!).readAsStringSync()) as Map<String, dynamic>;
+    request.bookGenerations.addAll({for (final e in m.entries) int.parse(e.key): e.value as int});
+  }
+  // relevance: base books (isBaseBook) first within each tier (issue #6)
+  if (request.order == ResultsOrder.relevance) request.baseBooks.addAll(db.baseBooks());
+  req.warnings.toSet().forEach((w) => stderr.writeln('warning: $w'));
+  request.crossLine = o.containsKey('cross-line');
+  request.sameSection = o['scope'] == 'section';
+  // positions index: each hit keeps the window decided during the search
+  // (word-level descriptor); display only finishes it with the text
+  request.wordWindows = info.positions;
+  return request;
+}
+
 Future<void> _pageAsync(SeforimDb db, String dir, String? nativePath, SearchOptions request, int contextWords,
     Map<int, String> titles, int limit, int offset, int pages, bool positions) async {
   final worker = await SearchWorker.spawn(dir, nativePath: nativePath);

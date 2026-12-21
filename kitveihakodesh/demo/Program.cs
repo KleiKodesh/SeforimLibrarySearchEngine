@@ -18,6 +18,8 @@ namespace SeforimSearch.Demo
     ///   count  [--db path] [--index dir] [--prefixes] [--suffixes] [--distance N] [--ordered] [--cancel-after MS] query...
     ///   load   [--db path] [--index dir] --queries file [--searchers N] [--rounds R] [--commit-every MS] [--update-lines K] [--update-from P]
     ///          (issue #31: N concurrent searches while a writer commits K re-indexed lines every MS ms; see LoadCommand)
+    ///   typespeed [--db path] [--index dir] [--runs N] [--page N] [--distance N] [--ordered] [--cross-line] [--same-section]
+    ///          [--books 1,2,3] [--opt Name,Name] query...   (first-page time through the simple API; see TypeSpeedCommand)
     ///   resort [--db path] [--index dir] [--simulate-move-tenth]
     ///          (re-sort the index into the DB's current catalog order without re-indexing; see ResortCommand)
     /// The seforim.db path defaults to KitveiHakodesh's resolution order
@@ -45,6 +47,7 @@ namespace SeforimSearch.Demo
             }
             Console.Error.WriteLine($"db: {db}\nindex: {index}\nengine: {SeforimIndex.NativeVersion}  runtime: {System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}");
 
+            if (command == "typespeed") return TypeSpeedCommand.Run(args, db, index);
             using var engine = new SeforimDbFtsEngine(index, new SeforimDbSqliteDataSource(db));
             if (command == "build") return Build(engine, args);
             if (command == "search") return Search(engine, args);

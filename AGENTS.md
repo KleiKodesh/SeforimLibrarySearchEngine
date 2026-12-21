@@ -71,7 +71,9 @@ reverted other agents' work. So:
 
 - `engine/` is the Rust engine and holds only capabilities: generic search functions with no app's
   names, schema, syntax, display rules or defaults.
-- `engine/bindings/` (`ffi`, `csharp`, `dart`) is only a thin layer over the Rust, with no usage in it.
+- The C ABI (FFI) is part of the engine: one file in `engine/`, built into the one engine library.
+- Each app's binding is one thin file over the C ABI, with no usage in it, kept in that app's `lib`:
+  the Dart binding in `otzaria/lib`, the C# binding in `kitveihakodesh/lib`. There is no bindings folder.
 - `otzaria/` (`lib`, `demo`) holds Otzaria's usage, written in Dart.
 - `kitveihakodesh/` (`lib`, `demo`) holds Kitvei HaKodesh's usage, written in C#.
 - `dev/` is the one folder for all development material: tools, scripts, benchmarks and their

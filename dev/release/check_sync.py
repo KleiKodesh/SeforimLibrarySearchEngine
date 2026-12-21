@@ -56,7 +56,7 @@ def main():
     abis = {
         "engine SE_ABI_VERSION": grab("engine/src/ffi.rs", r"pub const SE_ABI_VERSION: u32 = (\d+);"),
         "Dart seforimAbiVersion": grab("otzaria/lib/native.dart", r"const int seforimAbiVersion = (\d+);"),
-        "C# NativeAbi.Expected": grab("kitveihakodesh/lib/SeforimSearch.cs", r"public const int Expected = (\d+);"),
+        "C# NativeAbi.Expected": grab("kitveihakodesh/lib/NativeBinding.cs", r"public const int Expected = (\d+);"),
     }
     if len(set(abis.values())) != 1:
         errors.append("ABI versions differ: " + ", ".join(f"{k}={v}" for k, v in abis.items()))

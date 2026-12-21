@@ -248,7 +248,7 @@ engine/src/       line index fed by host · search in catalog order · snippet s
    ↑
 engine/src/ffi.rs        C ABI → seforim_search_native.dll (the engine crate's cdylib)
    ↑
-kitveihakodesh/lib/      SeforimSearch.cs (thin binding) + .NET API, netstandard2.0
+kitveihakodesh/lib/      NativeBinding.cs (thin binding) + .NET API, netstandard2.0
    ↑
 kitveihakodesh/demo/     CLI + selftest; Host/ = host logic ported from Core / FtsLib
                                (build / updates, coordinator, batch plan, snippet texts);
@@ -567,7 +567,7 @@ In `CONTRIBUTING.md` (the one source; binding for every contributor and agent).
 
 Submodule `engine/SeforimSemanticSearch` (Otzaria's, like this engine; never edit it here) is compiled into
 the engine crate (engine/src), the one native library `seforim_search_native`, in every build and release: its C ABI se_sss_* is
-in `engine/src/ffi.rs` (mod sss); bindings C# `kitveihakodesh/lib/SeforimSearch.cs` (SssNative) + `SemanticEngine.cs`, Dart `otzaria/lib/semantic_search.dart`.
+in `engine/src/ffi.rs` (mod sss); bindings C# `kitveihakodesh/lib/NativeBinding.cs` (SssNative) + `SemanticSearch.cs`, Dart `otzaria/lib/semantic_search.dart`.
 Every main-workspace build needs the submodule checked out (cargo loads its manifests) and its prebuilt static
 FAISS: `git submodule update --init engine/tantivy engine/SeforimSemanticSearch`, then
 `OTZARIA_FAISS_DIR=$(dev/faiss-prebuilt/fetch_prebuilt.sh [<triple>])` (hashes pinned in `dev/faiss-prebuilt/SHA256SUMS`; CI: action

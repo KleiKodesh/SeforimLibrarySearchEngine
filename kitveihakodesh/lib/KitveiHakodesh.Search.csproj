@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Kitvei HaKodesh's engine package: SeforimSearch.cs is the thin binding of the native
+    Kitvei HaKodesh's engine package: NativeBinding.cs is the thin binding of the native
     library seforim_search_native (the engine crate engine/src, its C ABI engine/src/ffi.rs);
     the other files are the .NET API over it. No SQLite here (one SQLite per host app).
 

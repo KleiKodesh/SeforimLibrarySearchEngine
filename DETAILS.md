@@ -853,7 +853,7 @@ way: every query, collector and statistic sees one index with more segments.
   On an index that keeps marks a plain word keeps its typed nikud /
   te'amim (vocalized search). The paired-reading reduction `(X) [Y]` -> Y
   is a host text helper (`se_reduce_paired_readings`). FtsLib's syntax
-  parser lives in the test-only crate `dev/ftslib-syntax`
+  parser lives in the test-only crate `dev/ftslib-query-syntax`
   (`tokenize_query`, `quoted_phrases`, `terms(q)`), and in the C# demo's
   `Host/FtsQuerySyntax.cs`.
 - **User regex queries `/.../`** (`search_regex.rs`, Otzaria's
@@ -1486,7 +1486,7 @@ way: every query, collector and statistic sees one index with more segments.
     word's options + their own overrides; kind flags never inherited).
     Search-level `line_regex` = the line kind of the user regex (rejected in
     library search). One lowering (`search_options.rs` `lower_words`); test queries
-    keep FtsLib syntax through the test-only crate `dev/ftslib-syntax`
+    keep FtsLib syntax through the test-only crate `dev/ftslib-query-syntax`
     (`terms(q)`: edge stars stay FtsLib wildcards, the form for hosts with FtsLib syntax and KitveiHakodesh parity; `terms_with_flags(q)`: Otzaria-style, edge stars as `advanced_prefixes` / `advanced_suffixes` / `part_of_word`);
     `tests/terms_flags.rs` checks the flags' semantics.
     Hosts (appendix H step 3): C# `new SearchOptions(IEnumerable<WordSpec>)` (`WordSpec` = `Text` +

@@ -7,6 +7,9 @@ description = "Test support only: FtsLib's query syntax parsed into the engine's
 license = "MIT"
 publish = false
 
+[lib]
+path = "lib.rs"
+
 [dependencies]
 seforim_engine = { package = "seforim-engine", path = "../../engine/src" }
 serde_json = "1"

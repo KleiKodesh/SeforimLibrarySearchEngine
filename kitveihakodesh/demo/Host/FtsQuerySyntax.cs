@@ -6,7 +6,7 @@ namespace SeforimSearch.Demo.Host
     /// <summary>
     /// FtsLib's query syntax parsed into the engine's words + flags (appendix H: the library takes
     /// <see cref="WordSpec"/>s and never parses syntax; each app parses its own). A C# port of
-    /// <c>dev/ftslib-syntax</c> <c>terms(q)</c> (stars stay FtsLib wildcards, for parity):
+    /// <c>dev/ftslib-query-syntax</c> <c>terms(q)</c> (stars stay FtsLib wildcards, for parity):
     /// <list type="bullet">
     /// <item>words cut on space / tab / CR / LF and <c>|</c>, after the paired readings are reduced;</item>
     /// <item><c>a | b</c>: b is an alternative of a (one slot);</item>

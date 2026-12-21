@@ -13,7 +13,7 @@ autobenches = false
 
 [dependencies]
 seforim_engine = { package = "seforim-engine", path = "../../engine/src" }
-ftslib-syntax = { path = "../ftslib-syntax" }
+ftslib-syntax = { path = "../ftslib-query-syntax" }
 serde_json = "1"
 tantivy = { path = "../../engine/tantivy" }
 fs4 = "0.13.1"

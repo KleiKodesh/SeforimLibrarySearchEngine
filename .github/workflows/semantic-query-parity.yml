@@ -12,7 +12,7 @@ on:
         default: master
   push:
     branches: [master]
-    paths: ["semantic/semantic-query/**", "semantic/ffi/query.rs", "engine/bindings/c/engine-ffi/tests/query_model.rs", "engine/bindings/dart/seforim_search/test/query_model_test.dart", "engine/bindings/dart/seforim_search/test/otzaria_backend_test.dart", "engine/bindings/dart/seforim_search/lib/**", "engine/bindings/dart/seforim_search/pubspec.yaml", "engine/bindings/c/engine-ffi/src/**", "semantic/ffi/**", "semantic/seforim-vectors/**", "semantic/otzaria-semantic/**", ".github/workflows/semantic-query-parity.yml"]
+    paths: ["semantic/semantic-query/**", "semantic/ffi/query.rs", "engine/bindings/ffi/engine-ffi/tests/query_model.rs", "engine/bindings/dart/seforim_search/test/query_model_test.dart", "engine/bindings/dart/seforim_search/test/otzaria_backend_test.dart", "engine/bindings/dart/seforim_search/lib/**", "engine/bindings/dart/seforim_search/pubspec.yaml", "engine/bindings/ffi/engine-ffi/src/**", "semantic/ffi/**", "semantic/seforim-vectors/**", "semantic/otzaria-semantic/**", ".github/workflows/semantic-query-parity.yml"]
 
 jobs:
   parity:

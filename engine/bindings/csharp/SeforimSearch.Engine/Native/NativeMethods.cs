@@ -13,7 +13,7 @@ namespace SeforimSearch.Engine.Native
     }
 
     /// <summary>
-    /// The C ABI of seforim_search_native (engine/bindings/c/engine-ffi/src/lib.rs). Strings
+    /// The C ABI of seforim_search_native (engine/bindings/ffi/engine-ffi/src/lib.rs). Strings
     /// cross as UTF-8 pointer + length; status calls return 0 / -1 with the
     /// message in se_last_error.
     /// </summary>
@@ -311,7 +311,7 @@ namespace SeforimSearch.Engine.Native
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern void se_search_close(IntPtr search);
 
-        // ── Documents index (engine/bindings/c/engine-ffi/src/documents.rs) ──
+        // ── Documents index (engine/bindings/ffi/engine-ffi/src/documents.rs) ──
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern DocsIndexHandle se_docs_create(byte* dir, UIntPtr dirLen, byte* spec, UIntPtr specLen);
 

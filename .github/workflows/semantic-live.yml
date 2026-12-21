@@ -7,9 +7,9 @@ name: semantic-live
 #           through the engine (manifest + model identity), opened with Otzaria's openSemanticArtifact; library
 #           lines must find themselves in semantic, hybrid and hybrid semantic-only search, and every test
 #           query gets hits. Path: Dart -> C ABI -> Rust; then the same searches from Rust straight through the
-#           C ABI (engine/bindings/c/engine-ffi/tests/live_otzaria.rs, from the Dart leg's replay): same vectors, same hits.
+#           C ABI (engine/bindings/ffi/engine-ffi/tests/live_otzaria.rs, from the Dart leg's replay): same vectors, same hits.
 #  pardes:  Pardes's semantic pack (pack 8, the one KitveiHakodesh's reference hits are of) through the C ABI
-#           from Rust (engine/bindings/c/engine-ffi/tests/live_pardes.rs): Pardes's reference query vectors must give the
+#           from Rust (engine/bindings/ffi/engine-ffi/tests/live_pardes.rs): Pardes's reference query vectors must give the
 #           reference k-NN hits, the engine's own query vectors their top 10; the same through Dart
 #           (engine/bindings/dart/seforim_search/test/live_pardes_test.dart, VectorKnnIndex + QueryModel).
 #  Zayit:   no vectors of its own to download (semantic/supported-models.json: zayit models []); its library
@@ -24,7 +24,7 @@ on:
     - cron: "23 1 * * 0"
   push:
     branches: [master]
-    paths: ["semantic/**", "engine/bindings/c/engine-ffi/src/**", "engine/bindings/c/engine-ffi/tests/live_pardes.rs", "engine/bindings/c/engine-ffi/tests/live_otzaria.rs",
+    paths: ["semantic/**", "engine/bindings/ffi/engine-ffi/src/**", "engine/bindings/ffi/engine-ffi/tests/live_pardes.rs", "engine/bindings/ffi/engine-ffi/tests/live_otzaria.rs",
             "engine/bindings/dart/seforim_search/test/live_pardes_test.dart", "engine/bindings/dart/seforim_search/lib/**",
             "otzaria/demo/**", ".github/workflows/semantic-live.yml"]
 

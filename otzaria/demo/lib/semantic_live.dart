@@ -5,7 +5,7 @@
 // as KitveiHakodesh's SemanticSearchCheck checks the app. Prints counts only (no Hebrew in the log).
 // [replayFile]: every query, its vector, options and hits, and every row and text the engine asked
 // for, written as JSON for the same check straight through the C ABI from Rust
-// (engine/bindings/c/engine-ffi/tests/live_otzaria.rs), which must give the same vectors and hits.
+// (engine/bindings/ffi/engine-ffi/tests/live_otzaria.rs), which must give the same vectors and hits.
 
 import 'dart:convert';
 

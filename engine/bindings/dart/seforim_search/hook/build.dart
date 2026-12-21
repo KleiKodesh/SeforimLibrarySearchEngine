@@ -16,7 +16,7 @@ void main(List<String> args) async {
     final code = input.config.code;
     final target = targetName(code);
     final workspace = Directory.fromUri(input.packageRoot.resolve('../../../'));
-    final hasSources = File.fromUri(workspace.uri.resolve('engine/bindings/c/engine-ffi/Cargo.toml')).existsSync();
+    final hasSources = File.fromUri(workspace.uri.resolve('engine/bindings/ffi/engine-ffi/Cargo.toml')).existsSync();
     final cargo = _findCargo();
 
     // `optional: true`: a library that cannot be had (no file, no pinned
@@ -157,8 +157,8 @@ Future<File> _cargoBuild(BuildInput input, BuildOutputBuilder output, String car
   output.dependencies.addAll([
     workspace.uri.resolve('Cargo.lock'),
     workspace.uri.resolve('Cargo.toml'),
-    for (final crate in ['engine/bindings/c/engine-ffi', 'engine/src', 'otzaria/lib/otzaria-compat', 'engine/user-docs', 'semantic/seforim-vectors', 'semantic/otzaria-semantic', 'semantic/semantic-query', 'engine/tantivy']) workspace.uri.resolve('$crate/Cargo.toml'),
-    for (final crate in ['engine/bindings/c/engine-ffi', 'engine/src', 'otzaria/lib/otzaria-compat', 'engine/user-docs', 'semantic/seforim-vectors', 'semantic/otzaria-semantic', 'semantic/semantic-query', 'engine/tantivy']) workspace.uri.resolve(crate == 'engine/src' ? '$crate/' : '$crate/src/'),
+    for (final crate in ['engine/bindings/ffi/engine-ffi', 'engine/src', 'otzaria/lib/otzaria-compat', 'engine/user-docs', 'semantic/seforim-vectors', 'semantic/otzaria-semantic', 'semantic/semantic-query', 'engine/tantivy']) workspace.uri.resolve('$crate/Cargo.toml'),
+    for (final crate in ['engine/bindings/ffi/engine-ffi', 'engine/src', 'otzaria/lib/otzaria-compat', 'engine/user-docs', 'semantic/seforim-vectors', 'semantic/otzaria-semantic', 'semantic/semantic-query', 'engine/tantivy']) workspace.uri.resolve(crate == 'engine/src' ? '$crate/' : '$crate/src/'),
     workspace.uri.resolve('semantic/ffi/'),
   ]);
   return out;

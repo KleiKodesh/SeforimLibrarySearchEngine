@@ -29,7 +29,7 @@ OTZARIA-DROP-IN.md).
   Windows x64, Linux x64, macOS arm64, all real downloads: Otzaria's library, the catalog's recommended model and
   its newest vector release, installed and opened as Otzaria does (`openSemanticArtifact`), library lines must find
   themselves in semantic / hybrid search (Dart demo `semantic-live`), then the same searches from Rust straight
-  through the C ABI from the Dart leg's replay (`engine/bindings/c/engine-ffi/tests/live_otzaria.rs`: same query vectors, same
+  through the C ABI from the Dart leg's replay (`engine/bindings/ffi/engine-ffi/tests/live_otzaria.rs`: same query vectors, same
   hits); Pardes's pack 8 against KitveiHakodesh's reference hits through the C ABI from Rust
-  (`engine/bindings/c/engine-ffi/tests/live_pardes.rs`) and from Dart (`engine/bindings/dart/seforim_search/test/live_pardes_test.dart`).
+  (`engine/bindings/ffi/engine-ffi/tests/live_pardes.rs`) and from Dart (`engine/bindings/dart/seforim_search/test/live_pardes_test.dart`).
   Zayit ships no vectors of its own (its library uses the Pardes pack).

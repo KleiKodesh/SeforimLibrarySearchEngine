@@ -1,6 +1,6 @@
 // Live: Pardes's real semantic pack through Dart (QueryModel + VectorKnnIndex,
 // C ABI se_query_* + se_knn_*, Rust), the Dart leg of semantic-live.yml beside
-// engine/bindings/c/engine-ffi/tests/live_pardes.rs, with the same checks. Needs the pack unpacked
+// engine/bindings/ffi/engine-ffi/tests/live_pardes.rs, with the same checks. Needs the pack unpacked
 // and KitveiHakodesh's reference (SemanticSearchCheck/testdata: queries.txt,
 // vectors.f32 = Pardes's own query vectors, hits.txt = the k-NN ids that matched
 // Pardes): SEFORIM_TEST_ORT, SEFORIM_TEST_PARDES_PACK (folder holding

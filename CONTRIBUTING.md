@@ -22,6 +22,26 @@ these rules; `CLAUDE.md` (the agents' working knowledge) and `AGENTS.md` point h
   C# checks in `kitveihakodesh/demo` (`SelfTest*.cs`); the engine's Rust tests in `dev/engine-tests`.
 - Needed docs live at the root (`ENGINE-REFERENCE.md`), with no `docs/` folder.
 
+### File names and grouping (maintainer, 2026-12-21)
+
+The file list must say at a glance what the code can do (see `engine/src`).
+
+- One feature = one file. A helper with one user lives in its user's file; parts of one feature are
+  merged into one file as `pub mod part { ... }` sections listed in the file's header, never split
+  over several files.
+- A name says WHAT the file is, never how it works: a short plain role noun, preferably the name
+  other projects already use for it (`tokenizer`, `searcher`, `fm_index`, `term_expansion`,
+  `inline_suggest`, `throttle`). No jargon (`automaton`, `scanner`, `sidecar`), no sentence-like or
+  vague names (`run`, `runner`, `load`, `memory`), and the name must match what the code does.
+- Group by subfolder, never by name prefix; a subfolder only when it holds several features of one
+  kind (`index/`, `search/`). A one-file folder is not allowed; a file goes in the folder of what it
+  works on (`sort`, `merge_updates` work on an existing index: `index/`).
+- Within `search/`, the search types a user picks start with `_` (`_regex`, `_fuzzy`, ...) so they
+  sort together; the shared parts every search uses (`searcher`, `options`, `term_expansion`,
+  `order`, `snippets`) have no `_`.
+- Module paths in code follow the folders exactly: no `#[path]`, no old-name aliases.
+- Renames and moves change no behaviour: one batch, `cargo check`, push at once; tests run after.
+
 ### Capabilities vs usage
 
 - Capabilities are Rust. Usage is C# or Dart.

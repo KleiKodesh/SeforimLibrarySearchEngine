@@ -92,6 +92,19 @@ planned item gets an open line. Details go in ENGINE-REFERENCE.md, never in the 
 - Any new native dependency is added, in the same commit, to the shipped set (`vc_runtime.py`) and to
   the import check (`dev/release/windows_imports.py`). Details: ENGINE-REFERENCE.md, "Windows runtime".
 
+### Search speed: the first page feels instant (maintainer, 2026-12-21)
+
+- The first page of results (the first batch, in the page size each app uses, rows with snippets ready)
+  comes back within **100 ms** (the usual "feels instant" limit), warm (index open, not the process's
+  first search), for EVERY query of the benchmark sets and every search type: plain, phrase, wildcard,
+  fuzzy, grammar / prefix-suffix, regex, cross-line, same-section, distance, book filters, relevance and
+  generation order. Through the C# host and the Dart host alike.
+- The cold first search after the app starts is reported apart; target: as low as practical.
+- Time to the full hit list is not a goal; nothing may make the first page wait for it.
+- Every speed-affecting change is measured in GitHub Actions on the full library
+  (`search-speed-vs-otzaria.yml`) and its numbers committed to BENCHMARK-RESULTS.md. A query over
+  budget is fixed in the engine, or reported with its measured floor and why; the rule is never lowered.
+
 ### Working in this repo
 
 - Never add an AI co-author or any AI attribution line to a commit or PR, here or in `engine/tantivy/`.

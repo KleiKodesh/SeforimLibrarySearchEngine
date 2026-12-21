@@ -119,6 +119,8 @@ in one or two lines. Remove entries that turn out to be wrong.
   app plumbing. The limit (user): build in only SEARCH capabilities; anything that USES
   the engine (UI, viewers, highlighting widgets, downloaders, seforim.db reading, app
   dictionaries, result grouping/display) stays in the host, never in the engine.
+- **First page within 100 ms, warm, every query and search type, C# and Dart hosts** (user, 2026-12-21;
+  CONTRIBUTING.md "Search speed"): measured in GitHub Actions on the full library, numbers committed.
 - **Quick tests only by default** (user's rule): unit tests, otzaria_cases, small fixtures,
   builds. Full-DB rebuilds, full parity sets, speed benchmarks and hit-count reruns run ONLY
   when the user explicitly asks; meanwhile mark the affected report sections as stale.

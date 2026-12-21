@@ -620,6 +620,11 @@ pub struct TextToken {
     pub utf16_start: usize,
     /// UTF-16 end, exclusive.
     pub utf16_end: usize,
+    /// UTF-16 end of the word's own text: [`utf16_end`](Self::utf16_end)
+    /// without the tags that follow the word inside its span (`w<sup>`,
+    /// `w</b>`). Highlight marks and a window's end use it, so neither
+    /// runs into a tag; inner tags of a word split by tags stay inside.
+    pub utf16_text_end: usize,
     /// Cumulative count of visible characters up to but not including the
     /// first letter of this token.
     pub visible_start: usize,
@@ -647,6 +652,7 @@ impl TextToken {
             raw_end: position + 1,
             utf16_start: position,
             utf16_end: position + 1,
+            utf16_text_end: position + 1,
             visible_start: position,
             letters: 1,
             position,
@@ -654,6 +660,37 @@ impl TextToken {
             norm_len: 0,
         }
     }
+}
+
+/// UTF-16 end of a word's own text: its span without the tags that close
+/// it (`w<sup`, `w</b>`, `w<br`; the span ends at a block tag's `>`, so
+/// the last tag may lack it). A tag BETWEEN the word's letters stays.
+pub(crate) fn text_end(text: &str, span: &WordSpan) -> usize {
+    let (start, mut end) = (span.byte_start, span.byte_end);
+    let mut utf16 = span.utf16_end;
+    while let Some(lt) = text[start..end].rfind('<') {
+        let tail = &text[start + lt..end];
+        match tail.find('>') {
+            Some(gt) if gt + 1 != tail.len() => break, // text after the tag
+            _ => {
+                utf16 -= tail.encode_utf16().count();
+                end = start + lt;
+            }
+        }
+    }
+    utf16
+}
+
+/// UTF-16 length of `text` without its trailing tags and whitespace.
+fn trailing_text_end(text: &str) -> usize {
+    let mut t = text.trim_end();
+    while t.ends_with('>') {
+        match t.rfind('<') {
+            Some(lt) => t = t[..lt].trim_end(),
+            None => break,
+        }
+    }
+    t.encode_utf16().count()
 }
 
 /// The number of word positions in `text` (the last position + 1; 0 for a
@@ -677,6 +714,9 @@ pub struct TextTokens {
     tokens: Vec<TextToken>,
     keep_marks: bool,
     raw_utf16_len: usize,
+    /// UTF-16 end of the text without its trailing tags and whitespace
+    /// ([`text_utf16_end`](Self::text_utf16_end)).
+    text_utf16_end: usize,
     /// Visible length of the text last tokenized (`tokenize_pair` shifts
     /// the right line's `visible_start` past it).
     visible_len: usize,
@@ -699,6 +739,7 @@ impl TextTokens {
         self.tokens.clear();
         let norm = &mut self.norm;
         let tokens = &mut self.tokens;
+        self.text_utf16_end = trailing_text_end(text);
         (self.raw_utf16_len, self.visible_len) =
             scan_counted(text, self.keep_marks, |word, span| {
                 let norm_start = norm.len();
@@ -708,6 +749,7 @@ impl TextTokens {
                     raw_end: span.byte_end,
                     utf16_start: span.utf16_start,
                     utf16_end: span.utf16_end,
+                    utf16_text_end: text_end(text, &span),
                     visible_start: span.visible_start,
                     letters: span.letters,
                     position: span.position,
@@ -728,12 +770,14 @@ impl TextTokens {
         self.norm.clear();
         self.tokens.clear();
         let tokens = &mut self.tokens;
+        self.text_utf16_end = trailing_text_end(text);
         (self.raw_utf16_len, self.visible_len) = scan_until(text, self.keep_marks, true, |_, span| {
             let token = TextToken {
                 raw_start: span.byte_start,
                 raw_end: span.byte_end,
                 utf16_start: span.utf16_start,
                 utf16_end: span.utf16_end,
+                utf16_text_end: text_end(text, &span),
                 visible_start: span.visible_start,
                 letters: span.letters,
                 position: span.position,
@@ -793,6 +837,7 @@ impl TextTokens {
                 raw_end: span.byte_end + bytes,
                 utf16_start: span.utf16_start + utf16,
                 utf16_end: span.utf16_end + utf16,
+                utf16_text_end: text_end(right, &span) + utf16,
                 visible_start: span.visible_start + visible,
                 letters: span.letters,
                 position: span.position - skip + words,
@@ -801,6 +846,7 @@ impl TextTokens {
             });
         });
         self.raw_utf16_len = utf16 + right_len;
+        self.text_utf16_end = utf16 + trailing_text_end(right);
         self.visible_len = visible + right_visible;
         split
     }
@@ -812,12 +858,20 @@ impl TextTokens {
         self.tokens.clear();
         self.tokens.extend(positions.map(TextToken::at_position));
         self.raw_utf16_len = self.tokens.last().map_or(0, |t| t.utf16_end);
+        self.text_utf16_end = self.raw_utf16_len;
         self.visible_len = self.raw_utf16_len;
     }
 
     /// The tokens from the last [`tokenize`](Self::tokenize) call.
     pub fn tokens(&self) -> &[TextToken] {
         &self.tokens
+    }
+
+    /// UTF-16 end of the text last tokenized without the tags and
+    /// whitespace that close it: where a window that runs to the line's
+    /// end stops (a snippet carries no closing tag).
+    pub fn text_utf16_end(&self) -> usize {
+        self.text_utf16_end
     }
 
     /// Length in UTF-16 code units of the text last tokenized (C#'s

@@ -2767,8 +2767,8 @@ mod tests {
             let buf = se_find_all_matches(text.as_ptr(), text.len(), words.as_ptr(), wl.as_ptr(), 1, 0);
             let v = std::slice::from_raw_parts(buf.data, buf.len).to_vec();
             se_buffer_free(buf);
-            // a mark spans to the next visible char (closing tag included), as every locate
-            assert_eq!(v, vec![0, 2, 0, 9, 6, 0, 18, 2, 0]);
+            // a mark covers the word's own text, never the tag closing it (NE-036), as every locate
+            assert_eq!(v, vec![0, 2, 0, 9, 2, 0, 18, 2, 0]);
             let buf = se_find_all_matches(text.as_ptr(), text.len(), words.as_ptr(), wl.as_ptr(), 0, 0);
             assert_eq!(buf.len, 0);
             se_buffer_free(buf);

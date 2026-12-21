@@ -458,7 +458,8 @@ impl SnippetWindowLocator {
             crate::scanner::scan_with(text, keep, |word, span| {
                 let ordinal = lookup(word);
                 if ordinal != NO_TERM {
-                    mark_ranges.extend([span.utf16_start, span.utf16_end - span.utf16_start, ordinal as usize]);
+                    let end = crate::scanner::text_end(text, &span);
+                    mark_ranges.extend([span.utf16_start, end - span.utf16_start, ordinal as usize]);
                 }
             });
             return mark_ranges;
@@ -852,7 +853,7 @@ impl SnippetWindowLocator {
         }
 
         let (snap_start, snap_end, s_idx, e_idx) =
-            expand_window(tokens, raw_len, i_left, i_right, *context_words);
+            expand_window(tokens, text_tokens.text_utf16_end(), i_left, i_right, *context_words);
 
         // Visible words actually inside the window: lets the host detect a
         // "short" snippet for free (it may then re-locate over a longer text).
@@ -884,7 +885,7 @@ impl SnippetWindowLocator {
             snap_start,
             snap_end,
             leading_ellipsis: snap_start > 0,
-            trailing_ellipsis: snap_end < raw_len,
+            trailing_ellipsis: snap_end < text_tokens.text_utf16_end(),
             mark_ranges,
         }
     }
@@ -982,7 +983,7 @@ impl SnippetWindowLocator {
             };
         }
         let (snap_start, snap_end, s_idx, e_idx) =
-            expand_window(tokens, raw_len, i_left, i_right, *context_words);
+            expand_window(tokens, text_tokens.text_utf16_end(), i_left, i_right, *context_words);
         let masked = occurrence_marks(tokens, ordinals, prepared, &rule, (s_idx, e_idx), (i_left, i_right), brk, marks);
         collect_mark_ranges(tokens, ordinals, snap_start, snap_end, mark_ranges, masked.then_some((&marks.mask[..], s_idx)));
         SnippetDescriptor {
@@ -993,7 +994,7 @@ impl SnippetWindowLocator {
             snap_start,
             snap_end,
             leading_ellipsis: snap_start > 0,
-            trailing_ellipsis: snap_end < raw_len,
+            trailing_ellipsis: snap_end < text_tokens.text_utf16_end(),
             mark_ranges,
         }
     }
@@ -1566,10 +1567,13 @@ fn expand_window(
         tokens[s_idx].utf16_start
     };
 
-    // snap_end: RawEnd of the last context token (includes its trailing
-    // separator) rather than the next token's start.
+    // snap_end: the end of the last context token's own text (no tag that
+    // closes it: a snippet never ends inside or on a tag) rather than the
+    // next token's start.
+    // At the line's end: the text's end without its closing tags
+    // (`raw_len` here is `TextTokens::text_utf16_end`).
     let snap_end = if e_idx + 1 < tokens.len() {
-        tokens[e_idx].utf16_end
+        tokens[e_idx].utf16_text_end
     } else {
         raw_len
     };
@@ -1607,7 +1611,8 @@ fn collect_mark_ranges(
                 continue;
             }
         }
-        let tok_end = tok.utf16_end.min(snap_end);
+        // the word's own text: a mark never covers the tag that closes it
+        let tok_end = tok.utf16_text_end.min(snap_end);
         mark_ranges.push(tok.utf16_start);
         mark_ranges.push(tok_end - tok.utf16_start);
         mark_ranges.push(ordinal as usize);
@@ -2352,6 +2357,49 @@ mod tests {
         assert!(t.elapsed() < std::time::Duration::from_secs(2), "{:?}", t.elapsed());
     }
 
+    /// NE-036: a mark covers the word's own text only, never the tag that
+    /// closes it (`w<sup`, `w</b>`, `w<br`, a footnote marker), and a window
+    /// never ends inside or on a tag. A tag between a word's letters stays.
+    #[test]
+    fn marks_and_window_end_stop_before_a_closing_tag() {
+        let a = "\u{05D0}\u{05D1}\u{05D2}";
+        let cases = [
+            (format!("x {a}<sup>1</sup> y"), a.to_string()),
+            (format!("x <b>{a}</b> y"), a.to_string()),
+            (format!("x {a}<sup class=\"footnote-marker\">1</sup> y"), a.to_string()),
+            (format!("x <small>{a}</small><sup>2</sup> y"), a.to_string()),
+            (format!("x {a}<br>y"), a.to_string()),
+            (format!("<b>{a}</b>"), a.to_string()),
+            (format!("x \u{05D0}<b>\u{05D1}</b>\u{05D2}</i> y"), "\u{05D0}<b>\u{05D1}</b>\u{05D2}".to_string()),
+        ];
+        let p = PreparedQueryGroups::from_groups(&[vec![a]]);
+        for (text, want) in &cases {
+            for context in [0, 1] {
+                let mut loc = SnippetWindowLocator::new(context);
+                let d = loc.locate(text, &p, false, 0);
+                assert!(d.is_match, "{text:?}");
+                let marks: Vec<_> = d.marks().map(|(s, l, _)| slice16(text, s, s + l)).collect();
+                assert_eq!(marks, vec![want.clone()], "{text:?}");
+                let window = slice16(text, d.snap_start, d.snap_end);
+                assert!(!window.ends_with('>'), "window ends on a tag: {text:?} -> {window:?}");
+                // a window that runs to the line's end has no "…" after it
+                if text.ends_with("</b>") {
+                    assert!(!d.trailing_ellipsis, "{text:?}");
+                }
+                let last_lt = window.rfind('<');
+                assert!(last_lt.map_or(true, |i| window[i..].contains('>')), "window ends inside a tag: {window:?}");
+            }
+            // find-all-matches gives the same marks
+            let mut loc = SnippetWindowLocator::new(0);
+            let all: Vec<_> = loc
+                .find_all_matches(text, &p, false, false)
+                .chunks(3)
+                .map(|m| slice16(text, m[0], m[0] + m[1]))
+                .collect();
+            assert_eq!(all, vec![want.clone()], "{text:?}");
+        }
+    }
+
     #[test]
     fn inline_tags_inside_window_offsets() {
         let mut loc = SnippetWindowLocator::new(0);
@@ -2359,7 +2407,8 @@ mod tests {
         let p = PreparedQueryGroups::from_groups(&[vec!["וראה"]]);
         let d = loc.locate(text, &p, false, 0);
         let (start, len, _) = d.marks().next().unwrap();
-        assert_eq!(slice16(text, start, start + len), "ורא<b>ה</b>");
+        // the tag between the letters stays, the one closing the word does not (NE-036)
+        assert_eq!(slice16(text, start, start + len), "ורא<b>ה");
     }
 
     /// The index's view of a text: each word's (position, term id) for the

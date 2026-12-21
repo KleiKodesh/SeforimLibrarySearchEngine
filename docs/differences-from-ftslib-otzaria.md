@@ -59,10 +59,13 @@ every differing query.
   match a term by its quote-free form unless `exact_quotes` is set (Otzaria's
   `QuoteTransparent`); in FtsLib mode that is FtsLib's own behaviour, since
   its index stored only quote-free terms (parity queries רמבם, רשי, זל).
-- **Mark spans can contain tags.** A word that ends at a block tag (heading,
-  `<br>`, …) has its mark run up to that tag's `>`, e.g. `בראשית</h1`. This is
-  FtsLib's span exactly: its scanner flushes the word at the `>`. Renderers
-  must strip tags inside a mark, as the KitveiHakodesh page does.
+- **Marks and window ends stop at the word's own text (NE-036, a named
+  deviation from FtsLib).** A tag that closes a word (`<sup>`, `</b>`, `<br>`,
+  a heading's `</h1>`, a footnote marker) is not inside its mark, and a window
+  never ends inside or on a tag, at the line's end included (trailing tags
+  and whitespace are cut). A tag BETWEEN the word's letters stays inside the
+  mark. FtsLib's mark runs up to that tag's `>` (e.g. `word</h1`). The window
+  score (raw span) is unchanged.
 - **`%word`** uses FtsLib's GrammarExpander tables (34 prefixes / 32
   suffixes). The Otzaria prefix/suffix options are separate walk options.
 - **Ketiv/qere expansion** (`expandKetiv`) is replaced by the Otzaria walk

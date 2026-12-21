@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tantivy::query::{AutomatonWeight, EnableScoring, MatchedTermsSink, Query, SpanTermSource, Weight};
 use tantivy::schema::Field;
 
-use crate::hebrew::SetAutomaton;
+use crate::SetAutomaton;
 
 /// "Any of these exact terms".
 #[derive(Debug, Clone)]

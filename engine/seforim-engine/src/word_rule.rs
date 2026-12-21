@@ -3,7 +3,7 @@
 //! `paired_reading_after`, the token normalization of `advance`) and
 //! `hebrew_query.rs` (`keep_second_of_paired_readings`).
 //!
-//! The production text scanner ([`crate::hebrew::scanner`]) is a single-pass,
+//! The production text scanner ([`crate::scanner`]) is a single-pass,
 //! HTML-aware form of the same rule; this module is what the query parser
 //! uses, and the test oracle of the scanner (`scanner_reference.rs`) runs it
 //! on the scanner's visible text.
@@ -17,7 +17,7 @@
 //! `wildcards`: the query parser's mode, where FtsLib's wildcard chars `*`
 //! and `?` are word chars (in text `*` is transparent and `?` a separator).
 
-use crate::hebrew::chars::{
+use crate::chars::{
     fold_presentation_form, is_attached_mark, is_geresh, is_gershayim, is_term_quote, is_transparent, is_word_mark,
     starts_word,
 };
@@ -30,7 +30,7 @@ fn is_wild(c: char, wildcards: bool) -> bool {
 /// Otzaria `is_word_char` (plus the wildcard chars in query mode).
 #[inline]
 pub fn word_char(c: char, wildcards: bool) -> bool {
-    crate::hebrew::chars::is_word_char(c) || is_wild(c, wildcards)
+    crate::chars::is_word_char(c) || is_wild(c, wildcards)
 }
 
 /// Otzaria `starts_token` (plus the wildcard chars in query mode).
@@ -103,7 +103,7 @@ pub struct PairedReading {
 /// (punctuation, quotes, spaces), anything but a word char or a bracket.
 #[inline]
 pub fn is_reading_suffix(c: char) -> bool {
-    !crate::hebrew::chars::is_word_char(c) && !matches!(c, '(' | ')' | '[' | ']' | '<' | '>')
+    !crate::chars::is_word_char(c) && !matches!(c, '(' | ')' | '[' | ']' | '<' | '>')
 }
 
 /// Otzaria `paired_reading_after`: when the word X at `tok_start..tok_end`
@@ -226,11 +226,11 @@ impl Normalizer {
 
 impl Normalized {
     /// Appends a kept mark in canonical order among the marks of its letter
-    /// ([`crate::hebrew::chars::push_mark_canonical`]); marks count neither in
+    /// ([`crate::chars::push_mark_canonical`]); marks count neither in
     /// [`Normalized::term_bytes`] nor in [`Normalized::letters`].
     #[inline]
     pub fn push_mark(&mut self, mark: char) {
-        crate::hebrew::chars::push_mark_canonical(&mut self.text, mark);
+        crate::chars::push_mark_canonical(&mut self.text, mark);
     }
 }
 
@@ -250,7 +250,7 @@ fn push_lower(out: &mut Normalized, c: char) {
     if c.is_ascii() {
         out.text.push(c.to_ascii_lowercase());
         out.letters += 1;
-    } else if crate::hebrew::chars::is_hebrew_letter(c) {
+    } else if crate::chars::is_hebrew_letter(c) {
         out.text.push(c);
         out.letters += 1;
     } else {

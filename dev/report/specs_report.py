@@ -145,7 +145,7 @@ md.append(f"""## Engines compared
 
 | Engine | What it is |
 |---|---|
-| ours, positions | this repo: modified tantivy + the `hebrew` module walks, index with positions (span queries) |
+| ours, positions | this repo: modified tantivy + the engine's Hebrew text layer walks, index with positions (span queries) |
 | ours, no positions | same engine, index without positions; distance/order checked on the text by the locator |
 | FtsLib | KitveiHakodesh FtsLib (SQLite FTS5, `detail=none`, index {FTSLIB_FORMAT}{RUNS_ON}) |
 | Otzaria | otzaria_search_engine 5babbce (tantivy), driven by dev/bench/otzaria-driver |

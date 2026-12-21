@@ -31,8 +31,8 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-use crate::hebrew::scanner::TextTokens;
-use crate::hebrew::wildcard::{WildcardAutomaton, WildcardPattern};
+use crate::scanner::TextTokens;
+use crate::wildcard::{WildcardAutomaton, WildcardPattern};
 use serde::{Deserialize, Serialize};
 use tantivy::columnar::Column;
 use tantivy::postings::{SegmentPostings, TermInfo};
@@ -133,7 +133,7 @@ struct Phrase {
 }
 
 fn letters(word: &str) -> impl Iterator<Item = char> + '_ {
-    word.chars().filter(|&c| !crate::hebrew::chars::is_term_quote(c))
+    word.chars().filter(|&c| !crate::chars::is_term_quote(c))
 }
 
 fn quote_free(word: &str) -> String {
@@ -147,7 +147,7 @@ fn is_word(typed: &str, found: &str) -> bool {
 }
 
 /// The other spellings of a divine name, for autocomplete: the search's own
-/// table ([`crate::hebrew::divine_names::divine_name_alternatives`]), and the forms
+/// table ([`crate::divine_names::divine_name_alternatives`]), and the forms
 /// a writer uses that the search leaves out: with or without the vav in the
 /// Elohim forms, and the he or dalet with a geresh for the Tetragrammaton. After
 /// up to two prefix letters, unmarked words only for the extras. Written as
@@ -164,8 +164,8 @@ fn name_forms(word: &str) -> Vec<String> {
         "\u{05D3}'",
         "\u{05D3}\u{05F3}",
     ];
-    let mut out = crate::hebrew::divine_names::divine_name_alternatives(word);
-    if word.chars().any(crate::hebrew::chars::is_term_mark) {
+    let mut out = crate::divine_names::divine_name_alternatives(word);
+    if word.chars().any(crate::chars::is_term_mark) {
         return out;
     }
     let mut add = |form: String, out: &mut Vec<String>| {
@@ -207,7 +207,7 @@ fn name_forms(word: &str) -> Vec<String> {
                 None
             };
             if let Some(other) = other {
-                for form in crate::hebrew::divine_names::divine_name_alternatives(&other) {
+                for form in crate::divine_names::divine_name_alternatives(&other) {
                     add(form, &mut out);
                 }
                 add(other, &mut out);
@@ -421,7 +421,7 @@ impl LineWords {
                 at.resize(t.position + 1, Vec::new());
             }
             // a word too long for the index is no word here either: its position stays empty
-            if t.norm_bytes() >= crate::hebrew::chars::MAX_TERM_BYTES {
+            if t.norm_bytes() >= crate::chars::MAX_TERM_BYTES {
                 continue;
             }
             at[t.position].push(i);
@@ -510,7 +510,7 @@ impl CompletionSession {
         let half = tokens.tokens().last().is_some_and(|last| {
             text[last.raw_end.min(text.len())..]
                 .chars()
-                .all(|c| crate::hebrew::chars::is_transparent(c) || crate::hebrew::chars::is_quote(c))
+                .all(|c| crate::chars::is_transparent(c) || crate::chars::is_quote(c))
         });
         let prefix = if half { words.pop().unwrap_or_default() } else { String::new() };
         let anchor_end = (words.len() + 1).saturating_sub(self.options.min_words.max(1));
@@ -826,9 +826,9 @@ impl CompletionSession {
 /// A finished word's terms, as the search reads a typed word: its own quotes
 /// count, left-out ones do not.
 fn word_terms(inverted: &InvertedIndexReader, word: &str, forms: &[String], marked: bool) -> Result<Option<Vec<TermInfo>>> {
-    let quoted = word.chars().any(crate::hebrew::chars::is_term_quote);
+    let quoted = word.chars().any(crate::chars::is_term_quote);
     let all = std::iter::once(word).chain(forms.iter().map(|f| f.as_str()));
-    let exact = crate::hebrew::quote_free::QuoteFree::new(crate::hebrew::SetAutomaton::from_strings(all), !quoted);
+    let exact = crate::quote_free::QuoteFree::new(crate::SetAutomaton::from_strings(all), !quoted);
     terms_of(inverted, &exact, marked, usize::MAX)
 }
 
@@ -843,7 +843,7 @@ fn prefix_terms(inverted: &InvertedIndexReader, prefix: &str, marked: bool) -> R
 /// The dictionary terms `automaton` accepts; None past `limit`.
 fn terms_of<A>(inverted: &InvertedIndexReader, automaton: &A, marked: bool, limit: usize) -> Result<Option<Vec<TermInfo>>>
 where
-    A: crate::hebrew::Automaton,
+    A: crate::Automaton,
     A::State: Clone,
 {
     let mut out = Vec::new();
@@ -859,7 +859,7 @@ where
         }};
     }
     if marked {
-        walk!(crate::hebrew::MarkFree::new(automaton));
+        walk!(crate::MarkFree::new(automaton));
     } else {
         walk!(automaton);
     }

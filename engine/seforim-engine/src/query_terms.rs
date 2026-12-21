@@ -5,7 +5,7 @@
 //! Rules (Otzaria's word rule, FtsLib's scanner):
 //! - A word is cut into pieces at every char that is not a word char, a
 //!   quote, a transparent char or `?` / `%`; each piece is cut into
-//!   sub-words by the text's word rule ([`crate::hebrew::word_rule`]; `*` and `?`
+//!   sub-words by the text's word rule ([`crate::word_rule`]; `*` and `?`
 //!   counting as word chars for a wildcard): other transparent chars
 //!   (`. [ ] ~ ^ $ \ +`, bidi controls) join and vanish, quotes are kept as
 //!   the index keeps them (`'`, `"`, a trailing geresh kept, a trailing
@@ -13,12 +13,12 @@
 //!   marks are stripped (kept with `keep_marks`), every script is lowercased
 //!   and none splits from another.
 //! - A literal of any length is a word, one letter or a digit run included.
-//!   One whose term has [`MAX_TERM_BYTES`](crate::hebrew::chars::MAX_TERM_BYTES)
+//!   One whose term has [`MAX_TERM_BYTES`](crate::chars::MAX_TERM_BYTES)
 //!   bytes or more has no index term: it is [`QueryTerm::Unindexed`], a
 //!   word that keeps its one position.
 
-use crate::hebrew::chars::{is_indexable_len, is_quote, is_transparent, is_word_char};
-use crate::hebrew::word_rule::{next_token_boundaries, Normalizer};
+use crate::chars::{is_indexable_len, is_quote, is_transparent, is_word_char};
+use crate::word_rule::{next_token_boundaries, Normalizer};
 
 /// What one word searches.
 #[derive(Debug, Clone, PartialEq, Eq)]

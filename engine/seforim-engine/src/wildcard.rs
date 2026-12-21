@@ -24,7 +24,7 @@ use tantivy::query::{EnableScoring, MatchedTermsSink, Query, SpanTermSource, Wei
 use tantivy::schema::Field;
 use tantivy_fst::Automaton;
 
-use crate::hebrew::walk::DEFAULT_MAX_EXPANDED_TERMS;
+use crate::walk::DEFAULT_MAX_EXPANDED_TERMS;
 
 /// Why a pattern is not searchable. The caller skips the AND slot (FtsLib's
 /// `rejected`), unlike a supported pattern that matches nothing, which makes
@@ -56,7 +56,7 @@ pub struct WildcardPattern {
     /// letters; every other mark of a term is free (zero width), and a char
     /// a `*` matches may carry any marks or none. False: the pattern has no
     /// mark (on a marks-keeping index the walk reads it through
-    /// [`MarkFree`](crate::hebrew::marks::MarkFree)).
+    /// [`MarkFree`](crate::marks::MarkFree)).
     free_marks: bool,
 }
 
@@ -84,7 +84,7 @@ fn tokenize(pattern: &str) -> Vec<Token> {
                     let mut unit = Vec::new();
                     while let Some(ch) = literal.pop() {
                         unit.push(ch);
-                        if !crate::hebrew::chars::is_term_mark(ch) {
+                        if !crate::chars::is_term_mark(ch) {
                             break;
                         }
                     }
@@ -109,7 +109,7 @@ fn tokenize(pattern: &str) -> Vec<Token> {
 fn has_required_letter(tokens: &[Token]) -> bool {
     tokens.iter().any(|t| match t {
         Token::Literal(bytes) => {
-            std::str::from_utf8(bytes).is_ok_and(|s| s.chars().any(|c| !crate::hebrew::chars::is_term_mark(c)))
+            std::str::from_utf8(bytes).is_ok_and(|s| s.chars().any(|c| !crate::chars::is_term_mark(c)))
         }
         _ => false,
     })
@@ -125,12 +125,12 @@ impl WildcardPattern {
         Ok(WildcardPattern {
             tokens,
             ignore_quotes: false,
-            free_marks: pattern.chars().any(crate::hebrew::chars::is_term_mark),
+            free_marks: pattern.chars().any(crate::chars::is_term_mark),
         })
     }
 
     /// True when the pattern carries typed marks it requires (vocalized
-    /// matching, see [`crate::hebrew::walk::required_marks_form`]): its automaton
+    /// matching, see [`crate::walk::required_marks_form`]): its automaton
     /// then reads a term's marks itself, so it runs on the marked term.
     pub fn requires_marks(&self) -> bool {
         self.free_marks
@@ -144,7 +144,7 @@ impl WildcardPattern {
     /// Parses `pattern` with the quote transparent: quotes in the pattern are
     /// dropped and quotes in indexed terms are skipped.
     pub fn parse_ignoring_quotes(pattern: &str) -> Result<WildcardPattern, WildcardRejected> {
-        let stripped: String = pattern.chars().filter(|&c| !crate::hebrew::chars::is_term_quote(c)).collect();
+        let stripped: String = pattern.chars().filter(|&c| !crate::chars::is_term_quote(c)).collect();
         let mut parsed = WildcardPattern::parse(&stripped)?;
         parsed.ignore_quotes = true;
         Ok(parsed)
@@ -256,7 +256,7 @@ impl WildcardAutomaton {
         let tokens = &self.pattern.tokens;
         if pending == HOLD_MARK {
             // a free mark: skipped, back where it began
-            if crate::hebrew::marks::is_mark_char(held(config), byte) {
+            if crate::marks::is_mark_char(held(config), byte) {
                 self.close_into(pack(v, t, off, used, 0), out);
             }
             return;
@@ -264,14 +264,14 @@ impl WildcardAutomaton {
         if pending > 0 {
             // continuation byte of a char a star is consuming (a mark is
             // zero width, never a star's char: the free-mark path reads it)
-            if byte & 0xC0 == 0x80 && !crate::hebrew::marks::is_mark_char(held(config), byte) {
+            if byte & 0xC0 == 0x80 && !crate::marks::is_mark_char(held(config), byte) {
                 self.close_into(pack(v, t, 0, used, pending - 1), out);
             }
             return;
         }
         // Vocalized: any mark of the term may be free (a typed one is also
         // read by its literal below, as required).
-        if self.pattern.free_marks && crate::hebrew::marks::is_mark_lead(byte) {
+        if self.pattern.free_marks && crate::marks::is_mark_lead(byte) {
             let hold = with_held(pack(v, t, off, used, HOLD_MARK), byte);
             if !out.contains(&hold) {
                 out.push(hold);
@@ -280,7 +280,7 @@ impl WildcardAutomaton {
         let Some(token) = tokens.get(t) else {
             // A quote after the whole pattern (a trailing geresh is part of
             // its word) is zero-width when quotes are transparent.
-            if crate::hebrew::chars::is_term_quote_byte(byte) && self.pattern.ignore_quotes {
+            if crate::chars::is_term_quote_byte(byte) && self.pattern.ignore_quotes {
                 self.close_into(config, out);
             }
             return;
@@ -293,7 +293,7 @@ impl WildcardAutomaton {
                     } else {
                         self.close_into(pack(v, t, off + 1, used, 0), out);
                     }
-                } else if crate::hebrew::chars::is_term_quote_byte(byte) && self.pattern.ignore_quotes {
+                } else if crate::chars::is_term_quote_byte(byte) && self.pattern.ignore_quotes {
                     self.close_into(config, out); // zero-width quote inside the literal
                 }
             }
@@ -302,7 +302,7 @@ impl WildcardAutomaton {
                     return; // stray continuation byte
                 }
                 // The canonical quote is not a letter: FtsLib's terms carried none.
-                if crate::hebrew::chars::is_term_quote_byte(byte) {
+                if crate::chars::is_term_quote_byte(byte) {
                     self.close_into(config, out);
                     return;
                 }
@@ -413,15 +413,15 @@ impl HebrewWildcardQuery {
     }
 
     /// The index keeps marks in its terms (`keep_marks`): the pattern then
-    /// reads them as zero width ([`crate::hebrew::marks::MarkFree`]), so it matches
+    /// reads them as zero width ([`crate::marks::MarkFree`]), so it matches
     /// what it matches on the mark-stripped index. A pattern with typed
     /// (required) marks reads them itself ([`WildcardPattern::requires_marks`]).
     pub fn set_marked_terms(&mut self, marked_terms: bool) {
         self.marked_terms = marked_terms;
     }
 
-    fn plan<'s>(&'s self, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::hebrew::marks::WeightPlan<'s> {
-        crate::hebrew::marks::WeightPlan {
+    fn plan<'s>(&'s self, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::marks::WeightPlan<'s> {
+        crate::marks::WeightPlan {
             field: self.field,
             sink: self.matched_terms_sink.as_ref(),
             cap: Some(self.max_expansions),
@@ -552,11 +552,11 @@ mod tests {
     }
 
     /// A vocalized pattern (typed marks left, see
-    /// [`crate::hebrew::walk::required_marks_form`]) over marked terms.
+    /// [`crate::walk::required_marks_form`]) over marked terms.
     fn matches_marked(pattern: &str, term: &str) -> bool {
-        let p = WildcardPattern::parse(&crate::hebrew::chars::canonical_marks(pattern)).unwrap();
+        let p = WildcardPattern::parse(&crate::chars::canonical_marks(pattern)).unwrap();
         assert!(p.requires_marks());
-        WildcardAutomaton::new(p).accepts(crate::hebrew::chars::canonical_marks(term).as_bytes())
+        WildcardAutomaton::new(p).accepts(crate::chars::canonical_marks(term).as_bytes())
     }
 
     #[test]

@@ -19,7 +19,7 @@ An AI agent follows [AGENT-RUNBOOK.md](AGENT-RUNBOOK.md).
 
 | Engine | What | Version / index format |
 |---|---|---|
-| ours, positions | this repo: modified tantivy (`engine/tantivy/` submodule) + the `hebrew` module walks; index with positions (span queries for distance) | `TantivySeforimIndex.IndexFormatVersion` (tantivy12 at the time of writing) |
+| ours, positions | this repo: modified tantivy (`engine/tantivy/` submodule) + the engine's Hebrew text layer walks; index with positions (span queries for distance) | `TantivySeforimIndex.IndexFormatVersion` (tantivy12 at the time of writing) |
 | ours, no positions | same engine; distance/order checked on the line text by the locator | same |
 | ours, keep marks | positions index that keeps nikud/te'amim (vocalized walks); build only | same |
 | FtsLib | KitveiHakodesh's FtsLib (SQLite FTS5, `detail=none`) through Core's own searcher (`dev/parity/FtsLibDump`) | sibling checkout `../KleiKodeshProject` at `KITVEI_REF` (the last commit on FTS5; run-all makes a worktree of it), `SeforimDbFtsIndexer.IndexFormatVersion` |

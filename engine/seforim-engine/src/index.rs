@@ -145,8 +145,8 @@ fn options_of(spec: &SchemaSpec) -> Result<IndexOptions> {
     let bad = |m: &str| crate::Error::Unsupported(format!("line index schema: {m}"));
     let text = spec.role(Role::Text).and_then(|n| spec.field(n)).ok_or_else(|| bad("no field with the text role"))?;
     let keep_marks = match text.tokenizer.as_deref() {
-        Some(crate::hebrew::tokenizer::HEBREW_MARKED_TOKENIZER_NAME) => true,
-        Some(crate::hebrew::HEBREW_TOKENIZER_NAME) => false,
+        Some(crate::tokenizer::HEBREW_MARKED_TOKENIZER_NAME) => true,
+        Some(crate::HEBREW_TOKENIZER_NAME) => false,
         _ => return Err(bad("the text field must use the engine's word tokenizer (plain or mark-keeping)")),
     };
     Ok(IndexOptions { positions: text.positions, keep_marks })
@@ -425,7 +425,7 @@ impl LineIndex {
         // the merged single segment needs no sort at search time (see
         // [`LineIndex::catalog_ordered`]). Recorded in meta.json's settings.
         let index = Index::create(crate::build_memory::open(dir)?, schema, settings)?;
-        crate::hebrew::register_hebrew_tokenizer(index.tokenizers());
+        crate::register_hebrew_tokenizer(index.tokenizers());
         spec.save(dir)?;
         Self::wrap(index, fields, options, dir, false)
     }
@@ -494,7 +494,7 @@ impl LineIndex {
         let index = Index::open(crate::build_memory::open(dir)?)?;
         // a sidecar build stopped mid-way (the process ended) left its temp file
         crate::fm_sidecar::remove_leftover_temps(dir);
-        crate::hebrew::register_hebrew_tokenizer(index.tokenizers());
+        crate::register_hebrew_tokenizer(index.tokenizers());
         let schema = index.schema();
         let fields = line_fields(&spec, &schema)?;
         // the stored spec must be the one the index was built from
@@ -856,7 +856,7 @@ impl LineIndex {
         for extension in extensions {
             extension.release();
         }
-        crate::hebrew::user_regex::clear_cache();
+        crate::user_regex::clear_cache();
         self.reader.reload()
     }
 
@@ -1422,14 +1422,14 @@ impl LineWriter {
             f.text => line.text.as_str(),
         );
         if let Some(marked) = f.marked {
-            if crate::hebrew::chars::contains_attached_marks(&line.text) {
+            if crate::chars::contains_attached_marks(&line.text) {
                 document.add_u64(marked, MARKED_LINE);
             }
         }
         if let (Some(first), Some(last), Some(flags)) = (f.line_first, f.line_last, f.line_flags) {
             // the content words a phrase may continue from / into (Otzaria's
             // content_range: line-edge enumerators skipped)
-            let edges = crate::hebrew::line_edges::line_edges(&line.text);
+            let edges = crate::line_edges::line_edges(&line.text);
             document.add_u64(first, edges.first.map_or(0, |p| p as u64 + 1));
             document.add_u64(last, edges.last.map_or(0, |p| p as u64 + 1));
             let mut bits = if line.no_cross { LINE_FLAG_NO_CROSS } else { 0 };

@@ -1,7 +1,7 @@
 //! MatchMode::AllMatches and find_all_matches (issues #14 / #23). Mirrors
 //! FtsLib's FtsLibTest `allmatches`.
 
-use seforim_engine::hebrew::{MatchMode, PreparedQueryGroups, Proximity, SnippetWindowLocator};
+use seforim_engine::{MatchMode, PreparedQueryGroups, Proximity, SnippetWindowLocator};
 
 const A: &str = "\u{05d0}\u{05d1}";
 const B: &str = "\u{05d2}\u{05d3}";

@@ -10,7 +10,7 @@
 
 use std::time::Instant;
 
-use seforim_engine::hebrew::{PreparedQueryGroups, SnippetWindowLocator};
+use seforim_engine::{PreparedQueryGroups, SnippetWindowLocator};
 
 /// Words of the page (escapes: plain and vocalized forms, a quoted acronym).
 const WORDS: &[&str] = &[

@@ -1,6 +1,6 @@
 //! A tantivy query for Hebrew grammar expansion (`%word`, `word%`, `%word%`).
 //!
-//! The candidate forms ([`crate::hebrew::grammar::build_candidates`]) are compiled
+//! The candidate forms ([`crate::grammar::build_candidates`]) are compiled
 //! into a byte-trie automaton; tantivy's term-dictionary walk then visits only
 //! branches spelling a candidate, so the index itself verifies which forms
 //! exist — FtsLib's generate-then-verify, in one focused walk. Attach a
@@ -9,8 +9,8 @@
 use tantivy::query::{EnableScoring, MatchedTermsSink, Query, Weight};
 use tantivy::schema::Field;
 
-use crate::hebrew::grammar::build_candidates;
-use crate::hebrew::set_automaton::SetAutomaton;
+use crate::grammar::build_candidates;
+use crate::set_automaton::SetAutomaton;
 
 /// Matches every indexed form of a Hebrew base word under grammatical
 /// prefix/suffix expansion (תחיליות/סופיות), per FtsLib's GrammarExpander.
@@ -52,7 +52,7 @@ impl HebrewGrammarQuery {
             matched_terms_sink: None,
             ignore_quotes: false,
             marked_terms: false,
-            max_expansions: crate::hebrew::walk::DEFAULT_MAX_EXPANDED_TERMS,
+            max_expansions: crate::walk::DEFAULT_MAX_EXPANDED_TERMS,
         }
     }
 
@@ -62,7 +62,7 @@ impl HebrewGrammarQuery {
     }
 
     /// The index keeps marks in its terms (`keep_marks`): the forms then
-    /// match whatever marks a term carries ([`crate::hebrew::marks::MarkFree`]).
+    /// match whatever marks a term carries ([`crate::marks::MarkFree`]).
     pub fn set_marked_terms(&mut self, marked_terms: bool) {
         self.marked_terms = marked_terms;
     }
@@ -83,13 +83,13 @@ impl HebrewGrammarQuery {
         Ok(self.plan(Some(searcher.segment_readers())).span(self.automaton()))
     }
 
-    fn plan<'s>(&'s self, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::hebrew::marks::WeightPlan<'s> {
-        crate::hebrew::marks::WeightPlan {
+    fn plan<'s>(&'s self, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::marks::WeightPlan<'s> {
+        crate::marks::WeightPlan {
             field: self.field,
             sink: self.matched_terms_sink.as_ref(),
             cap: Some(self.max_expansions),
             segments,
-            pinned: crate::hebrew::marks::exact_forms(&self.word),
+            pinned: crate::marks::exact_forms(&self.word),
             marked_terms: self.marked_terms,
             mark_free: self.marked_terms,
             rank: None,
@@ -98,7 +98,7 @@ impl HebrewGrammarQuery {
 
     fn automaton(&self) -> SetAutomaton {
         let word: String = if self.ignore_quotes {
-            self.word.chars().filter(|&c| !crate::hebrew::chars::is_term_quote(c)).collect()
+            self.word.chars().filter(|&c| !crate::chars::is_term_quote(c)).collect()
         } else {
             self.word.clone()
         };

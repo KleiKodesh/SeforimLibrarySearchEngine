@@ -50,7 +50,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::hebrew::{PreparedQueryGroups, Proximity, SnippetWindowLocator};
+use crate::{PreparedQueryGroups, Proximity, SnippetWindowLocator};
 use tantivy::columnar::Column;
 use std::ops::ControlFlow;
 use tantivy::query::{SimpleUnion, Weight};

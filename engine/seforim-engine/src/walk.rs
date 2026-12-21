@@ -42,7 +42,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use crate::hebrew::chars::is_term_quote;
+use crate::chars::is_term_quote;
 
 use tantivy::query::{
     EnableScoring, MatchedTermsSink, Query, SpanTermSource, Weight,
@@ -50,9 +50,9 @@ use tantivy::query::{
 use tantivy::schema::Field;
 use tantivy_fst::Automaton;
 
-use crate::hebrew::quote_free::QuoteFree;
-use crate::hebrew::set_automaton::SetAutomaton;
-use crate::hebrew::variants;
+use crate::quote_free::QuoteFree;
+use crate::set_automaton::SetAutomaton;
+use crate::variants;
 
 /// A word with ≤ this many letters counts as "short" (raises the advanced
 /// prefix/suffix allowances).
@@ -114,7 +114,7 @@ pub struct WalkOptions {
     pub ignore_quotes: bool,
     /// Off (default, Otzaria): an index term also matches by its quote-free
     /// form, so `רמבם` finds `רמב"ם` (Otzaria's quote-free twin token, done at
-    /// query time by [`crate::hebrew::quote_free::QuoteFree`]). On: index terms must
+    /// query time by [`crate::quote_free::QuoteFree`]). On: index terms must
     /// match as written.
     pub exact_quotes: bool,
     /// שגיאות כתיב (Otzaria's typo option), expanded per [`TypoMode`].
@@ -134,7 +134,7 @@ pub struct WalkOptions {
     pub match_teamim: bool,
     /// Set by the engine: the index keeps marks in its terms (its
     /// `keep_marks` layout). The walk then reads every mark as zero width
-    /// ([`crate::hebrew::marks::MarkFree`]) unless the word requires typed marks.
+    /// ([`crate::marks::MarkFree`]) unless the word requires typed marks.
     pub marked_terms: bool,
 
     // ── Limits, set by the caller (Otzaria). None = the defaults below. ──
@@ -163,7 +163,7 @@ const HE_PREFIX: [&str; 1] = ["ה"];
 
 /// סיומות דקדוקיות: Otzaria's `GRAM_SUFFIX_ALTS` (hebrew_query.rs), possessive,
 /// plural and the rare יות/יא/תא endings. Not FtsLib's `%` table
-/// ([`grammar::SUFFIXES`](crate::hebrew::grammar::SUFFIXES)), which stays FtsLib's.
+/// ([`grammar::SUFFIXES`](crate::grammar::SUFFIXES)), which stays FtsLib's.
 const GRAM_SUFFIXES: [&str; 32] = [
     "ותי", "ותיך", "ותיו", "ותיה", "ותינו", "ותיכם", "ותיכן", "ותיהם", "ותיהן", "יות", "יי",
     "יך", "יו", "יה", "יא", "תא", "ינו", "יכם", "יכן", "יהם", "יהן", "י", "ך", "ו", "ה", "נו",
@@ -227,7 +227,7 @@ enum Typo {
 /// Letters of a form, marks not counted (Otzaria `base_len`).
 fn form_letters(form: &str) -> usize {
     form.chars()
-        .filter(|&c| !crate::hebrew::chars::is_nikud(c) && !crate::hebrew::chars::is_taam(c))
+        .filter(|&c| !crate::chars::is_nikud(c) && !crate::chars::is_taam(c))
         .count()
 }
 
@@ -235,7 +235,7 @@ fn form_letters(form: &str) -> usize {
 fn last_letter(form: &str) -> Option<(usize, char)> {
     form.char_indices()
         .rev()
-        .find(|&(_, c)| !crate::hebrew::chars::is_nikud(c) && !crate::hebrew::chars::is_taam(c))
+        .find(|&(_, c)| !crate::chars::is_nikud(c) && !crate::chars::is_taam(c))
 }
 
 /// The base form of a final letter (מלך → מלכ־ before a suffix).
@@ -313,13 +313,13 @@ fn core_variants(word: &str, options: &WalkOptions, edits: bool) -> BTreeSet<Str
     // the self-loops then do the matching against the index.
     let word: String = word
         .chars()
-        .filter(|&c| !(options.ignore_quotes && crate::hebrew::chars::is_term_quote(c)))
+        .filter(|&c| !(options.ignore_quotes && crate::chars::is_term_quote(c)))
         .collect();
     // Vocalized matching (typed marks required): the variants come from the
     // letters; the typed form itself keeps its marks (Otzaria's
     // `vocalized_token_pattern`), every other variant changes letters and
     // matches with free marks (its `vocalized_free_pattern`).
-    let stripped = crate::hebrew::chars::strip_term_marks(&word);
+    let stripped = crate::chars::strip_term_marks(&word);
     if stripped.len() != word.len() {
         let stripped = stripped.into_owned();
         let mut set = core_variants(&stripped, options, false);
@@ -349,9 +349,9 @@ fn core_variants(word: &str, options: &WalkOptions, edits: bool) -> BTreeSet<Str
     if options.ktiv_male_haser && options.ktiv_rules == KtivRules::FtsLib {
         // FtsLib's ExpandGroup: the word, then KetivExpander.Expand(word).
         set = variants::expand_set(&set, |w| {
-            let mut forms: BTreeSet<String> = crate::hebrew::ftslib_ketiv::ftslib_ketiv_variants(
+            let mut forms: BTreeSet<String> = crate::ftslib_ketiv::ftslib_ketiv_variants(
                 w,
-                crate::hebrew::ftslib_ketiv::FTSLIB_KTIV_MAX_VARIANTS,
+                crate::ftslib_ketiv::FTSLIB_KTIV_MAX_VARIANTS,
             )
             .into_iter()
             .collect();
@@ -501,9 +501,9 @@ fn typo_edit_wild_roots(word: &str) -> BTreeSet<String> {
 fn typo_edit_word(word: &str, options: &WalkOptions) -> Option<String> {
     let word: String = word
         .chars()
-        .filter(|&c| !(options.ignore_quotes && crate::hebrew::chars::is_term_quote(c)))
+        .filter(|&c| !(options.ignore_quotes && crate::chars::is_term_quote(c)))
         .collect();
-    let base = crate::hebrew::chars::strip_term_marks(&word).into_owned();
+    let base = crate::chars::strip_term_marks(&word).into_owned();
     matches!(typo_plan(&base, options), TypoPlan::ListAndEdits(_)).then_some(base)
 }
 
@@ -733,12 +733,12 @@ pub struct HebrewWalkAutomaton {
 /// in canonical order.
 pub fn required_marks_form(word: &str, match_nikud: bool, match_teamim: bool) -> String {
     // the index keeps marks in canonical order; typed input may not be
-    crate::hebrew::chars::canonical_marks(word)
+    crate::chars::canonical_marks(word)
         .chars()
         .filter(|&c| {
-            !crate::hebrew::chars::is_term_mark(c)
-                || (match_nikud && crate::hebrew::chars::is_nikud(c))
-                || (match_teamim && crate::hebrew::chars::is_taam(c))
+            !crate::chars::is_term_mark(c)
+                || (match_nikud && crate::chars::is_nikud(c))
+                || (match_teamim && crate::chars::is_taam(c))
         })
         .collect()
 }
@@ -750,7 +750,7 @@ impl HebrewWalkAutomaton {
     /// letters (vocalized matching; see [`required_marks_form`]) and every
     /// other mark of a term is free. A word without marks matches mark-free
     /// terms only: on an index that keeps marks, wrap it in
-    /// [`MarkFree`](crate::hebrew::marks::MarkFree) ([`HebrewWalkQuery`] does).
+    /// [`MarkFree`](crate::marks::MarkFree) ([`HebrewWalkQuery`] does).
     pub fn new(word: &str, options: &WalkOptions) -> HebrewWalkAutomaton {
         Self::build(word, options, true)
     }
@@ -770,8 +770,8 @@ impl HebrewWalkAutomaton {
         edits: bool,
         ktiv_max: Option<usize>,
     ) -> HebrewWalkAutomaton {
-        let free_marks = word.chars().any(crate::hebrew::chars::is_term_mark);
-        let letters = word.chars().filter(|&c| crate::hebrew::chars::starts_word(c)).count(); // letters and digits, marks not
+        let free_marks = word.chars().any(crate::chars::is_term_mark);
+        let letters = word.chars().filter(|&c| crate::chars::starts_word(c)).count(); // letters and digits, marks not
         let short = letters <= SHORT_WORD_MAX_LETTERS;
 
         let grammar_prefixes = options.grammar_prefixes || options.aramaic_prefixes;
@@ -955,7 +955,7 @@ impl HebrewWalkAutomaton {
             } else if is_two_byte_lead(b) {
                 for &(b2, t2) in self.core.edges(t) {
                     // a typed (required) mark is not a character to edit
-                    if !crate::hebrew::marks::is_mark_char(b, b2) {
+                    if !crate::marks::is_mark_char(b, b2) {
                         f(char_key(b, Some(b2)), t2);
                     }
                 }
@@ -966,9 +966,9 @@ impl HebrewWalkAutomaton {
     /// Calls `f(node)` for every mark the core trie spells from `node`.
     fn for_each_child_mark(&self, node: u32, mut f: impl FnMut(u32)) {
         for &(b, t) in self.core.edges(node) {
-            if crate::hebrew::marks::is_mark_lead(b) {
+            if crate::marks::is_mark_lead(b) {
                 for &(b2, t2) in self.core.edges(t) {
-                    if crate::hebrew::marks::is_mark_char(b, b2) {
+                    if crate::marks::is_mark_char(b, b2) {
                         f(t2);
                     }
                 }
@@ -1025,7 +1025,7 @@ impl HebrewWalkAutomaton {
         match pending(config) {
             PEND_EDIT_LEAD => {
                 // a free mark is never a typo edit (Otzaria counts letters)
-                if is_continuation(byte) && !(self.free_marks && crate::hebrew::marks::is_mark_char(data(config) as u8, byte)) {
+                if is_continuation(byte) && !(self.free_marks && crate::marks::is_mark_char(data(config) as u8, byte)) {
                     let base = pack(TAG_CORE, PEND_NONE, value(config)) | gate;
                     self.typo_after_char(base, char_key(data(config) as u8, Some(byte)), out);
                 }
@@ -1057,7 +1057,7 @@ impl HebrewWalkAutomaton {
             }
             // Resolving a possible free mark: <lead> <tail>.
             PEND_MARK => {
-                if crate::hebrew::marks::is_mark_char(data(config) as u8, byte) {
+                if crate::marks::is_mark_char(data(config) as u8, byte) {
                     // Mark skipped; back to where we were.
                     self.close_into(pack(t, PEND_NONE, value(config)) | gate, out);
                 }
@@ -1088,7 +1088,7 @@ impl HebrewWalkAutomaton {
             TAG_CORE => value(config) == SetAutomaton::ROOT && config & EDITED == 0,
             _ => false,
         };
-        if self.free_marks && !no_letter_yet && crate::hebrew::marks::is_mark_lead(byte) {
+        if self.free_marks && !no_letter_yet && crate::marks::is_mark_lead(byte) {
             let pend = with_data(pack(t, PEND_MARK, value(config)) | gate, byte as u16);
             if !out.contains(&pend) {
                 out.push(pend);
@@ -1115,7 +1115,7 @@ impl HebrewWalkAutomaton {
                 if count < max {
                     // Otzaria `AFFIX_LETTER`, single-byte part: a geresh / gershayim in
                     // the index form; an any-letter window adds only these and Hebrew letters
-                    if crate::hebrew::chars::is_term_quote_byte(byte) {
+                    if crate::chars::is_term_quote_byte(byte) {
                         self.close_into(pack(t, PEND_NONE, count + 1), out);
                     } else if byte == HEBREW_LEAD {
                         self.close_into(pack(t, PEND_LETTER, count), out);
@@ -1147,7 +1147,7 @@ impl HebrewWalkAutomaton {
                         }
                     }
                 }
-                if self.transparent_quotes && crate::hebrew::chars::is_term_quote_byte(byte) {
+                if self.transparent_quotes && crate::chars::is_term_quote_byte(byte) {
                     self.close_into(config, out);
                 }
             }
@@ -1290,25 +1290,25 @@ impl HebrewWalkQuery {
     }
 
     /// The word's automaton, and whether it must read marks as zero width
-    /// ([`MarkFree`](crate::hebrew::marks::MarkFree)): on an index that keeps marks,
+    /// ([`MarkFree`](crate::marks::MarkFree)): on an index that keeps marks,
     /// a word with no required mark (see [`required_marks_form`]) matches
     /// every vocalization, exactly what the mark-stripped index matches; a
     /// word with required marks walks them itself (vocalized matching).
     fn automaton(&self) -> (QuoteFree<HebrewWalkAutomaton>, bool) {
         let o = &self.options;
         let typed = required_marks_form(&self.word, o.match_nikud, o.match_teamim);
-        let required = typed.chars().any(crate::hebrew::chars::is_term_mark);
+        let required = typed.chars().any(crate::chars::is_term_mark);
         let automaton = QuoteFree::new(HebrewWalkAutomaton::new(&typed, o), !o.exact_quotes);
         (automaton, o.marked_terms && !required)
     }
 
-    fn plan<'s>(&'s self, mark_free: bool, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::hebrew::marks::WeightPlan<'s> {
-        crate::hebrew::marks::WeightPlan {
+    fn plan<'s>(&'s self, mark_free: bool, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::marks::WeightPlan<'s> {
+        crate::marks::WeightPlan {
             field: self.field,
             sink: self.matched_terms_sink.as_ref(),
             cap: Some(self.max_expansions),
             segments,
-            pinned: crate::hebrew::marks::exact_forms(&self.word),
+            pinned: crate::marks::exact_forms(&self.word),
             marked_terms: self.options.marked_terms,
             mark_free,
             rank: self.overflow_rank(mark_free),
@@ -1330,7 +1330,7 @@ impl HebrewWalkQuery {
     fn overflow_rank(&self, mark_free: bool) -> Option<tantivy::query::ExpansionRank> {
         let o = &self.options;
         let typed = required_marks_form(&self.word, o.match_nikud, o.match_teamim);
-        let plain = crate::hebrew::chars::strip_term_marks(&typed);
+        let plain = crate::chars::strip_term_marks(&typed);
         if !matches!(typo_plan(&plain, o), TypoPlan::ListAndEdits(_)) {
             return self.ktiv_rank(mark_free);
         }
@@ -1349,8 +1349,8 @@ impl HebrewWalkQuery {
         type Accepts = Box<dyn Fn(&[u8]) -> bool + Send + Sync>;
         let (exact, list): (Accepts, Accepts) = if mark_free {
             let (e, l) = (
-                crate::hebrew::marks::MarkFree::new(exact),
-                crate::hebrew::marks::MarkFree::new(list),
+                crate::marks::MarkFree::new(exact),
+                crate::marks::MarkFree::new(list),
             );
             (Box::new(move |t| run(&e, t)), Box::new(move |t| run(&l, t)))
         } else {
@@ -1390,7 +1390,7 @@ impl HebrewWalkQuery {
                             quote_free,
                         );
                         if mark_free {
-                            let a = crate::hebrew::marks::MarkFree::new(a);
+                            let a = crate::marks::MarkFree::new(a);
                             Box::new(move |t: &[u8]| run(&a, t)) as Accepts
                         } else {
                             Box::new(move |t: &[u8]| run(&a, t)) as Accepts
@@ -1441,7 +1441,7 @@ impl HebrewWalkQuery {
     pub fn acceptor(&self) -> Box<dyn Fn(&[u8]) -> bool> {
         let (automaton, mark_free) = self.automaton();
         if mark_free {
-            let automaton = crate::hebrew::marks::MarkFree::new(automaton);
+            let automaton = crate::marks::MarkFree::new(automaton);
             Box::new(move |term| run(&automaton, term))
         } else {
             Box::new(move |term| run(&automaton, term))
@@ -1452,7 +1452,7 @@ impl HebrewWalkQuery {
     pub fn accepts(&self, term: &[u8]) -> bool {
         let (automaton, mark_free) = self.automaton();
         if mark_free {
-            run(&crate::hebrew::marks::MarkFree::new(automaton), term)
+            run(&crate::marks::MarkFree::new(automaton), term)
         } else {
             run(&automaton, term)
         }
@@ -2138,8 +2138,8 @@ mod tests {
         let meteg = "\u{05D1}\u{05BD}\u{05E8}";
         assert!(acc(&marked(meteg, WalkOptions { match_nikud: true, ..Default::default() }), "\u{05D1}\u{05E8}"));
         assert!(!acc(&marked(meteg, WalkOptions { match_teamim: true, ..Default::default() }), "\u{05D1}\u{05E8}"));
-        assert!(crate::hebrew::chars::is_taam('\u{05BD}') && crate::hebrew::chars::is_taam('\u{05C4}') && crate::hebrew::chars::is_taam('\u{05C5}'));
-        assert!(crate::hebrew::chars::is_nikud('\u{05BC}') && crate::hebrew::chars::is_nikud('\u{05C7}') && !crate::hebrew::chars::is_nikud('\u{05BD}'));
+        assert!(crate::chars::is_taam('\u{05BD}') && crate::chars::is_taam('\u{05C4}') && crate::chars::is_taam('\u{05C5}'));
+        assert!(crate::chars::is_nikud('\u{05BC}') && crate::chars::is_nikud('\u{05C7}') && !crate::chars::is_nikud('\u{05BD}'));
     }
 
     #[test]
@@ -2220,12 +2220,12 @@ mod tests {
 
         let mut schema_builder = Schema::builder();
         let indexing = TextFieldIndexing::default()
-            .set_tokenizer(crate::hebrew::HEBREW_TOKENIZER_NAME)
+            .set_tokenizer(crate::HEBREW_TOKENIZER_NAME)
             .set_index_option(IndexRecordOption::WithFreqsAndPositions);
         let text =
             schema_builder.add_text_field("text", TextOptions::default().set_indexing_options(indexing));
         let index = Index::create_in_ram(schema_builder.build());
-        crate::hebrew::register_hebrew_tokenizer(index.tokenizers());
+        crate::register_hebrew_tokenizer(index.tokenizers());
         let mut writer: IndexWriter = index.writer(15_000_000)?;
         writer.add_document(doc!(text => "וְהַתּוֹרָה נִתְּנָה מִסִּינַי"))?; // 0: התורה, 0 between
         writer.add_document(doc!(text => "בתורה כתוב שלא ניתנה"))?; // 1: 2 between
@@ -2338,7 +2338,7 @@ mod tests {
             ktiv_rules: KtivRules::FtsLib,
             ..Default::default()
         };
-        for &(word, expected) in crate::hebrew::ftslib_ketiv::FTSLIB_CASES {
+        for &(word, expected) in crate::ftslib_ketiv::FTSLIB_CASES {
             let a = walk(word, k);
             let want: BTreeSet<String> =
                 expected.iter().map(|s| s.to_string()).chain([word.to_string()]).collect();

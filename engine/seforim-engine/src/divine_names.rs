@@ -19,7 +19,7 @@
 //! their slot, so walks, phrases, snippets and highlights follow with no
 //! index change.
 
-use crate::hebrew::chars::is_term_mark;
+use crate::chars::is_term_mark;
 
 const PREFIXES: [char; 7] = ['\u{05D5}', '\u{05D1}', '\u{05DB}', '\u{05DC}', '\u{05DE}', '\u{05E9}', '\u{05D4}'];
 const YOD: char = '\u{05D9}';

@@ -75,7 +75,7 @@ List<String> splitQueryWords(String query) => [for (final w in splitQueryWordsWi
 
 /// [splitQueryWords], each word with the index of the quoted phrase it is in
 /// (null: outside every phrase). Otzaria's `smartSearchQuotedPhrases` rule,
-/// as the engine reads it (`seforim_engine::hebrew::quoted_phrases`): a quote (`"`,
+/// as the engine reads it (`seforim_engine::quoted_phrases`): a quote (`"`,
 /// gershayim, typographic double quotes) opens a phrase and the next closes
 /// it, unless its previous char (nikud / te'amim skipped) and its next char
 /// are both Hebrew letters (an acronym's gershayim). The typographic double

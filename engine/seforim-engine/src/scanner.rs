@@ -12,9 +12,9 @@
 //! frontend and the C# descriptors use). `scanner_reference.rs` computes the
 //! same output with Otzaria's own functions; a property test keeps them equal.
 
-use crate::hebrew::chars::{self, is_quote, is_transparent, is_word_char, starts_word};
-use crate::hebrew::html_tags;
-use crate::hebrew::word_rule::{is_reading_suffix, Normalized, Normalizer};
+use crate::chars::{self, is_quote, is_transparent, is_word_char, starts_word};
+use crate::html_tags;
+use crate::word_rule::{is_reading_suffix, Normalized, Normalizer};
 
 /// Maximum number of chars accumulated for a tag name (as in the C# original).
 pub(crate) const TAG_NAME_CAP: usize = 16;
@@ -760,12 +760,12 @@ impl TextTokens {
     /// of `right`'s first token.
     ///
     /// The join is between CONTENT words (Otzaria's `content_range`, see
-    /// [`crate::hebrew::line_edges`]): `left`'s trailing enumerator and `right`'s
+    /// [`crate::line_edges`]): `left`'s trailing enumerator and `right`'s
     /// leading one get no token, and `right`'s first content word follows
     /// `left`'s last content word directly. When either line has no content
     /// word, every word is kept.
     pub fn tokenize_pair(&mut self, left: &str, right: &str) -> usize {
-        let edges = crate::hebrew::line_edges::line_edges(left).last.zip(crate::hebrew::line_edges::line_edges(right).first);
+        let edges = crate::line_edges::line_edges(left).last.zip(crate::line_edges::line_edges(right).first);
         self.tokenize(left);
         if let Some((last, _)) = edges {
             // the trailing enumerator's words are the line's last tokens
@@ -835,7 +835,7 @@ impl TextTokens {
 
 #[cfg(test)]
 mod tests {
-    use crate::hebrew::*;
+    use crate::*;
 
     fn words(text: &str) -> Vec<String> {
         let mut out = Vec::new();
@@ -1096,10 +1096,10 @@ mod tests {
         (out, n)
     }
     fn new_impl(t: &str, k: bool, cb: &mut dyn FnMut(&str, WordSpan)) -> usize {
-        crate::hebrew::scanner::scan_with(t, k, cb)
+        crate::scanner::scan_with(t, k, cb)
     }
     fn old_impl(t: &str, k: bool, cb: &mut dyn FnMut(&str, WordSpan)) -> usize {
-        crate::hebrew::scanner_reference::scan_with(t, k, cb)
+        crate::scanner_reference::scan_with(t, k, cb)
     }
 
     fn assert_same(text: &str) {

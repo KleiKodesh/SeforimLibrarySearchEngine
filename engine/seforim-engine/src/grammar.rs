@@ -3,7 +3,7 @@
 //!
 //! FtsLib generates prefix/suffix candidate forms and verifies each with an
 //! exact lookup against its term index. Here the candidates feed a byte-trie
-//! automaton instead ([`crate::hebrew::set_automaton::SetAutomaton`]), and the
+//! automaton instead ([`crate::set_automaton::SetAutomaton`]), and the
 //! verification is the FST walk itself: the term dictionary yields exactly the
 //! candidates that exist in the index.
 //!

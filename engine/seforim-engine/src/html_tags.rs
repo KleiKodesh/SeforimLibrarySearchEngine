@@ -87,25 +87,25 @@ pub(crate) fn is_script_tag(name: &[char]) -> bool {
 }
 
 fn is_letter_or_mark(c: char) -> bool {
-    crate::hebrew::chars::is_hebrew_letter(c) || crate::hebrew::chars::is_attached_mark(c)
+    crate::chars::is_hebrew_letter(c) || crate::chars::is_attached_mark(c)
 }
 
 /// A Hebrew letter, or a presentation form that folds to one letter and its marks.
 fn is_script_letter(c: char) -> bool {
-    match crate::hebrew::chars::fold_presentation_form(c) {
+    match crate::chars::fold_presentation_form(c) {
         Some(folded) => {
             let mut folded = folded.chars();
-            folded.next().is_some_and(crate::hebrew::chars::is_hebrew_letter)
-                && folded.all(crate::hebrew::chars::is_attached_mark)
+            folded.next().is_some_and(crate::chars::is_hebrew_letter)
+                && folded.all(crate::chars::is_attached_mark)
         }
-        None => crate::hebrew::chars::is_hebrew_letter(c),
+        None => crate::chars::is_hebrew_letter(c),
     }
 }
 
 /// Zero-width chars (bidi controls, CGJ, U+FB1E) that must not change how a
 /// neighbouring `<sup>` / `<sub>` is classified.
 fn is_script_invisible(c: char) -> bool {
-    crate::hebrew::chars::is_invisible(c) || crate::hebrew::chars::is_grapheme_joiner(c) || c == '\u{FB1E}'
+    crate::chars::is_invisible(c) || crate::chars::is_grapheme_joiner(c) || c == '\u{FB1E}'
 }
 
 /// The tag name of a tag body (text between `<` and `>`): an optional `/`,
@@ -162,7 +162,7 @@ fn trim_formatting_end(mut s: &str) -> &str {
 
 fn trim_context_end(mut s: &str) -> &str {
     loop {
-        let t = trim_formatting_end(s).trim_end_matches(crate::hebrew::chars::is_word_mark);
+        let t = trim_formatting_end(s).trim_end_matches(crate::chars::is_word_mark);
         if t.len() == s.len() {
             return s;
         }
@@ -172,7 +172,7 @@ fn trim_context_end(mut s: &str) -> &str {
 
 fn trim_context_start(mut s: &str) -> &str {
     loop {
-        let t = trim_formatting_start(s).trim_start_matches(crate::hebrew::chars::is_word_mark);
+        let t = trim_formatting_start(s).trim_start_matches(crate::chars::is_word_mark);
         if t.len() == s.len() {
             return s;
         }
@@ -235,7 +235,7 @@ pub(crate) fn is_transparent_sup(text: &str, lt: usize, gt: usize) -> bool {
         if !run
             .chars()
             .all(|c| is_letter_or_mark(c) || is_script_invisible(c))
-            || !run.chars().any(crate::hebrew::chars::is_attached_mark)
+            || !run.chars().any(crate::chars::is_attached_mark)
         {
             return false;
         }
@@ -262,7 +262,7 @@ pub(crate) fn is_transparent_sup(text: &str, lt: usize, gt: usize) -> bool {
 /// The line view uses it so that a line pattern sees a word boundary exactly
 /// where the index does.
 pub(crate) fn tag_breaks_word(text: &str, lt: usize, gt: usize, sup_transparent: &mut bool) -> bool {
-    let mut name = ['\0'; crate::hebrew::scanner::TAG_NAME_CAP];
+    let mut name = ['\0'; crate::scanner::TAG_NAME_CAP];
     let mut len = 0usize;
     for c in text[lt + 1..gt].chars() {
         if c == ' ' || c == '\t' {

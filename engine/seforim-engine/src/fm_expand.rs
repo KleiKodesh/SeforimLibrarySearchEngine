@@ -11,10 +11,10 @@
 
 use std::cmp::Reverse;
 
-use crate::hebrew::chars::strip_term_marks;
-use crate::hebrew::fuzzy::{Distance, LevenshteinDfa};
-use crate::hebrew::wildcard::WildcardAutomaton;
-use crate::hebrew::marks::{strip_mark_bytes, zero_width_chars};
+use crate::chars::strip_term_marks;
+use crate::fuzzy::{Distance, LevenshteinDfa};
+use crate::wildcard::WildcardAutomaton;
+use crate::marks::{strip_mark_bytes, zero_width_chars};
 use tantivy::termdict::TermDictionary;
 use tantivy::InvertedIndexReader;
 
@@ -33,7 +33,7 @@ use crate::{CancelToken, Result};
 pub fn fm_wildcard_shape(pattern: &str, ignore_quotes: bool) -> Option<(String, bool)> {
     let stripped: String;
     let pattern = if ignore_quotes {
-        stripped = pattern.chars().filter(|&c| !crate::hebrew::chars::is_term_quote(c)).collect();
+        stripped = pattern.chars().filter(|&c| !crate::chars::is_term_quote(c)).collect();
         stripped.as_str()
     } else {
         pattern
@@ -219,7 +219,7 @@ pub fn expand_wildcard(
 /// An Otzaria open-letter word walk (advanced prefixes / suffixes, part of
 /// word, with any other option but typo) through the sidecar: every term
 /// holding one of `cores` (the walk's
-/// [`substring_cores`](crate::hebrew::HebrewWalkQuery::substring_cores)) in
+/// [`substring_cores`](crate::HebrewWalkQuery::substring_cores)) in
 /// its quote- and mark-free form is a candidate, verified with the walk's
 /// own automaton (`accepts`) and capped like the walk (`pinned`: the walk's
 /// pinned exact forms; `rank`: the walk's cap rank, e.g. a ktiv word's
@@ -301,7 +301,7 @@ pub fn expand_fuzzy(
             }
         }
     }
-    let pinned = crate::hebrew::marks::exact_forms(&strip_term_marks(word));
+    let pinned = crate::marks::exact_forms(&strip_term_marks(word));
     cap_like_the_walk(parts, kept, cap, marked_terms, &pinned)
 }
 
@@ -351,7 +351,7 @@ pub fn expand_fuzzy_quote_free(
 ) -> Result<(Vec<Vec<u8>>, bool)> {
     let query: Vec<char> = text_form(word).chars().collect();
     // a vocalized word (it carries required marks): typo variants only
-    let min_distance = usize::from(word.chars().any(crate::hebrew::chars::is_term_mark));
+    let min_distance = usize::from(word.chars().any(crate::chars::is_term_mark));
     let mut buf = Vec::new();
     let mut kept = Vec::new();
     for &(fm, inverted) in parts {
@@ -369,7 +369,7 @@ pub fn expand_fuzzy_quote_free(
             }
         }
     }
-    let pinned = crate::hebrew::marks::exact_forms(&strip_term_marks(word));
+    let pinned = crate::marks::exact_forms(&strip_term_marks(word));
     cap_like_the_walk(parts, kept, cap, marked_terms, &pinned)
 }
 

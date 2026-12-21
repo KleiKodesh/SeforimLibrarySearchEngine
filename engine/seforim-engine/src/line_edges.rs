@@ -13,8 +13,8 @@
 
 use std::ops::Range;
 
-use crate::hebrew::chars::{fold_presentation_form, is_attached_mark};
-use crate::hebrew::word_rule::{next_token_boundaries, paired_reading_after};
+use crate::chars::{fold_presentation_form, is_attached_mark};
+use crate::word_rule::{next_token_boundaries, paired_reading_after};
 
 /// A line's words and the positions of its first and last content words
 /// (None: the line has no content word, so no phrase crosses into or out of it).
@@ -27,7 +27,7 @@ pub struct LineEdges {
     /// Position of the last content word.
     pub last: Option<usize>,
     /// A word whose term is too long to be indexed
-    /// ([`is_indexable_len`](crate::hebrew::chars::is_indexable_len)): no term names
+    /// ([`is_indexable_len`](crate::chars::is_indexable_len)): no term names
     /// it, so a line pattern's candidate terms cannot find the line.
     pub long_word: bool,
 }
@@ -38,9 +38,9 @@ pub fn line_edges(text: &str) -> LineEdges {
     let content = content_range(&plain.text);
     let (raw_start, raw_end) = (plain.raw_at(content.start), plain.raw_at(content.end));
     let mut edges = LineEdges::default();
-    crate::hebrew::scanner::scan_with(text, false, |_, span| {
+    crate::scanner::scan_with(text, false, |_, span| {
         edges.words = span.position + 1;
-        edges.long_word |= !crate::hebrew::chars::is_indexable_len(span.term_bytes);
+        edges.long_word |= !crate::chars::is_indexable_len(span.term_bytes);
         if content.is_empty() {
             return;
         }
@@ -165,7 +165,7 @@ impl PlainView {
             match bytes[i] {
                 b'<' => {
                     if let Some(close) = raw[i + 1..].find('>') {
-                        if crate::hebrew::line_regex::is_breaking_tag_name(&raw[i + 1..i + 1 + close]) {
+                        if crate::line_regex::is_breaking_tag_name(&raw[i + 1..i + 1 + close]) {
                             view.push(' ', i);
                         }
                         i += close + 2;

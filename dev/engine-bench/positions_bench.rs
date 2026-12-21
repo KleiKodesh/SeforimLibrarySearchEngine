@@ -98,7 +98,7 @@ fn main() {
                 let t = Instant::now();
                 let mut words = 0;
                 for r in &refs {
-                    seforim_engine::hebrew::scan(r, |_, _| words += 1);
+                    seforim_engine::scan(r, |_, _| words += 1);
                 }
                 scan_runs.push(ms(t));
                 let _ = words;
@@ -107,7 +107,7 @@ fn main() {
                     let _ = result.session.locate(r);
                 }
                 single_runs.push(ms(t));
-                let mut loc = seforim_engine::hebrew::SnippetWindowLocator::new(10);
+                let mut loc = seforim_engine::SnippetWindowLocator::new(10);
                 let t = Instant::now();
                 for r in &refs {
                     loc.tokenize(r);

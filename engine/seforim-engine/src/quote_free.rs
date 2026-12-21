@@ -17,7 +17,7 @@
 
 use tantivy_fst::Automaton;
 
-use crate::hebrew::chars::is_term_quote_byte;
+use crate::chars::is_term_quote_byte;
 
 /// Wraps `A`: accepts a term `A` accepts as written or without its quotes.
 /// With `enabled == false` it is `A` itself.
@@ -127,7 +127,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hebrew::set_automaton::SetAutomaton;
+    use crate::set_automaton::SetAutomaton;
 
     fn matches<A: Automaton>(a: &A, s: &str) -> bool
     where

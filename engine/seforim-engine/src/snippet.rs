@@ -24,8 +24,8 @@
 //! reused across calls with no per-call heap allocation; the descriptor it
 //! returns views that scratch. One locator per thread.
 
-use crate::hebrew::prepared::PreparedQueryGroups;
-use crate::hebrew::scanner::{TextToken, TextTokens};
+use crate::prepared::PreparedQueryGroups;
+use crate::scanner::{TextToken, TextTokens};
 
 /// Words of context on each side of the match (FtsLib
 /// `SnippetDescriptorPipeline.DefaultContextWords`).
@@ -442,11 +442,11 @@ impl SnippetWindowLocator {
                     return p.ordinal as u32;
                 }
             }
-            if !norm.bytes().any(crate::hebrew::chars::is_term_quote_byte) {
+            if !norm.bytes().any(crate::chars::is_term_quote_byte) {
                 return if ignore_quotes { prepared.get(norm).map_or(NO_TERM, |p| p.ordinal as u32) } else { NO_TERM };
             }
             unquoted.clear();
-            unquoted.extend(norm.chars().filter(|&c| !crate::hebrew::chars::is_term_quote(c)));
+            unquoted.extend(norm.chars().filter(|&c| !crate::chars::is_term_quote(c)));
             if unquoted.is_empty() {
                 return NO_TERM;
             }
@@ -455,7 +455,7 @@ impl SnippetWindowLocator {
         if !phrase || k <= 1 {
             // every term token: straight off the scan, no token list kept
             // (the same words, offsets and marks as `tokenize`)
-            crate::hebrew::scanner::scan_with(text, keep, |word, span| {
+            crate::scanner::scan_with(text, keep, |word, span| {
                 let ordinal = lookup(word);
                 if ordinal != NO_TERM {
                     mark_ranges.extend([span.utf16_start, span.utf16_end - span.utf16_start, ordinal as usize]);
@@ -1129,7 +1129,7 @@ fn word_of(text: &str, token: &TextToken, keep_marks: bool, out: &mut String) ->
         return true;
     }
     let mut words = 0;
-    crate::hebrew::scanner::scan_with(&text[token.raw_start..token.raw_end], keep_marks, |w, _| {
+    crate::scanner::scan_with(&text[token.raw_start..token.raw_end], keep_marks, |w, _| {
         words += 1;
         if words == 1 {
             out.push_str(w);
@@ -2367,7 +2367,7 @@ mod tests {
     /// and term).
     fn postings_of(text: &str, terms: &[String]) -> Vec<(u32, u32)> {
         let mut out = Vec::new();
-        crate::hebrew::scanner::scan_with(text, false, |w, s| {
+        crate::scanner::scan_with(text, false, |w, s| {
             if let Some(i) = terms.iter().position(|t| t == w) {
                 out.push((s.position as u32, i as u32));
             }

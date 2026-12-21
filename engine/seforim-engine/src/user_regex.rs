@@ -30,7 +30,7 @@
 //! - Otzaria's third kind, `Line` (a pattern crossing spaces explicitly,
 //!   inner anchors / `\b`, or a word made only of wildcards among several),
 //!   is matched on each line's TEXT: `parse` reports it as
-//!   [`UserRegexError::LineKind`] and [`parse_line`] compiles it (`crate::hebrew::line_regex`).
+//!   [`UserRegexError::LineKind`] and [`parse_line`] compiles it (`crate::line_regex`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -46,8 +46,8 @@ use tantivy::query::{EnableScoring, MatchedTermsSink, Query, SpanTermSource, Wei
 use tantivy::schema::Field;
 use tantivy_fst::Automaton;
 
-use crate::hebrew::quote_free::QuoteFree;
-use crate::hebrew::walk::DEFAULT_MAX_EXPANDED_TERMS;
+use crate::quote_free::QuoteFree;
+use crate::walk::DEFAULT_MAX_EXPANDED_TERMS;
 
 /// Otzaria's `MAX_BOUNDED_REPEAT`: a bounded repetition above it is
 /// unbounded for the walk (the verifier keeps the bound).
@@ -126,7 +126,7 @@ pub fn classify(query: &str) -> &'static str {
 /// paseq a space, Hebrew and typographic quotes as ASCII, presentation forms
 /// decomposed (their marks dropped), invisible chars dropped.
 pub fn fold_pattern(raw: &str) -> String {
-    use crate::hebrew::chars::{fold_presentation_form, is_invisible, is_word_mark};
+    use crate::chars::{fold_presentation_form, is_invisible, is_word_mark};
     let dropped_mark =
         |c: char| (matches!(c, '\u{0591}'..='\u{05C7}') && !matches!(c, '\u{05BE}' | '\u{05C0}')) || is_word_mark(c);
     let mut out = String::with_capacity(raw.len());
@@ -320,7 +320,7 @@ pub fn plan(query: &str) -> UserRegexPlan {
     };
     let pattern = Hir::concat(elements.clone()).to_string();
     if spans_space {
-        return match crate::hebrew::line_regex::LinePlan::new(&elements) {
+        return match crate::line_regex::LinePlan::new(&elements) {
             Ok(_) => UserRegexPlan { kind: UserRegexKind::CrossSpace, pattern, words: Vec::new(), reason: None },
             Err(e) => invalid(e),
         };
@@ -340,12 +340,12 @@ pub fn plan(query: &str) -> UserRegexPlan {
 /// Parses a wrapped query of Otzaria's `Line` kind into its line plan
 /// (Otzaria's `parse` + `line_plan`). `Err(Invalid)` when it is a term regex
 /// (a `Word` / `Sequence`) or cannot compile.
-pub fn parse_line(query: &str) -> Result<crate::hebrew::line_regex::LinePlan, UserRegexError> {
+pub fn parse_line(query: &str) -> Result<crate::line_regex::LinePlan, UserRegexError> {
     let (elements, _, spans_space) = split(query)?;
     if !spans_space {
         return Err(UserRegexError::Invalid("not a line pattern".into()));
     }
-    crate::hebrew::line_regex::LinePlan::new(&elements).map_err(UserRegexError::Invalid)
+    crate::line_regex::LinePlan::new(&elements).map_err(UserRegexError::Invalid)
 }
 
 /// Otzaria's `parse` up to the kind: the top-level elements (edge
@@ -763,7 +763,7 @@ impl HebrewRegexQuery {
 
     /// The index keeps marks in its terms (`keep_marks`): the folded pattern
     /// (marks dropped) then reads them as zero width
-    /// ([`crate::hebrew::marks::MarkFree`]), matching what it matches on the
+    /// ([`crate::marks::MarkFree`]), matching what it matches on the
     /// mark-stripped index.
     pub fn set_marked_terms(&mut self, marked_terms: bool) {
         self.marked_terms = marked_terms;
@@ -784,8 +784,8 @@ impl HebrewRegexQuery {
         QuoteFree::new(self.automaton.clone(), true)
     }
 
-    fn plan<'s>(&'s self, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::hebrew::marks::WeightPlan<'s> {
-        crate::hebrew::marks::WeightPlan {
+    fn plan<'s>(&'s self, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::marks::WeightPlan<'s> {
+        crate::marks::WeightPlan {
             field: self.field,
             sink: self.matched_terms_sink.as_ref(),
             cap: Some(self.max_expansions),

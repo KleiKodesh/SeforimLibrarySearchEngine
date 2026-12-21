@@ -11,8 +11,61 @@
 //!   every matching line in catalog order, plus a [`SnippetSession`] that locates FtsLib snippets in the texts the host
 //!   fetches, applying the word-distance / order filters.
 
-/// The Hebrew text layer (tokenizer, walks, snippets, query terms), formerly the crate hebrew-fts.
-pub mod hebrew;
+// The Hebrew text layer (formerly the crate hebrew-fts):
+// Hebrew FTS compatibility layer — a faithful Rust port of KitveiHakodesh's
+// FtsLib (C#), so a tantivy index produces the same terms, matches, snippets
+// and highlights as the SQLite-FTS5-based engine.
+//
+// Ported so far (from FtsLib git HEAD):
+// - `HebrewChars.cs` → [`chars`]: the per-character rules every path shares.
+// - `HtmlBlockTags.cs` → `html_tags`: block-tag / entity handling.
+// - `HtmlWordScanner.cs` + `TokenStream.cs` → [`scanner`]: the single-pass
+// HTML-aware word scanner with raw-span and visible-count tracking.
+// - A tantivy [`Tokenizer`](tantivy::tokenizer::Tokenizer) over the scanner →
+// [`tokenizer`].
+//
+// Still to port: query parser + expanders, snippet window locator, searcher.
+pub mod chars;
+pub mod divine_names;
+pub mod exact_terms;
+pub mod ftslib_ketiv;
+pub mod fuzzy;
+pub mod grammar;
+pub mod grammar_query;
+mod html_tags;
+pub mod marks;
+mod scanner_reference;
+pub mod prepared;
+pub mod query_terms;
+pub mod quote_free;
+pub mod scanner;
+pub mod set_automaton;
+pub mod snippet;
+pub mod tokenizer;
+pub mod line_edges;
+pub mod line_regex;
+pub mod user_regex;
+pub mod variants;
+pub mod walk;
+pub mod wildcard;
+pub mod word_rule;
+
+pub use wildcard::{HebrewWildcardQuery, WildcardPattern, WildcardRejected};
+
+pub use exact_terms::ExactTermsQuery;
+pub use fuzzy::HebrewFuzzyQuery;
+pub use grammar_query::HebrewGrammarQuery;
+pub use prepared::{PreparedQueryGroups, PreparedTerm};
+pub use query_terms::{word_terms, QueryTerm, WordKind};
+pub use scanner::{scan, scan_with, word_count, TextToken, TextTokens, WordSpan};
+pub use snippet::{MatchMode, Proximity, SnippetDescriptor, SnippetWindowLocator, DEFAULT_CONTEXT_WORDS, MARK_STRIDE};
+pub use set_automaton::SetAutomaton;
+/// The trait every dictionary walk of this crate implements.
+pub use tantivy_fst::Automaton;
+pub use user_regex::{HebrewRegexQuery, UserRegex, UserRegexError};
+pub use tokenizer::{register_hebrew_tokenizer, HebrewTokenizer, HEBREW_TOKENIZER_NAME};
+pub use marks::MarkFree;
+pub use walk::{HebrewWalkAutomaton, HebrewWalkQuery, KtivRules, TypoMode, WalkOptions, DEFAULT_MAX_EXPANDED_TERMS};
 pub mod background_merge;
 pub mod base64;
 pub mod build_memory;
@@ -48,8 +101,8 @@ pub use fm_index::FmIndex;
 /// Otzaria's `keep_second_of_paired_readings` (its query sanitizer): every
 /// paired reading `(X) [Y]` becomes ` Y `. The query parser runs it; hosts
 /// that number the query's words themselves run it first.
-pub use crate::hebrew::word_rule::keep_second_of_paired_readings as reduce_paired_readings;
-/// Otzaria's user-regex kind of a query (see `crate::hebrew::user_regex::classify`).
+pub use crate::word_rule::keep_second_of_paired_readings as reduce_paired_readings;
+/// Otzaria's user-regex kind of a query (see `crate::user_regex::classify`).
 pub use index::{ExtraKind, ExtraSink, ExtraValue, GroupResolver, IndexExtension, IndexOptions, IndexRules, LineDoc, LineHook, LineIndex, LineWriter, Sources, WriterState, LINE_FLAG_NO_CROSS};
 pub use options::{ExcludeOptions, FtsLibGrammar, PhraseOptions, ProximityBase, SearchOptions, WordForm, WordMatchSpec, WordOptions, WordSpec};
 pub use fm_sidecar::NOTICE_FM_SIDECAR_UNUSABLE;
@@ -1899,7 +1952,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let index = build_one_segment(dir.path(), IndexOptions { positions: false, keep_marks: true }, &lines);
         let searcher = index.reader().unwrap().searcher();
-        let mut q = crate::hebrew::HebrewWildcardQuery::new(index.text_field(), "\u{05E9}\u{05DC}*").unwrap();
+        let mut q = crate::HebrewWildcardQuery::new(index.text_field(), "\u{05E9}\u{05DC}*").unwrap();
         q.set_marked_terms(true);
         q.set_max_expansions(2);
         let sink = tantivy::query::MatchedTermsSink::new();
@@ -1909,8 +1962,8 @@ mod tests {
         kept.sort();
         let mut expected = vec![
             "\u{05E9}\u{05DC}\u{05D5}\u{05DD}".to_string(),
-            crate::hebrew::chars::canonical_marks(SHALOM_V),
-            crate::hebrew::chars::canonical_marks(SHALOM_PATAH),
+            crate::chars::canonical_marks(SHALOM_V),
+            crate::chars::canonical_marks(SHALOM_PATAH),
             "\u{05E9}\u{05DC}\u{05D5}\u{05DF}".to_string(),
         ];
         expected.sort();

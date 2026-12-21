@@ -13,12 +13,12 @@
 //!   suffixes; a `~` / `~N` suffix = fuzzy, N clamped to
 //!   [`MAX_FUZZY_DISTANCE`] (FtsLib allowed 3).
 //! - The rest of a piece is cut into words by the library's word rule
-//!   ([`seforim_engine::hebrew::word_terms`]); `*` or `?` in a word = wildcard
+//!   ([`seforim_engine::word_terms`]); `*` or `?` in a word = wildcard
 //!   (overrides `~` and `%`).
 
-use seforim_engine::hebrew::chars::{is_quote, is_transparent, is_word_char};
-use seforim_engine::hebrew::word_rule::keep_second_of_paired_readings;
-use seforim_engine::hebrew::{word_terms, QueryTerm, WordKind};
+use seforim_engine::chars::{is_quote, is_transparent, is_word_char};
+use seforim_engine::word_rule::keep_second_of_paired_readings;
+use seforim_engine::{word_terms, QueryTerm, WordKind};
 
 /// FtsLib allowed `~3`; the engine's fuzzy distance stops at 2.
 pub const MAX_FUZZY_DISTANCE: u8 = 2;

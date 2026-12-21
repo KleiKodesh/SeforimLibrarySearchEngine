@@ -3,7 +3,7 @@
 //! groups' matched words (from the sinks) for FtsLib snippet location over
 //! the texts the host fetches.
 
-use crate::hebrew::{
+use crate::{
     ExactTermsQuery, HebrewFuzzyQuery, HebrewRegexQuery, HebrewWalkQuery, HebrewWildcardQuery, PreparedQueryGroups,
     Proximity, SnippetWindowLocator, WalkOptions, DEFAULT_CONTEXT_WORDS,
 };
@@ -148,7 +148,7 @@ pub enum GroupSpec {
     Unindexed { word: String },
     /// One word of a user regex `/.../` (Otzaria's term kinds): a whole-term
     /// regex walked over the dictionary, quote transparent, capped shortest
-    /// first. `pattern` is a word of [`crate::hebrew::UserRegex`].
+    /// first. `pattern` is a word of [`crate::UserRegex`].
     Regex { pattern: String },
     /// FtsLib's substring fragment (`FindSubstringCandidates`, issue G-K1):
     /// EVERY dictionary term containing `fragment` at any place, with no
@@ -177,7 +177,7 @@ pub enum GroupSpec {
     Capped { group: Box<GroupSpec>, cap: usize },
 }
 
-/// Serializable mirror of [`crate::hebrew::TypoMode`]: which typo behaviour
+/// Serializable mirror of [`crate::TypoMode`]: which typo behaviour
 /// `spelling_errors` uses. JSON `"otzaria"` (default) / `"full_edit1"`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -191,7 +191,7 @@ pub enum TypoModeSpec {
     FullEdit1,
 }
 
-/// Serializable mirror of [`crate::hebrew::KtivRules`]: which rules
+/// Serializable mirror of [`crate::KtivRules`]: which rules
 /// `ktiv_male_haser` uses. JSON `"otzaria"` (default) / `"ftslib"`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -270,8 +270,8 @@ impl From<WalkOptionsSpec> for WalkOptions {
             aramaic_suffixes: s.aramaic_suffixes,
             ktiv_male_haser: s.ktiv_male_haser,
             ktiv_rules: match s.ktiv_rules {
-                KtivRulesSpec::Otzaria => crate::hebrew::KtivRules::Otzaria,
-                KtivRulesSpec::FtsLib => crate::hebrew::KtivRules::FtsLib,
+                KtivRulesSpec::Otzaria => crate::KtivRules::Otzaria,
+                KtivRulesSpec::FtsLib => crate::KtivRules::FtsLib,
             },
             part_of_word: s.part_of_word,
             advanced_prefixes: s.advanced_prefixes,
@@ -280,8 +280,8 @@ impl From<WalkOptionsSpec> for WalkOptions {
             exact_quotes: s.exact_quotes,
             spelling_errors: s.spelling_errors,
             typo_mode: match s.typo_mode {
-                TypoModeSpec::Otzaria => crate::hebrew::TypoMode::Otzaria,
-                TypoModeSpec::FullEdit1 => crate::hebrew::TypoMode::FullEdit1,
+                TypoModeSpec::Otzaria => crate::TypoMode::Otzaria,
+                TypoModeSpec::FullEdit1 => crate::TypoMode::FullEdit1,
             },
             phrase_word: s.phrase_word,
             match_nikud: s.match_nikud,
@@ -586,7 +586,7 @@ impl Default for SearchRequest {
             line_regex: None,
             after_position: None,
             resume_stamp: None,
-            max_expanded_terms: crate::hebrew::DEFAULT_MAX_EXPANDED_TERMS,
+            max_expanded_terms: crate::DEFAULT_MAX_EXPANDED_TERMS,
             lexical_fuzzy: false,
             fuzzy_phrase_from_texts: false,
             sources: Default::default(),
@@ -764,7 +764,7 @@ pub struct SnippetSession {
     /// [`group_terms`](Self::group_terms)).
     group_terms: Vec<Vec<String>>,
     /// See [`set_match_mode`](Self::set_match_mode).
-    match_mode: crate::hebrew::MatchMode,
+    match_mode: crate::MatchMode,
     /// The locators pick the word-tightest window (an index with
     /// positions, issue #21; see `SnippetWindowLocator::set_word_span`).
     word_span: bool,
@@ -865,7 +865,7 @@ fn locate_tokenized_with(
     (text, next): HitText<'_>,
     maps: TermMaps<'_>,
 ) -> Option<(usize, Snippet)> {
-    if negated(negative, locator, || crate::hebrew::chars::contains_attached_marks(text), maps) {
+    if negated(negative, locator, || crate::chars::contains_attached_marks(text), maps) {
         return None;
     }
     if let Some(found) =
@@ -1015,20 +1015,20 @@ impl NegativeFilter {
 
 impl SnippetSession {
     /// What the locate calls return for a passing hit (issues #14 / #23):
-    /// [`MatchMode::BestWindow`](crate::hebrew::MatchMode) (the default, the
+    /// [`MatchMode::BestWindow`](crate::MatchMode) (the default, the
     /// snippet window) or `AllMatches` (the whole text, `start` 0, `end` its
     /// UTF-16 length, and the marks of EVERY full occurrence of the passing
     /// matcher in the text, by the best window's occurrence rule). Which hits pass, the order and the
     /// counts do not change. All matches locates from the text (an index
     /// with positions is not read).
-    pub fn set_match_mode(&mut self, mode: crate::hebrew::MatchMode) {
+    pub fn set_match_mode(&mut self, mode: crate::MatchMode) {
         self.match_mode = mode;
         self.locator.set_match_mode(mode);
         self.pool.iter_mut().for_each(|l| l.set_match_mode(mode));
     }
 
     /// The current match mode (see [`set_match_mode`](Self::set_match_mode)).
-    pub fn match_mode(&self) -> crate::hebrew::MatchMode {
+    pub fn match_mode(&self) -> crate::MatchMode {
         self.match_mode
     }
 
@@ -1116,7 +1116,7 @@ impl SnippetSession {
     pub fn try_locate_lines(&mut self, hits: &[HitLines<'_>]) -> Result<Vec<Option<Snippet>>> {
         let joined: Vec<std::borrow::Cow<'_, str>> = hits.iter().map(|h| join_lines(h.lines)).collect();
         // all matches needs every word of the text: the text path
-        let all = self.match_mode == crate::hebrew::MatchMode::AllMatches;
+        let all = self.match_mode == crate::MatchMode::AllMatches;
         if self.positions.is_none() || self.matchers.is_empty() || all {
             let refs: Vec<&str> = joined.iter().map(|j| j.as_ref()).collect();
             return self.try_locate_many(&refs);
@@ -1479,7 +1479,7 @@ impl SnippetSession {
     }
 
     /// A passing descriptor as a Snippet whose marks carry term ordinals.
-    fn raw(d: crate::hebrew::SnippetDescriptor<'_>, max_word_distance: usize) -> Option<Snippet> {
+    fn raw(d: crate::SnippetDescriptor<'_>, max_word_distance: usize) -> Option<Snippet> {
         if !d.is_match || d.word_distance > max_word_distance {
             return None;
         }
@@ -2375,7 +2375,7 @@ impl LineIndex {
                 if word.is_empty() {
                     return Ok(None);
                 }
-                let mut q = crate::hebrew::HebrewGrammarQuery::new(field, word.clone(), *prefixes, *suffixes);
+                let mut q = crate::HebrewGrammarQuery::new(field, word.clone(), *prefixes, *suffixes);
                 q.set_ignore_quotes(*ignore_quotes);
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
@@ -2521,7 +2521,7 @@ impl LineIndex {
                 if word.is_empty() {
                     return Ok(None);
                 }
-                let mut q = crate::hebrew::HebrewGrammarQuery::new(self.fields.text, word.clone(), *prefixes, *suffixes);
+                let mut q = crate::HebrewGrammarQuery::new(self.fields.text, word.clone(), *prefixes, *suffixes);
                 q.set_ignore_quotes(*ignore_quotes);
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
@@ -2643,7 +2643,7 @@ impl LineIndex {
                 GroupSpec::Word { options, .. } => options.match_nikud || options.match_teamim,
                 // a wildcard / fuzzy word with typed marks left is vocalized
                 GroupSpec::Wildcard { pattern: w, .. } | GroupSpec::Fuzzy { word: w, .. } => {
-                    w.chars().any(crate::hebrew::chars::is_term_mark)
+                    w.chars().any(crate::chars::is_term_mark)
                 }
                 GroupSpec::Any { alternatives } => alternatives.iter().any(wants),
                 GroupSpec::Unmarked { group } | GroupSpec::Lexical { group } | GroupSpec::Capped { group, .. } => {
@@ -2795,7 +2795,7 @@ impl LineIndex {
                 let Some(cores) = q.substring_cores() else { return Ok(None) };
                 let Some(sidecars) = sidecars()? else { return Ok(None) };
                 let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, &**inv)).collect();
-                let pinned = crate::hebrew::marks::exact_forms(word);
+                let pinned = crate::marks::exact_forms(word);
                 let accepts = q.acceptor();
                 let rank = q.expansion_rank();
                 fm_expand::expand_cores(
@@ -3095,7 +3095,7 @@ impl LineIndex {
             force_positions: false,
             unmarked: Default::default(),
             group_terms: vec![Vec::new(); request.groups.len()],
-            match_mode: crate::hebrew::MatchMode::BestWindow,
+            match_mode: crate::MatchMode::BestWindow,
             word_span: self.options.positions,
             word_windows: request.word_windows && self.options.positions,
         };

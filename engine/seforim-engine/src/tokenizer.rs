@@ -1,4 +1,4 @@
-//! Tantivy [`Tokenizer`] built on the scanner ([`crate::hebrew::scanner`]: FtsLib's
+//! Tantivy [`Tokenizer`] built on the scanner ([`crate::scanner`]: FtsLib's
 //! HTML layer, Otzaria's word rule).
 //!
 //! Registering this tokenizer on a text field indexes every word with its
@@ -7,12 +7,12 @@
 //! walks can treat them as transparent), presentation forms folded, inline
 //! HTML tags transparent, block tags / entities / maqaf as separators. The
 //! second reading of `(X) [Y]` shares X's position. A word whose term has
-//! [`MAX_TERM_BYTES`](crate::hebrew::chars::MAX_TERM_BYTES) bytes or more is not a
+//! [`MAX_TERM_BYTES`](crate::chars::MAX_TERM_BYTES) bytes or more is not a
 //! term but keeps its position (Otzaria's `RemoveLongFilter`, FtsLib's
 //! `Tokenizer.OnWord`).
 
-use crate::hebrew::chars::is_indexable_len;
-use crate::hebrew::scanner;
+use crate::chars::is_indexable_len;
+use crate::scanner;
 use tantivy::tokenizer::{TextAnalyzer, Token, TokenStream, Tokenizer, TokenizerManager};
 
 /// Name under which [`register_hebrew_tokenizer`] registers the

@@ -16,7 +16,7 @@
 //!   come back as UTF-16 ranges into the host's text (for highlighting).
 //! - Line anchors (Otzaria 7.0.0): a pattern that asserts `^` (`\A`) or `$`
 //!   (`\z`) also runs on the line without its leading (trailing) numbering
-//!   (`crate::hebrew::line_edges::content_range`: `(x) ` / `[x] ` at the start, `{x}`
+//!   (`crate::line_edges::content_range`: `(x) ` / `[x] ` at the start, `{x}`
 //!   at the end), so `^` holds past an enumerator and `$` before a closing
 //!   one; a `[x]` glued to the word is part of it and is not skipped. One
 //!   match per anchor: where the pattern holds past the enumerator, the match
@@ -26,10 +26,10 @@ use regex::{Regex, RegexBuilder};
 use regex_automata::{meta::Regex as LineRegex, Input};
 use regex_syntax::hir::{Class, Hir, HirKind, Look, Repetition};
 
-use crate::hebrew::chars::{fold_presentation_form, is_indexable_len, is_invisible, is_quote, is_transparent, is_word_mark};
-use crate::hebrew::html_tags::tag_breaks_word;
-use crate::hebrew::scanner::skip_entity;
-use crate::hebrew::user_regex::{cost, literal_text};
+use crate::chars::{fold_presentation_form, is_indexable_len, is_invisible, is_quote, is_transparent, is_word_mark};
+use crate::html_tags::tag_breaks_word;
+use crate::scanner::skip_entity;
+use crate::user_regex::{cost, literal_text};
 
 /// Otzaria's `LINE_REGEX_SIZE_LIMIT`.
 const LINE_REGEX_SIZE_LIMIT: usize = 8 << 20;
@@ -124,7 +124,7 @@ impl LinePlan {
     fn edges(&self, view: &str) -> [usize; 4] {
         let mut edges = [0, 0, view.len(), view.len()];
         if self.starts_line || self.ends_line {
-            let content = crate::hebrew::line_edges::content_range(view);
+            let content = crate::line_edges::content_range(view);
             // The index keeps `[x]` glued to a word inside that word's term: skip it only spaced.
             let (lead, tail) = (&view[..content.start], &view[content.end..]);
             if self.starts_line && !lead.ends_with(']') {
@@ -315,7 +315,7 @@ fn is_word_char(c: char) -> bool {
 /// term, `.` in `a.b`). Every other view char comes from the same source
 /// char, or is the space of a separator, so the scanner ends a word there.
 fn continues_term(c: char) -> bool {
-    crate::hebrew::chars::is_word_char(c) || is_quote(c) || is_transparent(c)
+    crate::chars::is_word_char(c) || is_quote(c) || is_transparent(c)
 }
 
 /// True when every char `hir` can match in the view ends a term in the
@@ -405,7 +405,7 @@ fn alternatives(hir: &Hir) -> Option<Vec<Fragment>> {
 /// indexed is no term at all (its lines come from the long-word flag).
 fn fragments(run: &str, left: bool, right: bool) -> Vec<Fragment> {
     let mut words: Vec<(String, bool)> = Vec::new();
-    crate::hebrew::scanner::scan_with(run, false, |word, span| {
+    crate::scanner::scan_with(run, false, |word, span| {
         words.push((word.chars().filter(|c| !is_quote(*c)).collect(), is_indexable_len(span.term_bytes)));
     });
     let last = words.len().saturating_sub(1);
@@ -569,7 +569,7 @@ impl LineView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hebrew::user_regex::{classify, parse_line};
+    use crate::user_regex::{classify, parse_line};
 
     #[test]
     fn plan_clauses_and_matching() {
@@ -649,7 +649,7 @@ mod tests {
 
     #[test]
     fn an_edge_line_anchor_makes_a_line_pattern() {
-        use crate::hebrew::user_regex::{parse, UserRegexError};
+        use crate::user_regex::{parse, UserRegexError};
         for raw in [
             format!("/^{SEFER}/"),
             format!("/{SEFER}$/"),

@@ -5,7 +5,7 @@ paramount"). Every change is checked against it. Open items are the appendices.
 
 ## Layers
 
-- **Rust (tantivy / the `hebrew` module / seforim-engine) = capabilities only.** No SQLite, no app logic.
+- **Rust (tantivy / the engine's Hebrew text layer / seforim-engine) = capabilities only.** No SQLite, no app logic.
 - **Dart package / C ABI / C# package = API only.** Thin bindings, no search logic.
 - **Dart app (Otzaria) / C# app (KitveiHakodesh) = usage only.** UI, seforim.db reads,
   dictionaries, grouping, display.
@@ -204,7 +204,7 @@ grouping, sorting by word distance for display, highlighting; downloads, setting
 
 ## Appendix C: divine names audit (done 2026-12-07)
 
-- Result: `engine/seforim-engine/src/hebrew/divine_names.rs` equals KitveiHakodesh's FtsLib `Search/DivineNames.cs`
+- Result: `engine/seforim-engine/src/divine_names.rs` equals KitveiHakodesh's FtsLib `Search/DivineNames.cs`
   byte for byte (compared by escapes): prefixes (7, up to 2), the tetragrammaton forms (4),
   the Elohim rule and its 10 suffixes, the 3 excluded (prefix, form) pairs. Nothing missing,
   extra or in another class; issue #39's approved / excluded / not-built classes hold in both.
@@ -242,7 +242,7 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
 
 - Drop: at least 2 letters; `*` limits 3 / 4 / 7; at most 4 `?`. The walk cap is the only
   limit.
-- Today: `engine/seforim-engine/src/hebrew/wildcard.rs` (`MIN_ANCHOR_LENGTH`, the `*` budget,
+- Today: `engine/seforim-engine/src/wildcard.rs` (`MIN_ANCHOR_LENGTH`, the `*` budget,
   `WildcardRejected`); check `engine/seforim-engine/src/fm_expand.rs` for the same limits.
 - How: remove them; verify FM == walk without the budget; update the tests that assert the
   limits; FtsLib parity breaks on purpose (README "differences", compare allows it); measure
@@ -251,7 +251,7 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
 ## Appendix G: the cap keeps the most relevant (DONE 2026-12-07)
 
 - Done: tantivy's existing rank hook (`set_expansion_rank`, full walk only on overflow) carries
-  a ktiv rank (the `hebrew` module `walk.rs` `ktiv_rank`: tier = fewest ktiv changes); fuzzy already
+  a ktiv rank (the engine's Hebrew text layer `walk.rs` `ktiv_rank`: tier = fewest ktiv changes); fuzzy already
   ranked by distance; wildcard / affix / regex = shortest then doc count; FM `expand_cores` takes
   the walk's rank. Tests: `engine/seforim-engine/src/cap_relevance_tests.rs`. No tantivy change.
 
@@ -265,7 +265,7 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
   - nikud / quotes ignored: the typed form, then the kind's own order;
   - regex by word: shortest first, then doc count;
   - dictionary expander: each alternative its own walk and cap, the typed word's first.
-- Code: tantivy shortest-first capped walk, `engine/seforim-engine/src/hebrew/walk.rs`,
+- Code: tantivy shortest-first capped walk, `engine/seforim-engine/src/walk.rs`,
   `engine/seforim-engine/src/fm_expand.rs` (same cut order); candidates from all segments merged
   before the cut.
 - How: a rank key per kind; fuzzy walks distance 0, then 1, then 2; FM uses the same key;
@@ -277,7 +277,7 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
 - Change: the engine takes flags per word; it does not parse query syntax. The app's UI
   parses `*`, `?`, `~1`, `%`, `>N`, `-`, `|`, `/regex/` into flags. One thing, one way (today
   `*word` and `advanced_prefixes` are two ways with different limits).
-- Was: the engine parsed syntax (`engine/seforim-engine/src/hebrew/query_parser.rs`, `user_regex.rs`);
+- Was: the engine parsed syntax (`engine/seforim-engine/src/query_parser.rs`, `user_regex.rs`);
   flags in `engine/seforim-engine/src/options.rs`. KitveiHakodesh sent an FtsLib-syntax string.
 - How: list every syntax item and its flag; add missing flags to `WordOptions` (wildcard
   pattern, optional letter, fuzzy distance, gap to next word, exclude); the query = a list
@@ -292,4 +292,4 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
   still on the engine's tokenizer); `tests/terms_equivalence.rs`: every parity query lowers
   alike. Decided (2026-12-07): a host with FtsLib syntax keeps `*word` / `word*` / `*word*`
   as FtsLib wildcards (`terms(q)`, KitveiHakodesh parity); `terms_with_flags` is the
-  Otzaria-style mapping to `advanced_prefixes` / `advanced_suffixes` / `part_of_word`. Step 3 done (2026-12-07, no ABI change): the C# / Dart packages take typed `terms` (`WordSpec`); the C# demo parses FtsLib syntax (`Host/FtsQuerySyntax.cs`, selftest: every parity query gives the same hits and matched terms as the query string), the Dart demo builds Otzaria-style terms (`otzaria_query.dart`). The string constructors stay until step 5. Step 2 done (2026-12-07, tests only, no behaviour change): the Rust tests (seforim-engine unit + integration, engine-ffi) search on `terms` from `ftslib-syntax` (`opts(q)` / `opts_plain(q)` = the `query` path without `user_regex`, `negative(q)`, `opts_neg(q, neg)`, `set_word` = a per-word override kept on top of the syntax flags; the engine's unit tests reach it through `src/test_syntax.rs`, words crossing as JSON); per-word `words` / `exclude.query` overrides became flags on the `WordSpec`; FFI test JSON sends `terms`. Step 5 done (2026-12-07, breaking, ABI 48): the library exposes words + flags only. Removed: `SearchOptions.query`, `user_regex`, the `words` index map, `ExcludeOptions.query` / `words`, `PhraseOptions.query` (now `terms`, words), string alternatives / forms in syntax (a string = a plain word), the query-path lowering, `se_user_regex_kind` (the app decides a regex's kind), C# `SearchOptions(string)` / `ExcludeOptions(string)` / `Query`, Dart `SearchOptions(query)` / `userRegex` / `words` / `userRegexKind`. FtsLib's operator parsing (`tokenize_query`, `quoted_phrases`, the fuzzy clamp) moved into `dev/ftslib-syntax`; the library keeps text normalisation (`engine/seforim-engine/src/hebrew/query_terms.rs` `word_terms`), the paired-reading reduction and regex pattern compilation. The hybrid session's lexical side builds words (`semantic.rs`). `tests/terms_equivalence.rs` became `tests/terms_flags.rs` (flag semantics only). Appendix H is done.
+  Otzaria-style mapping to `advanced_prefixes` / `advanced_suffixes` / `part_of_word`. Step 3 done (2026-12-07, no ABI change): the C# / Dart packages take typed `terms` (`WordSpec`); the C# demo parses FtsLib syntax (`Host/FtsQuerySyntax.cs`, selftest: every parity query gives the same hits and matched terms as the query string), the Dart demo builds Otzaria-style terms (`otzaria_query.dart`). The string constructors stay until step 5. Step 2 done (2026-12-07, tests only, no behaviour change): the Rust tests (seforim-engine unit + integration, engine-ffi) search on `terms` from `ftslib-syntax` (`opts(q)` / `opts_plain(q)` = the `query` path without `user_regex`, `negative(q)`, `opts_neg(q, neg)`, `set_word` = a per-word override kept on top of the syntax flags; the engine's unit tests reach it through `src/test_syntax.rs`, words crossing as JSON); per-word `words` / `exclude.query` overrides became flags on the `WordSpec`; FFI test JSON sends `terms`. Step 5 done (2026-12-07, breaking, ABI 48): the library exposes words + flags only. Removed: `SearchOptions.query`, `user_regex`, the `words` index map, `ExcludeOptions.query` / `words`, `PhraseOptions.query` (now `terms`, words), string alternatives / forms in syntax (a string = a plain word), the query-path lowering, `se_user_regex_kind` (the app decides a regex's kind), C# `SearchOptions(string)` / `ExcludeOptions(string)` / `Query`, Dart `SearchOptions(query)` / `userRegex` / `words` / `userRegexKind`. FtsLib's operator parsing (`tokenize_query`, `quoted_phrases`, the fuzzy clamp) moved into `dev/ftslib-syntax`; the library keeps text normalisation (`engine/seforim-engine/src/query_terms.rs` `word_terms`), the paired-reading reduction and regex pattern compilation. The hybrid session's lexical side builds words (`semantic.rs`). `tests/terms_equivalence.rs` became `tests/terms_flags.rs` (flag semantics only). Appendix H is done.

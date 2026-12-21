@@ -2,7 +2,7 @@
 //! term automaton: the walks over an index that keeps marks.
 //!
 //! An index built with `keep_marks` stores every term with its marks, in
-//! canonical order ([`crate::hebrew::chars::push_mark_canonical`]). A search that
+//! canonical order ([`crate::chars::push_mark_canonical`]). A search that
 //! does not match marks must return exactly what the mark-stripped index
 //! returns, so every walk reads the marks of a term as zero-width: it walks
 //! the term dictionary as if each term were its mark-free form. That is
@@ -16,12 +16,12 @@
 //!
 //! A search that matches marks (Otzaria's `match_nikud` / `match_teamim`)
 //! is the word walk itself with the typed marks required on their letters
-//! and every other mark free ([`crate::hebrew::walk`]).
+//! and every other mark free ([`crate::walk`]).
 
 use tantivy::termdict::ZeroWidthChars;
 use tantivy_fst::Automaton;
 
-use crate::hebrew::chars::{is_term_mark, TERM_MARK_RANGES};
+use crate::chars::{is_term_mark, TERM_MARK_RANGES};
 
 /// The quote bytes the tokenizer keeps inside terms (`'` and `"`): zero
 /// width on every index (\u{05E8}\u{05E9}"\u{05D9} is as short as
@@ -71,7 +71,7 @@ pub(crate) struct WeightPlan<'a> {
 /// (public for the FM sidecar's expansion, which pins the same terms).
 pub fn exact_forms(word: &str) -> Vec<Vec<u8>> {
     let mut forms = vec![word.as_bytes().to_vec()];
-    let quote_free: String = word.chars().filter(|&c| !crate::hebrew::chars::is_term_quote(c)).collect();
+    let quote_free: String = word.chars().filter(|&c| !crate::chars::is_term_quote(c)).collect();
     if quote_free != word && !quote_free.is_empty() {
         forms.push(quote_free.into_bytes());
     }
@@ -235,7 +235,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hebrew::set_automaton::SetAutomaton;
+    use crate::set_automaton::SetAutomaton;
 
     fn matches<A: Automaton>(a: &A, s: &str) -> bool
     where

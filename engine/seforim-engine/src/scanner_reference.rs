@@ -1,4 +1,4 @@
-//! Test oracle of the production scanner ([`crate::hebrew::scanner::scan_with`]): the
+//! Test oracle of the production scanner ([`crate::scanner::scan_with`]): the
 //! same output computed the slow, obvious way, so a property test can check
 //! the single-pass scanner against it on every input.
 //!
@@ -7,16 +7,16 @@
 //!    word-breaking tag (at its `>`). Inline tags vanish, and so does a
 //!    `<sup>` that `html_tags::is_transparent_sup` accepts.
 //! 2. The elements become a plain string (a break is a space) and Otzaria's
-//!    own functions, verbatim ([`crate::hebrew::word_rule`]), cut it into words,
+//!    own functions, verbatim ([`crate::word_rule`]), cut it into words,
 //!    find the paired readings and normalize each word.
 //! 3. Offsets map back to the raw text: a word's raw end is where the
 //!    element after its last char starts (trailing inline tags included).
 #![cfg(test)]
 
-use crate::hebrew::chars;
-use crate::hebrew::html_tags;
-use crate::hebrew::scanner::WordSpan;
-use crate::hebrew::word_rule::{next_token_boundaries, paired_reading_after, Normalizer};
+use crate::chars;
+use crate::html_tags;
+use crate::scanner::WordSpan;
+use crate::word_rule::{next_token_boundaries, paired_reading_after, Normalizer};
 
 const TAG_NAME_CAP: usize = 16;
 

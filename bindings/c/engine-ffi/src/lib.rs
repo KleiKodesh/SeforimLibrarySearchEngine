@@ -1773,8 +1773,8 @@ pub unsafe extern "C" fn se_search_set_match_mode(search: *mut SearchResult, mod
     guard(-1, || {
         let search = search.as_mut().ok_or("null search")?;
         let mode = match mode {
-            0 => seforim_engine::hebrew::MatchMode::BestWindow,
-            1 => seforim_engine::hebrew::MatchMode::AllMatches,
+            0 => seforim_engine::MatchMode::BestWindow,
+            1 => seforim_engine::MatchMode::AllMatches,
             m => return Err(format!("unknown match mode {m}")),
         };
         search.session.set_match_mode(mode);
@@ -1793,9 +1793,9 @@ pub const SE_FIND_MATCH_MARKS: u32 = 4;
 
 thread_local! {
     /// Find-in-text locators, one per thread: [plain, marks kept].
-    static FIND_LOCATORS: RefCell<[seforim_engine::hebrew::SnippetWindowLocator; 2]> = RefCell::new([
-        seforim_engine::hebrew::SnippetWindowLocator::new(seforim_engine::hebrew::DEFAULT_CONTEXT_WORDS),
-        seforim_engine::hebrew::SnippetWindowLocator::keeping_marks(seforim_engine::hebrew::DEFAULT_CONTEXT_WORDS),
+    static FIND_LOCATORS: RefCell<[seforim_engine::SnippetWindowLocator; 2]> = RefCell::new([
+        seforim_engine::SnippetWindowLocator::new(seforim_engine::DEFAULT_CONTEXT_WORDS),
+        seforim_engine::SnippetWindowLocator::keeping_marks(seforim_engine::DEFAULT_CONTEXT_WORDS),
     ]);
 }
 
@@ -1830,7 +1830,7 @@ pub unsafe extern "C" fn se_find_all_matches(
         let words = text_args(words, word_lens, word_count)?;
         let (phrase, quotes, marks) =
             (flags & SE_FIND_PHRASE != 0, flags & SE_FIND_IGNORE_QUOTES != 0, flags & SE_FIND_MATCH_MARKS != 0);
-        let prepared = seforim_engine::hebrew::PreparedQueryGroups::from_text_words(&words, marks, quotes);
+        let prepared = seforim_engine::PreparedQueryGroups::from_text_words(&words, marks, quotes);
         let out: Vec<u32> = FIND_LOCATORS.with(|l| {
             let mut l = l.borrow_mut();
             let locator = &mut l[usize::from(marks)];

@@ -10,7 +10,7 @@ use std::collections::{BTreeSet, HashSet};
 // (`word_terms` folds each geresh / gershayim form to `'` / `"`), so the
 // term quotes are the only quotes it can hold (test
 // `query_words_hold_only_term_quotes`).
-use crate::hebrew::chars::is_term_quote;
+use crate::chars::is_term_quote;
 
 /// Cap on כתיב מלא/חסר variants of one form (Otzaria `MAX_SPELLING_BRANCHES`).
 pub const KTIV_VARIANTS_CAP: usize = 32;
@@ -260,7 +260,7 @@ const TYPO_INSERTION_LETTERS: [char; 13] =
 /// marks not counted.
 pub fn typo_letter_count(word: &str) -> usize {
     word.chars()
-        .filter(|&c| !is_term_quote(c) && !crate::hebrew::chars::is_nikud(c) && !crate::hebrew::chars::is_taam(c))
+        .filter(|&c| !is_term_quote(c) && !crate::chars::is_nikud(c) && !crate::chars::is_taam(c))
         .count()
 }
 
@@ -375,7 +375,7 @@ mod tests {
 
     #[test]
     fn query_words_hold_only_term_quotes() {
-        use crate::hebrew::{word_terms, QueryTerm, WordKind};
+        use crate::{word_terms, QueryTerm, WordKind};
         // geresh / gershayim in every typed form: ASCII, Hebrew punctuation,
         // typographic quotes
         let q = "\u{05D0}\u{05F3}\u{05D1} \u{05D2}\u{05F4}\u{05D3} \u{05D4}\u{2019}\u{05D5} \u{05D6}\u{201D}\u{05D7}";
@@ -391,7 +391,7 @@ mod tests {
             assert_eq!(words.len(), 4);
             for w in &words {
                 assert!(w.chars().any(is_term_quote), "{}", w.escape_unicode());
-                assert!(!w.chars().any(|c| crate::hebrew::chars::is_quote(c) && !is_term_quote(c)), "{}", w.escape_unicode());
+                assert!(!w.chars().any(|c| crate::chars::is_quote(c) && !is_term_quote(c)), "{}", w.escape_unicode());
             }
         }
     }

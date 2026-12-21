@@ -1,6 +1,6 @@
 //! FtsLib's ktiv male / haser rules: a port, step for step, of
 //! `FtsLib/Search/KetivExpander.cs` (KitveiHakodesh `71162c83`), the rule
-//! set the walk uses with [`crate::hebrew::KtivRules::FtsLib`]. The forms become core
+//! set the walk uses with [`crate::KtivRules::FtsLib`]. The forms become core
 //! forms of the walk's trie, exactly as Otzaria's ktiv forms do.
 //!
 //! Steps (`Expand(term, maxVariants = 40)`), on UTF-16 units as .NET:

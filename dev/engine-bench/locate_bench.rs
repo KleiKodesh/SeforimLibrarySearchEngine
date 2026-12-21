@@ -9,7 +9,7 @@
 
 use std::time::Instant;
 
-use seforim_engine::hebrew::{scan_with, PreparedQueryGroups, Proximity, SnippetWindowLocator, TextTokens};
+use seforim_engine::{scan_with, PreparedQueryGroups, Proximity, SnippetWindowLocator, TextTokens};
 
 fn synthetic_line() -> String {
     // ~2.2 KB: vocalised words, inline and block tags, an entity, quotes.

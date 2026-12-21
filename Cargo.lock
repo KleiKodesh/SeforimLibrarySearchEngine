@@ -255,6 +255,7 @@ dependencies = [
 name = "engine-tests"
 version = "0.1.0"
 dependencies = [
+ "fs4",
  "ftslib-syntax",
  "seforim-engine",
  "serde_json",

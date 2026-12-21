@@ -251,12 +251,8 @@ pub(crate) struct Repair {
     /// its next check. The thread is never joined, so it cannot delay a
     /// drop or the process exit.
     pub(crate) cancel: AtomicBool,
-    /// TEST ONLY: how many background builds were started.
-    #[cfg(test)]
-    pub(crate) test_only_starts: AtomicUsize,
-    /// TEST ONLY: a background build waits this long before building.
-    #[cfg(test)]
-    pub(crate) test_only_delay_ms: std::sync::atomic::AtomicU64,
+    /// How many background builds were started ([`FmSidecarStats`]).
+    pub(crate) starts: AtomicUsize,
 }
 
 #[derive(Default)]
@@ -275,10 +271,7 @@ impl Repair {
             state: Mutex::new(RepairState::default()),
             build_lock: Mutex::new(()),
             cancel: AtomicBool::new(false),
-            #[cfg(test)]
-            test_only_starts: AtomicUsize::new(0),
-            #[cfg(test)]
-            test_only_delay_ms: Default::default(),
+            starts: AtomicUsize::new(0),
         }
     }
 
@@ -341,8 +334,7 @@ impl Repair {
             }
             state.running = true;
         }
-        #[cfg(test)]
-        self.test_only_starts.fetch_add(1, Ordering::Relaxed);
+        self.starts.fetch_add(1, Ordering::Relaxed);
         let repair = self.clone();
         let cache = cache.clone();
         let searcher = searcher.clone();
@@ -389,14 +381,6 @@ impl Repair {
         }
         // drop any cached mapping of the file being replaced
         cache.clear();
-        #[cfg(test)]
-        {
-            let until = std::time::Instant::now()
-                + std::time::Duration::from_millis(self.test_only_delay_ms.load(Ordering::Relaxed));
-            while std::time::Instant::now() < until && !self.cancel.load(Ordering::Relaxed) {
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
-        }
         let result = build_cancellable(searcher, text, dir, Some(&self.cancel));
         if self.cancel.load(Ordering::Relaxed) {
             // the index was dropped: nothing to record
@@ -475,9 +459,22 @@ pub struct FmCache {
     inner: Mutex<CacheState>,
     /// Signalled when a `loading` open finishes.
     loaded: Condvar,
-    /// TEST ONLY: how many times a sidecar file was opened and checked.
-    #[cfg(test)]
-    pub(crate) test_only_opens: std::sync::atomic::AtomicUsize,
+    /// How many times a sidecar file was opened and checked
+    /// ([`FmSidecarStats`]).
+    pub(crate) opens: std::sync::atomic::AtomicUsize,
+}
+
+/// What the FM sidecar of an index did since the index was opened
+/// ([`LineIndex::fm_sidecar_stats`](crate::LineIndex::fm_sidecar_stats)), for
+/// a host's diagnostics: a cached sidecar is opened once per segment, and an
+/// unusable one is not re-read until the file changes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FmSidecarStats {
+    /// Times a sidecar file was opened and checked.
+    pub opens: usize,
+    /// Background rebuilds the engine started (see
+    /// [`LineIndex::set_fm_auto_repair`](crate::LineIndex::set_fm_auto_repair)).
+    pub rebuilds_started: usize,
 }
 
 impl FmCache {
@@ -592,18 +589,9 @@ impl FmCache {
         result
     }
 
-    /// TEST ONLY: marks `id` as being opened by another caller (as if an
-    /// open were in flight); `false` ends it and wakes the waiters.
-    #[cfg(test)]
-    pub(crate) fn test_only_set_loading(&self, id: SegmentId, on: bool) {
-        self.state().loading = if on { Some(id) } else { None };
-        self.loaded.notify_all();
-    }
-
     /// Opens and checks the sidecar file of `segment`.
     fn open(&self, path: &Path, segment: &tantivy::SegmentReader, text: Field) -> FmLookup {
-        #[cfg(test)]
-        self.test_only_opens.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.opens.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let file = match std::fs::File::open(path) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return FmLookup::Missing,

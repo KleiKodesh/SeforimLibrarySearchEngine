@@ -7,8 +7,8 @@
 //! a word has no term, the index has no FM-index or a group has more terms
 //! than the cap, AND across the groups, rows restricted to the ranges.
 
-use crate::index::{IndexOptions, LineDoc, LineIndex};
-use crate::options::SearchOptions;
+use seforim_engine::index::{IndexOptions, LineDoc, LineIndex};
+use seforim_engine::options::SearchOptions;
 
 fn line(id: u64, position: u64, book: u64, text: &str) -> LineDoc {
     LineDoc { line_id: id, position, book_id: book, text: text.into(), scope_key: None, no_cross: false, extra: Vec::new() }
@@ -44,7 +44,7 @@ fn index(positions: bool, merged: bool, lines: &[LineDoc]) -> (tempfile::TempDir
 }
 
 fn substring(query: &str) -> SearchOptions {
-    SearchOptions { substring: true, decline_over_cap: true, ..crate::test_syntax::opts_plain(&query) }
+    SearchOptions { substring: true, decline_over_cap: true, ..ftslib_syntax::opts_plain(&query) }
 }
 
 fn ids(index: &LineIndex, o: &SearchOptions) -> Option<Vec<u64>> {
@@ -101,7 +101,7 @@ fn decline_over_cap_applies_to_every_capped_walk() {
         ["abq", "abqx", "abqxy", "abqxyz"].iter().enumerate().map(|(i, t)| line(i as u64, i as u64, 1, t)).collect();
     for merged in [true, false] {
         let (_d, ix) = index(true, merged, &lines);
-        let o = |decline| SearchOptions { max_expanded_terms: 2, decline_over_cap: decline, ..crate::test_syntax::opts_plain("abq*") };
+        let o = |decline| SearchOptions { max_expanded_terms: 2, decline_over_cap: decline, ..ftslib_syntax::opts_plain("abq*") };
         let r = ix.search_options(&o(false)).unwrap();
         assert!(r.truncated() && !r.declined() && r.hits.len() == 2);
         let r = ix.search_options(&o(true)).unwrap();
@@ -118,7 +118,7 @@ fn position_ranges_filter_every_search() {
             let (_d, ix) = index(positions, merged, &corpus());
             let word = |ranges: Option<Vec<(u64, u64)>>| SearchOptions {
                 position_ranges: ranges,
-                ..crate::test_syntax::opts_plain("omega")
+                ..ftslib_syntax::opts_plain("omega")
             };
             assert_eq!(ids(&ix, &word(None)), Some(vec![13, 16]));
             assert_eq!(ids(&ix, &word(Some(vec![(3, 3)]))), Some(vec![13]));
@@ -150,7 +150,7 @@ fn position_ranges_filter_cross_line() {
         cross_line: true,
         require_ordered: true,
         position_ranges: Some(vec![(2, 6)]),
-        ..crate::test_syntax::opts_plain("gamma fgh")
+        ..ftslib_syntax::opts_plain("gamma fgh")
     };
     // the pair (1, 2) starts at position 1: out of scope
     assert_eq!(ids(&ix, &cross), Some(vec![]));

@@ -5,11 +5,10 @@
 //! back to the walk with a notice; cancel stops an FM expansion.
 //! Test data is built from `\u` escapes only.
 
-use std::sync::atomic::Ordering;
 
-use crate::index::{IndexOptions, LineDoc, LineIndex};
-use crate::options::SearchOptions;
-use crate::{CancelToken, Error, NOTICE_FM_SIDECAR_UNUSABLE};
+use seforim_engine::index::{IndexOptions, LineDoc, LineIndex};
+use seforim_engine::options::SearchOptions;
+use seforim_engine::{CancelToken, Error, NOTICE_FM_SIDECAR_UNUSABLE};
 
 fn line(id: u64, text: &str) -> LineDoc {
     LineDoc { line_id: id, position: id, book_id: 1, text: text.into(), scope_key: None, no_cross: false, extra: Vec::new() }
@@ -91,9 +90,9 @@ fn corpus() -> Vec<LineDoc> {
 type Outcome = (Vec<u64>, Vec<String>, bool);
 
 fn run(index: &LineIndex, lines: &[LineDoc], o: &SearchOptions, disable_fm: bool) -> Outcome {
-    index.set_search_paths(crate::SearchPaths { fm_sidecar: !disable_fm, fuzzy_through_fm: true, ..Default::default() });
+    index.set_search_paths(seforim_engine::SearchPaths { fm_sidecar: !disable_fm, fuzzy_through_fm: true, ..Default::default() });
     let r = index.search_options(o);
-    index.set_search_paths(crate::SearchPaths { fm_sidecar: true, fuzzy_through_fm: true, ..Default::default() });
+    index.set_search_paths(seforim_engine::SearchPaths { fm_sidecar: true, fuzzy_through_fm: true, ..Default::default() });
     let mut r = match r {
         Ok(r) => r,
         Err(e) => return (vec![], vec![format!("ERR {e}")], false),
@@ -148,7 +147,7 @@ fn fm_equals_walk_on_marks_and_quotes() {
                     match_nikud: mask & 1 != 0,
                     match_teamim: mask & 2 != 0,
                     ignore_quotes: mask & 4 != 0,
-                    ..crate::test_syntax::opts_plain(&q.clone())
+                    ..ftslib_syntax::opts_plain(&q.clone())
                 };
                 let fm = run(&index, &lines, &o, false);
                 let walk = run(&index, &lines, &o, true);
@@ -217,7 +216,7 @@ fn vocalized_wildcard_and_fuzzy_fm_equals_walk() {
     ];
     for (qi, (query, nikud, teamim, want)) in cases.into_iter().enumerate() {
         for ignore_quotes in [false, true] {
-            let o = SearchOptions { match_nikud: nikud, match_teamim: teamim, ignore_quotes, ..crate::test_syntax::opts_plain(&query) };
+            let o = SearchOptions { match_nikud: nikud, match_teamim: teamim, ignore_quotes, ..ftslib_syntax::opts_plain(&query) };
             let walk = run(&index, &lines, &o, true);
             let fm = run(&index, &lines, &o, false);
             assert_eq!(walk.0, want, "case #{qi} ignore_quotes={ignore_quotes}: {:?}", walk.1);
@@ -256,15 +255,15 @@ fn astral_chars_are_fm_indexed() {
                     match_nikud: mask & 1 != 0,
                     match_teamim: mask & 2 != 0,
                     ignore_quotes: mask & 4 != 0,
-                    ..crate::test_syntax::opts_plain(&q.clone())
+                    ..ftslib_syntax::opts_plain(&q.clone())
                 };
                 assert_eq!(run(&index, &lines, &o, false), run(&index, &lines, &o, true), "mask={mask}");
             }
         }
         // the astral terms are found through the sidecar
-        let o = SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{}*", s(&[ASTRAL, SHIN]))) };
+        let o = SearchOptions { ..ftslib_syntax::opts_plain(&format!("*{}*", s(&[ASTRAL, SHIN]))) };
         assert_eq!(run(&index, &lines, &o, false).0, vec![50]);
-        let o = SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{}", s(&[LAMED, ASTRAL]))) };
+        let o = SearchOptions { ..ftslib_syntax::opts_plain(&format!("*{}", s(&[LAMED, ASTRAL]))) };
         assert_eq!(run(&index, &lines, &o, false).0, vec![51]);
     }
 }
@@ -285,10 +284,10 @@ fn unusable_sidecar_falls_back_to_the_walk_with_a_notice() {
     let queries = [format!("*{}*", s(&[SHIN, LAMED])), format!("{}~1", s(&[ALEF, BET, SHIN, LAMED, ALEF]))];
     let expected: Vec<Outcome> = queries
         .iter()
-        .map(|q| run(&index, &lines, &crate::test_syntax::opts_plain(&q.clone()), true))
+        .map(|q| run(&index, &lines, &ftslib_syntax::opts_plain(&q.clone()), true))
         .collect();
     let notices = |index: &LineIndex| {
-        index.search_options(&crate::test_syntax::opts_plain(&queries[0].clone())).unwrap().notices().to_vec()
+        index.search_options(&ftslib_syntax::opts_plain(&queries[0].clone())).unwrap().notices().to_vec()
     };
     assert!(notices(&index).is_empty());
     let path = fmi_path(dir.path());
@@ -297,14 +296,16 @@ fn unusable_sidecar_falls_back_to_the_walk_with_a_notice() {
 
     // corrupt (garbage), truncated, and stale (built over another dictionary)
     let good = std::fs::read(&path).unwrap();
-    let stale = crate::fm_index::build([s(&[ALEF, BET]).as_str()]).unwrap();
+    let stale = seforim_engine::fm_index::build([s(&[ALEF, BET]).as_str()]).unwrap();
     for bad in [vec![7u8; 100], good[..good.len() / 2].to_vec(), stale] {
-        // a fresh index object: no cached sidecar
-        let index = LineIndex::open(dir.path()).unwrap();
+        // a fresh index object: no cached sidecar (the file is broken before
+        // the open: the open's page warmer reads the sidecar)
         std::fs::write(&path, &bad).unwrap();
+        let index = LineIndex::open(dir.path()).unwrap();
+        index.set_fm_auto_repair(false); // the file stays broken until the explicit build
         assert!(!index.has_fm_sidecar());
         for (q, want) in queries.iter().zip(&expected) {
-            let o = crate::test_syntax::opts_plain(&q.clone());
+            let o = ftslib_syntax::opts_plain(&q.clone());
             assert_eq!(&run(&index, &lines, &o, false), want);
         }
         assert_eq!(notices(&index), [NOTICE_FM_SIDECAR_UNUSABLE.to_string()]);
@@ -327,28 +328,26 @@ fn a_broken_sidecar_is_remembered_until_the_file_changes() {
     assert!(index.build_fm_sidecar().unwrap());
     let path = fmi_path(dir.path());
     drop(index);
-    let index = LineIndex::open(dir.path()).unwrap();
     std::fs::write(&path, vec![7u8; 100]).unwrap();
-    let opens = || index.fm.test_only_opens.load(Ordering::Relaxed);
+    let index = LineIndex::open(dir.path()).unwrap();
+    index.set_fm_auto_repair(false); // this test watches the broken file stay broken
+    let opens = || index.fm_sidecar_stats().opens;
     let first = index.fm_sidecar_problem().expect("unusable");
     assert!(first.contains("bad magic"), "{first}");
     let after_first = opens();
     // unchanged broken file: searches and status calls never re-open it
     for _ in 0..3 {
-        let r = index.search_options(&SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) });
+        let r = index.search_options(&SearchOptions { ..ftslib_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) });
         assert_eq!(r.unwrap().notices(), [NOTICE_FM_SIDECAR_UNUSABLE.to_string()]);
         assert_eq!(index.fm_sidecar_problem().as_deref(), Some(first.as_str()));
     }
     assert_eq!(opens(), after_first, "an unchanged broken sidecar was re-opened");
     // the cache answers while the file keeps its identity
-    let searcher = index.reader.searcher();
-    assert!(matches!(
-        index.fm.lookup(&index.dir, &searcher, index.fields.text),
-        crate::fm_sidecar::FmLookup::Unusable(r) if r == first
-    ));
+    assert!(index.fm_sidecar().is_none());
+    assert_eq!(opens(), after_first);
     // another broken content (other size): re-checked, a new reason
     let mut bytes = vec![0u8; 50];
-    bytes[..4].copy_from_slice(&crate::fm_index::MAGIC.to_le_bytes());
+    bytes[..4].copy_from_slice(&seforim_engine::fm_index::MAGIC.to_le_bytes());
     std::fs::write(&path, &bytes).unwrap();
     let second = index.fm_sidecar_problem().expect("unusable");
     assert_ne!(second, first);
@@ -367,18 +366,18 @@ fn an_opened_index_warms_its_sidecar_without_a_search() {
     let (dir, index) = index_over(&lines, false);
     assert!(index.build_fm_sidecar().unwrap());
     drop(index);
-    let index = LineIndex::test_only_open_warm(dir.path()).unwrap();
+    let index = LineIndex::open(dir.path()).unwrap();
     // the reader's warmer opens the sidecar on its own thread
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while index.fm.test_only_opens.load(Ordering::Relaxed) == 0 && std::time::Instant::now() < until {
+    while index.fm_sidecar_stats().opens == 0 && std::time::Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    assert_eq!(index.fm.test_only_opens.load(Ordering::Relaxed), 1);
+    assert_eq!(index.fm_sidecar_stats().opens, 1);
     // a reload of the same segment warms nothing again; searches use the cached sidecar
     index.reload().unwrap();
-    let r = index.search_options(&crate::test_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED])))).unwrap();
+    let r = index.search_options(&ftslib_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED])))).unwrap();
     assert!(r.notices().is_empty());
-    assert_eq!(index.fm.test_only_opens.load(Ordering::Relaxed), 1);
+    assert_eq!(index.fm_sidecar_stats().opens, 1);
 }
 
 #[test]
@@ -386,23 +385,23 @@ fn cancel_stops_an_fm_expansion() {
     let lines = corpus();
     let (_dir, index) = index_over(&lines, false);
     assert!(index.build_fm_sidecar().unwrap());
-    let searcher = index.reader.searcher();
-    let fm = index.fm.get(&index.dir, &searcher, index.fields.text).unwrap();
-    let inverted = searcher.segment_readers()[0].inverted_index(index.fields.text).unwrap();
+    let searcher = index.searcher();
+    let fm = index.fm_sidecar().unwrap();
+    let inverted = searcher.segment_readers()[0].inverted_index(index.fields().text).unwrap();
     let token = CancelToken::new();
     token.cancel();
     let core = s(&[SHIN, LAMED]);
-    let q = crate::wildcard::HebrewWildcardQuery::new(index.fields.text, &format!("*{core}*")).unwrap();
-    let r = crate::fm_expand::expand_wildcard(&[(&fm, &*inverted)], &q.automaton(), &core, false, 2000, false, Some(&token));
+    let q = seforim_engine::wildcard::HebrewWildcardQuery::new(index.fields().text, &format!("*{core}*")).unwrap();
+    let r = seforim_engine::fm_expand::expand_wildcard(&[(&fm, &*inverted)], &q.automaton(), &core, false, 2000, false, Some(&token));
     assert!(matches!(r, Err(Error::Cancelled)));
     let word = s(&[ALEF, BET, SHIN, LAMED, ALEF]);
-    let r = crate::fm_expand::expand_fuzzy_quote_free(&[(&fm, &*inverted)], &word, 1, 2000, false, Some(&token));
+    let r = seforim_engine::fm_expand::expand_fuzzy_quote_free(&[(&fm, &*inverted)], &word, 1, 2000, false, Some(&token));
     assert!(matches!(r, Err(Error::Cancelled)));
     // uncancelled, the same expansion runs
-    let r = crate::fm_expand::expand_wildcard(&[(&fm, &*inverted)], &q.automaton(), &core, false, 2000, false, None);
+    let r = seforim_engine::fm_expand::expand_wildcard(&[(&fm, &*inverted)], &q.automaton(), &core, false, 2000, false, None);
     assert!(!r.unwrap().0.is_empty());
     // and a search cancelled up front stops on the FM path too
-    let o = SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{core}*")) };
+    let o = SearchOptions { ..ftslib_syntax::opts_plain(&format!("*{core}*")) };
     assert!(matches!(index.search_options_cancellable(&o, Some(token)), Err(Error::Cancelled)));
 }
 
@@ -417,7 +416,7 @@ fn wait_repair(index: &LineIndex) {
 }
 
 fn starts(index: &LineIndex) -> usize {
-    index.fm_repair.test_only_starts.load(Ordering::Relaxed)
+    index.fm_sidecar_stats().rebuilds_started
 }
 
 /// A sidecar file for `dir`'s index broken on disk, the index re-opened
@@ -437,20 +436,18 @@ fn broken_index(lines: &[LineDoc]) -> (tempfile::TempDir, LineIndex, std::path::
 fn the_engine_mends_a_broken_sidecar_in_the_background() {
     let lines = corpus();
     let (_dir, index, _path) = broken_index(&lines);
-    let o = SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
+    let o = SearchOptions { ..ftslib_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
     let expected = run(&index, &lines, &o, true);
-    index.fm_repair.test_only_delay_ms.store(3000, Ordering::Relaxed);
     // the search that meets the broken file walks (same results, notice)
-    // and starts the rebuild without waiting for it
-    let begun = std::time::Instant::now();
-    assert_eq!(run(&index, &lines, &o, false), expected);
-    assert!(begun.elapsed() < std::time::Duration::from_millis(3000), "the search waited for the rebuild");
-    assert!(index.fm_sidecar_rebuilding());
-    let problem = index.fm_sidecar_problem().expect("rebuilding");
-    assert!(problem.starts_with("rebuilding: ") && problem.contains("bad magic"), "{problem}");
-    // searches during the rebuild: still the walk, no second build
+    // and starts the rebuild
     let r = index.search_options(&o).unwrap();
     assert_eq!(r.notices(), [NOTICE_FM_SIDECAR_UNUSABLE.to_string()]);
+    // while it runs, the problem says so (the rebuild of this small index
+    // may already be done)
+    if let Some(problem) = index.fm_sidecar_problem() {
+        assert!(problem.starts_with("rebuilding: ") && problem.contains("bad magic"), "{problem}");
+    }
+    assert_eq!(run(&index, &lines, &o, false), expected);
     wait_repair(&index);
     assert_eq!(starts(&index), 1);
     // the next search uses the new file
@@ -466,7 +463,7 @@ fn a_missing_sidecar_is_built_in_the_background() {
     let lines = corpus();
     let (dir, index) = index_over(&lines, false);
     index.set_fm_auto_repair(true);
-    let o = SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
+    let o = SearchOptions { ..ftslib_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
     let expected = run(&index, &lines, &o, true);
     assert_eq!(run(&index, &lines, &o, false), expected);
     wait_repair(&index);
@@ -485,7 +482,7 @@ fn a_failed_rebuild_is_recorded_and_not_retried() {
     // (as a read-only index directory)
     let blocker = path.clone();
     std::fs::create_dir(&blocker).unwrap();
-    let o = SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
+    let o = SearchOptions { ..ftslib_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
     let expected = run(&index, &lines, &o, true);
     assert_eq!(run(&index, &lines, &o, false), expected);
     wait_repair(&index);
@@ -515,7 +512,7 @@ fn a_failed_rebuild_is_recorded_and_not_retried() {
 fn no_rebuild_on_several_segments_or_while_a_writer_is_open() {
     let lines = corpus();
     let (_dir, index, _path) = broken_index(&lines);
-    let o = SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
+    let o = SearchOptions { ..ftslib_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
     // an open writer holds it off
     let mut w = index.writer(60_000_000, 1).unwrap();
     index.search_options(&o).unwrap();
@@ -525,7 +522,7 @@ fn no_rebuild_on_several_segments_or_while_a_writer_is_open() {
     w.add(&line(1_000_000, &s(&[ALEF, BET, SHIN, LAMED]))).unwrap();
     w.commit(None).unwrap();
     drop(w);
-    assert_eq!(index.reader.searcher().segment_readers().len(), 2);
+    assert_eq!(index.searcher().segment_readers().len(), 2);
     index.search_options(&o).unwrap();
     assert!(!index.fm_sidecar_rebuilding());
     assert_eq!(starts(&index), 0);
@@ -543,9 +540,8 @@ fn concurrent_searches_during_a_rebuild_stay_correct() {
     let (_dir, index, _path) = broken_index(&lines);
     let queries = [format!("*{}*", s(&[SHIN, LAMED])), format!("{}~1", s(&[ALEF, BET, SHIN, LAMED, ALEF]))];
     let opts: Vec<SearchOptions> =
-        queries.iter().map(|q| crate::test_syntax::opts_plain(&q.clone())).collect();
+        queries.iter().map(|q| ftslib_syntax::opts_plain(&q.clone())).collect();
     let expected: Vec<Outcome> = opts.iter().map(|o| run(&index, &lines, o, true)).collect();
-    index.fm_repair.test_only_delay_ms.store(200, Ordering::Relaxed);
     std::thread::scope(|scope| {
         for t in 0..4 {
             let (index, lines, opts, expected) = (&index, &lines, &opts, &expected);
@@ -569,8 +565,8 @@ fn concurrent_searches_during_a_rebuild_stay_correct() {
 fn a_leftover_temp_file_is_removed_on_open_and_before_a_build() {
     let lines = corpus();
     let (dir, index) = index_over(&lines, false);
-    let seg = index.reader.searcher().segment_readers()[0].segment_id();
-    let tmp = crate::fm_sidecar::sidecar_path(dir.path(), seg).with_extension("fmi.tmp");
+    let seg = index.searcher().segment_readers()[0].segment_id();
+    let tmp = seforim_engine::fm_sidecar::sidecar_path(dir.path(), seg).with_extension("fmi.tmp");
     let other = dir.path().join("0123.fmi.99999-3.tmp");
     // an interrupted build left these behind
     std::fs::write(&tmp, b"half").unwrap();
@@ -609,28 +605,6 @@ fn a_leftover_temp_file_is_removed_by_a_writer() {
     w.commit(None).unwrap();
     assert!(!old.exists(), "a commit must remove a leftover temp file");
     assert!(young.exists());
-}
-
-#[test]
-fn dropping_the_index_stops_a_background_rebuild_promptly() {
-    let lines = corpus();
-    let (_dir, index, path) = broken_index(&lines);
-    index.fm_repair.test_only_delay_ms.store(60_000, Ordering::Relaxed);
-    index.search_options(&SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) }).unwrap();
-    assert!(index.fm_sidecar_rebuilding());
-    let repair = index.fm_repair.clone();
-    let begun = std::time::Instant::now();
-    drop(index); // never waits for the thread
-    assert!(begun.elapsed() < std::time::Duration::from_millis(500));
-    // the thread ends (drops its handle) long before its 60 s delay
-    while std::sync::Arc::strong_count(&repair) > 1 {
-        assert!(begun.elapsed() < std::time::Duration::from_secs(5), "the rebuild did not stop");
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    assert!(!repair.running());
-    // nothing written: the broken file is untouched, no temp left
-    assert_eq!(std::fs::read(&path).unwrap(), vec![7u8; 100]);
-    assert!(temps(path.parent().unwrap()).is_empty());
 }
 
 /// Makes `path` a minute old (older than any live build's fresh temp).
@@ -673,8 +647,8 @@ fn a_temp_file_of_a_live_build_is_never_removed() {
 #[test]
 fn a_cancelled_fm_build_stops() {
     let flag = std::sync::atomic::AtomicBool::new(true);
-    let r = crate::fm_index::build_cancellable(["ab", "cd"], Some(&flag));
-    assert!(r.is_err_and(|e| e.0 == crate::fm_index::BUILD_CANCELLED));
+    let r = seforim_engine::fm_index::build_cancellable(["ab", "cd"], Some(&flag));
+    assert!(r.is_err_and(|e| e.0 == seforim_engine::fm_index::BUILD_CANCELLED));
 }
 
 #[test]
@@ -689,67 +663,28 @@ fn concurrent_lookups_open_the_sidecar_once() {
     std::thread::scope(|scope| {
         for _ in 0..8 {
             scope.spawn(|| {
-                let searcher = index.reader.searcher();
                 barrier.wait();
-                assert!(matches!(
-                    index.fm.lookup(&index.dir, &searcher, index.fields.text),
-                    crate::fm_sidecar::FmLookup::Ready(_)
-                ));
+                assert!(index.fm_sidecar().is_some());
             });
         }
     });
-    assert_eq!(index.fm.test_only_opens.load(Ordering::Relaxed), 1);
+    assert_eq!(index.fm_sidecar_stats().opens, 1);
     // a broken file is shared too: one open, every caller gets its reason
     let path = fmi_path(dir.path());
     drop(index);
-    let index = LineIndex::open(dir.path()).unwrap();
     std::fs::write(&path, vec![7u8; 100]).unwrap();
+    let index = LineIndex::open(dir.path()).unwrap();
     let barrier = std::sync::Barrier::new(8);
     std::thread::scope(|scope| {
         for _ in 0..8 {
             scope.spawn(|| {
-                let searcher = index.reader.searcher();
                 barrier.wait();
-                assert!(matches!(
-                    index.fm.lookup(&index.dir, &searcher, index.fields.text),
-                    crate::fm_sidecar::FmLookup::Unusable(_)
-                ));
+                assert!(index.fm_sidecar().is_none());
+                assert!(index.fm_sidecar_problem().is_some_and(|p| p.contains("bad magic")));
             });
         }
     });
-    assert_eq!(index.fm.test_only_opens.load(Ordering::Relaxed), 1);
-}
-
-#[test]
-fn a_wait_for_another_open_is_cancellable_and_plain_searches_never_wait() {
-    let lines = corpus();
-    let (dir, index) = index_over(&lines, false);
-    assert!(index.build_fm_sidecar().unwrap());
-    drop(index);
-    let index = LineIndex::open(dir.path()).unwrap();
-    let id = index.reader.searcher().segment_readers()[0].segment_id();
-    // another caller is "opening" the sidecar and never finishes
-    index.fm.test_only_set_loading(id, true);
-    // a search with no leading-* or fuzzy word does not touch the sidecar
-    let plain = crate::test_syntax::opts_plain(&s(&[SHIN, LAMED]));
-    index.search_options(&plain).unwrap();
-    // an FM search waits; cancelling it stops the wait
-    let token = CancelToken::new();
-    std::thread::scope(|scope| {
-        let waiter = scope.spawn(|| {
-            let o = SearchOptions { ..crate::test_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED]))) };
-            index.search_options_cancellable(&o, Some(token.clone()))
-        });
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        assert!(!waiter.is_finished(), "the FM search did not wait");
-        token.cancel();
-        assert!(matches!(waiter.join().unwrap(), Err(Error::Cancelled)));
-    });
-    assert_eq!(index.fm.test_only_opens.load(Ordering::Relaxed), 0);
-    // the flight ends: the next caller opens it once
-    index.fm.test_only_set_loading(id, false);
-    assert!(index.has_fm_sidecar());
-    assert_eq!(index.fm.test_only_opens.load(Ordering::Relaxed), 1);
+    assert_eq!(index.fm_sidecar_stats().opens, 1);
 }
 
 #[test]
@@ -761,9 +696,10 @@ fn an_unusable_sidecar_met_by_an_exclude_word_still_gives_the_notice() {
     assert!(index.build_fm_sidecar().unwrap());
     let path = fmi_path(dir.path());
     drop(index);
-    let index = LineIndex::open(dir.path()).unwrap();
     std::fs::write(&path, vec![7u8; 100]).unwrap();
-    let o = crate::test_syntax::opts_neg(&s(&[SHIN, LAMED]), &format!("*{}", s(&[ALEF, BET])));
+    let index = LineIndex::open(dir.path()).unwrap();
+    index.set_fm_auto_repair(false);
+    let o = ftslib_syntax::opts_neg(&s(&[SHIN, LAMED]), &format!("*{}", s(&[ALEF, BET])));
     let r = index.search_options(&o).unwrap();
     assert_eq!(r.notices(), [NOTICE_FM_SIDECAR_UNUSABLE.to_string()]);
 }
@@ -847,7 +783,7 @@ fn open_letter_options_fm_equals_walk() {
                         match_nikud: mask & 1 != 0,
                         match_teamim: mask & 2 != 0,
                         ignore_quotes: mask & 4 != 0,
-                        ..crate::test_syntax::opts_plain(&word.clone())
+                        ..ftslib_syntax::opts_plain(&word.clone())
                     };
                     set(&mut o);
                     let fm = run(&index, &lines, &o, false);

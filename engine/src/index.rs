@@ -436,9 +436,7 @@ impl LineIndex {
             options,
             dir: dir.to_path_buf(),
             fm,
-            // unit tests opt in (`set_fm_auto_repair`), so a test that
-            // checks a missing sidecar is not raced by a background build
-            fm_repair: std::sync::Arc::new(crate::fm_sidecar::Repair::new(!cfg!(test))),
+            fm_repair: std::sync::Arc::new(crate::fm_sidecar::Repair::new(true)),
             paths: Default::default(),
             bg: crate::background_merge::scheduler_for(dir),
             extensions: Default::default(),
@@ -452,14 +450,6 @@ impl LineIndex {
 
     /// Opens an existing index.
     pub fn open(dir: &Path) -> Result<LineIndex> {
-        // unit tests warm explicitly (`test_only_open_warm`): a background
-        // sidecar open would race the tests that count the cache's opens
-        Self::open_with(dir, !cfg!(test))
-    }
-
-    /// TEST ONLY: [`Self::open`] with the reader's page warmer on.
-    #[cfg(test)]
-    pub(crate) fn test_only_open_warm(dir: &Path) -> Result<LineIndex> {
         Self::open_with(dir, true)
     }
 
@@ -492,11 +482,9 @@ impl LineIndex {
         }
         let index = Self::wrap(index, fields, options, dir, warm)?;
         // issue #29: an update's merge that did not finish (the process
-        // ended) restarts in the background (unit tests start it explicitly)
+        // ended) restarts in the background
         // (best effort: a read-only or locked index still opens for search)
-        if !cfg!(test) {
-            let _ = index.resume_background_merge();
-        }
+        let _ = index.resume_background_merge();
         Ok(index)
     }
 
@@ -601,7 +589,24 @@ impl LineIndex {
 
     /// True when a sidecar matching the current single segment exists.
     pub fn has_fm_sidecar(&self) -> bool {
-        self.fm.get(&self.dir, &self.reader.searcher(), self.fields.text).is_some()
+        self.fm_sidecar().is_some()
+    }
+
+    /// The FM-index sidecar of the index's current single segment, when it
+    /// has a usable one (opened once and cached), for a host that expands
+    /// words itself ([`crate::fm_expand`]).
+    pub fn fm_sidecar(&self) -> Option<std::sync::Arc<crate::FmIndex>> {
+        self.fm.get(&self.dir, &self.reader.searcher(), self.fields.text)
+    }
+
+    /// What the FM sidecar did since this index was opened (opens, background
+    /// rebuilds started).
+    pub fn fm_sidecar_stats(&self) -> crate::fm_sidecar::FmSidecarStats {
+        use std::sync::atomic::Ordering::Relaxed;
+        crate::fm_sidecar::FmSidecarStats {
+            opens: self.fm.opens.load(Relaxed),
+            rebuilds_started: self.fm_repair.starts.load(Relaxed),
+        }
     }
 
     /// Why the index has no usable sidecar although it could, or None when

@@ -75,12 +75,6 @@ pub mod fm_expand;
 pub mod fm_index;
 pub mod fm_sidecar;
 #[cfg(test)]
-mod fm_equivalence_tests;
-#[cfg(test)]
-mod cap_relevance_tests;
-#[cfg(test)]
-mod substring_tests;
-#[cfg(test)]
 pub(crate) mod test_syntax;
 pub mod index;
 pub mod options;
@@ -104,7 +98,7 @@ pub use crate::word_rule::keep_second_of_paired_readings as reduce_paired_readin
 /// Otzaria's user-regex kind of a query (see `crate::user_regex::classify`).
 pub use index::{ExtraKind, ExtraSink, ExtraValue, GroupResolver, IndexExtension, IndexOptions, IndexRules, LineDoc, LineHook, LineIndex, LineWriter, Sources, WriterState, LINE_FLAG_NO_CROSS};
 pub use options::{ExcludeOptions, FtsLibGrammar, PhraseOptions, ProximityBase, SearchOptions, WordForm, WordMatchSpec, WordOptions, WordSpec};
-pub use fm_sidecar::NOTICE_FM_SIDECAR_UNUSABLE;
+pub use fm_sidecar::{FmSidecarStats, NOTICE_FM_SIDECAR_UNUSABLE};
 pub use resort::{ResortProgressFn, ResortStage};
 pub use relevance::{Bm25Source, Candidate, NeedTexts, ResultsOrder, SpellingPhrase, NOTICE_RELEVANCE_NEEDS_POSITIONS};
 pub use search::{

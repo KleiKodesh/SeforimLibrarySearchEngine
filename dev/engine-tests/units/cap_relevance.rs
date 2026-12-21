@@ -5,11 +5,10 @@
 //! kept and which are cut, on the walk and on the FM sidecar where it serves
 //! the kind. Test data is built from `\u` escapes and ASCII only.
 
-use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use crate::index::{IndexOptions, LineDoc, LineIndex};
-use crate::options::SearchOptions;
+use seforim_engine::index::{IndexOptions, LineDoc, LineIndex};
+use seforim_engine::options::SearchOptions;
 
 /// `(word, doc count)`: the word gets that many lines.
 fn index_of(words: &[(&str, usize)], keep_marks: bool) -> (tempfile::TempDir, LineIndex) {
@@ -32,9 +31,9 @@ fn index_of(words: &[(&str, usize)], keep_marks: bool) -> (tempfile::TempDir, Li
 
 /// The terms the search kept (every group), sorted, and the truncated flag.
 fn kept(index: &LineIndex, o: &SearchOptions, disable_fm: bool) -> (Vec<String>, bool) {
-    index.set_search_paths(crate::SearchPaths { fm_sidecar: !disable_fm, fuzzy_through_fm: true, ..Default::default() });
+    index.set_search_paths(seforim_engine::SearchPaths { fm_sidecar: !disable_fm, fuzzy_through_fm: true, ..Default::default() });
     let r = index.search_options(o);
-    index.set_search_paths(crate::SearchPaths { fm_sidecar: true, fuzzy_through_fm: true, ..Default::default() });
+    index.set_search_paths(seforim_engine::SearchPaths { fm_sidecar: true, fuzzy_through_fm: true, ..Default::default() });
     let r = r.unwrap();
     let mut terms: Vec<String> = r.session.group_terms().iter().flatten().cloned().collect();
     terms.sort();
@@ -49,7 +48,7 @@ fn sorted(words: &[&str]) -> Vec<String> {
 }
 
 fn opts(query: &str, cap: usize) -> SearchOptions {
-    SearchOptions { max_expanded_terms: cap, ..crate::test_syntax::opts_plain(&query) }
+    SearchOptions { max_expanded_terms: cap, ..ftslib_syntax::opts_plain(&query) }
 }
 
 /// Wildcard: fewest extra letters, then doc count; FM (infix, 2+ letter

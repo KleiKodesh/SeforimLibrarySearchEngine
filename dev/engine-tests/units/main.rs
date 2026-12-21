@@ -2,8 +2,10 @@
 
 mod background_merge;
 mod base64;
+mod cap_relevance;
 mod chars;
 mod divine_names;
+mod fm_equivalence;
 mod fm_expand;
 mod fm_index;
 mod ftslib_ketiv;
@@ -27,6 +29,7 @@ mod scanner_reference;
 mod schema;
 mod set_automaton;
 mod snippet;
+mod substring;
 mod tokenizer;
 mod user_regex;
 mod variants;

@@ -1,7 +1,7 @@
 //! The engine's tests over its public API: one file per engine module (units/<module>.rs), plus
 //! the search scenarios (search.rs) and the FM sidecar / cap / substring checks.
 
-mod autocomplete;
+mod inline_suggest;
 mod index_documents;
 mod index_lines;
 mod index_merge_after_update;

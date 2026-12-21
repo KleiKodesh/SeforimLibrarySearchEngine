@@ -1,6 +1,6 @@
-//! The tests of `seforim_engine::autocomplete`, over the public API.
+//! The tests of `seforim_engine::inline_suggest`, over the public API.
 
-use seforim_engine::autocomplete::*;
+use seforim_engine::inline_suggest::*;
 use seforim_engine::*;
 use std::collections::HashMap;
 

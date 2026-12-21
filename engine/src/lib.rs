@@ -125,6 +125,7 @@ pub(crate) mod search_cross_line;
 pub(crate) mod results_snippets_from_positions;
 #[path = "search/streamed_hits.rs"]
 pub(crate) mod search_streamed_hits;
+#[path = "search/run.rs"]
 pub mod search;
 // The C ABI: the exports of the native library seforim_search_native.
 pub mod ffi;

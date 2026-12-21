@@ -10,7 +10,7 @@ Runs on any native platform (Windows, macOS, Linux, Android, iOS) through one
 C library. From .NET it's a package that works on both .NET 10 and .NET
 Framework 4.8.
 
-## Rule: the index is the bare minimum (engine + seforim.db in tandem)
+## What the index stores (the bare minimum; the text stays in seforim.db)
 
 The engine always works **together with the seforim.db SQLite database**, so
 the index stores only what the engine itself needs:
@@ -42,33 +42,13 @@ done by the **host** with SQLite on the returned line ids (one indexed
 `IN (...)` query per batch). This applies to the C# and Dart hosts alike, and
 any similar future need follows the same rule.
 
-## Rule: Rust is capabilities, hosts are usage
+## The host declares the schema
 
-The Rust engine holds functionality only: FST walks, cross-line matching,
-snippets, the FM sidecar, ordering, queries, deletes, fast fields and postings.
-It holds no specific usage: no hard-coded schema or field names, and nothing
-that knows what a "line", a "file" or a "catalog entry" is. Each host (C#, Dart,
-any other) declares its fields and their roles when it creates an index (type;
-indexed / fast / stored / positions; tokenizer; which u64 is the sort key), and
-the capabilities run on the fields it names. Book search, a files index or a
-catalog index are each a schema plus rules in the host over one generic API.
-The line index's schema is being moved out of Rust the same way (the features
-stay; FtsLib parity is the safety check). Ranking beyond the engine's own
-capabilities stays in the host.
+The rule (Rust = capabilities, hosts = usage) and the decisions behind it are in
+[USAGE-CAPABILITIES-API.md](USAGE-CAPABILITIES-API.md) (layers) and CLAUDE.md (the user's rules);
+this section only describes how the engine implements it.
 
-Decided (2026-12-04): a document's scope key (same-section search) is a value the
-host supplies; relevance order stays in Rust as a scoring capability with host
-parameters; Otzaria-specific Rust (text helpers, the user-documents registry)
-is usage and leaves the core engine; a
-format bump with a rebuild is acceptable. Order of work: (1) a schema spec and a
-generic documents API (term, prefix, wildcard, regex, boolean and constant-score
-queries, delete by query, uncapped match iteration with fast-field values and
-per-term positions) across Rust, the C ABI, C# and Dart; (2) the line index on a
-host-declared schema through roles (doc key, sort key, group key, scope key,
-flags, text) with a thin line profile in each host; (3) usage rules move out.
-FtsLib parity gates each step.
-
-### Step 1 (built in Rust): schema spec and documents index
+### Schema spec and the documents index
 
 `engine/src/index_schema.rs`: `SchemaSpec`, the schema a host declares as JSON
 (`{"fields":[{"name","type","indexed","fast","stored","positions","tokenizer"}],
@@ -124,7 +104,7 @@ the wire documents and indexes them through the same path (test
 `batch_and_wire_documents_index_alike`). C#: `DocumentBatch` + `DocumentsWriter.Add(DocumentBatch)`
 (KitveiHakodesh's catalog index: 3.4 GB of wire documents per full build before). Not in Dart.
 
-### Step 2 (built): the line index runs on the host's schema
+### The line index on the host's schema
 
 The line index (search, walks, snippets, cross-line, same-scope, sidecar) has no
 field names in Rust. `se_index_create` / `se_user_index_create` take
@@ -144,7 +124,7 @@ The C# and Dart packages hold the line profile (`IndexOptions`: the field names
 and roles for a positions / keep-marks choice), so their callers are unchanged.
 Rust tests and benchmarks use a sample schema (`schema::sample_line_spec`).
 
-### Step 3 (done): usage rules leave Rust
+### Usage rules outside Rust
 
 Crate `otzaria-compat` (workspace member) holds Otzaria's usage over the core's PUBLIC API;
 the core never depends on it, `engine-ffi` links it behind the `otzaria` feature (on by

@@ -56,3 +56,6 @@ path = "termstats.rs"
 [[example]]
 name = "writer_resources_bench"
 path = "writer_resources_bench.rs"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

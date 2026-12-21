@@ -406,6 +406,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
+name = "engine-bench"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "seforim-engine",
+ "serde_json",
+ "tantivy",
+ "tempfile",
+]
+
+[[package]]
 name = "engine-ffi"
 version = "0.3.0"
 dependencies = [
@@ -420,6 +431,16 @@ dependencies = [
  "serde_json",
  "user-docs",
  "zstd",
+]
+
+[[package]]
+name = "engine-tests"
+version = "0.1.0"
+dependencies = [
+ "ftslib-syntax",
+ "seforim-engine",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

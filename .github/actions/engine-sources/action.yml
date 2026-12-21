@@ -11,4 +11,7 @@ runs:
     - shell: bash
       run: |
         git submodule update --init engine/tantivy engine/SeforimSemanticSearch
-        echo "OTZARIA_FAISS_DIR=$(dev/faiss/fetch_prebuilt.sh ${{ inputs.target }})" >> "$GITHUB_ENV"
+        prefix="$(dev/faiss/fetch_prebuilt.sh ${{ inputs.target }})"
+        # Windows: a native path (D:/a/...), which cargo's build scripts read from any shell
+        if command -v cygpath >/dev/null; then prefix="$(cygpath -m "$prefix")"; fi
+        echo "OTZARIA_FAISS_DIR=$prefix" >> "$GITHUB_ENV"

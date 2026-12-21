@@ -84,7 +84,7 @@ in one or two lines. Remove entries that turn out to be wrong.
   through the core's generic `LineDoc.extra` / `LineHook`; core unit tests compile its
   `chunk_columns.rs` via `#[path]` (a dev-dependency would be a second copy of the core; gone in stage 4).
   Stage 3 (no ABI change): Otzaria's text / query helpers moved `engine/hebrew-fts/src/otzaria/` ->
-  `otzaria/otzaria-compat/src/text/` (hebrew-fts no longer depends on seforim-vectors); their FFI glue
+  `otzaria/lib/otzaria-compat/src/text/` (hebrew-fts no longer depends on seforim-vectors); their FFI glue
   (`otzaria_text.rs`, `semantic_aux.rs`) is `cfg(feature = "otzaria")`, so 18 se_* symbols are
   absent with `--no-default-features`.
   Stage 4 (2026-12-07, no ABI change): the semantic resolver and semantic-only search moved to
@@ -175,7 +175,7 @@ in one or two lines. Remove entries that turn out to be wrong.
   FtsLib: `CSharpBackend\FtsLib-Csharp\FtsLib`. Core: `CSharpBackend\KitveiHakodesh.Core`.
   Check on-disk vs git HEAD (`git status`) first; files were once deleted on disk.
 - **No database code in Rust / tantivy.** Anything that needs SQLite or knows the
-  seforim.db schema lives in the C# host side (`kitveihakodesh/csharp/SeforimSearch.SeforimDb`, the demo's
+  seforim.db schema lives in the C# host side (`kitveihakodesh/lib`, the demo's
   seforim.db code; the engine package has no SQLite). The engine is
   fed lines and texts by the host. This includes a short snippet's neighbour
   context: "it has to do with the seforim db", so no neighbour helper in Rust; the
@@ -278,13 +278,13 @@ engine/hebrew-fts/           tokenizer (FtsLib scanner) · walks · wildcard · 
 engine/seforim-engine/       line index fed by host · search in catalog order · snippet session
                       · FM-index sidecar (FtsLib FmIndex) for leading-* and fuzzy
    ↑
-engine/engine-ffi/           C ABI → seforim_search_native.dll
+bindings/c/engine-ffi/           C ABI → seforim_search_native.dll
    ↑
-engine/bindings/csharp/SeforimSearch.Engine/   netstandard2.0 P/Invoke package
+bindings/csharp/SeforimSearch.Engine/   netstandard2.0 P/Invoke package
    ↑
-kitveihakodesh/csharp/SeforimSearch.Demo/     CLI + selftest; Host/ = host logic ported from Core / FtsLib
+kitveihakodesh/demo/     CLI + selftest; Host/ = host logic ported from Core / FtsLib
                                (build / updates, coordinator, batch plan, snippet texts);
-                               reads seforim.db through kitveihakodesh/csharp/SeforimSearch.SeforimDb/
+                               reads seforim.db through kitveihakodesh/lib/
                                (seforim.db code copied from Core, sqlite + zstd)
 ```
 
@@ -607,11 +607,11 @@ maintainer first. Never edit the SeforimSemanticSearch submodule here. README st
 
 Submodule `engine/SeforimSemanticSearch` (never edit it here) is under its own personal-use license: it is NOT
 shipped until its holder gives written permission. Nothing in the main workspace depends on it (core builds and
-releases never need it). The opt-in library is `engine/semantic-ffi/` (own cargo workspace and Cargo.lock): every
+releases never need it). The opt-in library is `bindings/c/semantic-ffi/` (own cargo workspace and Cargo.lock): every
 engine-ffi export plus the se_sss_* C ABI (`src/sss.rs`), built as `sss_native` and loaded under the usual
-`seforim_search_native` file name (copy it); no release workflow builds it. Bindings: `engine/bindings/{csharp/SeforimSearch.Engine/Semantic,dart/seforim_search/lib/src/sss}`.
+`seforim_search_native` file name (copy it); no release workflow builds it. Bindings: `bindings/{csharp/SeforimSearch.Engine/Semantic,dart/seforim_search/lib/src/sss}`.
 FAISS: `OTZARIA_FAISS_DIR=$(tools/faiss/fetch_prebuilt.sh [<triple>])` (its prebuilt release, hashes pinned in
-`tools/faiss/SHA256SUMS`). Tests: CI job `sss-bindings` (feature `test-support`, fixture `engine/semantic-ffi/fixture`).
+`tools/faiss/SHA256SUMS`). Tests: CI job `sss-bindings` (feature `test-support`, fixture `bindings/c/semantic-ffi/fixture`).
 
 ## README rule (user, 2026-12-21) - binding for every contributor and agent
 

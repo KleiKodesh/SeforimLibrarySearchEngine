@@ -83,7 +83,7 @@ jobs:
         shell: bash
         run: |
           set -u +e +o pipefail
-          DEMO=kitveihakodesh/csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo.exe
+          DEMO=kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo.exe
           mkdir -p C:/bench/logs
           export BUILD_WRAP="python -I -u tools/bench/memsample.py --"
           for v in "${{ inputs.base }}" "${{ inputs.base }}+${{ matrix.variant }}"; do
@@ -126,7 +126,7 @@ jobs:
       - name: baseline and variant under the sampler
         run: |
           set -u +e +o pipefail
-          DEMO=kitveihakodesh/csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo
+          DEMO=kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo
           mkdir -p /mnt/bench/logs
           export BUILD_WRAP="python -I -u tools/bench/memsample.py --"
           for v in "${{ inputs.base }}" "${{ inputs.base }}+${{ matrix.variant }}"; do

@@ -83,7 +83,7 @@ jobs:
           set -u +e +o pipefail
           export SEFORIM_ENGINE_TIMING=1
           DB=C:/bench/data/seforim.db
-          DEMO=kitveihakodesh/csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo.exe
+          DEMO=kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo.exe
           mkdir -p C:/bench/logs
           nproc
           for v in base ${{ matrix.variant }}; do
@@ -121,7 +121,7 @@ jobs:
         run: |
           set -u +e +o pipefail
           export SEFORIM_ENGINE_TIMING=1
-          DEMO=kitveihakodesh/csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo
+          DEMO=kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo
           mkdir -p /mnt/bench/logs
           for v in ${{ inputs.linux_variants }}; do
             bash tools/bench/buildexp_variant.sh "$v" "$DEMO" /mnt/bench/data/seforim.db /mnt/bench/indexes/x /mnt/bench/logs

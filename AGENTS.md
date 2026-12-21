@@ -76,11 +76,11 @@ maintainer first. Never edit the SeforimSemanticSearch submodule here. README st
 
 Submodule `engine/SeforimSemanticSearch` (never edit it here) is under its own personal-use license: it is NOT
 shipped until its holder gives written permission. Nothing in the main workspace depends on it (core builds and
-releases never need it). The opt-in library is `engine/semantic-ffi/` (own cargo workspace and Cargo.lock): every
+releases never need it). The opt-in library is `bindings/c/semantic-ffi/` (own cargo workspace and Cargo.lock): every
 engine-ffi export plus the se_sss_* C ABI (`src/sss.rs`), built as `sss_native` and loaded under the usual
-`seforim_search_native` file name (copy it); no release workflow builds it. Bindings: `engine/bindings/{csharp/SeforimSearch.Engine/Semantic,dart/seforim_search/lib/src/sss}`.
+`seforim_search_native` file name (copy it); no release workflow builds it. Bindings: `bindings/{csharp/SeforimSearch.Engine/Semantic,dart/seforim_search/lib/src/sss}`.
 FAISS: `OTZARIA_FAISS_DIR=$(tools/faiss/fetch_prebuilt.sh [<triple>])` (its prebuilt release, hashes pinned in
-`tools/faiss/SHA256SUMS`). Tests: CI job `sss-bindings` (feature `test-support`, fixture `engine/semantic-ffi/fixture`).
+`tools/faiss/SHA256SUMS`). Tests: CI job `sss-bindings` (feature `test-support`, fixture `bindings/c/semantic-ffi/fixture`).
 
 ## README rule (user, 2026-12-21) - binding for every contributor and agent
 

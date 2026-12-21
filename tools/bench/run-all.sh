@@ -87,12 +87,12 @@ if [ -n "${KITVEI_REF:-}" ] && [ -d "$KITVEI_DIR" ]; then
 fi
 
 NATIVE="$ROOT/target/release/$LIB"
-DEMO="$ROOT/kitveihakodesh/csharp/SeforimSearch.Demo/bin/Release/net10.0/SeforimSearch.Demo$EXE_SUF"
+DEMO="$ROOT/kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo$EXE_SUF"
 if [ "$PLAT" = windows ]; then FTS_TFM=net10.0-windows10.0.19041; else FTS_TFM=net10.0; fi
 FTS="$ROOT/tools/parity/FtsLibDump/bin/Release/$FTS_TFM/FtsLibDump$EXE_SUF"
 OTZ="$HERE/otzaria-driver/target/release/otzaria-driver$EXE_SUF"
 
-FMT_OURS="$(grep -o 'IndexFormatVersion = "[a-z0-9]*"' kitveihakodesh/csharp/SeforimSearch.Demo/Host/TantivySeforimIndex.cs | cut -d'"' -f2)"
+FMT_OURS="$(grep -o 'IndexFormatVersion = "[a-z0-9]*"' kitveihakodesh/demo/Host/TantivySeforimIndex.cs | cut -d'"' -f2)"
 FMT_FTS="$(grep -o 'IndexFormatVersion = "[a-z0-9]*"' "$KITVEI_DIR/CSharpBackend/KitveiHakodesh.Core/SeforimDbFullTextSearch/SeforimDbFtsIndexer.cs" 2>/dev/null | cut -d'"' -f2)"
 FMT_OTZ="otzaria-5babbce"
 
@@ -188,8 +188,8 @@ inlist() { case " $2 " in *" $1 "*) return 0;; esac; return 1; }
 step_build_tools() {
   inlist engine "$TOOLS" && run cargo-engine build-cargo-engine cargo build --release -p engine-ffi
   if inlist demo "$TOOLS"; then
-    if [ $PLAT = windows ]; then run dotnet-demo build-dotnet-demo dotnet build kitveihakodesh/csharp/SeforimSearch.Demo -c Release
-    else run dotnet-demo build-dotnet-demo dotnet build kitveihakodesh/csharp/SeforimSearch.Demo -c Release -f net10.0 -p:PlatformTarget=AnyCPU; fi
+    if [ $PLAT = windows ]; then run dotnet-demo build-dotnet-demo dotnet build kitveihakodesh/demo -c Release
+    else run dotnet-demo build-dotnet-demo dotnet build kitveihakodesh/demo -c Release -f net10.0 -p:PlatformTarget=AnyCPU; fi
   fi
   inlist ftslibdump "$TOOLS" && run dotnet-ftslibdump build-dotnet-ftslibdump dotnet build tools/parity/FtsLibDump -c Release "-p:KitveiHakodeshDir=$(wp "$KITVEI_DIR")"
   inlist otzaria "$TOOLS" && run cargo-otzaria build-cargo-otzaria cargo build --release --manifest-path "$(wp "$HERE/otzaria-driver/Cargo.toml")"

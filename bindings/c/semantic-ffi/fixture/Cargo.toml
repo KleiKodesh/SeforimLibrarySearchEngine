@@ -1,0 +1,17 @@
+[package]
+name = "sss-fixture"
+version = "0.1.0"
+edition = "2021"
+description = "Writes a small installed SeforimSemanticSearch set (mock embedding) for the se_sss_* binding tests"
+license = "MIT"
+publish = false
+
+[dependencies]
+# The submodule's own test fixture and stand-in GitHub (tests/support), reused as they are.
+seforim-semantic = { path = "../../../../engine/SeforimSemanticSearch/crates/api", features = ["faiss-ivf", "mock-embedding"] }
+otzaria-semantic-search = { path = "../../../../engine/SeforimSemanticSearch/crates/engine", features = ["faiss-ivf", "mock-embedding"] }
+line-keys = { path = "../../../../engine/SeforimSemanticSearch/crates/line-keys" }
+serde_json = "1"
+sha2 = "0.10"
+zstd = { version = "0.13", default-features = false }
+serde = "1"

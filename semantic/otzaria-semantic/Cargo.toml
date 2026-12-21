@@ -9,7 +9,7 @@ license = "MIT"
 [dependencies]
 seforim-engine = { path = "../../engine/seforim-engine" }
 seforim-vectors = { path = "../seforim-vectors" }
-otzaria-compat = { path = "../../otzaria/otzaria-compat" }
+otzaria-compat = { path = "../../otzaria/lib/otzaria-compat" }
 user-docs = { path = "../../engine/user-docs" }
 hebrew-fts = { path = "../../engine/hebrew-fts" }
 tantivy = { path = "../../engine/tantivy" }

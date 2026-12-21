@@ -12,7 +12,7 @@
 //!   the compact searches (nprobe sweep, warm via mmap, cold via unbuffered
 //!   reads of the probed clusters only) and the tables.
 //!
-//! Queries file (written by otzaria/dart/otzaria_demo/bin/embed_queries.dart):
+//! Queries file (written by otzaria/demo/bin/embed_queries.dart):
 //! "HQV1", u32 count, u32 dims, then per query u64 line id, u8 kind (0 short,
 //! 1 full), 3 pad bytes, f32 x dims. Meta: CSV line_id,book_id,line_index.
 

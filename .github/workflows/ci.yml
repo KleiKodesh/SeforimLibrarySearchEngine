@@ -18,8 +18,8 @@ jobs:
       - run: cargo build --release --locked -p engine-ffi
 
   # SeforimSemanticSearch through se_sss_*: the C# and Dart APIs against the small fixture set
-  # (engine/semantic-ffi/fixture, mock embedding), on every desktop OS. Opt-in library
-  # (engine/semantic-ffi, own workspace), never released: the submodule's personal-use license.
+  # (bindings/c/semantic-ffi/fixture, mock embedding), on every desktop OS. Opt-in library
+  # (bindings/c/semantic-ffi, own workspace), never released: the submodule's personal-use license.
   sss-bindings:
     strategy:
       fail-fast: false
@@ -32,18 +32,18 @@ jobs:
       - run: git submodule update --init engine/tantivy
       - uses: ./.github/actions/sss-faiss
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: engine/semantic-ffi }
+        with: { workspaces: bindings/c/semantic-ffi }
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: '10.0.x' }
       - uses: dart-lang/setup-dart@v1
       - name: Build the test library and the fixture
         run: |
           set -o pipefail
-          cd engine/semantic-ffi
+          cd bindings/c/semantic-ffi
           cargo check --release --locked -p sss-native 2>&1 | tail -3
           cargo build --release --locked -p sss-native --no-default-features --features test-support --target-dir target/sss-test 2>&1 | tail -3
           cargo run --release --locked -p sss-fixture -- "$RUNNER_TEMP/sss-fixture" > "$RUNNER_TEMP/sss-fixture.json"
-          # built as sss_native; hosts load it as seforim_search_native (engine/semantic-ffi/Cargo.toml)
+          # built as sss_native; hosts load it as seforim_search_native (bindings/c/semantic-ffi/Cargo.toml)
           case "$RUNNER_OS" in
             Windows) from=sss_native.dll; lib=seforim_search_native.dll ;;
             macOS) from=libsss_native.dylib; lib=libseforim_search_native.dylib ;;
@@ -53,12 +53,12 @@ jobs:
           echo "SSS_NATIVE=$(pwd -W 2>/dev/null || pwd)/target/sss-lib/$lib" >> "$GITHUB_ENV"
       - name: C# (JSON, then MessagePack)
         run: |
-          p=engine/bindings/csharp/SeforimSearch.Semantic.Tests
+          p=bindings/csharp/SeforimSearch.Semantic.Tests
           dotnet build $p -c Release -p:SeforimFetchPrebuiltNative=false -nologo -v q
           dotnet run --no-build --project $p -c Release -- "$RUNNER_TEMP/sss-fixture.json" "$SSS_NATIVE"
           dotnet run --no-build --project $p -c Release -- "$RUNNER_TEMP/sss-fixture.json" "$SSS_NATIVE" --msgpack
       - name: Dart
-        working-directory: engine/bindings/dart/seforim_search
+        working-directory: bindings/dart/seforim_search
         run: |
           dart pub get >/dev/null
           SEFORIM_SSS_FIXTURE="$RUNNER_TEMP/sss-fixture.json" SEFORIM_SEARCH_NATIVE="$SSS_NATIVE" dart test test/sss_test.dart -r expanded
@@ -112,8 +112,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: '10.0.x' }
       - run: cargo build --release --locked -p engine-ffi
-      - run: dotnet build kitveihakodesh/csharp/SeforimSearch.Demo -c Release -f net10.0 -p:SeforimFetchPrebuiltNative=false
+      - run: dotnet build kitveihakodesh/demo -c Release -f net10.0 -p:SeforimFetchPrebuiltNative=false
       - name: selftest (JSON)
-        run: dotnet run --no-build --project kitveihakodesh/csharp/SeforimSearch.Demo -c Release -f net10.0 -- selftest
+        run: dotnet run --no-build --project kitveihakodesh/demo -c Release -f net10.0 -- selftest
       - name: selftest (MessagePack)
-        run: dotnet run --no-build --project kitveihakodesh/csharp/SeforimSearch.Demo -c Release -f net10.0 -- selftest --msgpack
+        run: dotnet run --no-build --project kitveihakodesh/demo -c Release -f net10.0 -- selftest --msgpack

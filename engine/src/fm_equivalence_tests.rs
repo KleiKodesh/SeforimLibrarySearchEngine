@@ -91,9 +91,9 @@ fn corpus() -> Vec<LineDoc> {
 type Outcome = (Vec<u64>, Vec<String>, bool);
 
 fn run(index: &LineIndex, lines: &[LineDoc], o: &SearchOptions, disable_fm: bool) -> Outcome {
-    index.test_only_disable_fm.store(disable_fm, Ordering::Relaxed);
+    index.set_search_paths(crate::SearchPaths { fm_sidecar: !disable_fm, fuzzy_through_fm: true, ..Default::default() });
     let r = index.search_options(o);
-    index.test_only_disable_fm.store(false, Ordering::Relaxed);
+    index.set_search_paths(crate::SearchPaths { fm_sidecar: true, fuzzy_through_fm: true, ..Default::default() });
     let mut r = match r {
         Ok(r) => r,
         Err(e) => return (vec![], vec![format!("ERR {e}")], false),

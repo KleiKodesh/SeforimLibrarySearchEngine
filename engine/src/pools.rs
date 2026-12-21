@@ -64,13 +64,3 @@ pub const PARALLEL_MIN_BYTES: usize = 32 * 1024;
 pub(crate) fn parallel(bytes: usize, min: usize) -> bool {
     bytes >= min && search_pool().current_num_threads() > 1
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn indexing_pool_workers_run_in_background_mode() {
-        let all = super::indexing_pool()
-            .broadcast(|_| tantivy::indexer::thread_priority::is_background());
-        assert!(all.into_iter().all(|b| b));
-    }
-}

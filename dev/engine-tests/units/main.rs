@@ -1,8 +1,11 @@
 //! The engine's module tests, one file per engine module (units/<module>.rs), over the public API.
 
+mod background_merge;
 mod base64;
 mod chars;
 mod divine_names;
+mod fm_expand;
+mod fm_index;
 mod ftslib_ketiv;
 mod fuzzy;
 mod grammar;
@@ -11,11 +14,17 @@ mod html_tags;
 mod line_edges;
 mod line_regex;
 mod marks;
+mod options;
+mod pools;
+mod positioned;
 mod prepared;
 mod query_terms;
 mod quote_free;
+mod resort;
+mod resources;
 mod scanner;
 mod scanner_reference;
+mod schema;
 mod set_automaton;
 mod snippet;
 mod tokenizer;

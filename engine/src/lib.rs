@@ -108,7 +108,7 @@ pub use fm_sidecar::NOTICE_FM_SIDECAR_UNUSABLE;
 pub use resort::{ResortProgressFn, ResortStage};
 pub use relevance::{Bm25Source, Candidate, NeedTexts, ResultsOrder, SpellingPhrase, NOTICE_RELEVANCE_NEEDS_POSITIONS};
 pub use search::{
-    CancelToken, ExcludeSpec, GroupSpec, HitCounts, PlacedHit, ProximitySpec, SearchInfo,
+    CancelToken, ExcludeSpec, SearchPaths, GroupSpec, HitCounts, PlacedHit, ProximitySpec, SearchInfo,
     SearchRequest, SearchResult, Snippet, SnippetSession, HitLines, KtivRulesSpec, TypoModeSpec, WalkOptionsSpec, WordWindow,
     SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_TRAILING_ELLIPSIS,
 };
@@ -1143,9 +1143,9 @@ mod tests {
                     after_position: after,
                     ..Default::default()
                 };
-                index.test_only_no_scan.store(true, std::sync::atomic::Ordering::Relaxed);
+                index.set_search_paths(crate::SearchPaths { stream: false, ..Default::default() });
                 let plain = ids(&index.search(&req).unwrap());
-                index.test_only_no_scan.store(false, std::sync::atomic::Ordering::Relaxed);
+                index.set_search_paths(crate::SearchPaths { stream: true, ..Default::default() });
                 let scanned = ids(&index.search(&req).unwrap());
                 assert_eq!(scanned, plain, "{books:?} {ranges:?} {after:?} {word_}");
             }
@@ -1182,7 +1182,7 @@ mod tests {
                     .map(|d| d.line_id)
                     .collect();
                 for no_scan in [false, true] {
-                    index.test_only_no_scan.store(no_scan, std::sync::atomic::Ordering::Relaxed);
+                    index.set_search_paths(crate::SearchPaths { stream: !no_scan, ..Default::default() });
                     let r = index
                         .search(&SearchRequest {
                             groups: vec![word("alpha", false)],
@@ -1550,7 +1550,7 @@ mod tests {
         ];
         for g in &groups {
             let run = |disable_fm: bool| {
-                index.test_only_disable_fm.store(disable_fm, Ordering::Relaxed);
+                index.set_search_paths(crate::SearchPaths { fm_sidecar: !disable_fm, fuzzy_through_fm: true, ..Default::default() });
                 let mut r = index
                     .search(&SearchRequest {
                         groups: vec![g.clone()],
@@ -1575,7 +1575,7 @@ mod tests {
             let walk = run(true);
             assert_eq!(fm, walk, "group {g:?}");
         }
-        index.test_only_disable_fm.store(false, Ordering::Relaxed);
+        index.set_search_paths(crate::SearchPaths { fm_sidecar: true, fuzzy_through_fm: true, ..Default::default() });
         // the cap really bit: more than 2000 terms contain אב
         let mut r = index
             .search(&SearchRequest {
@@ -1594,7 +1594,7 @@ mod tests {
         // bounded (timings printed with --nocapture)
         for p in ["א*", "*א", "*ב*"] {
             for disable_fm in [true, false] {
-                index.test_only_disable_fm.store(disable_fm, Ordering::Relaxed);
+                index.set_search_paths(crate::SearchPaths { fm_sidecar: !disable_fm, fuzzy_through_fm: true, ..Default::default() });
                 let t = std::time::Instant::now();
                 let mut r = index
                     .search(&SearchRequest { groups: vec![wildcard(p, false)], ..Default::default() })
@@ -1615,7 +1615,7 @@ mod tests {
                 println!("appendix F timing: pattern {:?} fm={} terms={} hits={} {ms:.1} ms", p.escape_unicode().to_string(), !disable_fm, seen.len(), r.hits.len());
             }
         }
-        index.test_only_disable_fm.store(false, Ordering::Relaxed);
+        index.set_search_paths(crate::SearchPaths { fm_sidecar: true, fuzzy_through_fm: true, ..Default::default() });
 
         // a second commit makes two segments: the sidecar steps aside, the
         // walk still answers; rebuilding after a merge brings it back
@@ -2457,7 +2457,7 @@ mod tests {
                 w.commit(None).unwrap();
                 for (n, o) in requests.iter().enumerate() {
                     let run = |legacy: bool| {
-                        index.test_only_chained_cross.store(!legacy, std::sync::atomic::Ordering::Relaxed);
+                        index.set_search_paths(crate::SearchPaths { chained_cross_line: !legacy, ..Default::default() });
                         let mut r = index.search_options(o).unwrap();
                         let hits = r.hits.clone();
                         let windows: Vec<String> = hits
@@ -2475,7 +2475,7 @@ mod tests {
                     };
                     let legacy = run(true);
                     let chained = run(false);
-                    index.test_only_chained_cross.store(false, std::sync::atomic::Ordering::Relaxed);
+                    index.set_search_paths(crate::SearchPaths { chained_cross_line: false, ..Default::default() });
                     assert_eq!(chained, legacy, "positions={positions} segments={parts} request {n}");
                 }
             }

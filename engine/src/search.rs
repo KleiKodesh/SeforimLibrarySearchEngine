@@ -1987,27 +1987,52 @@ fn intersect_ranges(mut a: Vec<(DocId, DocId)>, mut b: Vec<(DocId, DocId)>) -> V
     out
 }
 
-/// Whether a fuzzy word of `distance` expands through the FM sidecar
-/// (`true`) or the DFA walk over the term dictionary (shortest first,
-/// capped inside the walk; the same terms either way, the
-/// `fm_sidecar_equals_the_walk` tests prove it). The environment variable
-/// `SEFORIM_FUZZY_PATH` (`fm` / `walk`) forces one path, for A/B speed runs.
-/// Default: the walk (`false`); the FM path under `cfg(test)`.
-fn fuzzy_through_fm(distance: u8) -> bool {
-    static FORCED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    let forced = *FORCED.get_or_init(|| match std::env::var("SEFORIM_FUZZY_PATH").as_deref() {
-        Ok("fm") => Some(true),
-        Ok("walk") => Some(false),
-        _ => None,
-    });
-    // The FST walk (Levenshtein DFA) by default (user's design, appendix A): the FM sidecar
-    // serves word end / inside only. Same words both ways (`fm_sidecar_equals_the_walk`);
-    // typespeed run 46339044079 measured FM faster (distance 2 medium 43 vs 77 ms), both
-    // well under a second.
-    // Under test the FM path stays the default, so the FM == walk tests (which reach the walk
-    // through `test_only_disable_fm`) keep comparing the two paths for fuzzy words.
-    let _ = distance;
-    forced.unwrap_or(cfg!(test))
+/// Which of the engine's equivalent internal paths a search on one index
+/// takes ([`LineIndex::set_search_paths`]): every choice returns the same
+/// hits and words; they differ in speed and memory only. For A/B speed runs
+/// and for checks that two paths agree. [`Default`] is the production choice;
+/// the environment variables `SEFORIM_FUZZY_PATH` (`fm` / `walk`) and
+/// `SEFORIM_CROSS_LINE` (`chained`) set the default for a whole process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchPaths {
+    /// Leading-`*`, inner and open-letter words expand through the FM-index
+    /// sidecar when the index has a usable one (default); false: FST walks
+    /// over the term dictionary.
+    pub fm_sidecar: bool,
+    /// Fuzzy words expand through the FM sidecar too (when `fm_sidecar` and
+    /// a sidecar is there); default false: the Levenshtein DFA walk (shortest
+    /// first, capped inside the walk), unless `SEFORIM_FUZZY_PATH=fm`.
+    pub fuzzy_through_fm: bool,
+    /// An index with positions decides its hits (distance, order, cross-line
+    /// pairs) on the postings' positions (default); false: the hits stay
+    /// undecided and the texts the host fetches decide them.
+    pub decide_by_positions: bool,
+    /// A catalog-ordered index streams its hits from the scorer in catalog
+    /// order (default); false: every hit is collected first (one cross-line
+    /// pass over every line).
+    pub stream: bool,
+    /// Cross-line pairs through the chained pass (one walk over the slots'
+    /// postings); default false: the bitmap pass, unless
+    /// `SEFORIM_CROSS_LINE=chained`.
+    pub chained_cross_line: bool,
+}
+
+impl Default for SearchPaths {
+    fn default() -> Self {
+        static FUZZY_FM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        static CHAINED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        SearchPaths {
+            fm_sidecar: true,
+            // The FST walk (Levenshtein DFA) by default (user's design, appendix A): the FM
+            // sidecar serves word end / inside only. Same words both ways (the FM == walk
+            // tests); typespeed run 46339044079 measured FM faster (distance 2 medium 43 vs
+            // 77 ms), both well under a second.
+            fuzzy_through_fm: *FUZZY_FM.get_or_init(|| std::env::var("SEFORIM_FUZZY_PATH").as_deref() == Ok("fm")),
+            decide_by_positions: true,
+            stream: true,
+            chained_cross_line: *CHAINED.get_or_init(|| std::env::var("SEFORIM_CROSS_LINE").as_deref() == Ok("chained")),
+        }
+    }
 }
 
 // ── Collector: every matching doc with its placement, from fast fields ───
@@ -2673,8 +2698,7 @@ impl LineIndex {
     /// unusable (the search then runs walks and carries
     /// [`NOTICE_FM_SIDECAR_UNUSABLE`](crate::fm_sidecar::NOTICE_FM_SIDECAR_UNUSABLE)).
     fn fm_sidecar_for(&self, searcher: &tantivy::Searcher, cancel: Option<&CancelToken>) -> (Option<Arc<FmIndex>>, bool) {
-        #[cfg(test)]
-        if self.test_only_disable_fm.load(std::sync::atomic::Ordering::Relaxed) {
+        if !self.search_paths().fm_sidecar {
             return (None, false);
         }
         let found = match self.fm.lookup_cancellable(&self.dir, searcher, self.fields.text, cancel) {
@@ -2743,7 +2767,7 @@ impl LineIndex {
                 Ok(Some(terms))
             }
             GroupSpec::Fuzzy { word, distance, ignore_quotes, exact_quotes } => {
-                if word.is_empty() || !fuzzy_through_fm(*distance) {
+                if word.is_empty() || !self.search_paths().fuzzy_through_fm {
                     return Ok(None);
                 }
                 let mut q = HebrewFuzzyQuery::new(field, word.clone(), *distance);
@@ -3579,24 +3603,15 @@ impl LineIndex {
         // streams them (issue #21, `crate::stream`); a catalog-order search
         // of the position-sorted index streams straight from the scorer.
         // Cross-line matching keeps the text path (its pairs need texts).
-        #[allow(unused_mut)]
-        let mut stream = self.options.positions;
-        #[cfg(test)]
-        if self.test_only_text_decision.load(std::sync::atomic::Ordering::Relaxed) {
-            stream = false;
-        }
+        let paths = self.search_paths();
+        let stream = self.options.positions && paths.decide_by_positions;
         let mut scan: Option<crate::stream::Source> = None;
         // (a cross-line search decides its pairs chunk by chunk, see below)
-        #[allow(unused_mut)]
         // An index without positions streams the same way (FtsLib's FTS5 stream): the
         // scan hands out the candidates in catalog order as they are read, with no
         // decision step (the host checks each fetched line's text). Cross-line pairs
         // without positions keep the collected path.
-        let mut may_scan = stream || !request.cross_line;
-        #[cfg(test)]
-        if self.test_only_no_scan.load(std::sync::atomic::Ordering::Relaxed) {
-            may_scan = false;
-        }
+        let may_scan = (stream || !request.cross_line) && paths.stream;
         if may_scan && !relevance && !bm25_scoring && request.order != ResultsOrder::Generation && self.catalog_ordered(&searcher) {
             let segment = &searcher.segment_readers()[0];
             let start = match request.after_position {

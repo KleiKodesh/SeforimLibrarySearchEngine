@@ -377,30 +377,3 @@ impl DocSet for SortedDocs {
         (self.docs.len() - self.cursor) as u32
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tantivy::query::AllQuery;
-
-    /// Otzaria's `equal_filters_print_the_same`: the Debug text does not
-    /// depend on the set's order.
-    #[test]
-    fn equal_filters_print_the_same() {
-        let forward: HashSet<u64> = (0..64).collect();
-        let backward: HashSet<u64> = (0..64).rev().collect();
-        let print = |allowed| format!("{:?}", SectionFilteredQuery::new(Box::new(AllQuery), None, Arc::new(allowed)));
-        assert_eq!(print(forward), print(backward));
-    }
-
-    #[test]
-    fn surviving_intersects_or_counts() {
-        let a: HashSet<u64> = [1, 2, 3].into();
-        let b: HashSet<u64> = [2, 3, 4].into();
-        let c: HashSet<u64> = [3, 4, 5].into();
-        assert_eq!(surviving(vec![a.clone(), b.clone(), c.clone()], 3), HashSet::from([3]));
-        let mut two: Vec<u64> = surviving(vec![a, b, c], 2).into_iter().collect();
-        two.sort_unstable();
-        assert_eq!(two, vec![2, 3, 4]);
-    }
-}

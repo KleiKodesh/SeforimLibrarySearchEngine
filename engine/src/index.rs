@@ -337,24 +337,8 @@ pub struct LineIndex {
     pub(crate) fm: std::sync::Arc<crate::fm_sidecar::FmCache>,
     /// The sidecar's automatic background rebuild (see `fm_sidecar::Repair`).
     pub(crate) fm_repair: std::sync::Arc<crate::fm_sidecar::Repair>,
-    /// TEST ONLY (compiled out of every non-test build): forces leading-`*`
-    /// and fuzzy to run as FST walks although a sidecar exists, so a test
-    /// can assert the sidecar and the walk give identical terms.
-    #[cfg(test)]
-    pub(crate) test_only_disable_fm: std::sync::atomic::AtomicBool,
-    /// TEST ONLY: an index with positions leaves its hits undecided (the
-    /// text decides them, as before issue #21), so a test can compare the
-    /// two decisions.
-    #[cfg(test)]
-    pub(crate) test_only_text_decision: std::sync::atomic::AtomicBool,
-    /// TEST ONLY: a streamed search collects every hit first (no scan from
-    /// the scorer, one cross-line pass over every line).
-    #[cfg(test)]
-    pub(crate) test_only_no_scan: std::sync::atomic::AtomicBool,
-    /// TEST ONLY: the chained cross-line pass (what `SEFORIM_CROSS_LINE=chained`
-    /// selects), so a test can compare it with the default bitmap pass.
-    #[cfg(test)]
-    pub(crate) test_only_chained_cross: std::sync::atomic::AtomicBool,
+    /// The internal paths searches take ([`LineIndex::set_search_paths`]).
+    pub(crate) paths: std::sync::RwLock<crate::search::SearchPaths>,
     /// The background full merge after an update (issue #29, see
     /// [`crate::background_merge`]).
     pub(crate) bg: std::sync::Arc<crate::background_merge::Scheduler>,
@@ -455,14 +439,7 @@ impl LineIndex {
             // unit tests opt in (`set_fm_auto_repair`), so a test that
             // checks a missing sidecar is not raced by a background build
             fm_repair: std::sync::Arc::new(crate::fm_sidecar::Repair::new(!cfg!(test))),
-            #[cfg(test)]
-            test_only_disable_fm: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(test)]
-            test_only_text_decision: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(test)]
-            test_only_no_scan: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(test)]
-            test_only_chained_cross: std::sync::atomic::AtomicBool::new(false),
+            paths: Default::default(),
             bg: crate::background_merge::scheduler_for(dir),
             extensions: Default::default(),
             peers: Default::default(),
@@ -780,6 +757,19 @@ impl LineIndex {
         let t = std::sync::Arc::new(T::default());
         list.push(t.clone());
         t
+    }
+
+    /// Which of the engine's equivalent internal paths this index's searches
+    /// take (see [`SearchPaths`](crate::SearchPaths)): the production choice
+    /// unless [`Self::set_search_paths`] changed it.
+    pub fn search_paths(&self) -> crate::search::SearchPaths {
+        *self.paths.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Sets the internal paths later searches on this index take, for A/B
+    /// speed runs and checks that two paths agree; the hits do not change.
+    pub fn set_search_paths(&self, paths: crate::search::SearchPaths) {
+        *self.paths.write().unwrap_or_else(|e| e.into_inner()) = paths;
     }
 
     /// The role field handles.

@@ -125,15 +125,9 @@ pub(crate) struct CrossIndex {
     /// Every pair decided on the positions (see `find`).
     pub decide: bool,
     /// The bitmap pass (bitmaps, then the pairs' positions read again), the
-    /// default; false only with `SEFORIM_CROSS_LINE=chained` (one walk over
-    /// the slots' postings, see `chained_pairs`; slower, kept for A/B).
+    /// default; false with [`SearchPaths::chained_cross_line`](crate::SearchPaths)
+    /// (one walk over the slots' postings, see `chained_pairs`; slower, kept for A/B).
     pub legacy: bool,
-}
-
-/// The bitmap ("legacy") pass unless `SEFORIM_CROSS_LINE=chained`.
-fn legacy_selected() -> bool {
-    static LEGACY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *LEGACY.get_or_init(|| std::env::var("SEFORIM_CROSS_LINE").as_deref() != Ok("chained"))
 }
 
 impl CrossIndex {
@@ -149,18 +143,9 @@ impl CrossIndex {
         // An index with positions decides every pair on the joined positions
         // (issue #21): FtsLib's distance / order and a cover across an edge
         // enumerator too, not only Otzaria's proximity.
-        #[allow(unused_mut)]
-        let mut decide = index.options.positions;
-        #[cfg(test)]
-        if index.test_only_text_decision.load(std::sync::atomic::Ordering::Relaxed) {
-            decide = false;
-        }
-        #[allow(unused_mut)]
-        let mut legacy = legacy_selected();
-        #[cfg(test)]
-        if index.test_only_chained_cross.load(std::sync::atomic::Ordering::Relaxed) {
-            legacy = false;
-        }
+        let paths = index.search_paths();
+        let decide = index.options.positions && paths.decide_by_positions;
+        let legacy = !paths.chained_cross_line;
         Ok(CrossIndex {
             text: index.fields.text,
             line_id: index.fields.line_id,

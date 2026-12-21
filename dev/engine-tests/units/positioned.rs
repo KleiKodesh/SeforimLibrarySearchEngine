@@ -1,0 +1,521 @@
+//! The tests of `seforim_engine::positioned`, over the public API.
+
+use seforim_engine::{HitLines, IndexOptions, LineDoc, LineIndex, SearchPaths, SearchRequest, WordWindow};
+
+const W: [&str; 6] = [
+    "\u{05E9}\u{05DC}\u{05D5}\u{05DD}",
+    "\u{05D1}\u{05D9}\u{05EA}",
+    "\u{05DE}\u{05E9}\u{05D4}",
+    "\u{05EA}\u{05D5}\u{05E8}\u{05D4}",
+    "\u{05D9}\u{05E6}\u{05D7}\u{05E7}",
+    "\u{05D0}\u{05D1}",
+];
+
+/// A deterministic generator (no external crate).
+struct Lcg(u64);
+impl Lcg {
+    fn next(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((self.0 >> 33) % n as u64) as usize
+    }
+}
+
+/// One word in one of the shapes the scanner treats specially.
+fn token(r: &mut Lcg) -> String {
+    let w = W[r.next(W.len())];
+    let first: String = w.chars().take(1).collect();
+    let rest: String = w.chars().skip(1).collect();
+    match r.next(16) {
+        0 => format!("\u{05D5}{w}"),
+        1 => format!("\u{05D4}{w}"),
+        2 => format!("{first}\u{05B8}{rest}"),
+        3 => format!("{first}\"{rest}"),
+        4 => format!("<b>{w}</b>"),
+        5 => format!("{first}<i>{rest}</i>"),
+        6 => format!("({w}) [{}]", W[r.next(W.len())]),
+        7 => "&nbsp;".into(),
+        8 => format!("{w},"),
+        9 => "12".into(),
+        10 => "\u{05D0}".repeat(70), // a word over 128 bytes: not indexed, keeps its position
+        11 => format!("{w}\u{05BE}{}", W[r.next(W.len())]),
+        12 => format!("{w}'"),
+        13 => "<br>".into(),
+        _ => w.into(),
+    }
+}
+
+fn corpus(seed: u64, n: usize) -> Vec<LineDoc> {
+    let mut r = Lcg(seed);
+    (0..n)
+        .map(|i| {
+            let words = r.next(40);
+            let text: Vec<String> = (0..words).map(|_| token(&mut r)).collect();
+            LineDoc {
+                line_id: 1000 + i as u64,
+                position: i as u64,
+                book_id: 1 + (i / 50) as u64,
+                text: text.join(if r.next(5) == 0 { "  " } else { " " }),
+                scope_key: None,
+                no_cross: false,
+                extra: Vec::new(),
+            }
+        })
+        .collect()
+}
+
+fn requests() -> Vec<String> {
+    let w = |i: usize| format!("{{\"kind\":\"word\",\"word\":\"{}\"}}", W[i]);
+    let wp = |i: usize| format!("{{\"kind\":\"word\",\"word\":\"{}\",\"options\":{{\"grammar_prefixes\":true}}}}", W[i]);
+    let mut out = vec![
+        format!("{{\"groups\":[{}]}}", wp(0)),
+        format!("{{\"groups\":[{},{}]}}", w(0), w(1)),
+        format!("{{\"groups\":[{},{}],\"max_word_distance\":2}}", wp(0), w(1)),
+        format!("{{\"groups\":[{},{}],\"require_ordered\":true}}", w(2), w(3)),
+        "{\"groups\":[{\"kind\":\"wildcard\",\"pattern\":\"\u{05D9}\u{05E6}*\"}]}".to_string(),
+        "{\"groups\":[{\"kind\":\"wildcard\",\"pattern\":\"*\u{05D5}\u{05DD}\"}]}".to_string(),
+        format!("{{\"groups\":[{{\"kind\":\"fuzzy\",\"word\":\"{}\",\"distance\":1}}]}}", W[3]),
+        format!("{{\"groups\":[{{\"kind\":\"any\",\"alternatives\":[{},{}]}},{}]}}", w(2), w(5), w(1)),
+        format!("{{\"groups\":[{},{},{}],\"min_groups\":2}}", w(0), w(1), w(4)),
+        format!("{{\"groups\":[{},{}],\"proximity\":{{\"mode\":\"ordered\",\"gaps\":[1]}}}}", w(0), w(1)),
+        format!("{{\"groups\":[{},{}],\"proximity\":{{\"mode\":\"any_order\",\"distance\":2}}}}", w(1), w(3)),
+        format!("{{\"groups\":[{}],\"exclude\":{{\"groups\":[{}]}}}}", w(0), w(2)),
+        format!("{{\"groups\":[{}],\"exclude\":{{\"groups\":[{},{}],\"max_word_distance\":1}}}}", wp(1), w(2), w(3)),
+        format!("{{\"groups\":[{}],\"phrase_alternatives\":[[{},{}]]}}", w(5), w(2), w(3)),
+        format!("{{\"groups\":[{},{}],\"gaps\":[2],\"require_ordered\":true}}", w(0), w(4)),
+        // in order with a paired reading's two readings (shape `(w) [w]`)
+        format!("{{\"groups\":[{},{}],\"require_ordered\":true,\"max_word_distance\":0}}", w(1), w(3)),
+        format!("{{\"groups\":[{},{},{}],\"require_ordered\":true}}", w(3), w(1), w(5)),
+        format!("{{\"groups\":[{},{},{}],\"max_word_distance\":0}}", w(2), w(0), w(1)),
+    ];
+    // a short context (the scan stops sooner) and a long one
+    let more: Vec<String> = out
+        .iter()
+        .flat_map(|r| {
+            let body = &r[..r.len() - 1];
+            [format!("{body},\"context_words\":1}}"), format!("{body},\"context_words\":25}}")]
+        })
+        .collect();
+    out.extend(more);
+    out
+}
+
+fn check(options: IndexOptions, seed: u64) {
+    let dir = tempfile::tempdir().unwrap();
+    let lines = corpus(seed, 400);
+    let index = LineIndex::create_sample(dir.path(), options).unwrap();
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    for l in &lines {
+        w.add(l).unwrap();
+    }
+    w.commit(None).unwrap();
+    let text_of = |id: u64| lines[(id - 1000) as usize].text.as_str();
+    let mut used = 0;
+    for json in requests() {
+        let request: SearchRequest = serde_json::from_str(&json).unwrap();
+        let mut a = index.search(&request).unwrap();
+        let mut b = index.search(&request).unwrap();
+        b.session.force_positions(true);
+        assert!(b.session.locates_from_positions(), "{}", json.escape_unicode());
+        let texts: Vec<&str> = a.hits.iter().map(|h| text_of(h.line_id)).collect();
+        let old = a.session.locate_many(&texts);
+        let one: Vec<[(u64, &str); 1]> = b.hits.iter().map(|h| [(h.line_id, text_of(h.line_id))]).collect();
+        let items: Vec<HitLines<'_>> =
+            one.iter().enumerate().map(|(i, l)| HitLines { hit: Some(i), lines: &l[..] }).collect();
+        let new = b.session.locate_lines(&items);
+        assert_eq!(old, new, "{}", json.escape_unicode());
+        assert_eq!(a.session.all_terms(), b.session.all_terms());
+        assert_eq!(b.session.positioned_fallbacks(), 0, "{}", json.escape_unicode());
+        used += new.iter().flatten().count();
+
+        // widening: the hit with up to two lines each side (non-hits looked up by id)
+        let around: Vec<Vec<(u64, &str)>> = b
+            .hits
+            .iter()
+            .map(|h| {
+                let at = (h.line_id - 1000) as usize;
+                (at.saturating_sub(2)..(at + 3).min(lines.len()))
+                    .map(|k| (lines[k].line_id, lines[k].text.as_str()))
+                    .collect()
+            })
+            .collect();
+        let joined: Vec<String> = around
+            .iter()
+            .map(|l| l.iter().map(|x| x.1).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" "))
+            .collect();
+        let refs: Vec<&str> = joined.iter().map(|s| s.as_str()).collect();
+        let old = a.session.locate_many(&refs);
+        let items: Vec<HitLines<'_>> =
+            around.iter().enumerate().map(|(i, l)| HitLines { hit: Some(i), lines: l }).collect();
+        let new = b.session.locate_lines(&items);
+        assert_eq!(old, new, "widened {}", json.escape_unicode());
+        // hit indexes not given: every line looked up by id
+        let items: Vec<HitLines<'_>> = around.iter().map(|l| HitLines { hit: None, lines: l }).collect();
+        assert_eq!(old, b.session.locate_lines(&items), "by id {}", json.escape_unicode());
+        assert_eq!(a.session.all_terms(), b.session.all_terms());
+    }
+    assert!(used > 500, "too few snippets to compare: {used}");
+}
+
+#[test]
+fn positioned_snippets_equal_text_snippets() {
+    check(IndexOptions { positions: true, keep_marks: false }, 7);
+    check(IndexOptions { positions: true, keep_marks: false }, 99);
+}
+
+#[test]
+fn positioned_snippets_equal_text_snippets_keep_marks() {
+    check(IndexOptions { positions: true, keep_marks: true }, 11);
+}
+
+/// Issue #21: on an index with positions every hit is decided from its
+/// positions during the search. The hits are exactly the candidates
+/// (the hits the text decided before, every text-level check still
+/// open) whose text the session's locator passes, for every request
+/// shape; and the streamed search gives the blocking one's hits.
+#[test]
+fn hits_decided_from_positions_equal_the_text_decision() {
+    for (seed, keep_marks) in [(5u64, false), (13, true)] {
+        let lines = corpus(seed, 400);
+        let text_of = |id: u64| lines[(id - 1000) as usize].text.as_str();
+        let build = |positions: bool| {
+            let dir = tempfile::tempdir().unwrap();
+            let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks }).unwrap();
+            let mut w = index.writer(50_000_000, 1).unwrap();
+            for l in &lines {
+                w.add(l).unwrap();
+            }
+            w.commit(None).unwrap();
+            (dir, index)
+        };
+        let (_d1, index) = build(true);
+        let mut decided = 0;
+        let mut crossed = 0;
+        // every request, and each also matching across lines
+        let crossing: Vec<String> =
+            requests().iter().map(|r| format!("{},\"cross_line\":true}}", &r[..r.len() - 1])).collect();
+        for json in requests().into_iter().chain(crossing) {
+            let request: SearchRequest = serde_json::from_str(&json).unwrap();
+            let mut r = match index.search(&request) {
+                Ok(r) => r,
+                // a shape cross-line refuses (gaps without order)
+                Err(_) if request.cross_line => continue,
+                Err(e) => panic!("{e}"),
+            };
+            assert!(r.is_complete() && !r.count_needs_text(), "{}", json.escape_unicode());
+            crossed += r.hits.iter().filter(|h| h.next_line_id.is_some()).count();
+            // the candidates: the same index, the text deciding
+            index.set_search_paths(SearchPaths { decide_by_positions: false, ..Default::default() });
+            let candidates = index.search(&request).unwrap();
+            index.set_search_paths(SearchPaths::default());
+            let want: Vec<u64> = candidates
+                .hits
+                .iter()
+                .filter(|h| r.session.locate_pair(text_of(h.line_id), h.next_line_id.map(text_of)).is_some())
+                .map(|h| h.line_id)
+                .collect();
+            let got: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
+            if got != want {
+                let extra: Vec<String> = got.iter().filter(|i| !want.contains(i)).map(|&i| format!("{i}:{}", text_of(i).escape_unicode())).collect();
+                let missing: Vec<String> = want.iter().filter(|i| !got.contains(i)).map(|&i| format!("{i}:{}", text_of(i).escape_unicode())).collect();
+                panic!("{} extra {extra:?} missing {missing:?}", json.escape_unicode());
+            }
+            let c = r.counts();
+            assert!(c.exact);
+            assert_eq!(c.total, want.len() as u64);
+            decided += candidates.hits.len() - want.len();
+            // streamed: the same hits, batch by batch
+            let mut s = index.search_streaming(&request, None).unwrap();
+            while !s.pull(s.hits.len() + 1, Some(std::time::Duration::from_secs(10))).unwrap() {}
+            assert_eq!(s.hits, r.hits);
+        }
+        assert!(decided > 20, "too few hits dropped by their positions: {decided}");
+        assert!(crossed > 20, "too few cross-line hits: {crossed}");
+    }
+}
+
+/// A word distance (with or without order) passes a line when ANY
+/// occurrence set is within it, in both flavours: the hits decided from
+/// the positions equal the no-positions (FtsLib) text decision.
+#[test]
+fn distance_hits_equal_in_both_flavours() {
+    let lines = corpus(7, 400);
+    let text_of = |id: u64| lines[(id - 1000) as usize].text.as_str();
+    let build = |positions: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        for l in &lines {
+            w.add(l).unwrap();
+        }
+        w.commit(None).unwrap();
+        (dir, index)
+    };
+    let ((_d1, pos), (_d2, flat)) = (build(true), build(false));
+    let mut checked = 0;
+    // distance, in order and gaps requests; a paired reading's two
+    // readings share one word slot and chain in order in neither flavour
+    let distance: Vec<String> = requests()
+        .into_iter()
+        .filter(|r| r.contains("max_word_distance") || r.contains("require_ordered") || r.contains("\"gaps\""))
+        .collect();
+    for json in distance {
+        let request: SearchRequest = serde_json::from_str(&json).unwrap();
+        let got: Vec<u64> = pos.search(&request).unwrap().hits.iter().map(|h| h.line_id).collect();
+        // per-pair spacing (`gaps`) needs positions: no flat flavour
+        let Ok(mut c) = flat.search(&request) else {
+            assert!(json.contains("\"gaps\":["), "{}", json.escape_unicode());
+            continue;
+        };
+        let candidates: Vec<u64> = c.hits.iter().map(|h| h.line_id).collect();
+        let want: Vec<u64> =
+            candidates.into_iter().filter(|&id| c.session.locate_pair(text_of(id), None).is_some()).collect();
+        if got != want {
+            let diff = |a: &[u64], b: &[u64]| -> Vec<String> {
+                a.iter().filter(|i| !b.contains(i)).map(|&i| format!("{i}:{}", text_of(i).escape_unicode())).collect()
+            };
+            panic!("{} extra {:?} missing {:?}", json.escape_unicode(), diff(&got, &want), diff(&want, &got));
+        }
+        checked += want.len();
+    }
+    assert!(checked > 20, "too few distance hits: {checked}");
+}
+
+/// Word-level descriptors (`word_windows`): the window decided from
+/// the positions during the search, turned into a snippet with the line
+/// text by `finish_windows` (no window search), equals the snippet the
+/// session locates on the same text, for every request shape, with and
+/// without matching across lines (a cross-line pair has no word-level
+/// descriptor and is located from its two lines). Not asked: none kept.
+#[test]
+fn word_windows_finished_equal_located_snippets() {
+    for (seed, keep_marks) in [(5u64, false), (13, true)] {
+        let lines = corpus(seed, 400);
+        let text_of = |id: u64| lines[(id - 1000) as usize].text.as_str();
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions { positions: true, keep_marks }).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        for l in &lines {
+            w.add(l).unwrap();
+        }
+        w.commit(None).unwrap();
+        let (mut finished, mut with_window) = (0, 0);
+        let crossing: Vec<String> =
+            requests().iter().map(|r| format!("{},\"cross_line\":true}}", &r[..r.len() - 1])).collect();
+        for json in requests().into_iter().chain(crossing) {
+            let plain: SearchRequest = serde_json::from_str(&json).unwrap();
+            let Ok(r0) = index.search(&plain) else { continue };
+            assert!(r0.word_windows(0, usize::MAX).is_empty(), "kept without being asked");
+            let asked = format!("{},\"word_windows\":true}}", &json[..json.len() - 1]);
+            let request: SearchRequest = serde_json::from_str(&asked).unwrap();
+            let mut r = index.search(&request).unwrap();
+            assert_eq!(r.hits, r0.hits, "{}", json.escape_unicode());
+            let windows = r.word_windows(0, r.hits.len()).to_vec();
+            assert_eq!(windows.len(), r.hits.len());
+            let hits = r.hits.clone();
+            let items: Vec<(WordWindow, &str, Option<&str>)> =
+                hits.iter().zip(&windows).map(|(h, &w)| (w, text_of(h.line_id), h.next_line_id.map(text_of))).collect();
+            let got = r.finish_windows(&items).unwrap();
+            for ((h, w), g) in hits.iter().zip(&windows).zip(got) {
+                let want = r.session.locate_pair(text_of(h.line_id), h.next_line_id.map(text_of));
+                assert!(want.is_some());
+                assert_eq!(g, want, "{} line {} window {w:?}", json.escape_unicode(), h.line_id);
+                with_window += w.is_some() as usize;
+                finished += 1;
+            }
+        }
+        assert!(with_window > 200, "too few word-level descriptors: {with_window} of {finished}");
+    }
+}
+
+/// `try_hit_positions`: per asked line, the matched token positions of
+/// its best window, read from the positions with no text: they span
+/// exactly the word-level descriptor the search decided, for every
+/// request shape; an adjacent ordered pair gives its two positions.
+#[test]
+fn hit_positions_span_the_word_window() {
+    let lines = corpus(7, 400);
+    let dir = tempfile::tempdir().unwrap();
+    let index = LineIndex::create_sample(dir.path(), IndexOptions { positions: true, keep_marks: false }).unwrap();
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    for l in &lines {
+        w.add(l).unwrap();
+    }
+    let extra = format!("{} {} {} {} {}", W[0], W[1], W[2], W[1], W[2]);
+    w.add(&LineDoc { line_id: 9000, position: 9000, book_id: 99, text: extra, scope_key: None, no_cross: false, extra: Vec::new() })
+        .unwrap();
+    w.commit(None).unwrap();
+    let mut checked = 0;
+    for json in requests() {
+        let asked = format!("{},\"word_windows\":true}}", &json[..json.len() - 1]);
+        let request: SearchRequest = serde_json::from_str(&asked).unwrap();
+        let Ok(mut r) = index.search(&request) else { continue };
+        let windows = r.word_windows(0, r.hits.len()).to_vec();
+        let ids: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
+        let got = r.session.try_hit_positions(&ids).unwrap();
+        for ((id, w), p) in ids.iter().zip(&windows).zip(got) {
+            if !w.is_some() {
+                continue;
+            }
+            let p = p.unwrap_or_else(|| panic!("{} line {id}: none", json.escape_unicode()));
+            assert_eq!((p[0], *p.last().unwrap()), (w.left, w.right), "{} line {id}", json.escape_unicode());
+            assert!(p.windows(2).all(|x| x[0] < x[1]));
+            checked += 1;
+        }
+    }
+    assert!(checked > 200, "too few hits checked: {checked}");
+    // an adjacent ordered pair: the first occurrence's two words only
+    let pair = format!(
+        "{{\"groups\":[{{\"kind\":\"word\",\"word\":\"{}\"}},{{\"kind\":\"word\",\"word\":\"{}\"}}],\"require_ordered\":true,\"max_word_distance\":0}}",
+        W[1], W[2]
+    );
+    let mut r = index.search(&serde_json::from_str::<SearchRequest>(&pair).unwrap()).unwrap();
+    assert_eq!(r.session.try_hit_positions(&[9000, 123_456_789]).unwrap(), vec![Some(vec![1, 2]), None]);
+}
+
+/// Issue #21: a paired reading's two readings share one position, so on
+/// an index with positions they never fill two groups of an any-order
+/// proximity: the span query and the locator (word rule) agree. An
+/// index without positions keeps its text rule.
+#[test]
+fn paired_reading_fills_one_proximity_group() {
+    let text = format!("{} ({}) [{}] {}", W[5], W[0], W[1], W[5]);
+    let lines = vec![LineDoc {
+        line_id: 1,
+        position: 0,
+        book_id: 1,
+        text: text.clone(),
+        scope_key: None,
+        no_cross: false,
+        extra: Vec::new(),
+    }];
+    let json = format!(
+        "{{\"groups\":[{{\"kind\":\"word\",\"word\":\"{}\"}},{{\"kind\":\"word\",\"word\":\"{}\"}}],\"proximity\":{{\"mode\":\"any_order\",\"distance\":2}}}}",
+        W[0], W[1]
+    );
+    let request: SearchRequest = serde_json::from_str(&json).unwrap();
+    for positions in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        w.add(&lines[0]).unwrap();
+        w.commit(None).unwrap();
+        let mut r = index.search(&request).unwrap();
+        if positions {
+            assert!(r.hits.is_empty());
+            assert!(r.session.locate(&text).is_none());
+        } else {
+            // the text rule without positions: unchanged
+            assert_eq!(r.hits.len(), 1);
+            assert!(r.session.locate(&text).is_some());
+        }
+    }
+}
+
+/// Issue #21: the hits stream in batches in catalog order, the counts
+/// grow with them and are exact once complete; cancelling stops it.
+#[test]
+fn streamed_hits_arrive_in_batches_and_cancel() {
+    let lines = corpus(21, 6000);
+    let dir = tempfile::tempdir().unwrap();
+    let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    for l in &lines {
+        w.add(l).unwrap();
+    }
+    w.merge_all().unwrap();
+    let request: SearchRequest = serde_json::from_str(&format!(
+        "{{\"groups\":[{{\"kind\":\"word\",\"word\":\"{}\"}},{{\"kind\":\"word\",\"word\":\"{}\"}}],\"max_word_distance\":3}}",
+        W[0], W[1]
+    ))
+    .unwrap();
+    let all = index.search(&request).unwrap();
+    assert!(all.hits.len() > 1100, "{}", all.hits.len());
+    let mut s = index.search_streaming(&request, None).unwrap();
+    let mut sizes = vec![s.hits.len()];
+    while !s.pull(s.hits.len() + 1, None).unwrap() {
+        assert!(!s.counts().exact);
+        sizes.push(s.hits.len());
+    }
+    sizes.push(s.hits.len());
+    assert!(sizes[0] < all.hits.len(), "the first batch is not all: {sizes:?}");
+    assert_eq!(s.hits, all.hits);
+    assert!(s.hits.windows(2).all(|w| w[0].position < w[1].position));
+    assert_eq!(s.counts(), all.counts());
+    // cross-line (issue #21): each chunk's pairs decided with it, in
+    // catalog order, the same hits as one pass over every line
+    for json in [
+        format!("{{\"groups\":[{{\"kind\":\"word\",\"word\":\"{}\"}},{{\"kind\":\"word\",\"word\":\"{}\"}}],\"max_word_distance\":3,\"cross_line\":true}}", W[0], W[1]),
+        format!("{{\"groups\":[{{\"kind\":\"word\",\"word\":\"{}\"}},{{\"kind\":\"word\",\"word\":\"{}\"}}],\"require_ordered\":true,\"cross_line\":true}}", W[2], W[3]),
+        format!("{{\"groups\":[{{\"kind\":\"word\",\"word\":\"{}\"}},{{\"kind\":\"word\",\"word\":\"{}\"}}],\"cross_line\":true,\"after_position\":1234}}", W[0], W[4]),
+    ] {
+        let request: SearchRequest = serde_json::from_str(&json).unwrap();
+        index.set_search_paths(SearchPaths { stream: false, ..Default::default() });
+        let whole = index.search(&request).unwrap();
+        index.set_search_paths(SearchPaths::default());
+        let mut s = index.search_streaming(&request, None).unwrap();
+        let first = s.hits.len();
+        while !s.pull(s.hits.len() + 1, None).unwrap() {}
+        assert!(first < s.hits.len() || s.hits.len() < 1024, "streamed in one batch: {first}");
+        assert!(s.hits.iter().any(|h| h.next_line_id.is_some()));
+        assert_eq!(s.hits, whole.hits, "{}", json.escape_unicode());
+        assert_eq!(s.counts(), whole.counts());
+    }
+    // cancelled mid-stream: the next pull says so
+    let token = seforim_engine::CancelToken::new();
+    let mut s = index.search_streaming(&request, Some(token.clone())).unwrap();
+    token.cancel();
+    match s.pull(usize::MAX, None) {
+        Err(seforim_engine::Error::Cancelled) => {}
+        Ok(true) => assert_eq!(s.hits, all.hits), // finished before the cancel
+        other => panic!("{:?}", other.map_err(|e| e.to_string())),
+    }
+}
+
+#[test]
+fn a_text_that_is_not_the_indexed_one_falls_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let lines = corpus(3, 100);
+    let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    for l in &lines {
+        w.add(l).unwrap();
+    }
+    w.commit(None).unwrap();
+    let request: SearchRequest =
+        serde_json::from_str(&format!("{{\"groups\":[{{\"kind\":\"word\",\"word\":\"{}\"}}]}}", W[0])).unwrap();
+    let mut a = index.search(&request).unwrap();
+    let mut b = index.search(&request).unwrap();
+        b.session.force_positions(true);
+    let n = b.hits.len();
+    assert!(n > 3);
+    // a line id the index does not hold: located from the text, same snippet
+    let texts: Vec<&str> = b.hits.iter().map(|h| lines[(h.line_id - 1000) as usize].text.as_str()).collect();
+    let one: Vec<[(u64, &str); 1]> = (0..n).map(|i| [(if i == 0 { 1 } else { b.hits[i].line_id }, texts[i])]).collect();
+    let items: Vec<HitLines<'_>> = one.iter().map(|l| HitLines { hit: None, lines: &l[..] }).collect();
+    assert_eq!(a.session.locate_many(&texts), b.session.locate_lines(&items));
+    assert_eq!(b.session.positioned_fallbacks(), 1);
+    // every hit given the NEXT hit's text: the texts disagree with the
+    // positions, caught where a matched position holds another word
+    let swapped: Vec<&str> = (0..n).map(|i| texts[(i + 1) % n]).collect();
+    let one: Vec<[(u64, &str); 1]> = (0..n).map(|i| [(b.hits[i].line_id, swapped[i])]).collect();
+    let items: Vec<HitLines<'_>> =
+        one.iter().enumerate().map(|(i, l)| HitLines { hit: Some(i), lines: &l[..] }).collect();
+    let _ = b.session.locate_lines(&items);
+    assert!(b.session.positioned_fallbacks() > n / 2);
+    let items: Vec<HitLines<'_>> =
+        one.iter().enumerate().map(|(i, l)| HitLines { hit: Some(i), lines: &l[..] }).collect();
+    // no positions: the text path, same answers
+    let dir2 = tempfile::tempdir().unwrap();
+    let flat = LineIndex::create_sample(dir2.path(), IndexOptions { positions: false, keep_marks: false }).unwrap();
+    let mut w = flat.writer(50_000_000, 1).unwrap();
+    for l in &lines {
+        w.add(l).unwrap();
+    }
+    w.commit(None).unwrap();
+    let mut c = flat.search(&request).unwrap();
+    assert!(!c.session.locates_from_positions());
+    // (the windows may differ: positions pick the word-tightest one,
+    // FtsLib's text path the character-tightest, issue #21)
+    let pass = |v: Vec<Option<seforim_engine::Snippet>>| v.iter().map(|s| s.is_some()).collect::<Vec<_>>();
+    assert_eq!(pass(a.session.locate_many(&swapped)), pass(c.session.locate_lines(&items)));
+}

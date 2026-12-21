@@ -32,9 +32,9 @@ fn index_of(words: &[(&str, usize)], keep_marks: bool) -> (tempfile::TempDir, Li
 
 /// The terms the search kept (every group), sorted, and the truncated flag.
 fn kept(index: &LineIndex, o: &SearchOptions, disable_fm: bool) -> (Vec<String>, bool) {
-    index.test_only_disable_fm.store(disable_fm, Ordering::Relaxed);
+    index.set_search_paths(crate::SearchPaths { fm_sidecar: !disable_fm, fuzzy_through_fm: true, ..Default::default() });
     let r = index.search_options(o);
-    index.test_only_disable_fm.store(false, Ordering::Relaxed);
+    index.set_search_paths(crate::SearchPaths { fm_sidecar: true, fuzzy_through_fm: true, ..Default::default() });
     let r = r.unwrap();
     let mut terms: Vec<String> = r.session.group_terms().iter().flatten().cloned().collect();
     terms.sort();

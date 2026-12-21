@@ -64,14 +64,14 @@ pub type ResortProgressFn = std::sync::Arc<dyn Fn(ResortStage, u64, u64) + Send 
 pub(crate) fn plan(
     readers: &[SegmentReader],
     schema: &tantivy::schema::Schema,
-    fields: crate::index_lines::LineFields,
+    fields: crate::index::lines::LineFields,
     book_order: &[u64],
 ) -> Result<ReorderPlan> {
     let mut books_col = Vec::with_capacity(readers.len());
     let mut positions_col = Vec::with_capacity(readers.len());
     for reader in readers {
-        books_col.push(crate::index_lines::fast_u64(reader, fields.book_id)?);
-        positions_col.push(crate::index_lines::fast_u64(reader, fields.position)?);
+        books_col.push(crate::index::lines::fast_u64(reader, fields.book_id)?);
+        positions_col.push(crate::index::lines::fast_u64(reader, fields.position)?);
     }
     let value = |col: &[tantivy::columnar::Column<u64>], addr: DocAddress| {
         col[addr.segment_ord as usize].first(addr.doc_id)

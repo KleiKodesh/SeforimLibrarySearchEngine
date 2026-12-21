@@ -34,8 +34,8 @@ name = "find_all_matches"
 path = "find_all_matches.rs"
 
 [[example]]
-name = "term_substring_build"
-path = "term_substring_build.rs"
+name = "fm_index_build"
+path = "fm_index_build.rs"
 
 [[example]]
 name = "snippet_locate"
@@ -46,8 +46,8 @@ name = "snippets_from_positions"
 path = "snippets_from_positions.rs"
 
 [[example]]
-name = "search_worker_pools"
-path = "search_worker_pools.rs"
+name = "worker_pools"
+path = "worker_pools.rs"
 
 [[example]]
 name = "term_dictionary_stats"

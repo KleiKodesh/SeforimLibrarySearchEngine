@@ -363,11 +363,11 @@ pub mod html_tokenizer {
 //! The C# original indexes strings by UTF-16 code units; this port walks the
 //! UTF-8 bytes carrying both byte and UTF-16 offsets, emitting byte offsets
 //! (natural for Rust slicing / tantivy) alongside UTF-16 offsets (what the JS
-//! frontend and the C# descriptors use). `dev/engine-tests/units/text_html_word_scanner_reference.rs` computes the
+//! frontend and the C# descriptors use). `dev/engine-tests/units/tokenizer/html_tokenizer/reference.rs` computes the
 //! same output with Otzaria's own functions; a property test keeps them equal.
 
-use crate::text_hebrew_chars::{self, is_quote, is_transparent, is_word_char, starts_word};
-use crate::text_word_rule::{is_reading_suffix, Normalized, Normalizer};
+use crate::tokenizer::character_classifier::{self, is_quote, is_transparent, is_word_char, starts_word};
+use crate::tokenizer::plain_text_tokenizer::{is_reading_suffix, Normalized, Normalizer};
 
 /// Maximum number of chars accumulated for a tag name (as in the C# original).
 pub(crate) const TAG_NAME_CAP: usize = 16;
@@ -396,7 +396,7 @@ pub struct WordSpan {
     pub letters: usize,
     /// UTF-8 bytes of the term before lowercasing, quotes included, marks
     /// not (also when they are kept): what Otzaria's `RemoveLongFilter`
-    /// measures on its plain field. At [`text_hebrew_chars::MAX_TERM_BYTES`] or more the
+    /// measures on its plain field. At [`character_classifier::MAX_TERM_BYTES`] or more the
     /// word is not indexed (it keeps its position).
     pub term_bytes: usize,
     /// The word's position: one per word, except the second reading of a
@@ -627,9 +627,9 @@ impl<F: FnMut(&str, WordSpan) -> bool> Scan<'_, F> {
         if is_quote(c) {
             if self.geresh_n + self.gershayim_n == 0 {
                 self.first_quote = self.pending.len();
-                self.first_is_geresh = text_hebrew_chars::is_geresh(c);
+                self.first_is_geresh = character_classifier::is_geresh(c);
             }
-            if text_hebrew_chars::is_geresh(c) {
+            if character_classifier::is_geresh(c) {
                 self.geresh_n += 1;
             } else {
                 self.gershayim_n += 1;
@@ -659,7 +659,7 @@ impl<F: FnMut(&str, WordSpan) -> bool> Scan<'_, F> {
 ///   them); block tags and `sup`/`sub` end the word, except a `<sup>` holding
 ///   a vocalized Hebrew letter set mid-word ([`is_transparent_sup`]); every entity (or a bare
 ///   `&`) is a separator kept outside the word's span.
-/// - A word whose term has [`text_hebrew_chars::MAX_TERM_BYTES`] bytes or more is still
+/// - A word whose term has [`character_classifier::MAX_TERM_BYTES`] bytes or more is still
 ///   reported (it is a word for positions and distances); the index
 ///   tokenizer leaves it out of the terms.
 pub fn scan_with(text: &str, keep_marks: bool, on_word: impl FnMut(&str, WordSpan)) -> usize {
@@ -876,7 +876,7 @@ pub(crate) fn scan_until(
         }
 
         s.element(c, b, u, visible);
-        if !text_hebrew_chars::is_word_mark(c) {
+        if !character_classifier::is_word_mark(c) {
             visible += ulen;
         }
         b += clen;
@@ -1113,12 +1113,12 @@ impl TextTokens {
     /// of `right`'s first token.
     ///
     /// The join is between CONTENT words (Otzaria's `content_range`, see
-    /// [`crate::search_cross_line_edges`]): `left`'s trailing enumerator and `right`'s
+    /// [`crate::search::cross_line::edges`]): `left`'s trailing enumerator and `right`'s
     /// leading one get no token, and `right`'s first content word follows
     /// `left`'s last content word directly. When either line has no content
     /// word, every word is kept.
     pub fn tokenize_pair(&mut self, left: &str, right: &str) -> usize {
-        let edges = crate::search_cross_line_edges::line_edges(left).last.zip(crate::search_cross_line_edges::line_edges(right).first);
+        let edges = crate::search::cross_line::edges::line_edges(left).last.zip(crate::search::cross_line::edges::line_edges(right).first);
         self.tokenize(left);
         if let Some((last, _)) = edges {
             // the trailing enumerator's words are the line's last tokens
@@ -1279,25 +1279,25 @@ pub fn is_script_tag(name: &[char]) -> bool {
 }
 
 fn is_letter_or_mark(c: char) -> bool {
-    crate::text_hebrew_chars::is_hebrew_letter(c) || crate::text_hebrew_chars::is_attached_mark(c)
+    crate::tokenizer::character_classifier::is_hebrew_letter(c) || crate::tokenizer::character_classifier::is_attached_mark(c)
 }
 
 /// A Hebrew letter, or a presentation form that folds to one letter and its marks.
 fn is_script_letter(c: char) -> bool {
-    match crate::text_hebrew_chars::fold_presentation_form(c) {
+    match crate::tokenizer::character_classifier::fold_presentation_form(c) {
         Some(folded) => {
             let mut folded = folded.chars();
-            folded.next().is_some_and(crate::text_hebrew_chars::is_hebrew_letter)
-                && folded.all(crate::text_hebrew_chars::is_attached_mark)
+            folded.next().is_some_and(crate::tokenizer::character_classifier::is_hebrew_letter)
+                && folded.all(crate::tokenizer::character_classifier::is_attached_mark)
         }
-        None => crate::text_hebrew_chars::is_hebrew_letter(c),
+        None => crate::tokenizer::character_classifier::is_hebrew_letter(c),
     }
 }
 
 /// Zero-width chars (bidi controls, CGJ, U+FB1E) that must not change how a
 /// neighbouring `<sup>` / `<sub>` is classified.
 fn is_script_invisible(c: char) -> bool {
-    crate::text_hebrew_chars::is_invisible(c) || crate::text_hebrew_chars::is_grapheme_joiner(c) || c == '\u{FB1E}'
+    crate::tokenizer::character_classifier::is_invisible(c) || crate::tokenizer::character_classifier::is_grapheme_joiner(c) || c == '\u{FB1E}'
 }
 
 /// The tag name of a tag body (text between `<` and `>`): an optional `/`,
@@ -1354,7 +1354,7 @@ fn trim_formatting_end(mut s: &str) -> &str {
 
 fn trim_context_end(mut s: &str) -> &str {
     loop {
-        let t = trim_formatting_end(s).trim_end_matches(crate::text_hebrew_chars::is_word_mark);
+        let t = trim_formatting_end(s).trim_end_matches(crate::tokenizer::character_classifier::is_word_mark);
         if t.len() == s.len() {
             return s;
         }
@@ -1364,7 +1364,7 @@ fn trim_context_end(mut s: &str) -> &str {
 
 fn trim_context_start(mut s: &str) -> &str {
     loop {
-        let t = trim_formatting_start(s).trim_start_matches(crate::text_hebrew_chars::is_word_mark);
+        let t = trim_formatting_start(s).trim_start_matches(crate::tokenizer::character_classifier::is_word_mark);
         if t.len() == s.len() {
             return s;
         }
@@ -1427,7 +1427,7 @@ pub fn is_transparent_sup(text: &str, lt: usize, gt: usize) -> bool {
         if !run
             .chars()
             .all(|c| is_letter_or_mark(c) || is_script_invisible(c))
-            || !run.chars().any(crate::text_hebrew_chars::is_attached_mark)
+            || !run.chars().any(crate::tokenizer::character_classifier::is_attached_mark)
         {
             return false;
         }
@@ -1454,7 +1454,7 @@ pub fn is_transparent_sup(text: &str, lt: usize, gt: usize) -> bool {
 /// The line view uses it so that a line pattern sees a word boundary exactly
 /// where the index does.
 pub fn tag_breaks_word(text: &str, lt: usize, gt: usize, sup_transparent: &mut bool) -> bool {
-    let mut name = ['\0'; crate::text_html_word_scanner::TAG_NAME_CAP];
+    let mut name = ['\0'; crate::tokenizer::html_tokenizer::TAG_NAME_CAP];
     let mut len = 0usize;
     for c in text[lt + 1..gt].chars() {
         if c == ' ' || c == '\t' {
@@ -1486,21 +1486,21 @@ pub mod plain_text_tokenizer {
 //! `paired_reading_after`, the token normalization of `advance`) and
 //! `hebrew_query.rs` (`keep_second_of_paired_readings`).
 //!
-//! The production text scanner ([`crate::text_html_word_scanner`]) is a single-pass,
+//! The production text scanner ([`crate::tokenizer::html_tokenizer`]) is a single-pass,
 //! HTML-aware form of the same rule; this module is what the query parser
-//! uses, and the test oracle of the scanner (`dev/engine-tests/units/text_html_word_scanner_reference.rs`) runs it
+//! uses, and the test oracle of the scanner (`dev/engine-tests/units/tokenizer/html_tokenizer/reference.rs`) runs it
 //! on the scanner's visible text.
 //!
 //! Word boundaries and paired-reading detection therefore exist twice:
 //! here ([`next_token_boundaries`], [`paired_reading_after`]) and inside the
 //! scanner's state machine (normalization is shared: [`Normalizer`]). A change
 //! to either must be made in both; the scanner's property test against
-//! `text_html_word_scanner_reference` is the contract that catches drift.
+//! `tokenizer/html_tokenizer/reference.rs` (dev/engine-tests) is the contract that catches drift.
 //!
 //! `wildcards`: the query parser's mode, where FtsLib's wildcard chars `*`
 //! and `?` are word chars (in text `*` is transparent and `?` a separator).
 
-use crate::text_hebrew_chars::{
+use crate::tokenizer::character_classifier::{
     fold_presentation_form, is_attached_mark, is_geresh, is_gershayim, is_term_quote, is_transparent, is_word_mark,
     starts_word,
 };
@@ -1513,7 +1513,7 @@ fn is_wild(c: char, wildcards: bool) -> bool {
 /// Otzaria `is_word_char` (plus the wildcard chars in query mode).
 #[inline]
 pub fn word_char(c: char, wildcards: bool) -> bool {
-    crate::text_hebrew_chars::is_word_char(c) || is_wild(c, wildcards)
+    crate::tokenizer::character_classifier::is_word_char(c) || is_wild(c, wildcards)
 }
 
 /// Otzaria `starts_token` (plus the wildcard chars in query mode).
@@ -1586,7 +1586,7 @@ pub struct PairedReading {
 /// (punctuation, quotes, spaces), anything but a word char or a bracket.
 #[inline]
 pub fn is_reading_suffix(c: char) -> bool {
-    !crate::text_hebrew_chars::is_word_char(c) && !matches!(c, '(' | ')' | '[' | ']' | '<' | '>')
+    !crate::tokenizer::character_classifier::is_word_char(c) && !matches!(c, '(' | ')' | '[' | ']' | '<' | '>')
 }
 
 /// Otzaria `paired_reading_after`: when the word X at `tok_start..tok_end`
@@ -1709,11 +1709,11 @@ impl Normalizer {
 
 impl Normalized {
     /// Appends a kept mark in canonical order among the marks of its letter
-    /// ([`crate::text_hebrew_chars::push_mark_canonical`]); marks count neither in
+    /// ([`crate::tokenizer::character_classifier::push_mark_canonical`]); marks count neither in
     /// [`Normalized::term_bytes`] nor in [`Normalized::letters`].
     #[inline]
     pub fn push_mark(&mut self, mark: char) {
-        crate::text_hebrew_chars::push_mark_canonical(&mut self.text, mark);
+        crate::tokenizer::character_classifier::push_mark_canonical(&mut self.text, mark);
     }
 }
 
@@ -1733,7 +1733,7 @@ fn push_lower(out: &mut Normalized, c: char) {
     if c.is_ascii() {
         out.text.push(c.to_ascii_lowercase());
         out.letters += 1;
-    } else if crate::text_hebrew_chars::is_hebrew_letter(c) {
+    } else if crate::tokenizer::character_classifier::is_hebrew_letter(c) {
         out.text.push(c);
         out.letters += 1;
     } else {
@@ -1748,7 +1748,7 @@ fn push_lower(out: &mut Normalized, c: char) {
 }
 
 pub mod index_tokenizer {
-//! Tantivy [`Tokenizer`] built on the scanner ([`crate::text_html_word_scanner`]: FtsLib's
+//! Tantivy [`Tokenizer`] built on the scanner ([`crate::tokenizer::html_tokenizer`]: FtsLib's
 //! HTML layer, Otzaria's word rule).
 //!
 //! Registering this tokenizer on a text field indexes every word with its
@@ -1757,12 +1757,12 @@ pub mod index_tokenizer {
 //! walks can treat them as transparent), presentation forms folded, inline
 //! HTML tags transparent, block tags / entities / maqaf as separators. The
 //! second reading of `(X) [Y]` shares X's position. A word whose term has
-//! [`MAX_TERM_BYTES`](crate::text_hebrew_chars::MAX_TERM_BYTES) bytes or more is not a
+//! [`MAX_TERM_BYTES`](crate::tokenizer::character_classifier::MAX_TERM_BYTES) bytes or more is not a
 //! term but keeps its position (Otzaria's `RemoveLongFilter`, FtsLib's
 //! `Tokenizer.OnWord`).
 
-use crate::text_hebrew_chars::is_indexable_len;
-use crate::text_html_word_scanner;
+use crate::tokenizer::character_classifier::is_indexable_len;
+use crate::tokenizer::html_tokenizer;
 use tantivy::tokenizer::{TextAnalyzer, Token, TokenStream, Tokenizer, TokenizerManager};
 
 /// Name under which [`register_hebrew_tokenizer`] registers the
@@ -1802,7 +1802,7 @@ impl Tokenizer for HebrewTokenizer {
 
     fn token_stream<'a>(&'a mut self, text: &'a str) -> HebrewTokenStream {
         let mut tokens = Vec::new();
-        text_html_word_scanner::scan_with(text, self.keep_marks, |word, span| {
+        html_tokenizer::scan_with(text, self.keep_marks, |word, span| {
             // A word whose term is too long is not a term but keeps its
             // position (Otzaria's RemoveLongFilter after its tokenizer).
             if !is_indexable_len(span.term_bytes) {

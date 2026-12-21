@@ -11,12 +11,12 @@
 //! [`SearchOptions::to_request`] lowers it to the low-level
 //! [`SearchRequest`] (kept for hosts that build slots themselves).
 
-use crate::search_options_automaton::required_marks_form;
+use crate::search::options_automaton::required_marks_form;
 use crate::{QueryTerm, WordKind, DEFAULT_CONTEXT_WORDS};
 use serde::{Deserialize, Serialize};
 
-use crate::results_order::ResultsOrder;
-use crate::search::{ExcludeSpec, GroupSpec, KtivRulesSpec, ProximitySpec, SearchRequest, TypoModeSpec, WalkOptionsSpec};
+use crate::results::order::ResultsOrder;
+use crate::search::run::{ExcludeSpec, GroupSpec, KtivRulesSpec, ProximitySpec, SearchRequest, TypoModeSpec, WalkOptionsSpec};
 use crate::{Error, Result};
 
 /// Otzaria's `LEXICAL_FUZZY_PHRASE_SLOP`: the words a quoted phrase of its
@@ -118,7 +118,7 @@ pub struct SearchOptions {
     pub base_books: Vec<u64>,
     /// For `"relevance"`: the scoring parameters (`tier_boosts`,
     /// `fuzzy_exact`, ...), each optional; unset = the default ranking.
-    pub relevance_params: crate::results_order::RelevanceParams,
+    pub relevance_params: crate::results::order::RelevanceParams,
     /// Cross-line matching: a match may continue from the end of a line onto
     /// the start of the next line of the same book (see
     /// `SearchRequest::cross_line`). Off by default (FtsLib).
@@ -159,7 +159,7 @@ pub struct SearchOptions {
     /// Catalog positions the caller already holds (see
     /// `SearchRequest::skip_positions`). None = none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub skip_positions: Option<crate::search::PositionSet>,
+    pub skip_positions: Option<crate::search::run::PositionSet>,
     /// Decline instead of truncating (see `SearchRequest::decline_over_cap`).
     pub decline_over_cap: bool,
     /// FtsLib's substring query (`FindSubstringCandidates`, issue G-K1):
@@ -174,7 +174,7 @@ pub struct SearchOptions {
     /// Which indexes the search reads (issue #44): the library, the
     /// attached peers, or both (default; this index alone when no
     /// peer is attached).
-    pub sources: crate::index_lines::Sources,
+    pub sources: crate::index::lines::Sources,
     /// Each hit carries its BM25 score over the union's global statistics (see
     /// `SearchRequest::with_scores`); the order stays the requested one.
     pub with_scores: bool,
@@ -576,8 +576,8 @@ impl SearchOptions {
             let texts: Vec<&str> = self.positive_terms().iter().flat_map(|t| t.text.split_whitespace()).collect();
             for word in texts {
                 let mut fragments = Vec::new();
-                crate::text_html_word_scanner::scan(word, |term, span| {
-                    if crate::text_hebrew_chars::is_indexable_len(span.term_bytes) {
+                crate::tokenizer::html_tokenizer::scan(word, |term, span| {
+                    if crate::tokenizer::character_classifier::is_indexable_len(span.term_bytes) {
                         fragments.push(term.to_string());
                     }
                 });
@@ -900,7 +900,7 @@ fn group(term: QueryTerm, o: WalkOptionsSpec) -> GroupSpec {
             // the word's options but no ktiv variants (FtsLib adds the
             // ketiv variants of the typed word only), ORed in the slot
             let name_options = WalkOptionsSpec { ktiv_male_haser: false, ..o };
-            let names: Vec<GroupSpec> = crate::search_divine_name_placeholders::divine_name_alternatives(&word)
+            let names: Vec<GroupSpec> = crate::search::word_matching::divine_name_placeholders::divine_name_alternatives(&word)
                 .into_iter()
                 .map(|word| GroupSpec::Word { word, options: name_options })
                 .collect();
@@ -911,7 +911,7 @@ fn group(term: QueryTerm, o: WalkOptionsSpec) -> GroupSpec {
             let pattern = required_marks_form(&pattern, o.match_nikud, o.match_teamim);
             // spelling variants are other letters: the typed marks have no
             // place on them (Otzaria), so they match mark-free
-            let plain = crate::text_hebrew_chars::strip_term_marks(&pattern);
+            let plain = crate::tokenizer::character_classifier::strip_term_marks(&pattern);
             let variants: Vec<GroupSpec> = match (o.ktiv_male_haser, star_core(&plain)) {
                 (true, Some((lead, core, trail))) => ktiv_variants(core, o.ktiv_rules)
                     .into_iter()
@@ -933,7 +933,7 @@ fn group(term: QueryTerm, o: WalkOptionsSpec) -> GroupSpec {
                 .flatten()
                 .map(|clean| GroupSpec::Word { word: clean, options: WalkOptionsSpec { exact_quotes: false, ..exact_options(o) } });
             let fuzzy = GroupSpec::Fuzzy { word: word.clone(), distance, ignore_quotes, exact_quotes: o.exact_quotes };
-            if word.chars().any(crate::text_hebrew_chars::is_term_mark) {
+            if word.chars().any(crate::tokenizer::character_classifier::is_term_mark) {
                 // the exact form with its typed marks, or a typo variant mark-free
                 let exact = GroupSpec::Word { word, options: exact_options(o) };
                 GroupSpec::Any { alternatives: [exact, fuzzy].into_iter().chain(twin).collect() }
@@ -970,10 +970,10 @@ fn exact_options(o: WalkOptionsSpec) -> WalkOptionsSpec {
 /// `word` without its quotes, when it has one and a letter is left
 /// (Otzaria's `quoteless_variant`).
 pub(crate) fn quote_free_word(word: &str) -> Option<String> {
-    if !word.chars().any(crate::text_hebrew_chars::is_term_quote) {
+    if !word.chars().any(crate::tokenizer::character_classifier::is_term_quote) {
         return None;
     }
-    let clean: String = word.chars().filter(|&c| !crate::text_hebrew_chars::is_term_quote(c)).collect();
+    let clean: String = word.chars().filter(|&c| !crate::tokenizer::character_classifier::is_term_quote(c)).collect();
     (!clean.is_empty()).then_some(clean)
 }
 
@@ -1009,12 +1009,12 @@ fn star_core(pattern: &str) -> Option<(&str, &str, &str)> {
 /// The ktiv male / haser variants of `word`, the word itself left out.
 fn ktiv_variants(word: &str, rules: KtivRulesSpec) -> Vec<String> {
     match rules {
-        KtivRulesSpec::FtsLib => crate::search_spelling_variants::ftslib_ketiv_variants(
+        KtivRulesSpec::FtsLib => crate::search::word_matching::spelling_variants::ftslib_ketiv_variants(
             word,
-            crate::search_spelling_variants::FTSLIB_KTIV_MAX_VARIANTS,
+            crate::search::word_matching::spelling_variants::FTSLIB_KTIV_MAX_VARIANTS,
         ),
         KtivRulesSpec::Otzaria => {
-            crate::search_word_variants::ktiv_male_haser_variants(word).into_iter().filter(|v| v != word).collect()
+            crate::search::word_matching::word_variants::ktiv_male_haser_variants(word).into_iter().filter(|v| v != word).collect()
         }
     }
 }
@@ -1231,7 +1231,7 @@ fn spec_terms(spec: &WordSpec, keep_marks: bool) -> Vec<Term> {
 /// user regex rules: folded, case-insensitive). Errors when it is invalid
 /// or not one word.
 fn word_regex(pattern: &str) -> Result<String> {
-    match crate::search_regex::parse(&format!("/{pattern}/")) {
+    match crate::search::regex::parse(&format!("/{pattern}/")) {
         Ok(re) if re.words.len() == 1 => Ok(re.words.into_iter().next().unwrap_or_default()),
         Ok(_) | Err(crate::UserRegexError::LineKind) => Err(Error::Unsupported(format!(
             "a word's regex matches one word (several words: several words; a line pattern: `line_regex`): {pattern:?}"

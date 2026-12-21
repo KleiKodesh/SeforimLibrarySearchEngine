@@ -66,7 +66,7 @@ use tantivy::query::{Bm25StatisticsProvider, Bm25Weight, PhraseScorer, SimpleUni
 use tantivy::schema::{Field, IndexRecordOption};
 use tantivy::{DocId, DocSet, InvertedIndexReader, Score, Searcher, SegmentReader, Term};
 
-use crate::search::{CancelToken, GroupSpec, PlacedHit};
+use crate::search::run::{CancelToken, GroupSpec, PlacedHit};
 use crate::{Error, Result};
 
 /// The order of the hits (Otzaria's `ResultsOrder`). JSON `"catalog"`
@@ -312,10 +312,10 @@ fn fuzzy_slot_of(g: &GroupSpec) -> Option<FuzzySlot<'_>> {
     let vocalized_exact = |w: &str| {
         alternatives.iter().any(|b| matches!(b, GroupSpec::Fuzzy { word, .. } if word == w))
     };
-    // a distance-0 word's quote-free form (see search_options.rs `group`)
+    // a distance-0 word's quote-free form (see search/options.rs `group`)
     let quote_free_twin = |w: &str| {
         alternatives.iter().any(|b| {
-            matches!(b, GroupSpec::Fuzzy { word, distance: 0, .. } if crate::search_options::quote_free_word(word).as_deref() == Some(w))
+            matches!(b, GroupSpec::Fuzzy { word, distance: 0, .. } if crate::search::options::quote_free_word(word).as_deref() == Some(w))
         })
     };
     for a in alternatives {
@@ -411,7 +411,7 @@ pub fn match_tier(term: &str, roots: &[String]) -> u8 {
     // term tiers as its letters (the mark-stripped index's term)
     fn unquoted(s: &str) -> String {
         s.chars()
-            .filter(|&c| !matches!(c, '\'' | '"') && !crate::text_hebrew_chars::is_term_mark(c))
+            .filter(|&c| !matches!(c, '\'' | '"') && !crate::tokenizer::character_classifier::is_term_mark(c))
             .collect()
     }
     fn skeleton(s: &str) -> String {
@@ -470,7 +470,7 @@ fn spellings(searcher: &Searcher, field: Field, word: &str, marked_terms: bool) 
     if quoted && !marked_terms {
         return Ok(out);
     }
-    let automaton = crate::search_ignore_quotes::QuoteFree::new(crate::SetAutomaton::from_strings([word]), !quoted);
+    let automaton = crate::search::word_matching::ignore_quotes::QuoteFree::new(crate::SetAutomaton::from_strings([word]), !quoted);
     let mut add = |key: &[u8]| {
         if let Ok(term) = std::str::from_utf8(key) {
             if !out.iter().any(|known| known == term) {
@@ -841,8 +841,8 @@ pub fn text_holds_phrase(text: &str, words: &[Vec<String>], slop: u32, marked_te
         return false;
     }
     let mut at: Vec<Vec<u32>> = vec![Vec::new(); words.len()];
-    crate::text_html_word_scanner::scan_with(text, marked_terms, |w, span| {
-        if span.term_bytes < crate::text_hebrew_chars::MAX_TERM_BYTES {
+    crate::tokenizer::html_tokenizer::scan_with(text, marked_terms, |w, span| {
+        if span.term_bytes < crate::tokenizer::character_classifier::MAX_TERM_BYTES {
             let position = span.position as u32;
             for (slot, allowed) in words.iter().enumerate() {
                 if allowed.iter().any(|t| t == w) && at[slot].last() != Some(&position) {
@@ -998,7 +998,7 @@ impl MainWeights {
                 let dfa = q.automaton();
                 let fuzzy_terms = m.terms[i]
                     .iter()
-                    .filter(|t| matches!(dfa.distance(t.as_bytes()), crate::search_fuzzy::Distance::Exact(0)))
+                    .filter(|t| matches!(dfa.distance(t.as_bytes()), crate::search::fuzzy::Distance::Exact(0)))
                     .cloned()
                     .collect();
                 return Ok(Some(FuzzyWeights {
@@ -1030,7 +1030,7 @@ impl MainWeights {
                 let dfa = q.automaton();
                 m.terms[i]
                     .iter()
-                    .filter(|t| matches!(dfa.distance(t.as_bytes()), crate::search_fuzzy::Distance::Exact(_)))
+                    .filter(|t| matches!(dfa.distance(t.as_bytes()), crate::search::fuzzy::Distance::Exact(_)))
                     .cloned()
                     .collect()
             };
@@ -1376,10 +1376,10 @@ pub struct SpellingPhrase {
 /// are scored over the union, as the search reads them (issue #44).
 #[derive(Clone)]
 pub struct Bm25Source {
-    reader: crate::index_lines::SharedReader,
-    user: Vec<crate::index_lines::SharedReader>,
+    reader: crate::index::lines::SharedReader,
+    user: Vec<crate::index::lines::SharedReader>,
     field: Field,
-    fields: crate::index_lines::LineFields,
+    fields: crate::index::lines::LineFields,
     marked_terms: bool,
     positions: bool,
     /// The `marked` line flag (vocalized windows), when the index serves them.
@@ -1437,7 +1437,7 @@ impl Bm25Source {
             }
             return Err(tantivy::TantivyError::SchemaError("the index has no such fast field".into()).into());
         };
-        let values = crate::index_lines::column_values_in(&searcher, self.fields.line_id, field, lines)?;
+        let values = crate::index::lines::column_values_in(&searcher, self.fields.line_id, field, lines)?;
         Ok(lines.iter().zip(values).filter_map(|(&id, v)| Some((id, v?.first().copied().unwrap_or(0)))).collect())
     }
 
@@ -1449,7 +1449,7 @@ impl Bm25Source {
         let Ok(field) = searcher.schema().get_field(name) else {
             return Ok(None);
         };
-        let values = crate::index_lines::column_values_in(&searcher, self.fields.line_id, field, lines)?;
+        let values = crate::index::lines::column_values_in(&searcher, self.fields.line_id, field, lines)?;
         Ok(Some(lines.iter().zip(values).filter_map(|(&id, v)| Some((id, v?.first().copied().unwrap_or(0)))).collect()))
     }
 }
@@ -1507,11 +1507,11 @@ struct Vocalized {
 /// The terms of a word under vocalized matching ([`Vocalized`]), the
 /// required form first.
 fn vocalized_spellings(searcher: &Searcher, field: Field, word: &str, v: Vocalized) -> Result<Vec<String>> {
-    use crate::search_options_automaton::{required_marks_form, HebrewWalkAutomaton, WalkOptions};
+    use crate::search::options_automaton::{required_marks_form, HebrewWalkAutomaton, WalkOptions};
     let typed = required_marks_form(word, v.match_nikud, v.match_teamim);
     let options = WalkOptions { match_nikud: v.match_nikud, match_teamim: v.match_teamim, marked_terms: true, ..Default::default() };
     let automaton = HebrewWalkAutomaton::new(&typed, &options);
-    let required = typed.chars().any(crate::text_hebrew_chars::is_term_mark);
+    let required = typed.chars().any(crate::tokenizer::character_classifier::is_term_mark);
     let mut out = vec![typed];
     let mut add = |key: &[u8]| {
         if let Ok(term) = std::str::from_utf8(key) {
@@ -1649,17 +1649,17 @@ fn bm25_window(
     for (ord, segment) in searcher.segment_readers().iter().enumerate() {
         let alive = segment.alive_bitset();
         let fast = segment.fast_fields();
-        let line_ids = crate::index_lines::fast_u64(segment, source.fields.line_id)?;
+        let line_ids = crate::index::lines::fast_u64(segment, source.fields.line_id)?;
         let book_ids = fast.u64(searcher.schema().get_field_name(source.fields.book_id))?;
         let places = fast.u64(searcher.schema().get_field_name(source.fields.position))?;
-        let sections = crate::index_lines::fast_u64_opt(segment, source.fields.section_id)?;
+        let sections = crate::index::lines::fast_u64_opt(segment, source.fields.section_id)?;
         let inverted = segment.inverted_index(field)?;
         let fieldnorms = segment.get_fieldnorms_reader(field)?;
         // vocalized: only the lines carrying a mark (Otzaria's textVocalized field holds those)
         let marked: Option<std::collections::HashSet<DocId>> = match vocalized {
             Some(v) => {
                 let mut set = std::collections::HashSet::new();
-                if let Some(mut p) = crate::results_snippets_from_positions::marked_postings(segment, v.marked)? {
+                if let Some(mut p) = crate::results::snippets::from_positions::marked_postings(segment, v.marked)? {
                     let mut doc = p.doc();
                     while doc != tantivy::TERMINATED {
                         set.insert(doc);
@@ -1791,11 +1791,11 @@ fn bm25_window(
 fn phrase_counts(text: &str, phrases: &[(Vec<Vec<String>>, Bm25Weight)], marked_terms: bool) -> Vec<u32> {
     // position -> the terms there (a paired reading puts two at one position)
     let mut at: Vec<Vec<String>> = Vec::new();
-    crate::text_html_word_scanner::scan_with(text, marked_terms, |w, span| {
+    crate::tokenizer::html_tokenizer::scan_with(text, marked_terms, |w, span| {
         if at.len() <= span.position {
             at.resize(span.position + 1, Vec::new());
         }
-        if span.term_bytes < crate::text_hebrew_chars::MAX_TERM_BYTES {
+        if span.term_bytes < crate::tokenizer::character_classifier::MAX_TERM_BYTES {
             at[span.position].push(w.to_string());
         }
     });

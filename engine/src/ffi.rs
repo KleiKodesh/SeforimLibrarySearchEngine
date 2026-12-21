@@ -41,7 +41,7 @@
 
 // The generic documents index (se_docs_*).
 mod documents {
-//! C ABI of the generic documents index (`seforim_engine::index_documents`): an
+//! C ABI of the generic documents index (`seforim_engine::index::documents`): an
 //! index over a schema the host declares, a query tree that names its fields,
 //! and every match with the columns, term positions and scores asked for.
 
@@ -50,8 +50,8 @@ use std::path::PathBuf;
 use std::ptr;
 
 use seforim_engine::CancelToken;
-use seforim_engine::index_documents::{ColumnValues, DocIndex, DocQuery, DocWriter, InputDoc, MatchRequest, Matches};
-use seforim_engine::index_schema::SchemaSpec;
+use seforim_engine::index::documents::{ColumnValues, DocIndex, DocQuery, DocWriter, InputDoc, MatchRequest, Matches};
+use seforim_engine::index::schema::SchemaSpec;
 
 use super::{err, guard, in_value, in_value_or_default, out_value, str_arg};
 
@@ -1066,15 +1066,15 @@ pub use sss::*;
 mod regex_text {
 //! C ABI of the engine's user-regex analysis and matchers, for a host that shows a
 //! `/.../` query's matches in a line's text: the query's plan (its kind and folded
-//! patterns, `seforim_engine::search_regex::plan`), a whole-term matcher of one word
-//! pattern (`search_regex::WholeTermRegex`) and the line matcher of a pattern that spans
-//! spaces (`search_regex::parse_line` + `search_regex_line::LineView`).
+//! patterns, `seforim_engine::search::regex::plan`), a whole-term matcher of one word
+//! pattern (`regex::WholeTermRegex`) and the line matcher of a pattern that spans
+//! spaces (`regex::parse_line` + `line::LineView`).
 
 use std::ffi::c_char;
 use std::ptr;
 
-use seforim_engine::search_regex_line::{LinePlan, LineView};
-use seforim_engine::search_regex::{self, UserRegexKind, WholeTermRegex};
+use seforim_engine::search::regex::line::{LinePlan, LineView};
+use seforim_engine::search::regex::{self, UserRegexKind, WholeTermRegex};
 
 use super::{guard, out_value, str_arg};
 
@@ -1090,7 +1090,7 @@ use super::{guard, out_value, str_arg};
 #[no_mangle]
 pub unsafe extern "C" fn se_regex_plan(query: *const u8, len: usize) -> *mut c_char {
     guard(ptr::null_mut(), || {
-        let plan = search_regex::plan(str_arg(query, len)?);
+        let plan = regex::plan(str_arg(query, len)?);
         let kind = match plan.kind {
             UserRegexKind::Invalid => "invalid",
             UserRegexKind::SingleWord => "word",
@@ -1117,7 +1117,7 @@ pub unsafe extern "C" fn se_regex_plan(query: *const u8, len: usize) -> *mut c_c
 #[no_mangle]
 pub unsafe extern "C" fn se_line_regex_open(query: *const u8, len: usize) -> *mut LinePlan {
     guard(ptr::null_mut(), || {
-        let plan = search_regex::parse_line(str_arg(query, len)?).map_err(|e| e.to_string())?;
+        let plan = regex::parse_line(str_arg(query, len)?).map_err(|e| e.to_string())?;
         Ok(Box::into_raw(Box::new(plan)))
     })
 }
@@ -1567,11 +1567,11 @@ pub unsafe extern "C" fn se_index_create(
 }
 
 /// The schema in the index options of `se_index_create` / `se_shared_index_create`.
-unsafe fn se_index_schema(ptr: *const u8, len: usize) -> Result<seforim_engine::index_schema::SchemaSpec, String> {
+unsafe fn se_index_schema(ptr: *const u8, len: usize) -> Result<seforim_engine::index::schema::SchemaSpec, String> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Opts {
-        schema: seforim_engine::index_schema::SchemaSpec,
+        schema: seforim_engine::index::schema::SchemaSpec,
     }
     let o: Opts = if msgpack() {
         in_value(ptr, len).map_err(|e| format!("invalid index options: {e}"))?
@@ -2008,7 +2008,7 @@ pub unsafe extern "C" fn se_writer_memory_budget(writer: *const LineWriter) -> u
 #[no_mangle]
 pub extern "C" fn se_thread_background_begin() {
     guard((), || {
-        seforim_engine::indexing_auto_resources::begin_background();
+        seforim_engine::indexing::auto_resources::begin_background();
         Ok(())
     })
 }
@@ -2017,7 +2017,7 @@ pub extern "C" fn se_thread_background_begin() {
 #[no_mangle]
 pub extern "C" fn se_thread_background_end() {
     guard((), || {
-        seforim_engine::indexing_auto_resources::end_background();
+        seforim_engine::indexing::auto_resources::end_background();
         Ok(())
     })
 }

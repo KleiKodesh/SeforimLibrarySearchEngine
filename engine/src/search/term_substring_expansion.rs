@@ -11,15 +11,15 @@
 
 use std::cmp::Reverse;
 
-use crate::text_hebrew_chars::strip_term_marks;
-use crate::search_fuzzy::{Distance, LevenshteinDfa};
-use crate::search_wildcard::WildcardAutomaton;
-use crate::search_ignore_nikud::{strip_mark_bytes, zero_width_chars};
+use crate::tokenizer::character_classifier::strip_term_marks;
+use crate::search::fuzzy::{Distance, LevenshteinDfa};
+use crate::search::wildcard::WildcardAutomaton;
+use crate::search::word_matching::ignore_nikud::{strip_mark_bytes, zero_width_chars};
 use tantivy::termdict::TermDictionary;
 use tantivy::InvertedIndexReader;
 
-use crate::index_term_substring::FmIndex;
-use crate::index_term_substring_file::text_form;
+use crate::index::fm_index::FmIndex;
+use crate::index::fm_index::file::text_form;
 use crate::{CancelToken, Result};
 
 /// FtsLib `IsFmWildcard`: the leading-star shape the sidecar answers
@@ -33,7 +33,7 @@ use crate::{CancelToken, Result};
 pub fn fm_wildcard_shape(pattern: &str, ignore_quotes: bool) -> Option<(String, bool)> {
     let stripped: String;
     let pattern = if ignore_quotes {
-        stripped = pattern.chars().filter(|&c| !crate::text_hebrew_chars::is_term_quote(c)).collect();
+        stripped = pattern.chars().filter(|&c| !crate::tokenizer::character_classifier::is_term_quote(c)).collect();
         stripped.as_str()
     } else {
         pattern
@@ -301,7 +301,7 @@ pub fn expand_fuzzy(
             }
         }
     }
-    let pinned = crate::search_ignore_nikud::exact_forms(&strip_term_marks(word));
+    let pinned = crate::search::word_matching::ignore_nikud::exact_forms(&strip_term_marks(word));
     cap_like_the_walk(parts, kept, cap, marked_terms, &pinned)
 }
 
@@ -351,7 +351,7 @@ pub fn expand_fuzzy_quote_free(
 ) -> Result<(Vec<Vec<u8>>, bool)> {
     let query: Vec<char> = text_form(word).chars().collect();
     // a vocalized word (it carries required marks): typo variants only
-    let min_distance = usize::from(word.chars().any(crate::text_hebrew_chars::is_term_mark));
+    let min_distance = usize::from(word.chars().any(crate::tokenizer::character_classifier::is_term_mark));
     let mut buf = Vec::new();
     let mut kept = Vec::new();
     for &(fm, inverted) in parts {
@@ -369,7 +369,7 @@ pub fn expand_fuzzy_quote_free(
             }
         }
     }
-    let pinned = crate::search_ignore_nikud::exact_forms(&strip_term_marks(word));
+    let pinned = crate::search::word_matching::ignore_nikud::exact_forms(&strip_term_marks(word));
     cap_like_the_walk(parts, kept, cap, marked_terms, &pinned)
 }
 

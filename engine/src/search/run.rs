@@ -17,13 +17,13 @@ use tantivy::query::{
 };
 use tantivy::{DocId, Score, SegmentOrdinal, SegmentReader};
 
-use crate::search_cross_line::{self, CrossInput, CrossMatcher, CrossRule};
-use crate::search_term_substring_expansion;
-use crate::search_same_section::{self, DocSetQuery, SectionColumns, SectionKey};
-use crate::index_term_substring::FmIndex;
-use crate::index_lines::LineIndex;
-use crate::search_options::SearchOptions;
-use crate::results_order::{self, ResultsOrder};
+use crate::search::cross_line::{self, CrossInput, CrossMatcher, CrossRule};
+use crate::search::term_substring_expansion;
+use crate::search::same_section::{self, DocSetQuery, SectionColumns, SectionKey};
+use crate::index::fm_index::FmIndex;
+use crate::index::lines::LineIndex;
+use crate::search::options::SearchOptions;
+use crate::results::order::{self, ResultsOrder};
 use crate::{Error, Result};
 
 /// Cancels a running search from another thread (Otzaria's
@@ -464,7 +464,7 @@ pub struct SearchRequest {
     pub base_books: Vec<u64>,
     /// For the relevance order: the host's scoring parameters (tier boosts,
     /// fuzzy floors); unset fields keep Otzaria's values.
-    pub relevance_params: crate::results_order::RelevanceParams,
+    pub relevance_params: crate::results::order::RelevanceParams,
     /// Otzaria's vocalized mode (`match_nikud` / `match_taamim` on, for the
     /// query or for any of its words): only lines that carry an attached
     /// mark can match, as Otzaria then searches its vocalized field
@@ -526,7 +526,7 @@ pub struct SearchRequest {
     pub max_expanded_terms: usize,
     /// Otzaria's fuzzy mode with its magic dictionary loaded
     /// (`build_lexical_fuzzy_query`): relevance scores the fuzzy slots as
-    /// its lexical query does (see `crate::results_order`). Recall is the
+    /// its lexical query does (see `crate::results::order`). Recall is the
     /// slots' own. Off: its plain fuzzy builder's score.
     #[serde(default)]
     pub lexical_fuzzy: bool,
@@ -540,13 +540,13 @@ pub struct SearchRequest {
     pub fuzzy_phrase_from_texts: bool,
     /// Which indexes of the set the search reads (issue #44, see
     /// [`LineIndex::attach_peers`]).
-    pub sources: crate::index_lines::Sources,
+    pub sources: crate::index::lines::Sources,
     /// Opt-in per-hit score (default off, free when off): every hit carries
     /// its BM25 score (`SearchResult::scores`), computed over the statistics
     /// of the whole union searched (the library and every attached user
     /// index: identical to one combined index), the order staying the
     /// requested one (the hits are all collected first, so the first hit
-    /// arrives after the collection). See `results_order::bm25_scores`.
+    /// arrives after the collection). See `order::bm25_scores`.
     /// Not combined with `order: Relevance` (whose scores are Otzaria's).
     pub with_scores: bool,
 }
@@ -747,7 +747,7 @@ pub struct SnippetSession {
     cross_line: bool,
     /// An index with positions: the matched terms' postings, for
     /// [`try_locate_lines`](Self::try_locate_lines). None: text path only.
-    positions: Option<crate::results_snippets_from_positions::PositionSource>,
+    positions: Option<crate::results::snippets::from_positions::PositionSource>,
     /// See [`force_positions`](Self::force_positions).
     force_positions: bool,
     /// Terms matched only by [`GroupSpec::Unmarked`] members: their marks
@@ -765,7 +765,7 @@ pub struct SnippetSession {
     word_windows: bool,
 }
 
-/// Term id -> ordinal maps of a positioned locate (see `crate::results_snippets_from_positions`):
+/// Term id -> ordinal maps of a positioned locate (see `crate::results::snippets::from_positions`):
 /// one per matcher and per negative filter. Empty: the text path.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct TermMaps<'a> {
@@ -858,7 +858,7 @@ fn locate_tokenized_with(
     (text, next): HitText<'_>,
     maps: TermMaps<'_>,
 ) -> Option<(usize, Snippet)> {
-    if negated(negative, locator, || crate::text_hebrew_chars::contains_attached_marks(text), maps) {
+    if negated(negative, locator, || crate::tokenizer::character_classifier::contains_attached_marks(text), maps) {
         return None;
     }
     if let Some(found) =
@@ -897,7 +897,7 @@ fn negated(
 
 /// [`locate_tokenized_with`]'s decision for a line loaded from its index
 /// positions ([`SnippetWindowLocator::tokenize_occurrences`]): the same
-/// negatives and matchers, in-line only (issue #21, `crate::search_streamed_hits`).
+/// negatives and matchers, in-line only (issue #21, `crate::search::streamed_hits`).
 /// Whether a hit passes, decided on the tokens the locator holds (from the
 /// index positions), with its word-level descriptor: the first matcher that
 /// passes and its best window's word positions.
@@ -1101,7 +1101,7 @@ impl SnippetSession {
     /// as [`try_locate_many`](Self::try_locate_many) on the joined texts.
     ///
     /// On an index with positions the matched words come from the postings
-    /// (see `crate::results_snippets_from_positions`): no word of the text is hashed and the scan
+    /// (see `crate::results::snippets::from_positions`): no word of the text is hashed and the scan
     /// stops after the last word a window can use. A line the index does not
     /// hold, or a text that disagrees with its positions, is located from
     /// the text. Cross-line pairs go through
@@ -1399,10 +1399,10 @@ impl SnippetSession {
         let matchers = &self.matchers;
         let negative = self.negative.as_slice();
         let total: usize = texts.iter().map(&size).sum();
-        let threads = crate::search_worker_pools::search_pool().current_num_threads().min(texts.len().max(1));
+        let threads = crate::worker_pools::search_pool().current_num_threads().min(texts.len().max(1));
         let mut located: Vec<T> = Vec::with_capacity(texts.len());
-        // a small batch runs on the caller's thread (search_worker_pools::PARALLEL_MIN_BYTES)
-        if threads <= 1 || !crate::search_worker_pools::parallel(total, crate::search_worker_pools::PARALLEL_MIN_BYTES) {
+        // a small batch runs on the caller's thread (worker_pools::PARALLEL_MIN_BYTES)
+        if threads <= 1 || !crate::worker_pools::parallel(total, crate::worker_pools::PARALLEL_MIN_BYTES) {
             for t in texts {
                 located.push(f(matchers, negative, &mut self.locator, t));
             }
@@ -1446,7 +1446,7 @@ impl SnippetSession {
             let f = &f;
             // the persistent search pool: one task per locator, chunks taken
             // from the shared counter
-            crate::search_worker_pools::search_pool().scope(|scope| {
+            crate::worker_pools::search_pool().scope(|scope| {
                 let (bounds, next) = (&bounds, &next);
                 for (locator, done) in self.pool[..threads].iter_mut().zip(done.iter_mut()) {
                     scope.spawn(move |_| loop {
@@ -1547,9 +1547,9 @@ pub struct SearchResult {
     /// See [`SearchInfo::order_stamp`].
     order_stamp: String,
     /// The hits still being decided from the index positions (issue #21,
-    /// `crate::search_streamed_hits`): `hits` holds the ones decided so far, every one
+    /// `crate::search::streamed_hits`): `hits` holds the ones decided so far, every one
     /// passing. None: `hits` is complete.
-    stream: Option<crate::search_streamed_hits::HitStream>,
+    stream: Option<crate::search::streamed_hits::HitStream>,
     /// See `SearchRequest::word_windows`: aligned with `hits`. None: not asked.
     windows: Option<Vec<WordWindow>>,
 }
@@ -1611,11 +1611,11 @@ impl SearchResult {
         }
     }
 
-    /// A result whose hits a producer thread streams (see `crate::search_streamed_hits`).
+    /// A result whose hits a producer thread streams (see `crate::search::streamed_hits`).
     fn streamed(
         mut session: SnippetSession,
-        source: crate::search_streamed_hits::Source,
-        filter: Option<crate::search_streamed_hits::HitFilter>,
+        source: crate::search::streamed_hits::Source,
+        filter: Option<crate::search::streamed_hits::HitFilter>,
         relevance: bool,
     ) -> Result<SearchResult> {
         // decided from positions, the hits are exact as they arrive: no text decides
@@ -1632,7 +1632,7 @@ impl SearchResult {
                 // a panic must not read as a complete stream (the sender
                 // dropped): it ends the stream with an error
                 let fail = tx.clone();
-                let run = std::panic::AssertUnwindSafe(|| crate::search_streamed_hits::produce(source, filter, cancel, tx));
+                let run = std::panic::AssertUnwindSafe(|| crate::search::streamed_hits::produce(source, filter, cancel, tx));
                 if std::panic::catch_unwind(run).is_err() {
                     let _ = fail.send(Err(Error::Unsupported("internal panic in the search stream".into())));
                 }
@@ -1640,7 +1640,7 @@ impl SearchResult {
             .map_err(Error::Io)?;
         let windows = session.word_windows;
         let mut r = SearchResult::new(Vec::new(), session);
-        r.stream = Some(crate::search_streamed_hits::HitStream { rx });
+        r.stream = Some(crate::search::streamed_hits::HitStream { rx });
         if windows {
             r.windows = Some(Vec::new());
         }
@@ -1692,7 +1692,7 @@ impl SearchResult {
         self.stream.is_none()
     }
 
-    fn append(&mut self, batch: crate::search_streamed_hits::Batch) {
+    fn append(&mut self, batch: crate::search::streamed_hits::Batch) {
         if let Some(all) = self.windows.as_mut() {
             match &batch.windows {
                 Some(w) => all.extend_from_slice(w),
@@ -1744,10 +1744,10 @@ impl SearchResult {
     }
 
     /// Notices about how the search was served, not errors:
-    /// [`NOTICE_RELEVANCE_NEEDS_POSITIONS`](crate::results_order::NOTICE_RELEVANCE_NEEDS_POSITIONS)
+    /// [`NOTICE_RELEVANCE_NEEDS_POSITIONS`](crate::results::order::NOTICE_RELEVANCE_NEEDS_POSITIONS)
     /// (relevance order asked for a phrase / proximity / multi-word fuzzy
     /// query on an index without positions: the hits are in catalog order),
-    /// [`NOTICE_FM_SIDECAR_UNUSABLE`](crate::index_term_substring_file::NOTICE_FM_SIDECAR_UNUSABLE)
+    /// [`NOTICE_FM_SIDECAR_UNUSABLE`](crate::index::fm_index::file::NOTICE_FM_SIDECAR_UNUSABLE)
     /// (the FM sidecar file is corrupt or stale: walks served, same hits).
     pub fn notices(&self) -> &[String] {
         &self.notices
@@ -1782,7 +1782,7 @@ impl SearchResult {
     /// With [`SearchRequest::fuzzy_phrase_from_texts`] on an index without
     /// positions: the adjacency boost the scores leave out, as each typed
     /// word's spelling terms (in order; within one word of each other, worth
-    /// [`crate::results_order::FUZZY_BOOST_PHRASE`] when the line holds them).
+    /// [`crate::results::order::FUZZY_BOOST_PHRASE`] when the line holds them).
     pub fn text_phrase(&self) -> Option<&[Vec<String>]> {
         self.text_phrase.as_deref()
     }
@@ -1890,14 +1890,14 @@ impl PositionSet {
 
 impl Serialize for PositionSet {
     fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
-        s.serialize_str(&crate::util_base64::encode(&self.0))
+        s.serialize_str(&crate::base64::encode(&self.0))
     }
 }
 
 impl<'de> Deserialize<'de> for PositionSet {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         let text = String::deserialize(d)?;
-        crate::util_base64::decode(&text).map(|b| PositionSet(Arc::new(b))).map_err(serde::de::Error::custom)
+        crate::base64::decode(&text).map(|b| PositionSet(Arc::new(b))).map_err(serde::de::Error::custom)
     }
 }
 
@@ -2032,7 +2032,7 @@ impl Default for SearchPaths {
 
 pub(crate) struct PlacedCollector {
     /// The index's field handles (placement and scope columns).
-    pub(crate) fields: crate::index_lines::LineFields,
+    pub(crate) fields: crate::index::lines::LineFields,
     /// Book filter and position ranges (see [`HitScope`]).
     pub(crate) scope: Option<Arc<HitScope>>,
     /// Sections the negative query's section scope dropped.
@@ -2066,9 +2066,9 @@ impl Collector for PlacedCollector {
     ) -> tantivy::Result<PlacedSegmentCollector> {
         Ok(PlacedSegmentCollector {
             columns: [
-                crate::index_lines::fast_u64(segment, self.fields.position)?,
-                crate::index_lines::fast_u64(segment, self.fields.line_id)?,
-                crate::index_lines::fast_u64(segment, self.fields.book_id)?,
+                crate::index::lines::fast_u64(segment, self.fields.position)?,
+                crate::index::lines::fast_u64(segment, self.fields.line_id)?,
+                crate::index::lines::fast_u64(segment, self.fields.book_id)?,
             ],
             scope: self.scope.clone(),
             drop_sections: match &self.drop_sections {
@@ -2161,7 +2161,7 @@ impl PlacedSegmentCollector {
     }
 
     /// The hits collected so far and their doc ids (aligned), leaving the
-    /// collector empty for the next chunk (`crate::search_streamed_hits`).
+    /// collector empty for the next chunk (`crate::search::streamed_hits`).
     pub(crate) fn drain(&mut self) -> (Vec<PlacedHit>, Vec<DocId>) {
         self.take()
     }
@@ -2307,7 +2307,7 @@ impl LineIndex {
                 return Ok(map.clone());
             }
         }
-        let column = crate::index_lines::fast_u64(segment, self.fields.book_id)?;
+        let column = crate::index::lines::fast_u64(segment, self.fields.book_id)?;
         let mut map: std::collections::HashMap<u64, (DocId, DocId)> = std::collections::HashMap::new();
         // a book's docs are one run in catalog order: the map is touched
         // once per run, and a full column is read in blocks (one doc = one row)
@@ -2635,7 +2635,7 @@ impl LineIndex {
     fn marked_lines_only(&self, query: Box<dyn Query>) -> Result<Box<dyn Query>> {
         let field = self.marked_field()?;
         let marked = tantivy::query::TermQuery::new(
-            tantivy::Term::from_field_u64(field, crate::index_lines::MARKED_LINE),
+            tantivy::Term::from_field_u64(field, crate::index::lines::MARKED_LINE),
             tantivy::schema::IndexRecordOption::Basic,
         );
         Ok(Box::new(BooleanQuery::new(vec![(Occur::Must, query), (Occur::Must, Box::new(marked))])))
@@ -2661,7 +2661,7 @@ impl LineIndex {
                 GroupSpec::Word { options, .. } => options.match_nikud || options.match_teamim,
                 // a wildcard / fuzzy word with typed marks left is vocalized
                 GroupSpec::Wildcard { pattern: w, .. } | GroupSpec::Fuzzy { word: w, .. } => {
-                    w.chars().any(crate::text_hebrew_chars::is_term_mark)
+                    w.chars().any(crate::tokenizer::character_classifier::is_term_mark)
                 }
                 GroupSpec::Any { alternatives } => alternatives.iter().any(wants),
                 GroupSpec::Unmarked { group } | GroupSpec::Lexical { group } | GroupSpec::Capped { group, .. } => {
@@ -2689,7 +2689,7 @@ impl LineIndex {
     /// The FM-index sidecar to expand with, if the index has one for its
     /// current single segment, and whether a sidecar file exists but is
     /// unusable (the search then runs walks and carries
-    /// [`NOTICE_FM_SIDECAR_UNUSABLE`](crate::index_term_substring_file::NOTICE_FM_SIDECAR_UNUSABLE)).
+    /// [`NOTICE_FM_SIDECAR_UNUSABLE`](crate::index::fm_index::file::NOTICE_FM_SIDECAR_UNUSABLE)).
     fn fm_sidecar_for(&self, searcher: &tantivy::Searcher, cancel: Option<&CancelToken>) -> (Option<Arc<FmIndex>>, bool) {
         if !self.search_paths().fm_sidecar {
             return (None, false);
@@ -2697,9 +2697,9 @@ impl LineIndex {
         let found = match self.fm.lookup_cancellable(&self.dir, searcher, self.fields.text, cancel) {
             // a cancelled wait for another open says nothing about the file
             _ if cancel.is_some_and(|t| t.is_cancelled()) => return (None, false),
-            crate::index_term_substring_file::FmLookup::Ready(fm) => return (Some(fm), false),
-            crate::index_term_substring_file::FmLookup::Missing => (None, false),
-            crate::index_term_substring_file::FmLookup::Unusable(_) => (None, true),
+            crate::index::fm_index::file::FmLookup::Ready(fm) => return (Some(fm), false),
+            crate::index::fm_index::file::FmLookup::Missing => (None, false),
+            crate::index::fm_index::file::FmLookup::Unusable(_) => (None, true),
         };
         // no usable sidecar: the engine mends it in the background (once per
         // problem, never while a writer is open); this search walks
@@ -2736,7 +2736,7 @@ impl LineIndex {
         };
         match group {
             GroupSpec::Wildcard { pattern, ignore_quotes } => {
-                let Some((core, suffix_only)) = search_term_substring_expansion::fm_wildcard_shape(pattern, *ignore_quotes) else {
+                let Some((core, suffix_only)) = term_substring_expansion::fm_wildcard_shape(pattern, *ignore_quotes) else {
                     return Ok(None);
                 };
                 let parsed = if *ignore_quotes {
@@ -2748,7 +2748,7 @@ impl LineIndex {
                 let Ok(q) = parsed else { return Ok(None) };
                 let Some(sidecars) = sidecars()? else { return Ok(None) };
                 let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, &**inv)).collect();
-                let terms = search_term_substring_expansion::expand_wildcard(
+                let terms = term_substring_expansion::expand_wildcard(
                     &parts,
                     &q.automaton(),
                     &core,
@@ -2770,7 +2770,7 @@ impl LineIndex {
                 let Some(sidecars) = sidecars()? else { return Ok(None) };
                 let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, &**inv)).collect();
                 let terms = if *ignore_quotes {
-                    search_term_substring_expansion::expand_fuzzy_quote_free(
+                    term_substring_expansion::expand_fuzzy_quote_free(
                         &parts,
                         q.word(),
                         q.distance_limit(),
@@ -2779,7 +2779,7 @@ impl LineIndex {
                         walk.cancel,
                     )?
                 } else {
-                    search_term_substring_expansion::expand_fuzzy(
+                    term_substring_expansion::expand_fuzzy(
                         &parts,
                         &q.automaton(),
                         q.word(),
@@ -2795,7 +2795,7 @@ impl LineIndex {
                 // checked by `substring_declined` before any slot is built
                 let Some(sidecars) = sidecars()? else { return Ok(Some((Vec::new(), true))) };
                 let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, &**inv)).collect();
-                Ok(Some(search_term_substring_expansion::expand_substring(
+                Ok(Some(term_substring_expansion::expand_substring(
                     &parts,
                     fragment,
                     cap,
@@ -2812,10 +2812,10 @@ impl LineIndex {
                 let Some(cores) = q.substring_cores() else { return Ok(None) };
                 let Some(sidecars) = sidecars()? else { return Ok(None) };
                 let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, &**inv)).collect();
-                let pinned = crate::search_ignore_nikud::exact_forms(word);
+                let pinned = crate::search::word_matching::ignore_nikud::exact_forms(word);
                 let accepts = q.acceptor();
                 let rank = q.expansion_rank();
-                search_term_substring_expansion::expand_cores(
+                term_substring_expansion::expand_cores(
                     &parts,
                     &*accepts,
                     &cores,
@@ -2849,7 +2849,7 @@ impl LineIndex {
         if fragments.is_empty() {
             return Ok(false);
         }
-        if fragments.iter().any(|f| crate::index_term_substring_file::text_form(f).is_empty()) {
+        if fragments.iter().any(|f| crate::index::fm_index::file::text_form(f).is_empty()) {
             return Ok(true);
         }
         Ok(!fm.all_ready()?)
@@ -2983,7 +2983,7 @@ impl LineIndex {
     /// its rules make it one): without that, the first peer leads and the
     /// rest are its peers.
     fn plan(&self, request: &SearchRequest) -> Result<Plan> {
-        use crate::index_lines::Sources;
+        use crate::index::lines::Sources;
         let attached = self.peers();
         let (lead, peers) = match request.sources {
             Sources::Own => (None, Vec::new()),
@@ -3110,7 +3110,7 @@ impl LineIndex {
         let walk = Walk { fm: &fm, cap: request.max_expanded_terms, cancel: cancel.as_ref(), decline: request.decline_over_cap };
         if self.substring_declined(request, &fm)? {
             let notices = if fm.unusable() {
-                vec![crate::index_term_substring_file::NOTICE_FM_SIDECAR_UNUSABLE.to_string()]
+                vec![crate::index::fm_index::file::NOTICE_FM_SIDECAR_UNUSABLE.to_string()]
             } else {
                 Vec::new()
             };
@@ -3130,7 +3130,7 @@ impl LineIndex {
             // Same-section scope: each word's walk gives its lines (and
             // fills its sink); sections holding all (or `min`) of the words
             // survive; the hits are their lines holding a word.
-            search_same_section::require(self)?;
+            same_section::require(self)?;
             let mut weights = Vec::new();
             let mut searched = Vec::new();
             for (gi, group) in request.groups.iter().enumerate() {
@@ -3148,15 +3148,15 @@ impl LineIndex {
                 None
             } else {
                 // pass 1: each word's lines and sections, (word, segment) in parallel
-                let per_word = search_same_section::collect(&weights, &searcher, self.fields.section_id, true, cancel.as_ref())?;
+                let per_word = same_section::collect(&weights, &searcher, self.fields.section_id, true, cancel.as_ref())?;
                 let n = per_word.len();
                 let min = partial_min.map_or(n, |m| m.min(n));
-                let union = search_same_section::union_docs(&per_word, searcher.segment_readers().len());
+                let union = same_section::union_docs(&per_word, searcher.segment_readers().len());
                 let union: Box<dyn Query> = Box::new(DocSetQuery::new(&searcher, union));
                 if min > 1 {
                     // pass 2: the words' lines, gated to the surviving sections
-                    let allowed = search_same_section::surviving(per_word.into_iter().map(|w| w.sections).collect(), min);
-                    Some(Box::new(search_same_section::SectionFilteredQuery::new(union, self.fields.section_id, Arc::new(allowed))) as Box<dyn Query>)
+                    let allowed = same_section::surviving(per_word.into_iter().map(|w| w.sections).collect(), min);
+                    Some(Box::new(same_section::SectionFilteredQuery::new(union, self.fields.section_id, Arc::new(allowed))) as Box<dyn Query>)
                 } else {
                     Some(union)
                 }
@@ -3271,7 +3271,7 @@ impl LineIndex {
             Some(ids) => ids.iter().map(|&i| &request.groups[i]).collect(),
             None => request.groups.iter().collect(),
         };
-        let shape = results_order::Shape::of(
+        let shape = order::Shape::of(
             main_slots.len(),
             partial || section,
             proximity.as_ref(),
@@ -3285,12 +3285,12 @@ impl LineIndex {
         // cross-line query built further down: its notice is added on return.
         let with_fm_notice = |mut notices: Vec<String>| {
             if fm.unusable() {
-                notices.insert(0, crate::index_term_substring_file::NOTICE_FM_SIDECAR_UNUSABLE.to_string());
+                notices.insert(0, crate::index::fm_index::file::NOTICE_FM_SIDECAR_UNUSABLE.to_string());
             }
             notices
         };
         if relevance
-            && results_order::lacks_positions(
+            && order::lacks_positions(
                 self.options.positions,
                 !request.vocalized,
                 main_query.is_some().then_some((shape, main_slots.as_slice())),
@@ -3299,7 +3299,7 @@ impl LineIndex {
             )
         {
             relevance = false;
-            notices.push(results_order::NOTICE_RELEVANCE_NEEDS_POSITIONS.to_string());
+            notices.push(order::NOTICE_RELEVANCE_NEEDS_POSITIONS.to_string());
         }
         let main_membership: Option<Box<dyn Query>> = if relevance && !alternatives.is_empty() {
             main_query.as_ref().map(|q| q.box_clone())
@@ -3345,7 +3345,7 @@ impl LineIndex {
             // Otzaria's SameSection negative scope: every line of a section
             // holding every negative word (or a phrase alternative's words)
             // is dropped.
-            search_same_section::require(self)?;
+            same_section::require(self)?;
             let section_sinks = std::cell::RefCell::new(Vec::new());
             let sections_all = |groups: &[GroupSpec]| -> Result<std::collections::HashSet<SectionKey>> {
                 let mut weights = Vec::new();
@@ -3358,9 +3358,9 @@ impl LineIndex {
                     }
                 }
                 // Otzaria's SectionIdsCollector per word, (word, segment) in parallel
-                let per_word = search_same_section::collect(&weights, &searcher, self.fields.section_id, false, cancel.as_ref())?;
+                let per_word = same_section::collect(&weights, &searcher, self.fields.section_id, false, cancel.as_ref())?;
                 let n = per_word.len();
-                Ok(search_same_section::surviving(per_word.into_iter().map(|w| w.sections).collect(), n))
+                Ok(same_section::surviving(per_word.into_iter().map(|w| w.sections).collect(), n))
             };
             let mut blocked = sections_all(&ex.groups)?;
             for phrase in &ex.phrase_alternatives {
@@ -3576,12 +3576,12 @@ impl LineIndex {
             after: request.after_position,
         };
         // An index with positions decides every hit from its positions and
-        // streams them (issue #21, `crate::search_streamed_hits`); a catalog-order search
+        // streams them (issue #21, `crate::search::streamed_hits`); a catalog-order search
         // of the position-sorted index streams straight from the scorer.
         // Cross-line matching keeps the text path (its pairs need texts).
         let paths = self.search_paths();
         let stream = self.options.positions && paths.decide_by_positions;
-        let mut scan: Option<crate::search_streamed_hits::Source> = None;
+        let mut scan: Option<crate::search::streamed_hits::Source> = None;
         // (a cross-line search decides its pairs chunk by chunk, see below)
         // An index without positions streams the same way (FtsLib's FTS5 stream): the
         // scan hands out the candidates in catalog order as they are read, with no
@@ -3608,7 +3608,7 @@ impl LineIndex {
                 Some(scope) => Some(self.scope_doc_ranges(segment, scope)?),
                 None => None,
             };
-            scan = Some(crate::search_streamed_hits::Source::scan(child, scorer, segment, start, ranges));
+            scan = Some(crate::search::streamed_hits::Source::scan(child, scorer, segment, start, ranges));
         }
         for (ord, segment) in searcher.segment_readers().iter().enumerate().filter(|_| scan.is_none()) {
             CancelToken::check(cancel.as_ref())?;
@@ -3813,7 +3813,7 @@ impl LineIndex {
             !self.options.positions && request.phrase_alternatives.iter().any(|p| p.len() > 1);
         session.count_needs_text = main_needs_text || phrase_needs_text || !session.negative.is_empty();
         if self.options.positions && !session.matchers.is_empty() {
-            session.positions = Some(crate::results_snippets_from_positions::PositionSource::new(
+            session.positions = Some(crate::results::snippets::from_positions::PositionSource::new(
                 searcher.clone(),
                 self.fields.text,
                 self.fields.line_id,
@@ -3827,7 +3827,7 @@ impl LineIndex {
 
         // Cross-line matching (see `cross_line`): after the in-line hits.
         let mut cross_keys: Vec<(u32, DocId)> = Vec::new();
-        if let (true, Some(crate::search_streamed_hits::Source::Scorer { cross: slot, .. })) = (cross, scan.as_mut()) {
+        if let (true, Some(crate::search::streamed_hits::Source::Scorer { cross: slot, .. })) = (cross, scan.as_mut()) {
             // streamed: the cross-line pass runs per chunk of the scan, on
             // the chunk's lines (issue #21)
             let main_rule = if let Some(p) = &proximity {
@@ -3854,10 +3854,10 @@ impl LineIndex {
                     CrossRule::Proximity(Proximity::Ordered { gaps: vec![0; terms.len().saturating_sub(1)] }),
                 ));
             }
-            let ix = search_cross_line::CrossIndex::of(self)?;
-            *slot = Some(crate::search_streamed_hits::CrossRun {
+            let ix = cross_line::CrossIndex::of(self)?;
+            *slot = Some(crate::search::streamed_hits::CrossRun {
                 ix,
-                columns: search_cross_line::CrossColumns::open(&ix, &searcher, drop_sections.is_some())?,
+                columns: cross_line::CrossColumns::open(&ix, &searcher, drop_sections.is_some())?,
                 searcher: searcher.clone(),
                 ways,
                 books: books.clone(),
@@ -3906,8 +3906,8 @@ impl LineIndex {
                 Some(q) => Some(q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?),
                 None => None,
             };
-            let out = search_cross_line::find(
-                &search_cross_line::CrossIndex::of(self)?,
+            let out = cross_line::find(
+                &cross_line::CrossIndex::of(self)?,
                 &searcher,
                 &CrossInput {
                     matchers,
@@ -3954,7 +3954,7 @@ impl LineIndex {
             let mut by_key: Vec<usize> = (0..all_keys.len()).collect();
             by_key.sort_unstable_by_key(|&i| all_keys[i]);
             let sorted: Vec<(u32, DocId)> = by_key.iter().map(|&i| all_keys[i]).collect();
-            let got = results_order::bm25_scores(&searcher, self.fields.text, terms, &sorted, cancel.as_ref())?;
+            let got = order::bm25_scores(&searcher, self.fields.text, terms, &sorted, cancel.as_ref())?;
             let aligned = all_keys.len() == hits.len();
             debug_assert!(aligned, "every collected hit keeps its doc");
             let mut scores = vec![0.0; hits.len()];
@@ -3968,7 +3968,7 @@ impl LineIndex {
                 .enumerate()
                 .map(|(i, h)| (h, aligned.then(|| all_keys[i]), scores[i]))
                 .collect();
-            results_order::sort_hits(&mut scored, |t| &t.0, request.order, &request.book_generations);
+            order::sort_hits(&mut scored, |t| &t.0, request.order, &request.book_generations);
             let mut hits = Vec::with_capacity(scored.len());
             let mut docs = Vec::new();
             let mut scores = Vec::with_capacity(scored.len());
@@ -4007,25 +4007,25 @@ impl LineIndex {
                 // the hits' docs follow them (positioned snippet location)
                 let mut pairs: Vec<(PlacedHit, (u32, DocId))> =
                     hits.into_iter().zip(keys.iter().chain(&cross_keys).copied()).collect();
-                results_order::sort_hits(&mut pairs, |p| &p.0, order, &request.book_generations);
+                order::sort_hits(&mut pairs, |p| &p.0, order, &request.book_generations);
                 let docs;
                 (hits, docs) = pairs.into_iter().unzip();
                 session.set_hit_docs(&hits, docs);
             } else {
-                results_order::sort_hits(&mut hits, |h| h, order, &request.book_generations);
+                order::sort_hits(&mut hits, |h| h, order, &request.book_generations);
             }
         }
         if let Some(main_terms) = main_terms {
             CancelToken::check(cancel.as_ref())?;
             let t = std::time::Instant::now();
             let main_slots_len = main_slots.len();
-            let plan = results_order::ScorePlan {
+            let plan = order::ScorePlan {
                 field: self.fields.text,
                 vocalized: request.vocalized,
                 marked_terms: keep_marks,
                 lexical_fuzzy: request.lexical_fuzzy,
                 phrase_from_texts: request.fuzzy_phrase_from_texts && !self.options.positions,
-                main: (main_ok && main_terms.len() == main_slots.len()).then(|| results_order::MainPlan {
+                main: (main_ok && main_terms.len() == main_slots.len()).then(|| order::MainPlan {
                     shape,
                     slots: main_slots,
                     terms: main_terms,
@@ -4034,7 +4034,7 @@ impl LineIndex {
                     Some(q) => Some(q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?),
                     None => None,
                 },
-                phrases_as_count: results_order::phrases_as_count(shape, main_slots_len),
+                phrases_as_count: order::phrases_as_count(shape, main_slots_len),
                 phrases: phrase_plans,
                 required: required_scored
                     .iter()
@@ -4042,18 +4042,18 @@ impl LineIndex {
                     .collect(),
                 boosts: request.relevance_params.resolve(),
             };
-            let (mut scores, text_phrase) = results_order::scores(&searcher, &plan, &keys, cancel.as_ref())?;
+            let (mut scores, text_phrase) = order::scores(&searcher, &plan, &keys, cancel.as_ref())?;
             // cross-line hits rank after every in-line hit (score 0)
-            scores.extend(cross_keys.iter().map(|_| results_order::RankScore { cross_line: true, ..Default::default() }));
+            scores.extend(cross_keys.iter().map(|_| order::RankScore { cross_line: true, ..Default::default() }));
             let (hits, scores) = if self.options.positions && keys.len() + cross_keys.len() == hits.len() {
                 let pairs: Vec<(PlacedHit, (u32, DocId))> =
                     hits.into_iter().zip(keys.iter().chain(&cross_keys).copied()).collect();
-                let (pairs, scores) = results_order::sort_by_score(pairs, scores, |p| &p.0, &request.base_books);
+                let (pairs, scores) = order::sort_by_score(pairs, scores, |p| &p.0, &request.base_books);
                 let (hits, docs): (Vec<PlacedHit>, Vec<(u32, DocId)>) = pairs.into_iter().unzip();
                 session.set_hit_docs(&hits, docs);
                 (hits, scores)
             } else {
-                results_order::sort_by_score(hits, scores, |h| h, &request.base_books)
+                order::sort_by_score(hits, scores, |h| h, &request.base_books)
             };
             if timing {
                 eprintln!("  [timing] relevance {} hits: {:.1} ms", hits.len(), t.elapsed().as_secs_f64() * 1000.0);
@@ -4083,10 +4083,10 @@ impl LineIndex {
         session: &mut SnippetSession,
         hits: Vec<PlacedHit>,
         scores: Option<Vec<Score>>,
-    ) -> crate::search_streamed_hits::Source {
+    ) -> crate::search::streamed_hits::Source {
         let docs = session.positions.as_mut().map(|p| std::mem::take(&mut p.hit_docs)).unwrap_or_default();
         debug_assert_eq!(docs.len(), hits.len());
-        crate::search_streamed_hits::Source::Hits { hits, docs, scores, at: 0 }
+        crate::search::streamed_hits::Source::Hits { hits, docs, scores, at: 0 }
     }
 
     /// The streamed result (issue #21): the hits are decided from their
@@ -4095,14 +4095,14 @@ impl LineIndex {
     fn stream_result(
         &self,
         session: SnippetSession,
-        source: crate::search_streamed_hits::Source,
+        source: crate::search::streamed_hits::Source,
         relevance: bool,
     ) -> Result<SearchResult> {
         let filter = match (&session.positions, session.count_needs_text || session.word_windows) {
             (Some(positions), true) => {
                 let mut locator = SnippetWindowLocator::new(0);
                 locator.set_word_span(true);
-                Some(crate::search_streamed_hits::HitFilter {
+                Some(crate::search::streamed_hits::HitFilter {
                     matchers: session.matchers.clone(),
                     negative: session.negative.clone(),
                     source: positions.clone(),

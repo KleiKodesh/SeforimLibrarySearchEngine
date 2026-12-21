@@ -1,45 +1,53 @@
-//! The engine's tests over its public API: one file per engine module (units/<module>.rs), plus
-//! the search scenarios (search.rs) and the FM sidecar / cap / substring checks.
+//! The engine's tests over its public API: the folders and files mirror the engine's modules
+//! (units/search/regex.rs tests `search::regex`, units/search/regex/line.rs `search::regex::line`);
+//! a test that is no module's own sits under the module it checks (search/run.rs: the search
+//! scenarios; index/fm_index/equals_walk.rs: FM sidecar == walk; ...).
 
-mod inline_suggest;
-mod index_documents;
-mod index_lines;
-mod indexing_merge_after_update;
-mod indexing_reorder;
-mod index_schema;
-mod index_term_substring;
+mod base64;
 mod ffi;
-mod indexing_auto_resources;
-mod results_order;
-mod results_snippets;
-mod results_snippets_from_positions;
-mod search;
-mod search_options_automaton;
-mod search_cross_line_edges;
-mod search_divine_name_placeholders;
-mod search_expansion_cap;
-mod search_fuzzy;
-mod search_grammar;
-mod search_grammar_forms;
-mod search_ignore_nikud;
-mod search_ignore_quotes;
-mod search_options;
-mod search_query_groups;
-mod search_regex;
-mod search_regex_line;
-mod search_spelling_variants;
-mod search_substring_candidates;
-mod search_term_set_automaton;
-mod search_term_substring_equals_walk;
-mod search_wildcard;
-mod search_term_substring_expansion;
-mod search_word_terms;
-mod search_word_variants;
-mod search_worker_pools;
-mod text_hebrew_chars;
-mod text_html_block_tags;
-mod text_html_word_scanner;
-mod text_html_word_scanner_reference;
-mod text_tokenizer;
-mod text_word_rule;
-mod util_base64;
+mod index {
+    mod documents;
+    mod fm_index;
+    mod lines;
+    mod schema;
+}
+mod indexing {
+    mod auto_resources;
+    mod merge_after_update;
+    mod reorder;
+}
+mod inline_suggest;
+mod results {
+    mod order;
+    mod snippets;
+}
+mod search {
+    mod cross_line {
+        mod edges;
+    }
+    mod fuzzy;
+    mod grammar;
+    mod options;
+    mod options_automaton;
+    mod query_groups;
+    mod regex;
+    mod run;
+    mod term_set_automaton;
+    mod term_substring_expansion;
+    mod wildcard;
+    mod word_matching {
+        mod divine_name_placeholders;
+        mod ignore_nikud;
+        mod ignore_quotes;
+        pub(crate) mod spelling_variants;
+        mod word_terms;
+        mod word_variants;
+    }
+}
+mod tokenizer {
+    mod character_classifier;
+    mod html_tokenizer;
+    mod index_tokenizer;
+    mod plain_text_tokenizer;
+}
+mod worker_pools;

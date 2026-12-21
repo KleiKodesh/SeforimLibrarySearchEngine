@@ -31,10 +31,10 @@ use tantivy::{DocId, DocSet, Score, SegmentReader, TERMINATED};
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::search_cross_line::{CrossIndex, CrossInput, CrossMatcher, CrossRule};
-use crate::results_snippets_from_positions::{DocKey, PositionSource};
-use crate::search_same_section::SectionKey;
-use crate::search::{decide_tokenized, CancelToken, Matcher, NegativeFilter, PlacedHit, PlacedSegmentCollector, TermMaps, WordWindow};
+use crate::search::cross_line::{CrossIndex, CrossInput, CrossMatcher, CrossRule};
+use crate::results::snippets::from_positions::{DocKey, PositionSource};
+use crate::search::same_section::SectionKey;
+use crate::search::run::{decide_tokenized, CancelToken, Matcher, NegativeFilter, PlacedHit, PlacedSegmentCollector, TermMaps, WordWindow};
 use crate::{Error, Result};
 
 /// Candidate hits in the first chunk (a first page arrives fast), doubling
@@ -178,7 +178,7 @@ impl Source {
                 let doc = if *max_doc == 0 {
                     TERMINATED
                 } else {
-                    crate::search::drain_alive(scorer.as_mut(), alive.as_ref(), cancel, |doc, alive| {
+                    crate::search::run::drain_alive(scorer.as_mut(), alive.as_ref(), cancel, |doc, alive| {
                         if child.collected() >= chunk {
                             return std::ops::ControlFlow::Break(());
                         }
@@ -217,7 +217,7 @@ impl Source {
     }
 }
 
-/// A streamed cross-line search's pass (see `crate::search_cross_line`): the
+/// A streamed cross-line search's pass (see `crate::search::cross_line`): the
 /// lines `L` of each chunk, from the one before (`lo`) to the chunk's last
 /// in-line hit, are decided with the chunk; `L + 1` may be the next chunk's
 /// first line (read from the index, not from the chunk).
@@ -226,12 +226,12 @@ pub(crate) struct CrossRun {
     pub searcher: tantivy::Searcher,
     /// Each way of matching: its slots' terms, its matcher, its rule.
     pub ways: Vec<(Vec<Vec<String>>, Matcher, CrossRule)>,
-    pub books: Option<Arc<crate::search::HitScope>>,
+    pub books: Option<Arc<crate::search::run::HitScope>>,
     pub negative: Option<Box<dyn tantivy::query::Weight>>,
     pub drop_sections: Option<Arc<HashSet<SectionKey>>>,
     pub marked: Option<tantivy::schema::Field>,
     pub inline_exact: bool,
-    pub columns: crate::search_cross_line::CrossColumns,
+    pub columns: crate::search::cross_line::CrossColumns,
     /// The first line `L` not decided yet.
     pub lo: u64,
 }
@@ -254,7 +254,7 @@ impl CrossRun {
             .iter()
             .map(|(terms, m, rule)| CrossMatcher { terms, prepared: &m.prepared, rule: rule.clone(), matcher: m })
             .collect();
-        let out = crate::search_cross_line::find(
+        let out = crate::search::cross_line::find(
             &self.ix,
             &self.searcher,
             &CrossInput {

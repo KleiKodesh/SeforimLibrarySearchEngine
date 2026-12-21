@@ -31,7 +31,7 @@ use tantivy::schema::{
 };
 use tantivy::{doc, Index, IndexReader, IndexWriter, Order, ReloadPolicy, Searcher, Term};
 
-use crate::index_schema::{Role, SchemaSpec};
+use crate::index::schema::{Role, SchemaSpec};
 use crate::Result;
 
 /// How the index is built. Fixed at creation.
@@ -113,7 +113,7 @@ pub const MARKED_LINE: u64 = 1;
 /// capability on (marked: vocalized search; first / last word and flags:
 /// cross-line phrases; scope: same-section search).
 fn line_fields(spec: &SchemaSpec, schema: &Schema) -> Result<LineFields> {
-    let resolved = crate::index_schema::ResolvedSchema::new(spec.clone(), schema)?;
+    let resolved = crate::index::schema::ResolvedSchema::new(spec.clone(), schema)?;
     let need = |role: Role| {
         resolved
             .role(role)
@@ -145,7 +145,7 @@ fn options_of(spec: &SchemaSpec) -> Result<IndexOptions> {
     let bad = |m: &str| crate::Error::Unsupported(format!("line index schema: {m}"));
     let text = spec.role(Role::Text).and_then(|n| spec.field(n)).ok_or_else(|| bad("no field with the text role"))?;
     let keep_marks = match text.tokenizer.as_deref() {
-        Some(crate::text_tokenizer::HEBREW_MARKED_TOKENIZER_NAME) => true,
+        Some(crate::tokenizer::index_tokenizer::HEBREW_MARKED_TOKENIZER_NAME) => true,
         Some(crate::HEBREW_TOKENIZER_NAME) => false,
         _ => return Err(bad("the text field must use the engine's word tokenizer (plain or mark-keeping)")),
     };
@@ -334,14 +334,14 @@ pub struct LineIndex {
     /// call [`LineIndex::reload`] (or reopen).
     pub(crate) reader: SharedReader,
     /// The FM-index sidecar, opened on first use (see `fm_sidecar`).
-    pub(crate) fm: std::sync::Arc<crate::index_term_substring_file::FmCache>,
-    /// The sidecar's automatic background rebuild (see `index_term_substring_file::Repair`).
-    pub(crate) fm_repair: std::sync::Arc<crate::index_term_substring_file::Repair>,
+    pub(crate) fm: std::sync::Arc<crate::index::fm_index::file::FmCache>,
+    /// The sidecar's automatic background rebuild (see `file::Repair`).
+    pub(crate) fm_repair: std::sync::Arc<crate::index::fm_index::file::Repair>,
     /// The internal paths searches take ([`LineIndex::set_search_paths`]).
-    pub(crate) paths: std::sync::RwLock<crate::search::SearchPaths>,
+    pub(crate) paths: std::sync::RwLock<crate::search::run::SearchPaths>,
     /// The background full merge after an update (issue #29, see
-    /// [`crate::indexing_merge_after_update`]).
-    pub(crate) bg: std::sync::Arc<crate::indexing_merge_after_update::Scheduler>,
+    /// [`crate::indexing::merge_after_update`]).
+    pub(crate) bg: std::sync::Arc<crate::indexing::merge_after_update::Scheduler>,
     /// Host-side state attached to this index ([`LineIndex::extension`]),
     /// one per type, released by `release_memory`.
     pub(crate) extensions: std::sync::Mutex<Vec<std::sync::Arc<dyn IndexExtension>>>,
@@ -354,7 +354,7 @@ pub struct LineIndex {
     /// Each book's first and last doc in the catalog-ordered segment, built
     /// on the first book-filtered scan and kept for that segment (see
     /// `LineIndex::scope_doc_ranges`).
-    pub(crate) book_docs: std::sync::Mutex<Option<(tantivy::index::SegmentId, crate::search::BookDocs)>>,
+    pub(crate) book_docs: std::sync::Mutex<Option<(tantivy::index::SegmentId, crate::search::run::BookDocs)>>,
     /// The reader's page warmer (it holds only a weak reference): see [`page_warmer`].
     _page_warmer: Option<std::sync::Arc<dyn tantivy::Warmer>>,
 }
@@ -381,7 +381,7 @@ impl LineIndex {
     /// Tests, examples and benchmarks: an index on the engine's sample schema.
     #[doc(hidden)]
     pub fn create_sample(dir: &Path, options: IndexOptions) -> Result<LineIndex> {
-        Self::create(dir, &crate::index_schema::sample_line_spec(options.positions, options.keep_marks))
+        Self::create(dir, &crate::index::schema::sample_line_spec(options.positions, options.keep_marks))
     }
 
     fn create_with(dir: &Path, spec: &SchemaSpec) -> Result<LineIndex> {
@@ -405,7 +405,7 @@ impl LineIndex {
         // role's field when it is written and the merge keeps that order, so
         // the merged single segment needs no sort at search time (see
         // [`LineIndex::catalog_ordered`]). Recorded in meta.json's settings.
-        let index = Index::create(crate::indexing_ram_cleanup::open(dir)?, schema, settings)?;
+        let index = Index::create(crate::indexing::ram_cleanup::open(dir)?, schema, settings)?;
         crate::register_hebrew_tokenizer(index.tokenizers());
         spec.save(dir)?;
         Self::wrap(index, fields, options, dir, false)
@@ -415,7 +415,7 @@ impl LineIndex {
     /// page cache after every open and reload, on a background thread (see
     /// [`page_warmer`]); off for a new index being built.
     fn wrap(index: Index, fields: LineFields, options: IndexOptions, dir: &Path, warm: bool) -> Result<LineIndex> {
-        let fm: std::sync::Arc<crate::index_term_substring_file::FmCache> = Default::default();
+        let fm: std::sync::Arc<crate::index::fm_index::file::FmCache> = Default::default();
         let page_warmer = warm.then(|| page_warmer(fm.clone(), dir.to_path_buf(), fields.text));
         let warmers = page_warmer.iter().map(std::sync::Arc::downgrade).collect();
         let reader = SharedReader {
@@ -431,9 +431,9 @@ impl LineIndex {
             options,
             dir: dir.to_path_buf(),
             fm,
-            fm_repair: std::sync::Arc::new(crate::index_term_substring_file::Repair::new(true)),
+            fm_repair: std::sync::Arc::new(crate::index::fm_index::file::Repair::new(true)),
             paths: Default::default(),
-            bg: crate::indexing_merge_after_update::scheduler_for(dir),
+            bg: crate::indexing::merge_after_update::scheduler_for(dir),
             extensions: Default::default(),
             peers: Default::default(),
             rules: Default::default(),
@@ -452,9 +452,9 @@ impl LineIndex {
             crate::Error::Unsupported("the index has no schema spec (built by an older engine): rebuild it".into())
         })?;
         let options = options_of(&spec)?;
-        let index = Index::open(crate::indexing_ram_cleanup::open(dir)?)?;
+        let index = Index::open(crate::indexing::ram_cleanup::open(dir)?)?;
         // a sidecar build stopped mid-way (the process ended) left its temp file
-        crate::index_term_substring_file::remove_leftover_temps(dir);
+        crate::index::fm_index::file::remove_leftover_temps(dir);
         crate::register_hebrew_tokenizer(index.tokenizers());
         let schema = index.schema();
         let fields = line_fields(&spec, &schema)?;
@@ -558,9 +558,9 @@ impl LineIndex {
         let _build = self.fm_repair.build_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.fm.clear();
         // the build's merge buffers are freed: hand them back to the OS before
-        // the sidecar's own peak (crate::indexing_ram_cleanup)
-        crate::indexing_ram_cleanup::release_heap();
-        let built = crate::index_term_substring_file::build(&self.reader.searcher(), self.fields.text, &self.dir);
+        // the sidecar's own peak (crate::indexing::ram_cleanup)
+        crate::indexing::ram_cleanup::release_heap();
+        let built = crate::index::fm_index::file::build(&self.reader.searcher(), self.fields.text, &self.dir);
         // a search during the build may have cached the file being replaced
         self.fm.clear();
         // an explicit build is a new chance for the automatic one too
@@ -575,16 +575,16 @@ impl LineIndex {
 
     /// The FM-index sidecar of the index's current single segment, when it
     /// has a usable one (opened once and cached), for a host that expands
-    /// words itself ([`crate::search_term_substring_expansion`]).
+    /// words itself ([`crate::search::term_substring_expansion`]).
     pub fn fm_sidecar(&self) -> Option<std::sync::Arc<crate::FmIndex>> {
         self.fm.get(&self.dir, &self.reader.searcher(), self.fields.text)
     }
 
     /// What the FM sidecar did since this index was opened (opens, background
     /// rebuilds started).
-    pub fn fm_sidecar_stats(&self) -> crate::index_term_substring_file::FmSidecarStats {
+    pub fn fm_sidecar_stats(&self) -> crate::index::fm_index::file::FmSidecarStats {
         use std::sync::atomic::Ordering::Relaxed;
-        crate::index_term_substring_file::FmSidecarStats {
+        crate::index::fm_index::file::FmSidecarStats {
             opens: self.fm.opens.load(Relaxed),
             rebuilds_started: self.fm_repair.starts.load(Relaxed),
         }
@@ -605,9 +605,9 @@ impl LineIndex {
     pub fn fm_sidecar_problem(&self) -> Option<String> {
         let searcher = self.reader.searcher();
         let file = match self.fm.lookup(&self.dir, &searcher, self.fields.text) {
-            crate::index_term_substring_file::FmLookup::Ready(_) => return None,
-            crate::index_term_substring_file::FmLookup::Unusable(reason) => Some(reason),
-            crate::index_term_substring_file::FmLookup::Missing => None,
+            crate::index::fm_index::file::FmLookup::Ready(_) => return None,
+            crate::index::fm_index::file::FmLookup::Unusable(reason) => Some(reason),
+            crate::index::fm_index::file::FmLookup::Missing => None,
         };
         if self.fm_repair.running() {
             return Some(format!("rebuilding: {}", file.as_deref().unwrap_or("no sidecar")));
@@ -748,13 +748,13 @@ impl LineIndex {
     /// Which of the engine's equivalent internal paths this index's searches
     /// take (see [`SearchPaths`](crate::SearchPaths)): the production choice
     /// unless [`Self::set_search_paths`] changed it.
-    pub fn search_paths(&self) -> crate::search::SearchPaths {
+    pub fn search_paths(&self) -> crate::search::run::SearchPaths {
         *self.paths.read().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Sets the internal paths later searches on this index take, for A/B
     /// speed runs and checks that two paths agree; the hits do not change.
-    pub fn set_search_paths(&self, paths: crate::search::SearchPaths) {
+    pub fn set_search_paths(&self, paths: crate::search::run::SearchPaths) {
         *self.paths.write().unwrap_or_else(|e| e.into_inner()) = paths;
     }
 
@@ -832,7 +832,7 @@ impl LineIndex {
         for extension in extensions {
             extension.release();
         }
-        crate::search_regex::clear_cache();
+        crate::search::regex::clear_cache();
         self.reader.reload()
     }
 
@@ -890,7 +890,7 @@ impl LineIndex {
         }
     }
 
-    /// Starts a writer in the auto mode (issue #19, see [`crate::indexing_auto_resources`]):
+    /// Starts a writer in the auto mode (issue #19, see [`crate::indexing::auto_resources`]):
     /// one thread per core in the OS background mode, and a memory budget
     /// that follows the machine (large while idle, the minimum under memory
     /// pressure or while the user is active; lowering it flushes the
@@ -908,8 +908,8 @@ pub(crate) struct WriterParts {
     index: Index,
     fields: LineFields,
     reader: SharedReader,
-    fm_repair: std::sync::Arc<crate::index_term_substring_file::Repair>,
-    fm: std::sync::Arc<crate::index_term_substring_file::FmCache>,
+    fm_repair: std::sync::Arc<crate::index::fm_index::file::Repair>,
+    fm: std::sync::Arc<crate::index::fm_index::file::FmCache>,
     dir: PathBuf,
     rules: IndexRules,
 }
@@ -929,7 +929,7 @@ impl WriterParts {
         self.reader.reload()?;
         let _build = self.fm_repair.build_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.fm.clear();
-        let built = crate::index_term_substring_file::build(&self.reader.searcher(), self.fields.text, &self.dir);
+        let built = crate::index::fm_index::file::build(&self.reader.searcher(), self.fields.text, &self.dir);
         self.fm.clear();
         self.fm_repair.reset();
         built
@@ -973,7 +973,7 @@ impl WriterParts {
 
     /// The full-build writer (see [`LineIndex::writer_auto`]).
     fn writer_auto(&self) -> Result<LineWriter> {
-        use crate::indexing_auto_resources;
+        use crate::indexing::auto_resources;
         // an index whose rules refuse the full build takes edits, not one
         // catalog-ordered feed: its auto writer keeps the earlier behaviour
         // (threads per core, background mode, tantivy's merge policy)
@@ -984,7 +984,7 @@ impl WriterParts {
         // interleave the positions over all their segments, and every merge
         // of those is a k-way doc-id remap (buildexp run 46266702608: 762
         // segments, 519 overlapping, an 8.58 min final merge on Windows).
-        let threads = if legacy { indexing_auto_resources::auto_threads() } else { 1 };
+        let threads = if legacy { auto_resources::auto_threads() } else { 1 };
         // Normal priority: the build is the work the user waits for. The OS
         // background mode starved tantivy's merges on Windows (buildprof run
         // 46244427221: a 9.75 min final merge at ~0.3 cores). Per-book
@@ -992,11 +992,11 @@ impl WriterParts {
         let low_priority = legacy;
         let options = IndexWriterOptions::builder()
             .num_worker_threads(threads)
-            .memory_budget_per_thread(indexing_auto_resources::idle_budget_per_thread(threads))
+            .memory_budget_per_thread(auto_resources::idle_budget_per_thread(threads))
             .low_priority_threads(low_priority)
             .build();
         let writer = self.index.writer_with_options(options)?;
-        let watcher = indexing_auto_resources::Watcher::start(writer.memory_budget(), threads);
+        let watcher = auto_resources::Watcher::start(writer.memory_budget(), threads);
         let timing = BuildTiming::from_env(threads, writer.memory_budget().per_thread(), low_priority);
         let mut writer = LineWriter {
             writer,
@@ -1021,7 +1021,7 @@ impl WriterParts {
             writer.full_build = Some(FullBuild {
                 merges: Vec::new(),
                 ranges: Default::default(),
-                _trim: crate::indexing_ram_cleanup::BuildTrim::start(),
+                _trim: crate::indexing::ram_cleanup::BuildTrim::start(),
             });
         }
         Ok(writer)
@@ -1034,14 +1034,14 @@ pub struct LineWriter {
     fields: LineFields,
     threads: usize,
     /// The auto mode's resource watcher (stops when the writer drops).
-    watcher: Option<crate::indexing_auto_resources::Watcher>,
+    watcher: Option<crate::indexing::auto_resources::Watcher>,
     /// The index's shared reader, reloaded after every commit, rollback
     /// and merge (issue #22).
     reader: SharedReader,
     /// Holds off the automatic FM sidecar rebuild while the writer is open.
-    _repair: crate::index_term_substring_file::WriterGuard,
+    _repair: crate::index::fm_index::file::WriterGuard,
     /// The index's sidecar cache and directory, for [`Self::collect_garbage`].
-    fm: std::sync::Arc<crate::index_term_substring_file::FmCache>,
+    fm: std::sync::Arc<crate::index::fm_index::file::FmCache>,
     dir: PathBuf,
     /// The states code built on the engine keeps with this writer
     /// ([`Self::state`]): they take part in the next commit or rollback.
@@ -1137,7 +1137,7 @@ struct FullBuild {
     /// Each committed segment's position range and docs, by segment id.
     ranges: std::collections::HashMap<tantivy::index::SegmentId, (u64, u64, u32)>,
     /// Keeps the mapping trimmer running while the build writer is open.
-    _trim: crate::indexing_ram_cleanup::BuildTrim,
+    _trim: crate::indexing::ram_cleanup::BuildTrim,
 }
 
 /// Each field's type as a host-valued column; the role fields take none.
@@ -1364,14 +1364,14 @@ impl LineWriter {
             f.text => line.text.as_str(),
         );
         if let Some(marked) = f.marked {
-            if crate::text_hebrew_chars::contains_attached_marks(&line.text) {
+            if crate::tokenizer::character_classifier::contains_attached_marks(&line.text) {
                 document.add_u64(marked, MARKED_LINE);
             }
         }
         if let (Some(first), Some(last), Some(flags)) = (f.line_first, f.line_last, f.line_flags) {
             // the content words a phrase may continue from / into (Otzaria's
             // content_range: line-edge enumerators skipped)
-            let edges = crate::search_cross_line_edges::line_edges(&line.text);
+            let edges = crate::search::cross_line::edges::line_edges(&line.text);
             document.add_u64(first, edges.first.map_or(0, |p| p as u64 + 1));
             document.add_u64(last, edges.last.map_or(0, |p| p as u64 + 1));
             let mut bits = if line.no_cross { LINE_FLAG_NO_CROSS } else { 0 };
@@ -1682,7 +1682,7 @@ impl LineWriter {
 
     /// Forces the auto mode's load (for tests and benchmarks; `None` returns
     /// to the OS signals). No effect on a fixed writer.
-    pub fn simulate_load(&self, load: Option<crate::indexing_auto_resources::Load>) {
+    pub fn simulate_load(&self, load: Option<crate::indexing::auto_resources::Load>) {
         if let Some(w) = &self.watcher {
             w.simulate(load);
         }
@@ -1725,9 +1725,9 @@ impl LineWriter {
         if let Ok(ids) = self.writer.index().searchable_segment_ids() {
             keep.extend(ids);
         }
-        crate::index_term_substring_file::remove_dead_sidecars(&self.dir, &keep);
+        crate::index::fm_index::file::remove_dead_sidecars(&self.dir, &keep);
         // temps of interrupted sidecar builds (same locked / young rule as open)
-        crate::index_term_substring_file::remove_leftover_temps(&self.dir);
+        crate::index::fm_index::file::remove_leftover_temps(&self.dir);
     }
 
     /// Re-sorts the index into a new catalog order and CLOSES the writer
@@ -1736,7 +1736,7 @@ impl LineWriter {
     /// books it does not list go last, in their old order; a book listed
     /// twice is an error).
     /// Each book keeps its lines in their old order and spacing; the books
-    /// are packed in the new order from position 0 (see [`crate::indexing_reorder`]).
+    /// are packed in the new order from position 0 (see [`crate::indexing::reorder`]).
     ///
     /// Pending adds and deletes are committed first (keeping the payload).
     /// Then ONE reordering merge writes every line in the new order into a
@@ -1759,19 +1759,19 @@ impl LineWriter {
         mut self,
         book_order: &[u64],
         cancel: Option<crate::CancelToken>,
-        progress: Option<crate::indexing_reorder::ResortProgressFn>,
+        progress: Option<crate::indexing::reorder::ResortProgressFn>,
     ) -> Result<u64> {
         if !self.rules.resort {
             // e.g. an index whose sort values ARE its keys (issue #44)
             return Err(crate::Error::Unsupported("this index keeps its document order (its rules): it is never re-sorted".into()));
         }
-        use crate::indexing_reorder::ResortStage;
+        use crate::indexing::reorder::ResortStage;
         let report = |stage: ResortStage, done: u64, total: u64| {
             if let Some(p) = &progress {
                 p(stage, done, total);
             }
         };
-        crate::search::CancelToken::check(cancel.as_ref())?;
+        crate::search::run::CancelToken::check(cancel.as_ref())?;
         let payload = split_payload(self.writer.index().load_metas()?.payload)?.host;
         self.commit(payload.as_deref())?;
         self.writer.set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
@@ -1788,7 +1788,7 @@ impl LineWriter {
             let (schema, fields) = (self.writer.index().schema(), self.fields);
             let failed = plan_error.clone();
             let plan: tantivy::indexer::ReorderPlanFn = Box::new(move |readers| {
-                crate::indexing_reorder::plan(readers, &schema, fields, &order).map_err(|e| {
+                crate::indexing::reorder::plan(readers, &schema, fields, &order).map_err(|e| {
                     *failed.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.to_string());
                     tantivy::TantivyError::InvalidArgument(e.to_string())
                 })
@@ -1840,7 +1840,7 @@ impl LineWriter {
             // the single-threaded tail: normal priority (as build_fm_sidecar)
             let _normal = tantivy::indexer::NormalPrioritySection::enter();
             fm.clear();
-            crate::index_term_substring_file::build(&reader.searcher(), text, &dir)?;
+            crate::index::fm_index::file::build(&reader.searcher(), text, &dir)?;
             fm.clear();
         }
         report(ResortStage::FmSidecar, 1, 1);
@@ -1888,7 +1888,7 @@ impl LineWriter {
         // a full build: the indexing arenas are freed by the commit; hand
         // that memory back to the OS before the final merge's own peak
         if self.full_build.is_some() {
-            crate::indexing_ram_cleanup::release_heap();
+            crate::indexing::ram_cleanup::release_heap();
             if self.timing.is_some() {
                 eprintln!("engine timing: heap released before the final merge");
             }
@@ -2097,7 +2097,7 @@ fn join_payload(host: Option<&str>, sections: &std::collections::BTreeMap<String
 /// replaces the file) and its pages read. So the first search after app start
 /// waits on no page fault. Postings and positions are left to the search (the
 /// whole index).
-fn page_warmer(fm: std::sync::Arc<crate::index_term_substring_file::FmCache>, dir: PathBuf, text: Field) -> std::sync::Arc<dyn tantivy::Warmer> {
+fn page_warmer(fm: std::sync::Arc<crate::index::fm_index::file::FmCache>, dir: PathBuf, text: Field) -> std::sync::Arc<dyn tantivy::Warmer> {
     std::sync::Arc::new(LineWarmer {
         pages: tantivy::PageWarmer::new(tantivy::PageWarmer::dictionary_components()),
         fm,
@@ -2109,7 +2109,7 @@ fn page_warmer(fm: std::sync::Arc<crate::index_term_substring_file::FmCache>, di
 
 struct LineWarmer {
     pages: tantivy::PageWarmer,
-    fm: std::sync::Arc<crate::index_term_substring_file::FmCache>,
+    fm: std::sync::Arc<crate::index::fm_index::file::FmCache>,
     dir: PathBuf,
     text: Field,
     /// The segment whose sidecar was warmed last (warmed once per segment).

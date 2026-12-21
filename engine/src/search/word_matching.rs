@@ -15,7 +15,7 @@ pub mod word_terms {
 //! Rules (Otzaria's word rule, FtsLib's scanner):
 //! - A word is cut into pieces at every char that is not a word char, a
 //!   quote, a transparent char or `?` / `%`; each piece is cut into
-//!   sub-words by the text's word rule ([`crate::text_word_rule`]; `*` and `?`
+//!   sub-words by the text's word rule ([`crate::tokenizer::plain_text_tokenizer`]; `*` and `?`
 //!   counting as word chars for a wildcard): other transparent chars
 //!   (`. [ ] ~ ^ $ \ +`, bidi controls) join and vanish, quotes are kept as
 //!   the index keeps them (`'`, `"`, a trailing geresh kept, a trailing
@@ -23,12 +23,12 @@ pub mod word_terms {
 //!   marks are stripped (kept with `keep_marks`), every script is lowercased
 //!   and none splits from another.
 //! - A literal of any length is a word, one letter or a digit run included.
-//!   One whose term has [`MAX_TERM_BYTES`](crate::text_hebrew_chars::MAX_TERM_BYTES)
+//!   One whose term has [`MAX_TERM_BYTES`](crate::tokenizer::character_classifier::MAX_TERM_BYTES)
 //!   bytes or more has no index term: it is [`QueryTerm::Unindexed`], a
 //!   word that keeps its one position.
 
-use crate::text_hebrew_chars::{is_indexable_len, is_quote, is_transparent, is_word_char};
-use crate::text_word_rule::{next_token_boundaries, Normalizer};
+use crate::tokenizer::character_classifier::{is_indexable_len, is_quote, is_transparent, is_word_char};
+use crate::tokenizer::plain_text_tokenizer::{next_token_boundaries, Normalizer};
 
 /// What one word searches.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,7 +125,7 @@ pub mod ignore_nikud {
 //! term automaton: the walks over an index that keeps marks.
 //!
 //! An index built with `keep_marks` stores every term with its marks, in
-//! canonical order ([`crate::text_hebrew_chars::push_mark_canonical`]). A search that
+//! canonical order ([`crate::tokenizer::character_classifier::push_mark_canonical`]). A search that
 //! does not match marks must return exactly what the mark-stripped index
 //! returns, so every walk reads the marks of a term as zero-width: it walks
 //! the term dictionary as if each term were its mark-free form. That is
@@ -139,12 +139,12 @@ pub mod ignore_nikud {
 //!
 //! A search that matches marks (Otzaria's `match_nikud` / `match_teamim`)
 //! is the word walk itself with the typed marks required on their letters
-//! and every other mark free ([`crate::search_options_automaton`]).
+//! and every other mark free ([`crate::search::options_automaton`]).
 
 use tantivy::termdict::ZeroWidthChars;
 use tantivy_fst::Automaton;
 
-use crate::text_hebrew_chars::{is_term_mark, TERM_MARK_RANGES};
+use crate::tokenizer::character_classifier::{is_term_mark, TERM_MARK_RANGES};
 
 /// The quote bytes the tokenizer keeps inside terms (`'` and `"`): zero
 /// width on every index (\u{05E8}\u{05E9}"\u{05D9} is as short as
@@ -194,7 +194,7 @@ pub(crate) struct WeightPlan<'a> {
 /// (public for the FM sidecar's expansion, which pins the same terms).
 pub fn exact_forms(word: &str) -> Vec<Vec<u8>> {
     let mut forms = vec![word.as_bytes().to_vec()];
-    let quote_free: String = word.chars().filter(|&c| !crate::text_hebrew_chars::is_term_quote(c)).collect();
+    let quote_free: String = word.chars().filter(|&c| !crate::tokenizer::character_classifier::is_term_quote(c)).collect();
     if quote_free != word && !quote_free.is_empty() {
         forms.push(quote_free.into_bytes());
     }
@@ -376,7 +376,7 @@ pub mod ignore_quotes {
 
 use tantivy_fst::Automaton;
 
-use crate::text_hebrew_chars::is_term_quote_byte;
+use crate::tokenizer::character_classifier::is_term_quote_byte;
 
 /// Wraps `A`: accepts a term `A` accepts as written or without its quotes.
 /// With `enabled == false` it is `A` itself.
@@ -692,7 +692,7 @@ use std::collections::{BTreeSet, HashSet};
 // (`word_terms` folds each geresh / gershayim form to `'` / `"`), so the
 // term quotes are the only quotes it can hold (test
 // `query_words_hold_only_term_quotes`).
-use crate::text_hebrew_chars::is_term_quote;
+use crate::tokenizer::character_classifier::is_term_quote;
 
 /// Cap on כתיב מלא/חסר variants of one form (Otzaria `MAX_SPELLING_BRANCHES`).
 pub const KTIV_VARIANTS_CAP: usize = 32;
@@ -942,7 +942,7 @@ const TYPO_INSERTION_LETTERS: [char; 13] =
 /// marks not counted.
 pub fn typo_letter_count(word: &str) -> usize {
     word.chars()
-        .filter(|&c| !is_term_quote(c) && !crate::text_hebrew_chars::is_nikud(c) && !crate::text_hebrew_chars::is_taam(c))
+        .filter(|&c| !is_term_quote(c) && !crate::tokenizer::character_classifier::is_nikud(c) && !crate::tokenizer::character_classifier::is_taam(c))
         .count()
 }
 
@@ -1075,7 +1075,7 @@ pub mod divine_name_placeholders {
 //! their slot, so walks, phrases, snippets and highlights follow with no
 //! index change.
 
-use crate::text_hebrew_chars::is_term_mark;
+use crate::tokenizer::character_classifier::is_term_mark;
 
 const PREFIXES: [char; 7] = ['\u{05D5}', '\u{05D1}', '\u{05DB}', '\u{05DC}', '\u{05DE}', '\u{05E9}', '\u{05D4}'];
 const YOD: char = '\u{05D9}';

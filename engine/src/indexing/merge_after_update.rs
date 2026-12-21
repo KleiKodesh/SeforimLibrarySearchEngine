@@ -11,7 +11,7 @@
 //! Two kinds:
 //! - a plain merge (no book order): the lines keep their positions;
 //! - a REPACK (a book order given): one reordering merge (the re-sort of
-//!   [`crate::indexing_reorder`]) that renumbers the positions densely in that book
+//!   [`crate::indexing::reorder`]) that renumbers the positions densely in that book
 //!   order. Needed when an update changed a book's line count, added or
 //!   removed a book: the host gives the changed books' new lines their
 //!   catalog positions in the CURRENT seforim.db numbering, which can
@@ -26,7 +26,7 @@
 //! whole; the partial files go at the next writer's garbage collection).
 //!
 //! Memory: a plain merge needs what [`crate::LineWriter::merge_all`] needs;
-//! a repack the same (see [`crate::indexing_reorder`]). Disk: old and new segment
+//! a repack the same (see [`crate::indexing::reorder`]). Disk: old and new segment
 //! coexist until the publish (about twice the index).
 //!
 //! One writer per index: [`LineIndex::writer_with`] / [`LineIndex::writer_auto`]
@@ -40,8 +40,8 @@ use std::thread::JoinHandle;
 
 use serde::{Deserialize, Serialize};
 
-use crate::index_lines::WriterParts;
-use crate::search::CancelToken;
+use crate::index::lines::WriterParts;
+use crate::search::run::CancelToken;
 use crate::{Error, LineIndex, Result};
 
 const PENDING_FILE: &str = "background_merge.json";
@@ -195,7 +195,7 @@ fn run(parts: &WriterParts, order: Option<&[u64]>, cancel: &CancelToken) -> Resu
 
 impl LineIndex {
     /// Starts the background full merge (issue #29; see
-    /// [`crate::indexing_merge_after_update`]). `book_order` = None: a plain merge to one
+    /// [`crate::indexing::merge_after_update`]). `book_order` = None: a plain merge to one
     /// segment (nothing to do on one segment); Some: a repack in that book
     /// order (the re-sort's rules: every book keeps its lines' order and
     /// spacing, books not listed go last in their old order), run even on one

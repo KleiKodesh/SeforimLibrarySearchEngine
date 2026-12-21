@@ -30,7 +30,7 @@
 //! - Otzaria's third kind, `Line` (a pattern crossing spaces explicitly,
 //!   inner anchors / `\b`, or a word made only of wildcards among several),
 //!   is matched on each line's TEXT: `parse` reports it as
-//!   [`UserRegexError::LineKind`] and [`parse_line`] compiles it (`crate::search_regex_line`).
+//!   [`UserRegexError::LineKind`] and [`parse_line`] compiles it (`crate::search::regex::line`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -46,8 +46,8 @@ use tantivy::query::{EnableScoring, MatchedTermsSink, Query, SpanTermSource, Wei
 use tantivy::schema::Field;
 use tantivy_fst::Automaton;
 
-use crate::search_ignore_quotes::QuoteFree;
-use crate::search_options_automaton::DEFAULT_MAX_EXPANDED_TERMS;
+use crate::search::word_matching::ignore_quotes::QuoteFree;
+use crate::search::options_automaton::DEFAULT_MAX_EXPANDED_TERMS;
 
 /// Otzaria's `MAX_BOUNDED_REPEAT`: a bounded repetition above it is
 /// unbounded for the walk (the verifier keeps the bound).
@@ -126,7 +126,7 @@ pub fn classify(query: &str) -> &'static str {
 /// paseq a space, Hebrew and typographic quotes as ASCII, presentation forms
 /// decomposed (their marks dropped), invisible chars dropped.
 pub fn fold_pattern(raw: &str) -> String {
-    use crate::text_hebrew_chars::{fold_presentation_form, is_invisible, is_word_mark};
+    use crate::tokenizer::character_classifier::{fold_presentation_form, is_invisible, is_word_mark};
     let dropped_mark =
         |c: char| (matches!(c, '\u{0591}'..='\u{05C7}') && !matches!(c, '\u{05BE}' | '\u{05C0}')) || is_word_mark(c);
     let mut out = String::with_capacity(raw.len());
@@ -320,7 +320,7 @@ pub fn plan(query: &str) -> UserRegexPlan {
     };
     let pattern = Hir::concat(elements.clone()).to_string();
     if spans_space {
-        return match crate::search_regex_line::LinePlan::new(&elements) {
+        return match crate::search::regex::line::LinePlan::new(&elements) {
             Ok(_) => UserRegexPlan { kind: UserRegexKind::CrossSpace, pattern, words: Vec::new(), reason: None },
             Err(e) => invalid(e),
         };
@@ -361,12 +361,12 @@ impl WholeTermRegex {
 /// Parses a wrapped query of Otzaria's `Line` kind into its line plan
 /// (Otzaria's `parse` + `line_plan`). `Err(Invalid)` when it is a term regex
 /// (a `Word` / `Sequence`) or cannot compile.
-pub fn parse_line(query: &str) -> Result<crate::search_regex_line::LinePlan, UserRegexError> {
+pub fn parse_line(query: &str) -> Result<crate::search::regex::line::LinePlan, UserRegexError> {
     let (elements, _, spans_space) = split(query)?;
     if !spans_space {
         return Err(UserRegexError::Invalid("not a line pattern".into()));
     }
-    crate::search_regex_line::LinePlan::new(&elements).map_err(UserRegexError::Invalid)
+    crate::search::regex::line::LinePlan::new(&elements).map_err(UserRegexError::Invalid)
 }
 
 /// Otzaria's `parse` up to the kind: the top-level elements (edge
@@ -784,7 +784,7 @@ impl HebrewRegexQuery {
 
     /// The index keeps marks in its terms (`keep_marks`): the folded pattern
     /// (marks dropped) then reads them as zero width
-    /// ([`crate::search_ignore_nikud::MarkFree`]), matching what it matches on the
+    /// ([`crate::search::word_matching::ignore_nikud::MarkFree`]), matching what it matches on the
     /// mark-stripped index.
     pub fn set_marked_terms(&mut self, marked_terms: bool) {
         self.marked_terms = marked_terms;
@@ -805,8 +805,8 @@ impl HebrewRegexQuery {
         QuoteFree::new(self.automaton.clone(), true)
     }
 
-    fn plan<'s>(&'s self, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::search_ignore_nikud::WeightPlan<'s> {
-        crate::search_ignore_nikud::WeightPlan {
+    fn plan<'s>(&'s self, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::search::word_matching::ignore_nikud::WeightPlan<'s> {
+        crate::search::word_matching::ignore_nikud::WeightPlan {
             field: self.field,
             sink: self.matched_terms_sink.as_ref(),
             cap: Some(self.max_expansions),
@@ -849,7 +849,7 @@ pub mod line {
 //!   come back as UTF-16 ranges into the host's text (for highlighting).
 //! - Line anchors (Otzaria 7.0.0): a pattern that asserts `^` (`\A`) or `$`
 //!   (`\z`) also runs on the line without its leading (trailing) numbering
-//!   (`crate::search_cross_line_edges::content_range`: `(x) ` / `[x] ` at the start, `{x}`
+//!   (`crate::search::cross_line::edges::content_range`: `(x) ` / `[x] ` at the start, `{x}`
 //!   at the end), so `^` holds past an enumerator and `$` before a closing
 //!   one; a `[x]` glued to the word is part of it and is not skipped. One
 //!   match per anchor: where the pattern holds past the enumerator, the match
@@ -859,10 +859,10 @@ use regex::{Regex, RegexBuilder};
 use regex_automata::{meta::Regex as LineRegex, Input};
 use regex_syntax::hir::{Class, Hir, HirKind, Look, Repetition};
 
-use crate::text_hebrew_chars::{fold_presentation_form, is_indexable_len, is_invisible, is_quote, is_transparent, is_word_mark};
-use crate::text_html_word_scanner::tag_breaks_word;
-use crate::text_html_word_scanner::skip_entity;
-use crate::search_regex::{cost, literal_text};
+use crate::tokenizer::character_classifier::{fold_presentation_form, is_indexable_len, is_invisible, is_quote, is_transparent, is_word_mark};
+use crate::tokenizer::html_tokenizer::tag_breaks_word;
+use crate::tokenizer::html_tokenizer::skip_entity;
+use crate::search::regex::{cost, literal_text};
 
 /// Otzaria's `LINE_REGEX_SIZE_LIMIT`.
 const LINE_REGEX_SIZE_LIMIT: usize = 8 << 20;
@@ -957,7 +957,7 @@ impl LinePlan {
     fn edges(&self, view: &str) -> [usize; 4] {
         let mut edges = [0, 0, view.len(), view.len()];
         if self.starts_line || self.ends_line {
-            let content = crate::search_cross_line_edges::content_range(view);
+            let content = crate::search::cross_line::edges::content_range(view);
             // The index keeps `[x]` glued to a word inside that word's term: skip it only spaced.
             let (lead, tail) = (&view[..content.start], &view[content.end..]);
             if self.starts_line && !lead.ends_with(']') {
@@ -1148,7 +1148,7 @@ fn is_word_char(c: char) -> bool {
 /// term, `.` in `a.b`). Every other view char comes from the same source
 /// char, or is the space of a separator, so the scanner ends a word there.
 fn continues_term(c: char) -> bool {
-    crate::text_hebrew_chars::is_word_char(c) || is_quote(c) || is_transparent(c)
+    crate::tokenizer::character_classifier::is_word_char(c) || is_quote(c) || is_transparent(c)
 }
 
 /// True when every char `hir` can match in the view ends a term in the
@@ -1238,7 +1238,7 @@ fn alternatives(hir: &Hir) -> Option<Vec<Fragment>> {
 /// indexed is no term at all (its lines come from the long-word flag).
 fn fragments(run: &str, left: bool, right: bool) -> Vec<Fragment> {
     let mut words: Vec<(String, bool)> = Vec::new();
-    crate::text_html_word_scanner::scan_with(run, false, |word, span| {
+    crate::tokenizer::html_tokenizer::scan_with(run, false, |word, span| {
         words.push((word.chars().filter(|c| !is_quote(*c)).collect(), is_indexable_len(span.term_bytes)));
     });
     let last = words.len().saturating_sub(1);

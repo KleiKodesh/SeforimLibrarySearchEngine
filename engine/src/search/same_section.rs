@@ -37,8 +37,8 @@ use tantivy::columnar::Column;
 use tantivy::query::{ConstScorer, EmptyScorer, EnableScoring, Explanation, Query, Scorer, Weight};
 use tantivy::{DocId, DocSet, Score, Searcher, SegmentReader, TERMINATED};
 
-use crate::index_lines::LineIndex;
-use crate::search::CancelToken;
+use crate::index::lines::LineIndex;
+use crate::search::run::CancelToken;
 use crate::{Error, Result};
 
 /// A section: the line id of its opening line.
@@ -54,7 +54,7 @@ impl SectionColumns {
     /// `scope`: the index's scope-key field (None: a schema error, as a
     /// missing column gives).
     pub(crate) fn open(reader: &SegmentReader, scope: Option<tantivy::schema::Field>) -> Result<SectionColumns> {
-        Ok(SectionColumns { section: crate::index_lines::fast_u64_opt(reader, scope)? })
+        Ok(SectionColumns { section: crate::index::lines::fast_u64_opt(reader, scope)? })
     }
 
     pub(crate) fn key(&self, doc: DocId) -> SectionKey {
@@ -104,7 +104,7 @@ pub(crate) fn collect(
                 let mut scorer = weights[w].scorer(segment, 1.0)?;
                 let mut docs = Vec::new();
                 let mut sections = HashSet::new();
-                crate::search::drain_alive(scorer.as_mut(), segment.alive_bitset(), cancel, |doc, alive| {
+                crate::search::run::drain_alive(scorer.as_mut(), segment.alive_bitset(), cancel, |doc, alive| {
                     if alive {
                         sections.insert(columns.key(doc));
                         if keep_docs {
@@ -118,7 +118,7 @@ pub(crate) fn collect(
             .collect::<Result<Vec<_>>>()
     };
     // the engine's search pool, as the other parallel search steps
-    let parts = if tasks_len > 1 { crate::search_worker_pools::search_pool().install(run)? } else { run()? };
+    let parts = if tasks_len > 1 { crate::worker_pools::search_pool().install(run)? } else { run()? };
     let mut out: Vec<WordSections> = (0..weights.len())
         .map(|_| WordSections { docs: vec![Vec::new(); segments.len()], sections: HashSet::new() })
         .collect();

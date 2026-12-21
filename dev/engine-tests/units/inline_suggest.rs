@@ -7,7 +7,7 @@ use std::collections::HashMap;
 /// How many of the last typed words may start a phrase (the engine's limit,
 /// which the reference scan below follows).
 const MAX_ANCHORS: usize = 8;
-use seforim_engine::index_lines::{IndexOptions, LineDoc};
+use seforim_engine::index::lines::{IndexOptions, LineDoc};
 
 struct Lib {
     _dir: tempfile::TempDir,

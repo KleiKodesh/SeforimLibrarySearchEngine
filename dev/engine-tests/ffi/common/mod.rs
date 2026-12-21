@@ -42,7 +42,7 @@ pub fn round_trip(msgpack: bool) {
     let base = std::env::temp_dir().join(format!("se_ffi_wire{}_{}", msgpack as u8, std::process::id()));
     let (l, u) = (base.join("lib").to_string_lossy().into_owned(), base.join("user").to_string_lossy().into_owned());
     unsafe {
-        let schema: Value = serde_json::from_str(&seforim_engine::index_schema::sample_line_spec(true, false).to_json()).unwrap();
+        let schema: Value = serde_json::from_str(&seforim_engine::index::schema::sample_line_spec(true, false).to_json()).unwrap();
         let opts = enc(msgpack, &json!({"schema": schema}));
         let lib = se_index_create(l.as_ptr(), l.len(), opts.as_ptr(), opts.len());
         assert!(!lib.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
@@ -181,7 +181,7 @@ pub fn round_trip(msgpack: bool) {
 /// with `se_index_scope_of` / `_scope_before` (as searches see the index) and
 /// `se_writer_scope_of` / `_scope_before` (the last commit only).
 unsafe fn scope_keys(msgpack: bool, dir: &str) {
-    let schema: Value = serde_json::from_str(&seforim_engine::index_schema::sample_line_spec(true, false).to_json()).unwrap();
+    let schema: Value = serde_json::from_str(&seforim_engine::index::schema::sample_line_spec(true, false).to_json()).unwrap();
     let opts = enc(msgpack, &json!({"schema": schema}));
     let index = se_index_create(dir.as_ptr(), dir.len(), opts.as_ptr(), opts.len());
     assert!(!index.is_null(), "{:?}", CStr::from_ptr(se_last_error()));

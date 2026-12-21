@@ -58,10 +58,10 @@ use tantivy::postings::Postings;
 use tantivy::schema::IndexRecordOption;
 use tantivy::{DocId, DocSet, Searcher, Term, TERMINATED};
 
-use crate::index_lines::{LineIndex, LINE_FLAG_LEADING_MARKER, LINE_FLAG_NO_CROSS, LINE_FLAG_TRAILING_MARKER};
-use crate::results_snippets_from_positions::{marked_postings, DocKey, PositionSource, NONE};
-use crate::search::{CancelToken, PlacedHit};
-use crate::search_same_section::{SectionColumns, SectionKey};
+use crate::index::lines::{LineIndex, LINE_FLAG_LEADING_MARKER, LINE_FLAG_NO_CROSS, LINE_FLAG_TRAILING_MARKER};
+use crate::results::snippets::from_positions::{marked_postings, DocKey, PositionSource, NONE};
+use crate::search::run::{CancelToken, PlacedHit};
+use crate::search::same_section::{SectionColumns, SectionKey};
 use crate::{Error, Result};
 
 /// The rule a way of matching applies across the break.
@@ -86,7 +86,7 @@ pub(crate) struct CrossMatcher<'a> {
     /// The session's matcher for this way of matching: on an index with
     /// positions it decides each pair on the joined positions, with the
     /// same rules the locator applies to the joined texts.
-    pub matcher: &'a crate::search::Matcher,
+    pub matcher: &'a crate::search::run::Matcher,
 }
 
 /// What the cross-line pass needs from the search.
@@ -96,7 +96,7 @@ pub(crate) struct CrossInput<'a> {
     /// check left).
     pub inline: &'a [PlacedHit],
     pub inline_exact: bool,
-    pub books: Option<&'a crate::search::HitScope>,
+    pub books: Option<&'a crate::search::run::HitScope>,
     /// The query-level negative query (lines it finds are dropped).
     pub negative: Option<&'a dyn Weight>,
     /// Sections the negative query's section scope dropped.
@@ -117,7 +117,7 @@ pub(crate) struct CrossIndex {
     pub text: tantivy::schema::Field,
     pub line_id: tantivy::schema::Field,
     /// Every field handle of the index (placement and scope columns).
-    pub fields: crate::index_lines::LineFields,
+    pub fields: crate::index::lines::LineFields,
     pub first: tantivy::schema::Field,
     pub last: tantivy::schema::Field,
     pub flags: tantivy::schema::Field,
@@ -320,12 +320,12 @@ impl CrossColumns {
         let mut max_position = 0u64;
         for segment in segments {
             let ff = segment.fast_fields();
-            let position = crate::index_lines::fast_u64(segment, ix.fields.position)?;
+            let position = crate::index::lines::fast_u64(segment, ix.fields.position)?;
             max_position = max_position.max(position.max_value());
             columns.push(LineColumns {
                 position,
-                line_id: crate::index_lines::fast_u64(segment, ix.fields.line_id)?,
-                book_id: crate::index_lines::fast_u64(segment, ix.fields.book_id)?,
+                line_id: crate::index::lines::fast_u64(segment, ix.fields.line_id)?,
+                book_id: crate::index::lines::fast_u64(segment, ix.fields.book_id)?,
                 first: ff.u64(&first_name)?,
                 last: ff.u64(&last_name)?,
                 flags: ff.u64(&flags_name)?,
@@ -743,7 +743,7 @@ fn slot_lines(
             },
             None => None,
         };
-        crate::search::drain_alive(&mut union, segment.alive_bitset(), input.cancel, |doc, alive| {
+        crate::search::run::drain_alive(&mut union, segment.alive_bitset(), input.cancel, |doc, alive| {
             if doc >= doc_hi {
                 return ControlFlow::Break(());
             }
@@ -1009,8 +1009,8 @@ pub mod edges {
 
 use std::ops::Range;
 
-use crate::text_hebrew_chars::{fold_presentation_form, is_attached_mark};
-use crate::text_word_rule::{next_token_boundaries, paired_reading_after};
+use crate::tokenizer::character_classifier::{fold_presentation_form, is_attached_mark};
+use crate::tokenizer::plain_text_tokenizer::{next_token_boundaries, paired_reading_after};
 
 /// A line's words and the positions of its first and last content words
 /// (None: the line has no content word, so no phrase crosses into or out of it).
@@ -1023,7 +1023,7 @@ pub struct LineEdges {
     /// Position of the last content word.
     pub last: Option<usize>,
     /// A word whose term is too long to be indexed
-    /// ([`is_indexable_len`](crate::text_hebrew_chars::is_indexable_len)): no term names
+    /// ([`is_indexable_len`](crate::tokenizer::character_classifier::is_indexable_len)): no term names
     /// it, so a line pattern's candidate terms cannot find the line.
     pub long_word: bool,
 }
@@ -1034,9 +1034,9 @@ pub fn line_edges(text: &str) -> LineEdges {
     let content = content_range(&plain.text);
     let (raw_start, raw_end) = (plain.raw_at(content.start), plain.raw_at(content.end));
     let mut edges = LineEdges::default();
-    crate::text_html_word_scanner::scan_with(text, false, |_, span| {
+    crate::tokenizer::html_tokenizer::scan_with(text, false, |_, span| {
         edges.words = span.position + 1;
-        edges.long_word |= !crate::text_hebrew_chars::is_indexable_len(span.term_bytes);
+        edges.long_word |= !crate::tokenizer::character_classifier::is_indexable_len(span.term_bytes);
         if content.is_empty() {
             return;
         }
@@ -1161,7 +1161,7 @@ impl PlainView {
             match bytes[i] {
                 b'<' => {
                     if let Some(close) = raw[i + 1..].find('>') {
-                        if crate::search_regex_line::is_breaking_tag_name(&raw[i + 1..i + 1 + close]) {
+                        if crate::search::regex::line::is_breaking_tag_name(&raw[i + 1..i + 1 + close]) {
                             view.push(' ', i);
                         }
                         i += close + 2;

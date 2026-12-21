@@ -14,7 +14,7 @@
 //! Options (per the Otzaria spec):
 //! - חלק ממילה: word inside a larger word, ≤3 any-letters per side (≤2 when
 //!   the word has ≥4 letters). ספר ↔ מספרים.
-//! - כתיב מלא/חסר: Otzaria's י/ו rules (`search_word_variants::ktiv_male_haser_variants_limited`):
+//! - כתיב מלא/חסר: Otzaria's י/ו rules (`word_variants::ktiv_male_haser_variants_limited`):
 //!   מצות ↔ מצוות but not מצת, אותו ↛ אות, שבת ↛ שבות (≤32 variants, 16
 //!   with grammatical options).
 //! - קידומות דקדוקיות: Otzaria's three optional slots (`prefix_group`):
@@ -42,7 +42,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use crate::text_hebrew_chars::is_term_quote;
+use crate::tokenizer::character_classifier::is_term_quote;
 
 use tantivy::query::{
     EnableScoring, MatchedTermsSink, Query, SpanTermSource, Weight,
@@ -50,9 +50,9 @@ use tantivy::query::{
 use tantivy::schema::Field;
 use tantivy_fst::Automaton;
 
-use crate::search_ignore_quotes::QuoteFree;
-use crate::search_term_set_automaton::SetAutomaton;
-use crate::search_word_variants;
+use crate::search::word_matching::ignore_quotes::QuoteFree;
+use crate::search::term_set_automaton::SetAutomaton;
+use crate::search::word_matching::word_variants;
 
 /// A word with ≤ this many letters counts as "short" (raises the advanced
 /// prefix/suffix allowances).
@@ -61,10 +61,10 @@ pub const SHORT_WORD_MAX_LETTERS: usize = 3;
 /// Which rule set the ktiv male / haser option uses.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum KtivRules {
-    /// Otzaria's vav / yod rules (`search_word_variants::ktiv_male_haser_variants_limited`).
+    /// Otzaria's vav / yod rules (`word_variants::ktiv_male_haser_variants_limited`).
     #[default]
     Otzaria,
-    /// FtsLib's `KetivExpander` rules (`search_spelling_variants::ftslib_ketiv_variants`,
+    /// FtsLib's `KetivExpander` rules (`spelling_variants::ftslib_ketiv_variants`,
     /// cap 40): the word and its variants as core forms.
     FtsLib,
 }
@@ -114,7 +114,7 @@ pub struct WalkOptions {
     pub ignore_quotes: bool,
     /// Off (default, Otzaria): an index term also matches by its quote-free
     /// form, so `רמבם` finds `רמב"ם` (Otzaria's quote-free twin token, done at
-    /// query time by [`crate::search_ignore_quotes::QuoteFree`]). On: index terms must
+    /// query time by [`crate::search::word_matching::ignore_quotes::QuoteFree`]). On: index terms must
     /// match as written.
     pub exact_quotes: bool,
     /// שגיאות כתיב (Otzaria's typo option), expanded per [`TypoMode`].
@@ -134,7 +134,7 @@ pub struct WalkOptions {
     pub match_teamim: bool,
     /// Set by the engine: the index keeps marks in its terms (its
     /// `keep_marks` layout). The walk then reads every mark as zero width
-    /// ([`crate::search_ignore_nikud::MarkFree`]) unless the word requires typed marks.
+    /// ([`crate::search::word_matching::ignore_nikud::MarkFree`]) unless the word requires typed marks.
     pub marked_terms: bool,
 
     // ── Limits, set by the caller (Otzaria). None = the defaults below. ──
@@ -163,7 +163,7 @@ const HE_PREFIX: [&str; 1] = ["ה"];
 
 /// סיומות דקדוקיות: Otzaria's `GRAM_SUFFIX_ALTS` (hebrew_query.rs), possessive,
 /// plural and the rare יות/יא/תא endings. Not FtsLib's `%` table
-/// ([`search_grammar_forms::SUFFIXES`](crate::search_grammar_forms::SUFFIXES)), which stays FtsLib's.
+/// ([`forms::SUFFIXES`](crate::search::grammar::forms::SUFFIXES)), which stays FtsLib's.
 const GRAM_SUFFIXES: [&str; 32] = [
     "ותי", "ותיך", "ותיו", "ותיה", "ותינו", "ותיכם", "ותיכן", "ותיהם", "ותיהן", "יות", "יי",
     "יך", "יו", "יה", "יא", "תא", "ינו", "יכם", "יכן", "יהם", "יהן", "י", "ך", "ו", "ה", "נו",
@@ -227,7 +227,7 @@ enum Typo {
 /// Letters of a form, marks not counted (Otzaria `base_len`).
 fn form_letters(form: &str) -> usize {
     form.chars()
-        .filter(|&c| !crate::text_hebrew_chars::is_nikud(c) && !crate::text_hebrew_chars::is_taam(c))
+        .filter(|&c| !crate::tokenizer::character_classifier::is_nikud(c) && !crate::tokenizer::character_classifier::is_taam(c))
         .count()
 }
 
@@ -235,7 +235,7 @@ fn form_letters(form: &str) -> usize {
 fn last_letter(form: &str) -> Option<(usize, char)> {
     form.char_indices()
         .rev()
-        .find(|&(_, c)| !crate::text_hebrew_chars::is_nikud(c) && !crate::text_hebrew_chars::is_taam(c))
+        .find(|&(_, c)| !crate::tokenizer::character_classifier::is_nikud(c) && !crate::tokenizer::character_classifier::is_taam(c))
 }
 
 /// The base form of a final letter (מלך → מלכ־ before a suffix).
@@ -313,13 +313,13 @@ fn core_variants(word: &str, options: &WalkOptions, edits: bool) -> BTreeSet<Str
     // the self-loops then do the matching against the index.
     let word: String = word
         .chars()
-        .filter(|&c| !(options.ignore_quotes && crate::text_hebrew_chars::is_term_quote(c)))
+        .filter(|&c| !(options.ignore_quotes && crate::tokenizer::character_classifier::is_term_quote(c)))
         .collect();
     // Vocalized matching (typed marks required): the variants come from the
     // letters; the typed form itself keeps its marks (Otzaria's
     // `vocalized_token_pattern`), every other variant changes letters and
     // matches with free marks (its `vocalized_free_pattern`).
-    let stripped = crate::text_hebrew_chars::strip_term_marks(&word);
+    let stripped = crate::tokenizer::character_classifier::strip_term_marks(&word);
     if stripped.len() != word.len() {
         let stripped = stripped.into_owned();
         let mut set = core_variants(&stripped, options, false);
@@ -337,21 +337,21 @@ fn core_variants(word: &str, options: &WalkOptions, edits: bool) -> BTreeSet<Str
     let plan = typo_plan(&word, options);
     match plan {
         TypoPlan::List(cap) | TypoPlan::ListAndEdits(cap) => {
-            set.extend(search_word_variants::otzaria_typo_variations(&word, cap))
+            set.extend(word_variants::otzaria_typo_variations(&word, cap))
         }
         _ => {
             set.insert(word.clone());
         }
     }
     if options.aramaic_suffixes {
-        set = search_word_variants::expand_set(&set, search_word_variants::aramaic_ending_variants);
+        set = word_variants::expand_set(&set, word_variants::aramaic_ending_variants);
     }
     if options.ktiv_male_haser && options.ktiv_rules == KtivRules::FtsLib {
         // FtsLib's ExpandGroup: the word, then KetivExpander.Expand(word).
-        set = search_word_variants::expand_set(&set, |w| {
-            let mut forms: BTreeSet<String> = crate::search_spelling_variants::ftslib_ketiv_variants(
+        set = word_variants::expand_set(&set, |w| {
+            let mut forms: BTreeSet<String> = crate::search::word_matching::spelling_variants::ftslib_ketiv_variants(
                 w,
-                crate::search_spelling_variants::FTSLIB_KTIV_MAX_VARIANTS,
+                crate::search::word_matching::spelling_variants::FTSLIB_KTIV_MAX_VARIANTS,
             )
             .into_iter()
             .collect();
@@ -362,12 +362,12 @@ fn core_variants(word: &str, options: &WalkOptions, edits: bool) -> BTreeSet<Str
         // Otzaria `spelling_limit`: a tighter cap through the grammatical arms.
         let limit = if options.grammar_prefixes || options.grammar_suffixes || options.aramaic_prefixes
         {
-            search_word_variants::KTIV_GRAMMATICAL_VARIANTS_CAP
+            word_variants::KTIV_GRAMMATICAL_VARIANTS_CAP
         } else {
-            search_word_variants::KTIV_VARIANTS_CAP
+            word_variants::KTIV_VARIANTS_CAP
         };
-        set = search_word_variants::expand_set(&set, |w| {
-            search_word_variants::ktiv_male_haser_variants_limited(w, limit)
+        set = word_variants::expand_set(&set, |w| {
+            word_variants::ktiv_male_haser_variants_limited(w, limit)
                 .into_iter()
                 .collect()
         });
@@ -470,7 +470,7 @@ fn typo_edit_roots(word: &str, aramaic: bool) -> BTreeSet<String> {
         }
     }
     if aramaic {
-        out = search_word_variants::expand_set(&out, search_word_variants::aramaic_ending_variants);
+        out = word_variants::expand_set(&out, word_variants::aramaic_ending_variants);
     }
     out
 }
@@ -501,9 +501,9 @@ fn typo_edit_wild_roots(word: &str) -> BTreeSet<String> {
 fn typo_edit_word(word: &str, options: &WalkOptions) -> Option<String> {
     let word: String = word
         .chars()
-        .filter(|&c| !(options.ignore_quotes && crate::text_hebrew_chars::is_term_quote(c)))
+        .filter(|&c| !(options.ignore_quotes && crate::tokenizer::character_classifier::is_term_quote(c)))
         .collect();
-    let base = crate::text_hebrew_chars::strip_term_marks(&word).into_owned();
+    let base = crate::tokenizer::character_classifier::strip_term_marks(&word).into_owned();
     matches!(typo_plan(&base, options), TypoPlan::ListAndEdits(_)).then_some(base)
 }
 
@@ -563,7 +563,7 @@ fn typo_plan(word: &str, options: &WalkOptions) -> TypoPlan {
     if !options.spelling_errors {
         return TypoPlan::Off;
     }
-    let letters = search_word_variants::typo_letter_count(word);
+    let letters = word_variants::typo_letter_count(word);
     match options.typo_mode {
         TypoMode::FullEdit1 => match letters {
             0..=2 => TypoPlan::Off,
@@ -733,12 +733,12 @@ pub struct HebrewWalkAutomaton {
 /// in canonical order.
 pub fn required_marks_form(word: &str, match_nikud: bool, match_teamim: bool) -> String {
     // the index keeps marks in canonical order; typed input may not be
-    crate::text_hebrew_chars::canonical_marks(word)
+    crate::tokenizer::character_classifier::canonical_marks(word)
         .chars()
         .filter(|&c| {
-            !crate::text_hebrew_chars::is_term_mark(c)
-                || (match_nikud && crate::text_hebrew_chars::is_nikud(c))
-                || (match_teamim && crate::text_hebrew_chars::is_taam(c))
+            !crate::tokenizer::character_classifier::is_term_mark(c)
+                || (match_nikud && crate::tokenizer::character_classifier::is_nikud(c))
+                || (match_teamim && crate::tokenizer::character_classifier::is_taam(c))
         })
         .collect()
 }
@@ -750,7 +750,7 @@ impl HebrewWalkAutomaton {
     /// letters (vocalized matching; see [`required_marks_form`]) and every
     /// other mark of a term is free. A word without marks matches mark-free
     /// terms only: on an index that keeps marks, wrap it in
-    /// [`MarkFree`](crate::search_ignore_nikud::MarkFree) ([`HebrewWalkQuery`] does).
+    /// [`MarkFree`](crate::search::word_matching::ignore_nikud::MarkFree) ([`HebrewWalkQuery`] does).
     pub fn new(word: &str, options: &WalkOptions) -> HebrewWalkAutomaton {
         Self::build(word, options, true)
     }
@@ -770,8 +770,8 @@ impl HebrewWalkAutomaton {
         edits: bool,
         ktiv_max: Option<usize>,
     ) -> HebrewWalkAutomaton {
-        let free_marks = word.chars().any(crate::text_hebrew_chars::is_term_mark);
-        let letters = word.chars().filter(|&c| crate::text_hebrew_chars::starts_word(c)).count(); // letters and digits, marks not
+        let free_marks = word.chars().any(crate::tokenizer::character_classifier::is_term_mark);
+        let letters = word.chars().filter(|&c| crate::tokenizer::character_classifier::starts_word(c)).count(); // letters and digits, marks not
         let short = letters <= SHORT_WORD_MAX_LETTERS;
 
         let grammar_prefixes = options.grammar_prefixes || options.aramaic_prefixes;
@@ -955,7 +955,7 @@ impl HebrewWalkAutomaton {
             } else if is_two_byte_lead(b) {
                 for &(b2, t2) in self.core.edges(t) {
                     // a typed (required) mark is not a character to edit
-                    if !crate::search_ignore_nikud::is_mark_char(b, b2) {
+                    if !crate::search::word_matching::ignore_nikud::is_mark_char(b, b2) {
                         f(char_key(b, Some(b2)), t2);
                     }
                 }
@@ -966,9 +966,9 @@ impl HebrewWalkAutomaton {
     /// Calls `f(node)` for every mark the core trie spells from `node`.
     fn for_each_child_mark(&self, node: u32, mut f: impl FnMut(u32)) {
         for &(b, t) in self.core.edges(node) {
-            if crate::search_ignore_nikud::is_mark_lead(b) {
+            if crate::search::word_matching::ignore_nikud::is_mark_lead(b) {
                 for &(b2, t2) in self.core.edges(t) {
-                    if crate::search_ignore_nikud::is_mark_char(b, b2) {
+                    if crate::search::word_matching::ignore_nikud::is_mark_char(b, b2) {
                         f(t2);
                     }
                 }
@@ -988,7 +988,7 @@ impl HebrewWalkAutomaton {
             Typo::Confusions => {
                 let Some(r) = key_char(read) else { return };
                 self.for_each_child_char(node, |k, target| {
-                    if key_char(k).is_some_and(|k| search_word_variants::typo_substitutions(k).contains(&r)) {
+                    if key_char(k).is_some_and(|k| word_variants::typo_substitutions(k).contains(&r)) {
                         self.close_into(pack(TAG_CORE, PEND_NONE, target) | gate | EDITED, out);
                     }
                 });
@@ -1025,7 +1025,7 @@ impl HebrewWalkAutomaton {
         match pending(config) {
             PEND_EDIT_LEAD => {
                 // a free mark is never a typo edit (Otzaria counts letters)
-                if is_continuation(byte) && !(self.free_marks && crate::search_ignore_nikud::is_mark_char(data(config) as u8, byte)) {
+                if is_continuation(byte) && !(self.free_marks && crate::search::word_matching::ignore_nikud::is_mark_char(data(config) as u8, byte)) {
                     let base = pack(TAG_CORE, PEND_NONE, value(config)) | gate;
                     self.typo_after_char(base, char_key(data(config) as u8, Some(byte)), out);
                 }
@@ -1057,7 +1057,7 @@ impl HebrewWalkAutomaton {
             }
             // Resolving a possible free mark: <lead> <tail>.
             PEND_MARK => {
-                if crate::search_ignore_nikud::is_mark_char(data(config) as u8, byte) {
+                if crate::search::word_matching::ignore_nikud::is_mark_char(data(config) as u8, byte) {
                     // Mark skipped; back to where we were.
                     self.close_into(pack(t, PEND_NONE, value(config)) | gate, out);
                 }
@@ -1088,7 +1088,7 @@ impl HebrewWalkAutomaton {
             TAG_CORE => value(config) == SetAutomaton::ROOT && config & EDITED == 0,
             _ => false,
         };
-        if self.free_marks && !no_letter_yet && crate::search_ignore_nikud::is_mark_lead(byte) {
+        if self.free_marks && !no_letter_yet && crate::search::word_matching::ignore_nikud::is_mark_lead(byte) {
             let pend = with_data(pack(t, PEND_MARK, value(config)) | gate, byte as u16);
             if !out.contains(&pend) {
                 out.push(pend);
@@ -1115,7 +1115,7 @@ impl HebrewWalkAutomaton {
                 if count < max {
                     // Otzaria `AFFIX_LETTER`, single-byte part: a geresh / gershayim in
                     // the index form; an any-letter window adds only these and Hebrew letters
-                    if crate::text_hebrew_chars::is_term_quote_byte(byte) {
+                    if crate::tokenizer::character_classifier::is_term_quote_byte(byte) {
                         self.close_into(pack(t, PEND_NONE, count + 1), out);
                     } else if byte == HEBREW_LEAD {
                         self.close_into(pack(t, PEND_LETTER, count), out);
@@ -1147,7 +1147,7 @@ impl HebrewWalkAutomaton {
                         }
                     }
                 }
-                if self.transparent_quotes && crate::text_hebrew_chars::is_term_quote_byte(byte) {
+                if self.transparent_quotes && crate::tokenizer::character_classifier::is_term_quote_byte(byte) {
                     self.close_into(config, out);
                 }
             }
@@ -1290,25 +1290,25 @@ impl HebrewWalkQuery {
     }
 
     /// The word's automaton, and whether it must read marks as zero width
-    /// ([`MarkFree`](crate::search_ignore_nikud::MarkFree)): on an index that keeps marks,
+    /// ([`MarkFree`](crate::search::word_matching::ignore_nikud::MarkFree)): on an index that keeps marks,
     /// a word with no required mark (see [`required_marks_form`]) matches
     /// every vocalization, exactly what the mark-stripped index matches; a
     /// word with required marks walks them itself (vocalized matching).
     fn automaton(&self) -> (QuoteFree<HebrewWalkAutomaton>, bool) {
         let o = &self.options;
         let typed = required_marks_form(&self.word, o.match_nikud, o.match_teamim);
-        let required = typed.chars().any(crate::text_hebrew_chars::is_term_mark);
+        let required = typed.chars().any(crate::tokenizer::character_classifier::is_term_mark);
         let automaton = QuoteFree::new(HebrewWalkAutomaton::new(&typed, o), !o.exact_quotes);
         (automaton, o.marked_terms && !required)
     }
 
-    fn plan<'s>(&'s self, mark_free: bool, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::search_ignore_nikud::WeightPlan<'s> {
-        crate::search_ignore_nikud::WeightPlan {
+    fn plan<'s>(&'s self, mark_free: bool, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::search::word_matching::ignore_nikud::WeightPlan<'s> {
+        crate::search::word_matching::ignore_nikud::WeightPlan {
             field: self.field,
             sink: self.matched_terms_sink.as_ref(),
             cap: Some(self.max_expansions),
             segments,
-            pinned: crate::search_ignore_nikud::exact_forms(&self.word),
+            pinned: crate::search::word_matching::ignore_nikud::exact_forms(&self.word),
             marked_terms: self.options.marked_terms,
             mark_free,
             rank: self.overflow_rank(mark_free),
@@ -1330,7 +1330,7 @@ impl HebrewWalkQuery {
     fn overflow_rank(&self, mark_free: bool) -> Option<tantivy::query::ExpansionRank> {
         let o = &self.options;
         let typed = required_marks_form(&self.word, o.match_nikud, o.match_teamim);
-        let plain = crate::text_hebrew_chars::strip_term_marks(&typed);
+        let plain = crate::tokenizer::character_classifier::strip_term_marks(&typed);
         if !matches!(typo_plan(&plain, o), TypoPlan::ListAndEdits(_)) {
             return self.ktiv_rank(mark_free);
         }
@@ -1349,8 +1349,8 @@ impl HebrewWalkQuery {
         type Accepts = Box<dyn Fn(&[u8]) -> bool + Send + Sync>;
         let (exact, list): (Accepts, Accepts) = if mark_free {
             let (e, l) = (
-                crate::search_ignore_nikud::MarkFree::new(exact),
-                crate::search_ignore_nikud::MarkFree::new(list),
+                crate::search::word_matching::ignore_nikud::MarkFree::new(exact),
+                crate::search::word_matching::ignore_nikud::MarkFree::new(list),
             );
             (Box::new(move |t| run(&e, t)), Box::new(move |t| run(&l, t)))
         } else {
@@ -1390,7 +1390,7 @@ impl HebrewWalkQuery {
                             quote_free,
                         );
                         if mark_free {
-                            let a = crate::search_ignore_nikud::MarkFree::new(a);
+                            let a = crate::search::word_matching::ignore_nikud::MarkFree::new(a);
                             Box::new(move |t: &[u8]| run(&a, t)) as Accepts
                         } else {
                             Box::new(move |t: &[u8]| run(&a, t)) as Accepts
@@ -1441,7 +1441,7 @@ impl HebrewWalkQuery {
     pub fn acceptor(&self) -> Box<dyn Fn(&[u8]) -> bool> {
         let (automaton, mark_free) = self.automaton();
         if mark_free {
-            let automaton = crate::search_ignore_nikud::MarkFree::new(automaton);
+            let automaton = crate::search::word_matching::ignore_nikud::MarkFree::new(automaton);
             Box::new(move |term| run(&automaton, term))
         } else {
             Box::new(move |term| run(&automaton, term))
@@ -1452,7 +1452,7 @@ impl HebrewWalkQuery {
     pub fn accepts(&self, term: &[u8]) -> bool {
         let (automaton, mark_free) = self.automaton();
         if mark_free {
-            run(&crate::search_ignore_nikud::MarkFree::new(automaton), term)
+            run(&crate::search::word_matching::ignore_nikud::MarkFree::new(automaton), term)
         } else {
             run(&automaton, term)
         }

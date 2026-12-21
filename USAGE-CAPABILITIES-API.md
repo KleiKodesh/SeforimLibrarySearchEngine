@@ -166,7 +166,7 @@ grouping, sorting by word distance for display, highlighting; downloads, setting
 - One walk, two outputs: a bitset of lines with any matched word (the hits) + the list of
   matched words (`MatchedTermsSink`). The word list says which postings to read for positions
   and what to highlight. Two paths today:
-  1. Stream (`search_streamed_hits.rs` -> `results_snippets_from_positions.rs` occurrences): reads positions only for candidate
+  1. Stream (`search/streamed_hits.rs` -> `results::snippets::from_positions` occurrences): reads positions only for candidate
      lines, per listed word, per chunk.
   2. SpanQuery: each slot opens every listed word's postings and merges them line by line
      (cost grows with the word count). Used for per-pair distance (proximity, gaps;
@@ -186,7 +186,7 @@ grouping, sorting by word distance for display, highlighting; downloads, setting
 
 - Change: the user types the distance per pair: `a >N b` (b within N words of a; 0 =
   adjacent). `a >1 b >5 c`; no `>N` = no limit; each word keeps its own syntax.
-- Today: the engine has it (`search_options.rs` `ProximitySpec`, gaps per pair, `any_order`); the
+- Today: the engine has it (`search/options.rs` `ProximitySpec`, gaps per pair, `any_order`); the
   parser has no `>` operator (it is a separator).
 - How (with appendix H: in the app's parser): `>N` between two words -> gap N; pairs without
   it no limit; syntax wins over flags; errors for `>N` at start / end, `>` without a number,
@@ -230,7 +230,7 @@ Otzaria; the book-view `UserRegexMatcher` and `user_regex_plan` keep Otzaria's k
 
 ## Appendix F: drop the wildcard limits
 
-**Done (2026-12-07).** `search_wildcard.rs` has no anchor / `?` / `*` limit (`?` is an optional token
+**Done (2026-12-07).** `search/wildcard.rs` has no anchor / `?` / `*` limit (`?` is an optional token
 in the automaton, no variant expansion); `WildcardRejected::NoLetters` only for a pattern with
 no required letter; FM serves a one-letter core and equals the walk (`fm_sidecar_equals_the_walk`
 covers one-letter cores at the cap's cut); README "Differences from FtsLib" names the break.
@@ -246,7 +246,7 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
 ## Appendix G: the cap keeps the most relevant (DONE 2026-12-07)
 
 - Done: tantivy's existing rank hook (`set_expansion_rank`, full walk only on overflow) carries
-  a ktiv rank (the engine's Hebrew text layer `search_options_automaton.rs` `ktiv_rank`: tier = fewest ktiv changes); fuzzy already
+  a ktiv rank (the engine's Hebrew text layer `search/options_automaton.rs` `ktiv_rank`: tier = fewest ktiv changes); fuzzy already
   ranked by distance; wildcard / affix / regex = shortest then doc count; FM `expand_cores` takes
   the walk's rank. Tests: `engine/src/cap_relevance_tests.rs`. No tantivy change.
 
@@ -272,7 +272,7 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
 - Change: the engine takes flags per word; it does not parse query syntax. The app's UI
   parses `*`, `?`, `~1`, `%`, `>N`, `-`, `|`, `/regex/` into flags. One thing, one way (today
   `*word` and `advanced_prefixes` are two ways with different limits).
-- Was: the engine parsed syntax (`engine/src/query_parser.rs`, `search_regex.rs`);
+- Was: the engine parsed syntax (`engine/src/query_parser.rs`, `search/regex.rs`);
   flags in `engine/src/search/options.rs`. KitveiHakodesh sent an FtsLib-syntax string.
 - How: list every syntax item and its flag; add missing flags to `WordOptions` (wildcard
   pattern, optional letter, fuzzy distance, gap to next word, exclude); the query = a list

@@ -1,4 +1,4 @@
-//! A generic documents index over a host-declared schema ([`crate::index_schema`]).
+//! A generic documents index over a host-declared schema ([`crate::index::schema`]).
 //!
 //! The engine knows nothing about what a document is: the host declares the
 //! fields, feeds documents as field values, and searches with a query tree
@@ -22,8 +22,8 @@ use tantivy::schema::{Facet, Field, IndexRecordOption, OwnedValue, TantivyDocume
 use tantivy::tokenizer::{PreTokenizedString, Token};
 use tantivy::{DocAddress, DocSet, Index, IndexReader, IndexWriter, ReloadPolicy, Term, TERMINATED};
 
-use crate::index_schema::{FieldSpec, FieldType, ResolvedSchema, SchemaSpec};
-use crate::search::CancelToken;
+use crate::index::schema::{FieldSpec, FieldType, ResolvedSchema, SchemaSpec};
+use crate::search::run::CancelToken;
 use crate::{Error, Result};
 
 /// A compact binary batch of documents to add (formerly documents/batch.rs).
@@ -530,7 +530,7 @@ impl DocIndex {
         } else {
             fs::create_dir_all(dir)?;
         }
-        let index = Index::create(crate::indexing_ram_cleanup::open(dir)?, schema, settings)?;
+        let index = Index::create(crate::indexing::ram_cleanup::open(dir)?, schema, settings)?;
         spec.save(dir)?;
         Self::wrap(index, spec, dir)
     }
@@ -540,7 +540,7 @@ impl DocIndex {
         let Some(spec) = SchemaSpec::load(dir)? else {
             return bad("the index has no schema spec");
         };
-        let index = Index::open(crate::indexing_ram_cleanup::open(dir)?)?;
+        let index = Index::open(crate::indexing::ram_cleanup::open(dir)?)?;
         Self::wrap(index, spec, dir)
     }
 
@@ -600,7 +600,7 @@ impl DocIndex {
                 Term::from_facet(field, &Facet::from_text(value.as_str().ok_or_else(wrong)?).map_err(|_| wrong())?)
             }
             FieldType::Bytes => {
-                let bytes = crate::util_base64::decode(value.as_str().ok_or_else(wrong)?).map_err(|_| wrong())?;
+                let bytes = crate::base64::decode(value.as_str().ok_or_else(wrong)?).map_err(|_| wrong())?;
                 Term::from_field_bytes(field, &bytes)
             }
         })
@@ -930,7 +930,7 @@ impl DocIndex {
                 OwnedValue::I64(n) => Value::from(n),
                 OwnedValue::F64(n) => Value::from(n),
                 OwnedValue::Facet(f) => Value::from(f.to_path_string()),
-                OwnedValue::Bytes(b) => Value::from(crate::util_base64::encode(&b)),
+                OwnedValue::Bytes(b) => Value::from(crate::base64::encode(&b)),
                 _ => Value::Null,
             };
             out.entry(name).or_default().push(value);
@@ -1230,7 +1230,7 @@ impl DocWriter {
             FieldType::F64 => out.add_f64(field, v.as_f64().ok_or_else(wrong)?),
             FieldType::Facet => out.add_facet(field, Facet::from_text(v.as_str().ok_or_else(wrong)?).map_err(|_| wrong())?),
             FieldType::Bytes => {
-                out.add_bytes(field, &crate::util_base64::decode(v.as_str().ok_or_else(wrong)?).map_err(|_| wrong())?)
+                out.add_bytes(field, &crate::base64::decode(v.as_str().ok_or_else(wrong)?).map_err(|_| wrong())?)
             }
             FieldType::Text => match v {
                 InputValue::Str(s) => out.add_text(field, s),

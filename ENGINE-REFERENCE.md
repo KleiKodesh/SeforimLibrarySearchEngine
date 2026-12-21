@@ -675,7 +675,7 @@ fields after them). The user index searches together with the library this
 way: every query, collector and statistic sees one index with more segments.
 
 ### seforim-engine `hebrew` module (formerly crate the engine's Hebrew text layer)
-- **Divine-name placeholder spellings** (`search_divine_name_placeholders.rs`, issue #39; FtsLib
+- **Divine-name placeholder spellings** (`search::word_matching::divine_name_placeholders`, issue #39; FtsLib
   `DivineNames.cs`, same table): two classes. Tetragrammaton: the full spelling
   U+05D9 U+05D4 U+05D5 U+05D4, the placeholders with U+05E7 or U+05D3 in places 2 and 4,
   and the double yod U+05D9 U+05D9. Elohim: U+05D0 U+05DC [U+05D5] X U+05D9 + suffix
@@ -725,7 +725,7 @@ way: every query, collector and statistic sees one index with more segments.
     its position (Otzaria's `RemoveLongFilter`, which keeps `len < 128`).
     Index, query parser and snippet locator count the same words, so index
     positions = the locator's positions and FtsLib's distance = Otzaria's.
-  - `dev/engine-tests/units/text_html_word_scanner_reference.rs` runs Otzaria's own functions (`text_word_rule.rs`,
+  - `dev/engine-tests/units/tokenizer/html_tokenizer/reference.rs` runs Otzaria's own functions (`tokenizer::plain_text_tokenizer`,
     verbatim) on the visible text; a property test keeps the single-pass
     scanner equal to it.
   - Two variants: `hebrew` strips nikud and te'amim, `hebrew_marked` keeps
@@ -838,7 +838,7 @@ way: every query, collector and statistic sees one index with more segments.
 - **Words + flags, no query syntax (appendix H).** The library reads no
   query syntax: each app parses its own (`*`, `?`, `~N`, `%`, `-`, `|`,
   `"..."`, `>N`, `/regex/`) into words with flags. What stays in the
-  library is text normalisation (`search_word_terms.rs` `word_terms`): the word
+  library is text normalisation (`search::word_matching::word_terms` `word_terms`): the word
   rule cuts a word into sub-words exactly as the index tokenizer (maqaf,
   punctuation; `*` / `?` count as word chars in a wildcard), quotes and
   marks fold as in the index, and a literal of 128 bytes or more is
@@ -849,7 +849,7 @@ way: every query, collector and statistic sees one index with more segments.
   parser lives in the test-only crate `dev/ftslib-query-syntax`
   (`tokenize_query`, `quoted_phrases`, `terms(q)`), and in the C# demo's
   `Host/FtsQuerySyntax.cs`.
-- **User regex queries `/.../`** (`search_regex.rs`, Otzaria's
+- **User regex queries `/.../`** (`search/regex.rs`, Otzaria's
   `search_regex.rs` `parse` / `fold_pattern` / `prepare_term_part` and its
   `term_automaton`; the app decides a regex and its kind (ABI 48: the
   `user_regex` option and `se_user_regex_kind` are gone) and sends one
@@ -1167,7 +1167,7 @@ way: every query, collector and statistic sees one index with more segments.
     locator's test (no snippet, no term table) and adds the passing lines.
     `exact` turns true when every hit is counted. This is FtsLib's path.
 - **Cross-line matching** (Otzaria's `continues_to_next_line`,
-  `search_cross_line.rs`; `cross_line` in `SearchOptions` / `SearchRequest`, C#
+  `search/cross_line.rs`; `cross_line` in `SearchOptions` / `SearchRequest`, C#
   `CrossLine`, Dart `crossLine`, Otzaria demo `--cross-line`; off by
   default, so FtsLib mode is unchanged). A match may start at the end of
   line L and end at the start of line L+1 of the same book (L+1 = the next
@@ -1390,7 +1390,7 @@ way: every query, collector and statistic sees one index with more segments.
   Opening off the UI thread (issue #34): C# `SeforimIndex.OpenAsync` /
   `CreateAsync` (thread pool, a token cancelled before the open gives a cancelled
   task); in Dart `SearchWorker` already opens its index inside the worker isolate.
-  No FM preload: the FM sidecar is memory-mapped (`index_term_substring_file.rs`, as FtsLib's
+  No FM preload: the FM sidecar is memory-mapped (`index::fm_index::file`, as FtsLib's
   `FmIndex` uses a `MemoryMappedFile`), so opening keeps only the mapping and the
   OS pages it in on use; a preload would gain almost nothing. Cold start / first
   frame are not timed yet (needs a full-DB run, on request).
@@ -1451,7 +1451,7 @@ way: every query, collector and statistic sees one index with more segments.
     core, built once on first use; `pools::search_pool`) from a measured
     cut-off: 32 KiB of text. Positions reads use the same pool. The old per-call
     thread spawn cost about 1 ms a batch (16 short lines: 0.04 ms, 32: 1.1
-    ms); see `examples/search_worker_pools.rs` and `search_worker_pools.rs` for the numbers.
+    ms); see `dev/micro-benchmarks/worker_pools.rs` and `engine/src/worker_pools.rs` for the numbers.
   - It applies the word-distance and order filters. A short window's
     neighbour context is the host's job, presentation only (no neighbour or
     DB logic in the engine, and no second locate).
@@ -1478,7 +1478,7 @@ way: every query, collector and statistic sees one index with more segments.
     word rule may cut them into sub-words) or word objects (this
     word's options + their own overrides; kind flags never inherited).
     Search-level `line_regex` = the line kind of the user regex (rejected in
-    library search). One lowering (`search_options.rs` `lower_words`); test queries
+    library search). One lowering (`search/options.rs` `lower_words`); test queries
     keep FtsLib syntax through the test-only crate `dev/ftslib-query-syntax`
     (`terms(q)`: edge stars stay FtsLib wildcards, the form for hosts with FtsLib syntax and KitveiHakodesh parity; `terms_with_flags(q)`: Otzaria-style, edge stars as `advanced_prefixes` / `advanced_suffixes` / `part_of_word`);
     `tests/terms_flags.rs` checks the flags' semantics.
@@ -1618,7 +1618,7 @@ way: every query, collector and statistic sees one index with more segments.
     packed straight into the output. Same `.fmi` bytes as before. Full library
     (1.97M terms, SSD copy, peak private bytes): 768 -> 123 MB, under a plain
     one-segment merge (198 MB); time 0.07-0.09 -> 0.10-0.11 min.
-    Measure with `cargo run --release -p micro-benchmarks --example term_substring_build -- <index copy>`.
+    Measure with `cargo run --release -p micro-benchmarks --example fm_index_build -- <index copy>`.
   - It serves the shapes FtsLib served with it: leading-`*` wildcards of
     the form `*core` and `*core*` (no `?`, core of 2+ letters) and fuzzy
     words. It also serves Otzaria's open-letter word options (advanced
@@ -1702,7 +1702,7 @@ way: every query, collector and statistic sees one index with more segments.
     term: Otzaria's `contains_attached_marks` on the raw line).
   - Default search on it: every walk (word walks, wildcard, `%`, fuzzy
     DFA, user regex, FM verification) reads the marks as zero width
-    (`seforim_engine::search_ignore_nikud::MarkFree`, a walk state around any term automaton)
+    (`seforim_engine::search::word_matching::ignore_nikud::MarkFree`, a walk state around any term automaton)
     and the cap counts the mark-free forms (tantivy `ZeroWidthChars`: the
     vocalized spellings of a word are one slot, summed doc counts), so the
     lines are those of the mark-stripped index. The plain fast path stays
@@ -2167,7 +2167,7 @@ stay available):
 - Linux: leaving `SCHED_IDLE` needs `RLIMIT_NICE` headroom (often 0), so
   without it the CPU side is `SCHED_BATCH` (reversible, weaker); the idle I/O
   class applies either way.
-- Pools (`engine/src/search/worker_pools.rs`): `indexing_pool()`, a lazily built rayon pool,
+- Pools (`engine/src/worker_pools.rs`): `indexing_pool()`, a lazily built rayon pool,
   one thread per core, each worker in the OS background mode for its life (start /
   exit handlers), for the engine's own parallel indexing-side work; a normal-priority
   search pool joins it with issue #24. No indexing-side code is parallel yet (the FM
@@ -2387,7 +2387,7 @@ full locate 38.7 vs 39.0 µs per 2.2 KB line, within noise).
 
 ## Autocomplete (Rust only so far)
 
-`LineIndex::completion` (`engine/src/inline_suggest/suggest.rs`): the words that
+`LineIndex::completion` (`engine/src/inline_suggest.rs`): the words that
 follow what the user is typing, offered only when one continuation is left.
 A search mode over the same index: no format change, no second index, and no
 positions needed.
@@ -2546,7 +2546,7 @@ line not in the index or a match only across a line break. Throws on an index
 without positions. Test `positioned::tests::hit_positions_span_the_word_window`.
 
 Cross-line matching on an index with positions decides every candidate pair
-on the joined positions (`search_cross_line.rs`: `L` up to its last content word,
+on the joined positions (`search/cross_line.rs`: `L` up to its last content word,
 `L + 1` from its first content word, from the `line_last` / `line_first`
 fields; `SnippetWindowLocator::tokenize_occurrences_across`), running the
 way of matching's own matcher across the break: FtsLib's distance and

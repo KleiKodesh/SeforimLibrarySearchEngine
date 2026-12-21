@@ -24,8 +24,8 @@
 //! reused across calls with no per-call heap allocation; the descriptor it
 //! returns views that scratch. One locator per thread.
 
-use crate::search_query_groups::PreparedQueryGroups;
-use crate::text_html_word_scanner::{TextToken, TextTokens};
+use crate::search::query_groups::PreparedQueryGroups;
+use crate::tokenizer::html_tokenizer::{TextToken, TextTokens};
 
 /// Words of context on each side of the match (FtsLib
 /// `SnippetDescriptorPipeline.DefaultContextWords`).
@@ -442,11 +442,11 @@ impl SnippetWindowLocator {
                     return p.ordinal as u32;
                 }
             }
-            if !norm.bytes().any(crate::text_hebrew_chars::is_term_quote_byte) {
+            if !norm.bytes().any(crate::tokenizer::character_classifier::is_term_quote_byte) {
                 return if ignore_quotes { prepared.get(norm).map_or(NO_TERM, |p| p.ordinal as u32) } else { NO_TERM };
             }
             unquoted.clear();
-            unquoted.extend(norm.chars().filter(|&c| !crate::text_hebrew_chars::is_term_quote(c)));
+            unquoted.extend(norm.chars().filter(|&c| !crate::tokenizer::character_classifier::is_term_quote(c)));
             if unquoted.is_empty() {
                 return NO_TERM;
             }
@@ -455,7 +455,7 @@ impl SnippetWindowLocator {
         if !phrase || k <= 1 {
             // every term token: straight off the scan, no token list kept
             // (the same words, offsets and marks as `tokenize`)
-            crate::text_html_word_scanner::scan_with(text, keep, |word, span| {
+            crate::tokenizer::html_tokenizer::scan_with(text, keep, |word, span| {
                 let ordinal = lookup(word);
                 if ordinal != NO_TERM {
                     mark_ranges.extend([span.utf16_start, span.utf16_end - span.utf16_start, ordinal as usize]);
@@ -1129,7 +1129,7 @@ fn word_of(text: &str, token: &TextToken, keep_marks: bool, out: &mut String) ->
         return true;
     }
     let mut words = 0;
-    crate::text_html_word_scanner::scan_with(&text[token.raw_start..token.raw_end], keep_marks, |w, _| {
+    crate::tokenizer::html_tokenizer::scan_with(&text[token.raw_start..token.raw_end], keep_marks, |w, _| {
         words += 1;
         if words == 1 {
             out.push_str(w);
@@ -2004,13 +2004,13 @@ pub(crate) type DocKey = (u32, DocId);
 /// One line's matched words: sorted `(position, term id)`.
 pub(crate) type Occurrences = Vec<(u32, u32)>;
 
-/// The postings of the `marked` line flag ([`MARKED_LINE`](crate::index_lines::MARKED_LINE):
+/// The postings of the `marked` line flag ([`MARKED_LINE`](crate::index::lines::MARKED_LINE):
 /// the lines holding an attached mark) in `segment`; None when no line has it.
 pub(crate) fn marked_postings(
     segment: &tantivy::SegmentReader,
     field: Field,
 ) -> Result<Option<tantivy::postings::SegmentPostings>> {
-    let term = Term::from_field_u64(field, crate::index_lines::MARKED_LINE);
+    let term = Term::from_field_u64(field, crate::index::lines::MARKED_LINE);
     Ok(segment.inverted_index(field)?.read_postings(&term, IndexRecordOption::Basic)?)
 }
 
@@ -2137,7 +2137,7 @@ impl PositionSource {
     }
 
     /// Whether each of `docs` carries the `marked` line flag
-    /// ([`MARKED_LINE`](crate::index_lines::MARKED_LINE): the line holds an
+    /// ([`MARKED_LINE`](crate::index::lines::MARKED_LINE): the line holds an
     /// attached mark), read from the flag's postings (false for None).
     pub(crate) fn marked_docs(&self, field: Field, docs: &[Option<DocKey>]) -> Result<Vec<bool>> {
         let mut out = vec![false; docs.len()];
@@ -2192,7 +2192,7 @@ impl PositionSource {
             // Work split across cores in two ways: by term (opening a posting
             // list is the fixed cost: at least 64 terms a part) and by doc
             // range (each part reopens its terms: at least 512 docs a part).
-            let threads = crate::search_worker_pools::search_pool().current_num_threads();
+            let threads = crate::worker_pools::search_pool().current_num_threads();
             // (a small batch reads on the caller's thread; a big one on the
             // persistent search pool)
             let term_parts = if present.len() < 128 { 1 } else { threads.min(present.len() / 64) };
@@ -2240,7 +2240,7 @@ impl PositionSource {
                     .flat_map(|t| wanted.chunks(doc_chunk).map(move |d| (t, d)))
                     .collect();
                 use rayon::prelude::*;
-                crate::search_worker_pools::search_pool()
+                crate::worker_pools::search_pool()
                     .install(|| parts.par_iter().map(|&(t, d)| read(t, d)).collect::<Result<Vec<_>>>())?
             };
             for (slot, pos, id) in found.into_iter().flatten() {

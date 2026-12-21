@@ -90,9 +90,9 @@ impl PreparedQueryGroups {
     pub fn from_text_words<T: AsRef<str>>(words: &[T], keep_marks: bool, ignore_quotes: bool) -> PreparedQueryGroups {
         let mut terms: Vec<String> = Vec::new();
         for w in words {
-            crate::text_html_word_scanner::scan_with(w.as_ref(), keep_marks, |term, _| {
+            crate::tokenizer::html_tokenizer::scan_with(w.as_ref(), keep_marks, |term, _| {
                 let term: String = if ignore_quotes {
-                    term.chars().filter(|&c| !crate::text_hebrew_chars::is_term_quote(c)).collect()
+                    term.chars().filter(|&c| !crate::tokenizer::character_classifier::is_term_quote(c)).collect()
                 } else {
                     term.to_string()
                 };

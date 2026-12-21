@@ -29,7 +29,7 @@ decided with the project owner item by item. Kept here so the issue can be answe
 | NE-032 row ranges -> position ranges | Done (ABI 73) | Mapping the host's own line ids to the engine's is engine logic: the search takes a filter on the host's ids, no host translation. |
 | NE-033 per-hit text status / renumbering detection | App's job | The window is short (an update in progress). The app knows which books are mid-update and filters those hits by line id. |
 | NE-034 index info in Dart | Done | `IndexBuildRecord`: typed view of the build record (indexed books, text hashes, pending / skipped). No engine change: the record is our Dart builder's. |
-| NE-036 / NE-037 snippet tags | Doing | Rule: snippets carry no tags except the highlight marks; marks end at word bounds. |
+| NE-036 / NE-037 snippet tags | Done (NE-036 fixed; NE-037 n/a: no HTML renderer in our code) | Rule: snippets carry no tags except the highlight marks; marks end at word bounds. |
 | NE-039 findPdfWordMatches | App's job | The engine returns data: each hit's matched word positions (`se_search_hit_positions`). Turning positions into boxes on the page is the app's, with PDFium, as KitveiHakodesh does (word numbering of the page text + PDFium drawing). |
 | NE-066 Dart tests in CI | Done (2320608) | Dart test + analyze for all three packages; non-blocking clippy. |
 | C# PRAGMA under a non-English locale | Fixed (6e719bc) | Numbers formatted with the invariant culture. |

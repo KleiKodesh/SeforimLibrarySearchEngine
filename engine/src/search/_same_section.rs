@@ -118,7 +118,7 @@ pub(crate) fn collect(
             .collect::<Result<Vec<_>>>()
     };
     // the engine's search pool, as the other parallel search steps
-    let parts = if tasks_len > 1 { crate::worker_pools::search_pool().install(run)? } else { run()? };
+    let parts = if tasks_len > 1 { crate::search::searcher::pool::search_pool().install(run)? } else { run()? };
     let mut out: Vec<WordSections> = (0..weights.len())
         .map(|_| WordSections { docs: vec![Vec::new(); segments.len()], sections: HashSet::new() })
         .collect();

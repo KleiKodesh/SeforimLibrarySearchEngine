@@ -44,4 +44,3 @@ mod tokenizer {
     mod index_tokenizer;
     mod plain_text_tokenizer;
 }
-mod worker_pools;

@@ -3152,3 +3152,44 @@ impl HitStream {
     }
 }
 }
+
+pub mod pool {
+//! The search's worker threads: one pool, one thread per core at normal priority, built lazily
+//! on first use, for a search batch's text work (snippet locating and count validation, positions
+//! reads). A batch goes parallel only when its texts reach [`PARALLEL_MIN_BYTES`]; below that it
+//! runs on the caller's thread (issue #24).
+
+use std::sync::OnceLock;
+
+/// The normal-priority pool for a search batch's parallel text work: the
+/// threads stay alive between calls, so a batch pays no thread spawn.
+pub fn search_pool() -> &'static rayon::ThreadPool {
+    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|i| format!("seforim-search-{i}"))
+            .build()
+            .expect("the search pool's threads could not be spawned")
+    })
+}
+
+/// A locate / count batch (snippet window, distance and count validation)
+/// whose texts hold fewer bytes than this runs sequentially on the caller's
+/// thread; from here on it is split across [`search_pool`].
+///
+/// Measured (issue #24, `dev/micro-benchmarks/search_pool.rs`, 8 cores, best of 2x10
+/// alternated, sequential vs pool): the pool loses below ~12 KB (16 short
+/// lines, 1.5 KB: 0.026 vs 0.119 ms; 6 KB: 0.070 vs 0.131 ms; 12 KB: 0.129
+/// vs 0.150 ms), wins from ~24 KB (0.259 vs 0.192 ms) and clearly from ~35 KB
+/// (long lines: 0.255 vs 0.183 ms; 47 KB: 0.478 vs 0.301 ms), ~3x on big
+/// batches (4,096 long lines: 32.6 vs 11.0 ms).
+pub const PARALLEL_MIN_BYTES: usize = 32 * 1024;
+
+/// True when a batch of `bytes` text bytes is worth the pool (`min`: the
+/// path's cut-off).
+pub(crate) fn parallel(bytes: usize, min: usize) -> bool {
+    bytes >= min && search_pool().current_num_threads() > 1
+}
+}

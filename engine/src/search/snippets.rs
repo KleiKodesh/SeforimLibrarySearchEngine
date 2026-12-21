@@ -2197,7 +2197,7 @@ impl PositionSource {
             // Work split across cores in two ways: by term (opening a posting
             // list is the fixed cost: at least 64 terms a part) and by doc
             // range (each part reopens its terms: at least 512 docs a part).
-            let threads = crate::worker_pools::search_pool().current_num_threads();
+            let threads = crate::search::searcher::pool::search_pool().current_num_threads();
             // (a small batch reads on the caller's thread; a big one on the
             // persistent search pool)
             let term_parts = if present.len() < 128 { 1 } else { threads.min(present.len() / 64) };
@@ -2245,7 +2245,7 @@ impl PositionSource {
                     .flat_map(|t| wanted.chunks(doc_chunk).map(move |d| (t, d)))
                     .collect();
                 use rayon::prelude::*;
-                crate::worker_pools::search_pool()
+                crate::search::searcher::pool::search_pool()
                     .install(|| parts.par_iter().map(|&(t, d)| read(t, d)).collect::<Result<Vec<_>>>())?
             };
             for (slot, pos, id) in found.into_iter().flatten() {
@@ -3227,10 +3227,10 @@ impl SnippetSession {
         let matchers = &self.matchers;
         let negative = self.negative.as_slice();
         let total: usize = texts.iter().map(&size).sum();
-        let threads = crate::worker_pools::search_pool().current_num_threads().min(texts.len().max(1));
+        let threads = crate::search::searcher::pool::search_pool().current_num_threads().min(texts.len().max(1));
         let mut located: Vec<T> = Vec::with_capacity(texts.len());
-        // a small batch runs on the caller's thread (worker_pools::PARALLEL_MIN_BYTES)
-        if threads <= 1 || !crate::worker_pools::parallel(total, crate::worker_pools::PARALLEL_MIN_BYTES) {
+        // a small batch runs on the caller's thread (searcher::pool::PARALLEL_MIN_BYTES)
+        if threads <= 1 || !crate::search::searcher::pool::parallel(total, crate::search::searcher::pool::PARALLEL_MIN_BYTES) {
             for t in texts {
                 located.push(f(matchers, negative, &mut self.locator, t));
             }
@@ -3274,7 +3274,7 @@ impl SnippetSession {
             let f = &f;
             // the persistent search pool: one task per locator, chunks taken
             // from the shared counter
-            crate::worker_pools::search_pool().scope(|scope| {
+            crate::search::searcher::pool::search_pool().scope(|scope| {
                 let (bounds, next) = (&bounds, &next);
                 for (locator, done) in self.pool[..threads].iter_mut().zip(done.iter_mut()) {
                     scope.spawn(move |_| loop {

@@ -1451,7 +1451,7 @@ way: every query, collector and statistic sees one index with more segments.
     core, built once on first use; `pools::search_pool`) from a measured
     cut-off: 32 KiB of text. Positions reads use the same pool. The old per-call
     thread spawn cost about 1 ms a batch (16 short lines: 0.04 ms, 32: 1.1
-    ms); see `dev/micro-benchmarks/worker_pools.rs` and `engine/src/worker_pools.rs` for the numbers.
+    ms); see `dev/micro-benchmarks/search_pool.rs` and `engine/src/search/searcher.rs` (section `pool`) for the numbers.
   - It applies the word-distance and order filters. A short window's
     neighbour context is the host's job, presentation only (no neighbour or
     DB logic in the engine, and no second locate).
@@ -2167,11 +2167,9 @@ stay available):
 - Linux: leaving `SCHED_IDLE` needs `RLIMIT_NICE` headroom (often 0), so
   without it the CPU side is `SCHED_BATCH` (reversible, weaker); the idle I/O
   class applies either way.
-- Pools (`engine/src/worker_pools.rs`): `indexing_pool()`, a lazily built rayon pool,
-  one thread per core, each worker in the OS background mode for its life (start /
-  exit handlers), for the engine's own parallel indexing-side work; a normal-priority
-  search pool joins it with issue #24. No indexing-side code is parallel yet (the FM
-  sidecar build is single-threaded and runs at normal priority, above).
+- Search pool (`engine/src/search/searcher.rs`, section `pool`): one normal-priority
+  thread per core for a search batch's text work (issue #24). No indexing-side code
+  is parallel (the FM sidecar build is single-threaded and runs at normal priority, above).
 - Micro benchmark: `cargo run --release -p micro-benchmarks --example
   throttle -- [lines] [rounds]` (auto vs fixed, watcher
   overhead, simulated pressure).

@@ -37,7 +37,6 @@ pub mod search {
 }
 pub mod tokenizer;
 pub mod throttle;
-pub mod worker_pools;
 // The C ABI names the engine by its crate name, as hosts' Rust does.
 extern crate self as seforim_engine;
 

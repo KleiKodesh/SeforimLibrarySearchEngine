@@ -46,8 +46,8 @@ name = "snippets_from_positions"
 path = "snippets_from_positions.rs"
 
 [[example]]
-name = "worker_pools"
-path = "worker_pools.rs"
+name = "search_pool"
+path = "search_pool.rs"
 
 [[example]]
 name = "term_dictionary_stats"

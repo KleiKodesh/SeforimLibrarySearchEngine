@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Kitvei HaKodesh's seforim.db reading and full-text search host layer over the engine package
+    (../KitveiHakodesh.Search.csproj). A separate project so the engine package stays free of
+    SQLite / zstd (CLAUDE.md: one SQLite per host app).
+    Root folder: reads seforim.db (schema probe, zstd line content, catalog order, footnote ids,
+    provenance fingerprint, the pooled corpus, the related-forms lexicon, user spaces) on
+    Microsoft.Data.Sqlite. FullTextSearch/: the host logic ported from KitveiHakodesh Core /
+    FtsLib (index build and per-book updates, FtsLib's batch plan, snippet texts).
+    NetFrameworkShims.cs: language and BCL shims for .NET Framework 4.8.
+    Used by the demo (kitveihakodesh/demo), the test project.
+  -->
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net48</TargetFrameworks>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <!-- Core's sources rely on implicit usings; on net48 the SDK adds the same set. -->
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget Condition="'$(OS)' == 'Windows_NT'">x64</PlatformTarget>
+    <RootNamespace>KitveiHakodesh.SeforimDbReading</RootNamespace>
+    <NoWarn>$(NoWarn);CS1591;CS8600;CS8601;CS8602;CS8603;CS8604;CS8618;CS8625</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\KitveiHakodesh.Search.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="SeforimSearch.Demo" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <Using Include="KitveiHakodesh.SeforimDbReading.Compat" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <PackageReference Include="System.Text.Json" Version="10.0.5" />
+  </ItemGroup>
+
+</Project>

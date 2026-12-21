@@ -1,9 +1,9 @@
-using SeforimSearch.Demo.Host;
+using KitveiHakodesh.SeforimDbReading.FullTextSearch;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using SeforimSearch.Demo.SeforimDbFullTextSearch;
+using KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch;
 using KitveiHakodesh.Search;
 
 namespace SeforimSearch.Demo

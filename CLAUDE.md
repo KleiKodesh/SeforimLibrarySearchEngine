@@ -87,7 +87,7 @@ in one or two lines. Remove entries that turn out to be wrong.
   the C ABI has generic shareable indexes + peers + rules + own columns (`se_shared_index_*`,
   `se_index_attach_peers`, `se_index_set_rules`, `se_writer_add_lines_values`,
   `se_index_stored_texts`); the registry / id layout / path rules are C#
-  `kitveihakodesh/demo/SeforimDb/UserSpaceIndex.cs` and Dart `db/user_index.dart`. Step 3 done
+  `kitveihakodesh/lib/SeforimDbReading/UserSpaceIndex.cs` and Dart `db/user_index.dart`. Step 3 done
   (stages 1-11). Left: none.
 - **THE INDEX IS THE BARE MINIMUM (engine + seforim.db in tandem).** The engine is
   always used together with the seforim.db SQLite DB, so the index stores only the
@@ -188,7 +188,8 @@ in one or two lines. Remove entries that turn out to be wrong.
   expanded onto each negative word by the host).
 - **C# must build and run on .NET 10 AND .NET Framework 4.8.** Package =
   netstandard2.0; demo = `net10.0;net48`, x64.
-- **The C# demo's host layer (`Host/`) keeps FtsLib / Core class and member names** (step-for-step port).
+- **The C# host layer (`kitveihakodesh/lib/SeforimDbReading/FullTextSearch/`) keeps FtsLib / Core class and member names** (step-for-step port).
+  Approved exceptions (user, 2026-12-21): `LineIndexAdapter` (Core's `TantivySeforimIndex`), `FullTextSearchTypes.cs` (`FtsLibTypes.cs`).
 - **The C# package (`KitveiHakodesh.Search`) supports ONLY what KitveiHakodesh uses** (user,
   2026-11-16; KHS reaches it through FtsLib.Tantivy and its folder indexes; verify in KHS's
   CSharpBackend + vue-frontend before adding/removing), e.g. full-text search (search, stream, group
@@ -208,9 +209,10 @@ in one or two lines. Remove entries that turn out to be wrong.
   README.md in the SAME commit. Never leave it for later; don't wait to be asked.
 - **One SQLite per host app** (user, 2026-11-16): the C# engine package holds no SQLite / zstd;
   each host feeds it from its own DB code (KitveiHakodesh through its own `FtsLib.Tantivy`
-  drop-in; the demo through its own `kitveihakodesh/demo/SeforimDb/`). The FtsLib-shaped facade project
+  drop-in; the demo through `kitveihakodesh/lib/SeforimDbReading/`, its own project
+  `KitveiHakodesh.SeforimDbReading.csproj`, kept out of the package). The FtsLib-shaped facade project
   (`SeforimSearch.FtsFacade`) was deleted 2026-12-02 (user): obsolete once KHS had its drop-in;
-  its host logic lives on in the demo's `Host/` folder.
+  its host logic lives on in `kitveihakodesh/lib/SeforimDbReading/FullTextSearch/`.
 - **Multi-platform**: any native OS through one C ABI; web goes through a server.
   The index is shipped prebuilt AND must be buildable/updatable on the user's machine.
 - **Correct windows over speed, under one second** (user, 2026-12-02): on an index with
@@ -250,10 +252,12 @@ engine/src/ffi.rs        C ABI → seforim_search_native.dll (the engine crate's
    ↑
 kitveihakodesh/lib/      NativeBinding.cs (thin binding) + .NET API, netstandard2.0
    ↑
-kitveihakodesh/demo/     CLI + selftest; Host/ = host logic ported from Core / FtsLib
-                               (build / updates, coordinator, batch plan, snippet texts);
-                               reads seforim.db through its SeforimDb/
-                               (seforim.db code copied from Core, sqlite + zstd)
+kitveihakodesh/lib/SeforimDbReading/  own project (not in the package): seforim.db reading
+                               (code copied from Core, sqlite + zstd); FullTextSearch/ = host
+                               logic ported from Core / FtsLib (build / updates, coordinator,
+                               batch plan, snippet texts)
+   ↑
+kitveihakodesh/demo/     CLI + selftest (the test project)
 ```
 
 Search flow: the app parses its own syntax into words + flags (`SearchOptions.terms`;

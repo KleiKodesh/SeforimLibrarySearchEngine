@@ -5,8 +5,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
-using SeforimSearch.Demo.Host;
-using SeforimSearch.Demo.SeforimDbFullTextSearch;
+using KitveiHakodesh.SeforimDbReading.FullTextSearch;
+using KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch;
 
 namespace SeforimSearch.Demo
 {

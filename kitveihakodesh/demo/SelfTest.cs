@@ -5,8 +5,9 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
-using SeforimSearch.Demo.Host;
-using SeforimSearch.Demo.SeforimDbFullTextSearch;
+using KitveiHakodesh.SeforimDbReading;
+using KitveiHakodesh.SeforimDbReading.FullTextSearch;
+using KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch;
 using KitveiHakodesh.Search;
 
 namespace SeforimSearch.Demo
@@ -503,7 +504,7 @@ INSERT INTO book (id, categoryId, title, orderIndex) VALUES (1, 1, 'book one', 2
             }
             using var r = new SqliteConnection($"Data Source={path};Mode=ReadOnly;Pooling=False");
             r.Open();
-            using var codec = SeforimSearch.Demo.SeforimDb.SeforimDbLineContentCodec.Create(r);
+            using var codec = KitveiHakodesh.SeforimDbReading.SeforimDbLineContentCodec.Create(r);
             Check(codec.Decode(Compress(first, "alpha one"), 1) == "alpha one", "first dictionary");
             using (var cmd = w.CreateCommand())
             {
@@ -530,7 +531,7 @@ INSERT INTO book (id, categoryId, title, orderIndex) VALUES (1, 1, 'book one', 2
             }
             using var r = new SqliteConnection($"Data Source={path};Mode=ReadOnly;Pooling=False");
             r.Open();
-            using var codec = SeforimSearch.Demo.SeforimDb.SeforimDbLineContentCodec.Create(r);
+            using var codec = KitveiHakodesh.SeforimDbReading.SeforimDbLineContentCodec.Create(r);
             // KLUv-looking text: not base64 at all, and base64 without a frame header
             Check(codec.Decode("KLUv is how it starts", 5) == "KLUv is how it starts", "not base64: stays text");
             Check(codec.Decode("KLUvAAAAAAAA", 5) == "KLUvAAAAAAAA", "base64 without a frame header: stays text");
@@ -539,7 +540,7 @@ INSERT INTO book (id, categoryId, title, orderIndex) VALUES (1, 1, 'book one', 2
             {
                 string? message = null;
                 try { codec.Decode(value, 4242); }
-                catch (SeforimSearch.Demo.SeforimDb.SeforimDbContentCodecException e) { message = e.Message; }
+                catch (KitveiHakodesh.SeforimDbReading.SeforimDbContentCodecException e) { message = e.Message; }
                 Check(message != null && message.Contains("4242"), "a frame with a missing dictionary must raise naming the line: " + message);
             }
         }
@@ -752,40 +753,40 @@ INSERT INTO book (id, categoryId, title, orderIndex) VALUES (1, 1, 'book one', 2
         /// search path while indexing stays strict, and the id guard.</summary>
         private static void NotesBooks(string unusedDb, string dir)
         {
-            const long R = SeforimDb.SeforimDbNoteIds.ReservedStart;
+            const long R = SeforimDbNoteIds.ReservedStart;
             const long MaxLine = (1L << 36) - 1;
             Check(R == 4503599627370496L, "R = 2^52");
-            Check(!SeforimDb.SeforimDbNoteIds.IsVirtual(R - 1) && SeforimDb.SeforimDbNoteIds.IsVirtual(R), "R-1 real, R virtual");
-            Check(SeforimDb.SeforimDbNoteIds.EncodeLine(MaxLine, 65535) == (1L << 53) - 1, "lineId 2^36-1 / note 65535 -> 2^53-1 (JS-safe max)");
-            Check(SeforimDb.SeforimDbNoteIds.EncodeLine(0, 0) == R, "lineId 0 / note 0 -> R");
-            long v = SeforimDb.SeforimDbNoteIds.EncodeLine(10350062, 54);
-            Check(SeforimDb.SeforimDbNoteIds.TryDecodeLine(v, out long dl, out int dn) && dl == 10350062 && dn == 54, "line roundtrip");
-            long vMax = SeforimDb.SeforimDbNoteIds.EncodeLine(MaxLine, 65535);
-            Check(SeforimDb.SeforimDbNoteIds.TryDecodeLine(vMax, out long dlm, out int dnm) && dlm == MaxLine && dnm == 65535, "max line roundtrip");
-            Check(SeforimDb.SeforimDbNoteIds.TryDecodeBook(SeforimDb.SeforimDbNoteIds.EncodeBook(8440), out long db8) && db8 == 8440, "book roundtrip");
-            Check(SeforimDb.SeforimDbNoteIds.TryDecodeBook(SeforimDb.SeforimDbNoteIds.EncodeBook(R - 1), out long dbm) && dbm == R - 1, "book R-1 roundtrip");
-            Check(Throws<ArgumentOutOfRangeException>(() => SeforimDb.SeforimDbNoteIds.EncodeLine(1L << 36, 0)), "lineId 2^36 rejected");
-            Check(Throws<ArgumentOutOfRangeException>(() => SeforimDb.SeforimDbNoteIds.EncodeLine(1, 65536)), "noteIndex 65536 rejected");
-            Check(Throws<ArgumentOutOfRangeException>(() => SeforimDb.SeforimDbNoteIds.EncodeBook(R)), "book R rejected");
-            Check(!Throws<SeforimDb.SeforimDbNoteIdRangeException>(() => SeforimDb.SeforimDbNoteIds.EnsureRepresentable(R - 1, R - 1, MaxLine, 0, 65535)), "guard: R-1 ok");
-            Check(Throws<SeforimDb.SeforimDbNoteIdRangeException>(() => SeforimDb.SeforimDbNoteIds.EnsureRepresentable(R, 1, 1, 0, 0)), "guard: line.id R rejected");
-            Check(Throws<SeforimDb.SeforimDbNoteIdRangeException>(() => SeforimDb.SeforimDbNoteIds.EnsureRepresentable(1, R, 1, 0, 0)), "guard: book.id R rejected");
-            Check(Throws<SeforimDb.SeforimDbNoteIdRangeException>(() => SeforimDb.SeforimDbNoteIds.EnsureRepresentable(1, 1, 1L << 36, 0, 0)), "guard: note lineId 2^36 rejected");
-            Check(Throws<SeforimDb.SeforimDbNoteIdRangeException>(() => SeforimDb.SeforimDbNoteIds.EnsureRepresentable(1, 1, 1, -1, 0)), "guard: noteIndex -1 rejected");
-            Check(Throws<SeforimDb.SeforimDbNoteIdRangeException>(() => SeforimDb.SeforimDbNoteIds.EnsureRepresentable(1, 1, 1, 0, 65536)), "guard: noteIndex 65536 rejected");
+            Check(!SeforimDbNoteIds.IsVirtual(R - 1) && SeforimDbNoteIds.IsVirtual(R), "R-1 real, R virtual");
+            Check(SeforimDbNoteIds.EncodeLine(MaxLine, 65535) == (1L << 53) - 1, "lineId 2^36-1 / note 65535 -> 2^53-1 (JS-safe max)");
+            Check(SeforimDbNoteIds.EncodeLine(0, 0) == R, "lineId 0 / note 0 -> R");
+            long v = SeforimDbNoteIds.EncodeLine(10350062, 54);
+            Check(SeforimDbNoteIds.TryDecodeLine(v, out long dl, out int dn) && dl == 10350062 && dn == 54, "line roundtrip");
+            long vMax = SeforimDbNoteIds.EncodeLine(MaxLine, 65535);
+            Check(SeforimDbNoteIds.TryDecodeLine(vMax, out long dlm, out int dnm) && dlm == MaxLine && dnm == 65535, "max line roundtrip");
+            Check(SeforimDbNoteIds.TryDecodeBook(SeforimDbNoteIds.EncodeBook(8440), out long db8) && db8 == 8440, "book roundtrip");
+            Check(SeforimDbNoteIds.TryDecodeBook(SeforimDbNoteIds.EncodeBook(R - 1), out long dbm) && dbm == R - 1, "book R-1 roundtrip");
+            Check(Throws<ArgumentOutOfRangeException>(() => SeforimDbNoteIds.EncodeLine(1L << 36, 0)), "lineId 2^36 rejected");
+            Check(Throws<ArgumentOutOfRangeException>(() => SeforimDbNoteIds.EncodeLine(1, 65536)), "noteIndex 65536 rejected");
+            Check(Throws<ArgumentOutOfRangeException>(() => SeforimDbNoteIds.EncodeBook(R)), "book R rejected");
+            Check(!Throws<SeforimDbNoteIdRangeException>(() => SeforimDbNoteIds.EnsureRepresentable(R - 1, R - 1, MaxLine, 0, 65535)), "guard: R-1 ok");
+            Check(Throws<SeforimDbNoteIdRangeException>(() => SeforimDbNoteIds.EnsureRepresentable(R, 1, 1, 0, 0)), "guard: line.id R rejected");
+            Check(Throws<SeforimDbNoteIdRangeException>(() => SeforimDbNoteIds.EnsureRepresentable(1, R, 1, 0, 0)), "guard: book.id R rejected");
+            Check(Throws<SeforimDbNoteIdRangeException>(() => SeforimDbNoteIds.EnsureRepresentable(1, 1, 1L << 36, 0, 0)), "guard: note lineId 2^36 rejected");
+            Check(Throws<SeforimDbNoteIdRangeException>(() => SeforimDbNoteIds.EnsureRepresentable(1, 1, 1, -1, 0)), "guard: noteIndex -1 rejected");
+            Check(Throws<SeforimDbNoteIdRangeException>(() => SeforimDbNoteIds.EnsureRepresentable(1, 1, 1, 0, 65536)), "guard: noteIndex 65536 rejected");
 
             // ---- order, reads, search, hit -> source, unreadable
             string db = CreateNotesDb(dir, "notes",
                 "INSERT INTO line (id, bookId, lineIndex, content) VALUES (10, 1, 0, 'alpha beta'), (11, 1, 1, 'gamma delta'), (12, 1, 2, 'epsilon'), (20, 2, 0, 'omega');" +
                 "INSERT INTO line_note VALUES (11, 1, 3, 1, char(65279) || 'zetanote kappa'), (11, 0, 1, 1, 'etanote'), (10, 0, 2, 0, 'thetanote');");
-            long n10 = SeforimDb.SeforimDbNoteIds.EncodeLine(10, 0), n110 = SeforimDb.SeforimDbNoteIds.EncodeLine(11, 0), n111 = SeforimDb.SeforimDbNoteIds.EncodeLine(11, 1);
-            long notesBook = SeforimDb.SeforimDbNoteIds.EncodeBook(1);
+            long n10 = SeforimDbNoteIds.EncodeLine(10, 0), n110 = SeforimDbNoteIds.EncodeLine(11, 0), n111 = SeforimDbNoteIds.EncodeLine(11, 1);
+            long notesBook = SeforimDbNoteIds.EncodeBook(1);
             using (var corpus = new SeforimDbFtsCorpus(db))
             {
                 var order = corpus.ReadDocumentsWithBookInResultOrder(0).ToList();
                 Check(string.Join(",", order.Select(d => d.Id)) == string.Join(",", new long[] { 10, 11, 12, n10, n110, n111, 20 }),
                       "order: book lines, its notes book in source order, next book: " + string.Join(",", order.Select(d => d.Id)));
-                Check(order.Where(d => SeforimDb.SeforimDbNoteIds.IsVirtual(d.Id)).All(d => d.BookId == notesBook),
+                Check(order.Where(d => SeforimDbNoteIds.IsVirtual(d.Id)).All(d => d.BookId == notesBook),
                       "notes carry the virtual book id");
                 Check(order.First(d => d.Id == n111).Text == "zetanote kappa", "BOM stripped from a note body");
                 Check(corpus.CountDocuments() == 7, "count includes notes");
@@ -858,13 +859,13 @@ INSERT INTO book (id, categoryId, title, orderIndex) VALUES (1, 1, 'book one', 2
                     counts = engine.Index.CountByBook("gamma delta", new TantivySearchOptions { MaxWordDistance = 5 },
                                                       CancellationToken.None, 4096, out _, countRows);
                 }
-                catch (SeforimDb.SeforimDbContentCodecException) { countThrew = true; }
+                catch (SeforimDbContentCodecException) { countThrew = true; }
                 // (the fixture index has positions: the distance is decided from the
                 // positions during the search, issue #21, so the count reads no text
                 // and the unreadable line 11 counts as the hit it is)
                 Check(!countThrew && counts!.Exact && counts.Total == 1 && countRows.Count == 0,
                       $"CountByBook: unreadable row counted, not thrown (threw {countThrew}, rows {countRows.Count})");
-                Check(!Throws<SeforimDb.SeforimDbContentCodecException>(() =>
+                Check(!Throws<SeforimDbContentCodecException>(() =>
                           engine.Index.CountByBook("gamma delta", new TantivySearchOptions { MaxWordDistance = 5 })),
                       "CountByBook without a rows object is lenient too");
             }
@@ -884,7 +885,7 @@ INSERT INTO book (id, categoryId, title, orderIndex) VALUES (1, 1, 'book one', 2
             {
                 string? message = null;
                 try { corpus.ReadDocumentsWithBookInResultOrder(0).ToList(); }
-                catch (SeforimDb.SeforimDbContentCodecException e) { message = e.Message; }
+                catch (SeforimDbContentCodecException e) { message = e.Message; }
                 Check(message?.Contains("line 10") == true, "indexing an unreadable note throws naming its line: " + message);
             }
 
@@ -896,7 +897,7 @@ INSERT INTO book (id, categoryId, title, orderIndex) VALUES (1, 1, 'book one', 2
             {
                 string? message = null;
                 try { corpus.ReadDocumentsWithBookInResultOrder(0).ToList(); }
-                catch (SeforimDb.SeforimDbNoteIdRangeException e) { message = e.Message; }
+                catch (SeforimDbNoteIdRangeException e) { message = e.Message; }
                 Check(message?.Contains("4503599627370496") == true, "guard fails the build naming the id");
             }
 

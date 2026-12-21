@@ -1,6 +1,6 @@
 using System;
 using System.IO;
-using SeforimSearch.Demo.SeforimDbFullTextSearch;
+using KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch;
 using KitveiHakodesh.Search;
 
 namespace SeforimSearch.Demo

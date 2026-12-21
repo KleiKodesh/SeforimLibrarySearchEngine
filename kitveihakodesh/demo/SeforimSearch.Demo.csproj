@@ -2,10 +2,9 @@
 
   <!--
     The demo CLI and selftest: the engine package (kitveihakodesh/lib, KitveiHakodesh.Search) fed
-    from seforim.db. SeforimDb/ reads seforim.db (schema probe, zstd line content, catalog order,
-    footnote ids, provenance fingerprint, the pooled corpus, the related-forms lexicon) on
-    Microsoft.Data.Sqlite: the demo's own SQLite (the engine package holds none). Host/ holds
-    the demo's host logic ported from KitveiHakodesh Core / FtsLib: index build and per-book updates, FtsLib's batch plan, snippet texts.
+    from seforim.db through kitveihakodesh/lib/SeforimDbReading (KitveiHakodesh.SeforimDbReading:
+    seforim.db reading on Microsoft.Data.Sqlite and the full-text search host layer; the engine
+    package holds no SQLite).
 
     Builds and runs on both .NET 10 and .NET Framework 4.8.
   -->
@@ -26,10 +25,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\lib\KitveiHakodesh.Search.csproj" />
+    <ProjectReference Include="..\lib\SeforimDbReading\KitveiHakodesh.SeforimDbReading.csproj" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
-    <Using Include="SeforimSearch.Demo.Compat" />
+    <Using Include="KitveiHakodesh.SeforimDbReading.Compat" />
   </ItemGroup>
 
   <ItemGroup>

@@ -3,8 +3,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
-using SeforimSearch.Demo.Host;
-using SeforimSearch.Demo.SeforimDbFullTextSearch;
+using KitveiHakodesh.SeforimDbReading.FullTextSearch;
+using KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch;
 using KitveiHakodesh.Search;
 
 namespace SeforimSearch.Demo

@@ -63,7 +63,7 @@ def main():
 
     formats = {
         "Dart indexSchemaVersion": grab("otzaria/lib/index_format.dart", r"const String indexSchemaVersion = '([^']+)';"),
-        "C# IndexFormatVersion": grab("kitveihakodesh/demo/Host/LineIndexAdapter.cs", r'public const string IndexFormatVersion = "([^"]+)";'),
+        "C# IndexFormatVersion": grab("kitveihakodesh/lib/SeforimDbReading/FullTextSearch/LineIndexAdapter.cs", r'public const string IndexFormatVersion = "([^"]+)";'),
     }
     if len(set(formats.values())) != 1:
         errors.append("index format versions differ: " + ", ".join(f"{k}={v}" for k, v in formats.items()))

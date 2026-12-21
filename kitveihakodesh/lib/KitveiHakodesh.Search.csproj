@@ -27,7 +27,15 @@
     <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="8.0.0" />
   </ItemGroup>
 
+  <!-- SeforimDbReading/ is its own project (SQLite, zstd); not part of this package. -->
   <ItemGroup>
+    <Compile Remove="SeforimDbReading\**" />
+    <None Remove="SeforimDbReading\**" />
+    <EmbeddedResource Remove="SeforimDbReading\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="KitveiHakodesh.SeforimDbReading" />
     <!-- the demo's selftest checks the writer's scope keys step by step (LastScopeKey) -->
     <InternalsVisibleTo Include="SeforimSearch.Demo" />
   </ItemGroup>

@@ -24,7 +24,7 @@ void main() {
   late Directory tmp;
   late SeforimIndex index;
   const text = 'והתורה ניתנה למשה';
-  const text2 = 'בראשית ברא אלהים את השמים ואת הארץ';
+  const text2 = 'בראשית ברא המלך את השמים ואת הארץ';
 
   setUpAll(() {
     SeforimNative.load(_nativePath());

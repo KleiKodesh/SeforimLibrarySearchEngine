@@ -1,7 +1,7 @@
 # Word-model parity set: one-letter words, digit runs and word distances
 # across them (FtsLib's word model = Otzaria's). One query per line;
 # optional TAB + max word distance. FtsLib syntax.
-ה' אלהים
+ה' הארץ
 ר' עקיבא	0
 אמר ר	0
 ב ג

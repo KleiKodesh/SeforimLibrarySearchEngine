@@ -10,4 +10,6 @@
 > **Storage:** the engine never picks where files go on the user's computer (semantic files, indexes,
 > downloads, temp files): every path comes from the host app through the API. Details: CONTRIBUTING.md.
 
+> **Index format:** never propose or make an index format / schema change (it forces every user to rebuild). Details: CONTRIBUTING.md.
+
 Then follow AGENTS.md and CONTRIBUTING.md.

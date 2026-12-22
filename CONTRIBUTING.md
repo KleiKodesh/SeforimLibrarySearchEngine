@@ -83,6 +83,11 @@ the caller through the API. No default folders, no AppData / home / XDG / `temp_
 fixed names outside the folders the host gave. Work files go inside a folder the host passed (or one
 it names for scratch). Tests and benchmarks may use temporary folders.
 
+### Never change the index format to solve a problem (maintainer, 2026-12-22)
+
+Never propose or make a change to the index format or schema (new stored fields, columns, a rebuild
+for users) to fix speed or a feature. Solve it with what the index already holds.
+
 ### Capabilities vs usage
 
 - Capabilities are Rust. Usage is C# or Dart.

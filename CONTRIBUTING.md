@@ -10,6 +10,7 @@ Binding for every contributor: people, Claude and any other agent.
 - `engine/` and `kitveihakodesh/` are restricted: only `pcinfogmach` and `KleiKodesh` (or an agent
   working for them) may change anything in them.
 - The Otzaria team works in `otzaria/` only.
+- `pcinfogmach` and `KleiKodesh` (and their agents) may edit every folder, `otzaria/` included.
 - Anything else that needs a change in a restricted folder: open a GitHub issue that describes the
   change and why, assign it to `KleiKodesh`, and do not make the change yourself (no commit, no
   pull request touching those folders).
@@ -82,6 +83,10 @@ HaKodesh keeps everything beside the app; Otzaria uses its own folders), so ever
 the caller through the API. No default folders, no AppData / home / XDG / `temp_dir()` lookups, no
 fixed names outside the folders the host gave. Work files go inside a folder the host passed (or one
 it names for scratch). Tests and benchmarks may use temporary folders.
+
+Finding an existing file the host did not name (e.g. the ONNX Runtime DLL via `OTZARIA_ONNX_RUNTIME`
+or beside the model, or `seforim.db` in the apps' known folders) is allowed as a fallback, as long as
+a path the host passes always wins. Writing is never done outside the host's folders.
 
 ### Never change the index format to solve a problem (maintainer, 2026-12-22)
 

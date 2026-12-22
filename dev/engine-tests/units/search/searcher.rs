@@ -2703,3 +2703,243 @@ fn set_rule_scope_keys(docs: &mut [LineDoc], anchors: &std::collections::HashMap
         d.scope_key = Some(key);
     }
 }
+
+// Issue #50 (Otzaria's review): words for the options below (escaped)
+const I50_P: &str = "\u{05D0}\u{05D1}\u{05D2}";
+const I50_Q: &str = "\u{05D3}\u{05D4}\u{05D5}";
+const I50_R: &str = "\u{05D6}\u{05D7}\u{05D8}";
+const I50_S: &str = "\u{05DB}\u{05DC}\u{05DD}";
+const I50_T: &str = "\u{05E0}\u{05E1}\u{05E2}";
+const I50_F: &str = "\u{05E4}\u{05E6}\u{05E7}";
+
+/// NE-023: `LineIndex::count` gives a search's totals without its hits:
+/// equal to the search's own exact counts (counted on the texts where they
+/// decide), on both index flavours, with a book filter, negatives, a
+/// phrase and a deleted line; inexact only where the texts decide.
+#[test]
+fn count_without_hits_equals_the_search_counts() {
+    let (p, q, r, f) = (I50_P, I50_Q, I50_R, I50_F);
+    let texts = [
+        format!("{p} {q}"),
+        format!("{p} {f} {q}"),
+        format!("{q} {p}"),
+        format!("{p} {r}"),
+        format!("{r} {f}"),
+        format!("{p} {q} {r}"),
+        format!("{p}"),
+        format!("{q} {f} {p} {q}"),
+    ];
+    for positions in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let lines: Vec<LineDoc> =
+            texts.iter().enumerate().map(|(i, t)| line(i as u64, i as u64, 1 + i as u64 % 3, t)).collect();
+        let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &lines);
+        // a deleted line is no hit and no count
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        w.delete(6);
+        w.commit(None).unwrap();
+        let plain = |s: String| ftslib_query_syntax::opts_plain(&s);
+        let cases: Vec<SearchOptions> = vec![
+            plain(p.to_string()),
+            plain(format!("{p} {q}")),
+            plain(format!("{p}*")),
+            SearchOptions { books: Some(vec![2, 3]), ..plain(format!("{p} {q}")) },
+            ftslib_query_syntax::opts_neg(p, r),
+            plain(format!("\"{p} {q}\"")),
+            SearchOptions { books: Some(vec![1]), ..plain(format!("\"{p} {q}\"")) },
+            SearchOptions { order: ResultsOrder::Relevance, with_scores: true, ..plain(format!("{p} {q}")) },
+        ];
+        for o in cases {
+            let c = index.count_options(&o, None).unwrap();
+            let mut s = index.search_options(&SearchOptions { order: ResultsOrder::Catalog, with_scores: false, ..o.clone() }).unwrap();
+            if s.count_needs_text() {
+                let hit_texts: Vec<&str> = s.hits.iter().map(|h| texts[h.line_id as usize].as_str()).collect();
+                s.count_batch(&hit_texts).unwrap();
+            }
+            let want = s.counts();
+            assert!(want.exact);
+            assert!(!c.declined && !c.truncated);
+            if c.exact {
+                assert_eq!((c.total, &c.books), (want.total, &want.books), "positions={positions} {o:?}");
+            } else {
+                // only where the texts decide: every candidate, an upper bound
+                assert!(!positions && c.total >= want.total, "positions={positions} {o:?}");
+            }
+            // the plain AND / one word / book filter never need the texts
+            if o.terms.iter().all(|t| t.options.exclude != Some(true) && t.options.phrase.is_none()) {
+                assert!(c.exact, "positions={positions} {o:?}");
+            }
+            if positions {
+                assert!(c.exact, "{o:?}");
+            }
+        }
+    }
+}
+
+/// NE-015: `divine_name_spellings: false` searches the word as typed only.
+#[test]
+fn divine_name_spellings_can_be_turned_off() {
+    // placeholder spellings only (never a Divine Name in test text)
+    let qof = "\u{05D9}\u{05E7}\u{05D5}\u{05E7}";
+    let dalet = "\u{05D9}\u{05D3}\u{05D5}\u{05D3}";
+    let docs = [line(1, 0, 1, &format!("{I50_P} {qof}")), line(2, 1, 1, &format!("{I50_P} {dalet}"))];
+    for positions in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
+        let o = ftslib_query_syntax::opts_plain(qof);
+        assert_eq!(located_ids(&index, &docs, &o), vec![1, 2], "positions={positions}");
+        let off = SearchOptions { divine_name_spellings: false, ..o };
+        assert_eq!(located_ids(&index, &docs, &off), vec![1], "positions={positions}");
+        // a quoted phrase too
+        let phrase = SearchOptions { divine_name_spellings: false, ..ftslib_query_syntax::opts_plain(&format!("\"{I50_P} {dalet}\"")) };
+        assert_eq!(located_ids(&index, &docs, &phrase), vec![2], "positions={positions}");
+    }
+}
+
+/// NE-019: `alternatives_as_phrases` searches a word's alternative of
+/// several words as an adjacent, ordered phrase in the word's place; off,
+/// each of its words joins the slot (today's results, unchanged).
+#[test]
+fn alternatives_of_several_words_as_phrases() {
+    let (p, q, r, s, t, f) = (I50_P, I50_Q, I50_R, I50_S, I50_T, I50_F);
+    let docs: Vec<LineDoc> = [
+        format!("{p} {f}"),     // 0
+        format!("{s} {t} {f}"), // 1
+        format!("{s} {f} {t}"), // 2
+        format!("{t} {s}"),     // 3
+        format!("{f} {f}"),     // 4
+        format!("{s} {t} {r}"), // 5
+        format!("{s} {f} {t} {r}"), // 6
+        format!("{p} {r}"),     // 7
+        format!("{q} {q}"),     // 8
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, x)| line(i as u64, i as u64, 1, x))
+    .collect();
+    let with_alt = |q: &str| {
+        let mut o = ftslib_query_syntax::opts_plain(q);
+        o.terms[0].options.alternatives = vec![format!("{s} {t}").into()];
+        o
+    };
+    for positions in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
+        let one = with_alt(p);
+        assert_eq!(located_ids(&index, &docs, &one), vec![0, 1, 2, 3, 5, 6, 7], "positions={positions}");
+        let phrase = SearchOptions { alternatives_as_phrases: true, ..one.clone() };
+        assert_eq!(located_ids(&index, &docs, &phrase), vec![0, 1, 5, 7], "positions={positions}");
+        // in order, adjacent: the phrase stands where the word stands
+        let adjacent = SearchOptions { proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }), ..with_alt(&format!("{p} {r}")) };
+        assert_eq!(located_ids(&index, &docs, &adjacent), vec![5, 6, 7], "positions={positions}");
+        let adjacent_phrase = SearchOptions { alternatives_as_phrases: true, ..adjacent.clone() };
+        assert_eq!(located_ids(&index, &docs, &adjacent_phrase), vec![5, 7], "positions={positions}");
+        // the counts follow
+        let c = index.count_options(&adjacent_phrase, None).unwrap();
+        if c.exact {
+            assert_eq!(c.total, 2, "positions={positions}");
+        }
+        // refused: any order, partial matching, same section
+        for refused in [
+            SearchOptions { proximity: Some(ProximitySpec::AnyOrder { distance: 3 }), ..adjacent_phrase.clone() },
+            SearchOptions { word_match: Some(WordMatchSpec::AtLeast { count: 1 }), ..adjacent_phrase.clone() },
+            SearchOptions { same_section: true, ..adjacent_phrase.clone() },
+        ] {
+            assert!(matches!(refused.to_request(false), Err(Error::Unsupported(_))), "{refused:?}");
+        }
+        // no alternative of several words: the option changes nothing
+        let mut single = ftslib_query_syntax::opts_plain(p);
+        single.terms[0].options.alternatives = vec![q.into()];
+        let single_on = SearchOptions { alternatives_as_phrases: true, ..single.clone() };
+        assert_eq!(located_ids(&index, &docs, &single), located_ids(&index, &docs, &single_on));
+        assert_eq!(located_ids(&index, &docs, &single_on), vec![0, 7, 8]);
+    }
+}
+
+/// NE-009: with `same_section_adjacent`, a negative quoted phrase drops
+/// only a section holding it adjacent and in order.
+#[test]
+fn same_section_negative_phrase_adjacent() {
+    let (p, q, r, f) = (I50_P, I50_Q, I50_R, I50_F);
+    let mut docs = vec![
+        line(1, 0, 1, &format!("{p} {f}")),
+        line(2, 1, 1, &format!("{q} {f} {r}")),
+        line(3, 2, 1, &format!("{p} {f}")),
+        line(4, 3, 1, &format!("{q} {r}")),
+    ];
+    docs[0].scope_key = Some(1);
+    docs[1].scope_key = Some(1);
+    docs[2].scope_key = Some(3);
+    docs[3].scope_key = Some(3);
+    let mut o = ftslib_query_syntax::opts_plain(p);
+    for w in [q, r] {
+        let mut n = WordSpec::new(w);
+        n.options.exclude = Some(true);
+        n.options.phrase = Some(1);
+        o.terms.push(n);
+    }
+    o.exclude = Some(ExcludeOptions { same_section: true, ..Default::default() });
+    let adjacent = SearchOptions {
+        exclude: Some(ExcludeOptions { same_section: true, same_section_adjacent: true, ..Default::default() }),
+        ..o.clone()
+    };
+    for positions in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
+        // default: each negative word anywhere in the section drops it
+        assert!(located_ids(&index, &docs, &o).is_empty(), "positions={positions}");
+        if positions {
+            assert_eq!(located_ids(&index, &docs, &adjacent), vec![1]);
+        } else {
+            assert!(index.search_options(&adjacent).is_err(), "needs positions");
+        }
+    }
+}
+
+/// NE-013: with `cap_in_scope`, a book filter's walk counts only the terms
+/// found in its books: the cap and `truncated` are the filtered search's
+/// own. Off, the cap counts the whole index (today's results).
+#[test]
+fn expansion_cap_follows_the_book_filter() {
+    let p = I50_P;
+    let mut docs: Vec<LineDoc> = ('\u{05D0}'..='\u{05EA}')
+        .enumerate()
+        .map(|(i, c)| line(i as u64, i as u64, 1, &format!("{p}{c} {I50_F}")))
+        .collect();
+    let n = docs.len() as u64;
+    docs.push(line(n, n, 2, &format!("{p}\u{05EA}\u{05EA}\u{05EA}")));
+    docs.push(line(n + 1, n + 1, 2, &format!("{p}\u{05E9}\u{05E9}\u{05E9} {I50_F}")));
+    for positions in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let index = build(dir.path(), IndexOptions { positions, keep_marks: false }, &docs);
+        let o = SearchOptions { books: Some(vec![2]), max_expanded_terms: 5, ..ftslib_query_syntax::opts_plain(&format!("{p}*")) };
+        let off = index.search_options(&o).unwrap();
+        assert!(off.truncated(), "positions={positions}");
+        assert!(off.hits.is_empty(), "the five shortest terms are book 1's");
+        let scoped = SearchOptions { cap_in_scope: true, ..o.clone() };
+        let on = index.search_options(&scoped).unwrap();
+        assert!(!on.truncated(), "positions={positions}");
+        assert_eq!(on.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), vec![n, n + 1]);
+        let c = index.count_options(&scoped, None).unwrap();
+        assert_eq!((c.total, c.truncated), (2, false));
+        // a scope with more terms than the cap is still truncated
+        let all = SearchOptions { books: Some(vec![1, 2]), ..scoped.clone() };
+        assert!(index.search_options(&all).unwrap().truncated());
+        // no filter: the option changes nothing
+        let plain = SearchOptions { books: None, ..o.clone() };
+        let plain_on = SearchOptions { books: None, ..scoped };
+        let ids = |o: &SearchOptions| index.search_options(o).unwrap().hits.iter().map(|h| h.line_id).collect::<Vec<_>>();
+        assert_eq!(ids(&plain), ids(&plain_on));
+    }
+}
+
+/// NE-027: `first_values` reads a column's first value per line id.
+#[test]
+fn first_values_per_hit() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = build(dir.path(), IndexOptions::default(), &[line(5, 0, 7, I50_P), line(9, 1, 8, I50_P)]);
+    let r = index.search_options(&ftslib_query_syntax::opts_plain(I50_P)).unwrap();
+    let ids: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
+    assert_eq!(index.first_values("book_id", &ids).unwrap(), vec![7, 8]);
+    assert_eq!(index.first_values("book_id", &[42]).unwrap(), vec![0]);
+}

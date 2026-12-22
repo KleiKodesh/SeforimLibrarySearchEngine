@@ -194,6 +194,8 @@ pub(crate) struct WeightPlan<'a> {
     /// The search's cancel flag: once set the walk visits no further
     /// dictionary branch ([`Cancellable`]); None = not cancellable.
     pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Under the cap, only terms with a document in this scope count (NE-013).
+    pub scope: Option<tantivy::query::TermScope>,
 }
 
 /// The exact typed form of `word` and its quote-free twin, as pinned terms
@@ -222,6 +224,9 @@ impl WeightPlan<'_> {
             weight.set_pinned_terms(self.pinned.clone());
             if let Some(segments) = self.segments {
                 weight.set_cap_across_segments(segments);
+            }
+            if let Some(scope) = &self.scope {
+                weight.set_term_scope(scope.clone());
             }
         }
         weight.set_zero_width_chars(zero_width_chars(self.marked_terms));
@@ -2529,6 +2534,8 @@ pub struct HebrewWalkQuery {
     max_expansions: usize,
     /// The search's cancel flag: a cancelled search ends the dictionary walk.
     cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// The scope the cap counts terms in (see [`Self::set_term_scope`]).
+    term_scope: Option<tantivy::query::TermScope>,
 }
 
 impl HebrewWalkQuery {
@@ -2543,6 +2550,7 @@ impl HebrewWalkQuery {
             matched_terms_sink: None,
             max_expansions: DEFAULT_MAX_EXPANDED_TERMS,
             cancel: None,
+            term_scope: None,
         }
     }
 
@@ -2561,6 +2569,12 @@ impl HebrewWalkQuery {
     /// reports [`crate::Error::Cancelled`]); None = not cancellable.
     pub fn set_cancel(&mut self, cancel: Option<&crate::CancelToken>) {
         self.cancel = cancel.map(|t| t.flag());
+    }
+
+    /// Under the cap, only the terms with a document in `scope` are kept and
+    /// counted (the cap and truncation of a filtered search, NE-013).
+    pub fn set_term_scope(&mut self, scope: tantivy::query::TermScope) {
+        self.term_scope = Some(scope);
     }
 
     /// The word's automaton, and whether it must read marks as zero width
@@ -2582,6 +2596,7 @@ impl HebrewWalkQuery {
             cancel: self.cancel.clone(),
             sink: self.matched_terms_sink.as_ref(),
             cap: Some(self.max_expansions),
+            scope: self.term_scope.clone(),
             segments,
             pinned: crate::search::term_expansion::ignore_nikud::exact_forms(&self.word),
             marked_terms: self.options.marked_terms,

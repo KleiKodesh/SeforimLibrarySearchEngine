@@ -224,6 +224,18 @@ final class SearchWorker {
     return AsyncSearchSession._(this, id, hitCount, contextWords, cancel);
   }
 
+  /// [SeforimIndex.count] on the worker: the totals of [options] without
+  /// its hits. [cancel] stops it ([SearchCancelledException]).
+  Future<SearchCount> count(SearchOptions options, {SearchCancelToken? cancel}) async {
+    final r = await _call<SearchCount>('count', jsonEncode(options.toJson()), cancel?.address);
+    // the token (and its native handle) stays reachable until the worker answered
+    _reachable(cancel);
+    return r;
+  }
+
+  /// [SeforimIndex.firstValues] on the worker.
+  Future<List<int>> firstValues(String field, List<int> lineIds) => _call('index', 'firstValues', (field, lineIds));
+
   /// [SeforimIndex.searchStreaming] on the worker: completes as soon as the
   /// first hits are decided (issue #21); take the rest in with
   /// [AsyncSearchSession.pull].
@@ -588,6 +600,13 @@ void _workerMain((SendPort, String, String?) args) {
           final sid = nextSession++;
           sessions[sid] = session;
           value = (sid, session.hitCount);
+        case 'count':
+          final n = SeforimNative.instance;
+          final json = using((al) {
+            final (j, jl) = utf8Native(a as String, al);
+            return n.takeString(n.searchCount(index.handle, j, jl, b == null ? nullptr : Pointer.fromAddress(b as int)));
+          });
+          value = SearchCount.fromJson(jsonDecode(json) as Map<String, dynamic>);
         case 'searchStreaming':
           final n = SeforimNative.instance;
           final h = using((al) {
@@ -739,6 +758,9 @@ void _workerMain((SendPort, String, String?) args) {
               index.stopBackgroundMerge();
             case 'backgroundMergeRunning':
               value = index.backgroundMergeRunning;
+            case 'firstValues':
+              final (field, ids) = b as (String, List<int>);
+              value = index.firstValues(field, ids);
             default:
               throw StateError('unknown index op $a');
           }
@@ -781,3 +803,7 @@ void _workerMain((SendPort, String, String?) args) {
     }
   });
 }
+
+/// Keeps [o] reachable up to the call.
+@pragma('vm:never-inline')
+void _reachable(Object? o) {}

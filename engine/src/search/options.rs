@@ -168,6 +168,9 @@ pub struct SearchOptions {
     pub skip_positions: Option<crate::search::searcher::PositionSet>,
     /// Decline instead of truncating (see `SearchRequest::decline_over_cap`).
     pub decline_over_cap: bool,
+    /// The expansion cap counts only terms found in the book filter /
+    /// position ranges (see `SearchRequest::cap_in_scope`, NE-013).
+    pub cap_in_scope: bool,
     /// FtsLib's substring query (`FindSubstringCandidates`, issue G-K1):
     /// every positive word of `terms` is cut into terms by the indexer's
     /// own tokenizer and each term becomes one slot of EVERY dictionary term
@@ -184,6 +187,24 @@ pub struct SearchOptions {
     /// Each hit carries its BM25 score over the union's global statistics (see
     /// `SearchRequest::with_scores`); the order stays the requested one.
     pub with_scores: bool,
+    /// A plain word that is a divine name in one spelling also searches its
+    /// other spellings (issue #39). Default on; off: the word as typed only.
+    pub divine_name_spellings: bool,
+    /// A positive word's alternative of several words (Otzaria's
+    /// alternativeWords, e.g. a word whose alternative is a two-word name) is
+    /// searched as a phrase in the word's place: its words adjacent and in
+    /// order where the word would stand (NE-019). Off (default): each of its
+    /// words joins the word's slot on its own. On, the query runs as itself
+    /// (the multi-word alternatives left out) ORed with one variant per
+    /// choice of such alternatives (each a phrase alternative with its own
+    /// gaps, `SearchRequest::phrase_alternative_gaps`, at most 64). It takes
+    /// a query of one word or an in-order proximity (Otzaria's distance in
+    /// order, its custom spacing, a quoted phrase); any-order, partial,
+    /// same-section and FtsLib distance queries are refused. Unmarked
+    /// alternatives and negative words are not affected.
+    pub alternatives_as_phrases: bool,
+    /// See `SearchRequest::otzaria_relevance`.
+    pub otzaria_relevance: bool,
 }
 
 impl Default for SearchOptions {
@@ -234,9 +255,13 @@ impl Default for SearchOptions {
             position_ranges: None,
             skip_positions: None,
             decline_over_cap: false,
+            cap_in_scope: false,
+            otzaria_relevance: false,
             substring: false,
             sources: Default::default(),
             with_scores: false,
+            divine_name_spellings: true,
+            alternatives_as_phrases: false,
         }
     }
 }
@@ -411,6 +436,12 @@ pub struct ExcludeOptions {
     /// Otzaria's SameSection negative scope: a section holding every
     /// negative word is dropped whole (see `ExcludeSpec::same_section`).
     pub same_section: bool,
+    /// With `same_section` (NE-009): a quoted phrase among the negative words
+    /// (words sharing a `phrase` id) and each phrase alternative counts only
+    /// where its words are adjacent and in order, so a section holding its
+    /// words apart is not dropped. Needs an index with positions. Off
+    /// (default): each of their words anywhere in the section.
+    pub same_section_adjacent: bool,
 }
 
 /// A whole-phrase alternative: its words adjacent, in order, all required,
@@ -440,6 +471,7 @@ impl SearchOptions {
             spelling_errors: self.spelling_errors,
             typo_mode: self.typo_mode,
             phrase_word: false,
+            no_divine_names: !self.divine_name_spellings,
             match_nikud: self.match_nikud,
             match_teamim: self.match_teamim,
             prefix_max_letters: self.prefix_max_letters,
@@ -606,6 +638,8 @@ impl SearchOptions {
                 position_ranges: self.position_ranges.clone(),
                 skip_positions: self.skip_positions.clone(),
                 decline_over_cap: self.decline_over_cap,
+                cap_in_scope: self.cap_in_scope,
+                otzaria_relevance: self.otzaria_relevance,
                 word_windows: self.word_windows,
                 after_position: self.after_position,
                 resume_stamp: self.resume_stamp.clone(),
@@ -627,7 +661,10 @@ impl SearchOptions {
         let fuzzy_phrases = self.lexical_fuzzy;
         let phrase_gap: u32 = if fuzzy_phrases { LEXICAL_FUZZY_PHRASE_SLOP } else { 0 };
         let literal: Vec<usize> = if fuzzy_phrases { Vec::new() } else { quoted.iter().flatten().copied().collect() };
-        let words = typed_from_specs(&positive, global, keep_marks);
+        let mut words = typed_from_specs(&positive, global, keep_marks);
+        // NE-019: multi-word alternatives leave their slots and become phrase variants
+        let phrase_alts = if self.alternatives_as_phrases { take_phrase_alternatives(&mut words, &literal)? } else { Vec::new() };
+        let base_words = if phrase_alts.iter().any(|a| !a.is_empty()) { words.clone() } else { Vec::new() };
         let main = lower_words(words, keep_marks, &literal);
         // One phrase holding every word that searches: Otzaria's literal
         // phrase search (`searchLiteralPhrase`, adjacent lines included):
@@ -650,6 +687,7 @@ impl SearchOptions {
             // Otzaria's lexical fuzzy phrase is per line
             request.cross_line = !fuzzy_phrases;
             request.same_section = false;
+            self.add_phrase_variants(&mut request, &base_words, &phrase_alts, keep_marks, &literal, Some(&adjacent))?;
             return Ok(request);
         }
         // Otherwise each phrase of two or more slots is required on its own
@@ -695,6 +733,9 @@ impl SearchOptions {
         // (so it never falls back to the ordered query). Identical slots
         // (a word typed twice with the same options) merge into one.
         if let Some(m) = self.word_match.filter(|m| *m != WordMatchSpec::All) {
+            if phrase_alts.iter().any(|a| !a.is_empty()) {
+                return Err(Error::Unsupported("alternatives_as_phrases: not with partial matching (word_match)".into()));
+            }
             let mut seen = std::collections::HashSet::new();
             let groups: Vec<GroupSpec> = main
                 .searched_groups()
@@ -720,7 +761,89 @@ impl SearchOptions {
         request.proximity = proximity;
         request.required_phrases = required_phrases;
         request.required_phrase_gaps = required_gaps;
+        self.add_phrase_variants(&mut request, &base_words, &phrase_alts, keep_marks, &literal, self.proximity.as_ref())?;
         Ok(request)
+    }
+
+    /// NE-019 (`alternatives_as_phrases`): ORs into `request` one variant of
+    /// the query per choice of multi-word alternatives (`alts[i]`: typed word
+    /// i's, each lowered as the word's sub-words): the word's place taken by
+    /// the alternative's words, adjacent and in order, the rest of the query
+    /// as typed (`base`), under the typed rule `rule` lowered onto the
+    /// variant's slots (in order only). Each variant is a phrase alternative
+    /// with its own gaps.
+    fn add_phrase_variants(
+        &self,
+        request: &mut SearchRequest,
+        base: &[Typed],
+        alts: &[Vec<Typed>],
+        keep_marks: bool,
+        literal: &[usize],
+        rule: Option<&ProximitySpec>,
+    ) -> Result<()> {
+        if !alts.iter().any(|a| !a.is_empty()) {
+            return Ok(());
+        }
+        let refuse = |why: &str| Err(Error::Unsupported(format!("alternatives_as_phrases: {why}")));
+        if self.same_section {
+            return refuse("not with same_section");
+        }
+        if self.min_groups.is_some_and(|m| m < request.groups.len()) {
+            return refuse("not with partial matching (min_groups)");
+        }
+        if rule.is_none() {
+            // no rule: only a query of one word (the phrase stands alone)
+            let searching = lower_words(base.to_vec(), keep_marks, literal).typed.iter().filter(|t| t.is_some()).count();
+            if searching > 1 {
+                return refuse("a query of several words needs an in-order proximity (any order, partial and FtsLib distance queries are not supported)");
+            }
+        }
+        // every choice: per word, itself or one of its phrases
+        let mut combos: Vec<Vec<Option<usize>>> = vec![Vec::new()];
+        for a in alts {
+            let mut next = Vec::with_capacity(combos.len() * (a.len() + 1));
+            for c in &combos {
+                for k in std::iter::once(None).chain((0..a.len()).map(Some)) {
+                    let mut c = c.clone();
+                    c.push(k);
+                    next.push(c);
+                }
+            }
+            combos = next;
+            if combos.len() > MAX_PHRASE_VARIANTS + 1 {
+                return refuse(&format!("more than {MAX_PHRASE_VARIANTS} variants"));
+            }
+        }
+        request.phrase_alternative_gaps.resize(request.phrase_alternatives.len(), Vec::new());
+        for c in combos.into_iter().filter(|c| c.iter().any(Option::is_some)) {
+            let words: Vec<Typed> = base
+                .iter()
+                .zip(&c)
+                .enumerate()
+                .map(|(i, (w, choice))| match choice {
+                    Some(k) => alts[i][*k].clone(),
+                    None => w.clone(),
+                })
+                .collect();
+            let slots = lower_words(words, keep_marks, literal);
+            let (groups, gaps) = match rule {
+                Some(p) => match slots.lower(p)? {
+                    ProximitySpec::Ordered { gaps } => (slots.searched_groups(), gaps),
+                    _ => return refuse("an any-order proximity is not supported"),
+                },
+                None => {
+                    let n = slots.groups.len();
+                    (slots.groups, vec![0; n.saturating_sub(1)])
+                }
+            };
+            // a variant with a word that cannot be indexed never matches
+            if groups.is_empty() || groups.iter().any(is_long) {
+                continue;
+            }
+            request.phrase_alternatives.push(groups);
+            request.phrase_alternative_gaps.push(gaps);
+        }
+        Ok(())
     }
 
     /// Everything of the request but the main query's slots and their
@@ -768,16 +891,22 @@ impl SearchOptions {
                     max_word_distance,
                     require_ordered,
                     gaps: None,
-                    phrase_alternatives: phrases(&e.phrase_alternatives, keep_marks),
+                    phrase_alternatives: phrases(&e.phrase_alternatives, keep_marks, global.no_divine_names),
                     // Otzaria: `voc.or(options_vocalized_flags(negative_search_options))`
                     vocalized: global_vocalized
                         || negative.iter().any(|t| t.options.match_nikud == Some(true) || t.options.match_teamim == Some(true)),
                     same_section: e.same_section,
+                    same_section_adjacent: e.same_section && e.same_section_adjacent,
+                    section_phrases: if e.same_section && e.same_section_adjacent {
+                        quoted_slot_lists(&negative, &ex)
+                    } else {
+                        Vec::new()
+                    },
                 })
             }
             None => None,
         };
-        let phrase_alternatives = phrases(&self.phrase_alternatives, keep_marks);
+        let phrase_alternatives = phrases(&self.phrase_alternatives, keep_marks, global.no_divine_names);
         Ok(SearchRequest {
             groups: Vec::new(),
             max_word_distance: None,
@@ -787,6 +916,7 @@ impl SearchOptions {
             min_groups: None,
             exclude,
             phrase_alternatives,
+            phrase_alternative_gaps: Vec::new(),
             required_phrases: Vec::new(),
             required_phrase_gaps: Vec::new(),
             proximity: None,
@@ -794,6 +924,8 @@ impl SearchOptions {
             position_ranges: self.position_ranges.clone(),
             skip_positions: self.skip_positions.clone(),
             decline_over_cap: self.decline_over_cap,
+            cap_in_scope: self.cap_in_scope,
+            otzaria_relevance: self.otzaria_relevance,
             order: self.order,
             book_generations: self.book_generations.clone(),
             base_books: self.base_books.clone(),
@@ -811,6 +943,7 @@ impl SearchOptions {
             sources: self.sources,
             with_scores: self.with_scores,
             by_score: None,
+            count_only: false,
         })
     }
 }
@@ -864,6 +997,7 @@ impl WordOptions {
             spelling_errors: self.spelling_errors.unwrap_or(base.spelling_errors),
             typo_mode: self.typo_mode.unwrap_or(base.typo_mode),
             phrase_word: base.phrase_word,
+            no_divine_names: base.no_divine_names,
             match_nikud: self.match_nikud.unwrap_or(base.match_nikud),
             match_teamim: self.match_teamim.unwrap_or(base.match_teamim),
             prefix_max_letters: self.prefix_max_letters.or(base.prefix_max_letters),
@@ -874,12 +1008,76 @@ impl WordOptions {
     }
 }
 
+/// The quoted phrases of `words` (their `phrase` ids, in the order each id
+/// first appears) as slot lists of `slots` (the words lowered): each typed
+/// word's slots in turn; a phrase of fewer than two slots is left out.
+fn quoted_slot_lists(words: &[&WordSpec], slots: &Slots) -> Vec<Vec<GroupSpec>> {
+    let mut ids: Vec<u32> = Vec::new();
+    let mut out: Vec<Vec<GroupSpec>> = Vec::new();
+    for (i, w) in words.iter().enumerate() {
+        let Some(id) = w.options.phrase else { continue };
+        let k = match ids.iter().position(|&x| x == id) {
+            Some(k) => k,
+            None => {
+                ids.push(id);
+                out.push(Vec::new());
+                out.len() - 1
+            }
+        };
+        if let Some(Some((first, last))) = slots.typed.get(i) {
+            out[k].extend(slots.groups[*first..=*last].iter().cloned());
+        }
+    }
+    out.retain(|p| p.len() > 1);
+    out
+}
+
+/// The most variants `SearchOptions::alternatives_as_phrases` makes.
+const MAX_PHRASE_VARIANTS: usize = 64;
+
+/// NE-019: takes each typed word's marked alternatives of several words (a
+/// quoted phrase's literal words have none) out of its slot, as typed words
+/// of their own (the alternative's words its sub-words, with its options).
+/// A word that cannot search itself and has such alternatives is refused
+/// (its slot would be left without them).
+fn take_phrase_alternatives(words: &mut [Typed], literal: &[usize]) -> Result<Vec<Vec<Typed>>> {
+    let mut out = Vec::with_capacity(words.len());
+    for (i, w) in words.iter_mut().enumerate() {
+        if literal.contains(&i) {
+            out.push(Vec::new());
+            continue;
+        }
+        let (multi, single): (Vec<Alt>, Vec<Alt>) =
+            std::mem::take(&mut w.alternatives).into_iter().partition(|a| !a.unmarked && a.terms.len() > 1);
+        w.alternatives = single;
+        if !multi.is_empty() && w.terms.iter().all(Option::is_none) {
+            return Err(Error::Unsupported(
+                "alternatives_as_phrases: a word that cannot be searched itself takes no alternative of several words".into(),
+            ));
+        }
+        out.push(
+            multi
+                .into_iter()
+                .map(|a| Typed {
+                    terms: a.terms.into_iter().map(Some).collect(),
+                    options: a.options,
+                    alternatives: Vec::new(),
+                    forms: Vec::new(),
+                    cap: w.cap,
+                    fuzzy: a.fuzzy,
+                })
+                .collect(),
+        );
+    }
+    Ok(out)
+}
+
 /// Phrase alternatives as slot lists: each phrase's words matched as
 /// written (plus its quote option).
-fn phrases(list: &[PhraseOptions], keep_marks: bool) -> Vec<Vec<GroupSpec>> {
+fn phrases(list: &[PhraseOptions], keep_marks: bool, no_divine_names: bool) -> Vec<Vec<GroupSpec>> {
     list.iter()
         .map(|p| {
-            let o = WalkOptionsSpec { ignore_quotes: p.ignore_quotes, ..Default::default() };
+            let o = WalkOptionsSpec { ignore_quotes: p.ignore_quotes, no_divine_names, ..Default::default() };
             let words: Vec<&WordSpec> = p.terms.iter().collect();
             lower_words(typed_from_specs(&words, o, keep_marks), keep_marks, &[]).groups
         })
@@ -906,14 +1104,19 @@ fn group(term: QueryTerm, o: WalkOptionsSpec) -> GroupSpec {
     let ignore_quotes = o.ignore_quotes;
     match term {
         QueryTerm::Word(word) => {
-            // the divine name in its other spellings (issue #39, always on):
-            // the word's options but no ktiv variants (FtsLib adds the
-            // ketiv variants of the typed word only), ORed in the slot
+            // the divine name in its other spellings (issue #39; on unless
+            // `divine_name_spellings` is off): the word's options but no ktiv
+            // variants (FtsLib adds the ketiv variants of the typed word
+            // only), ORed in the slot
             let name_options = WalkOptionsSpec { ktiv_male_haser: false, ..o };
-            let names: Vec<GroupSpec> = crate::search::term_expansion::divine_name_placeholders::divine_name_alternatives(&word)
-                .into_iter()
-                .map(|word| GroupSpec::Word { word, options: name_options })
-                .collect();
+            let names: Vec<GroupSpec> = if o.no_divine_names {
+                Vec::new()
+            } else {
+                crate::search::term_expansion::divine_name_placeholders::divine_name_alternatives(&word)
+                    .into_iter()
+                    .map(|word| GroupSpec::Word { word, options: name_options })
+                    .collect()
+            };
             with_variants(GroupSpec::Word { word, options: o }, names)
         }
         QueryTerm::Unindexed(word) => GroupSpec::Unindexed { word },
@@ -969,6 +1172,7 @@ fn group(term: QueryTerm, o: WalkOptionsSpec) -> GroupSpec {
 /// word model's rules (quotes, nikud / te'amim).
 fn exact_options(o: WalkOptionsSpec) -> WalkOptionsSpec {
     WalkOptionsSpec {
+        no_divine_names: o.no_divine_names,
         ignore_quotes: o.ignore_quotes,
         exact_quotes: o.exact_quotes,
         match_nikud: o.match_nikud,
@@ -1551,6 +1755,10 @@ pub struct WalkOptionsSpec {
     /// Set by the engine: the word is one of several in the query.
     #[serde(skip)]
     pub phrase_word: bool,
+    /// Set by the engine from `SearchOptions::divine_name_spellings` (off):
+    /// a divine name does not search its other spellings.
+    #[serde(skip)]
+    pub no_divine_names: bool,
     /// Otzaria's `match_nikud`: typed nikud required on its letter, untyped
     /// marks free (needs an index that keeps marks).
     pub match_nikud: bool,
@@ -1712,6 +1920,15 @@ pub struct SearchRequest {
     /// proximity checks them on the text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_phrase_gaps: Vec<Vec<u32>>,
+    /// Per phrase alternative (aligned with `phrase_alternatives`), the most
+    /// words between each pair of its slots, in order, one entry per pair. A
+    /// missing or empty entry: adjacent (the phrase alternative as before).
+    /// With positions the span query takes them; without, the locator's
+    /// ordered proximity checks them on the text. (`SearchOptions` sends a
+    /// query with a multi-word alternative in a word's place this way, see
+    /// `SearchOptions::alternatives_as_phrases`.)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phrase_alternative_gaps: Vec<Vec<u32>>,
     /// Otzaria's word proximity (see [`ProximitySpec`]). When set it is the
     /// main query's distance rule and `max_word_distance`,
     /// `require_ordered` and `gaps` are ignored for the main query (they
@@ -1755,6 +1972,23 @@ pub struct SearchRequest {
     /// whatever this flag. Off (default): capped hits + the truncated flag.
     #[serde(default)]
     pub decline_over_cap: bool,
+    /// With `books` / `position_ranges` (NE-013): each word's expansion cap
+    /// counts only the index terms that occur in a line of that scope, so the
+    /// cap and the truncated flag are the filtered search's own (a term only
+    /// outside the scope can give no hit and takes no place). Applies to the
+    /// word walks, wildcards, fuzzy and regex words (through the FM sidecar
+    /// too), not to FtsLib's substring fragments. Each candidate term's
+    /// postings are read to the scope's book ranges: for a filter of a few
+    /// books. Off (default): the cap counts terms over the whole index.
+    #[serde(default)]
+    pub cap_in_scope: bool,
+    /// The relevance order ranks as Otzaria 7.6.2 does: an exact word by its
+    /// BM25 (its spellings as one term, frequency not counted: shorter lines
+    /// first), no match tiers for it, no base-books-first rule (`base_books`
+    /// ignored); words anywhere in the line (paragraph scope) score alike, so
+    /// they keep the catalog order. Off (default): the ranking as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub otzaria_relevance: bool,
     /// The order of the hits: catalog (default, costs nothing), Otzaria's
     /// relevance, or Otzaria's generation order (see `relevance`).
     pub order: ResultsOrder,
@@ -1866,6 +2100,13 @@ pub struct SearchRequest {
     /// many passed. Not part of the JSON request.
     #[serde(skip)]
     pub by_score: Option<usize>,
+    /// Set by [`LineIndex::count`](crate::LineIndex::count): only the totals
+    /// are wanted. When every hit the query yields passes (no text or
+    /// positions decide them, no cross-line pass), the hits are counted as
+    /// the scorer yields them, per book, and never collected. Not part of
+    /// the JSON request.
+    #[serde(skip)]
+    pub count_only: bool,
 }
 
 impl Default for SearchRequest {
@@ -1880,12 +2121,15 @@ impl Default for SearchRequest {
             proximity: None,
             exclude: None,
             phrase_alternatives: Vec::new(),
+            phrase_alternative_gaps: Vec::new(),
             required_phrases: Vec::new(),
             required_phrase_gaps: Vec::new(),
             books: None,
             position_ranges: None,
             skip_positions: None,
             decline_over_cap: false,
+            cap_in_scope: false,
+            otzaria_relevance: false,
             order: ResultsOrder::Catalog,
             book_generations: Vec::new(),
             base_books: Vec::new(),
@@ -1903,6 +2147,7 @@ impl Default for SearchRequest {
             sources: Default::default(),
             with_scores: false,
             by_score: None,
+            count_only: false,
         }
     }
 }
@@ -1955,4 +2200,13 @@ pub struct ExcludeSpec {
     /// Distance, order, gaps and proximity do not apply then. A line with
     /// no section id is a section of its own. Needs an index with section ids.
     pub same_section: bool,
+    /// With `same_section`: each of `section_phrases` and each phrase
+    /// alternative counts only where its words are adjacent and in order
+    /// (a span query; needs positions). Off: each word anywhere in the section.
+    pub same_section_adjacent: bool,
+    /// With `same_section_adjacent`: the negative words' quoted phrases, as
+    /// slot lists (copies of their `groups` slots), each required adjacent
+    /// and in order somewhere in the section besides every word of `groups`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub section_phrases: Vec<Vec<GroupSpec>>,
 }

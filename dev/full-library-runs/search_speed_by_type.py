@@ -86,6 +86,10 @@ def engine_one(lib, index, db, req_file, runs, page):
     d.se_buffer_free.argtypes = [Buf]
     d.se_last_error.restype = C.c_char_p
     d.se_search_close.argtypes = [C.c_void_p]
+    # ABI 86: the totals without the hits (Otzaria's count / countByBook), timed beside the search
+    d.se_search_count.restype = C.c_void_p
+    d.se_search_count.argtypes = [C.c_void_p, C.c_char_p, C.c_size_t, C.c_void_p]
+    d.se_string_free.argtypes = [C.c_void_p]
 
     def err():
         return (d.se_last_error() or b"").decode("utf-8", "replace").encode("ascii", "replace").decode()
@@ -149,6 +153,15 @@ def engine_one(lib, index, db, req_file, runs, page):
                 at += n
             extra = {"candidates": hits, "matches": matched}
         d.se_search_close(s)
+        g = time.perf_counter()
+        cp = d.se_search_count(ix, js, len(js), None)
+        h = time.perf_counter()
+        if cp:
+            counted = json.loads(C.string_at(cp).decode("utf-8"))
+            d.se_string_free(cp)
+            extra.update({"count_ms": (h - g) * 1000, "count_total": counted["total"], "count_exact": counted["exact"]})
+        else:
+            extra["count_error"] = err()
         ms = lambda x, y: (y - x) * 1000
         print(json.dumps({"run": r, "hits": hits, "page": k, "engine_first_ms": ms(a, b), "text_ms": ms(b, c),
                           "locate_ms": ms(c, e), "first_ms": ms(a, e), "rest_ms": ms(e, f), "total_ms": ms(a, f), **extra}),
@@ -274,14 +287,14 @@ def report(spec, rows, meta, page):
         if ty.get("note"):
             md.append(ty["note"] + "\n")
         md.append("| query | hits | Dart warm (max) | C# warm (max) | Otzaria warm | Dart cold | C# cold | "
-                  "Otzaria cold | engine warm: engine-first / text / locate; total |")
+                  "Otzaria cold | engine warm: engine-first / text / locate; total; count without hits |")
         md.append("|---|---|---|---|---|---|---|---|---|")
         for q in ty["queries"]:
             r = rows.get(q["id"], {})
             e = r.get("engine", {})
             ew = e.get("warm", {}) if e and not e.get("exit") else {}
             stages = (" / ".join(t(ew.get(k)) for k in ("engine_first_ms", "text_ms", "locate_ms"))
-                      + f"; {t(ew.get('total_ms'))}") if ew else "-"
+                      + f"; {t(ew.get('total_ms'))}; {t(ew.get('count_ms'))}") if ew else "-"
             hits = f"{e['hits']:,}" if e and not e.get("exit") else "-"
 
             def mx(h):

@@ -64,7 +64,7 @@ pub use search::options::{
 };
 pub use search::_hybrid::{HybridColumns, HybridHit, HybridOrder, HybridSearchRequest, HybridSearchResult, HybridSession};
 pub use search::_regex::{HebrewRegexQuery, UserRegex, UserRegexError};
-pub use search::searcher::{CancelToken, HitCounts, PlacedHit, SearchInfo, SearchPaths, SearchResult};
+pub use search::searcher::{CancelToken, HitCounts, PlacedHit, SearchCount, SearchInfo, SearchPaths, SearchResult};
 pub use search::snippets::session::{
     HitLines, Snippet, SnippetSession, WordWindow, SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_TRAILING_ELLIPSIS,
 };

@@ -20,6 +20,10 @@ on:
       only:
         description: only these case ids or groups (comma separated; empty = all)
         default: ""
+      otzaria_relevance:
+        description: ours ranks relevance as Otzaria 7.6.2 (search option otzaria_relevance)
+        type: boolean
+        default: false
 
 env:
   OUT: C:/bench
@@ -87,6 +91,7 @@ jobs:
           mkdir -p /c/bench/otzaria-parity
           only=()
           [ -n "${{ inputs.only }}" ] && only=(--only "${{ inputs.only }}")
+          [ "${{ inputs.otzaria_relevance }}" = "true" ] && only+=(--otzaria-relevance)
           python -I -X utf8 dev/full-library-runs/otzaria_parity.py --lib "$PWD/target/release/seforim_search_native.dll" \
             --index C:/bench/indexes/ours-marks \
             --db "$(python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --find-only | tail -n1)" \

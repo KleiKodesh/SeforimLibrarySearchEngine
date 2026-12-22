@@ -131,6 +131,12 @@ pub struct RelevanceParams {
     /// Several fuzzy words: the typed words adjacent (default 2000).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fuzzy_phrase: Option<Score>,
+    /// Several plain (non-fuzzy) words: a line holding the typed words
+    /// adjacent, in the typed order, as typed, gets this bonus (as
+    /// `fuzzy_phrase` does in fuzzy mode; NE-014). Unset (default): no bonus,
+    /// the ranking as before. Needs an index with positions (without: no bonus).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typed_phrase: Option<Score>,
 }
 
 /// [`RelevanceParams`] with every default filled in.
@@ -142,6 +148,11 @@ pub struct Boosts {
     pub fuzzy_lexical: Score,
     pub fuzzy_edit: Score,
     pub fuzzy_phrase: Score,
+    pub typed_phrase: Option<Score>,
+    /// `SearchRequest::otzaria_relevance`: Otzaria 7.6.2's own ranking
+    /// (an exact word by its BM25, no match tiers; the base-books-first rule
+    /// is the caller's).
+    pub otzaria: bool,
 }
 
 impl RelevanceParams {
@@ -154,6 +165,8 @@ impl RelevanceParams {
             fuzzy_lexical: self.fuzzy_lexical.unwrap_or(FUZZY_BOOST_LEXICAL),
             fuzzy_edit: self.fuzzy_edit.unwrap_or(FUZZY_BOOST_FUZZY),
             fuzzy_phrase: self.fuzzy_phrase.unwrap_or(FUZZY_BOOST_PHRASE),
+            typed_phrase: self.typed_phrase,
+            otzaria: false,
         }
     }
 }
@@ -1075,6 +1088,7 @@ pub(crate) fn score_bound(plan: &ScorePlan<'_>, main: &MainWeights) -> Option<Ra
         || !main.required.is_empty()
         || main.fuzzy_phrase.is_some()
         || main.lexical_phrase.is_some()
+        || main.typed_phrase.is_some()
     {
         return None;
     }
@@ -1377,6 +1391,12 @@ pub(crate) struct MainWeights {
     /// Per slot: a word typed inside one of `required`'s phrases (no clause
     /// of its own).
     quoted_slot: Vec<bool>,
+    /// `RelevanceParams::typed_phrase`: the typed words' spellings (their
+    /// adjacency, as typed, gets the bonus).
+    typed_phrase: Option<Vec<Vec<String>>>,
+    /// `Boosts::otzaria`, one plain word: its spellings and their BM25 as
+    /// one term (Otzaria's exact word query).
+    otzaria_word: Option<(Vec<String>, Bm25Weight)>,
 }
 
 /// One fuzzy slot's score pieces (Otzaria's fuzzy-mode token clauses).
@@ -1406,6 +1426,8 @@ impl MainWeights {
             lexical_phrase: None,
             required: Vec::new(),
             quoted_slot: vec![false; m.slots.len()],
+            typed_phrase: None,
+            otzaria_word: None,
         };
         // a word typed inside a quoted phrase: its phrase scores it (Otzaria
         // skips the clause of every token a phrase contains)
@@ -1495,6 +1517,16 @@ impl MainWeights {
             Shape::Single => {
                 if fuzzy_slot_of(m.slots[0]).is_some() {
                     w.fuzzy[0] = fuzzy_slot(0)?;
+                } else if ranked && plan.boosts.otzaria {
+                    // Otzaria's exact word (`quote_expansion::term_query`):
+                    // BM25 on its spellings as one term (summed document
+                    // frequency), frequencies not recorded (a line holds it
+                    // once), no tiers
+                    let s = spellings(searcher, field, &first_root(m.slots[0]), plan.marked_terms)?;
+                    let group: Vec<Term> = s.iter().map(|t| Term::from_field_text(field, t)).collect();
+                    let stats = SharedStatistics { inner: searcher, group: &group };
+                    let bm25 = Bm25Weight::for_terms(&stats, &group[..1])?;
+                    w.otzaria_word = Some((s, bm25));
                 } else if ranked {
                     let mut r = Vec::new();
                     roots(m.slots[0], &mut r);
@@ -1540,6 +1572,23 @@ impl MainWeights {
                 w.phrase = Some(Bm25Weight::for_terms(searcher, &terms)?);
             }
             Shape::AnyOrder => {}
+        }
+        // the plain words' adjacency bonus (opt-in): several words, not fuzzy
+        // mode (it has its own), any shape but an adjacent phrase (every hit
+        // has it), on an index with positions
+        let with_positions = searcher
+            .schema()
+            .get_field_entry(field)
+            .field_type()
+            .get_index_record_option()
+            .is_some_and(|o| o.has_positions());
+        let adjacent_shape = matches!(m.shape, Shape::Phrase { slop: 0 });
+        if plan.boosts.typed_phrase.is_some() && ranked && with_positions && m.slots.len() > 1 && !adjacent_shape && w.fuzzy_phrase.is_none() && w.lexical_phrase.is_none() && !all_fuzzy(&m.slots) {
+            let mut words = Vec::with_capacity(m.slots.len());
+            for g in &m.slots {
+                words.push(spellings(searcher, field, &first_root(g), plan.marked_terms)?);
+            }
+            w.typed_phrase = Some(words);
         }
         if plan.lexical_fuzzy && ranked && matches!(m.shape, Shape::Count { partial: false }) {
             for (groups, terms) in &plan.required {
@@ -1598,6 +1647,12 @@ impl MainWeights {
             Ok(())
         };
         match m.shape {
+            Shape::Single if self.otzaria_word.is_some() => {
+                let (spellings, bm25) = self.otzaria_word.as_ref().unwrap();
+                if let Some(union) = DocUnion::open(inverted, field, spellings, IndexRecordOption::Basic)? {
+                    parts.push(Part::Bm25 { union, bm25: bm25.clone(), fieldnorms: segment.get_fieldnorms_reader(field)? });
+                }
+            }
             Shape::Single => match (&self.tiers, &self.fuzzy[0]) {
                 (Some(tiers), _) => {
                     for (terms, boost) in tiers.iter().zip(boosts.tiers) {
@@ -1674,6 +1729,11 @@ impl MainWeights {
                 }
                 let positions = vec![Vec::new(); unions.len()];
                 parts.push(Part::Span { unions, positions });
+            }
+        }
+        if let (Some(words), Some(boost)) = (&self.typed_phrase, boosts.typed_phrase) {
+            if let Some(p) = phrase_part(segment, inverted, field, words, None, 0, Some(boost))? {
+                parts.push(p);
             }
         }
         Ok(parts)

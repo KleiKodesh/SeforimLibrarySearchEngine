@@ -5,7 +5,7 @@ through the Dart simple API (otzaria_demo `parity`) beside Otzaria's engine (dev
 
 usage: python -I -X utf8 dev/full-library-runs/otzaria_parity.py --lib <seforim_search_native> --index <ours>
          --db <seforim.db> --dart <otzaria_demo exe> --otz <driver exe> --otz-index <dir> --out <dir>
-         [--page 50] [--only id,id] [--diff-max 1500000] [--sample 6]
+         [--page 50] [--only id,id] [--diff-max 1500000] [--sample 6] [--otzaria-relevance]
 
 Cases (every search type):
 - `type:<id>`: dev/full-library-runs/search-speed-by-type-queries.json, each query with the Otzaria args
@@ -22,6 +22,8 @@ For a case whose count differs (Otzaria total <= --diff-max), every hit of both 
 request the Dart API built, through the C ABI; Otzaria: --limit all), notes lines mapped to their line, and
 sampled ours-only / Otzaria-only lines (with features) go into the result. Hand classes:
 dev/full-library-runs/otzaria-parity-classes.json (case id -> [class, reason]); else `unclassified`.
+--otzaria-relevance: ours ranks relevance as Otzaria 7.6.2 (search option `otzaria_relevance`) on every
+relevance case.
 Writes <out>/parity.json and <out>/parity-report.md. ASCII output only."""
 import argparse, ctypes as C, json, os, sqlite3, subprocess, sys
 from pathlib import Path
@@ -181,6 +183,7 @@ def main():
     ap.add_argument("--diff-max", type=int, default=1_500_000)
     ap.add_argument("--sample", type=int, default=6)
     ap.add_argument("--chunk", type=int, default=100_000, help="Otzaria rows per call when listing every hit")
+    ap.add_argument("--otzaria-relevance", action="store_true", help="ours: relevance ranked as Otzaria 7.6.2")
     o = ap.parse_args()
     out = Path(o.out); (out / "logs").mkdir(parents=True, exist_ok=True)
     spec = json.loads((HERE / "search-speed-by-type-queries.json").read_text(encoding="utf-8"))
@@ -202,6 +205,8 @@ def main():
         tag = c["id"].replace(":", "-")
         regex = c["otz"][:2] == ["--mode", "regex"]
         dart = resolve(c["dart"], o.db, out); otz = resolve(c["otz"], o.db, out)
+        if o.otzaria_relevance and "relevance" in dart:
+            dart = ["--otzaria-relevance"] + dart
         c["otz_args"], c["dart_args"] = c.pop("otz"), c.pop("dart")
         req = out / "logs" / f"{tag}-request.json"
         rc, so, se = run([o.dart, "parity", "--native", o.lib, "--db", o.db, "--index", o.index, "--page", str(o.page),

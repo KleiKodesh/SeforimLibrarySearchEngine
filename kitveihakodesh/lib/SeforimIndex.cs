@@ -447,6 +447,60 @@ namespace KitveiHakodesh.Search
             }
         }
 
+        /// <summary>
+        /// The totals of <paramref name="options"/> (Otzaria's count / countByBook) without its
+        /// hits: counted as the query yields its lines when nothing else decides them, else after
+        /// the search ran to its end in catalog order. The order, scores and word windows asked for
+        /// are ignored. <see cref="SearchCount.Exact"/> false: the totals are every candidate (count
+        /// through a search then). Cancelling <paramref name="ct"/> throws
+        /// <see cref="OperationCanceledException"/>.
+        /// </summary>
+        public SearchCount Count(SearchOptions options, CancellationToken ct = default)
+        {
+            if (options == null) throw new ArgumentNullException(nameof(options));
+            ct.ThrowIfCancellationRequested();
+            using var token = NativeMethods.se_cancel_token_new();
+            using var registration = ct.CanBeCanceled
+                ? ct.Register(s => NativeMethods.se_cancel_token_cancel(((CancelTokenHandle)s!).DangerousGetHandle()), token)
+                : default;
+            byte[] json = options.ToWire();
+            IntPtr raw;
+            fixed (byte* j = json)
+                raw = NativeMethods.se_search_count(_handle, j, (UIntPtr)json.Length, token);
+            var o = (Dictionary<string, object?>)Wire.Take(raw, true)!;
+            var books = new Dictionary<long, long>();
+            foreach (var e in (List<object?>)o["books"]!)
+            {
+                var pair = (List<object?>)e!;
+                books[Json.ToLong(pair[0])] = Json.ToLong(pair[1]);
+            }
+            var notices = new List<string>();
+            foreach (var n in (List<object?>)o["notices"]!) notices.Add((string)n!);
+            return new SearchCount(Json.ToLong(o["total"]), books, (bool)o["exact"]!, (bool)o["truncated"]!,
+                                   (bool)o["declined"]!, notices);
+        }
+
+        /// <summary>Each line's first value of the u64 column <paramref name="field"/> (e.g. a
+        /// section or identical-text key per hit, for grouping), aligned with
+        /// <paramref name="lineIds"/>: 0 when the line is not in the index, has no value, or the
+        /// schema has no such column. The attached peers are read too, as searches see them.</summary>
+        public long[] FirstValues(string field, IReadOnlyList<long> lineIds)
+        {
+            if (field == null) throw new ArgumentNullException(nameof(field));
+            if (lineIds == null) throw new ArgumentNullException(nameof(lineIds));
+            byte[] f = Interop.ToUtf8(field);
+            var keys = new ulong[Math.Max(1, lineIds.Count)];
+            for (int i = 0; i < lineIds.Count; i++) keys[i] = checked((ulong)lineIds[i]);
+            var values = new ulong[Math.Max(1, lineIds.Count)];
+            fixed (byte* fp = f.Length == 0 ? new byte[1] : f)
+            fixed (ulong* k = keys)
+            fixed (ulong* v = values)
+                Interop.Check(NativeMethods.se_index_first_values(_handle, fp, (UIntPtr)f.Length, k, (UIntPtr)lineIds.Count, v));
+            var result = new long[lineIds.Count];
+            for (int i = 0; i < result.Length; i++) result[i] = (long)values[i];
+            return result;
+        }
+
         public void Dispose()
         {
             _handle.Dispose();

@@ -879,9 +879,13 @@ final class SeforimLibrary {
     ];
   }
 
-  /// Exact totals of [options]: all lines and per book id. On an index
-  /// without positions the lines are validated on their texts (read here).
+  /// Exact totals of [options]: all lines and per book id. Counted without
+  /// collecting the hits ([count]) when the query alone decides them; on an
+  /// index without positions whose rule the texts decide, the lines are
+  /// validated on their texts (read here).
   Future<HitCounts> counts(SearchOptions options, {SearchCancelToken? cancel}) async {
+    final c = await worker.count(options, cancel: cancel);
+    if (c.exact && !c.declined) return HitCounts(c.total, c.byBook, c.total, true);
     final s = await worker.searchStreaming(options, cancel: cancel);
     try {
       return await _exactCounts(s);
@@ -889,6 +893,12 @@ final class SeforimLibrary {
       await s.close();
     }
   }
+
+  /// The totals of [options] without its hits (Otzaria's count with the
+  /// first page): [SearchCount.exact] false means the texts decide (use
+  /// [counts]).
+  Future<SearchCount> count(SearchOptions options, {SearchCancelToken? cancel}) =>
+      worker.count(options, cancel: cancel);
 
   Future<HitCounts> _exactCounts(AsyncSearchSession s) async {
     if (!await s.countNeedsText) {

@@ -190,6 +190,7 @@ fn relevance_params_default_and_changed() {
         fuzzy_lexical: Some(FUZZY_BOOST_LEXICAL),
         fuzzy_edit: Some(FUZZY_BOOST_FUZZY),
         fuzzy_phrase: Some(FUZZY_BOOST_PHRASE),
+        typed_phrase: None,
     };
     let same = index.search(&SearchRequest { relevance_params: params, ..relevance(vec![g()]) }).unwrap();
     assert_eq!(ids(&same), ids(&unset));
@@ -770,4 +771,68 @@ fn many_bm25_scores_equal_narrow_ones() {
     for (h, s) in narrow.hits.iter().zip(narrow.scores().unwrap()) {
         assert_eq!(by_line[&h.line_id], *s, "line {}", h.line_id);
     }
+}
+
+/// NE-014: `typed_phrase` adds its bonus to a line holding the typed words
+/// adjacent, in order, as typed; the hits stay the same and other lines keep
+/// their scores. Off (default): no bonus.
+#[test]
+fn typed_phrase_bonus_for_adjacent_typed_words() {
+    let texts = [(1, format!("{A} {X} {B} {A}")), (1, format!("{A} {B}")), (1, format!("{B} {A}"))];
+    let texts: Vec<(u64, &str)> = texts.iter().map(|(b, t)| (*b, t.as_str())).collect();
+    let (_d, index) = build(IndexOptions::default(), &texts);
+    let req = |typed_phrase| SearchRequest {
+        relevance_params: RelevanceParams { typed_phrase, ..Default::default() },
+        ..relevance(vec![word(A), word(B)])
+    };
+    let off = index.search(&req(None)).unwrap();
+    let on = index.search(&req(Some(100_000.0))).unwrap();
+    let by_id = |r: &seforim_engine::SearchResult| {
+        let mut v: Vec<(u64, Score)> = r.hits.iter().map(|h| h.line_id - 100).zip(r.scores().unwrap().iter().copied()).collect();
+        v.sort_by_key(|x| x.0);
+        v
+    };
+    let (a, b) = (by_id(&off), by_id(&on));
+    assert_eq!(a.iter().map(|x| x.0).collect::<Vec<_>>(), b.iter().map(|x| x.0).collect::<Vec<_>>());
+    assert_eq!(ids(&on)[0], 1, "the adjacent line first");
+    assert!((b[1].1 - a[1].1 - 100_000.0).abs() < 1.0, "{a:?} {b:?}");
+    assert_eq!((a[0].1, a[2].1), (b[0].1, b[2].1), "the other lines keep their scores");
+    // an index without positions has no adjacency to read: no bonus
+    let (_d2, flat) = build(IndexOptions { positions: false, keep_marks: false }, &texts);
+    let flat_off = flat.search(&req(None)).unwrap();
+    let flat_on = flat.search(&req(Some(100_000.0))).unwrap();
+    assert_eq!(flat_off.scores(), flat_on.scores());
+}
+
+/// `otzaria_relevance`: Otzaria 7.6.2's ranking. One plain word: its BM25
+/// with the frequency not counted (shorter lines first, equal lengths in
+/// catalog order), no tiers, no base-books-first rule; several words
+/// anywhere in the line score alike (catalog order). Off: as before.
+#[test]
+fn otzaria_relevance_ranks_as_otzaria() {
+    let texts = [
+        (1, format!("{A} {X} {Y} {X} {B}")), // 0: long
+        (2, format!("{A} {A} {B}")),         // 1: base book, the word twice
+        (1, format!("{A} {B}")),             // 2: short
+        (1, format!("{A} {X} {B}")),         // 3: as long as 1
+    ];
+    let texts: Vec<(u64, &str)> = texts.iter().map(|(b, t)| (*b, t.as_str())).collect();
+    let (_d, index) = build(IndexOptions::default(), &texts);
+    let req = |groups: Vec<GroupSpec>, otzaria_relevance: bool| SearchRequest {
+        base_books: vec![2],
+        otzaria_relevance,
+        ..relevance(groups)
+    };
+    // before: one tier for the typed word, the base book first
+    assert_eq!(ids(&index.search(&req(vec![word(A)], false)).unwrap()), vec![1, 0, 2, 3]);
+    assert_eq!(ids(&index.search(&req(vec![word(A)], true)).unwrap()), vec![2, 1, 3, 0]);
+    let r = index.search(&req(vec![word(A)], true)).unwrap();
+    let s = r.scores().unwrap();
+    assert_eq!(s[1], s[2], "the word twice scores as once");
+    // words anywhere in the line: catalog order, no base book first
+    assert_eq!(ids(&index.search(&req(vec![word(A), word(B)], false)).unwrap()), vec![1, 0, 2, 3]);
+    assert_eq!(ids(&index.search(&req(vec![word(A), word(B)], true)).unwrap()), vec![0, 1, 2, 3]);
+    // through the options
+    let o = SearchOptions { order: ResultsOrder::Relevance, otzaria_relevance: true, ..ftslib_query_syntax::opts_plain(A) };
+    assert!(o.to_request(false).unwrap().otzaria_relevance);
 }

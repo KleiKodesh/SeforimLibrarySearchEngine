@@ -48,6 +48,8 @@ search options (Otzaria names):
   --limit N (100: rows per page) --offset N (0) --pages N (1: pages shown one after another)  --context N (8)
   --count             exact totals: all lines passing every filter, and per book
   --order catalog|relevance|generation  results order (Otzaria's sortBy; default catalog)
+  --otzaria-relevance relevance ranked as Otzaria 7.6.2 (exact word by BM25, no tiers, no base books first)
+  --max-expanded N    each word's expansion cap (Otzaria's maxExpansions; default the engine's)
   --generations file  generation order: {"bookId": generation} (the app's chronologicalOrderForBook)
   --books 1,2,3       only these book ids
   word alternatives: write a,b in the query (Otzaria sets them per word in the UI)
@@ -62,7 +64,7 @@ Map<String, String?> _parse(List<String> args, List<String> rest) {
     'match-count', 'exclude', 'exclude-scope', 'exclude-options', 'dictionary', 'acronyms', 'group', 'group-scan',
     'order', 'scope', 'lexical', 'max-books', 'books', 'k', 'ort', 'model', 'query-file', 'vectors', 'line', //
     'lines', 'query', 'threads', 'repeat', 'chunking-identity', 'report', 'graph', 'identity', 'queries', 'segment', 'manifest', //
-    'replay', 'runs', 'page', 'dump-request', 'generations',
+    'replay', 'runs', 'page', 'dump-request', 'generations', 'max-expanded',
   };
   for (var i = 0; i < args.length; i++) {
     final a = args[i];
@@ -597,6 +599,8 @@ SearchOptions _buildRequest(SeforimDb db, IndexInfo info, Map<String, String?> o
   }
   // relevance: base books (isBaseBook) first within each tier (issue #6)
   if (request.order == ResultsOrder.relevance) request.baseBooks.addAll(db.baseBooks());
+  request.otzariaRelevance = o.containsKey('otzaria-relevance');
+  if (o['max-expanded'] != null) request.maxExpandedTerms = int.parse(o['max-expanded']!);
   req.warnings.toSet().forEach((w) => stderr.writeln('warning: $w'));
   request.crossLine = o.containsKey('cross-line');
   request.sameSection = o['scope'] == 'section';

@@ -529,6 +529,26 @@ namespace KitveiHakodesh.Search
         /// <summary>Decline instead of truncating: a word over its expansion cap gives no hit
         /// and <see cref="SearchInfo.Declined"/> (FtsLib's null), so the host scans itself.</summary>
         public bool DeclineOverCap { get; set; }
+        /// <summary>With <see cref="Books"/> / <see cref="PositionRanges"/>: each word's expansion
+        /// cap counts only the index terms found in a line of that scope, so the cap and
+        /// <see cref="SearchInfo.Truncated"/> are the filtered search's own. Off (default): the cap
+        /// counts terms over the whole index.</summary>
+        public bool CapInScope { get; set; }
+        /// <summary>A plain word that is a divine name in one spelling also searches its other
+        /// spellings. Default on; false: the word as typed only.</summary>
+        public bool DivineNameSpellings { get; set; } = true;
+        /// <summary>A word's alternative of several words is searched as a phrase in the word's
+        /// place: its words adjacent and in order where the word stands. Off (default): each of its
+        /// words joins the word's slot on its own. Takes a query of one word or an in-order
+        /// <see cref="Proximity"/> (a quoted phrase too); any order, partial matching, same section
+        /// and FtsLib's distance are refused. Negative words and unmarked alternatives are not
+        /// affected.</summary>
+        public bool AlternativesAsPhrases { get; set; }
+        /// <summary>A relevance order ranks as Otzaria 7.6.2 does: an exact word by its BM25 (its
+        /// spellings as one term, frequency not counted: shorter lines first), no match tiers for it,
+        /// no base-books-first rule; words anywhere in the line score alike (catalog order). Off
+        /// (default): the ranking as before.</summary>
+        public bool OtzariaRelevance { get; set; }
         /// <summary>FtsLib's substring query (<c>FindSubstringCandidates</c>): every word is
         /// cut into the indexer's terms, each matching EVERY term containing it (no affix
         /// budget), all on one line. A superset: the host confirms the substring on the text.
@@ -642,6 +662,10 @@ namespace KitveiHakodesh.Search
             }
             if (SkipPositions != null) w.Field("skip_positions", Convert.ToBase64String(SkipPositions));
             if (DeclineOverCap) w.Field("decline_over_cap", true);
+            if (CapInScope) w.Field("cap_in_scope", true);
+            if (!DivineNameSpellings) w.Field("divine_name_spellings", false);
+            if (AlternativesAsPhrases) w.Field("alternatives_as_phrases", true);
+            if (OtzariaRelevance) w.Field("otzaria_relevance", true);
             if (Substring) w.Field("substring", true);
             if (PhraseAlternatives.Count > 0)
             {
@@ -847,11 +871,17 @@ namespace KitveiHakodesh.Search
         /// <summary>Otzaria's SameSection negative scope: a section holding every negative
         /// word is dropped whole.</summary>
         public bool SameSection { get; set; }
+        /// <summary>With <see cref="SameSection"/>: a quoted phrase among the negative words (words
+        /// sharing a phrase id) and each phrase alternative counts only where its words are adjacent
+        /// and in order, so a section holding them apart is not dropped. Needs an index with
+        /// positions. Off (default): each word anywhere in the section.</summary>
+        public bool SameSectionAdjacent { get; set; }
 
         internal void Write(WireWriter w)
         {
             w.BeginObject();
             if (SameSection) w.Field("same_section", true);
+            if (SameSectionAdjacent) w.Field("same_section_adjacent", true);
             if (PhraseAlternatives.Count > 0)
             {
                 w.Name("phrase_alternatives").BeginArray();

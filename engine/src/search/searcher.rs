@@ -253,6 +253,9 @@ pub struct SearchResult {
     pub(crate) scored_total: Option<usize>,
     /// `SearchRequest::by_score`: the candidates left out as the semantic key cannot name them.
     pub(crate) out_of_key: usize,
+    /// `SearchRequest::count_only`: the hits counted as the scorer yielded
+    /// them (none collected); [`counts`](Self::counts) returns these.
+    counted: Option<HitCounts>,
 }
 
 /// How a search was served (see [`SearchResult::info`]).
@@ -288,6 +291,28 @@ pub struct HitCounts {
     pub exact: bool,
 }
 
+/// The totals of a search without its hits ([`LineIndex::count`]): Otzaria's
+/// `count` / `count_by_book` for a request.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchCount {
+    /// Lines that pass every filter (exact), or, when `exact` is false, every
+    /// candidate line (an upper bound: an index without positions whose
+    /// distance / order / phrase / negative rule is checked on the line
+    /// texts, or a line regex; the host then counts through a search,
+    /// [`SearchResult::count_batch`]).
+    pub total: u64,
+    /// `(book_id, lines)`, ascending book id; books with no line absent.
+    pub books: Vec<(u64, u64)>,
+    /// See `total`.
+    pub exact: bool,
+    /// A walk hit its expansion cap (see [`SearchResult::truncated`]).
+    pub truncated: bool,
+    /// The search was declined (see [`SearchResult::declined`]): no count.
+    pub declined: bool,
+    /// See [`SearchResult::notices`].
+    pub notices: Vec<String>,
+}
+
 #[derive(Debug, Default)]
 struct CountTally {
     validated: usize,
@@ -311,6 +336,7 @@ impl SearchResult {
             windows: None,
             scored_total: None,
             out_of_key: 0,
+            counted: None,
         }
     }
 
@@ -659,6 +685,9 @@ impl SearchResult {
     /// passes: counted from the hits' book ids, no text read); otherwise
     /// exact once [`count_batch`](Self::count_batch) has seen every hit.
     pub fn counts(&self) -> HitCounts {
+        if let Some(counted) = &self.counted {
+            return counted.clone();
+        }
         if !self.count_needs_text() {
             let mut books = std::collections::BTreeMap::<u64, u64>::new();
             for h in &self.hits {
@@ -1026,6 +1055,20 @@ impl PlacedSegmentCollector {
         self.collect(doc, 0.0);
     }
 
+    /// Adds the kept docs to `tally` by book (one bulk read of the book
+    /// column) and drops them.
+    fn tally_books(&mut self, tally: &mut std::collections::HashMap<u64, u64>) {
+        if self.kept.is_empty() {
+            return;
+        }
+        let mut v = vec![None; self.kept.len()];
+        self.columns[2].first_vals(&self.kept, &mut v);
+        for b in v {
+            *tally.entry(b.unwrap_or(0)).or_default() += 1;
+        }
+        self.kept.clear();
+    }
+
     /// Hits collected and not yet drained.
     pub(crate) fn collected(&self) -> usize {
         self.kept.len()
@@ -1085,6 +1128,9 @@ struct Walk<'a> {
     /// `SearchRequest::decline_over_cap`: an expansion over its cap may stop
     /// reading terms (the search is declined anyway).
     decline: bool,
+    /// `SearchRequest::cap_in_scope`: the scope the caps count terms in, and
+    /// its doc ranges per segment (for the FM sidecar's candidates).
+    scope: Option<&'a (tantivy::query::TermScope, Arc<std::collections::HashMap<tantivy::index::SegmentId, Vec<(DocId, DocId)>>>)>,
 }
 
 /// What a search reads (see [`LineIndex::plan`]).
@@ -1454,6 +1500,9 @@ impl LineIndex {
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
                 q.set_cancel(walk.cancel);
+                if let Some((scope, _)) = walk.scope {
+                    q.set_term_scope(scope.clone());
+                }
                 Some(q.span_slot(searcher)?)
             }
             GroupSpec::Wildcard { pattern, ignore_quotes } => {
@@ -1467,6 +1516,9 @@ impl LineIndex {
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
                 q.set_cancel(walk.cancel);
+                if let Some((scope, _)) = walk.scope {
+                    q.set_term_scope(scope.clone());
+                }
                 Some(q.span_slot(searcher)?)
             }
             GroupSpec::Grammar { word, prefixes, suffixes, ignore_quotes } => {
@@ -1479,6 +1531,9 @@ impl LineIndex {
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
                 q.set_cancel(walk.cancel);
+                if let Some((scope, _)) = walk.scope {
+                    q.set_term_scope(scope.clone());
+                }
                 Some(q.span_slot(searcher)?)
             }
             GroupSpec::Fuzzy { word, distance, ignore_quotes, exact_quotes } => {
@@ -1492,6 +1547,9 @@ impl LineIndex {
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
                 q.set_cancel(walk.cancel);
+                if let Some((scope, _)) = walk.scope {
+                    q.set_term_scope(scope.clone());
+                }
                 Some(q.span_slot(searcher)?)
             }
             GroupSpec::Unindexed { .. } | GroupSpec::Substring { .. } => None,
@@ -1501,6 +1559,9 @@ impl LineIndex {
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
                 q.set_cancel(walk.cancel);
+                if let Some((scope, _)) = walk.scope {
+                    q.set_term_scope(scope.clone());
+                }
                 Some(q.span_slot(searcher)?)
             }
             GroupSpec::Unmarked { group } | GroupSpec::Lexical { group } => {
@@ -1597,6 +1658,9 @@ impl LineIndex {
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
                 q.set_cancel(walk.cancel);
+                if let Some((scope, _)) = walk.scope {
+                    q.set_term_scope(scope.clone());
+                }
                 Some(Box::new(q))
             }
             GroupSpec::Wildcard {
@@ -1613,6 +1677,9 @@ impl LineIndex {
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
                 q.set_cancel(walk.cancel);
+                if let Some((scope, _)) = walk.scope {
+                    q.set_term_scope(scope.clone());
+                }
                 Some(Box::new(q))
             }
             GroupSpec::Grammar {
@@ -1630,6 +1697,9 @@ impl LineIndex {
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
                 q.set_cancel(walk.cancel);
+                if let Some((scope, _)) = walk.scope {
+                    q.set_term_scope(scope.clone());
+                }
                 Some(Box::new(q))
             }
             GroupSpec::Fuzzy { word, distance, ignore_quotes, exact_quotes } => {
@@ -1643,6 +1713,9 @@ impl LineIndex {
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
                 q.set_cancel(walk.cancel);
+                if let Some((scope, _)) = walk.scope {
+                    q.set_term_scope(scope.clone());
+                }
                 Some(Box::new(q))
             }
             GroupSpec::Unindexed { .. } | GroupSpec::Substring { .. } => None,
@@ -1653,6 +1726,9 @@ impl LineIndex {
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
                 q.set_cancel(walk.cancel);
+                if let Some((scope, _)) = walk.scope {
+                    q.set_term_scope(scope.clone());
+                }
                 Some(Box::new(q))
             }
             GroupSpec::Unmarked { group } | GroupSpec::Lexical { group } => {
@@ -1790,6 +1866,18 @@ impl LineIndex {
         // 0 = uncapped (the FM expansion takes a count).
         let cap = if walk.cap == 0 { usize::MAX } else { walk.cap };
         let field = self.fields.text;
+        // NE-013: a candidate counts only with a line in the scope (part i = the
+        // search's i-th index, one segment each)
+        let scope_check = |part: usize, term: &[u8]| -> Result<bool> {
+            let Some((_, ranges)) = walk.scope else { return Ok(true) };
+            let Some(p) = walk.fm.parts.get(part) else { return Ok(true) };
+            let segment = &p.searcher.segment_readers()[0];
+            let Some(ranges) = ranges.get(&segment.segment_id()) else { return Ok(true) };
+            let inverted = segment.inverted_index(field)?;
+            let Some(info) = inverted.terms().get(term)? else { return Ok(false) };
+            Ok(tantivy::query::term_in_doc_ranges(&inverted, &info, ranges)?)
+        };
+        let in_scope: Option<expansion::InScope<'_>> = if walk.scope.is_some() { Some(&scope_check) } else { None };
         // Every index the search reads (this index and its attached peers on
         // a search over both, issue #44) expands through its own sidecar over
         // its own dictionary; one cap ranks them together (doc counts summed).
@@ -1825,6 +1913,7 @@ impl LineIndex {
                     cap,
                     self.options.keep_marks,
                     walk.cancel,
+                    in_scope,
                 )?;
                 Ok(Some(terms))
             }
@@ -1846,6 +1935,7 @@ impl LineIndex {
                         cap,
                         self.options.keep_marks,
                         walk.cancel,
+                        in_scope,
                     )?
                 } else {
                     expansion::expand_fuzzy(
@@ -1856,6 +1946,7 @@ impl LineIndex {
                         cap,
                         self.options.keep_marks,
                         walk.cancel,
+                        in_scope,
                     )?
                 };
                 Ok(Some(terms))
@@ -1893,6 +1984,7 @@ impl LineIndex {
                     &pinned,
                     rank.as_deref().map(|r| r as &dyn Fn(&[u8]) -> u32),
                     walk.cancel,
+                    in_scope,
                 )
             }
             _ => Ok(None),
@@ -2020,6 +2112,51 @@ impl LineIndex {
         cancel: Option<CancelToken>,
     ) -> Result<SearchResult> {
         self.search_streaming(&options.to_request(self.options.keep_marks)?, cancel)
+    }
+
+    /// The totals of `request` (every line passing every filter, in all and
+    /// per book) without its hits (NE-023): the order, scores and word
+    /// windows asked for are ignored (they do not change the totals). When
+    /// the query alone decides every hit (no distance / order / phrase /
+    /// negative rule left to the texts or positions, no cross-line pass) the
+    /// scorer's docs are counted per book as they come, nothing collected;
+    /// otherwise the search runs in catalog order to its end and its counts
+    /// are returned. On an index without positions a rule the texts decide
+    /// leaves the count inexact (see [`SearchCount::total`]).
+    pub fn count(&self, request: &SearchRequest, cancel: Option<CancelToken>) -> Result<SearchCount> {
+        let mut r = request.clone();
+        r.order = ResultsOrder::Catalog;
+        r.with_scores = false;
+        r.word_windows = false;
+        r.by_score = None;
+        r.count_only = true;
+        let result = self.search_cancellable(&r, cancel)?;
+        let info = result.info();
+        if info.declined {
+            return Ok(SearchCount { declined: true, truncated: info.truncated, notices: info.notices, ..Default::default() });
+        }
+        let c = result.counts();
+        if c.exact {
+            return Ok(SearchCount { total: c.total, books: c.books, exact: true, truncated: info.truncated, declined: false, notices: info.notices });
+        }
+        // the texts decide: every candidate, an upper bound
+        let mut books = std::collections::BTreeMap::<u64, u64>::new();
+        for h in &result.hits {
+            *books.entry(h.book_id).or_default() += 1;
+        }
+        Ok(SearchCount {
+            total: result.hits.len() as u64,
+            books: books.into_iter().collect(),
+            exact: false,
+            truncated: info.truncated,
+            declined: false,
+            notices: info.notices,
+        })
+    }
+
+    /// [`count`](Self::count) for [`SearchOptions`].
+    pub fn count_options(&self, options: &SearchOptions, cancel: Option<CancelToken>) -> Result<SearchCount> {
+        self.count(&options.to_request(self.options.keep_marks)?, cancel)
     }
 
     /// The index's current order identity (see [`SearchInfo::order_stamp`]):
@@ -2183,7 +2320,29 @@ impl LineIndex {
 
         let fm = FmSlot::new(self, peers, cancel.as_ref());
         let searcher = fm.searcher()?;
-        let walk = Walk { fm: &fm, cap: request.max_expanded_terms, cancel: cancel.as_ref(), decline: request.decline_over_cap };
+        // NE-013: the caps count only terms with a line in the book filter / position ranges
+        let cap_scope = match HitScope::of(request) {
+            Some(scope) if request.cap_in_scope => {
+                let mut ranges = std::collections::HashMap::new();
+                for segment in searcher.segment_readers() {
+                    ranges.insert(segment.segment_id(), self.scope_doc_ranges(segment, &scope)?);
+                }
+                let ranges = Arc::new(ranges);
+                let of = ranges.clone();
+                let term_scope = tantivy::query::TermScope(Arc::new(move |segment: &SegmentReader| {
+                    Ok(Some(of.get(&segment.segment_id()).cloned().unwrap_or_default()))
+                }));
+                Some((term_scope, ranges))
+            }
+            _ => None,
+        };
+        let walk = Walk {
+            fm: &fm,
+            cap: request.max_expanded_terms,
+            cancel: cancel.as_ref(),
+            decline: request.decline_over_cap,
+            scope: cap_scope.as_ref(),
+        };
         if self.substring_declined(request, &fm)? {
             let notices = if fm.unusable() {
                 vec![crate::index::fm_index::file::NOTICE_FM_SIDECAR_UNUSABLE.to_string()]
@@ -2311,13 +2470,29 @@ impl LineIndex {
         // adjacent, ordered, all-words phrase, ORed with the main query.
         let mut alternatives: Vec<(Vec<MatchedTermsSink>, Box<dyn Query>)> = Vec::new();
         let mut alternative_groups: Vec<&[GroupSpec]> = Vec::new();
-        for phrase in &request.phrase_alternatives {
+        // each phrase's gaps (`SearchRequest::phrase_alternative_gaps`; None: adjacent)
+        let mut alternative_gaps: Vec<Option<Vec<u32>>> = Vec::new();
+        for (n, phrase) in request.phrase_alternatives.iter().enumerate() {
             if phrase.is_empty() {
                 continue;
             }
+            let own_gaps = match request.phrase_alternative_gaps.get(n) {
+                Some(g) if !g.is_empty() => {
+                    if g.len() + 1 != phrase.len() {
+                        return Err(Error::Tantivy(tantivy::TantivyError::InvalidArgument(format!(
+                            "phrase alternative gaps must have one entry per consecutive pair: {} slots, {} gaps",
+                            phrase.len(),
+                            g.len()
+                        ))));
+                    }
+                    Some(g.clone())
+                }
+                _ => None,
+            };
             let mut alt_sinks = Vec::new();
             let q: Option<Box<dyn Query>> = if self.options.positions && phrase.len() > 1 {
-                self.span_query(phrase, &vec![0; phrase.len() - 1], true, None, &searcher, walk, &mut alt_sinks)?
+                let gaps = own_gaps.clone().unwrap_or_else(|| vec![0; phrase.len() - 1]);
+                self.span_query(phrase, &gaps, true, None, &searcher, walk, &mut alt_sinks)?
                     .map(|q| Box::new(q) as Box<dyn Query>)
             } else {
                 let mut clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
@@ -2338,6 +2513,7 @@ impl LineIndex {
                 watched.extend(alt_sinks.iter().cloned());
                 alternatives.push((alt_sinks, q));
                 alternative_groups.push(phrase.as_slice());
+                alternative_gaps.push(own_gaps);
             }
         }
         // Relevance order: the main query's slots, the shape of its score,
@@ -2423,7 +2599,12 @@ impl LineIndex {
             // is dropped.
             same_section::require(self)?;
             let section_sinks = std::cell::RefCell::new(Vec::new());
-            let sections_all = |groups: &[GroupSpec]| -> Result<same_section::SectionSet> {
+            // NE-009: a phrase counts only where its words are adjacent, in order
+            if ex.same_section_adjacent && !self.options.positions {
+                return Err(Error::Unsupported("same_section_adjacent needs an index built with positions".into()));
+            }
+            // each of `groups` anywhere in the section, and each of `phrases` adjacent and in order
+            let sections_all = |groups: &[GroupSpec], phrases: &[&[GroupSpec]]| -> Result<same_section::SectionSet> {
                 let mut weights = Vec::new();
                 for group in groups {
                     let sink = MatchedTermsSink::new();
@@ -2433,14 +2614,31 @@ impl LineIndex {
                         weights.push(q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?);
                     }
                 }
+                for phrase in phrases {
+                    let mut sinks = Vec::new();
+                    // a phrase with a word that matches no term is never present: no section has it
+                    let Some(q) = self.span_query(phrase, &vec![0; phrase.len() - 1], true, None, &searcher, walk, &mut sinks)? else {
+                        section_sinks.borrow_mut().extend(sinks);
+                        return Ok(Default::default());
+                    };
+                    section_sinks.borrow_mut().extend(sinks);
+                    let q: Box<dyn Query> = Box::new(q);
+                    let q = if ex.vocalized { self.marked_lines_only(q)? } else { q };
+                    weights.push(q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?);
+                }
                 // Otzaria's SectionIdsCollector per word, (word, segment) in parallel
                 let per_word = same_section::collect(&weights, &searcher, self.fields.section_id, false, cancel.as_ref())?;
                 let n = per_word.len();
                 Ok(same_section::surviving(per_word.into_iter().map(|w| w.sections).collect(), n))
             };
-            let mut blocked = sections_all(&ex.groups)?;
+            let own: Vec<&[GroupSpec]> = ex.section_phrases.iter().filter(|p| p.len() > 1).map(|p| p.as_slice()).collect();
+            let mut blocked = sections_all(&ex.groups, if ex.same_section_adjacent { &own } else { &[] })?;
             for phrase in &ex.phrase_alternatives {
-                blocked.extend(sections_all(phrase)?);
+                blocked.extend(if ex.same_section_adjacent && phrase.len() > 1 {
+                    sections_all(&[], &[phrase.as_slice()])?
+                } else {
+                    sections_all(phrase, &[])?
+                });
             }
             watched.extend(section_sinks.into_inner());
             if !blocked.is_empty() {
@@ -2651,6 +2849,30 @@ impl LineIndex {
             keep_docs: relevance || bm25_scoring || self.options.positions,
             after: request.after_position,
         };
+        // Totals only (`LineIndex::count`): when the query alone decides every
+        // hit, its docs are counted per book as the scorer yields them.
+        if request.count_only {
+            let rule_left = request.groups.len() > 1
+                && !section
+                && match &proximity {
+                    Some(_) => !self.options.positions,
+                    None => !partial && (request.max_word_distance.is_some() || (request.require_ordered && request.gaps.is_none())),
+                };
+            let phrase_left = !self.options.positions && request.phrase_alternatives.iter().any(|p| p.len() > 1);
+            if !cross && !rule_left && !phrase_left && text_negatives.is_empty() && required_text.is_empty() {
+                let counted = self.count_docs(weight.as_ref(), &searcher, &collector, request.after_position, cancel.as_ref())?;
+                if timing {
+                    eprintln!("  [timing] count {} hits: {:.1} ms", counted.total, t.elapsed().as_secs_f64() * 1000.0);
+                }
+                let truncated = watched.iter().any(|s| s.is_truncated());
+                if request.decline_over_cap && truncated {
+                    return Ok(SearchResult::declined_with(session, with_fm_notice(notices)));
+                }
+                let mut result = SearchResult::new(Vec::new(), session).with_notices(with_fm_notice(notices)).with_truncated(truncated);
+                result.counted = Some(counted);
+                return Ok(result);
+            }
+        }
         // An index with positions decides every hit from its positions and
         // streams them (issue #21, `crate::search::searcher::streamed_hits`); a catalog-order search
         // of the position-sorted index streams straight from the scorer.
@@ -2901,22 +3123,27 @@ impl LineIndex {
         let mut phrase_plans: Vec<(&[GroupSpec], Vec<Vec<String>>)> = Vec::new();
         // each phrase matcher's slot terms (cross-line pass)
         let mut phrase_terms: Vec<Vec<Vec<String>>> = Vec::new();
-        for ((alt_sinks, _), groups) in alternatives.iter().zip(&alternative_groups) {
+        // each phrase matcher's gaps (cross-line pass)
+        let mut phrase_gaps: Vec<Vec<u32>> = Vec::new();
+        for (((alt_sinks, _), groups), own_gaps) in alternatives.iter().zip(&alternative_groups).zip(&alternative_gaps) {
             let terms: Vec<Vec<String>> = alt_sinks.iter().map(|s| s.take_strings()).collect();
             if terms.iter().all(|g| !g.is_empty()) {
                 if relevance {
                     phrase_plans.push((groups, terms.clone()));
                 }
+                let gaps = own_gaps.clone().unwrap_or_else(|| vec![0; terms.len().saturating_sub(1)]);
                 session.matchers.push(Matcher {
                     original_group_count: terms.len(),
                     prepared: PreparedQueryGroups::from_groups(&terms),
                     require_ordered: true,
                     max_word_distance: 0,
                     min_groups: 0,
-                    proximity: None,
-                    cross_proximity: Some(Proximity::Ordered { gaps: vec![0; terms.len().saturating_sub(1)] }),
+                    // a phrase with its own gaps: that rule; else FtsLib's distance 0 in order
+                    proximity: own_gaps.clone().map(|gaps| Proximity::Ordered { gaps }),
+                    cross_proximity: Some(Proximity::Ordered { gaps: gaps.clone() }),
                 });
                 phrase_terms.push(terms);
+                phrase_gaps.push(gaps);
             }
         }
         // Which hits the locator can still reject (see `count_needs_text`).
@@ -2975,7 +3202,7 @@ impl LineIndex {
                 ways.push((
                     terms.clone(),
                     session.matchers[m_index + i].clone(),
-                    CrossRule::Proximity(Proximity::Ordered { gaps: vec![0; terms.len().saturating_sub(1)] }),
+                    CrossRule::Proximity(Proximity::Ordered { gaps: phrase_gaps[i].clone() }),
                 ));
             }
             let ix = cross_line::CrossIndex::of(self)?;
@@ -3023,7 +3250,7 @@ impl LineIndex {
                     terms,
                     prepared: &session.matchers[m_index + i].prepared,
                     matcher: &session.matchers[m_index + i],
-                    rule: CrossRule::Proximity(Proximity::Ordered { gaps: vec![0; terms.len().saturating_sub(1)] }),
+                    rule: CrossRule::Proximity(Proximity::Ordered { gaps: phrase_gaps[i].clone() }),
                 });
             }
             let negative_weight = match &negative_union {
@@ -3229,6 +3456,8 @@ impl LineIndex {
                 order::sort_hits(&mut hits, |h| h, order, &request.book_generations);
             }
         }
+        // Otzaria's own relevance (`otzaria_relevance`): no base-books-first rule
+        let base_books: &[u64] = if request.otzaria_relevance { &[] } else { &request.base_books };
         if let Some(main_terms) = main_terms {
             CancelToken::check(cancel.as_ref())?;
             let t = std::time::Instant::now();
@@ -3254,7 +3483,7 @@ impl LineIndex {
                     .iter()
                     .map(|(groups, sinks)| (*groups, sinks.iter().map(|s| s.take_strings()).collect()))
                     .collect(),
-                boosts: request.relevance_params.resolve(),
+                boosts: order::Boosts { otzaria: request.otzaria_relevance, ..request.relevance_params.resolve() },
             };
             // streamed plain words (anywhere / any order): the first places
             // by a bounded scan of the first hits in catalog order, every
@@ -3270,7 +3499,7 @@ impl LineIndex {
                 let first = crate::search::searcher::streamed_hits::FIRST_CHUNK;
                 {
                     // the base books' hits first, then the others
-                    let base: rustc_hash::FxHashSet<u64> = request.base_books.iter().copied().collect();
+                    let base: rustc_hash::FxHashSet<u64> = base_books.iter().copied().collect();
                     let (based, others): (Vec<u32>, Vec<u32>) =
                         (0..keys.len() as u32).partition(|&i| base.contains(&hits[i as usize].book_id));
                     let groups: Vec<Vec<u32>> = [based, others].into_iter().filter(|g| !g.is_empty()).collect();
@@ -3306,7 +3535,7 @@ impl LineIndex {
                             main,
                             keys: std::mem::take(&mut keys),
                             cross: cross_keys.len(),
-                            base_books: request.base_books.clone(),
+                            base_books: base_books.to_vec(),
                             cancel: cancel.clone(),
                         };
                         let lazy = order::LazyOrder::pending(places, totals, hits.len(), pending);
@@ -3330,7 +3559,7 @@ impl LineIndex {
                 // before the first page)
                 let docs = hits.iter().zip(keys.iter().chain(&cross_keys)).map(|(h, &(s, d))| (h.line_id, s, d)).collect();
                 let lazy = order::LazyOrder::new(
-                    order::rank_keys(&hits, |h| h, &scores, &request.base_books),
+                    order::rank_keys(&hits, |h| h, &scores, base_books),
                     crate::search::searcher::streamed_hits::FIRST_CHUNK,
                 );
                 let totals: Vec<Score> = scores.iter().map(|s| s.total()).collect();
@@ -3344,12 +3573,12 @@ impl LineIndex {
             let (hits, scores) = if self.options.positions && keys.len() + cross_keys.len() == hits.len() {
                 let pairs: Vec<(PlacedHit, (u32, DocId))> =
                     hits.into_iter().zip(keys.iter().chain(&cross_keys).copied()).collect();
-                let (pairs, scores) = order::sort_by_score(pairs, scores, |p| &p.0, &request.base_books);
+                let (pairs, scores) = order::sort_by_score(pairs, scores, |p| &p.0, base_books);
                 let (hits, docs): (Vec<PlacedHit>, Vec<(u32, DocId)>) = pairs.into_iter().unzip();
                 session.set_hit_docs(&hits, docs);
                 (hits, scores)
             } else {
-                order::sort_by_score(hits, scores, |h| h, &request.base_books)
+                order::sort_by_score(hits, scores, |h| h, base_books)
             };
             if timing {
                 eprintln!("  [timing] relevance {} hits: {:.1} ms", hits.len(), t.elapsed().as_secs_f64() * 1000.0);
@@ -3374,6 +3603,84 @@ impl LineIndex {
     }
 
     /// Sorted hits (and their docs, set on the session) as a stream source.
+    /// Counts the docs `weight` yields that `collector`'s filters keep (scope,
+    /// dropped sections, resume bound; deleted docs skipped), per book, without
+    /// collecting them: a large segment's doc ranges in parallel.
+    fn count_docs(
+        &self,
+        weight: &dyn tantivy::query::Weight,
+        searcher: &tantivy::Searcher,
+        collector: &PlacedCollector,
+        after: Option<u64>,
+        cancel: Option<&CancelToken>,
+    ) -> Result<HitCounts> {
+        let mut books = std::collections::HashMap::<u64, u64>::new();
+        let pool = crate::search::searcher::pool::search_pool();
+        for (ord, segment) in searcher.segment_readers().iter().enumerate() {
+            CancelToken::check(cancel)?;
+            let start = match after {
+                Some(after) => self.first_doc_after(segment, after)?,
+                None => 0,
+            };
+            if start >= segment.max_doc() {
+                continue;
+            }
+            let threads = pool.current_num_threads();
+            let ranges: Vec<(DocId, DocId)> = if threads > 1 && (segment.max_doc() - start) as usize >= PARALLEL_COLLECT_MIN_DOCS {
+                let span = (segment.max_doc() - start).div_ceil(threads as u32 * 2);
+                (0..threads as u32 * 2)
+                    .map(|i| (start + i * span, (start + (i + 1) * span).min(segment.max_doc())))
+                    .filter(|(lo, hi)| lo < hi)
+                    .collect()
+            } else {
+                vec![(start, segment.max_doc())]
+            };
+            // the first scorer built before the fan-out: a capped walk's term set is computed once
+            let first = std::sync::Mutex::new(Some(pool.install(|| weight.scorer(segment, 1.0))?));
+            let count_range = |i: usize, lo: DocId, hi: DocId| -> Result<std::collections::HashMap<u64, u64>> {
+                let mut child = collector.for_segment(ord as SegmentOrdinal, segment)?;
+                let built = if i == 0 { first.lock().unwrap_or_else(|e| e.into_inner()).take() } else { None };
+                let mut scorer = match built {
+                    Some(scorer) => scorer,
+                    None => weight.scorer(segment, 1.0)?,
+                };
+                if scorer.doc() < lo {
+                    scorer.seek(lo);
+                }
+                let mut tally = std::collections::HashMap::<u64, u64>::new();
+                drain_alive(scorer.as_mut(), segment.alive_bitset(), cancel, |doc, alive| {
+                    if doc >= hi {
+                        return std::ops::ControlFlow::Break(());
+                    }
+                    if alive {
+                        child.collect(doc, 0.0);
+                        if child.kept.len() >= 4096 {
+                            child.tally_books(&mut tally);
+                        }
+                    }
+                    std::ops::ControlFlow::Continue(())
+                })?;
+                child.tally_books(&mut tally);
+                Ok(tally)
+            };
+            let parts: Vec<Result<std::collections::HashMap<u64, u64>>> = if ranges.len() > 1 {
+                use rayon::prelude::*;
+                pool.install(|| ranges.par_iter().enumerate().map(|(i, &(lo, hi))| count_range(i, lo, hi)).collect())
+            } else {
+                vec![count_range(0, ranges[0].0, ranges[0].1)]
+            };
+            for part in parts {
+                for (book, n) in part? {
+                    *books.entry(book).or_default() += n;
+                }
+            }
+        }
+        let mut books: Vec<(u64, u64)> = books.into_iter().collect();
+        books.sort_unstable();
+        let total = books.iter().map(|b| b.1).sum();
+        Ok(HitCounts { total, validated: total, books, exact: true })
+    }
+
     fn sorted_source(
         &self,
         session: &mut SnippetSession,

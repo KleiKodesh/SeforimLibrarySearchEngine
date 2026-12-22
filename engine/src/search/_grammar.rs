@@ -27,6 +27,8 @@ pub struct HebrewGrammarQuery {
     max_expansions: usize,
     /// The search's cancel flag: a cancelled search ends the dictionary walk.
     cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// The scope the cap counts terms in (see [`Self::set_term_scope`]).
+    term_scope: Option<tantivy::query::TermScope>,
 }
 
 impl HebrewGrammarQuery {
@@ -56,6 +58,7 @@ impl HebrewGrammarQuery {
             marked_terms: false,
             max_expansions: crate::search::term_expansion::options_automaton::DEFAULT_MAX_EXPANDED_TERMS,
             cancel: None,
+            term_scope: None,
         }
     }
 
@@ -68,6 +71,12 @@ impl HebrewGrammarQuery {
     /// reports [`crate::Error::Cancelled`]); None = not cancellable.
     pub fn set_cancel(&mut self, cancel: Option<&crate::CancelToken>) {
         self.cancel = cancel.map(|t| t.flag());
+    }
+
+    /// Under the cap, only the terms with a document in `scope` are kept and
+    /// counted (the cap and truncation of a filtered search, NE-013).
+    pub fn set_term_scope(&mut self, scope: tantivy::query::TermScope) {
+        self.term_scope = Some(scope);
     }
 
     /// The index keeps marks in its terms (`keep_marks`): the forms then
@@ -98,6 +107,7 @@ impl HebrewGrammarQuery {
             cancel: self.cancel.clone(),
             sink: self.matched_terms_sink.as_ref(),
             cap: Some(self.max_expansions),
+            scope: self.term_scope.clone(),
             segments,
             pinned: crate::search::term_expansion::ignore_nikud::exact_forms(&self.word),
             marked_terms: self.marked_terms,

@@ -1265,6 +1265,17 @@ way: every query, collector and statistic sees one index with more segments.
   exact}`), C# `SearchSession.CountNeedsText` / `CountBatch` / `GetCounts`
   (demo: `LineIndexAdapter.CountByBook`, command `count`), Dart
   `countNeedsText` / `countBatch` / `counts()` (demo `--count`).
+  - **Without collecting the hits** (ABI 86, issue #50 NE-023): Rust `LineIndex::count` /
+    `count_options`, C ABI `se_search_count(index, request, len, token)` (JSON `{total,
+    books, exact, truncated, declined, notices}`), C# `SeforimIndex.Count`, Dart
+    `SeforimIndex.count` / `SearchWorker.count` / `SeforimLibrary.count` (`counts` uses it when
+    exact). When the query alone decides the lines (no cross-line, no rule left to the texts or
+    positions) it counts them as the query yields them, per segment in parallel, the `book_id`
+    column read per kept line, no hit list; otherwise the search runs to its end in catalog
+    order (`exact` false only where the texts decide: count through a search then).
+  - **A column's first value per hit** (ABI 86, NE-027): `LineIndex::first_values`, C ABI
+    `se_index_first_values`, C# `SeforimIndex.FirstValues`, Dart `SeforimIndex.firstValues` /
+    `SearchWorker.firstValues` (0 for an unknown line or no value; the peers read too).
   - When no check is left for the text (no FtsLib distance/order, the
     proximity or phrases already ran as span queries on positions, no
     text-level negative; or a one-word query), the hit list IS the answer: counted from the
@@ -1695,8 +1706,21 @@ way: every query, collector and statistic sees one index with more segments.
     `book_generations` (`[[book_id, generation_order], ...]`) and
     `base_books` (`[book_id, ...]`, relevance only) and `relevance_params`
     (relevance only: `tier_boosts`, `fuzzy_exact`, `fuzzy_exact_bm25`, `fuzzy_lexical`,
-    `fuzzy_edit`, `fuzzy_phrase`, each optional, default = Otzaria's values), see the
-    result order item.
+    `fuzzy_edit`, `fuzzy_phrase`, each optional, default = Otzaria's values; `typed_phrase`,
+    ABI 86, default none: a bonus for a line holding the typed plain words adjacent, in order,
+    as typed, the hits unchanged, needs positions), see the result order item.
+  - Issue #50 options (ABI 86, all off by default: results without them unchanged; Dart / C#
+    names in camel / Pascal case): `otzaria_relevance` (the relevance order as Otzaria 7.6.2
+    ranks it: an exact word by its BM25 with its spellings as one term and the frequency not
+    counted, so shorter lines first; no tiers for it; `base_books` ignored; words anywhere in the
+    line score alike, catalog order), `divine_name_spellings: false` (a divine name's other
+    spellings not searched), `alternatives_as_phrases` (a word's alternative of several words is
+    an adjacent ordered phrase in the word's place; a one-word query or an in-order proximity,
+    any order / partial / same section / FtsLib distance refused), `cap_in_scope` (with `books` /
+    `position_ranges`: the expansion cap counts only terms found in that scope, so the cap and
+    `truncated` are the filtered search's own), `exclude.same_section_adjacent` (with
+    `exclude.same_section`: a negative quoted phrase or phrase alternative drops only a section
+    holding it adjacent and in order; needs positions).
   - JSON: `{"terms":[{"text":"<w1>"},{"text":"<w2>","grammar_prefixes":false,
     "alternatives":["<w3>"]}],"grammar_prefixes":true}`.
   - The low-level `SearchRequest` (slots built by the caller) stays, for

@@ -564,6 +564,125 @@
    "note": "Dart: the Otzaria option part of word; C#: FtsLib `*word*`."
   },
   {
+   "id": "infix-cap50k",
+   "name": "Part of a word, expansion cap 50,000 (Otzaria's)",
+   "note": "Dart: part of word with --max-expanded 50000 (Otzaria's cap); C#: none.",
+   "queries": [
+    {
+     "id": "infix-cap50k-common",
+     "tier": "common",
+     "dart": [
+      "--max-expanded",
+      "50000",
+      "--partial",
+      "אמר"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "חלק ממילה",
+      "אמר"
+     ]
+    },
+    {
+     "id": "infix-cap50k-medium",
+     "tier": "medium",
+     "dart": [
+      "--max-expanded",
+      "50000",
+      "--partial",
+      "יצחק"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "חלק ממילה",
+      "יצחק"
+     ]
+    },
+    {
+     "id": "infix-cap50k-rare",
+     "tier": "rare",
+     "dart": [
+      "--max-expanded",
+      "50000",
+      "--partial",
+      "זרזיר"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "חלק ממילה",
+      "זרזיר"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "typo-partial",
+   "name": "Typos and part of a word together",
+   "note": "Dart: --typos --partial; C#: none; Otzaria: both options on the word.",
+   "queries": [
+    {
+     "id": "typo-partial-common",
+     "tier": "common",
+     "dart": [
+      "--typos",
+      "--partial",
+      "אמר"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "שגיאות כתיב,חלק ממילה",
+      "אמר"
+     ]
+    },
+    {
+     "id": "typo-partial-medium",
+     "tier": "medium",
+     "dart": [
+      "--typos",
+      "--partial",
+      "יצחק"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "שגיאות כתיב,חלק ממילה",
+      "יצחק"
+     ]
+    },
+    {
+     "id": "typo-partial-rare",
+     "tier": "rare",
+     "dart": [
+      "--typos",
+      "--partial",
+      "זרזיר"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "שגיאות כתיב,חלק ממילה",
+      "זרזיר"
+     ]
+    }
+   ]
+  },
+  {
    "id": "fuzzy1",
    "name": "Fuzzy, distance 1",
    "queries": [

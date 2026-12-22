@@ -184,6 +184,22 @@ final class SeforimIndex implements Finalizable {
     return [for (final o in jsonDecode(json) as List) o as String?];
   }
 
+  /// Each key's first value of the u64 column [field] (e.g. a section or
+  /// identical-text key per hit, for grouping), aligned with [lineIds]: 0
+  /// when the line is not in the index, has no value, or the schema has no
+  /// such column. The attached peers are read too, as searches see them.
+  List<int> firstValues(String field, List<int> lineIds) {
+    return using((a) {
+      final n = lineIds.length;
+      final (f, fl) = utf8Native(field, a);
+      final keys = a<Uint64>(n == 0 ? 1 : n);
+      keys.asTypedList(n).setAll(0, lineIds);
+      final out = a<Uint64>(n == 0 ? 1 : n);
+      _n.checkStatus(_n.indexFirstValues(handle, f, fl, keys, n, out));
+      return List<int>.of(out.asTypedList(n));
+    });
+  }
+
   /// Whether [close] has run.
   bool get isClosed => _handle == nullptr;
 
@@ -474,6 +490,20 @@ final class SeforimIndex implements Finalizable {
       final (j, jl) = utf8Native(jsonEncode(options.toJson()), a);
       final h = _n.checkPtr(_n.searchStream(handle, j, jl, cancel?.handle ?? nullptr));
       return SearchSession.internal(this, h, options.contextWords, cancel, true);
+    });
+  }
+
+  /// The totals of [options] (Otzaria's count / countByBook) without its
+  /// hits: counted as the query yields its lines when nothing else decides
+  /// them, else after the search ran to its end in catalog order. The order,
+  /// scores and word windows asked for are ignored. [SearchCount.exact] false:
+  /// the totals are every candidate (count through [search] then). [cancel]
+  /// stops it ([SearchCancelledException]).
+  SearchCount count(SearchOptions options, {SearchCancelToken? cancel}) {
+    return using((a) {
+      final (j, jl) = utf8Native(jsonEncode(options.toJson()), a);
+      final s = _n.takeString(_n.searchCount(handle, j, jl, cancel?.handle ?? nullptr));
+      return SearchCount.fromJson(jsonDecode(s) as Map<String, dynamic>);
     });
   }
 

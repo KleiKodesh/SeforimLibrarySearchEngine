@@ -397,6 +397,45 @@ void main() {
     expect(() => SeforimIndex.open('${tmp.path}/nope'), throwsA(isA<SeforimEngineException>()));
   });
 
+  test('count without hits, first values, issue #50 options (ABI 86)', () {
+    // the totals of a search, equal to the session's exact counts
+    for (final o in [
+      SearchOptions(terms: [WordSpec('בראשית')]),
+      SearchOptions(terms: [WordSpec('ברא*', wildcard: 'ברא*')], books: [2, 5]),
+      SearchOptions(terms: [WordSpec('ברא*', wildcard: 'ברא*')], books: [1]),
+      SearchOptions(terms: ftsTerms('"ניתנה למשה"')),
+    ]) {
+      final c = index.count(o);
+      final s = index.search(o);
+      final want = s.counts();
+      s.close();
+      expect([c.total, c.byBook, c.exact, c.truncated, c.declined], [want.total, want.byBook, true, false, false]);
+    }
+    expect(() => index.count(SearchOptions(terms: [WordSpec('x', options: WordOptions(fuzzyDistance: 9))])),
+        throwsA(isA<SeforimEngineException>()));
+    // a column's first value per line id (0: unknown line)
+    expect(index.firstValues('book_id', [8, 7, 99]), [2, 1, 0]);
+    expect(index.firstValues('book_id', []), <int>[]);
+    // the options' wire form: sent only when set
+    final plain = SearchOptions(terms: [WordSpec('a')]).toJson();
+    for (final k in ['divine_name_spellings', 'alternatives_as_phrases', 'cap_in_scope', 'otzaria_relevance']) {
+      expect(plain.containsKey(k), isFalse, reason: k);
+    }
+    final on = SearchOptions(
+      terms: [WordSpec('a')],
+      divineNameSpellings: false,
+      alternativesAsPhrases: true,
+      capInScope: true,
+      otzariaRelevance: true,
+      relevanceParams: const RelevanceParams(typedPhrase: 7),
+      exclude: ExcludeOptions(sameSection: true, sameSectionAdjacent: true),
+    ).toJson();
+    expect([on['divine_name_spellings'], on['alternatives_as_phrases'], on['cap_in_scope'], on['otzaria_relevance']],
+        [false, true, true, true]);
+    expect(on['relevance_params'], {'typed_phrase': 7.0});
+    expect((on['exclude'] as Map)['same_section_adjacent'], isTrue);
+  });
+
   test('results order: catalog, relevance, generation', () {
     // line 7 holds the first word as typed (tier 0), line 8 the second with a prefix (tier 1)
     const q = 'ניתנה | ראשית';

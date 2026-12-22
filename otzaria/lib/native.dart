@@ -50,7 +50,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (`SE_ABI_VERSION` (engine/src/ffi.rs);
 /// `dev/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 85;
+const int seforimAbiVersion = 86;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -385,6 +385,16 @@ final class SeforimNative {
   late final Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Uint64>, int) indexStoredTexts =
       lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, Size, Pointer<Uint64>, Size),
           Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Uint64>, int)>('se_index_stored_texts');
+  /// `se_search_count`: a search's totals without its hits, JSON (null on error).
+  late final Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Void>) searchCount = lib.lookupFunction<
+      Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, Size, Pointer<Void>),
+      Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Void>)>('se_search_count');
+
+  /// `se_index_first_values`: each key's first value of a u64 column; 0 = done, < 0 = error.
+  late final int Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Uint64>, int, Pointer<Uint64>) indexFirstValues =
+      lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Uint8>, Size, Pointer<Uint64>, Size, Pointer<Uint64>),
+          int Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Uint64>, int, Pointer<Uint64>)>('se_index_first_values');
+
   /// `se_index_scope_of` / `se_writer_scope_of` (the writer's: as of its last
   /// commit): 1 = found (written to the out pointer), 0 = none, < 0 = error.
   late final int Function(Pointer<Void>, int, Pointer<Uint64>) indexScopeOf = lib.lookupFunction<

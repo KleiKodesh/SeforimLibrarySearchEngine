@@ -120,7 +120,13 @@ pub fn round_trip(msgpack: bool) {
             let terms = take(msgpack, se_search_take_new_terms(r));
             assert!(terms.is_array(), "{terms}");
             se_search_close(r);
+            // ABI 86: the same totals without the hits
+            let c = take(msgpack, se_search_count(lib, q.as_ptr(), q.len(), ptr::null()));
+            assert_eq!((&c["total"], &c["exact"], &c["declined"]), (&json!(want.len()), &json!(true), &json!(false)), "{sources}");
+            assert_eq!(c["books"], counts["books"], "{sources}");
         }
+        let bad = enc(msgpack, &json!({"terms": [{"text": "alpha", "fuzzy_distance": 9}]}));
+        assert!(se_search_count(lib, bad.as_ptr(), bad.len(), ptr::null()).is_null());
 
         // the low-level request form (no "terms")
         let req = enc(msgpack, &json!({"groups": [{"kind": "word", "word": "beta", "options": {}}], "max_word_distance": null}));
@@ -138,6 +144,14 @@ pub fn round_trip(msgpack: bool) {
         let ids = [line(1), 1];
         let f = "note";
         assert_eq!(take(msgpack, se_index_stored_texts(uh, f.as_ptr(), f.len(), ids.as_ptr(), 2)), json!(["alpha", null]));
+        // ABI 86: a column's first value per line, the peers read too
+        let mut values = [9u64; 3];
+        let keys = [1, line(1), 77];
+        let bf = "book_id";
+        assert_eq!(se_index_first_values(lib, bf.as_ptr(), bf.len(), keys.as_ptr(), 3, values.as_mut_ptr()), 0);
+        assert_eq!(values, [1, book, 0]);
+        assert_eq!(se_index_first_values(lib, bf.as_ptr(), bf.len(), keys.as_ptr(), 0, ptr::null_mut()), 0);
+        assert_eq!(se_index_first_values(lib, bf.as_ptr(), bf.len(), ptr::null(), 2, values.as_mut_ptr()), -1);
         se_shared_index_close(user); // the library still holds its peer
         let q = enc(msgpack, &json!({"terms": ftslib_query_syntax::terms("gamma"), "sources": "user"}));
         let r = se_search(lib, q.as_ptr(), q.len());

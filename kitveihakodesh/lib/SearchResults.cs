@@ -24,6 +24,32 @@ namespace KitveiHakodesh.Search
         public bool Exact { get; }
     }
 
+    /// <summary>
+    /// A search's totals without its hits (<see cref="SeforimIndex.Count"/>).
+    /// </summary>
+    public sealed class SearchCount
+    {
+        public SearchCount(long total, IReadOnlyDictionary<long, long> byBook, bool exact, bool truncated, bool declined,
+                           IReadOnlyList<string> notices)
+        {
+            Total = total; ByBook = byBook; Exact = exact; Truncated = truncated; Declined = declined; Notices = notices;
+        }
+        /// <summary>Lines passing every filter; when <see cref="Exact"/> is false, every candidate
+        /// line (an upper bound: an index without positions whose rule the line texts decide, or a
+        /// line regex; count through a search then).</summary>
+        public long Total { get; }
+        /// <summary>Lines per book id (books with none absent).</summary>
+        public IReadOnlyDictionary<long, long> ByBook { get; }
+        /// <summary>See <see cref="Total"/>.</summary>
+        public bool Exact { get; }
+        /// <summary>A word hit its expansion cap (<see cref="SearchInfo.Truncated"/>).</summary>
+        public bool Truncated { get; }
+        /// <summary>The search was declined (<see cref="SearchInfo.Declined"/>): no count.</summary>
+        public bool Declined { get; }
+        /// <summary>How the search was served (<see cref="SearchInfo.Notices"/>).</summary>
+        public IReadOnlyList<string> Notices { get; }
+    }
+
     /// <summary>One hit for <see cref="SearchSession.LocateLines"/>: its index in the search's hits
     /// (-1 when unknown) and its lines, document order: the matched line, and for a short
     /// window its neighbour lines (empty texts are skipped).</summary>

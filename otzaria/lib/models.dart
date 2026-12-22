@@ -644,6 +644,40 @@ class HitCounts {
       );
 }
 
+/// A search's totals without its hits ([SeforimIndex.count]).
+class SearchCount {
+  const SearchCount(this.total, this.byBook, this.exact, this.truncated, this.declined, this.notices);
+
+  /// Lines passing every filter; when [exact] is false, every candidate
+  /// line (an upper bound: an index without positions whose rule the line
+  /// texts decide, or a line regex; count through a search then).
+  final int total;
+
+  /// Lines per book id (books with none absent).
+  final Map<int, int> byBook;
+
+  /// See [total].
+  final bool exact;
+
+  /// A word hit its expansion cap ([SearchInfo.truncated]).
+  final bool truncated;
+
+  /// The search was declined ([SearchInfo.declined]): no count.
+  final bool declined;
+
+  /// How the search was served ([SearchInfo.notices]).
+  final List<String> notices;
+
+  static SearchCount fromJson(Map<String, dynamic> j) => SearchCount(
+        j['total'] as int,
+        {for (final p in (j['books'] as List)) (p as List)[0] as int: p[1] as int},
+        j['exact'] as bool,
+        j['truncated'] as bool,
+        j['declined'] as bool,
+        [for (final n in (j['notices'] as List)) n as String],
+      );
+}
+
 /// A matching line (in the search's order, catalog by default): only the ids the index keeps. Any
 /// other placement (line index, section) comes from SQLite by line id.
 class PlacedHit {
@@ -795,8 +829,12 @@ class SearchOptions {
     this.positionRanges,
     this.skipPositions,
     this.declineOverCap = false,
+    this.capInScope = false,
     this.substring = false,
     this.sources = SearchSources.all,
+    this.divineNameSpellings = true,
+    this.alternativesAsPhrases = false,
+    this.otzariaRelevance = false,
   })  : terms = terms ?? [],
         phraseAlternatives = phraseAlternatives ?? [],
         bookGenerations = bookGenerations ?? {},
@@ -916,6 +954,32 @@ class SearchOptions {
   /// hit and [SearchInfo.declined] (FtsLib's null), so the host scans.
   bool declineOverCap;
 
+  /// With [books] / [positionRanges]: each word's expansion cap counts only
+  /// the index terms found in a line of that scope, so the cap and
+  /// [SearchInfo.truncated] are the filtered search's own. Off (default):
+  /// the cap counts terms over the whole index.
+  bool capInScope;
+
+  /// A plain word that is a divine name in one spelling also searches its
+  /// other spellings. Default on; false: the word as typed only.
+  bool divineNameSpellings;
+
+  /// A word's alternative of several words ([WordSpec.alternatives]) is
+  /// searched as a phrase in the word's place: its words adjacent and in
+  /// order where the word stands. Off (default): each of its words joins the
+  /// word's slot on its own. Takes a query of one word or an in-order
+  /// [proximity] (a quoted phrase too); any order, partial matching, same
+  /// section and FtsLib's distance are refused. Negative words and unmarked
+  /// alternatives are not affected.
+  bool alternativesAsPhrases;
+
+  /// [ResultsOrder.relevance] ranks as Otzaria 7.6.2 does: an exact word by
+  /// its BM25 (its spellings as one term, frequency not counted: shorter
+  /// lines first), no match tiers for it, no base-books-first rule
+  /// ([baseBooks] ignored); words anywhere in the line score alike (catalog
+  /// order). Off (default): the ranking as before.
+  bool otzariaRelevance;
+
   /// FtsLib's substring query (`FindSubstringCandidates`): every word is cut
   /// into the indexer's terms, each matching EVERY term containing it (no
   /// affix budget), all on one line. A superset: the host confirms the
@@ -974,6 +1038,10 @@ class SearchOptions {
         if (positionRanges != null) 'position_ranges': [for (final r in positionRanges!) [r.$1, r.$2]],
         if (skipPositions != null) 'skip_positions': base64Encode(skipPositions!),
         if (declineOverCap) 'decline_over_cap': true,
+        if (capInScope) 'cap_in_scope': true,
+        if (!divineNameSpellings) 'divine_name_spellings': false,
+        if (alternativesAsPhrases) 'alternatives_as_phrases': true,
+        if (otzariaRelevance) 'otzaria_relevance': true,
         if (substring) 'substring': true,
         if (phraseAlternatives.isNotEmpty) 'phrase_alternatives': [for (final p in phraseAlternatives) p.toJson()],
         if (order != ResultsOrder.catalog) 'order': order.name,
@@ -1000,6 +1068,7 @@ class RelevanceParams {
     this.fuzzyLexical,
     this.fuzzyEdit,
     this.fuzzyPhrase,
+    this.typedPhrase,
   });
 
   /// One word's tier boosts: the typed form, that form inside a longer
@@ -1022,6 +1091,12 @@ class RelevanceParams {
   /// Several fuzzy words: the typed words adjacent (default 2000).
   final double? fuzzyPhrase;
 
+  /// Several plain (not fuzzy) words: a line holding the typed words
+  /// adjacent, in order, as typed, gets this bonus (Otzaria's phrase boost
+  /// of fuzzy mode, for any search). Null (default): no bonus. Needs an
+  /// index with positions.
+  final double? typedPhrase;
+
   /// True when no field is set.
   bool get isDefault =>
       tierBoosts == null &&
@@ -1029,7 +1104,8 @@ class RelevanceParams {
       fuzzyExactBm25 == null &&
       fuzzyLexical == null &&
       fuzzyEdit == null &&
-      fuzzyPhrase == null;
+      fuzzyPhrase == null &&
+      typedPhrase == null;
 
   Map<String, Object?> toJson() => {
         if (tierBoosts != null)
@@ -1041,6 +1117,7 @@ class RelevanceParams {
         if (fuzzyLexical != null) 'fuzzy_lexical': fuzzyLexical,
         if (fuzzyEdit != null) 'fuzzy_edit': fuzzyEdit,
         if (fuzzyPhrase != null) 'fuzzy_phrase': fuzzyPhrase,
+        if (typedPhrase != null) 'typed_phrase': typedPhrase,
       };
 }
 
@@ -1277,7 +1354,8 @@ class ExcludeOptions {
       this.maxWordDistance,
       this.requireOrdered = false,
       this.proximity,
-      this.sameSection = false})
+      this.sameSection = false,
+      this.sameSectionAdjacent = false})
       : phraseAlternatives = phraseAlternatives ?? [];
 
   /// Whole phrases ORed with the negative query (Otzaria's acronym expansion
@@ -1298,8 +1376,16 @@ class ExcludeOptions {
   /// word is dropped whole.
   bool sameSection;
 
+  /// With [sameSection]: a quoted phrase among the negative words (words
+  /// sharing [WordSpec.phrase]) and each of [phraseAlternatives] counts only
+  /// where its words are adjacent and in order, so a section holding them
+  /// apart is not dropped. Needs an index with positions. Off (default):
+  /// each word anywhere in the section.
+  bool sameSectionAdjacent;
+
   Map<String, Object?> toJson() => {
         if (sameSection) 'same_section': true,
+        if (sameSectionAdjacent) 'same_section_adjacent': true,
         if (phraseAlternatives.isNotEmpty) 'phrase_alternatives': [for (final p in phraseAlternatives) p.toJson()],
         if (maxWordDistance != null) 'max_word_distance': maxWordDistance,
         if (requireOrdered) 'require_ordered': true,

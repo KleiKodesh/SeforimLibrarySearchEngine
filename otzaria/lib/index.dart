@@ -689,4 +689,14 @@ final class IndexWriter implements Finalizable {
 /// given by their native addresses (0 = none): the [SearchWorker] uses it,
 /// the caller's isolate keeping both objects alive. Not exported.
 int writerResortAndCloseAt(IndexWriter writer, List<int> bookOrder, int cancelAddress, int progressAddress) =>
-    writer._resortAndClose(bookOrder, cancelA
+    writer._resortAndClose(bookOrder, cancelAddress == 0 ? nullptr : Pointer.fromAddress(cancelAddress),
+        progressAddress == 0 ? nullptr : Pointer.fromAddress(progressAddress));
+
+// A native lookup's answer: 1 = found (the value is in the out pointer),
+// 0 = none, below 0 = an engine error.
+int? _found(int Function(Pointer<Uint64> out) call) => using((a) {
+      final out = a<Uint64>();
+      final r = call(out);
+      if (r < 0) throw SeforimNative.instance.error();
+      return r == 0 ? null : out.value;
+    });

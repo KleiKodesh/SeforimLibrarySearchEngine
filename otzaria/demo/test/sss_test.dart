@@ -164,7 +164,7 @@ void main() {
       expect(r.hits[0].lineId, isNotNull);
       expect(r.fullTextTotal, greaterThanOrEqualTo(1));
       expect(r.hits.every((h) => h.bookId == 2 || h.bookId == 3), isTrue);
-      expect(r.hasMore(0), r.total > r.hits.length);
+      expect(r.hasMore, r.total > r.hits.length);
 
       final second = index.hybridSearch(request(k: 1, offset: 1), vectors: engine);
       expect((second.hits.single.bookId, second.hits.single.lineIndex), (r.hits[1].bookId, r.hits[1].lineIndex));
@@ -180,6 +180,28 @@ void main() {
       expect(alone.semanticAvailable, isFalse);
       expect(alone.mode, HybridMode.lexical);
       expect(alone.hits, isNotEmpty);
+
+      final session = HybridSession(request());
+      try {
+        final seen = <(int, int)>{};
+        var offset = 0;
+        HybridSearchResult p;
+        do {
+          p = session.page(index, offset, 7, vectors: engine);
+          for (final h in p.hits) {
+            expect(seen.add((h.bookId, h.lineIndex)), isTrue, reason: 'repeated ${h.bookId}:${h.lineIndex}');
+          }
+          offset += p.hits.length;
+        } while (p.hasMore && p.hits.isNotEmpty && offset < 400);
+        expect(p.hasMore, isFalse);
+        expect(seen.length, greaterThan(7));
+        final first = session.page(index, 0, 7, vectors: engine);
+        expect((first.hits[0].bookId, first.hits[0].lineIndex), (2, 0));
+        session.setVotes([HybridVote(where[(3, 150)]!, relevant: true)]);
+        expect(session.page(index, 0, 7, vectors: engine).hits[0].lineIndex, first.hits[0].lineIndex);
+      } finally {
+        session.close();
+      }
 
       final cancel = SearchCancelToken()..cancel();
       expect(() => index.hybridSearch(request(), vectors: engine, cancel: cancel),

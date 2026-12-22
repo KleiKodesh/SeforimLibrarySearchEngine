@@ -60,7 +60,7 @@ pub use search::options::{
     ExcludeOptions, ExcludeSpec, FtsLibGrammar, GroupSpec, KtivRulesSpec, PhraseOptions, ProximityBase, ProximitySpec, SearchOptions,
     SearchRequest, TypoModeSpec, WalkOptionsSpec, WordForm, WordMatchSpec, WordOptions, WordSpec,
 };
-pub use search::_hybrid::{HybridColumns, HybridHit, HybridOrder, HybridSearchRequest, HybridSearchResult};
+pub use search::_hybrid::{HybridColumns, HybridHit, HybridOrder, HybridSearchRequest, HybridSearchResult, HybridSession};
 pub use search::_regex::{HebrewRegexQuery, UserRegex, UserRegexError};
 pub use search::searcher::{CancelToken, HitCounts, PlacedHit, SearchInfo, SearchPaths, SearchResult};
 pub use search::snippets::session::{

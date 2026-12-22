@@ -955,6 +955,7 @@ class HybridSearchResult {
         fullTextTotal = (j['fulltext_total'] as num).toInt(),
         fullTextCandidates = (j['fulltext_candidates'] as num).toInt(),
         orderTruncated = j['order_truncated'] as bool,
+        hasMore = j['has_more'] as bool,
         latencyMs = (j['latency_ms'] as num).toInt();
   final List<HybridHit> hits;
 
@@ -977,11 +978,27 @@ class HybridSearchResult {
   final bool orderTruncated;
   final int latencyMs;
 
-  /// More hits after this page, which started at [offset].
-  bool hasMore(int offset) => offset + hits.length < (groupCount ?? total);
+  /// More hits after this page (in a [HybridSession]: held, or a wider window may add some).
+  final bool hasMore;
 }
 
 typedef _HybridC = Pointer<Utf8> Function(_P, _P, Pointer<Uint8>, Size, _P);
+typedef _SessionNewC = _P Function(Pointer<Uint8>, Size);
+typedef _SessionNewDart = _P Function(Pointer<Uint8>, int);
+typedef _SessionPageC = Pointer<Utf8> Function(_P, _P, _P, Size, Size, _P);
+typedef _SessionPageDart = Pointer<Utf8> Function(_P, _P, _P, int, int, _P);
+typedef _SessionVotesC = Int32 Function(_P, Pointer<Uint8>, Size);
+typedef _SessionVotesDart = int Function(_P, Pointer<Uint8>, int);
+final _SessionNewDart _sessionNew =
+    SeforimNative.instance.lib.lookupFunction<_SessionNewC, _SessionNewDart>('se_hybrid_session_new');
+final _SessionPageDart _sessionPage =
+    SeforimNative.instance.lib.lookupFunction<_SessionPageC, _SessionPageDart>('se_hybrid_session_page');
+final _SessionVotesDart _sessionVotes =
+    SeforimNative.instance.lib.lookupFunction<_SessionVotesC, _SessionVotesDart>('se_hybrid_session_set_votes');
+final Pointer<NativeFunction<Void Function(_P)>> _sessionFree =
+    SeforimNative.instance.lib.lookup<NativeFunction<Void Function(_P)>>('se_hybrid_session_free');
+final void Function(_P) _sessionFreeNow = _sessionFree.asFunction<void Function(_P)>();
+final NativeFinalizer _sessionFinalizer = NativeFinalizer(_sessionFree);
 typedef _HybridDart = Pointer<Utf8> Function(_P, _P, Pointer<Uint8>, int, _P);
 final _HybridDart _hybridSearch = SeforimNative.instance.lib.lookupFunction<_HybridC, _HybridDart>('se_hybrid_search');
 
@@ -997,5 +1014,51 @@ extension SeforimIndexHybrid on SeforimIndex {
       return SeforimNative.instance.takeString(_hybridSearch(handle, engine, p, len, cancel?.handle ?? nullptr));
     });
     return HybridSearchResult.fromJson(_map(jsonDecode(json)));
+  }
+}
+
+/// One combined result list paged in order, as Otzaria's pagination session: page 2 and on
+/// continue the lines shown (no line repeats or is skipped although a wider window fuses into
+/// another order), and a page already held costs nothing. A page past what it holds fuses a
+/// wider window (up to 1000 lines). One per result list, one isolate at a time; [close] when done.
+final class HybridSession implements Finalizable {
+  /// A session of [request] (its `k` and `offset` are not used: each page names its own).
+  HybridSession(HybridSearchRequest request) : _h = _open(request) {
+    _sessionFinalizer.attach(this, _h, detach: this);
+  }
+
+  static _P _open(HybridSearchRequest request) => using((a) {
+        final (p, len) = utf8Native(jsonEncode(request.toJson()), a);
+        final h = _sessionNew(p, len);
+        if (h == nullptr) throw SeforimNative.instance.error();
+        return h;
+      });
+
+  _P _h;
+
+  _P get _handle => _h != nullptr ? _h : throw StateError('the hybrid session is closed');
+
+  /// The page [offset] .. offset + [k] on [index] and [vectors] (null = no vector set). [cancel]
+  /// stops it ([SearchCancelledException]).
+  HybridSearchResult page(SeforimIndex index, int offset, int k, {SemanticEngine? vectors, SearchCancelToken? cancel}) {
+    if (offset < 0) throw RangeError.value(offset, 'offset');
+    if (k <= 0) throw RangeError.value(k, 'k');
+    final engine = vectors == null ? nullptr : vectors._handle;
+    final json = SeforimNative.instance
+        .takeString(_sessionPage(index.handle, engine, _handle, offset, k, cancel?.handle ?? nullptr));
+    return HybridSearchResult.fromJson(_map(jsonDecode(json)));
+  }
+
+  /// Replaces the votes: the lines not yet shown are ranked again at the next page.
+  void setVotes(List<HybridVote> votes) => using((a) {
+        final (p, len) = utf8Native(jsonEncode([for (final v in votes) {'text': v.text, 'relevant': v.relevant}]), a);
+        if (_sessionVotes(_handle, p, len) != 0) throw SeforimNative.instance.error();
+      });
+
+  void close() {
+    if (_h == nullptr) return;
+    _sessionFinalizer.detach(this);
+    _sessionFreeNow(_h);
+    _h = nullptr;
   }
 }

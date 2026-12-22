@@ -3025,10 +3025,16 @@ The two sides run at once: the full-text search on the calling thread while the 
 embedding, vector scan, resolution) runs on another (`seforim_semantic::Engine::hybrid_search_with`, the
 coordinator's `prepare_semantic` / `fuse_prepared`); then the fusion.
 
-Known limits: no paging session (each page is a new
-call:
-the full-text search runs again); on an index with several segments (after an update, before its merge) the
-book map is read per segment per call. First-page time with a real vector set: not measured (see above).
+Paging (ABI 74): `HybridSession` (`se_hybrid_session_new / _page / _set_votes / _free`; C# `HybridSession`, Dart
+`HybridSession`), as Otzaria's pagination session: the pages continue the lines shown, so no line repeats or is
+skipped although a wider window fuses into another order (a stateless `se_hybrid_search` with a larger offset
+fuses a larger window and can). The first page fuses a window of max(100, 2k, offset + k) lines; a page past what
+the session holds fuses a doubled window (up to 1000 lines), keeping the lines shown in their places and adding the
+rest in the new order without the lines held; a page already held is served from the session (no search). New
+votes rank the lines not yet shown again. Every result carries `has_more`.
+
+Known limits: on an index with several segments (after an update, before its merge) the book map is read per
+segment per call.
 
 ## Parity with FtsLib (measured)
 

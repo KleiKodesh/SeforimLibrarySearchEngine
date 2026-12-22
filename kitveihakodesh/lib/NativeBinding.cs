@@ -16,7 +16,7 @@ namespace KitveiHakodesh.Search
     public static class NativeAbi
     {
         /// <summary>The C ABI version this package was built for.</summary>
-        public const int Expected = 73;
+        public const int Expected = 74;
 
         private static readonly object Gate = new object();
         private static volatile bool _checked;
@@ -390,6 +390,18 @@ namespace KitveiHakodesh.Search.Native
         /// <summary>Hybrid search (<c>se_hybrid_search</c>): <paramref name="vectors"/> an se_sss engine or zero.</summary>
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern IntPtr se_hybrid_search(IndexHandle index, IntPtr vectors, byte* request, UIntPtr requestLen, CancelTokenHandle token);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_hybrid_session_new(byte* request, UIntPtr requestLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_hybrid_session_page(IndexHandle index, IntPtr vectors, IntPtr session, UIntPtr offset, UIntPtr k, CancelTokenHandle token);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_hybrid_session_set_votes(IntPtr session, byte* votes, UIntPtr votesLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void se_hybrid_session_free(IntPtr session);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern CancelTokenHandle se_cancel_token_new();

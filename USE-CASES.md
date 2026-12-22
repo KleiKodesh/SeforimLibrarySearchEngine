@@ -142,8 +142,8 @@ Catalog and lookups:
 
 | # | Use case | App | Missing in the engine | Size |
 |---|---|---|---|---|
-| 1 | Meaning + words in one ranked list (exact / fuzzy words, counts, grouping, order, paging) | Otzaria | ✅ Closed (ABI 72): `se_hybrid_search`, C# `SeforimIndex.HybridSearch`, Dart `SeforimIndex.hybridSearch` (words via the full-text options; counts `fulltext_total` / `total` / `group_count`; grouping; order relevance or books in the host's catalogue / generation order; k / offset) | - |
-| 2 | Mark results good / bad to re-rank the rest | Otzaria | ✅ Closed (ABI 72): the combined search's `votes` (marked lines' texts; Otzaria's Rocchio move, relevant 1.0 / not 0.3); each call re-ranks, no session | - |
+| 1 | Meaning + words in one ranked list (exact / fuzzy words, counts, grouping, order, paging) | Otzaria | ✅ Closed (ABI 72): `se_hybrid_search`, C# `SeforimIndex.HybridSearch`, Dart `SeforimIndex.hybridSearch` (words via the full-text options; counts `fulltext_total` / `total` / `group_count`; grouping; order relevance or books in the host's catalogue / generation order; paging in order through `HybridSession`, ABI 74) | - |
+| 2 | Mark results good / bad to re-rank the rest | Otzaria | ✅ Closed (ABI 72): the combined search's `votes` (marked lines' texts; Otzaria's Rocchio move, relevant 1.0 / not 0.3); in a `HybridSession` new votes rank the lines not yet shown again, ABI 74) | - |
 | 3 | Regex across spaces or anchored over the whole library | Otzaria | Closed in ABI 71: search option `line_regex` (candidates from the pattern's fixed words, the host's texts decide them) | - |
 | 4 | Search by meaning on Pardes's own pack (tandem Pardes / Zayit) | Kitvei HaKodesh | A reader of Pardes's Lucene vector pack (old `se_knn_*`, ABI 67); SeforimSemanticSearch reads only its own IVF sets | M |
 | 5 | Find with word signs, distance and order in a text with no index (book view, PDF, folder text) | Kitvei HaKodesh | Closed in ABI 71: `se_find_in_texts` (C# `TextFinder.Find`, Dart `findInTexts`) runs the library search's request on given texts | - |

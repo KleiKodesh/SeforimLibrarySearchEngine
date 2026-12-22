@@ -35,7 +35,7 @@ use crate::{Error, Result};
 
 pub use seforim_semantic::{
     HitSource, HybridGrouping, HybridMode, HybridRequest as SemanticOptions, LexicalHit,
-    RankingProfile, SearchProfile,
+    RankingProfile, SearchProfile, Vote,
 };
 
 /// The most lexical candidates one search hands to fusion.
@@ -159,6 +159,8 @@ pub struct HybridSearchResult {
     pub order_truncated: bool,
     /// How the full-text search was served (notices, truncated, declined).
     pub fulltext: SearchInfo,
+    /// Lines after this page: in the list ranked, or (in a session) in a wider window.
+    pub has_more: bool,
     /// How long the whole search took, in milliseconds.
     pub latency_ms: u64,
 }
@@ -394,7 +396,138 @@ impl LineIndex {
             fulltext_candidates: lexical_count as u32,
             order_truncated,
             fulltext: info,
+            has_more: page.0.saturating_add(page.1) < result.group_count.unwrap_or(result.total) as usize,
             latency_ms: started.elapsed().as_millis() as u64,
         })
+    }
+}
+
+/// The first window a session fuses: twice the first page, at least this.
+const SESSION_FIRST_WINDOW: usize = 100;
+
+/// One combined result list paged in order, as Otzaria's semantic pagination session: the pages
+/// continue the lines already shown, so none repeats or is skipped although a wider window
+/// fuses into another order. A page past what the session holds fuses a wider window (each
+/// expansion doubles it, up to `seforim_semantic::MAX_K` lines): the lines shown keep their
+/// places, the rest come in the new window's order without the lines already held. New votes
+/// rank the lines not yet shown again. Holds no index or vector set: each page is given them.
+#[derive(Debug, Clone)]
+pub struct HybridSession {
+    request: HybridSearchRequest,
+    /// The list so far, in order; `shown` of them were on a page.
+    hits: Vec<HybridHit>,
+    shown: usize,
+    /// Every line in `hits`, with the lines grouped under them.
+    held: std::collections::HashSet<(u64, u64)>,
+    /// The window the last expansion fused (0 = none yet).
+    window: usize,
+    /// No wider window can add a line.
+    exhausted: bool,
+    /// The last expansion's result, for its counts and state.
+    last: Option<HybridSearchResult>,
+}
+
+impl HybridSession {
+    /// A session of `request` (its `semantic.k` / `offset` are not used: each page names its own).
+    pub fn new(request: HybridSearchRequest) -> Self {
+        Self {
+            request,
+            hits: Vec::new(),
+            shown: 0,
+            held: Default::default(),
+            window: 0,
+            exhausted: false,
+            last: None,
+        }
+    }
+
+    /// Replaces the votes: the lines not yet shown are ranked again at the next page.
+    pub fn set_votes(&mut self, votes: Vec<Vote>) {
+        self.request.semantic.votes = votes;
+        for h in self.hits.drain(self.shown..) {
+            self.held.remove(&(h.book_id, h.line_index));
+            for m in &h.merged {
+                self.held.remove(&(m.book_id, m.line_index));
+            }
+        }
+        self.window = self.shown;
+        self.exhausted = false;
+    }
+
+    fn hold(&mut self, hit: HybridHit) {
+        if self.held.contains(&(hit.book_id, hit.line_index)) {
+            return;
+        }
+        self.held.insert((hit.book_id, hit.line_index));
+        for m in &hit.merged {
+            self.held.insert((m.book_id, m.line_index));
+        }
+        self.hits.push(hit);
+    }
+}
+
+impl LineIndex {
+    /// The page `offset .. offset + k` of `session`'s list (see [`HybridSession`]): from what it
+    /// holds, or after fusing a wider window with `vectors` (None = no vector set). The counts
+    /// are the last expansion's; `has_more` (here: `total`/`group_count` past the page or a
+    /// wider window possible) is read with [`HybridSession::has_more`].
+    pub fn hybrid_page(
+        &self,
+        session: &mut HybridSession,
+        offset: usize,
+        k: usize,
+        vectors: Option<&seforim_semantic::Engine>,
+        cancel: Option<CancelToken>,
+    ) -> Result<HybridSearchResult> {
+        if k == 0 || k > seforim_semantic::MAX_K {
+            return Err(Error::Unsupported(format!(
+                "hybrid search: k must be 1..={}, not {k}",
+                seforim_semantic::MAX_K
+            )));
+        }
+        let started = std::time::Instant::now();
+        let want = offset.saturating_add(k);
+        while session.hits.len() < want && !session.exhausted {
+            let ordered = session.request.order == HybridOrder::Books;
+            let window = if ordered {
+                seforim_semantic::MAX_K
+            } else if session.window == 0 {
+                want.max(2 * k).max(SESSION_FIRST_WINDOW)
+            } else {
+                want.max(2 * session.window)
+            }
+            .min(seforim_semantic::MAX_K);
+            let mut request = session.request.clone();
+            request.semantic.offset = 0;
+            request.semantic.k = window;
+            let result = self.hybrid_search(&request, vectors, cancel.clone())?;
+            let lines = result.group_count.unwrap_or(result.total) as usize;
+            session.exhausted = window >= seforim_semantic::MAX_K || lines < window;
+            session.window = window;
+            for hit in result.hits.iter().cloned() {
+                session.hold(hit);
+            }
+            session.last = Some(HybridSearchResult { hits: Vec::new(), ..result });
+        }
+        session.shown = session.shown.max(want.min(session.hits.len()));
+        let mut result = session.last.clone().ok_or_else(|| {
+            Error::Unsupported("hybrid search: the session found nothing".into())
+        })?;
+        result.hits = session.hits.iter().skip(offset).take(k).cloned().collect();
+        result.has_more = session.has_more(offset + result.hits.len());
+        result.latency_ms = started.elapsed().as_millis() as u64;
+        Ok(result)
+    }
+}
+
+impl HybridSession {
+    /// More lines after `offset + shown_count`: held, or a wider window may add some.
+    pub fn has_more(&self, end: usize) -> bool {
+        end < self.hits.len() || !self.exhausted
+    }
+
+    /// The lines held so far.
+    pub fn held(&self) -> usize {
+        self.hits.len()
     }
 }

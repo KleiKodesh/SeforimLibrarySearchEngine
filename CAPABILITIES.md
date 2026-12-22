@@ -73,7 +73,7 @@ Design and details: [ENGINE-REFERENCE.md](ENGINE-REFERENCE.md).
 - Set format without an error (`se_sss_vectors_format`: keyed, Otzaria's earlier oxv, unknown); a query model and ONNX Runtime checked with no set (`se_sss_model_check`).
 - Typed results in C# and Dart (info, model info, vectors info, coverage, update outcome and plan, model check).
 - Compact, verify, retire the previous generation; cancellation tokens.
-- Combined search (`se_hybrid_search`): full-text + semantic ranked as one list by SeforimSemanticSearch's coordinator; votes (good / bad marks), grouping, relevance or books order, paging, one cancel token.
+- Combined search (`se_hybrid_search`): full-text + semantic ranked as one list by SeforimSemanticSearch's coordinator; votes (good / bad marks), grouping, relevance or books order, paging in order (`se_hybrid_session_*`), both sides at once, one cancel token.
 
 ## C ABI and bindings
 

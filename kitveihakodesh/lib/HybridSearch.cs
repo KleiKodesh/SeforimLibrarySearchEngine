@@ -146,6 +146,7 @@ namespace KitveiHakodesh.Search
             FullTextTotal = Sss.L(j["fulltext_total"]);
             FullTextCandidates = Sss.L(j["fulltext_candidates"]);
             OrderTruncated = (bool)j["order_truncated"]!;
+            HasMore = (bool)j["has_more"]!;
             LatencyMs = Sss.L(j["latency_ms"]);
         }
         public IReadOnlyList<HybridHit> Hits { get; }
@@ -165,8 +166,8 @@ namespace KitveiHakodesh.Search
         /// <summary><see cref="HybridOrder.Books"/>: the list was longer than the part ordered (1000 lines).</summary>
         public bool OrderTruncated { get; }
         public long LatencyMs { get; }
-        /// <summary>More hits after this page.</summary>
-        public bool HasMore(int offset) => offset + Hits.Count < (GroupCount ?? Total);
+        /// <summary>More hits after this page (in a <see cref="HybridSession"/>: held, or a wider window may add some).</summary>
+        public bool HasMore { get; }
     }
 
     public sealed unsafe partial class SeforimIndex
@@ -189,5 +190,68 @@ namespace KitveiHakodesh.Search
             if (raw == IntPtr.Zero) throw Interop.Fail(Interop.LastError());
             return new HybridSearchResult(Sss.Map(Wire.Take(raw, exactIntegers: true)));
         }
+    }
+
+    /// <summary>One combined result list paged in order, as Otzaria's pagination session: page 2 and on
+    /// continue the lines shown (no line repeats or is skipped although a wider window fuses into another
+    /// order), and a page already held costs nothing. A page past what it holds fuses a wider window (up to
+    /// 1000 lines). Use one per result list; one thread at a time; <see cref="Dispose"/> when done.</summary>
+    public sealed unsafe class HybridSession : IDisposable
+    {
+        private IntPtr _h;
+
+        /// <summary>A session of <paramref name="request"/> (its <see cref="HybridSearchRequest.K"/> and
+        /// <see cref="HybridSearchRequest.Offset"/> are not used: each page names its own).</summary>
+        public HybridSession(HybridSearchRequest request)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            NativeAbi.EnsureLoaded();
+            byte[] wire = request.ToWire();
+            fixed (byte* p = wire) _h = NativeMethods.se_hybrid_session_new(p, (UIntPtr)wire.Length);
+            if (_h == IntPtr.Zero) throw Interop.Fail(Interop.LastError());
+        }
+
+        /// <summary>The page <paramref name="offset"/> .. offset + <paramref name="k"/> on <paramref name="index"/>
+        /// and <paramref name="vectors"/> (null = no vector set). Cancelling <paramref name="ct"/> stops it
+        /// (<see cref="OperationCanceledException"/>).</summary>
+        public HybridSearchResult Page(SeforimIndex index, int offset, int k, SemanticEngine? vectors = null, CancellationToken ct = default)
+        {
+            if (index == null) throw new ArgumentNullException(nameof(index));
+            if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
+            if (k <= 0) throw new ArgumentOutOfRangeException(nameof(k));
+            if (_h == IntPtr.Zero) throw new ObjectDisposedException(nameof(HybridSession));
+            ct.ThrowIfCancellationRequested();
+            using var token = NativeMethods.se_cancel_token_new();
+            using var registration = ct.CanBeCanceled
+                ? ct.Register(s => NativeMethods.se_cancel_token_cancel(((CancelTokenHandle)s!).DangerousGetHandle()), token)
+                : default;
+            IntPtr raw = NativeMethods.se_hybrid_session_page(index.Handle, vectors?.Handle ?? IntPtr.Zero, _h,
+                (UIntPtr)offset, (UIntPtr)k, token);
+            if (raw == IntPtr.Zero) throw Interop.Fail(Interop.LastError());
+            return new HybridSearchResult(Sss.Map(Wire.Take(raw, exactIntegers: true)));
+        }
+
+        /// <summary>Replaces the votes: the lines not yet shown are ranked again at the next page.</summary>
+        public void SetVotes(IEnumerable<HybridVote> votes)
+        {
+            if (votes == null) throw new ArgumentNullException(nameof(votes));
+            if (_h == IntPtr.Zero) throw new ObjectDisposedException(nameof(HybridSession));
+            var w = new WireWriter().BeginArray();
+            foreach (var v in votes) w.BeginObject().Field("text", v.Text).Field("relevant", v.Relevant).End();
+            byte[] wire = w.End().ToBytes();
+            int r;
+            fixed (byte* p = wire) r = NativeMethods.se_hybrid_session_set_votes(_h, p, (UIntPtr)wire.Length);
+            if (r != 0) throw Interop.Fail(Interop.LastError());
+        }
+
+        public void Dispose()
+        {
+            if (_h == IntPtr.Zero) return;
+            NativeMethods.se_hybrid_session_free(_h);
+            _h = IntPtr.Zero;
+            GC.SuppressFinalize(this);
+        }
+
+        ~HybridSession() { if (_h != IntPtr.Zero) NativeMethods.se_hybrid_session_free(_h); }
     }
 }

@@ -236,6 +236,25 @@ namespace SeforimSearch.Demo
                 cts.Cancel();
                 try { index.HybridSearch(Request(), engine, cts.Token); ok(false, "hybrid: cancelled (no error)"); }
                 catch (OperationCanceledException) { ok(true, "hybrid: cancelled"); }
+                using (var session = new KitveiHakodesh.Search.HybridSession(Request()))
+                {
+                    var seen = new HashSet<(long, long)>();
+                    bool dup = false;
+                    int offset = 0;
+                    KitveiHakodesh.Search.HybridSearchResult p;
+                    do
+                    {
+                        p = session.Page(index, offset, 7, engine);
+                        foreach (var h in p.Hits) dup |= !seen.Add((h.BookId, h.LineIndex));
+                        offset += p.Hits.Count;
+                    } while (p.HasMore && p.Hits.Count > 0 && offset < 400);
+                    ok(!dup && seen.Count > 7 && !p.HasMore, "hybrid session: pages continue without repeats (" + seen.Count + " lines)");
+                    var first = session.Page(index, 0, 7, engine);
+                    ok(first.Hits.Count == 7 && first.Hits[0].BookId == 2 && first.Hits[0].LineIndex == 0, "hybrid session: a held page again");
+                    session.SetVotes(new[] { new KitveiHakodesh.Search.HybridVote(where[(3, 150)], true) });
+                    var again = session.Page(index, 0, 7, engine);
+                    ok(again.Hits.Count == 7 && again.Hits[0].LineIndex == first.Hits[0].LineIndex, "hybrid session: votes keep the shown lines");
+                }
                 var bad = Request(); bad.LineIndexColumn = "nope";
                 try { index.HybridSearch(bad, engine); ok(false, "hybrid: unknown column (no error)"); }
                 catch (KitveiHakodesh.Search.SeforimEngineException e) { ok(e.Message.Contains("nope"), "hybrid: unknown column -> " + e.Message); }

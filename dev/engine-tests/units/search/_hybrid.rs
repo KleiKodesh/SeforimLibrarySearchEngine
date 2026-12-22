@@ -290,3 +290,58 @@ fn lines_outside_the_semantic_key_are_left_out() {
     assert_eq!(result.fulltext_candidates, 3);
     assert!(result.hits.iter().all(|h| h.book_id < 1 << 32));
 }
+
+/// A session's pages continue the lines shown: across window expansions no line repeats or is
+/// skipped, and `has_more` turns false at the end.
+#[test]
+fn session_pages_continue_without_repeats() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = LineIndex::create(dir.path(), &sample_line_spec(true, false)).unwrap();
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    for i in 0..250u64 {
+        // the word 1..=5 times: scores with ties, so the order depends on the window
+        let text = format!("{} מלה{i}", "שמע ".repeat(1 + (i % 5) as usize));
+        w.add(&LineDoc {
+            line_id: 1000 + i,
+            position: i,
+            book_id: 2 + i / 100,
+            text,
+            scope_key: None,
+            no_cross: false,
+            extra: Vec::new(),
+        })
+        .unwrap();
+    }
+    w.commit(None).unwrap();
+    drop(w);
+    index.reload().unwrap();
+    let mut r = request(json!({}));
+    r.columns = Default::default();
+    let mut session = seforim_engine::HybridSession::new(r.clone());
+    let mut seen = std::collections::HashSet::new();
+    let mut offset = 0;
+    loop {
+        let page = index.hybrid_page(&mut session, offset, 40, None, None).unwrap();
+        for h in &page.hits {
+            assert!(seen.insert((h.book_id, h.line_index)), "repeated {h:?}");
+        }
+        offset += page.hits.len();
+        if !page.has_more {
+            break;
+        }
+        assert_eq!(page.hits.len(), 40);
+    }
+    assert_eq!(seen.len(), 250);
+    // A page already held is served again as it was.
+    let again = index.hybrid_page(&mut session, 0, 40, None, None).unwrap();
+    assert_eq!(again.hits.len(), 40);
+    // Stateless: the page's own `has_more`.
+    r.semantic.k = 40;
+    let one = index.hybrid_search(&r, None, None).unwrap();
+    assert!(one.has_more);
+    // Votes: the lines not shown are ranked again (nothing to embed them with here: same lines).
+    session.set_votes(vec![seforim_engine::search::_hybrid::Vote { text: "שמע".into(), relevant: true }]);
+    let after = index.hybrid_page(&mut session, 0, 40, None, None).unwrap();
+    assert_eq!(after.hits, again.hits);
+    assert!(index.hybrid_page(&mut session, 0, 0, None, None).is_err());
+}

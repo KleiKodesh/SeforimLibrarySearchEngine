@@ -787,7 +787,17 @@ impl tantivy::query::Weight for ShapeQuery {
         // the rarest atom leads the intersection
         let mut lead: Vec<usize> = (0..unions.len()).collect();
         lead.sort_by_key(|i| unions[*i].docs);
-        let mut scorer = ShapeScorer { unions, lead, shape: self.shape.clone(), line_last, positions: Vec::new(), doc: 0 };
+        let mut scorer = ShapeScorer {
+            unions,
+            lead,
+            shape: self.shape.clone(),
+            line_last,
+            positions: Vec::new(),
+            doc: 0,
+            checking: true,
+            seen: 0,
+            kept: 0,
+        };
         let first = scorer.unions[scorer.lead[0]].doc();
         scorer.doc = scorer.settle(first);
         Ok(Box::new(scorer))
@@ -805,7 +815,24 @@ struct ShapeScorer {
     line_last: Option<tantivy::columnar::Column<u64>>,
     positions: Vec<Vec<u32>>,
     doc: tantivy::DocId,
+    /// Positions are still read: off once the check is seen to keep nearly
+    /// every line holding the atoms ([`CHECK_SAMPLE`], [`CHECK_KEEPS`]):
+    /// there it saves the host few texts and costs more than it saves, so
+    /// the rest of the segment's lines are named as the word clauses name
+    /// them (never more than without positions).
+    checking: bool,
+    /// Lines holding every atom the check decided, and those it kept.
+    seen: u32,
+    kept: u32,
 }
+
+/// Lines decided before the check may be turned off.
+const CHECK_SAMPLE: u32 = 1024;
+/// The share of lines kept (in sixteenths) at which it is turned off: a
+/// line the check drops saves the host a text and a regex run, ~10x the
+/// check's cost per line (typespeed runs), so it pays while it drops more
+/// than ~1 line in 16.
+const CHECK_KEEPS: u32 = 15;
 
 impl ShapeScorer {
     /// The first doc at or after `target` where every atom is and the
@@ -833,7 +860,7 @@ impl ShapeScorer {
                     agreed = false;
                     break;
                 }
-                if i == n - 1 {
+                if i == n - 1 && self.checking {
                     if let (Some(slack), Some(column)) = (self.shape.end_slack, self.line_last.as_ref()) {
                         last = column.first(target).unwrap_or(0);
                         if last > 0 {
@@ -841,6 +868,7 @@ impl ShapeScorer {
                             self.positions[i].clear();
                             self.unions[i].positions(&mut self.positions[i]);
                             if self.positions[i].last().is_none_or(|p| u64::from(*p) + u64::from(slack) + 1 < last) {
+                                self.seen += 1;
                                 agreed = false;
                                 // this doc is out: on from the next
                                 target += 1;
@@ -853,7 +881,15 @@ impl ShapeScorer {
             if !agreed {
                 continue;
             }
+            if !self.checking {
+                return target;
+            }
+            self.seen += 1;
             if self.chain_fits(last, end_read) {
+                self.kept += 1;
+                if self.seen >= CHECK_SAMPLE && self.kept * 16 >= self.seen * CHECK_KEEPS {
+                    self.checking = false;
+                }
                 return target;
             }
             let u = &mut self.unions[self.lead[0]];

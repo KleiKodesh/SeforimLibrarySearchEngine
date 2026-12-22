@@ -29,7 +29,7 @@
 //! holding every negative word is dropped whole (the collectors skip its
 //! lines).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use rayon::prelude::*;
@@ -72,11 +72,15 @@ pub(crate) fn require(index: &LineIndex) -> Result<()> {
     Ok(())
 }
 
+/// A set of section keys (u64: a fast hash, no SipHash; the keys are the
+/// index's own section ids, not outside input).
+pub(crate) type SectionSet = rustc_hash::FxHashSet<SectionKey>;
+
 /// One word's pass-1 result: its alive docs per segment ordinal (ascending;
 /// empty unless asked for) and the sections they fall in.
 pub(crate) struct WordSections {
     pub(crate) docs: Vec<Vec<DocId>>,
-    pub(crate) sections: HashSet<SectionKey>,
+    pub(crate) sections: SectionSet,
 }
 
 /// Pass 1 (Otzaria's `SectionIdsCollector`) for each of `weights`: every
@@ -106,10 +110,10 @@ pub(crate) fn collect(
         .flat_map(|w| (0..segments.len()).flat_map(move |s| (0..ranges(s)).map(move |r| (w, s, r, ranges(s)))))
         .collect();
     let tasks_len = tasks.len();
-    let run = || -> Result<Vec<(usize, usize, usize, Vec<DocId>, HashSet<SectionKey>)>> {
+    let run = || -> Result<Vec<(usize, usize, usize, Vec<DocId>, SectionSet)>> {
         tasks
             .into_par_iter()
-            .map(|(w, s, r, n)| -> Result<(usize, usize, usize, Vec<DocId>, HashSet<SectionKey>)> {
+            .map(|(w, s, r, n)| -> Result<(usize, usize, usize, Vec<DocId>, SectionSet)> {
                 check(cancel)?;
                 let segment = &segments[s];
                 let max_doc = segment.max_doc() as u64;
@@ -120,7 +124,7 @@ pub(crate) fn collect(
                     scorer.seek(lo);
                 }
                 let mut docs = Vec::new();
-                let mut sections = HashSet::new();
+                let mut sections = SectionSet::default();
                 // consecutive lines mostly share a section: one set insert per run
                 let mut last: Option<SectionKey> = None;
                 crate::search::searcher::drain_alive(scorer.as_mut(), segment.alive_bitset(), cancel, |doc, alive| {
@@ -148,7 +152,7 @@ pub(crate) fn collect(
     // each segment's docs in range order
     parts.sort_unstable_by_key(|p| (p.0, p.1, p.2));
     let mut out: Vec<WordSections> = (0..weights.len())
-        .map(|_| WordSections { docs: vec![Vec::new(); segments.len()], sections: HashSet::new() })
+        .map(|_| WordSections { docs: vec![Vec::new(); segments.len()], sections: SectionSet::default() })
         .collect();
     for (w, s, _, docs, sections) in parts {
         if out[w].docs[s].is_empty() {
@@ -177,10 +181,10 @@ fn check(cancel: Option<&CancelToken>) -> Result<()> {
 
 /// The sections holding at least `min` of the words (all of them when
 /// `min` is their count): an intersection, or a count per section.
-pub(crate) fn surviving(per_word: Vec<HashSet<SectionKey>>, min: usize) -> HashSet<SectionKey> {
+pub(crate) fn surviving(per_word: Vec<SectionSet>, min: usize) -> SectionSet {
     let n = per_word.len();
     if n == 0 {
-        return HashSet::new();
+        return SectionSet::default();
     }
     if min >= n {
         let mut iter = per_word.into_iter();
@@ -193,7 +197,7 @@ pub(crate) fn surviving(per_word: Vec<HashSet<SectionKey>>, min: usize) -> HashS
         }
         return all;
     }
-    let mut counts: HashMap<SectionKey, usize> = HashMap::new();
+    let mut counts: rustc_hash::FxHashMap<SectionKey, usize> = Default::default();
     for set in per_word {
         for key in set {
             *counts.entry(key).or_default() += 1;
@@ -204,15 +208,25 @@ pub(crate) fn surviving(per_word: Vec<HashSet<SectionKey>>, min: usize) -> HashS
 
 /// The union of the words' docs, per segment ordinal, ascending and distinct.
 pub(crate) fn union_docs(per_word: &[WordSections], segments: usize) -> Vec<Vec<DocId>> {
+    // each word's docs come ascending: merged in, no sort
     let mut out: Vec<Vec<DocId>> = vec![Vec::new(); segments];
+    let mut merged = Vec::new();
     for word in per_word {
         for (segment, docs) in word.docs.iter().enumerate() {
-            out[segment].extend_from_slice(docs);
+            let acc = &mut out[segment];
+            merged.clear();
+            merged.reserve(acc.len() + docs.len());
+            let (mut i, mut j) = (0, 0);
+            while i < acc.len() && j < docs.len() {
+                let (a, b) = (acc[i], docs[j]);
+                merged.push(a.min(b));
+                i += usize::from(a <= b);
+                j += usize::from(b <= a);
+            }
+            merged.extend_from_slice(&acc[i..]);
+            merged.extend_from_slice(&docs[j..]);
+            std::mem::swap(acc, &mut merged);
         }
-    }
-    for docs in &mut out {
-        docs.sort_unstable();
-        docs.dedup();
     }
     out
 }
@@ -224,7 +238,7 @@ pub(crate) fn union_docs(per_word: &[WordSections], segments: usize) -> Vec<Vec<
 pub(crate) struct SectionFilteredQuery {
     inner: Box<dyn Query>,
     scope: Option<tantivy::schema::Field>,
-    allowed: Arc<HashSet<SectionKey>>,
+    allowed: Arc<SectionSet>,
 }
 
 // Sorted, as Otzaria's: a set's order is random.
@@ -243,7 +257,7 @@ impl Clone for SectionFilteredQuery {
 }
 
 impl SectionFilteredQuery {
-    pub(crate) fn new(inner: Box<dyn Query>, scope: Option<tantivy::schema::Field>, allowed: Arc<HashSet<SectionKey>>) -> Self {
+    pub(crate) fn new(inner: Box<dyn Query>, scope: Option<tantivy::schema::Field>, allowed: Arc<SectionSet>) -> Self {
         Self { inner, scope, allowed }
     }
 }
@@ -257,7 +271,7 @@ impl Query for SectionFilteredQuery {
 struct SectionFilteredWeight {
     inner: Box<dyn Weight>,
     scope: Option<tantivy::schema::Field>,
-    allowed: Arc<HashSet<SectionKey>>,
+    allowed: Arc<SectionSet>,
 }
 
 fn to_tantivy(e: Error) -> tantivy::TantivyError {
@@ -285,11 +299,11 @@ impl Weight for SectionFilteredWeight {
 struct SectionFilteredScorer {
     inner: Box<dyn Scorer>,
     columns: SectionColumns,
-    allowed: Arc<HashSet<SectionKey>>,
+    allowed: Arc<SectionSet>,
 }
 
 impl SectionFilteredScorer {
-    fn new(inner: Box<dyn Scorer>, columns: SectionColumns, allowed: Arc<HashSet<SectionKey>>) -> Self {
+    fn new(inner: Box<dyn Scorer>, columns: SectionColumns, allowed: Arc<SectionSet>) -> Self {
         let mut scorer = Self { inner, columns, allowed };
         // a fresh doc set already sits on its first matching doc
         let mut doc = scorer.inner.doc();

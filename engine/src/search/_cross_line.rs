@@ -61,7 +61,7 @@ use tantivy::{DocId, DocSet, Searcher, Term, TERMINATED};
 use crate::index::lines::{LineIndex, LINE_FLAG_LEADING_MARKER, LINE_FLAG_NO_CROSS, LINE_FLAG_TRAILING_MARKER};
 use crate::search::snippets::from_positions::{marked_postings, DocKey, PositionSource, NONE};
 use crate::search::searcher::{CancelToken, PlacedHit};
-use crate::search::_same_section::{SectionColumns, SectionKey};
+use crate::search::_same_section::SectionColumns;
 use crate::{Error, Result};
 
 /// The rule a way of matching applies across the break.
@@ -100,7 +100,7 @@ pub(crate) struct CrossInput<'a> {
     /// The query-level negative query (lines it finds are dropped).
     pub negative: Option<&'a dyn Weight>,
     /// Sections the negative query's section scope dropped.
-    pub drop_sections: Option<&'a HashSet<SectionKey>>,
+    pub drop_sections: Option<&'a crate::search::_same_section::SectionSet>,
     /// A vocalized search: only lines carrying the `marked` flag take part.
     pub marked: Option<tantivy::schema::Field>,
     pub cancel: Option<&'a CancelToken>,

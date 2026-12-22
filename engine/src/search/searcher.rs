@@ -25,7 +25,7 @@ use tantivy::{DocId, Score, SegmentOrdinal, SegmentReader};
 
 use crate::search::_cross_line::{self as cross_line, CrossInput, CrossMatcher, CrossRule};
 use crate::index::fm_index::expansion;
-use crate::search::_same_section::{self as same_section, DocSetQuery, SectionColumns, SectionKey};
+use crate::search::_same_section::{self as same_section, DocSetQuery, SectionColumns};
 use crate::index::fm_index::FmIndex;
 use crate::index::lines::LineIndex;
 use crate::search::options::{GroupSpec, SearchOptions, SearchRequest, WalkOptionsSpec};
@@ -765,7 +765,7 @@ pub(crate) struct PlacedCollector {
     /// Book filter and position ranges (see [`HitScope`]).
     pub(crate) scope: Option<Arc<HitScope>>,
     /// Sections the negative query's section scope dropped.
-    pub(crate) drop_sections: Option<Arc<std::collections::HashSet<SectionKey>>>,
+    pub(crate) drop_sections: Option<Arc<same_section::SectionSet>>,
     /// Keep each hit's doc id (relevance order scores them after the search).
     pub(crate) keep_docs: bool,
     /// Only positions after this one (see `SearchRequest::after_position`).
@@ -775,7 +775,7 @@ pub(crate) struct PlacedCollector {
 pub(crate) struct PlacedSegmentCollector {
     columns: [Column<u64>; 3],
     scope: Option<Arc<HitScope>>,
-    drop_sections: Option<(Arc<std::collections::HashSet<SectionKey>>, SectionColumns)>,
+    drop_sections: Option<(Arc<same_section::SectionSet>, SectionColumns)>,
     /// The kept hits as doc numbers: `collect` reads only what its filters
     /// need; the hits' columns are read in bulk when they are taken.
     kept: Vec<DocId>,
@@ -2187,14 +2187,14 @@ impl LineIndex {
             }
             Ok(())
         };
-        let mut drop_sections: Option<Arc<std::collections::HashSet<SectionKey>>> = None;
+        let mut drop_sections: Option<Arc<same_section::SectionSet>> = None;
         if let Some(ex) = request.exclude.as_ref().filter(|e| e.same_section) {
             // Otzaria's SameSection negative scope: every line of a section
             // holding every negative word (or a phrase alternative's words)
             // is dropped.
             same_section::require(self)?;
             let section_sinks = std::cell::RefCell::new(Vec::new());
-            let sections_all = |groups: &[GroupSpec]| -> Result<std::collections::HashSet<SectionKey>> {
+            let sections_all = |groups: &[GroupSpec]| -> Result<same_section::SectionSet> {
                 let mut weights = Vec::new();
                 for group in groups {
                     let sink = MatchedTermsSink::new();
@@ -3104,12 +3104,10 @@ use tantivy::fastfield::AliveBitSet;
 use tantivy::query::Scorer;
 use tantivy::{DocId, DocSet, Score, SegmentReader, TERMINATED};
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::search::_cross_line::{CrossIndex, CrossInput, CrossMatcher, CrossRule};
 use crate::search::snippets::from_positions::{DocKey, PositionSource};
-use crate::search::_same_section::SectionKey;
 use crate::search::searcher::{CancelToken, PlacedHit, PlacedSegmentCollector};
 use crate::search::snippets::session::{decide_tokenized, Matcher, NegativeFilter, TermMaps, WordWindow};
 use crate::{Error, Result};
@@ -3374,7 +3372,7 @@ pub(crate) struct CrossRun {
     pub ways: Vec<(Vec<Vec<String>>, Matcher, CrossRule)>,
     pub books: Option<Arc<crate::search::searcher::HitScope>>,
     pub negative: Option<Box<dyn tantivy::query::Weight>>,
-    pub drop_sections: Option<Arc<HashSet<SectionKey>>>,
+    pub drop_sections: Option<Arc<crate::search::_same_section::SectionSet>>,
     pub marked: Option<tantivy::schema::Field>,
     pub inline_exact: bool,
     pub columns: crate::search::_cross_line::CrossColumns,

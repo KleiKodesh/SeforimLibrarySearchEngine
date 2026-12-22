@@ -3950,15 +3950,17 @@ thread_local! {
 /// Find in texts with no index (`unindexed_search`): the library
 /// search's whole request (`request` in the wire format, as `se_search`
 /// takes it: words + flags with word signs, distance, order, proximity,
-/// phrases, negative words, cross-line) run on `count` UTF-8 texts given as
-/// pointer / length arrays (each text one line, in order), with the SAME
-/// code as the library search over an index of these texts held in memory,
-/// so the answer equals the indexed search's. Result (wire format):
-/// `{"matches":[{"text":i,"marks":[start,length,term,...],"break_at":n?}],
+/// phrases, negative words) run on `count` UTF-8 texts given as pointer /
+/// length arrays, each text its OWN document (a match never runs from one
+/// text into the next; cross-line matching, books, catalog places, resume
+/// and the order option do not apply), with the SAME code as the library
+/// search over an index of these texts held in memory, so the answer equals
+/// the indexed search's. Result (wire format):
+/// `{"matches":[{"text":i,"marks":[start,length,term,...]}],
 /// "terms":["..."],"truncated":false,"declined":false}`: the matching texts
-/// in order, every occurrence marked (all-matches mode), UTF-16 offsets into
-/// the text (a cross-line match: into `text + "\n" + next`, `break_at` the
-/// `\n`'s offset), term ids into `terms`. `token` (null = none) cancels it.
+/// in the given order, every occurrence marked (all-matches mode), UTF-16
+/// offsets into the text, term ids into `terms`. `token` (null = none)
+/// cancels it.
 /// Null on error (`se_last_error`; cancelled: `se_last_error_cancelled`).
 ///
 /// # Safety

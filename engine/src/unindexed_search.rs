@@ -1,13 +1,14 @@
 //! Find in texts with no index (a book view, a PDF page, a folder's files):
 //! the library search's whole request (words + flags: word signs, wildcards,
 //! grammar, fuzzy, spelling variants, alternatives, phrases, distance,
-//! order, proximity, word match, negative words, cross-line) run on texts
+//! order, proximity, word match, negative words) run on texts
 //! the host gives, with the SAME code as the library search, so the answer
 //! is the indexed search's on the same texts by construction.
 //!
 //! The texts become a small index in memory (never on disk): each text one
-//! line, in the given order (one book, so a cross-line match may join a text
-//! with the next), with word positions; the request runs on it, and each
+//! line, in the given order, each its OWN document (a match never runs from
+//! one text into the next: cross-line matching does not apply), with word
+//! positions; the request runs on it, and each
 //! matching text is located in all-matches mode: every occurrence marked as
 //! UTF-16 `(start, length, term id)` into the text, term ids into
 //! [`TextMatches::terms`]. The FM sidecar is not built (a leading-`*` word
@@ -31,13 +32,7 @@ pub struct TextMatch {
     /// The text's index in the call.
     pub text: usize,
     /// `(start, length, term id)` triples, UTF-16 units, document order.
-    /// A match that continues into the next text (cross-line) is given in
-    /// the two texts joined as `text + "\n" + next`, see `break_at`.
     pub marks: Vec<u32>,
-    /// A cross-line match: the UTF-16 offset of the `\n` joining the text to
-    /// the next one. None: offsets into the text itself.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub break_at: Option<usize>,
 }
 
 /// What [`find_in_texts`] found.
@@ -69,22 +64,19 @@ pub fn find_in_texts_request(request: &SearchRequest, texts: &[&str], cancel: Op
         return Ok(TextMatches::default());
     }
     CancelToken::check(cancel.as_ref())?;
+    let request = &own_texts_only(request);
     let index = memory_index(texts, wants_marks(request), cancel.as_ref())?;
     let mut result = index.search_cancellable(request, cancel)?;
     if result.declined() {
         return Ok(TextMatches { declined: true, truncated: result.truncated(), ..Default::default() });
     }
     result.session.set_match_mode(MatchMode::AllMatches);
-    let pairs: Vec<(&str, Option<&str>)> = result
-        .hits
-        .iter()
-        .map(|h| (texts[h.line_id as usize], h.next_line_id.map(|n| texts[n as usize])))
-        .collect();
-    let located = result.session.try_locate_pairs(&pairs)?;
+    let lines: Vec<&str> = result.hits.iter().map(|h| texts[h.line_id as usize]).collect();
+    let located = result.session.try_locate_many(&lines)?;
     let mut matches = Vec::with_capacity(located.len());
     for (hit, snippet) in result.hits.iter().zip(located) {
         if let Some(s) = snippet {
-            matches.push(TextMatch { text: hit.line_id as usize, marks: s.marks, break_at: s.break_at });
+            matches.push(TextMatch { text: hit.line_id as usize, marks: s.marks });
         }
     }
     Ok(TextMatches {
@@ -95,13 +87,31 @@ pub fn find_in_texts_request(request: &SearchRequest, texts: &[&str], cancel: Op
     })
 }
 
+/// `request` without what names the library (books, catalog places, resume,
+/// sources) or another order: the texts are their own documents, in the
+/// given order, and no match crosses from one into the next.
+fn own_texts_only(request: &SearchRequest) -> SearchRequest {
+    SearchRequest {
+        books: None,
+        position_ranges: None,
+        skip_positions: None,
+        after_position: None,
+        resume_stamp: None,
+        order: crate::ResultsOrder::Catalog,
+        book_generations: Vec::new(),
+        cross_line: false,
+        sources: Default::default(),
+        ..request.clone()
+    }
+}
+
 /// True when the request matches nikud / te'amim as typed (an index that
 /// keeps marks).
 fn wants_marks(request: &SearchRequest) -> bool {
     crate::search::searcher::is_vocalized(request)
 }
 
-/// `texts` as an index in memory: line `i` = text `i`, position `i`, one book.
+/// `texts` as an index in memory: line `i` = text `i`, position `i`, book `i`.
 fn memory_index(texts: &[&str], keep_marks: bool, cancel: Option<&CancelToken>) -> Result<LineIndex> {
     let spec = crate::index::schema::sample_line_spec(true, keep_marks);
     let (schema, settings) = spec.build()?;
@@ -117,7 +127,8 @@ fn memory_index(texts: &[&str], keep_marks: bool, cancel: Option<&CancelToken>) 
             let line = LineDoc {
                 line_id: i as u64,
                 position: i as u64,
-                book_id: 0,
+                // each text its own document
+                book_id: i as u64,
                 text: (*text).to_string(),
                 scope_key: None,
                 no_cross: false,

@@ -427,19 +427,14 @@ List<TextMatch> findAllMatches(String text, List<String> words,
 
 /// The matches of one text found by [findInTexts].
 final class TextMatches {
-  const TextMatches(this.text, this.matches, this.breakAt);
+  const TextMatches(this.text, this.matches);
 
   /// The text's index in the call.
   final int text;
 
-  /// Every occurrence, UTF-16 offsets into the text (a cross-line match:
-  /// into `text + "\n" + next`, see [breakAt]); [TextMatch.term] indexes
-  /// [TextFindResult.terms].
+  /// Every occurrence, UTF-16 offsets into the text; [TextMatch.term]
+  /// indexes [TextFindResult.terms].
   final List<TextMatch> matches;
-
-  /// A cross-line match: the offset of the "\n" joining the text to the next
-  /// one. Null: offsets into the text itself.
-  final int? breakAt;
 }
 
 /// What [findInTexts] found.
@@ -462,10 +457,12 @@ final class TextFindResult {
 /// Find in texts with no index (a book view, a PDF page, a folder's files):
 /// the library search's [options] (words with their flags: wildcards,
 /// grammar, fuzzy, spelling variants, alternatives, phrases, distance, order,
-/// proximity, word match, negative words, cross-line) run on [texts] by the
-/// same engine code as the library search, so the matches equal the indexed
-/// search's on these texts. Each text is one line, in order; every
-/// occurrence in a matching text is marked. [cancel] stops it (a
+/// proximity, word match, negative words) run on [texts] by the same engine
+/// code as the library search, so the matches equal the indexed search's on
+/// these texts. Each text is its own document (a match never runs from one
+/// text into the next; cross-line matching, books, catalog places, resume
+/// and the order option do not apply); the matches come in the given order,
+/// every occurrence in a matching text marked. [cancel] stops it (a
 /// [SeforimEngineException]).
 TextFindResult findInTexts(SearchOptions options, List<String> texts, {SearchCancelToken? cancel}) {
   final n = SeforimNative.instance;
@@ -487,7 +484,6 @@ TextFindResult findInTexts(SearchOptions options, List<String> texts, {SearchCan
         TextMatches(
           (m as Map<String, dynamic>)['text'] as int,
           _triples((m['marks'] as List).cast<int>()),
-          m['break_at'] as int?,
         ),
     ],
     (o['terms'] as List).cast<String>(),

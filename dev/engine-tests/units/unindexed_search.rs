@@ -14,17 +14,22 @@ const TEXTS: &[&str] = &[
     "כתב משה את התורה הזאת",
 ];
 
-/// The indexed search on the same texts: each text a line, position = its
-/// index, every hit located in all-matches mode.
+/// The indexed search on the same texts: each text a line of its own book
+/// (its own document), position = its index, every hit located in
+/// all-matches mode.
 fn indexed(options: &SearchOptions, keep_marks: bool) -> TextMatches {
+    indexed_on(options, IndexOptions { positions: true, keep_marks })
+}
+
+fn indexed_on(options: &SearchOptions, index_options: IndexOptions) -> TextMatches {
     let dir = tempfile::tempdir().unwrap();
-    let index = LineIndex::create_sample(dir.path(), IndexOptions { positions: true, keep_marks }).unwrap();
+    let index = LineIndex::create_sample(dir.path(), index_options).unwrap();
     let mut w = index.writer(50_000_000, 1).unwrap();
     for (i, t) in TEXTS.iter().enumerate() {
         w.add(&LineDoc {
             line_id: i as u64,
             position: i as u64,
-            book_id: 0,
+            book_id: i as u64,
             text: (*t).into(),
             scope_key: None,
             no_cross: false,
@@ -42,7 +47,7 @@ fn indexed(options: &SearchOptions, keep_marks: bool) -> TextMatches {
         .hits
         .iter()
         .zip(located)
-        .filter_map(|(h, s)| s.map(|s| TextMatch { text: h.line_id as usize, marks: s.marks, break_at: s.break_at }))
+        .filter_map(|(h, s)| s.map(|s| TextMatch { text: h.line_id as usize, marks: s.marks }))
         .collect();
     TextMatches { matches, terms: r.session.all_terms().to_vec(), truncated: r.truncated(), declined: false }
 }
@@ -87,17 +92,6 @@ fn every_kind_of_request_equals_the_indexed_search() {
                 ..Default::default()
             },
         ),
-        (
-            "cross-line",
-            SearchOptions {
-                terms: vec![
-                    word("יוחנן", WordOptions { phrase: Some(0), ..Default::default() }),
-                    word("רבי", WordOptions { phrase: Some(0), ..Default::default() }),
-                ],
-                cross_line: true,
-                ..Default::default()
-            },
-        ),
     ];
     for (name, options) in cases {
         let found = find_in_texts(&options, TEXTS, None).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -136,4 +130,74 @@ fn nikud_as_typed_uses_a_keep_marks_index() {
     let texts = ["אמר מֹשֶׁה", "אמר משה", "אמר מַשֶּׁה"];
     let found = find_in_texts(&options, &texts, None).unwrap();
     assert_eq!(found.matches.iter().map(|m| m.text).collect::<Vec<_>>(), vec![0]);
+}
+
+/// Each given text is its own document: a match never runs from one text
+/// into the next, even with cross-line matching asked.
+#[test]
+fn a_match_never_crosses_from_one_text_into_the_next() {
+    let phrase = |cross_line| SearchOptions {
+        terms: vec![
+            word("יוחנן", WordOptions { phrase: Some(0), ..Default::default() }),
+            word("רבי", WordOptions { phrase: Some(0), ..Default::default() }),
+        ],
+        cross_line,
+        ..Default::default()
+    };
+    // text 4 ends with the first word, text 5 starts with the second
+    assert!(find_in_texts(&phrase(true), TEXTS, None).unwrap().matches.is_empty());
+    assert!(find_in_texts(&phrase(false), TEXTS, None).unwrap().matches.is_empty());
+    // inside one text the phrase is found
+    let found = find_in_texts(&phrase(true), &["אמר יוחנן רבי שמעון"], None).unwrap();
+    assert_eq!(found.matches.len(), 1);
+}
+
+/// The library's scope and order options name catalog places and books the
+/// given texts do not have: they do not apply, and the matches come in the
+/// given order.
+#[test]
+fn library_scope_and_order_options_do_not_apply() {
+    let options = SearchOptions {
+        terms: vec![word("משה", Default::default())],
+        books: Some(vec![77]),
+        position_ranges: Some(vec![(100, 200)]),
+        after_position: Some(3),
+        resume_stamp: Some("another index".into()),
+        order: ResultsOrder::Relevance,
+        ..Default::default()
+    };
+    let found = find_in_texts(&options, TEXTS, None).unwrap();
+    assert_eq!(found.matches.iter().map(|m| m.text).collect::<Vec<_>>(), vec![0, 2, 3, 6, 7]);
+}
+
+/// The same answers as a library index WITHOUT positions (its hits are
+/// candidates the texts decide) on distance, order and phrase requests.
+#[test]
+fn equals_an_index_without_positions_on_distance_and_phrases() {
+    let cases = [
+        SearchOptions {
+            terms: vec![word("רבי", Default::default()), word("אמר", Default::default())],
+            max_word_distance: Some(1),
+            require_ordered: true,
+            ..Default::default()
+        },
+        SearchOptions {
+            terms: vec![word("רבי", Default::default()), word("אמר", Default::default())],
+            max_word_distance: Some(2),
+            ..Default::default()
+        },
+        SearchOptions {
+            terms: vec![
+                word("ספר", WordOptions { phrase: Some(0), ..Default::default() }),
+                word("תורה", WordOptions { phrase: Some(0), ..Default::default() }),
+            ],
+            ..Default::default()
+        },
+    ];
+    for options in cases {
+        let found = find_in_texts(&options, TEXTS, None).unwrap();
+        assert!(!found.matches.is_empty());
+        let without = indexed_on(&options, IndexOptions { positions: false, keep_marks: false });
+        assert_eq!(found.matches, without.matches, "{options:?}");
+    }
 }

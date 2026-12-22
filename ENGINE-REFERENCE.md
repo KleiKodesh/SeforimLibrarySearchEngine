@@ -2456,15 +2456,18 @@ The snippet locator (`SnippetWindowLocator`, FtsLib's too) has a match mode
   `find_in_texts_request`, C ABI `se_find_in_texts(request, len, texts, lens, count,
   token)`, C# `TextFinder.Find(SearchOptions, texts, ct)`, Dart `findInTexts(options, texts,
   cancel:)`. The library search's request (word signs: wildcards, grammar, fuzzy, spelling
-  variants, alternatives; phrases, distance, order, proximity, word match, negative words,
-  cross-line) runs on the given texts (each one line, in order) by the SAME code: the texts go
-  into an index held in memory for the call (positions on; marks kept only when the request is
-  vocalized), the real search runs, and the matching texts are located in all-matches mode.
-  So the matches equal the indexed search's on the same texts (unit test
-  `unindexed_search::every_kind_of_request_equals_the_indexed_search`, C# SelfTest "find in texts", Dart
-  `findInTexts` test). Output: `{matches:[{text, marks:[start,length,term,...], break_at?}],
-  terms, truncated, declined}`; a cross-line match's offsets are into `text + "\n" + next`,
-  `break_at` the `\n`. Not for `line_regex` (one text: `se_line_regex_*`). Cost: one in-memory
+  variants, alternatives; phrases, distance, order, proximity, word match, negative words)
+  runs on the given texts by the SAME code: each text is its own document (a match never runs
+  from one text into the next; cross-line matching, books, position ranges, skip positions,
+  resume, sources and the order option do not apply: the matches come in the given order).
+  The texts go into an index held in memory for the call (positions on; marks kept only when
+  the request is vocalized), the real search runs, and the matching texts are located in
+  all-matches mode. So the matches equal the indexed search's on the same texts, with or
+  without positions in that index (unit tests
+  `unindexed_search::every_kind_of_request_equals_the_indexed_search` and
+  `equals_an_index_without_positions_on_distance_and_phrases`, C# SelfTest "find in texts",
+  Dart `findInTexts` test). Output: `{matches:[{text, marks:[start,length,term,...]}],
+  terms, truncated, declined}`. Not for `line_regex` (one text: `se_line_regex_*`). Cost: one in-memory
   index build per call (time grows with the texts; speed not measured).
 - Quotes as the walks read them (Otzaria's QuoteTransparent; our terms keep
   quotes): a quote-free word finds the quoted token, a typed quote needs it

@@ -8,19 +8,14 @@ namespace KitveiHakodesh.Search
     /// <summary>The matches of one text (<see cref="TextFinder.Find"/>).</summary>
     public sealed class TextMatch
     {
-        internal TextMatch(int text, int[] marks, int? breakAt) { Text = text; Marks = marks; BreakAt = breakAt; }
+        internal TextMatch(int text, int[] marks) { Text = text; Marks = marks; }
 
         /// <summary>The text's index in the call.</summary>
         public int Text { get; }
 
         /// <summary>(start, length, term id) triples, offsets into the text (UTF-16 units, as .NET
-        /// strings), document order; the term id indexes <see cref="TextMatches.Terms"/>. A
-        /// cross-line match: offsets into <c>text + "\n" + next</c>, see <see cref="BreakAt"/>.</summary>
+        /// strings), document order; the term id indexes <see cref="TextMatches.Terms"/>.</summary>
         public int[] Marks { get; }
-
-        /// <summary>A cross-line match: the offset of the "\n" joining the text to the next one.
-        /// Null: offsets into the text itself.</summary>
-        public int? BreakAt { get; }
     }
 
     /// <summary>What <see cref="TextFinder.Find"/> found.</summary>
@@ -48,9 +43,11 @@ namespace KitveiHakodesh.Search
     /// Find in texts with no index (a book view, a PDF page, a folder's files): the library
     /// search's <see cref="SearchOptions"/> (words with their signs - wildcards, grammar,
     /// fuzzy, spelling variants, alternatives - phrases, distance, order, proximity, word match,
-    /// negative words, cross-line) run on the given texts by the same engine code as the
-    /// library search, so the matches equal the indexed search's on these texts. Each text is
-    /// one line, in order; every occurrence in a matching text is marked.
+    /// negative words) run on the given texts by the same engine code as the library search,
+    /// so the matches equal the indexed search's on these texts. Each text is its own document
+    /// (a match never runs from one text into the next; cross-line matching, books, catalog
+    /// places, resume and the order option do not apply); the matches come in the given order,
+    /// every occurrence in a matching text marked.
     /// </summary>
     public static class TextFinder
     {
@@ -81,8 +78,7 @@ namespace KitveiHakodesh.Search
                 var raw = (List<object?>)d["marks"]!;
                 var marks = new int[raw.Count];
                 for (int i = 0; i < marks.Length; i++) marks[i] = (int)Json.ToLong(raw[i]);
-                int? breakAt = d.TryGetValue("break_at", out var b) && b != null ? (int)Json.ToLong(b) : (int?)null;
-                matches.Add(new TextMatch((int)Json.ToLong(d["text"]), marks, breakAt));
+                matches.Add(new TextMatch((int)Json.ToLong(d["text"]), marks));
             }
             var terms = new List<string>();
             foreach (var t in (List<object?>)o["terms"]!) terms.Add((string)t!);

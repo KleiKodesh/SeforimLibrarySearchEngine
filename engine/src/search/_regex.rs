@@ -982,9 +982,12 @@ impl LinePlan {
             if first_word { r"\b{start-half}" } else { "" },
             if last_word { r"\b{end-half}" } else { "" },
         );
+        // `elements` come from the case-insensitive parse: their classes are
+        // folded already, so folding again (`.`: every Unicode char, a large
+        // part of a query's setup) changes nothing
         let build = |source: &str| {
             RegexBuilder::new(source)
-                .case_insensitive(true)
+                .case_insensitive(false)
                 .size_limit(LINE_REGEX_SIZE_LIMIT)
                 .dfa_size_limit(LINE_REGEX_SIZE_LIMIT)
                 .build()
@@ -1133,7 +1136,8 @@ fn build_line_regex(source: &str) -> Result<LineRegex, String> {
                 .nfa_size_limit(Some(LINE_REGEX_SIZE_LIMIT))
                 .hybrid_cache_capacity(LINE_REGEX_SIZE_LIMIT),
         )
-        .syntax(regex_automata::util::syntax::Config::new().case_insensitive(true).utf8(true))
+        // the source is a printed folded Hir ([`LinePlan::new`]): no second fold
+        .syntax(regex_automata::util::syntax::Config::new().case_insensitive(false).utf8(true))
         .build(source)
         .map_err(|e| format!("too complex: {e}"))
 }

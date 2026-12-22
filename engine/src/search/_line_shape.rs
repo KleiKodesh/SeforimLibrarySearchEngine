@@ -708,6 +708,8 @@ struct TermUnion {
     postings: Vec<tantivy::postings::SegmentPostings>,
     heap: std::collections::BinaryHeap<std::cmp::Reverse<(tantivy::DocId, u32)>>,
     docs: u32,
+    /// The postings on the current doc ([`TermUnion::positions`]'s scratch).
+    at: Vec<u32>,
 }
 
 impl TermUnion {
@@ -715,7 +717,7 @@ impl TermUnion {
         use tantivy::DocSet;
         let docs = postings.iter().map(|p| p.size_hint()).fold(0u32, u32::saturating_add);
         let heap = postings.iter().enumerate().map(|(i, p)| std::cmp::Reverse((p.doc(), i as u32))).collect();
-        TermUnion { postings, heap, docs }
+        TermUnion { postings, heap, docs, at: Vec::new() }
     }
 
     fn doc(&self) -> tantivy::DocId {
@@ -725,13 +727,13 @@ impl TermUnion {
     /// Moves every posting behind `target` to it or past it.
     fn seek(&mut self, target: tantivy::DocId) -> tantivy::DocId {
         use tantivy::DocSet;
-        while let Some(&std::cmp::Reverse((d, i))) = self.heap.peek() {
+        // the top moved in place (one sift down per posting moved)
+        while let Some(mut top) = self.heap.peek_mut() {
+            let std::cmp::Reverse((d, i)) = *top;
             if d >= target {
                 break;
             }
-            self.heap.pop();
-            let next = self.postings[i as usize].seek(target);
-            self.heap.push(std::cmp::Reverse((next, i)));
+            *top = std::cmp::Reverse((self.postings[i as usize].seek(target), i));
         }
         self.doc()
     }
@@ -748,16 +750,24 @@ impl TermUnion {
     fn positions(&mut self, out: &mut Vec<u32>) {
         use tantivy::postings::Postings;
         let d = self.doc();
-        let mut at: Vec<u32> = Vec::new();
-        for r in self.heap.iter() {
-            if r.0 .0 == d {
-                at.push(r.0 .1);
+        if d == tantivy::TERMINATED {
+            return;
+        }
+        // the postings on `d` are the heap's top ones: taken off and put
+        // back (not a walk over every term's entry)
+        self.at.clear();
+        while let Some(&std::cmp::Reverse((top, i))) = self.heap.peek() {
+            if top != d {
+                break;
             }
+            self.heap.pop();
+            self.at.push(i);
         }
-        for i in &at {
-            self.postings[*i as usize].append_positions_with_offset(0, out);
+        for &i in &self.at {
+            self.postings[i as usize].append_positions_with_offset(0, out);
+            self.heap.push(std::cmp::Reverse((d, i)));
         }
-        if at.len() > 1 {
+        if self.at.len() > 1 {
             out.sort_unstable();
             out.dedup();
         }

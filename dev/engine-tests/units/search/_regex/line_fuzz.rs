@@ -253,6 +253,7 @@ fn line_regex_optional_letters_are_no_word() {
         "אב,גד הו",
         "<b>אבג</b> דהו",
         "ab&amp;cd ef",
+        "ABC אבא בר",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -272,6 +273,9 @@ fn line_regex_optional_letters_are_no_word() {
         "/^.{1,5} .{1,3}$/",
         "/^.{2},.{2} .{2}$/",
         "/^\\w+ \\w+$/",
+        // case-insensitive (the plan's classes come folded from the parse)
+        "/^abc אבא/",
+        "/^a[b]C.{1,5}בר/",
     ] {
         let (matches, _) = check(&index, &lines, pattern, &mut view).unwrap_or_else(|| panic!("{pattern}: not a line pattern"));
         assert!(matches > 0, "{pattern}: the case matches a line");

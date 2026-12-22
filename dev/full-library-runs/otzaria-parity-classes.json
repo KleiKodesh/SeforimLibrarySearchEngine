@@ -106,28 +106,28 @@
    "same 43780 lines (line-level equal after notes); first page: our row 17 is line 6530217 (book 3523) and row 18 our notes-book hit of that line's footnote (issue #13); Otzaria shows the line once, its note rehydrated into it, so our later rows shift by one (the page check now reads such a shift as notes: page.notes_shift)"
   ],
   "type:relevance-common": [
-   "relevance order differs (ours, needs a decision)",
-   "same hits (differences are footnoted lines); the page order differs: ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog; Otzaria 7.6.2 ranks exact mode (and same-paragraph words) by its BM25 over its own index (no tiers, no base-books rule), so no common rows on the first page"
+   "relevance order: tie order (intended)",
+   "same hits (differences are footnoted lines). By default ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog. With the option otzaria_relevance (bd5e1b5) the scores follow Otzaria 7.6.2's rule; lines of equal score stay in catalog order, while Otzaria orders them by their place in its own index files, a side effect of its build (user decision 2026-12-22: ties keep the catalog order), so first pages share only part of their rows (run 51103463015)"
   ],
   "type:relevance-medium": [
-   "relevance order differs (ours, needs a decision)",
-   "same hits (differences are footnoted lines); the page order differs: ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog; Otzaria 7.6.2 ranks exact mode (and same-paragraph words) by its BM25 over its own index (no tiers, no base-books rule), so no common rows on the first page"
+   "relevance order: tie order (intended)",
+   "same hits (differences are footnoted lines). By default ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog. With the option otzaria_relevance (bd5e1b5) the scores follow Otzaria 7.6.2's rule; lines of equal score stay in catalog order, while Otzaria orders them by their place in its own index files, a side effect of its build (user decision 2026-12-22: ties keep the catalog order), so first pages share only part of their rows (run 51103463015)"
   ],
   "type:relevance-rare": [
-   "relevance order differs (ours, needs a decision)",
-   "same hits (differences are footnoted lines); the page order differs: ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog; Otzaria 7.6.2 ranks exact mode (and same-paragraph words) by its BM25 over its own index (no tiers, no base-books rule), so no common rows on the first page"
+   "relevance order: tie order (intended)",
+   "same hits (differences are footnoted lines). By default ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog. With the option otzaria_relevance (bd5e1b5) the scores follow Otzaria 7.6.2's rule; lines of equal score stay in catalog order, while Otzaria orders them by their place in its own index files, a side effect of its build (user decision 2026-12-22: ties keep the catalog order), so first pages share only part of their rows (run 51103463015)"
   ],
   "type:relevance-words-common": [
-   "relevance order differs (ours, needs a decision)",
-   "same hits (differences are footnoted lines); the page order differs: ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog; Otzaria 7.6.2 ranks exact mode (and same-paragraph words) by its BM25 over its own index (no tiers, no base-books rule), so no common rows on the first page"
+   "relevance order: tie order (intended)",
+   "same hits (differences are footnoted lines). By default ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog. With the option otzaria_relevance (bd5e1b5) the scores follow Otzaria 7.6.2's rule; lines of equal score stay in catalog order, while Otzaria orders them by their place in its own index files, a side effect of its build (user decision 2026-12-22: ties keep the catalog order), so first pages share only part of their rows (run 51103463015)"
   ],
   "type:relevance-words-medium": [
-   "relevance order differs (ours, needs a decision)",
-   "same hits (differences are footnoted lines); the page order differs: ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog; Otzaria 7.6.2 ranks exact mode (and same-paragraph words) by its BM25 over its own index (no tiers, no base-books rule), so no common rows on the first page"
+   "relevance order: tie order (intended)",
+   "same hits (differences are footnoted lines). By default ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog. With the option otzaria_relevance (bd5e1b5) the scores follow Otzaria 7.6.2's rule; lines of equal score stay in catalog order, while Otzaria orders them by their place in its own index files, a side effect of its build (user decision 2026-12-22: ties keep the catalog order), so first pages share only part of their rows (run 51103463015)"
   ],
   "type:relevance-words-rare": [
-   "relevance order differs (ours, needs a decision)",
-   "same hits (differences are footnoted lines); the page order differs: ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog; Otzaria 7.6.2 ranks exact mode (and same-paragraph words) by its BM25 over its own index (no tiers, no base-books rule), so no common rows on the first page"
+   "relevance order: tie order (intended)",
+   "same hits (differences are footnoted lines). By default ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog. With the option otzaria_relevance (bd5e1b5) the scores follow Otzaria 7.6.2's rule; lines of equal score stay in catalog order, while Otzaria orders them by their place in its own index files, a side effect of its build (user decision 2026-12-22: ties keep the catalog order), so first pages share only part of their rows (run 51103463015)"
   ]
  }
 }

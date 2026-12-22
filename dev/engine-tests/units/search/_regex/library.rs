@@ -293,35 +293,34 @@ fn a_cancelled_stream_frees_its_producer() {
         assert!(status.success(), "the check in its own process failed");
         return;
     }
+    // the producer threads, by their own name (the pool's differ)
     fn streams() -> usize {
         std::fs::read_dir("/proc/self/task")
             .unwrap()
             .filter_map(|t| std::fs::read_to_string(t.ok()?.path().join("comm")).ok())
-            .filter(|c| c.trim_end() == "seforim-search-")
+            .filter(|c| c.trim_end() == "seforim-stream")
             .count()
+    }
+    fn wait_for(n: usize) -> usize {
+        for _ in 0..200 {
+            if streams() == n {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        streams()
     }
     let dir = tempfile::tempdir().unwrap();
     let index = many_lines(dir.path(), 200_000);
-    // the search pool's threads (same short name) exist before counting
-    let _ = index.search_options(&regex("/^שמע ישראל/"));
-    // that search's own producer thread ends just after it: wait for it
-    let mut before = streams();
-    for _ in 0..50 {
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        let now = streams();
-        if now == before {
-            break;
-        }
-        before = now;
-    }
+    assert_eq!(wait_for(0), 0, "no producer before the search");
     let token = CancelToken::new();
     let mut r = index.search_options_streaming(&regex("/^.{3} .{5}$/"), Some(token.clone())).unwrap();
     r.pull(1, None).unwrap();
+    assert_eq!(wait_for(1), 1, "the producer waits for the host");
     std::thread::sleep(std::time::Duration::from_millis(200));
-    assert_eq!(streams(), before + 1, "the producer waits for the host");
+    assert_eq!(streams(), 1, "the producer still waits for the host");
     token.cancel();
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    assert_eq!(streams(), before, "cancelled, the producer is gone while the result is held");
+    assert_eq!(wait_for(0), 0, "cancelled, the producer is gone while the result is held");
     assert!(matches!(r.pull(usize::MAX, None), Err(Error::Cancelled)), "the host reads the cancel");
     drop(r);
 }

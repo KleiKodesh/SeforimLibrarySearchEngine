@@ -252,29 +252,33 @@ impl SearchResult {
         if filter.is_some() {
             session.count_needs_text = false;
         }
-        let (tx, rx) = if bounded {
+        let (tx, rx, wake) = if bounded {
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
-            (crate::search::searcher::streamed_hits::Tx::Bounded(tx), rx)
+            let wake = std::sync::Arc::new(crate::search::searcher::streamed_hits::Wake::default());
+            (crate::search::searcher::streamed_hits::Tx::Bounded(tx, wake.clone()), rx, Some(wake))
         } else {
             let (tx, rx) = std::sync::mpsc::channel();
-            (crate::search::searcher::streamed_hits::Tx::Free(tx), rx)
+            (crate::search::searcher::streamed_hits::Tx::Free(tx), rx, None)
         };
         let cancel = session.cancel.clone();
         std::thread::Builder::new()
-            .name("seforim-search-stream".into())
+            // its own short name (Linux keeps 15 bytes; the pool's
+            // threads are "seforim-search-N")
+            .name("seforim-stream".into())
             .spawn(move || {
                 // a panic must not read as a complete stream (the sender
                 // dropped): it ends the stream with an error
                 let fail = tx.clone();
+                let fail_cancel = cancel.clone();
                 let run = std::panic::AssertUnwindSafe(|| crate::search::searcher::streamed_hits::produce(source, filter, cancel, tx));
                 if std::panic::catch_unwind(run).is_err() {
-                    fail.send(Err(Error::Unsupported("internal panic in the search stream".into())), None);
+                    fail.send(Err(Error::Unsupported("internal panic in the search stream".into())), fail_cancel.as_ref());
                 }
             })
             .map_err(Error::Io)?;
         let windows = session.word_windows;
         let mut r = SearchResult::new(Vec::new(), session);
-        r.stream = Some(crate::search::searcher::streamed_hits::HitStream { rx });
+        r.stream = Some(crate::search::searcher::streamed_hits::HitStream { rx, wake });
         if windows {
             r.windows = Some(Vec::new());
         }
@@ -299,7 +303,7 @@ impl SearchResult {
         while let Some(stream) = &self.stream {
             let got = if self.hits.len() >= min_hits {
                 // enough: take only what has already arrived
-                match stream.rx.try_recv() {
+                match stream.try_recv() {
                     Ok(Ok(batch)) => Ok(Some(batch)),
                     Ok(Err(e)) => Err(Some(e)),
                     Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(false),
@@ -3066,8 +3070,41 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
 #[derive(Clone)]
 pub(crate) enum Tx {
     Free(Sender<Result<Batch>>),
-    Bounded(SyncSender<Result<Batch>>),
+    /// with the host's signal that it took a batch in ([`HitStream`])
+    Bounded(SyncSender<Result<Batch>>, Arc<Wake>),
 }
+
+/// A bounded stream's signal from the host to its waiting producer: the
+/// host took a batch in (the generation counts them). The producer waits on
+/// it with a short timeout, the latency of a cancel.
+#[derive(Default)]
+pub(crate) struct Wake {
+    taken: std::sync::Mutex<u64>,
+    cv: std::sync::Condvar,
+}
+
+impl Wake {
+    fn taken(&self) -> u64 {
+        *self.taken.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn notify(&self) {
+        *self.taken.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.cv.notify_all();
+    }
+
+    /// Waits until a batch is taken after `seen` or `max` passes.
+    fn wait(&self, seen: u64, max: Duration) {
+        let g = self.taken.lock().unwrap_or_else(|e| e.into_inner());
+        if *g == seen {
+            let _ = self.cv.wait_timeout(g, max);
+        }
+    }
+}
+
+/// How long a bounded producer waits for the host before it looks at the
+/// cancel token again (the host's take wakes it at once).
+const CANCEL_LATENCY: Duration = Duration::from_millis(2);
 
 impl Tx {
     /// False once the receiving end is gone (the search dropped), or, for a
@@ -3077,10 +3114,10 @@ impl Tx {
     pub(crate) fn send(&self, item: Result<Batch>, cancel: Option<&CancelToken>) -> bool {
         match self {
             Tx::Free(tx) => tx.send(item).is_ok(),
-            Tx::Bounded(tx) => {
+            Tx::Bounded(tx, wake) => {
                 let mut item = item;
-                let mut wait = Duration::from_millis(1);
                 loop {
+                    let seen = wake.taken();
                     match tx.try_send(item) {
                         Ok(()) => return true,
                         Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return false,
@@ -3089,8 +3126,8 @@ impl Tx {
                                 return false;
                             }
                             item = back;
-                            std::thread::sleep(wait);
-                            wait = (wait * 2).min(Duration::from_millis(50));
+                            // woken when the host takes the batch in
+                            wake.wait(seen, CANCEL_LATENCY);
                         }
                     }
                 }
@@ -3548,9 +3585,26 @@ pub(crate) fn produce(
 /// The receiving end, held by the search result.
 pub(crate) struct HitStream {
     pub rx: Receiver<Result<Batch>>,
+    /// bounded: tells the producer a batch was taken
+    pub wake: Option<Arc<Wake>>,
 }
 
 impl HitStream {
+    fn took(&self) {
+        if let Some(w) = &self.wake {
+            w.notify();
+        }
+    }
+
+    /// A batch already arrived, if any (the producer is told it was taken).
+    pub(crate) fn try_recv(&self) -> std::result::Result<Result<Batch>, std::sync::mpsc::TryRecvError> {
+        let got = self.rx.try_recv();
+        if got.is_ok() {
+            self.took();
+        }
+        got
+    }
+
     /// The next batch: Ok(Some) a batch, Ok(None) the stream is complete,
     /// Err(None) the wait timed out.
     pub(crate) fn recv(&self, deadline: Option<Instant>) -> std::result::Result<Option<Batch>, Option<Error>> {
@@ -3558,6 +3612,9 @@ impl HitStream {
             None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             Some(d) => self.rx.recv_timeout(d.saturating_duration_since(Instant::now()).max(Duration::ZERO)),
         };
+        if got.is_ok() {
+            self.took();
+        }
         match got {
             Ok(Ok(batch)) => Ok(Some(batch)),
             Ok(Err(e)) => Err(Some(e)),

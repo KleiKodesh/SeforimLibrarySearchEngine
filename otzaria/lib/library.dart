@@ -593,10 +593,11 @@ final class SeforimLibrary {
         var lines = [for (final h in placed) texts[h.lineId] ?? ''];
         final pairs = placed.any((h) => h.nextLineId != null);
         final next = [for (final h in placed) h.nextLineId == null ? null : texts[h.nextLineId]];
+        List<bool>? passing;
         if (pairs) {
           await s.countBatchPairs(lines, next);
         } else {
-          await s.countBatch(lines);
+          (_, passing) = await s.countBatchPassing(lines);
         }
         // the cap: the hits past it went
         final kept = s.hitCount - first;
@@ -606,8 +607,9 @@ final class SeforimLibrary {
         }
         if (at > s.hitCount) at = s.hitCount;
         if (placed.isEmpty) continue;
-        final snippets =
-            pairs ? await s.locatePairs(lines, next.sublist(0, placed.length)) : await s.locateBatch(lines);
+        final snippets = pairs
+            ? await s.locatePairs(lines, next.sublist(0, placed.length))
+            : await _locatePassing(s, lines, passing);
         final pass = [for (var i = 0; i < placed.length; i++) if (snippets[i] != null) placed[i]];
         passed += pass.length;
         final sections = await _sectionsOf(grouping, [for (final h in pass) h.lineId]);
@@ -675,6 +677,20 @@ final class SeforimLibrary {
             counts: c, terms: await s.takeNewTerms(), groupCount: groupCount, truncated: (await s.info()).truncated));
       }
     }
+  }
+
+  /// [lines] located, only those [passing] marks (the rest are null: the
+  /// count's test is the locate's); every line when [passing] is null.
+  Future<List<Snippet?>> _locatePassing(AsyncSearchSession s, List<String> lines, List<bool>? passing) async {
+    if (passing == null) return s.locateBatch(lines);
+    final at = [for (var i = 0; i < lines.length; i++) if (i < passing.length && passing[i]) i];
+    final out = List<Snippet?>.filled(lines.length, null);
+    if (at.isEmpty) return out;
+    final found = await s.locateBatch([for (final i in at) lines[i]]);
+    for (var k = 0; k < at.length; k++) {
+      out[at[k]] = found[k];
+    }
+    return out;
   }
 
   /// The section of each line, for [grouping] (user lines: their document
@@ -798,11 +814,13 @@ final class SeforimLibrary {
     final texts = await _texts(ids);
     final pairs = placed.any((h) => h.nextLineId != null);
     var lineTexts = [for (final h in placed) texts[h.lineId] ?? ''];
+    // counted here: which lines passed (only those are located)
+    List<bool>? passing;
     if (countFrom != null) {
       if (pairs) {
         await s.countBatchPairs(lineTexts, [for (final h in placed) h.nextLineId == null ? null : texts[h.nextLineId]]);
       } else {
-        await s.countBatch(lineTexts);
+        (_, passing) = await s.countBatchPassing(lineTexts);
       }
       final kept = s.hitCount - countFrom;
       if (kept < placed.length) {
@@ -813,7 +831,7 @@ final class SeforimLibrary {
     }
     var snippets = pairs
         ? await s.locatePairs(lineTexts, [for (final h in placed) h.nextLineId == null ? null : texts[h.nextLineId]])
-        : await s.locateBatch(lineTexts);
+        : await _locatePassing(s, lineTexts, passing);
     if (passingOnly) {
       // the texts decide the hits: the rest (references, places, titles,
       // context) only for the lines that pass

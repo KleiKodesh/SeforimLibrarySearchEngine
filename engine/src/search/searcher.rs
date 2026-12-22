@@ -578,9 +578,23 @@ impl SearchResult {
         self.count_batch_pairs(&items)
     }
 
+    /// [`count_batch`](Self::count_batch), also returning which texts
+    /// passed and were counted (false past a line regex's cap): the host
+    /// then locates only those (the same test as `locate`'s).
+    pub fn count_batch_passing(&mut self, texts: &[&str]) -> Result<(usize, Vec<bool>)> {
+        let items: Vec<HitText<'_>> = texts.iter().map(|&t| (t, None)).collect();
+        let mut passing = Vec::with_capacity(texts.len());
+        let passed = self.count_batch_into(&items, Some(&mut passing))?;
+        Ok((passed, passing))
+    }
+
     /// [`count_batch`](Self::count_batch) for hits given with their next
     /// line's text when they have `next_line_id` (cross-line matching).
     pub fn count_batch_pairs(&mut self, texts: &[(&str, Option<&str>)]) -> Result<usize> {
+        self.count_batch_into(texts, None)
+    }
+
+    fn count_batch_into(&mut self, texts: &[(&str, Option<&str>)], mut passing: Option<&mut Vec<bool>>) -> Result<usize> {
         let start = self.tally.validated;
         let end = start + texts.len();
         if end > self.hits.len() {
@@ -615,6 +629,12 @@ impl SearchResult {
                 *self.tally.books.entry(hit.book_id).or_default() += 1;
                 passed += 1;
             }
+            if let Some(p) = passing.as_deref_mut() {
+                p.push(ok);
+            }
+        }
+        if let Some(p) = passing {
+            p.resize(texts.len(), false);
         }
         self.tally.total += passed as u64;
         self.tally.validated = end;

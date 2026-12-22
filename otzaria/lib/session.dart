@@ -304,6 +304,22 @@ final class SearchSession implements Finalizable {
     return passed;
   }
 
+  /// [countBatch], also returning which texts passed and were counted
+  /// (false past a line regex's cap): only those need [locateBatch] (the
+  /// same test; the others locate to null).
+  (int, List<bool>) countBatchPassing(List<String> texts) {
+    final n = texts.length;
+    final flags = calloc<Uint8>(n == 0 ? 1 : n);
+    try {
+      final passed = _withTexts(texts, (ptrs, lens) => _n.countBatchPassing(_h, ptrs, lens, n, flags));
+      if (passed < 0) throw _n.error();
+      _afterCount();
+      return (passed, [for (var i = 0; i < n; i++) flags[i] != 0]);
+    } finally {
+      calloc.free(flags);
+    }
+  }
+
   /// A count can end the search: a line regex keeps at most 100,000
   /// matching lines (Otzaria's cap); the hits past the last one go and the
   /// search is complete and truncated ([info]).

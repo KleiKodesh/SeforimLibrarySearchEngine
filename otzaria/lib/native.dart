@@ -50,7 +50,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (`SE_ABI_VERSION` (engine/src/ffi.rs);
 /// `dev/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 79;
+const int seforimAbiVersion = 80;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -257,6 +257,10 @@ final class SeforimNative {
         countBatch = lib.lookupFunction<
             Int64 Function(Pointer<Void>, Pointer<Pointer<Uint8>>, Pointer<Size>, Size),
             int Function(Pointer<Void>, Pointer<Pointer<Uint8>>, Pointer<Size>, int)>('se_search_count_batch'),
+        countBatchPassing = lib.lookupFunction<
+            Int64 Function(Pointer<Void>, Pointer<Pointer<Uint8>>, Pointer<Size>, Size, Pointer<Uint8>),
+            int Function(Pointer<Void>, Pointer<Pointer<Uint8>>, Pointer<Size>, int,
+                Pointer<Uint8>)>('se_search_count_batch_passing'),
         searchCounts = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>),
             Pointer<Utf8> Function(Pointer<Void>)>('se_search_counts'),
         searchInfo = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>),
@@ -349,6 +353,7 @@ final class SeforimNative {
   final NativeFinalizer lineRegexFinalizer;
   final int Function(Pointer<Void>) countNeedsText;
   final int Function(Pointer<Void>, Pointer<Pointer<Uint8>>, Pointer<Size>, int) countBatch;
+  final int Function(Pointer<Void>, Pointer<Pointer<Uint8>>, Pointer<Size>, int, Pointer<Uint8>) countBatchPassing;
   final Pointer<Utf8> Function(Pointer<Void>) searchCounts;
   final Pointer<Utf8> Function(Pointer<Void>) searchInfo;
   final NativeFinalizer indexCloseFinalizer;

@@ -393,6 +393,14 @@ final class AsyncSearchSession {
   /// count can end a line regex at its cap).
   Future<int> countBatch(List<String> texts) async => _counted(await _call('countBatch', texts));
 
+  /// [SearchSession.countBatchPassing]; updates [hitCount] and [isComplete].
+  Future<(int, List<bool>)> countBatchPassing(List<String> texts) async {
+    final (passed, flags, count, complete) =
+        await _call<(int, List<bool>, int, bool)>('countBatchPassing', texts);
+    _counted((passed, count, complete));
+    return (passed, flags);
+  }
+
   /// [SearchSession.countBatchPairs]; updates [hitCount] and [isComplete].
   Future<int> countBatchPairs(List<String> texts, List<String?> nextTexts) async =>
       _counted(await _call('countBatchPairs', texts, nextTexts));
@@ -570,6 +578,10 @@ void _workerMain((SendPort, String, String?) args) {
         case 'countBatch':
           final session = s();
           value = (session.countBatch((b as List).cast<String>()), session.hitCount, session.isComplete);
+        case 'countBatchPassing':
+          final session = s();
+          final (passed, flags) = session.countBatchPassing((b as List).cast<String>());
+          value = (passed, flags, session.hitCount, session.isComplete);
         case 'countBatchPairs':
           final session = s();
           value = (session.countBatchPairs((b as List).cast<String>(), (c as List).cast<String?>()), session.hitCount,

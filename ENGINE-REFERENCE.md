@@ -1205,6 +1205,8 @@ way: every query, collector and statistic sees one index with more segments.
   order, proximity, phrase alternatives, negative query), in all and per
   `book_id`. Rust `SearchResult::counts` / `count_batch`, C ABI
   `se_search_count_needs_text` / `se_search_count_batch` /
+  `se_search_count_batch_passing` (ABI 80: also which texts passed and were counted, so the
+  host locates only those; Dart `countBatchPassing`, used by the library's line regex pages) /
   `se_search_counts` (JSON `{total, books:[[book_id,lines]], validated,
   exact}`), C# `SearchSession.CountNeedsText` / `CountBatch` / `GetCounts`
   (demo: `LineIndexAdapter.CountByBook`, command `count`), Dart

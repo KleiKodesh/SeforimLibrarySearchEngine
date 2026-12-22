@@ -165,6 +165,20 @@ pub fn round_trip(msgpack: bool) {
         let counts = take(msgpack, se_search_counts(r));
         assert_eq!((&counts["total"], &counts["exact"]), (&json!(1), &json!(true)));
         se_search_close(r);
+        // the same count, also saying which texts passed (the host locates only those)
+        let r = se_search_stream(lib, q.as_ptr(), q.len(), ptr::null());
+        assert_eq!(se_search_stream_pull(r, u64::MAX, -1), 1);
+        let mut passing = [7u8; 1];
+        assert_eq!(se_search_count_batch_passing(r, ptrs[1..].as_ptr(), lens[1..].as_ptr(), 1, passing.as_mut_ptr()), 0);
+        assert_eq!(passing, [0]);
+        assert_eq!(take(msgpack, se_search_counts(r))["total"], json!(0));
+        se_search_close(r);
+        let r = se_search_stream(lib, q.as_ptr(), q.len(), ptr::null());
+        assert_eq!(se_search_stream_pull(r, u64::MAX, -1), 1);
+        assert_eq!(se_search_count_batch_passing(r, ptrs.as_ptr(), lens.as_ptr(), 1, passing.as_mut_ptr()), 1);
+        assert_eq!(passing, [1]);
+        assert_eq!(se_search_count_batch_passing(r, ptrs.as_ptr(), lens.as_ptr(), 1, ptr::null_mut()), -1, "past the last hit");
+        se_search_close(r);
         // find in texts with no index: the library search's words + flags on given texts
         let q = enc(msgpack, &json!({"terms": [{"text": "beta"}, {"text": "alpha"}], "max_word_distance": 1, "require_ordered": true}));
         let texts = ["alpha beta", "alpha x beta and alpha y y beta", "beta alpha"];

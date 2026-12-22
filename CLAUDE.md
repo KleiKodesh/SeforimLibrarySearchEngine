@@ -7,6 +7,11 @@
 > `engine/SeforimSemanticSearch` (Otzaria/SeforimSemanticSearch, commits by `ypl`) is the same maintainer's own
 > repo: change it there, then move the pin here.
 
+> **Folders:** `engine/` = the Rust engine (capabilities, C ABI; crate in `engine/src`) · `otzaria/` = Otzaria's
+> usage (Dart) · `kitveihakodesh/` = Kitvei HaKodesh's usage (C#) · `dev/` = ALL development material and
+> nothing that ships: tests (`dev/engine-tests`), benchmarks, tools, scripts, release helpers, test data and
+> run results. New dev material goes in `dev/`, never a new folder elsewhere. Details: CONTRIBUTING.md.
+
 Hebrew full-text search over the Otzaria / Zayit `seforim.db`, built on a modified
 tantivy, returning **exactly** what KitveiHakodesh's FtsLib returns, plus Otzaria's
 search options. Read `ENGINE-REFERENCE.md` for the architecture; this file is the working

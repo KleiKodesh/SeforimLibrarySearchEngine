@@ -5,6 +5,11 @@
 > Anyone else who needs a change there opens a GitHub issue assigned to `KleiKodesh` and does not make it.
 > Only `KleiKodesh` in person can bypass this.
 
+> **Folders:** `engine/` = the Rust engine (capabilities, C ABI; crate in `engine/src`) · `otzaria/` = Otzaria's
+> usage (Dart) · `kitveihakodesh/` = Kitvei HaKodesh's usage (C#) · `dev/` = ALL development material and
+> nothing that ships: tests (`dev/engine-tests`), benchmarks, tools, scripts, release helpers, test data and
+> run results. New dev material goes in `dev/`, never a new folder elsewhere. Details: CONTRIBUTING.md.
+
 Instructions for every coding agent working in this repo (Codex, Gemini, Cursor, Claude, ...):
 
 1. `CONTRIBUTING.md`: the rules for everyone (who may edit which folder, folder layout, capabilities vs usage, README, commit procedure).

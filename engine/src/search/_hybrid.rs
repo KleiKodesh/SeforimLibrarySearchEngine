@@ -156,8 +156,9 @@ pub struct HybridSearchResult {
     pub fallback_reason: Option<String>,
     /// The vector set generation searched; 0 without one.
     pub generation: u64,
-    /// The lines the full-text search matched: every one when `fulltext_total_exact`, else
-    /// those its open search has handed out so far (it hands them out best first, as read).
+    /// The lines the full-text search matched: every one when
+    /// `fulltext_total_exact` (always for plain words: counted when scored), else the lines read
+    /// so far (a phrase or a distance whose list was cut at the 10,001 lines a session holds).
     pub fulltext_total: u64,
     /// `fulltext_total` is the whole count.
     pub fulltext_total_exact: bool,
@@ -496,34 +497,36 @@ impl LineIndex {
             }
             let o = open.as_mut().expect("opened above");
             // The pool and one line more (whether the pool cut the list).
-            o.fill(pool + 1)?;
+            o.fill(pool + 1, &cancel)?;
             let t_search = t.elapsed();
-            pool_cut = o.pool.len() > pool;
+            pool_cut = o.result.hits.len() > pool;
             // A pool the host fixed does not widen with the window.
             lexical_cut = pool_cut && request.lexical_pool.is_none() && pool < MAX_LEXICAL_POOL;
             let t = std::time::Instant::now();
-            let take = o.pool.len().min(pool);
+            let take = o.result.hits.len().min(pool);
             o.line_indexes(self, &request.columns, take)?;
             let t_lines = t.elapsed();
             let t = std::time::Instant::now();
-            let best = &o.pool[..take];
-            let keys: Vec<u64> = best.iter().map(|e| e.hit.line_id).collect();
+            let best = &o.result.hits[..take];
+            let scores = o.result.scores().unwrap_or(&[]);
+            let keys: Vec<u64> = best.iter().map(|h| h.line_id).collect();
             let columns = &request.columns;
             let section = columns.section.as_deref().map(|n| column(self, n, &keys)).transpose()?;
             let line_hash = columns.line_hash.as_deref().map(|n| column(self, n, &keys)).transpose()?;
             let text = columns.text.as_deref().map(|n| self.stored_text(n, &keys)).transpose()?;
             let mut lexical = Vec::with_capacity(best.len());
             let mut lines = HashMap::with_capacity(best.len());
-            for (j, e) in best.iter().enumerate() {
-                let Some(Some(line)) = e.line_index else { continue };
+            for (j, h) in best.iter().enumerate() {
+                let Some(Some(line)) = o.lines[j] else { continue };
                 if line > u64::from(u32::MAX) {
                     continue;
                 }
-                lines.insert((e.hit.book_id, line), (e.hit.line_id, e.score));
+                let score = scores.get(j).copied().unwrap_or(0.0);
+                lines.insert((h.book_id, line), (h.line_id, score));
                 lexical.push(LexicalHit {
-                    book_id: e.hit.book_id,
+                    book_id: h.book_id,
                     line_index: line,
-                    score: e.score,
+                    score,
                     text: text.as_ref().and_then(|t| t[j].clone()).unwrap_or_default(),
                     section: section.as_ref().and_then(|s| s[j]).unwrap_or(0),
                     line_hash: line_hash.as_ref().and_then(|h| h[j]).unwrap_or(0),
@@ -540,8 +543,8 @@ impl LineIndex {
                     t.elapsed().as_secs_f64() * 1000.0
                 );
             }
-            let complete = o.result.is_complete();
-            side = Some((lines, o.result.hits.len() as u64, complete, o.result.info()));
+            let (total, exact) = o.total();
+            side = Some((lines, total, exact, o.result.info()));
             Ok(lexical)
         };
 
@@ -671,80 +674,87 @@ impl LineIndex {
     }
 }
 
-/// One full-text line of the open search, in its order: the hit, its score and its line index
-/// (None: not read yet; Some(None): its book has no start in the index).
-struct PoolLine {
-    hit: crate::search::searcher::PlacedHit,
-    score: f32,
-    line_index: Option<Option<u64>>,
-}
-
 /// The full-text side of a combined search held open across its windows: the regular search's
 /// result (best BM25 score first, sorted as far as read, as a relevance search streams), the view
-/// it read, and its lines taken so far (those the semantic key can name). A wider window reads
-/// further lines from it; the search is not run again.
+/// it read, and the line indexes read so far. A wider window reads further lines from it; the
+/// search is not run again. It holds at most [`OPEN_LIMIT`] lines (the most any window reads):
+/// the search drops the rest when it scores them, or, when the positions still decide the hits
+/// (a phrase, a distance), stops deciding once that many passed. Dropped (the session freed or
+/// a window failed), its own cancel token ends its producer.
 pub(crate) struct OpenFullText {
     result: crate::search::searcher::SearchResult,
     snapshot: crate::search::searcher::SetSnapshot,
-    /// Hits of `result` looked at.
-    taken: usize,
-    /// The lines taken, in order.
-    pool: Vec<PoolLine>,
-    /// The whole list was read and ordered here (relevance order, or the reference).
-    whole: bool,
+    /// The open search's own token: a page's cancel ends only that page's wait.
+    cancel: CancelToken,
+    /// Each line's line index, aligned with `result.hits` as far as read (None: not read yet;
+    /// Some(None): its book has no start in the index).
+    lines: Vec<Option<Option<u64>>>,
+}
+
+/// The most full-text lines an open search holds: the largest pool and one line more (whether
+/// the pool cut the list).
+const OPEN_LIMIT: usize = MAX_LEXICAL_POOL + 1;
+
+/// How long a page waits on the open search's stream before it looks at its own cancel token.
+const CALL_CANCEL_SLICE: std::time::Duration = std::time::Duration::from_millis(5);
+
+impl Drop for OpenFullText {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
 }
 
 impl std::fmt::Debug for OpenFullText {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OpenFullText").field("taken", &self.taken).field("pool", &self.pool.len()).finish()
+        f.debug_struct("OpenFullText").field("lines", &self.result.hits.len()).finish()
     }
 }
 
 impl OpenFullText {
-    /// Takes lines until `want` are taken or the search has no more.
-    fn fill(&mut self, want: usize) -> Result<()> {
-        loop {
-            if !self.whole {
-                let scores = self
-                    .result
-                    .scores()
-                    .ok_or_else(|| Error::Unsupported("hybrid search: the full-text search gave no scores".into()))?;
-                while self.taken < self.result.hits.len() {
-                    let (hit, score) = (self.result.hits[self.taken], scores[self.taken]);
-                    self.taken += 1;
-                    // Lines the semantic key cannot name (a footnote's virtual notes book, a
-                    // user document: book ids past 32 bits) are left out before the pool is cut.
-                    if hit.book_id <= u64::from(u32::MAX) {
-                        self.pool.push(PoolLine { hit, score, line_index: None });
-                    }
-                }
+    /// Reads lines until `want` are in or the search has no more; `call` is the page's token.
+    /// A failed read (a cancel included) is an error, never a short list.
+    fn fill(&mut self, want: usize, call: &CancelToken) -> Result<()> {
+        while self.result.hits.len() < want && !self.result.is_complete() {
+            CancelToken::check(Some(call))?;
+            let more = self.result.hits.len() + (want - self.result.hits.len()).max(256);
+            self.result.pull(more, Some(CALL_CANCEL_SLICE))?;
+        }
+        CancelToken::check(Some(call))
+    }
+
+    /// The full-text lines' count and whether it is exact: every line the search matched when
+    /// known (the lines were scored before the best were kept, or the list is complete and was
+    /// not cut), else the lines read so far.
+    fn total(&self) -> (u64, bool) {
+        match self.result.scored_total {
+            Some(t) => (t as u64, true),
+            None => {
+                let n = self.result.hits.len();
+                (n as u64, self.result.is_complete() && n < OPEN_LIMIT && self.result.out_of_key == 0)
             }
-            if self.pool.len() >= want || self.result.is_complete() {
-                return Ok(());
-            }
-            let more = self.result.hits.len() + (want - self.pool.len()).max(256);
-            self.result.pull(more, None)?;
         }
     }
 
-    /// Reads the line index of the first `n` lines taken.
+    /// Reads the line index of the first `n` lines.
     fn line_indexes(&mut self, index: &LineIndex, columns: &HybridColumns, n: usize) -> Result<()> {
-        let from = self.pool[..n].iter().position(|e| e.line_index.is_none()).unwrap_or(n);
+        if self.lines.len() < n {
+            self.lines.resize(n, None);
+        }
+        let from = self.lines[..n].iter().position(Option::is_none).unwrap_or(n);
         if from == n {
             return Ok(());
         }
-        let part = &mut self.pool[from..n];
+        let part = &self.result.hits[from..n];
         let found: Vec<Option<u64>> = match &columns.line_index {
-            Some(name) => column(index, name, &part.iter().map(|e| e.hit.line_id).collect::<Vec<_>>())?,
+            Some(name) => column(index, name, &part.iter().map(|h| h.line_id).collect::<Vec<_>>())?,
             None => {
-                let triples: Vec<(u64, u64, u64)> =
-                    part.iter().map(|e| (e.hit.line_id, e.hit.book_id, e.hit.position)).collect();
+                let triples: Vec<(u64, u64, u64)> = part.iter().map(|h| (h.line_id, h.book_id, h.position)).collect();
                 let starts = index.hit_book_starts(&triples, &self.snapshot)?;
-                part.iter().zip(starts).map(|(e, start)| start.and_then(|f| e.hit.position.checked_sub(f))).collect()
+                part.iter().zip(starts).map(|(h, start)| start.and_then(|f| h.position.checked_sub(f))).collect()
             }
         };
-        for (e, line) in part.iter_mut().zip(found) {
-            e.line_index = Some(line);
+        for (slot, line) in self.lines[from..n].iter_mut().zip(found) {
+            *slot = Some(line);
         }
         Ok(())
     }
@@ -752,18 +762,22 @@ impl OpenFullText {
 
 impl LineIndex {
     /// Opens the full-text side's search on `snapshot` (pinned while it runs): the regular search
-    /// with BM25 scores, best first, sorted as far as read (`whole`, or a relevance order: the
-    /// whole list read and ordered by score here, ties in the search's order).
+    /// with BM25 scores, best first, sorted as far as read; or (`whole`, or a relevance order)
+    /// the whole list read and its best lines ordered by score here, ties in the search's order.
+    /// Only lines the semantic key can name (book ids within 32 bits) are kept. `call` (the
+    /// opening page's token) cancels the opening; the search runs on its own token after.
     fn open_full_text(
         &self,
         mut full_text: SearchRequest,
         whole: bool,
         snapshot: &crate::search::searcher::SetSnapshot,
-        cancel: &CancelToken,
+        call: &CancelToken,
     ) -> Result<OpenFullText> {
         full_text.with_scores = full_text.order != ResultsOrder::Relevance;
         let streamed = full_text.with_scores && !whole;
-        full_text.by_score = streamed;
+        full_text.by_score = streamed.then_some(OPEN_LIMIT);
+        let own = CancelToken::new();
+        let _link = call.link(&own);
         let _pinned = snapshot.pin(self);
         // Taken out while it runs (it may search, or set a hook, itself).
         if let Some(mut hook) = FULL_TEXT_HOOK.with(|h| h.borrow_mut().take()) {
@@ -775,32 +789,44 @@ impl LineIndex {
                 }
             });
         }
-        let mut result = if streamed {
-            self.search_streaming(&full_text, Some(cancel.clone()))?
-        } else {
-            self.search_cancellable(&full_text, Some(cancel.clone()))?
-        };
-        // Peers attached or detached meanwhile were not in the pinned view.
-        if !snapshot.same_peers(self) {
-            return Err(Error::Unsupported(
-                "hybrid search: the attached indexes changed during the search; search again".into(),
-            ));
+        let opened = (|| -> Result<crate::search::searcher::SearchResult> {
+            let mut result = if streamed {
+                self.search_streaming(&full_text, Some(own.clone()))?
+            } else {
+                self.search_cancellable(&full_text, Some(own.clone()))?
+            };
+            // Peers attached or detached meanwhile were not in the pinned view.
+            if !snapshot.same_peers(self) {
+                return Err(Error::Unsupported(
+                    "hybrid search: the attached indexes changed during the search; search again".into(),
+                ));
+            }
+            if !streamed {
+                result.pull(usize::MAX, None)?;
+                // an empty list has no line to rank (and may give no scores)
+                let scores = match result.scores() {
+                    Some(s) => s,
+                    None if result.hits.is_empty() => &[],
+                    None => return Err(Error::Unsupported("hybrid search: the full-text search gave no scores".into())),
+                };
+                let in_key: Vec<usize> =
+                    (0..result.hits.len()).filter(|&i| result.hits[i].book_id <= u64::from(u32::MAX)).collect();
+                let key_scores: Vec<f32> = in_key.iter().map(|&i| scores[i]).collect();
+                let keep: Vec<usize> = best_by_score(&key_scores, OPEN_LIMIT).into_iter().map(|j| in_key[j]).collect();
+                result.scored_total = Some(result.hits.len());
+                result.keep_only(&keep);
+            }
+            CancelToken::check(Some(call))?;
+            Ok(result)
+        })();
+        match opened {
+            Ok(result) => Ok(OpenFullText { result, snapshot: snapshot.clone(), cancel: own, lines: Vec::new() }),
+            Err(e) => {
+                // its producer ends now
+                own.cancel();
+                Err(e)
+            }
         }
-        let mut pool = Vec::new();
-        if !streamed {
-            result.pull(usize::MAX, None)?;
-            let scores = result
-                .scores()
-                .ok_or_else(|| Error::Unsupported("hybrid search: the full-text search gave no scores".into()))?;
-            let in_key: Vec<usize> =
-                (0..result.hits.len()).filter(|&i| result.hits[i].book_id <= u64::from(u32::MAX)).collect();
-            let key_scores: Vec<f32> = in_key.iter().map(|&i| scores[i]).collect();
-            pool = best_by_score(&key_scores, key_scores.len())
-                .into_iter()
-                .map(|j| PoolLine { hit: result.hits[in_key[j]], score: scores[in_key[j]], line_index: None })
-                .collect();
-        }
-        Ok(OpenFullText { result, snapshot: snapshot.clone(), taken: 0, pool, whole: !streamed })
     }
 }
 
@@ -824,11 +850,14 @@ const SESSION_FIRST_WINDOW: usize = 100;
 /// places, the rest come in the new window's order without the lines held. Under grouping
 /// every line of a hit's group is held: a later group leaves out the lines held; its new lines
 /// join the hit holding its lead when that hit is not shown yet, else come as a hit led by the
-/// first of them. New votes rank the lines not yet shown again. Holds no index or vector set:
-/// each page is given them. A page served from the lines held needs no search; one that needs a
-/// wider window after the index or the vector set changed since the session's first window (a
-/// reload, an update, another generation) fails with a stale-session error: start a new
-/// session.
+/// first of them. New votes rank the lines not yet shown again. Each page is given the index
+/// and the vector set; the session holds the full-text side's search open from its first window
+/// (the regular search, its view of the index pinned, at most 10,001 lines: a wider window reads
+/// on in it, never runs it again) until the session is dropped: free a session when its list
+/// is closed (the C ABI's `se_hybrid_session_free`). A page served from the lines held needs no
+/// search; one that needs a wider window after the index or the vector set changed since the
+/// session's first window (a reload, an update, another generation) fails with a stale-session
+/// error: start a new session. A page's cancel stops only that page.
 #[derive(Debug)]
 pub struct HybridSession {
     request: HybridSearchRequest,
@@ -950,12 +979,34 @@ impl LineIndex {
             .min(seforim_semantic::MAX_K);
             // A wider window reads on in the open full-text search (its view): the index must
             // still be that view, as the semantic side's lines are read against it.
-            if let Some(s) = &session.stamp {
-                if self.set_snapshot().stamp() != s.0 {
-                    return Err(stale());
+            match &session.stamp {
+                Some(s) => {
+                    if self.set_snapshot().stamp() != s.0 {
+                        return Err(stale());
+                    }
+                }
+                // no window served yet: a search left open by a failed first window is
+                // opened again on the index as it is now
+                None => {
+                    if session.full_text.as_ref().is_some_and(|o| o.snapshot.stamp() != self.set_snapshot().stamp()) {
+                        session.full_text = None;
+                    }
                 }
             }
-            let win = self.fused_window(&session.request, window, vectors, cancel.clone(), &mut session.full_text)?;
+            let win = match self.fused_window(&session.request, window, vectors, cancel.clone(), &mut session.full_text) {
+                Ok(win) => win,
+                Err(e) => {
+                    // A page's own cancel leaves the open search as it was (its stream runs on
+                    // its own token; the page only stopped waiting); any other failure may have
+                    // left it part read: the next window opens it again.
+                    let intact = matches!(e, Error::Cancelled)
+                        && session.full_text.as_ref().is_some_and(|o| !o.cancel.is_cancelled());
+                    if !intact {
+                        session.full_text = None;
+                    }
+                    return Err(e);
+                }
+            };
             // The view this window read must be the one the session's lines came from (set by
             // the first window that succeeded).
             match &session.stamp {

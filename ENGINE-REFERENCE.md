@@ -1488,7 +1488,12 @@ way: every query, collector and statistic sees one index with more segments.
     they arrive (`HitBatch.complete`). Every session call (copies, locates,
     counts) works on the hits taken in so far; the counts are exact once
     complete; the cancel token stops the producer at its next chunk (the
-    next pull fails as cancelled). The blocking `search` drains the stream,
+    next pull fails as cancelled). After its first batch the producer
+    decides nothing more until the host asks for more than it holds (a pull
+    waiting for more hits than are in, or the second pull that finds nothing
+    new; a host polling `pull(0, 0)` until complete gets every hit); it sleeps
+    on a condition variable that the host's ask, a cancel or dropping the
+    search wakes (no polling). The blocking `search` drains the stream,
     so its results are complete as before. A cross-line search streams too:
     each chunk's cross-line pairs (lines `L` from the previous chunk's end to
     the chunk's last in-line hit; `L + 1` may be the next chunk's line, read
@@ -3025,8 +3030,13 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
    `LazyOrder` a relevance search streams with; ABI 79). The first `lexical_pool` lines of it (default twice
    the window fused, at most 10,000) are the lexical candidates. The search is held open: a wider window
    (a session's later page, or a filtered search widening) reads on in it, it is never run again.
-   `fulltext_total` counts the lines handed out so far (`fulltext_total_exact` once the stream is done).
-   With Otzaria's relevance `order` the whole list is read and the best by score taken.
+   It holds at most 10,001 lines (the largest pool and one more): the rest are dropped when scored, or,
+   when the positions still decide the hits (a phrase, a distance), the producer stops once that many
+   passed; only lines the semantic key can name (book ids within 32 bits) are kept. It runs on its own
+   cancel token (a page's cancel stops only that page; freeing the session ends it) and does not pause
+   for the host after its first batch. `fulltext_total` is every full-text line when
+   `fulltext_total_exact` (plain words: always, counted when scored), else the lines read so far.
+   With Otzaria's relevance `order` the whole list is read and its best 10,001 by score kept.
 2. Line key: the semantic side names a line `(book.id, lineIndex)`. Its lineIndex = the hit's catalog position
    less its book's least live position in the index holding the line (`LineIndex::hit_book_starts`: the index
    of the set with a live line of that id, book and position; then per segment of that index alone, the book's

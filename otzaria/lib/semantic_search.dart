@@ -979,8 +979,9 @@ class HybridSearchResult {
   final String? fallbackReason;
   final int generation;
 
-  /// The lines the full-text search matched (all of them when [fullTextTotalExact], else those
-  /// its open search handed out so far, best first as read), and those handed to the ranking.
+  /// The lines the full-text search matched (all of them when [fullTextTotalExact], always for
+  /// plain words; else the lines read so far: a phrase or distance whose list was cut at the 10,001
+  /// lines a session holds), and those handed to the ranking.
   final int fullTextTotal, fullTextCandidates;
 
   /// [fullTextTotal] is the whole count.

@@ -159,7 +159,9 @@ impl RelevanceParams {
 
 /// Sorts `hits` (any order) by catalog position, or by `generations`
 /// (`(book_id, generation_order)`; a later pair for the same book wins)
-/// then catalog position.
+/// then catalog position. Stable: ties (an in-line hit and a cross-line pair
+/// on one line) keep the collection order, as the order keys' last part (the
+/// hit's index) does, so a sorted list and a streamed lazy order agree.
 pub(crate) fn sort_hits<T>(
     hits: &mut [T],
     hit: impl Fn(&T) -> &PlacedHit,
@@ -169,12 +171,12 @@ pub(crate) fn sort_hits<T>(
     match order {
         ResultsOrder::Generation => {
             let rank: HashMap<u64, u32> = generations.iter().copied().collect();
-            hits.sort_unstable_by_key(|h| {
+            hits.sort_by_key(|h| {
                 let h = hit(h);
                 (rank.get(&h.book_id).map_or(u64::MAX, |&g| u64::from(g)), h.position)
             });
         }
-        _ => hits.sort_unstable_by_key(|h| hit(h).position),
+        _ => hits.sort_by_key(|h| hit(h).position),
     }
 }
 

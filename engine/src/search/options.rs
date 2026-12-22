@@ -810,7 +810,7 @@ impl SearchOptions {
             fuzzy_phrase_from_texts: false,
             sources: self.sources,
             with_scores: self.with_scores,
-            by_score: false,
+            by_score: None,
         })
     }
 }
@@ -1857,12 +1857,15 @@ pub struct SearchRequest {
     /// arrives after the collection). See `order::bm25_scores`.
     /// Not combined with `order: Relevance` (whose scores are Otzaria's).
     pub with_scores: bool,
-    /// With [`Self::with_scores`] (the combined search's full-text side): the hits come best
-    /// score first, ties in the requested order, sorted as far as they are read (the first
-    /// places at once, the rest when the stream reaches them, as a relevance order). Not part
-    /// of the JSON request.
+    /// With [`Self::with_scores`] (the combined search's full-text side): at most this many
+    /// hits, best score first, ties in the requested order (score, then the order's keys, then
+    /// collection order), sorted as far as they are read (the first places at once, the rest
+    /// when the stream reaches them). Only lines the semantic key can name (book ids within 32
+    /// bits) are kept. The result holds no more than these: the rest are dropped when scored,
+    /// or, when the positions still decide the hits (a phrase, a distance), as soon as this
+    /// many passed. Not part of the JSON request.
     #[serde(skip)]
-    pub by_score: bool,
+    pub by_score: Option<usize>,
 }
 
 impl Default for SearchRequest {
@@ -1899,7 +1902,7 @@ impl Default for SearchRequest {
             fuzzy_phrase_from_texts: false,
             sources: Default::default(),
             with_scores: false,
-            by_score: false,
+            by_score: None,
         }
     }
 }

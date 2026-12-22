@@ -275,6 +275,7 @@ def main():
                 "engine_latency_ms": r["latency_ms"], "ran": r["mode"]}
         report.append(line)
         print("HYBRID " + json.dumps(line, ensure_ascii=False), flush=True)
+    session_memory(d, a, index, engine)
     if a.segments:
         segments_check(d, a, db, index)
     failed = sum(counts.values())
@@ -286,6 +287,56 @@ def main():
           f"deep_walk_max_page_ms={max(x['deep_walk']['max_page_ms'] for x in report)} "
           f"range_warm_max_ms={max(x['range']['warm_median_ms'] for x in report)}", flush=True)
     sys.exit(1 if failed or offending else 0)
+
+
+def rss_kb():
+    """The process's resident memory (Linux /proc; None elsewhere)."""
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1])
+    except OSError:
+        return None
+    return None
+
+
+def session_memory(d, a, index, engine, query="שבת", n=20):
+    """The memory an open combined session holds: `n` sessions of `query` open at once, after their
+    first page and after a page at the cap (the full-text side read to its 10,001 lines), then freed.
+    Lines SESSION-MEMORY (kB per session)."""
+    req = json.dumps({"full_text": {"terms": [{"text": w} for w in query.split()]},
+                      "semantic": {"query": query, "mode": "hybrid"}}).encode()
+
+    def page(s, offset):
+        p = d.se_hybrid_session_page(index, engine, s, offset, a.page, None)
+        if not p:
+            sys.exit(f"{query} memory session: {d.se_last_error().decode()}")
+        d.se_string_free(p)
+
+    # one session first: the engine's own first-use allocations (pools, caches) are not counted
+    warm = d.se_hybrid_session_new(req, len(req))
+    page(warm, 0)
+    page(warm, 10_000 - a.page)
+    d.se_hybrid_session_free(warm)
+    before = rss_kb()
+    sessions = [d.se_hybrid_session_new(req, len(req)) for _ in range(n)]
+    for s in sessions:
+        page(s, 0)
+    first = rss_kb()
+    for s in sessions:
+        page(s, 10_000 - a.page)
+    deep = rss_kb()
+    for s in sessions:
+        d.se_hybrid_session_free(s)
+    after = rss_kb()
+    if before is None:
+        print("SESSION-MEMORY not measured (no /proc)", flush=True)
+        return
+    per = lambda x: round((x - before) / n, 1)
+    print(f"SESSION-MEMORY query={query} sessions={n} rss_before_kb={before} "
+          f"per_session_after_first_page_kb={per(first)} per_session_at_the_cap_kb={per(deep)} "
+          f"rss_after_free_kb={after}", flush=True)
 
 
 def segments_check(d, a, db, library):

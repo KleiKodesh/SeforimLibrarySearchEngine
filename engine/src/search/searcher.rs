@@ -40,7 +40,40 @@ use crate::{Error, Result};
 /// and per chunk of every snippet locate / count batch; a cancelled call
 /// returns [`Error::Cancelled`].
 #[derive(Debug, Clone, Default)]
-pub struct CancelToken(Arc<std::sync::atomic::AtomicBool>);
+pub struct CancelToken(Arc<CancelState>);
+
+/// A token's flag and what its cancel wakes: a parked stream producer
+/// ([`streamed_hits::Wake`]) or a linked token ([`CancelToken::link`]).
+#[derive(Default)]
+struct CancelState {
+    flag: Arc<std::sync::atomic::AtomicBool>,
+    listeners: std::sync::Mutex<Vec<Listener>>,
+}
+
+enum Listener {
+    Wake(std::sync::Weak<streamed_hits::Wake>),
+    Token(std::sync::Weak<CancelState>),
+}
+
+impl std::fmt::Debug for CancelState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CancelState").field("cancelled", &self.flag.load(std::sync::atomic::Ordering::Relaxed)).finish()
+    }
+}
+
+/// While held, cancelling the token it came from also cancels the linked one
+/// ([`CancelToken::link`]); dropped, the link ends.
+pub(crate) struct CancelLink<'a> {
+    from: &'a CancelToken,
+    to: std::sync::Weak<CancelState>,
+}
+
+impl Drop for CancelLink<'_> {
+    fn drop(&mut self) {
+        let mut l = self.from.0.listeners.lock().unwrap_or_else(|e| e.into_inner());
+        l.retain(|x| !matches!(x, Listener::Token(t) if t.ptr_eq(&self.to)));
+    }
+}
 
 /// Walks `scorer` from its current doc to the end, calling `step(doc,
 /// alive)` for every doc (alive = not deleted: `for_each_no_score` and a
@@ -84,19 +117,62 @@ impl CancelToken {
         CancelToken::default()
     }
 
-    /// Asks the search holding this token to stop. Returns at once.
+    /// Asks the search holding this token to stop. Returns at once (a stream
+    /// producer parked for its host is woken to end).
     pub fn cancel(&self) {
-        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.0.flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        let listeners = std::mem::take(&mut *self.0.listeners.lock().unwrap_or_else(|e| e.into_inner()));
+        for l in listeners {
+            match l {
+                Listener::Wake(w) => {
+                    if let Some(w) = w.upgrade() {
+                        w.poke();
+                    }
+                }
+                Listener::Token(t) => {
+                    if let Some(t) = t.upgrade() {
+                        CancelToken(t).cancel();
+                    }
+                }
+            }
+        }
     }
 
     /// Whether [`cancel`](Self::cancel) has been called.
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::Relaxed)
+        self.0.flag.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The shared flag (for a tantivy operation that takes one).
     pub fn flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
-        self.0.clone()
+        self.0.flag.clone()
+    }
+
+    fn listen(&self, l: Listener) {
+        {
+            let mut all = self.0.listeners.lock().unwrap_or_else(|e| e.into_inner());
+            all.retain(|x| match x {
+                Listener::Wake(w) => w.strong_count() > 0,
+                Listener::Token(t) => t.strong_count() > 0,
+            });
+            all.push(l);
+        }
+        // cancelled before (or while) it was added: the cancel may have missed it
+        if self.is_cancelled() {
+            self.cancel();
+        }
+    }
+
+    /// `wake` is poked when this token is cancelled (a parked producer ends).
+    pub(crate) fn wake_on_cancel(&self, wake: &Arc<streamed_hits::Wake>) {
+        self.listen(Listener::Wake(Arc::downgrade(wake)));
+    }
+
+    /// While the returned link is held, cancelling this token cancels `to`.
+    pub(crate) fn link<'a>(&'a self, to: &CancelToken) -> CancelLink<'a> {
+        let weak = Arc::downgrade(&to.0);
+        self.listen(Listener::Token(weak.clone()));
+        CancelLink { from: self, to: weak }
     }
 
     pub(crate) fn check(token: Option<&CancelToken>) -> Result<()> {
@@ -172,6 +248,11 @@ pub struct SearchResult {
     stream: Option<crate::search::searcher::streamed_hits::HitStream>,
     /// See `SearchRequest::word_windows`: aligned with `hits`. None: not asked.
     windows: Option<Vec<WordWindow>>,
+    /// `SearchRequest::by_score`: the number of lines the search matched before the best
+    /// were kept (None: not known until every hit is decided).
+    pub(crate) scored_total: Option<usize>,
+    /// `SearchRequest::by_score`: the candidates left out as the semantic key cannot name them.
+    pub(crate) out_of_key: usize,
 }
 
 /// How a search was served (see [`SearchResult::info`]).
@@ -228,6 +309,8 @@ impl SearchResult {
             order_stamp: String::new(),
             stream: None,
             windows: None,
+            scored_total: None,
+            out_of_key: 0,
         }
     }
 
@@ -238,19 +321,32 @@ impl SearchResult {
         filter: Option<crate::search::searcher::streamed_hits::HitFilter>,
         relevance: bool,
     ) -> Result<SearchResult> {
-        Self::streamed_with(session, source, filter, relevance, false)
+        Self::streamed_shaped(session, source, filter, relevance, crate::search::searcher::streamed_hits::Shape::default())
     }
 
     /// [`streamed`](Self::streamed); `bounded`: the producer waits for the
     /// host (at most one batch ahead of the hits taken in), for a source
     /// that may hold every line (a line regex with no selective word).
     pub(crate) fn streamed_with(
-        mut session: SnippetSession,
+        session: SnippetSession,
         source: crate::search::searcher::streamed_hits::Source,
         filter: Option<crate::search::searcher::streamed_hits::HitFilter>,
         relevance: bool,
         bounded: bool,
     ) -> Result<SearchResult> {
+        let shape = crate::search::searcher::streamed_hits::Shape { bounded, ..Default::default() };
+        Self::streamed_shaped(session, source, filter, relevance, shape)
+    }
+
+    /// [`streamed`](Self::streamed) of the given [`Shape`](crate::search::searcher::streamed_hits::Shape).
+    pub(crate) fn streamed_shaped(
+        mut session: SnippetSession,
+        source: crate::search::searcher::streamed_hits::Source,
+        filter: Option<crate::search::searcher::streamed_hits::HitFilter>,
+        relevance: bool,
+        shape: crate::search::searcher::streamed_hits::Shape,
+    ) -> Result<SearchResult> {
+        let bounded = shape.bounded;
         // decided from positions, the hits are exact as they arrive: no text decides
         // them (without a filter the flag already says what the hits need: an index
         // without positions streams candidates the text still decides)
@@ -268,6 +364,13 @@ impl SearchResult {
         let cancel = session.cancel.clone();
         let demand = std::sync::Arc::new(crate::search::searcher::streamed_hits::Wake::default());
         let wanted = demand.clone();
+        // a cancel wakes a producer waiting for the host
+        if let Some(c) = &cancel {
+            c.wake_on_cancel(&demand);
+            if let Some(w) = &wake {
+                c.wake_on_cancel(w);
+            }
+        }
         std::thread::Builder::new()
             // its own short name (Linux keeps 15 bytes; the pool's
             // threads are "seforim-search-N")
@@ -277,7 +380,7 @@ impl SearchResult {
                 // dropped): it ends the stream with an error
                 let fail = tx.clone();
                 let fail_cancel = cancel.clone();
-                let run = std::panic::AssertUnwindSafe(|| crate::search::searcher::streamed_hits::produce(source, filter, cancel, tx, &wanted));
+                let run = std::panic::AssertUnwindSafe(|| crate::search::searcher::streamed_hits::produce(source, filter, cancel, tx, &wanted, shape));
                 if std::panic::catch_unwind(run).is_err() {
                     fail.send(Err(Error::Unsupported("internal panic in the search stream".into())), fail_cancel.as_ref());
                 }
@@ -285,7 +388,7 @@ impl SearchResult {
             .map_err(Error::Io)?;
         let windows = session.word_windows;
         let mut r = SearchResult::new(Vec::new(), session);
-        r.stream = Some(crate::search::searcher::streamed_hits::HitStream { rx, wake, demand, first_in: Default::default() });
+        r.stream = Some(crate::search::searcher::streamed_hits::HitStream { rx, wake, demand, first_in: Default::default(), idle: Default::default() });
         if windows {
             r.windows = Some(Vec::new());
         }
@@ -426,6 +529,28 @@ impl SearchResult {
     /// search was ordered by relevance.
     pub fn scores(&self) -> Option<&[Score]> {
         self.scores.as_deref()
+    }
+
+    /// A complete result cut down to the hits at `keep`, in that order (the combined search's
+    /// full-text side keeps only the lines it can read; the rest are freed).
+    pub(crate) fn keep_only(&mut self, keep: &[usize]) {
+        debug_assert!(self.stream.is_none());
+        let pick = |v: &[PlacedHit]| keep.iter().map(|&i| v[i]).collect::<Vec<_>>();
+        let n = self.hits.len();
+        self.hits = pick(&self.hits);
+        if let Some(sc) = self.scores.as_mut() {
+            *sc = keep.iter().map(|&i| sc[i]).collect();
+        }
+        if let Some(w) = self.windows.as_mut() {
+            *w = keep.iter().map(|&i| w[i]).collect();
+        }
+        if let Some(p) = self.session.positions.as_mut() {
+            if p.hit_docs.len() == n {
+                p.hit_docs = keep.iter().map(|&i| p.hit_docs[i]).collect();
+            } else {
+                p.hit_docs.clear();
+            }
+        }
     }
 
     /// With [`SearchRequest::fuzzy_phrase_from_texts`] on an index without
@@ -2934,25 +3059,51 @@ impl LineIndex {
                     *slot = g;
                 }
             }
-            if request.by_score && aligned {
-                // Best score first, ties in the requested order: the first places sorted now,
-                // the rest when read (as a relevance order streams), no full sort first.
+            if let (Some(limit), true) = (request.by_score, aligned) {
+                // The combined search's full-text side: the lines the semantic key can name,
+                // best score first, ties in the requested order; at most `limit` held.
                 let keys = order::score_keys(&hits, &scores, request.order, &request.book_generations);
-                if stream && self.options.positions {
-                    let docs = hits.iter().zip(&all_keys).map(|(h, &(s, d))| (h.line_id, s, d)).collect();
+                let mut chosen: Vec<usize> = (0..hits.len()).filter(|&i| hits[i].book_id <= u64::from(u32::MAX)).collect();
+                let streamed = stream && self.options.positions;
+                // the positions still decide the hits (a phrase, a distance): the producer
+                // keeps the first `limit` that pass; otherwise only the best `limit` are kept
+                let decided = streamed && session.positions.is_some() && (session.count_needs_text || session.word_windows);
+                // every line matched, those out of the key included (decided: not known yet)
+                let total = (!decided).then_some(hits.len());
+                let out_of_key = hits.len() - chosen.len();
+                if !decided && chosen.len() > limit {
+                    if limit == 0 {
+                        chosen.clear();
+                    } else {
+                        chosen.select_nth_unstable_by_key(limit - 1, |&i| keys[i]);
+                        chosen.truncate(limit);
+                    }
+                    chosen.sort_unstable();
+                }
+                let keys: Vec<order::OrderKey> = chosen.iter().map(|&i| keys[i]).collect();
+                let scores: Vec<Score> = chosen.iter().map(|&i| scores[i]).collect();
+                let docs: Vec<(u64, u32, DocId)> = chosen.iter().map(|&i| (hits[i].line_id, all_keys[i].0, all_keys[i].1)).collect();
+                let hits: Vec<PlacedHit> = chosen.iter().map(|&i| hits[i]).collect();
+                drop(chosen);
+                if streamed {
                     let lazy = order::LazyOrder::new(keys, crate::search::searcher::streamed_hits::FIRST_CHUNK);
                     if timing {
                         eprintln!("  [timing] score order, first places of {}: {:.1} ms", hits.len(), t_sort.elapsed().as_secs_f64() * 1000.0);
                     }
                     let source =
                         crate::search::searcher::streamed_hits::Source::Hits { hits, docs, scores: Some(scores), at: 0, order: Some(lazy) };
-                    return Ok(self.stream_result(session, source, true)?.with_notices(with_fm_notice(notices)).with_truncated(truncated));
+                    let mut result = self.stream_result_limited(session, source, limit)?;
+                    result.scored_total = total;
+                    result.out_of_key = out_of_key;
+                    return Ok(result.with_notices(with_fm_notice(notices)).with_truncated(truncated));
                 }
                 let mut perm: Vec<usize> = (0..hits.len()).collect();
                 perm.sort_unstable_by_key(|&i| keys[i]);
+                perm.truncate(limit);
                 let mut result =
                     SearchResult::new(perm.iter().map(|&i| hits[i]).collect(), session).with_notices(with_fm_notice(notices)).with_truncated(truncated);
                 result.scores = Some(perm.iter().map(|&i| scores[i]).collect());
+                result.scored_total = total.or(Some(hits.len() + out_of_key));
                 return Ok(result);
             }
             let mut scored: Vec<(PlacedHit, Option<(u32, DocId)>, Score)> = hits
@@ -3184,7 +3335,13 @@ impl LineIndex {
         source: crate::search::searcher::streamed_hits::Source,
         relevance: bool,
     ) -> Result<SearchResult> {
-        let filter = match (&session.positions, session.count_needs_text || session.word_windows) {
+        let filter = self.stream_filter(&session);
+        SearchResult::streamed(session, source, filter, relevance)
+    }
+
+    /// The positions' decision of a streamed search's hits (None: every hit passes).
+    fn stream_filter(&self, session: &SnippetSession) -> Option<crate::search::searcher::streamed_hits::HitFilter> {
+        match (&session.positions, session.count_needs_text || session.word_windows) {
             (Some(positions), true) => {
                 let mut locator = SnippetWindowLocator::new(0);
                 locator.set_word_span(true);
@@ -3198,8 +3355,21 @@ impl LineIndex {
                 })
             }
             _ => None,
-        };
-        SearchResult::streamed(session, source, filter, relevance)
+        }
+    }
+
+    /// [`stream_result`](Self::stream_result) of a relevance-scored source for a host that
+    /// reads at most `limit` hits (`SearchRequest::by_score`): the producer runs on to `limit`
+    /// passed hits (no pause for the host: what it holds is bounded by `limit`), then ends and
+    /// frees its source.
+    fn stream_result_limited(
+        &self,
+        session: SnippetSession,
+        source: crate::search::searcher::streamed_hits::Source,
+        limit: usize,
+    ) -> Result<SearchResult> {
+        let filter = self.stream_filter(&session);
+        SearchResult::streamed_shaped(session, source, filter, true, crate::search::searcher::streamed_hits::Shape { bounded: false, pause: false, limit: Some(limit) })
     }
 }
 
@@ -3237,37 +3407,60 @@ pub(crate) enum Tx {
     Bounded(SyncSender<Result<Batch>>, Arc<Wake>),
 }
 
-/// A bounded stream's signal from the host to its waiting producer: the
-/// host took a batch in (the generation counts them). The producer waits on
-/// it with a short timeout, the latency of a cancel.
+/// The host's signal to its waiting producer (a bounded stream's take, a
+/// paused producer's demand): the host took a batch in or asked for more
+/// (`taken` counts them), dropped the search (`closed`), or the search was
+/// cancelled (a poke, [`CancelToken::wake_on_cancel`]). Each bumps `events`;
+/// the producer sleeps on the condvar until it changes: no polling.
 #[derive(Default)]
 pub(crate) struct Wake {
-    taken: std::sync::Mutex<u64>,
+    state: std::sync::Mutex<WakeState>,
     cv: std::sync::Condvar,
 }
 
+#[derive(Default, Clone, Copy)]
+struct WakeState {
+    taken: u64,
+    events: u64,
+    closed: bool,
+}
+
 impl Wake {
-    fn taken(&self) -> u64 {
-        *self.taken.lock().unwrap_or_else(|e| e.into_inner())
+    fn state(&self) -> WakeState {
+        *self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn notify(&self) {
-        *self.taken.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    fn change(&self, f: impl FnOnce(&mut WakeState)) {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut g);
+        g.events += 1;
+        drop(g);
         self.cv.notify_all();
     }
 
-    /// Waits until a batch is taken after `seen` or `max` passes.
-    fn wait(&self, seen: u64, max: Duration) {
-        let g = self.taken.lock().unwrap_or_else(|e| e.into_inner());
-        if *g == seen {
-            let _ = self.cv.wait_timeout(g, max);
+    /// The host took a batch in, or asks for more.
+    fn notify(&self) {
+        self.change(|s| s.taken += 1);
+    }
+
+    /// Wakes the producer to look at its cancel token.
+    pub(crate) fn poke(&self) {
+        self.change(|_| {});
+    }
+
+    /// The host dropped the search: nobody takes or asks any more.
+    fn close(&self) {
+        self.change(|s| s.closed = true);
+    }
+
+    /// Sleeps until anything happened after the state whose `events` was `seen`.
+    fn wait(&self, seen: u64) {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        while g.events == seen {
+            g = self.cv.wait(g).unwrap_or_else(|e| e.into_inner());
         }
     }
 }
-
-/// How long a bounded producer waits for the host before it looks at the
-/// cancel token again (the host's take wakes it at once).
-const CANCEL_LATENCY: Duration = Duration::from_millis(2);
 
 impl Tx {
     /// False once the receiving end is gone (the search dropped), or, for a
@@ -3280,17 +3473,18 @@ impl Tx {
             Tx::Bounded(tx, wake) => {
                 let mut item = item;
                 loop {
-                    let seen = wake.taken();
+                    let seen = wake.state();
                     match tx.try_send(item) {
                         Ok(()) => return true,
                         Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return false,
                         Err(std::sync::mpsc::TrySendError::Full(back)) => {
-                            if cancel.is_some_and(|t| t.is_cancelled()) {
+                            if seen.closed || cancel.is_some_and(|t| t.is_cancelled()) {
                                 return false;
                             }
                             item = back;
-                            // woken when the host takes the batch in
-                            wake.wait(seen, CANCEL_LATENCY);
+                            // woken when the host takes the batch in, drops the
+                            // search or cancels it
+                            wake.wait(seen.events);
                         }
                     }
                 }
@@ -3318,6 +3512,23 @@ use crate::{Error, Result};
 pub(crate) const FIRST_CHUNK: usize = 1024;
 const LAST_CHUNK: usize = 65_536;
 
+/// How a stream runs: `bounded` (the producer at most one batch ahead of the
+/// host's takes: a source that may hold every line), `pause` (after its first
+/// batch, nothing more until the host asks for more than it holds), `limit`
+/// (it ends after this many hits: the host reads no more).
+#[derive(Clone, Copy)]
+pub(crate) struct Shape {
+    pub bounded: bool,
+    pub pause: bool,
+    pub limit: Option<usize>,
+}
+
+impl Default for Shape {
+    fn default() -> Shape {
+        Shape { bounded: false, pause: true, limit: None }
+    }
+}
+
 /// One batch of decided hits: the hits, each one's `(line id, segment,
 /// doc)`, and their relevance scores (relevance order only).
 pub(crate) struct Batch {
@@ -3327,6 +3538,19 @@ pub(crate) struct Batch {
     /// Each hit's word-level descriptor (`SearchRequest::word_windows`),
     /// aligned with `hits`; None: not asked.
     pub windows: Option<Vec<WordWindow>>,
+}
+
+impl Batch {
+    fn truncate(&mut self, n: usize) {
+        self.hits.truncate(n);
+        self.docs.truncate(n);
+        if let Some(s) = self.scores.as_mut() {
+            s.truncate(n);
+        }
+        if let Some(w) = self.windows.as_mut() {
+            w.truncate(n);
+        }
+    }
 }
 
 /// Where the producer takes its candidate hits from.
@@ -3698,7 +3922,8 @@ pub(crate) fn produce(
     mut filter: Option<HitFilter>,
     cancel: Option<CancelToken>,
     tx: Tx,
-    demand: &Arc<Wake>,
+    demand: &Wake,
+    shape: Shape,
 ) {
     let timing = std::env::var_os("SEFORIM_ENGINE_TIMING").is_some();
     let t = Instant::now();
@@ -3726,6 +3951,15 @@ pub(crate) fn produce(
                     batch.windows = Some(decided.into_iter().flatten().collect());
                 }
             }
+            let mut done = done;
+            if let Some(limit) = shape.limit {
+                // the host reads no more than `limit`: the rest are not decided
+                let room = limit.saturating_sub(kept);
+                if batch.hits.len() >= room {
+                    batch.truncate(room);
+                    done = true;
+                }
+            }
             kept += batch.hits.len();
             Ok((batch, done))
         })();
@@ -3738,7 +3972,7 @@ pub(crate) fn produce(
                 // more than it holds, so the host's first page (texts,
                 // snippets, locate on the search pool) does not share the
                 // cores with the next chunks (a relevance order's full sort)
-                if !first_sent {
+                if shape.pause && !first_sent {
                     first_sent = true;
                     if !wait_for_demand(demand, cancel.as_ref()) {
                         break;
@@ -3764,22 +3998,18 @@ pub(crate) fn produce(
 
 /// Waits until the host asks for more hits than it holds (`demand`): false
 /// when the search is cancelled or dropped meanwhile (the producer ends).
-fn wait_for_demand(demand: &Arc<Wake>, cancel: Option<&CancelToken>) -> bool {
+fn wait_for_demand(demand: &Wake, cancel: Option<&CancelToken>) -> bool {
     loop {
-        if demand.taken() > 0 {
-            return true;
-        }
-        // the host's stream (the other holder) dropped: nobody will ask
-        if Arc::strong_count(demand) == 1 || cancel.is_some_and(|c| c.is_cancelled()) {
+        let st = demand.state();
+        if st.closed || cancel.is_some_and(|c| c.is_cancelled()) {
             return false;
         }
-        demand.wait(0, DEMAND_POLL);
+        if st.taken > 0 {
+            return true;
+        }
+        demand.wait(st.events);
     }
 }
-
-/// How often a producer waiting for the host's demand looks at the cancel
-/// token and whether the search was dropped (the host's ask wakes it at once).
-const DEMAND_POLL: Duration = Duration::from_millis(20);
 
 /// The receiving end, held by the search result.
 pub(crate) struct HitStream {
@@ -3791,6 +4021,21 @@ pub(crate) struct HitStream {
     pub demand: Arc<Wake>,
     /// the first batch arrived
     pub first_in: std::sync::atomic::AtomicBool,
+    /// Takes that found nothing new since the first batch arrived: the second
+    /// is the host asking for more (a host polling `pull(0, 0)` until the
+    /// search completes; the first is the host's own call right after the
+    /// first batch, as both bindings make).
+    pub idle: std::sync::atomic::AtomicU32,
+}
+
+impl Drop for HitStream {
+    fn drop(&mut self) {
+        // a producer waiting for this host ends now
+        if let Some(w) = &self.wake {
+            w.close();
+        }
+        self.demand.close();
+    }
 }
 
 impl HitStream {
@@ -3806,6 +4051,10 @@ impl HitStream {
         if got.is_ok() {
             self.took();
             self.first_in.store(true, std::sync::atomic::Ordering::Relaxed);
+        } else if self.first_in.load(std::sync::atomic::Ordering::Relaxed)
+            && self.idle.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 1
+        {
+            self.demand.notify();
         }
         got
     }

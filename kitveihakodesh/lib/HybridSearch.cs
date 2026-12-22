@@ -167,8 +167,9 @@ namespace KitveiHakodesh.Search
         public bool SemanticAvailable { get; }
         public string? FallbackReason { get; }
         public long Generation { get; }
-        /// <summary>The lines the full-text search matched: all of them when <see cref="FullTextTotalExact"/>,
-        /// else those its open search handed out so far (best first, as read).</summary>
+        /// <summary>The lines the full-text search matched: all of them when <see cref="FullTextTotalExact"/>
+        /// (always for plain words), else the lines read so far (a phrase or distance whose list was cut at
+        /// the 10,001 lines a session holds).</summary>
         public long FullTextTotal { get; }
         /// <summary><see cref="FullTextTotal"/> is the whole count.</summary>
         public bool FullTextTotalExact { get; }

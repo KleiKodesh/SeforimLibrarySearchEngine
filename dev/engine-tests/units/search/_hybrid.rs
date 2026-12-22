@@ -661,14 +661,37 @@ fn the_score_order_is_the_scored_list_sorted_by_score() {
         let mut want: Vec<usize> = (0..full.hits.len()).collect();
         want.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
         let want: Vec<(u64, f32)> = want.iter().map(|&i| (full.hits[i].line_id, scores[i])).collect();
-        let mut r = word_request("שמע");
-        r.by_score = true;
-        // streamed, as the combined search reads it: a first part, then the rest
-        let mut open = index.search_streaming(&r, None).unwrap();
-        open.pull(10, None).unwrap();
+        // streamed, as the combined search reads it: a first part, then the rest; every hit, and
+        // only the best 100 (the rest dropped when scored)
+        for limit in [usize::MAX, 100] {
+            let mut r = word_request("שמע");
+            r.by_score = Some(limit);
+            let mut open = index.search_streaming(&r, None).unwrap();
+            open.pull(10, None).unwrap();
+            open.pull(usize::MAX, None).unwrap();
+            let got: Vec<(u64, f32)> = open.hits.iter().zip(open.scores().unwrap()).map(|(h, &s)| (h.line_id, s)).collect();
+            assert_eq!(got, want[..want.len().min(limit)], "limit {limit}");
+        }
+        // two words adjacent in order (the positions decide the hits; about a third of the lines
+        // pass): the first 100 that pass, in score order
+        let phrase = |by_score: Option<usize>| {
+            let mut r = word_request("שמע");
+            r.groups.push(seforim_engine::search::options::GroupSpec::Word { word: "סוף".into(), options: Default::default() });
+            r.gaps = Some(vec![0]);
+            r.require_ordered = true;
+            r.by_score = by_score;
+            r
+        };
+        let full = index.search(&phrase(None)).unwrap();
+        let scores = full.scores().unwrap().to_vec();
+        let mut want: Vec<usize> = (0..full.hits.len()).collect();
+        want.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
+        let want: Vec<(u64, f32)> = want.iter().map(|&i| (full.hits[i].line_id, scores[i])).collect();
+        assert!(want.len() > 100 && want.len() < 3000, "{}", want.len());
+        let mut open = index.search_streaming(&phrase(Some(100)), None).unwrap();
         open.pull(usize::MAX, None).unwrap();
         let got: Vec<(u64, f32)> = open.hits.iter().zip(open.scores().unwrap()).map(|(h, &s)| (h.line_id, s)).collect();
-        assert_eq!(got, want);
+        assert_eq!(got, want[..100]);
     };
     check(&index);
     // A second segment (a per-book update of book 3).
@@ -807,7 +830,12 @@ fn an_open_full_text_side_gives_the_reference_pages() {
         let mut out = Vec::new();
         for page in 0.. {
             let p = index.hybrid_page(&mut session, page * 50, 50, None, None).unwrap();
-            out.push((p.hits.iter().map(|h| (h.book_id, h.line_index, h.line_id, h.score.to_bits())).collect::<Vec<_>>(), p.has_more, p.total));
+            out.push((
+                p.hits.iter().map(|h| (h.book_id, h.line_index, h.line_id, h.score.to_bits())).collect::<Vec<_>>(),
+                p.has_more,
+                p.total,
+                (p.fulltext_total, p.fulltext_total_exact),
+            ));
             if !p.has_more {
                 break;
             }
@@ -820,6 +848,9 @@ fn an_open_full_text_side_gives_the_reference_pages() {
     for r in [&plain, &ranged] {
         let want = pages(&index, r, true);
         assert!(want.len() > 20, "{} pages", want.len());
+        // every full-text line counted, exactly, from the first page (more than a session holds)
+        let lines = if r.full_text.as_ref().unwrap().position_ranges.is_some() { 7_501 } else { 12_000 };
+        assert_eq!(want[0].3, (lines, true));
         assert_eq!(pages(&index, r, false), want);
         // one page asked alone, deep
         for offset in [0usize, 450, 4_950] {
@@ -853,4 +884,42 @@ fn an_open_full_text_side_gives_the_reference_pages() {
     index.reload().unwrap();
     assert!(index.searcher().segment_readers().len() >= 2);
     assert_eq!(pages(&index, &plain, false), pages(&index, &plain, true));
+}
+
+/// A page's cancel stops only that page: the open full-text search runs on its own token. The
+/// first page's token cancelled after it, a cancelled deep page, then the walk on: the same
+/// pages as a session never cancelled, to the cap.
+#[test]
+fn a_cancelled_page_leaves_the_open_search_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let lines: Vec<(u64, u64, String)> = (0..12_000u64)
+        .map(|i| {
+            let n = 1 + (i * 13) % 5;
+            (1 + i, (2 + i / 2000) << 32 | i, format!("{}{}סוף", "שמע ".repeat(n as usize), "דבר ".repeat((i % 4) as usize)))
+        })
+        .collect();
+    let index = plain_lines(dir.path(), &lines);
+    let walk = |session: &mut seforim_engine::HybridSession, from: usize| {
+        let mut out = Vec::new();
+        for page in from.. {
+            let p = index.hybrid_page(session, page * 50, 50, None, None).unwrap();
+            out.push((p.hits.iter().map(|h| (h.line_id, h.score.to_bits())).collect::<Vec<_>>(), p.has_more));
+            if !p.has_more {
+                break;
+            }
+        }
+        out
+    };
+    let want = walk(&mut seforim_engine::HybridSession::new(positions_request()), 0);
+    let mut session = seforim_engine::HybridSession::new(positions_request());
+    let first = CancelToken::new();
+    let p = index.hybrid_page(&mut session, 0, 50, None, Some(first.clone())).unwrap();
+    first.cancel();
+    assert_eq!(p.hits.iter().map(|h| (h.line_id, h.score.to_bits())).collect::<Vec<_>>(), want[0].0);
+    // a deep page, cancelled
+    let deep = CancelToken::new();
+    deep.cancel();
+    assert!(matches!(index.hybrid_page(&mut session, 4_000, 50, None, Some(deep)), Err(Error::Cancelled)));
+    let got = walk(&mut session, 1);
+    assert_eq!(got, want[1..]);
 }

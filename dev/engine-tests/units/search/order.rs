@@ -740,3 +740,34 @@ fn bounded_relevance_first_places_equal_the_full_sort() {
         }
     }
 }
+
+/// BM25 scores of many hits (scored in ranges on the search pool) equal the
+/// scores of the same lines searched alone in a narrow position range
+/// (scored on one thread), in catalog order and best score first.
+#[test]
+fn many_bm25_scores_equal_narrow_ones() {
+    let texts: Vec<(u64, String)> = (0..60_000u64)
+        .map(|i| {
+            let text = match i % 5 {
+                0 => format!("{A} {B} {A}"),
+                1 => format!("{B} {C} {A} {D} {E}"),
+                2 => format!("{A}"),
+                3 => format!("{C} {A} {A} {A} {B} {D}"),
+                _ => format!("{D} {E}"),
+            };
+            (i % 41, text)
+        })
+        .collect();
+    let refs: Vec<(u64, &str)> = texts.iter().map(|(b, t)| (*b, t.as_str())).collect();
+    let (_d, index) = build(IndexOptions { positions: true, keep_marks: false }, &refs);
+    let all = SearchRequest { groups: vec![word(A)], with_scores: true, ..Default::default() };
+    let wide = index.search(&all).unwrap();
+    assert!(wide.hits.len() > 40_000, "{}", wide.hits.len());
+    let narrow = index.search(&SearchRequest { position_ranges: Some(vec![(1000, 1999)]), ..all.clone() }).unwrap();
+    assert_eq!(narrow.hits.len(), 800);
+    let by_line: std::collections::HashMap<u64, f32> =
+        wide.hits.iter().zip(wide.scores().unwrap()).map(|(h, &s)| (h.line_id, s)).collect();
+    for (h, s) in narrow.hits.iter().zip(narrow.scores().unwrap()) {
+        assert_eq!(by_line[&h.line_id], *s, "line {}", h.line_id);
+    }
+}

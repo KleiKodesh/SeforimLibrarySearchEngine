@@ -3075,11 +3075,21 @@ impl LineIndex {
             let all_keys: Vec<(u32, DocId)> = keys.iter().chain(&cross_keys).copied().collect();
             // a cross-line hit (a pair of lines) is scored on its first line; the
             // keys must be asked in ascending order, then go back to hit order
+            // (the in-line hits alone come ascending already: no sort)
+            let ascending = all_keys.windows(2).all(|w| w[0] < w[1]);
             let mut by_key: Vec<usize> = (0..all_keys.len()).collect();
-            by_key.sort_unstable_by_key(|&i| all_keys[i]);
-            let sorted: Vec<(u32, DocId)> = by_key.iter().map(|&i| all_keys[i]).collect();
+            if !ascending {
+                by_key.sort_unstable_by_key(|&i| all_keys[i]);
+            }
+            let sorted_keys;
+            let sorted: &[(u32, DocId)] = if ascending {
+                &all_keys
+            } else {
+                sorted_keys = by_key.iter().map(|&i| all_keys[i]).collect::<Vec<_>>();
+                &sorted_keys
+            };
             let t_bm25 = std::time::Instant::now();
-            let got = order::bm25_scores(&searcher, self.fields.text, terms, &sorted, cancel.as_ref())?;
+            let got = order::bm25_scores(&searcher, self.fields.text, terms, sorted, cancel.as_ref())?;
             if timing {
                 eprintln!(
                     "  [timing] bm25 scores of {} hits: {:.1} ms",

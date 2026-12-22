@@ -1710,34 +1710,52 @@ pub(crate) fn bm25_scores(
             Ok((t.as_slice(), bm25))
         })
         .collect::<Result<_>>()?;
-    let mut out = vec![0.0; keys.len()];
     if slots.is_empty() {
-        return Ok(out);
+        return Ok(vec![0.0; keys.len()]);
     }
-    let mut i = 0;
-    while i < keys.len() {
-        let ord = keys[i].0;
-        let end = i + keys[i..].iter().take_while(|k| k.0 == ord).count();
-        CancelToken::check(cancel)?;
-        let segment = searcher.segment_reader(ord);
-        let inverted = segment.inverted_index(field)?;
-        let fieldnorms = segment.get_fieldnorms_reader(field)?;
-        let mut parts: Vec<(Option<TermUnion>, &Bm25Weight)> = Vec::with_capacity(slots.len());
-        for (names, bm25) in &slots {
-            parts.push((open_union(&inverted, field, names, IndexRecordOption::WithFreqs)?, bm25));
-        }
-        for (k, &(_, doc)) in keys[i..end].iter().enumerate() {
-            let mut sum: Score = 0.0;
-            for (union, bm25) in parts.iter_mut() {
-                if let Some(u) = union {
-                    if holds(u, doc) {
-                        sum += bm25.score(fieldnorms.fieldnorm_id(doc), u.term_freq().max(1));
+    // the scores of a run of ascending keys (each range its own unions)
+    let range = |keys: &[(u32, DocId)]| -> Result<Vec<Score>> {
+        let mut out = vec![0.0; keys.len()];
+        let mut i = 0;
+        while i < keys.len() {
+            let ord = keys[i].0;
+            let end = i + keys[i..].iter().take_while(|k| k.0 == ord).count();
+            CancelToken::check(cancel)?;
+            let segment = searcher.segment_reader(ord);
+            let inverted = segment.inverted_index(field)?;
+            let fieldnorms = segment.get_fieldnorms_reader(field)?;
+            let mut parts: Vec<(Option<TermUnion>, &Bm25Weight)> = Vec::with_capacity(slots.len());
+            for (names, bm25) in &slots {
+                parts.push((open_union(&inverted, field, names, IndexRecordOption::WithFreqs)?, bm25));
+            }
+            for (k, &(_, doc)) in keys[i..end].iter().enumerate() {
+                let mut sum: Score = 0.0;
+                for (union, bm25) in parts.iter_mut() {
+                    if let Some(u) = union {
+                        if holds(u, doc) {
+                            sum += bm25.score(fieldnorms.fieldnorm_id(doc), u.term_freq().max(1));
+                        }
                     }
                 }
+                out[i + k] = sum;
             }
-            out[i + k] = sum;
+            i = end;
         }
-        i = end;
+        Ok(out)
+    };
+    // Many keys: contiguous ranges across the search pool (a doc's score
+    // depends on that doc alone), joined in key order.
+    let pool = crate::search::searcher::pool::search_pool();
+    let threads = pool.current_num_threads();
+    if keys.len() < PARALLEL_SCORE_MIN || threads < 2 {
+        return range(keys);
+    }
+    use rayon::prelude::*;
+    let size = keys.len().div_ceil(threads * 2);
+    let parts: Vec<Result<Vec<Score>>> = pool.install(|| keys.par_chunks(size).map(range).collect());
+    let mut out = Vec::with_capacity(keys.len());
+    for part in parts {
+        out.extend(part?);
     }
     Ok(out)
 }

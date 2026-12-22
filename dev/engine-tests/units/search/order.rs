@@ -427,15 +427,74 @@ fn tightest_span_takes_distinct_positions() {
     assert_eq!(score(&at(&[(A, &[0, 20]), (B, &[21]), (C, &[3, 19])], 23), &[A, B, C]), Some(3.0 + 1.0 / 3.0));
 }
 
+/// The any-order span bonus on random lines equals a brute-force tightest
+/// span (one distinct position per word, every choice tried), for distinct
+/// words (each word its own positions) and a repeated word alike.
+#[test]
+fn tightest_span_matches_brute_force() {
+    fn brute(slots: &[Vec<u32>], at: usize, used: &mut Vec<u32>) -> Option<u32> {
+        if at == slots.len() {
+            return Some(used.iter().max().unwrap() - used.iter().min().unwrap());
+        }
+        let mut best: Option<u32> = None;
+        for &p in &slots[at] {
+            if used.contains(&p) {
+                continue;
+            }
+            used.push(p);
+            if let Some(s) = brute(slots, at + 1, used) {
+                best = Some(best.map_or(s, |b| b.min(s)));
+            }
+            used.pop();
+        }
+        best
+    }
+    let mut seed = 11u64;
+    let mut next = move |n: u64| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) % n
+    };
+    let vocab = [A, B, C, X];
+    let mut lines = Vec::new();
+    for _ in 0..200 {
+        let len = 3 + next(14);
+        let words: Vec<&str> = (0..len).map(|_| vocab[next(4) as usize]).collect();
+        lines.push(words);
+    }
+    let texts: Vec<(u64, String)> = lines.iter().map(|w| (1, w.join(" "))).collect();
+    let refs: Vec<(u64, &str)> = texts.iter().map(|(b, t)| (*b, t.as_str())).collect();
+    let (_d, index) = build(IndexOptions { positions: true, keep_marks: false }, &refs);
+    for groups in [vec![A, B], vec![A, B, C], vec![A, A, B], vec![A, B, A, C]] {
+        let mut req = relevance(groups.iter().map(|w| word(w)).collect());
+        req.proximity = Some(ProximitySpec::AnyOrder { distance: 40 });
+        let r = index.search(&req).unwrap();
+        let scores = r.scores().unwrap();
+        let mut checked = 0;
+        for (hit, score) in r.hits.iter().zip(scores) {
+            let words = &lines[(hit.line_id - 100) as usize];
+            let slots: Vec<Vec<u32>> = groups
+                .iter()
+                .map(|g| (0..words.len() as u32).filter(|&p| words[p as usize] == *g).collect())
+                .collect();
+            let span = brute(&slots, 0, &mut Vec::new()).expect("a hit has a window");
+            let want = groups.len() as Score + 1.0 / (1.0 + span as Score);
+            assert!((score - want).abs() < 1e-6, "{groups:?} {words:?}: {score} vs {want}");
+            checked += 1;
+        }
+        assert!(checked > 20, "{groups:?}: {checked}");
+    }
+}
+
 /// A streamed relevance or generation order search (positions index, the
 /// first places sorted at once, the rest when read; many hits scored in
-/// parallel ranges) returns the same hits in the same order, with the same
+/// parallel ranges, over 32K hits: the keys and first places on the search
+/// pool) returns the same hits in the same order, with the same
 /// scores, as the collected search's full sort.
 #[test]
 fn streamed_orders_equal_the_full_sort() {
     let typed = "\u{05DE}\u{05E6}\u{05D5}\u{05EA}";
     let male = "\u{05DE}\u{05E6}\u{05D5}\u{05D5}\u{05EA}";
-    let texts: Vec<(u64, String)> = (0..40_000u64)
+    let texts: Vec<(u64, String)> = (0..70_000u64)
         .map(|i| {
             let w = if i % 3 == 0 { male } else { typed };
             let text = match i % 5 {
@@ -460,7 +519,7 @@ fn streamed_orders_equal_the_full_sort() {
         let full = index.search(&request).unwrap();
         let mut streamed = index.search_streaming(&request, None).unwrap();
         streamed.pull(usize::MAX, None).unwrap();
-        assert!(full.hits.len() > 2_000, "{}", full.hits.len());
+        assert!(full.hits.len() > 33_000, "{}", full.hits.len());
         assert_eq!(ids(&streamed), ids(&full), "{:?}", request.order);
         assert_eq!(streamed.scores(), full.scores(), "{:?}", request.order);
     }

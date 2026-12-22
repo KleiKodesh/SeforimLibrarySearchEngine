@@ -195,22 +195,32 @@ fn float_key(f: Score) -> u32 {
 /// [`sort_by_score`]'s order as keys, one per hit (aligned with `hits`):
 /// in-line before cross-line, higher tier, base book, higher rest, then
 /// catalog position.
-pub(crate) fn rank_keys<T>(
+pub(crate) fn rank_keys<T: Sync>(
     hits: &[T],
-    hit: impl Fn(&T) -> &PlacedHit,
+    hit: impl Fn(&T) -> &PlacedHit + Sync,
     scores: &[RankScore],
     base_books: &[u64],
 ) -> Vec<OrderKey> {
     let base: std::collections::HashSet<u64> = base_books.iter().copied().collect();
-    hits.iter()
-        .zip(scores)
-        .map(|(h, s)| {
-            let h = hit(h);
-            let not_base = !base.contains(&h.book_id);
-            let hi = (u64::from(s.cross_line) << 63) | (u64::from(!float_key(s.tier)) << 31) | (u64::from(not_base) << 30);
-            (hi, u64::from(!float_key(s.rest)), h.position)
-        })
-        .collect()
+    let key = |h: &T, s: &RankScore| {
+        let h = hit(h);
+        let not_base = !base.contains(&h.book_id);
+        let hi = (u64::from(s.cross_line) << 63) | (u64::from(!float_key(s.tier)) << 31) | (u64::from(not_base) << 30);
+        (hi, u64::from(!float_key(s.rest)), h.position)
+    };
+    if parallel_order(hits.len()) {
+        use rayon::prelude::*;
+        crate::search::searcher::pool::search_pool()
+            .install(|| hits.par_iter().zip(scores).with_min_len(4096).map(|(h, s)| key(h, s)).collect())
+    } else {
+        hits.iter().zip(scores).map(|(h, s)| key(h, s)).collect()
+    }
+}
+
+/// Whether an order over `n` hits builds its keys and first places on the
+/// search pool (below this one thread is faster).
+fn parallel_order(n: usize) -> bool {
+    n >= PARALLEL_SCORE_MIN && crate::search::searcher::pool::search_pool().current_num_threads() > 1
 }
 
 /// [`sort_hits`]'s generation order as keys, one per hit (aligned with
@@ -240,39 +250,78 @@ pub(crate) fn generation_keys<T>(hits: &[T], hit: impl Fn(&T) -> &PlacedHit, gen
 /// of those few), the rest the first time a reader goes past them. The first
 /// page of a relevance or generation order search so waits for no full sort.
 pub(crate) struct LazyOrder {
+    /// The first places, sorted; every place once `whole`.
     perm: Vec<u32>,
     keys: Vec<OrderKey>,
-    sorted: usize,
+    whole: bool,
 }
 
 impl LazyOrder {
-    /// `keys` aligned with the hits; the first `first` places sorted.
+    /// `keys` aligned with the hits (each key unique: they end with the
+    /// hit's position); the first `first` places sorted. Many hits: each
+    /// range of the search pool keeps its own `first` best, then the best of
+    /// those.
     pub(crate) fn new(keys: Vec<OrderKey>, first: usize) -> LazyOrder {
+        let n = keys.len();
+        let first = first.min(n);
+        if first == 0 || first == n {
+            let mut order = LazyOrder { perm: Vec::new(), keys, whole: false };
+            order.sort_whole();
+            return order;
+        }
+        let best = |range: std::ops::Range<usize>| -> Vec<u32> {
+            let mut part: Vec<u32> = (range.start as u32..range.end as u32).collect();
+            if part.len() > first {
+                part.select_nth_unstable_by_key(first - 1, |&i| keys[i as usize]);
+                part.truncate(first);
+            }
+            part
+        };
+        let mut perm = if parallel_order(n) {
+            use rayon::prelude::*;
+            let pool = crate::search::searcher::pool::search_pool();
+            let step = n.div_ceil(pool.current_num_threads() * 2).max(first);
+            let ranges: Vec<std::ops::Range<usize>> = (0..n).step_by(step).map(|lo| lo..(lo + step).min(n)).collect();
+            let parts: Vec<Vec<u32>> = pool.install(|| ranges.into_par_iter().map(best).collect());
+            let mut all: Vec<u32> = parts.concat();
+            if all.len() > first {
+                all.select_nth_unstable_by_key(first - 1, |&i| keys[i as usize]);
+                all.truncate(first);
+            }
+            all
+        } else {
+            best(0..n)
+        };
+        perm.sort_unstable_by_key(|&i| keys[i as usize]);
+        LazyOrder { perm, keys, whole: false }
+    }
+
+    /// Every place in order (the first places come out the same: the keys
+    /// are unique).
+    fn sort_whole(&mut self) {
+        let keys = &self.keys;
         let mut perm: Vec<u32> = (0..keys.len() as u32).collect();
-        let first = first.min(perm.len());
-        if first < perm.len() && first > 0 {
-            perm.select_nth_unstable_by_key(first - 1, |&i| keys[i as usize]);
-            perm[..first].sort_unstable_by_key(|&i| keys[i as usize]);
+        if parallel_order(perm.len()) {
+            use rayon::prelude::*;
+            crate::search::searcher::pool::search_pool().install(|| perm.par_sort_unstable_by_key(|&i| keys[i as usize]));
         } else {
             perm.sort_unstable_by_key(|&i| keys[i as usize]);
         }
-        let sorted = if first == 0 { perm.len() } else { first };
-        LazyOrder { perm, keys, sorted }
+        self.perm = perm;
+        self.whole = true;
     }
 
-    /// The hit indexes of places `from..to`, sorting the rest first when
-    /// `to` reaches past the sorted part.
+    /// The hit indexes of places `from..to`, sorting every place first when
+    /// `to` reaches past the first places.
     pub(crate) fn places(&mut self, from: usize, to: usize) -> &[u32] {
-        if to > self.sorted {
-            let keys = &self.keys;
-            self.perm[self.sorted..].sort_unstable_by_key(|&i| keys[i as usize]);
-            self.sorted = self.perm.len();
+        if to > self.perm.len() && !self.whole {
+            self.sort_whole();
         }
         &self.perm[from..to]
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.perm.len()
+        self.keys.len()
     }
 }
 
@@ -738,6 +787,9 @@ impl Part {
 /// position (each slot's positions sorted). None when the slots cannot all
 /// take distinct positions.
 fn tightest_span(slots: &[Vec<u32>]) -> Option<u32> {
+    if let Some(span) = tightest_span_disjoint(slots) {
+        return span;
+    }
     let k = slots.len();
     // distinct positions in order, with the slots each can fill
     let mut entries: Vec<(u32, usize)> = Vec::new();
@@ -802,6 +854,54 @@ fn tightest_span(slots: &[Vec<u32>]) -> Option<u32> {
         best = Some(best.map_or(span, |b| b.min(span)));
     }
     best
+}
+
+/// [`tightest_span`] when no position is in two slots (the usual case: each
+/// slot its own word), with no allocation: then any window holding a
+/// position of every slot gives each slot its own position, and the
+/// tightest one is the smallest range over one position per slot (a pointer
+/// per slot, the lowest one moved on). None (outer): slots share a position,
+/// or more slots than this path keeps pointers for; the matching decides.
+fn tightest_span_disjoint(slots: &[Vec<u32>]) -> Option<Option<u32>> {
+    const MAX_SLOTS: usize = 16;
+    let k = slots.len();
+    if k > MAX_SLOTS {
+        return None;
+    }
+    if k == 0 || slots.iter().any(|s| s.is_empty()) {
+        return Some(None);
+    }
+    for i in 0..k {
+        for j in i + 1..k {
+            let (a, b) = (&slots[i], &slots[j]);
+            let (mut x, mut y) = (0, 0);
+            while x < a.len() && y < b.len() {
+                match a[x].cmp(&b[y]) {
+                    std::cmp::Ordering::Less => x += 1,
+                    std::cmp::Ordering::Greater => y += 1,
+                    std::cmp::Ordering::Equal => return None,
+                }
+            }
+        }
+    }
+    let mut at = [0usize; MAX_SLOTS];
+    let mut best = u32::MAX;
+    loop {
+        let (mut low, mut low_slot, mut high) = (u32::MAX, 0, 0);
+        for (s, ps) in slots.iter().enumerate() {
+            let p = ps[at[s]];
+            if p < low {
+                low = p;
+                low_slot = s;
+            }
+            high = high.max(p);
+        }
+        best = best.min(high - low);
+        at[low_slot] += 1;
+        if at[low_slot] == slots[low_slot].len() {
+            return Some(Some(best));
+        }
+    }
 }
 
 /// One hit's relevance score in its two parts (see [`sort_by_score`]).

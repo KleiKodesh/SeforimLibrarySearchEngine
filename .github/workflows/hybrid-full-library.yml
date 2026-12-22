@@ -42,8 +42,9 @@ jobs:
       - name: download seforim.db
         if: steps.cache.outputs.cache-hit != 'true'
         shell: bash
+        env: { DB_TAG: "${{ inputs.db_tag }}" }
         run: |
-          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > dev/full-library-runs/full-library.local.env
+          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "$DB_TAG" > dev/full-library-runs/full-library.local.env
           dev/full-library-runs/run-all.sh --steps db
           rm -f /c/bench/data/seforim.db
 
@@ -66,26 +67,34 @@ jobs:
           dev/full-library-runs/run-all.sh --steps detect,db,build-tools,build-indexes
       - name: lineIndex check, hits checked, first page
         shell: bash
+        env: { PAGE: "${{ inputs.page }}" }
         run: |
           python -I -X utf8 dev/full-library-runs/hybrid_full_library.py --lib "$PWD/target/release/seforim_search_native.dll" \
             --index C:/bench/indexes/ours-marks \
             --db "$(python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --find-only | tail -n1)" \
-            --page "${{ inputs.page }}"
+            --page "$PAGE"
       - name: with Otzaria's vector set and query model
         shell: bash
-        env: { GH_TOKEN: "${{ github.token }}" }
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          DB_TAG: "${{ inputs.db_tag }}"
+          PAGE: "${{ inputs.page }}"
+          OTZARIA_REV: "${{ inputs.otzaria_rev }}"
         run: |
           # ONNX Runtime's DLL from its PyPI wheel (any Python version's wheel holds the same DLL)
           python -m pip download --quiet onnxruntime --only-binary=:all: --python-version 3.12 --platform win_amd64 --no-deps -d "$RUNNER_TEMP/ort"
           python -c "import zipfile, glob, sys; zipfile.ZipFile(glob.glob(sys.argv[1] + '/onnxruntime-*.whl')[0]).extractall(sys.argv[1] + '/x')" "$RUNNER_TEMP/ort"
           ort="$(ls "$RUNNER_TEMP"/ort/x/onnxruntime/capi/onnxruntime.dll)"
-          tag="${{ inputs.db_tag }}"; version="${tag%%-*}"; version="${version#v}"
-          # The release list through the runner's token (the anonymous API limit is shared by runners)
-          gh api "repos/Otzaria/SeforimLibrary/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          tag="$DB_TAG"; version="${tag%%-*}"; version="${version#v}"
+          # The whole release list (newest first) through the runner's token (the anonymous API limit
+          # is shared by runners), as one JSON array
+          gh api --paginate --slurp "repos/Otzaria/SeforimLibrary/releases?per_page=100" > "$RUNNER_TEMP/pages.json"
+          python -I -c "import json, sys; json.dump([r for p in json.load(open(sys.argv[1])) for r in p], open(sys.argv[2], 'w'))" \
+            "$RUNNER_TEMP/pages.json" "$RUNNER_TEMP/releases.json"
           python -I -X utf8 dev/full-library-runs/hybrid_full_library.py --lib "$PWD/target/release/seforim_search_native.dll" \
             --index C:/bench/indexes/ours-marks \
             --db "$(python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --find-only | tail -n1)" \
-            --page "${{ inputs.page }}" --vectors "$RUNNER_TEMP/semantic-vectors" --library-version "$version" \
+            --page "$PAGE" --vectors "$RUNNER_TEMP/semantic-vectors" --library-version "$version" \
             --library-tag "$tag" --cached-releases "$RUNNER_TEMP/releases.json" \
-            --catalog-url "https://raw.githubusercontent.com/Otzaria/otzaria/${{ inputs.otzaria_rev }}/assets/semantic/catalog.json" \
+            --catalog-url "https://raw.githubusercontent.com/Otzaria/otzaria/$OTZARIA_REV/assets/semantic/catalog.json" \
             --onnx-runtime "$ort"

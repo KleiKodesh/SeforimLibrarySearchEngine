@@ -185,10 +185,13 @@ namespace KitveiHakodesh.Search
             using var registration = ct.CanBeCanceled
                 ? ct.Register(s => NativeMethods.se_cancel_token_cancel(((CancelTokenHandle)s!).DangerousGetHandle()), token)
                 : default;
-            IntPtr raw;
-            fixed (byte* p = wire)
-                raw = NativeMethods.se_hybrid_search(_handle, vectors?.Handle ?? IntPtr.Zero, p, (UIntPtr)wire.Length, token);
-            GC.KeepAlive(vectors);
+            IntPtr Call(IntPtr engine)
+            {
+                fixed (byte* p = wire)
+                    return NativeMethods.se_hybrid_search(_handle, engine, p, (UIntPtr)wire.Length, token);
+            }
+            // the engine is held for the call: a Dispose elsewhere frees it only after
+            IntPtr raw = vectors == null ? Call(IntPtr.Zero) : vectors.Use(Call);
             if (raw == IntPtr.Zero) throw Interop.Fail(Interop.LastError());
             return new HybridSearchResult(Sss.Map(Wire.Take(raw, exactIntegers: true)));
         }
@@ -198,9 +201,9 @@ namespace KitveiHakodesh.Search
     /// continue the lines shown (no line repeats or is skipped although a wider window fuses into another
     /// order; under grouping no line shows twice, as a hit or inside a group), and a page already held costs
     /// nothing. A page past what it holds fuses a wider window (at least double, up to 10,000 lines). Use one
-    /// per result list; one thread at a time; <see cref="Dispose"/> when done. A page asked after the index
-    /// or the vector set changed (a reload, an update, another vector generation) fails with a stale-session
-    /// error: start a new session.</summary>
+    /// per result list; one thread at a time; <see cref="Dispose"/> when done. A page served from the lines
+    /// held always comes; one that needs a wider window after the index or the vector set changed (a reload,
+    /// an update, another vector generation) fails with a stale-session error: start a new session.</summary>
     public sealed unsafe class HybridSession : IDisposable
     {
         private readonly HybridSessionHandle _h;
@@ -230,9 +233,9 @@ namespace KitveiHakodesh.Search
             using var registration = ct.CanBeCanceled
                 ? ct.Register(s => NativeMethods.se_cancel_token_cancel(((CancelTokenHandle)s!).DangerousGetHandle()), token)
                 : default;
-            IntPtr raw = NativeMethods.se_hybrid_session_page(index.Handle, vectors?.Handle ?? IntPtr.Zero, _h,
-                (UIntPtr)offset, (UIntPtr)k, token);
-            GC.KeepAlive(vectors);
+            IntPtr Call(IntPtr engine) =>
+                NativeMethods.se_hybrid_session_page(index.Handle, engine, _h, (UIntPtr)offset, (UIntPtr)k, token);
+            IntPtr raw = vectors == null ? Call(IntPtr.Zero) : vectors.Use(Call);
             if (raw == IntPtr.Zero) throw Interop.Fail(Interop.LastError());
             return new HybridSearchResult(Sss.Map(Wire.Take(raw, exactIntegers: true)));
         }

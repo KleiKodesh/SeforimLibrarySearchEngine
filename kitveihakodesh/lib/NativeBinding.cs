@@ -16,7 +16,7 @@ namespace KitveiHakodesh.Search
     public static class NativeAbi
     {
         /// <summary>The C ABI version this package was built for.</summary>
-        public const int Expected = 75;
+        public const int Expected = 76;
 
         private static readonly object Gate = new object();
         private static volatile bool _checked;
@@ -603,6 +603,15 @@ namespace KitveiHakodesh.Search.Native
         protected override bool ReleaseHandle() { NativeMethods.se_cancel_token_free(handle); return true; }
     }
 
+    /// <summary>Owns an opened semantic engine (se_sss_open); closed exactly once, never while a call
+    /// holds it (SemanticEngine.Use).</summary>
+    internal sealed class SssEngineHandle : SafeHandle
+    {
+        public SssEngineHandle() : base(IntPtr.Zero, true) { }
+        public override bool IsInvalid => handle == IntPtr.Zero;
+        protected override bool ReleaseHandle() { KitveiHakodesh.Search.Semantic.SssNative.se_sss_close(handle); return true; }
+    }
+
     /// <summary>Owns a combined search paging session (se_hybrid_session_new); freed exactly once,
     /// never while a call holds it.</summary>
     internal sealed class HybridSessionHandle : SafeHandle
@@ -750,7 +759,7 @@ namespace KitveiHakodesh.Search.Semantic
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_cancel_new();
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void se_sss_cancel(IntPtr cancel);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void se_sss_cancel_free(IntPtr cancel);
-        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_open(byte* request, UIntPtr len);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern SssEngineHandle se_sss_open(byte* request, UIntPtr len);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void se_sss_close(IntPtr engine);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_vectors_info(byte* dir, UIntPtr len);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_coverage(byte* dir, UIntPtr len, IntPtr cancel);

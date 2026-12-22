@@ -255,15 +255,24 @@ namespace SeforimSearch.Demo
                     var again = session.Page(index, 0, 7, engine);
                     ok(again.Hits.Count == 7 && again.Hits[0].LineIndex == first.Hits[0].LineIndex, "hybrid session: votes keep the shown lines");
                     ok(!again.Truncated, "hybrid session: a short list is not cut");
+                }
+                using (var session = new KitveiHakodesh.Search.HybridSession(Request()))
+                {
+                    var held = session.Page(index, 0, 7, engine);
                     using (var writer = index.OpenWriter())
                     {
                         writer.Add(new KitveiHakodesh.Search.LineDocument { LineId = 999, Position = 999, BookId = 2, Text = query });
                         writer.Commit();
                     }
                     index.Reload();
-                    try { session.Page(index, 0, 7, engine); ok(false, "hybrid session: stale after the index changed (no error)"); }
-                    catch (Exception e) when (e.Message.Contains("stale session")) { ok(true, "hybrid session: stale after the index changed -> " + e.Message); }
+                    ok(session.Page(index, 0, 7, engine).Hits.Count == held.Hits.Count, "hybrid session: a held page after the index changed");
+                    try { session.Page(index, 150, 7, engine); ok(false, "hybrid session: stale after the index changed (no error)"); }
+                    catch (Exception e) when (e.Message.Contains("stale session")) { ok(true, "hybrid session: a wider window after the index changed -> " + e.Message); }
                 }
+                var closed = SemanticEngine.Open(vectors);
+                closed.Dispose();
+                try { index.HybridSearch(Request(), closed); ok(false, "hybrid: a closed engine (no error)"); }
+                catch (ObjectDisposedException) { ok(true, "hybrid: a closed engine -> ObjectDisposedException"); }
                 var bad = Request(); bad.LineIndexColumn = "nope";
                 try { index.HybridSearch(bad, engine); ok(false, "hybrid: unknown column (no error)"); }
                 catch (KitveiHakodesh.Search.SeforimEngineException e) { ok(e.Message.Contains("nope"), "hybrid: unknown column -> " + e.Message); }

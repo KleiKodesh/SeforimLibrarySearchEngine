@@ -544,24 +544,27 @@ fn session_pages_with_grouping_show_each_line_once() {
     assert_eq!(seen.len(), 300, "every line once");
 }
 
-/// A session notices that its index changed.
+/// A session notices that its index changed when it needs a wider window; the pages it holds
+/// are still served (an attached index's commit does not break them).
 #[test]
 fn a_session_fails_once_its_index_changed() {
     let dir = tempfile::tempdir().unwrap();
-    let index = library(dir.path());
+    let lines: Vec<(u64, u64, String)> =
+        (0..300u64).map(|i| (1000 + i, 2 << 32 | i, format!("שמע {i}"))).collect();
+    let index = plain_lines(dir.path(), &lines);
     let mut session = seforim_engine::HybridSession::new(positions_request());
-    index.hybrid_page(&mut session, 0, 1, None, None).unwrap();
+    let first = index.hybrid_page(&mut session, 0, 10, None, None).unwrap();
     let mut w = index.writer(50_000_000, 1).unwrap();
-    w.delete(104);
+    w.delete(1299);
     w.commit(None).unwrap();
     drop(w);
     index.reload().unwrap();
-    let e = index.hybrid_page(&mut session, 1, 1, None, None).unwrap_err();
+    let again = index.hybrid_page(&mut session, 0, 10, None, None).unwrap();
+    assert_eq!(again.hits, first.hits, "a page held is served");
+    let e = index.hybrid_page(&mut session, 150, 10, None, None).unwrap_err();
     assert!(e.to_string().contains("stale session"), "{e}");
 }
 
-/// Lines out of the semantic key (a footnote's virtual book) are left out before the pool is
-/// cut: a pool of one still takes the best line it can name.
 #[test]
 fn the_pool_is_cut_after_lines_out_of_the_key_are_left_out() {
     let dir = tempfile::tempdir().unwrap();
@@ -588,4 +591,19 @@ fn the_pool_is_cut_after_lines_out_of_the_key_are_left_out() {
     let result = index.hybrid_search(&r, None, None).unwrap();
     assert_eq!(result.fulltext_candidates, 1);
     assert_eq!(result.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), [Some(1)]);
+}
+
+/// A session pages up to the cap like a single search: the page ending at 10,000 lines says
+/// nothing follows, and an offset past the cap is refused.
+#[test]
+fn a_session_stops_at_the_cap() {
+    let dir = tempfile::tempdir().unwrap();
+    let lines: Vec<(u64, u64, String)> =
+        (0..10_050u64).map(|i| (1 + i, 2 << 32 | i, format!("שמע {i}"))).collect();
+    let index = plain_lines(dir.path(), &lines);
+    let mut session = seforim_engine::HybridSession::new(positions_request());
+    let last = index.hybrid_page(&mut session, 9_990, 20, None, None).unwrap();
+    assert_eq!(last.hits.len(), 10);
+    assert!(!last.has_more && last.truncated);
+    assert!(index.hybrid_page(&mut session, 10_001, 10, None, None).is_err());
 }

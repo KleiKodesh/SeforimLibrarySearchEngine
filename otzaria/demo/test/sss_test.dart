@@ -200,16 +200,23 @@ void main() {
         expect((first.hits[0].bookId, first.hits[0].lineIndex), (2, 0));
         session.setVotes([HybridVote(where[(3, 150)]!, relevant: true)]);
         expect(session.page(index, 0, 7, vectors: engine).hits[0].lineIndex, first.hits[0].lineIndex);
-        // The index changed: the session's lines may be gone, so its next page fails.
+      } finally {
+        session.close();
+      }
+      final fresh = HybridSession(request());
+      try {
+        final held = fresh.page(index, 0, 7, vectors: engine);
+        // The index changed: a held page is still served; a wider window fails.
         final w2 = index.openWriter(heapBytes: 30000000, threads: 1);
         w2.add(LineDocument(lineId: 999, position: 999, bookId: 2, text: query));
         w2.commit();
         w2.close();
         index.reload();
-        expect(() => session.page(index, 0, 7, vectors: engine),
+        expect(fresh.page(index, 0, 7, vectors: engine).hits.length, held.hits.length);
+        expect(() => fresh.page(index, 150, 7, vectors: engine),
             throwsA(isA<SeforimEngineException>().having((e) => e.toString(), 'message', contains('stale session'))));
       } finally {
-        session.close();
+        fresh.close();
       }
 
       final cancel = SearchCancelToken()..cancel();

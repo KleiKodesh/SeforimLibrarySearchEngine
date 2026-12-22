@@ -215,10 +215,34 @@ impl LineFilter {
     }
 }
 
+/// The full-text side's lines handed to fusion, by `(book, line)`: the line id and its score.
+type LexicalLines = HashMap<(u64, u64), (u64, f32)>;
+
+/// `hit`'s group led by `lead` (one of its grouped lines) with `rest` grouped under it: the
+/// line's own line id, full-text score and source (the full-text side's when it found the line,
+/// else the semantic side's group). The group's fused score, its rank, is kept; the semantic
+/// score and window, which are the old lead's, are not.
+fn led_by(hit: &HybridHit, lead: seforim_semantic::GroupedLine, rest: Vec<seforim_semantic::GroupedLine>, lexical: &LexicalLines) -> HybridHit {
+    let found = lexical.get(&(lead.book_id, lead.line_index)).copied();
+    HybridHit {
+        book_id: lead.book_id,
+        line_index: lead.line_index,
+        line_id: found.map(|(id, _)| id),
+        source: if found.is_some() { HitSource::Lexical } else { HitSource::Semantic },
+        score: hit.score,
+        lexical_score: found.map(|(_, score)| score),
+        semantic_score: None,
+        window: None,
+        merged_count: rest.len() as u32 + 1,
+        merged: rest,
+    }
+}
+
 /// One fused window: its lines in order (filtered), and the coordinator's state.
 struct Window {
     hits: Vec<HybridHit>,
-    /// Lines (groups under grouping) the coordinator fused, before the window was cut.
+    /// Lines (groups under grouping) the coordinator fused, before the window was cut (and
+    /// before any filter).
     fused: usize,
     /// The window asked for.
     asked: usize,
@@ -227,8 +251,8 @@ struct Window {
     more: bool,
     /// The full-text side's candidates were cut to the pool (any pool).
     pool_cut: bool,
-    /// The full-text side's line ids, by `(book, line)`, for the lines it found.
-    line_ids: HashMap<(u64, u64), u64>,
+    /// The full-text side's lines.
+    lexical: LexicalLines,
     meta: HybridSearchResult,
 }
 
@@ -238,10 +262,25 @@ impl Window {
         self.fused > self.asked || self.more
     }
 
+    /// No wider window can add a line: the window is the cap, or it held the whole list.
+    fn complete(&self) -> bool {
+        self.asked >= seforim_semantic::MAX_K || !self.longer()
+    }
+
     /// The window is the cap and lines were left out of it.
     fn truncated(&self) -> bool {
         self.asked >= seforim_semantic::MAX_K && (self.longer() || self.pool_cut)
     }
+}
+
+fn check_offset(offset: usize) -> Result<()> {
+    if offset > seforim_semantic::MAX_K {
+        return Err(Error::Unsupported(format!(
+            "hybrid search: offset must be at most {}",
+            seforim_semantic::MAX_K
+        )));
+    }
+    Ok(())
 }
 
 impl LineIndex {
@@ -259,38 +298,27 @@ impl LineIndex {
         let started = std::time::Instant::now();
         let (offset, k) = (request.semantic.offset, request.semantic.k);
         check_k(k)?;
-        if offset > seforim_semantic::MAX_K {
-            return Err(Error::Unsupported(format!(
-                "hybrid search: offset must be at most {}",
-                seforim_semantic::MAX_K
-            )));
-        }
+        check_offset(offset)?;
         let want = offset.saturating_add(k).min(seforim_semantic::MAX_K);
-        let filtered = request.order == HybridOrder::Books
-            || LineFilter::of(self.full_text_request(request)?.as_ref()).is_some();
-        let window = if filtered {
-            // The page is cut after ordering / filtering: fuse from the top, wider until full.
-            let mut w = want.max(1);
-            loop {
-                let win = self.fused_window(request, w, vectors, cancel.clone())?;
-                if win.hits.len() >= want || !win.longer() || w >= seforim_semantic::MAX_K {
-                    break win;
-                }
-                w = (w * 2).min(seforim_semantic::MAX_K);
+        // Filters and the books order cut the page after the fusion: fuse from the top, wider
+        // until the page is full or no wider window can add a line.
+        let mut w = want.max(1);
+        let window = loop {
+            let win = self.fused_window(request, w, vectors, cancel.clone())?;
+            if win.hits.len() >= want || win.complete() {
+                break win;
             }
-        } else {
-            self.fused_window(request, want.max(1), vectors, cancel.clone())?
+            w = (w * 2).min(seforim_semantic::MAX_K);
         };
         let list = window.hits.len();
-        let longer = window.longer();
+        let complete = window.complete();
         let truncated = window.truncated();
         let mut result = window.meta;
         result.hits = window.hits.into_iter().skip(offset).take(k).collect();
         let end = offset + result.hits.len();
-        let ordered = request.order == HybridOrder::Books;
-        // The list stops at the cap: past it nothing can be paged to.
         result.truncated = truncated;
-        result.has_more = end < seforim_semantic::MAX_K && (end < list || (!ordered && longer));
+        // The list stops at the cap: past it nothing can be paged to.
+        result.has_more = end < seforim_semantic::MAX_K && (end < list || !complete);
         result.latency_ms = started.elapsed().as_millis() as u64;
         Ok(result)
     }
@@ -334,6 +362,26 @@ impl LineIndex {
         if semantic.books.is_none() {
             semantic.books = full_text.as_ref().and_then(|r| r.books.clone());
         }
+        // The view the filters and line indexes are read in (the full-text side re-takes it if
+        // the index moved under its search).
+        let mut snapshot = self.set_snapshot();
+        // Position ranges: the semantic side scans only the books they cover (its lines are then
+        // filtered line by line).
+        if let Some(ranges) = full_text.as_ref().and_then(|r| r.position_ranges.as_ref()) {
+            let covered = self.books_in_ranges(ranges, &snapshot.searchers[0])?;
+            let books: Vec<u64> = match &semantic.books {
+                Some(b) => b.iter().copied().filter(|b| covered.contains(b)).collect(),
+                None => {
+                    let mut b: Vec<u64> = covered.into_iter().collect();
+                    b.sort_unstable();
+                    b
+                }
+            };
+            if books.is_empty() {
+                semantic.mode = HybridMode::Lexical;
+            }
+            semantic.books = Some(books);
+        }
         // The semantic set holds library lines: a search of the peers alone has none.
         if full_text.as_ref().is_some_and(|r| r.sources == crate::index::lines::Sources::Peers) {
             semantic.mode = HybridMode::Lexical;
@@ -348,20 +396,36 @@ impl LineIndex {
 
         // 1. The full-text side (unless the search is semantic only), run on this thread while
         //    the semantic side embeds and scans on another (`hybrid_search_with`).
-        // The full-text side's line ids by `(book, line)`, its total and how it was served.
-        type Side = (HashMap<(u64, u64), u64>, u64, SearchInfo);
+        // Its lines, its total and how it was served.
+        type Side = (LexicalLines, u64, SearchInfo);
         let mut side: Option<Side> = None;
         let mut lexical_cut = false;
         let mut pool_cut = false;
+        let snapshot_ref = &mut snapshot;
         let full_text_side = || -> Result<Vec<LexicalHit>> {
-            let (lexical, line_ids, total, info) = match full_text {
+            let (lexical, lines, total, info) = match full_text {
                 None => (Vec::new(), HashMap::new(), 0, SearchInfo::default()),
                 Some(_) if semantic.mode == HybridMode::Semantic => {
                     (Vec::new(), HashMap::new(), 0, SearchInfo::default())
                 }
                 Some(mut full_text) => {
                     full_text.with_scores = full_text.order != ResultsOrder::Relevance;
-                    let found = self.search_cancellable(&full_text, Some(cancel.clone()))?;
+                    // The search and the line indexes read one view: a reload landing in
+                    // between runs the search again (a few times at most).
+                    let mut tries = 0;
+                    let found = loop {
+                        let found = self.search_cancellable(&full_text, Some(cancel.clone()))?;
+                        if snapshot_ref.current(self) {
+                            break found;
+                        }
+                        tries += 1;
+                        if tries == 3 {
+                            return Err(Error::Unsupported(
+                                "hybrid search: the index kept changing during the search".into(),
+                            ));
+                        }
+                        *snapshot_ref = self.set_snapshot();
+                    };
                     let total = found.hits.len() as u64;
                     let scores = found.scores().ok_or_else(|| {
                         Error::Unsupported("hybrid search: the full-text search gave no scores".into())
@@ -384,14 +448,14 @@ impl LineIndex {
                     let line_index: Vec<Option<u64>> = match &columns.line_index {
                         Some(name) => column(self, name, &keys)?,
                         None => {
-                            let pairs: Vec<(u64, u64, u64)> = best
+                            let triples: Vec<(u64, u64, u64)> = best
                                 .iter()
                                 .map(|&i| {
                                     let h = found.hits[i];
                                     (h.line_id, h.book_id, h.position)
                                 })
                                 .collect();
-                            let starts = self.hit_book_starts(&pairs)?;
+                            let starts = self.hit_book_starts(&triples, snapshot_ref)?;
                             best.iter()
                                 .zip(starts)
                                 .map(|(&i, start)| start.and_then(|f| found.hits[i].position.checked_sub(f)))
@@ -402,14 +466,14 @@ impl LineIndex {
                     let line_hash = columns.line_hash.as_deref().map(|n| column(self, n, &keys)).transpose()?;
                     let text = columns.text.as_deref().map(|n| self.stored_text(n, &keys)).transpose()?;
                     let mut lexical = Vec::with_capacity(best.len());
-                    let mut line_ids = HashMap::with_capacity(best.len());
+                    let mut lines = HashMap::with_capacity(best.len());
                     for (j, &i) in best.iter().enumerate() {
                         let Some(line) = line_index[j] else { continue };
                         let hit = found.hits[i];
                         if line > u64::from(u32::MAX) {
                             continue;
                         }
-                        line_ids.insert((hit.book_id, line), hit.line_id);
+                        lines.insert((hit.book_id, line), (hit.line_id, scores[i]));
                         lexical.push(LexicalHit {
                             book_id: hit.book_id,
                             line_index: line,
@@ -420,10 +484,10 @@ impl LineIndex {
                             facets: Vec::new(),
                         });
                     }
-                    (lexical, line_ids, total, found.info())
+                    (lexical, lines, total, found.info())
                 }
             };
-            side = Some((line_ids, total, info));
+            side = Some((lines, total, info));
             Ok(lexical)
         };
 
@@ -453,14 +517,13 @@ impl LineIndex {
         };
         let result = result.map_err(semantic_error)?;
         CancelToken::check(Some(&cancel))?;
-        let (line_ids, fulltext_total, info) = side.unwrap_or_default();
-        let line_ids_out = line_ids.clone();
+        let (lexical, fulltext_total, info) = side.unwrap_or_default();
         let fused = result.group_count.unwrap_or(result.total) as usize;
         let mut hits: Vec<HybridHit> = result
             .hits
             .into_iter()
             .map(|h| HybridHit {
-                line_id: line_ids.get(&(h.book_id, h.line_index)).copied(),
+                line_id: lexical.get(&(h.book_id, h.line_index)).map(|&(id, _)| id),
                 book_id: h.book_id,
                 line_index: h.line_index,
                 source: h.source,
@@ -473,15 +536,40 @@ impl LineIndex {
             })
             .collect();
         if let Some(filter) = &filter {
-            // The full-text side applied its filters; the semantic side's own lines pass them here.
-            let books = hits.iter().filter(|h| h.line_id.is_none()).map(|h| h.book_id).collect();
-            let first = self.own_book_first_positions(&books)?;
-            hits.retain(|h| {
-                h.line_id.is_some()
-                    || first
-                        .get(&h.book_id)
-                        .is_some_and(|&f| filter.passes(f + h.line_index))
-            });
+            // The full-text side's lines passed its filters; every other line (a lead or a
+            // grouped line the semantic side found) passes them here. A lead that does not
+            // gives its place to its first grouped line that does.
+            let books = hits
+                .iter()
+                .flat_map(|h| {
+                    std::iter::once((h.book_id, h.line_index))
+                        .chain(h.merged.iter().map(|m| (m.book_id, m.line_index)))
+                })
+                .filter(|key| !lexical.contains_key(key))
+                .map(|(book, _)| book)
+                .collect();
+            let first = self.own_book_first_positions(&books, &snapshot.searchers[0])?;
+            let passes = |book: u64, line: u64| {
+                lexical.contains_key(&(book, line))
+                    || first.get(&book).is_some_and(|&f| filter.passes(f + line))
+            };
+            hits = hits
+                .into_iter()
+                .filter_map(|mut h| {
+                    let before = h.merged.len();
+                    h.merged.retain(|m| passes(m.book_id, m.line_index));
+                    h.merged_count -= (before - h.merged.len()) as u32;
+                    if passes(h.book_id, h.line_index) {
+                        return Some(h);
+                    }
+                    if h.merged.is_empty() {
+                        return None;
+                    }
+                    let mut rest = std::mem::take(&mut h.merged);
+                    let lead = rest.remove(0);
+                    Some(led_by(&h, lead, rest, &lexical))
+                })
+                .collect();
         }
         if ordered {
             let rank: HashMap<u64, usize> =
@@ -499,7 +587,7 @@ impl LineIndex {
             asked,
             more,
             pool_cut,
-            line_ids: line_ids_out,
+            lexical,
             meta: HybridSearchResult {
                 hits: Vec::new(),
                 total: result.total,
@@ -537,11 +625,13 @@ const SESSION_FIRST_WINDOW: usize = 100;
 /// fuses into another order. A page past what the session holds fuses a wider window (at
 /// least double, up to `seforim_semantic::MAX_K` = 10,000 lines): the lines held keep their
 /// places, the rest come in the new window's order without the lines held. Under grouping
-/// every line of a hit's group is held: a later hit leaves out the lines already held (its
-/// lead line held: the hit is left out), so a line never shows twice. New votes rank the lines
-/// not yet shown again. Holds no index or vector set: each page is given them; a page given an
-/// index or vector set that changed since the session started (a reload, an update, another
-/// generation) fails with a stale-session error: start a new session.
+/// every line of a hit's group is held: a later group leaves out the lines held; its new lines
+/// join the hit holding its lead when that hit is not shown yet, else come as a hit led by the
+/// first of them. New votes rank the lines not yet shown again. Holds no index or vector set:
+/// each page is given them. A page served from the lines held needs no search; one that needs a
+/// wider window after the index or the vector set changed since the session's first window (a
+/// reload, an update, another generation) fails with a stale-session error: start a new
+/// session.
 #[derive(Debug, Clone)]
 pub struct HybridSession {
     request: HybridSearchRequest,
@@ -556,7 +646,7 @@ pub struct HybridSession {
     exhausted: bool,
     /// The fused list was longer than the cap.
     truncated: bool,
-    /// The index and vector set the session's lines come from (set at the first page).
+    /// The index and vector set the session's lines come from (set at the first window).
     stamp: Option<(Vec<String>, u64)>,
     /// The last expansion's result, for its counts and state.
     last: Option<HybridSearchResult>,
@@ -591,9 +681,9 @@ impl HybridSession {
 
     /// Adds `hit` after the lines held, leaving out of it the lines already held. When its own
     /// line is held, its new group lines join the hit holding it if that hit is not shown yet,
-    /// or else come as a hit of their own, led by the first of them (`line_ids` names its line
-    /// id). True when a line was added.
-    fn hold(&mut self, mut hit: HybridHit, line_ids: &HashMap<(u64, u64), u64>) -> bool {
+    /// or else come as a hit of their own, led by the first of them ([`led_by`]: that line's
+    /// own line id, score and source). True when a line was added.
+    fn hold(&mut self, mut hit: HybridHit, lexical: &LexicalLines) -> bool {
         hit.merged.retain(|m| !self.held.contains_key(&(m.book_id, m.line_index)));
         if let Some(&at) = self.held.get(&(hit.book_id, hit.line_index)) {
             if hit.merged.is_empty() {
@@ -608,10 +698,9 @@ impl HybridSession {
                 holder.merged.append(&mut hit.merged);
                 return true;
             }
-            let lead = hit.merged.remove(0);
-            hit.book_id = lead.book_id;
-            hit.line_index = lead.line_index;
-            hit.line_id = line_ids.get(&(lead.book_id, lead.line_index)).copied();
+            let mut rest = std::mem::take(&mut hit.merged);
+            let lead = rest.remove(0);
+            hit = led_by(&hit, lead, rest, lexical);
         }
         hit.merged_count = hit.merged.len() as u32 + 1;
         let at = self.hits.len();
@@ -645,8 +734,9 @@ fn session_stamp(index: &LineIndex, vectors: Option<&seforim_semantic::Engine>) 
 impl LineIndex {
     /// The page `offset .. offset + k` of `session`'s list (see [`HybridSession`]): from what it
     /// holds, or after fusing a wider window with `vectors` (None = no vector set). The counts
-    /// are the last expansion's; `has_more` says whether a page follows. Fails with a stale
-    /// session error when the index or the vector set changed since the session's first page.
+    /// are the last expansion's; `has_more` says whether a page follows (never past the
+    /// 10,000-line cap). Fails with a stale session error when a wider window is needed and the
+    /// index or the vector set changed since the session's first window.
     pub fn hybrid_page(
         &self,
         session: &mut HybridSession,
@@ -656,19 +746,20 @@ impl LineIndex {
         cancel: Option<CancelToken>,
     ) -> Result<HybridSearchResult> {
         check_k(k)?;
+        check_offset(offset)?;
         let started = std::time::Instant::now();
-        let stamp = session_stamp(self, vectors);
-        match &session.stamp {
-            Some(s) if *s != stamp => {
-                return Err(Error::Unsupported(
-                    "hybrid search: stale session: the index or the vector set changed since its first page; start a new session".into(),
-                ))
-            }
-            Some(_) => {}
-            None => session.stamp = Some(stamp),
-        }
-        let want = offset.saturating_add(k);
+        let want = offset.saturating_add(k).min(seforim_semantic::MAX_K);
         while session.hits.len() < want && !session.exhausted {
+            let stamp = session_stamp(self, vectors);
+            match &session.stamp {
+                Some(s) if *s != stamp => {
+                    return Err(Error::Unsupported(
+                        "hybrid search: stale session: the index or the vector set changed since its first window; start a new session".into(),
+                    ))
+                }
+                Some(_) => {}
+                None => session.stamp = Some(stamp),
+            }
             let window = if session.window == 0 {
                 want.max(2 * k).max(SESSION_FIRST_WINDOW)
             } else {
@@ -676,18 +767,15 @@ impl LineIndex {
             }
             .min(seforim_semantic::MAX_K);
             let win = self.fused_window(&session.request, window, vectors, cancel.clone())?;
-            let longer = win.longer();
+            let complete = win.complete();
             let truncated = win.truncated();
-            let mut added = 0;
             for hit in win.hits {
-                added += usize::from(session.hold(hit, &win.line_ids));
+                session.hold(hit, &win.lexical);
             }
-            // Every line fused is in (the list is no longer than the window), the cap is
-            // reached, or a wider window added nothing new.
-            session.exhausted = !longer
-                || win.asked >= seforim_semantic::MAX_K
-                || session.request.order == HybridOrder::Books
-                || (added == 0 && session.window != 0);
+            // Done once no wider window can add a line: the window is the cap, or it held the
+            // whole fused list (filters and grouping can leave a window short; a wider one may
+            // still add lines).
+            session.exhausted = complete;
             session.truncated = truncated;
             session.window = win.asked;
             session.last = Some(win.meta);
@@ -698,7 +786,8 @@ impl LineIndex {
         })?;
         result.hits = session.hits.iter().skip(offset).take(k).cloned().collect();
         let end = offset + result.hits.len();
-        result.has_more = end < session.hits.len() || !session.exhausted;
+        result.has_more =
+            end < seforim_semantic::MAX_K && (end < session.hits.len() || !session.exhausted);
         result.truncated = session.truncated;
         result.latency_ms = started.elapsed().as_millis() as u64;
         Ok(result)

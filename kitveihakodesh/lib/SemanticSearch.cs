@@ -705,11 +705,24 @@ namespace KitveiHakodesh.Search.Semantic
     /// dictionaries).</summary>
     public sealed unsafe class SemanticEngine : IDisposable
     {
-        private IntPtr _h;
-        private SemanticEngine(IntPtr h) { _h = h; }
+        private readonly SssEngineHandle _safe;
+        private SemanticEngine(SssEngineHandle h) { _safe = h; }
 
-        /// <summary>The native engine for a call that takes it (hybrid search); throws once disposed.</summary>
-        internal IntPtr Handle => _h != IntPtr.Zero ? _h : throw new ObjectDisposedException(nameof(SemanticEngine));
+        /// <summary>Runs <paramref name="call"/> with the native engine, held so that a Dispose on another
+        /// thread frees it only once the call returns; throws once disposed.</summary>
+        internal T Use<T>(Func<IntPtr, T> call)
+        {
+            bool added = false;
+            try
+            {
+                _safe.DangerousAddRef(ref added);
+                return call(_safe.DangerousGetHandle());
+            }
+            finally
+            {
+                if (added) _safe.DangerousRelease();
+            }
+        }
 
         private static IntPtr Tok(SemanticCancelToken? c) => c?.Handle ?? IntPtr.Zero;
 
@@ -720,9 +733,9 @@ namespace KitveiHakodesh.Search.Semantic
             var w = new WireWriter();
             Sss.Write(w, new Dictionary<string, object?> { ["vectors_dir"] = vectorsDir, ["onnx_runtime"] = onnxRuntime, ["scan_threads"] = scanThreads });
             byte[] bytes = w.ToBytes();
-            IntPtr h;
+            SssEngineHandle h;
             fixed (byte* p = bytes) h = SssNative.se_sss_open(p, (UIntPtr)bytes.Length);
-            if (h == IntPtr.Zero) throw Sss.Error();
+            if (h.IsInvalid) throw Sss.Error();
             return new SemanticEngine(h);
         }
 
@@ -769,35 +782,35 @@ namespace KitveiHakodesh.Search.Semantic
         {
             get
             {
-                long v = SssNative.se_sss_library_version(_h);
+                long v = Use(_h => SssNative.se_sss_library_version(_h));
                 if (v < 0) throw Sss.Error();
                 return v;
             }
         }
 
-        public SemanticInfo Info => new SemanticInfo(Sss.Map(Sss.Take(SssNative.se_sss_info(_h))));
-        public SemanticModelInfo ModelInfo => new SemanticModelInfo(Sss.Map(Sss.Take(SssNative.se_sss_model_info(_h))));
-        public Dictionary<string, object?> Reload() => Sss.Map(Sss.Take(SssNative.se_sss_reload(_h)));
+        public SemanticInfo Info => Use(_h => new SemanticInfo(Sss.Map(Sss.Take(SssNative.se_sss_info(_h)))));
+        public SemanticModelInfo ModelInfo => Use(_h => new SemanticModelInfo(Sss.Map(Sss.Take(SssNative.se_sss_model_info(_h)))));
+        public Dictionary<string, object?> Reload() => Use(_h => Sss.Map(Sss.Take(SssNative.se_sss_reload(_h))));
 
         public SemanticResult Search(string query, int k = 20, int offset = 0, IEnumerable<long>? books = null, SemanticCancelToken? cancel = null) =>
-            new SemanticResult(Sss.Map(Sss.WithRequest(new Dictionary<string, object?>
+            Use(_h => new SemanticResult(Sss.Map(Sss.WithRequest(new Dictionary<string, object?>
             { ["query"] = query, ["k"] = k, ["offset"] = offset, ["books"] = books },
-                (p, l) => SssNative.se_sss_search(_h, p, l, Tok(cancel)))));
+                (p, l) => SssNative.se_sss_search(_h, p, l, Tok(cancel))))));
 
         public SemanticResult Similar(long bookId, long lineIndex, int k = 20, IEnumerable<long>? books = null, SemanticCancelToken? cancel = null) =>
-            new SemanticResult(Sss.Map(Sss.WithRequest(new Dictionary<string, object?>
+            Use(_h => new SemanticResult(Sss.Map(Sss.WithRequest(new Dictionary<string, object?>
             { ["book_id"] = bookId, ["line_index"] = lineIndex, ["k"] = k, ["books"] = books },
-                (p, l) => SssNative.se_sss_similar(_h, p, l, Tok(cancel)))));
+                (p, l) => SssNative.se_sss_similar(_h, p, l, Tok(cancel))))));
 
         /// <summary>Nearest lines to points: a NearestRequest (points, top_k, books, exclude, min_score,
         /// pool "Best" / "PerPoint", max_candidates, rescore); returns its NearestResponse.</summary>
         public Dictionary<string, object?> Nearest(IDictionary<string, object?> request, SemanticCancelToken? cancel = null) =>
-            Sss.Map(Sss.WithRequest(request, (p, l) => SssNative.se_sss_nearest(_h, p, l, Tok(cancel))));
+            Use(_h => Sss.Map(Sss.WithRequest(request, (p, l) => SssNative.se_sss_nearest(_h, p, l, Tok(cancel)))));
 
         public List<double[]> Embed(IReadOnlyList<string> texts, bool asPassage = false, SemanticCancelToken? cancel = null)
         {
-            var v = (List<object?>)Sss.WithRequest(new Dictionary<string, object?> { ["texts"] = texts, ["as_passage"] = asPassage },
-                (p, l) => SssNative.se_sss_embed(_h, p, l, Tok(cancel)))!;
+            var v = (List<object?>)Use(_h => Sss.WithRequest(new Dictionary<string, object?> { ["texts"] = texts, ["as_passage"] = asPassage },
+                (p, l) => SssNative.se_sss_embed(_h, p, l, Tok(cancel))))!;
             var result = new List<double[]>();
             foreach (var row in v)
             {
@@ -811,30 +824,25 @@ namespace KitveiHakodesh.Search.Semantic
 
         /// <summary>Each text's length as a query in model tokens (QueryTokens).</summary>
         public Dictionary<string, object?> QueryTokens(IReadOnlyList<string> texts) =>
-            Sss.Map(Sss.WithRequest(new Dictionary<string, object?> { ["texts"] = texts }, (p, l) => SssNative.se_sss_query_tokens(_h, p, l)));
+            Use(_h => Sss.Map(Sss.WithRequest(new Dictionary<string, object?> { ["texts"] = texts }, (p, l) => SssNative.se_sss_query_tokens(_h, p, l))));
 
         public List<SemanticHighlight?> Highlights(string query, IReadOnlyList<string> texts, SemanticCancelToken? cancel = null) =>
-            SemanticHighlight.List(Sss.WithRequest(new Dictionary<string, object?> { ["query"] = query, ["texts"] = texts },
-                (p, l) => SssNative.se_sss_highlights(_h, p, l, Tok(cancel))));
+            Use(_h => SemanticHighlight.List(Sss.WithRequest(new Dictionary<string, object?> { ["query"] = query, ["texts"] = texts },
+                (p, l) => SssNative.se_sss_highlights(_h, p, l, Tok(cancel)))));
 
         public QuickHighlights HighlightsNow(string query, IReadOnlyList<string> texts) =>
-            new QuickHighlights(Sss.Map(Sss.WithRequest(new Dictionary<string, object?> { ["query"] = query, ["texts"] = texts },
-                (p, l) => SssNative.se_sss_highlights_now(_h, p, l))));
+            Use(_h => new QuickHighlights(Sss.Map(Sss.WithRequest(new Dictionary<string, object?> { ["query"] = query, ["texts"] = texts },
+                (p, l) => SssNative.se_sss_highlights_now(_h, p, l)))));
 
         /// <summary>Compacts when the policy (a CompactPolicy; null = defaults) says so (CompactResult).</summary>
         public Dictionary<string, object?> Compact(IDictionary<string, object?>? policy = null, SemanticCancelToken? cancel = null) =>
-            Sss.Map(Sss.WithRequest(policy ?? new Dictionary<string, object?>(), (p, l) => SssNative.se_sss_compact(_h, p, l, Tok(cancel))));
+            Use(_h => Sss.Map(Sss.WithRequest(policy ?? new Dictionary<string, object?>(), (p, l) => SssNative.se_sss_compact(_h, p, l, Tok(cancel)))));
 
-        public Dictionary<string, object?> Verify(SemanticCancelToken? cancel = null) => Sss.Map(Sss.Take(SssNative.se_sss_verify(_h, Tok(cancel))));
+        public Dictionary<string, object?> Verify(SemanticCancelToken? cancel = null) => Use(_h => Sss.Map(Sss.Take(SssNative.se_sss_verify(_h, Tok(cancel)))));
 
         public Dictionary<string, object?> RetirePrevious(SemanticCancelToken? cancel = null) =>
-            Sss.Map(Sss.Take(SssNative.se_sss_retire_previous(_h, Tok(cancel))));
+            Use(_h => Sss.Map(Sss.Take(SssNative.se_sss_retire_previous(_h, Tok(cancel)))));
 
-        public void Dispose()
-        {
-            if (_h == IntPtr.Zero) return;
-            SssNative.se_sss_close(_h);
-            _h = IntPtr.Zero;
-        }
+        public void Dispose() => _safe.Dispose();
     }
 }

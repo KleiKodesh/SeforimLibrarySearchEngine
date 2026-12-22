@@ -3024,10 +3024,15 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
    bounded session before its first page. Any list cut at 10,000 lines says `truncated`, and `has_more` is false
    at the cap (no page past it).
 6. Filters: the semantic side's lines pass the full-text side's `position_ranges` and `skip_positions` too (a
-   semantic line's position = its book's first position in the library index + its line index); with a filter
-   the window widens (doubling) until the page is full or the list ends. `sources: user` (the attached indexes
-   alone) runs lexical only: the vector set holds library lines. Lines out of the semantic key are left out
-   before the lexical pool is cut.
+   semantic line's position = its book's first position in the library index + its line index), grouped lines
+   included; a lead out of them gives its place to its first grouped line in them (that line's own line id,
+   full-text score and source; the group's fused score keeps its rank). `position_ranges` narrow the semantic
+   side to the books they cover (read from the book map: no whole-library scan for a search inside a book).
+   With a filter the window widens (doubling) until the page is full or no wider window can add a line (the
+   window is the cap, 10,000, or held the whole fused list); `order: books` fuses once (its window is the cap).
+   `sources: user` (the attached indexes alone) runs lexical only: the vector set holds library lines. Lines
+   out of the semantic key are left out before the lexical pool is cut. The full-text search and the line
+   indexes read one view of the index set: a reload landing during the search runs it again.
 7. Result: the page (`book_id`, `line_index`, `line_id` when the full-text side found it, `source`, scores,
    `window`, `merged`), `total`, `group_count`, `fulltext_total`, `fulltext_candidates`, mode, fallback.
 
@@ -3043,7 +3048,7 @@ The two sides run at once: the full-text search on the calling thread while the 
 embedding, vector scan, resolution) runs on another (`seforim_semantic::Engine::hybrid_search_with`, the
 coordinator's `prepare_semantic` / `fuse_prepared`); then the fusion.
 
-Paging (ABI 74, 75): `HybridSession` (`se_hybrid_session_new / _page / _set_votes / _free`; C# `HybridSession`, Dart
+Paging (ABI 74, 75, 76): `HybridSession` (`se_hybrid_session_new / _page / _set_votes / _free`; C# `HybridSession`, Dart
 `HybridSession`), as Otzaria's pagination session: the pages continue the lines shown, so no line repeats or is
 skipped although a wider window fuses into another order (a stateless `se_hybrid_search` with a larger offset
 fuses a larger window and can). The first page fuses a window of max(100, 2k, offset + k) lines; a page past what
@@ -3052,13 +3057,14 @@ the rest in the new order without the lines held; a page already held is served 
 Under grouping every line of a hit's group is held: a later group leaves out the lines held; its new lines join the
 hit holding its lead when that hit is not shown yet, else come as a hit led by the first of them. New votes rank
 the lines not yet shown again (the lines of shown hits stay held). The session is done when the window held every
-fused line and neither side was cut (the lexical pool, or a semantic side that may have filled its window), at the
-cap, or when a wider window adds nothing. Every result carries `has_more`. A page asked after the index (its
-segments or deletes, peers included) or the vector set's generation changed since the session's first page fails
-with a stale-session error: start a new session.
+fused line and neither side was cut (the lexical pool, or a semantic side that may have filled its window), or at
+the cap (10,000 lines: `has_more` false there, an offset past it refused). Every result carries `has_more`. A page
+served from the lines held always comes; one that needs a wider window after the index (its segments or deletes,
+peers included) or the vector set's generation changed since the session's first window fails with a stale-session
+error: start a new session.
 
-Known limits: on an index with several segments (after an update, before its merge) the book map is read per
-segment per call.
+Each index keeps the book map of its 16 most recently read segments (an index with a few segments after an
+update reads each segment's map once).
 
 ## Parity with FtsLib (measured)
 

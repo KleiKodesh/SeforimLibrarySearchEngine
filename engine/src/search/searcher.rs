@@ -557,6 +557,31 @@ impl<'de> Deserialize<'de> for PositionSet {
 /// Each book's (first, last) doc in one segment.
 pub(crate) type BookDocs = Arc<std::collections::HashMap<u64, (DocId, DocId)>>;
 
+/// An index and its attached peers, each with the searcher a search read
+/// ([`LineIndex::set_snapshot`]).
+pub(crate) struct SetSnapshot {
+    pub(crate) peers: Vec<Arc<LineIndex>>,
+    /// This index's, then each peer's.
+    pub(crate) searchers: Vec<tantivy::Searcher>,
+}
+
+impl SetSnapshot {
+    /// Whether `index`'s set is still this one: the same peers, each reader still at the same
+    /// generation (a search run in between read exactly these searchers).
+    pub(crate) fn current(&self, index: &LineIndex) -> bool {
+        let peers = index.peers();
+        peers.len() == self.peers.len()
+            && peers.iter().zip(&self.peers).all(|(a, b)| Arc::ptr_eq(a, b))
+            && std::iter::once(index)
+                .chain(peers.iter().map(|p| p.as_ref()))
+                .zip(&self.searchers)
+                .all(|(i, s)| i.reader.searcher().generation().generation_id() == s.generation().generation_id())
+    }
+}
+
+/// How many segments' book maps an index keeps ([`LineIndex::book_docs`]).
+pub(crate) const BOOK_DOCS_KEPT: usize = 16;
+
 impl HitScope {
     /// The scope of `request`; None when it restricts nothing.
     pub(crate) fn of(request: &SearchRequest) -> Option<Arc<HitScope>> {
@@ -980,10 +1005,11 @@ impl LineIndex {
     fn book_docs(&self, segment: &SegmentReader) -> Result<BookDocs> {
         let id = segment.segment_id();
         let mut cache = self.book_docs.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((cached, map)) = cache.as_ref() {
-            if *cached == id {
-                return Ok(map.clone());
-            }
+        if let Some(at) = cache.iter().position(|(cached, _)| *cached == id) {
+            let entry = cache.remove(at);
+            let map = entry.1.clone();
+            cache.push(entry);
+            return Ok(map);
         }
         let column = crate::index::lines::fast_u64(segment, self.fields.book_id)?;
         let mut map: std::collections::HashMap<u64, (DocId, DocId)> = std::collections::HashMap::new();
@@ -1023,26 +1049,35 @@ impl LineIndex {
             close(&mut map, b, first, max_doc - 1);
         }
         let map = Arc::new(map);
-        *cache = Some((id, map.clone()));
+        if cache.len() >= BOOK_DOCS_KEPT {
+            cache.remove(0);
+        }
+        cache.push((id, map.clone()));
         Ok(map)
     }
 
+    /// This index and its attached peers with one searcher each, taken now: the view a search
+    /// started now reads ([`SetSnapshot::current`] says whether it still is).
+    pub(crate) fn set_snapshot(&self) -> SetSnapshot {
+        let peers = self.peers();
+        let mut searchers = vec![self.reader.searcher()];
+        searchers.extend(peers.iter().map(|p| p.reader.searcher()));
+        SetSnapshot { peers, searchers }
+    }
+
     /// Each of `books`' least catalog position among its live lines in THIS index alone (peers
-    /// not read), as searches see it now; books with no live line are absent. A segment sorted
-    /// by position (every line index's sort setting: create and open require it) holds a
-    /// book's least position in its first live doc of that book; one that is not is scanned
-    /// over the book's doc range. Deleted docs (a per-book update's old copy) and other books'
-    /// docs inside the range (positions that overlap until a repack) are skipped.
+    /// not read), in `searcher` (this index's snapshot); books with no live line are absent. A
+    /// segment sorted by position (every line index's sort setting: create and open require it)
+    /// holds a book's least position in its first live doc of that book; one that is not is
+    /// scanned over the book's doc range. Deleted docs (a per-book update's old copy) and other
+    /// books' docs inside the range (positions that overlap until a repack) are skipped.
     pub(crate) fn own_book_first_positions(
         &self,
         books: &std::collections::HashSet<u64>,
+        searcher: &tantivy::Searcher,
     ) -> Result<std::collections::HashMap<u64, u64>> {
-        let sorted = self.index.settings().sort_by_field.as_ref().is_some_and(|s| {
-            s.field == self.index.schema().get_field_name(self.fields.position)
-                && s.order == tantivy::Order::Asc
-        });
+        let sorted = self.position_sorted();
         let mut out: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
-        let searcher = self.reader.searcher();
         for segment in searcher.segment_readers() {
             let map = self.book_docs(segment)?;
             let book_col = crate::index::lines::fast_u64(segment, self.fields.book_id)?;
@@ -1066,19 +1101,56 @@ impl LineIndex {
         Ok(out)
     }
 
-    /// For each `(line_id, book_id, position)` hit: its book's least live position in the index
-    /// of the set that holds the line (this one or an attached peer: the only one holding the
-    /// book, else the first holding a live line with that id, book and position; positions are
-    /// never compared across indexes), or None when no index holds it.
-    pub(crate) fn hit_book_starts(&self, hits: &[(u64, u64, u64)]) -> Result<Vec<Option<u64>>> {
-        let indexes: Vec<std::sync::Arc<LineIndex>> = self.peers();
-        let all: Vec<&LineIndex> = std::iter::once(self).chain(indexes.iter().map(|p| p.as_ref())).collect();
+    /// The books of THIS index (in `searcher`) with a doc whose position may fall in one of
+    /// `ranges` (inclusive): each book's doc range spans the positions of its first and last doc
+    /// (deleted docs included, so a book can be named whose live lines all fall outside; never
+    /// the other way). On an index not sorted by position every book is named.
+    pub(crate) fn books_in_ranges(
+        &self,
+        ranges: &[(u64, u64)],
+        searcher: &tantivy::Searcher,
+    ) -> Result<std::collections::HashSet<u64>> {
+        let sorted = self.position_sorted();
+        let mut out = std::collections::HashSet::new();
+        for segment in searcher.segment_readers() {
+            let map = self.book_docs(segment)?;
+            let position_col = crate::index::lines::fast_u64(segment, self.fields.position)?;
+            for (&book, &(first, last)) in map.iter() {
+                if out.contains(&book) {
+                    continue;
+                }
+                let span = if sorted {
+                    position_col.first(first).zip(position_col.first(last))
+                } else {
+                    None
+                };
+                let inside = match span {
+                    Some((lo, hi)) => ranges.iter().any(|&(a, b)| a <= hi && lo <= b),
+                    None => true,
+                };
+                if inside {
+                    out.insert(book);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// For each `(line_id, book_id, position)` hit of a search that read `snapshot` (this index
+    /// and its peers): its book's least live position in the index of the set that holds the
+    /// line (the only one holding the book, else the first holding a live line with that id,
+    /// book and position; positions are never compared across indexes), or None when no index
+    /// holds it.
+    pub(crate) fn hit_book_starts(&self, hits: &[(u64, u64, u64)], snapshot: &SetSnapshot) -> Result<Vec<Option<u64>>> {
+        let all: Vec<&LineIndex> = std::iter::once(self).chain(snapshot.peers.iter().map(|p| p.as_ref())).collect();
+        let searchers = &snapshot.searchers;
         let books: std::collections::HashSet<u64> = hits.iter().map(|&(_, b, _)| b).collect();
         // Each index's least live position of every book it holds among the hits'.
-        let starts: Vec<std::collections::HashMap<u64, u64>> =
-            all.iter().map(|index| index.own_book_first_positions(&books)).collect::<Result<_>>()?;
-        let searchers: Vec<tantivy::Searcher> =
-            if all.len() > 1 { all.iter().map(|i| i.reader.searcher()).collect() } else { Vec::new() };
+        let starts: Vec<std::collections::HashMap<u64, u64>> = all
+            .iter()
+            .zip(searchers)
+            .map(|(index, searcher)| index.own_book_first_positions(&books, searcher))
+            .collect::<Result<_>>()?;
         let mut out = Vec::with_capacity(hits.len());
         for &(line_id, book, position) in hits {
             let mut holding = (0..all.len()).filter(|&i| starts[i].contains_key(&book));

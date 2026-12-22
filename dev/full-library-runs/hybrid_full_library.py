@@ -116,9 +116,9 @@ def main():
     if a.vectors:
         engine = install_and_open(d, a)
 
-    def call(query, offset=0, mode="hybrid"):
+    def call(query, offset=0, mode="hybrid", full_text=None):
         words = [{"text": w} for w in query.split()]
-        req = json.dumps({"full_text": {"terms": words},
+        req = json.dumps({"full_text": {"terms": words, **(full_text or {})},
                           "semantic": {"query": query, "k": a.page, "offset": offset, "mode": mode}}).encode()
         t = time.perf_counter()
         p = d.se_hybrid_search(index, engine, req, len(req), None)
@@ -153,12 +153,13 @@ def main():
             counts["missing"] += 1
             print(f"  MISSING {q} {where}: semantic line {key} not in seforim.db")
 
-    def session_walk(query, mode, pages):
+    def session_walk(query, mode, pages, grouping="none"):
         """A paging session (the apps' paging): pages 0, 1, 2 ... in order up to `pages` or the end.
         Each page's milliseconds; every hit checked against seforim.db; no line (lead or grouped)
         may repeat, and a page may come back short only at the end."""
         words = [{"text": w} for w in query.split()]
-        req = json.dumps({"full_text": {"terms": words}, "semantic": {"query": query, "mode": mode}}).encode()
+        req = json.dumps({"full_text": {"terms": words},
+                          "semantic": {"query": query, "mode": mode, "grouping": grouping}}).encode()
         s = d.se_hybrid_session_new(req, len(req))
         times, seen, lines = [], set(), 0
         try:
@@ -179,6 +180,8 @@ def main():
                     seen.add(key)
                     for m in h["merged"]:
                         mk = (m["book_id"], m["line_index"])
+                        check_hit(query, {"book_id": mk[0], "line_index": mk[1], "line_id": None},
+                                  f"session page {page} grouped line")
                         if mk in seen:
                             counts["repeated_member"] += 1
                             print(f"  REPEATED GROUPED LINE {query} ({mode}) page {page}: {mk}")
@@ -193,6 +196,46 @@ def main():
             d.se_hybrid_session_free(s)
         return times, lines
 
+    d.se_search.restype = C.c_void_p
+    d.se_search.argtypes = [C.c_void_p, C.c_char_p, C.c_size_t]
+    d.se_search_hit_count.restype = C.c_uint64
+    d.se_search_hit_count.argtypes = [C.c_void_p]
+    d.se_search_copy_hits.restype = C.c_size_t
+    d.se_search_copy_hits.argtypes = [C.c_void_p, C.c_size_t, C.c_size_t, C.POINTER(C.c_uint64)]
+    d.se_search_close.argtypes = [C.c_void_p]
+
+    def search_in_a_book(query, mode):
+        """A search limited by position ranges (the apps' search inside a book): the range of the book
+        with the most full-text hits (its least to greatest hit position). First page cold and warm
+        median; every hit must be in the range."""
+        words = [{"text": w} for w in query.split()]
+        req = json.dumps({"terms": words}).encode()
+        sr = d.se_search(index, req, len(req))
+        if not sr:
+            sys.exit(f"{query} search: {d.se_last_error().decode()}")
+        n = d.se_search_hit_count(sr)
+        buf = (C.c_uint64 * (3 * n))()
+        d.se_search_copy_hits(sr, 0, n, buf)
+        d.se_search_close(sr)
+        by_book = {}
+        for i in range(n):
+            pos, book = buf[3 * i], buf[3 * i + 2]
+            lo, hi, c = by_book.get(book, (pos, pos, 0))
+            by_book[book] = (min(lo, pos), max(hi, pos), c + 1)
+        book, (lo, hi, c) = max(by_book.items(), key=lambda kv: kv[1][2])
+        ranges = {"position_ranges": [[lo, hi]]}
+        cold, r = call(query, mode=mode, full_text=ranges)
+        warm = statistics.median(call(query, mode=mode, full_text=ranges)[0] for _ in range(a.runs))
+        outside = [h for h in r["hits"] if h["book_id"] != book]
+        for h in r["hits"]:
+            check_hit(query, h, "range search")
+        if outside:
+            counts["out_of_range"] = counts.get("out_of_range", 0) + len(outside)
+            print(f"  OUT OF RANGE {query} ({mode}): {[(h['book_id'], h['line_index']) for h in outside[:5]]}")
+        return {"book": book, "book_hits": c, "cold_ms": round(cold, 1), "warm_median_ms": round(warm, 1),
+                "hits": len(r["hits"]), "sources": {s: sum(h["source"] == s for h in r["hits"])
+                                                    for s in ("both", "lexical", "semantic")}}
+
     report = []
     modes = ["hybrid", "semantic"] if engine else ["hybrid"]
     for q, mode in [(q, m) for m in modes for q in QUERIES]:
@@ -204,6 +247,8 @@ def main():
                       if any(len(t) > i for t, _ in sessions) else None for i in (0, 1, 3)]
         # One walk to the end or the cap (10,000 lines): every window doubling, the far pages' cost.
         deep, deep_lines = session_walk(q, mode, -(-10_000 // a.page))
+        # The same walk under same-section grouping (grouped lines checked too), 20 pages.
+        grouped, grouped_lines = session_walk(q, mode, 20, grouping="same_section")
         checked = 0
         for h in r["hits"]:
             check_hit(q, h, "first page")
@@ -213,6 +258,8 @@ def main():
                 "deep_walk": {"lines": deep_lines, "pages": len(deep), "max_page_ms": round(max(deep), 1),
                               "pages_over_100_ms": sum(t > 100 for t in deep),
                               "slowest": sorted(((round(t, 1), i) for i, t in enumerate(deep)), reverse=True)[:4]},
+                "grouped_walk": {"lines": grouped_lines, "pages": len(grouped), "max_page_ms": round(max(grouped), 1)},
+                "range": search_in_a_book(q, mode),
                 "hits": len(r["hits"]),
                 "semantic_available": r["semantic_available"], "fallback_reason": r["fallback_reason"],
                 "sources": {s: sum(h["source"] == s for h in r["hits"]) for s in ("both", "lexical", "semantic")},
@@ -226,7 +273,8 @@ def main():
           f" vectors={'yes' if engine else 'no'} warm_max_ms={max(x['warm_median_ms'] for x in report)} "
           f"page2_warm_max_ms={max(x['page2_warm_median_ms'] for x in report)} "
           f"session_page1_max_ms={max(page1)} "
-          f"deep_walk_max_page_ms={max(x['deep_walk']['max_page_ms'] for x in report)}", flush=True)
+          f"deep_walk_max_page_ms={max(x['deep_walk']['max_page_ms'] for x in report)} "
+          f"range_warm_max_ms={max(x['range']['warm_median_ms'] for x in report)}", flush=True)
     sys.exit(1 if failed or offending else 0)
 
 

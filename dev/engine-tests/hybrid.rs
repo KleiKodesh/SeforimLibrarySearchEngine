@@ -218,3 +218,80 @@ fn the_semantic_lines_pass_the_full_text_filters() {
         [(7, HitSource::Lexical)]
     );
 }
+
+/// Under grouping the filters hold for the grouped lines too; a lead that fails them gives its
+/// place to its first grouped line that passes (with that line's own source and scores).
+#[test]
+fn the_filters_hold_for_grouped_lines() {
+    let lib = library();
+    let dir = tempfile::tempdir().unwrap();
+    let library_index = index(dir.path(), &lib.lines);
+    let engine =
+        seforim_semantic::Engine::open(seforim_semantic::OpenRequest::new(&lib.vectors)).unwrap();
+    let query = &lib.lines.iter().find(|(b, l, _)| (*b, *l) == (3, 3)).unwrap().2;
+    // Book 3's lines 100..=199, line 103 held by the caller.
+    let start = 1000 + lib.lines.iter().position(|(b, _, _)| *b == 3).unwrap() as u64;
+    let held = start + 103;
+    let mut skip = vec![0u8; (held >> 3) as usize + 1];
+    skip[(held >> 3) as usize] |= 1 << (held & 7);
+    let mut request: HybridSearchRequest = serde_json::from_value(json!({
+        "full_text": {"terms": [{"text": "קורין"}], "books": [2, 3],
+                      "position_ranges": [[start + 100, start + 199]]},
+        "semantic": {"query": query, "k": 50, "grouping": "same_section"},
+    }))
+    .unwrap();
+    request.full_text.as_mut().unwrap().skip_positions =
+        Some(seforim_engine::search::searcher::PositionSet(std::sync::Arc::new(skip)));
+    let result = library_index.hybrid_search(&request, Some(&engine), None).unwrap();
+    let mut seen = std::collections::HashSet::new();
+    for h in &result.hits {
+        for (b, l) in std::iter::once((h.book_id, h.line_index))
+            .chain(h.merged.iter().map(|m| (m.book_id, m.line_index)))
+        {
+            assert!(b == 3 && (100..200).contains(&l) && l != 103, "{:?}", (b, l));
+            assert!(seen.insert((b, l)), "repeated {:?}", (b, l));
+        }
+        assert_eq!(h.merged_count as usize, h.merged.len() + 1);
+    }
+    // Line 3's group (103, 173, 130, ...) is led by its first line in range.
+    assert!(seen.contains(&(3, 173)) && seen.contains(&(3, 130)), "{seen:?}");
+    let promoted = result.hits.iter().find(|h| h.line_index == 173).unwrap();
+    assert_eq!(
+        (promoted.source, promoted.line_id, promoted.semantic_score, promoted.window),
+        (HitSource::Semantic, None, None, None)
+    );
+}
+
+/// A session under a filter that most of the first window fails: it widens until every line in
+/// range was shown (a window that adds no line in range does not end it early).
+#[test]
+fn a_filtered_session_walks_to_the_end() {
+    let lib = library();
+    let dir = tempfile::tempdir().unwrap();
+    let library_index = index(dir.path(), &lib.lines);
+    let engine =
+        seforim_semantic::Engine::open(seforim_semantic::OpenRequest::new(&lib.vectors)).unwrap();
+    let query = &lib.lines.iter().find(|(b, l, _)| (*b, *l) == (2, 0)).unwrap().2;
+    let start = 1000 + lib.lines.iter().position(|(b, _, _)| *b == 3).unwrap() as u64;
+    let request: HybridSearchRequest = serde_json::from_value(json!({
+        "full_text": {"terms": [{"text": "קורין"}], "position_ranges": [[start + 190, start + 199]]},
+        "semantic": {"query": query, "mode": "semantic"},
+    }))
+    .unwrap();
+    let mut session = seforim_engine::HybridSession::new(request);
+    let mut seen = std::collections::HashSet::new();
+    let mut offset = 0;
+    loop {
+        let page = library_index.hybrid_page(&mut session, offset, 3, Some(&engine), None).unwrap();
+        for h in &page.hits {
+            assert!(h.book_id == 3 && (190..200).contains(&h.line_index), "{h:?}");
+            assert!(seen.insert(h.line_index));
+        }
+        offset += page.hits.len();
+        if !page.has_more {
+            break;
+        }
+        assert!(offset < 100, "endless pages");
+    }
+    assert_eq!(seen.len(), 10, "{seen:?}");
+}

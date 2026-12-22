@@ -354,7 +354,10 @@ pub struct LineIndex {
     /// Each book's first and last doc in the catalog-ordered segment, built
     /// on the first book-filtered scan and kept for that segment (see
     /// `LineIndex::scope_doc_ranges`).
-    pub(crate) book_docs: std::sync::Mutex<Option<(tantivy::index::SegmentId, crate::search::searcher::BookDocs)>>,
+    /// The book map of the segments read most recently (newest last), at most
+    /// [`crate::search::searcher::BOOK_DOCS_KEPT`]: an index with a few segments (after an
+    /// update, before its merge) reads each segment's map once.
+    pub(crate) book_docs: std::sync::Mutex<Vec<(tantivy::index::SegmentId, crate::search::searcher::BookDocs)>>,
     /// The reader's page warmer (it holds only a weak reference): see [`page_warmer`].
     _page_warmer: Option<std::sync::Arc<dyn tantivy::Warmer>>,
     /// Opened read-only ([`LineIndex::open_read_only`]): no writer, no

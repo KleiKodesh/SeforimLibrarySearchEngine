@@ -304,7 +304,16 @@ fn a_cancelled_stream_frees_its_producer() {
     let index = many_lines(dir.path(), 200_000);
     // the search pool's threads (same short name) exist before counting
     let _ = index.search_options(&regex("/^שמע ישראל/"));
-    let before = streams();
+    // that search's own producer thread ends just after it: wait for it
+    let mut before = streams();
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let now = streams();
+        if now == before {
+            break;
+        }
+        before = now;
+    }
     let token = CancelToken::new();
     let mut r = index.search_options_streaming(&regex("/^.{3} .{5}$/"), Some(token.clone())).unwrap();
     r.pull(1, None).unwrap();

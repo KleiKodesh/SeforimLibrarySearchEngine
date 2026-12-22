@@ -48,9 +48,13 @@ jobs:
           cargo build --release --locked -p semantic-test-library 2>&1 | tail -3
           # --serve: the fixture's stand-in GitHub keeps answering (updates through the host's HTTP)
           # until the job ends; its JSON is written once the library is built.
-          target/release/semantic-test-library "$RUNNER_TEMP/semantic-test-library" --serve > "$RUNNER_TEMP/semantic-test-library.json" &
-          for i in $(seq 300); do [ -s "$RUNNER_TEMP/semantic-test-library.json" ] && break; sleep 1; done
-          [ -s "$RUNNER_TEMP/semantic-test-library.json" ] || { echo "the test library was not built"; exit 1; }
+          # The output stays open while it serves (Windows: .NET cannot read a file open for writing),
+          # so the tests read a copy.
+          target/release/semantic-test-library "$RUNNER_TEMP/semantic-test-library" --serve > "$RUNNER_TEMP/semantic-test-library.out" &
+          for i in $(seq 300); do [ -s "$RUNNER_TEMP/semantic-test-library.out" ] && break; sleep 1; done
+          [ -s "$RUNNER_TEMP/semantic-test-library.out" ] || { echo "the test library was not built"; exit 1; }
+          sleep 1
+          cp "$RUNNER_TEMP/semantic-test-library.out" "$RUNNER_TEMP/semantic-test-library.json"
           case "$RUNNER_OS" in
             Windows) lib=seforim_search_native.dll ;;
             macOS) lib=libseforim_search_native.dylib ;;

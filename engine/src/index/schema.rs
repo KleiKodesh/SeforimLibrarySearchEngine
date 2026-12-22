@@ -225,9 +225,11 @@ impl SchemaSpec {
         Ok((b.build(), IndexSettings { sort_by_field, ..Default::default() }))
     }
 
-    /// Writes the spec beside the index.
+    /// Writes the spec beside the index, atomically (a temp file, then a
+    /// rename retried on Windows while a reader holds the file): an open in
+    /// another process reads the old spec or the new one, never half.
     pub fn save(&self, dir: &Path) -> Result<()> {
-        fs::write(dir.join(SCHEMA_FILE), self.to_json())?;
+        crate::index::fm_index::file::write_atomic(&dir.join(SCHEMA_FILE), self.to_json().as_bytes())?;
         Ok(())
     }
 

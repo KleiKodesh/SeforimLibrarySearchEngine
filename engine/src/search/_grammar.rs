@@ -25,6 +25,8 @@ pub struct HebrewGrammarQuery {
     /// The index keeps marks in its terms: they are read as zero width.
     marked_terms: bool,
     max_expansions: usize,
+    /// The search's cancel flag: a cancelled search ends the dictionary walk.
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl HebrewGrammarQuery {
@@ -53,12 +55,19 @@ impl HebrewGrammarQuery {
             ignore_quotes: false,
             marked_terms: false,
             max_expansions: crate::search::term_expansion::options_automaton::DEFAULT_MAX_EXPANDED_TERMS,
+            cancel: None,
         }
     }
 
     /// Overrides the expansion cap (0 = uncapped).
     pub fn set_max_expansions(&mut self, cap: usize) {
         self.max_expansions = cap;
+    }
+
+    /// Ends the dictionary walk once `cancel` is cancelled (the search then
+    /// reports [`crate::Error::Cancelled`]); None = not cancellable.
+    pub fn set_cancel(&mut self, cancel: Option<&crate::CancelToken>) {
+        self.cancel = cancel.map(|t| t.flag());
     }
 
     /// The index keeps marks in its terms (`keep_marks`): the forms then
@@ -86,6 +95,7 @@ impl HebrewGrammarQuery {
     fn plan<'s>(&'s self, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::search::term_expansion::ignore_nikud::WeightPlan<'s> {
         crate::search::term_expansion::ignore_nikud::WeightPlan {
             field: self.field,
+            cancel: self.cancel.clone(),
             sink: self.matched_terms_sink.as_ref(),
             cap: Some(self.max_expansions),
             segments,

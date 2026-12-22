@@ -1181,13 +1181,46 @@ pub(crate) fn build_cancellable(
 /// write, issue #7): `fs::rename` replaces the target; on Windows an
 /// access-denied or sharing-violation error (a reader or a virus scan holding
 /// the file for a moment) is retried with growing delays for about 500 ms.
-fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
+/// Every small file the engine replaces beside an index goes through it.
+pub(crate) fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    retry_held(|| std::fs::rename(from, to))
+}
+
+/// Deletes `path` with [`replace_file`]'s Windows retry (a missing file is
+/// an `Ok`).
+pub(crate) fn remove_file(path: &Path) -> std::io::Result<()> {
+    retry_held(|| match std::fs::remove_file(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        r => r,
+    })
+}
+
+/// Writes `bytes` to `path` atomically: a temp file beside it, then
+/// [`replace_file`] (a reader sees the old file or the new one, never half).
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_file_name(format!(
+        "{}.{}-{n}.tmp",
+        path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        std::process::id()
+    ));
+    let result = std::fs::write(&tmp, bytes).and_then(|()| replace_file(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Runs `op`; on Windows an access-denied or sharing-violation error is
+/// retried with growing delays for about 500 ms.
+fn retry_held(mut op: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         const DELAYS_MS: [u64; 7] = [5, 10, 20, 40, 75, 150, 200];
         let mut attempt = 0;
         loop {
-            match std::fs::rename(from, to) {
+            match op() {
                 Ok(()) => return Ok(()),
                 Err(err) if matches!(err.raw_os_error(), Some(5) | Some(32)) && attempt < DELAYS_MS.len() => {
                     std::thread::sleep(std::time::Duration::from_millis(DELAYS_MS[attempt]));
@@ -1199,7 +1232,7 @@ fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
     }
     #[cfg(not(windows))]
     {
-        std::fs::rename(from, to)
+        op()
     }
 }
 

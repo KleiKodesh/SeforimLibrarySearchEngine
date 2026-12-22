@@ -50,7 +50,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (`SE_ABI_VERSION` (engine/src/ffi.rs);
 /// `dev/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 82;
+const int seforimAbiVersion = 83;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -410,6 +410,15 @@ final class SeforimNative {
       Pointer<Void> Function(Pointer<Uint8>, int, int)>('se_shared_index_open_ex');
   late final Pointer<Void> Function(Pointer<Uint8>, int, int) docsOpenEx = lib.lookupFunction<
       Pointer<Void> Function(Pointer<Uint8>, Size, Uint32), Pointer<Void> Function(Pointer<Uint8>, int, int)>('se_docs_open_ex');
+  // Index lifecycle (ABI 83).
+  /// `se_writer_close_wait`: closes a writer and waits for its running merges.
+  late final int Function(Pointer<Void>) writerCloseWait =
+      lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_writer_close_wait');
+  /// `se_index_format`: the engine's index format number.
+  late final int Function() indexFormat = lib.lookupFunction<Uint32 Function(), int Function()>('se_index_format');
+  /// `se_set_search_threads`: the search's thread limit (0 = one per core).
+  late final int Function(int) setSearchThreads =
+      lib.lookupFunction<Int32 Function(Uint32), int Function(int)>('se_set_search_threads');
   late final int Function(Pointer<Void>) indexChanged =
       lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_index_changed');
   late final int Function(Pointer<Void>) indexReloadIfChanged =

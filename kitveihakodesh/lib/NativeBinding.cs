@@ -16,7 +16,7 @@ namespace KitveiHakodesh.Search
     public static class NativeAbi
     {
         /// <summary>The C ABI version this package was built for.</summary>
-        public const int Expected = 82;
+        public const int Expected = 83;
 
         private static readonly object Gate = new object();
         private static volatile bool _checked;
@@ -327,6 +327,16 @@ namespace KitveiHakodesh.Search.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern void se_writer_close(IntPtr writer);
+
+        // ── Index lifecycle (ABI 83) ──
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_writer_close_wait(IntPtr writer);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint se_index_format();
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_set_search_threads(uint threads);
 
         // ── Search ──
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

@@ -191,6 +191,9 @@ pub(crate) struct WeightPlan<'a> {
     /// Which terms are best under the cap (lowest first, e.g. a fuzzy
     /// term's edit distance); None = shortest first.
     pub rank: Option<tantivy::query::ExpansionRank>,
+    /// The search's cancel flag: once set the walk visits no further
+    /// dictionary branch ([`Cancellable`]); None = not cancellable.
+    pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// The exact typed form of `word` and its quote-free twin, as pinned terms
@@ -228,30 +231,78 @@ impl WeightPlan<'_> {
         weight
     }
 
-    /// The query weight of `automaton` (wrapped in [`MarkFree`] when asked).
+    /// The query weight of `automaton` (wrapped in [`MarkFree`] when asked,
+    /// and in [`Cancellable`] when the search can be cancelled).
     pub fn boxed<A>(&self, automaton: A) -> Box<dyn tantivy::query::Weight>
     where
         A: Automaton + Send + Sync + 'static,
         A::State: Clone,
     {
-        if self.mark_free {
-            Box::new(self.weight(MarkFree::new(automaton)))
-        } else {
-            Box::new(self.weight(automaton))
+        match (self.mark_free, self.cancel.clone()) {
+            (true, Some(c)) => Box::new(self.weight(Cancellable::new(MarkFree::new(automaton), c))),
+            (true, None) => Box::new(self.weight(MarkFree::new(automaton))),
+            (false, Some(c)) => Box::new(self.weight(Cancellable::new(automaton, c))),
+            (false, None) => Box::new(self.weight(automaton)),
         }
     }
 
-    /// The span slot of `automaton` (wrapped in [`MarkFree`] when asked).
+    /// The span slot of `automaton` (wrapped as in [`Self::boxed`]).
     pub fn span<A>(&self, automaton: A) -> std::sync::Arc<dyn tantivy::query::SpanTermSource>
     where
         A: Automaton + Send + Sync + 'static,
         A::State: Clone,
     {
-        if self.mark_free {
-            std::sync::Arc::new(self.weight(MarkFree::new(automaton)))
-        } else {
-            std::sync::Arc::new(self.weight(automaton))
+        match (self.mark_free, self.cancel.clone()) {
+            (true, Some(c)) => std::sync::Arc::new(self.weight(Cancellable::new(MarkFree::new(automaton), c))),
+            (true, None) => std::sync::Arc::new(self.weight(MarkFree::new(automaton))),
+            (false, Some(c)) => std::sync::Arc::new(self.weight(Cancellable::new(automaton, c))),
+            (false, None) => std::sync::Arc::new(self.weight(automaton)),
         }
+    }
+}
+
+/// An automaton that stops the dictionary walk once its search is
+/// cancelled: from then on no state can match, so the walk visits no further
+/// branch and ends at once (the terms found so far stay; the search reports
+/// [`crate::Error::Cancelled`] instead of its result). One relaxed atomic
+/// load per visited state.
+#[derive(Debug, Clone)]
+pub struct Cancellable<A> {
+    inner: A,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl<A> Cancellable<A> {
+    pub fn new(inner: A, cancel: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
+        Cancellable { inner, cancel }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancel.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl<A: Automaton> Automaton for Cancellable<A> {
+    type State = A::State;
+
+    fn start(&self) -> Self::State {
+        self.inner.start()
+    }
+
+    fn is_match(&self, state: &Self::State) -> bool {
+        !self.cancelled() && self.inner.is_match(state)
+    }
+
+    fn can_match(&self, state: &Self::State) -> bool {
+        !self.cancelled() && self.inner.can_match(state)
+    }
+
+    fn will_always_match(&self, state: &Self::State) -> bool {
+        !self.cancelled() && self.inner.will_always_match(state)
+    }
+
+    fn accept(&self, state: &Self::State, byte: u8) -> Self::State {
+        self.inner.accept(state, byte)
     }
 }
 
@@ -2476,6 +2527,8 @@ pub struct HebrewWalkQuery {
     options: WalkOptions,
     matched_terms_sink: Option<MatchedTermsSink>,
     max_expansions: usize,
+    /// The search's cancel flag: a cancelled search ends the dictionary walk.
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl HebrewWalkQuery {
@@ -2489,6 +2542,7 @@ impl HebrewWalkQuery {
             options,
             matched_terms_sink: None,
             max_expansions: DEFAULT_MAX_EXPANDED_TERMS,
+            cancel: None,
         }
     }
 
@@ -2501,6 +2555,12 @@ impl HebrewWalkQuery {
     /// Overrides the expansion cap (one cap across all segments; 0 = uncapped).
     pub fn set_max_expansions(&mut self, cap: usize) {
         self.max_expansions = cap;
+    }
+
+    /// Ends the dictionary walk once `cancel` is cancelled (the search then
+    /// reports [`crate::Error::Cancelled`]); None = not cancellable.
+    pub fn set_cancel(&mut self, cancel: Option<&crate::CancelToken>) {
+        self.cancel = cancel.map(|t| t.flag());
     }
 
     /// The word's automaton, and whether it must read marks as zero width
@@ -2519,6 +2579,7 @@ impl HebrewWalkQuery {
     fn plan<'s>(&'s self, mark_free: bool, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::search::term_expansion::ignore_nikud::WeightPlan<'s> {
         crate::search::term_expansion::ignore_nikud::WeightPlan {
             field: self.field,
+            cancel: self.cancel.clone(),
             sink: self.matched_terms_sink.as_ref(),
             cap: Some(self.max_expansions),
             segments,

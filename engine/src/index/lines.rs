@@ -320,6 +320,29 @@ pub trait LineHook: Send + 'static {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
 }
 
+/// The version of what the engine writes into a line index (the tokenizer's
+/// terms, the columns and their meaning). It changes whenever an index
+/// built by an older engine would search differently: a host that keeps or
+/// ships a built index compares it with the value the index was built with
+/// and rebuilds on a difference. Read-only information; it is not stored in
+/// the index. (The hosts' `tantivy<N>` format names carry the same number.)
+pub const INDEX_FORMAT: u32 = 23;
+
+/// How [`LineIndex::open_ex`] opens an index.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OpenFlags {
+    /// As [`LineIndex::open_read_only`].
+    pub read_only: bool,
+    /// The host decides every merge: no unfinished background merge
+    /// restarts at the open (its record stays for an explicit
+    /// [`LineIndex::start_background_merge`]), the writers of this handle
+    /// never merge segments on their own (tantivy's merge policy off, as
+    /// [`LineWriter::no_merges`]; a full build's own merges and the explicit
+    /// [`LineWriter::merge_all`] / background merge still run), and the
+    /// reader runs no page warmer after opens and reloads.
+    pub no_merge: bool,
+}
+
 /// An open line index.
 pub struct LineIndex {
     pub(crate) index: Index,
@@ -362,6 +385,8 @@ pub struct LineIndex {
     /// Opened read-only ([`LineIndex::open_read_only`]): no writer, no
     /// background merge, no sidecar build, nothing written.
     pub(crate) read_only: bool,
+    /// Opened with [`OpenFlags::no_merge`]: the host decides every merge.
+    pub(crate) no_merge: bool,
     /// Set by [`LineIndex::create`] when it could not wipe the directory
     /// (open elsewhere) and kept the existing index: the first writer
     /// deletes every line (uncommitted), so its commit replaces the index
@@ -473,6 +498,7 @@ impl LineIndex {
             book_docs: Default::default(),
             _page_warmer: page_warmer,
             read_only,
+            no_merge: false,
             replace: Default::default(),
             _open_lock: open_lock,
         })
@@ -502,7 +528,22 @@ impl LineIndex {
         self.read_only
     }
 
+    /// True when the handle was opened with [`OpenFlags::no_merge`].
+    pub fn is_no_merge(&self) -> bool {
+        self.no_merge
+    }
+
     fn open_with(dir: &Path, warm: bool, read_only: bool) -> Result<LineIndex> {
+        Self::open_flags(dir, warm, OpenFlags { read_only, no_merge: false })
+    }
+
+    /// Opens an existing index with `flags` (see [`OpenFlags`]).
+    pub fn open_ex(dir: &Path, flags: OpenFlags) -> Result<LineIndex> {
+        Self::open_flags(dir, !flags.no_merge, flags)
+    }
+
+    fn open_flags(dir: &Path, warm: bool, flags: OpenFlags) -> Result<LineIndex> {
+        let read_only = flags.read_only;
         // first: a handle never opens an index that is being replaced
         let open_lock = crate::index::locks::open::shared(dir, !read_only)?;
         let spec = SchemaSpec::load(dir)?.ok_or_else(|| {
@@ -511,7 +552,7 @@ impl LineIndex {
         let options = options_of(&spec)?;
         let index = Index::open(crate::throttle::ram_cleanup::open(dir)?)?;
         // a sidecar build stopped mid-way (the process ended) left its temp file
-        if !read_only {
+        if !flags.read_only {
             crate::index::fm_index::file::remove_leftover_temps(dir);
         }
         crate::register_hebrew_tokenizer(index.tokenizers());
@@ -533,12 +574,14 @@ impl LineIndex {
                 )));
             }
         }
-        let index = Self::wrap(index, fields, options, dir, warm, read_only, open_lock)?;
+        let mut index = Self::wrap(index, fields, options, dir, warm, read_only, open_lock)?;
+        index.no_merge = flags.no_merge;
         // issue #29: an update's merge that did not finish (the process
         // ended) restarts in the background, unless another process is
         // updating the index (it merges itself)
         // (best effort: a read-only or locked index still opens for search)
-        if !read_only {
+        // A no-merge handle leaves it to the host (the record stays).
+        if !read_only && !flags.no_merge {
             let _ = index.resume_background_merge();
         }
         Ok(index)
@@ -1001,6 +1044,7 @@ impl LineIndex {
             dir: self.dir.clone(),
             rules: self.rules(),
             replace: self.replace.clone(),
+            no_merge: self.no_merge,
         }
     }
 
@@ -1028,6 +1072,8 @@ pub(crate) struct WriterParts {
     dir: PathBuf,
     rules: IndexRules,
     replace: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// [`OpenFlags::no_merge`]: writers never merge on their own.
+    no_merge: bool,
 }
 
 impl WriterParts {
@@ -1093,6 +1139,9 @@ impl WriterParts {
         };
         // files a previous merge could not delete (still mapped then)
         writer.collect_garbage();
+        if self.no_merge {
+            writer.no_merges();
+        }
         Ok(writer)
     }
 
@@ -1155,6 +1204,9 @@ impl WriterParts {
             _live: LiveView(self.reader.clone()),
         };
         writer.collect_garbage();
+        if legacy && self.no_merge {
+            writer.no_merges();
+        }
         if !legacy {
             writer.writer.set_merge_policy(Box::new(tantivy::indexer::NoMergePolicy));
             writer.full_build = Some(FullBuild {
@@ -2055,6 +2107,21 @@ impl LineWriter {
         self.commit(payload.as_deref())?;
         let reader = self.reader.clone();
         let waited = self.writer.wait_merging_threads();
+        reader.after_write();
+        waited?;
+        Ok(())
+    }
+
+    /// Closes the writer and WAITS for its merges still running (a plain
+    /// drop leaves them to finish on their own threads, holding their
+    /// files; on Windows those files cannot be deleted or replaced until
+    /// they end). Anything not committed is discarded, as by a drop (its
+    /// segment files go at the next writer's cleanup). A merge that failed
+    /// is reported as the error; the writer is closed either way.
+    pub fn close_wait(self) -> Result<()> {
+        let reader = self.reader.clone();
+        let waited = self.writer.wait_merging_threads();
+        // the merges that landed: searches see the merged segments
         reader.after_write();
         waited?;
         Ok(())

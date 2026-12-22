@@ -156,6 +156,8 @@ pub struct HebrewFuzzyQuery {
     distance: u8,
     matched_terms_sink: Option<MatchedTermsSink>,
     max_expansions: usize,
+    /// The search's cancel flag: a cancelled search ends the dictionary walk.
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     ignore_quotes: bool,
     /// Index terms match as written or by their quote-free form (Otzaria's
     /// `QuoteTransparent`); off with `exact_quotes`. No effect with
@@ -180,6 +182,7 @@ impl HebrewFuzzyQuery {
             distance: distance.min(MAX_FUZZY_DISTANCE),
             matched_terms_sink: None,
             max_expansions: DEFAULT_MAX_EXPANDED_TERMS,
+            cancel: None,
             ignore_quotes: false,
             quote_free_terms: false,
             marked_terms: false,
@@ -226,6 +229,12 @@ impl HebrewFuzzyQuery {
     /// Overrides the expansion cap (one cap across all segments; 0 = uncapped).
     pub fn set_max_expansions(&mut self, cap: usize) {
         self.max_expansions = cap;
+    }
+
+    /// Ends the dictionary walk once `cancel` is cancelled (the search then
+    /// reports [`crate::Error::Cancelled`]); None = not cancellable.
+    pub fn set_cancel(&mut self, cancel: Option<&crate::CancelToken>) {
+        self.cancel = cancel.map(|t| t.flag());
     }
 
     /// The query word.
@@ -285,6 +294,7 @@ impl HebrewFuzzyQuery {
         let dfa = dfa.clone();
         crate::search::term_expansion::ignore_nikud::WeightPlan {
             field: self.field,
+            cancel: self.cancel.clone(),
             sink: self.matched_terms_sink.as_ref(),
             cap: Some(self.max_expansions),
             segments,

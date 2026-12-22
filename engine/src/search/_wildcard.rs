@@ -360,6 +360,8 @@ pub struct HebrewWildcardQuery {
     pattern: WildcardPattern,
     matched_terms_sink: Option<MatchedTermsSink>,
     max_expansions: usize,
+    /// The search's cancel flag: a cancelled search ends the dictionary walk.
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// The index keeps marks in its terms: they are read as zero width.
     marked_terms: bool,
 }
@@ -372,6 +374,7 @@ impl HebrewWildcardQuery {
             pattern: WildcardPattern::parse(pattern)?,
             matched_terms_sink: None,
             max_expansions: DEFAULT_MAX_EXPANDED_TERMS,
+            cancel: None,
             marked_terms: false,
         })
     }
@@ -383,6 +386,7 @@ impl HebrewWildcardQuery {
             pattern: WildcardPattern::parse_ignoring_quotes(pattern)?,
             matched_terms_sink: None,
             max_expansions: DEFAULT_MAX_EXPANDED_TERMS,
+            cancel: None,
             marked_terms: false,
         })
     }
@@ -395,6 +399,12 @@ impl HebrewWildcardQuery {
     /// Overrides the expansion cap.
     pub fn set_max_expansions(&mut self, cap: usize) {
         self.max_expansions = cap;
+    }
+
+    /// Ends the dictionary walk once `cancel` is cancelled (the search then
+    /// reports [`crate::Error::Cancelled`]); None = not cancellable.
+    pub fn set_cancel(&mut self, cancel: Option<&crate::CancelToken>) {
+        self.cancel = cancel.map(|t| t.flag());
     }
 
     /// The expansion cap.
@@ -423,6 +433,7 @@ impl HebrewWildcardQuery {
     fn plan<'s>(&'s self, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::search::term_expansion::ignore_nikud::WeightPlan<'s> {
         crate::search::term_expansion::ignore_nikud::WeightPlan {
             field: self.field,
+            cancel: self.cancel.clone(),
             sink: self.matched_terms_sink.as_ref(),
             cap: Some(self.max_expansions),
             segments,

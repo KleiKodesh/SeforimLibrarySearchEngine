@@ -8,7 +8,7 @@ native hashes are out of sync.
 Checks:
 - the engine crate (engine/src) Cargo.toml, dart pubspec.yaml and the C# csproj carry ONE version;
 - SE_ABI_VERSION (engine/src/ffi.rs) == Dart seforimAbiVersion == C# NativeAbi.Expected;
-- Dart indexSchemaVersion == the C# host's IndexFormatVersion;
+- Dart indexSchemaVersion == the C# host's IndexFormatVersion == tantivy<engine INDEX_FORMAT>;
 - the pinned hashes file names a release tag no newer than the version, lists
   only known targets with 64-hex hashes, and (when it is this version's tag)
   every required target.
@@ -66,6 +66,7 @@ def main():
         "Dart indexSchemaVersion": grab("otzaria/lib/index_format.dart", r"const String indexSchemaVersion = '([^']+)';"),
         "C# IndexFormatVersion": grab("kitveihakodesh/lib/SeforimDbReading/FullTextSearch/LineIndexAdapter.cs", r'public const string IndexFormatVersion = "([^"]+)";'),
     }
+    formats["engine INDEX_FORMAT"] = "tantivy" + grab("engine/src/index/lines.rs", r"pub const INDEX_FORMAT: u32 = (\d+);")
     if len(set(formats.values())) != 1:
         errors.append("index format versions differ: " + ", ".join(f"{k}={v}" for k, v in formats.items()))
 

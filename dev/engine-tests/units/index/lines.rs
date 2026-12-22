@@ -732,3 +732,60 @@ fn raw_payload_is_the_payload_as_stored() {
     // a rolled-back state's section is never saved
     w.rollback().unwrap();
 }
+
+fn segments(index: &LineIndex) -> usize {
+    index.reload().unwrap();
+    index.searcher().segment_readers().len()
+}
+
+/// Ten one-line commits: tantivy's merge policy merges them on its own,
+/// `close_wait` returns after those merges ended (the index then holds
+/// fewer segments than commits); a no-merge handle's writer keeps every
+/// commit's segment, and its open restarts no recorded background merge.
+#[test]
+fn close_wait_and_the_no_merge_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = LineIndex::create_sample(dir.path(), IndexOptions { positions: true, keep_marks: false }).unwrap();
+    let mut w = index.writer(30_000_000, 1).unwrap();
+    for i in 0..10 {
+        w.add(&doc(i, "alpha")).unwrap();
+        w.commit(None).unwrap();
+    }
+    w.close_wait().unwrap();
+    assert!(segments(&index) < 10, "the automatic merges ran and close_wait waited for them");
+    drop(index);
+
+    let flags = OpenFlags { read_only: false, no_merge: true };
+    let index = LineIndex::open_ex(dir.path(), flags).unwrap();
+    assert!(index.is_no_merge() && !index.is_read_only());
+    let before = segments(&index);
+    let mut w = index.writer(30_000_000, 1).unwrap();
+    for i in 10..20 {
+        w.add(&doc(i, "beta")).unwrap();
+        w.commit(None).unwrap();
+    }
+    w.close_wait().unwrap();
+    assert_eq!(segments(&index), before + 10, "no merge on its own");
+    // a recorded merge stays recorded: the host starts it
+    index.record_background_merge(None).unwrap();
+    drop(index);
+    let index = LineIndex::open_ex(dir.path(), flags).unwrap();
+    assert!(!index.background_merge_running());
+    assert!(index.background_merge_pending());
+    assert!(index.start_background_merge(None).unwrap());
+    index.wait_background_merge().unwrap();
+    assert_eq!(segments(&index), 1, "the host's explicit merge still runs");
+    assert!(!index.background_merge_pending());
+    drop(index);
+
+    // read-only + no-merge opens; the flags' defaults are the plain open
+    let ro = LineIndex::open_ex(dir.path(), OpenFlags { read_only: true, no_merge: true }).unwrap();
+    assert!(ro.is_read_only() && ro.writer(30_000_000, 1).is_err());
+    assert_eq!(OpenFlags::default(), OpenFlags { read_only: false, no_merge: false });
+}
+
+/// The format number hosts compare is the one the hosts' format names carry.
+#[test]
+fn index_format_is_exported() {
+    assert_eq!(seforim_engine::INDEX_FORMAT, 23);
+}

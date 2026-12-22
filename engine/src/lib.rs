@@ -49,7 +49,7 @@ pub use index::fm_index::FmIndex;
 pub use index::fm_index::file::{FmSidecarStats, NOTICE_FM_SIDECAR_UNUSABLE};
 pub use index::lines::{
     ExtraKind, ExtraSink, ExtraValue, IndexExtension, IndexOptions, IndexRules, LineDoc, LineHook, LineIndex, LineWriter,
-    Sources, WriterState, LINE_FLAG_NO_CROSS,
+    OpenFlags, Sources, WriterState, INDEX_FORMAT, LINE_FLAG_NO_CROSS,
 };
 pub use index::sort::{ResortProgressFn, ResortStage};
 pub use inline_suggest::{Completion, CompletionOptions, CompletionRank, CompletionSession, CompletionStep};

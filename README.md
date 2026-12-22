@@ -35,6 +35,7 @@ Created by pcinfogmach for use with the Otzaria and Kitvei HaKodesh programs.
 - ✅ Combined search: one call that searches full-text and semantic and ranks by both (with votes, grouping, books order, paging)
 - ✅ A lock so Otzaria and Kitvei HaKodesh can use the same data at the same time
 - ✅ The old semantic code left this repository
+- ✅ Index lifecycle options Otzaria asked for (issue #50): open without automatic merges, a writer close that waits for its merges, a search thread limit, an exported index format number
 - ⬜ Otzaria runs on this engine: call map, gaps and phases in [ROADMAP-OTZARIA.md](ROADMAP-OTZARIA.md)
 
 ## Releasing

@@ -43,3 +43,18 @@ fn bad_specs_are_refused() {
         assert!(spec(json).is_err(), "{json}");
     }
 }
+
+/// The spec is written through a temp file and a rename: saving over an
+/// existing spec leaves the new one and no temp file.
+#[test]
+fn save_replaces_the_spec_atomically() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = sample_line_spec(true, false);
+    let b = sample_line_spec(false, false);
+    a.save(dir.path()).unwrap();
+    assert_eq!(SchemaSpec::load(dir.path()).unwrap().as_ref(), Some(&a));
+    b.save(dir.path()).unwrap();
+    assert_eq!(SchemaSpec::load(dir.path()).unwrap().as_ref(), Some(&b));
+    let names: Vec<String> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+}

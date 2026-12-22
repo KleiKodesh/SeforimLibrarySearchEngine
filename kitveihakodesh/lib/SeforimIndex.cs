@@ -73,6 +73,47 @@ namespace KitveiHakodesh.Search
                 return new SeforimIndex(Interop.Check(NativeMethods.se_index_open_ex(d, (UIntPtr)dir.Length, 1)));
         }
 
+        /// <summary>Opens an existing index with the host deciding every merge (ABI 83,
+        /// <c>SE_OPEN_NO_MERGE</c>): no unfinished background merge restarts at the open (its record
+        /// stays for <see cref="StartBackgroundMerge"/>), this handle's writers never merge segments on
+        /// their own (only an explicit merge, <see cref="StartBackgroundMerge"/> and a full build's own
+        /// merges do), and no page warmer runs after opens and reloads. <see cref="Open(string)"/>
+        /// stays the default.</summary>
+        public static SeforimIndex OpenNoMerge(string directory)
+        {
+            NativeAbi.EnsureLoaded();
+            byte[] dir = Interop.ToUtf8(directory);
+            fixed (byte* d = dir)
+                return new SeforimIndex(Interop.Check(NativeMethods.se_index_open_ex(d, (UIntPtr)dir.Length, OpenNoMergeFlag)));
+        }
+
+        /// <summary><c>SE_OPEN_NO_MERGE</c> (engine/src/ffi.rs).</summary>
+        internal const uint OpenNoMergeFlag = 2;
+
+        /// <summary>The engine's index format number (ABI 83, <c>se_index_format</c>): the version of
+        /// what it writes into an index (the tokenizer's terms, the columns). A host that keeps a built
+        /// index stores the value it was built with and rebuilds when this differs
+        /// (<c>LineIndexAdapter.IndexFormatVersion</c> is <c>tantivy</c> + this number).</summary>
+        public static int EngineIndexFormat
+        {
+            get
+            {
+                NativeAbi.EnsureLoaded();
+                return (int)NativeMethods.se_index_format();
+            }
+        }
+
+        /// <summary>Limits the search's worker threads to <paramref name="threads"/> (0 = one per core,
+        /// the default; more than the cores = the cores). Process-wide (ABI 83,
+        /// <c>se_set_search_threads</c>). Call it before the first search: the threads start then, and
+        /// a later different count throws.</summary>
+        public static void SetSearchThreads(int threads)
+        {
+            if (threads < 0) throw new ArgumentOutOfRangeException(nameof(threads), "must be 0 or more");
+            NativeAbi.EnsureLoaded();
+            Interop.Check(NativeMethods.se_set_search_threads((uint)threads));
+        }
+
         /// <summary><see cref="Open(string)"/> on the thread pool (issue #34): opening reads the
         /// segment metadata and maps the FM sidecar, so a UI thread should not wait on it. A token
         /// cancelled before the open starts returns a cancelled task; a running open is not interrupted.</summary>
@@ -581,6 +622,16 @@ namespace KitveiHakodesh.Search
         {
             if (NativeMethods.se_resort_progress_get(cell, out uint stage, out ulong done, out ulong total) == 0)
                 progress.Report(new ResortProgress((ResortStage)stage, (long)done, (long)total));
+        }
+
+        /// <summary><see cref="Dispose"/> that WAITS for the writer's merges still running (ABI 83,
+        /// <c>se_writer_close_wait</c>), so their files are released when it returns (on Windows a file a
+        /// merge holds cannot be deleted or replaced). Anything uncommitted is discarded. Blocking.
+        /// Throws when a merge failed (the writer is closed either way); closed already: a no-op.</summary>
+        public void CloseAndWait()
+        {
+            if (_handle.IsClosed || _handle.IsInvalid) return;
+            Interop.Check(NativeMethods.se_writer_close_wait(_handle.Detach()));
         }
 
         /// <summary>Closes the writer, discarding anything uncommitted.</summary>

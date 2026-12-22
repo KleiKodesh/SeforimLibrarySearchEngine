@@ -790,6 +790,8 @@ pub struct HebrewRegexQuery {
     automaton: RegexTermAutomaton,
     matched_terms_sink: Option<MatchedTermsSink>,
     max_expansions: usize,
+    /// The search's cancel flag: a cancelled search ends the dictionary walk.
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// The index keeps marks in its terms: they are read as zero width.
     marked_terms: bool,
 }
@@ -802,6 +804,7 @@ impl HebrewRegexQuery {
             automaton: RegexTermAutomaton(term_part(pattern)?),
             matched_terms_sink: None,
             max_expansions: DEFAULT_MAX_EXPANDED_TERMS,
+            cancel: None,
             marked_terms: false,
         })
     }
@@ -824,6 +827,12 @@ impl HebrewRegexQuery {
         self.max_expansions = cap;
     }
 
+    /// Ends the dictionary walk once `cancel` is cancelled (the search then
+    /// reports [`crate::Error::Cancelled`]); None = not cancellable.
+    pub fn set_cancel(&mut self, cancel: Option<&crate::CancelToken>) {
+        self.cancel = cancel.map(|t| t.flag());
+    }
+
     /// The automaton the walk runs.
     pub fn automaton(&self) -> QuoteFree<RegexTermAutomaton> {
         QuoteFree::new(self.automaton.clone(), true)
@@ -832,6 +841,7 @@ impl HebrewRegexQuery {
     fn plan<'s>(&'s self, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::search::term_expansion::ignore_nikud::WeightPlan<'s> {
         crate::search::term_expansion::ignore_nikud::WeightPlan {
             field: self.field,
+            cancel: self.cancel.clone(),
             sink: self.matched_terms_sink.as_ref(),
             cap: Some(self.max_expansions),
             segments,

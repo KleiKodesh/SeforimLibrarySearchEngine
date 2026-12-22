@@ -134,9 +134,11 @@ final class SeforimIndex implements Finalizable {
   }
 
   /// Opens an existing index as a SHAREABLE one ([createShared]).
-  static SeforimIndex openShared(String directory) {
+  /// [noMerge] as in [open].
+  static SeforimIndex openShared(String directory, {bool noMerge = false}) {
     return using((a) {
       final (d, dl) = utf8Native(directory, a);
+      if (noMerge) return SeforimIndex._ofShared(_n.checkPtr(_n.sharedIndexOpenEx(d, dl, _openNoMerge)));
       return SeforimIndex._ofShared(_n.checkPtr(_n.sharedIndexOpen(d, dl)));
     });
   }
@@ -215,11 +217,38 @@ final class SeforimIndex implements Finalizable {
   }
 
   /// Opens an existing index.
-  static SeforimIndex open(String directory) {
+  ///
+  /// [noMerge] (C ABI 83, `SE_OPEN_NO_MERGE`): the host decides every merge.
+  /// No unfinished background merge restarts at the open (its record stays
+  /// for [startBackgroundMerge]), this handle's writers never merge segments
+  /// on their own (only [IndexWriter.mergeAndClose], [startBackgroundMerge]
+  /// and a full build's own merges do), and no page warmer runs after opens
+  /// and reloads. Default off (the engine merges and warms as before).
+  static SeforimIndex open(String directory, {bool noMerge = false}) {
     return using((a) {
       final (d, dl) = utf8Native(directory, a);
+      if (noMerge) return SeforimIndex._(_n.checkPtr(_n.indexOpenEx(d, dl, _openNoMerge)));
       return SeforimIndex._(_n.checkPtr(_n.indexOpen(d, dl)));
     });
+  }
+
+  /// `SE_OPEN_NO_MERGE` (engine/src/ffi.rs).
+  static const int _openNoMerge = 2;
+
+  /// The engine's index format number (C ABI 83, `se_index_format`): the
+  /// version of what it writes into an index (the tokenizer's terms, the
+  /// columns). A host that keeps a built index stores the value it was built
+  /// with and rebuilds when this differs (`indexSchemaVersion`, in
+  /// index_format.dart, is `tantivy<this number>`).
+  static int get engineIndexFormat => _n.indexFormat();
+
+  /// Limits the search's worker threads to [threads] (0 = one per core, the
+  /// default; more than the cores = the cores), e.g. on a phone. Process-wide
+  /// (C ABI 83, `se_set_search_threads`). Call it before the first search:
+  /// the threads start then, and a later different count throws.
+  static void setSearchThreads(int threads) {
+    if (threads < 0) throw ArgumentError.value(threads, 'threads', 'must be 0 or more');
+    if (_n.setSearchThreads(threads) != 0) throw _n.error();
   }
 
   /// Opens an existing index READ-ONLY (C ABI 70), for a directory that
@@ -682,6 +711,19 @@ final class IndexWriter implements Finalizable {
     _n.writerCloseFinalizer.detach(this);
     _n.writerClose(_handle);
     _handle = nullptr;
+  }
+
+  /// [close] that WAITS for the writer's merges still running (C ABI 83,
+  /// `se_writer_close_wait`), so their files are released when it returns
+  /// (on Windows a file a merge holds cannot be deleted or replaced).
+  /// Anything uncommitted is discarded. Blocking: run it off the UI isolate.
+  /// Throws when a merge failed (the writer is closed either way).
+  void closeAndWait() {
+    if (_handle == nullptr) return;
+    final h = _handle;
+    _n.writerCloseFinalizer.detach(this);
+    _handle = nullptr; // native side frees it whatever the outcome
+    if (_n.writerCloseWait(h) != 0) throw _n.error();
   }
 }
 

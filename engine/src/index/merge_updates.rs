@@ -62,14 +62,13 @@ fn read_pending(dir: &Path) -> Option<Pending> {
 
 fn write_pending(dir: &Path, pending: &Pending) -> Result<()> {
     let text = serde_json::to_string(pending).map_err(|e| Error::Unsupported(e.to_string()))?;
-    let tmp = dir.join(format!("{PENDING_FILE}.tmp"));
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, dir.join(PENDING_FILE))?;
+    // temp + rename, retried on Windows while another handle reads the file
+    crate::index::fm_index::file::write_atomic(&dir.join(PENDING_FILE), text.as_bytes())?;
     Ok(())
 }
 
 fn remove_pending(dir: &Path) {
-    let _ = std::fs::remove_file(dir.join(PENDING_FILE));
+    let _ = crate::index::fm_index::file::remove_file(&dir.join(PENDING_FILE));
 }
 
 struct Running {

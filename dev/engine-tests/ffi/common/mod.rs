@@ -504,3 +504,57 @@ pub fn lock_round_trip(msgpack: bool) {
     }
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// The index lifecycle calls (ABI 83): the no-merge open, the close that waits for the
+/// merges, the index format number.
+#[allow(dead_code)]
+pub fn lifecycle_round_trip(msgpack: bool) {
+    if msgpack {
+        assert_eq!(se_set_wire_format(SE_WIRE_MSGPACK), 0);
+    }
+    let base = std::env::temp_dir().join(format!("se_ffi_life{}_{}", msgpack as u8, std::process::id()));
+    let l = base.join("lib").to_string_lossy().into_owned();
+    unsafe {
+        let schema: Value = serde_json::from_str(&seforim_engine::index::schema::sample_line_spec(true, false).to_json()).unwrap();
+        let opts = enc(msgpack, &json!({"schema": schema}));
+        let lib = se_index_create(l.as_ptr(), l.len(), opts.as_ptr(), opts.len());
+        assert!(!lib.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        // ten commits with tantivy's merges; the close waits for them
+        let w = se_writer_open(lib, 30_000_000, 1);
+        assert!(!w.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        for i in 0..10u64 {
+            let text = "alpha";
+            assert_eq!(se_writer_add(w, i, i, 1, text.as_ptr(), text.len()), 0);
+            assert_eq!(se_writer_commit(w, ptr::null(), 0), 0);
+        }
+        assert_eq!(se_writer_close_wait(w), 0, "{:?}", CStr::from_ptr(se_last_error()));
+        assert_eq!(se_writer_close_wait(ptr::null_mut()), 0);
+        se_index_close(lib);
+
+        // the no-merge open: a writer that keeps every commit's segment
+        let nm = se_index_open_ex(l.as_ptr(), l.len(), SE_OPEN_NO_MERGE);
+        assert!(!nm.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        let w = se_writer_open(nm, 30_000_000, 1);
+        assert!(!w.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        for i in 10..20u64 {
+            let text = "beta";
+            assert_eq!(se_writer_add(w, i, i, 1, text.as_ptr(), text.len()), 0);
+            assert_eq!(se_writer_commit(w, ptr::null(), 0), 0);
+        }
+        assert_eq!(se_writer_close_wait(w), 0, "{:?}", CStr::from_ptr(se_last_error()));
+        assert_eq!(se_index_num_lines(nm), 20);
+        assert_eq!(se_index_background_merge_state(nm), 0);
+        se_index_close(nm);
+        let both = se_index_open_ex(l.as_ptr(), l.len(), SE_OPEN_NO_MERGE | SE_OPEN_READ_ONLY);
+        assert!(!both.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        se_index_close(both);
+        let sh = se_shared_index_open_ex(l.as_ptr(), l.len(), SE_OPEN_NO_MERGE);
+        assert!(!sh.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        se_shared_index_close(sh);
+        assert!(se_index_open_ex(l.as_ptr(), l.len(), 4).is_null(), "unknown flag");
+        assert!(se_docs_open_ex(l.as_ptr(), l.len(), SE_OPEN_NO_MERGE).is_null(), "line indexes only");
+
+        assert_eq!(se_index_format(), seforim_engine::INDEX_FORMAT);
+    }
+    let _ = std::fs::remove_dir_all(base);
+}

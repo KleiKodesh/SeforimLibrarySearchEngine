@@ -418,10 +418,22 @@ refuse a mismatch with an error naming both versions and the library's path
 (`se_native_library_path()`): Dart `NativeAbiMismatchException`, C#
 `SeforimEngineException` from the first `SeforimIndex` call.
 
-**Index format for prebuilt indexes.** Dart exports `indexFormat` (`otzaria_search`) and
-`indexSchemaVersion` (the indexing-output version, the same value as the C# host's
-`IndexFormatVersion`, today `tantivy22`; `check_sync.py` keeps them equal), so a host that
-ships a prebuilt library index can tell whether this engine opens it as is or a rebuild is due.
+**Index format for prebuilt indexes.** The engine exports its index format number
+(`INDEX_FORMAT`, ABI 83 `se_index_format()`, C# `SeforimIndex.EngineIndexFormat`, Dart
+`SeforimIndex.engineIndexFormat`; read-only, not stored in the index): the version of what it
+writes (tokenizer terms, columns), bumped whenever an older index would search differently.
+Dart also exports `indexFormat` (`otzaria_search`) and `indexSchemaVersion`, the C# host
+`IndexFormatVersion`: both `tantivy<INDEX_FORMAT>`, today `tantivy23` (`check_sync.py` keeps the
+three equal), so a host that keeps or ships a built index can tell whether this engine opens it
+as is or a rebuild is due.
+
+**Errors at the C boundary.** Every call catches a panic and reports it as an error:
+`internal panic in seforim engine: <reason> (at <file>:<line>:<column>)` (ABI 83; the location
+when the panic happened on the calling thread, else the reason only).
+
+**Cancelling inside the dictionary walks** (ABI 83): the walk, wildcard, grammar, fuzzy and
+regex expansions stop at the next dictionary state once the search's cancel token is set (no
+further branch is visited), and the search then reports cancelled, never a short result.
 
 **Dart package: Native Assets build hook** (`otzaria/hook/build.dart`,
 `hooks` 2.2 / `code_assets` 2.1, Dart >= 3.10; the pattern of `package:sqlite3`
@@ -1517,7 +1529,9 @@ way: every query, collector and statistic sees one index with more segments.
   - The session locates snippets for a whole batch across all cores.
   - Batch parallelism (issue #24): a batch of texts (locate, count) runs on the caller's thread while it is small,
     and on a persistent normal-priority search pool (rayon, one thread per
-    core, built once on first use; `pools::search_pool`) from a measured
+    core, built once on first use; `pool::search_pool`; a host may cap its threads
+    before the first search, e.g. on a phone: ABI 83 `se_set_search_threads`, C#
+    `SeforimIndex.SetSearchThreads`, Dart `SeforimIndex.setSearchThreads`) from a measured
     cut-off: 32 KiB of text. Positions reads use the same pool. The old per-call
     thread spawn cost about 1 ms a batch (16 short lines: 0.04 ms, 32: 1.1
     ms); see `dev/micro-benchmarks/search_pool.rs` and `engine/src/search/searcher.rs` (section `pool`) for the numbers.
@@ -2213,6 +2227,25 @@ Otzaria and Kitvei HaKodesh can open the same index folder at the same time
   fails), no background merge (restart included), no sidecar build, no garbage
   collection, no lock file created; searches and reloads work. Not checked on
   read-only media (tantivy may still create `.tantivy-meta.lock`).
+- **No-merge open** (ABI 83, `SE_OPEN_NO_MERGE` = 2 on `se_index_open_ex` /
+  `se_shared_index_open_ex`, may be combined with `SE_OPEN_READ_ONLY`; Rust
+  `LineIndex::open_ex(dir, OpenFlags { no_merge: true, .. })`, C#
+  `SeforimIndex.OpenNoMerge` / `SharedSeforimIndex.OpenNoMerge`, Dart
+  `SeforimIndex.open(dir, noMerge: true)` / `openShared`): the host decides every merge.
+  No unfinished background merge restarts at the open (`background_merge.json` stays
+  for `se_index_start_background_merge`), the handle's writers run no merge policy (each
+  commit keeps its segment; `se_writer_merge_all`, the host's background merge and a full
+  build's own merges still run), no page warmer after opens and reloads. Off by default.
+  A documents index refuses the flag (it has no background merge or warmer).
+- **Close and wait** (ABI 83, `se_writer_close_wait`; Rust `LineWriter::close_wait`, C#
+  `SeforimIndexWriter.CloseAndWait`, Dart `IndexWriter.closeAndWait`): closes the writer
+  (uncommitted work discarded, as `se_writer_close`) and waits for its merges still
+  running, so their files are released on return (Windows cannot delete or replace a
+  file a merge holds). `se_writer_close` keeps returning at once.
+- **Small files beside an index** (`schema_spec.json`, `background_merge.json`) are
+  written to a temp file and renamed over the old one; on Windows a rename or delete
+  that meets access denied / a sharing violation (a reader or a virus scan holding the
+  file) is retried for about 500 ms, as the FM sidecar's publish.
 - **Semantic vector sets** use SeforimSemanticSearch's own locks (`.update.lock` for an
   update, `.lock` for install / compact / retire); its busy error (kind `busy`) has no
   owner info.

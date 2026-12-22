@@ -55,3 +55,55 @@ fn strip_and_classify() {
     assert_eq!(zw.strip(vocalized.as_bytes()).as_ref(), "\u{05EA}\u{05D5}\u{05E8}".as_bytes());
     assert_eq!(zero_width_chars(false).term_len(vocalized.as_bytes()), 6);
 }
+
+/// A cancelled search's walk visits no further state: nothing can match.
+#[test]
+fn a_cancelled_walk_matches_nothing() {
+    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let a = Cancellable::new(SetAutomaton::from_strings([TORAH]), flag.clone());
+    assert!(matches(&a, TORAH));
+    flag.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(!matches(&a, TORAH));
+    assert!(!a.can_match(&a.start()));
+}
+
+/// Through the index: each walk query set to a cancelled token finds no
+/// line (the dictionary walk ends at once); unset, it finds them.
+#[test]
+fn walk_queries_stop_on_cancel() {
+    use seforim_engine::*;
+    use tantivy::collector::Count;
+    let dir = tempfile::tempdir().unwrap();
+    let index = LineIndex::create_sample(dir.path(), IndexOptions { positions: true, keep_marks: false }).unwrap();
+    let mut w = index.writer(30_000_000, 1).unwrap();
+    for (i, text) in ["\u{05E1}\u{05E4}\u{05E8} \u{05D8}\u{05D5}\u{05D1}", "\u{05D4}\u{05E1}\u{05E4}\u{05E8}\u{05D9}\u{05DD}"].iter().enumerate() {
+        let i = i as u64;
+        w.add(&LineDoc { line_id: i, position: i, book_id: 1, text: text.to_string(), scope_key: None, no_cross: false, extra: Vec::new() }).unwrap();
+    }
+    w.commit(None).unwrap();
+    drop(w);
+    let searcher = index.searcher();
+    let field = index.fields().text;
+    let word = "\u{05E1}\u{05E4}\u{05E8}";
+    let cancelled = CancelToken::new();
+    cancelled.cancel();
+    let live = CancelToken::new();
+    for token in [None, Some(&live), Some(&cancelled)] {
+        let expect = |n: usize| if token.is_some_and(|t| t.is_cancelled()) { 0 } else { n };
+        let mut q = HebrewWalkQuery::new(field, word, WalkOptions { grammar_prefixes: true, grammar_suffixes: true, ..Default::default() });
+        q.set_cancel(token);
+        assert_eq!(searcher.search(&q, &Count).unwrap(), expect(2), "walk");
+        let mut q = HebrewWildcardQuery::new(field, "*\u{05E1}\u{05E4}\u{05E8}*").unwrap();
+        q.set_cancel(token);
+        assert_eq!(searcher.search(&q, &Count).unwrap(), expect(2), "wildcard");
+        let mut q = HebrewGrammarQuery::new(field, word, true, true);
+        q.set_cancel(token);
+        assert_eq!(searcher.search(&q, &Count).unwrap(), expect(2), "grammar");
+        let mut q = HebrewFuzzyQuery::new(field, "\u{05E1}\u{05E4}\u{05D3}", 1);
+        q.set_cancel(token);
+        assert_eq!(searcher.search(&q, &Count).unwrap(), expect(1), "fuzzy");
+        let mut q = HebrewRegexQuery::new(field, "\u{05E1}\u{05E4}.").unwrap();
+        q.set_cancel(token);
+        assert_eq!(searcher.search(&q, &Count).unwrap(), expect(1), "regex");
+    }
+}

@@ -1453,6 +1453,7 @@ impl LineIndex {
                 let mut q = HebrewWalkQuery::new(field, word.clone(), self.walk_options(options));
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
+                q.set_cancel(walk.cancel);
                 Some(q.span_slot(searcher)?)
             }
             GroupSpec::Wildcard { pattern, ignore_quotes } => {
@@ -1465,6 +1466,7 @@ impl LineIndex {
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
+                q.set_cancel(walk.cancel);
                 Some(q.span_slot(searcher)?)
             }
             GroupSpec::Grammar { word, prefixes, suffixes, ignore_quotes } => {
@@ -1476,6 +1478,7 @@ impl LineIndex {
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
+                q.set_cancel(walk.cancel);
                 Some(q.span_slot(searcher)?)
             }
             GroupSpec::Fuzzy { word, distance, ignore_quotes, exact_quotes } => {
@@ -1488,6 +1491,7 @@ impl LineIndex {
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
+                q.set_cancel(walk.cancel);
                 Some(q.span_slot(searcher)?)
             }
             GroupSpec::Unindexed { .. } | GroupSpec::Substring { .. } => None,
@@ -1496,6 +1500,7 @@ impl LineIndex {
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
+                q.set_cancel(walk.cancel);
                 Some(q.span_slot(searcher)?)
             }
             GroupSpec::Unmarked { group } | GroupSpec::Lexical { group } => {
@@ -1591,6 +1596,7 @@ impl LineIndex {
                 let mut q = HebrewWalkQuery::new(self.fields.text, word.clone(), self.walk_options(options));
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
+                q.set_cancel(walk.cancel);
                 Some(Box::new(q))
             }
             GroupSpec::Wildcard {
@@ -1606,6 +1612,7 @@ impl LineIndex {
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
+                q.set_cancel(walk.cancel);
                 Some(Box::new(q))
             }
             GroupSpec::Grammar {
@@ -1622,6 +1629,7 @@ impl LineIndex {
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
+                q.set_cancel(walk.cancel);
                 Some(Box::new(q))
             }
             GroupSpec::Fuzzy { word, distance, ignore_quotes, exact_quotes } => {
@@ -1634,6 +1642,7 @@ impl LineIndex {
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
+                q.set_cancel(walk.cancel);
                 Some(Box::new(q))
             }
             GroupSpec::Unindexed { .. } | GroupSpec::Substring { .. } => None,
@@ -1643,6 +1652,7 @@ impl LineIndex {
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
+                q.set_cancel(walk.cancel);
                 Some(Box::new(q))
             }
             GroupSpec::Unmarked { group } | GroupSpec::Lexical { group } => {
@@ -1959,10 +1969,13 @@ impl LineIndex {
         if request.after_position.is_some() && request.resume_stamp.as_ref().is_some_and(|s| *s != stamp) {
             return Err(Error::StaleResume);
         }
+        let token = cancel.clone();
         let mut result = self.search_unstamped(request, peers, cancel)?;
         result.order_stamp = stamp;
         // a streamed search (an index with positions) is complete on return
         result.pull(usize::MAX, None)?;
+        // a walk the cancel ended early found fewer terms: never a result
+        CancelToken::check(token.as_ref())?;
         Ok(result)
     }
 
@@ -1991,9 +2004,12 @@ impl LineIndex {
         if request.after_position.is_some() && request.resume_stamp.as_ref().is_some_and(|s| *s != stamp) {
             return Err(Error::StaleResume);
         }
+        let token = cancel.clone();
         let mut result = self.search_unstamped(request, peers, cancel)?;
         result.order_stamp = stamp;
         result.pull(1, None)?;
+        // a walk the cancel ended early found fewer terms: never a result
+        CancelToken::check(token.as_ref())?;
         Ok(result)
     }
 
@@ -4121,14 +4137,32 @@ pub mod pool {
 //! reads). A batch goes parallel only when its texts reach [`PARALLEL_MIN_BYTES`]; below that it
 //! runs on the caller's thread (issue #24).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
+
+static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+/// The host's thread limit ([`set_search_threads`]); 0 = one per core.
+static LIMIT: AtomicUsize = AtomicUsize::new(0);
+
+fn pool_threads(limit: usize) -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    if limit == 0 { cores } else { limit.min(cores) }
+}
+
+/// Limits the search pool to `threads` threads (0 = one per core, the
+/// default; more than the cores = the cores), e.g. on a phone. Process-wide;
+/// the pool is built at the first search, so the limit must be set before
+/// it: once built, true only when it already has that many threads.
+pub fn set_search_threads(threads: usize) -> bool {
+    LIMIT.store(threads, Ordering::SeqCst);
+    POOL.get().is_none_or(|p| p.current_num_threads() == pool_threads(threads))
+}
 
 /// The normal-priority pool for a search batch's parallel text work: the
 /// threads stay alive between calls, so a batch pays no thread spawn.
 pub fn search_pool() -> &'static rayon::ThreadPool {
-    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
     POOL.get_or_init(|| {
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let threads = pool_threads(LIMIT.load(Ordering::SeqCst));
         rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
             .thread_name(|i| format!("seforim-search-{i}"))

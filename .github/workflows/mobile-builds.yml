@@ -20,8 +20,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/checkout-engine-sources-and-faiss
+      # Two builds: in one, the library's default `onnx` feature would replace the tool's mock embedding.
       - name: build the test set tool and the host library
-        run: cargo build --locked -p semantic-test-library -p seforim-engine
+        run: |
+          cargo build --locked -p semantic-test-library
+          cargo build --locked -p seforim-engine
       - name: write the test set
         run: |
           target/debug/semantic-test-library "$PWD/sset" > sset.json

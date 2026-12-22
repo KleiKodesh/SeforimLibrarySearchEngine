@@ -1,0 +1,11 @@
+$ C:/bench/dartcli/bundle/bin/otzaria_demo.exe typespeed --native D:/a/SeforimSearchEngine/SeforimSearchEngine/target/release/seforim_search_native.dll --dump-request C:\bench\typespeed\q-dist-any-common-request.json --db C:\bench\data\seforim.db --index C:/bench/indexes/ours-marks --runs 5 --page 50 --distance 3 --any-order --cross-line אמר רבי
+exit 0
+{"open_ms":2.366}
+{"run":0,"first_ms":130.646,"rows":50,"snippets":50,"hits_so_far":1025,"complete":false}
+{"run":1,"first_ms":22.166,"rows":50,"snippets":50,"hits_so_far":1025,"complete":false}
+{"run":2,"first_ms":23.523,"rows":50,"snippets":50,"hits_so_far":1025,"complete":false}
+{"run":3,"first_ms":21.662,"rows":50,"snippets":50,"hits_so_far":1025,"complete":false}
+{"run":4,"first_ms":21.622,"rows":50,"snippets":50,"hits_so_far":1025,"complete":false}
+{"run":5,"first_ms":21.951,"rows":50,"snippets":50,"hits_so_far":1025,"complete":false}
+
+--- stderr ---

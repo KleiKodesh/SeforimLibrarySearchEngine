@@ -1,12 +1,12 @@
 $ D:/a/SeforimSearchEngine/SeforimSearchEngine/kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo.exe typespeed --db C:\bench\data\seforim.db --index C:/bench/indexes/ours-marks --runs 5 --page 50 --distance 0 --ordered --cross-line אברהם יצחק
 exit 0
-{"open_ms":80.271}
-{"run":0,"first_ms":72.830,"rows":50,"snippets":50,"hits_so_far":203,"complete":false}
-{"run":1,"first_ms":14.047,"rows":50,"snippets":50,"hits_so_far":203,"complete":false}
-{"run":2,"first_ms":13.661,"rows":50,"snippets":50,"hits_so_far":203,"complete":false}
-{"run":3,"first_ms":13.934,"rows":50,"snippets":50,"hits_so_far":203,"complete":false}
-{"run":4,"first_ms":13.943,"rows":50,"snippets":50,"hits_so_far":203,"complete":false}
-{"run":5,"first_ms":13.829,"rows":50,"snippets":50,"hits_so_far":203,"complete":false}
+{"open_ms":71.549}
+{"run":0,"first_ms":63.205,"rows":50,"snippets":50,"hits_so_far":203,"complete":false}
+{"run":1,"first_ms":14.068,"rows":50,"snippets":50,"hits_so_far":203,"complete":false}
+{"run":2,"first_ms":14.754,"rows":50,"snippets":50,"hits_so_far":203,"complete":false}
+{"run":3,"first_ms":14.560,"rows":50,"snippets":50,"hits_so_far":203,"complete":false}
+{"run":4,"first_ms":14.260,"rows":50,"snippets":50,"hits_so_far":203,"complete":false}
+{"run":5,"first_ms":14.109,"rows":50,"snippets":50,"hits_so_far":203,"complete":false}
 
 --- stderr ---
 db: C:\bench\data\seforim.db

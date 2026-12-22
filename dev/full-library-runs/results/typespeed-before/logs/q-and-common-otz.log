@@ -1,0 +1,24 @@
+=== uncached
+$ dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe search C:\bench\data\seforim.db C:/bench/indexes/otzaria --limit 50 --repeat 6 --clear-cache --mode advanced --scope paragraph אמר רבי
+exit 0
+open: 5 ms
+[2026-12-22T00:28:07Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 156173 hits in 29.6 ms (first batch 29.6 ms)
+[2026-12-22T00:28:07Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 156173 hits in 9.3 ms (first batch 9.3 ms)
+[2026-12-22T00:28:07Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 156173 hits in 9.0 ms (first batch 9.0 ms)
+[2026-12-22T00:28:07Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 156173 hits in 9.7 ms (first batch 9.7 ms)
+[2026-12-22T00:28:07Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 156173 hits in 9.6 ms (first batch 9.6 ms)
+[2026-12-22T00:28:07Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 156173 hits in 9.5 ms (first batch 9.5 ms)
+
+=== cached
+$ dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe search C:\bench\data\seforim.db C:/bench/indexes/otzaria --limit 50 --repeat 2 --mode advanced --scope paragraph אמר רבי
+exit 0
+open: 5 ms
+search: 156173 hits in 29.4 ms (first batch 29.4 ms)
+search: 156173 hits in 3.9 ms (first batch 3.9 ms)
+

@@ -1,0 +1,24 @@
+=== uncached
+$ dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe search C:\bench\data\seforim.db C:/bench/indexes/otzaria --limit 50 --repeat 6 --clear-cache --mode advanced --options סיומות יצחק
+exit 0
+open: 5 ms
+[2026-12-22T00:28:34Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 121311 hits in 16.8 ms (first batch 16.8 ms)
+[2026-12-22T00:28:34Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 121311 hits in 2.8 ms (first batch 2.8 ms)
+[2026-12-22T00:28:34Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 121311 hits in 2.8 ms (first batch 2.8 ms)
+[2026-12-22T00:28:34Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 121311 hits in 2.7 ms (first batch 2.7 ms)
+[2026-12-22T00:28:34Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 121311 hits in 2.6 ms (first batch 2.6 ms)
+[2026-12-22T00:28:34Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 121311 hits in 2.8 ms (first batch 2.8 ms)
+
+=== cached
+$ dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe search C:\bench\data\seforim.db C:/bench/indexes/otzaria --limit 50 --repeat 2 --mode advanced --options סיומות יצחק
+exit 0
+open: 5 ms
+search: 121311 hits in 16.8 ms (first batch 16.8 ms)
+search: 121311 hits in 0.8 ms (first batch 0.8 ms)
+

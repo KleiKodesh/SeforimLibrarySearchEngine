@@ -1,0 +1,14 @@
+$ D:/a/SeforimSearchEngine/SeforimSearchEngine/kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo.exe typespeed --db C:\bench\data\seforim.db --index C:/bench/indexes/ours-marks --runs 5 --page 50 --opt KtivMaleHaser תורה
+exit 0
+{"open_ms":79.970}
+{"run":0,"first_ms":64.585,"rows":50,"snippets":50,"hits_so_far":3072,"complete":false}
+{"run":1,"first_ms":8.656,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"run":2,"first_ms":11.131,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"run":3,"first_ms":7.862,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"run":4,"first_ms":7.424,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"run":5,"first_ms":6.957,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+
+--- stderr ---
+db: C:\bench\data\seforim.db
+index: C:/bench/indexes/ours-marks
+engine: 0.3.0  runtime: .NET 10.0.16

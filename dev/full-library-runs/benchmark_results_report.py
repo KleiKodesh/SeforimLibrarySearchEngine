@@ -176,10 +176,10 @@ md.append(f"""## Engines compared
 | Cold start: an opened index warms its dictionaries, fast fields, norms and FM sidecar into the OS page cache on a background thread (tantivy `PageWarmer`), no search, no API | done |
 | Packaging (issue #17): C ABI version check at load (`se_abi_version`), Dart Native Assets hook (SHA-256 pinned prebuilt download / cargo / local file), NuGet RIDs win/linux/osx x64+arm64, release workflow + sync check | done |
 | Resume after a catalog position (FtsLib's `afterPosition`; C# demo `PositionOfLine`, Core's `StreamSearch` with `Restarted`) | done |
-| User regex `/.../` (word kind, several words AND-ed; the line kind only in a book's text, rejected in library search) | done |
+| User regex `/.../` (word kind, several words AND-ed; the line kind in a book's text and, since ABI 71, over the library: `line_regex`, the host's texts decide the candidates) | done |
 | Relevance / generation order (option; catalog default) + notice when positions are needed | done |
 | Truncated flag when a cap is hit | done |
-| Locate match mode: best window (default) or ALL MATCHES (whole text, every full occurrence marked, session locates; Core passes it through); find in an open text without an index (`se_find_all_matches`: words or phrase, quotes / marks options; both engines) | done; unit tests |
+| Locate match mode: best window (default) or ALL MATCHES (whole text, every full occurrence marked, session locates; Core passes it through); find in an open text without an index (`se_find_all_matches`: words or phrase, quotes / marks options; both engines); find in texts with no index with the library search's whole request (`se_find_in_texts`, ABI 71: C# `TextFinder.Find`, Dart `findInTexts`) | done; unit tests |
 | Footnotes (schema 7 `line_note`) as a virtual notes book after each book; ids in a reserved 64-bit range (2^52+, JS-safe), hit maps to the source line (both engines) | done; unit tests; full-DB rerun pending |
 | Cross-line phrases (one break, any search type; line-edge enumerators skipped as Otzaria) and same-section scope | built; unit tests; full-DB verification pending |
 | Fuzzy: a swap of two adjacent letters is one edit (Otzaria; FtsLib changed too) | done |
@@ -379,6 +379,24 @@ else:
                       f"{_c('cs', 'cold')} | {_c('otz', 'cold')} |")
     md.append("")
     md.append("Over budget (warm): " + ("none." if not _over else "; ".join(f"{q} ({h}: {v})" for q, h, v in _over) + ".") + "\n")
+    _bf = os.path.join(SP, "typespeed-before", "typespeed.json")
+    if os.path.exists(_bf):
+        _p = json.load(open(_bf, encoding="utf-8"))
+        md.append("Before / after, the queries over 50 ms warm in either run (warm medians; before = "
+                  + _p["meta"].split("commit ")[-1].rstrip(".") + "; shared runners differ in speed: "
+                  "Otzaria's column, the same engine in both runs, shows by how much):\n")
+        md.append("| query | Dart before | Dart after | C# before | C# after | Otzaria before | Otzaria after |")
+        md.append("|---|---|---|---|---|---|---|")
+        def _w(d, q, h):
+            x = (d["rows"].get(q) or {}).get(h)
+            return None if not x or x.get("exit") else x["warm"]["first_ms"]
+        for _ty in _d["types"]:
+            for _q in _ty["queries"]:
+                _vals = [_w(_p, _q, "dart"), _w(_d, _q, "dart"), _w(_p, _q, "cs"), _w(_d, _q, "cs")]
+                if max((v for v in _vals if v is not None), default=0) > 50:
+                    md.append(f"| {_q} | " + " | ".join(t(v) for v in _vals)
+                              + f" | {t(_w(_p, _q, 'otz'))} | {t(_w(_d, _q, 'otz'))} |")
+        md.append("")
     for _h, _n in (("dart", "Dart"), ("cs", "C#"), ("otz", "Otzaria")):
         _v = sorted((x[_h]["cold"]["first_ms"], q) for q, x in _d["rows"].items() if x.get(_h) and not x[_h].get("exit"))
         if _v:

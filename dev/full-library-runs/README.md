@@ -57,15 +57,17 @@ minutes otherwise.
 distance, or 1000 (anywhere in the line); `w~k` = fuzzy k; wildcards, `%`, `|` and quoted
 phrases have no Otzaria equivalent and are `n/a`.
 
-**Speed per search type** (`search_speed_by_type.py`, workflow [typespeed](../../.github/workflows/search-speed-vs-otzaria.yml)):
-ours (C ABI, positions + keep-marks index) vs Otzaria on `search-speed-by-type-queries.json`: every search type
-(single word, AND, phrase, distance in order / any order, prefix / suffix / infix by option and
-FtsLib syntax, fuzzy 1 and 2, nikud ignored / required, grammar, ktiv, negative, cross-line,
-same section, book filter), common / medium / rare queries, each with ours' request and the
-Otzaria driver's arguments. Per query and engine: first page (256 hits with snippets) and total,
-cold (first search in a fresh process) and warm (median), hit counts, ours' stages
-(engine-first / text / locate / rest); Otzaria's page cache is cleared before each run
-(`--clear-cache`), its cached repeat is reported apart. Results: `dev/full-library-runs/results/typespeed/`.
+**Speed per search type** (`search_speed_by_type.py`, workflow [typespeed](../../.github/workflows/search-speed-vs-otzaria.yml)),
+the measure of CONTRIBUTING.md's 100 ms first-page rule: every search type of
+`search-speed-by-type-queries.json` (single word, AND, phrase, distance in order / any order, prefix / suffix /
+infix, fuzzy 1 and 2, nikud ignored / required, grammar, ktiv, negative, word and line regex, cross-line, same
+section, book filters, relevance and generation order), common / medium / rare queries, on the app's index
+(positions + keep marks). Per query: the first page (page 50, rows with snippets) warm (median of 5) and cold
+through the Dart simple API (`SeforimLibrary.search(...).first`, demo `typespeed`), the C# simple API
+(`SeforimIndex.SearchStreaming` + page texts + locate, demo `typespeed`), the C ABI (stages engine-first / text /
+locate / rest, and one run with the engine's `[timing]` lines) and Otzaria's engine. Input `perf` profiles the
+given queries' first page on Linux under `perf` instead. Results: `dev/full-library-runs/results/typespeed/`
+(`typespeed-before/`: the first run, before the speed work, for the before / after table).
 
 ## 3. What you need
 

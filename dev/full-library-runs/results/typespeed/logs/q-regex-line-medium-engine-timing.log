@@ -1,0 +1,7 @@
+{"open_ms": 7.800999999972191}
+{"run": 0, "hits": 9616, "page": 50, "engine_first_ms": 50.08580000003349, "text_ms": 1.2037000001328124, "locate_ms": 0.5043999999543303, "first_ms": 51.79390000012063, "rest_ms": 0.9393000000272878, "total_ms": 52.73320000014792}
+{"run": 1, "hits": 9616, "page": 50, "engine_first_ms": 11.894099999835817, "text_ms": 0.5037000000811531, "locate_ms": 0.20079999990230135, "first_ms": 12.598599999819271, "rest_ms": 1.6659000000345259, "total_ms": 14.264499999853797}
+  [timing] line regex candidates (narrowed): 39.9 ms
+  [timing] stream: 9616 candidates, 9616 hits, 2.7 ms
+  [timing] line regex candidates (narrowed): 3.1 ms
+  [timing] stream: 9616 candidates, 9616 hits, 2.3 ms

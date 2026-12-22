@@ -157,19 +157,24 @@ void main() {
   });
 
   // Engine scanner word counts (FtsLib / Otzaria word model: runs of letters,
-  // marks and ASCII digits; quotes stay only between letters).
+  // marks and ASCII digits; quotes stay only between letters; Otzaria's
+  // transparent chars `*[]^$\+.~` ` and bidi / zero-width chars join).
   test('words split as the engine scanner does (issue #9 CB05)', () {
     const a = '\u05D0\u05D1', b = '\u05D2\u05D3', c = '\u05D4\u05D5';
     final cases = <String, List<String>>{
       '$a,$b': [a, b],
-      '$a.$b;$c': [a, b, c],
+      '$a.$b;$c': ['$a$b', c],
+      '$a[$b]$c': ['$a$b$c'],
+      '$a\u200F $b\u200E$c': [a, '$b$c'],
+      '$a*$b~$c': ['$a$b$c'],
+      '\u05D6\u2019\u05DC $a\u2018': ["\u05D6'\u05DC", a],
       '$a:$b!$c?': [a, b, c],
       '$a($b)': [a, b],
       '$a\u05C3 $b\u05C0$c': [a, b, c], // sof pasuq, paseq
       '$a\u2013$b \u00A0$c': [a, b, c], // en dash, nbsp
       '${a}5,$b': ['${a}5', b],
       '\u05D0"\u05D1, $b': ['\u05D0"\u05D1', b],
-      '$a/$b+$c': [a, b, c],
+      '$a/$b+$c': [a, '$b$c'],
     };
     cases.forEach((q, want) => expect(splitQueryWords(q), want, reason: q.codeUnits.toString()));
   });

@@ -62,9 +62,14 @@ String _decodeEntity(Match m) {
   return String.fromCharCode(cp);
 }
 
+/// Otzaria's `*[]^$\+.~` ` and the invisible bidi / zero-width chars (`is_invisible_char`):
+/// neither a word char nor a separator, in Otzaria's sanitize_query and the engine's scanner.
+final _transparent = RegExp(r'[*\[\]^$\\+.~`\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]');
+
 /// Otzaria's query sanitizer: numeric entities decode first and named ones
-/// separate (see [_entity]); every char the engine's scanner does not keep in a word become spaces,
-/// presentation forms fold to letters + marks; ״/׳ → "/', maqaf, hyphen and `|` → space
+/// separate (see [_entity]); Otzaria's transparent chars are dropped (the word goes on);
+/// every other char the engine's scanner does not keep in a word becomes a space,
+/// presentation forms fold to letters + marks; ״/׳ (and typographic quotes) → "/', maqaf, hyphen and `|` → space
 /// (Otzaria: `|` separates; the engine cuts typed words there too), collapse
 /// spaces; `"` at a word edge separates, between letters it stays (רמב"ם);
 /// `''` → `"`.
@@ -84,7 +89,10 @@ List<(String, int?)> splitQueryWordsWithPhrases(String query) {
   // one char for one char, so offsets hold for the phrase spans
   final q = SeforimIndex.reducePairedReadings(foldPresentationForms(query.replaceAllMapped(_entity, _decodeEntity)))
       .replaceAll(RegExp('[״“”„]'), '"')
-      .replaceAll('׳', "'")
+      .replaceAll(RegExp('[׳‘’]'), "'")
+      // Otzaria's transparent chars (sanitize_query; the engine's scanner, `is_transparent`): swallowed
+      // without breaking the word, so `א.ב` and `וי[א]מר` are one word each, as in the index
+      .replaceAll(_transparent, '')
       .replaceAll(RegExp('[־|-]'), ' ')
       // every other char the engine's scanner does not keep in a word
       // (letters, marks, ASCII digits, quotes) separates, as it does there

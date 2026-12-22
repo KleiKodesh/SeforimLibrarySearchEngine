@@ -2861,7 +2861,16 @@ impl LineIndex {
             let mut by_key: Vec<usize> = (0..all_keys.len()).collect();
             by_key.sort_unstable_by_key(|&i| all_keys[i]);
             let sorted: Vec<(u32, DocId)> = by_key.iter().map(|&i| all_keys[i]).collect();
+            let t_bm25 = std::time::Instant::now();
             let got = order::bm25_scores(&searcher, self.fields.text, terms, &sorted, cancel.as_ref())?;
+            if timing {
+                eprintln!(
+                    "  [timing] bm25 scores of {} hits: {:.1} ms",
+                    sorted.len(),
+                    t_bm25.elapsed().as_secs_f64() * 1000.0
+                );
+            }
+            let t_sort = std::time::Instant::now();
             let aligned = all_keys.len() == hits.len();
             debug_assert!(aligned, "every collected hit keeps its doc");
             let mut scores = vec![0.0; hits.len()];
@@ -2886,6 +2895,9 @@ impl LineIndex {
             }
             if self.options.positions && docs.len() == hits.len() {
                 session.set_hit_docs(&hits, docs);
+            }
+            if timing {
+                eprintln!("  [timing] scored hits sorted: {:.1} ms", t_sort.elapsed().as_secs_f64() * 1000.0);
             }
             if stream {
                 let source = self.sorted_source(&mut session, hits, Some(scores));

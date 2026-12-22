@@ -391,6 +391,54 @@ void main() {
     }
   }, timeout: const Timeout(Duration(minutes: 3)));
 
+  // Grouped line regex: a paused listener pauses the paging, and a cancel
+  // ends the stream with SearchCancelledException, as ungrouped.
+  test('line regex grouped: paused between pages, a cancel ends it with an error', () async {
+    final db = '${tmp.path}/grouped-cancel.db', dir = '${tmp.path}/grouped-cancel-idx';
+    final w = sqlite3.open(db);
+    w.execute('CREATE TABLE category (id INTEGER PRIMARY KEY, parentId INTEGER, title TEXT, level INTEGER, '
+        'orderIndex INTEGER)');
+    w.execute('CREATE TABLE book (id INTEGER PRIMARY KEY, categoryId INTEGER, title TEXT, orderIndex INTEGER, '
+        'contentHash INTEGER)');
+    w.execute('CREATE TABLE line (id INTEGER PRIMARY KEY, bookId INTEGER, lineIndex INTEGER, content, '
+        'heRef TEXT, tocEntryId INTEGER)');
+    w.execute("INSERT INTO category VALUES (1, NULL, 'c', 0, 1)");
+    for (var b = 1; b <= 30; b++) {
+      w.execute("INSERT INTO book VALUES ($b, 1, 'b$b', $b, $b)");
+      w.execute("INSERT INTO line VALUES ($b, $b, 0, 'w1 alpha', NULL, NULL)");
+    }
+    w.close();
+    await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(db), dir, nativePath: native).toList();
+    final rec = _Recording(SeforimDb.open(db));
+    final lib = await SeforimLibrary.open(dir, source: rec, closeSource: true, nativePath: native);
+    try {
+      final token = SearchCancelToken();
+      final pages = StreamIterator(lib.search(SearchOptions(lineRegex: r'/^w1 alpha/'),
+          grouping: Grouping.sameSection, pageSize: 1, cancel: token));
+      expect(await pages.moveNext(), isTrue);
+      expect(pages.current.results.single.lineId, 1);
+      // paused: at most the page already on its way, the rest wait (else
+      // they would be queued before the cancel and the stream would end
+      // without the error)
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      token.cancel();
+      var more = 0;
+      Object? error;
+      try {
+        while (await pages.moveNext()) {
+          more++;
+        }
+      } catch (e) {
+        error = e;
+      }
+      expect(more, lessThanOrEqualTo(1));
+      expect(error, isA<SearchCancelledException>());
+      await pages.cancel();
+    } finally {
+      await lib.close();
+    }
+  });
+
   // The host takes the first page and closes the library at once (the
   // search still reading its next chunk): no error escapes.
   test('closing the library while a search reads past its first page', () async {

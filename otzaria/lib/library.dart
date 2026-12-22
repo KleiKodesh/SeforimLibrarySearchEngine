@@ -97,7 +97,10 @@ final class ResultPage {
   /// words to highlight in an opened book: [SeforimLibrary.findInText]).
   final List<String> terms;
 
-  /// Grouped search: the number of groups (with [complete]).
+  /// Grouped search: the number of groups. Known up front (every page)
+  /// when every hit is grouped first; a line regex's groups are built as
+  /// its candidates are decided, so there it comes with [complete] only
+  /// (null before).
   final int? groupCount;
 
   /// The search kept fewer hits than matched ([SearchInfo.truncated]: a
@@ -394,8 +397,11 @@ final class SeforimLibrary {
         if (matchMode != SnippetMatchMode.bestWindow) await s.setMatchMode(matchMode);
         if (grouping != null) {
           if (options.lineRegex != null) {
-            await _groupedLines(s, out, grouping, options.contextWords, offset, limit, pageSize, withCounts,
-                () => stopped || token.isCancelled);
+            await _groupedLines(
+                s, out, grouping, options.contextWords, offset, limit, pageSize, withCounts, () => stopped, token,
+                () async {
+              if (out.isPaused) await (resumed = Completer<void>()).future;
+            });
           } else {
             await _grouped(s, out, grouping, options.contextWords, offset, limit, pageSize, withCounts, () => stopped);
           }
@@ -522,11 +528,30 @@ final class SeforimLibrary {
   /// ends the search where the 100,000th passing line is, as in the
   /// ungrouped pages) and the passing ones grouped; a section never spans
   /// books, so a book's groups are final when the next book starts and go
-  /// out as pages. Held at once: one chunk, the open book's groups (each its
-  /// first [mergedSiblingsCap] + 1 members and its size) and the groups not
-  /// yet sent.
-  Future<void> _groupedLines(AsyncSearchSession s, StreamController<ResultPage> out, Grouping grouping,
-      int contextWords, int offset, int limit, int pageSize, bool withCounts, bool Function() stopped) async {
+  /// out as pages (a page as soon as it has [pageSize] final groups). The
+  /// book is the earliest point: [SeforimDataSource.sectionsOf] does not
+  /// promise a section's lines are contiguous, so a section is final only
+  /// when its book is. Held at once: one chunk, the open book's groups (each
+  /// its first [mergedSiblingsCap] + 1 members and its size) and the groups
+  /// not yet sent. [token] cancelled: ends with [SearchCancelledException],
+  /// like the ungrouped pages; [whilePaused]: waits while the listener is
+  /// paused (no reading ahead of the pages taken).
+  Future<void> _groupedLines(
+      AsyncSearchSession s,
+      StreamController<ResultPage> out,
+      Grouping grouping,
+      int contextWords,
+      int offset,
+      int limit,
+      int pageSize,
+      bool withCounts,
+      bool Function() stopped,
+      SearchCancelToken token,
+      Future<void> Function() whilePaused) async {
+    void checkCancel() {
+      if (token.isCancelled) throw SearchCancelledException('search cancelled');
+    }
+
     final open = <(int, int), _LineGroup>{};
     var openBook = -1;
     final ready = <_LineGroup>[];
@@ -552,7 +577,9 @@ final class SeforimLibrary {
     // and the group count), nothing more is shown
     var showing = true;
     while (!stopped()) {
+      if (showing) await whilePaused();
       while (!exhausted && !stopped() && (!showing || ready.length < pageSize)) {
+        checkCancel();
         if (!s.isComplete && at + chunk > s.hitCount) await s.pull(at + chunk);
         final first = at;
         var placed = at < s.hitCount ? await s.hits(at, chunk) : const <PlacedHit>[];
@@ -619,6 +646,7 @@ final class SeforimLibrary {
       final refs = await source.heRefs([for (final id in sibIds) if (!_isUser(id)) id]);
       final counts = done && withCounts ? await _exactCounts(s) : null;
       if (stopped()) break;
+      checkCancel();
       out.add(ResultPage([
         for (var i = 0; i < reps.length; i++)
           _groupedHit(reps[i], page[i].size, [
@@ -639,7 +667,9 @@ final class SeforimLibrary {
       }
     }
     if (!stopped() && !showing) {
+      checkCancel();
       final c = await _exactCounts(s);
+      checkCancel();
       if (!stopped()) {
         out.add(ResultPage(const [], c.total, true,
             counts: c, terms: await s.takeNewTerms(), groupCount: groupCount, truncated: (await s.info()).truncated));

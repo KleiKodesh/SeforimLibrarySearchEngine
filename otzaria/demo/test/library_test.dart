@@ -1,6 +1,7 @@
 // The host library (seforim_db.dart): index build from seforim.db with
 // progress, the ready-made search (texts, snippets, highlights), counts,
 // find in a book, line locations.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:otzaria_search/seforim_db_sqlite.dart';
@@ -20,6 +21,56 @@ String? _nativePath() {
     dir = dir.parent;
   }
   return null;
+}
+
+/// A data source that records which lines the search read.
+class _Recording implements SeforimDataSource {
+  _Recording(this.inner);
+  final SeforimDataSource inner;
+  final texts = <int>{}, refs = <int>{}, locations = <int>{};
+  @override
+  FutureOr<Map<int, String>> lineTexts(Iterable<int> ids) {
+    texts.addAll(ids);
+    return inner.lineTexts(ids);
+  }
+
+  @override
+  FutureOr<Map<int, SnippetText>> snippetTexts(Iterable<int> lineIds, Iterable<int> shortLineIds) =>
+      inner.snippetTexts(lineIds, shortLineIds);
+  @override
+  FutureOr<Map<int, LineLocation>> lineLocations(Iterable<int> ids) {
+    locations.addAll(ids);
+    return inner.lineLocations(ids);
+  }
+
+  @override
+  FutureOr<Map<int, String>> heRefs(Iterable<int> ids) {
+    refs.addAll(ids);
+    return inner.heRefs(ids);
+  }
+
+  @override
+  FutureOr<Map<int, String>> bookTitles() => inner.bookTitles();
+  @override
+  FutureOr<Map<int, int>> sectionsOf(Iterable<int> ids) => inner.sectionsOf(ids);
+  @override
+  List<int> catalogBookOrder() => inner.catalogBookOrder();
+  @override
+  int bookLineCount(int bookId) => inner.bookLineCount(bookId);
+  @override
+  Map<int, int> bookLineCounts() => inner.bookLineCounts();
+  @override
+  Iterable<DbLine> bookLines(int bookId) => inner.bookLines(bookId);
+  @override
+  bool get hasNotes => inner.hasNotes;
+  @override
+  void checkNoteIds() => inner.checkNoteIds();
+  @override
+  String fingerprint() => inner.fingerprint();
+  @override
+  Map<int, int>? bookContentHashes() => inner.bookContentHashes();
+  @override
+  void close() => inner.close();
 }
 
 void main() {
@@ -153,6 +204,28 @@ void main() {
       expect(left.single.userSource!.key, 'c:/a.pdf');
       final mixed = await lib.counts(SearchOptions(terms: ftsTerms('alpha')));
       expect(mixed.total, 10); // the deleted document is gone
+    } finally {
+      await lib.close();
+    }
+  });
+
+  // A line regex: the texts decide the candidates. Only passing lines get
+  // their references and places; the page's hit count is passing hits, not
+  // candidates; a limit reads no candidate past what it needs.
+  test('line regex pages: passing lines only, hit count, limit', () async {
+    final rec = _Recording(SeforimDb.open(dbPath));
+    final lib = await SeforimLibrary.open(idx, source: rec, closeSource: true, nativePath: native);
+    try {
+      final pages = await lib.search(SearchOptions(lineRegex: r'/^w[12] /'), pageSize: 50).toList();
+      expect([for (final p in pages) ...p.results].map((h) => h.lineId), [7, 8, 2, 3]);
+      expect(pages.last.hitCount, 4, reason: 'passing hits, not the candidates');
+      expect(rec.refs, {7, 8, 2, 3});
+      expect(rec.locations, {7, 8, 2, 3});
+      rec.texts.clear();
+      final one = await lib.search(SearchOptions(lineRegex: r'/^w[12] /'), pageSize: 50, limit: 1).toList();
+      expect([for (final p in one) ...p.results].map((h) => h.lineId), [7]);
+      // catalog order: book 2 (lines 6..10) first; line 6 fails, line 7 passes
+      expect(rec.texts, {6, 7});
     } finally {
       await lib.close();
     }

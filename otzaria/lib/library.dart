@@ -85,6 +85,10 @@ final class ResultPage {
   const ResultPage(this.results, this.hitCount, this.complete,
       {this.counts, this.terms = const [], this.groupCount});
   final List<SearchHit> results;
+
+  /// The hits so far (all of them once [complete]). When the texts decide
+  /// the hits (a line regex, or text-level checks on an index without
+  /// positions): the passing hits found so far, never the candidates.
   final int hitCount;
   final bool complete;
   final HitCounts? counts;
@@ -105,12 +109,12 @@ final class BookMatch {
   final List<TextMatch> matches;
 }
 
-/// seforim.db + its index, ready to search; optionally a user index of host
-/// documents beside it (issue #44).
 /// The largest chunk of candidates read at once when the texts decide the
 /// hits (a line regex): the chunk doubles from the page size up to it.
 const int _maxDecidedChunk = 4096;
 
+/// seforim.db + its index, ready to search; optionally a user index of host
+/// documents beside it (issue #44).
 final class SeforimLibrary {
   SeforimLibrary._(this.source, this.worker, this.indexDir, this._ownsSource);
 
@@ -352,6 +356,9 @@ final class SeforimLibrary {
         // chunks: few pass, and each read is a round trip), kept for the next
         final carry = <SearchHit>[];
         var chunk = pageSize;
+        // decided hits: the passing ones found so far (the session's hit
+        // count is its candidates)
+        var passed = 0;
         var done = false;
         while (!stopped && (limit <= 0 || sent < limit)) {
           if (out.isPaused) await (resumed = Completer<void>()).future;
@@ -365,14 +372,20 @@ final class SeforimLibrary {
             carry.removeRange(0, take);
           }
           while (!stopped && ready.length < n) {
-            final want = decided ? chunk : n - ready.length;
+            // with a limit, never more candidates than hits still wanted
+            // (each may pass): no text is read past the limit
+            final want = !decided
+                ? n - ready.length
+                : limit > 0 && n - ready.length < chunk
+                    ? n - ready.length
+                    : chunk;
             if (at + want > s.hitCount && !s.isComplete) await s.pull(at + want);
             placed = at < s.hitCount ? await s.hits(at, want) : const <PlacedHit>[];
             at += placed.length;
             if (placed.isEmpty) break;
-            var got = await _ready(s, placed, options.contextWords);
+            var got = await _ready(s, placed, options.contextWords, passingOnly: decided);
             if (decided) {
-              got = [for (final h in got) if (h.snippet != null) h];
+              passed += got.length;
               if (chunk < _maxDecidedChunk) chunk *= 2;
             }
             if (skip > 0) {
@@ -391,13 +404,13 @@ final class SeforimLibrary {
           sent += ready.length;
           if (stopped) break;
           done = s.isComplete && at >= s.hitCount && carry.isEmpty;
-          out.add(ResultPage(ready, s.hitCount, done,
+          out.add(ResultPage(ready, decided ? passed : s.hitCount, done,
               counts: done && withCounts ? await _exactCounts(s) : null, terms: await s.takeNewTerms()));
           if (done || (placed.isEmpty && ready.isEmpty && carry.isEmpty)) break;
         }
         if (withCounts && !done && !stopped) {
           final c = await _exactCounts(s);
-          if (!stopped) out.add(ResultPage(const [], s.hitCount, true, counts: c, terms: await s.takeNewTerms()));
+          if (!stopped) out.add(ResultPage(const [], decided ? c.total : s.hitCount, true, counts: c, terms: await s.takeNewTerms()));
         }
       } catch (e, st) {
         if (!stopped) out.addError(e, st);
@@ -524,15 +537,25 @@ final class SeforimLibrary {
     }
   }
 
-  Future<List<SearchHit>> _ready(AsyncSearchSession s, List<PlacedHit> placed, int contextWords) async {
+  Future<List<SearchHit>> _ready(AsyncSearchSession s, List<PlacedHit> placed, int contextWords,
+      {bool passingOnly = false}) async {
     if (placed.isEmpty) return const [];
     final ids = <int>{for (final h in placed) h.lineId, for (final h in placed) ?h.nextLineId};
     final texts = await _texts(ids);
     final pairs = placed.any((h) => h.nextLineId != null);
-    final lineTexts = [for (final h in placed) texts[h.lineId] ?? ''];
-    final snippets = pairs
+    var lineTexts = [for (final h in placed) texts[h.lineId] ?? ''];
+    var snippets = pairs
         ? await s.locatePairs(lineTexts, [for (final h in placed) h.nextLineId == null ? null : texts[h.nextLineId]])
         : await s.locateBatch(lineTexts);
+    if (passingOnly) {
+      // the texts decide the hits: the rest (references, places, titles,
+      // context) only for the lines that pass
+      final keep = [for (var i = 0; i < placed.length; i++) if (snippets[i] != null) i];
+      if (keep.isEmpty) return const [];
+      placed = [for (final i in keep) placed[i]];
+      lineTexts = [for (final i in keep) lineTexts[i]];
+      snippets = [for (final i in keep) snippets[i]];
+    }
     final short = [
       for (var i = 0; i < placed.length; i++)
         if (placed[i].nextLineId == null && (snippets[i]?.isShort(contextWords) ?? false)) placed[i].lineId

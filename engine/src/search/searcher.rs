@@ -4368,6 +4368,7 @@ impl Source {
                 }
             }
             Source::Scorer { child, scorer, alive, max_doc, cross } => {
+                let t_prof = Instant::now();
                 let doc = if *max_doc == 0 {
                     TERMINATED
                 } else {
@@ -4384,7 +4385,11 @@ impl Source {
                 if doc == TERMINATED {
                     *max_doc = 0;
                 }
+                let t_scan = t_prof.elapsed();
                 let (hits, docs) = child.drain();
+                if std::env::var_os("SEFORIM_ENGINE_TIMING").is_some() && chunk <= FIRST_CHUNK {
+                    eprintln!("  [timing] PROF scan {:.2} ms, drain {:.2} ms", t_scan.as_secs_f64() * 1000.0, (t_prof.elapsed() - t_scan).as_secs_f64() * 1000.0);
+                }
                 // segment 0: a scan runs only on the one position-sorted
                 // segment (`LineIndex::catalog_ordered`)
                 let docs: Vec<(u64, u32, DocId)> = hits.iter().zip(docs).map(|(h, d)| (h.line_id, 0, d)).collect();
@@ -4605,7 +4610,11 @@ pub(crate) fn produce(
     loop {
         let step = (|| -> Result<(Batch, bool)> {
             CancelToken::check(cancel.as_ref())?;
+            let t_next = Instant::now();
             let (mut batch, done) = source.next(chunk, cancel.as_ref())?;
+            if timing && !first_sent {
+                eprintln!("  [timing] PROF source.next {} -> {} hits, last doc {:?}: {:.2} ms (since produce start {:.2})", chunk, batch.hits.len(), batch.docs.last().map(|d| d.2), t_next.elapsed().as_secs_f64() * 1000.0, t.elapsed().as_secs_f64() * 1000.0);
+            }
             candidates += batch.hits.len();
             if let Some(f) = filter.as_mut().filter(|_| !batch.hits.is_empty()) {
                 let crossing: Vec<bool> = batch.hits.iter().map(|h| h.next_line_id.is_some()).collect();

@@ -1,24 +1,24 @@
 === uncached
 $ dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe search C:\bench\data\seforim.db C:/bench/indexes/otzaria --limit 50 --repeat 6 --clear-cache --mode advanced --options כתיב מלא/חסר יצחק
 exit 0
-open: 4 ms
-[2026-12-22T07:04:07Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
-search: 120891 hits in 16.1 ms (first batch 16.1 ms)
-[2026-12-22T07:04:07Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
-search: 120891 hits in 2.9 ms (first batch 2.9 ms)
-[2026-12-22T07:04:07Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
-search: 120891 hits in 2.8 ms (first batch 2.8 ms)
-[2026-12-22T07:04:07Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
-search: 120891 hits in 2.4 ms (first batch 2.4 ms)
-[2026-12-22T07:04:07Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
-search: 120891 hits in 2.9 ms (first batch 2.9 ms)
-[2026-12-22T07:04:07Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
-search: 120891 hits in 2.4 ms (first batch 2.4 ms)
+open: 7 ms
+[2026-12-22T09:44:32Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 120891 hits in 19.8 ms (first batch 19.8 ms)
+[2026-12-22T09:44:32Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 120891 hits in 3.5 ms (first batch 3.5 ms)
+[2026-12-22T09:44:32Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 120891 hits in 3.7 ms (first batch 3.7 ms)
+[2026-12-22T09:44:32Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 120891 hits in 3.7 ms (first batch 3.7 ms)
+[2026-12-22T09:44:32Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 120891 hits in 3.6 ms (first batch 3.6 ms)
+[2026-12-22T09:44:32Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 120891 hits in 3.4 ms (first batch 3.4 ms)
 
 === cached
 $ dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe search C:\bench\data\seforim.db C:/bench/indexes/otzaria --limit 50 --repeat 2 --mode advanced --options כתיב מלא/חסר יצחק
 exit 0
-open: 4 ms
-search: 120891 hits in 14.9 ms (first batch 14.9 ms)
-search: 120891 hits in 0.6 ms (first batch 0.6 ms)
+open: 7 ms
+search: 120891 hits in 20.0 ms (first batch 20.0 ms)
+search: 120891 hits in 1.0 ms (first batch 1.0 ms)
 

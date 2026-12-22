@@ -1,10 +1,10 @@
-  stage: catalogue: 0.017s
-  stage: open: 0.021s
-  stage: add books: 221.548s
-  stage: commit: 1.929s
-  stage: optimize: 4.117s
-  stage: book order: 0.014s
-build: 7643689 lines, 8154 books indexed (0 missing, 0 failed) of 8154 in 227.655s
+  stage: catalogue: 0.028s
+  stage: open: 0.033s
+  stage: add books: 336.777s
+  stage: commit: 2.563s
+  stage: optimize: 5.758s
+  stage: book order: 0.026s
+build: 7643689 lines, 8154 books indexed (0 missing, 0 failed) of 8154 in 345.199s
 index size: 2182.0 MB in 56 files
   .idx 838.9 MB
   .pos 767.1 MB
@@ -14,4 +14,4 @@ index size: 2182.0 MB in 56 files
   .fieldnorm 14.6 MB
   .json 0.5 MB
   .lock 0.0 MB
-EXIT 0 (3 min)
+EXIT 0 (5 min)

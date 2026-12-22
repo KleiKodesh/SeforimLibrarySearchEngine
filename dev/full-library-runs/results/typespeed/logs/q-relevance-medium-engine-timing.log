@@ -1,13 +1,13 @@
-{"open_ms": 7.992400000148336}
-{"run": 0, "hits": 121449, "page": 50, "engine_first_ms": 31.190000000151485, "text_ms": 1.2991999999485415, "locate_ms": 0.3535000000738364, "first_ms": 32.84270000017386, "rest_ms": 24.301699999796256, "total_ms": 57.14439999997012}
-{"run": 1, "hits": 121449, "page": 50, "engine_first_ms": 21.501199999875098, "text_ms": 0.753000000031534, "locate_ms": 0.3180000001066219, "first_ms": 22.572200000013254, "rest_ms": 23.588999999901716, "total_ms": 46.16119999991497}
+{"open_ms": 11.195300000053976}
+{"run": 0, "hits": 121449, "page": 50, "engine_first_ms": 48.25440000013259, "text_ms": 1.7195999998875777, "locate_ms": 0.5676999999195687, "first_ms": 50.54169999993974, "rest_ms": 35.04410000005009, "total_ms": 85.58579999998983}
+{"run": 1, "hits": 121449, "page": 50, "engine_first_ms": 26.39040000008208, "text_ms": 0.8609999999862339, "locate_ms": 0.5535000000236323, "first_ms": 27.804900000091948, "rest_ms": 36.312299999963216, "total_ms": 64.11720000005516}
   [timing] weight (walks + caps): 0.0 ms
-  [timing] collect 121449 hits: 25.8 ms
-  [timing] relevance scores of 121449 hits: 2.0 ms
-  [timing] relevance first places of 121449: 3.8 ms
-  [timing] stream: 121449 candidates, 121449 hits, 24.9 ms
+  [timing] collect 121449 hits: 40.7 ms
+  [timing] relevance scores of 121449 hits: 2.8 ms
+  [timing] relevance first places of 121449: 5.8 ms
+  [timing] stream: 121449 candidates, 121449 hits, 35.8 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] collect 121449 hits: 17.0 ms
-  [timing] relevance scores of 121449 hits: 1.7 ms
-  [timing] relevance first places of 121449: 3.3 ms
-  [timing] stream: 121449 candidates, 121449 hits, 23.3 ms
+  [timing] collect 121449 hits: 19.7 ms
+  [timing] relevance scores of 121449 hits: 2.7 ms
+  [timing] relevance first places of 121449: 5.4 ms
+  [timing] stream: 121449 candidates, 121449 hits, 35.9 ms

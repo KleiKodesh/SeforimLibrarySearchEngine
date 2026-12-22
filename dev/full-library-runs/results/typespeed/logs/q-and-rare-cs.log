@@ -1,12 +1,12 @@
 $ D:/a/SeforimSearchEngine/SeforimSearchEngine/kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo.exe typespeed --db C:\bench\data\seforim.db --index C:/bench/indexes/ours-marks --runs 5 --page 50 זרזיר עורב
 exit 0
-{"open_ms":65.779}
-{"run":0,"first_ms":48.059,"rows":50,"snippets":50,"hits_so_far":162,"complete":true}
-{"run":1,"first_ms":8.569,"rows":50,"snippets":50,"hits_so_far":162,"complete":true}
-{"run":2,"first_ms":10.525,"rows":50,"snippets":50,"hits_so_far":162,"complete":true}
-{"run":3,"first_ms":7.519,"rows":50,"snippets":50,"hits_so_far":162,"complete":true}
-{"run":4,"first_ms":7.476,"rows":50,"snippets":50,"hits_so_far":162,"complete":true}
-{"run":5,"first_ms":7.189,"rows":50,"snippets":50,"hits_so_far":162,"complete":true}
+{"open_ms":100.922}
+{"run":0,"first_ms":75.082,"rows":50,"snippets":50,"hits_so_far":162,"complete":true}
+{"run":1,"first_ms":9.973,"rows":50,"snippets":50,"hits_so_far":162,"complete":true}
+{"run":2,"first_ms":13.169,"rows":50,"snippets":50,"hits_so_far":162,"complete":true}
+{"run":3,"first_ms":9.090,"rows":50,"snippets":50,"hits_so_far":162,"complete":true}
+{"run":4,"first_ms":9.187,"rows":50,"snippets":50,"hits_so_far":162,"complete":true}
+{"run":5,"first_ms":9.062,"rows":50,"snippets":50,"hits_so_far":162,"complete":false}
 
 --- stderr ---
 db: C:\bench\data\seforim.db

@@ -107,6 +107,10 @@ final class BookMatch {
 
 /// seforim.db + its index, ready to search; optionally a user index of host
 /// documents beside it (issue #44).
+/// The largest chunk of candidates read at once when the texts decide the
+/// hits (a line regex): the chunk doubles from the page size up to it.
+const int _maxDecidedChunk = 4096;
+
 final class SeforimLibrary {
   SeforimLibrary._(this.source, this.worker, this.indexDir, this._ownsSource);
 
@@ -334,6 +338,10 @@ final class SeforimLibrary {
         // left out, and [offset] counts passing hits
         final decided = options.lineRegex != null || await s.countNeedsText;
         var at = decided ? 0 : offset, sent = 0, skip = decided ? offset : 0;
+        // passing hits read past a page (decided hits are read in growing
+        // chunks: few pass, and each read is a round trip), kept for the next
+        final carry = <SearchHit>[];
+        var chunk = pageSize;
         var done = false;
         while (!stopped && (limit <= 0 || sent < limit)) {
           if (out.isPaused) await (resumed = Completer<void>()).future;
@@ -341,28 +349,41 @@ final class SeforimLibrary {
           final n = limit > 0 && limit - sent < pageSize ? limit - sent : pageSize;
           var ready = <SearchHit>[];
           var placed = const <PlacedHit>[];
+          if (carry.isNotEmpty) {
+            final take = carry.length < n ? carry.length : n;
+            ready = carry.sublist(0, take);
+            carry.removeRange(0, take);
+          }
           while (!stopped && ready.length < n) {
-            final want = n - ready.length;
+            final want = decided ? chunk : n - ready.length;
             if (at + want > s.hitCount && !s.isComplete) await s.pull(at + want);
             placed = at < s.hitCount ? await s.hits(at, want) : const <PlacedHit>[];
             at += placed.length;
             if (placed.isEmpty) break;
             var got = await _ready(s, placed, options.contextWords);
-            if (decided) got = [for (final h in got) if (h.snippet != null) h];
+            if (decided) {
+              got = [for (final h in got) if (h.snippet != null) h];
+              if (chunk < _maxDecidedChunk) chunk *= 2;
+            }
             if (skip > 0) {
               final drop = skip < got.length ? skip : got.length;
               got = got.sublist(drop);
               skip -= drop;
+            }
+            final room = n - ready.length;
+            if (got.length > room) {
+              carry.addAll(got.sublist(room));
+              got = got.sublist(0, room);
             }
             ready = [...ready, ...got];
             if (!decided) break;
           }
           sent += ready.length;
           if (stopped) break;
-          done = s.isComplete && at >= s.hitCount;
+          done = s.isComplete && at >= s.hitCount && carry.isEmpty;
           out.add(ResultPage(ready, s.hitCount, done,
               counts: done && withCounts ? await _exactCounts(s) : null, terms: await s.takeNewTerms()));
-          if (done || (placed.isEmpty && ready.isEmpty)) break;
+          if (done || (placed.isEmpty && ready.isEmpty && carry.isEmpty)) break;
         }
         if (withCounts && !done && !stopped) {
           final c = await _exactCounts(s);

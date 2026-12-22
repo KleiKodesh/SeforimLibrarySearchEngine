@@ -128,6 +128,10 @@
   "type:relevance-words-rare": [
    "relevance order: tie order (intended)",
    "same hits (differences are footnoted lines). By default ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog. With the option otzaria_relevance (bd5e1b5) the scores follow Otzaria 7.6.2's rule; lines of equal score stay in catalog order, while Otzaria orders them by their place in its own index files, a side effect of its build (user decision 2026-12-22: ties keep the catalog order), so first pages share only part of their rows (run 51103463015)"
+  ],
+  "type:typo-partial-common": [
+   "expansion cap (intended)",
+   "our walk hit its expansion cap (truncated=true: the fewest-change forms are kept, CONTRIBUTING / ENGINE-REFERENCE appendix G); Otzaria expands every form (the typo edits, each with 2-3 letters on each side): the per-book counts differ by forms past our cap (typo-partial-medium, uncapped, is notes only since 71643d4)"
   ]
  }
 }

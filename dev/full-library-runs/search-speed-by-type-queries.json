@@ -1069,6 +1069,57 @@
    "note": "Dart only: the C# API has no user regex (Kitvei HaKodesh does not use it); Otzaria 5babbce: not run."
   },
   {
+   "id": "regex-line",
+   "name": "User regex (line kind: across spaces, ^ / $)",
+   "queries": [
+    {
+     "id": "regex-line-common",
+     "tier": "common",
+     "dart": [
+      "--mode",
+      "exact",
+      "/^אמר רבי/"
+     ],
+     "cs": null,
+     "otz": null
+    },
+    {
+     "id": "regex-line-medium",
+     "tier": "medium",
+     "dart": [
+      "--mode",
+      "exact",
+      "/משה[ ,]+ואהרן/"
+     ],
+     "cs": null,
+     "otz": null
+    },
+    {
+     "id": "regex-line-rare",
+     "tier": "rare",
+     "dart": [
+      "--mode",
+      "exact",
+      "/^זרזיר/"
+     ],
+     "cs": null,
+     "otz": null
+    },
+    {
+     "id": "regex-line-scan",
+     "tier": "rare",
+     "dart": [
+      "--mode",
+      "exact",
+      "/^.{3} .{3}$/"
+     ],
+     "cs": null,
+     "otz": null
+    }
+   ],
+   "note": "Dart only: the C# API carries line_regex but Kitvei HaKodesh does not use it; Otzaria: not run. The hits are candidates the texts decide (the Dart Library pulls until the page is filled). regex-line-scan has no selective fixed word: every line is a candidate (the worst case)."
+  },
+  {
    "id": "cross-line",
    "name": "Cross-line (adjacent words, may continue onto the next line)",
    "queries": [

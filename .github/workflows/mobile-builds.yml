@@ -1,0 +1,179 @@
+# Mobile builds with semantic search (FAISS) compiled in, and a smoke test of each library
+# (ROADMAP-OTZARIA.md G12). Builds the release library for Android (arm64-v8a, armeabi-v7a,
+# x86_64) and iOS (device arm64, simulator arm64 and x86_64) exactly as release.yml's mobile job
+# does, reports each library's size, then loads it on an Android emulator / iOS simulator and runs
+# dev/mobile-smoke/smoke.c: documents index create + search, and the semantic test set's info and
+# open (dev/semantic-test-library). Separate from release.yml: publishes nothing.
+name: mobile-builds
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The semantic test set (mock embedding, platform-independent files) every smoke test opens;
+  # and a host control: the smoke test against the host's debug library.
+  test-set:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/checkout-engine-sources-and-faiss
+      - name: build the test set tool and the host library
+        run: cargo build --locked -p semantic-test-library -p seforim-engine
+      - name: write the test set
+        run: |
+          target/debug/semantic-test-library "$PWD/sset" > sset.json
+          tar -C sset -cf vectors.tar vectors
+          du -sh sset/vectors
+      - name: host control smoke test
+        run: |
+          gcc -O1 -Wall -o smoke-host dev/mobile-smoke/smoke.c -ldl
+          mkdir -p scratch
+          ./smoke-host "$PWD/target/debug/libseforim_search_native.so" "$PWD/scratch" "$PWD/sset/vectors" | tee smoke-host.log
+          grep -q 'SMOKE PASS' smoke-host.log
+      - uses: actions/upload-artifact@v4
+        with: { name: semantic-test-set, path: vectors.tar }
+
+  android:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: android-arm64, triple: aarch64-linux-android,   abi: arm64-v8a,   cc: aarch64-linux-android24-clang }
+          - { name: android-arm,   triple: armv7-linux-androideabi, abi: armeabi-v7a, cc: armv7a-linux-androideabi24-clang }
+          - { name: android-x64,   triple: x86_64-linux-android,    abi: x86_64,      cc: x86_64-linux-android24-clang }
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/checkout-engine-sources-and-faiss
+        with: { target: '${{ matrix.triple }}' }
+      - run: rustup target add ${{ matrix.triple }}
+      - name: build
+        run: |
+          set -o pipefail
+          echo "NDK: $ANDROID_NDK_HOME"
+          cargo install cargo-ndk --locked
+          cargo ndk -t ${{ matrix.abi }} --platform 24 build --release --locked -p seforim-engine 2>&1 | tee build.log
+      - name: smoke binary and size
+        run: |
+          mkdir out
+          cp target/${{ matrix.triple }}/release/libseforim_search_native.so out/
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/${{ matrix.cc }}" -O1 -Wall -o out/smoke dev/mobile-smoke/smoke.c -ldl
+          so=out/libseforim_search_native.so
+          size=$(stat -c %s $so); gz=$(gzip -9c $so | wc -c)
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -d $so | grep NEEDED
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only $so | grep -c ' T se_sss_' | sed 's/^/se_sss_* exports: /'
+          echo "| ${{ matrix.name }} | $size | $gz |" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: { name: 'mobile-${{ matrix.name }}', path: 'out/*' }
+
+  android-emulator:
+    needs: [test-set, android]
+    if: ${{ always() && needs.test-set.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'mobile-android-*', path: dist }
+      - uses: actions/download-artifact@v4
+        with: { name: semantic-test-set, path: sset }
+      - name: enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: device script
+        run: |
+          ls -R dist
+          cat > run-device.sh <<'SH'
+          #!/usr/bin/env bash
+          # x86_64 is the emulator's own ABI (asserted); the ARM ABIs run only through the image's
+          # ARM translation, if it runs plain executables (reported, not asserted).
+          set -u
+          adb shell getprop ro.product.cpu.abilist
+          adb shell mkdir -p /data/local/tmp/sset
+          adb push sset/vectors.tar /data/local/tmp/sset/ >/dev/null
+          adb shell 'cd /data/local/tmp/sset && tar -xf vectors.tar'
+          status=0
+          for d in dist/mobile-android-*; do
+            name=${d#dist/mobile-}
+            dev=/data/local/tmp/$name
+            adb shell rm -rf $dev; adb shell mkdir -p $dev/scratch
+            adb push $d/libseforim_search_native.so $d/smoke $dev/ >/dev/null
+            adb shell chmod 755 $dev/smoke
+            echo "=== $name"
+            adb shell "$dev/smoke $dev/libseforim_search_native.so $dev/scratch /data/local/tmp/sset/vectors; echo EXIT=\$?" | tee $name.log
+            if grep -q 'SMOKE PASS' $name.log; then echo "| $name | emulator API 34 x86_64 | pass |" >> summary.md
+            else echo "| $name | emulator API 34 x86_64 | FAIL |" >> summary.md; [ "$name" = android-x64 ] && status=1; fi
+            grep '^SEMANTIC_OPEN' $name.log | sed "s/^/$name: /" >> summary.md || true
+          done
+          exit $status
+          SH
+          chmod +x run-device.sh
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          disable-animations: true
+          script: ./run-device.sh
+      - if: always()
+        run: cat summary.md >> "$GITHUB_STEP_SUMMARY" || true
+
+  ios:
+    needs: test-set
+    if: ${{ always() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ios-arm64,     triple: aarch64-apple-ios,     sim: '' }
+          - { name: ios_sim-arm64, triple: aarch64-apple-ios-sim, sim: 'arm64-apple-ios13.0-simulator' }
+          - { name: ios_sim-x64,   triple: x86_64-apple-ios,      sim: 'x86_64-apple-ios13.0-simulator' }
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/checkout-engine-sources-and-faiss
+        with: { target: '${{ matrix.triple }}' }
+      - run: rustup target add ${{ matrix.triple }}
+      - name: build
+        # As release.yml: one deployment target for rustc and the C code.
+        env: { IPHONEOS_DEPLOYMENT_TARGET: '13.0' }
+        run: |
+          set -o pipefail
+          cargo build --release --locked -p seforim-engine --target ${{ matrix.triple }} 2>&1 | tee build.log
+      - name: collect and size
+        run: |
+          mkdir out
+          lib=out/libseforim_search_native.dylib
+          cp target/${{ matrix.triple }}/release/libseforim_search_native.dylib $lib
+          install_name_tool -id "@rpath/libseforim_search_native.dylib" $lib
+          codesign -f -s - $lib
+          otool -L $lib
+          size=$(stat -f %z $lib); gz=$(gzip -9c $lib | wc -c | tr -d ' ')
+          echo "| ${{ matrix.name }} | $size | $gz |" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: { name: 'mobile-${{ matrix.name }}', path: 'out/*' }
+      - if: matrix.sim != '' && needs.test-set.result == 'success'
+        uses: actions/download-artifact@v4
+        with: { name: semantic-test-set, path: sset }
+      - name: simulator smoke test
+        if: matrix.sim != '' && needs.test-set.result == 'success'
+        run: |
+          set -o pipefail
+          xcrun -sdk iphonesimulator clang -target ${{ matrix.sim }} -O1 -Wall -o smoke dev/mobile-smoke/smoke.c
+          codesign -f -s - smoke
+          (cd sset && tar -xf vectors.tar)
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys
+          d=json.load(sys.stdin)["devices"]
+          print(next(x["udid"] for k in sorted(d, reverse=True) if "iOS" in k for x in d[k] if x["name"].startswith("iPhone")))')
+          echo "simulator $udid"
+          xcrun simctl boot "$udid" || true
+          xcrun simctl bootstatus "$udid" -b
+          mkdir -p scratch
+          xcrun simctl spawn "$udid" "$PWD/smoke" "$PWD/out/libseforim_search_native.dylib" "$PWD/scratch" "$PWD/sset/vectors" | tee smoke.log
+          grep '^SEMANTIC_OPEN' smoke.log | sed 's/^/${{ matrix.name }}: /' >> "$GITHUB_STEP_SUMMARY" || true
+          grep -q 'SMOKE PASS' smoke.log

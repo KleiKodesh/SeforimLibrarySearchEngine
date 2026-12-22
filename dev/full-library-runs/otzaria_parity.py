@@ -44,12 +44,24 @@ OTZ_EXTRA = {
     "regex-line": lambda d: ["--mode", "regex"] + d[2:],
     "relevance": lambda d: ["--mode", "exact", "--order", "relevance"] + d[4:],
     "relevance-words": lambda d: ["--mode", "advanced", "--scope", "paragraph", "--order", "relevance"] + d[5:],
+}
+# Otzaria args replacing the speed file's where those are not the app's search: the app sends nikud
+# only as the per-word option key in advanced mode (search_query_builder.dart: exact mode keeps
+# exactWordOptionKeys), never `match_nikud` in exact mode.
+OTZ_OVERRIDE = {
+    "nikud-req": lambda d: ["--mode", "advanced", "--options", "\u05e0\u05d9\u05e7\u05d5\u05d3"] + d[-1:],
     "generation": lambda d: ["--mode", "exact", "--order", "generation", "--generations", "@generations"] + d[6:],
 }
 
 
 def parity_dart(ty, dart, otz):
-    """The speed file's Dart args, made equivalent to its Otzaria args where they were only close."""
+    """The speed file's Dart args, made equivalent to its Otzaria args where they were only close:
+    SameParagraph = `--scope paragraph`; nikud = the advanced word option; any order stays in one
+    line (Otzaria 7.6.2 cross_line_tests.rs any_order_stays_within_one_line: no `--cross-line`)."""
+    if ty == "nikud-req":
+        return ["--nikud"] + dart[-1:]
+    if "--any-order" in dart:
+        dart = [a for a in dart if a != "--cross-line"]
     if ty in ("and", "relevance-words"):
         # Otzaria SameParagraph: every word in the line, any order and distance
         words = [a for a in dart if not a.startswith("--") and not a.isdigit() and a not in ("relevance",)]
@@ -89,6 +101,8 @@ def type_cases(spec):
             if dart is None:
                 continue
             otz = q.get("otz")
+            if ty["id"] in OTZ_OVERRIDE:
+                otz = OTZ_OVERRIDE[ty["id"]](dart)
             if otz is None and ty["id"] in OTZ_EXTRA:
                 otz = OTZ_EXTRA[ty["id"]](dart)
             if otz is None:
@@ -140,13 +154,19 @@ def classify(c, classes):
     o, z = c["ours"], c["otz"]
     if o.get("error") or z.get("error"):
         return "error", "a side failed: " + ascii_(str(o.get("error") or z.get("error")))[:200]
-    page_same = c["page"]["same"] if c.get("page") else True
-    books_same = not c["book_diffs"]
-    if o["total"] == z["total"] and books_same and page_same:
+    pg, ln = c.get("page"), c.get("lines") or {}
+    if o["total"] == z["total"] and not c["book_diffs"] and (not pg or pg["same"]):
         return "equal", "same count, books and first page"
     if c["id"] in classes:
         return tuple(classes[c["id"]])
-    if c.get("notes_explains"):
+    # every differing line carries footnotes (and the first page differs only in footnoted lines):
+    # Otzaria rehydrates a line's notes into it, ours keeps them as a notes book
+    page_ok = not pg or pg["same"] or pg["one_side"] == pg["one_side_footnoted"]
+    if ln.get("ours_lines") is not None and not ln.get("errors") and page_ok and \
+            ln["ours_only"] == ln["ours_only_footnoted"] and ln["otz_only"] == ln["otz_only_footnoted"]:
+        return "notes (intentional)", ("footnotes are a separate virtual notes book (user decision, issue #13); Otzaria "
+                                       "rehydrates a line's notes into the line: every differing line carries footnotes")
+    if c.get("notes_explains") and page_ok and not ln.get("ours_lines"):
         return "notes (intentional)", ("footnotes are a separate virtual notes book (user decision, issue #13); "
                                        "Otzaria rehydrates notes into their line: our notes books account for every book's difference")
     return "unclassified", "not analysed yet"
@@ -160,6 +180,7 @@ def main():
     ap.add_argument("--only")
     ap.add_argument("--diff-max", type=int, default=1_500_000)
     ap.add_argument("--sample", type=int, default=6)
+    ap.add_argument("--chunk", type=int, default=100_000, help="Otzaria rows per call when listing every hit")
     o = ap.parse_args()
     out = Path(o.out); (out / "logs").mkdir(parents=True, exist_ok=True)
     spec = json.loads((HERE / "search-speed-by-type-queries.json").read_text(encoding="utf-8"))
@@ -176,9 +197,12 @@ def main():
     ours_lib = Ours(o.lib, o.index)
     offset = None
     res = []
+    notes_lines = L.notes()
     for i, c in enumerate(cases):
         tag = c["id"].replace(":", "-")
+        regex = c["otz"][:2] == ["--mode", "regex"]
         dart = resolve(c["dart"], o.db, out); otz = resolve(c["otz"], o.db, out)
+        c["otz_args"], c["dart_args"] = c.pop("otz"), c.pop("dart")
         req = out / "logs" / f"{tag}-request.json"
         rc, so, se = run([o.dart, "parity", "--native", o.lib, "--db", o.db, "--index", o.index, "--page", str(o.page),
                           "--dump-request", str(req)] + dart, out / "logs" / f"{tag}-ours.log")
@@ -193,7 +217,8 @@ def main():
         if not rc and cnt.exists():
             z = json.loads(cnt.read_text(encoding="utf-8"))
             z["page"] = [[j.get("book"), j.get("segment")] for j in map(json.loads, (l for l in so.splitlines() if l.startswith("{")))]
-        c.update(ours={k: v for k, v in ours.items() if k != "by_book"}, otz={k: v for k, v in z.items() if k != "by_book"})
+        c["ours"] = {k: v for k, v in ours.items() if k not in ("by_book", "page")}
+        c["otz"] = {k: v for k, v in z.items() if k not in ("by_book", "page")}
         c["book_diffs"], c["notes_explains"] = [], False
         if "error" not in ours and "error" not in z:
             ob = {int(k): v for k, v in ours["by_book"].items()}
@@ -209,49 +234,61 @@ def main():
             c["notes_explains"] = bool(diffs) and all(0 < zv - rv <= nv for _, rv, zv, nv in diffs)
             # first page: Otzaria (book, segment) -> line id; ours notes lines -> their line
             # (a user regex: Otzaria's page is a Flutter stream, the driver gives counts only)
-            if "regex" in c["otz"]:
-                ours["page"] = z["page"] = []
-            if offset is None and z["page"] and ours["page"]:
-                mine = {parent(l) for _, l in ours["page"]}
-                ov = {k: len(mine & {L.line_id(b, s + k) for b, s in z["page"]}) for k in (0, -1, 1)}
-                offset = max(ov, key=ov.get) if max(ov.values()) else None
-            zp = [L.line_id(b, s + (offset or 0)) for b, s in z["page"]]
-            op = [parent(l) for _, l in ours["page"]]
-            first = next((k for k, (a, b) in enumerate(zip(op, zp)) if a != b), None)
-            if first is None and len(op) != len(zp):
-                first = min(len(op), len(zp))
-            c["page"] = None if "regex" in c["otz"] else dict(same=first is None, first_diff=first, ours_len=len(op), otz_len=len(zp),
-                             same_set=set(op) == set(zp), common=len(set(op) & set(zp)),
-                             ours_from=op[first:first + 3] if first is not None else [],
-                             otz_from=zp[first:first + 3] if first is not None else [],
-                             notes_on_page=sum(1 for _, l in ours["page"] if l >= R))
-            # line-level diff of a differing count
-            if (ours["total"] != z["total"] or diffs) and z["total"] <= o.diff_max and req.exists() and "regex" not in c["otz"]:
+            c["page"] = None
+            if not regex:
+                if offset is None and z["page"] and ours["page"]:
+                    mine = {parent(l) for _, l in ours["page"]}
+                    ov = {k: len(mine & {L.line_id(b, s + k) for b, s in z["page"]}) for k in (0, -1, 1)}
+                    offset = max(ov, key=ov.get) if max(ov.values()) else None
+                zp = [L.line_id(b, s + (offset or 0)) for b, s in z["page"]]
+                op = [parent(l) for _, l in ours["page"]]
+                first = next((k for k, (a, b) in enumerate(zip(op, zp)) if a != b), None)
+                if first is None and len(op) != len(zp):
+                    first = min(len(op), len(zp))
+                # the page's lines one side lacks: footnoted lines (and our notes hits) are where
+                # the notes rule moves a hit (Otzaria: on its line; ours: in the notes book)
+                miss = [l for l in zp if l not in set(op)] + [l for l in op if l not in set(zp)]
+                c["page"] = dict(same=first is None, first_diff=first, ours_len=len(op), otz_len=len(zp),
+                                 same_set=set(op) == set(zp), common=len(set(op) & set(zp)),
+                                 ours_from=op[first:first + 3] if first is not None else [],
+                                 otz_from=zp[first:first + 3] if first is not None else [],
+                                 notes_on_page=sum(1 for _, l in ours["page"] if l >= R),
+                                 one_side=len(miss), one_side_footnoted=sum(1 for l in miss if l in notes_lines))
+            # line-level diff of a differing count (a line regex: ours lists candidates, not hits)
+            if (ours["total"] != z["total"] or diffs) and z["total"] <= o.diff_max and req.exists() and not regex:
                 try:
                     raw = ours_lib.lines(req)
-                    rc, so, se = run([o.otz, "search", o.db, o.otz_index, "--limit", str(max(z["total"], 1))] + otz,
-                                     out / "logs" / f"{tag}-otz-all.log")
-                    zl, snip = set(), {}
-                    for ln in so.splitlines():
-                        if ln.startswith("{"):
-                            j = json.loads(ln)
-                            lid = L.line_id(j["book"], j["segment"] + (offset or 0))
-                            if lid is not None:
-                                zl.add(lid); snip[lid] = j.get("text") or ""
+                    zl, snip, errs = set(), {}, []
+                    for off in range(0, max(z["total"], 1), o.chunk):
+                        rc, so, se = run([o.otz, "search", o.db, o.otz_index, "--limit", str(o.chunk), "--offset", str(off)] + otz,
+                                         out / "logs" / f"{tag}-otz-all-{off}.log")
+                        if rc:
+                            errs.append(f"offset {off}: exit {rc}: {ascii_(se[-200:])}")
+                            break
+                        for ln in so.splitlines():
+                            if ln.startswith("{"):
+                                j = json.loads(ln)
+                                lid = L.line_id(j["book"], j["segment"] + (offset or 0))
+                                if lid is not None:
+                                    zl.add(lid); snip[lid] = j.get("text") or ""
                     ol = {parent(x) for x in raw}
                     oo, zo = sorted(ol - zl), sorted(zl - ol)
-                    txt = T.get
+                    smp = lambda ids: [[lid, ("footnoted," if lid in notes_lines else "") + features(T.get(lid)),
+                                        code(T.get(lid) or "")[:400], code(snip.get(lid, ""))[:300]] for ids_ in [ids] for lid in ids_[:o.sample]]
                     c["lines"] = dict(ours_raw=len(raw), ours_lines=len(ol), otz_lines=len(zl), both=len(ol & zl),
                                       ours_only=len(oo), otz_only=len(zo),
-                                      ours_only_sample=[[lid, features(txt(lid)), code(txt(lid) or "")[:300]] for lid in oo[:o.sample]],
-                                      otz_only_sample=[[lid, features(txt(lid)), code(snip.get(lid, ""))[:300]] for lid in zo[:o.sample]])
+                                      ours_only_footnoted=sum(1 for x in oo if x in notes_lines),
+                                      otz_only_footnoted=sum(1 for x in zo if x in notes_lines),
+                                      ours_only_sample=smp(oo), otz_only_sample=smp(zo), errors=errs)
                 except Exception as ex:  # noqa: BLE001 - recorded, the run goes on
                     c["lines"] = {"error": ascii_(str(ex))[:300]}
         c["class"], c["reason"] = classify(c, classes)
         pg = c.get("page") or {}
+        ln = c.get("lines") or {}
         print(f"[{i + 1}/{len(cases)}] {c['id']}: ours {c['ours'].get('total')} (real {c['ours'].get('real_total')}) "
               f"otz {c['otz'].get('total')} books-diff {c.get('book_diffs_count', '-')} page "
-              f"{'same' if pg.get('same') else 'diff@' + str(pg.get('first_diff'))} -> {c['class']}", flush=True)
+              f"{'-' if not pg else 'same' if pg.get('same') else 'diff@' + str(pg.get('first_diff'))} lines "
+              f"{ln.get('ours_only', '-')}/{ln.get('otz_only', '-')} -> {c['class']}", flush=True)
         res.append(c)
     meta = dict(otzaria="otzaria_search_engine 7.6.2 (e5b040a)", commit=os.environ.get("GITHUB_SHA", "?")[:10],
                 run=os.environ.get("GITHUB_RUN_ID", "local"), index=Path(o.index).name, page=o.page,
@@ -269,14 +306,14 @@ def report(meta, res):
     md = [f"# Result parity with Otzaria {meta['otzaria']}\n",
           f"Commit {meta['commit']}, run {meta['run']}, index {meta['index']}, first page {meta['page']} rows. "
           f"Cases: {len(res)}; " + ", ".join(f"{v} {n}" for n, v in k.most_common()) + ".\n",
-          "| case | Otzaria | ours | ours real books | books differing | first page | class | reason |",
-          "|---|---:|---:|---:|---:|---|---|---|"]
+          "| case | Otzaria args | Otzaria | ours | ours real books | books differing | first page | class | reason |",
+          "|---|---|---:|---:|---:|---:|---|---|---|"]
     for c in res:
         pg = c.get("page") or {}
         page = "-" if not pg else ("same" if pg["same"] else
                                    f"row {pg['first_diff']} ({pg['common']}/{max(pg['ours_len'], pg['otz_len'])} common"
                                    + (", same set" if pg["same_set"] else "") + ")")
-        md.append(f"| {c['id']} | {c['otz'].get('total', 'err')} | {c['ours'].get('total', 'err')} | "
+        md.append(f"| {c['id']} | {' '.join(c['otz_args']).replace('|', '/')} | {c['otz'].get('total', 'err')} | {c['ours'].get('total', 'err')} | "
                   f"{c['ours'].get('real_total', '-')} | {c.get('book_diffs_count', '-')} | {page} | {c['class']} | "
                   f"{c['reason'].replace('|', '/')} |")
     return "\n".join(md) + "\n"

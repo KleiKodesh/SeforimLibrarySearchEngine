@@ -21,7 +21,7 @@ Features: `default-features = false, features = ["sqlite-bundled"]` (no semantic
 target/release/otzaria-reference-engine build  <seforim.db> <index dir>
 target/release/otzaria-reference-engine search <seforim.db> <index dir> --mode exact <query...>
   [--mode exact|advanced|fuzzy] [--distance N] [--options k1,k2] [--exclude "words"]
-  [--match all|any|most|atleast] [--match-count N] [--limit N] [--repeat N] [--clear-cache]
+  [--match all|any|most|atleast] [--match-count N] [--limit N] [--offset N] [--repeat N] [--clear-cache]
   [--scope word|paragraph|section] [--any-order] [--nikud] [--books id,id]
   [--order catalogue|relevance|generation] [--generations file.json] [--counts file.json]
 target/release/otzaria-reference-engine search <seforim.db> <index dir> --mode regex [--books id,id] [--counts file] /pattern/

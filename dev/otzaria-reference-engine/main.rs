@@ -41,7 +41,7 @@ fn main() -> ExitCode {
 }
 
 fn usage() -> String {
-    "usage:\n  otzaria-reference-engine build <seforim.db> <index dir>\n  otzaria-reference-engine search <seforim.db> <index dir> --mode exact|advanced|fuzzy [--distance N] [--options k1,k2] [--exclude \"words\"] [--match all|any|most|atleast] [--match-count N] [--limit N] [--repeat N] [--clear-cache] [--scope word|paragraph|section] [--any-order] [--nikud] [--books id,id] [--order catalogue|relevance|generation] [--generations file.json] [--counts file.json] <query...>\n  (--mode regex: a /.../ user regex; counts only, no result page)".into()
+    "usage:\n  otzaria-reference-engine build <seforim.db> <index dir>\n  otzaria-reference-engine search <seforim.db> <index dir> --mode exact|advanced|fuzzy [--distance N] [--options k1,k2] [--exclude \"words\"] [--match all|any|most|atleast] [--match-count N] [--limit N] [--offset N] [--repeat N] [--clear-cache] [--scope word|paragraph|section] [--any-order] [--nikud] [--books id,id] [--order catalogue|relevance|generation] [--generations file.json] [--counts file.json] <query...>\n  (--mode regex: a /.../ user regex; counts only, no result page)".into()
 }
 
 fn run(args: &[String]) -> Res<()> {
@@ -388,6 +388,7 @@ fn search(db_path: &str, index_dir: &str, rest: &[String]) -> Res<()> {
     let mut match_mode_s: Option<String> = None;
     let mut match_count = None;
     let mut limit: u32 = 2000;
+    let mut offset: u32 = 0;
     let mut repeat: u32 = 1;
     let mut scope_s = String::from("word");
     let mut any_order: Option<bool> = None;
@@ -423,6 +424,7 @@ fn search(db_path: &str, index_dir: &str, rest: &[String]) -> Res<()> {
             "--match-count" => { match_count = Some(val(i)?.parse::<u32>().map_err(e("--match-count"))?); i += 2; }
             "--repeat" => { repeat = val(i)?.parse().map_err(e("--repeat"))?; i += 2; }
             "--limit" => { limit = val(i)?.parse().map_err(e("--limit"))?; i += 2; }
+            "--offset" => { offset = val(i)?.parse().map_err(e("--offset"))?; i += 2; }
             "--scope" => {
                 scope_s = val(i)?;
                 if !matches!(scope_s.as_str(), "word" | "paragraph" | "section") {
@@ -558,10 +560,10 @@ fn search(db_path: &str, index_dir: &str, rest: &[String]) -> Res<()> {
     let t = Instant::now();
     let page: SearchPageResult = match mode.as_str() {
         "exact" => engine.search_and_count_exact(
-            query.clone(), facets.clone(), limit, 0, order(), match_nikud, false, None, None, None, None,
+            query.clone(), facets.clone(), limit, offset, order(), match_nikud, false, None, None, None, None,
         ),
         "fuzzy" => engine.search_and_count_fuzzy(
-            query.clone(), facets.clone(), limit, 0,
+            query.clone(), facets.clone(), limit, offset,
             if distance_set { distance as u8 } else { 1 },
             order(), match_nikud, false, None, None, None, None,
         ),
@@ -570,7 +572,7 @@ fn search(db_path: &str, index_dir: &str, rest: &[String]) -> Res<()> {
             exclude.clone(),
             facets.clone(),
             limit,
-            0,
+            offset,
             distance,
             distance,
             HashMap::new(),

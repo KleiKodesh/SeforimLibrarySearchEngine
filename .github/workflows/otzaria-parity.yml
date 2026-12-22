@@ -1,136 +1,26 @@
-# Result parity with Otzaria's engine (otzaria_search_engine 7.6.2, e5b040a, through
-# dev/otzaria-reference-engine; roadmap G8) on the full seforim.db: per query of every search type
-# (dev/full-library-runs/search-speed-by-type-queries.json) and of the FtsLib parity sets, the hit count, the
-# per-book counts and the first page (books, lines, order), ours through the Dart simple API on the app's
-# index (positions + keep marks) beside Otzaria's engine on its own index, one runner. text_parts: ours is built by
-# the Dart index builder with lines of parts (each line with its footnotes as one document, roadmap G13).
-# Results are printed into the log (artifact downloads may be blocked): the report, and the result folder as
-# base64 tar.gz between PARITY-B64-BEGIN / -END (strip the timestamps, `base64 -d | tar xz`); publish it as
-# dev/full-library-runs/results/otzaria-parity/.
 name: otzaria-parity
-
 on:
   workflow_dispatch:
     inputs:
       db_tag:
-        description: Otzaria/SeforimLibrary release tag of seforim.db
         default: v37-20261105163520
-      page:
-        description: first-page size (rows)
-        default: "50"
-      only:
-        description: only these case ids or groups (comma separated; empty = all)
-        default: ""
-      otzaria_relevance:
-        description: ours ranks relevance as Otzaria 7.6.2 (search option otzaria_relevance)
-        type: boolean
-        default: false
-      text_parts:
-        description: ours built by the Dart index builder with lines of parts (IndexOptions.textParts, each line with its footnotes)
-        type: boolean
-        default: false
-
-env:
-  OUT: C:/bench
-  PYTHONUTF8: "1"
-
 jobs:
-  db:
+  diag:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.14" }
-      - id: cache
-        uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: C:/bench/data/seforim-schema7.db.zst
           key: seforim-db-${{ inputs.db_tag }}
-      - name: download seforim.db
-        if: steps.cache.outputs.cache-hit != 'true'
-        shell: bash
-        run: |
-          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > dev/full-library-runs/full-library.local.env
-          dev/full-library-runs/run-all.sh --steps db
-          rm -f /c/bench/data/seforim.db
-
-  parity:
-    needs: db
-    runs-on: windows-latest
-    timeout-minutes: 355
-    steps:
-      - uses: actions/checkout@v4
-        with: { submodules: recursive }
-      - uses: ./.github/actions/full-library-setup
-        with: { db_tag: "${{ inputs.db_tag }}" }
-      - uses: dart-lang/setup-dart@v1
-      - name: tools and indexes (ours positions + keep marks, Otzaria)
-        shell: bash
-        run: |
-          # text_parts: ours is built below by the Dart demo (the package's index builder)
-          indexes="marks otzaria"
-          [ "${{ inputs.text_parts }}" = "true" ] && indexes="otzaria"
-          cat >> dev/full-library-runs/full-library.local.env <<EOF
-          TOOLS="engine demo otzaria"
-          INDEXES="$indexes"
-          EOF
-          mkdir -p /c/bench
-          dev/full-library-runs/run-all.sh --steps detect,db,build-tools,build-indexes 2>&1 | tee /c/bench/machine-and-builds.log
-          exit ${PIPESTATUS[0]}
-      - name: build summaries (stages, sizes)
-        if: always()
-        shell: bash
-        run: |
-          for f in /c/bench/logs/build-*.log; do echo "===== $f"; grep -E 'stage: |index size: |build: |EXIT |^ +\.[a-z]+ +[0-9.]+ MB|error' "$f" | sed 's/[^ -~]/?/g' | tail -n 60 || true; done
-      - name: Dart demo (AOT bundle; the engine library from the cargo build above)
+          fail-on-cache-miss: true
+      - name: diag
         shell: bash
         run: |
           set -o pipefail
-          (cd otzaria && dart pub get >/dev/null)
-          cd otzaria/demo
-          dart pub get >/dev/null
-          dart build cli -o C:/bench/dartcli 2>&1 | tail -20
-          ls C:/bench/dartcli/bundle/bin
-      - name: ours index by the Dart builder (keep marks + lines of parts)
-        if: inputs.text_parts
-        shell: bash
-        run: |
-          set -o pipefail
-          mkdir -p /c/bench/logs
-          C:/bench/dartcli/bundle/bin/otzaria_demo.exe build --native "$PWD/target/release/seforim_search_native.dll" \
-            --db "$(python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --find-only | tail -n1)" \
-            --index C:/bench/indexes/ours-marks --keep-marks --text-parts 2>&1 | tee /c/bench/logs/build-marks.log | sed 's/[^ -~]/?/g' | grep -vE '^  [0-9]+ lines, '
-          test -f C:/bench/indexes/ours-marks/meta.json
-      - name: parity (ours through Dart vs Otzaria's engine)
-        shell: bash
-        run: |
-          set -o pipefail
-          mkdir -p /c/bench/otzaria-parity
-          only=()
-          [ -n "${{ inputs.only }}" ] && only=(--only "${{ inputs.only }}")
-          [ "${{ inputs.otzaria_relevance }}" = "true" ] && only+=(--otzaria-relevance)
-          python -I -X utf8 dev/full-library-runs/otzaria_parity.py --lib "$PWD/target/release/seforim_search_native.dll" \
-            --index C:/bench/indexes/ours-marks \
-            --db "$(python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --find-only | tail -n1)" \
-            --dart C:/bench/dartcli/bundle/bin/otzaria_demo.exe \
-            --otz dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe --otz-index C:/bench/indexes/otzaria \
-            --out C:/bench/otzaria-parity --page "${{ inputs.page }}" "${only[@]}" 2>&1 | sed 's/[^ -~]/?/g'
-      - name: print results into the log
-        if: always()
-        shell: bash
-        run: |
-          cd /c/bench
-          [ -d otzaria-parity ] || exit 0
-          mkdir -p otzaria-parity/build-logs
-          for f in logs/build-marks.log logs/build-otzaria.log; do
-            [ -f "$f" ] && grep -E 'stage: |index size: |build: |EXIT |^ +\.[a-z]+ +[0-9.]+ MB' "$f" > otzaria-parity/build-logs/$(basename "$f") || true
-          done
-          echo "PARITY-B64-BEGIN"
-          tar czf - otzaria-parity/parity.json otzaria-parity/parity-report.md otzaria-parity/generations.json otzaria-parity/build-logs 2>/dev/null | base64 -w 0 | fold -w 4000 || true
-          echo; echo "PARITY-B64-END"
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: otzaria-parity
-          path: C:/bench/otzaria-parity
+          db="$(python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --tag "${{ inputs.db_tag }}" | tail -n1)"
+          python -I -X utf8 dev/scratch-g13/g13_diag.py "$db" C:/bench/diag.json "$PWD" | sed 's/[^ -~]/?/g'
+          echo "DIAG-B64-BEGIN"; gzip -c C:/bench/diag.json | base64 -w 0 | fold -w 4000; echo; echo "DIAG-B64-END"

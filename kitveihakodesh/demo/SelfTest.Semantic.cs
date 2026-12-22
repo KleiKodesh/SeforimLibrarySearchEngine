@@ -176,6 +176,7 @@ namespace SeforimSearch.Demo
 #endif
         }
 
+#if NET
         /// <summary>Hybrid search: a line index of the set's lines (books 2 and 3; book 1's text holds a
         /// Divine Name), positions dense per book in line order, searched with the set.</summary>
         private static void HybridChecks(string vectors, List<(long Book, string Text)> lines, Action<bool, string> ok)
@@ -241,7 +242,9 @@ namespace SeforimSearch.Demo
             }
             try { Directory.Delete(dir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
+#endif
 
+#if NET
         /// <summary>The host's HTTP stack pointed at the stand-in GitHub: https://host/path goes to
         /// http://127.0.0.1:port/host/path.</summary>
         private sealed class StandIn : DelegatingHandler
@@ -256,5 +259,6 @@ namespace SeforimSearch.Demo
                 return base.SendAsync(request, cancellationToken);
             }
         }
+#endif
     }
 }

@@ -92,7 +92,7 @@ fn main() {
                 .collect(),
         )
         .unwrap();
-    assert!(summary.enabled && summary.books_indexed as usize == books.len(), "the sidecar indexed {summary:?}");
+    assert!(summary.enabled && summary.books_indexed as usize == books.len(), "the sidecar indexed {} of {} books", summary.books_indexed, books.len());
     let mut out = serde_json::Map::new();
     for q in &queries {
         let mut runs = serde_json::Map::new();

@@ -2998,13 +2998,16 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
 
 Lines whose book id or line index does not fit 32 bits (footnotes' virtual notes books, user documents) cannot
 be named on the semantic side and are left out of the combined list (`fulltext_total` still counts them).
-Checked on the full seforim.db (hybrid-full-library.yml): every book's lineIndex runs 0..n-1 (0 offending books
-of 8154, run 50940655199), and each combined hit's (book, lineIndex) matches seforim.db by its line id.
+Checked on the full seforim.db (hybrid-full-library.yml, run 50947374523, the C#-built library index of
+7,920,835 lines): every book's lineIndex runs 0..n-1 (0 offending books of 8154), and all 300 first-page hits of
+6 queries match seforim.db's (book, lineIndex) by their line ids. First page (50) with no vector set, warm
+median: 7-20 ms, 78 ms for שבת (250,061 full-text hits). The semantic side's own time (query embedding and the
+vector scan) is not in that number: CI has no full vector set.
 
 Known limits: the two sides run one after the other (not in parallel); no paging session (each page is a new
 call:
 the full-text search runs again); on an index with several segments (after an update, before its merge) the
-book map is read per segment per call. First-page time against the 100 ms rule: not measured.
+book map is read per segment per call. First-page time with a real vector set: not measured (see above).
 
 ## Parity with FtsLib (measured)
 

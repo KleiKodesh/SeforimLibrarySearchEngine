@@ -130,6 +130,11 @@ planned item gets an open line. Details go in ENGINE-REFERENCE.md, never in the 
   (`search-speed-vs-otzaria.yml`) and its numbers committed to BENCHMARK-RESULTS.md. A query over
   budget is fixed in the engine, or reported with its measured floor and why; the rule is never lowered.
 
+**Reference machine (maintainer, 2026-12-22):** the 100 ms holds on a typical user PC: a ~5-year-old
+4-core laptop (e.g. Intel i5 8th-10th gen, 8 GB RAM, SSD). CI cannot run on it, so CI measures on
+GitHub runners and every query must stay at or under ~70 ms warm on the slowest runner type seen in
+the run (estimate of the laptop gap, not measured; replace it with a real measurement when one exists).
+
 ### Working in this repo
 
 - Never add an AI co-author or any AI attribution line to a commit or PR, here or in `engine/tantivy/`.

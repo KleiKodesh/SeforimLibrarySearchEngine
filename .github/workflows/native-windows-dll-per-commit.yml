@@ -154,7 +154,7 @@ jobs:
             head="$(gh api "repos/$REPO/commits/master" --jq .sha)" && break
             head=""; [ "$attempt" = 3 ] || sleep $((attempt * 15))
           done
-          [ -n "$head" ] || { drop_drafts; echo "::error::could not read master's head to tag native-$SHA"; exit 1; }
+          [ -n "$head" ] || { echo "::error::could not read master's head to tag native-$SHA"; drop_drafts || true; exit 1; }
           echo "::warning::tagging $SHA was refused; tagging master's head $head instead"
           if ! create "$head" " The tag is on master's head $head: GitHub refused a tag on $SHA to the workflow token (its workflow files differ from master's)."; then
             cat err.txt

@@ -2905,7 +2905,7 @@ thread_local! {
     ]);
 }
 
-/// Find in texts with no index (`search::find_in_text`): the library
+/// Find in texts with no index (`unindexed_search`): the library
 /// search's whole request (`request` in the wire format, as `se_search`
 /// takes it: words + flags with word signs, distance, order, proximity,
 /// phrases, negative words, cross-line) run on `count` UTF-8 texts given as

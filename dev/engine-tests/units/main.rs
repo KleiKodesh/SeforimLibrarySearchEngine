@@ -27,7 +27,6 @@ mod search {
     mod _regex;
     mod searcher;
     mod _wildcard;
-    mod find_in_text;
     mod term_expansion {
         mod divine_name_placeholders;
         mod ignore_nikud;
@@ -40,6 +39,7 @@ mod search {
     }
 }
 mod throttle;
+mod unindexed_search;
 mod tokenizer {
     mod character_classifier;
     mod html_tokenizer;

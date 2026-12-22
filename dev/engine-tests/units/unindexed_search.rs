@@ -1,4 +1,4 @@
-//! The tests of `seforim_engine::search::find_in_text`: the library search's
+//! The tests of `seforim_engine::unindexed_search`: the library search's
 //! request on texts with no index, equal to the indexed search on the same texts.
 
 use seforim_engine::*;

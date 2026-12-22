@@ -476,7 +476,7 @@ impl LineIndex {
         })
     }
 
-    /// An index held in memory (`search::find_in_text`): read-only (no
+    /// An index held in memory (`unindexed_search`): read-only (no
     /// writer, no sidecar repair, no merge), no directory.
     pub(crate) fn in_memory(index: Index, fields: LineFields, options: IndexOptions) -> Result<LineIndex> {
         Self::wrap(index, fields, options, Path::new(""), false, true, None)

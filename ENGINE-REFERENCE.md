@@ -2449,7 +2449,7 @@ The snippet locator (`SnippetWindowLocator`, FtsLib's too) has a match mode
   Literal words only (no wildcard / grammar / fuzzy expansion: those walk an
   index dictionary).
 - **Find in texts with no index, the whole request** (ABI 71; a book view, a PDF page, a
-  folder's files; `search/find_in_text.rs`): `find_in_texts(options, texts, cancel)` /
+  folder's files; `unindexed_search.rs`): `find_in_texts(options, texts, cancel)` /
   `find_in_texts_request`, C ABI `se_find_in_texts(request, len, texts, lens, count,
   token)`, C# `TextFinder.Find(SearchOptions, texts, ct)`, Dart `findInTexts(options, texts,
   cancel:)`. The library search's request (word signs: wildcards, grammar, fuzzy, spelling

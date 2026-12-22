@@ -1505,7 +1505,7 @@ impl LineIndex {
             crate::search::order::sort_hits(&mut hits, |h| h, order, &request.book_generations);
             // docs are read only with positions, which a line search never uses
             let docs = hits.iter().map(|h| (h.line_id, 0, 0)).collect();
-            Source::Hits { hits, docs, scores: None, at: 0 }
+            Source::Hits { hits, docs, scores: None, at: 0, order: None }
         };
         let notices = if request.order == ResultsOrder::Relevance {
             vec![NOTICE_LINE_REGEX_CATALOG.to_string()]

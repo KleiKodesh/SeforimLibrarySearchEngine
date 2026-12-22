@@ -214,7 +214,9 @@ namespace KitveiHakodesh.Search
     /// continue the lines shown (no line repeats or is skipped although a wider window fuses into another
     /// order; under grouping no line shows twice, as a hit or inside a group), and a page already held costs
     /// nothing. A page past what it holds fuses a wider window (at least double, up to 10,000 lines). Use one
-    /// per result list; one thread at a time; <see cref="Dispose"/> when done. A page served from the lines
+    /// per result list; one thread at a time; <see cref="Dispose"/> when the list closes: the session holds its
+    /// full-text search open (that view of the index, up to 10,001 lines) until then (the finalizer frees a
+    /// session never disposed, later). A page's cancel stops only that page. A page served from the lines
     /// held always comes; one that needs a wider window after the index or the vector set changed (a reload,
     /// an update, another vector generation) fails with a stale-session error: start a new session.</summary>
     public sealed unsafe class HybridSession : IDisposable

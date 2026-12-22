@@ -1036,9 +1036,11 @@ extension SeforimIndexHybrid on SeforimIndex {
 /// continue the lines shown (no line repeats or is skipped although a wider window fuses into
 /// another order; under grouping no line shows twice, as a hit or inside a group), and a page
 /// already held costs nothing. A page past what it holds fuses a wider window (at least double,
-/// up to 10000 lines). One per result list, one isolate at a time; [close] when done. A page
-/// served from the lines held always comes; one that needs a wider window after the index or
-/// the vector set changed (a reload, an update, another vector generation) fails with a
+/// up to 10000 lines). One per result list, one isolate at a time; [close] when the list closes:
+/// the session holds its full-text search open (that view of the index, up to 10,001 lines) until
+/// then (the finalizer frees a session never closed, later). A page's cancel stops only that page.
+/// A page served from the lines held always comes; one that needs a wider window after the index
+/// or the vector set changed (a reload, an update, another vector generation) fails with a
 /// stale-session error: start a new session.
 final class HybridSession implements Finalizable {
   /// A session of [request] (its `k` and `offset` are not used: each page names its own).

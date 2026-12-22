@@ -290,7 +290,24 @@ def main():
 
 
 def rss_kb():
-    """The process's resident memory (Linux /proc; None elsewhere)."""
+    """The process's memory in kB: private bytes on Windows (GetProcessMemoryInfo), resident memory on
+    Linux (/proc); None elsewhere."""
+    if sys.platform == "win32":
+        class Counters(C.Structure):
+            _fields_ = [("cb", C.c_uint32), ("PageFaultCount", C.c_uint32)] + [
+                (n, C.c_size_t) for n in ("PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage",
+                                          "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
+                                          "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage",
+                                          "PrivateUsage")]
+        c = Counters()
+        c.cb = C.sizeof(Counters)
+        k32 = C.WinDLL("kernel32")
+        k32.GetCurrentProcess.restype = C.c_void_p
+        psapi = C.WinDLL("psapi")
+        psapi.GetProcessMemoryInfo.argtypes = [C.c_void_p, C.POINTER(Counters), C.c_uint32]
+        if not psapi.GetProcessMemoryInfo(k32.GetCurrentProcess(), C.byref(c), c.cb):
+            return None
+        return c.PrivateUsage // 1024
     try:
         with open("/proc/self/status") as f:
             for line in f:
@@ -331,7 +348,7 @@ def session_memory(d, a, index, engine, query="שבת", n=20):
         d.se_hybrid_session_free(s)
     after = rss_kb()
     if before is None:
-        print("SESSION-MEMORY not measured (no /proc)", flush=True)
+        print("SESSION-MEMORY not measured (no memory counter)", flush=True)
         return
     per = lambda x: round((x - before) / n, 1)
     print(f"SESSION-MEMORY query={query} sessions={n} rss_before_kb={before} "

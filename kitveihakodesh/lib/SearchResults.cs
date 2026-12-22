@@ -103,7 +103,7 @@ namespace KitveiHakodesh.Search
             {
                 Score = Clamp(data[i]),
                 WordDistance = Clamp(data[i + 1]),
-                WindowWordCount = (int)data[i + 2],
+                WindowWordCount = Clamp(data[i + 2]), // u32::MAX: no window (a line regex snippet is the whole line)
                 Start = (int)data[i + 3],
                 End = (int)data[i + 4],
                 Flags = (int)data[i + 5],

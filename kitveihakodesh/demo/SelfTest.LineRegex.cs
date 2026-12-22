@@ -47,6 +47,8 @@ namespace SeforimSearch.Demo
                     Check(one != null && one.Start == 0 && one.End == texts[0].Length && one.Marks.Length == 3
                           && one.Marks[0] == Alpha.Length + 1 && one.Marks[1] == Beta.Length + 1 + Gamma.Length,
                         "the snippet: the whole line, the match marked");
+                    Check(one != null && !one.IsShort(8) && one.WindowWordCount == int.MaxValue,
+                        "the whole line is never short (no window: the engine's u32::MAX), got " + one?.WindowWordCount);
                     Check(s.Locate(texts[1]) == null, "a candidate that does not match: no snippet");
                 }
             }

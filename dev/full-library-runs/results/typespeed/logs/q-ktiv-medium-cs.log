@@ -1,12 +1,12 @@
 $ D:/a/SeforimSearchEngine/SeforimSearchEngine/kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo.exe typespeed --db C:\bench\data\seforim.db --index C:/bench/indexes/ours-marks --runs 5 --page 50 --opt KtivMaleHaser יצחק
 exit 0
-{"open_ms":103.607}
-{"run":0,"first_ms":85.738,"rows":50,"snippets":50,"hits_so_far":3072,"complete":false}
-{"run":1,"first_ms":7.153,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
-{"run":2,"first_ms":6.844,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
-{"run":3,"first_ms":6.438,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
-{"run":4,"first_ms":7.233,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
-{"run":5,"first_ms":7.207,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"open_ms":106.439}
+{"run":0,"first_ms":76.244,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"run":1,"first_ms":6.832,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"run":2,"first_ms":6.810,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"run":3,"first_ms":7.853,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"run":4,"first_ms":7.582,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"run":5,"first_ms":6.549,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
 
 --- stderr ---
 db: C:\bench\data\seforim.db

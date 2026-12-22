@@ -1,0 +1,11 @@
+$ C:\hostedtoolcache\windows\Python\3.14.11\x64\python.exe -I -X utf8 D:\a\SeforimSearchEngine\SeforimSearchEngine\dev\full-library-runs\search_speed_by_type.py engine-one D:/a/SeforimSearchEngine/SeforimSearchEngine/target/release/seforim_search_native.dll C:/bench/indexes/ours-marks C:\bench\data\seforim.db C:\bench\typespeed\q-regex-line-alt-request.json 5 50
+exit 0
+{"open_ms": 11.350700000093639}
+{"run": 0, "hits": 21589, "page": 50, "engine_first_ms": 90.49800000002506, "text_ms": 2.108700000007957, "locate_ms": 0.5698999998458021, "first_ms": 93.17659999987882, "rest_ms": 67.68230000034237, "total_ms": 160.85890000022118, "count_ms": 101.3983000002554, "count_total": 21589, "count_exact": false}
+{"run": 1, "hits": 21589, "page": 50, "engine_first_ms": 32.47629999987112, "text_ms": 1.2596000001394714, "locate_ms": 0.30999999989944627, "first_ms": 34.045899999910034, "rest_ms": 67.94099999979153, "total_ms": 101.98689999970156, "count_ms": 101.9216999998207, "count_total": 21589, "count_exact": false}
+{"run": 2, "hits": 21589, "page": 50, "engine_first_ms": 32.822399999986374, "text_ms": 0.9145999997599574, "locate_ms": 0.24870000015653204, "first_ms": 33.98569999990286, "rest_ms": 67.33350000013161, "total_ms": 101.31920000003447, "count_ms": 101.41490000023623, "count_total": 21589, "count_exact": false}
+{"run": 3, "hits": 21589, "page": 50, "engine_first_ms": 33.11540000004243, "text_ms": 0.8588999999119551, "locate_ms": 0.21209999977145344, "first_ms": 34.186399999725836, "rest_ms": 67.40780000018276, "total_ms": 101.5941999999086, "count_ms": 102.22930000009, "count_total": 21589, "count_exact": false}
+{"run": 4, "hits": 21589, "page": 50, "engine_first_ms": 31.51800000023286, "text_ms": 0.8370000000468281, "locate_ms": 0.18640000007508206, "first_ms": 32.54140000035477, "rest_ms": 66.96759999977075, "total_ms": 99.50900000012552, "count_ms": 101.65130000041245, "count_total": 21589, "count_exact": false}
+{"run": 5, "hits": 21589, "page": 50, "engine_first_ms": 31.799400000181777, "text_ms": 0.9507999998277228, "locate_ms": 0.21860000015294645, "first_ms": 32.968800000162446, "rest_ms": 67.1277999999802, "total_ms": 100.09660000014264, "count_ms": 100.60109999994893, "count_total": 21589, "count_exact": false}
+
+--- stderr ---

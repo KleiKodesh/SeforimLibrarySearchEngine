@@ -1,0 +1,11 @@
+$ C:/bench/dartcli/bundle/bin/otzaria_demo.exe typespeed --native D:/a/SeforimSearchEngine/SeforimSearchEngine/target/release/seforim_search_native.dll --dump-request C:\bench\typespeed\q-regex-line-words-request.json --db C:\bench\data\seforim.db --index C:/bench/indexes/ours-marks --runs 5 --page 50 --mode exact /אמר\s+\S+\s+רבי/
+exit 0
+{"open_ms":112.799}
+{"run":0,"first_ms":398.743,"rows":50,"snippets":50,"hits_so_far":62,"complete":false}
+{"run":1,"first_ms":483.018,"rows":50,"snippets":50,"hits_so_far":62,"complete":false}
+{"run":2,"first_ms":481.847,"rows":50,"snippets":50,"hits_so_far":62,"complete":false}
+{"run":3,"first_ms":487.958,"rows":50,"snippets":50,"hits_so_far":62,"complete":false}
+{"run":4,"first_ms":471.396,"rows":50,"snippets":50,"hits_so_far":62,"complete":false}
+{"run":5,"first_ms":470.033,"rows":50,"snippets":50,"hits_so_far":62,"complete":false}
+
+--- stderr ---

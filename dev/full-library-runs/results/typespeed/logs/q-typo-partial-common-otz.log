@@ -1,0 +1,24 @@
+=== uncached
+$ dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe search C:\bench\data\seforim.db C:/bench/indexes/otzaria --limit 50 --repeat 6 --clear-cache --mode advanced --options שגיאות כתיב,חלק ממילה אמר
+exit 0
+open: 7 ms
+[2026-12-22T18:07:30Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 2242125 hits in 136.7 ms (first batch 136.7 ms)
+[2026-12-22T18:07:30Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 2242125 hits in 77.4 ms (first batch 77.4 ms)
+[2026-12-22T18:07:30Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 2242125 hits in 65.9 ms (first batch 65.9 ms)
+[2026-12-22T18:07:30Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 2242125 hits in 65.4 ms (first batch 65.4 ms)
+[2026-12-22T18:07:30Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 2242125 hits in 71.1 ms (first batch 71.1 ms)
+[2026-12-22T18:07:30Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 2242125 hits in 66.2 ms (first batch 66.2 ms)
+
+=== cached
+$ dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe search C:\bench\data\seforim.db C:/bench/indexes/otzaria --limit 50 --repeat 2 --mode advanced --options שגיאות כתיב,חלק ממילה אמר
+exit 0
+open: 7 ms
+search: 2242125 hits in 136.3 ms (first batch 136.3 ms)
+search: 2242125 hits in 24.8 ms (first batch 24.8 ms)
+

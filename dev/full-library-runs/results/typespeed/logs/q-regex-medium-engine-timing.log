@@ -1,11 +1,15 @@
-{"open_ms": 11.3709000002018}
-{"run": 0, "hits": 121516, "page": 50, "engine_first_ms": 8.961300000009942, "text_ms": 1.9445000000359869, "locate_ms": 0.6826000001183274, "first_ms": 11.588400000164256, "rest_ms": 45.22399999996196, "total_ms": 56.81240000012622}
-{"run": 1, "hits": 121516, "page": 50, "engine_first_ms": 5.721600000015314, "text_ms": 1.018999999814696, "locate_ms": 0.4820999999992637, "first_ms": 7.222699999829274, "rest_ms": 38.75130000005811, "total_ms": 45.97399999988738}
+{"open_ms": 11.17000000022017}
+{"run": 0, "hits": 121516, "page": 50, "engine_first_ms": 8.68369999989227, "text_ms": 1.6811000000416243, "locate_ms": 0.5594999997811101, "first_ms": 10.924299999715004, "rest_ms": 45.89530000021114, "total_ms": 56.81959999992614, "count_ms": 16.509499999756372, "count_total": 121516, "count_exact": true}
+{"run": 1, "hits": 121516, "page": 50, "engine_first_ms": 4.883600000084698, "text_ms": 0.9497999999439344, "locate_ms": 0.435399999787478, "first_ms": 6.26879999981611, "rest_ms": 38.701599999967584, "total_ms": 44.970399999783695, "count_ms": 16.818200000216166, "count_total": 121516, "count_exact": true}
   [timing] weight (walks + caps): 0.0 ms
-  [timing] scorer (postings read): 1.5 ms
-  [timing] collect 0 hits: 6.4 ms
-  [timing] stream: 121516 candidates, 121516 hits, 46.8 ms
+  [timing] scorer (postings read): 1.3 ms
+  [timing] collect 0 hits: 6.2 ms
+  [timing] stream: 121516 candidates, 121516 hits, 47.2 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] scorer (postings read): 0.7 ms
-  [timing] collect 0 hits: 4.4 ms
-  [timing] stream: 121516 candidates, 121516 hits, 38.7 ms
+  [timing] count 121516 hits: 16.1 ms
+  [timing] weight (walks + caps): 0.0 ms
+  [timing] scorer (postings read): 0.6 ms
+  [timing] collect 0 hits: 3.8 ms
+  [timing] stream: 121516 candidates, 121516 hits, 38.5 ms
+  [timing] weight (walks + caps): 0.0 ms
+  [timing] count 121516 hits: 16.3 ms

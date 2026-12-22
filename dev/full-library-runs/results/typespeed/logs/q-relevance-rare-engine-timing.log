@@ -1,13 +1,15 @@
-{"open_ms": 9.123899999849527}
-{"run": 0, "hits": 284, "page": 50, "engine_first_ms": 20.47220000008565, "text_ms": 2.6080000000092696, "locate_ms": 0.9909000000334345, "first_ms": 24.071100000128354, "rest_ms": 0.013399999943430885, "total_ms": 24.084500000071785}
-{"run": 1, "hits": 284, "page": 50, "engine_first_ms": 17.372200000181692, "text_ms": 1.4714999999796419, "locate_ms": 0.6671999999525724, "first_ms": 19.510900000113907, "rest_ms": 0.0009000000318337698, "total_ms": 19.51180000014574}
+{"open_ms": 9.733800000049087}
+{"run": 0, "hits": 284, "page": 50, "engine_first_ms": 36.18240000014339, "text_ms": 2.4207000001297274, "locate_ms": 0.7910999997875479, "first_ms": 39.394200000060664, "rest_ms": 0.011999999969702912, "total_ms": 39.40620000003037, "count_ms": 13.295100000050297, "count_total": 284, "count_exact": true}
+{"run": 1, "hits": 284, "page": 50, "engine_first_ms": 8.463099999971746, "text_ms": 1.2544000001071254, "locate_ms": 0.5513999999493535, "first_ms": 10.268900000028225, "rest_ms": 0.007200000254670158, "total_ms": 10.276100000282895, "count_ms": 12.525300000106654, "count_total": 284, "count_exact": true}
   [timing] weight (walks + caps): 0.0 ms
-  [timing] collect 284 hits: 19.3 ms
-  [timing] relevance scores of 284 hits: 0.1 ms
-  [timing] relevance first places of 284: 0.2 ms
-  [timing] stream: 284 candidates, 284 hits, 0.2 ms
+  [timing] collect 0 hits: 1.0 ms
+  [timing] relevance by groups, every hit 1000: 27.4 ms
+  [timing] stream: 284 candidates, 284 hits, 6.9 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] collect 284 hits: 16.5 ms
-  [timing] relevance scores of 284 hits: 0.1 ms
-  [timing] relevance first places of 284: 0.1 ms
-  [timing] stream: 284 candidates, 284 hits, 0.2 ms
+  [timing] count 284 hits: 13.0 ms
+  [timing] weight (walks + caps): 0.0 ms
+  [timing] collect 0 hits: 0.3 ms
+  [timing] relevance by groups, every hit 1000: 1.1 ms
+  [timing] stream: 284 candidates, 284 hits, 6.6 ms
+  [timing] weight (walks + caps): 0.0 ms
+  [timing] count 284 hits: 12.3 ms

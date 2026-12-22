@@ -1,11 +1,15 @@
-{"open_ms": 11.520600000039849}
-{"run": 0, "hits": 826951, "page": 50, "engine_first_ms": 83.60450000009223, "text_ms": 1.5420999998241314, "locate_ms": 0.427700000045661, "first_ms": 85.57429999996202, "rest_ms": 288.79060000008394, "total_ms": 374.36490000004596}
-{"run": 1, "hits": 826951, "page": 50, "engine_first_ms": 60.74019999982738, "text_ms": 0.8515000001807493, "locate_ms": 0.34459999983482703, "first_ms": 61.93629999984296, "rest_ms": 299.94920000012826, "total_ms": 361.8854999999712}
-  [timing] weight (walks + caps): 0.1 ms
-  [timing] collect 826951 hits: 68.2 ms
-  [timing] generation order, first places of 826951: 11.9 ms
-  [timing] stream: 826951 candidates, 826951 hits, 289.0 ms
+{"open_ms": 11.318000000301254}
+{"run": 0, "hits": 826951, "page": 50, "engine_first_ms": 43.1389999998828, "text_ms": 1.7985999998018087, "locate_ms": 0.42849999999816646, "first_ms": 45.366099999682774, "rest_ms": 325.5808000003526, "total_ms": 370.9469000000354, "count_ms": 29.87910000001648, "count_total": 826951, "count_exact": true}
+{"run": 1, "hits": 826951, "page": 50, "engine_first_ms": 11.00929999984146, "text_ms": 0.8821000001262291, "locate_ms": 0.4498999996940256, "first_ms": 12.341299999661715, "rest_ms": 331.45260000037524, "total_ms": 343.79390000003696, "count_ms": 30.426299999817275, "count_total": 826951, "count_exact": true}
   [timing] weight (walks + caps): 0.0 ms
-  [timing] collect 826951 hits: 45.7 ms
-  [timing] generation order, first places of 826951: 12.5 ms
-  [timing] stream: 826951 candidates, 826951 hits, 299.1 ms
+  [timing] scorer (postings read): 1.5 ms
+  [timing] collect 0 hits: 37.3 ms
+  [timing] stream: 826951 candidates, 826951 hits, 331.6 ms
+  [timing] weight (walks + caps): 0.0 ms
+  [timing] count 826951 hits: 28.6 ms
+  [timing] weight (walks + caps): 0.0 ms
+  [timing] scorer (postings read): 0.9 ms
+  [timing] collect 0 hits: 5.4 ms
+  [timing] stream: 826951 candidates, 826951 hits, 336.4 ms
+  [timing] weight (walks + caps): 0.0 ms
+  [timing] count 826951 hits: 29.1 ms

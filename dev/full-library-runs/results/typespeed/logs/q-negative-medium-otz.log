@@ -2,35 +2,35 @@
 $ dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe search C:\bench\data\seforim.db C:/bench/indexes/otzaria --limit 50 --repeat 6 --clear-cache --mode advanced --exclude אברהם יצחק
 exit 0
 open: 7 ms
-[2026-12-22T09:44:37Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
-[2026-12-22T09:44:37Z WARN  search_engine::api::search_engine] term collection truncated at 10 terms (caps: 10 terms,                  8000000 postings); serving the highest-ranked terms
-[2026-12-22T09:44:37Z WARN  search_engine::api::search_engine] term collection truncated at 10 terms (caps: 10 terms,                  8000000 postings); serving the highest-ranked terms
-search: 96107 hits in 27.7 ms (first batch 27.7 ms)
+[2026-12-22T18:08:48Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+[2026-12-22T18:08:48Z WARN  search_engine::api::search_engine] term collection truncated at 10 terms (caps: 10 terms,                  8000000 postings); serving the highest-ranked terms
+[2026-12-22T18:08:48Z WARN  search_engine::api::search_engine] term collection truncated at 10 terms (caps: 10 terms,                  8000000 postings); serving the highest-ranked terms
+search: 96107 hits in 27.8 ms (first batch 27.8 ms)
 note: truncated=true (engine served a partial expansion)
-[2026-12-22T09:44:37Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
-search: 96107 hits in 4.4 ms (first batch 4.4 ms)
+[2026-12-22T18:08:48Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 96107 hits in 4.8 ms (first batch 4.8 ms)
 note: truncated=true (engine served a partial expansion)
-[2026-12-22T09:44:37Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
-search: 96107 hits in 5.1 ms (first batch 5.1 ms)
-note: truncated=true (engine served a partial expansion)
-[2026-12-22T09:44:37Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
-search: 96107 hits in 5.0 ms (first batch 5.0 ms)
-note: truncated=true (engine served a partial expansion)
-[2026-12-22T09:44:37Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+[2026-12-22T18:08:48Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
 search: 96107 hits in 4.9 ms (first batch 4.9 ms)
 note: truncated=true (engine served a partial expansion)
-[2026-12-22T09:44:37Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
-search: 96107 hits in 6.0 ms (first batch 6.0 ms)
+[2026-12-22T18:08:48Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 96107 hits in 5.1 ms (first batch 5.1 ms)
+note: truncated=true (engine served a partial expansion)
+[2026-12-22T18:08:48Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 96107 hits in 4.9 ms (first batch 4.9 ms)
+note: truncated=true (engine served a partial expansion)
+[2026-12-22T18:08:48Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 96107 hits in 4.8 ms (first batch 4.8 ms)
 note: truncated=true (engine served a partial expansion)
 
 === cached
 $ dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe search C:\bench\data\seforim.db C:/bench/indexes/otzaria --limit 50 --repeat 2 --mode advanced --exclude אברהם יצחק
 exit 0
 open: 7 ms
-[2026-12-22T09:44:37Z WARN  search_engine::api::search_engine] term collection truncated at 10 terms (caps: 10 terms,                  8000000 postings); serving the highest-ranked terms
-[2026-12-22T09:44:37Z WARN  search_engine::api::search_engine] term collection truncated at 10 terms (caps: 10 terms,                  8000000 postings); serving the highest-ranked terms
-search: 96107 hits in 28.0 ms (first batch 28.0 ms)
+[2026-12-22T18:08:48Z WARN  search_engine::api::search_engine] term collection truncated at 10 terms (caps: 10 terms,                  8000000 postings); serving the highest-ranked terms
+[2026-12-22T18:08:48Z WARN  search_engine::api::search_engine] term collection truncated at 10 terms (caps: 10 terms,                  8000000 postings); serving the highest-ranked terms
+search: 96107 hits in 28.3 ms (first batch 28.3 ms)
 note: truncated=true (engine served a partial expansion)
-search: 96107 hits in 1.2 ms (first batch 1.2 ms)
+search: 96107 hits in 1.0 ms (first batch 1.0 ms)
 note: truncated=true (engine served a partial expansion)
 

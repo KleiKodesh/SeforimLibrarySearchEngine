@@ -1,0 +1,24 @@
+=== uncached
+$ dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe search C:\bench\data\seforim.db C:/bench/indexes/otzaria --limit 50 --repeat 6 --clear-cache --mode advanced --options שגיאות כתיב,חלק ממילה יצחק
+exit 0
+open: 7 ms
+[2026-12-22T18:07:33Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 157807 hits in 110.5 ms (first batch 110.5 ms)
+[2026-12-22T18:07:33Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 157807 hits in 17.4 ms (first batch 17.4 ms)
+[2026-12-22T18:07:33Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 157807 hits in 17.7 ms (first batch 17.7 ms)
+[2026-12-22T18:07:33Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 157807 hits in 17.7 ms (first batch 17.7 ms)
+[2026-12-22T18:07:33Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 157807 hits in 17.3 ms (first batch 17.3 ms)
+[2026-12-22T18:07:33Z WARN  search_engine::api::search_engine] magic dictionary unavailable at <none>: opening lexical.db at <none>: unable to open database file: <none>: Error code 14: Unable to open the database file
+search: 157807 hits in 17.3 ms (first batch 17.3 ms)
+
+=== cached
+$ dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe search C:\bench\data\seforim.db C:/bench/indexes/otzaria --limit 50 --repeat 2 --mode advanced --options שגיאות כתיב,חלק ממילה יצחק
+exit 0
+open: 7 ms
+search: 157807 hits in 127.2 ms (first batch 127.2 ms)
+search: 157807 hits in 7.0 ms (first batch 7.0 ms)
+

@@ -78,8 +78,9 @@ jobs:
           nm="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
           $nm -D --defined-only $so | grep -c ' T se_sss_' | sed 's/^/se_sss_* exports: /'
           # Every undefined symbol must come from the system libraries Android ships (libc, libm,
-          # libdl, liblog): a C++ runtime symbol left undefined fails dlopen on the device.
-          $nm -D --undefined-only $so | awk '{print $NF}' | grep -E '^(_Z|__cxa|__gxx|_Unwind|omp_|__kmp)' > undefined-cxx.txt || true
+          # libdl, liblog; versioned, as __cxa_atexit@LIBC): an unversioned C++ runtime symbol left
+          # undefined fails dlopen on the device.
+          $nm -D --undefined-only $so | awk '{print $NF}' | grep -v '@' | grep -E '^(_Z|__cxa|__gxx|_Unwind|omp_|__kmp)' > undefined-cxx.txt || true
           if [ -s undefined-cxx.txt ]; then
             echo "undefined C++/OpenMP symbols:"; cat undefined-cxx.txt
             sysroot="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib"

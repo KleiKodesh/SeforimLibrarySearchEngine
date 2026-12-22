@@ -377,18 +377,24 @@ final class SeforimLibrary {
             carry.removeRange(0, take);
           }
           while (!stopped && ready.length < n) {
-            // with a limit, never more candidates than hits still wanted
-            // (each may pass): no text is read past the limit
+            // decided hits: the hits still wanted are this page's rest and
+            // the offset's rest; with a limit never more candidates than that
+            // (each may pass: no text is read past the limit), else growing
+            // chunks (few pass; each read is a round trip)
+            final needed = n - ready.length + skip;
             final want = !decided
                 ? n - ready.length
-                : limit > 0 && n - ready.length < chunk
-                    ? n - ready.length
-                    : chunk;
+                : limit > 0
+                    ? needed
+                    : (chunk > needed ? chunk : needed);
             if (at + want > s.hitCount && !s.isComplete) await s.pull(at + want);
+            final first = at;
             placed = at < s.hitCount ? await s.hits(at, want) : const <PlacedHit>[];
             at += placed.length;
             if (placed.isEmpty) break;
-            var got = await _ready(s, placed, options.contextWords, passingOnly: decided);
+            var got = await _ready(s, placed, options.contextWords, passingOnly: decided, countFrom: decided ? first : null);
+            // a count can end the search (a line regex's cap): the hits past it went
+            if (at > s.hitCount) at = s.hitCount;
             if (decided) {
               passed += got.length;
               if (chunk < _maxDecidedChunk) chunk *= 2;
@@ -546,13 +552,31 @@ final class SeforimLibrary {
     }
   }
 
+  /// [countFrom]: [placed] are the hits from that index on, the next ones to
+  /// count (the caller reads them in order from the first): counted here
+  /// (the texts decide them), so the totals follow what is shown and a line
+  /// regex's cap ends the search where it is met (the hits past it are not
+  /// shown).
   Future<List<SearchHit>> _ready(AsyncSearchSession s, List<PlacedHit> placed, int contextWords,
-      {bool passingOnly = false}) async {
+      {bool passingOnly = false, int? countFrom}) async {
     if (placed.isEmpty) return const [];
     final ids = <int>{for (final h in placed) h.lineId, for (final h in placed) ?h.nextLineId};
     final texts = await _texts(ids);
     final pairs = placed.any((h) => h.nextLineId != null);
     var lineTexts = [for (final h in placed) texts[h.lineId] ?? ''];
+    if (countFrom != null) {
+      if (pairs) {
+        await s.countBatchPairs(lineTexts, [for (final h in placed) h.nextLineId == null ? null : texts[h.nextLineId]]);
+      } else {
+        await s.countBatch(lineTexts);
+      }
+      final kept = s.hitCount - countFrom;
+      if (kept < placed.length) {
+        placed = placed.sublist(0, kept < 0 ? 0 : kept);
+        lineTexts = lineTexts.sublist(0, placed.length);
+        if (placed.isEmpty) return const [];
+      }
+    }
     var snippets = pairs
         ? await s.locatePairs(lineTexts, [for (final h in placed) h.nextLineId == null ? null : texts[h.nextLineId]])
         : await s.locateBatch(lineTexts);

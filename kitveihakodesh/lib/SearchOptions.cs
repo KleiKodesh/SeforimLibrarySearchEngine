@@ -440,7 +440,10 @@ namespace KitveiHakodesh.Search
         /// the pattern's fixed words; the texts decide them (<see cref="SearchSession.CountNeedsText"/>
         /// is true): <see cref="SearchSession.LocateBatch"/> gives a matching line's every match
         /// (the whole line, never short) or null, <see cref="SearchSession.CountBatch"/> counts
-        /// exactly. Books, position ranges, resume and sources apply.</summary>
+        /// exactly. Books, position ranges, resume and sources apply. As Otzaria, at most 100,000
+        /// matching lines: the <see cref="SearchSession.CountBatch"/> that meets one more ends the
+        /// search there (the hits past it go; <see cref="SearchSession.GetInfo"/> truncated), so
+        /// count the hits in order as they are shown (the cap applies to what is counted).</summary>
         public string? LineRegex { get; set; }
 
         /// <summary>Which indexes of a set the search reads (<see cref="SeforimIndex.AttachPeers"/>): the

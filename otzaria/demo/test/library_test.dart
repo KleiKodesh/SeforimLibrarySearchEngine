@@ -28,8 +28,10 @@ class _Recording implements SeforimDataSource {
   _Recording(this.inner);
   final SeforimDataSource inner;
   final texts = <int>{}, refs = <int>{}, locations = <int>{};
+  var textReads = 0;
   @override
   FutureOr<Map<int, String>> lineTexts(Iterable<int> ids) {
+    textReads++;
     texts.addAll(ids);
     return inner.lineTexts(ids);
   }
@@ -226,6 +228,14 @@ void main() {
       expect([for (final p in one) ...p.results].map((h) => h.lineId), [7]);
       // catalog order: book 2 (lines 6..10) first; line 6 fails, line 7 passes
       expect(rec.texts, {6, 7});
+      // an offset is read with the page: never past the hit wanted, in fewer
+      // reads than one candidate at a time
+      rec.texts.clear();
+      rec.textReads = 0;
+      final third = await lib.search(SearchOptions(lineRegex: r'/^w[12] /'), pageSize: 50, offset: 2, limit: 1).toList();
+      expect([for (final p in third) ...p.results].map((h) => h.lineId), [2]);
+      expect(rec.texts, {6, 7, 8, 9, 10, 1, 2});
+      expect(rec.textReads, lessThan(7));
     } finally {
       await lib.close();
     }
@@ -249,7 +259,7 @@ void main() {
     for (var k = 0; k < 100010; k++) {
       insert.execute([k + 1, k, 'w1 alpha']);
     }
-    insert.dispose();
+    insert.close();
     w.execute('COMMIT');
     w.close();
     await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(db), dir, nativePath: native).toList();
@@ -259,6 +269,10 @@ void main() {
       expect(pages.last.counts!.total, 100000);
       expect(pages.last.truncated, isTrue);
       expect(pages.first.results.length, 50);
+      // paging every result (no counts asked): the same cap, the hits shown
+      final all = await lib.search(SearchOptions(lineRegex: r'/^w1 alpha$/'), pageSize: 4096).toList();
+      expect(all.fold<int>(0, (n, p) => n + p.results.length), 100000);
+      expect((all.last.hitCount, all.last.complete, all.last.truncated), (100000, true, true));
     } finally {
       await lib.close();
     }

@@ -202,10 +202,34 @@ jobs:
       - name: build hook downloads, verifies and bundles; the demo loads it
         shell: bash
         run: |
-          python -m http.server 8765 --bind 127.0.0.1 --directory mirror > mirror.log 2>&1 &
-          sleep 2
+          # the mirror: a small Dart HTTP server (the runner's own Dart, on every OS), logging each GET
+          cat > "$RUNNER_TEMP/mirror.dart" <<'EOF'
+          import 'dart:io';
+          Future<void> main(List<String> a) async {
+            final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 8765);
+            print('mirror: serving ${a[0]} on 127.0.0.1:8765');
+            await for (final r in server) {
+              final f = File('${a[0]}/${Uri.decodeComponent(r.uri.path.substring(1))}');
+              print('mirror: GET ${r.uri.path} ${f.existsSync() ? 200 : 404}');
+              if (f.existsSync()) {
+                r.response.contentLength = f.lengthSync();
+                await r.response.addStream(f.openRead());
+              } else {
+                r.response.statusCode = 404;
+              }
+              await r.response.close();
+            }
+          }
+          EOF
+          dart run "$RUNNER_TEMP/mirror.dart" "$(pwd -W 2>/dev/null || pwd)/mirror" > mirror.log 2>&1 &
+          for i in $(seq 60); do curl -sf -o /dev/null http://127.0.0.1:8765/SHA256SUMS && break; sleep 1; done
+          curl -sf -o /dev/null http://127.0.0.1:8765/SHA256SUMS || { echo "mirror not reachable"; cat mirror.log; exit 1; }
           (cd otzaria && dart pub get >/dev/null)
           cd otzaria/demo
           dart pub get >/dev/null
           dart test test/native_asset_test.dart -r expanded
           grep -h 'GET /seforim_search_native-' ../../mirror.log
+      - name: mirror log
+        if: always()
+        shell: bash
+        run: cat mirror.log || true

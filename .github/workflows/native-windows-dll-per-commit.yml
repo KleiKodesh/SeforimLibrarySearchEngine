@@ -36,16 +36,28 @@ jobs:
       - uses: actions/checkout@v4
       - name: What this commit's release has
         id: have
-        env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ inputs.sha || github.sha }}", RUN_SHA: "${{ github.sha }}" }
+        env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ inputs.sha || github.sha }}", RUN_SHA: "${{ github.sha }}", REPO: "${{ github.repository }}" }
         run: |
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be a full 40-character lower-case commit id, got '$SHA'"; exit 1; }
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           # "release not found" = no release; any other gh error (rate limit, network) is retried, then fails:
           # never a rebuild because of a lookup error.
+          # A draft (left by a refused create) is not a release: it is deleted and the commit is built again.
           for attempt in 1 2 3 4 5; do
-            if assets="$(gh release view "native-$SHA" --json assets --jq '.assets[].name' 2>err.txt)"; then found=1; break; fi
+            if info="$(gh release view "native-$SHA" --json isDraft,assets --jq '(.isDraft | tostring), .assets[].name' 2>err.txt)"; then
+              if [ "$(head -n1 <<<"$info")" = true ]; then
+                for id in $(gh api "repos/$REPO/releases?per_page=100" --jq ".[] | select(.draft and .tag_name == \"native-$SHA\") | .id"); do
+                  gh api -X DELETE "repos/$REPO/releases/$id" && echo "deleted draft $id of native-$SHA"
+                done
+                found=0
+              else
+                assets="$(tail -n +2 <<<"$info")"; found=1
+              fi
+              break
+            fi
             if grep -qi "release not found" err.txt; then found=0; break; fi
-            echo "gh release view failed (attempt $attempt): $(cat err.txt)"; sleep $((attempt * 20))
+            echo "gh release view failed (attempt $attempt): $(cat err.txt)"
+            [ "$attempt" = 5 ] || sleep $((attempt * 20))
           done
           [ -n "${found:-}" ] || { echo "::error::could not read release native-$SHA: $(cat err.txt)"; exit 1; }
           if [ "$found" = 1 ]; then
@@ -120,7 +132,12 @@ jobs:
           # was built. Any other failure fails the step.
           grep -q "Resource not accessible by integration" err.txt || { echo "::error::creating native-$SHA failed"; exit 1; }
           drop_drafts
-          head="$(gh api "repos/$REPO/commits/master" --jq .sha)"
+          head=""
+          for attempt in 1 2 3; do
+            head="$(gh api "repos/$REPO/commits/master" --jq .sha)" && break
+            head=""; [ "$attempt" = 3 ] || sleep $((attempt * 15))
+          done
+          [ -n "$head" ] || { drop_drafts; echo "::error::could not read master's head to tag native-$SHA"; exit 1; }
           echo "::warning::tagging $SHA was refused; tagging master's head $head instead"
           if ! create "$head" " The tag is on master's head $head: GitHub refused a tag on $SHA to the workflow token (its workflow files differ from master's)."; then
             cat err.txt

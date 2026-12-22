@@ -1,5 +1,5 @@
 {
- "note": "Hand classes for dev/full-library-runs/otzaria_parity.py (Otzaria 7.6.2 e5b040a; run 51077810977, commit fbbfd7c). Re-check after any engine change.",
+ "note": "Hand classes for dev/full-library-runs/otzaria_parity.py (Otzaria 7.6.2 e5b040a; run 51104145572, commit 0b171a1). Re-check after any engine change.",
  "cases": {
   "large:7": [
    "divine names (intentional)",

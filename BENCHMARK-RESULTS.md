@@ -266,30 +266,24 @@ with the full hit list built lazily; measure warm in-process (second query) alon
 
 ## Hit-count comparison with Otzaria
 
-Otzaria otzaria_search_engine 7.6.2 (e5b040a) beside ours through the Dart simple API, full library, run 51077810977 (commit fbbfd7c308): per query of every search type and of the FtsLib sets, the count, the per-book counts and the first page (50 rows). Every case: [results/otzaria-parity/parity-report.md](dev/full-library-runs/results/otzaria-parity/parity-report.md).
+Otzaria otzaria_search_engine 7.6.2 (e5b040a) beside ours through the Dart simple API, full library, run 51104145572 (commit 0b171a1fa1): per query of every search type and of the FtsLib sets, the count, the per-book counts and the first page (50 rows). Every case: [results/otzaria-parity/parity-report.md](dev/full-library-runs/results/otzaria-parity/parity-report.md).
 
 | Class | Cases |
 |---|---|
-| notes (intentional) | 123 |
+| notes (intentional) | 132 |
 | equal | 16 |
 | relevance order differs (ours, needs a decision) | 6 |
 | Otzaria bug + notes | 3 |
+| unclassified | 2 |
 | divine names (intentional) | 2 |
 | expansion cap (intended) | 1 |
-| unexplained (ours +5 lines) | 1 |
-| notes + 1 line unexplained | 1 |
-| notes + 2 lines unexplained | 1 |
-| unexplained (ours +1 line) | 1 |
-| first-page order (unexplained) | 1 |
 | deliberate deviation | 1 |
 
 | Case | Otzaria | Ours (real books) | Class | Reason |
 |---|---:|---:|---|---|
+| type:typo-partial-common | 2242125 | 2204294 (2157552) | unclassified | not analysed yet |
+| type:typo-partial-medium | 157807 | 157311 (154164) | unclassified | not analysed yet |
 | type:fuzzy2-common | 3278302 | 3137149 (3023826) | expansion cap (intended) | our walk hit its expansion cap (truncated=true: the fewest-change forms are kept, CONTRIBUTING / ENGINE-REFERENCE appendix G); Otzaria expands every form: the first page differs by forms past our cap |
-| type:regex-line-scan | 18053 | 18514 (18058) | unexplained (ours +5 lines) | 5 books, ours one line more each (6014, 6790, 6811 without notes; 7728, 7988 with); the pattern ^.{3} .{3}$ is decided on the line text: not explained (no Otzaria line list for a regex) |
-| type:regex-line-gap | 1807 | 1808 (1790) | notes + 1 line unexplained | Otzaria matches the line regex over the line with its notes rehydrated (15 footnoted books differ that way); book 2459: ours 2 lines, Otzaria 1, no footnotes: not explained (Otzaria's regex page is a Flutter stream only, no line list) |
-| type:regex-line-words | 9894 | 9907 (9823) | notes + 2 lines unexplained | footnoted books differ through rehydrated notes (issue #13); book 2372: ours 5 lines, Otzaria 3, no footnotes: not explained (no Otzaria line list for a regex) |
-| type:regex-line-partial | 505 | 507 (506) | unexplained (ours +1 line) | book 6811: ours 10 lines, Otzaria 9, no footnotes: not explained (no Otzaria line list for a regex) |
 | type:relevance-common | 823210 | 826951 (816506) | relevance order differs (ours, needs a decision) | same hits (differences are footnoted lines); the page order differs: ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog; Otzaria 7.6.2 ranks exact mode (and same-paragraph words) by its BM25 over its own index (no tiers, no base-books rule), so no common rows on the first page |
 | type:relevance-medium | 120855 | 121449 (118945) | relevance order differs (ours, needs a decision) | same hits (differences are footnoted lines); the page order differs: ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog; Otzaria 7.6.2 ranks exact mode (and same-paragraph words) by its BM25 over its own index (no tiers, no base-books rule), so no common rows on the first page |
 | type:relevance-rare | 284 | 284 (277) | relevance order differs (ours, needs a decision) | same hits (differences are footnoted lines); the page order differs: ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog; Otzaria 7.6.2 ranks exact mode (and same-paragraph words) by its BM25 over its own index (no tiers, no base-books rule), so no common rows on the first page |
@@ -301,6 +295,4 @@ Otzaria otzaria_search_engine 7.6.2 (e5b040a) beside ours through the Dart simpl
 | large:54 | 625205 | 633455 (597946) | Otzaria bug + notes | one line (3575814/3760145) holds a bare `&`: Otzaria's entity rule `&[^;]+;` deletes the words up to the next `;` (Otzaria bug, as with 5babbce); every other differing line carries footnotes (notes are a separate book, issue #13) |
 | large:60 | 692 | 1884 (1863) | divine names (intentional) | divine-name placeholder spellings are query-side alternatives in ours, always on (issue #39, user decision): the ours-only lines hold the other spelling; Otzaria searches the typed spelling only (its few Otzaria-only lines carry footnotes) |
 | rules:5 | 2776 | 2815 (2772) | Otzaria bug + notes | one line (3575814/3760145) holds a bare `&`: Otzaria's entity rule `&[^;]+;` deletes the words up to the next `;` (Otzaria bug, as with 5babbce); every other differing line carries footnotes (notes are a separate book, issue #13) |
-| rules:12 | 43780 | 43880 (43321) | first-page order (unexplained) | same 43780 lines (line-level equal after notes); on the first page our row 18 is line 6530217, which Otzaria shows later: one line placed differently, not explained |
 | rules:19 | 0 | 1786 (1754) | deliberate deviation | a query word of 128 bytes or more is dropped from the query, its position kept (user decision 2026-11-15); Otzaria keeps it as a required word and finds nothing |
-

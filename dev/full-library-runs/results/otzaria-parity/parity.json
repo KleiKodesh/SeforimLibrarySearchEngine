@@ -1,8 +1,8 @@
 {
  "meta": {
   "otzaria": "otzaria_search_engine 7.6.2 (e5b040a)",
-  "commit": "fbbfd7c308",
-  "run": "51077810977",
+  "commit": "0b171a1fa1",
+  "run": "51104145572",
   "index": "ours-marks",
   "page": 50,
   "segment_offset": 0
@@ -134,6 +134,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -291,6 +292,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -393,6 +395,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -547,6 +550,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -738,6 +742,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -869,6 +874,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -1022,6 +1028,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -1206,6 +1213,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -1268,6 +1276,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -1410,6 +1419,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -1596,6 +1606,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -1673,6 +1684,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -1816,6 +1828,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -1997,6 +2010,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -2075,6 +2089,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -2213,6 +2228,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -2403,6 +2419,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -2506,6 +2523,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -2657,6 +2675,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -2795,6 +2814,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -2904,6 +2924,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -3055,6 +3076,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -3193,6 +3215,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -3302,6 +3325,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -3315,6 +3339,896 @@
     "ours_lines": 452,
     "otz_lines": 452,
     "both": 452,
+    "ours_only": 0,
+    "otz_only": 0,
+    "ours_only_footnoted": 0,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [],
+    "otz_only_sample": [],
+    "errors": []
+   },
+   "class": "notes (intentional)",
+   "reason": "footnotes are a separate virtual notes book (user decision, issue #13); Otzaria rehydrates a line's notes into the line: every differing line carries footnotes"
+  },
+  {
+   "id": "type:infix-cap50k-common",
+   "group": "infix-cap50k",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "חלק ממילה",
+    "אמר"
+   ],
+   "dart_args": [
+    "--max-expanded",
+    "50000",
+    "--partial",
+    "אמר"
+   ],
+   "ours": {
+    "total": 2223963,
+    "candidates": 2223963,
+    "truncated": false,
+    "notices": [],
+    "real_total": 2177347,
+    "notes_total": 46616,
+    "books": 7767
+   },
+   "otz": {
+    "total": 2200107,
+    "truncated": false,
+    "books": 7767
+   },
+   "book_diffs": [
+    [
+     3258,
+     3502,
+     4818,
+     2630
+    ],
+    [
+     7997,
+     3448,
+     4703,
+     2092
+    ],
+    [
+     7999,
+     2351,
+     3230,
+     1316
+    ],
+    [
+     7998,
+     2364,
+     3046,
+     1045
+    ],
+    [
+     6791,
+     3956,
+     4623,
+     1340
+    ],
+    [
+     8002,
+     2161,
+     2786,
+     1138
+    ],
+    [
+     6819,
+     3488,
+     4112,
+     1173
+    ],
+    [
+     6789,
+     4326,
+     4900,
+     1206
+    ],
+    [
+     6790,
+     4198,
+     4726,
+     1084
+    ],
+    [
+     8004,
+     1643,
+     2156,
+     803
+    ],
+    [
+     8001,
+     1809,
+     2315,
+     794
+    ],
+    [
+     6814,
+     5117,
+     5608,
+     1054
+    ],
+    [
+     7414,
+     13737,
+     14194,
+     925
+    ],
+    [
+     8009,
+     1239,
+     1686,
+     624
+    ],
+    [
+     8000,
+     997,
+     1440,
+     655
+    ]
+   ],
+   "notes_explains": true,
+   "book_diffs_count": 329,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "notes (intentional)",
+   "reason": "footnotes are a separate virtual notes book (user decision, issue #13); Otzaria rehydrates notes into their line: our notes books account for every book's difference"
+  },
+  {
+   "id": "type:infix-cap50k-medium",
+   "group": "infix-cap50k",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "חלק ממילה",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--max-expanded",
+    "50000",
+    "--partial",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 130554,
+    "candidates": 130554,
+    "truncated": false,
+    "notices": [],
+    "real_total": 127874,
+    "notes_total": 2680,
+    "books": 4807
+   },
+   "otz": {
+    "total": 129855,
+    "truncated": false,
+    "books": 4821
+   },
+   "book_diffs": [
+    [
+     6801,
+     62,
+     205,
+     148
+    ],
+    [
+     7453,
+     0,
+     98,
+     103
+    ],
+    [
+     7414,
+     572,
+     663,
+     110
+    ],
+    [
+     3258,
+     154,
+     237,
+     122
+    ],
+    [
+     6794,
+     138,
+     211,
+     91
+    ],
+    [
+     5717,
+     90,
+     139,
+     60
+    ],
+    [
+     5870,
+     0,
+     47,
+     49
+    ],
+    [
+     6804,
+     62,
+     102,
+     47
+    ],
+    [
+     6799,
+     157,
+     194,
+     48
+    ],
+    [
+     412,
+     225,
+     258,
+     130
+    ],
+    [
+     6790,
+     64,
+     96,
+     40
+    ],
+    [
+     7997,
+     60,
+     92,
+     40
+    ],
+    [
+     6819,
+     78,
+     109,
+     37
+    ],
+    [
+     8055,
+     1,
+     32,
+     33
+    ],
+    [
+     8019,
+     54,
+     83,
+     54
+    ]
+   ],
+   "notes_explains": true,
+   "book_diffs_count": 211,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "lines": {
+    "ours_raw": 130554,
+    "ours_lines": 129855,
+    "otz_lines": 129855,
+    "both": 129855,
+    "ours_only": 0,
+    "otz_only": 0,
+    "ours_only_footnoted": 0,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [],
+    "otz_only_sample": [],
+    "errors": []
+   },
+   "class": "notes (intentional)",
+   "reason": "footnotes are a separate virtual notes book (user decision, issue #13); Otzaria rehydrates a line's notes into the line: every differing line carries footnotes"
+  },
+  {
+   "id": "type:infix-cap50k-rare",
+   "group": "infix-cap50k",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "חלק ממילה",
+    "זרזיר"
+   ],
+   "dart_args": [
+    "--max-expanded",
+    "50000",
+    "--partial",
+    "זרזיר"
+   ],
+   "ours": {
+    "total": 452,
+    "candidates": 452,
+    "truncated": false,
+    "notices": [],
+    "real_total": 444,
+    "notes_total": 8,
+    "books": 223
+   },
+   "otz": {
+    "total": 452,
+    "truncated": false,
+    "books": 227
+   },
+   "book_diffs": [
+    [
+     3157,
+     3,
+     4,
+     1
+    ],
+    [
+     3257,
+     0,
+     1,
+     1
+    ],
+    [
+     3258,
+     0,
+     1,
+     1
+    ],
+    [
+     7722,
+     0,
+     1,
+     1
+    ],
+    [
+     6789,
+     0,
+     1,
+     1
+    ],
+    [
+     6814,
+     3,
+     4,
+     1
+    ],
+    [
+     3780,
+     1,
+     2,
+     1
+    ],
+    [
+     7962,
+     1,
+     2,
+     1
+    ]
+   ],
+   "notes_explains": true,
+   "book_diffs_count": 8,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 2,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "lines": {
+    "ours_raw": 452,
+    "ours_lines": 452,
+    "otz_lines": 452,
+    "both": 452,
+    "ours_only": 0,
+    "otz_only": 0,
+    "ours_only_footnoted": 0,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [],
+    "otz_only_sample": [],
+    "errors": []
+   },
+   "class": "notes (intentional)",
+   "reason": "footnotes are a separate virtual notes book (user decision, issue #13); Otzaria rehydrates a line's notes into the line: every differing line carries footnotes"
+  },
+  {
+   "id": "type:typo-partial-common",
+   "group": "typo-partial",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "שגיאות כתיב,חלק ממילה",
+    "אמר"
+   ],
+   "dart_args": [
+    "--typos",
+    "--partial",
+    "אמר"
+   ],
+   "ours": {
+    "total": 2204294,
+    "candidates": 2204294,
+    "truncated": true,
+    "notices": [],
+    "real_total": 2157552,
+    "notes_total": 46742,
+    "books": 7765
+   },
+   "otz": {
+    "total": 2242125,
+    "truncated": false,
+    "books": 7776
+   },
+   "book_diffs": [
+    [
+     7997,
+     3487,
+     4908,
+     2112
+    ],
+    [
+     3258,
+     3537,
+     4892,
+     2680
+    ],
+    [
+     7999,
+     2381,
+     3395,
+     1359
+    ],
+    [
+     7998,
+     2371,
+     3169,
+     1042
+    ],
+    [
+     6791,
+     3922,
+     4640,
+     1313
+    ],
+    [
+     8002,
+     2178,
+     2884,
+     1164
+    ],
+    [
+     6819,
+     3511,
+     4159,
+     1177
+    ],
+    [
+     3900,
+     9852,
+     10499,
+     0
+    ],
+    [
+     5869,
+     13830,
+     14462,
+     0
+    ],
+    [
+     6789,
+     4361,
+     4963,
+     1188
+    ],
+    [
+     8004,
+     1667,
+     2258,
+     830
+    ],
+    [
+     6790,
+     4175,
+     4763,
+     1049
+    ],
+    [
+     8001,
+     1853,
+     2431,
+     818
+    ],
+    [
+     7414,
+     14112,
+     14675,
+     970
+    ],
+    [
+     8042,
+     7636,
+     8199,
+     4
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 4177,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "unclassified",
+   "reason": "not analysed yet"
+  },
+  {
+   "id": "type:typo-partial-medium",
+   "group": "typo-partial",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "שגיאות כתיב,חלק ממילה",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--typos",
+    "--partial",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 157311,
+    "candidates": 157311,
+    "truncated": false,
+    "notices": [],
+    "real_total": 154164,
+    "notes_total": 3147,
+    "books": 5305
+   },
+   "otz": {
+    "total": 157807,
+    "truncated": false,
+    "books": 5321
+   },
+   "book_diffs": [
+    [
+     5869,
+     4237,
+     5099,
+     0
+    ],
+    [
+     8042,
+     2134,
+     2284,
+     4
+    ],
+    [
+     6801,
+     71,
+     219,
+     153
+    ],
+    [
+     3258,
+     178,
+     284,
+     160
+    ],
+    [
+     7414,
+     640,
+     746,
+     119
+    ],
+    [
+     7453,
+     13,
+     117,
+     110
+    ],
+    [
+     6794,
+     146,
+     224,
+     96
+    ],
+    [
+     5717,
+     98,
+     155,
+     68
+    ],
+    [
+     5870,
+     5,
+     56,
+     54
+    ],
+    [
+     6799,
+     164,
+     205,
+     52
+    ],
+    [
+     6804,
+     63,
+     104,
+     50
+    ],
+    [
+     6790,
+     70,
+     109,
+     47
+    ],
+    [
+     8055,
+     27,
+     65,
+     54
+    ],
+    [
+     6822,
+     156,
+     193,
+     44
+    ],
+    [
+     6819,
+     87,
+     122,
+     42
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 398,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "lines": {
+    "ours_raw": 157311,
+    "ours_lines": 156490,
+    "otz_lines": 157807,
+    "both": 156490,
+    "ours_only": 0,
+    "otz_only": 1317,
+    "ours_only_footnoted": 0,
+    "otz_only_footnoted": 16,
+    "ours_only_sample": [],
+    "otz_only_sample": [
+     [
+      140163,
+      "tag,quote,maqaf,marks,len617",
+      "<b>11.14.18. 4.17.10.4.</b> e.9.5.7.11. c.18.? 10.7.5.10.9.0. 1.f. 4.17.10.4. b.10.?c., 5.c.14.9. 19.12.18. 4.11.14.18. 4.10.3.14.11. e.9.5.7.11. c.18.? 0.c.17.10.4. 1.f. 9.18.5.7.d. 1.f. 0.1.9.2.3.5.18. e.e.19.14.7.5.1a. 18.d.. 5.2.d. 4.19.d. 4.6.4. 4.5.0. 14.c.0.9., b.9. 0.1.9.2.3.5.18. e.5.19.0.c. e.0.1.9.?2.3.5.18. 0.5. 2.5.3.18. 14.18.15. 5.b.f. 10.e.16.0. 1.4.17.10.4.: \"0.1.9. 2.3.5.18. 1.12",
+      "5.2.d. 17.10.4. 7.b.e.4. (14.18.0.2. 19.&quot;12., 5.5.9.c.e.18.19.3.0.18.13. 1a.&quot;15.). 5.7.c.17. 4.19.10.9. 4.9.0. 11.14.18. 4.14.c.9.0.4. 4.10.?c., 5.7.c.17. 4.19.c.9.19.9. b.5.5.10.5.1a. 5.11.5.3.5.1a. 5.14.9.? 12.c. 1a.18.9.?2. e.16.5.5.1a. (<font color=red>14.0.18.9.16.17.</font> 1a.17.e.&"
+     ],
+     [
+      255305,
+      "tag,len271",
+      "(1.)  <i data-commentator=\"Beit Yosef\" data-order=\"2.1\"></i><i data-commentator=\"Bach\" data-order=\"2.1\"></i><i data-commentator=\"Mystery\" data-order=\"2.1\"></i> 5.4.2.11. c.1.5. 1.4.5.18.0.4. 5.17.5.14.15. 5.14.5.11.17. 4.3.9.f. 17.5.3.d. 19.9.7.17.18.10.5. 4.9.8.1. 1.9.10.5. c.1.9.f. 12.16.e.5. 12.3. 19.9.4.0. 1.18.5.18. c.5. b.19.e.19. 4.18.9. 6.4. 19.5.8.4. 18.19.12. 5.2.11. 18.5.7.: ",
+      "(1.) 5.4.2.11. c.1.5. 1.4.5.18.0.4. 5.17.5.14.15. 5.14.5.11.17. 4.3.9.f. 17.5.3.d. <font color=red>19.9.7.17.18.10.5.</font> 4.9.8.1. 1.9.10.5. c.1.9.f. 12.16.e.5. 12.3. 19.9.4.0. 1.18.5.18. c.5. b.19.e.19. 4.18.9. 6.4. 19.5.8.4. 18.19.12. 5.2.11. 18.5.7.:"
+     ],
+     [
+      255346,
+      "tag,quote,len823",
+      "(2.)  <i data-commentator=\"Mystery\" data-order=\"3.1\"></i>4.3.9.9.f. 19.1.0. c.14.10.9.5. 3.9.f. e.18.5.e.4. c.0. 9.0.e.18. 0.7.1a.b.10.5. 5.9.4.9.4. 4.12.5.f. 1a.c.5.9. 12.c. 4.12.3.9.d. 0.c.0. 9.3.18.19.10.5. 5.9.7.17.18.10.5. 4.9.8.1. 0.d. 9.18.0.4. c.14.9. 3.12.1a.5. 19.0.9.f. 1.5. 18.e.0.5.1a. 7.5.1a.a. 4.3.9.f. 12.\"14. 4.12.3.9.d. 0.1.c. 0.d. c.1.5. 10.5.17.14.5. 19.9.19. 1.5. 18.e.0.5.1a. 0.",
+      "(2.) 4.3.9.9.f. 19.1.0. c.14.10.9.5. 3.9.f. e.18.5.e.4. c.0. 9.0.e.18. 0.7.1a.b.10.5. 5.9.4.9.4. 4.12.5.f. 1a.c.5.9. 12.c. 4.12.3.9.d. 0.c.0. 9.3.18.19.10.5. <font color=red>5.9.7.17.18.10.5.</font> 4.9.8.1. 0.d. 9.18.0.4. c.14.9. 3.12.1a.5. 19.0.9.f. 1.5. 18.e.0.5.1a. 7.5.1a.a. 4.3.9.f. 12.&quot;14"
+     ],
+     [
+      338820,
+      "tag,quote,len39",
+      "<b>19.c.e.4. 1.e.5.4.18.\"18. 0.1.18.4.d.</b> e.c.5.9.16.17.<b></b>",
+      "19.c.e.4. 1.e.5.4.18.&quot;18. 0.1.18.4.d. <font color=red>e.c.5.9.16.17.</font>"
+     ],
+     [
+      339814,
+      "quote,len180",
+      "0.e.10.d. 0.9.1a.0. 1.e.3.18.19. 1a.10.7.5.e.0. (14.' 9.1a.18.5.) 4.17.1.\"4. 0.\"c. c.e.19.4. 0.10.9. 4.5.0. 19.0.e.18.1a.9. 5.4.9.4. 4.12.5.c.d., 0.10.9. 4.5.0. 19.0.10.9. e.17.18.1. 5.0.9.10.9. e.18.7.17. 5.b.5.', 0.10.9. 4.5.0. 19.17.9.18.1.1a.9. c.9.1a.18.5. 5.c.0. 18.9.7.17.1a.9.5. 0.13. 0.1a.4. 17.18.1.4.5. 5.0.c. 1a.18.7.17.4.5., 12.b.\"c. 4.e.3.18.19..",
+      "0.e.10.d. 0.9.1a.0. 1.e.3.18.19. 1a.10.7.5.e.0. (14.&#x27; 9.1a.18.5.) 4.17.1.&quot;4. 0.&quot;c. c.e.19.4. 0.10.9. 4.5.0. 19.0.e.18.1a.9. 5.4.9.4. 4.12.5.c.d., 0.10.9. 4.5.0. 19.0.10.9. e.17.18.1. 5.0.9.10.9. e.18.7.17. 5.b.5.&#x27;, 0.10.9. 4.5.0. 19.17.9.18.1.1a.9. c.9.1a.18.5. 5.c.0. <font color"
+     ],
+     [
+      349261,
+      "tag,quote,marks,len1767",
+      "<b>c.?0. e.?18.?1.??b.?d. e.?b.??c. 4.?12.?e.??9.d. 7.?19.??17. 4.' 1.??b.?d. 5.?9.??1.?7.?18. 1.??b.?d. b.??9. 0.?1a.??d. 4.?e.?12.?8. e.?b.??c. 4.?12.?e.??9.d..</b> 0.?9.1a.?0. 12.?c. 6.?4. 1.??2.??e.?18.?0. (7.5.c.9.f. 14.\"8..) b.??c. e.?17.5.?d. 19.??0.?1a.??4. e.5.?16.?0. 3.??1.?18.?9.5. 19.??c. 18.?1.??9. 0.?c.?9.12.?6.?18. 1.??10.5.? 19.??c. 18.' 9.5.?11.?9. 4.?2.??c.?9.c.?9. 1.??4.?2.??3.?",
+      "0.1.18.4.d. 19.4.5.0. 4.2.3.5.c. 19.1.0.1.5.1a., 5.b.9. c.0. 9.3.12. e.19.4. 19.4.5.0. 18.1.f. 19.c. 4.10.1.9.0.9.d., 0.a. 12.c. 6.4. 0.e.18. 19.c.e.4. 4.e.c.a. 12.c.9.5. 4.19.c.5.d. (e.19.c.9. b.&quot;7.,9.&quot;0.) &quot;7.b.d. 1.12.9.10.9.5. 0.9.19. 12.19.9.18. 5.3.c. e.1.9.f. <font color=red>9.7"
+     ]
+    ],
+    "errors": []
+   },
+   "class": "unclassified",
+   "reason": "not analysed yet"
+  },
+  {
+   "id": "type:typo-partial-rare",
+   "group": "typo-partial",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "שגיאות כתיב,חלק ממילה",
+    "זרזיר"
+   ],
+   "dart_args": [
+    "--typos",
+    "--partial",
+    "זרזיר"
+   ],
+   "ours": {
+    "total": 1082,
+    "candidates": 1082,
+    "truncated": false,
+    "notices": [],
+    "real_total": 1066,
+    "notes_total": 16,
+    "books": 564
+   },
+   "otz": {
+    "total": 1081,
+    "truncated": false,
+    "books": 571
+   },
+   "book_diffs": [
+    [
+     6789,
+     0,
+     1,
+     1
+    ],
+    [
+     6814,
+     4,
+     5,
+     1
+    ],
+    [
+     3157,
+     3,
+     4,
+     1
+    ],
+    [
+     3245,
+     0,
+     1,
+     1
+    ],
+    [
+     3257,
+     0,
+     1,
+     1
+    ],
+    [
+     3258,
+     1,
+     2,
+     2
+    ],
+    [
+     7414,
+     1,
+     2,
+     1
+    ],
+    [
+     7425,
+     0,
+     1,
+     1
+    ],
+    [
+     7679,
+     0,
+     1,
+     1
+    ],
+    [
+     7722,
+     0,
+     1,
+     1
+    ],
+    [
+     5726,
+     1,
+     2,
+     1
+    ],
+    [
+     3780,
+     2,
+     3,
+     1
+    ],
+    [
+     5870,
+     0,
+     1,
+     1
+    ],
+    [
+     7962,
+     1,
+     2,
+     1
+    ],
+    [
+     6091,
+     1,
+     2,
+     1
+    ]
+   ],
+   "notes_explains": true,
+   "book_diffs_count": 15,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "lines": {
+    "ours_raw": 1082,
+    "ours_lines": 1081,
+    "otz_lines": 1081,
+    "both": 1081,
     "ours_only": 0,
     "otz_only": 0,
     "ours_only_footnoted": 0,
@@ -3456,6 +4370,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -3610,6 +4525,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -3734,6 +4650,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -3888,6 +4805,7 @@
     "first_diff": 1,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": false,
     "common": 48,
     "ours_from": [
@@ -4037,6 +4955,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -4191,6 +5110,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -4341,6 +5261,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -4498,6 +5419,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -4600,6 +5522,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -4733,6 +5656,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -4848,6 +5772,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -4908,6 +5833,7 @@
     "first_diff": null,
     "ours_len": 32,
     "otz_len": 32,
+    "notes_shift": false,
     "same_set": true,
     "common": 32,
     "ours_from": [],
@@ -5047,6 +5973,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -5199,6 +6126,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -5309,6 +6237,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -5460,6 +6389,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -5611,6 +6541,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -5714,6 +6645,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -5866,6 +6798,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -6055,6 +6988,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -6166,6 +7100,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -6784,8 +7719,8 @@
    "notes_explains": false,
    "book_diffs_count": 5,
    "page": null,
-   "class": "unexplained (ours +5 lines)",
-   "reason": "5 books, ours one line more each (6014, 6790, 6811 without notes; 7728, 7988 with); the pattern ^.{3} .{3}$ is decided on the line text: not explained (no Otzaria line list for a regex)"
+   "class": "notes (intentional)",
+   "reason": "Otzaria matches the line regex over the line with its footnotes rehydrated (issue #13: ours keeps notes as a separate book); the 5 ours-only lines are footnoted lines whose rehydrated note body breaks ^.{3} .{3}$ (9068453, 9916768, 9944530, 9535477, 9155933 in books 6014, 6790, 6811, 7728, 7988); checked line by line (Otzaria's own LineView + LinePlan::is_match and inline_notes::rehydrate_inline_notes at e5b040a, ours se_line_regex_find, over every line of the differing books): on the raw line text both match the same lines, with the line's line_note bodies put back as Otzaria does every book's count is Otzaria's"
   },
   {
    "id": "type:regex-line-alt",
@@ -6943,8 +7878,8 @@
    "notes_explains": false,
    "book_diffs_count": 16,
    "page": null,
-   "class": "notes + 1 line unexplained",
-   "reason": "Otzaria matches the line regex over the line with its notes rehydrated (15 footnoted books differ that way); book 2459: ours 2 lines, Otzaria 1, no footnotes: not explained (Otzaria's regex page is a Flutter stream only, no line list)"
+   "class": "notes (intentional)",
+   "reason": "Otzaria matches the line regex over the line with its footnotes rehydrated (issue #13): in 15 footnoted books a note adds a match, in book 2459 (line 7005288, 2 footnotes) the rehydrated notes push the gap past .{0,20}; checked line by line (Otzaria's own LineView + LinePlan::is_match and inline_notes::rehydrate_inline_notes at e5b040a, ours se_line_regex_find, over every line of the differing books): on the raw line text both match the same lines, with the line's line_note bodies put back as Otzaria does every book's count is Otzaria's"
   },
   {
    "id": "type:regex-line-words",
@@ -7068,8 +8003,8 @@
    "notes_explains": false,
    "book_diffs_count": 42,
    "page": null,
-   "class": "notes + 2 lines unexplained",
-   "reason": "footnoted books differ through rehydrated notes (issue #13); book 2372: ours 5 lines, Otzaria 3, no footnotes: not explained (no Otzaria line list for a regex)"
+   "class": "notes (intentional)",
+   "reason": "Otzaria matches the line regex over the line with its footnotes rehydrated (issue #13): notes add matches in footnoted books, and a note body rehydrated between the words removes 3 (book 2372 lines 1345214, 1345592; book 6811 line 10572919); checked line by line (Otzaria's own LineView + LinePlan::is_match and inline_notes::rehydrate_inline_notes at e5b040a, ours se_line_regex_find, over every line of the differing books): on the raw line text both match the same lines, with the line's line_note bodies put back as Otzaria does every book's count is Otzaria's"
   },
   {
    "id": "type:regex-line-partial",
@@ -7109,8 +8044,8 @@
    "notes_explains": false,
    "book_diffs_count": 1,
    "page": null,
-   "class": "unexplained (ours +1 line)",
-   "reason": "book 6811: ours 10 lines, Otzaria 9, no footnotes: not explained (no Otzaria line list for a regex)"
+   "class": "notes (intentional)",
+   "reason": "book 6811 line 10573551 starts with a footnote marker: ours (and Otzaria on the raw text) skip it as an edge enumerator so ^ holds; Otzaria rehydrates the note body after the marker (issue #13), so ^ no longer holds; checked line by line (Otzaria's own LineView + LinePlan::is_match and inline_notes::rehydrate_inline_notes at e5b040a, ours se_line_regex_find, over every line of the differing books): on the raw line text both match the same lines, with the line's line_note bodies put back as Otzaria does every book's count is Otzaria's"
   },
   {
    "id": "type:regex-line-end",
@@ -7311,6 +8246,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -7497,6 +8433,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -7561,6 +8498,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -7702,6 +8640,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -7863,6 +8802,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -7957,6 +8897,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -8045,6 +8986,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -8170,6 +9112,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -8270,6 +9213,7 @@
     "first_diff": null,
     "ours_len": 42,
     "otz_len": 42,
+    "notes_shift": false,
     "same_set": true,
     "common": 42,
     "ours_from": [],
@@ -8320,6 +9264,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -8461,6 +9406,7 @@
     "first_diff": 0,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": false,
     "common": 0,
     "ours_from": [
@@ -8630,6 +9576,7 @@
     "first_diff": 0,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": false,
     "common": 0,
     "ours_from": [
@@ -8744,6 +9691,7 @@
     "first_diff": 0,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": false,
     "common": 13,
     "ours_from": [
@@ -8910,6 +9858,7 @@
     "first_diff": 0,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": false,
     "common": 0,
     "ours_from": [
@@ -9113,6 +10062,7 @@
     "first_diff": 0,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": false,
     "common": 0,
     "ours_from": [
@@ -9256,6 +10206,7 @@
     "first_diff": 0,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": false,
     "common": 16,
     "ours_from": [
@@ -9422,6 +10373,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -9587,6 +10539,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -9697,6 +10650,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -9853,6 +10807,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -10044,6 +10999,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -10223,6 +11179,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -10410,6 +11367,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -10567,6 +11525,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -10717,6 +11676,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -10867,6 +11827,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -11017,6 +11978,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -11167,6 +12129,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -11317,6 +12280,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -11467,6 +12431,7 @@
     "first_diff": 0,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": false,
     "common": 0,
     "ours_from": [
@@ -11662,6 +12627,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -11812,6 +12778,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -11962,6 +12929,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -12112,6 +13080,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -12262,6 +13231,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -12412,6 +13382,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -12562,6 +13533,7 @@
     "first_diff": 44,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": false,
     "common": 49,
     "ours_from": [
@@ -12720,6 +13692,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -12870,6 +13843,7 @@
     "first_diff": 28,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": true,
     "same_set": false,
     "common": 47,
     "ours_from": [
@@ -13028,6 +14002,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -13178,6 +14153,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -13335,6 +14311,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -13489,6 +14466,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -13682,6 +14660,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -13873,6 +14852,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -14064,6 +15044,7 @@
     "first_diff": 42,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": false,
     "common": 49,
     "ours_from": [
@@ -14263,6 +15244,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -14454,6 +15436,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -14633,6 +15616,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -14824,6 +15808,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -14974,6 +15959,7 @@
     "first_diff": 36,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [
@@ -15137,6 +16123,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -15292,6 +16279,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -15447,6 +16435,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -15609,6 +16598,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -15801,6 +16791,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -15956,6 +16947,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -16110,6 +17102,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -16264,6 +17257,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -16418,6 +17412,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -16475,7 +17470,7 @@
     ],
     "otz_only_sample": [],
     "errors": [
-     "offset 1000000: exit 1: open: 8 ms\nerror: search: invalid search argument: offset + limit is 1100000, at most 1000000 is allowed\n"
+     "offset 1000000: exit 1: open: 7 ms\nerror: search: invalid search argument: offset + limit is 1100000, at most 1000000 is allowed\n"
     ]
    },
    "class": "notes (intentional)",
@@ -16611,6 +17606,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -16772,6 +17768,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -16889,6 +17886,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -17068,6 +18066,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -17267,6 +18266,7 @@
     "first_diff": 0,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": false,
     "common": 5,
     "ours_from": [
@@ -17479,6 +18479,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -17671,6 +18672,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -17826,6 +18828,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -17999,6 +19002,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -18198,6 +19202,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -18264,6 +19269,7 @@
     "first_diff": null,
     "ours_len": 1,
     "otz_len": 1,
+    "notes_shift": false,
     "same_set": true,
     "common": 1,
     "ours_from": [],
@@ -18405,6 +19411,7 @@
     "first_diff": 8,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": false,
     "common": 32,
     "ours_from": [
@@ -18604,6 +19611,7 @@
     "first_diff": 11,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": false,
     "common": 18,
     "ours_from": [
@@ -18715,6 +19723,7 @@
     "first_diff": null,
     "ours_len": 0,
     "otz_len": 0,
+    "notes_shift": false,
     "same_set": true,
     "common": 0,
     "ours_from": [],
@@ -18768,6 +19777,7 @@
     "first_diff": 5,
     "ours_len": 8,
     "otz_len": 7,
+    "notes_shift": true,
     "same_set": true,
     "common": 7,
     "ours_from": [
@@ -18929,6 +19939,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -19071,6 +20082,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -19185,6 +20197,7 @@
     "first_diff": null,
     "ours_len": 1,
     "otz_len": 1,
+    "notes_shift": false,
     "same_set": true,
     "common": 1,
     "ours_from": [],
@@ -19322,6 +20335,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -19472,6 +20486,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -19622,6 +20637,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -19772,6 +20788,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -19927,6 +20944,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -20017,6 +21035,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -20090,6 +21109,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -20160,6 +21180,7 @@
     "first_diff": null,
     "ours_len": 4,
     "otz_len": 4,
+    "notes_shift": false,
     "same_set": true,
     "common": 4,
     "ours_from": [],
@@ -20219,6 +21240,7 @@
     "first_diff": null,
     "ours_len": 0,
     "otz_len": 0,
+    "notes_shift": false,
     "same_set": true,
     "common": 0,
     "ours_from": [],
@@ -20265,6 +21287,7 @@
     "first_diff": null,
     "ours_len": 0,
     "otz_len": 0,
+    "notes_shift": false,
     "same_set": true,
     "common": 0,
     "ours_from": [],
@@ -20402,6 +21425,7 @@
     "first_diff": 28,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": true,
     "same_set": false,
     "common": 47,
     "ours_from": [
@@ -20565,6 +21589,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -20720,6 +21745,7 @@
     "first_diff": 18,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": true,
     "same_set": false,
     "common": 49,
     "ours_from": [
@@ -20749,8 +21775,8 @@
     "otz_only_sample": [],
     "errors": []
    },
-   "class": "first-page order (unexplained)",
-   "reason": "same 43780 lines (line-level equal after notes); on the first page our row 18 is line 6530217, which Otzaria shows later: one line placed differently, not explained"
+   "class": "notes (intentional)",
+   "reason": "same 43780 lines (line-level equal after notes); first page: our row 17 is line 6530217 (book 3523) and row 18 our notes-book hit of that line's footnote (issue #13); Otzaria shows the line once, its note rehydrated into it, so our later rows shift by one (the page check now reads such a shift as notes: page.notes_shift)"
   },
   {
    "id": "rules:13",
@@ -20878,6 +21904,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -20937,6 +21964,7 @@
     "first_diff": null,
     "ours_len": 38,
     "otz_len": 38,
+    "notes_shift": false,
     "same_set": true,
     "common": 38,
     "ours_from": [],
@@ -21079,6 +22107,7 @@
     "first_diff": 10,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [
@@ -21244,6 +22273,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -21314,6 +22344,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],
@@ -21378,6 +22409,7 @@
     "first_diff": null,
     "ours_len": 1,
     "otz_len": 1,
+    "notes_shift": false,
     "same_set": true,
     "common": 1,
     "ours_from": [],
@@ -21522,6 +22554,7 @@
     "first_diff": 0,
     "ours_len": 50,
     "otz_len": 0,
+    "notes_shift": false,
     "same_set": false,
     "common": 0,
     "ours_from": [
@@ -21718,6 +22751,7 @@
     "first_diff": null,
     "ours_len": 50,
     "otz_len": 50,
+    "notes_shift": false,
     "same_set": true,
     "common": 50,
     "ours_from": [],

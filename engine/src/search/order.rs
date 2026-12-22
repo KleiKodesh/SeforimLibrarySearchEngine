@@ -66,6 +66,7 @@ use tantivy::query::{Bm25StatisticsProvider, Bm25Weight, PhraseScorer, SimpleUni
 use tantivy::schema::{Field, IndexRecordOption};
 use tantivy::{DocId, DocSet, InvertedIndexReader, Score, Searcher, SegmentReader, Term};
 
+use crate::search::_doc_union::DocUnion;
 use crate::search::options::GroupSpec;
 use crate::search::searcher::{CancelToken, PlacedHit};
 use crate::{Error, Result};
@@ -752,55 +753,6 @@ fn open_union<S: AsRef<str>>(
         }
     }
     Ok((!postings.is_empty()).then(|| SimpleUnion::build(postings)))
-}
-
-/// The docs of several terms' postings, asked in ascending order, for a part
-/// that only asks whether a doc is held: only the postings behind the asked
-/// doc move (a min-heap by current doc), so a doc costs the terms that hold
-/// it, not every term ([`SimpleUnion`] seeks each one: a common word's marked
-/// spellings can be hundreds of terms).
-struct DocUnion {
-    postings: Vec<SegmentPostings>,
-    heap: std::collections::BinaryHeap<std::cmp::Reverse<(DocId, u32)>>,
-}
-
-impl DocUnion {
-    /// The union of `terms` in this segment; None when no term is in it.
-    fn open<S: AsRef<str>>(
-        inverted: &InvertedIndexReader,
-        field: Field,
-        terms: &[S],
-        option: IndexRecordOption,
-    ) -> Result<Option<DocUnion>> {
-        let mut postings = Vec::new();
-        for t in terms {
-            if let Some(p) = inverted.read_postings(&Term::from_field_text(field, t.as_ref()), option)? {
-                postings.push(p);
-            }
-        }
-        let heap = postings
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.doc() != tantivy::TERMINATED)
-            .map(|(i, p)| std::cmp::Reverse((p.doc(), i as u32)))
-            .collect();
-        Ok((!postings.is_empty()).then_some(DocUnion { postings, heap }))
-    }
-
-    /// True when a term holds `doc` (docs asked in ascending order).
-    fn holds(&mut self, doc: DocId) -> bool {
-        while let Some(&std::cmp::Reverse((at, i))) = self.heap.peek() {
-            if at >= doc {
-                return at == doc;
-            }
-            self.heap.pop();
-            let next = self.postings[i as usize].seek(doc);
-            if next != tantivy::TERMINATED {
-                self.heap.push(std::cmp::Reverse((next, i)));
-            }
-        }
-        false
-    }
 }
 
 /// True when the union holds `doc` (docs asked in ascending order).

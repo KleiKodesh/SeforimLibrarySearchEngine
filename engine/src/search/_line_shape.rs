@@ -45,6 +45,7 @@
 
 use regex_syntax::hir::{Class, Hir, HirKind, Look, Repetition};
 
+use crate::search::_doc_union::DocUnion;
 use crate::tokenizer::character_classifier::{is_quote, is_transparent, is_word_char, is_word_mark};
 
 /// The most alternatives one pattern expands into; a part that would pass
@@ -700,80 +701,6 @@ impl tantivy::query::Query for ShapeQuery {
     }
 }
 
-/// The postings of one atom's terms as one positioned doc stream: a
-/// min-heap by current doc, so a step or a seek moves only the postings
-/// behind it (an open atom such as `רב*` can name hundreds of terms; a
-/// union that seeks every one of them at each step is far slower).
-struct TermUnion {
-    postings: Vec<tantivy::postings::SegmentPostings>,
-    heap: std::collections::BinaryHeap<std::cmp::Reverse<(tantivy::DocId, u32)>>,
-    docs: u32,
-    /// The postings on the current doc ([`TermUnion::positions`]'s scratch).
-    at: Vec<u32>,
-}
-
-impl TermUnion {
-    fn build(postings: Vec<tantivy::postings::SegmentPostings>) -> TermUnion {
-        use tantivy::DocSet;
-        let docs = postings.iter().map(|p| p.size_hint()).fold(0u32, u32::saturating_add);
-        let heap = postings.iter().enumerate().map(|(i, p)| std::cmp::Reverse((p.doc(), i as u32))).collect();
-        TermUnion { postings, heap, docs, at: Vec::new() }
-    }
-
-    fn doc(&self) -> tantivy::DocId {
-        self.heap.peek().map_or(tantivy::TERMINATED, |r| r.0 .0)
-    }
-
-    /// Moves every posting behind `target` to it or past it.
-    fn seek(&mut self, target: tantivy::DocId) -> tantivy::DocId {
-        use tantivy::DocSet;
-        // the top moved in place (one sift down per posting moved)
-        while let Some(mut top) = self.heap.peek_mut() {
-            let std::cmp::Reverse((d, i)) = *top;
-            if d >= target {
-                break;
-            }
-            *top = std::cmp::Reverse((self.postings[i as usize].seek(target), i));
-        }
-        self.doc()
-    }
-
-    fn advance(&mut self) -> tantivy::DocId {
-        let d = self.doc();
-        if d == tantivy::TERMINATED {
-            return d;
-        }
-        self.seek(d + 1)
-    }
-
-    /// The positions of every term at the current doc, sorted.
-    fn positions(&mut self, out: &mut Vec<u32>) {
-        use tantivy::postings::Postings;
-        let d = self.doc();
-        if d == tantivy::TERMINATED {
-            return;
-        }
-        // the postings on `d` are the heap's top ones: taken off and put
-        // back (not a walk over every term's entry)
-        self.at.clear();
-        while let Some(&std::cmp::Reverse((top, i))) = self.heap.peek() {
-            if top != d {
-                break;
-            }
-            self.heap.pop();
-            self.at.push(i);
-        }
-        for &i in &self.at {
-            self.postings[i as usize].append_positions_with_offset(0, out);
-            self.heap.push(std::cmp::Reverse((d, i)));
-        }
-        if self.at.len() > 1 {
-            out.sort_unstable();
-            out.dedup();
-        }
-    }
-}
-
 impl tantivy::query::Weight for ShapeQuery {
     fn scorer(&self, reader: &tantivy::SegmentReader, _boost: tantivy::Score) -> tantivy::Result<Box<dyn tantivy::query::Scorer>> {
         let inverted = reader.inverted_index(self.field)?;
@@ -788,7 +715,7 @@ impl tantivy::query::Weight for ShapeQuery {
             if postings.is_empty() {
                 return Ok(Box::new(tantivy::query::EmptyScorer));
             }
-            unions.push(TermUnion::build(postings));
+            unions.push(DocUnion::new(postings).expect("postings checked not empty"));
         }
         let line_last = match &self.line_last {
             Some(name) if self.shape.end_slack.is_some() => reader.fast_fields().u64(name).ok(),
@@ -796,7 +723,7 @@ impl tantivy::query::Weight for ShapeQuery {
         };
         // the rarest atom leads the intersection
         let mut lead: Vec<usize> = (0..unions.len()).collect();
-        lead.sort_by_key(|i| unions[*i].docs);
+        lead.sort_by_key(|i| unions[*i].docs());
         let mut scorer = ShapeScorer {
             unions,
             lead,
@@ -819,7 +746,7 @@ impl tantivy::query::Weight for ShapeQuery {
 }
 
 struct ShapeScorer {
-    unions: Vec<TermUnion>,
+    unions: Vec<DocUnion>,
     lead: Vec<usize>,
     shape: Shape,
     line_last: Option<tantivy::columnar::Column<u64>>,
@@ -975,7 +902,7 @@ impl tantivy::DocSet for ShapeScorer {
     }
 
     fn size_hint(&self) -> u32 {
-        self.unions[self.lead[0]].docs
+        self.unions[self.lead[0]].docs()
     }
 }
 

@@ -491,6 +491,33 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
+  test('a count takes in what arrived meanwhile: no batch lost behind complete', () async {
+    final dir = Directory.systemTemp.createTempSync('se_dart_line_count_');
+    final idx = SeforimIndex.create(dir.path);
+    final w = idx.openWriter(heapBytes: 50000000, threads: 1);
+    const line = '\u05d0\u05dc\u05e4\u05d4 \u05d1\u05d9\u05ea';
+    for (var i = 0; i < 4000; i++) {
+      w.add(LineDocument(lineId: i, position: i, bookId: 1, text: line));
+      if (i == 2000) w.commit();
+    }
+    w.commit();
+    w.close();
+    final s = idx.searchStreaming(SearchOptions(lineRegex: '/^\u05d0\u05dc\u05e4\u05d4[ ,]\u05d1\u05d9\u05ea\$/'));
+    // count every hit taken in, each time after the next batch arrived
+    var first = 0;
+    while (!s.isComplete) {
+      s.pull(s.hitCount + 1);
+      first = s.hitCount;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      s.countBatch(List.filled(s.hitCount - s.counts().validated, line));
+    }
+    while (!s.pull(s.hitCount + 4096)) {}
+    expect(s.hitCount, 4000, reason: 'first $first');
+    s.close();
+    idx.close();
+    dir.deleteSync(recursive: true);
+  });
+
   test('a line regex keeps at most 100,000 matching lines, then reads as truncated', () async {
     final dir = Directory.systemTemp.createTempSync('se_dart_line_cap_');
     final idx = SeforimIndex.create(dir.path);

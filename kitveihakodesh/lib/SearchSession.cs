@@ -69,8 +69,14 @@ namespace KitveiHakodesh.Search
         /// and truncated (<see cref="GetInfo"/>).</summary>
         private void AfterCount()
         {
+            if (!IsComplete)
+            {
+                // take in what arrived (the count may have ended the stream), then the count
+                int r = NativeMethods.se_search_stream_pull(_handle, 0, 0);
+                if (r < 0) throw Interop.Fail(Interop.LastError());
+                IsComplete = r == 1;
+            }
             HitCount = (long)NativeMethods.se_search_hit_count(_handle);
-            if (!IsComplete && NativeMethods.se_search_stream_pull(_handle, 0, 0) == 1) IsComplete = true;
         }
 
         internal SearchSession Streaming()

@@ -308,8 +308,13 @@ final class SearchSession implements Finalizable {
   /// matching lines (Otzaria's cap); the hits past the last one go and the
   /// search is complete and truncated ([info]).
   void _afterCount() {
+    if (!isComplete) {
+      // take in what arrived (the count may have ended the stream), then the count
+      final r = _n.searchStreamPull(_h, 0, 0);
+      if (r < 0) throw _n.error();
+      isComplete = r == 1;
+    }
     hitCount = _n.searchHitCount(_h);
-    if (!isComplete && _n.searchStreamPull(_h, 0, 0) == 1) isComplete = true;
   }
 
   /// The exact totals so far: all lines and per book id (Otzaria's count /

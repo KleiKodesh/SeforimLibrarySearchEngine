@@ -52,6 +52,30 @@ namespace SeforimSearch.Demo
                     Check(s.Locate(texts[1]) == null, "a candidate that does not match: no snippet");
                 }
             }
+            // a count takes in what arrived meanwhile: the hit count follows it (the
+            // last batch is never lost behind a "complete")
+            string two = Path.Combine(dir, "lineregex-two-" + Guid.NewGuid().ToString("N"));
+            using (var index = SeforimIndex.Create(two))
+            {
+                string line = $"{Alpha} {Beta}";
+                using (var w = index.OpenWriter(50_000_000, 1))
+                {
+                    for (int i = 0; i < 3000; i++)
+                    {
+                        w.Add(new LineDocument { LineId = i, Position = i, BookId = 1, Text = line });
+                        if (i == 1500) w.Commit(null);
+                    }
+                    w.Commit(null);
+                }
+                using var s = index.SearchStreaming(new SearchOptions { LineRegex = $"/^{Alpha}[ ,]{Beta}$/" });
+                s.Pull(1);
+                System.Threading.Thread.Sleep(300); // the producer's next batch waits in the stream
+                long first = s.HitCount;
+                s.CountBatch(Enumerable.Repeat(line, (int)first).ToArray());
+                while (!s.Pull(s.HitCount + 4096)) { }
+                Check(s.HitCount == 3000, $"every hit taken in: {s.HitCount} (first {first})");
+            }
+            Directory.Delete(two, true);
             // Otzaria's cap: at most 100,000 matching lines, then truncated
             string many = Path.Combine(dir, "lineregex-many-" + Guid.NewGuid().ToString("N"));
             using (var index = SeforimIndex.Create(many))

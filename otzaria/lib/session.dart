@@ -244,6 +244,7 @@ final class SearchSession implements Finalizable {
     final passed =
         _withPairs(texts, nextTexts, (p, l, np, nl) => _n.countBatchPairs(_h, p, l, np, nl, texts.length));
     if (passed < 0) throw _n.error();
+    _afterCount();
     return passed;
   }
 
@@ -299,7 +300,16 @@ final class SearchSession implements Finalizable {
   int countBatch(List<String> texts) {
     final passed = _withTexts(texts, (ptrs, lens) => _n.countBatch(_h, ptrs, lens, texts.length));
     if (passed < 0) throw _n.error();
+    _afterCount();
     return passed;
+  }
+
+  /// A count can end the search: a line regex keeps at most 100,000
+  /// matching lines (Otzaria's cap); the hits past the last one go and the
+  /// search is complete and truncated ([info]).
+  void _afterCount() {
+    hitCount = _n.searchHitCount(_h);
+    if (!isComplete && _n.searchStreamPull(_h, 0, 0) == 1) isComplete = true;
   }
 
   /// The exact totals so far: all lines and per book id (Otzaria's count /

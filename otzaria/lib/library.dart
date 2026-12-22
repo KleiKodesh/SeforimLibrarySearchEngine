@@ -83,7 +83,7 @@ final class GroupSibling {
 /// (exact total + per book) comes on the last page when asked for.
 final class ResultPage {
   const ResultPage(this.results, this.hitCount, this.complete,
-      {this.counts, this.terms = const [], this.groupCount});
+      {this.counts, this.terms = const [], this.groupCount, this.truncated = false});
   final List<SearchHit> results;
 
   /// The hits so far (all of them once [complete]). When the texts decide
@@ -99,6 +99,11 @@ final class ResultPage {
 
   /// Grouped search: the number of groups (with [complete]).
   final int? groupCount;
+
+  /// The search kept fewer hits than matched ([SearchInfo.truncated]: a
+  /// walk's cap, or a line regex's 100,000 matching lines, Otzaria's cap).
+  /// Set on the last page.
+  final bool truncated;
 }
 
 /// One line found by [SeforimLibrary.findInBook] with every occurrence in it.
@@ -404,13 +409,17 @@ final class SeforimLibrary {
           sent += ready.length;
           if (stopped) break;
           done = s.isComplete && at >= s.hitCount && carry.isEmpty;
+          final counts = done && withCounts ? await _exactCounts(s) : null;
           out.add(ResultPage(ready, decided ? passed : s.hitCount, done,
-              counts: done && withCounts ? await _exactCounts(s) : null, terms: await s.takeNewTerms()));
+              counts: counts, terms: await s.takeNewTerms(), truncated: done && (await s.info()).truncated));
           if (done || (placed.isEmpty && ready.isEmpty && carry.isEmpty)) break;
         }
         if (withCounts && !done && !stopped) {
           final c = await _exactCounts(s);
-          if (!stopped) out.add(ResultPage(const [], decided ? c.total : s.hitCount, true, counts: c, terms: await s.takeNewTerms()));
+          if (!stopped) {
+            out.add(ResultPage(const [], decided ? c.total : s.hitCount, true,
+                counts: c, terms: await s.takeNewTerms(), truncated: (await s.info()).truncated));
+          }
         }
       } catch (e, st) {
         if (!stopped) out.addError(e, st);
@@ -604,20 +613,27 @@ final class SeforimLibrary {
   }
 
   Future<HitCounts> _exactCounts(AsyncSearchSession s) async {
-    while (!s.isComplete) {
-      await s.pull(s.hitCount + 65536);
-    }
-    if (await s.countNeedsText) {
-      for (var offset = 0; offset < s.hitCount; offset += 2048) {
-        final page = await s.hits(offset, 2048);
-        final texts = await _texts({for (final h in page) h.lineId, for (final h in page) ?h.nextLineId});
-        final lines = [for (final h in page) texts[h.lineId] ?? ''];
-        if (page.any((h) => h.nextLineId != null)) {
-          await s.countBatchPairs(lines, [for (final h in page) h.nextLineId == null ? null : texts[h.nextLineId]]);
-        } else {
-          await s.countBatch(lines);
-        }
+    if (!await s.countNeedsText) {
+      while (!s.isComplete) {
+        await s.pull(s.hitCount + 65536);
       }
+      return s.counts();
+    }
+    // the texts decide: count as the hits stream in (a line regex's stream
+    // waits for this; its cap ends the search here), from where the counts
+    // stand
+    for (var offset = (await s.counts()).validated;;) {
+      if (!s.isComplete && offset + 2048 > s.hitCount) await s.pull(offset + 2048);
+      if (offset >= s.hitCount) break;
+      final page = await s.hits(offset, 2048);
+      final texts = await _texts({for (final h in page) h.lineId, for (final h in page) ?h.nextLineId});
+      final lines = [for (final h in page) texts[h.lineId] ?? ''];
+      if (page.any((h) => h.nextLineId != null)) {
+        await s.countBatchPairs(lines, [for (final h in page) h.nextLineId == null ? null : texts[h.nextLineId]]);
+      } else {
+        await s.countBatch(lines);
+      }
+      offset += page.length;
     }
     return s.counts();
   }

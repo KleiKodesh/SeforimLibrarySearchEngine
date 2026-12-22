@@ -1412,7 +1412,7 @@ use super::{Fragment, LinePlan, CLAUSE_MAX_TERMS, CLAUSE_POSTINGS_CAP};
 use crate::index::fm_index::FmIndex;
 use crate::index::lines::{LineIndex, LINE_FLAG_LONG_WORD};
 use crate::search::_same_section::DocSetQuery;
-use crate::search::searcher::streamed_hits::Source;
+use crate::search::searcher::streamed_hits::{MergePart, Source};
 use crate::search::searcher::{CancelToken, HitScope, PlacedCollector, SearchResult};
 use crate::search::snippets::session::{LineSearch, SnippetSession};
 use crate::{Error, Result, ResultsOrder, SearchRequest};
@@ -1421,6 +1421,11 @@ use crate::{Error, Result, ResultsOrder, SearchRequest};
 /// clauses that walk the whole dictionary are skipped (fewer clauses give
 /// more candidates, never fewer matches).
 const FEW_POSTINGS: u64 = 10_000;
+
+/// Otzaria's `MAX_LINE_HITS`: the matching lines one line-regex search
+/// keeps; the texts that count the hits stop the search at the last one
+/// (`SearchResult::count_batch`), which then reads as truncated.
+pub(crate) const MAX_LINE_HITS: usize = 100_000;
 
 impl LineIndex {
     /// Otzaria's line kind of user regex over the library (its
@@ -1479,24 +1484,38 @@ impl LineIndex {
         );
         session.count_needs_text = true;
         let weight = query.weight(EnableScoring::disabled_from_searcher(&searcher))?;
-        // catalog order (Otzaria sorts its line hits by catalogue): a
-        // catalog-ordered index streams straight from the scorer, any other
-        // collects and sorts first; generation order sorts by it
-        let source = if request.order != ResultsOrder::Generation && self.catalog_ordered(&searcher) {
-            let segment = &searcher.segment_readers()[0];
+        // catalog order (Otzaria sorts its line hits by catalogue): every
+        // segment of a line index is sorted by position, so each segment's
+        // scorer streams in catalog order and several are merged by position,
+        // nothing collected ahead; generation order collects and sorts first
+        // (as every search in that order)
+        let scan = |ord: usize, segment: &tantivy::SegmentReader| -> Result<Source> {
             let start = match request.after_position {
                 Some(after) => self.first_doc_after(segment, after)?,
                 None => 0,
             };
-            let child = tantivy::collector::Collector::for_segment(&collector, 0, segment)?;
+            let child = tantivy::collector::Collector::for_segment(&collector, ord as u32, segment)?;
             let ranges = match books.as_deref() {
                 Some(scope) => Some(self.scope_doc_ranges(segment, scope)?),
                 None => None,
             };
-            Source::scan(child, weight.scorer(segment, 1.0)?, segment, start, ranges)
+            Ok(Source::scan(child, weight.scorer(segment, 1.0)?, segment, start, ranges))
+        };
+        let sorted = self.position_sorted();
+        let segments = searcher.segment_readers();
+        let source = if request.order != ResultsOrder::Generation && sorted && peers.iter().all(|p| p.position_sorted()) {
+            if let [one] = segments {
+                scan(0, one)?
+            } else {
+                let mut parts = Vec::with_capacity(segments.len());
+                for (ord, segment) in segments.iter().enumerate() {
+                    parts.push(MergePart::new(scan(ord, segment)?, ord as u32));
+                }
+                Source::Merge { parts }
+            }
         } else {
             let mut hits = Vec::new();
-            for (ord, segment) in searcher.segment_readers().iter().enumerate() {
+            for (ord, segment) in segments.iter().enumerate() {
                 CancelToken::check(cancel.as_ref())?;
                 let mut child = tantivy::collector::Collector::for_segment(&collector, ord as u32, segment)?;
                 let alive = segment.alive_bitset();
@@ -1520,7 +1539,7 @@ impl LineIndex {
         } else {
             Vec::new()
         };
-        Ok(SearchResult::streamed(session, source, None, false)?.with_notices(notices))
+        Ok(SearchResult::streamed_with(session, source, None, false, true)?.with_notices(notices))
     }
 
     /// Otzaria's `candidate_query`: the lines holding every selective clause

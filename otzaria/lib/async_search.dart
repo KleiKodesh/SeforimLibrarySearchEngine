@@ -389,12 +389,20 @@ final class AsyncSearchSession {
   /// [SearchSession.countNeedsText].
   Future<bool> get countNeedsText => _call('countNeedsText');
 
-  /// [SearchSession.countBatch].
-  Future<int> countBatch(List<String> texts) => _call('countBatch', texts);
+  /// [SearchSession.countBatch]; updates [hitCount] and [isComplete] (a
+  /// count can end a line regex at its cap).
+  Future<int> countBatch(List<String> texts) async => _counted(await _call('countBatch', texts));
 
-  /// [SearchSession.countBatchPairs].
-  Future<int> countBatchPairs(List<String> texts, List<String?> nextTexts) =>
-      _call('countBatchPairs', texts, nextTexts);
+  /// [SearchSession.countBatchPairs]; updates [hitCount] and [isComplete].
+  Future<int> countBatchPairs(List<String> texts, List<String?> nextTexts) async =>
+      _counted(await _call('countBatchPairs', texts, nextTexts));
+
+  int _counted((int, int, bool) r) {
+    final (passed, count, complete) = r;
+    hitCount = count;
+    _complete = complete;
+    return passed;
+  }
 
   /// [SearchSession.counts].
   Future<HitCounts> counts() => _call('counts');
@@ -560,9 +568,12 @@ void _workerMain((SendPort, String, String?) args) {
         case 'countNeedsText':
           value = s().countNeedsText;
         case 'countBatch':
-          value = s().countBatch((b as List).cast<String>());
+          final session = s();
+          value = (session.countBatch((b as List).cast<String>()), session.hitCount, session.isComplete);
         case 'countBatchPairs':
-          value = s().countBatchPairs((b as List).cast<String>(), (c as List).cast<String?>());
+          final session = s();
+          value = (session.countBatchPairs((b as List).cast<String>(), (c as List).cast<String?>()), session.hitCount,
+              session.isComplete);
         case 'counts':
           value = s().counts();
         case 'info':

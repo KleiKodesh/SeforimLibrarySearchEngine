@@ -491,6 +491,50 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
+  test('a line regex keeps at most 100,000 matching lines, then reads as truncated', () async {
+    final dir = Directory.systemTemp.createTempSync('se_dart_line_cap_');
+    final idx = SeforimIndex.create(dir.path);
+    final w = idx.openWriter(heapBytes: 100000000, threads: 1);
+    const line = '\u05d0\u05dc\u05e4\u05d4 \u05d1\u05d9\u05ea';
+    for (var i = 0; i < 100010; i++) {
+      w.add(LineDocument(lineId: i, position: i, bookId: 1 + i ~/ 1000, text: line));
+    }
+    w.commit();
+    w.close();
+    const pattern = '/^\u05d0\u05dc\u05e4\u05d4[ ,]\u05d1\u05d9\u05ea\$/';
+    final s = idx.searchStreaming(SearchOptions(lineRegex: pattern));
+    var counted = 0;
+    while (true) {
+      s.pull(counted + 8192);
+      final end = s.hitCount < counted + 8192 ? s.hitCount : counted + 8192;
+      if (end <= counted) break;
+      s.countBatch(List.filled(end - counted, line));
+      counted = s.counts().validated;
+    }
+    final c = s.counts();
+    expect((c.total, c.exact), (100000, true));
+    expect((s.hitCount, s.isComplete), (100000, true));
+    expect(s.info().truncated, isTrue);
+    s.close();
+    // the same through the worker isolate
+    final worker = await SearchWorker.spawn(dir.path, nativePath: _nativePath());
+    final a = await worker.searchStreaming(SearchOptions(lineRegex: pattern));
+    counted = 0;
+    while (true) {
+      await a.pull(counted + 8192);
+      final end = a.hitCount < counted + 8192 ? a.hitCount : counted + 8192;
+      if (end <= counted) break;
+      await a.countBatch(List.filled(end - counted, line));
+      counted = (await a.counts()).validated;
+    }
+    expect((a.hitCount, a.isComplete), (100000, true));
+    expect((await a.info()).truncated, isTrue);
+    await a.close();
+    await worker.close();
+    idx.close();
+    dir.deleteSync(recursive: true);
+  });
+
   test('user regex of the line kind searches the library: candidates the texts decide', () {
     final dir = Directory.systemTemp.createTempSync('se_dart_line_');
     final idx = SeforimIndex.create(dir.path);

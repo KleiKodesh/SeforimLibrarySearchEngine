@@ -224,10 +224,23 @@ impl SearchResult {
 
     /// A result whose hits a producer thread streams (see `crate::search::searcher::streamed_hits`).
     pub(crate) fn streamed(
+        session: SnippetSession,
+        source: crate::search::searcher::streamed_hits::Source,
+        filter: Option<crate::search::searcher::streamed_hits::HitFilter>,
+        relevance: bool,
+    ) -> Result<SearchResult> {
+        Self::streamed_with(session, source, filter, relevance, false)
+    }
+
+    /// [`streamed`](Self::streamed); `bounded`: the producer waits for the
+    /// host (at most one batch ahead of the hits taken in), for a source
+    /// that may hold every line (a line regex with no selective word).
+    pub(crate) fn streamed_with(
         mut session: SnippetSession,
         source: crate::search::searcher::streamed_hits::Source,
         filter: Option<crate::search::searcher::streamed_hits::HitFilter>,
         relevance: bool,
+        bounded: bool,
     ) -> Result<SearchResult> {
         // decided from positions, the hits are exact as they arrive: no text decides
         // them (without a filter the flag already says what the hits need: an index
@@ -235,7 +248,13 @@ impl SearchResult {
         if filter.is_some() {
             session.count_needs_text = false;
         }
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = if bounded {
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            (crate::search::searcher::streamed_hits::Tx::Bounded(tx), rx)
+        } else {
+            let (tx, rx) = std::sync::mpsc::channel();
+            (crate::search::searcher::streamed_hits::Tx::Free(tx), rx)
+        };
         let cancel = session.cancel.clone();
         std::thread::Builder::new()
             .name("seforim-search-stream".into())
@@ -245,7 +264,7 @@ impl SearchResult {
                 let fail = tx.clone();
                 let run = std::panic::AssertUnwindSafe(|| crate::search::searcher::streamed_hits::produce(source, filter, cancel, tx));
                 if std::panic::catch_unwind(run).is_err() {
-                    let _ = fail.send(Err(Error::Unsupported("internal panic in the search stream".into())));
+                    fail.send(Err(Error::Unsupported("internal panic in the search stream".into())));
                 }
             })
             .map_err(Error::Io)?;
@@ -434,15 +453,38 @@ impl SearchResult {
             CancelToken::check(self.session.cancel.as_ref())?;
             vec![true; texts.len()]
         };
+        // a line regex keeps at most MAX_LINE_HITS matching lines, then ends
+        // truncated (Otzaria's run_line_search)
+        let cap = if self.session.is_line_regex() { crate::search::_regex::line::library::MAX_LINE_HITS as u64 } else { u64::MAX };
         let mut passed = 0;
-        for (hit, ok) in self.hits[start..end].iter().zip(pass) {
+        let mut end = end;
+        for (i, (hit, ok)) in self.hits[start..end].iter().zip(pass).enumerate() {
             if ok {
                 *self.tally.books.entry(hit.book_id).or_default() += 1;
                 passed += 1;
+                if self.tally.total + passed as u64 >= cap {
+                    end = start + i + 1;
+                    break;
+                }
             }
         }
         self.tally.total += passed as u64;
         self.tally.validated = end;
+        if self.tally.total >= cap {
+            // the hits past the last kept one go, and the stream with them
+            self.hits.truncate(end);
+            if let Some(w) = self.windows.as_mut() {
+                w.truncate(end);
+            }
+            if let Some(sc) = self.scores.as_mut() {
+                sc.truncate(end);
+            }
+            if let Some(p) = self.session.positions.as_mut() {
+                p.hit_docs.truncate(end);
+            }
+            self.stream = None;
+            self.truncated = true;
+        }
         Ok(passed)
     }
 
@@ -2873,7 +2915,25 @@ pub(crate) mod streamed_hits {
 //! segments) collects and sorts first, then streams the decision. The
 //! search's cancel token stops the producer at its next chunk.
 
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
+
+/// The producer's end of the stream: free (runs ahead of the host) or
+/// bounded (waits for the host to take the hits in).
+#[derive(Clone)]
+pub(crate) enum Tx {
+    Free(Sender<Result<Batch>>),
+    Bounded(SyncSender<Result<Batch>>),
+}
+
+impl Tx {
+    /// False once the receiving end is gone (the search dropped).
+    pub(crate) fn send(&self, item: Result<Batch>) -> bool {
+        match self {
+            Tx::Free(tx) => tx.send(item).is_ok(),
+            Tx::Bounded(tx) => tx.send(item).is_ok(),
+        }
+    }
+}
 use std::time::{Duration, Instant};
 
 use crate::SnippetWindowLocator;
@@ -2920,6 +2980,10 @@ pub(crate) enum Source {
         /// Cross-line matching: each chunk's cross-line pairs, decided with it.
         cross: Option<CrossRun>,
     },
+    /// Several position-sorted scans (one per segment, `ord` its segment's
+    /// place in the searcher) merged into catalog order (by position), each
+    /// read a chunk at a time: nothing is collected ahead.
+    Merge { parts: Vec<MergePart> },
     /// Hits already collected, in the requested order, or in any order with
     /// that order as a permutation sorted as far as it is read
     /// (`crate::search::order::LazyOrder`).
@@ -3003,6 +3067,20 @@ impl Scorer for Ranged {
     }
 }
 
+/// One segment's scan in a [`Source::Merge`].
+pub(crate) struct MergePart {
+    source: Source,
+    ord: u32,
+    buffered: std::collections::VecDeque<(PlacedHit, (u64, u32, DocId))>,
+    spent: bool,
+}
+
+impl MergePart {
+    pub(crate) fn new(source: Source, ord: u32) -> MergePart {
+        MergePart { source, ord, buffered: Default::default(), spent: false }
+    }
+}
+
 impl Source {
     pub(crate) fn scan(
         child: PlacedSegmentCollector,
@@ -3058,6 +3136,42 @@ impl Source {
                     Some(run) => Ok((run.chunk(batch, done, cancel)?, done)),
                     None => Ok((batch, done)),
                 }
+            }
+            Source::Merge { parts } => {
+                let mut hits = Vec::new();
+                let mut docs = Vec::new();
+                loop {
+                    // every part not spent has a hit at hand: the smallest
+                    // position goes next
+                    for part in parts.iter_mut() {
+                        while part.buffered.is_empty() && !part.spent {
+                            let (batch, done) = part.source.next(chunk.max(256), cancel)?;
+                            part.spent = done;
+                            let ord = part.ord;
+                            // docs are kept only when asked (else none): (line, segment, 0)
+                            let docs: Vec<(u64, u32, DocId)> = if batch.docs.len() == batch.hits.len() {
+                                batch.docs.into_iter().map(|(id, _, d)| (id, ord, d)).collect()
+                            } else {
+                                batch.hits.iter().map(|h| (h.line_id, ord, 0)).collect()
+                            };
+                            part.buffered.extend(batch.hits.into_iter().zip(docs));
+                        }
+                    }
+                    if hits.len() >= chunk {
+                        break;
+                    }
+                    let next = parts
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, p)| p.buffered.front().map(|(h, _)| (h.position, i)))
+                        .min();
+                    let Some((_, i)) = next else { break };
+                    let (hit, doc) = parts[i].buffered.pop_front().expect("a buffered hit");
+                    hits.push(hit);
+                    docs.push(doc);
+                }
+                let done = parts.iter().all(|p| p.spent && p.buffered.is_empty());
+                Ok((Batch { hits, docs, scores: None, windows: None }, done))
             }
             Source::Hits { hits, docs, scores, at, order } => {
                 let end = (*at + chunk).min(hits.len());
@@ -3216,7 +3330,7 @@ pub(crate) fn produce(
     mut source: Source,
     mut filter: Option<HitFilter>,
     cancel: Option<CancelToken>,
-    tx: Sender<Result<Batch>>,
+    tx: Tx,
 ) {
     let timing = std::env::var_os("SEFORIM_ENGINE_TIMING").is_some();
     let t = Instant::now();
@@ -3248,12 +3362,12 @@ pub(crate) fn produce(
         })();
         match step {
             Ok((batch, done)) => {
-                if tx.send(Ok(batch)).is_err() || done {
+                if !tx.send(Ok(batch)) || done {
                     break;
                 }
             }
             Err(e) => {
-                let _ = tx.send(Err(e));
+                tx.send(Err(e));
                 break;
             }
         }

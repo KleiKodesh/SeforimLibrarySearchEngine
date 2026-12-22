@@ -705,6 +705,13 @@ impl LineIndex {
     /// this off until the next [`LineWriter::merge_all`]; deletes alone keep
     /// it. An empty index (no segment) is not. Older indexes (no sort
     /// setting) are never catalog-ordered.
+    /// The index is sorted by position (every segment is, in catalog order).
+    pub(crate) fn position_sorted(&self) -> bool {
+        self.index.settings().sort_by_field.as_ref().is_some_and(|s| {
+            s.field == self.index.schema().get_field_name(self.fields.position) && s.order == Order::Asc
+        })
+    }
+
     pub fn catalog_ordered(&self, searcher: &Searcher) -> bool {
         let sorted = self.index.settings().sort_by_field.as_ref().is_some_and(|s| {
             s.field == self.index.schema().get_field_name(self.fields.position) && s.order == Order::Asc

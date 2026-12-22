@@ -199,3 +199,61 @@ fn without_line_flags_a_long_word_line_is_still_a_candidate() {
     let ids: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
     assert!(ids.contains(&101), "the long-word line is a candidate: {ids:?}");
 }
+
+/// `n` lines, all matching `/^שמע ישראל/`, committed in two segments (no
+/// catalog-ordered single segment: the merged stream of several).
+fn many_lines(dir: &std::path::Path, n: usize) -> LineIndex {
+    let index = LineIndex::create_sample(dir, IndexOptions::default()).unwrap();
+    let mut w = index.writer(100_000_000, 1).unwrap();
+    for i in 0..n {
+        w.add(&LineDoc { line_id: i as u64, position: i as u64, book_id: 1 + (i / 1000) as u64, text: "שמע ישראל".into(), scope_key: None, no_cross: false, extra: Vec::new() })
+            .unwrap();
+        if i == n / 2 {
+            w.commit(None).unwrap();
+        }
+    }
+    w.commit(None).unwrap();
+    index
+}
+
+/// Otzaria's `run_line_search` keeps at most 100,000 matching lines
+/// (`MAX_LINE_HITS`), then ends with `truncated`: the texts that count the
+/// hits stop the search at the 100,000th passing line.
+#[test]
+fn at_most_100_000_matching_lines_then_truncated() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = many_lines(dir.path(), 100_050);
+    let mut r = index.search_options_streaming(&regex("/^שמע ישראל/"), None).unwrap();
+    let mut counted = 0;
+    loop {
+        r.pull(counted + 4096, None).unwrap();
+        let end = r.hits.len().min(counted + 4096);
+        if end == counted {
+            break;
+        }
+        let texts = vec!["שמע ישראל"; end - counted];
+        r.count_batch(&texts).unwrap();
+        counted = r.counts().validated as usize;
+    }
+    let c = r.counts();
+    assert_eq!((c.total, c.exact), (100_000, true));
+    assert_eq!(r.hits.len(), 100_000);
+    assert!(r.truncated());
+    // catalog order across the two segments
+    assert!(r.hits.windows(2).all(|w| w[0].position < w[1].position));
+}
+
+/// The candidates stream with back pressure: a host that reads one page
+/// does not make the engine collect every candidate behind it.
+#[test]
+fn the_stream_waits_for_the_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = many_lines(dir.path(), 200_000);
+    let mut r = index.search_options_streaming(&regex("/^.{3} .{5}$/"), None).unwrap();
+    r.pull(1, None).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    r.pull(0, None).unwrap();
+    assert!(r.hits.len() < 200_000, "{} hits taken in after one page", r.hits.len());
+    assert!(!r.is_complete());
+}
+

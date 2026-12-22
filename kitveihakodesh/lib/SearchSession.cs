@@ -64,6 +64,15 @@ namespace KitveiHakodesh.Search
             return IsComplete;
         }
 
+        /// <summary>A count can end the search: a line regex keeps at most 100,000 matching
+        /// lines (Otzaria's cap), the hits past the last one go and the search is complete
+        /// and truncated (<see cref="GetInfo"/>).</summary>
+        private void AfterCount()
+        {
+            HitCount = (long)NativeMethods.se_search_hit_count(_handle);
+            if (!IsComplete && NativeMethods.se_search_stream_pull(_handle, 0, 0) == 1) IsComplete = true;
+        }
+
         internal SearchSession Streaming()
         {
             IsComplete = false;
@@ -316,6 +325,7 @@ namespace KitveiHakodesh.Search
             long passed = WithPairs(texts, nextTexts, (p, l, np, nl) =>
                 NativeMethods.se_search_count_batch_pairs(_handle, p, l, np, nl, (UIntPtr)texts.Count));
             if (passed < 0) throw Interop.Fail(Interop.LastError());
+            AfterCount();
             return passed;
         }
 
@@ -410,6 +420,7 @@ namespace KitveiHakodesh.Search
             long passed = WithTexts(texts, (p, l) =>
                 NativeMethods.se_search_count_batch(_handle, p, l, (UIntPtr)texts.Count));
             if (passed < 0) throw Interop.Fail(Interop.LastError());
+            AfterCount();
             return passed;
         }
 

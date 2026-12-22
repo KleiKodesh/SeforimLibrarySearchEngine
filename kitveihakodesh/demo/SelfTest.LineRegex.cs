@@ -52,6 +52,32 @@ namespace SeforimSearch.Demo
                     Check(s.Locate(texts[1]) == null, "a candidate that does not match: no snippet");
                 }
             }
+            // Otzaria's cap: at most 100,000 matching lines, then truncated
+            string many = Path.Combine(dir, "lineregex-many-" + Guid.NewGuid().ToString("N"));
+            using (var index = SeforimIndex.Create(many))
+            {
+                string line = $"{Alpha} {Beta}";
+                using (var w = index.OpenWriter(100_000_000, 1))
+                {
+                    for (int i = 0; i < 100_010; i++)
+                        w.Add(new LineDocument { LineId = i, Position = i, BookId = 1 + i / 1000, Text = line });
+                    w.Commit(null);
+                }
+                using var s = index.SearchStreaming(new SearchOptions { LineRegex = $"/^{Alpha}[ ,]{Beta}$/" });
+                long counted = 0;
+                while (true)
+                {
+                    s.Pull(counted + 8192);
+                    long end = Math.Min(s.HitCount, counted + 8192);
+                    if (end <= counted) break;
+                    s.CountBatch(Enumerable.Repeat(line, (int)(end - counted)).ToArray());
+                    counted = s.GetCounts().Validated;
+                }
+                var capped = s.GetCounts();
+                Check(capped.Total == 100_000 && capped.Exact, "at most 100,000 matching lines: " + capped.Total);
+                Check(s.GetInfo().Truncated, "the capped line regex reads as truncated");
+            }
+            Directory.Delete(many, true);
             Directory.Delete(root, true);
         }
     }

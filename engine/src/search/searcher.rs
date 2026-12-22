@@ -48,6 +48,10 @@ pub struct CancelToken(Arc<std::sync::atomic::AtomicBool>);
 /// docs. `step` returning `Break` stops before consuming that doc. Returns
 /// the doc it stopped at (`TERMINATED` when spent). The one alive-checked
 /// drain every hand-walked scorer goes through.
+/// A segment of at least this many docs (past the resume point) is
+/// collected in doc ranges on the search pool.
+const PARALLEL_COLLECT_MIN_DOCS: usize = 256 * 1024;
+
 pub(crate) fn drain_alive(
     scorer: &mut dyn tantivy::DocSet,
     alive: Option<&tantivy::fastfield::AliveBitSet>,
@@ -2440,6 +2444,44 @@ impl LineIndex {
                 None => 0,
             };
             if start >= segment.max_doc() && start > 0 {
+                continue;
+            }
+            // a large segment: its doc ranges collected in parallel, each with
+            // its own scorer and collector, joined in doc order
+            let pool = crate::search::searcher::pool::search_pool();
+            let threads = pool.current_num_threads();
+            if threads > 1 && (segment.max_doc() - start) as usize >= PARALLEL_COLLECT_MIN_DOCS {
+                use rayon::prelude::*;
+                let span = (segment.max_doc() - start).div_ceil(threads as u32 * 2);
+                let ranges: Vec<(DocId, DocId)> =
+                    (0..threads as u32 * 2).map(|i| (start + i * span, (start + (i + 1) * span).min(segment.max_doc()))).filter(|(lo, hi)| lo < hi).collect();
+                let parts: Vec<Result<(Vec<PlacedHit>, Vec<DocId>)>> = pool.install(|| {
+                    ranges
+                        .par_iter()
+                        .map(|&(lo, hi)| {
+                            let mut child = collector.for_segment(ord as SegmentOrdinal, segment)?;
+                            let mut scorer = weight.scorer(segment, 1.0)?;
+                            if scorer.doc() < lo {
+                                scorer.seek(lo);
+                            }
+                            drain_alive(scorer.as_mut(), segment.alive_bitset(), cancel.as_ref(), |doc, alive| {
+                                if doc >= hi {
+                                    return std::ops::ControlFlow::Break(());
+                                }
+                                if alive {
+                                    child.collect(doc, 0.0);
+                                }
+                                std::ops::ControlFlow::Continue(())
+                            })?;
+                            Ok(child.drain())
+                        })
+                        .collect()
+                });
+                for part in parts {
+                    let (got, docs) = part?;
+                    keys.extend(docs.into_iter().map(|doc| (ord as u32, doc)));
+                    hits.extend(got);
+                }
                 continue;
             }
             let mut child = collector.for_segment(ord as SegmentOrdinal, segment)?;

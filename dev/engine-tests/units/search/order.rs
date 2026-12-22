@@ -524,3 +524,20 @@ fn streamed_orders_equal_the_full_sort() {
         assert_eq!(streamed.scores(), full.scores(), "{:?}", request.order);
     }
 }
+
+/// A segment of over 256K docs is collected in doc ranges on the search
+/// pool: every hit comes back once, in the right order.
+#[test]
+fn large_segment_collected_in_ranges() {
+    let texts: Vec<(u64, String)> =
+        (0..300_000u64).map(|i| (i % 50, if i % 3 == 0 { format!("{A} {B}") } else { format!("{B} {C}") })).collect();
+    let refs: Vec<(u64, &str)> = texts.iter().map(|(b, t)| (*b, t.as_str())).collect();
+    let (_d, index) = build(IndexOptions { positions: true, keep_marks: false }, &refs);
+    let r = index.search(&relevance(vec![word(A)])).unwrap();
+    let mut got = ids(&r);
+    assert_eq!(got.len(), 100_000);
+    got.sort_unstable();
+    assert_eq!(got, (0..300_000u64).step_by(3).collect::<Vec<_>>());
+    // one tier: catalog order
+    assert_eq!(ids(&r)[..3], [0, 3, 6]);
+}

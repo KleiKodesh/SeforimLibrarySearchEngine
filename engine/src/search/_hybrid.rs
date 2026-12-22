@@ -106,6 +106,11 @@ pub struct HybridSearchRequest {
     /// Book ids in the order `order: books` shows them.
     #[serde(default)]
     pub book_order: Vec<u64>,
+    /// Tests only: the full-text side reads its whole list first and takes its best lines from
+    /// it (the reference the open, score-ordered search must equal). Not part of the JSON.
+    #[doc(hidden)]
+    #[serde(skip)]
+    pub whole_full_text: bool,
 }
 
 /// One line of the ranked list.
@@ -151,8 +156,11 @@ pub struct HybridSearchResult {
     pub fallback_reason: Option<String>,
     /// The vector set generation searched; 0 without one.
     pub generation: u64,
-    /// Every line the full-text search matched (the library's count).
+    /// The lines the full-text search matched: every one when `fulltext_total_exact`, else
+    /// those its open search has handed out so far (it hands them out best first, as read).
     pub fulltext_total: u64,
+    /// `fulltext_total` is the whole count.
+    pub fulltext_total_exact: bool,
     /// The full-text lines handed to fusion.
     pub fulltext_candidates: u32,
     /// The ranked list stops at `seforim_semantic::MAX_K` lines (10,000) and was longer: the
@@ -322,8 +330,9 @@ impl LineIndex {
         // Filters and the books order cut the page after the fusion: fuse from the top, wider
         // until the page is full or no wider window can add a line.
         let mut w = want.max(1);
+        let mut open = None;
         let window = loop {
-            let win = self.fused_window(request, w, vectors, cancel.clone())?;
+            let win = self.fused_window(request, w, vectors, cancel.clone(), &mut open)?;
             if win.hits.len() >= want || win.complete() {
                 break win;
             }
@@ -368,6 +377,7 @@ impl LineIndex {
         window: usize,
         vectors: Option<&seforim_semantic::Engine>,
         cancel: Option<CancelToken>,
+        open: &mut Option<OpenFullText>,
     ) -> Result<Window> {
         let cancel = cancel.unwrap_or_default();
         let semantic_error = |e: seforim_semantic::Error| match e {
@@ -383,7 +393,11 @@ impl LineIndex {
         }
         // The view the search, the filters and the line indexes read (pinned for the search).
         let started = std::time::Instant::now();
-        let snapshot = self.set_snapshot();
+        // (a full-text search held open from an earlier window: its view)
+        let snapshot = match open.as_ref() {
+            Some(o) => o.snapshot.clone(),
+            None => self.set_snapshot(),
+        };
         let stamp = (snapshot.stamp(), vectors.map_or(0, |v| v.generation()));
         // The semantic side can serve no line: a semantic-only search ends empty (with why), a
         // hybrid one runs on the full-text side alone.
@@ -440,6 +454,7 @@ impl LineIndex {
                         fallback_reason: Some(format!("no semantic lines: {why}")),
                         generation,
                         fulltext_total: 0,
+                        fulltext_total_exact: true,
                         fulltext_candidates: 0,
                         truncated: false,
                         fulltext: SearchInfo::default(),
@@ -460,123 +475,73 @@ impl LineIndex {
 
         // 1. The full-text side (unless the search is semantic only), run on this thread while
         //    the semantic side embeds and scans on another (`hybrid_search_with`).
-        // Its lines, its total and how it was served.
-        type Side = (LexicalLines, u64, SearchInfo);
+        // Its lines, its total (and whether exact) and how it was served.
+        type Side = (LexicalLines, u64, bool, SearchInfo);
         let mut side: Option<Side> = None;
         let mut lexical_cut = false;
         let mut pool_cut = false;
         let snapshot_ref = &snapshot;
         let full_text_side = || -> Result<Vec<LexicalHit>> {
-            let (lexical, lines, total, info) = match full_text {
-                None => (Vec::new(), HashMap::new(), 0, SearchInfo::default()),
-                Some(_) if semantic.mode == HybridMode::Semantic => {
-                    (Vec::new(), HashMap::new(), 0, SearchInfo::default())
-                }
-                Some(mut full_text) => {
-                    full_text.with_scores = full_text.order != ResultsOrder::Relevance;
-                    // The search, its scores and the line indexes read one view: the snapshot is
-                    // pinned on this thread until the side is done (a reload landing meanwhile,
-                    // as in a near-real-time build, is not seen).
-                    let _pinned = snapshot_ref.pin(self);
-                    // Taken out while it runs (it may search, or set a hook, itself).
-                    if let Some(mut hook) = FULL_TEXT_HOOK.with(|h| h.borrow_mut().take()) {
-                        hook();
-                        FULL_TEXT_HOOK.with(|h| {
-                            let mut slot = h.borrow_mut();
-                            if slot.is_none() {
-                                *slot = Some(hook);
-                            }
-                        });
-                    }
-                    let timing = std::env::var_os("SEFORIM_ENGINE_TIMING").is_some();
-                    let t = std::time::Instant::now();
-                    let found = self.search_cancellable(&full_text, Some(cancel.clone()))?;
-                    let t_search = t.elapsed();
-                    // Peers attached or detached meanwhile were not in the pinned view.
-                    if !snapshot_ref.same_peers(self) {
-                        return Err(Error::Unsupported(
-                            "hybrid search: the attached indexes changed during the search; search again".into(),
-                        ));
-                    }
-                    let total = found.hits.len() as u64;
-                    let t = std::time::Instant::now();
-                    let scores = found.scores().ok_or_else(|| {
-                        Error::Unsupported("hybrid search: the full-text search gave no scores".into())
-                    })?;
-                    // Lines the semantic key cannot name (a footnote's virtual notes book, a
-                    // user document: book ids past 32 bits) are left out before the pool is cut.
-                    let in_key: Vec<usize> = (0..found.hits.len())
-                        .filter(|&i| found.hits[i].book_id <= u64::from(u32::MAX))
-                        .collect();
-                    pool_cut = in_key.len() > pool;
-                    // A pool the host fixed does not widen with the window.
-                    lexical_cut = in_key.len() > pool
-                        && request.lexical_pool.is_none()
-                        && pool < MAX_LEXICAL_POOL;
-                    let key_scores: Vec<f32> = in_key.iter().map(|&i| scores[i]).collect();
-                    let best: Vec<usize> =
-                        best_by_score(&key_scores, pool).into_iter().map(|j| in_key[j]).collect();
-                    let keys: Vec<u64> = best.iter().map(|&i| found.hits[i].line_id).collect();
-                    let t_pool = t.elapsed();
-                    let t = std::time::Instant::now();
-                    let columns = &request.columns;
-                    let line_index: Vec<Option<u64>> = match &columns.line_index {
-                        Some(name) => column(self, name, &keys)?,
-                        None => {
-                            let triples: Vec<(u64, u64, u64)> = best
-                                .iter()
-                                .map(|&i| {
-                                    let h = found.hits[i];
-                                    (h.line_id, h.book_id, h.position)
-                                })
-                                .collect();
-                            let starts = self.hit_book_starts(&triples, snapshot_ref)?;
-                            best.iter()
-                                .zip(starts)
-                                .map(|(&i, start)| start.and_then(|f| found.hits[i].position.checked_sub(f)))
-                                .collect()
-                        }
-                    };
-                    let t_lines = t.elapsed();
-                    let t = std::time::Instant::now();
-                    let section = columns.section.as_deref().map(|n| column(self, n, &keys)).transpose()?;
-                    let line_hash = columns.line_hash.as_deref().map(|n| column(self, n, &keys)).transpose()?;
-                    let text = columns.text.as_deref().map(|n| self.stored_text(n, &keys)).transpose()?;
-                    let mut lexical = Vec::with_capacity(best.len());
-                    let mut lines = HashMap::with_capacity(best.len());
-                    for (j, &i) in best.iter().enumerate() {
-                        let Some(line) = line_index[j] else { continue };
-                        let hit = found.hits[i];
-                        if line > u64::from(u32::MAX) {
-                            continue;
-                        }
-                        lines.insert((hit.book_id, line), (hit.line_id, scores[i]));
-                        lexical.push(LexicalHit {
-                            book_id: hit.book_id,
-                            line_index: line,
-                            score: scores[i],
-                            text: text.as_ref().and_then(|t| t[j].clone()).unwrap_or_default(),
-                            section: section.as_ref().and_then(|s| s[j]).unwrap_or(0),
-                            line_hash: line_hash.as_ref().and_then(|h| h[j]).unwrap_or(0),
-                            facets: Vec::new(),
-                        });
-                    }
-                    if timing {
-                        eprintln!(
-                            "  [timing] hybrid full-text side: search {:.1} ms ({} hits, {} segments), scores + pool {:.1} ms ({} kept), line indexes {:.1} ms, columns + lines {:.1} ms",
-                            t_search.as_secs_f64() * 1000.0,
-                            found.hits.len(),
-                            snapshot_ref.searchers[0].segment_readers().len(),
-                            t_pool.as_secs_f64() * 1000.0,
-                            best.len(),
-                            t_lines.as_secs_f64() * 1000.0,
-                            t.elapsed().as_secs_f64() * 1000.0
-                        );
-                    }
-                    (lexical, lines, total, found.info())
+            let full_text = match full_text {
+                Some(f) if semantic.mode != HybridMode::Semantic => f,
+                _ => {
+                    side = Some((HashMap::new(), 0, true, SearchInfo::default()));
+                    return Ok(Vec::new());
                 }
             };
-            side = Some((lines, total, info));
+            let timing = std::env::var_os("SEFORIM_ENGINE_TIMING").is_some();
+            let t = std::time::Instant::now();
+            if open.is_none() {
+                *open = Some(self.open_full_text(full_text, request.whole_full_text, snapshot_ref, &cancel)?);
+            }
+            let o = open.as_mut().expect("opened above");
+            // The pool and one line more (whether the pool cut the list).
+            o.fill(pool + 1)?;
+            let t_search = t.elapsed();
+            pool_cut = o.pool.len() > pool;
+            // A pool the host fixed does not widen with the window.
+            lexical_cut = pool_cut && request.lexical_pool.is_none() && pool < MAX_LEXICAL_POOL;
+            let t = std::time::Instant::now();
+            let take = o.pool.len().min(pool);
+            o.line_indexes(self, &request.columns, take)?;
+            let t_lines = t.elapsed();
+            let t = std::time::Instant::now();
+            let best = &o.pool[..take];
+            let keys: Vec<u64> = best.iter().map(|e| e.hit.line_id).collect();
+            let columns = &request.columns;
+            let section = columns.section.as_deref().map(|n| column(self, n, &keys)).transpose()?;
+            let line_hash = columns.line_hash.as_deref().map(|n| column(self, n, &keys)).transpose()?;
+            let text = columns.text.as_deref().map(|n| self.stored_text(n, &keys)).transpose()?;
+            let mut lexical = Vec::with_capacity(best.len());
+            let mut lines = HashMap::with_capacity(best.len());
+            for (j, e) in best.iter().enumerate() {
+                let Some(Some(line)) = e.line_index else { continue };
+                if line > u64::from(u32::MAX) {
+                    continue;
+                }
+                lines.insert((e.hit.book_id, line), (e.hit.line_id, e.score));
+                lexical.push(LexicalHit {
+                    book_id: e.hit.book_id,
+                    line_index: line,
+                    score: e.score,
+                    text: text.as_ref().and_then(|t| t[j].clone()).unwrap_or_default(),
+                    section: section.as_ref().and_then(|s| s[j]).unwrap_or(0),
+                    line_hash: line_hash.as_ref().and_then(|h| h[j]).unwrap_or(0),
+                    facets: Vec::new(),
+                });
+            }
+            if timing {
+                eprintln!(
+                    "  [timing] hybrid full-text side: search / read {:.1} ms ({} hits read, {} segments), line indexes {:.1} ms, columns + lines {:.1} ms",
+                    t_search.as_secs_f64() * 1000.0,
+                    o.result.hits.len(),
+                    snapshot_ref.searchers[0].segment_readers().len(),
+                    t_lines.as_secs_f64() * 1000.0,
+                    t.elapsed().as_secs_f64() * 1000.0
+                );
+            }
+            let complete = o.result.is_complete();
+            side = Some((lines, o.result.hits.len() as u64, complete, o.result.info()));
             Ok(lexical)
         };
 
@@ -612,7 +577,7 @@ impl LineIndex {
             );
         }
         CancelToken::check(Some(&cancel))?;
-        let (lexical, fulltext_total, info) = side.unwrap_or_default();
+        let (lexical, fulltext_total, fulltext_total_exact, info) = side.unwrap_or((HashMap::new(), 0, true, SearchInfo::default()));
         let fused = result.group_count.unwrap_or(result.total) as usize;
         let mut hits: Vec<HybridHit> = result
             .hits
@@ -695,6 +660,7 @@ impl LineIndex {
                 fallback_reason: result.fallback_reason,
                 generation: result.generation,
                 fulltext_total,
+                fulltext_total_exact,
                 fulltext_candidates: lexical_count as u32,
                 truncated: false,
                 fulltext: info,
@@ -702,6 +668,139 @@ impl LineIndex {
                 latency_ms: 0,
             },
         })
+    }
+}
+
+/// One full-text line of the open search, in its order: the hit, its score and its line index
+/// (None: not read yet; Some(None): its book has no start in the index).
+struct PoolLine {
+    hit: crate::search::searcher::PlacedHit,
+    score: f32,
+    line_index: Option<Option<u64>>,
+}
+
+/// The full-text side of a combined search held open across its windows: the regular search's
+/// result (best BM25 score first, sorted as far as read, as a relevance search streams), the view
+/// it read, and its lines taken so far (those the semantic key can name). A wider window reads
+/// further lines from it; the search is not run again.
+pub(crate) struct OpenFullText {
+    result: crate::search::searcher::SearchResult,
+    snapshot: crate::search::searcher::SetSnapshot,
+    /// Hits of `result` looked at.
+    taken: usize,
+    /// The lines taken, in order.
+    pool: Vec<PoolLine>,
+    /// The whole list was read and ordered here (relevance order, or the reference).
+    whole: bool,
+}
+
+impl std::fmt::Debug for OpenFullText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenFullText").field("taken", &self.taken).field("pool", &self.pool.len()).finish()
+    }
+}
+
+impl OpenFullText {
+    /// Takes lines until `want` are taken or the search has no more.
+    fn fill(&mut self, want: usize) -> Result<()> {
+        loop {
+            if !self.whole {
+                let scores = self
+                    .result
+                    .scores()
+                    .ok_or_else(|| Error::Unsupported("hybrid search: the full-text search gave no scores".into()))?;
+                while self.taken < self.result.hits.len() {
+                    let (hit, score) = (self.result.hits[self.taken], scores[self.taken]);
+                    self.taken += 1;
+                    // Lines the semantic key cannot name (a footnote's virtual notes book, a
+                    // user document: book ids past 32 bits) are left out before the pool is cut.
+                    if hit.book_id <= u64::from(u32::MAX) {
+                        self.pool.push(PoolLine { hit, score, line_index: None });
+                    }
+                }
+            }
+            if self.pool.len() >= want || self.result.is_complete() {
+                return Ok(());
+            }
+            let more = self.result.hits.len() + (want - self.pool.len()).max(256);
+            self.result.pull(more, None)?;
+        }
+    }
+
+    /// Reads the line index of the first `n` lines taken.
+    fn line_indexes(&mut self, index: &LineIndex, columns: &HybridColumns, n: usize) -> Result<()> {
+        let from = self.pool[..n].iter().position(|e| e.line_index.is_none()).unwrap_or(n);
+        if from == n {
+            return Ok(());
+        }
+        let part = &mut self.pool[from..n];
+        let found: Vec<Option<u64>> = match &columns.line_index {
+            Some(name) => column(index, name, &part.iter().map(|e| e.hit.line_id).collect::<Vec<_>>())?,
+            None => {
+                let triples: Vec<(u64, u64, u64)> =
+                    part.iter().map(|e| (e.hit.line_id, e.hit.book_id, e.hit.position)).collect();
+                let starts = index.hit_book_starts(&triples, &self.snapshot)?;
+                part.iter().zip(starts).map(|(e, start)| start.and_then(|f| e.hit.position.checked_sub(f))).collect()
+            }
+        };
+        for (e, line) in part.iter_mut().zip(found) {
+            e.line_index = Some(line);
+        }
+        Ok(())
+    }
+}
+
+impl LineIndex {
+    /// Opens the full-text side's search on `snapshot` (pinned while it runs): the regular search
+    /// with BM25 scores, best first, sorted as far as read (`whole`, or a relevance order: the
+    /// whole list read and ordered by score here, ties in the search's order).
+    fn open_full_text(
+        &self,
+        mut full_text: SearchRequest,
+        whole: bool,
+        snapshot: &crate::search::searcher::SetSnapshot,
+        cancel: &CancelToken,
+    ) -> Result<OpenFullText> {
+        full_text.with_scores = full_text.order != ResultsOrder::Relevance;
+        let streamed = full_text.with_scores && !whole;
+        full_text.by_score = streamed;
+        let _pinned = snapshot.pin(self);
+        // Taken out while it runs (it may search, or set a hook, itself).
+        if let Some(mut hook) = FULL_TEXT_HOOK.with(|h| h.borrow_mut().take()) {
+            hook();
+            FULL_TEXT_HOOK.with(|h| {
+                let mut slot = h.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(hook);
+                }
+            });
+        }
+        let mut result = if streamed {
+            self.search_streaming(&full_text, Some(cancel.clone()))?
+        } else {
+            self.search_cancellable(&full_text, Some(cancel.clone()))?
+        };
+        // Peers attached or detached meanwhile were not in the pinned view.
+        if !snapshot.same_peers(self) {
+            return Err(Error::Unsupported(
+                "hybrid search: the attached indexes changed during the search; search again".into(),
+            ));
+        }
+        let mut pool = Vec::new();
+        if !streamed {
+            result.pull(usize::MAX, None)?;
+            let scores = result
+                .scores()
+                .ok_or_else(|| Error::Unsupported("hybrid search: the full-text search gave no scores".into()))?;
+            let in_key: Vec<usize> =
+                (0..result.hits.len()).filter(|&i| result.hits[i].book_id <= u64::from(u32::MAX)).collect();
+            let key_scores: Vec<f32> = in_key.iter().map(|&i| scores[i]).collect();
+            pool = best_by_score(&key_scores, key_scores.len())
+                .into_iter()
+                .map(|j| PoolLine { hit: result.hits[in_key[j]], score: scores[in_key[j]], line_index: None })
+                .collect();
+        }
+        Ok(OpenFullText { result, snapshot: snapshot.clone(), taken: 0, pool, whole: !streamed })
     }
 }
 
@@ -730,9 +829,11 @@ const SESSION_FIRST_WINDOW: usize = 100;
 /// wider window after the index or the vector set changed since the session's first window (a
 /// reload, an update, another generation) fails with a stale-session error: start a new
 /// session.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct HybridSession {
     request: HybridSearchRequest,
+    /// The full-text side's search, open since the first window (a wider window reads on).
+    full_text: Option<OpenFullText>,
     /// The list so far, in order; `shown` of them were on a page.
     hits: Vec<HybridHit>,
     shown: usize,
@@ -755,6 +856,7 @@ impl HybridSession {
     pub fn new(request: HybridSearchRequest) -> Self {
         Self {
             request,
+            full_text: None,
             hits: Vec::new(),
             shown: 0,
             held: HashMap::new(),
@@ -846,7 +948,14 @@ impl LineIndex {
                 want.max(2 * session.window)
             }
             .min(seforim_semantic::MAX_K);
-            let win = self.fused_window(&session.request, window, vectors, cancel.clone())?;
+            // A wider window reads on in the open full-text search (its view): the index must
+            // still be that view, as the semantic side's lines are read against it.
+            if let Some(s) = &session.stamp {
+                if self.set_snapshot().stamp() != s.0 {
+                    return Err(stale());
+                }
+            }
+            let win = self.fused_window(&session.request, window, vectors, cancel.clone(), &mut session.full_text)?;
             // The view this window read must be the one the session's lines came from (set by
             // the first window that succeeded).
             match &session.stamp {

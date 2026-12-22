@@ -151,6 +151,7 @@ namespace KitveiHakodesh.Search
             FallbackReason = j["fallback_reason"] as string;
             Generation = Sss.L(j["generation"]);
             FullTextTotal = Sss.L(j["fulltext_total"]);
+            FullTextTotalExact = j.TryGetValue("fulltext_total_exact", out var exact) && exact is bool e && e;
             FullTextCandidates = Sss.L(j["fulltext_candidates"]);
             Truncated = (bool)j["truncated"]!;
             HasMore = (bool)j["has_more"]!;
@@ -166,8 +167,11 @@ namespace KitveiHakodesh.Search
         public bool SemanticAvailable { get; }
         public string? FallbackReason { get; }
         public long Generation { get; }
-        /// <summary>Every line the full-text search matched.</summary>
+        /// <summary>The lines the full-text search matched: all of them when <see cref="FullTextTotalExact"/>,
+        /// else those its open search handed out so far (best first, as read).</summary>
         public long FullTextTotal { get; }
+        /// <summary><see cref="FullTextTotal"/> is the whole count.</summary>
+        public bool FullTextTotalExact { get; }
         /// <summary>The full-text lines handed to the ranking.</summary>
         public long FullTextCandidates { get; }
         /// <summary>The fused list passed the 10,000-line cap: the lines past it cannot be paged to

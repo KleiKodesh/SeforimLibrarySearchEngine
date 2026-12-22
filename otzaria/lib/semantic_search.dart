@@ -960,6 +960,7 @@ class HybridSearchResult {
         fallbackReason = j['fallback_reason'] as String?,
         generation = (j['generation'] as num).toInt(),
         fullTextTotal = (j['fulltext_total'] as num).toInt(),
+        fullTextTotalExact = j['fulltext_total_exact'] as bool? ?? false,
         fullTextCandidates = (j['fulltext_candidates'] as num).toInt(),
         truncated = j['truncated'] as bool,
         hasMore = j['has_more'] as bool,
@@ -978,8 +979,12 @@ class HybridSearchResult {
   final String? fallbackReason;
   final int generation;
 
-  /// Every line the full-text search matched, and those handed to the ranking.
+  /// The lines the full-text search matched (all of them when [fullTextTotalExact], else those
+  /// its open search handed out so far, best first as read), and those handed to the ranking.
   final int fullTextTotal, fullTextCandidates;
+
+  /// [fullTextTotal] is the whole count.
+  final bool fullTextTotalExact;
 
   /// The fused list passed the 10000-line cap: the lines past it cannot be paged to ([hasMore]
   /// is false at the cap). With [HybridOrder.books] and a vector set it is almost always true

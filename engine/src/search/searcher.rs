@@ -576,6 +576,7 @@ pub(crate) type BookDocs = Arc<std::collections::HashMap<u64, (DocId, DocId)>>;
 
 /// An index and its attached peers, each with the searcher a search read
 /// ([`LineIndex::set_snapshot`]).
+#[derive(Clone)]
 pub(crate) struct SetSnapshot {
     pub(crate) peers: Vec<Arc<LineIndex>>,
     /// This index's, then each peer's.
@@ -1145,6 +1146,26 @@ impl LineIndex {
             }
         }
         Ok(out)
+    }
+
+    /// Tests only: [`Self::books_in_ranges`] on the index's current view.
+    #[doc(hidden)]
+    pub fn books_in_ranges_now(&self, ranges: &[(u64, u64)]) -> Result<std::collections::HashSet<u64>> {
+        self.books_in_ranges(ranges, &self.reader.searcher())
+    }
+
+    /// Tests only: reads the book map of the current view's segment `ord` (as a search does).
+    #[doc(hidden)]
+    pub fn read_book_map(&self, ord: usize) -> Result<usize> {
+        let searcher = self.reader.searcher();
+        Ok(self.book_docs(searcher.segment_reader(ord as u32))?.len())
+    }
+
+    /// Tests only: the segment whose book map is kept (its id and doc count).
+    #[doc(hidden)]
+    pub fn kept_book_map(&self) -> Option<(String, u32)> {
+        let kept = self.book_docs.lock().unwrap_or_else(|e| e.into_inner());
+        kept.as_ref().map(|(id, n, _)| (id.uuid_string(), *n))
     }
 
     /// The books of THIS index (in `searcher`) with a live line whose position falls in one of
@@ -2907,6 +2928,27 @@ impl LineIndex {
                 if let Some(slot) = scores.get_mut(i) {
                     *slot = g;
                 }
+            }
+            if request.by_score && aligned {
+                // Best score first, ties in the requested order: the first places sorted now,
+                // the rest when read (as a relevance order streams), no full sort first.
+                let keys = order::score_keys(&hits, &scores, request.order, &request.book_generations);
+                if stream && self.options.positions {
+                    let docs = hits.iter().zip(&all_keys).map(|(h, &(s, d))| (h.line_id, s, d)).collect();
+                    let lazy = order::LazyOrder::new(keys, crate::search::searcher::streamed_hits::FIRST_CHUNK);
+                    if timing {
+                        eprintln!("  [timing] score order, first places of {}: {:.1} ms", hits.len(), t_sort.elapsed().as_secs_f64() * 1000.0);
+                    }
+                    let source =
+                        crate::search::searcher::streamed_hits::Source::Hits { hits, docs, scores: Some(scores), at: 0, order: Some(lazy) };
+                    return Ok(self.stream_result(session, source, true)?.with_notices(with_fm_notice(notices)).with_truncated(truncated));
+                }
+                let mut perm: Vec<usize> = (0..hits.len()).collect();
+                perm.sort_unstable_by_key(|&i| keys[i]);
+                let mut result =
+                    SearchResult::new(perm.iter().map(|&i| hits[i]).collect(), session).with_notices(with_fm_notice(notices)).with_truncated(truncated);
+                result.scores = Some(perm.iter().map(|&i| scores[i]).collect());
+                return Ok(result);
             }
             let mut scored: Vec<(PlacedHit, Option<(u32, DocId)>, Score)> = hits
                 .into_iter()

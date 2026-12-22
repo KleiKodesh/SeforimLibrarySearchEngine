@@ -358,6 +358,27 @@ def segments_check(d, a, db, library):
             run()
             del os.environ["SEFORIM_ENGINE_TIMING"]
             sys.stderr.flush()
+        # A session walked to the cap (10,000 lines): each page's milliseconds.
+        req = json.dumps({"full_text": {"terms": [{"text": word}]}, "semantic": {"query": word}}).encode()
+        sess = d.se_hybrid_session_new(req, len(req))
+        if not sess:
+            sys.exit(f"session: {d.se_last_error().decode()}")
+        times = []
+        for page in range(10_000 // a.page):
+            t = time.perf_counter()
+            p = d.se_hybrid_session_page(index, None, sess, page * a.page, a.page, None)
+            times.append((time.perf_counter() - t) * 1000)
+            if not p:
+                sys.exit(f"session page: {d.se_last_error().decode()}")
+            r = json.loads(C.string_at(p).decode())
+            d.se_string_free(p)
+            if not r["has_more"]:
+                break
+        d.se_hybrid_session_free(sess)
+        times.sort()
+        out["deep_walk"] = {"pages": len(times), "max_ms": round(times[-1], 1),
+                            "p95_ms": round(times[int(len(times) * 0.95)], 1),
+                            "pages_over_70_ms": sum(t > 70 for t in times)}
         print("SEGMENTS " + json.dumps(out, ensure_ascii=False), flush=True)
         return out
 

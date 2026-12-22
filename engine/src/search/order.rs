@@ -219,6 +219,23 @@ pub(crate) fn rank_keys<T: Sync>(
     }
 }
 
+/// The combined search's full-text order as keys (aligned with `hits`): BM25 score, best first,
+/// then the requested order ([`sort_hits`]: generation, else position), then the hit's index.
+pub(crate) fn score_keys(hits: &[PlacedHit], scores: &[Score], order: ResultsOrder, generations: &[(u64, u32)]) -> Vec<OrderKey> {
+    let rank: HashMap<u64, u32> = generations.iter().copied().collect();
+    hits.iter()
+        .zip(scores)
+        .enumerate()
+        .map(|(i, (h, &s))| {
+            let g = match order {
+                ResultsOrder::Generation => rank.get(&h.book_id).map_or(u64::MAX, |&g| u64::from(g)),
+                _ => 0,
+            };
+            (u64::from(!float_key(s)), g, h.position, i as u32)
+        })
+        .collect()
+}
+
 /// Whether an order over `n` hits builds its keys and first places on the
 /// search pool (below this one thread is faster).
 fn parallel_order(n: usize) -> bool {

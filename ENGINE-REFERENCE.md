@@ -3015,9 +3015,14 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
 `SeforimIndex.hybridSearch(HybridSearchRequest, vectors:, cancel:)`. Behaves as Otzaria's hybrid mode
 (otzaria_search_engine 7.6.x `SemanticEngineBackend`).
 
-1. Full-text side: the host's `SearchOptions` (or `full_text_request`), run as usual (exact / fuzzy words,
-   books). Scored by BM25 (`with_scores`), or by Otzaria's relevance when its `order` is relevance. The best
-   `lexical_pool` hits (default twice the window fused, at most 10,000) are the lexical candidates.
+1. Full-text side: the host's `SearchOptions` (or `full_text_request`), run as the regular search (exact /
+   fuzzy words, books), the same streamed `SearchResult`, scored by BM25 (`with_scores`) and ordered best
+   score first, ties in catalog (or generation) order, sorted only as far as read (`by_score`: the
+   `LazyOrder` a relevance search streams with; ABI 79). The first `lexical_pool` lines of it (default twice
+   the window fused, at most 10,000) are the lexical candidates. The search is held open: a wider window
+   (a session's later page, or a filtered search widening) reads on in it, it is never run again.
+   `fulltext_total` counts the lines handed out so far (`fulltext_total_exact` once the stream is done).
+   With Otzaria's relevance `order` the whole list is read and the best by score taken.
 2. Line key: the semantic side names a line `(book.id, lineIndex)`. Its lineIndex = the hit's catalog position
    less its book's least live position in the index holding the line (`LineIndex::hit_book_starts`: the index
    of the set with a live line of that id, book and position; then per segment of that index alone, the book's
@@ -3056,8 +3061,10 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
    own `fallback_reason`) a hybrid search runs on the full-text side alone and a
    semantic-only search returns no hits, with `fallback_reason` saying why. Lines out of the semantic key are
    left out before the lexical pool is cut. The full-text search, its scores and the line indexes read one view
-   of the index set: its searchers are pinned on the calling thread for the search, so a reload landing
-   meanwhile (a near-real-time build refreshes often) is not seen.
+   of the index set: its searchers are pinned on the calling thread when the search opens, and the open
+   search, the filters and the line indexes keep that view; a reload landing meanwhile (a near-real-time
+   build refreshes often) is not seen. A session needing a wider window after the index changed fails as
+   stale.
 7. Result: the page (`book_id`, `line_index`, `line_id` when the full-text side found it, `source`, scores,
    `window`, `merged`), `total`, `group_count`, `fulltext_total`, `fulltext_candidates`, mode, fallback.
 

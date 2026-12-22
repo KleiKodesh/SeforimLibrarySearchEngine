@@ -628,3 +628,229 @@ fn a_session_stops_at_the_cap() {
     assert!(!last.has_more && last.truncated);
     assert!(index.hybrid_page(&mut session, 10_001, 10, None, None).is_err());
 }
+
+fn word_request(word: &str) -> seforim_engine::search::options::SearchRequest {
+    seforim_engine::search::options::SearchRequest {
+        groups: vec![seforim_engine::search::options::GroupSpec::Word {
+            word: word.into(),
+            options: Default::default(),
+        }],
+        with_scores: true,
+        ..Default::default()
+    }
+}
+
+/// The combined search's full-text order (`by_score`): every hit, best BM25 score first, ties in
+/// catalog order: the same as the catalog list with scores sorted stably by score; on one segment
+/// and on two.
+#[test]
+fn the_score_order_is_the_scored_list_sorted_by_score() {
+    let dir = tempfile::tempdir().unwrap();
+    // Scores vary with the word's count in the line and the line's length; many lines tie.
+    let lines: Vec<(u64, u64, String)> = (0..3000u64)
+        .map(|i| {
+            let n = 1 + (i * 7) % 4;
+            let filler = "דבר ".repeat((i % 3) as usize);
+            (1000 + i, (2 + i % 5) << 32 | i, format!("{}{filler}סוף", "שמע ".repeat(n as usize)))
+        })
+        .collect();
+    let index = plain_lines(dir.path(), &lines);
+    let check = |index: &LineIndex| {
+        let full = index.search(&word_request("שמע")).unwrap();
+        let scores = full.scores().unwrap().to_vec();
+        let mut want: Vec<usize> = (0..full.hits.len()).collect();
+        want.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
+        let want: Vec<(u64, f32)> = want.iter().map(|&i| (full.hits[i].line_id, scores[i])).collect();
+        let mut r = word_request("שמע");
+        r.by_score = true;
+        // streamed, as the combined search reads it: a first part, then the rest
+        let mut open = index.search_streaming(&r, None).unwrap();
+        open.pull(10, None).unwrap();
+        open.pull(usize::MAX, None).unwrap();
+        let got: Vec<(u64, f32)> = open.hits.iter().zip(open.scores().unwrap()).map(|(h, &s)| (h.line_id, s)).collect();
+        assert_eq!(got, want);
+    };
+    check(&index);
+    // A second segment (a per-book update of book 3).
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    w.delete_book(3).unwrap();
+    for i in 0..30u64 {
+        w.add(&LineDoc {
+            line_id: 9000 + i,
+            position: 1 + i * 5,
+            book_id: 3,
+            text: format!("{}סוף", "שמע ".repeat((1 + i % 3) as usize)),
+            scope_key: None,
+            no_cross: false,
+            extra: Vec::new(),
+        })
+        .unwrap();
+    }
+    w.commit(None).unwrap();
+    drop(w);
+    index.reload().unwrap();
+    assert!(index.searcher().segment_readers().len() >= 2);
+    check(&index);
+}
+
+/// `books_in_ranges`: the books with a live line in the ranges, across the 65,536-doc read
+/// blocks, without deleted lines, and with a per-book update's numbering overlapping the next
+/// book's until the repack.
+#[test]
+fn books_in_ranges_reads_the_ranges_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    // 70,000 lines: book b holds positions b*1000 .. b*1000+999 (book 65 spans doc 65,536).
+    let lines: Vec<(u64, u64, String)> =
+        (0..70_000u64).map(|p| (1 + p, (p / 1000) << 32 | p, "א".into())).collect();
+    let index = plain_lines(dir.path(), &lines);
+    let set = |v: &[u64]| v.iter().copied().collect::<std::collections::HashSet<u64>>();
+    assert_eq!(index.books_in_ranges_now(&[(65_530, 65_540)]).unwrap(), set(&[65]));
+    assert_eq!(index.books_in_ranges_now(&[(64_999, 66_000)]).unwrap(), set(&[64, 65, 66]));
+    assert_eq!(index.books_in_ranges_now(&[(0, 0), (69_999, 70_500)]).unwrap(), set(&[0, 69]));
+    assert!(index.books_in_ranges_now(&[(70_000, 80_000)]).unwrap().is_empty());
+    // Book 30 deleted: not in its range any more.
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    w.delete_book(30).unwrap();
+    // Book 40 updated with one line more: its last line takes book 41's first position.
+    w.delete_book(40).unwrap();
+    for i in 0..1001u64 {
+        w.add(&LineDoc {
+            line_id: 100_000 + i,
+            position: 40_000 + i,
+            book_id: 40,
+            text: "א".into(),
+            scope_key: None,
+            no_cross: false,
+            extra: Vec::new(),
+        })
+        .unwrap();
+    }
+    w.commit(None).unwrap();
+    drop(w);
+    index.reload().unwrap();
+    assert_eq!(index.books_in_ranges_now(&[(29_500, 30_999)]).unwrap(), set(&[29]));
+    assert_eq!(index.books_in_ranges_now(&[(41_000, 41_000)]).unwrap(), set(&[40, 41]));
+    assert_eq!(index.books_in_ranges_now(&[(41_001, 41_002)]).unwrap(), set(&[41]));
+}
+
+/// The book map kept is the large segment's: a per-book update's small segment does not replace
+/// it; the merged segment does.
+#[test]
+fn the_kept_book_map_is_the_large_segments() {
+    let dir = tempfile::tempdir().unwrap();
+    let lines: Vec<(u64, u64, String)> =
+        (0..5_000u64).map(|p| (1 + p, (p / 100) << 32 | p, "שמע".into())).collect();
+    let index = plain_lines(dir.path(), &lines);
+    let mut books = word_request("שמע");
+    books.with_scores = false;
+    books.books = Some(vec![3]);
+    let large = |index: &LineIndex| index.searcher().segment_readers().iter().map(|s| s.max_doc()).max().unwrap();
+    assert_eq!(index.search(&books).unwrap().hits.len(), 100);
+    assert_eq!(index.kept_book_map().unwrap().1, large(&index));
+    let first = index.kept_book_map().unwrap();
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    w.delete_book(3).unwrap();
+    for i in 0..100u64 {
+        w.add(&LineDoc {
+            line_id: 10_000 + i,
+            position: 300 + i,
+            book_id: 3,
+            text: "שמע".into(),
+            scope_key: None,
+            no_cross: false,
+            extra: Vec::new(),
+        })
+        .unwrap();
+    }
+    w.commit(None).unwrap();
+    drop(w);
+    index.reload().unwrap();
+    assert!(index.searcher().segment_readers().len() >= 2);
+    assert_eq!(index.search(&books).unwrap().hits.len(), 100);
+    // each segment read, the small one last
+    let segments = index.searcher().segment_readers().len();
+    let mut by_size: Vec<usize> = (0..segments).collect();
+    by_size.sort_by_key(|&i| std::cmp::Reverse(index.searcher().segment_reader(i as u32).max_doc()));
+    for &i in &by_size {
+        index.read_book_map(i).unwrap();
+    }
+    assert_eq!(index.kept_book_map().unwrap(), first, "the small segment did not replace it");
+    let w = index.writer(50_000_000, 1).unwrap();
+    w.merge_all().unwrap();
+    index.reload().unwrap();
+    assert_eq!(index.searcher().segment_readers().len(), 1);
+    assert_eq!(index.search(&books).unwrap().hits.len(), 100);
+    let merged = index.kept_book_map().unwrap();
+    assert_ne!(merged.0, first.0);
+    assert_eq!(merged.1, large(&index));
+}
+
+/// The combined search reading on in its open full-text search gives the same pages as one that
+/// reads the whole full-text list first (the reference), page by page to the cap: plain, with a
+/// position filter, and on two segments.
+#[test]
+fn an_open_full_text_side_gives_the_reference_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    // 12,000 lines over 6 books, scores varying with the word count and the line length.
+    let lines: Vec<(u64, u64, String)> = (0..12_000u64)
+        .map(|i| {
+            let n = 1 + (i * 13) % 5;
+            let filler = "דבר ".repeat((i % 4) as usize);
+            (1 + i, (2 + i / 2000) << 32 | i, format!("{}{filler}סוף", "שמע ".repeat(n as usize)))
+        })
+        .collect();
+    let index = plain_lines(dir.path(), &lines);
+    let pages = |index: &LineIndex, r: &HybridSearchRequest, whole: bool| {
+        let mut r = r.clone();
+        r.whole_full_text = whole;
+        let mut session = seforim_engine::HybridSession::new(r);
+        let mut out = Vec::new();
+        for page in 0.. {
+            let p = index.hybrid_page(&mut session, page * 50, 50, None, None).unwrap();
+            out.push((p.hits.iter().map(|h| (h.book_id, h.line_index, h.line_id, h.score.to_bits())).collect::<Vec<_>>(), p.has_more, p.total));
+            if !p.has_more {
+                break;
+            }
+        }
+        out
+    };
+    let plain = positions_request();
+    let mut ranged = positions_request();
+    ranged.full_text.as_mut().unwrap().position_ranges = Some(vec![(1_500, 9_000)]);
+    for r in [&plain, &ranged] {
+        let want = pages(&index, r, true);
+        assert!(want.len() > 20, "{} pages", want.len());
+        assert_eq!(pages(&index, r, false), want);
+        // one page asked alone, deep
+        for offset in [0usize, 450, 4_950] {
+            let mut one = r.clone();
+            one.semantic.offset = offset;
+            one.semantic.k = 50;
+            let open = index.hybrid_search(&one, None, None).unwrap();
+            one.whole_full_text = true;
+            let reference = index.hybrid_search(&one, None, None).unwrap();
+            assert_eq!(open.hits, reference.hits, "offset {offset}");
+            assert_eq!((open.total, open.has_more), (reference.total, reference.has_more));
+        }
+    }
+    // Two segments: a per-book update of book 3.
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    w.delete_book(3).unwrap();
+    for i in 0..2000u64 {
+        w.add(&LineDoc {
+            line_id: 20_000 + i,
+            position: 2000 + i,
+            book_id: 3,
+            text: format!("{}סוף", "שמע ".repeat((1 + i % 3) as usize)),
+            scope_key: None,
+            no_cross: false,
+            extra: Vec::new(),
+        })
+        .unwrap();
+    }
+    w.commit(None).unwrap();
+    drop(w);
+    index.reload().unwrap();
+    assert!(index.searcher().segment_readers().len() >= 2);
+    assert_eq!(pages(&index, &plain, false), pages(&index, &plain, true));
+}

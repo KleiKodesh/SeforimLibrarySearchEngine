@@ -153,14 +153,16 @@ def main():
             counts["missing"] += 1
             print(f"  MISSING {q} {where}: semantic line {key} not in seforim.db")
 
-    def session_walk(query, mode, pages, grouping="none"):
+    def session_walk(query, mode, pages, grouping=None):
         """A paging session (the apps' paging): pages 0, 1, 2 ... in order up to `pages` or the end.
         Each page's milliseconds; every hit checked against seforim.db; no line (lead or grouped)
         may repeat, and a page may come back short only at the end."""
         words = [{"text": w} for w in query.split()]
-        req = json.dumps({"full_text": {"terms": words},
-                          "semantic": {"query": query, "mode": mode, "grouping": grouping}}).encode()
+        semantic = {"query": query, "mode": mode, **({"grouping": grouping} if grouping else {})}
+        req = json.dumps({"full_text": {"terms": words}, "semantic": semantic}).encode()
         s = d.se_hybrid_session_new(req, len(req))
+        if not s:
+            sys.exit(f"{query} session: {d.se_last_error().decode()}")
         times, seen, lines = [], set(), 0
         try:
             for page in range(pages):

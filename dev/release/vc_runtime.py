@@ -1,7 +1,8 @@
 """Copies the Visual C++ runtime DLLs the Windows library imports (ENGINE-REFERENCE.md,
 "Windows runtime") from the build machine's Visual Studio into a folder, for a host to ship
 beside seforim_search_native.dll (Microsoft's app-local deployment), so the app needs no
-installed redistributable.
+installed redistributable on Windows 10 and later (Windows 7 / 8.1 also need the Universal CRT,
+a Windows update the DLLs depend on).
 
     python -I -X utf8 dev/release/vc_runtime.py --arch x64 --out DIR
 

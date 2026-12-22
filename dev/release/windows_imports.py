@@ -6,7 +6,7 @@ only runtime a host has to provide (ENGINE-REFERENCE.md, "Windows runtime").
 
 With --shipped DIR (the folder a host ships beside the library, filled by vc_runtime.py), every
 redistributable import must also be in DIR, built for the library's machine type: the host then
-needs no installed redistributable.
+needs no installed redistributable on Windows 10 and later.
 
 Reads the PE import and delay-load import tables itself (no dumpbin), so it runs on
 any OS. A new dependency (a DLL a crate or a static library starts to name) fails

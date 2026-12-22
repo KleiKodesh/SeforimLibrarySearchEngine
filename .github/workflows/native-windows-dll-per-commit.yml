@@ -6,8 +6,8 @@
 # kitveihakodesh/lib/KitveiHakodesh.Search.csproj picks it up.
 # The same release carries the Visual C++ runtime DLLs the library imports (vcruntime140.dll,
 # vcruntime140_1.dll, msvcp140.dll, vcomp140.dll, x64, from the Visual Studio that built it;
-# dev/release/vc_runtime.py) and their SHA-256 sums (vc-runtime.sha256), for a host to ship beside it: no installed redistributable needed
-# (ENGINE-REFERENCE.md, "Windows runtime").
+# dev/release/vc_runtime.py) and their SHA-256 sums (vc-runtime.sha256), for a host to ship beside it:
+# Windows 10 and later then need no installed redistributable (ENGINE-REFERENCE.md, "Windows runtime").
 # Dispatch with `sha` = an older master commit: builds its release if it has none, or adds the runtime
 # DLLs (and sums) to a release that lacks them.
 name: native-windows-dll-per-commit
@@ -36,17 +36,26 @@ jobs:
       - uses: actions/checkout@v4
       - name: What this commit's release has
         id: have
-        env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ inputs.sha || github.sha }}" }
+        env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ inputs.sha || github.sha }}", RUN_SHA: "${{ github.sha }}" }
         run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be a full 40-character lower-case commit id, got '$SHA'"; exit 1; }
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          if assets="$(gh release view "native-$SHA" --json assets --jq '.assets[].name' 2>/dev/null)"; then
+          # "release not found" = no release; any other gh error (rate limit, network) is retried, then fails:
+          # never a rebuild because of a lookup error.
+          for attempt in 1 2 3 4 5; do
+            if assets="$(gh release view "native-$SHA" --json assets --jq '.assets[].name' 2>err.txt)"; then found=1; break; fi
+            if grep -qi "release not found" err.txt; then found=0; break; fi
+            echo "gh release view failed (attempt $attempt): $(cat err.txt)"; sleep $((attempt * 20))
+          done
+          [ -n "${found:-}" ] || { echo "::error::could not read release native-$SHA: $(cat err.txt)"; exit 1; }
+          if [ "$found" = 1 ]; then
             echo "release=1" >> "$GITHUB_OUTPUT"
             missing=0
             for f in vcruntime140.dll vcruntime140_1.dll msvcp140.dll vcomp140.dll vc-runtime.sha256; do
               grep -qx "$f" <<<"$assets" || missing=1
             done
             echo "runtime_missing=$missing" >> "$GITHUB_OUTPUT"
-          elif [ "$SHA" != "${{ github.sha }}" ]; then
+          elif [ "$SHA" != "$RUN_SHA" ]; then
             # An older commit with no release: build it (it must be on master).
             git fetch --quiet --unshallow origin master
             git merge-base --is-ancestor "$SHA" origin/master || { echo "::error::$SHA is not on master"; exit 1; }
@@ -57,7 +66,13 @@ jobs:
         run: cp -r dev/release "$RUNNER_TEMP/release-scripts"
       - name: Check out the commit to build
         if: steps.have.outputs.release != '1' && steps.have.outputs.sha != github.sha
-        run: git -c advice.detachedHead=false checkout --quiet "${{ steps.have.outputs.sha }}"
+        env: { SHA: "${{ steps.have.outputs.sha }}" }
+        run: |
+          git -c advice.detachedHead=false checkout --quiet "$SHA"
+          # The build below runs that commit's own engine-sources action and build; a commit older than them
+          # cannot be built here.
+          [ -f .github/actions/checkout-engine-sources-and-faiss/action.yml ] || {
+            echo "::error::$SHA predates .github/actions/checkout-engine-sources-and-faiss: this workflow cannot build it"; exit 1; }
       - uses: ./.github/actions/checkout-engine-sources-and-faiss
         if: steps.have.outputs.release != '1'
       - name: Build
@@ -71,29 +86,49 @@ jobs:
         run: python -I -X utf8 "$RUNNER_TEMP/release-scripts/vc_runtime.py" --arch x64 --out vc-runtime
       - name: The existing release's library (to check its imports)
         if: steps.have.outputs.release == '1' && steps.have.outputs.runtime_missing == '1'
-        env: { GH_TOKEN: "${{ github.token }}" }
+        env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ steps.have.outputs.sha }}" }
         run: |
           mkdir -p target/release
-          gh release download "native-${{ steps.have.outputs.sha }}" -p seforim_search_native.dll -D target/release
+          gh release download "native-$SHA" -p seforim_search_native.dll -D target/release
       - name: Imports only Windows and the Visual C++ runtime shipped beside it
         if: steps.have.outputs.release != '1' || steps.have.outputs.runtime_missing == '1'
         run: python -I -X utf8 "$RUNNER_TEMP/release-scripts/windows_imports.py" target/release/seforim_search_native.dll --shipped vc-runtime
       - name: Release
         if: steps.have.outputs.release != '1'
-        env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ steps.have.outputs.sha }}" }
+        env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ steps.have.outputs.sha }}", REPO: "${{ github.repository }}" }
         run: |
           notes="seforim_search_native.dll (windows-x64) built from $SHA by native-windows-dll-per-commit.yml, and the Visual C++ runtime DLLs it imports (x64, from the Visual Studio that built it) to ship beside it, with their SHA-256 sums (vc-runtime.sha256)."
           create() { gh release create "native-$SHA" target/release/seforim_search_native.dll vc-runtime/* \
-            --target "$1" --prerelease --title "Native Windows x64 ${SHA::8}" --notes "$notes$2"; }
+            --target "$1" --prerelease --title "Native Windows x64 ${SHA::8}" --notes "$notes$2" 2>err.txt; }
+          # A draft the refused create left behind (gh drafts, uploads, then publishes; publishing makes the tag).
+          drop_drafts() {
+            for id in $(gh api "repos/$REPO/releases?per_page=100" --jq ".[] | select(.draft and .tag_name == \"native-$SHA\") | .id"); do
+              gh api -X DELETE "repos/$REPO/releases/$id" && echo "deleted leftover draft $id"
+            done; }
+          # Published after all (e.g. an earlier attempt or a retry did it): success when it has every asset.
+          published() { local names f
+            names="$(gh release view "native-$SHA" --json assets,isDraft --jq 'select(.isDraft | not) | .assets[].name' 2>/dev/null)" || return 1
+            for f in seforim_search_native.dll vcruntime140.dll vcruntime140_1.dll msvcp140.dll vcomp140.dll vc-runtime.sha256; do
+              grep -qx "$f" <<<"$names" || return 1
+            done; }
+          create "$SHA" "" && exit 0
+          cat err.txt
+          if published; then echo "native-$SHA is published with every asset"; exit 0; fi
           # The tag goes on the built commit. GitHub has refused that to this workflow's token (HTTP 403, "Resource
           # not accessible by integration") for commits whose .github/workflows differ from master's head (seen
-          # for 14e02fe, c5b3175, 82224ad): then the tag goes on master's head; name and notes say what was built.
-          if ! create "$SHA" ""; then
-            head="$(gh api "repos/${{ github.repository }}/commits/master" --jq .sha)"
-            echo "::warning::tagging $SHA was refused; tagging master's head $head instead"
-            create "$head" " The tag is on master's head $head: GitHub refused a tag on $SHA to the workflow token (its workflow files differ from master's)."
+          # for 14e02fe, c5b3175, 82224ad): only then does the tag go on master's head; name and notes say what
+          # was built. Any other failure fails the step.
+          grep -q "Resource not accessible by integration" err.txt || { echo "::error::creating native-$SHA failed"; exit 1; }
+          drop_drafts
+          head="$(gh api "repos/$REPO/commits/master" --jq .sha)"
+          echo "::warning::tagging $SHA was refused; tagging master's head $head instead"
+          if ! create "$head" " The tag is on master's head $head: GitHub refused a tag on $SHA to the workflow token (its workflow files differ from master's)."; then
+            cat err.txt
+            published && exit 0
+            drop_drafts
+            echo "::error::creating native-$SHA on master's head failed too"; exit 1
           fi
       - name: Add the runtime DLLs to the existing release
         if: steps.have.outputs.release == '1' && steps.have.outputs.runtime_missing == '1'
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release upload "native-${{ steps.have.outputs.sha }}" vc-runtime/* --clobber
+        env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ steps.have.outputs.sha }}" }
+        run: gh release upload "native-$SHA" vc-runtime/* --clobber

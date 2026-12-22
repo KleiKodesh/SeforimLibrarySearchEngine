@@ -82,10 +82,17 @@ jobs:
         if: steps.have.outputs.release != '1'
         env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ steps.have.outputs.sha }}" }
         run: |
-          gh release create "native-$SHA" target/release/seforim_search_native.dll vc-runtime/* \
-            --target "$SHA" --prerelease \
-            --title "Native Windows x64 ${SHA::8}" \
-            --notes "seforim_search_native.dll (windows-x64) built from $SHA by native-windows-dll-per-commit.yml, and the Visual C++ runtime DLLs it imports (x64, from the Visual Studio that built it) to ship beside it."
+          notes="seforim_search_native.dll (windows-x64) built from $SHA by native-windows-dll-per-commit.yml, and the Visual C++ runtime DLLs it imports (x64, from the Visual Studio that built it) to ship beside it, with their SHA-256 sums (vc-runtime.sha256)."
+          create() { gh release create "native-$SHA" target/release/seforim_search_native.dll vc-runtime/* \
+            --target "$1" --prerelease --title "Native Windows x64 ${SHA::8}" --notes "$notes$2"; }
+          # The tag goes on the built commit. GitHub has refused that to this workflow's token (HTTP 403, "Resource
+          # not accessible by integration") for commits whose .github/workflows differ from master's head (seen
+          # for 14e02fe, c5b3175, 82224ad): then the tag goes on master's head; name and notes say what was built.
+          if ! create "$SHA" ""; then
+            head="$(gh api "repos/${{ github.repository }}/commits/master" --jq .sha)"
+            echo "::warning::tagging $SHA was refused; tagging master's head $head instead"
+            create "$head" " The tag is on master's head $head: GitHub refused a tag on $SHA to the workflow token (its workflow files differ from master's)."
+          fi
       - name: Add the runtime DLLs to the existing release
         if: steps.have.outputs.release == '1' && steps.have.outputs.runtime_missing == '1'
         env: { GH_TOKEN: "${{ github.token }}" }

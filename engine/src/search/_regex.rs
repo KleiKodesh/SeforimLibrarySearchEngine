@@ -1444,8 +1444,16 @@ impl LineIndex {
         let plan = Arc::new(crate::search::_regex::parse_line(pattern).map_err(|e| Error::Unsupported(e.to_string()))?);
         let timing = std::env::var_os("SEFORIM_ENGINE_TIMING").is_some();
         let t = std::time::Instant::now();
-        let searcher = self.request_searcher(peers)?;
-        let candidates = self.line_candidates(&plan, &searcher, peers, cancel.as_ref())?;
+        // one snapshot per part, taken once: the search's searcher is these
+        // (or their union) and each part's FM sidecar is its own snapshot's
+        // (a reload in between must not pair a sidecar with another segment)
+        let parts: Vec<(&LineIndex, Searcher)> =
+            std::iter::once(self).chain(peers.iter().map(|p| p.as_ref())).map(|i| (i, i.reader.searcher())).collect();
+        let searcher = match parts.as_slice() {
+            [(_, one)] => one.clone(),
+            _ => Searcher::union(&parts.iter().map(|(_, s)| s.clone()).collect::<Vec<_>>())?,
+        };
+        let candidates = self.line_candidates(&plan, &searcher, &parts, cancel.as_ref())?;
         if timing {
             eprintln!(
                 "  [timing] line regex candidates ({}): {:.1} ms",
@@ -1523,12 +1531,12 @@ impl LineIndex {
         &self,
         plan: &LinePlan,
         searcher: &Searcher,
-        peers: &[Arc<LineIndex>],
+        parts: &[(&LineIndex, Searcher)],
         cancel: Option<&CancelToken>,
     ) -> Result<Option<Box<dyn Query>>> {
         // a fragment open at its start reads the FM sidecar (any place in a
         // term) when every part of the search has one; else it walks
-        let sidecars = self.line_sidecars(searcher, peers, cancel)?;
+        let sidecars = line_sidecars(searcher, parts, cancel)?;
         // prefix walks (a fragment anchored at the term's start) first:
         // once one clause names few lines the costly ones are skipped
         let mut order: Vec<&Vec<Fragment>> = plan.clauses.iter().collect();
@@ -1581,22 +1589,6 @@ impl LineIndex {
         })
     }
 
-    /// Every searched segment's FM sidecar, aligned with the searcher's
-    /// segments; None when one has none (the fragments then walk).
-    fn line_sidecars(&self, searcher: &Searcher, peers: &[Arc<LineIndex>], cancel: Option<&CancelToken>) -> Result<Option<Vec<Arc<FmIndex>>>> {
-        let mut out = Vec::new();
-        for index in std::iter::once(self).chain(peers.iter().map(|p| p.as_ref())) {
-            let own = index.reader.searcher();
-            if own.segment_readers().len() != 1 {
-                return Ok(None);
-            }
-            let (Some(fm), _) = index.fm_sidecar_for(&own, cancel) else { return Ok(None) };
-            CancelToken::check(cancel)?;
-            out.push(fm);
-        }
-        // the union searcher's segments are the parts' own, in order
-        Ok((out.len() == searcher.segment_readers().len()).then_some(out))
-    }
 
     /// The index terms `fragment` names (quote transparent, marks zero
     /// width on an index that keeps them) and their summed doc counts; None
@@ -1672,6 +1664,28 @@ impl LineIndex {
         }
         Ok(Some((found, postings)))
     }
+}
+
+/// Every searched segment's FM sidecar, aligned with the searcher's
+/// segments (each part's from that part's own snapshot, its segment the
+/// searcher's segment of the same id); None when a part has more than one
+/// segment or no sidecar (the fragments then walk).
+fn line_sidecars(searcher: &Searcher, parts: &[(&LineIndex, Searcher)], cancel: Option<&CancelToken>) -> Result<Option<Vec<Arc<FmIndex>>>> {
+    let segments = searcher.segment_readers();
+    if segments.len() != parts.len() {
+        return Ok(None);
+    }
+    let mut out = Vec::with_capacity(parts.len());
+    for ((index, own), segment) in parts.iter().zip(segments) {
+        let [mine] = own.segment_readers() else { return Ok(None) };
+        if mine.segment_id() != segment.segment_id() {
+            return Ok(None);
+        }
+        let (Some(fm), _) = index.fm_sidecar_for(own, cancel) else { return Ok(None) };
+        CancelToken::check(cancel)?;
+        out.push(fm);
+    }
+    Ok(Some(out))
 }
 
 /// Notice: a line regex is in catalog order (relevance asked).

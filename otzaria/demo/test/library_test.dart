@@ -241,6 +241,41 @@ void main() {
     }
   });
 
+  // A line regex's reads follow the pass rate: 45 of the first 50
+  // candidates pass, so the page's last 5 need a few more candidates, not
+  // the next doubled chunk of 100 (each text read past the page is wasted).
+  test('line regex: the reads follow the pass rate', () async {
+    final db = '${tmp.path}/rate.db', dir = '${tmp.path}/rate-idx';
+    final w = sqlite3.open(db);
+    w.execute('CREATE TABLE category (id INTEGER PRIMARY KEY, parentId INTEGER, title TEXT, level INTEGER, '
+        'orderIndex INTEGER)');
+    w.execute('CREATE TABLE book (id INTEGER PRIMARY KEY, categoryId INTEGER, title TEXT, orderIndex INTEGER, '
+        'contentHash INTEGER)');
+    w.execute('CREATE TABLE line (id INTEGER PRIMARY KEY, bookId INTEGER, lineIndex INTEGER, content, '
+        'heRef TEXT, tocEntryId INTEGER)');
+    w.execute("INSERT INTO category VALUES (1, NULL, 'c', 0, 1)");
+    w.execute("INSERT INTO book VALUES (1, 1, 'one', 1, 1)");
+    w.execute('BEGIN');
+    final insert = w.prepare('INSERT INTO line VALUES (?, 1, ?, ?, NULL, NULL)');
+    for (var k = 0; k < 1000; k++) {
+      insert.execute([k + 1, k, k >= 45 && k < 50 ? 'x w1 alpha' : 'w1 alpha']);
+    }
+    insert.close();
+    w.execute('COMMIT');
+    w.close();
+    await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(db), dir, nativePath: native).toList();
+    final rec = _Recording(SeforimDb.open(db));
+    final lib = await SeforimLibrary.open(dir, source: rec, closeSource: true, nativePath: native);
+    try {
+      final first = await lib.search(SearchOptions(lineRegex: r'/^w1 alpha/'), pageSize: 50).first;
+      final read = rec.texts.length;
+      expect(first.results.length, 50);
+      expect(read, lessThan(100), reason: 'texts read for the first page');
+    } finally {
+      await lib.close();
+    }
+  });
+
   // Otzaria's cap: a line regex keeps at most 100,000 matching lines; the
   // counts stop there and the last page says truncated.
   test('line regex: at most 100,000 matching lines, the last page truncated', () async {

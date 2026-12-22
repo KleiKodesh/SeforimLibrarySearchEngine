@@ -115,8 +115,21 @@ final class BookMatch {
 }
 
 /// The largest chunk of candidates read at once when the texts decide the
-/// hits (a line regex): the chunk doubles from the page size up to it.
+/// hits (a line regex): the chunk doubles from the page size up to it, cut
+/// by the pass rate so far ([_decidedRead]).
 const int _maxDecidedChunk = 4096;
+
+/// The candidates to read for [needed] passing hits after [read]
+/// candidates of which [passed] passed: the growing [chunk], cut to a quarter
+/// more than the pass rate so far says give them; at least [needed].
+int _decidedRead(int needed, int chunk, int read, int passed) {
+  var want = chunk;
+  if (passed > 0) {
+    final byRate = (needed * read * 5 + passed * 4 - 1) ~/ (passed * 4);
+    if (byRate < want) want = byRate;
+  }
+  return want < needed ? needed : want;
+}
 
 /// seforim.db + its index, ready to search; optionally a user index of host
 /// documents beside it (issue #44).
@@ -380,13 +393,15 @@ final class SeforimLibrary {
             // decided hits: the hits still wanted are this page's rest and
             // the offset's rest; with a limit never more candidates than that
             // (each may pass: no text is read past the limit), else growing
-            // chunks (few pass; each read is a round trip)
+            // chunks (few pass; each read is a round trip), cut to what the
+            // pass rate so far says is needed (each text read past the page
+            // is wasted)
             final needed = n - ready.length + skip;
             final want = !decided
                 ? n - ready.length
                 : limit > 0
                     ? needed
-                    : (chunk > needed ? chunk : needed);
+                    : _decidedRead(needed, chunk, at, passed);
             if (at + want > s.hitCount && !s.isComplete) await s.pull(at + want);
             final first = at;
             placed = at < s.hitCount ? await s.hits(at, want) : const <PlacedHit>[];

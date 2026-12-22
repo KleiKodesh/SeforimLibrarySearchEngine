@@ -15,6 +15,7 @@ Checks:
 """
 import os
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -97,6 +98,20 @@ def main():
         tag = args[args.index("--tag") + 1]
         if tag != f"v{version}":
             errors.append(f"tag {tag} does not match the package version v{version}")
+    # A released version's native library is fixed: the Dart hook downloads `v<version>` by
+    # version, so a C ABI change after that release needs a version bump (else users get the
+    # released, older library). The tag is fetched when the checkout lacks it; no tag, no check.
+    tag = f"v{version}"
+    subprocess.run(["git", "fetch", "-q", "--depth=1", "origin", f"refs/tags/{tag}:refs/tags/{tag}"],
+                   capture_output=True)
+    released = subprocess.run(["git", "show", f"{tag}:engine/src/ffi.rs"], capture_output=True, text=True)
+    if released.returncode == 0:
+        m = re.search(r"pub const SE_ABI_VERSION: u32 = (\d+);", released.stdout)
+        current = abis["engine SE_ABI_VERSION"]
+        if m and m.group(1) != current:
+            errors.append(f"the C ABI changed ({m.group(1)} -> {current}) since release {tag}: "
+                          f"bump the package version")
+
     if "--pinned" in args and pinned_tag != f"v{version}":
         errors.append(f"asset_hashes.g.dart pins {pinned_tag}, expected v{version} (run pin_hashes.py)")
 

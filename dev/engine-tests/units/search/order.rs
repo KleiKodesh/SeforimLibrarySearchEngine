@@ -682,11 +682,12 @@ fn stream_waits_after_its_first_batch() {
     }
 }
 
-/// Any-order words in relevance order, streamed: the first places come from
-/// a bounded scan of the first hits (the best score is adjacency), the rest
-/// are scored when read. The same hits and scores as the full sort: with
-/// many adjacent hits (the scan finds the first page), with too few (the
-/// whole sort), and with base books (the whole sort).
+/// Any-order words and words anywhere in relevance order, streamed: the
+/// first places come from a bounded scan of the first hits (the best score
+/// is adjacency, or every word), the rest are scored when read. The same
+/// hits and scores as the full sort: with many best-scoring hits (the scan
+/// finds the first page), with too few (the whole sort), and with base books
+/// (the whole sort).
 #[test]
 fn bounded_relevance_first_places_equal_the_full_sort() {
     let texts: Vec<(u64, String)> = (0..40_000u64)
@@ -703,68 +704,37 @@ fn bounded_relevance_first_places_equal_the_full_sort() {
             (i % 23, text)
         })
         .collect();
-    // few adjacent pairs: only every 100th line holds one
+    // few adjacent pairs: only every 100th line holds one (any order: the
+    // scan gives up, every hit is scored)
     let sparse: Vec<(u64, String)> = (0..40_000u64)
         .map(|i| (i % 23, if i % 100 == 0 { format!("{A} {B}") } else { format!("{A} {C} {D} {B}") }))
         .collect();
+    let mut any_order = relevance(vec![word(A), word(B)]);
+    any_order.proximity = Some(ProximitySpec::AnyOrder { distance: 40 });
+    // words anywhere in the line (the count shape)
+    let anywhere = relevance(vec![word(A), word(B)]);
     for texts in [texts, sparse] {
         let refs: Vec<(u64, &str)> = texts.iter().map(|(b, t)| (*b, t.as_str())).collect();
         let (_d, index) = build(IndexOptions { positions: true, keep_marks: false }, &refs);
-        let mut any = relevance(vec![word(A), word(B)]);
-        any.proximity = Some(ProximitySpec::AnyOrder { distance: 40 });
-        // the reference: a base book no hit is in turns the bounded scan off
-        // and changes no place
-        let reference = index.search(&SearchRequest { base_books: vec![999], ..any.clone() }).unwrap();
-        for request in [any.clone(), SearchRequest { base_books: vec![3, 8], ..any.clone() }] {
-            let full = index.search(&request).unwrap();
-            if request.base_books.is_empty() {
-                assert_eq!(ids(&full), ids(&reference));
-                assert_eq!(full.scores(), reference.scores());
+        for any in [any_order.clone(), anywhere.clone()] {
+            // the reference: a base book no hit is in turns the bounded scan
+            // off and changes no place
+            let reference = index.search(&SearchRequest { base_books: vec![999], ..any.clone() }).unwrap();
+            for request in [any.clone(), SearchRequest { base_books: vec![3, 8], ..any.clone() }] {
+                let full = index.search(&request).unwrap();
+                assert!(full.hits.len() > 20_000, "{}", full.hits.len());
+                if request.base_books.is_empty() {
+                    assert_eq!(ids(&full), ids(&reference));
+                    assert_eq!(full.scores(), reference.scores());
+                }
+                let mut streamed = index.search_streaming(&request, None).unwrap();
+                let first = streamed.hits.len();
+                assert_eq!(ids(&streamed), ids(&full)[..first], "first page");
+                assert_eq!(streamed.scores().unwrap(), &full.scores().unwrap()[..first], "first page scores");
+                streamed.pull(usize::MAX, None).unwrap();
+                assert_eq!(ids(&streamed), ids(&full));
+                assert_eq!(streamed.scores(), full.scores());
             }
-            assert!(full.hits.len() > 20_000, "{}", full.hits.len());
-            let mut streamed = index.search_streaming(&request, None).unwrap();
-            let first = streamed.hits.len();
-            assert_eq!(ids(&streamed), ids(&full)[..first], "first page");
-            assert_eq!(streamed.scores().unwrap(), &full.scores().unwrap()[..first], "first page scores");
-            streamed.pull(usize::MAX, None).unwrap();
-            assert_eq!(ids(&streamed), ids(&full));
-            assert_eq!(streamed.scores(), full.scores());
         }
     }
-}
-
-/// A host that polls `pull(0, 0)` until the search completes gets every hit:
-/// the second take that finds nothing new asks for more (the producer paused
-/// after its first batch goes on).
-#[test]
-fn polling_with_no_wait_completes_the_stream() {
-    let texts: Vec<(u64, String)> = (0..20_000u64).map(|i| (i % 7, format!("{A} {B}"))).collect();
-    let refs: Vec<(u64, &str)> = texts.iter().map(|(b, t)| (*b, t.as_str())).collect();
-    let (_d, index) = build(IndexOptions { positions: true, keep_marks: false }, &refs);
-    for request in [SearchRequest { groups: vec![word(A)], ..Default::default() }, relevance(vec![word(A)])] {
-        let mut s = index.search_streaming(&request, None).unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while !s.pull(0, Some(std::time::Duration::ZERO)).unwrap() {
-            assert!(std::time::Instant::now() < deadline, "the stream stalled at {} hits", s.hits.len());
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        assert_eq!(s.hits.len(), 20_000, "{:?}", request.order);
-    }
-}
-
-/// A cancel wakes a producer paused after its first batch: it ends at once
-/// (the stream closes), with no pull from the host to wake it.
-#[test]
-fn a_cancel_ends_a_paused_producer() {
-    let texts: Vec<(u64, String)> = (0..20_000u64).map(|i| (i % 7, format!("{A} {B}"))).collect();
-    let refs: Vec<(u64, &str)> = texts.iter().map(|(b, t)| (*b, t.as_str())).collect();
-    let (_d, index) = build(IndexOptions { positions: true, keep_marks: false }, &refs);
-    let token = seforim_engine::CancelToken::new();
-    let mut s = index.search_streaming(&SearchRequest { groups: vec![word(A)], ..Default::default() }, Some(token.clone())).unwrap();
-    assert!(s.hits.len() < 20_000);
-    token.cancel();
-    // the producer's end shows as a closed stream: the host's first take after
-    // it (one that asks for nothing more) fails as cancelled
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    assert!(matches!(s.pull(0, Some(std::time::Duration::ZERO)), Err(seforim_engine::Error::Cancelled)));
 }

@@ -3222,19 +3222,19 @@ impl LineIndex {
                     .collect(),
                 boosts: request.relevance_params.resolve(),
             };
-            // streamed any-order words: the first places by a bounded scan
-            // of the first hits in catalog order, every other hit scored
-            // when a reader goes past them
-            if let Some(bound) = order::score_bound(&plan).filter(|_| {
-                stream
-                    && self.options.positions
-                    && keys.len() + cross_keys.len() == hits.len()
-                    && request.base_books.is_empty()
-                    && keys.len() > BOUNDED_SCAN_LIMIT
-                    && hits[..keys.len()].windows(2).all(|w| w[0].position <= w[1].position)
-            }) {
+            // streamed plain words (anywhere / any order): the first places
+            // by a bounded scan of the first hits in catalog order, every
+            // other hit scored when a reader goes past them
+            let bounded = stream
+                && self.options.positions
+                && keys.len() + cross_keys.len() == hits.len()
+                && request.base_books.is_empty()
+                && keys.len() > BOUNDED_SCAN_LIMIT
+                && hits[..keys.len()].windows(2).all(|w| w[0].position <= w[1].position);
+            let main = if bounded { order::main_weights(&searcher, &plan)? } else { None };
+            if let Some((main, bound)) = main.and_then(|w| order::score_bound(&plan, &w).map(|b| (w, b))) {
                 let first = crate::search::searcher::streamed_hits::FIRST_CHUNK;
-                if let Some(main) = order::main_weights(&searcher, &plan)? {
+                {
                     let found = order::bounded_first_places(
                         &searcher,
                         &plan,

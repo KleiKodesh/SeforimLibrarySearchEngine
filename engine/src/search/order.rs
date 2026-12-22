@@ -1053,21 +1053,31 @@ fn scores_with(
 
 /// The best score a hit of `plan` can take, when every hit's score is
 /// bounded by one that common hits reach (then the first places are the
-/// first hits in catalog order that reach it): the any-order shape alone
-/// (`n` words: `n` + 1 / (1 + the tightest span, at least `n` - 1)).
-pub(crate) fn score_bound(plan: &ScorePlan<'_>) -> Option<RankScore> {
+/// first hits in catalog order that reach it). `n` plain words (no fuzzy,
+/// no quoted phrase, no phrase alternative): anywhere in the line (the
+/// count shape) `n`, one per word; in any order (the any-order shape) `n`
+/// + 1 / (1 + the tightest span, at least `n` - 1).
+pub(crate) fn score_bound(plan: &ScorePlan<'_>, main: &MainWeights) -> Option<RankScore> {
     let m = plan.main.as_ref()?;
-    if m.shape != Shape::AnyOrder
-        || !plan.phrases.is_empty()
+    let n = m.terms.len();
+    if !plan.phrases.is_empty()
         || !plan.required.is_empty()
         || plan.main_membership.is_some()
         || plan.phrase_from_texts
-        || m.terms.len() < 2
+        || n < 2
+        || main.fuzzy.iter().any(Option::is_some)
+        || main.quoted_slot.iter().any(|&q| q)
+        || !main.required.is_empty()
+        || main.fuzzy_phrase.is_some()
+        || main.lexical_phrase.is_some()
     {
         return None;
     }
-    let n = m.terms.len();
-    Some(RankScore { tier: n as Score, rest: 1.0 / (1.0 + (n - 1) as Score), cross_line: false })
+    match m.shape {
+        Shape::Count { .. } => Some(RankScore { tier: n as Score, rest: 0.0, cross_line: false }),
+        Shape::AnyOrder => Some(RankScore { tier: n as Score, rest: 1.0 / (1.0 + (n - 1) as Score), cross_line: false }),
+        _ => None,
+    }
 }
 
 /// The first `first` places of a relevance order without scoring every

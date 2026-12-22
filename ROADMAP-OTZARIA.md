@@ -150,8 +150,8 @@ A live test with both apps at once: ⬜.
   prebuilt (SHA-256 pinned), cargo, or a file. Replaces flutter_rust_bridge 2.13.0 and the old package (`O/pubspec.yaml:121-122`).
 - Windows: ship `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`, `vcomp140.dll` beside the app
   (per-commit release `native-<sha>` carries them).
-- Targets: Windows / Linux / macOS x64 + arm64 required; Android arm64 / x64 / arm and iOS (device,
-  simulator) best effort (G12). Semantic needs ONNX Runtime from the app (Windows, Linux, macOS arm64 14+).
+- Targets: Windows / Linux / macOS x64 + arm64, Android arm64 / x64 / arm and iOS (device, simulator), all
+  required in a release (issue #50; G12); mobile without FAISS is a release option (`mobile_faiss`). Semantic needs ONNX Runtime from the app (Windows, Linux, macOS arm64 14+).
 
 ## Testing
 

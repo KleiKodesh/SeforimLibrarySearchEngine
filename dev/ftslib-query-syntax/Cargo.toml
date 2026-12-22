@@ -11,5 +11,5 @@ publish = false
 path = "lib.rs"
 
 [dependencies]
-seforim_engine = { package = "seforim-engine", path = "../../engine/src", default-features = false }
+seforim_engine = { package = "seforim-engine", path = "../../engine/src", default-features = false, features = ["faiss"] }
 serde_json = "1"

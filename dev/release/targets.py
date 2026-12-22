@@ -3,7 +3,8 @@ workflow, pin_hashes.py and check_sync.py.
 
 name = Dart target name (lib/native_source.dart `targetName`),
 triple = Rust target, rid = .NET runtime id (None = not in the NuGet package),
-required = must be in every release (desktop); mobile rows are best effort.
+required = must be in every release. Every row is (Otzaria, issue #50: a mobile failure fails the
+release); a dry run with `allow_mobile_failure` may lack the mobile rows (`mobile` below).
 """
 
 TARGETS = [
@@ -14,12 +15,12 @@ TARGETS = [
     ("linux-arm64",   "aarch64-unknown-linux-gnu",  "linux-arm64", True),
     ("macos-x64",     "x86_64-apple-darwin",        "osx-x64",     True),
     ("macos-arm64",   "aarch64-apple-darwin",       "osx-arm64",   True),
-    ("android-arm64", "aarch64-linux-android",      None,          False),
-    ("android-x64",   "x86_64-linux-android",       None,          False),
-    ("android-arm",   "armv7-linux-androideabi",    None,          False),
-    ("ios-arm64",     "aarch64-apple-ios",          None,          False),
-    ("ios_sim-arm64", "aarch64-apple-ios-sim",      None,          False),
-    ("ios_sim-x64",   "x86_64-apple-ios",           None,          False),
+    ("android-arm64", "aarch64-linux-android",      None,          True),
+    ("android-x64",   "x86_64-linux-android",       None,          True),
+    ("android-arm",   "armv7-linux-androideabi",    None,          True),
+    ("ios-arm64",     "aarch64-apple-ios",          None,          True),
+    ("ios_sim-arm64", "aarch64-apple-ios-sim",      None,          True),
+    ("ios_sim-x64",   "x86_64-apple-ios",           None,          True),
 ]
 
 
@@ -40,3 +41,8 @@ def built_file(name):
     """The file cargo writes for this target."""
     e = ext(name)
     return "seforim_search_native.dll" if e == "dll" else f"libseforim_search_native.{e}"
+
+
+def mobile(name):
+    """An Android or iOS row (release.yml's mobile job)."""
+    return name.startswith("android-") or name.startswith("ios")

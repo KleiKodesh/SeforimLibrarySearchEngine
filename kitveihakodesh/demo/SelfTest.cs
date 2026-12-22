@@ -298,6 +298,14 @@ namespace SeforimSearch.Demo
             Check(message != null, "a mismatch must throw");
             Check(message!.Contains("needs ABI " + (NativeAbi.Expected + 1)) && message.Contains("has ABI " + NativeAbi.Expected)
                   && message.Contains(path), "message names both versions and the path: " + message);
+            // build info (C ABI 84): this library's version and ABI, a commit when the build knew one
+            using var info = System.Text.Json.JsonDocument.Parse(SeforimIndex.NativeBuildInfo);
+            var root = info.RootElement;
+            Check(root.GetProperty("version").GetString() == SeforimIndex.NativeVersion, "build info version: " + root);
+            Check(root.GetProperty("abi").GetInt32() == NativeAbi.Expected, "build info abi: " + root);
+            string sha = root.GetProperty("git_sha").GetString() ?? "";
+            Check(sha.Length == 0 || System.Text.RegularExpressions.Regex.IsMatch(sha, "^[0-9a-f]{40}$"), "build info git_sha: " + root);
+            Check(root.GetProperty("features").GetProperty("faiss").ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False, "build info features: " + root);
         }
 
         private static void Check(bool ok, string what)

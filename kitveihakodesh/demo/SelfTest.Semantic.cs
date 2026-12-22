@@ -1,6 +1,6 @@
 // semantic-selftest: every call of the C# semantic search API against the small installed set
 // dev/semantic-test-library writes (mock embedding), on a native library built with
-// `--no-default-features --features semantic-test`. .NET 10 only (NativeLibrary).
+// `--no-default-features --features semantic-test,faiss`. .NET 10 only (NativeLibrary).
 using System;
 using System.Collections.Generic;
 using System.IO;

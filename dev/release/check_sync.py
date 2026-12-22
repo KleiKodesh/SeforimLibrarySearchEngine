@@ -4,6 +4,7 @@ native hashes are out of sync.
     python -I -X utf8 dev/release/check_sync.py              # CI on every push / PR
     python -I -X utf8 dev/release/check_sync.py --tag v0.2.0 # release workflow: tag = version
     python -I -X utf8 dev/release/check_sync.py --pinned     # after pinning: hashes = this version
+    (--allow-missing-mobile with --pinned: a dry run with allow_mobile_failure may lack the mobile rows)
 
 Checks:
 - the engine crate (engine/src) Cargo.toml, dart pubspec.yaml and the C# csproj carry ONE version;
@@ -19,7 +20,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from targets import TARGETS, release_file  # noqa: E402
+from targets import TARGETS, mobile, release_file  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -91,7 +92,9 @@ def main():
         if pv is None or pv > semver(version):
             errors.append(f"asset_hashes.g.dart pins {pinned_tag}, newer than the package version {version}")
         if pinned_tag == f"v{version}":
-            missing = [release_file(n) for n, _, _, req in TARGETS if req and release_file(n) not in pinned]
+            optional_mobile = "--allow-missing-mobile" in args
+            missing = [release_file(n) for n, _, _, req in TARGETS
+                       if req and not (optional_mobile and mobile(n)) and release_file(n) not in pinned]
             if missing:
                 errors.append(f"asset_hashes.g.dart ({pinned_tag}) lacks required targets: " + ", ".join(missing))
 

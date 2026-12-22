@@ -40,6 +40,32 @@ compiled in; its own crates are not listed, the crates it uses are. It links a p
 | Zlib OR Apache-2.0 OR MIT | 1 |
 | zlib-acknowledgement OR MIT | 1 |
 
+## Native libraries (C / C++, not crates)
+
+Linked statically unless the row says otherwise. Versions: the pins of SeforimSemanticSearch's
+`crates/engine/tools/faiss/build_faiss.sh` (the prebuilt FAISS, dev/faiss-prebuilt) and Cargo.lock.
+A build without the engine's `faiss` feature (release.yml's mobile option `mobile_faiss: false`) has none
+of the first five rows.
+
+| Library | Version | License | Where | Source |
+| --- | --- | --- | --- | --- |
+| FAISS | v1.16.1 | MIT | every target | https://github.com/facebookresearch/faiss |
+| OpenBLAS | v0.3.30 | BSD-3-Clause | Windows, Linux, Android (Apple uses Accelerate) | https://github.com/OpenMathLib/OpenBLAS |
+| LLVM OpenMP runtime (libomp) | llvmorg-23.1.8 (Apple); the NDK's (Android) | Apache-2.0 WITH LLVM-exception | macOS, iOS, Android | https://github.com/llvm/llvm-project (openmp/) |
+| GNU OpenMP runtime (libgomp) | the system's | GPL-3.0-or-later WITH GCC-exception-3.1 | Linux, dynamic (not shipped) | https://gcc.gnu.org |
+| LLVM libc++ / libc++abi | the NDK's | Apache-2.0 WITH LLVM-exception | Android | https://github.com/llvm/llvm-project |
+| zstd (C library, through zstd-sys) | 1.5.7 | BSD-3-Clause OR GPL-2.0-only (used under BSD-3-Clause) | every target | https://github.com/facebook/zstd |
+| Microsoft Visual C++ runtime (vcruntime140, vcruntime140_1, msvcp140, vcomp140) | the build's | Microsoft Visual C++ redistributable terms | Windows, dynamic (shipped beside the library, see ENGINE-REFERENCE.md "Windows runtime") | https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files |
+
+## Open license question (for the maintainer; not decided here)
+
+- SeforimSemanticSearch (`engine/SeforimSemanticSearch`) carries a "Personal Use License" (its LICENSE,
+  sections 1 and 2: an individual's private, non-commercial use; no public use), and it is compiled into this library,
+  which this repository and every crate's `Cargo.toml` declare MIT. Raised in issue #50 (P2):
+  which license applies to the combined library and its releases (NuGet package, Dart prebuilt
+  downloads), and whether SeforimSemanticSearch's license or this repository's needs a change, is the
+  maintainer's decision.
+
 ## Crates
 
 | Crate | Version | License | Repository |

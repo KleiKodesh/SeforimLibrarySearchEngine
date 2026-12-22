@@ -1,7 +1,10 @@
 """Writes otzaria/lib/native_asset_hashes.g.dart from a
 release's SHA256SUMS (lines "<sha256>  <file>").
 
-    python -I -X utf8 dev/release/pin_hashes.py <tag> <SHA256SUMS> [out.dart]
+    python -I -X utf8 dev/release/pin_hashes.py <tag> <SHA256SUMS> [out.dart] [--allow-missing-mobile]
+
+--allow-missing-mobile: a dry run with `allow_mobile_failure` (release.yml) may lack the mobile
+libraries; a published release never may.
 
 Run by the release workflow; locally after `gh release download <tag> -p SHA256SUMS`.
 """
@@ -10,17 +13,19 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from targets import TARGETS, release_file  # noqa: E402
+from targets import TARGETS, mobile, release_file  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_OUT = os.path.join(ROOT, "otzaria", "lib", "native_asset_hashes.g.dart")
 
 
 def main():
-    if len(sys.argv) < 3:
+    args = [a for a in sys.argv[1:] if a != "--allow-missing-mobile"]
+    optional_mobile = len(args) != len(sys.argv) - 1
+    if len(args) < 2:
         sys.exit(__doc__)
-    tag, sums = sys.argv[1], sys.argv[2]
-    out = sys.argv[3] if len(sys.argv) > 3 else DEFAULT_OUT
+    tag, sums = args[0], args[1]
+    out = args[2] if len(args) > 2 else DEFAULT_OUT
     if not re.fullmatch(r"v\d+\.\d+\.\d+([-+][0-9A-Za-z.\-+]*)?", tag):
         sys.exit(f"bad tag {tag!r}: expected v<semver>")
     known = {release_file(n) for n, *_ in TARGETS}
@@ -36,7 +41,8 @@ def main():
                 if not re.fullmatch(r"[0-9a-f]{64}", h):
                     sys.exit(f"bad sha256 for {name}: {h}")
                 hashes[name] = h
-    missing = [release_file(n) for n, _, _, req in TARGETS if req and release_file(n) not in hashes]
+    missing = [release_file(n) for n, _, _, req in TARGETS
+               if req and not (optional_mobile and mobile(n)) and release_file(n) not in hashes]
     if missing:
         sys.exit("SHA256SUMS lacks required targets: " + ", ".join(missing))
     body = "".join(f"  '{k}': '{hashes[k]}',\n" for k in sorted(hashes))

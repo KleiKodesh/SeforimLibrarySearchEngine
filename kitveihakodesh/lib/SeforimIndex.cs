@@ -24,6 +24,11 @@ namespace KitveiHakodesh.Search
         /// <summary>The native library's version.</summary>
         public static string NativeVersion { get { NativeAbi.EnsureLoaded(); return Interop.FromUtf8Z(NativeMethods.se_version()); } }
 
+        /// <summary>The native library's build information (C ABI 84), JSON:
+        /// <c>{"version", "abi", "git_sha", "target", "profile", "features": {"onnx", "faiss", "semantic_test"}}</c>;
+        /// <c>git_sha</c> is the commit it was built from (empty when the build knew none).</summary>
+        public static string NativeBuildInfo { get { NativeAbi.EnsureLoaded(); return Interop.FromUtf8Z(NativeMethods.se_build_info()); } }
+
         /// <summary>
         /// Otzaria's query sanitizer step: every paired reading <c>(X) [Y]</c> becomes
         /// <c> Y </c>, as the engine's query parser does. A host that numbers the query's

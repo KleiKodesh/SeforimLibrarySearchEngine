@@ -36,18 +36,22 @@ Created by pcinfogmach for use with the Otzaria and Kitvei HaKodesh programs.
 - ✅ A lock so Otzaria and Kitvei HaKodesh can use the same data at the same time
 - ✅ The old semantic code left this repository
 - ✅ Index lifecycle options Otzaria asked for (issue #50): open without automatic merges, a writer close that waits for its merges, a search thread limit, an exported index format number
+- ⬜ A versioned release with every target (Windows, Linux, macOS, Android, iOS) and the Windows PDBs
 - ⬜ Otzaria runs on this engine: call map, gaps and phases in [ROADMAP-OTZARIA.md](ROADMAP-OTZARIA.md)
 
 ## Releasing
 
-- Dry run: run `.github/workflows/release.yml` by hand (Actions, "Run workflow"). It builds every target in
-  `dev/release/targets.py` (desktop required, mobile best effort), checks that each library has the semantic
-  search and FAISS compiled in (`dev/release/semantic_included.py`), writes SHA256SUMS, the pinned hashes file
-  for `v<version>` and the NuGet package (artifact `release-dry-run`), and has the Dart build hook download the
-  libraries by version from a local mirror on Windows, Linux and macOS. It publishes nothing.
+- Dry run: run `.github/workflows/release.yml` by hand (Actions, "Run workflow"; `publish` off). It builds every
+  target in `dev/release/targets.py` (Windows, Linux, macOS x64 + arm64, Android x3, iOS x3; any failure fails
+  the run, unless `allow_mobile_failure` is set for a dry run), checks that each library has the semantic search
+  and FAISS compiled in (`dev/release/semantic_included.py`; `mobile_faiss` off builds Android / iOS without
+  FAISS), writes SHA256SUMS, the pinned hashes file for `v<version>`, the Windows PDBs and the NuGet package
+  (artifact `release-dry-run`), and has the Dart build hook download the libraries by version from a local
+  mirror on Windows, Linux and macOS. It publishes nothing.
 - Release: one version in `engine/src/Cargo.toml`, `otzaria/pubspec.yaml` and the C# csproj
-  (`dev/release/check_sync.py`), then push the tag `v<version>`. The workflow publishes the GitHub release
-  (libraries, SHA256SUMS, NuGet package) and opens a pull request that pins the hashes; once it is merged, the
+  (`dev/release/check_sync.py`), then push the tag `v<version>`, or run the workflow on master with `publish`
+  on (it creates the tag at that commit; refused when the tag or release exists). The workflow publishes the
+  GitHub release (libraries, Windows PDBs, SHA256SUMS, NuGet package) and opens a pull request that pins the hashes; once it is merged, the
   Dart hook (default `source: prebuilt`) downloads `seforim_search_native-<target>` of `v<version>`, SHA-256
   checked, instead of building with cargo. A later native change needs a new version and release: the hook
   takes the pinned library of the package's version.

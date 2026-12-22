@@ -1,13 +1,16 @@
 """Generates THIRD-PARTY-NOTICES.md: every Rust crate linked into the native
 library (the engine crate's normal dependency graph, all release targets), with its
 version, license expression and repository, from `cargo metadata` (no extra
-tool needed).
+tool needed); the C / C++ libraries linked besides them (FAISS, OpenBLAS, the OpenMP
+runtimes, libc++, zstd, the MSVC runtime), versions from their pins; and the open license
+question for the maintainer.
 
     python -I -X utf8 dev/release/third_party.py           # rewrite the file
     python -I -X utf8 dev/release/third_party.py --check   # CI: fail if stale
 """
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -64,9 +67,57 @@ def generate():
         "| --- | ---: |",
     ]
     lines += [f"| {lic} | {n} |" for lic, n in sorted(by_license.items())]
+    lines += native_libraries(rows)
     lines += ["", "## Crates", "", "| Crate | Version | License | Repository |", "| --- | --- | --- | --- |"]
     lines += [f"| {n} | {v} | {lic} | {repo} |" for n, v, lic, repo in rows]
     return "\n".join(lines) + "\n"
+
+
+def pinned(script, name):
+    """A `NAME=value` pin of SeforimSemanticSearch's build_faiss.sh (FAISS, OpenBLAS, LLVM tags)."""
+    m = re.search(rf"^{name}=\"?([^\"\n]+)\"?$", script, re.M)
+    return m.group(1) if m else "?"
+
+
+def native_libraries(rows):
+    """The C / C++ code linked into the library besides the Rust crates (the prebuilt FAISS's
+    build script pins the versions), and the open license question for the maintainer."""
+    try:
+        script = subprocess.run(
+            ["git", "-C", os.path.join(ROOT, "engine", "SeforimSemanticSearch"), "show",
+             "HEAD:crates/engine/tools/faiss/build_faiss.sh"],
+            check=True, capture_output=True, text=True, encoding="utf-8").stdout
+    except (OSError, subprocess.CalledProcessError):
+        sys.exit("third_party.py: needs the submodule engine/SeforimSemanticSearch checked out")
+    zstd = next((v.split("+zstd.")[1] for n, v, *_ in rows if n == "zstd-sys" and "+zstd." in v), "?")
+    return [
+        "",
+        "## Native libraries (C / C++, not crates)",
+        "",
+        "Linked statically unless the row says otherwise. Versions: the pins of SeforimSemanticSearch's",
+        "`crates/engine/tools/faiss/build_faiss.sh` (the prebuilt FAISS, dev/faiss-prebuilt) and Cargo.lock.",
+        "A build without the engine's `faiss` feature (release.yml's mobile option `mobile_faiss: false`) has none",
+        "of the first five rows.",
+        "",
+        "| Library | Version | License | Where | Source |",
+        "| --- | --- | --- | --- | --- |",
+        f"| FAISS | {pinned(script, 'FAISS_TAG')} | MIT | every target | https://github.com/facebookresearch/faiss |",
+        f"| OpenBLAS | {pinned(script, 'OPENBLAS_TAG')} | BSD-3-Clause | Windows, Linux, Android (Apple uses Accelerate) | https://github.com/OpenMathLib/OpenBLAS |",
+        f"| LLVM OpenMP runtime (libomp) | {pinned(script, 'LLVM_TAG')} (Apple); the NDK's (Android) | Apache-2.0 WITH LLVM-exception | macOS, iOS, Android | https://github.com/llvm/llvm-project (openmp/) |",
+        "| GNU OpenMP runtime (libgomp) | the system's | GPL-3.0-or-later WITH GCC-exception-3.1 | Linux, dynamic (not shipped) | https://gcc.gnu.org |",
+        "| LLVM libc++ / libc++abi | the NDK's | Apache-2.0 WITH LLVM-exception | Android | https://github.com/llvm/llvm-project |",
+        f"| zstd (C library, through zstd-sys) | {zstd} | BSD-3-Clause OR GPL-2.0-only (used under BSD-3-Clause) | every target | https://github.com/facebook/zstd |",
+        "| Microsoft Visual C++ runtime (vcruntime140, vcruntime140_1, msvcp140, vcomp140) | the build's | Microsoft Visual C++ redistributable terms | Windows, dynamic (shipped beside the library, see ENGINE-REFERENCE.md \"Windows runtime\") | https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files |",
+        "",
+        "## Open license question (for the maintainer; not decided here)",
+        "",
+        "- SeforimSemanticSearch (`engine/SeforimSemanticSearch`) carries a \"Personal Use License\" (its LICENSE,",
+        "  sections 1 and 2: an individual's private, non-commercial use; no public use), and it is compiled into this library,",
+        "  which this repository and every crate's `Cargo.toml` declare MIT. Raised in issue #50 (P2):",
+        "  which license applies to the combined library and its releases (NuGet package, Dart prebuilt",
+        "  downloads), and whether SeforimSemanticSearch's license or this repository's needs a change, is the",
+        "  maintainer's decision.",
+    ]
 
 
 def main():

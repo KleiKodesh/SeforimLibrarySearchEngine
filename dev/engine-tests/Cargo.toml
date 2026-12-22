@@ -12,13 +12,14 @@ autoexamples = false
 autobenches = false
 
 [features]
-default = ["onnx"]
+default = ["onnx", "faiss"]
 onnx = ["seforim_engine/onnx"]
+faiss = ["seforim_engine/faiss"]
 # The tests over the semantic test library (mock embedding instead of ONNX):
 # `--no-default-features --features semantic-test`, then `--test hybrid` (with
 # SEFORIM_SEMANTIC_TEST_LIBRARY set) or `--test sss_ffi` (se_sss_* with the submodule's fixture
 # library and stand-in GitHub).
-semantic-test = ["seforim_engine/semantic-test", "dep:seforim-semantic", "dep:otzaria-semantic-search", "dep:line-keys", "dep:sha2", "dep:zstd"]
+semantic-test = ["seforim_engine/semantic-test", "seforim_engine/faiss", "dep:seforim-semantic", "dep:otzaria-semantic-search", "dep:line-keys", "dep:sha2", "dep:zstd"]
 
 [dependencies]
 seforim_engine = { package = "seforim-engine", path = "../../engine/src", default-features = false }

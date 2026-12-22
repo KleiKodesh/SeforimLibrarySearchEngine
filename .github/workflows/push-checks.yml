@@ -9,10 +9,11 @@ on:
   # a full check of a commit that a later push does not cancel (the event is in the group)
   workflow_dispatch:
 
-# Only the newest commit of a branch is checked: a newer push cancels the older run.
+# Every commit pushed to master is checked to the end (its own group: a later push neither
+# cancels nor replaces its run; issue #50, NE-066). A pull request checks only its newest commit.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   sync:
@@ -23,6 +24,31 @@ jobs:
       - run: python3 -I -X utf8 dev/release/check_sync.py
       - run: python3 -I -X utf8 dev/release/third_party.py --check
       - run: cargo build --release --locked -p seforim-engine
+
+  # rustfmt as a ratchet (dev/release/fmt_ratchet.py: a changed file that was rustfmt-clean, or a
+  # new file, must be clean; files not yet formatted are listed) and clippy on the engine library
+  # (the correctness and suspicious groups deny; the other warnings are printed)
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, filter: 'blob:none' }
+      - uses: ./.github/actions/checkout-engine-sources-and-faiss
+      - uses: Swatinem/rust-cache@v2
+      - name: rustfmt (ratchet)
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          rustfmt --version
+          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            BASE="$(git rev-parse HEAD^)"
+          fi
+          python3 -I -X utf8 dev/release/fmt_ratchet.py "$BASE"
+      - name: clippy
+        run: |
+          cargo clippy --version
+          cargo clippy --locked -p seforim-engine -- -D clippy::correctness -D clippy::suspicious
 
   # SeforimSemanticSearch through se_sss_*: the C# and Dart APIs against the small fixture set
   # (dev/semantic-test-library, mock embedding), on every desktop OS: the engine built with the test feature
@@ -44,7 +70,7 @@ jobs:
       - name: Build the test library and the fixture
         run: |
           set -o pipefail
-          cargo build --release --locked -p seforim-engine --no-default-features --features semantic-test --target-dir target/sss-test 2>&1 | tail -3
+          cargo build --release --locked -p seforim-engine --no-default-features --features semantic-test,faiss --target-dir target/sss-test 2>&1 | tail -3
           cargo build --release --locked -p semantic-test-library 2>&1 | tail -3
           # --serve: the fixture's stand-in GitHub keeps answering (updates through the host's HTTP)
           # until the job ends; its JSON is written once the library is built.
@@ -133,8 +159,6 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         features: ["", "quickwit"]
     runs-on: ${{ matrix.os }}
-    # upstream tantivy tests on Linux only; Windows is reported, not yet gating
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -144,7 +168,16 @@ jobs:
       - name: cargo test --lib (${{ matrix.features || 'default features' }})
         working-directory: engine/tantivy
         shell: bash
-        run: cargo test --lib ${{ matrix.features && format('--features {0}', matrix.features) || '' }}
+        # Windows skips one upstream test whose Windows expectation no longer holds:
+        # managed_directory::tests_mmap_specific::test_managed_directory_gc_while_mmapped asserts that
+        # deleting a memory-mapped file fails on Windows. Rust's std::fs::remove_file now retries an
+        # access-denied DeleteFileW with a POSIX-semantics delete (library/std/src/sys/fs/windows.rs
+        # `unlink`), which removes the name at once while the mapping stays valid, as on Unix; the gc
+        # then deletes the file on its first try and the test's `exists` assertion fails (runs of
+        # 2026-12-22, e.g. 51068738933: the only failure, both feature sets). Deleting the file while
+        # it is mapped is what Unix does too; upstream's tests stay unchanged
+        # (ENGINE-REFERENCE.md, "tantivy"), so the test is skipped here, on Windows only.
+        run: cargo test --lib ${{ matrix.features && format('--features {0}', matrix.features) || '' }} ${{ matrix.os == 'windows-latest' && '-- --skip test_managed_directory_gc_while_mmapped' || '' }}
 
   # the C# selftest (small fixture) in both wire formats
   csharp-selftest:

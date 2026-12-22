@@ -599,8 +599,9 @@ Every main-workspace build needs the submodule checked out (cargo loads its mani
 FAISS: `git submodule update --init engine/tantivy engine/SeforimSemanticSearch`, then
 `OTZARIA_FAISS_DIR=$(dev/faiss-prebuilt/fetch_prebuilt.sh [<triple>])` (hashes pinned in `dev/faiss-prebuilt/SHA256SUMS`; CI: action
 `.github/actions/checkout-engine-sources-and-faiss`; the Dart hook's cargo source fetches it itself). Queries embed with ONNX Runtime,
-loaded at run time (feature `onnx`, default). Tests: CI job `sss-bindings` (the engine with
-`--no-default-features --features semantic-test`: the hash stand-in embeds; fixture `dev/semantic-test-library`).
+loaded at run time (feature `onnx`, default); FAISS is feature `faiss` (default; off = no FAISS / OpenBLAS /
+OpenMP linked, every semantic search the exact scan: release.yml's mobile option). Tests: CI job `sss-bindings` (the engine with
+`--no-default-features --features semantic-test,faiss`: the hash stand-in embeds; fixture `dev/semantic-test-library`).
 Combined search (`search/_hybrid.rs`, `se_hybrid_search`, ABI 72): fusion stays in the submodule's coordinator
 (`seforim_semantic::Engine::hybrid_search`; never re-implement it here); a line's lineIndex = position - its
 book's first live position (no column); design in ENGINE-REFERENCE.md "Combined (hybrid) search". Tests:

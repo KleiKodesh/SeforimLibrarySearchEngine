@@ -1,34 +1,82 @@
-# Release: on a version tag v<version>, build seforim_search_native for every
-# target in dev/release/targets.py, attach them (+ SHA256SUMS, the pinned
-# Dart hashes file and the NuGet package) to the GitHub release, and open a
-# pull request that pins the hashes in the Dart package.
-# Cutting a release: see README "Releasing". Nothing is published without a tag push.
+# Release: on a version tag v<version> (or a manual run with publish: true, which creates that
+# tag), build seforim_search_native for every target in dev/release/targets.py (desktop, Android,
+# iOS; any failure fails the release), attach them (+ the Windows PDBs, SHA256SUMS, the pinned
+# Dart hashes file and the NuGet package) to the GitHub release, and open a pull request that pins
+# the hashes in the Dart package.
+# Cutting a release: see README "Releasing". Nothing is published without a tag push or publish: true.
 name: release
 
 on:
   push:
     tags: ['v*']
-  # Dry run (any manual run): builds every target, checks each has the semantic
-  # search compiled in, makes SHA256SUMS, the pinned hashes file (for v<version>)
-  # and the NuGet package, uploads them as the workflow artifact release-dry-run,
-  # and has the Dart build hook download the prebuilt libraries by version from
-  # a local mirror on Windows, Linux and macOS. Publishes nothing: no release,
-  # no tag, no pin pull request.
+  # A manual run with publish false (the default) is a dry run: builds every target, checks each
+  # has the semantic search compiled in, makes SHA256SUMS, the pinned hashes file (for v<version>)
+  # and the NuGet package, uploads them as the workflow artifact release-dry-run, and has the Dart
+  # build hook download the prebuilt libraries by version from a local mirror on Windows, Linux and
+  # macOS. Publishes nothing: no release, no tag, no pin pull request.
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish v<version> (as a tag push does): create the tag at this commit, the GitHub release and the pin pull request. master only; refused when the tag or release exists.'
+        type: boolean
+        default: false
+      allow_mobile_failure:
+        description: 'Dry run only: an Android / iOS build failure does not fail the run (the release then lacks those libraries). A release never allows it.'
+        type: boolean
+        default: false
+      mobile_faiss:
+        description: 'Android / iOS libraries with FAISS (semantic search IVF). Off: built without the engine feature faiss (no FAISS, OpenBLAS or OpenMP linked; semantic search is the exact scan).'
+        type: boolean
+        default: true
 
 permissions:
   contents: write
   pull-requests: write
 
+env:
+  # se_build_info's git_sha (engine/src/build.rs)
+  SEFORIM_BUILD_SHA: ${{ github.sha }}
+
 jobs:
   check:
     runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.mode.outputs.publish }}
+      tag: ${{ steps.mode.outputs.tag }}
+      allow_mobile_failure: ${{ steps.mode.outputs.allow_mobile_failure }}
+      mobile_faiss: ${{ steps.mode.outputs.mobile_faiss }}
     steps:
       - uses: actions/checkout@v4
-      - if: github.ref_type == 'tag'
-        run: python3 -I -X utf8 dev/release/check_sync.py --tag "${GITHUB_REF_NAME}"
-      - if: github.ref_type != 'tag'
-        run: python3 -I -X utf8 dev/release/check_sync.py
+      - id: mode
+        name: mode (tag push, manual publish or dry run)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+          IN_ALLOW_MOBILE_FAILURE: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_mobile_failure }}
+          IN_MOBILE_FAISS: ${{ github.event_name != 'workflow_dispatch' || inputs.mobile_faiss }}
+        run: |
+          version="$(sed -n 's/^version:[[:space:]]*\([^[:space:]#]*\).*/\1/p' otzaria/pubspec.yaml)"
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then publish=true; tag="${GITHUB_REF_NAME}"
+          else publish="$IN_PUBLISH"; tag="v$version"; fi
+          allow=false
+          if [ "$publish" = true ]; then
+            if [ "${GITHUB_REF_TYPE}" != tag ]; then
+              [ "${GITHUB_REF}" = refs/heads/master ] || { echo "::error::publish runs on master only (ref ${GITHUB_REF})"; exit 1; }
+              if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+                echo "::error::tag $tag already exists: bump the version to publish"; exit 1
+              fi
+              if gh release view "$tag" >/dev/null 2>&1; then
+                echo "::error::release $tag already exists"; exit 1
+              fi
+            fi
+            if [ "$IN_ALLOW_MOBILE_FAILURE" = true ]; then
+              echo "::error::a release has every target: allow_mobile_failure is for dry runs only"; exit 1
+            fi
+          else
+            allow="$IN_ALLOW_MOBILE_FAILURE"
+          fi
+          python3 -I -X utf8 dev/release/check_sync.py --tag "$tag"
+          { echo "publish=$publish"; echo "tag=$tag"; echo "allow_mobile_failure=$allow"; echo "mobile_faiss=$IN_MOBILE_FAISS"; } | tee -a "$GITHUB_OUTPUT"
 
   desktop:
     needs: check
@@ -53,6 +101,9 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          # Windows: line tables in the PDB, for crash analysis (MSVC always writes the PDB, beside
+          # the DLL; `strip` does not apply there). The code is the same; only debug info is added.
+          if [[ "${{ matrix.name }}" == windows* ]]; then export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only; fi
           cargo build --release --locked -p seforim-engine --target ${{ matrix.triple }} 2>&1 | tee build.log
       - name: collect
         shell: bash
@@ -61,6 +112,21 @@ jobs:
           read built rel < <(python -I -c "import sys; sys.path.insert(0,'dev/release'); from targets import *; print(built_file('${{ matrix.name }}'), release_file('${{ matrix.name }}'))" | tr -d '\r')
           cp "target/${{ matrix.triple }}/release/$built" "out/$rel"
           python -I -X utf8 dev/release/semantic_included.py "out/$rel"
+      - name: Windows PDB (asset seforim_search_native-<target>-pdb.zip, holding seforim_search_native.pdb)
+        if: startsWith(matrix.name, 'windows')
+        shell: bash
+        run: |
+          python -I - "target/${{ matrix.triple }}/release/seforim_search_native.pdb" "out/seforim_search_native-${{ matrix.name }}-pdb.zip" <<'EOF'
+          import os, sys, zipfile
+          pdb, out = sys.argv[1], sys.argv[2]
+          size = os.path.getsize(pdb)
+          print(f"{pdb}: {size / 1048576:.1f} MiB")
+          if size < 1048576:
+              sys.exit("the PDB is under 1 MiB: no line tables?")
+          with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+              z.write(pdb, "seforim_search_native.pdb")
+          print(f"{out}: {os.path.getsize(out) / 1048576:.1f} MiB")
+          EOF
       - name: imports only Windows and the Visual C++ redistributable
         if: startsWith(matrix.name, 'windows')
         shell: bash
@@ -70,9 +136,11 @@ jobs:
           name: native-${{ matrix.name }}
           path: out/*
 
+  # Every mobile build is required (issue #50): a failure fails the release. A dry run with
+  # allow_mobile_failure only reports it.
   mobile:
     needs: check
-    continue-on-error: true   # best effort: a mobile failure does not block the desktop release
+    continue-on-error: ${{ needs.check.outputs.allow_mobile_failure == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -84,6 +152,9 @@ jobs:
           - { name: ios_sim-arm64, triple: aarch64-apple-ios-sim,   os: macos-latest }
           - { name: ios_sim-x64,   triple: x86_64-apple-ios,        os: macos-latest }
     runs-on: ${{ matrix.os }}
+    env:
+      # mobile_faiss false: the engine without its `faiss` feature (semantic search's exact scan)
+      FEATURES: ${{ needs.check.outputs.mobile_faiss != 'true' && '--no-default-features --features onnx' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/checkout-engine-sources-and-faiss
@@ -97,13 +168,13 @@ jobs:
           # runtime lacks symbols it calls, and the .so then fails to load on a device
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           cargo install cargo-ndk --locked
-          cargo ndk -t ${{ matrix.abi }} --platform 24 build --release --locked -p seforim-engine
+          cargo ndk -t ${{ matrix.abi }} --platform 24 build --release --locked -p seforim-engine $FEATURES
       - name: build (ios)
         if: startsWith(matrix.name, 'ios')
         # One deployment target for rustc and the C code (zstd-sys): without it cc
         # builds for the runner's SDK and the device link misses ___chkstk_darwin.
         env: { IPHONEOS_DEPLOYMENT_TARGET: '13.0' }
-        run: cargo build --release --locked -p seforim-engine --target ${{ matrix.triple }}
+        run: cargo build --release --locked -p seforim-engine --target ${{ matrix.triple }} $FEATURES
       - name: collect
         run: |
           mkdir out
@@ -112,32 +183,32 @@ jobs:
             install_name_tool -id "@rpath/$built" "target/${{ matrix.triple }}/release/$built"
           fi
           cp "target/${{ matrix.triple }}/release/$built" "out/$rel"
-          python3 -I -X utf8 dev/release/semantic_included.py "out/$rel"
+          python3 -I -X utf8 dev/release/semantic_included.py "out/$rel" ${{ needs.check.outputs.mobile_faiss != 'true' && '--no-faiss' || '' }}
       - uses: actions/upload-artifact@v4
         with:
           name: native-${{ matrix.name }}
           path: out/*
 
   release:
-    needs: [desktop, mobile]
-    if: ${{ always() && needs.desktop.result == 'success' && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') }}
+    needs: [check, desktop, mobile]
+    # mobile's result is success when every build passed, or in a dry run with allow_mobile_failure
+    if: ${{ always() && needs.check.result == 'success' && needs.desktop.result == 'success' && needs.mobile.result == 'success' }}
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+      PUBLISH: ${{ needs.check.outputs.publish }}
+      MISSING_MOBILE: ${{ needs.check.outputs.allow_mobile_failure == 'true' && '--allow-missing-mobile' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { pattern: native-*, path: dist, merge-multiple: true }
-      - name: release tag, or v<version> in a dry run
-        run: |
-          if [ "${GITHUB_REF_TYPE}" = tag ]; then tag="${GITHUB_REF_NAME}"
-          else tag="v$(sed -n 's/^version:[[:space:]]*\([^[:space:]#]*\).*/\1/p' otzaria/pubspec.yaml)"; fi
-          echo "TAG=$tag" >> "$GITHUB_ENV"
-          echo "release tag: $tag"
       - name: hashes
         run: |
+          echo "release tag: $TAG (publish: $PUBLISH)"
           cd dist && sha256sum seforim_search_native-* > SHA256SUMS && cat SHA256SUMS && cd ..
-          python3 -I -X utf8 dev/release/pin_hashes.py "$TAG" dist/SHA256SUMS
+          python3 -I -X utf8 dev/release/pin_hashes.py "$TAG" dist/SHA256SUMS $MISSING_MOBILE
           cp otzaria/lib/native_asset_hashes.g.dart dist/
-          python3 -I -X utf8 dev/release/check_sync.py --tag "$TAG" --pinned
+          python3 -I -X utf8 dev/release/check_sync.py --tag "$TAG" --pinned $MISSING_MOBILE
       - name: NuGet package (all RIDs)
         run: |
           python3 -I - <<'EOF'
@@ -151,34 +222,52 @@ jobs:
           EOF
           dotnet pack kitveihakodesh/lib/KitveiHakodesh.Search.csproj -c Release -o dist
       - name: dry run artifact
-        if: github.ref_type != 'tag'
+        if: env.PUBLISH != 'true'
         uses: actions/upload-artifact@v4
         with: { name: release-dry-run, path: dist/* }
+      # publish: true (manual): the tag the tag push would have brought, at this run's commit. A tag
+      # made with the workflow token starts no workflow, so this run is the only release run.
+      - name: tag v<version> (manual publish)
+        if: env.PUBLISH == 'true' && github.ref_type != 'tag'
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "::error::tag $TAG already exists"; exit 1
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "::error::release $TAG already exists"; exit 1; fi
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --jq .ref
       - name: GitHub release
-        if: github.ref_type == 'tag'
-        env: { GH_TOKEN: '${{ github.token }}' }
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: '${{ github.token }}'
+          NOTE_MOBILE: ${{ needs.check.outputs.mobile_faiss != 'true' && ' The Android and iOS libraries are built without FAISS (semantic search runs the exact scan).' || '' }}
         run: |
-          gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 && gh release upload "${GITHUB_REF_NAME}" dist/* --clobber || gh release create "${GITHUB_REF_NAME}" dist/* --title "${GITHUB_REF_NAME}" --notes "Native libraries, SHA256SUMS and the NuGet package for ${GITHUB_REF_NAME}. The Dart package downloads these only after the pin pull request is merged."
+          notes="Native libraries (Windows, Linux, macOS, Android, iOS), the Windows PDBs (seforim_search_native-<target>-pdb.zip), SHA256SUMS and the NuGet package for ${TAG}.${NOTE_MOBILE} The Dart package downloads these only after the pin pull request is merged."
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            gh release view "$TAG" >/dev/null 2>&1 && gh release upload "$TAG" dist/* --clobber || gh release create "$TAG" dist/* --title "$TAG" --notes "$notes"
+          else
+            gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes "$notes"
+          fi
       - name: pin pull request
-        if: github.ref_type == 'tag'
+        if: env.PUBLISH == 'true'
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          branch="pin-native-${GITHUB_REF_NAME}"
+          branch="pin-native-${TAG}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$branch"
           git add otzaria/lib/native_asset_hashes.g.dart
-          git commit -m "Pin native library hashes for ${GITHUB_REF_NAME}"
+          git commit -m "Pin native library hashes for ${TAG}"
           git push -f origin "$branch"
-          gh pr view "$branch" >/dev/null 2>&1 || gh pr create --base master --head "$branch" --title "Pin native library hashes for ${GITHUB_REF_NAME}" --body "Generated by the release workflow from the release's SHA256SUMS."
+          gh pr view "$branch" >/dev/null 2>&1 || gh pr create --base master --head "$branch" --title "Pin native library hashes for ${TAG}" --body "Generated by the release workflow from the release's SHA256SUMS."
 
   # Dry run only: the Dart build hook's default source (prebuilt) downloads this
   # version's library from a local mirror of the dry-run artifact (user-define
   # url_pattern), checks the pinned SHA-256 and bundles it; the demo then loads it
   # through the native asset (test/native_asset_test.dart).
   hook-prebuilt:
-    needs: release
-    if: ${{ always() && needs.release.result == 'success' && github.ref_type != 'tag' }}
+    needs: [check, release]
+    if: ${{ always() && needs.release.result == 'success' && needs.check.outputs.publish != 'true' }}
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, ubuntu-latest, macos-latest] }
@@ -192,7 +281,7 @@ jobs:
         shell: bash
         run: |
           cp mirror/native_asset_hashes.g.dart otzaria/lib/
-          python -I -X utf8 dev/release/check_sync.py --pinned
+          python -I -X utf8 dev/release/check_sync.py --pinned ${{ needs.check.outputs.allow_mobile_failure == 'true' && '--allow-missing-mobile' || '' }}
           python -I - <<'EOF'
           p = 'otzaria/demo/pubspec.yaml'
           s = open(p, encoding='utf-8').read()

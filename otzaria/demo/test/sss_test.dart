@@ -1,6 +1,6 @@
 // SeforimSemanticSearch through se_sss_*: every call of the Dart API against the small
 // installed set `dev/semantic-test-library` writes (mock embedding; a native library built with
-// `--no-default-features --features semantic-test`). Needs SEFORIM_SEMANTIC_TEST_LIBRARY
+// `--no-default-features --features semantic-test,faiss`). Needs SEFORIM_SEMANTIC_TEST_LIBRARY
 // (the fixture's printed JSON, saved to a file; its stand-in GitHub serving, `--serve`) and
 // SEFORIM_SEARCH_NATIVE; skipped without. The fixture's texts are read from books 2 and 3 only.
 

@@ -50,7 +50,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (`SE_ABI_VERSION` (engine/src/ffi.rs);
 /// `dev/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 83;
+const int seforimAbiVersion = 84;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -97,6 +97,7 @@ typedef _CloseD = void Function(Pointer<Void>);
 final class SeforimNative {
   SeforimNative._(this.lib)
       : version = lib.lookupFunction<Pointer<Utf8> Function(), Pointer<Utf8> Function()>('se_version'),
+        buildInfo = lib.lookupFunction<Pointer<Utf8> Function(), Pointer<Utf8> Function()>('se_build_info'),
         lastError = lib.lookupFunction<Pointer<Utf8> Function(), Pointer<Utf8> Function()>('se_last_error'),
         stringFree = lib.lookupFunction<_CloseC, _CloseD>('se_string_free'),
         bufferFree = lib.lookupFunction<Void Function(SeBuffer), void Function(SeBuffer)>('se_buffer_free'),
@@ -274,6 +275,7 @@ final class SeforimNative {
 
   final DynamicLibrary lib;
   final Pointer<Utf8> Function() version;
+  final Pointer<Utf8> Function() buildInfo;
   final Pointer<Utf8> Function() lastError;
   final void Function(Pointer<Void>) stringFree;
   final void Function(SeBuffer) bufferFree;
@@ -597,6 +599,12 @@ final class SeforimNative {
 
   /// The native library's version.
   String get nativeVersion => version().toDartString();
+
+  /// The native library's build information (C ABI 84): `version`, `abi`, `git_sha` (the
+  /// commit it was built from; empty when the build knew none), `target`, `profile` and
+  /// `features` (`onnx`, `faiss`, `semantic_test`).
+  Map<String, Object?> get nativeBuildInfo =>
+      (jsonDecode(buildInfo().toDartString()) as Map).cast<String, Object?>();
 
   // ── helpers ──
 

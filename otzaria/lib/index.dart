@@ -195,6 +195,9 @@ final class SeforimIndex implements Finalizable {
   /// The native library's version.
   static String get nativeVersion => _n.nativeVersion;
 
+  /// The native library's build information (see [SeforimNative.nativeBuildInfo]).
+  static Map<String, Object?> get nativeBuildInfo => _n.nativeBuildInfo;
+
   /// Otzaria's query sanitizer step: every paired reading `(X) [Y]` becomes
   /// ` Y `, as the engine's query parser does. A host that numbers the
   /// query's words itself (per-word options, per-pair spacing) runs it first.

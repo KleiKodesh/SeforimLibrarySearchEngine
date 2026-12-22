@@ -49,6 +49,11 @@ void main() {
 
   test('version and info', () {
     expect(SeforimIndex.nativeVersion, isNotEmpty);
+    final build = SeforimIndex.nativeBuildInfo;
+    expect(build['version'], SeforimIndex.nativeVersion);
+    expect(build['abi'], seforimAbiVersion);
+    expect(build['git_sha'], anyOf('', matches(RegExp(r'^[0-9a-f]{40}$'))));
+    expect((build['features'] as Map)['faiss'], isA<bool>());
     expect(SeforimIndex.exists(tmp.path), isTrue);
     final info = index.info();
     expect(info.numLines, 2);

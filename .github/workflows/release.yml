@@ -235,7 +235,7 @@ jobs:
             echo "::error::tag $TAG already exists"; exit 1
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then echo "::error::release $TAG already exists"; exit 1; fi
-          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --jq .ref
+          # the release step creates the tag (the git refs API refuses the workflow token here: HTTP 403)
       - name: GitHub release
         if: env.PUBLISH == 'true'
         env:
@@ -246,7 +246,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = tag ]; then
             gh release view "$TAG" >/dev/null 2>&1 && gh release upload "$TAG" dist/* --clobber || gh release create "$TAG" dist/* --title "$TAG" --notes "$notes"
           else
-            gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes "$notes"
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TAG" --notes "$notes"
           fi
       - name: pin pull request
         if: env.PUBLISH == 'true'

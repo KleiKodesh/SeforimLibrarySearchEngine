@@ -1,0 +1,133 @@
+{
+ "note": "Hand classes for dev/full-library-runs/otzaria_parity.py (Otzaria 7.6.2 e5b040a; run 51077810977, commit fbbfd7c). Re-check after any engine change.",
+ "cases": {
+  "large:7": [
+   "divine names (intentional)",
+   "divine-name placeholder spellings are query-side alternatives in ours, always on (issue #39, user decision): the ours-only lines hold the other spelling; Otzaria searches the typed spelling only (its few Otzaria-only lines carry footnotes)"
+  ],
+  "large:60": [
+   "divine names (intentional)",
+   "divine-name placeholder spellings are query-side alternatives in ours, always on (issue #39, user decision): the ours-only lines hold the other spelling; Otzaria searches the typed spelling only (its few Otzaria-only lines carry footnotes)"
+  ],
+  "large:18": [
+   "Otzaria bug + notes",
+   "one line (3575814/3760145) holds a bare `&`: Otzaria's entity rule `&[^;]+;` deletes the words up to the next `;` (Otzaria bug, as with 5babbce); every other differing line carries footnotes (notes are a separate book, issue #13)"
+  ],
+  "large:54": [
+   "Otzaria bug + notes",
+   "one line (3575814/3760145) holds a bare `&`: Otzaria's entity rule `&[^;]+;` deletes the words up to the next `;` (Otzaria bug, as with 5babbce); every other differing line carries footnotes (notes are a separate book, issue #13)"
+  ],
+  "rules:5": [
+   "Otzaria bug + notes",
+   "one line (3575814/3760145) holds a bare `&`: Otzaria's entity rule `&[^;]+;` deletes the words up to the next `;` (Otzaria bug, as with 5babbce); every other differing line carries footnotes (notes are a separate book, issue #13)"
+  ],
+  "type:fuzzy2-common": [
+   "expansion cap (intended)",
+   "our walk hit its expansion cap (truncated=true: the fewest-change forms are kept, CONTRIBUTING / ENGINE-REFERENCE appendix G); Otzaria expands every form: the first page differs by forms past our cap"
+  ],
+  "type:infix-common": [
+   "notes (intentional)",
+   "every one of the 15 largest book differences is within our notes book (issue #13); our walk was capped (truncated=true) without changing these books' counts; no full line list (over Otzaria's 1,000,000 offset+limit)"
+  ],
+  "type:prefix-common": [
+   "notes (intentional)",
+   "every one of the 15 largest book differences is within our notes book for that book (footnotes are a separate book, issue #13); Otzaria refuses offset+limit over 1,000,000, so no full line list (the rest of the books not checked one by one)"
+  ],
+  "type:suffix-common": [
+   "notes (intentional)",
+   "every one of the 15 largest book differences is within our notes book for that book (footnotes are a separate book, issue #13); Otzaria refuses offset+limit over 1,000,000, so no full line list (the rest of the books not checked one by one)"
+  ],
+  "words:11": [
+   "notes (intentional)",
+   "every one of the 15 largest book differences is within our notes book for that book (footnotes are a separate book, issue #13); Otzaria refuses offset+limit over 1,000,000, so no full line list (the rest of the books not checked one by one)"
+  ],
+  "large:52": [
+   "notes (intentional)",
+   "every one of the 15 largest book differences is within our notes book for that book (footnotes are a separate book, issue #13); Otzaria refuses offset+limit over 1,000,000, so no full line list (the rest of the books not checked one by one)"
+  ],
+  "type:negative-medium": [
+   "notes (intentional)",
+   "the 222 ours-only lines: 221 carry footnotes whose text holds the excluded word (Otzaria excludes through the note rehydrated into the line; ours keeps notes as a separate book, issue #13); 1 line not footnoted, not sampled"
+  ],
+  "type:books50-common": [
+   "notes (intentional)",
+   "book filter: our notes books are other book ids, so the filter leaves notes out; Otzaria counts lines matched through notes rehydrated into them (issue #13)"
+  ],
+  "type:books50-medium": [
+   "notes (intentional)",
+   "as books50-common: the filter leaves our notes books out; Otzaria counts the lines matched through their notes (issue #13)"
+  ],
+  "large:23": [
+   "notes (intentional)",
+   "Otzaria-only lines (18) all carry footnotes; on the first page one of our notes hits takes a row, so the last row shifts"
+  ],
+  "words:6": [
+   "notes (intentional)",
+   "Otzaria-only lines (185) all carry footnotes: the digit is a footnote marker number Otzaria indexes in the line (ours: the marker <sup> is transparent, FtsLib rule); the first page shifts by those rows"
+  ],
+  "words:7": [
+   "notes (intentional)",
+   "Otzaria-only lines (158) all carry footnotes: the number is a footnote marker or note text Otzaria rehydrates into the line; the first page shifts by those rows"
+  ],
+  "rules:19": [
+   "deliberate deviation",
+   "a query word of 128 bytes or more is dropped from the query, its position kept (user decision 2026-11-15); Otzaria keeps it as a required word and finds nothing"
+  ],
+  "type:regex-line-common": [
+   "notes (intentional)",
+   "real-book counts equal (14885); ours adds hits in notes books (issue #13)"
+  ],
+  "type:regex-line-alt": [
+   "notes (intentional)",
+   "real-book counts equal (15268); ours adds hits in notes books (issue #13)"
+  ],
+  "type:regex-line-class": [
+   "notes (intentional)",
+   "real-book counts equal (1315); ours adds hits in notes books (issue #13)"
+  ],
+  "type:regex-line-gap": [
+   "notes + 1 line unexplained",
+   "Otzaria matches the line regex over the line with its notes rehydrated (15 footnoted books differ that way); book 2459: ours 2 lines, Otzaria 1, no footnotes: not explained (Otzaria's regex page is a Flutter stream only, no line list)"
+  ],
+  "type:regex-line-words": [
+   "notes + 2 lines unexplained",
+   "footnoted books differ through rehydrated notes (issue #13); book 2372: ours 5 lines, Otzaria 3, no footnotes: not explained (no Otzaria line list for a regex)"
+  ],
+  "type:regex-line-scan": [
+   "unexplained (ours +5 lines)",
+   "5 books, ours one line more each (6014, 6790, 6811 without notes; 7728, 7988 with); the pattern ^.{3} .{3}$ is decided on the line text: not explained (no Otzaria line list for a regex)"
+  ],
+  "type:regex-line-partial": [
+   "unexplained (ours +1 line)",
+   "book 6811: ours 10 lines, Otzaria 9, no footnotes: not explained (no Otzaria line list for a regex)"
+  ],
+  "rules:12": [
+   "first-page order (unexplained)",
+   "same 43780 lines (line-level equal after notes); on the first page our row 18 is line 6530217, which Otzaria shows later: one line placed differently, not explained"
+  ],
+  "type:relevance-common": [
+   "relevance order differs (ours, needs a decision)",
+   "same hits (differences are footnoted lines); the page order differs: ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog; Otzaria 7.6.2 ranks exact mode (and same-paragraph words) by its BM25 over its own index (no tiers, no base-books rule), so no common rows on the first page"
+  ],
+  "type:relevance-medium": [
+   "relevance order differs (ours, needs a decision)",
+   "same hits (differences are footnoted lines); the page order differs: ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog; Otzaria 7.6.2 ranks exact mode (and same-paragraph words) by its BM25 over its own index (no tiers, no base-books rule), so no common rows on the first page"
+  ],
+  "type:relevance-rare": [
+   "relevance order differs (ours, needs a decision)",
+   "same hits (differences are footnoted lines); the page order differs: ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog; Otzaria 7.6.2 ranks exact mode (and same-paragraph words) by its BM25 over its own index (no tiers, no base-books rule), so no common rows on the first page"
+  ],
+  "type:relevance-words-common": [
+   "relevance order differs (ours, needs a decision)",
+   "same hits (differences are footnoted lines); the page order differs: ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog; Otzaria 7.6.2 ranks exact mode (and same-paragraph words) by its BM25 over its own index (no tiers, no base-books rule), so no common rows on the first page"
+  ],
+  "type:relevance-words-medium": [
+   "relevance order differs (ours, needs a decision)",
+   "same hits (differences are footnoted lines); the page order differs: ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog; Otzaria 7.6.2 ranks exact mode (and same-paragraph words) by its BM25 over its own index (no tiers, no base-books rule), so no common rows on the first page"
+  ],
+  "type:relevance-words-rare": [
+   "relevance order differs (ours, needs a decision)",
+   "same hits (differences are footnoted lines); the page order differs: ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog; Otzaria 7.6.2 ranks exact mode (and same-paragraph words) by its BM25 over its own index (no tiers, no base-books rule), so no common rows on the first page"
+  ]
+ }
+}

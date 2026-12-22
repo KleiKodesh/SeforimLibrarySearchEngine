@@ -468,7 +468,35 @@ with the full hit list built lazily; measure warm in-process (second query) alon
 
 md.append("## Hit-count comparison with Otzaria\n")
 hc_path = os.path.join(SP, "otz-hitcount.json")
-if not os.path.exists(hc_path):
+parity_path = os.path.join(ROOT, "dev/full-library-runs/results/otzaria-parity/parity.json")
+
+
+def parity_section(path):
+    """The Otzaria 7.6.2 comparison (dev/full-library-runs/otzaria_parity.py): classes and every case
+    that is neither equal nor footnotes only."""
+    pj = json.load(open(path, encoding="utf-8"))
+    m, cs = pj["meta"], pj["cases"]
+    out = [f"Otzaria {m['otzaria']} beside ours through the Dart simple API, full library, run {m['run']} "
+           f"(commit {m['commit']}): per query of every search type and of the FtsLib sets, the count, the per-book "
+           f"counts and the first page ({m['page']} rows). Every case: "
+           "[results/otzaria-parity/parity-report.md](dev/full-library-runs/results/otzaria-parity/parity-report.md).\n",
+           "| Class | Cases |\n|---|---|"]
+    k = {}
+    for c in cs:
+        k[c["class"]] = k.get(c["class"], 0) + 1
+    out += [f"| {n} | {v} |" for n, v in sorted(k.items(), key=lambda x: -x[1])]
+    out += ["", "| Case | Otzaria | Ours (real books) | Class | Reason |", "|---|---:|---:|---|---|"]
+    for c in cs:
+        if c["class"] in ("equal", "notes (intentional)"):
+            continue
+        out.append(f"| {c['id']} | {c['otz'].get('total')} | {c['ours'].get('total')} ({c['ours'].get('real_total')}) | "
+                   f"{c['class']} | {c['reason'].replace('|', '/')} |")
+    return out + [""]
+
+
+if os.path.exists(parity_path):
+    md.extend(parity_section(parity_path))
+elif not os.path.exists(hc_path):
     md.append("Pending: filled in from the comparison run (same queries, equivalent options; differences analysed: whose bug).\n")
 else:
     hc = json.load(open(hc_path, encoding="utf-8"))

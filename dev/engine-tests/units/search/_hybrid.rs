@@ -1013,6 +1013,9 @@ fn the_ranking_beside_otzaria() {
     let index = plain_lines(dir.path(), &lines);
     let text_of = |id: u64| lines[(id - 1) as usize].2.clone();
     let (mut same, mut all) = (0, 0);
+    let mut otzaria_ranking_differs = Vec::new();
+    for otzaria_ranking in [false, true] {
+    println!("==== otzaria_ranking: {otzaria_ranking}");
     for q in &queries {
         for grouping in ["none", "identical_text"] {
             let words: Vec<serde_json::Value> = q.split(' ').map(|w| json!({"text": w})).collect();
@@ -1020,6 +1023,7 @@ fn the_ranking_beside_otzaria() {
                 "full_text": {"terms": words, "max_word_distance": 0, "require_ordered": true},
                 "semantic": {"query": q, "k": 20},
                 "host_texts": true,
+                "otzaria_ranking": otzaria_ranking,
             }))
             .unwrap();
             if grouping == "identical_text" {
@@ -1044,8 +1048,14 @@ fn the_ranking_beside_otzaria() {
                 .collect();
             let key = |s: &String| s.split(' ').take(2).collect::<Vec<_>>().join(" ");
             let matching = ours.iter().zip(&theirs).filter(|(a, b)| key(a) == key(b)).count();
-            same += matching;
-            all += ours.len().max(theirs.len());
+            if otzaria_ranking {
+                same += matching;
+                all += ours.len().max(theirs.len());
+                // the same lines, groups and fused scores (Otzaria's are f32, printed as f64)
+                if ours != theirs {
+                    otzaria_ranking_differs.push(format!("{q} / {grouping}"));
+                }
+            }
             println!("== {q} / {grouping}: {matching} of {} places the same line", ours.len().max(theirs.len()));
             for i in 0..ours.len().max(theirs.len()) {
                 let (a, b) = (ours.get(i).cloned().unwrap_or_default(), theirs.get(i).cloned().unwrap_or_default());
@@ -1053,5 +1063,36 @@ fn the_ranking_beside_otzaria() {
             }
         }
     }
-    println!("== in all: {same} of {all} places the same line");
+    }
+    println!("== otzaria_ranking, in all: {same} of {all} places the same line");
+    assert!(otzaria_ranking_differs.is_empty(), "otzaria_ranking differs from Otzaria on {otzaria_ranking_differs:?}");
+}
+
+/// `otzaria_ranking` without a vector set: Otzaria's rank fusion (`1 / (60 + rank)`), the
+/// full-text lines in BM25 order with each word counted once per line (a short line holding the
+/// word once before a longer one holding it three times), no text bonuses.
+#[test]
+fn otzaria_ranking_ranks_by_place_with_each_word_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let lines: Vec<(u64, u64, String)> = vec![
+        (1, 2 << 32, "שמע שמע שמע אבן בית".to_string()),
+        (2, 2 << 32 | 1, "שמע אבן".to_string()),
+        (3, 2 << 32 | 2, "גן שמע בית שדה".to_string()),
+    ];
+    let index = plain_lines(dir.path(), &lines);
+    let mut r = positions_request();
+    let plain = index.hybrid_search(&r, None, None).unwrap();
+    assert_eq!(plain.hits[0].line_index, 0, "term frequencies count without the option");
+    r.otzaria_ranking = true;
+    let got = index.hybrid_search(&r, None, None).unwrap();
+    let order: Vec<u64> = got.hits.iter().map(|h| h.line_index).collect();
+    assert_eq!(order, vec![1, 2, 0]);
+    for (rank, h) in got.hits.iter().enumerate() {
+        assert_eq!(h.score, 1.0 / (60.0 + rank as f32 + 1.0), "{h:?}");
+    }
+    // an explicit ranking still wins
+    r.semantic.ranking = Some(seforim_engine::search::_hybrid::RankingProfile::from_profile(
+        seforim_engine::search::_hybrid::SearchProfile::Balanced,
+    ));
+    assert_ne!(index.hybrid_search(&r, None, None).unwrap().hits[0].score, got.hits[0].score);
 }

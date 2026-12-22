@@ -121,6 +121,42 @@ pub struct HybridSearchRequest {
     /// `columns.text` names a stored field.
     #[serde(default)]
     pub host_texts: bool,
+    /// Rank as Otzaria 7.6.2 ranks with no ranking options: its default ranking (rank fusion,
+    /// `1 / (60 + rank)` from each side, no text bonuses; [`otzaria_ranking_profile`]) and the
+    /// full-text side's lines in Otzaria's lexical order (BM25 counting each word once per line,
+    /// as its exact-mode candidates score). `semantic.ranking`, when given, still wins.
+    #[serde(default)]
+    pub otzaria_ranking: bool,
+}
+
+/// The ranking Otzaria 7.6.2 searches with when passed no ranking options
+/// (`SemanticRankingOptions::defaults()` in otzaria_search_engine): the `Balanced` preset's
+/// labels and caches with rank fusion (`k` 60), semantic threshold 0.55, agreement bonus 0.1,
+/// no phrase / rare-word / section bonus or duplicate penalty, no metadata ranking, candidate
+/// window x2, foundational bonus 0.002 with a half-share foundational query, window and alias
+/// penalties 0.04, BM25 saturation 10, the query-type alphas 1 / 0.85 / 0.7 / 0.5 / 0.3 / 0.5.
+pub fn otzaria_ranking_profile() -> RankingProfile {
+    use seforim_semantic::FusionStrategy;
+    let preset = RankingProfile::from_profile(SearchProfile::Balanced);
+    RankingProfile {
+        fusion_strategy: FusionStrategy::RRF { k: 60 },
+        alpha_override: None,
+        alpha_by_query_type: Default::default(),
+        bm25_saturation_k: 10.0,
+        semantic_threshold: 0.55,
+        agreement_bonus: 0.1,
+        phrase_match_bonus: 0.0,
+        rare_term_bonus: 0.0,
+        section_coverage_bonus: 0.0,
+        duplicate_penalty: 0.0,
+        metadata_ranking_enabled: false,
+        candidate_window_multiplier: 2.0,
+        foundational_bonus: 0.002,
+        foundational_candidate_share: 0.5,
+        window_penalty: 0.04,
+        alias_penalty: 0.04,
+        ..preset
+    }
 }
 
 /// One line of the ranked list.
@@ -435,7 +471,7 @@ impl LineIndex {
     }
 
     fn full_text_request(&self, request: &HybridSearchRequest) -> Result<Option<SearchRequest>> {
-        Ok(match (&request.full_text, &request.full_text_request) {
+        let mut full_text = match (&request.full_text, &request.full_text_request) {
             (Some(_), Some(_)) => {
                 return Err(Error::Unsupported(
                     "hybrid search: give full_text or full_text_request, not both".into(),
@@ -449,7 +485,11 @@ impl LineIndex {
                     "hybrid search: no full_text search given".into(),
                 ))
             }
-        })
+        };
+        if let Some(r) = full_text.as_mut() {
+            r.term_freq_one = request.otzaria_ranking;
+        }
+        Ok(full_text)
     }
 
     /// The fused list's first `window` lines (`order: books`: the whole list up to the cap,
@@ -472,6 +512,9 @@ impl LineIndex {
         let filter = LineFilter::of(full_text.as_ref());
         let ordered = request.order == HybridOrder::Books;
         let mut semantic = request.semantic.clone();
+        if request.otzaria_ranking && semantic.ranking.is_none() {
+            semantic.ranking = Some(otzaria_ranking_profile());
+        }
         if semantic.books.is_none() {
             semantic.books = full_text.as_ref().and_then(|r| r.books.clone());
         }

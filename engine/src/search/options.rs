@@ -944,6 +944,7 @@ impl SearchOptions {
             with_scores: self.with_scores,
             by_score: None,
             count_only: false,
+            term_freq_one: false,
         })
     }
 }
@@ -2107,6 +2108,32 @@ pub struct SearchRequest {
     /// the JSON request.
     #[serde(skip)]
     pub count_only: bool,
+    /// With [`Self::with_scores`]: BM25 as Otzaria's exact-mode lexical candidates score
+    /// ([`Self::otzaria_scores`]): each word once per line (its term queries carry no
+    /// frequencies), or words adjacent in order as one exact phrase (its phrase query: the
+    /// phrase's occurrences in the line, the words' IDFs summed). The combined search's
+    /// `otzaria_ranking`. Not part of the JSON request.
+    #[serde(skip)]
+    pub term_freq_one: bool,
+}
+
+impl SearchRequest {
+    /// How the BM25 scores follow Otzaria's (`term_freq_one`): every word once per line, or,
+    /// for words adjacent in order (gaps all 0, or a word distance of 0, in order), one exact
+    /// phrase as its phrase query scores.
+    pub(crate) fn otzaria_scores(&self) -> crate::search::order::OtzariaScores {
+        use crate::search::order::OtzariaScores;
+        if !self.term_freq_one {
+            return OtzariaScores::Off;
+        }
+        let adjacent = self.groups.len() > 1
+            && self.require_ordered
+            && match &self.gaps {
+                Some(g) => g.iter().all(|&x| x == 0),
+                None => self.max_word_distance == Some(0),
+            };
+        if adjacent { OtzariaScores::Phrase } else { OtzariaScores::Words }
+    }
 }
 
 impl Default for SearchRequest {
@@ -2148,6 +2175,7 @@ impl Default for SearchRequest {
             with_scores: false,
             by_score: None,
             count_only: false,
+            term_freq_one: false,
         }
     }
 }

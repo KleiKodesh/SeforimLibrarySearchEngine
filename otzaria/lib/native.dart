@@ -50,7 +50,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (`SE_ABI_VERSION` (engine/src/ffi.rs);
 /// `dev/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 86;
+const int seforimAbiVersion = 87;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.

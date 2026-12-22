@@ -1758,8 +1758,13 @@ pub(crate) fn bm25_scores(
     field: Field,
     slot_terms: &[Vec<String>],
     keys: &[(u32, DocId)],
+    otzaria: OtzariaScores,
     cancel: Option<&CancelToken>,
 ) -> Result<Vec<Score>> {
+    if otzaria == OtzariaScores::Phrase && slot_terms.len() > 1 && slot_terms.iter().all(|t| !t.is_empty()) {
+        return phrase_scores(searcher, field, slot_terms, keys, cancel);
+    }
+    let term_freq_one = otzaria != OtzariaScores::Off;
     let slots: Vec<(&[String], Bm25Weight)> = slot_terms
         .iter()
         .filter(|t| !t.is_empty())
@@ -1793,7 +1798,8 @@ pub(crate) fn bm25_scores(
                 for (union, bm25) in parts.iter_mut() {
                     if let Some(u) = union {
                         if holds(u, doc) {
-                            sum += bm25.score(fieldnorms.fieldnorm_id(doc), u.term_freq().max(1));
+                            let tf = if term_freq_one { 1 } else { u.term_freq().max(1) };
+                            sum += bm25.score(fieldnorms.fieldnorm_id(doc), tf);
                         }
                     }
                 }
@@ -1816,6 +1822,57 @@ pub(crate) fn bm25_scores(
     let mut out = Vec::with_capacity(keys.len());
     for part in parts {
         out.extend(part?);
+    }
+    Ok(out)
+}
+
+/// How [`bm25_scores`] scores as Otzaria's exact-mode lexical candidates do (the combined
+/// search's `otzaria_ranking`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OtzariaScores {
+    /// BM25 with each word's frequency in the line.
+    Off,
+    /// Each word counted once per line (its term queries carry no frequencies).
+    Words,
+    /// The words adjacent in order: one exact phrase, scored as its phrase query (the
+    /// occurrences of the phrase in the line, the words' IDFs summed; [`phrase_weights`]).
+    Phrase,
+}
+
+/// [`bm25_scores`] for an exact phrase: each line's phrase BM25, summed over the spelling
+/// combinations it holds, as Otzaria's `phrase_query_from_spellings` scores (bm25_window's
+/// scoring).
+fn phrase_scores(
+    searcher: &Searcher,
+    field: Field,
+    slot_terms: &[Vec<String>],
+    keys: &[(u32, DocId)],
+    cancel: Option<&CancelToken>,
+) -> Result<Vec<Score>> {
+    let phrases = phrase_weights(searcher, field, slot_terms)?;
+    let mut out = vec![0.0; keys.len()];
+    let mut i = 0;
+    while i < keys.len() {
+        let ord = keys[i].0;
+        let end = i + keys[i..].iter().take_while(|k| k.0 == ord).count();
+        CancelToken::check(cancel)?;
+        let segment = searcher.segment_reader(ord);
+        let inverted = segment.inverted_index(field)?;
+        for (slots, bm25) in &phrases {
+            let Some(Part::Phrase { mut scorer, .. }) = phrase_part(segment, &inverted, field, slots, Some(bm25.clone()), 0, None)?
+            else {
+                continue;
+            };
+            for (k, &(_, doc)) in keys[i..end].iter().enumerate() {
+                if scorer.doc() < doc {
+                    scorer.seek(doc);
+                }
+                if scorer.doc() == doc {
+                    out[i + k] += tantivy::query::Scorer::score(scorer.as_mut());
+                }
+            }
+        }
+        i = end;
     }
     Ok(out)
 }
@@ -2101,6 +2158,46 @@ pub struct NeedTexts(pub Vec<u64>);
 /// On an index without positions a phrase is counted from the line texts
 /// (the scanner's word positions, as the index has them): the lines holding
 /// every word are returned in [`NeedTexts`] first, then scored from `texts`.
+/// The phrases (several words) of Otzaria's exact query, as its `phrase_query_from_spellings`
+/// builds them: each combination of the words' spellings (up to [`MAX_SPELLING_PHRASES`]; past
+/// that one phrase over each word's spellings) with its BM25 weight, the words' IDFs summed over
+/// each word's spellings' doc frequencies ([`GroupStatistics`]).
+fn phrase_weights(
+    searcher: &Searcher,
+    field: Field,
+    spellings_of: &[Vec<String>],
+) -> Result<Vec<(Vec<Vec<String>>, Bm25Weight)>> {
+    let groups: Vec<Vec<Term>> =
+        spellings_of.iter().map(|s| s.iter().map(|t| Term::from_field_text(field, t)).collect()).collect();
+    let stats = GroupStatistics { inner: searcher, groups: &groups };
+    let mut phrases = Vec::new();
+    let combinations = spellings_of
+        .iter()
+        .try_fold(1usize, |n, s| n.checked_mul(s.len()))
+        .filter(|&n| n <= MAX_SPELLING_PHRASES);
+    match combinations {
+        Some(n) => {
+            for pick in 0..n {
+                let mut rest = pick;
+                let mut slots = Vec::with_capacity(spellings_of.len());
+                let mut terms = Vec::with_capacity(spellings_of.len());
+                for s in spellings_of {
+                    let t = &s[rest % s.len()];
+                    rest /= s.len();
+                    slots.push(vec![t.clone()]);
+                    terms.push(Term::from_field_text(field, t));
+                }
+                phrases.push((slots, Bm25Weight::for_terms(&stats, &terms)?));
+            }
+        }
+        None => {
+            let terms: Vec<Term> = groups.iter().map(|g| g[0].clone()).collect();
+            phrases.push((spellings_of.to_vec(), Bm25Weight::for_terms(&stats, &terms)?));
+        }
+    }
+    Ok(phrases)
+}
+
 fn bm25_window(
     source: &Bm25Source,
     forms: &[Vec<String>],
@@ -2133,39 +2230,13 @@ fn bm25_window(
         }
         spellings_of.push(s);
     }
-    let groups: Vec<Vec<Term>> =
-        spellings_of.iter().map(|s| s.iter().map(|t| Term::from_field_text(field, t)).collect()).collect();
-    let stats = GroupStatistics { inner: searcher, groups: &groups };
-    // the phrases (several words): the spelling combinations and their weights
-    let mut phrases: Vec<(Vec<Vec<String>>, Bm25Weight)> = Vec::new();
-    let single = if words.len() == 1 {
-        Some(Bm25Weight::for_terms(&stats, &groups[0][..1])?)
+    let (single, phrases) = if words.len() == 1 {
+        let groups: Vec<Vec<Term>> =
+            spellings_of.iter().map(|s| s.iter().map(|t| Term::from_field_text(field, t)).collect()).collect();
+        let stats = GroupStatistics { inner: searcher, groups: &groups };
+        (Some(Bm25Weight::for_terms(&stats, &groups[0][..1])?), Vec::new())
     } else {
-        let combinations = spellings_of
-            .iter()
-            .try_fold(1usize, |n, s| n.checked_mul(s.len()))
-            .filter(|&n| n <= MAX_SPELLING_PHRASES);
-        match combinations {
-            Some(n) => {
-                for pick in 0..n {
-                    let mut rest = pick;
-                    let mut slots = Vec::with_capacity(spellings_of.len());
-                    let mut terms = Vec::with_capacity(spellings_of.len());
-                    for s in &spellings_of {
-                        let t = &s[rest % s.len()];
-                        rest /= s.len();
-                        slots.push(vec![t.clone()]);
-                        terms.push(Term::from_field_text(field, t));
-                    }
-                    phrases.push((slots, Bm25Weight::for_terms(&stats, &terms)?));
-                }
-            }
-            None => {
-                let terms: Vec<Term> = groups.iter().map(|g| g[0].clone()).collect();
-                phrases.push((spellings_of.clone(), Bm25Weight::for_terms(&stats, &terms)?));
-            }
-        }
-        None
+        (None, phrase_weights(searcher, field, &spellings_of)?)
     };
     let book_set: Option<std::collections::HashSet<u64>> = books.map(|b| b.iter().copied().collect());
     // (score, segment ord, doc, line, book, position, section): every match, then the top window

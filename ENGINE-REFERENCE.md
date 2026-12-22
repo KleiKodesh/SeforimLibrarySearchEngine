@@ -3180,6 +3180,12 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
 3. Semantic side, fusion, ranking, grouping, page: SeforimSemanticSearch's own `HybridCoordinator` through
    `seforim_semantic::Engine::hybrid_search` (not re-implemented here). Without a vector set the same
    coordinator ranks the lexical lines alone, with `fallback_reason`.
+   `otzaria_ranking` (ABI 87) ranks as Otzaria 7.6.2 does when passed no ranking options: its default
+   ranking (`SemanticRankingOptions::defaults()`: rank fusion `1 / (60 + rank)` from each side, no phrase /
+   rare-word / section bonus or duplicate penalty, foundational bonus 0.002) and the full-text lines in its
+   lexical order (BM25 with each word counted once per line, as its exact-mode term and phrase queries
+   score; a line holding a phrase twice is where the two can differ). An explicit `semantic.ranking` still
+   wins. Checked against Otzaria 7.6.2 itself on a fixture: `otzaria-hybrid-reference.yml`.
 4. `votes` (`{text, relevant}`): the query vector moved toward the relevant lines' passage vectors and away
    from the others (Otzaria's Rocchio, weights 1.0 / 0.3); ignored in lexical mode.
 5. `order: books` + `book_order` (the host's catalogue or generation order): the whole fused list (up to 10,000

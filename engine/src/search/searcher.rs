@@ -3316,7 +3316,7 @@ impl LineIndex {
                 &sorted_keys
             };
             let t_bm25 = std::time::Instant::now();
-            let got = order::bm25_scores(&searcher, self.fields.text, terms, sorted, cancel.as_ref())?;
+            let got = order::bm25_scores(&searcher, self.fields.text, terms, sorted, request.otzaria_scores(), cancel.as_ref())?;
             if timing {
                 eprintln!(
                     "  [timing] bm25 scores of {} hits: {:.1} ms",

@@ -1025,47 +1025,47 @@ impl LineIndex {
     }
 
     /// For each `(line_id, book_id, position)` hit: its book's least live position in the index
-    /// of the set that holds the line (this one or an attached peer, the first holding a live
-    /// line with that id, book and position; positions are never compared across indexes), or
-    /// None when no index holds it.
+    /// of the set that holds the line (this one or an attached peer: the only one holding the
+    /// book, else the first holding a live line with that id, book and position; positions are
+    /// never compared across indexes), or None when no index holds it.
     pub(crate) fn hit_book_starts(&self, hits: &[(u64, u64, u64)]) -> Result<Vec<Option<u64>>> {
         let indexes: Vec<std::sync::Arc<LineIndex>> = self.peers();
         let all: Vec<&LineIndex> = std::iter::once(self).chain(indexes.iter().map(|p| p.as_ref())).collect();
-        let mut holder: Vec<Option<usize>> = vec![None; hits.len()];
-        if all.len() == 1 {
-            holder.iter_mut().for_each(|h| *h = Some(0));
-        } else {
-            let searchers: Vec<tantivy::Searcher> = all.iter().map(|i| i.reader.searcher()).collect();
-            for (h, &(line_id, book, position)) in hits.iter().enumerate() {
-                'index: for (i, index) in all.iter().enumerate() {
-                    let segments = searchers[i].segment_readers();
-                    for (ord, doc) in crate::index::lines::live_docs_of(&searchers[i], index.fields.line_id, line_id)? {
-                        let segment = &segments[ord];
-                        let book_col = crate::index::lines::fast_u64(segment, index.fields.book_id)?;
-                        let position_col = crate::index::lines::fast_u64(segment, index.fields.position)?;
-                        if book_col.first(doc) == Some(book) && position_col.first(doc) == Some(position) {
-                            holder[h] = Some(i);
-                            break 'index;
+        let books: std::collections::HashSet<u64> = hits.iter().map(|&(_, b, _)| b).collect();
+        // Each index's least live position of every book it holds among the hits'.
+        let starts: Vec<std::collections::HashMap<u64, u64>> =
+            all.iter().map(|index| index.own_book_first_positions(&books)).collect::<Result<_>>()?;
+        let searchers: Vec<tantivy::Searcher> =
+            if all.len() > 1 { all.iter().map(|i| i.reader.searcher()).collect() } else { Vec::new() };
+        let mut out = Vec::with_capacity(hits.len());
+        for &(line_id, book, position) in hits {
+            let mut holding = (0..all.len()).filter(|&i| starts[i].contains_key(&book));
+            let (first, second) = (holding.next(), holding.next());
+            let holder = match (first, second) {
+                (None, _) => None,
+                // One index holds the book: the line is there.
+                (Some(i), None) => Some(i),
+                // Several do: the one with a live line of that id, book and position.
+                _ => {
+                    let mut found = None;
+                    'index: for (i, index) in all.iter().enumerate() {
+                        let segments = searchers[i].segment_readers();
+                        for (ord, doc) in crate::index::lines::live_docs_of(&searchers[i], index.fields.line_id, line_id)? {
+                            let segment = &segments[ord];
+                            let book_col = crate::index::lines::fast_u64(segment, index.fields.book_id)?;
+                            let position_col = crate::index::lines::fast_u64(segment, index.fields.position)?;
+                            if book_col.first(doc) == Some(book) && position_col.first(doc) == Some(position) {
+                                found = Some(i);
+                                break 'index;
+                            }
                         }
                     }
+                    found
                 }
-            }
+            };
+            out.push(holder.and_then(|i| starts[i].get(&book).copied()));
         }
-        let mut starts: Vec<std::collections::HashMap<u64, u64>> = Vec::with_capacity(all.len());
-        for (i, index) in all.iter().enumerate() {
-            let books = hits
-                .iter()
-                .zip(&holder)
-                .filter(|(_, h)| **h == Some(i))
-                .map(|(&(_, b, _), _)| b)
-                .collect();
-            starts.push(index.own_book_first_positions(&books)?);
-        }
-        Ok(hits
-            .iter()
-            .zip(&holder)
-            .map(|(&(_, book, _), h)| h.and_then(|i| starts[i].get(&book).copied()))
-            .collect())
+        Ok(out)
     }
 
     /// The span slot for one group, reporting into `sink`. None when the

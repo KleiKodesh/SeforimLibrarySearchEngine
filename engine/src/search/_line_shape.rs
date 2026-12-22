@@ -815,34 +815,45 @@ impl ShapeScorer {
             if target == tantivy::TERMINATED {
                 return target;
             }
-            // leapfrog: every union on one doc
+            // leapfrog: every union on one doc; `$` is checked as soon as the
+            // last atom is there (its positions against `line_last`), before
+            // the unions after it in the order move: a line ruled out there
+            // costs no other atom's seek or positions
+            let n = self.unions.len();
+            self.positions.resize_with(n, Vec::new);
             let mut agreed = true;
+            let mut end_read = false;
+            let mut last = 0;
             for k in 0..self.lead.len() {
-                let u = &mut self.unions[self.lead[k]];
+                let i = self.lead[k];
+                let u = &mut self.unions[i];
                 let d = if u.doc() < target { u.seek(target) } else { u.doc() };
                 if d != target {
                     target = d;
                     agreed = false;
                     break;
                 }
+                if i == n - 1 {
+                    if let (Some(slack), Some(column)) = (self.shape.end_slack, self.line_last.as_ref()) {
+                        last = column.first(target).unwrap_or(0);
+                        if last > 0 {
+                            end_read = true;
+                            self.positions[i].clear();
+                            self.unions[i].positions(&mut self.positions[i]);
+                            if self.positions[i].last().is_none_or(|p| u64::from(*p) + u64::from(slack) + 1 < last) {
+                                agreed = false;
+                                // this doc is out: on from the next
+                                target += 1;
+                                break;
+                            }
+                        }
+                    }
+                }
             }
             if !agreed {
                 continue;
             }
-            self.positions.resize_with(self.unions.len(), Vec::new);
-            let n = self.unions.len();
-            let last = self.line_last.as_ref().and_then(|c| c.first(target)).unwrap_or(0);
-            // `$` first, on the last atom's positions (a line ruled out there
-            // reads no other atom's)
-            let end_first = self.shape.end_slack.is_some() && last > 0;
-            let mut end_fails = false;
-            if end_first {
-                self.positions[n - 1].clear();
-                self.unions[n - 1].positions(&mut self.positions[n - 1]);
-                let slack = u64::from(self.shape.end_slack.unwrap_or(0));
-                end_fails = self.positions[n - 1].last().is_none_or(|p| u64::from(*p) + slack + 1 < last);
-            }
-            if !end_fails && self.chain_fits(last, end_first) {
+            if self.chain_fits(last, end_read) {
                 return target;
             }
             let u = &mut self.unions[self.lead[0]];

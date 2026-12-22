@@ -174,6 +174,14 @@ void main() {
           request(mode: HybridMode.semantic, votes: [HybridVote(where[(3, 150)]!, relevant: true)]), vectors: engine);
       expect((voted.hits[0].bookId, voted.hits[0].lineIndex), (3, 150));
 
+      // Grouped semantic lines carry their own vector score and window.
+      final grouped = index.hybridSearch(
+          HybridSearchRequest(query: query, k: 20, mode: HybridMode.semantic, grouping: HybridGrouping.sameSection),
+          vectors: engine);
+      final members = [for (final h in grouped.hits) ...h.merged];
+      expect(members, isNotEmpty);
+      expect(members.every((m) => m.semanticScore != null && m.window != null), isTrue);
+
       final ordered = index.hybridSearch(request(order: HybridOrder.books, bookOrder: [3, 2]), vectors: engine);
       expect(ordered.hits[0].bookId, 3);
 

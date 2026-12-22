@@ -227,6 +227,14 @@ namespace SeforimSearch.Demo
                 voted.Votes.Add(new KitveiHakodesh.Search.HybridVote(where[(3, 150)], true));
                 var v = index.HybridSearch(voted, engine);
                 ok(v.Hits.Count > 0 && v.Hits[0].BookId == 3 && v.Hits[0].LineIndex == 150, "hybrid: a vote moves the marked line first");
+                var grouping = new KitveiHakodesh.Search.HybridSearchRequest
+                {
+                    Query = query, K = 20, Mode = KitveiHakodesh.Search.HybridMode.Semantic,
+                    Grouping = KitveiHakodesh.Search.HybridGrouping.SameSection,
+                };
+                var members = System.Linq.Enumerable.ToList(System.Linq.Enumerable.SelectMany(index.HybridSearch(grouping, engine).Hits, h => h.Merged));
+                ok(members.Count > 0 && System.Linq.Enumerable.All(members, m => m.SemanticScore.HasValue && m.Window.HasValue),
+                   "hybrid: grouped lines carry their own vector score and window");
                 var ordered = Request(); ordered.Order = KitveiHakodesh.Search.HybridOrder.Books; ordered.BookOrder = new long[] { 3, 2 };
                 var o = index.HybridSearch(ordered, engine);
                 ok(o.Hits.Count > 0 && o.Hits[0].BookId == 3, "hybrid: books order");

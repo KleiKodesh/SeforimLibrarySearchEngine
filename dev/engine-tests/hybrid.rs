@@ -316,6 +316,21 @@ fn a_semantic_search_with_no_library_line_ends_empty() {
     assert_eq!(r.mode, HybridMode::Semantic);
     assert!(r.fallback_reason.as_deref().is_some_and(|w| w.contains("no semantic lines")), "{:?}", r.fallback_reason);
 
+    // Ranges that cover library books, but none of the books asked for.
+    let book_three = 1000 + lib.lines.iter().position(|l| l.0 == 3).unwrap() as u64;
+    let elsewhere: HybridSearchRequest = serde_json::from_value(json!({
+        "full_text": {"terms": [{"text": "קורין"}], "position_ranges": [[book_three, book_three + 5]], "books": [2]},
+        "semantic": {"query": query, "mode": "semantic"},
+    }))
+    .unwrap();
+    let r = library_index.hybrid_search(&elsewhere, Some(&engine), None).unwrap();
+    assert!(r.hits.is_empty(), "{:?}", r.hits);
+    assert!(
+        r.fallback_reason.as_deref().is_some_and(|w| w.contains("none of the books asked for")),
+        "{:?}",
+        r.fallback_reason
+    );
+
     let peer_dir = tempfile::tempdir().unwrap();
     let peer = index(peer_dir.path(), &[(7, 0, lib.lines[0].2.clone())]);
     peer.reload().unwrap();
@@ -328,4 +343,54 @@ fn a_semantic_search_with_no_library_line_ends_empty() {
     let r = library_index.hybrid_search(&peers, Some(&engine), None).unwrap();
     assert!(r.hits.is_empty(), "{:?}", r.hits);
     assert_eq!(r.mode, HybridMode::Semantic);
+}
+
+/// The full-text side reads the view taken when the search started: a line deleted (and the index
+/// reloaded) while the search runs is still found, at the same line index; the next search does
+/// not find it. A peer attached while the search runs fails it ("search again").
+#[test]
+fn the_full_text_side_reads_one_view() {
+    let lib = library();
+    let dir = tempfile::tempdir().unwrap();
+    let library_index = std::sync::Arc::new(index(dir.path(), &lib.lines));
+    library_index.reload().unwrap();
+    let request: HybridSearchRequest = serde_json::from_value(json!({
+        "full_text": {"terms": [{"text": "קורין"}]},
+        "semantic": {"query": "קורין"},
+    }))
+    .unwrap();
+    let before = library_index.hybrid_search(&request, None, None).unwrap();
+    assert!(!before.hits.is_empty());
+    // The first line found: deleting it moves the line indexes after it in a new view.
+    let gone = before.hits.iter().filter_map(|h| h.line_id).min().unwrap();
+    let key = |r: &seforim_engine::HybridSearchResult| -> Vec<(u64, u64, Option<u64>)> {
+        let mut k: Vec<_> = r.hits.iter().map(|h| (h.book_id, h.line_index, h.line_id)).collect();
+        k.sort_unstable();
+        k
+    };
+    let writer_index = library_index.clone();
+    seforim_engine::search::_hybrid::set_full_text_hook(Some(Box::new(move || {
+        let mut w = writer_index.writer(50_000_000, 1).unwrap();
+        w.delete(gone);
+        w.commit(None).unwrap();
+        drop(w);
+        writer_index.reload().unwrap();
+    })));
+    let during = library_index.hybrid_search(&request, None, None);
+    seforim_engine::search::_hybrid::set_full_text_hook(None);
+    assert_eq!(key(&during.unwrap()), key(&before));
+    let after = library_index.hybrid_search(&request, None, None).unwrap();
+    assert!(after.hits.iter().all(|h| h.line_id != Some(gone)));
+
+    let peer_dir = tempfile::tempdir().unwrap();
+    let peer = std::sync::Arc::new(index(peer_dir.path(), &[(7, 0, lib.lines[0].2.clone())]));
+    peer.reload().unwrap();
+    let attaching = library_index.clone();
+    seforim_engine::search::_hybrid::set_full_text_hook(Some(Box::new(move || {
+        attaching.attach_peers(vec![peer.clone()]).unwrap();
+    })));
+    let attached = library_index.hybrid_search(&request, None, None);
+    seforim_engine::search::_hybrid::set_full_text_hook(None);
+    let e = attached.unwrap_err();
+    assert!(e.to_string().contains("search again"), "{e}");
 }

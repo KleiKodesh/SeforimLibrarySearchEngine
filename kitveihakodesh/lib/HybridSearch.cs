@@ -108,8 +108,14 @@ namespace KitveiHakodesh.Search
             SemanticScore = j["semantic_score"] == null ? (double?)null : Sss.D(j["semantic_score"]);
             Window = j["window"] == null ? (int?)null : (int)Sss.L(j["window"]);
             MergedCount = (int)Sss.L(j["merged_count"]);
-            var merged = new List<(long, long)>();
-            foreach (var m in (List<object?>)j["merged"]!) { var g = Sss.Map(m); merged.Add((Sss.L(g["book_id"]), Sss.L(g["line_index"]))); }
+            var merged = new List<(long, long, double?, int?)>();
+            foreach (var m in (List<object?>)j["merged"]!)
+            {
+                var g = Sss.Map(m);
+                g.TryGetValue("semantic_score", out var s);
+                g.TryGetValue("window", out var w);
+                merged.Add((Sss.L(g["book_id"]), Sss.L(g["line_index"]), s == null ? (double?)null : Sss.D(s), w == null ? (int?)null : (int)Sss.L(w)));
+            }
             Merged = merged;
         }
         public long BookId { get; }
@@ -125,8 +131,9 @@ namespace KitveiHakodesh.Search
         public int? Window { get; }
         /// <summary>Lines this hit stands for under grouping, itself included.</summary>
         public int MergedCount { get; }
-        /// <summary>The other lines grouped under it.</summary>
-        public IReadOnlyList<(long BookId, long LineIndex)> Merged { get; }
+        /// <summary>The other lines grouped under it; each with its own vector score and window when fusion
+        /// took it from the semantic side.</summary>
+        public IReadOnlyList<(long BookId, long LineIndex, double? SemanticScore, int? Window)> Merged { get; }
     }
 
     /// <summary>What a hybrid search found: one page of the ranked list and its counts.</summary>

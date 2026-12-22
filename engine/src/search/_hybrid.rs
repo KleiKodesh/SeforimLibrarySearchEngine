@@ -215,6 +215,18 @@ impl LineFilter {
     }
 }
 
+thread_local! {
+    static FULL_TEXT_HOOK: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Tests only: `hook` runs on this thread in each hybrid search's full-text side, after its view
+/// is pinned and before the search reads it (a reload or a peer attached there lands mid-search).
+/// None removes it.
+#[doc(hidden)]
+pub fn set_full_text_hook(hook: Option<Box<dyn FnMut()>>) {
+    FULL_TEXT_HOOK.with(|h| *h.borrow_mut() = hook);
+}
+
 /// The full-text side's lines handed to fusion, by `(book, line)`: the line id and its score.
 type LexicalLines = HashMap<(u64, u64), (u64, f32)>;
 
@@ -379,6 +391,7 @@ impl LineIndex {
         // filtered line by line).
         if let Some(ranges) = full_text.as_ref().and_then(|r| r.position_ranges.as_ref()) {
             let covered = self.books_in_ranges(ranges, &snapshot.searchers[0])?;
+            let none_covered = covered.is_empty();
             let books: Vec<u64> = match &semantic.books {
                 Some(b) => b.iter().copied().filter(|b| covered.contains(b)).collect(),
                 None => {
@@ -387,8 +400,10 @@ impl LineIndex {
                     b
                 }
             };
-            if books.is_empty() {
+            if none_covered {
                 no_library = Some("the position ranges cover no book of the library");
+            } else if books.is_empty() {
+                no_library = Some("none of the books asked for is in the position ranges");
             }
             semantic.books = Some(books);
         }
@@ -454,6 +469,11 @@ impl LineIndex {
                     // pinned on this thread until the side is done (a reload landing meanwhile,
                     // as in a near-real-time build, is not seen).
                     let _pinned = snapshot_ref.pin(self);
+                    FULL_TEXT_HOOK.with(|hook| {
+                        if let Some(hook) = hook.borrow_mut().as_mut() {
+                            hook()
+                        }
+                    });
                     let found = self.search_cancellable(&full_text, Some(cancel.clone()))?;
                     // Peers attached or detached meanwhile were not in the pinned view.
                     if !snapshot_ref.same_peers(self) {

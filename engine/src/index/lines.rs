@@ -1396,9 +1396,10 @@ thread_local! {
     static PINNED: std::cell::RefCell<Vec<(usize, Searcher)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Ends a pin of [`SharedReader::pin`] when dropped.
+/// Ends a pin of [`SharedReader::pin`] when dropped (on the thread that pinned: not `Send`).
 pub(crate) struct Pin {
     id: usize,
+    _thread: std::marker::PhantomData<*const ()>,
 }
 
 impl Drop for Pin {
@@ -1423,7 +1424,7 @@ impl SharedReader {
     pub(crate) fn pin(&self, searcher: Searcher) -> Pin {
         let id = self.id();
         PINNED.with(|p| p.borrow_mut().push((id, searcher)));
-        Pin { id }
+        Pin { id, _thread: std::marker::PhantomData }
     }
 
     /// The current snapshot (the pinned one on a thread that pinned one). When a reload after

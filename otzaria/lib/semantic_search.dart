@@ -921,7 +921,12 @@ class HybridHit {
         mergedCount = (j['merged_count'] as num).toInt(),
         merged = [
           for (final m in j['merged'] as List)
-            (bookId: ((m as Map)['book_id'] as num).toInt(), lineIndex: (m['line_index'] as num).toInt())
+            (
+              bookId: ((m as Map)['book_id'] as num).toInt(),
+              lineIndex: (m['line_index'] as num).toInt(),
+              semanticScore: (m['semantic_score'] as num?)?.toDouble(),
+              window: (m['window'] as num?)?.toInt(),
+            )
         ];
   final int bookId, lineIndex;
 
@@ -939,8 +944,9 @@ class HybridHit {
   /// Lines this hit stands for under grouping, itself included.
   final int mergedCount;
 
-  /// The other lines grouped under it.
-  final List<({int bookId, int lineIndex})> merged;
+  /// The other lines grouped under it; each with its own vector score and window when fusion
+  /// took it from the semantic side.
+  final List<({int bookId, int lineIndex, double? semanticScore, int? window})> merged;
 }
 
 /// What a hybrid search found: one page of the ranked list and its counts.

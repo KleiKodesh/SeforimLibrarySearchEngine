@@ -3027,15 +3027,17 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
 6. Filters: the semantic side's lines pass the full-text side's `position_ranges` and `skip_positions` too (a
    semantic line's position = its book's first position in the library index + its line index), grouped lines
    included; a lead out of them gives its place to its first grouped line in them (that line's own line id,
-   full-text score, its own best vector score and window, and its source, `both` when both sides found it; the
-   group's fused score keeps its rank; every grouped line carries `semantic_score` / `window` when the semantic
-   side found it). `position_ranges` narrow the semantic side to the books they cover (the ranges' docs found by
+   full-text score, its own vector score and window, and its source, `both` when both sides found it; the
+   group's fused score keeps its rank; every grouped line carries `semantic_score` / `window` when fusion took
+   its vector: the score fusion took (none when it left the vector out, as RRF does under the threshold) and
+   the window of that same occurrence). `position_ranges` narrow the semantic side to the books they cover (the ranges' docs found by
    binary search on the position column, only their book ids read: no whole-library scan for a search inside a
    book).
    With a filter the window widens (doubling) until the page is full or no wider window can add a line (the
    window is the cap, 10,000, or held the whole fused list); `order: books` fuses once (its window is the cap).
    When the semantic side can serve no line (`sources: user`, the attached indexes alone: the vector set holds
-   library lines; or ranges that cover no library book) a hybrid search runs on the full-text side alone and a
+   library lines; ranges that cover no library book; or none of the books asked for in the ranges; each its
+   own `fallback_reason`) a hybrid search runs on the full-text side alone and a
    semantic-only search returns no hits, with `fallback_reason` saying why. Lines out of the semantic key are
    left out before the lexical pool is cut. The full-text search, its scores and the line indexes read one view
    of the index set: its searchers are pinned on the calling thread for the search, so a reload landing

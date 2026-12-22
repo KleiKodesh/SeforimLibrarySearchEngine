@@ -135,6 +135,12 @@ planned item gets an open line. Details go in ENGINE-REFERENCE.md, never in the 
 GitHub runners and every query must stay at or under ~70 ms warm on the slowest runner type seen in
 the run (estimate of the laptop gap, not measured; replace it with a real measurement when one exists).
 
+### Agent workflow (maintainer, 2026-12-22)
+
+Write all the code for a job first, then build and test once, commit and push once, and run CI once.
+No build, review, commit or CI wait per small step. Sub-agents finish their job and report; the
+coordinating agent reviews the diff itself (no review sub-agents, no review loops).
+
 ### Working in this repo
 
 - Never add an AI co-author or any AI attribution line to a commit or PR, here or in `engine/tantivy/`.

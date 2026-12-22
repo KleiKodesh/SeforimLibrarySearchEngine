@@ -74,6 +74,15 @@ token where it runs long); Dart is as complete as C#. No app reaches into engine
 feature ships without its C ABI, C# and Dart parts and their tests, so a new engine version plugs into
 both apps with ease.
 
+### The host chooses every folder (maintainer, 2026-12-22)
+
+The engine never decides where anything is stored on the user's computer: semantic models and
+vectors, indexes, downloads, staging and temporary files, logs. Each app has its own way (Kitvei
+HaKodesh keeps everything beside the app; Otzaria uses its own folders), so every path comes from
+the caller through the API. No default folders, no AppData / home / XDG / `temp_dir()` lookups, no
+fixed names outside the folders the host gave. Work files go inside a folder the host passed (or one
+it names for scratch). Tests and benchmarks may use temporary folders.
+
 ### Capabilities vs usage
 
 - Capabilities are Rust. Usage is C# or Dart.

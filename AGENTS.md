@@ -10,6 +10,9 @@
 > nothing that ships: tests (`dev/engine-tests`), benchmarks, tools, scripts, release helpers, test data and
 > run results. New dev material goes in `dev/`, never a new folder elsewhere. Details: CONTRIBUTING.md.
 
+> **Storage:** the engine never picks where files go on the user's computer (semantic files, indexes,
+> downloads, temp files): every path comes from the host app through the API. Details: CONTRIBUTING.md.
+
 Instructions for every coding agent working in this repo (Codex, Gemini, Cursor, Claude, ...):
 
 1. `CONTRIBUTING.md`: the rules for everyone (who may edit which folder, folder layout, capabilities vs usage, README, commit procedure).

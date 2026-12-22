@@ -663,7 +663,43 @@ impl<F: FnMut(&str, WordSpan) -> bool> Scan<'_, F> {
 ///   reported (it is a word for positions and distances); the index
 ///   tokenizer leaves it out of the terms.
 pub fn scan_with(text: &str, keep_marks: bool, on_word: impl FnMut(&str, WordSpan)) -> usize {
-    scan_counted(text, keep_marks, on_word).0
+    scan_counted(text, keep_marks, false, on_word).0
+}
+
+/// The char that separates the parts of a text built of several parts
+/// ([`scan_parts`]). Read as a part break only by an index whose schema opts
+/// in (the `*_parts` tokenizers); elsewhere it is a plain separator, as before.
+pub const LINE_PART_BREAK: char = '\u{001F}';
+
+/// The positions skipped at each part break: no phrase, distance or word
+/// window of a realistic size spans two parts.
+pub const LINE_PART_GAP: usize = 1024;
+
+/// The first part of a text built of parts: the text up to its first
+/// [`LINE_PART_BREAK`] (the whole text when it has none).
+pub fn first_part(text: &str) -> &str {
+    text.find(LINE_PART_BREAK).map_or(text, |at| &text[..at])
+}
+
+/// Joins a text and its further parts with [`LINE_PART_BREAK`]: the text
+/// a host feeds (and gives back for snippets) for a document built of parts.
+pub fn join_parts<S: AsRef<str>>(text: &str, parts: &[S]) -> String {
+    let mut out = String::with_capacity(text.len() + parts.iter().map(|p| p.as_ref().len() + 1).sum::<usize>());
+    out.push_str(text);
+    for part in parts {
+        out.push(LINE_PART_BREAK);
+        out.push_str(part.as_ref());
+    }
+    out
+}
+
+/// [`scan_with`] that reads the text as parts when `parts` (an index whose
+/// schema opts in): each [`LINE_PART_BREAK`] ends the part (no word, tag,
+/// entity or paired reading continues across it) and the next part's words
+/// start [`LINE_PART_GAP`] positions further on. The break counts as one
+/// visible separator char. `parts` false is exactly [`scan_with`].
+pub fn scan_parts(text: &str, keep_marks: bool, parts: bool, on_word: impl FnMut(&str, WordSpan)) -> usize {
+    scan_counted(text, keep_marks, parts, on_word).0
 }
 
 /// [`scan_with`], also returning the text's visible length (the count
@@ -671,9 +707,10 @@ pub fn scan_with(text: &str, keep_marks: bool, on_word: impl FnMut(&str, WordSpa
 fn scan_counted(
     text: &str,
     keep_marks: bool,
+    parts: bool,
     mut on_word: impl FnMut(&str, WordSpan),
 ) -> (usize, usize) {
-    scan_until(text, keep_marks, false, |w, s| {
+    scan_until(text, keep_marks, parts, false, |w, s| {
         on_word(w, s);
         true
     })
@@ -685,6 +722,7 @@ fn scan_counted(
 pub(crate) fn scan_until(
     text: &str,
     keep_marks: bool,
+    parts: bool,
     light: bool,
     mut on_word: impl FnMut(&str, WordSpan) -> bool,
 ) -> (usize, usize) {
@@ -812,6 +850,23 @@ pub(crate) fn scan_until(
         let (c, clen) = decode_char(bytes, b);
         let ulen = if clen == 4 { 2 } else { 1 };
 
+        if parts && c == LINE_PART_BREAK {
+            // a part break: the part's open tag, word and paired reading end
+            // here; the next part's words start LINE_PART_GAP positions on
+            in_tag = false;
+            tag_len = 0;
+            sup_transparent = false;
+            last_gt = None;
+            s.element(' ', b, u, visible);
+            s.release(false);
+            s.gap = Gap::None;
+            s.words += LINE_PART_GAP;
+            visible += 1;
+            b += 1;
+            u += 1;
+            continue;
+        }
+
         if in_tag {
             if c == '>' {
                 let name = &tag_name[..tag_len];
@@ -838,9 +893,14 @@ pub(crate) fn scan_until(
                     tag_len += 1;
                 }
             } else {
-                // Attributes: nothing matters until the closing '>'.
+                // Attributes: nothing matters until the closing '>' (or, in
+                // a text of parts, the part's end).
                 let rest = &bytes[b..];
-                let skip = rest.iter().position(|&x| x == b'>').unwrap_or(rest.len());
+                let skip = if parts {
+                    rest.iter().position(|&x| x == b'>' || x == 0x1F).unwrap_or(rest.len())
+                } else {
+                    rest.iter().position(|&x| x == b'>').unwrap_or(rest.len())
+                };
                 u += utf16_len(&rest[..skip]);
                 b += skip;
                 continue;
@@ -853,7 +913,15 @@ pub(crate) fn scan_until(
         // An unterminated '<' (no '>' after it in the text) is no tag: it is a
         // plain separator and the rest of the line is scanned (Otzaria's
         // strip_html_for_indexing keeps it verbatim; FtsLib fts9).
-        if c == '<' && last_gt.get_or_insert_with(|| text.rfind('>')).is_some_and(|g| g > b) {
+        if c == '<'
+            && last_gt
+                .get_or_insert_with(|| {
+                    // the last '>' of the text (of the part, in a text of parts)
+                    let end = if parts { text[b..].find(LINE_PART_BREAK).map_or(n, |at| b + at) } else { n };
+                    text[..end].rfind('>')
+                })
+                .is_some_and(|g| g > b)
+        {
             // A tag: inline tags are transparent (the word continues across
             // them); the decision is taken at '>' once the name is known.
             in_tag = true;
@@ -1029,6 +1097,8 @@ pub struct TextTokens {
     norm: String,
     tokens: Vec<TextToken>,
     keep_marks: bool,
+    /// Texts are read as parts ([`scan_parts`]): an index whose schema opts in.
+    parts: bool,
     raw_utf16_len: usize,
     /// Visible length of the text last tokenized (`tokenize_pair` shifts
     /// the right line's `visible_start` past it).
@@ -1053,7 +1123,7 @@ impl TextTokens {
         let norm = &mut self.norm;
         let tokens = &mut self.tokens;
         (self.raw_utf16_len, self.visible_len) =
-            scan_counted(text, self.keep_marks, |word, span| {
+            scan_counted(text, self.keep_marks, self.parts, |word, span| {
                 let norm_start = norm.len();
                 norm.push_str(word);
                 tokens.push(TextToken {
@@ -1081,7 +1151,7 @@ impl TextTokens {
         self.norm.clear();
         self.tokens.clear();
         let tokens = &mut self.tokens;
-        (self.raw_utf16_len, self.visible_len) = scan_until(text, self.keep_marks, true, |_, span| {
+        (self.raw_utf16_len, self.visible_len) = scan_until(text, self.keep_marks, self.parts, true, |_, span| {
             let token = TextToken {
                 raw_start: span.byte_start,
                 raw_end: span.byte_end,
@@ -1104,6 +1174,18 @@ impl TextTokens {
         self.keep_marks
     }
 
+    /// Reads every text as parts ([`scan_parts`]) from now on: the tokens of
+    /// an index whose schema opts in to texts built of parts.
+    pub fn with_parts(mut self, parts: bool) -> TextTokens {
+        self.parts = parts;
+        self
+    }
+
+    /// True when texts are read as parts ([`Self::with_parts`]).
+    pub fn reads_parts(&self) -> bool {
+        self.parts
+    }
+
     /// Tokenizes two consecutive lines as ONE text, `left + "\n" + right`
     /// (the cross-line join): each line is scanned on its own, so no word,
     /// paired reading or tag state crosses the break, and `right`'s tokens
@@ -1118,7 +1200,11 @@ impl TextTokens {
     /// `left`'s last content word directly. When either line has no content
     /// word, every word is kept.
     pub fn tokenize_pair(&mut self, left: &str, right: &str) -> usize {
-        let edges = crate::search::_cross_line::edges::line_edges(left).last.zip(crate::search::_cross_line::edges::line_edges(right).first);
+        // a text of parts takes its edges from its first part
+        let (edge_left, edge_right) = if self.parts { (first_part(left), first_part(right)) } else { (left, right) };
+        let edges = crate::search::_cross_line::edges::line_edges(edge_left)
+            .last
+            .zip(crate::search::_cross_line::edges::line_edges(edge_right).first);
         self.tokenize(left);
         if let Some((last, _)) = edges {
             // the trailing enumerator's words are the line's last tokens
@@ -1135,7 +1221,7 @@ impl TextTokens {
         let (bytes, utf16) = (left.len() + 1, self.raw_utf16_len + 1);
         let norm = &mut self.norm;
         let tokens = &mut self.tokens;
-        let (right_len, right_visible) = scan_counted(right, self.keep_marks, |word, span| {
+        let (right_len, right_visible) = scan_counted(right, self.keep_marks, self.parts, |word, span| {
             if span.position < skip {
                 return; // the leading enumerator
             }
@@ -1774,6 +1860,25 @@ pub const HEBREW_TOKENIZER_NAME: &str = "hebrew";
 /// ignoring the marks per search.
 pub const HEBREW_MARKED_TOKENIZER_NAME: &str = "hebrew_marked";
 
+/// [`HEBREW_TOKENIZER_NAME`] over texts built of parts (opt-in per schema):
+/// each part break ([`LINE_PART_BREAK`](crate::tokenizer::html_tokenizer::LINE_PART_BREAK))
+/// skips [`LINE_PART_GAP`](crate::tokenizer::html_tokenizer::LINE_PART_GAP) positions,
+/// so a document is one line with its parts: the words of all its parts are
+/// its words (all / any / most words, exclusion, counts), and no phrase or
+/// distance spans two parts.
+pub const HEBREW_PARTS_TOKENIZER_NAME: &str = "hebrew_parts";
+
+/// [`HEBREW_MARKED_TOKENIZER_NAME`] over texts built of parts.
+pub const HEBREW_MARKED_PARTS_TOKENIZER_NAME: &str = "hebrew_marked_parts";
+
+/// The tokenizer names of the line text field: (name, keeps marks, reads parts).
+pub const TEXT_TOKENIZERS: [(&str, bool, bool); 4] = [
+    (HEBREW_TOKENIZER_NAME, false, false),
+    (HEBREW_MARKED_TOKENIZER_NAME, true, false),
+    (HEBREW_PARTS_TOKENIZER_NAME, false, true),
+    (HEBREW_MARKED_PARTS_TOKENIZER_NAME, true, true),
+];
+
 /// Tokenizer matching FtsLib's `HtmlWordScanner` (see module docs).
 ///
 /// Token `text` is the normalized form; `offset_from`/`offset_to` are byte
@@ -1782,12 +1887,18 @@ pub const HEBREW_MARKED_TOKENIZER_NAME: &str = "hebrew_marked";
 #[derive(Clone, Default)]
 pub struct HebrewTokenizer {
     keep_marks: bool,
+    parts: bool,
 }
 
 impl HebrewTokenizer {
     /// Variant that keeps nikud/te'amim in the indexed terms.
     pub fn keeping_marks() -> HebrewTokenizer {
-        HebrewTokenizer { keep_marks: true }
+        HebrewTokenizer { keep_marks: true, parts: false }
+    }
+
+    /// The variant for texts built of parts (see [`HEBREW_PARTS_TOKENIZER_NAME`]).
+    pub fn reading_parts(keep_marks: bool) -> HebrewTokenizer {
+        HebrewTokenizer { keep_marks, parts: true }
     }
 }
 
@@ -1802,7 +1913,7 @@ impl Tokenizer for HebrewTokenizer {
 
     fn token_stream<'a>(&'a mut self, text: &'a str) -> HebrewTokenStream {
         let mut tokens = Vec::new();
-        html_tokenizer::scan_with(text, self.keep_marks, |word, span| {
+        html_tokenizer::scan_parts(text, self.keep_marks, self.parts, |word, span| {
             // A word whose term is too long is not a term but keeps its
             // position (Otzaria's RemoveLongFilter after its tokenizer).
             if !is_indexable_len(span.term_bytes) {
@@ -1855,5 +1966,7 @@ pub fn register_hebrew_tokenizer(manager: &TokenizerManager) {
         HEBREW_MARKED_TOKENIZER_NAME,
         TextAnalyzer::from(HebrewTokenizer::keeping_marks()),
     );
+    manager.register(HEBREW_PARTS_TOKENIZER_NAME, TextAnalyzer::from(HebrewTokenizer::reading_parts(false)));
+    manager.register(HEBREW_MARKED_PARTS_TOKENIZER_NAME, TextAnalyzer::from(HebrewTokenizer::reading_parts(true)));
 }
 }

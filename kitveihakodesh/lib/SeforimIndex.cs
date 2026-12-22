@@ -156,6 +156,7 @@ namespace KitveiHakodesh.Search
                 NumLines = (long)(double)obj["num_lines"]!,
                 Positions = (bool)obj["positions"]!,
                 KeepMarks = (bool)obj["keep_marks"]!,
+                TextParts = obj.TryGetValue("text_parts", out var parts) && parts is bool p && p,
                 Payload = obj["payload"] as string,
             };
         }
@@ -505,7 +506,7 @@ namespace KitveiHakodesh.Search
         /// rule); unset, the line is a scope of its own.</summary>
         public void Add(in LineDocument line)
         {
-            byte[] text = Interop.ToUtf8(line.Text);
+            byte[] text = Interop.ToUtf8(line.IndexedText);
             uint flags = (line.NoCross ? NativeMethods.SE_LINE_NO_CROSS : 0u)
                          | (line.ScopeKey.HasValue ? NativeMethods.SE_LINE_HAS_SCOPE_KEY : 0u);
             fixed (byte* t = text)

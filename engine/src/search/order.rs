@@ -2199,7 +2199,7 @@ fn bm25_window(
                 match texts.get(&line) {
                     None => missing.push(line),
                     Some(text) => {
-                        let counts = phrase_counts(text, &phrases, marked_terms);
+                        let counts = phrase_counts(text, &phrases, marked_terms, source.fields.text_parts);
                         let score: Score = phrases
                             .iter()
                             .zip(&counts)
@@ -2235,10 +2235,10 @@ fn bm25_window(
 /// Per phrase (its slots: the allowed terms of each word), how many times it
 /// occurs adjacent in `text` (the scanner's word positions, the terms as the
 /// index has them): tantivy's phrase frequency, read from the text.
-fn phrase_counts(text: &str, phrases: &[(Vec<Vec<String>>, Bm25Weight)], marked_terms: bool) -> Vec<u32> {
+fn phrase_counts(text: &str, phrases: &[(Vec<Vec<String>>, Bm25Weight)], marked_terms: bool, parts: bool) -> Vec<u32> {
     // position -> the terms there (a paired reading puts two at one position)
     let mut at: Vec<Vec<String>> = Vec::new();
-    crate::tokenizer::html_tokenizer::scan_with(text, marked_terms, |w, span| {
+    crate::tokenizer::html_tokenizer::scan_parts(text, marked_terms, parts, |w, span| {
         if at.len() <= span.position {
             at.resize(span.position + 1, Vec::new());
         }

@@ -18,6 +18,14 @@ namespace KitveiHakodesh.Search
         /// mark-stripped index's.</summary>
         public bool KeepMarks { get; set; }
 
+        /// <summary>Lines built of several parts (opt-in; off: every index built so far). A line is its
+        /// <see cref="LineDocument.Text"/> plus <see cref="LineDocument.Parts"/>, one document: all / any /
+        /// most words, excluded words and counts take the line with its parts together (counted once); each
+        /// part's words start <see cref="LineParts.Gap"/> positions after the previous part's, so no phrase or
+        /// word distance spans two parts; the cross-line edges are the first part's. The texts given back for
+        /// snippets and checks are <see cref="LineParts.Join"/> of the same parts.</summary>
+        public bool TextParts { get; set; }
+
         /// <summary>The line columns after the text field, in order (part of the index format).</summary>
         private static readonly string[] LineColumns = { "line_first", "line_last", "line_flags", "section_id" };
 
@@ -42,7 +50,7 @@ namespace KitveiHakodesh.Search
         /// <summary>A copy (the same settings and extra fields).</summary>
         public IndexOptions Clone()
         {
-            var o = new IndexOptions { Positions = Positions, KeepMarks = KeepMarks };
+            var o = new IndexOptions { Positions = Positions, KeepMarks = KeepMarks, TextParts = TextParts };
             o.ExtraFields.AddRange(ExtraFields);
             return o;
         }
@@ -57,7 +65,7 @@ namespace KitveiHakodesh.Search
             Number(w, "position", indexed: false, fast: true);
             Number(w, "book_id", indexed: false, fast: true);
             w.BeginObject().Field("name", "text").Field("type", "text").Field("indexed", true)
-                .Field("positions", Positions).Field("tokenizer", KeepMarks ? "hebrew_marked" : "hebrew").End();
+                .Field("positions", Positions).Field("tokenizer", TextTokenizer()).End();
             if (KeepMarks) Number(w, "marked", indexed: true, fast: false);
             foreach (string name in LineColumns)
                 Number(w, name, indexed: false, fast: true);
@@ -71,6 +79,9 @@ namespace KitveiHakodesh.Search
             if (KeepMarks) w.Field("marked", "marked");
             return w.End().End().End().ToBytes();
         }
+
+        /// <summary>The text field's tokenizer: plain or mark-keeping, reading parts or not.</summary>
+        private string TextTokenizer() => (KeepMarks ? "hebrew_marked" : "hebrew") + (TextParts ? "_parts" : "");
 
         private static void Number(WireWriter w, string name, bool indexed, bool fast) =>
             w.BeginObject().Field("name", name).Field("type", "u64").Field("indexed", indexed).Field("fast", fast).End();
@@ -104,6 +115,8 @@ namespace KitveiHakodesh.Search
         public long NumLines { get; internal set; }
         public bool Positions { get; internal set; }
         public bool KeepMarks { get; internal set; }
+        /// <summary>The index reads lines built of parts (<see cref="IndexOptions.TextParts"/>).</summary>
+        public bool TextParts { get; internal set; }
 
         /// <summary>The payload committed with the last commit (resume watermark,
         /// provenance stamp, …), or null.</summary>
@@ -132,5 +145,38 @@ namespace KitveiHakodesh.Search
         /// <summary>Values of the index's own columns (<see cref="IndexOptions.ExtraFields"/>), field name to
         /// value (a facet as <c>/a/b</c>); only <see cref="SeforimIndexWriter.AddLines"/> writes them.</summary>
         public IReadOnlyList<KeyValuePair<string, string>>? Values;
+        /// <summary>The line's further parts after <see cref="Text"/> (an index built with
+        /// <see cref="IndexOptions.TextParts"/> only; null or empty: the text alone). Indexed as
+        /// <see cref="LineParts.Join"/> of the text and the parts.</summary>
+        public IReadOnlyList<string>? Parts;
+
+        /// <summary>The text the index reads: <see cref="Text"/> joined with <see cref="Parts"/>.</summary>
+        internal string IndexedText => LineParts.Join(Text, Parts);
+    }
+
+    /// <summary>Lines built of parts (<see cref="IndexOptions.TextParts"/>): the engine's separator and gap.</summary>
+    public static class LineParts
+    {
+        /// <summary>The char between two parts of a line's text (U+001F).</summary>
+        public const char Break = '\u001F';
+        /// <summary>The word positions skipped at each part break.</summary>
+        public const int Gap = 1024;
+
+        /// <summary>A line's text and its further parts as the one text the index reads, and the text a
+        /// host gives back for the line's snippets and checks. No parts: <paramref name="text"/> itself.</summary>
+        public static string Join(string? text, IReadOnlyList<string>? parts)
+        {
+            if (parts == null || parts.Count == 0) return text ?? "";
+            var b = new StringBuilder(text ?? "");
+            foreach (var p in parts) b.Append(Break).Append(p ?? "");
+            return b.ToString();
+        }
+
+        /// <summary>The first part of a joined text (the line itself, without its further parts).</summary>
+        public static string FirstPart(string text)
+        {
+            int at = text.IndexOf(Break);
+            return at < 0 ? text : text.Substring(0, at);
+        }
     }
 }

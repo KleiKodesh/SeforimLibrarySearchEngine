@@ -1723,8 +1723,9 @@ impl LineIndex {
     /// The pattern's word-position condition ([`LinePlan::shapes`]) as a
     /// query: an OR of [`ShapeQuery`]s, each chain with the atoms that name
     /// few enough terms and postings (the rest dropped, the gaps around them
-    /// widened). None when the index has no positions or some chain keeps no
-    /// atom (it bounds nothing); an empty query when no chain can match.
+    /// widened). None when the index has no positions, reads texts built of
+    /// parts, or some chain keeps no atom (it bounds nothing); an empty query
+    /// when no chain can match.
     fn shape_query(
         &self,
         plan: &LinePlan,
@@ -1734,7 +1735,14 @@ impl LineIndex {
         walked: &mut Walked,
     ) -> Result<Option<Box<dyn Query>>> {
         use crate::search::_line_shape::{without, ShapeQuery};
-        if !self.options.positions || !self.search_paths().line_regex_positions || plan.shapes.is_empty() {
+        // a text built of parts: the pattern runs on the joined text, whose
+        // positions jump at each part break and whose `$` is the last part's
+        // end, not the first part's last word: the fixed words alone narrow
+        if !self.options.positions
+            || !self.search_paths().line_regex_positions
+            || plan.shapes.is_empty()
+            || self.fields.text_parts
+        {
             return Ok(None);
         }
         let line_last = self.fields.line_last.map(|f| searcher.schema().get_field_name(f).to_string());

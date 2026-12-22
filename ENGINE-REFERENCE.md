@@ -115,8 +115,29 @@ values from the text. The spec is stored beside the index (`schema_spec.json`);
 an index without one (format `tantivy21` and older) does not open: rebuild
 (format `tantivy22`, the same fields in the same order).
 
+Lines built of parts (C ABI 83, opt-in): the text field's tokenizer
+`hebrew_parts` (or `hebrew_marked_parts`) reads a line whose text is several parts
+joined by U+001F (`join_parts`; C# `LineParts.Join`, Dart `joinLineParts`). The
+line stays ONE document, so every per-document rule takes the line with its parts
+together: all / any / most words, the negative query, the counts (once per line).
+At each break the scanner (`scan_parts`) ends the open word, tag (an unterminated
+`<` is judged within its part) and paired reading and moves the next word
+`LINE_PART_GAP` (1024) positions on, so no phrase, distance or proximity spans two
+parts; the index tokenizer, the snippet locator (`SnippetWindowLocator::reading_parts`,
+from `LineFields::text_parts`), the relevance phrase counts and the cross-line join
+all read it the same way, and the host gives back the same joined text for
+snippets and checks (marks are UTF-16 offsets into it). The cross-line edges
+(`first_word`, `last_word`, the edge-marker flags) are the first part's; the
+long-word flag is any part's. A line regex runs on the joined text, so on such an
+index its candidates come from the pattern's fixed words (no word-position
+shape: positions jump at the breaks and `$` is the last part's end). Nothing
+changes on an index whose schema does not opt in: there U+001F stays a plain
+separator, as before (test `index::lines::text_parts`). Known limit: a line whose
+first part has no word, located together with other lines in one joined text
+(`tokenize_positioned`), takes its first word as its base position.
+
 The C# and Dart packages hold the line profile (`IndexOptions`: the field names
-and roles for a positions / keep-marks choice), so their callers are unchanged.
+and roles for a positions / keep-marks / text-parts choice), so their callers are unchanged.
 Rust tests and benchmarks use a sample schema (`schema::sample_line_spec`).
 
 ### Usage rules outside Rust

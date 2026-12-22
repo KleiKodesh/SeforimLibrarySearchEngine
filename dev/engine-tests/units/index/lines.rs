@@ -789,3 +789,187 @@ fn close_wait_and_the_no_merge_open() {
 fn index_format_is_exported() {
     assert_eq!(seforim_engine::INDEX_FORMAT, 23);
 }
+
+/// Lines built of parts (opt-in per schema, `LineFields::text_parts`): one
+/// document per line, its parts' words `LINE_PART_GAP` positions apart.
+mod text_parts {
+    use seforim_engine::index::schema::{sample_line_spec, Role};
+    use seforim_engine::*;
+
+    fn line(id: u64, position: u64, text: &str, parts: &[&str]) -> LineDoc {
+        LineDoc {
+            line_id: id,
+            position,
+            book_id: 1,
+            text: join_parts(text, parts),
+            scope_key: None,
+            no_cross: false,
+            extra: Vec::new(),
+        }
+    }
+
+    fn word(w: &str) -> GroupSpec {
+        GroupSpec::Word { word: w.into(), options: WalkOptionsSpec::default() }
+    }
+
+    /// An index on the sample schema, its text field reading parts or not.
+    fn build(dir: &std::path::Path, positions: bool, parts: bool, lines: &[LineDoc]) -> LineIndex {
+        let mut spec = sample_line_spec(positions, false);
+        if parts {
+            let text = spec.roles[&Role::Text].clone();
+            let field = spec.fields.iter_mut().find(|f| f.name == text).unwrap();
+            field.tokenizer = Some(HEBREW_PARTS_TOKENIZER_NAME.into());
+        }
+        let index = LineIndex::create(dir, &spec).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        for l in lines {
+            w.add(l).unwrap();
+        }
+        w.commit(None).unwrap();
+        index
+    }
+
+    fn ids(r: &SearchResult) -> Vec<u64> {
+        r.hits.iter().map(|h| h.line_id).collect()
+    }
+
+    fn positions_of(text: &str, parts: bool) -> Vec<(String, usize)> {
+        let mut out = Vec::new();
+        scan_parts(text, false, parts, |w, s| out.push((w.to_string(), s.position)));
+        out
+    }
+
+    #[test]
+    fn the_scanner_reads_parts_only_when_asked() {
+        let text = join_parts("alpha beta", &["gamma delta"]);
+        let gap = LINE_PART_GAP;
+        let p = |w: &str, at: usize| (w.to_string(), at);
+        assert_eq!(positions_of(&text, true), vec![p("alpha", 0), p("beta", 1), p("gamma", 2 + gap), p("delta", 3 + gap)]);
+        // off: today's scanner, the break a plain separator
+        assert_eq!(positions_of(&text, false), vec![p("alpha", 0), p("beta", 1), p("gamma", 2), p("delta", 3)]);
+        let mut old = Vec::new();
+        scan_with(&text, false, |w, s| old.push((w.to_string(), s.position)));
+        assert_eq!(old, positions_of(&text, false));
+        // a tag never runs across a part break: the '<' without a '>' in its
+        // part is a separator, the next part's '>' too
+        let tagged = join_parts("one <two", &["three> four"]);
+        let words: Vec<String> = positions_of(&tagged, true).into_iter().map(|(w, _)| w).collect();
+        assert_eq!(words, ["one", "two", "three", "four"]);
+        let words: Vec<String> = positions_of(&tagged, false).into_iter().map(|(w, _)| w).collect();
+        assert_eq!(words, ["one", "four"]);
+        // a paired reading's check stops at the break too
+        let paired = join_parts("(alpha)", &["[beta] gamma"]);
+        assert_eq!(positions_of(&paired, true), vec![p("alpha", 0), p("beta", 1 + gap), p("gamma", 2 + gap)]);
+        assert_eq!(first_part(&text), "alpha beta");
+        assert_eq!(first_part("alpha"), "alpha");
+        assert_eq!(join_parts::<&str>("alpha", &[]), "alpha");
+    }
+
+    /// All / any / most words, exclusion and counts take a line with its
+    /// parts as one document; no phrase or distance spans two parts; the
+    /// locator reads the joined text the same way.
+    #[test]
+    fn a_line_and_its_parts_are_one_document() {
+        let lines = [
+            line(1, 0, "alpha beta", &["gamma delta"]),
+            line(2, 1, "alpha gamma", &[]),
+            line(3, 2, "beta", &["alpha"]),
+        ];
+        for positions in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let index = build(dir.path(), positions, true, &lines);
+            assert!(index.fields().text_parts);
+            let all = index.search(&SearchRequest { groups: vec![word("alpha"), word("gamma")], ..Default::default() }).unwrap();
+            assert_eq!(ids(&all), vec![1, 2], "positions {positions}");
+            let most = SearchRequest {
+                groups: vec![word("alpha"), word("beta"), word("delta")],
+                min_groups: Some(2),
+                ..Default::default()
+            };
+            assert_eq!(ids(&index.search(&most).unwrap()), vec![1, 3]);
+            let any = SearchRequest { groups: vec![word("delta"), word("beta")], min_groups: Some(1), ..Default::default() };
+            assert_eq!(ids(&index.search(&any).unwrap()), vec![1, 3]);
+            let excluded = SearchRequest {
+                groups: vec![word("alpha")],
+                exclude: Some(ExcludeSpec { groups: vec![word("delta")], ..Default::default() }),
+                ..Default::default()
+            };
+            assert_eq!(ids(&index.search(&excluded).unwrap()), vec![2, 3]);
+            // counted once per line, its parts' words included
+            let one = index.search(&SearchRequest { groups: vec![word("alpha")], ..Default::default() }).unwrap();
+            let c = one.counts();
+            assert_eq!((c.total, c.books.clone()), (3, vec![(1, 3)]));
+            // a phrase across the part break is no match: not a hit with
+            // positions, refused by the locator on the joined text without
+            let mut phrase = index
+                .search(&SearchRequest {
+                    groups: vec![word("beta"), word("gamma")],
+                    max_word_distance: Some(0),
+                    require_ordered: true,
+                    ..Default::default()
+                })
+                .unwrap();
+            let joined = join_parts("alpha beta", &["gamma delta"]);
+            if positions {
+                assert!(ids(&phrase).is_empty());
+            } else {
+                assert!(phrase.session.locate(&joined).is_none());
+            }
+            // a phrase inside one part is found, its marks on the joined text
+            let mut inside = index
+                .search(&SearchRequest {
+                    groups: vec![word("gamma"), word("delta")],
+                    max_word_distance: Some(0),
+                    require_ordered: true,
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(ids(&inside), vec![1]);
+            let s = inside.session.locate(&joined).expect("the phrase in the second part");
+            let u16s: Vec<u16> = joined.encode_utf16().collect();
+            let (at, len) = (s.marks[0] as usize, s.marks[1] as usize);
+            assert_eq!(String::from_utf16(&u16s[at..at + len]).unwrap(), "gamma");
+        }
+    }
+
+    /// A phrase continues across lines from the first part's last word only.
+    #[test]
+    fn cross_line_edges_are_the_first_parts() {
+        let lines = [line(10, 0, "one two", &["three"]), line(11, 1, "four five", &["six"])];
+        let dir = tempfile::tempdir().unwrap();
+        let index = build(dir.path(), true, true, &lines);
+        let phrase = |a: &str, b: &str| SearchRequest {
+            groups: vec![word(a), word(b)],
+            max_word_distance: Some(0),
+            require_ordered: true,
+            cross_line: true,
+            ..Default::default()
+        };
+        let r = index.search(&phrase("two", "four")).unwrap();
+        assert_eq!(r.hits.iter().map(|h| (h.line_id, h.next_line_id)).collect::<Vec<_>>(), vec![(10, Some(11))]);
+        assert!(ids(&index.search(&phrase("three", "four")).unwrap()).is_empty());
+        assert!(ids(&index.search(&phrase("two", "six")).unwrap()).is_empty());
+    }
+
+    /// An index whose schema does not opt in reads the same texts exactly
+    /// as before: the break is a plain separator.
+    #[test]
+    fn without_the_option_nothing_changes() {
+        let lines = [line(1, 0, "alpha beta", &["gamma delta"])];
+        for positions in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let index = build(dir.path(), positions, false, &lines);
+            assert!(!index.fields().text_parts);
+            let mut r = index
+                .search(&SearchRequest {
+                    groups: vec![word("beta"), word("gamma")],
+                    max_word_distance: Some(0),
+                    require_ordered: true,
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(ids(&r), vec![1]);
+            assert!(r.session.locate(&join_parts("alpha beta", &["gamma delta"])).is_some());
+        }
+    }
+}

@@ -16,7 +16,7 @@ namespace KitveiHakodesh.Search
     public static class NativeAbi
     {
         /// <summary>The C ABI version this package was built for.</summary>
-        public const int Expected = 84;
+        public const int Expected = 85;
 
         private static readonly object Gate = new object();
         private static volatile bool _checked;

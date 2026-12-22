@@ -2126,7 +2126,8 @@ impl LineIndex {
             SnippetWindowLocator::keeping_marks(request.context_words)
         } else {
             SnippetWindowLocator::new(request.context_words)
-        };
+        }
+        .reading_parts(self.fields.text_parts);
         // Partial matching: at least `min` of the searchable groups. Clamped
         // to 1..n like Otzaria's WordMatch::min_words; n or more = all. (n
         // counts the request's groups; Otzaria counts distinct materialized

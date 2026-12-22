@@ -245,7 +245,7 @@ final class SeforimLibrary {
     await closeUserIndex();
     final i = await worker.info();
     final (u, rebuilt) =
-        await UserIndex.open(worker, directory, create: create, library: IndexOptions(positions: i.positions, keepMarks: i.keepMarks));
+        await UserIndex.open(worker, directory, create: create, library: IndexOptions(positions: i.positions, keepMarks: i.keepMarks, textParts: i.textParts));
     _user = u;
     return rebuilt;
   }

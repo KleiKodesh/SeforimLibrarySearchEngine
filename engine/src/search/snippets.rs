@@ -335,6 +335,18 @@ impl SnippetWindowLocator {
         Self::with_tokens(context_words, TextTokens::keeping_marks())
     }
 
+    /// Reads every text as parts from now on (an index whose schema opts in
+    /// to texts built of parts, [`crate::index::lines::LineFields::text_parts`]).
+    pub fn reading_parts(mut self, parts: bool) -> SnippetWindowLocator {
+        self.text_tokens = std::mem::take(&mut self.text_tokens).with_parts(parts);
+        self
+    }
+
+    /// True when texts are read as parts ([`Self::reading_parts`]).
+    pub fn reads_parts(&self) -> bool {
+        self.text_tokens.reads_parts()
+    }
+
     fn with_tokens(context_words: usize, text_tokens: TextTokens) -> SnippetWindowLocator {
         SnippetWindowLocator {
             context_words,
@@ -434,6 +446,7 @@ impl SnippetWindowLocator {
         }
         let k = prepared.group_count();
         let keep = self.text_tokens.keeps_marks();
+        let parts = self.text_tokens.reads_parts();
         let SnippetWindowLocator { text_tokens, ordinals, mark_ranges, marks, unquoted, run, break_token, positioned, .. } =
             self;
         // Quotes as the walks read them (Otzaria's QuoteTransparent, the
@@ -460,7 +473,7 @@ impl SnippetWindowLocator {
         if !phrase || k <= 1 {
             // every term token: straight off the scan, no token list kept
             // (the same words, offsets and marks as `tokenize`)
-            crate::tokenizer::html_tokenizer::scan_with(text, keep, |word, span| {
+            crate::tokenizer::html_tokenizer::scan_parts(text, keep, parts, |word, span| {
                 let ordinal = lookup(word);
                 if ordinal != NO_TERM {
                     mark_ranges.extend([span.utf16_start, span.utf16_end - span.utf16_start, ordinal as usize]);
@@ -3415,13 +3428,14 @@ impl SnippetSession {
             let next = std::sync::atomic::AtomicUsize::new(0);
             // Locators are kept across calls (one per worker): their scratch
             // buffers are already grown, so a batch allocates nothing per line.
-            let (context, keep_marks) = (self.context_words, self.keep_marks);
+            let (context, keep_marks, parts) = (self.context_words, self.keep_marks, self.locator.reads_parts());
             while self.pool.len() < threads {
                 let mut locator = if keep_marks {
                     SnippetWindowLocator::keeping_marks(context)
                 } else {
                     SnippetWindowLocator::new(context)
-                };
+                }
+                .reading_parts(parts);
                 locator.set_match_mode(self.match_mode);
                 locator.set_word_span(self.word_span);
                 self.pool.push(locator);

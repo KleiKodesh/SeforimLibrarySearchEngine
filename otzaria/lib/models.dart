@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 /// How an index is built. Fixed at creation.
 class IndexOptions {
-  const IndexOptions({this.positions = true, this.keepMarks = false, this.extraFields = const []});
+  const IndexOptions({this.positions = true, this.keepMarks = false, this.textParts = false, this.extraFields = const []});
 
   /// Store word positions. Off: a smaller index; word distance is still
   /// validated from the line text by the snippet locator.
@@ -15,6 +15,16 @@ class IndexOptions {
   /// default results equal the mark-stripped index's.
   final bool keepMarks;
 
+  /// Lines built of several parts (opt-in; off: every index built so far).
+  /// A line is its [LineDocument.text] plus [LineDocument.parts], one
+  /// document: all / any / most words, excluded words and counts take the
+  /// line with its parts together (counted once); each part's words start
+  /// [linePartGap] positions after the previous part's, so no phrase or word
+  /// distance spans two parts; the cross-line edges are the first part's.
+  /// The texts given back for snippets and checks are [joinLineParts] of the
+  /// same parts.
+  final bool textParts;
+
   /// The caller's own columns after the line profile's (values written with
   /// [IndexWriter.addLinesWithValues], text read back with
   /// [SeforimIndex.storedTexts]). Part of the index format.
@@ -22,7 +32,7 @@ class IndexOptions {
 
   /// A copy with [extra] appended to [extraFields].
   IndexOptions withExtraFields(List<IndexField> extra) =>
-      IndexOptions(positions: positions, keepMarks: keepMarks, extraFields: [...extraFields, ...extra]);
+      IndexOptions(positions: positions, keepMarks: keepMarks, textParts: textParts, extraFields: [...extraFields, ...extra]);
 
   /// The schema's field names, in order.
   List<String> fieldNames() => [
@@ -46,7 +56,7 @@ class IndexOptions {
             'type': 'text',
             'indexed': true,
             'positions': positions,
-            'tokenizer': keepMarks ? 'hebrew_marked' : 'hebrew',
+            'tokenizer': '${keepMarks ? 'hebrew_marked' : 'hebrew'}${textParts ? '_parts' : ''}',
           },
           if (keepMarks) number('marked', indexed: true, fast: false),
           for (final name in const ['line_first', 'line_last', 'line_flags', 'section_id'])
@@ -130,10 +140,14 @@ class IndexRules {
 }
 
 class IndexInfo {
-  const IndexInfo({required this.numLines, required this.positions, required this.keepMarks, this.payload});
+  const IndexInfo(
+      {required this.numLines, required this.positions, required this.keepMarks, this.textParts = false, this.payload});
   final int numLines;
   final bool positions;
   final bool keepMarks;
+
+  /// The index reads lines built of parts ([IndexOptions.textParts]).
+  final bool textParts;
 
   /// The payload committed with the last commit, or null.
   final String? payload;
@@ -142,6 +156,7 @@ class IndexInfo {
         numLines: (j['num_lines'] as num).toInt(),
         positions: j['positions'] as bool,
         keepMarks: j['keep_marks'] as bool,
+        textParts: j['text_parts'] as bool? ?? false,
         payload: j['payload'] as String?,
       );
 }
@@ -159,8 +174,17 @@ class LineDocument {
     this.scopeKey,
     this.noCross = false,
     this.values,
+    this.parts,
   });
   final int lineId;
+
+  /// The line's further parts after [text] (an index built with
+  /// [IndexOptions.textParts] only; null or empty: the text alone). Indexed
+  /// as [joinLineParts] of the text and the parts.
+  final List<String>? parts;
+
+  /// The text the index reads: [text] joined with [parts].
+  String get indexedText => joinLineParts(text, parts);
 
   /// Values of the index's own columns ([IndexOptions.extraFields]), field
   /// name to value (a facet as `/a/b`); only [IndexWriter.addLinesWithValues]
@@ -191,6 +215,25 @@ class LineDocument {
 
   /// The raw line text (HTML allowed).
   final String text;
+}
+
+/// The char between two parts of a line's text (U+001F,
+/// [IndexOptions.textParts]).
+const String linePartBreak = '\u001F';
+
+/// The word positions skipped at each part break ([IndexOptions.textParts]).
+const int linePartGap = 1024;
+
+/// A line's text and its further parts as the one text the index reads,
+/// and the text a host gives back for the line's snippets and checks. No
+/// parts: [text] itself.
+String joinLineParts(String text, List<String>? parts) =>
+    parts == null || parts.isEmpty ? text : [text, ...parts].join(linePartBreak);
+
+/// The first part of a joined text (the line itself, without its parts).
+String firstLinePart(String text) {
+  final at = text.indexOf(linePartBreak);
+  return at < 0 ? text : text.substring(0, at);
 }
 
 /// How the typo option (שגיאות כתיב) expands a word.

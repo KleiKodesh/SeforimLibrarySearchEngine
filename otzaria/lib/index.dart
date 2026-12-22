@@ -541,7 +541,7 @@ final class IndexWriter implements Finalizable {
   /// computed here by Otzaria's section rule from the lines added before it.
   void add(LineDocument line) {
     using((a) {
-      final (t, tl) = utf8Native(line.text, a);
+      final (t, tl) = utf8Native(line.indexedText, a);
       final h = _h;
       _scopes.begin();
       try {
@@ -561,7 +561,7 @@ final class IndexWriter implements Finalizable {
   /// On an error the lines before the failing one stay queued.
   void addAll(List<LineDocument> lines) {
     if (lines.isEmpty) return;
-    final texts = [for (final l in lines) utf8.encode(l.text)];
+    final texts = [for (final l in lines) utf8.encode(l.indexedText)];
     var total = 0;
     for (final t in texts) {
       total += t.length;
@@ -627,7 +627,7 @@ final class IndexWriter implements Finalizable {
           'line_id': l.lineId,
           'position': l.position,
           'book_id': l.bookId,
-          'text': l.text,
+          'text': l.indexedText,
           if (l.scopeKey != null) 'scope_key': l.scopeKey,
           if (l.noCross) 'no_cross': true,
           if (l.values != null && l.values!.isNotEmpty) 'values': l.values,

@@ -88,6 +88,13 @@ pub struct LineFields {
     /// The line's scope key (same-scope search): the host's value
     /// ([`LineDoc::scope_key`]), the lines sharing it form one scope.
     pub section_id: Option<Field>,
+    /// The text field reads texts built of parts (its schema opts in with a
+    /// `*_parts` tokenizer): a line is its text plus further parts, joined
+    /// by [`LINE_PART_BREAK`](crate::LINE_PART_BREAK) ([`crate::join_parts`]);
+    /// each part's words start [`LINE_PART_GAP`](crate::LINE_PART_GAP)
+    /// positions after the previous part's, and the cross-line edges are the
+    /// first part's. False on every other index (no change at all).
+    pub text_parts: bool,
 }
 
 /// Line flag: no phrase continues into or out of this line (Otzaria: a
@@ -136,7 +143,15 @@ pub(crate) fn line_fields(spec: &SchemaSpec, schema: &Schema) -> Result<LineFiel
         line_last: resolved.role(Role::LastWord),
         line_flags: resolved.role(Role::Flags),
         section_id: resolved.role(Role::Scope),
+        text_parts: reads_parts(spec),
     })
+}
+
+/// The schema's text field reads texts built of parts (a `*_parts`
+/// tokenizer): see [`LineFields::text_parts`].
+pub(crate) fn reads_parts(spec: &SchemaSpec) -> bool {
+    let tokenizer = spec.role(Role::Text).and_then(|n| spec.field(n)).and_then(|f| f.tokenizer.as_deref());
+    crate::tokenizer::index_tokenizer::TEXT_TOKENIZERS.iter().any(|&(name, _, parts)| parts && Some(name) == tokenizer)
 }
 
 /// The build options a schema stands for: positions = the text field keeps
@@ -144,10 +159,11 @@ pub(crate) fn line_fields(spec: &SchemaSpec, schema: &Schema) -> Result<LineFiel
 pub(crate) fn options_of(spec: &SchemaSpec) -> Result<IndexOptions> {
     let bad = |m: &str| crate::Error::Unsupported(format!("line index schema: {m}"));
     let text = spec.role(Role::Text).and_then(|n| spec.field(n)).ok_or_else(|| bad("no field with the text role"))?;
-    let keep_marks = match text.tokenizer.as_deref() {
-        Some(crate::tokenizer::index_tokenizer::HEBREW_MARKED_TOKENIZER_NAME) => true,
-        Some(crate::HEBREW_TOKENIZER_NAME) => false,
-        _ => return Err(bad("the text field must use the engine's word tokenizer (plain or mark-keeping)")),
+    let tokenizer = text.tokenizer.as_deref();
+    let Some(&(_, keep_marks, _)) =
+        crate::tokenizer::index_tokenizer::TEXT_TOKENIZERS.iter().find(|&&(name, _, _)| Some(name) == tokenizer)
+    else {
+        return Err(bad("the text field must use the engine's word tokenizer (plain or mark-keeping, optionally reading parts)"));
     };
     Ok(IndexOptions { positions: text.positions, keep_marks })
 }
@@ -1616,7 +1632,20 @@ impl LineWriter {
         if let (Some(first), Some(last), Some(flags)) = (f.line_first, f.line_last, f.line_flags) {
             // the content words a phrase may continue from / into (Otzaria's
             // content_range: line-edge enumerators skipped)
-            let edges = crate::search::_cross_line::edges::line_edges(&line.text);
+            // a text built of parts: the edges are its first part's, a long
+            // word any part's
+            let mut edges = if f.text_parts {
+                crate::search::_cross_line::edges::line_edges(crate::first_part(&line.text))
+            } else {
+                crate::search::_cross_line::edges::line_edges(&line.text)
+            };
+            if f.text_parts && !edges.long_word {
+                let mut long = false;
+                crate::scan_parts(&line.text, false, true, |_, span| {
+                    long |= !crate::tokenizer::character_classifier::is_indexable_len(span.term_bytes)
+                });
+                edges.long_word = long;
+            }
             document.add_u64(first, edges.first.map_or(0, |p| p as u64 + 1));
             document.add_u64(last, edges.last.map_or(0, |p| p as u64 + 1));
             let mut bits = if line.no_cross { LINE_FLAG_NO_CROSS } else { 0 };

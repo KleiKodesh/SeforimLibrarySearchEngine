@@ -157,7 +157,7 @@ namespace KitveiHakodesh.Search
             foreach (var l in lines)
             {
                 w.BeginObject().Field("line_id", l.LineId).Field("position", l.Position).Field("book_id", l.BookId)
-                    .Field("text", l.Text ?? "");
+                    .Field("text", l.IndexedText);
                 if (l.ScopeKey.HasValue) w.Field("scope_key", l.ScopeKey.Value);
                 if (l.NoCross) w.Field("no_cross", true);
                 if (l.Values != null && l.Values.Count > 0)

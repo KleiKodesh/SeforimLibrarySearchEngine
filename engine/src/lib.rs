@@ -75,8 +75,11 @@ pub use search::term_expansion::options_automaton::{HebrewWalkAutomaton, HebrewW
 pub use search::term_expansion::term_set_automaton::SetAutomaton;
 pub use search::term_expansion::term_set_automaton::explicit_terms::ExactTermsQuery;
 pub use search::term_expansion::word_terms::{word_terms, QueryTerm, WordKind};
-pub use tokenizer::html_tokenizer::{scan, scan_with, word_count, TextToken, TextTokens, WordSpan};
-pub use tokenizer::index_tokenizer::{register_hebrew_tokenizer, HebrewTokenizer, HEBREW_TOKENIZER_NAME};
+pub use tokenizer::html_tokenizer::{
+    first_part, join_parts, scan, scan_parts, scan_with, word_count, TextToken, TextTokens, WordSpan, LINE_PART_BREAK,
+    LINE_PART_GAP,
+};
+pub use tokenizer::index_tokenizer::{register_hebrew_tokenizer, HebrewTokenizer, HEBREW_PARTS_TOKENIZER_NAME, HEBREW_TOKENIZER_NAME};
 /// Otzaria's `keep_second_of_paired_readings` (its query sanitizer): every
 /// paired reading `(X) [Y]` becomes ` Y `. The query parser runs it; hosts
 /// that number the query's words themselves run it first.

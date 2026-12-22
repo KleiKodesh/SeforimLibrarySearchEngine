@@ -58,6 +58,7 @@ namespace SeforimSearch.Demo
                 ("refresh (C ABI 41): search before the first commit, rollback, close without a commit, book update, user index refused", RefreshTest),
                 ("documents index (C ABI 42): host-declared schema, columns, positions, scores, delete by query", DocumentsIndexTest),
                 ("scope keys (C ABI 44): a caller's key, the lookups", ScopeKeysTest),
+                ("lines built of parts (C ABI 83): a line with its parts is one document, no phrase spans two parts, off = unchanged", TextPartsTest),
                 ("query syntax (appendix H): FtsLib syntax parsed to terms, every parity query searches; -word and >N = their flags", QuerySyntaxTest),
                 ("autocomplete (C ABI 64): texts asked and fed, first rank decides, open, missing line, cancel", CompletionTest),
                 ("line regex over the library (Otzaria's line kind): candidates the texts decide, counts, books", LineRegexTest),

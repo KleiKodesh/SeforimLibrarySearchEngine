@@ -2,8 +2,8 @@
 
 | Folder | What |
 |---|---|
-| `otzaria/lib/` (package `otzaria_search`) | `dart:ffi` binding to `seforim_search_native` (the C ABI in `engine/src/ffi.rs`; `lib/native.dart`), the API over it (mirrors the C# `kitveihakodesh/lib`), the host layer (`seforim_db.dart`) over a pluggable `SeforimDataSource`, and `seforim_db_sqlite.dart`: the ready-made sqlite side (`SeforimDb` = `SeforimSqlDb` over a `package:sqlite3` connection + libzstd, `defaultDbPath`, `openSeforimLibrary`, `LexicalDb`) and Otzaria's text / query helpers. |
-| `otzaria/demo/` (`otzaria_demo`) | A console app that does what Otzaria's full-text search does, on this engine. It reads seforim.db with `package:sqlite3` and decodes zstd through `libzstd`. Its `test/` folder holds the tests of `otzaria/lib`. |
+| `otzaria/lib/` (package `otzaria_search`) | `dart:ffi` binding to `seforim_search_native` (the C ABI in `engine/src/ffi.rs`; `lib/native.dart`), the API over it (mirrors the C# `kitveihakodesh/lib`), the host layer (`seforim_db.dart`) over a pluggable `SeforimDataSource`, and `seforim_db_sqlite.dart`: the ready-made sqlite side (`SeforimDb` = `SeforimSqlDb` over a `package:sqlite3` connection + zstd (the engine's own by default, or the host's), `defaultDbPath`, `openSeforimLibrary`, `LexicalDb`) and Otzaria's text / query helpers. |
+| `otzaria/demo/` (`otzaria_demo`) | A console app that does what Otzaria's full-text search does, on this engine. It reads seforim.db with `package:sqlite3` and decodes zstd through the engine (`se_zstd_*`), or a libzstd given with `--zstd` / `ZSTD_LIB`. Its `test/` folder holds the tests of `otzaria/lib`. |
 
 ## Build and run
 
@@ -19,7 +19,7 @@ dart run bin/otzaria_demo.dart search --native <path to dll> [--index dir] [opti
 
 Library lookup:
 - **Native engine:** the `--native` path, else the `SEFORIM_SEARCH_NATIVE` env var, else the OS loader search path. The file is `seforim_search_native.dll`, `libseforim_search_native.so` or `libseforim_search_native.dylib`. On iOS it is taken from the process.
-- **libzstd:** the `--zstd` path, else the `ZSTD_LIB` env var, else the platform names. On Windows the last fallback is Git for Windows' `C:\Program Files\Git\mingw64\bin\libzstd.dll`.
+- **zstd:** none to install: seforim.db's frames decode through the engine's own zstd (`se_zstd_*`, ABI 81). A libzstd file is used only when given (`--zstd` path or the `ZSTD_LIB` env var).
 - **DB:** `--db`, else `%APPDATA%\otzaria\books\seforim.db`, else Zayit's DB.
 - **SQLite:** `package:sqlite3` 3.x bundles SQLite through build hooks, so no DLL is needed.
 
@@ -87,7 +87,38 @@ books, snippet texts, the line feed, reopen on a DB change) and reads through
 the host's `SeforimSqlConnection` (`select` rows as column lists, `execute`,
 `close`, and `decodeFrame`: the host's zstd decoding of line content with the
 DB's `zstd_dict`). `SeforimDb` is that class over `package:sqlite3`; the
-Otzaria app plugs in its own connection and codec. Otzaria's lexical.db reads
+Otzaria app plugs in its own connection and codec, or keeps `SeforimDb` and plugs in only
+its own sqlite open and zstd (roadmap G11; no system library needed):
+
+```dart
+// zstd: the engine's own by default (ZstdDecoders.engine()); the host's library with
+// zstd's C API (Otzaria: openZstandardLib of package:zstandard_native), a libzstd
+// file (ZstdDecoders.system), or any ZstdFrameDecoder factory. openDatabase: the
+// host's own package:sqlite3 open. Top-level functions: they go to the build isolate.
+SeforimDb.open(path, zstd: ZstdDecoders.library(openZstandardLib), openDatabase: openUntrustedReadOnlyDatabase);
+SeforimDb.opener(path, zstd: ZstdDecoders.library(openZstandardLib));
+```
+
+Several databases as one library (roadmap G5: Otzaria's seforim.db, its attached
+databases and user_books.db, same schema): `CompositeSeforimDataSource` over parts,
+each with a STABLE slot (0..63) the host keeps for that database across runs. A part's
+ids (each below 2^30) become `(slot << 30) + id` (`compositeLineId` / `compositeBookId`
+/ `compositeSectionId`, footnotes re-encoded around them; slot 0 keeps its own ids, so
+an index of the main DB alone stays valid); every read goes to the part of each id and
+comes back with composite ids; the catalog order is the parts' orders one after the
+other. One index holds every part; the per-book update follows each part's
+`book.contentHash`.
+
+```dart
+final open = CompositeSeforimDataSource.opener([
+  (slot: 0, open: SeforimDb.opener(seforimDb)),
+  (slot: 1, open: SeforimDb.opener(attachedDb)),   // the host's slot for this database
+  (slot: 63, open: SeforimDb.opener(userBooksDb)),
+]);
+await SeforimLibrary.buildOrUpdateIndex(open, indexDir).drain();
+final lib = await SeforimLibrary.open(indexDir, source: open(), closeSource: true);
+final (:slot, :localId) = splitCompositeLineId(hit.lineId); // which database, its own line id
+``` Otzaria's lexical.db reads
 the same way: `LexicalDictionary(SqlReadConnection)`; `LexicalDb.open(path)`
 is the `package:sqlite3` one.
 
@@ -240,6 +271,6 @@ The current Otzaria app is [github.com/Otzaria/otzaria](https://github.com/Otzar
   - The decision is made on the runtime type: `Uint8List` is a zstd frame, and a `String` starting with `KLUv` is tried as a base64 frame.
   - The dictionary is chosen by the ID embedded in the frame and dictionary headers.
   - Output is capped at 16 MB.
-  - There is no viable pub.dev zstd package with dictionary support, so `lib/zstd.dart` binds `ZSTD_decompress_usingDDict` from the system libzstd.
-  - Plain-text DBs, both schema < 6 and split-but-uncompressed, need no libzstd.
+  - The engine links zstd already, so `lib/zstd.dart` decodes through its C ABI (`se_zstd_*`, `EngineZstdDecoder`): no system libzstd. `ZstdDictDecoder` binds `ZSTD_decompress_usingDDict` of any library with zstd's C API (a libzstd file, or the host's own such as zstandard_native).
+  - Plain-text DBs, both schema < 6 and split-but-uncompressed, need no zstd at all.
 - **Index payload.** The build stores `{"lines":N,"db":"size|mtime"}` as the commit payload. Resuming an interrupted build is not implemented.

@@ -50,7 +50,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (`SE_ABI_VERSION` (engine/src/ffi.rs);
 /// `dev/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 80;
+const int seforimAbiVersion = 81;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -511,6 +511,18 @@ final class SeforimNative {
       lib.lookupFunction<
           Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, Size, Pointer<Uint8>, Size, Uint64),
           Pointer<Utf8> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Uint8>, int, int)>('se_docs_terms');
+
+  // zstd frames decoded with a database's dictionaries (se_zstd_*; zstd.dart EngineZstdDecoder)
+  late final Pointer<Void> Function() zstdDecoderOpen =
+      lib.lookupFunction<Pointer<Void> Function(), Pointer<Void> Function()>('se_zstd_decoder_open');
+  late final int Function(Pointer<Void>, Pointer<Uint8>, int) zstdDecoderAddDict = lib.lookupFunction<
+      Int64 Function(Pointer<Void>, Pointer<Uint8>, Size), int Function(Pointer<Void>, Pointer<Uint8>, int)>(
+      'se_zstd_decoder_add_dict');
+  late final Pointer<Uint8> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Size>) zstdDecode =
+      lib.lookupFunction<Pointer<Uint8> Function(Pointer<Void>, Pointer<Uint8>, Size, Pointer<Size>),
+          Pointer<Uint8> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Size>)>('se_zstd_decode');
+  late final void Function(Pointer<Void>) zstdDecoderFree =
+      lib.lookupFunction<_CloseC, _CloseD>('se_zstd_decoder_free');
   final NativeFinalizer writerCloseFinalizer;
   final NativeFinalizer searchCloseFinalizer;
   final void Function(Pointer<Void>) indexClose;

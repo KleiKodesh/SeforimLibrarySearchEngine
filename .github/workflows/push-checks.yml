@@ -76,6 +76,9 @@ jobs:
         run: |
           dart pub get >/dev/null
           SEFORIM_SEMANTIC_TEST_LIBRARY="$RUNNER_TEMP/semantic-test-library.json" SEFORIM_SEARCH_NATIVE="$SSS_NATIVE" dart test test/sss_test.dart -r expanded
+          # seforim.db's zstd through the engine (no system libzstd) and the host's own zstd / sqlite open
+          # (roadmap G11); several databases as one library (G5): on every desktop OS
+          SEFORIM_SEARCH_NATIVE="$SSS_NATIVE" dart test test/zstd_engine_test.dart test/composite_source_test.dart -r expanded
 
   # the engine's unit tests (index build / per-book update / search), Linux + Windows
   engine-tests:

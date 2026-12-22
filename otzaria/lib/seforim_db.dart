@@ -1,7 +1,9 @@
 /// The host side of the engine over Otzaria / Zayit `seforim.db`: the
 /// ready-made [SeforimLibrary], the index build / per-book update with
 /// progress ([SeforimIndexBuilder]), the snippet-text cache, grouping,
-/// footnote ids and user-document helpers.
+/// footnote ids and user-document helpers; several databases as one library
+/// ([CompositeSeforimDataSource]: Otzaria's seforim.db, attached databases and
+/// user_books.db).
 ///
 /// No sqlite library here: every database read goes through
 /// [SeforimDataSource], which the host implements over ITS OWN database layer,
@@ -12,6 +14,7 @@
 library;
 
 export 'data_source.dart';
+export 'composite_source.dart';
 export 'seforim_sql_db.dart';
 export 'lexical_dictionary.dart' show LexicalDictionary, isBlacklisted, indexToken;
 export 'note_ids.dart';

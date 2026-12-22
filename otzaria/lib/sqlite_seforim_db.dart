@@ -21,13 +21,20 @@ String? defaultDbPath() {
   return null;
 }
 
+/// Opens a database file with the HOST's own sqlite (its package:sqlite3
+/// setup, e.g. Otzaria's hardened read-only open of an attached database).
+/// Goes with an opener to an index build's isolate: a top-level or static
+/// function.
+typedef SqliteDatabaseOpener = Database Function(String path);
+
 /// A package:sqlite3 [SqlReadConnection]: prepared statements kept by SQL
 /// text (bounded), closed with the connection.
 class SqliteReadConnection implements SqlReadConnection {
   SqliteReadConnection(this.db);
 
-  /// Opens [path] read-only.
-  SqliteReadConnection.open(String path) : db = sqlite3.open(path, mode: OpenMode.readOnly);
+  /// Opens [path] read-only ([openDatabase]: the host's own open instead).
+  SqliteReadConnection.open(String path, {SqliteDatabaseOpener? openDatabase})
+      : db = openDatabase != null ? openDatabase(path) : sqlite3.open(path, mode: OpenMode.readOnly);
 
   final Database db;
   final _statements = <String, PreparedStatement>{};
@@ -61,16 +68,23 @@ class SqliteReadConnection implements SqlReadConnection {
   }
 }
 
-/// The ready-made [SeforimSqlConnection]: package:sqlite3, read-only, and
-/// the zstd decoder of [zstd.dart] (libzstd), loaded on the first frame.
+/// The ready-made [SeforimSqlConnection]: package:sqlite3, read-only, and a
+/// zstd decoder ([zstd.dart]) made at open when the DB has dictionaries.
+///
+/// No system library is needed: zstd is the engine's own by default
+/// ([ZstdDecoders.engine]). The host may plug in its own zstd ([zstd], e.g.
+/// [ZstdDecoders.library] over package:zstandard_native) and its own sqlite
+/// open ([openDatabase]). [zstdLib] (a libzstd file, as before) or the
+/// `ZSTD_LIB` environment variable picks [ZstdDecoders.system] when [zstd]
+/// is not given.
 class SqliteSeforimConnection extends SqliteReadConnection implements SeforimSqlConnection {
-  SqliteSeforimConnection.open(super.path, {this.zstdLib}) : super.open() {
+  SqliteSeforimConnection.open(super.path, {this.zstdLib, this.zstd, super.openDatabase}) : super.open() {
     try {
       db.execute('PRAGMA cache_size=-65536; PRAGMA mmap_size=268435456; PRAGMA temp_store=MEMORY;');
-      // the decoder at open, as before: a missing libzstd or a bad dictionary fails the open
+      // the decoder at open, as before: a missing zstd or a bad dictionary fails the open
       if (db.select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='zstd_dict'").isNotEmpty) {
         final dicts = _dictionaries();
-        if (dicts.isNotEmpty) _zstd = ZstdDictDecoder(Zstd.load(zstdLib), dicts, reload: _dictionaries);
+        if (dicts.isNotEmpty) _zstd = decoderFactory(zstd: zstd, zstdLib: zstdLib)(dicts, reload: _dictionaries);
       }
     } catch (_) {
       db.close();
@@ -78,8 +92,20 @@ class SqliteSeforimConnection extends SqliteReadConnection implements SeforimSql
     }
   }
 
+  /// The decoder factory the options pick: [zstd], else a libzstd file
+  /// ([zstdLib] or `ZSTD_LIB`), else the engine's own zstd.
+  static ZstdDecoderFactory decoderFactory({ZstdDecoderFactory? zstd, String? zstdLib}) {
+    if (zstd != null) return zstd;
+    final file = zstdLib ?? Platform.environment['ZSTD_LIB'];
+    return file != null ? ZstdDecoders.system(file) : ZstdDecoders.engine();
+  }
+
   final String? zstdLib;
-  ZstdDictDecoder? _zstd;
+  final ZstdDecoderFactory? zstd;
+  ZstdFrameDecoder? _zstd;
+
+  /// The decoder made at open (null: the DB has no dictionaries).
+  ZstdFrameDecoder? get decoder => _zstd;
 
   List<Uint8List> _dictionaries() => [
         for (final r in db.select('SELECT dict FROM zstd_dict'))
@@ -102,16 +128,20 @@ class SqliteSeforimConnection extends SqliteReadConnection implements SeforimSql
 }
 
 /// seforim.db through package:sqlite3 ([SeforimSqlDb] over
-/// [SqliteSeforimConnection]).
+/// [SqliteSeforimConnection]; [zstd], [zstdLib] and [openDatabase] as there).
 class SeforimDb extends SeforimSqlDb {
-  SeforimDb._(String path, String? zstdLib)
-      : super(path, (p) => SqliteSeforimConnection.open(p, zstdLib: zstdLib));
+  SeforimDb._(String path, String? zstdLib, ZstdDecoderFactory? zstd, SqliteDatabaseOpener? openDatabase)
+      : super(path, (p) => SqliteSeforimConnection.open(p, zstdLib: zstdLib, zstd: zstd, openDatabase: openDatabase));
 
-  static SeforimDb open(String path, {String? zstdLib}) => SeforimDb._(path, zstdLib);
+  static SeforimDb open(String path, {String? zstdLib, ZstdDecoderFactory? zstd, SqliteDatabaseOpener? openDatabase}) =>
+      SeforimDb._(path, zstdLib, zstd, openDatabase);
 
   /// A [SeforimDataSourceOpener] for [path] (an index build opens its own
-  /// connection on its isolate).
-  static SeforimDataSourceOpener opener(String path, {String? zstdLib}) => () => SeforimDb.open(path, zstdLib: zstdLib);
+  /// connection on its isolate; [zstd] and [openDatabase] go with it, so they
+  /// must be sendable).
+  static SeforimDataSourceOpener opener(String path,
+          {String? zstdLib, ZstdDecoderFactory? zstd, SqliteDatabaseOpener? openDatabase}) =>
+      () => SeforimDb.open(path, zstdLib: zstdLib, zstd: zstd, openDatabase: openDatabase);
 
   /// The open package:sqlite3 connection (reopened first if the file changed).
   Database get db => (connection as SqliteSeforimConnection).db;

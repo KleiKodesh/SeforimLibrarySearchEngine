@@ -33,6 +33,9 @@ fs4 = "0.13.1"
 unicode-general-category = "1.0"
 # The C ABI's MessagePack wire format.
 rmp-serde = "1"
+# se_zstd_* (seforim.db line content: zstd frames over the database's dictionaries); in the
+# lockfile through seforim-semantic's zstd 0.13, linked static (no system libzstd).
+zstd-safe = { version = "7", default-features = false, features = ["std"] }
 # SeforimSemanticSearch (submodule engine/SeforimSemanticSearch), C ABI se_sss_* (ffi.rs). Its IVF
 # search links a prebuilt static FAISS: OTZARIA_FAISS_DIR=$(dev/faiss-prebuilt/fetch_prebuilt.sh [<triple>]).
 seforim-semantic = { path = "../SeforimSemanticSearch/crates/api", features = ["faiss-ivf"] }

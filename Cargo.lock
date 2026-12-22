@@ -1453,6 +1453,7 @@ dependencies = [
  "unicode-general-category",
  "url",
  "winapi",
+ "zstd-safe 7.4.1",
 ]
 
 [[package]]

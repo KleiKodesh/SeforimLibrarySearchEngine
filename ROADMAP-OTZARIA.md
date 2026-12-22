@@ -67,7 +67,7 @@ Index, updates, user books:
 | book order changed (`indexing_repository.dart:2714`; `O/lib/main.dart:1006`) | `setBookOrder`, `warmBookOrder` | `SeforimLibrary.resort` (`E/library.dart:937`); warm: ❔ not needed |
 | economy indexing (`tantivy_data_provider.dart:159`) | `setEconomyIndexing` | user books only (`E/library.dart:279` `lowPriority`); library build: gap G4 |
 | own text / PDF books (`indexing_repository.dart:1335`, `:1705`, `:1769`, `:1275`; `:913`) | `addTextBookBytes`, `addPdfBookBytes`, `addDocumentsBatch`, `deleteDocumentsByFilePaths`, `getIndexedFilePaths` | `UserDocument.fromBytes` / `fromPdfPages` (`E/user_documents.dart:167`, `:187`), `SeforimLibrary.updateUserDocuments` (`E/library.dart:279`), `UserIndex.documents` (`E/user_index.dart:323`) |
-| attached libraries (`O/lib/attached_libraries/repository/attached_library_registry.dart:74`) | `configureAttachedLineSource` | gap G5 |
+| attached libraries (`O/lib/attached_libraries/repository/attached_library_registry.dart:74`) | `configureAttachedLineSource` | `CompositeSeforimDataSource` (`E/composite_source.dart`): seforim.db, attached DBs and user_books.db as one source, a stable slot per DB (G5) |
 | free memory (`tantivy_data_provider.dart:831`) | `releaseMemory` | `SearchWorker.releaseMemory` (`E/async_search.dart:188`) |
 | release index for the full package (`O/lib/main.dart:1638`, `O/lib/indexing/services/release_index_builder_cli.dart:221`) | `setBulkIndexing`, `optimize` | `SeforimLibrary.buildOrUpdateIndex` |
 
@@ -94,13 +94,13 @@ Semantic and combined:
 | G2 | No release: package 0.3.0 has no `v0.3.0` (hook builds with cargo); Otzaria's CI gate (`O/.github/workflows/search_engine_binaries.yml`) expects published binaries; pub.dev or git dependency undecided | release | tag a release (all desktop + mobile targets, hashes pinned); decide the distribution |
 | G3 | Speed rule not met for every type (BENCHMARK-RESULTS.md, run 51019830170): fuzzy2-common 111 ms, relevance-common 107, relevance-words-common 108, line regex over the library 541 ms / 1.2 s | `engine/` | fix in the engine (no index format change) or report the measured floor |
 | G4 | Economy indexing of the library build (Otzaria toggles it while building) | `otzaria/` (`E/index_builder.dart`) | a priority / threads option on `buildOrUpdateIndex` |
-| G5 | One `SeforimDataSource` per library: Otzaria's attached databases and its user-books DB need a composite source (ids, texts, titles) or the user index | Otzaria app | a composite source over its DBs, or index them as user documents |
+| G5 | ✅ Closed. `CompositeSeforimDataSource` (`E/composite_source.dart`): the main seforim.db, attached databases and user_books.db as ONE source; each a part with a stable slot (0..63) the host keeps for it; ids `(slot << 30) + id` (footnotes re-encoded, slot 0 unchanged), every read sent to its part, catalog order part after part, one index, per-book update per part (`otzaria/demo/test/composite_source_test.dart`). Otzaria: one `SeforimDb` (or its own source) per DB | `otzaria/` | - |
 | G6 | Combined search: the library index stores no line text, so the phrase / rare-word bonuses and identical-text grouping score 0 (ENGINE-REFERENCE.md "Combined (hybrid) search" step 2); ranking vs Otzaria ❔ | `engine/` | take the candidates' texts from the host, as line regex does (no index change); measure ranking vs 7.6.2 |
 | G7 | Semantic and combined calls are synchronous and not on the worker isolate; `SeforimLibrary` has no semantic / combined entry (CONTRIBUTING "Simple API") | `otzaria/` | run them on the worker (or a semantic worker) with one simple call |
 | G8 | Hit counts vs Otzaria 7.6.2: the comparison section of BENCHMARK-RESULTS.md is pending; the last comparison is with 5babbce | `dev/` | run it on the full library, explain every difference |
 | G9 | Engine traces / highlight stats used by Otzaria's diagnostics report | `otzaria/` / `engine/` | add, or drop from Otzaria's report |
 | G10 | `setVocalizedSnippets`: snippets are drawn on the host's text, so the app picks the vocalized text ❔ | Otzaria app | check with a vocalized result page |
-| G11 | `seforim_db_sqlite.dart` decodes zstd through a system `libzstd` (Windows fallback: Git for Windows) | Otzaria app | implement `SeforimSqlConnection` over Otzaria's own sqlite3 + `zstandard_native` (`O/pubspec.yaml:112`) |
+| G11 | ✅ Closed. No system library: zstd frames decode through the engine's own zstd by default (C ABI `se_zstd_*`, ABI 81, `EngineZstdDecoder`); the host plugs in its own zstd (`ZstdDecoders.library(openZstandardLib)`: Otzaria's `zstandard_native`, `O/pubspec.yaml:112`) and its own sqlite open (`openDatabase:`) on `SeforimDb.open` / `opener` / `openSeforimLibrary`, on the build isolate too (`otzaria/demo/test/zstd_engine_test.dart`, Linux / Windows / macOS) | `otzaria/` | - |
 | G12 | Mobile: Android / iOS libraries with FAISS compiled in never built in a release run; binary size ❔. Otzaria keeps semantic off there (`O/lib/semantic_search/repository/semantic_platform_support.dart:8`) | release | dry run of `release.yml`; size check |
 
 ## Index compatibility and migration
@@ -171,7 +171,7 @@ A live test with both apps at once: ⬜.
 1. ⬜ **Engine ready for Otzaria.** G1 (✅), G2, G3, G4, G7, G8, G12 closed. Done: a tagged release with every
    target's hash pinned; `otzaria/demo` tests green with 7.6.2 goldens; BENCHMARK-RESULTS.md with no
    over-budget row (or a measured floor) and the hit-count comparison filled in.
-2. ⬜ **Full-text switch in Otzaria.** Data source over Otzaria's own DB layer (G5, G11), gateway and
+2. ⬜ **Full-text switch in Otzaria.** Data source over Otzaria's own DB layer (G5, G11 ✅ in the package), gateway and
    indexing on `SeforimLibrary` / `OtzariaSearch`, helpers from `otzaria_search`, tests ported. Done: zero
    imports of `otzaria_search_engine`; `flutter_tests.yml` green; the live test passes on the three desktops.
 3. ⬜ **Index migration and lock.** First run builds (or downloads) the new index, then removes the old one;

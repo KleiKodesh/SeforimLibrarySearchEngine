@@ -12,6 +12,7 @@ import 'otzaria_search.dart';
 import 'book_updates.dart';
 import 'note_ids.dart';
 import 'data_source.dart';
+import 'composite_source.dart' show CompositeSeforimDataSource;
 import 'seforim_sql_db.dart' show SeforimSqlDb;
 
 /// Lines per commit of [buildIndexFromDb]: the disjoint full build merges 4
@@ -79,7 +80,7 @@ void buildIndexFromDb(SeforimDataSource db, String dir,
     var batchBytes = 0;
     // The scan reads every line once: no big SQLite page cache or mmap for it
     // (memexp run 46315698852: lower build peak, same time).
-    if (db is SeforimSqlDb) db.leanScan(true);
+    _leanScan(db, true);
     try {
       report(IndexBuildStage.indexing, 0, total);
       for (final bookId in books) {
@@ -114,7 +115,7 @@ void buildIndexFromDb(SeforimDataSource db, String dir,
       w.close();
       rethrow;
     } finally {
-      if (db is SeforimSqlDb) db.leanScan(false);
+      _leanScan(db, false);
     }
     report(IndexBuildStage.indexing, position, total);
     if (cancelled?.call() ?? false) {
@@ -257,4 +258,10 @@ abstract final class SeforimIndexBuilder {
           send.send(['$e', st]);
         }
       });
+}
+
+/// [SeforimSqlDb.leanScan] of the source (each part of a composite one).
+void _leanScan(SeforimDataSource db, bool on) {
+  if (db is SeforimSqlDb) db.leanScan(on);
+  if (db is CompositeSeforimDataSource) db.leanScan(on);
 }

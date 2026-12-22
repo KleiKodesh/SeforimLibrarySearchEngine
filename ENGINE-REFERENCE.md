@@ -475,9 +475,10 @@ version>\x64\Microsoft.VC14x.CRT` and `...OpenMP`), so they are never older than
 their SHA-256 sums in `vc-runtime.sha256` (hosts verify before use); dispatch
 the workflow with `sha` to add them to an older release. Kitvei HaKodesh fetches them with the library
 (its `KitveiHakodesh.Core.csproj`, target `FetchEngineVcRuntime`) into every output beside
-`seforim_search_native.dll`. That is enough on Windows 10 and later, which have the Universal CRT
-(`api-ms-win-crt-*`, `ucrtbase.dll`) the four DLLs import; Windows 8.1 without its UCRT update fails to
-load them (VM check, 2026-12-22), and on Windows 7 the library itself fails with error 127 (a function it imports is missing). The tagged release (`release.yml`, x64 + arm64) does not carry them yet:
+`seforim_search_native.dll`; it supports Windows 10 or later only (2026-12-22). Windows 10 and later have
+the Universal CRT (`api-ms-win-crt-*`, `ucrtbase.dll`) the four DLLs import; Windows 8.1 without its UCRT
+update fails to load them (VM check, 2026-12-22), and on Windows 7 the library itself fails with error 127
+(a function it imports is missing). The tagged release (`release.yml`, x64 + arm64) does not carry them yet:
 a host of those builds ships them itself, matching the arch. Every Windows build's imports are checked
 (`dev/release/windows_imports.py`; `--shipped DIR` also requires every redistributable import in DIR,
 same machine type): a DLL outside Windows and the redistributable fails the build by name. A new

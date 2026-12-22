@@ -1145,18 +1145,10 @@ int? _parseGap(String s) {
 /// Otzaria's `resolve_gaps`: the allowed words between each adjacent pair.
 List<int> resolveGaps(Map<String, String> customSpacing, int distance, int wordCount) {
   final gaps = wordCount > 0 ? wordCount - 1 : 0;
-  if (customSpacing.isEmpty) return List.filled(gaps, distance);
-  var maxCustom = 0;
-  var any = false;
-  for (final v in customSpacing.values) {
-    final p = _parseGap(v);
-    if (p != null && (!any || p > maxCustom)) {
-      maxCustom = p;
-      any = true;
-    }
-  }
+  // Otzaria 7.6.2 (hebrew_query.rs resolve_gaps): a pair's value overrides
+  // [distance] for that pair only; a missing or unparseable one keeps it.
   return [
     for (var i = 0; i < gaps; i++)
-      switch (customSpacing['$i-${i + 1}']) { final String v => _parseGap(v) ?? maxCustom, null => maxCustom }
+      switch (customSpacing['$i-${i + 1}']) { final String v => _parseGap(v) ?? distance, null => distance }
   ];
 }

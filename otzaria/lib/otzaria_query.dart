@@ -248,8 +248,8 @@ class OtzariaSearch {
   final bool marksIndex;
 
   /// Otzaria's customSpacing: gap per consecutive word pair (index i = between
-  /// word i and i+1). As Otzaria's `resolve_gaps`: a missing pair takes the
-  /// largest custom value, and any order is ignored when it is set.
+  /// word i and i+1). As Otzaria 7.6.2's `resolve_gaps`: a missing pair takes
+  /// [distance], and any order is ignored when it is set.
   final Map<int, int>? customSpacing;
 
   /// Otzaria's negativeQuery: words that must not appear. It runs with the
@@ -436,8 +436,8 @@ class OtzariaSearch {
 
   /// Otzaria's `resolve_gaps` + `resolve_proximity` (hebrew_query.rs) for
   /// [wordCount] words, sent as the engine's own proximity rule: with
-  /// [spacing], each pair its value (a missing pair takes the largest one),
-  /// in order; without, [distance] for every pair, in order or (anyOrder)
+  /// [spacing], each pair its value (a missing pair takes [distance], as
+  /// Otzaria 7.6.2), in order; without, [distance] for every pair, in order or (anyOrder)
   /// all words inside one window of (k-1)(distance+1) positions.
   Proximity _proximity(int wordCount, Map<int, int>? spacing) {
     if (spacing == null || spacing.isEmpty) {
@@ -445,8 +445,7 @@ class OtzariaSearch {
           ? Proximity.anyOrder(distance)
           : Proximity.ordered(List.filled(wordCount - 1, distance));
     }
-    final maxCustom = spacing.values.fold<int>(0, (m, v) => v > m ? v : m);
-    return Proximity.ordered([for (var i = 0; i < wordCount - 1; i++) spacing[i] ?? maxCustom]);
+    return Proximity.ordered([for (var i = 0; i < wordCount - 1; i++) spacing[i] ?? distance]);
   }
 
   /// The negative words (advanced mode only). As for the positive words,

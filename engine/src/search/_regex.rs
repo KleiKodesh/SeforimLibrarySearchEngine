@@ -1664,6 +1664,7 @@ impl LineIndex {
         let line_last = self.fields.line_last.map(|f| searcher.schema().get_field_name(f).to_string());
         let mut known: std::collections::HashMap<String, Option<BTreeSet<Vec<u8>>>> = std::collections::HashMap::new();
         let mut alternatives: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+        let mut trivial = 0;
         for shape in &plan.shapes {
             let mut keep = Vec::with_capacity(shape.atoms.len());
             let mut terms = Vec::new();
@@ -1690,7 +1691,15 @@ impl LineIndex {
             let Some(kept) = without(shape, &keep) else {
                 return Ok(None);
             };
+            if kept.atoms.len() == 1 && kept.start_max.is_none() && kept.end_slack.is_none() {
+                trivial += 1;
+            }
             alternatives.push((Occur::Should, Box::new(ShapeQuery { field: self.fields.text, line_last: line_last.clone(), shape: kept, terms })));
+        }
+        // positions add nothing to a lone word with no edge bound: the word
+        // clauses already ask for it, without reading positions
+        if trivial == plan.shapes.len() {
+            return Ok(None);
         }
         Ok(Some(match alternatives.len() {
             0 => Box::new(tantivy::query::EmptyQuery),

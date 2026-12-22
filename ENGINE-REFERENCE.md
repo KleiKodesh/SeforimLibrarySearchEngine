@@ -939,7 +939,11 @@ way: every query, collector and statistic sees one index with more segments.
     within as many of the line's last content word (`line_last`, already in the index);
     alternation is an OR, a repetition's further copies and optional parts widen gaps, an
     atom naming too much is dropped and the gaps around it add up. `ShapeQuery` checks a
-    chain on the atoms' positional postings. No index change; the host's texts only confirm
+    chain on the atoms' positional postings (an atom's terms as a min-heap union, so an open atom
+    of hundreds of terms moves only the postings behind each step; `$` read first on the last
+    atom, then each atom's positions only when the chain gets to it); a stretch that can hold no
+    separator or quote (`[א-ת]+`) counts as one word at most; a lone atom with no edge bound
+    reads no positions (the word clauses already ask for it). No index change; the host's texts only confirm
     the candidates. A property test (random patterns over a random library,
     `line_regex_candidates_hold_every_match`) checks the candidates hold every match a brute
     force run finds. `SEFORIM_LINE_REGEX=words` (A/B): the fixed words alone.

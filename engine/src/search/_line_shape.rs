@@ -115,22 +115,30 @@ pub struct Span {
     /// Every non-empty match starts (ends) with a separator.
     first_sep: bool,
     last_sep: bool,
+    /// No match holds a separator or a quote: whatever its length, the
+    /// scanner reads it as part of one word (at most one word starts in it).
+    joins: bool,
 }
 
 impl Span {
     fn empty() -> Span {
-        Span { min_len: 0, max_len: Some(0), word_chars: Some(0), must_sep: false, first_sep: true, last_sep: true }
+        Span { min_len: 0, max_len: Some(0), word_chars: Some(0), must_sep: false, first_sep: true, last_sep: true, joins: true }
     }
 
     /// The words that can start inside a match: each needs a char that can
     /// start one, and no two start next to each other.
     pub fn max_starts(&self) -> Option<u32> {
-        match (self.word_chars, self.max_len) {
+        let starts = match (self.word_chars, self.max_len) {
             (Some(w), Some(l)) => Some(w.min(l.div_ceil(2))),
             (Some(w), None) => Some(w),
             (None, Some(l)) => Some(l.div_ceil(2)),
             (None, None) => None,
+        };
+        if self.joins {
+            // one word at most, however long
+            return Some(starts.map_or(1, |s| s.min(1)));
         }
+        starts
     }
 
     fn can_be_empty(&self) -> bool {
@@ -162,6 +170,7 @@ impl Span {
             } else {
                 b.last_sep
             },
+            joins: self.joins && b.joins,
         }
     }
 
@@ -174,6 +183,7 @@ impl Span {
             must_sep: self.must_sep && b.must_sep,
             first_sep: (self.always_empty() || self.first_sep) && (b.always_empty() || b.first_sep),
             last_sep: (self.always_empty() || self.last_sep) && (b.always_empty() || b.last_sep),
+            joins: self.joins && b.joins,
         }
     }
 }
@@ -197,14 +207,14 @@ fn literal(hir: &Hir) -> Option<&str> {
 }
 
 /// The chars a class can match, as (can start a word, every char a
-/// separator, only chars that start words); stops reading as soon as the
-/// answers are known.
-fn class_kinds(class: &Class) -> (bool, bool, bool) {
+/// separator, only chars that start words, a separator or quote among them);
+/// stops reading as soon as the answers are known.
+fn class_kinds(class: &Class) -> (bool, bool, bool, bool) {
     let ranges: Vec<(char, char)> = match class {
         Class::Unicode(c) => c.ranges().iter().map(|r| (r.start(), r.end())).collect(),
         Class::Bytes(c) => c.ranges().iter().map(|r| (char::from(r.start()), char::from(r.end()))).collect(),
     };
-    let (mut word, mut all_sep, mut only_word) = (false, true, true);
+    let (mut word, mut all_sep, mut only_word, mut breaks) = (false, true, true, false);
     'outer: for (a, b) in ranges {
         for c in a..=b {
             if starts_word(c) {
@@ -214,17 +224,20 @@ fn class_kinds(class: &Class) -> (bool, bool, bool) {
                 if !is_sep(c) {
                     all_sep = false;
                 }
+                if is_sep(c) || is_quote(c) {
+                    breaks = true;
+                }
                 // a mark is dropped from the view: it never matches there
                 if !is_word_mark(c) {
                     only_word = false;
                 }
             }
-            if word && !all_sep && !only_word {
+            if word && !all_sep && !only_word && breaks {
                 break 'outer;
             }
         }
     }
-    (word, all_sep, only_word && word)
+    (word, all_sep, only_word && word, breaks)
 }
 
 /// What `hir` can span ([`Span`]).
@@ -241,10 +254,11 @@ pub fn span(hir: &Hir) -> Span {
                 must_sep: chars.iter().any(|c| is_sep(*c)),
                 first_sep: chars.first().is_none_or(|c| is_sep(*c)),
                 last_sep: chars.last().is_none_or(|c| is_sep(*c)),
+                joins: !chars.iter().any(|c| is_sep(*c) || is_quote(*c)),
             }
         }
         HirKind::Class(class) => {
-            let (word, all_sep, _) = class_kinds(class);
+            let (word, all_sep, _, breaks) = class_kinds(class);
             Span {
                 min_len: 1,
                 max_len: Some(1),
@@ -252,6 +266,7 @@ pub fn span(hir: &Hir) -> Span {
                 must_sep: all_sep,
                 first_sep: all_sep,
                 last_sep: all_sep,
+                joins: !breaks,
             }
         }
         HirKind::Repetition(rep) => {
@@ -268,6 +283,7 @@ pub fn span(hir: &Hir) -> Span {
                 must_sep: rep.min >= 1 && sub.must_sep,
                 first_sep: sub.first_sep,
                 last_sep: sub.last_sep,
+                joins: sub.joins,
             }
         }
         HirKind::Capture(capture) => span(&capture.sub),
@@ -425,7 +441,7 @@ fn literal_elems(text: &str) -> Vec<Elem> {
                 if let Some(p) = last {
                     // the quote run between: no start inside, maybe the same position
                     if position > p {
-                        out.push(Elem::Gap(Span { min_len: 1, max_len: None, word_chars: Some(0), must_sep: false, first_sep: false, last_sep: false }));
+                        out.push(Elem::Gap(Span { min_len: 1, max_len: None, word_chars: Some(0), must_sep: false, first_sep: false, last_sep: false, joins: false }));
                     } else {
                         continue;
                     }
@@ -681,11 +697,72 @@ impl tantivy::query::Query for ShapeQuery {
     }
 }
 
-type TermUnion = tantivy::query::SimpleUnion<tantivy::postings::SegmentPostings>;
+/// The postings of one atom's terms as one positioned doc stream: a
+/// min-heap by current doc, so a step or a seek moves only the postings
+/// behind it (an open atom such as `רב*` can name hundreds of terms; a
+/// union that seeks every one of them at each step is far slower).
+struct TermUnion {
+    postings: Vec<tantivy::postings::SegmentPostings>,
+    heap: std::collections::BinaryHeap<std::cmp::Reverse<(tantivy::DocId, u32)>>,
+    docs: u32,
+}
+
+impl TermUnion {
+    fn build(postings: Vec<tantivy::postings::SegmentPostings>) -> TermUnion {
+        use tantivy::DocSet;
+        let docs = postings.iter().map(|p| p.size_hint()).fold(0u32, u32::saturating_add);
+        let heap = postings.iter().enumerate().map(|(i, p)| std::cmp::Reverse((p.doc(), i as u32))).collect();
+        TermUnion { postings, heap, docs }
+    }
+
+    fn doc(&self) -> tantivy::DocId {
+        self.heap.peek().map_or(tantivy::TERMINATED, |r| r.0 .0)
+    }
+
+    /// Moves every posting behind `target` to it or past it.
+    fn seek(&mut self, target: tantivy::DocId) -> tantivy::DocId {
+        use tantivy::DocSet;
+        while let Some(&std::cmp::Reverse((d, i))) = self.heap.peek() {
+            if d >= target {
+                break;
+            }
+            self.heap.pop();
+            let next = self.postings[i as usize].seek(target);
+            self.heap.push(std::cmp::Reverse((next, i)));
+        }
+        self.doc()
+    }
+
+    fn advance(&mut self) -> tantivy::DocId {
+        let d = self.doc();
+        if d == tantivy::TERMINATED {
+            return d;
+        }
+        self.seek(d + 1)
+    }
+
+    /// The positions of every term at the current doc, sorted.
+    fn positions(&mut self, out: &mut Vec<u32>) {
+        use tantivy::postings::Postings;
+        let d = self.doc();
+        let mut at: Vec<u32> = Vec::new();
+        for r in self.heap.iter() {
+            if r.0 .0 == d {
+                at.push(r.0 .1);
+            }
+        }
+        for i in &at {
+            self.postings[*i as usize].append_positions_with_offset(0, out);
+        }
+        if at.len() > 1 {
+            out.sort_unstable();
+            out.dedup();
+        }
+    }
+}
 
 impl tantivy::query::Weight for ShapeQuery {
     fn scorer(&self, reader: &tantivy::SegmentReader, _boost: tantivy::Score) -> tantivy::Result<Box<dyn tantivy::query::Scorer>> {
-        use tantivy::DocSet;
         let inverted = reader.inverted_index(self.field)?;
         let mut unions = Vec::with_capacity(self.terms.len());
         for terms in &self.terms {
@@ -706,9 +783,10 @@ impl tantivy::query::Weight for ShapeQuery {
         };
         // the rarest atom leads the intersection
         let mut lead: Vec<usize> = (0..unions.len()).collect();
-        lead.sort_by_key(|i| unions[*i].size_hint());
+        lead.sort_by_key(|i| unions[*i].docs);
         let mut scorer = ShapeScorer { unions, lead, shape: self.shape.clone(), line_last, positions: Vec::new(), doc: 0 };
-        scorer.doc = scorer.settle(scorer.unions[scorer.lead[0]].doc());
+        let first = scorer.unions[scorer.lead[0]].doc();
+        scorer.doc = scorer.settle(first);
         Ok(Box::new(scorer))
     }
 
@@ -730,8 +808,6 @@ impl ShapeScorer {
     /// The first doc at or after `target` where every atom is and the
     /// positions fit (TERMINATED: none).
     fn settle(&mut self, mut target: tantivy::DocId) -> tantivy::DocId {
-        use tantivy::postings::Postings;
-        use tantivy::DocSet;
         loop {
             if target == tantivy::TERMINATED {
                 return target;
@@ -753,27 +829,65 @@ impl ShapeScorer {
             self.positions.resize_with(self.unions.len(), Vec::new);
             let n = self.unions.len();
             let last = self.line_last.as_ref().and_then(|c| c.first(target)).unwrap_or(0);
-            // the edges first, each on one atom's positions (a line ruled out
-            // there reads no other atom's)
-            self.positions[n - 1].clear();
-            self.unions[n - 1].positions(&mut self.positions[n - 1]);
-            let end_fails = match self.shape.end_slack {
-                Some(slack) if last > 0 => {
-                    self.positions[n - 1].last().is_none_or(|p| u64::from(*p) + u64::from(slack) + 1 < last)
-                }
-                _ => false,
-            };
-            if !end_fails {
-                for i in 0..n - 1 {
-                    self.positions[i].clear();
-                    self.unions[i].positions(&mut self.positions[i]);
-                }
+            // `$` first, on the last atom's positions (a line ruled out there
+            // reads no other atom's)
+            let end_first = self.shape.end_slack.is_some() && last > 0;
+            let mut end_fails = false;
+            if end_first {
+                self.positions[n - 1].clear();
+                self.unions[n - 1].positions(&mut self.positions[n - 1]);
+                let slack = u64::from(self.shape.end_slack.unwrap_or(0));
+                end_fails = self.positions[n - 1].last().is_none_or(|p| u64::from(*p) + slack + 1 < last);
             }
-            if !end_fails && positions_fit(&self.shape, &self.positions, last) {
+            if !end_fails && self.chain_fits(last, end_first) {
                 return target;
             }
             let u = &mut self.unions[self.lead[0]];
             target = u.advance();
+        }
+    }
+}
+
+impl ShapeScorer {
+    /// [`positions_fit`] reading each atom's positions only when the chain
+    /// gets to it (`last_read`: the last atom's are read already): a line
+    /// ruled out at an early atom reads no later one's.
+    fn chain_fits(&mut self, line_last: u64, last_read: bool) -> bool {
+        let n = self.unions.len();
+        let read = |this: &mut Self, i: usize| {
+            if i + 1 < n || !last_read {
+                this.positions[i].clear();
+                this.unions[i].positions(&mut this.positions[i]);
+            }
+        };
+        read(self, 0);
+        let mut cur: Vec<u32> = match self.shape.start_max {
+            Some(m) => self.positions[0].iter().copied().take_while(|p| *p <= m).collect(),
+            None => self.positions[0].clone(),
+        };
+        for i in 0..self.shape.gaps.len() {
+            if cur.is_empty() {
+                return false;
+            }
+            read(self, i + 1);
+            let (lo, hi) = self.shape.gaps[i];
+            let mut next = Vec::new();
+            let mut j = 0;
+            for &p in &self.positions[i + 1] {
+                let min_q = hi.map_or(0, |h| p.saturating_sub(h));
+                while j < cur.len() && cur[j] < min_q {
+                    j += 1;
+                }
+                if j < cur.len() && cur[j].saturating_add(lo) <= p {
+                    next.push(p);
+                }
+            }
+            cur = next;
+        }
+        let Some(&last) = cur.last() else { return false };
+        match self.shape.end_slack {
+            Some(slack) if line_last > 0 => u64::from(last) + u64::from(slack) + 1 >= line_last,
+            _ => true,
         }
     }
 }
@@ -801,7 +915,7 @@ impl tantivy::DocSet for ShapeScorer {
     }
 
     fn size_hint(&self) -> u32 {
-        self.unions[self.lead[0]].size_hint()
+        self.unions[self.lead[0]].docs
     }
 }
 

@@ -17,10 +17,12 @@ con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
 
 def body(v):
     if isinstance(v, bytes):
-        try:
-            return T.z.decompress(v).decode("utf-8")
-        except Exception:
-            return v.decode("utf-8", "replace")
+        for zd in [None] + list(T.dicts.values()):
+            try:
+                return (T.z.decompress(v, zstd_dict=zd) if zd else T.z.decompress(v)).decode("utf-8")
+            except Exception:
+                continue
+        return "UNDECODED:" + v.hex()
     return v
 
 def notes(lid):

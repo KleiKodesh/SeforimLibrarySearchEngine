@@ -460,6 +460,9 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   postings read once in doc order, a pair decided when L + 1 is read; `SEFORIM_CROSS_LINE=chained`)
   measured slower (run 46339044079: 281 vs 200 ms common phrase total): reading positions of every
   line holding a slot term costs more than the bitmap AND + positions of the candidate pairs only. In tests `cross_line::find` runs both and asserts equal pairs.
+- Line regex candidates come from word positions (default; `engine/src/search/_line_shape.rs`).
+  `SEFORIM_LINE_REGEX=words` (A/B only, read once per process like `SEFORIM_CROSS_LINE`) gives the
+  old candidates (the fixed words anywhere): the typespeed run's baseline. No host sets it.
 - Cross-line joins CONTENT words (Otzaria `content_range`): line-edge enumerators are
   skipped via the `line_first` / `line_last` fields (`engine/src/search/_cross_line.rs`).
 - `%` is FtsLib's GrammarExpander (its own 34/32 tables), NOT the Otzaria walk options.

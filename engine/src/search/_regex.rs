@@ -899,6 +899,23 @@ pub const CLAUSE_POSTINGS_CAP: u64 = 3_000_000;
 /// Otzaria's `CLAUSE_MAX_TERMS`: a partial fragment matching more terms than
 /// this is not selective (dropped).
 pub const CLAUSE_MAX_TERMS: usize = 50_000;
+
+static CAP_TERMS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(CLAUSE_MAX_TERMS);
+static CAP_POSTINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(CLAUSE_POSTINGS_CAP);
+
+/// The caps a clause or word atom must stay within to narrow anything:
+/// [`CLAUSE_MAX_TERMS`] / [`CLAUSE_POSTINGS_CAP`] unless a test lowered them.
+pub(crate) fn clause_caps() -> (usize, u64) {
+    (CAP_TERMS.load(std::sync::atomic::Ordering::Relaxed), CAP_POSTINGS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Tests only (process-wide): lower the clause caps so more fixed words
+/// count as not selective (the dropped-word paths run on a small library).
+#[doc(hidden)]
+pub fn set_clause_caps_for_tests(terms: usize, postings: u64) {
+    CAP_TERMS.store(terms, std::sync::atomic::Ordering::Relaxed);
+    CAP_POSTINGS.store(postings, std::sync::atomic::Ordering::Relaxed);
+}
 /// Otzaria's `MAX_LINE_HITS`: the matching lines one line-regex search over
 /// the library keeps; the count that meets one more passing line drops it
 /// and the hits after it and ends the search truncated
@@ -1439,7 +1456,7 @@ use std::sync::Arc;
 use tantivy::query::{AllQuery, BooleanQuery, EnableScoring, Occur, Query};
 use tantivy::{DocId, Searcher};
 
-use super::{Fragment, LinePlan, CLAUSE_MAX_TERMS, CLAUSE_POSTINGS_CAP};
+use super::{clause_caps, Fragment, LinePlan};
 use crate::index::fm_index::FmIndex;
 use crate::index::lines::{LineIndex, LINE_FLAG_LONG_WORD};
 use crate::search::_same_section::DocSetQuery;
@@ -1606,7 +1623,7 @@ impl LineIndex {
                     Some((found, n)) => {
                         postings += n;
                         terms.extend(found);
-                        if terms.len() >= CLAUSE_MAX_TERMS || postings > CLAUSE_POSTINGS_CAP {
+                        if terms.len() >= clause_caps().0 || postings > clause_caps().1 {
                             selective = false;
                         }
                     }
@@ -1753,7 +1770,7 @@ impl LineIndex {
                         if found.insert(stream.key().to_vec()) {
                             postings += u64::from(stream.value().doc_freq);
                         }
-                        if found.len() >= CLAUSE_MAX_TERMS || postings > CLAUSE_POSTINGS_CAP {
+                        if found.len() >= clause_caps().0 || postings > clause_caps().1 {
                             return Ok(None);
                         }
                     }
@@ -1801,7 +1818,7 @@ impl LineIndex {
             if found.insert(term.to_vec()) {
                 postings += u64::from(doc_freq);
             }
-            Ok(found.len() < CLAUSE_MAX_TERMS && postings <= CLAUSE_POSTINGS_CAP)
+            Ok(found.len() < clause_caps().0 && postings <= clause_caps().1)
         };
         for (i, segment) in searcher.segment_readers().iter().enumerate() {
             let inverted = segment.inverted_index(field)?;

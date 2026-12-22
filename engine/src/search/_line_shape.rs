@@ -489,8 +489,11 @@ fn merge_pieces(chain: Vec<Elem>) -> Vec<Item> {
         }
         let text: Option<String> = pieces.iter().map(|p| literal(p).map(str::to_string)).collect();
         let pattern = Hir::concat(std::mem::take(pieces));
-        // a piece that can be empty only: no word
-        if span(&pattern).always_empty() {
+        // letters that may be absent are no word the line must hold: only
+        // the text they span
+        let spanned = span(&pattern);
+        if spanned.can_be_empty() {
+            out.push(Item::Gap(spanned));
             return;
         }
         out.push(Item::Atom { text, pattern });

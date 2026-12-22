@@ -2443,10 +2443,11 @@ impl LineIndex {
             };
             let child = collector.for_segment(0, segment)?;
             let t_scorer = std::time::Instant::now();
-            let scorer = weight.scorer(segment, 1.0)?;
+            // on the search pool: a broad walk splits its dictionary walk there
+            let scorer = crate::search::searcher::pool::search_pool().install(|| weight.scorer(segment, 1.0))?;
             if timing {
-                // the walks' scorers read every matching posting here (a walk
-                // fills its whole-segment doc bitmap), before the scan starts
+                // the walks run here (dictionary walk, caps) and open their
+                // postings, before the scan starts
                 eprintln!("  [timing] scorer (postings read): {:.1} ms", t_scorer.elapsed().as_secs_f64() * 1000.0);
             }
             // a scoped scan jumps between the scope's doc ranges instead of
@@ -2510,7 +2511,7 @@ impl LineIndex {
             if cancel.is_some() || start > 0 {
                 // Cancellable or resumed: walk the scorer (checking the
                 // token every 4096 docs), seeking to `start`.
-                let mut scorer = weight.scorer(segment, 1.0)?;
+                let mut scorer = crate::search::searcher::pool::search_pool().install(|| weight.scorer(segment, 1.0))?;
                 if scorer.doc() < start {
                     scorer.seek(start);
                 }

@@ -340,20 +340,49 @@ for set_, title in SETS:
     md.append("\n</details>\n")
 
 _ts = os.path.join(SP, "typespeed", "typespeed.json")
-if os.path.exists(_ts):
+md.append("## First-page speed per search type (the 100 ms rule)\n")
+if not os.path.exists(_ts):
+    md.append("Pending: workflow search-speed-vs-otzaria.yml, results in `dev/full-library-runs/results/typespeed/`.\n")
+else:
     _d = json.load(open(_ts, encoding="utf-8"))
-    md.append("## Search speed per search type, ours vs Otzaria\n")
-    md.append(_d["meta"] + " Full tables, ours' stages and charts: `dev/full-library-runs/results/typespeed/typespeed-report.md` "
-              "(workflow search-speed-vs-otzaria.yml). Warm medians; first = first page of 256 hits with snippets, total = every "
-              "hit known (Otzaria: one call, first = total, page cache cleared before each run).\n")
-    md.append("| type | query | ours hits | Otzaria hits | ours first | ours total | Otzaria |")
-    md.append("|---|---|---|---|---|---|---|")
+    _b = _d.get("budget_ms", 100)
+    md.append(_d["meta"] + "\n")
+    md.append(f"Rule (CONTRIBUTING.md \"Search speed\"): the first page ({_d['page']} rows with snippets) within {_b:.0f} ms "
+              "warm through each host. Dart = the simple API `SeforimLibrary.search(...).first` (worker isolate, streamed "
+              "search, page texts from seforim.db, snippets, short rows' context, references, titles); C# = "
+              "`SeforimIndex.SearchStreaming` + `Pull` + `GetHits` + the page's texts in one statement + `LocateBatch` + the "
+              "short rows' context; Otzaria = its engine's `search_and_count` with the same page size (page cache cleared). "
+              "Each clock starts at the search call; the index, worker and DB connection are open before it. Warm = median "
+              "of the warm runs (slowest warm run in brackets), cold = the process's first search; **bold** = over budget. "
+              "Engine stages, per-query logs and the engine's stage timings: `dev/full-library-runs/results/typespeed/`.\n")
+    md.append("| type | query | hits | Dart warm | C# warm | Otzaria warm | Dart cold | C# cold | Otzaria cold |")
+    md.append("|---|---|---|---|---|---|---|---|---|")
+    _over = []
     for _ty in _d["types"]:
         for _q in _ty["queries"]:
-            _r = _d["rows"].get(_q) or {}; _o = _r.get("ours") or {}; _z = _r.get("otz") or {}
-            _h = lambda x: f"{x['hits']:,}" if x.get("exit") == 0 else "n/a"
-            md.append(f"| {_ty['name']} | {_q} | {_h(_o)} | {_h(_z)} | {t(_o.get('warm', {}).get('first_ms'))} | "
-                      f"{t(_o.get('warm', {}).get('total_ms'))} | {t(_z.get('warm', {}).get('total_ms'))} |")
+            _r = _d["rows"].get(_q) or {}
+            def _c(h, kind="warm", _r=_r, _q=_q):
+                x = _r.get(h)
+                if not x:
+                    return "-"
+                if x.get("exit"):
+                    _over.append((_q, h, "failed")) if kind == "warm" and h in ("dart", "cs") else None
+                    return f"exit {x['exit']}"
+                v = x[kind]["first_ms"]
+                if kind == "warm" and h in ("dart", "cs") and v > _b:
+                    _over.append((_q, h, t(v)))
+                    return f"**{t(v)}** ({t(x.get('warm_max'))})"
+                return t(v) + (f" ({t(x['warm_max'])})" if kind == "warm" and x.get("warm_max") is not None else "")
+            _e = _r.get("engine") or {}
+            _h = f"{_e['hits']:,}" if _e and not _e.get("exit") else "-"
+            md.append(f"| {_ty['name']} | {_q} | {_h} | {_c('dart')} | {_c('cs')} | {_c('otz')} | {_c('dart', 'cold')} | "
+                      f"{_c('cs', 'cold')} | {_c('otz', 'cold')} |")
+    md.append("")
+    md.append("Over budget (warm): " + ("none." if not _over else "; ".join(f"{q} ({h}: {v})" for q, h, v in _over) + ".") + "\n")
+    for _h, _n in (("dart", "Dart"), ("cs", "C#"), ("otz", "Otzaria")):
+        _v = sorted((x[_h]["cold"]["first_ms"], q) for q, x in _d["rows"].items() if x.get(_h) and not x[_h].get("exit"))
+        if _v:
+            md.append(f"- Cold, {_n}: median {t(statistics.median(c for c, _ in _v))}, max {t(_v[-1][0])} ({_v[-1][1]}).")
     md.append("")
 
 md.append("## Snippets from positions\n")
@@ -393,7 +422,7 @@ else:
                   f"{t(tm['p50'])} | {t(tm['p95'])} | {t(tm['max'])} |")
     md.append("")
 
-md.append("""## First-page latency (profiled 2026-10-22)
+md.append("""## First-page latency (history: profiled 2026-10-22, before the hosts kept their connections open)
 
 One single common word (802,677 hits), first page of 256 in both engines, fresh process per run, positions
 index (no-positions in brackets). What each tool's "first batch" measures differs: ours (C# demo) starts its

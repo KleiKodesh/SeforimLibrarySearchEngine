@@ -1,0 +1,14 @@
+$ D:/a/SeforimSearchEngine/SeforimSearchEngine/kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo.exe typespeed --db C:\bench\data\seforim.db --index C:/bench/indexes/ours-marks --runs 5 --page 50 --books 5869 אמר
+exit 0
+{"open_ms":83.443}
+{"run":0,"first_ms":76.622,"rows":50,"snippets":50,"hits_so_far":3428,"complete":true}
+{"run":1,"first_ms":9.047,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"run":2,"first_ms":11.191,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"run":3,"first_ms":8.429,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"run":4,"first_ms":7.737,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"run":5,"first_ms":7.932,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+
+--- stderr ---
+db: C:\bench\data\seforim.db
+index: C:/bench/indexes/ours-marks
+engine: 0.3.0  runtime: .NET 10.0.16

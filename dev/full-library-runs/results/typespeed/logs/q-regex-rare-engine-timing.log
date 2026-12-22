@@ -1,0 +1,11 @@
+{"open_ms": 7.260100000166858}
+{"run": 0, "hits": 394, "page": 50, "engine_first_ms": 6.014700000150697, "text_ms": 2.152999999907479, "locate_ms": 0.5352000000584667, "first_ms": 8.702900000116642, "rest_ms": 0.006600000006073969, "total_ms": 8.709500000122716}
+{"run": 1, "hits": 394, "page": 50, "engine_first_ms": 3.794399999833331, "text_ms": 0.980900000058682, "locate_ms": 0.4541000000699569, "first_ms": 5.22939999996197, "rest_ms": 0.005899999905523146, "total_ms": 5.235299999867493}
+  [timing] weight (walks + caps): 0.0 ms
+  [timing] scorer (postings read): 0.7 ms
+  [timing] collect 0 hits: 3.7 ms
+  [timing] stream: 394 candidates, 394 hits, 1.2 ms
+  [timing] weight (walks + caps): 0.0 ms
+  [timing] scorer (postings read): 0.4 ms
+  [timing] collect 0 hits: 3.2 ms
+  [timing] stream: 394 candidates, 394 hits, 0.2 ms

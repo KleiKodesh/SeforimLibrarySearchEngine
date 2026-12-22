@@ -1,0 +1,11 @@
+$ C:/bench/dartcli/bundle/bin/otzaria_demo.exe typespeed --native D:/a/SeforimSearchEngine/SeforimSearchEngine/target/release/seforim_search_native.dll --dump-request C:\bench\typespeed\q-books1-rare-request.json --db C:\bench\data\seforim.db --index C:/bench/indexes/ours-marks --runs 5 --page 50 --mode exact --books 5869 זרזיר
+exit 0
+{"open_ms":2.479}
+{"run":0,"first_ms":38.013,"rows":0,"snippets":0,"hits_so_far":0,"complete":true}
+{"run":1,"first_ms":3.991,"rows":0,"snippets":0,"hits_so_far":0,"complete":true}
+{"run":2,"first_ms":3.611,"rows":0,"snippets":0,"hits_so_far":0,"complete":true}
+{"run":3,"first_ms":3.436,"rows":0,"snippets":0,"hits_so_far":0,"complete":true}
+{"run":4,"first_ms":3.564,"rows":0,"snippets":0,"hits_so_far":0,"complete":true}
+{"run":5,"first_ms":3.548,"rows":0,"snippets":0,"hits_so_far":0,"complete":true}
+
+--- stderr ---

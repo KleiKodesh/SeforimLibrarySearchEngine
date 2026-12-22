@@ -1,0 +1,11 @@
+$ C:/bench/dartcli/bundle/bin/otzaria_demo.exe typespeed --native D:/a/SeforimSearchEngine/SeforimSearchEngine/target/release/seforim_search_native.dll --dump-request C:\bench\typespeed\q-same-section-rare-request.json --db C:\bench\data\seforim.db --index C:/bench/indexes/ours-marks --runs 5 --page 50 --scope section זרזיר עורב
+exit 0
+{"open_ms":2.441}
+{"run":0,"first_ms":103.969,"rows":50,"snippets":50,"hits_so_far":273,"complete":false}
+{"run":1,"first_ms":9.534,"rows":50,"snippets":50,"hits_so_far":273,"complete":false}
+{"run":2,"first_ms":9.334,"rows":50,"snippets":50,"hits_so_far":273,"complete":false}
+{"run":3,"first_ms":11.169,"rows":50,"snippets":50,"hits_so_far":273,"complete":false}
+{"run":4,"first_ms":9.946,"rows":50,"snippets":50,"hits_so_far":273,"complete":false}
+{"run":5,"first_ms":10.003,"rows":50,"snippets":50,"hits_so_far":273,"complete":false}
+
+--- stderr ---

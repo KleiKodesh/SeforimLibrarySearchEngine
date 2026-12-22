@@ -35,6 +35,71 @@ final class IndexBuildProgress {
   String toString() => '${stage.name} $done/$total ${elapsedMs}ms${message == null ? '' : ' $message'}';
 }
 
+/// Whether an index build feeds book [bookId]'s own lines: with [textParts]
+/// a virtual notes book feeds none (its notes are its source lines' parts).
+bool feedsBook(int bookId, bool textParts) => !(textParts && isVirtualId(bookId));
+
+/// The bytes a fed line counts toward a batch's budget (its text and parts,
+/// UTF-16, plus the row).
+int lineDocumentBytes(LineDocument d) {
+  var n = 2 * d.text.length + 64;
+  for (final p in d.parts ?? const <String>[]) {
+    n += 2 * p.length + 2;
+  }
+  return n;
+}
+
+/// The documents an index build feeds for book [bookId] (a full build, a
+/// per-book update, the demo's build): its lines in reading order with
+/// positions from [position]; a notes line takes its anchor line's section
+/// (Otzaria indexes a note inside its line) and stands alone (no cross-line
+/// phrase); a heading line interrupts the text.
+///
+/// [textParts] (an index built with [IndexOptions.textParts]): each line
+/// carries its footnotes as parts, the line first and then each note's body
+/// in `noteIndex` order ([lineNoteParts]: none for a line that already holds
+/// a body inline), so the line and its notes are one document, as Otzaria
+/// 7.6.2 indexes a line with its notes put back into it; the notes are not fed
+/// as notes-book lines ([feedsBook]). The notes are read beside the lines,
+/// from the book's notes book in the same order (no per-line query).
+Iterable<LineDocument> bookLineDocuments(SeforimDataSource db, int bookId, int position, {bool textParts = false}) sync* {
+  if (!feedsBook(bookId, textParts)) return;
+  if (!textParts || !db.hasNotes || isVirtualId(bookId)) {
+    for (final line in db.bookLines(bookId)) {
+      yield LineDocument(
+          lineId: line.id,
+          position: position++,
+          bookId: line.bookId,
+          text: line.text,
+          sectionOf: noteSourceOf(line.id)?.sourceLineId,
+          noCross: line.text.startsWith('<h') || isVirtualId(line.id));
+    }
+    return;
+  }
+  // the notes book lists every note in its line's reading order (lineIndex,
+  // line id, noteIndex): one walk beside the lines
+  final notes = db.bookLines(notesBookId(bookId)).iterator;
+  var hasNote = notes.moveNext();
+  for (final line in db.bookLines(bookId)) {
+    List<String>? bodies;
+    while (hasNote && noteSourceOf(notes.current.id)?.sourceLineId == line.id) {
+      (bodies ??= []).add(notes.current.text);
+      hasNote = notes.moveNext();
+    }
+    yield LineDocument(
+        lineId: line.id,
+        position: position++,
+        bookId: line.bookId,
+        text: line.text,
+        parts: lineNoteParts(line.text, bodies),
+        noCross: line.text.startsWith('<h'));
+  }
+  if (hasNote) {
+    throw StateError('book $bookId: note line ${notes.current.id} matches no line in reading order '
+        '(the notes book must list notes in their lines\' order)');
+  }
+}
+
 /// Thrown by [buildIndexFromDb] when its `cancelled` callback returns true.
 class IndexBuildCancelled implements Exception {
   const IndexBuildCancelled();
@@ -43,8 +108,10 @@ class IndexBuildCancelled implements Exception {
 }
 
 /// Builds a fresh index at [dir] from [db] in catalog order: every line (and
-/// every footnote as its virtual notes book, issue #13) with its section and
-/// no-cross flag, then one merged segment and the FM-index sidecar. The
+/// every footnote as its virtual notes book, issue #13; with
+/// [IndexOptions.textParts], each line with its footnotes as its parts
+/// instead, [bookLineDocuments]) with its section and no-cross flag, then
+/// one merged segment and the FM-index sidecar. The
 /// payload records the DB fingerprint and line count (what
 /// [updateChangedBooks] and [SeforimIndexBuilder.needsBuild] read).
 /// Synchronous: call it on a background isolate (or use [SeforimIndexBuilder]).
@@ -62,6 +129,7 @@ void buildIndexFromDb(SeforimDataSource db, String dir,
   var total = 0;
   if (onProgress != null) {
     for (final b in books) {
+      if (!feedsBook(b, options.textParts)) continue;
       total += db.bookLineCount(b);
     }
   }
@@ -85,15 +153,10 @@ void buildIndexFromDb(SeforimDataSource db, String dir,
       report(IndexBuildStage.indexing, 0, total);
       for (final bookId in books) {
         if (cancelled?.call() ?? false) throw const IndexBuildCancelled();
-        for (final line in db.bookLines(bookId)) {
-          batch.add(LineDocument(
-              lineId: line.id,
-              position: position++,
-              bookId: line.bookId,
-              text: line.text,
-              sectionOf: noteSourceOf(line.id)?.sourceLineId,
-              noCross: line.text.startsWith('<h') || isVirtualId(line.id)));
-          batchBytes += 2 * line.text.length + 64;
+        for (final doc in bookLineDocuments(db, bookId, position, textParts: options.textParts)) {
+          batch.add(doc);
+          position++;
+          batchBytes += lineDocumentBytes(doc);
           if (batch.length == 1000 || batchBytes >= 16000000) {
             w.addAll(batch);
             sinceCommit += batch.length;
@@ -151,8 +214,11 @@ abstract final class SeforimIndexBuilder {
       try {
         final info = i.info();
         final p = info.payload;
-        // built with other options (positions / keep marks): rebuild
-        if (options != null && (info.positions != options.positions || info.keepMarks != options.keepMarks)) {
+        // built with other options (positions / keep marks / lines of parts): rebuild
+        if (options != null &&
+            (info.positions != options.positions ||
+                info.keepMarks != options.keepMarks ||
+                info.textParts != options.textParts)) {
           return true;
         }
         // built with the old semantic columns (payload `chunk_keys`, format tantivy22): rebuild

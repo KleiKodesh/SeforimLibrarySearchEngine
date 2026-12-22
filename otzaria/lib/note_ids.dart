@@ -64,3 +64,28 @@ void checkNoteIdLimits({int? maxLineId, int? maxBookId, int? maxNoteLineId, int?
     throw StateError('line_note: noteIndex $maxNoteIdx is outside 0..$maxNoteIndex');
   }
 }
+
+// A footnote body element (`<i class="... footnote ...">`), and a `<sup>` element.
+final _footnoteBody =
+    RegExp(r'<i\b[^>]*\bclass\s*=\s*"[^"]*\bfootnote\b[^"]*"[^>]*>.*?</i>', caseSensitive: false, dotAll: true);
+final _supElement = RegExp(r'<sup\b[^>]*>.*?</sup>', caseSensitive: false, dotAll: true);
+
+/// True when [line] already holds a footnote body of its own outside any
+/// `<sup>` (a line stored with its notes inline): Otzaria 7.6.2 then puts no
+/// `line_note` body back into it (its `rehydrate_inline_notes` leaves such a
+/// line alone), so its notes are not added as parts either.
+bool lineHoldsFootnoteBody(String line) {
+  if (!line.contains('<i') && !line.contains('<I')) return false;
+  final bodies = _footnoteBody.allMatches(line).toList();
+  if (bodies.isEmpty) return false;
+  final sups = _supElement.allMatches(line).toList();
+  return bodies.any((b) => !sups.any((s) => s.start <= b.start && b.start < s.end));
+}
+
+/// The parts a line carries in an index built with lines of parts
+/// (IndexOptions.textParts): its footnote bodies ([notes], in `noteIndex`
+/// order), or null when it has none or already holds a body inline
+/// ([lineHoldsFootnoteBody]). The index builder and every reader of such an
+/// index use this one rule, so the text they give back is the text indexed.
+List<String>? lineNoteParts(String line, List<String>? notes) =>
+    notes == null || notes.isEmpty || lineHoldsFootnoteBody(line) ? null : notes;

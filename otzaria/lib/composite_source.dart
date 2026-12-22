@@ -91,7 +91,7 @@ typedef CompositePartOpener = ({int slot, SeforimDataSourceOpener open});
 /// A part's id that does not fit its slot's range (2^30 and over) throws a
 /// [StateError] naming the slot and id when it is read (an index build reads every
 /// one). Single-isolate use, as its parts.
-class CompositeSeforimDataSource implements SeforimDataSource {
+class CompositeSeforimDataSource implements SeforimDataSource, LineNotesSource {
   /// [parts]: at least one, slots distinct. [closeParts]: [close] closes them.
   CompositeSeforimDataSource(List<CompositePart> parts, {this.closeParts = true}) : parts = List.unmodifiable(parts) {
     if (parts.isEmpty) throw ArgumentError.value(parts, 'parts', 'at least one part');
@@ -163,6 +163,16 @@ class CompositeSeforimDataSource implements SeforimDataSource {
 
   @override
   FutureOr<Map<int, String>> lineTexts(Iterable<int> ids) => _lineMap(ids, (s, local) => s.lineTexts(local));
+
+  /// Each part's [LineNotesSource.lineNotes]; a part that holds notes but
+  /// cannot read them per line throws (its lines' texts would not be the
+  /// texts indexed).
+  @override
+  FutureOr<Map<int, List<String>>> lineNotes(Iterable<int> lineIds) => _lineMap(lineIds, (s, local) {
+        if (s case final LineNotesSource n) return n.lineNotes(local);
+        if (s.hasNotes) throw StateError('composite source: a part holds footnotes but does not read them per line (LineNotesSource)');
+        return const <int, List<String>>{};
+      });
 
   @override
   FutureOr<Map<int, SnippetText>> snippetTexts(Iterable<int> lineIds, Iterable<int> shortLineIds) {

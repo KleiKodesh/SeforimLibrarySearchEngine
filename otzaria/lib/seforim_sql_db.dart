@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'data_source.dart';
+import 'models.dart' show joinLineParts;
 import 'note_ids.dart';
 
 /// A read-only SQL connection the host owns (its own sqlite library).
@@ -83,7 +84,7 @@ class LineRead {
 /// leaves the old one working). No cursor stays open between calls
 /// ([bookLines] reads in chunks), so a reopen never closes the DB under a
 /// live cursor. [close] is idempotent. Single-isolate use.
-class SeforimSqlDb implements SeforimDataSource {
+class SeforimSqlDb implements SeforimDataSource, LineNotesSource {
   SeforimSqlDb(String path, SeforimSqlOpener opener) : this._(path, opener, _open(path, opener));
 
   SeforimSqlDb._(this.path, this._opener, _Open o)
@@ -308,6 +309,55 @@ class SeforimSqlDb implements SeforimDataSource {
       }
     }
     return out;
+  }
+
+  /// The footnote bodies of real lines (an index built with lines of parts):
+  /// one statement per chunk of line ids, each line's bodies in `noteIndex`
+  /// order. An unreadable body is left out and recorded in [unreadableLineIds]
+  /// (under its virtual line id).
+  @override
+  Map<int, List<String>> lineNotes(Iterable<int> lineIds) {
+    final out = <int, List<String>>{};
+    if (!hasNotes) return out;
+    final ids = {for (final id in lineIds) if (!isVirtualId(id) && id >= 0 && id <= maxNoteSourceLineId) id}.toList();
+    for (final chunk in _chunks(ids)) {
+      final rs = _select(
+          'SELECT n.lineId, n.noteIndex, n.body FROM line_note n JOIN line l ON l.id = n.lineId'
+          ' WHERE n.lineId IN (${List.filled(chunk.length, '?').join(',')}) ORDER BY n.lineId, n.noteIndex',
+          chunk);
+      for (final r in rs) {
+        final lineId = r[0] as int, noteIndex = r[1] as int;
+        if (noteIndex < 0 || noteIndex > maxNoteIndex) continue;
+        final t = _lenientText(noteLineId(lineId, noteIndex), r[2]);
+        if (t != null) (out[lineId] ??= []).add(t);
+      }
+    }
+    return out;
+  }
+
+  /// [lineTexts] as an index of lines of parts (`IndexOptions.textParts`)
+  /// reads them: each real line joined with its notes ([joinLineParts] of
+  /// [lineNoteParts], the index builder's rule). The texts a synchronous host
+  /// passes to such an index's checks (counts, snippets).
+  Map<int, String> lineTextsWithNotes(Iterable<int> ids) => _withNotes(lineTexts(ids));
+
+  /// [snippetTexts] with each line's text as [lineTextsWithNotes] reads it
+  /// (the neighbour context stays the plain lines).
+  Map<int, SnippetText> snippetTextsWithNotes(Iterable<int> lineIds, Iterable<int> shortLineIds) {
+    final read = snippetTexts(lineIds, shortLineIds);
+    final texts = _withNotes({for (final e in read.entries) e.key: e.value.text});
+    return {
+      for (final e in read.entries) e.key: SnippetText(e.value.lineId, texts[e.key]!, e.value.before, e.value.after),
+    };
+  }
+
+  Map<int, String> _withNotes(Map<int, String> texts) {
+    if (!hasNotes) return texts;
+    for (final e in lineNotes(texts.keys).entries) {
+      final t = texts[e.key]!;
+      texts[e.key] = joinLineParts(t, lineNoteParts(t, e.value));
+    }
+    return texts;
   }
 
   /// [lineText] that records an unreadable row in [unreadableLineIds] and

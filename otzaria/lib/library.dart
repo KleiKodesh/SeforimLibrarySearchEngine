@@ -12,6 +12,7 @@ import 'semantic_search.dart';
 import 'data_source.dart';
 import 'grouping.dart';
 import 'index_builder.dart';
+import 'note_ids.dart' show isVirtualId, lineNoteParts;
 import 'user_documents.dart';
 import 'user_index.dart';
 
@@ -179,6 +180,10 @@ final class SeforimLibrary {
   /// The engine's worker isolate (low-level calls).
   final SearchWorker worker;
   final String indexDir;
+
+  /// The index reads lines of parts ([IndexOptions.textParts]): a library
+  /// line's text is [joinLineParts] of the line and its notes ([withNotes]).
+  bool _textParts = false;
   Map<int, String>? _titles;
   Map<int, String>? _userTitles;
   UserIndex? _user;
@@ -210,6 +215,18 @@ final class SeforimLibrary {
       String? nativePath}) async {
     final worker = await SearchWorker.spawn(indexDir, nativePath: nativePath);
     final lib = SeforimLibrary._(source, worker, indexDir, closeSource);
+    try {
+      // lines of parts: every text given back is the line joined with its notes
+      lib._textParts = (await worker.info()).textParts;
+      if (lib._textParts && source.hasNotes && source is! LineNotesSource) {
+        throw ArgumentError.value(source, 'source',
+            'the index reads lines of parts (IndexOptions.textParts) and the database holds footnotes: '
+                'the source must read them per line (LineNotesSource)');
+      }
+    } catch (_) {
+      await worker.close();
+      rethrow;
+    }
     // the book titles every result page shows, read here once, so the first
     // search after the app starts does not wait for them (CONTRIBUTING.md
     // "Search speed": the cold first search as low as practical)
@@ -304,7 +321,7 @@ final class SeforimLibrary {
     for (final id in ids) {
       (_isUser(id) ? user : lib).add(id);
     }
-    final out = lib.isEmpty ? <int, String>{} : Map<int, String>.of(await source.lineTexts(lib));
+    final out = lib.isEmpty ? <int, String>{} : await withNotes(Map<int, String>.of(await source.lineTexts(lib)));
     if (user.isNotEmpty) {
       final t = await userLineTexts(user);
       for (var i = 0; i < user.length; i++) {
@@ -312,6 +329,36 @@ final class SeforimLibrary {
       }
     }
     return out;
+  }
+
+  /// [texts] (library line texts by id, as [SeforimDataSource.lineTexts]
+  /// reads them) as the index reads them: on an index of lines of parts
+  /// ([IndexOptions.textParts]) each line joined with its footnote bodies
+  /// ([joinLineParts] of [lineNoteParts], the index builder's rule), in place;
+  /// otherwise unchanged. What a host passes to the engine's checks, and
+  /// shows, for a hit's text ([snippetTexts] does the same).
+  Future<Map<int, String>> withNotes(Map<int, String> texts) async {
+    if (!_textParts || !source.hasNotes) return texts;
+    final ids = [for (final id in texts.keys) if (!isVirtualId(id)) id];
+    if (ids.isEmpty) return texts;
+    final notes = await (source as LineNotesSource).lineNotes(ids);
+    for (final e in notes.entries) {
+      final t = texts[e.key];
+      if (t != null) texts[e.key] = joinLineParts(t, lineNoteParts(t, e.value));
+    }
+    return texts;
+  }
+
+  /// [SeforimDataSource.snippetTexts] with each line's text as the index
+  /// reads it ([withNotes]; the neighbour context stays the plain lines): the
+  /// fetch for a host's [SnippetTextCache].
+  Future<Map<int, SnippetText>> snippetTexts(List<int> lineIds, List<int> shortLineIds) async {
+    final read = await source.snippetTexts(lineIds, shortLineIds);
+    if (!_textParts || !source.hasNotes) return read;
+    final texts = await withNotes({for (final e in read.entries) e.key: e.value.text});
+    return {
+      for (final e in read.entries) e.key: SnippetText(e.value.lineId, texts[e.key]!, e.value.before, e.value.after),
+    };
   }
 
   /// Book and line index of [ids] (a user line: its document's book id and
@@ -1028,7 +1075,7 @@ final class SeforimLibrary {
       r.hostTexts || r.textColumn != null ? r : r.withHostTexts();
 
   Future<List<String?>> _lineTexts(List<int> ids) async {
-    final texts = await source.lineTexts(ids);
+    final texts = await withNotes(Map<int, String>.of(await source.lineTexts(ids)));
     return [for (final id in ids) texts[id]];
   }
 

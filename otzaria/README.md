@@ -160,6 +160,19 @@ await lib.close();
   or unreadable, else the per-book update (`book.contentHash`, issue #29);
   runs on its own isolate, cancellable (`cancel:` future). A cancelled or
   failed build removes the half-built directory.
+- Footnotes as parts of their line (roadmap G13, opt-in): `buildOrUpdateIndex(...,
+  options: IndexOptions(textParts: true))` feeds each line with its `line_note`
+  bodies as its parts (the line first, then each note in `noteIndex` order;
+  `bookLineDocuments`, `lineNoteParts`), so the line and its notes are one
+  document as Otzaria 7.6.2 indexes a line with its notes put back into it, and
+  no notes-book lines are written (the per-book update likewise). A line that
+  already holds a footnote body inline gets no parts (Otzaria leaves it alone).
+  Every text the library gives back for such an index is `joinLineParts` of the
+  line and its notes (`SeforimLibrary.withNotes` / `snippetTexts`, the fetch for a
+  `SnippetTextCache`; synchronous: `SeforimSqlDb.lineTextsWithNotes`,
+  `completeCounts(textParts: true)`); the source must implement `LineNotesSource`
+  (`SeforimSqlDb` and `CompositeSeforimDataSource` do; `open` refuses one that
+  holds notes without it). Default off: notes stay virtual notes books.
 - `optional: true` (hook user-define): when no native library can be had
   (no file, no pinned prebuilt, no cargo) the build bundles nothing instead of
   failing; the app then must not load the engine.

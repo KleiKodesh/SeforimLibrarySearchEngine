@@ -5,6 +5,7 @@ import 'otzaria_search.dart';
 
 import 'note_ids.dart';
 import 'data_source.dart';
+import 'index_builder.dart' show bookLineDocuments, feedsBook;
 
 /// [updateChangedBooks] stopped by its `cancelled` callback (the books not
 /// committed yet are redone by the next call).
@@ -103,7 +104,10 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
   if (hashes == null) return notApplicable('the database has no book.contentHash');
   final fingerprint = db.fingerprint();
   final dbChanged = payload.json['db'] != fingerprint;
-  final order = db.catalogBookOrder();
+  // lines of parts (IndexOptions.textParts): a line's notes are its parts,
+  // so notes books feed no lines and take no positions
+  final textParts = index.info().textParts;
+  final order = [for (final b in db.catalogBookOrder()) if (feedsBook(b, textParts)) b];
   final counts = db.bookLineCounts();
   final first = <int, int>{}; // engine positions, from 0
   var next = 0;
@@ -112,7 +116,8 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
     next += counts[b] ?? 0;
   }
   final current = {
-    for (final e in hashes.entries) e.key: [e.value, counts[e.key] ?? 0, counts[notesBookId(e.key)] ?? 0]
+    for (final e in hashes.entries)
+      e.key: [e.value, counts[e.key] ?? 0, textParts ? 0 : counts[notesBookId(e.key)] ?? 0]
   };
 
   final recorded = payload.books;
@@ -192,16 +197,9 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
         for (final id in [book, notesBookId(book)]) {
           final start = first[id];
           if (start == null) continue;
-          var position = start;
           final batch = <LineDocument>[];
-          for (final line in db.bookLines(id)) {
-            batch.add(LineDocument(
-                lineId: line.id,
-                position: position++,
-                bookId: id,
-                text: line.text,
-                sectionOf: noteSourceOf(line.id)?.sourceLineId,
-                noCross: line.text.startsWith('<h') || isVirtualId(line.id)));
+          for (final doc in bookLineDocuments(db, id, start, textParts: textParts)) {
+            batch.add(doc);
             if (batch.length == 1000) {
               w.addAll(batch);
               batch.clear();

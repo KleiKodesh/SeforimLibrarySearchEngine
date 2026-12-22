@@ -10,6 +10,7 @@ import 'package:otzaria_search/otzaria_search.dart';
 
 const _usage = '''
 otzaria_demo build  [--db path] [--index dir] [--max-lines N] [--max-books N] [--keep-marks] [--no-positions]
+                    [--text-parts]  (each line with its footnotes as its parts, IndexOptions.textParts)
 otzaria_demo search [--db path] [--index dir] [options] <query>
 otzaria_demo typespeed [--db path] [--index dir] [search options] [--runs N] [--page N] [--dump-request file] <query>
                     first-page time through the simple API (SeforimLibrary.search): 1 cold + N warm runs, JSON lines
@@ -135,8 +136,11 @@ void _build(SeforimDb db, String dir, Map<String, String?> o) {
   db.checkNoteIds(); // issue #13: fail loudly before any line goes in
   final sw = Stopwatch()..start();
   stdout.writeln('DB: ${db.path} (split=${db.splitContent}, zstd=${db.compressed})');
+  final textParts = o.containsKey('text-parts');
   final index = SeforimIndex.create(
-      dir, IndexOptions(positions: !o.containsKey('no-positions'), keepMarks: o.containsKey('keep-marks')));
+      dir,
+      IndexOptions(
+          positions: !o.containsKey('no-positions'), keepMarks: o.containsKey('keep-marks'), textParts: textParts));
   final w = index.openWriter(); // auto mode (issue #19)
   var position = 0;
   // lines go to the engine in batches (one FFI call per 1000 lines), bounded by
@@ -163,19 +167,15 @@ void _build(SeforimDb db, String dir, Map<String, String?> o) {
     try {
       outer:
       for (final bookId in maxBooks > 0 ? db.catalogBookOrder().take(maxBooks) : db.catalogBookOrder()) {
-        for (final line in db.bookLines(bookId)) {
+        // the package's feed (bookLineDocuments): sections by Otzaria's rule (a new
+        // section at each heading; a footnote takes its anchor line's), a heading
+        // interrupts the text, a footnote stands alone (issue #13); with
+        // --text-parts each line carries its footnotes as parts instead
+        for (final doc in bookLineDocuments(db, bookId, position, textParts: textParts)) {
           if (maxLines > 0 && position >= maxLines) break outer;
-          batch.add(LineDocument(
-              lineId: line.id,
-              position: position++,
-              bookId: line.bookId,
-              text: line.text,
-              // sections: the package writer applies Otzaria's rule (a new section at each
-              // heading); a footnote takes its anchor line's. Otzaria's rule too: a
-              // heading interrupts the text (no cross-line phrase)
-              sectionOf: noteSourceOf(line.id)?.sourceLineId,
-              noCross: line.text.startsWith('<h') || isVirtualId(line.id))); // a footnote stands alone (issue #13)
-          batchBytes += 2 * line.text.length + 64;
+          batch.add(doc);
+          position++;
+          batchBytes += lineDocumentBytes(doc);
           if (batch.length == 1000 || batchBytes >= 16000000) flush();
           if (position % 100000 == 0) stdout.writeln('  $position lines, ${sw.elapsed.inSeconds}s');
         }
@@ -224,6 +224,16 @@ void _build(SeforimDb db, String dir, Map<String, String?> o) {
       'payload ${index.info().payload}');
   index.close();
 }
+
+/// The `search` index reads lines of parts (IndexOptions.textParts): every
+/// line text it checks or shows is the line with its notes.
+var _textParts = false;
+
+Map<int, String> _lineTexts(SeforimDb db, Iterable<int> ids) =>
+    _textParts ? db.lineTextsWithNotes(ids) : db.lineTexts(ids);
+
+Map<int, SnippetText> _snippetTexts(SeforimDb db, Iterable<int> lineIds, Iterable<int> shortLineIds) =>
+    _textParts ? db.snippetTextsWithNotes(lineIds, shortLineIds) : db.snippetTexts(lineIds, shortLineIds);
 
 String _ms(int ms) => ms < 1000 ? '$ms ms' : '${(ms / 60000).toStringAsFixed(2)} min';
 
@@ -323,6 +333,7 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
   }
   final index = SeforimIndex.open(dir);
   final info = index.info();
+  _textParts = info.textParts;
   final request = _buildRequest(db, info, o, query);
   final contextWords = request.contextWords;
 
@@ -362,7 +373,7 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
   // row on the page.
   List<String> renderAll(List<(PlacedHit, String, Snippet)> rows) {
     bool isShort(Snippet s) => s.isShort(contextWords) && s.breakAt == null;
-    final context = db.snippetTexts(const [], [
+    final context = _snippetTexts(db, const [], [
       for (final r in rows)
         if (isShort(r.$3)) r.$1.lineId
     ]);
@@ -462,7 +473,7 @@ Future<void> _parity(SeforimDb db, String dir, Map<String, String?> o, String qu
     final session = index.search(request);
     try {
       final info = session.info();
-      completeCounts(db, session);
+      completeCounts(db, session, textParts: index.info().textParts);
       final c = session.counts();
       out.addAll({
         'total': c.total,
@@ -692,7 +703,7 @@ Future<void> _showPages(
       locate,
   Future<void> Function() header,
 ) async {
-  final cache = SnippetTextCache((ids, shorts) => db.snippetTexts(ids, shorts));
+  final cache = SnippetTextCache((ids, shorts) => _snippetTexts(db, ids, shorts));
   bool isShort(Snippet s) => s.isShort(contextWords) && s.breakAt == null;
   SnippetRow rowOf(PlacedHit h, Snippet s) => (lineId: h.lineId, short: isShort(s));
   List<SnippetRow> linesOf(PlacedHit h) =>
@@ -727,7 +738,7 @@ Future<void> _showPages(
       if (batch.isEmpty) break;
       final first = hitNo;
       hitNo += batch.length;
-      final texts = db.lineTexts([
+      final texts = _lineTexts(db, [
         ...batch.map((h) => h.lineId),
         for (final h in batch)
           if (h.nextLineId != null) h.nextLineId!
@@ -753,7 +764,7 @@ Future<void> _showPages(
         if (passed++ >= offset) rows.add((batch[i], s));
       }
       // the seeded short rows' context: one statement for the batch
-      if (seedShort.isNotEmpty) cache.seed(db.snippetTexts(const [], seedShort).values, withContext: true);
+      if (seedShort.isNotEmpty) cache.seed(_snippetTexts(db, const [], seedShort).values, withContext: true);
     }
   }
 
@@ -792,7 +803,7 @@ Future<void> _showPages(
 /// validates them.
 void _printCounts(SeforimDb db, SearchSession session, Map<int, String> titles) {
   final sw = Stopwatch()..start();
-  completeCounts(db, session);
+  completeCounts(db, session, textParts: _textParts);
   final c = session.counts();
   stdout.writeln('Exact count: ${c.total} lines in ${c.byBook.length} books '
       '(${session.countNeedsText ? 'texts validated' : 'no text needed'}, '
@@ -840,7 +851,7 @@ void _grouped(
     for (var i = 0; i < g.members.length && rep == null; i += 64) {
       final part = g.members.sublist(i, i + 64 > g.members.length ? g.members.length : i + 64);
       final have = part.every((h) => texts.containsKey(h.lineId));
-      final t = have ? texts : db.lineTexts(part.map((h) => h.lineId));
+      final t = have ? texts : _lineTexts(db, part.map((h) => h.lineId));
       final lineTexts = [for (final h in part) t[h.lineId] ?? ''];
       final snippets = session.locateBatch(lineTexts);
       for (var j = 0; j < part.length; j++) {

@@ -3953,8 +3953,8 @@ thread_local! {
 /// takes it: words + flags with word signs, distance, order, proximity,
 /// phrases, negative words) run on `count` UTF-8 texts given as pointer /
 /// length arrays, each text its OWN document (a match never runs from one
-/// text into the next; cross-line matching, books, catalog places, resume
-/// and the order option do not apply), with the SAME code as the library
+/// text into the next; cross-line matching, same-section matching, books,
+/// catalog places, resume and the order option do not apply), with the SAME code as the library
 /// search over an index of these texts held in memory, so the answer equals
 /// the indexed search's. Result (wire format):
 /// `{"matches":[{"text":i,"marks":[start,length,term,...]}],

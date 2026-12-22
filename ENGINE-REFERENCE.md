@@ -2466,8 +2466,8 @@ The snippet locator (`SnippetWindowLocator`, FtsLib's too) has a match mode
   cancel:)`. The library search's request (word signs: wildcards, grammar, fuzzy, spelling
   variants, alternatives; phrases, distance, order, proximity, word match, negative words)
   runs on the given texts by the SAME code: each text is its own document (a match never runs
-  from one text into the next; cross-line matching, books, position ranges, skip positions,
-  resume, sources and the order option do not apply: the matches come in the given order).
+  from one text into the next; cross-line and same-section matching (and its negative
+  scope), books, position ranges, skip positions, resume, sources and the order option do not apply: the matches come in the given order).
   The texts go into an index held in memory for the call (positions on; marks kept only when
   the request is vocalized), the real search runs, and the matching texts are located in
   all-matches mode. So the matches equal the indexed search's on the same texts, with or

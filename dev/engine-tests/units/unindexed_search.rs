@@ -201,3 +201,18 @@ fn equals_an_index_without_positions_on_distance_and_phrases() {
         assert_eq!(found.matches, without.matches, "{options:?}");
     }
 }
+
+/// Same-section matching (and its negative scope) names the library's
+/// sections; on given texts it does not apply: the same answers as without.
+#[test]
+fn same_section_does_not_apply() {
+    let words = vec![word("משה", Default::default()), word("תורה", WordOptions { grammar_prefixes: Some(true), ..Default::default() })];
+    let plain = SearchOptions { terms: words.clone(), ..Default::default() };
+    let sections = SearchOptions { terms: words.clone(), same_section: true, ..Default::default() };
+    assert_eq!(find_in_texts(&sections, TEXTS, None).unwrap(), find_in_texts(&plain, TEXTS, None).unwrap());
+    let mut negative = words.clone();
+    negative.push(word("ספר", WordOptions { exclude: Some(true), ..Default::default() }));
+    let plain = SearchOptions { terms: negative.clone(), ..Default::default() };
+    let sections = SearchOptions { terms: negative, exclude: Some(ExcludeOptions { same_section: true, ..Default::default() }), ..Default::default() };
+    assert_eq!(find_in_texts(&sections, TEXTS, None).unwrap(), find_in_texts(&plain, TEXTS, None).unwrap());
+}

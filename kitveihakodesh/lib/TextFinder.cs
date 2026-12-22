@@ -45,8 +45,8 @@ namespace KitveiHakodesh.Search
     /// fuzzy, spelling variants, alternatives - phrases, distance, order, proximity, word match,
     /// negative words) run on the given texts by the same engine code as the library search,
     /// so the matches equal the indexed search's on these texts. Each text is its own document
-    /// (a match never runs from one text into the next; cross-line matching, books, catalog
-    /// places, resume and the order option do not apply); the matches come in the given order,
+    /// (a match never runs from one text into the next; cross-line and same-section matching,
+    /// books, catalog places, resume and the order option do not apply); the matches come in the given order,
     /// every occurrence in a matching text marked.
     /// </summary>
     public static class TextFinder

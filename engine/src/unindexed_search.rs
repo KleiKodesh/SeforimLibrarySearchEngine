@@ -88,7 +88,7 @@ pub fn find_in_texts_request(request: &SearchRequest, texts: &[&str], cancel: Op
 }
 
 /// `request` without what names the library (books, catalog places, resume,
-/// sources) or another order: the texts are their own documents, in the
+/// sources, same-section matching and its negative scope) or another order: the texts are their own documents, in the
 /// given order, and no match crosses from one into the next.
 fn own_texts_only(request: &SearchRequest) -> SearchRequest {
     SearchRequest {
@@ -100,6 +100,9 @@ fn own_texts_only(request: &SearchRequest) -> SearchRequest {
         order: crate::ResultsOrder::Catalog,
         book_generations: Vec::new(),
         cross_line: false,
+        // sections are the library's (each text is its own scope anyway)
+        same_section: false,
+        exclude: request.exclude.clone().map(|e| crate::search::options::ExcludeSpec { same_section: false, ..e }),
         sources: Default::default(),
         ..request.clone()
     }

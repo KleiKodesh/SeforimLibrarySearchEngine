@@ -95,6 +95,8 @@ def engine_one(lib, index, db, req_file, runs, page):
     texts = Texts(db)
     print(json.dumps({"open_ms": (time.perf_counter() - t0) * 1000}), flush=True)
     js = Path(req_file).read_bytes()
+    # TYPESPEED_FIRST_ONLY=1 (the perf profile): the session closed after the first page
+    first_only = os.environ.get("TYPESPEED_FIRST_ONLY") == "1"
     for r in range(runs + 1):
         a = time.perf_counter()
         s = d.se_search_stream(ix, js, len(js), None)
@@ -115,7 +117,7 @@ def engine_one(lib, index, db, req_file, runs, page):
             lens = (C.c_size_t * len(rows))(*[len(p) for p in rows])
             d.se_buffer_free(d.se_search_locate_batch(s, ptrs, lens, len(rows)))
         e = time.perf_counter()
-        while rc == 0:
+        while rc == 0 and not first_only:
             rc = d.se_search_stream_pull(s, 1 << 62, -1)
         if rc < 0:
             print(json.dumps({"run": r, "error": err()})); return 1
@@ -179,6 +181,24 @@ def run_json_lines(cmd, log, env=None):
         if k in cold:
             r[k] = cold[k]
     return r
+
+
+def perf_profile(o, one, qid, out):
+    """The first page only (session closed after it), --perf-runs times in one process under
+    `perf record -g`; the heaviest functions (self, and with their callees) into q-<id>-perf.txt."""
+    data = out / f"q-{qid}.perf.data"
+    rec = [o.perf, "record", "-F", "2000", "-g", "-o", str(data), "--"] + one + [str(o.perf_runs), str(o.page)]
+    run_json_lines(rec, out / f"q-{qid}-perf-run.log", env=dict(os.environ, TYPESPEED_FIRST_ONLY="1"))
+    parts = []
+    for title, extra in (("self", ["--no-children"]), ("with callees", ["--children"])):
+        p = subprocess.run([o.perf, "report", "-i", str(data), "--stdio", "-g", "none", "--percent-limit", "0.5",
+                            "--sort", "dso,symbol"] + extra, capture_output=True)
+        lines = [l for l in p.stdout.decode("utf-8", "replace").splitlines() if l.strip() and not l.startswith("#")]
+        parts.append(f"===== perf {qid}: {title}\n" + "\n".join(l[:220] for l in lines[:60]))
+    text = "\n".join(parts)
+    (out / f"q-{qid}-perf.txt").write_text(text, encoding="utf-8")
+    print(text, flush=True)
+    data.unlink(missing_ok=True)
 
 
 def host_cmd(exe):
@@ -282,6 +302,8 @@ def main():
     ap.add_argument("--page", type=int, default=50)
     ap.add_argument("--dart"); ap.add_argument("--cs"); ap.add_argument("--otz"); ap.add_argument("--otz-index")
     ap.add_argument("--only")
+    ap.add_argument("--perf", help="perf executable (Linux): also profile each query's first page through the C ABI")
+    ap.add_argument("--perf-runs", type=int, default=30)
     o = ap.parse_args()
     out = Path(o.out); out.mkdir(parents=True, exist_ok=True)
     spec = json.loads(Path(o.queries).read_text(encoding="utf-8"))
@@ -312,6 +334,8 @@ def main():
                 # one more run with the engine's stage timing on stderr (profile; not in the numbers)
                 run_json_lines(one + ["1", str(o.page)], out / f"q-{q['id']}-engine-timing.log",
                                env=dict(os.environ, SEFORIM_ENGINE_TIMING="1"))
+            if o.perf and req.exists():
+                perf_profile(o, one, q["id"], out)
             if o.otz and q.get("otz") is not None:
                 r["otz"] = run_otz(o.otz, o.otz_index, o.db, resolve(q["otz"], o.db, out), o.runs, o.page,
                                    out / f"q-{q['id']}-otz.log")

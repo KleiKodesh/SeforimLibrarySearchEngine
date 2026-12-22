@@ -2652,6 +2652,20 @@ impl LineIndex {
                 if self.options.positions && keys.len() == hits.len() {
                     session.set_hit_docs(&hits, std::mem::take(&mut keys));
                 }
+            } else if stream && order == ResultsOrder::Generation && keys.len() + cross_keys.len() == hits.len() {
+                // streamed: the first places sorted now, the rest when read (no full sort
+                // before the first page)
+                let t = std::time::Instant::now();
+                let docs = hits.iter().zip(keys.iter().chain(&cross_keys)).map(|(h, &(s, d))| (h.line_id, s, d)).collect();
+                let lazy = order::LazyOrder::new(
+                    order::generation_keys(&hits, |h| h, &request.book_generations),
+                    crate::search::searcher::streamed_hits::FIRST_CHUNK,
+                );
+                if timing {
+                    eprintln!("  [timing] generation order, first places of {}: {:.1} ms", hits.len(), t.elapsed().as_secs_f64() * 1000.0);
+                }
+                let source = crate::search::searcher::streamed_hits::Source::Hits { hits, docs, scores: None, at: 0, order: Some(lazy) };
+                return Ok(self.stream_result(session, source, false)?.with_notices(with_fm_notice(notices)).with_truncated(truncated));
             } else if self.options.positions && keys.len() + cross_keys.len() == hits.len() {
                 // the hits' docs follow them (positioned snippet location)
                 let mut pairs: Vec<(PlacedHit, (u32, DocId))> =
@@ -2694,6 +2708,25 @@ impl LineIndex {
             let (mut scores, text_phrase) = order::scores(&searcher, &plan, &keys, cancel.as_ref())?;
             // cross-line hits rank after every in-line hit (score 0)
             scores.extend(cross_keys.iter().map(|_| order::RankScore { cross_line: true, ..Default::default() }));
+            if timing {
+                eprintln!("  [timing] relevance scores of {} hits: {:.1} ms", hits.len(), t.elapsed().as_secs_f64() * 1000.0);
+            }
+            if stream && self.options.positions && keys.len() + cross_keys.len() == hits.len() {
+                // streamed: the first places sorted now, the rest when read (no full sort
+                // before the first page)
+                let docs = hits.iter().zip(keys.iter().chain(&cross_keys)).map(|(h, &(s, d))| (h.line_id, s, d)).collect();
+                let lazy = order::LazyOrder::new(
+                    order::rank_keys(&hits, |h| h, &scores, &request.base_books),
+                    crate::search::searcher::streamed_hits::FIRST_CHUNK,
+                );
+                let totals: Vec<Score> = scores.iter().map(|s| s.total()).collect();
+                if timing {
+                    eprintln!("  [timing] relevance first places of {}: {:.1} ms", hits.len(), t.elapsed().as_secs_f64() * 1000.0);
+                }
+                let source =
+                    crate::search::searcher::streamed_hits::Source::Hits { hits, docs, scores: Some(totals), at: 0, order: Some(lazy) };
+                return Ok(self.stream_result(session, source, true)?.with_notices(with_fm_notice(notices)).with_truncated(truncated));
+            }
             let (hits, scores) = if self.options.positions && keys.len() + cross_keys.len() == hits.len() {
                 let pairs: Vec<(PlacedHit, (u32, DocId))> =
                     hits.into_iter().zip(keys.iter().chain(&cross_keys).copied()).collect();
@@ -2735,7 +2768,7 @@ impl LineIndex {
     ) -> crate::search::searcher::streamed_hits::Source {
         let docs = session.positions.as_mut().map(|p| std::mem::take(&mut p.hit_docs)).unwrap_or_default();
         debug_assert_eq!(docs.len(), hits.len());
-        crate::search::searcher::streamed_hits::Source::Hits { hits, docs, scores, at: 0 }
+        crate::search::searcher::streamed_hits::Source::Hits { hits, docs, scores, at: 0, order: None }
     }
 
     /// The streamed result (issue #21): the hits are decided from their
@@ -2809,7 +2842,7 @@ use crate::{Error, Result};
 
 /// Candidate hits in the first chunk (a first page arrives fast), doubling
 /// per chunk up to [`LAST_CHUNK`].
-const FIRST_CHUNK: usize = 1024;
+pub(crate) const FIRST_CHUNK: usize = 1024;
 const LAST_CHUNK: usize = 65_536;
 
 /// One batch of decided hits: the hits, each one's `(line id, segment,
@@ -2836,12 +2869,15 @@ pub(crate) enum Source {
         /// Cross-line matching: each chunk's cross-line pairs, decided with it.
         cross: Option<CrossRun>,
     },
-    /// Hits already collected and put in the requested order.
+    /// Hits already collected, in the requested order, or in any order with
+    /// that order as a permutation sorted as far as it is read
+    /// (`crate::search::order::LazyOrder`).
     Hits {
         hits: Vec<PlacedHit>,
         docs: Vec<(u64, u32, DocId)>,
         scores: Option<Vec<Score>>,
         at: usize,
+        order: Option<crate::search::order::LazyOrder>,
     },
 }
 
@@ -2972,13 +3008,25 @@ impl Source {
                     None => Ok((batch, done)),
                 }
             }
-            Source::Hits { hits, docs, scores, at } => {
+            Source::Hits { hits, docs, scores, at, order } => {
                 let end = (*at + chunk).min(hits.len());
-                let batch = Batch {
-                    hits: hits[*at..end].to_vec(),
-                    docs: docs[*at..end].to_vec(),
-                    scores: scores.as_ref().map(|s| s[*at..end].to_vec()),
-                    windows: None,
+                let batch = match order {
+                    None => Batch {
+                        hits: hits[*at..end].to_vec(),
+                        docs: docs[*at..end].to_vec(),
+                        scores: scores.as_ref().map(|s| s[*at..end].to_vec()),
+                        windows: None,
+                    },
+                    Some(order) => {
+                        debug_assert_eq!(order.len(), hits.len());
+                        let places = order.places(*at, end);
+                        Batch {
+                            hits: places.iter().map(|&i| hits[i as usize].clone()).collect(),
+                            docs: places.iter().map(|&i| docs[i as usize]).collect(),
+                            scores: scores.as_ref().map(|s| places.iter().map(|&i| s[i as usize]).collect()),
+                            windows: None,
+                        }
+                    }
                 };
                 *at = end;
                 Ok((batch, end == hits.len()))

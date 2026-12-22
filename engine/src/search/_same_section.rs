@@ -91,43 +91,82 @@ pub(crate) fn collect(
     cancel: Option<&CancelToken>,
 ) -> Result<Vec<WordSections>> {
     let segments = searcher.segment_readers();
-    let tasks: Vec<(usize, usize)> =
-        (0..weights.len()).flat_map(|w| (0..segments.len()).map(move |s| (w, s))).collect();
+    // (word, segment, doc range): a big segment in several ranges, so two
+    // words over one segment still fill the pool's threads
+    let threads = crate::search::searcher::pool::search_pool().current_num_threads().max(1);
+    let ranges = |s: usize| -> usize {
+        let max_doc = segments[s].max_doc() as usize;
+        if max_doc < RANGE_MIN_DOCS {
+            1
+        } else {
+            (threads * 2).div_ceil(weights.len().max(1)).clamp(1, max_doc / (RANGE_MIN_DOCS / 2))
+        }
+    };
+    let tasks: Vec<(usize, usize, usize, usize)> = (0..weights.len())
+        .flat_map(|w| (0..segments.len()).flat_map(move |s| (0..ranges(s)).map(move |r| (w, s, r, ranges(s)))))
+        .collect();
     let tasks_len = tasks.len();
-    let run = || -> Result<Vec<(usize, usize, Vec<DocId>, HashSet<SectionKey>)>> {
+    let run = || -> Result<Vec<(usize, usize, usize, Vec<DocId>, HashSet<SectionKey>)>> {
         tasks
             .into_par_iter()
-            .map(|(w, s)| -> Result<(usize, usize, Vec<DocId>, HashSet<SectionKey>)> {
+            .map(|(w, s, r, n)| -> Result<(usize, usize, usize, Vec<DocId>, HashSet<SectionKey>)> {
                 check(cancel)?;
                 let segment = &segments[s];
+                let max_doc = segment.max_doc() as u64;
+                let (lo, hi) = ((max_doc * r as u64 / n as u64) as DocId, (max_doc * (r as u64 + 1) / n as u64) as DocId);
                 let columns = SectionColumns::open(segment, scope)?;
                 let mut scorer = weights[w].scorer(segment, 1.0)?;
+                if scorer.doc() < lo {
+                    scorer.seek(lo);
+                }
                 let mut docs = Vec::new();
                 let mut sections = HashSet::new();
+                // consecutive lines mostly share a section: one set insert per run
+                let mut last: Option<SectionKey> = None;
                 crate::search::searcher::drain_alive(scorer.as_mut(), segment.alive_bitset(), cancel, |doc, alive| {
+                    if doc >= hi {
+                        return std::ops::ControlFlow::Break(());
+                    }
                     if alive {
-                        sections.insert(columns.key(doc));
+                        let key = columns.key(doc);
+                        if last != Some(key) {
+                            sections.insert(key);
+                            last = Some(key);
+                        }
                         if keep_docs {
                             docs.push(doc);
                         }
                     }
                     std::ops::ControlFlow::Continue(())
                 })?;
-                Ok((w, s, docs, sections))
+                Ok((w, s, r, docs, sections))
             })
             .collect::<Result<Vec<_>>>()
     };
     // the engine's search pool, as the other parallel search steps
-    let parts = if tasks_len > 1 { crate::search::searcher::pool::search_pool().install(run)? } else { run()? };
+    let mut parts = if tasks_len > 1 { crate::search::searcher::pool::search_pool().install(run)? } else { run()? };
+    // each segment's docs in range order
+    parts.sort_unstable_by_key(|p| (p.0, p.1, p.2));
     let mut out: Vec<WordSections> = (0..weights.len())
         .map(|_| WordSections { docs: vec![Vec::new(); segments.len()], sections: HashSet::new() })
         .collect();
-    for (w, s, docs, sections) in parts {
-        out[w].docs[s] = docs;
-        out[w].sections.extend(sections);
+    for (w, s, _, docs, sections) in parts {
+        if out[w].docs[s].is_empty() {
+            out[w].docs[s] = docs;
+        } else {
+            out[w].docs[s].extend(docs);
+        }
+        if out[w].sections.is_empty() {
+            out[w].sections = sections;
+        } else {
+            out[w].sections.extend(sections);
+        }
     }
     Ok(out)
 }
+
+/// A segment below this many docs is drained in one task per word.
+const RANGE_MIN_DOCS: usize = 256 * 1024;
 
 fn check(cancel: Option<&CancelToken>) -> Result<()> {
     if cancel.is_some_and(|t| t.is_cancelled()) {

@@ -178,6 +178,104 @@ pub(crate) fn sort_hits<T>(
     }
 }
 
+/// One hit's place in a requested order as plain integers, compared in
+/// tuple order (see [`rank_keys`], [`generation_keys`]).
+pub(crate) type OrderKey = (u64, u64, u64);
+
+/// An f32 as a u32 in [`f32::total_cmp`] order.
+fn float_key(f: Score) -> u32 {
+    let b = f.to_bits();
+    if b >> 31 == 1 {
+        !b
+    } else {
+        b | 0x8000_0000
+    }
+}
+
+/// [`sort_by_score`]'s order as keys, one per hit (aligned with `hits`):
+/// in-line before cross-line, higher tier, base book, higher rest, then
+/// catalog position.
+pub(crate) fn rank_keys<T>(
+    hits: &[T],
+    hit: impl Fn(&T) -> &PlacedHit,
+    scores: &[RankScore],
+    base_books: &[u64],
+) -> Vec<OrderKey> {
+    let base: std::collections::HashSet<u64> = base_books.iter().copied().collect();
+    hits.iter()
+        .zip(scores)
+        .map(|(h, s)| {
+            let h = hit(h);
+            let not_base = !base.contains(&h.book_id);
+            let hi = (u64::from(s.cross_line) << 63) | (u64::from(!float_key(s.tier)) << 31) | (u64::from(not_base) << 30);
+            (hi, u64::from(!float_key(s.rest)), h.position)
+        })
+        .collect()
+}
+
+/// [`sort_hits`]'s generation order as keys, one per hit (aligned with
+/// `hits`): the book's generation (books without one last), then position.
+pub(crate) fn generation_keys<T>(hits: &[T], hit: impl Fn(&T) -> &PlacedHit, generations: &[(u64, u32)]) -> Vec<OrderKey> {
+    let rank: HashMap<u64, u32> = generations.iter().copied().collect();
+    // consecutive hits mostly share a book: one map lookup per run of a book
+    let mut last: Option<(u64, u64)> = None;
+    hits.iter()
+        .map(|h| {
+            let h = hit(h);
+            let g = match last {
+                Some((book, g)) if book == h.book_id => g,
+                _ => {
+                    let g = rank.get(&h.book_id).map_or(u64::MAX, |&g| u64::from(g));
+                    last = Some((h.book_id, g));
+                    g
+                }
+            };
+            (g, h.position, 0)
+        })
+        .collect()
+}
+
+/// A requested order kept as a permutation of the hits, sorted only as far
+/// as it is read: the first `first` places at once (a selection, then a sort
+/// of those few), the rest the first time a reader goes past them. The first
+/// page of a relevance or generation order search so waits for no full sort.
+pub(crate) struct LazyOrder {
+    perm: Vec<u32>,
+    keys: Vec<OrderKey>,
+    sorted: usize,
+}
+
+impl LazyOrder {
+    /// `keys` aligned with the hits; the first `first` places sorted.
+    pub(crate) fn new(keys: Vec<OrderKey>, first: usize) -> LazyOrder {
+        let mut perm: Vec<u32> = (0..keys.len() as u32).collect();
+        let first = first.min(perm.len());
+        if first < perm.len() && first > 0 {
+            perm.select_nth_unstable_by_key(first - 1, |&i| keys[i as usize]);
+            perm[..first].sort_unstable_by_key(|&i| keys[i as usize]);
+        } else {
+            perm.sort_unstable_by_key(|&i| keys[i as usize]);
+        }
+        let sorted = if first == 0 { perm.len() } else { first };
+        LazyOrder { perm, keys, sorted }
+    }
+
+    /// The hit indexes of places `from..to`, sorting the rest first when
+    /// `to` reaches past the sorted part.
+    pub(crate) fn places(&mut self, from: usize, to: usize) -> &[u32] {
+        if to > self.sorted {
+            let keys = &self.keys;
+            self.perm[self.sorted..].sort_unstable_by_key(|&i| keys[i as usize]);
+            self.sorted = self.perm.len();
+        }
+        &self.perm[from..to]
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.perm.len()
+    }
+}
+
 /// Which of Otzaria's scores a main query takes (see the module docs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Shape {
@@ -756,6 +854,43 @@ pub(crate) fn scores(
 
     // the unions and the phrase scorers only seek forward
     debug_assert!(keys.windows(2).all(|w| w[0] < w[1]), "keys must ascend");
+    // Many hits: the keys in contiguous ranges across the search pool, each
+    // range with its own unions and scorers (the score of a doc depends on
+    // that doc alone), then joined in key order.
+    let pool = crate::search::searcher::pool::search_pool();
+    let threads = pool.current_num_threads();
+    let out = if keys.len() >= PARALLEL_SCORE_MIN && threads > 1 {
+        use rayon::prelude::*;
+        let size = keys.len().div_ceil(threads * 2);
+        let parts: Vec<Result<Vec<RankScore>>> = pool.install(|| {
+            keys.par_chunks(size)
+                .map(|range| score_range(searcher, plan, main.as_ref(), &phrase_weights, range, cancel))
+                .collect()
+        });
+        let mut out = Vec::with_capacity(keys.len());
+        for part in parts {
+            out.extend(part?);
+        }
+        out
+    } else {
+        score_range(searcher, plan, main.as_ref(), &phrase_weights, keys, cancel)?
+    };
+    Ok((out, text_phrase))
+}
+
+/// Relevance hits at or above this count are scored in parallel ranges.
+const PARALLEL_SCORE_MIN: usize = 32 * 1024;
+
+/// The scores of `keys` (ascending), one range of [`scores`].
+fn score_range(
+    searcher: &Searcher,
+    plan: &ScorePlan<'_>,
+    main: Option<&MainWeights>,
+    phrase_weights: &[Option<Bm25Weight>],
+    keys: &[(u32, DocId)],
+    cancel: Option<&CancelToken>,
+) -> Result<Vec<RankScore>> {
+    let field = plan.field;
     let mut out = Vec::with_capacity(keys.len());
     let mut start = 0;
     while start < keys.len() {
@@ -772,7 +907,7 @@ pub(crate) fn scores(
             None => None,
         };
         let mut phrase_parts: Vec<Vec<Part>> = Vec::with_capacity(plan.phrases.len());
-        for ((_, terms), weight) in plan.phrases.iter().zip(&phrase_weights) {
+        for ((_, terms), weight) in plan.phrases.iter().zip(phrase_weights) {
             phrase_parts.push(match weight {
                 None => {
                     // one word: 1; several words anywhere: 1 per word, all required
@@ -829,7 +964,7 @@ pub(crate) fn scores(
         }
         start = end;
     }
-    Ok((out, text_phrase))
+    Ok(out)
 }
 
 /// Whether `text` holds `words` (one term list per typed word) as tantivy's

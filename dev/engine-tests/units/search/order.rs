@@ -426,3 +426,42 @@ fn tightest_span_takes_distinct_positions() {
     // A at 0 and 20, B at 21, C at 3 and 19: span 2
     assert_eq!(score(&at(&[(A, &[0, 20]), (B, &[21]), (C, &[3, 19])], 23), &[A, B, C]), Some(3.0 + 1.0 / 3.0));
 }
+
+/// A streamed relevance or generation order search (positions index, the
+/// first places sorted at once, the rest when read; many hits scored in
+/// parallel ranges) returns the same hits in the same order, with the same
+/// scores, as the collected search's full sort.
+#[test]
+fn streamed_orders_equal_the_full_sort() {
+    let typed = "\u{05DE}\u{05E6}\u{05D5}\u{05EA}";
+    let male = "\u{05DE}\u{05E6}\u{05D5}\u{05D5}\u{05EA}";
+    let texts: Vec<(u64, String)> = (0..40_000u64)
+        .map(|i| {
+            let w = if i % 3 == 0 { male } else { typed };
+            let text = match i % 5 {
+                0 => format!("{w} {A} {w}"),
+                1 => format!("{A} {B} {C} {w}"),
+                2 => format!("{w}"),
+                3 => format!("{B} {w} {C} {D} {E} {w} {A}"),
+                _ => format!("{X} {Y}"),
+            };
+            (i % 37, text)
+        })
+        .collect();
+    let refs: Vec<(u64, &str)> = texts.iter().map(|(b, t)| (*b, t.as_str())).collect();
+    let (_d, index) = build(IndexOptions { positions: true, keep_marks: false }, &refs);
+    let g = GroupSpec::Word { word: typed.into(), options: WalkOptionsSpec { ktiv_male_haser: true, ..Default::default() } };
+    let generations: Vec<(u64, u32)> = (0..37u64).filter(|b| b % 4 != 0).map(|b| (b, ((b * 7) % 5) as u32)).collect();
+    for request in [
+        SearchRequest { base_books: vec![3, 8], ..relevance(vec![g.clone()]) },
+        relevance(vec![word(A), g.clone()]),
+        SearchRequest { groups: vec![g.clone()], order: ResultsOrder::Generation, book_generations: generations.clone(), ..Default::default() },
+    ] {
+        let full = index.search(&request).unwrap();
+        let mut streamed = index.search_streaming(&request, None).unwrap();
+        streamed.pull(usize::MAX, None).unwrap();
+        assert!(full.hits.len() > 2_000, "{}", full.hits.len());
+        assert_eq!(ids(&streamed), ids(&full), "{:?}", request.order);
+        assert_eq!(streamed.scores(), full.scores(), "{:?}", request.order);
+    }
+}

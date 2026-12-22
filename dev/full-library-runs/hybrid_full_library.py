@@ -118,6 +118,36 @@ def main():
         d.se_string_free(p)
         return ms, r
 
+    d.se_hybrid_session_new.restype = C.c_void_p
+    d.se_hybrid_session_new.argtypes = [C.c_char_p, C.c_size_t]
+    d.se_hybrid_session_page.restype = C.c_void_p
+    d.se_hybrid_session_page.argtypes = [C.c_void_p, C.c_void_p, C.c_void_p, C.c_size_t, C.c_size_t, C.c_void_p]
+    d.se_hybrid_session_free.argtypes = [C.c_void_p]
+
+    def session_pages(query, mode):
+        """A paging session (the apps' paging): page 1 (fuses the first window), page 2 (held), page 4
+        (past the first window: a wider one). Milliseconds each, and whether a line repeated."""
+        words = [{"text": w} for w in query.split()]
+        req = json.dumps({"full_text": {"terms": words}, "semantic": {"query": query, "mode": mode}}).encode()
+        s = d.se_hybrid_session_new(req, len(req))
+        times, seen, repeated = [], set(), False
+        try:
+            for page in (0, 1, 3):
+                t = time.perf_counter()
+                p = d.se_hybrid_session_page(index, engine, s, page * a.page, a.page, None)
+                times.append((time.perf_counter() - t) * 1000)
+                if not p:
+                    sys.exit(f"{query} session: {d.se_last_error().decode()}")
+                r = json.loads(C.string_at(p).decode())
+                d.se_string_free(p)
+                for h in r["hits"]:
+                    key = (h["book_id"], h["line_index"])
+                    repeated |= key in seen
+                    seen.add(key)
+        finally:
+            d.se_hybrid_session_free(s)
+        return times, repeated
+
     failed = 0
     report = []
     modes = ["hybrid", "semantic"] if engine else ["hybrid"]
@@ -125,6 +155,11 @@ def main():
         cold, r = call(q, mode=mode)
         warm = statistics.median(call(q, mode=mode)[0] for _ in range(a.runs))
         page2 = statistics.median(call(q, offset=a.page, mode=mode)[0] for _ in range(a.runs))
+        sessions = [session_pages(q, mode) for _ in range(a.runs)]
+        session_ms = [round(statistics.median(t[i] for t, _ in sessions), 1) for i in range(3)]
+        if any(rep for _, rep in sessions):
+            failed += 1
+            print(f"  REPEATED LINE in a session: {q} ({mode})")
         checked = virtual = 0
         for h in r["hits"]:
             if h["line_id"] is None:
@@ -138,7 +173,8 @@ def main():
                 failed += 1
                 print(f"  MISMATCH {q}: line {h['line_id']} db {tuple(row)} engine {(h['book_id'], h['line_index'])}")
         line = {"query": q, "mode": mode, "cold_ms": round(cold, 1), "warm_median_ms": round(warm, 1),
-                "page2_warm_median_ms": round(page2, 1), "hits": len(r["hits"]),
+                "page2_warm_median_ms": round(page2, 1), "session_pages_1_2_4_ms": session_ms,
+                "hits": len(r["hits"]),
                 "semantic_available": r["semantic_available"], "fallback_reason": r["fallback_reason"],
                 "sources": {s: sum(h["source"] == s for h in r["hits"]) for s in ("both", "lexical", "semantic")},
                 "fulltext_total": r["fulltext_total"], "checked": checked, "notes_lines": virtual,
@@ -147,7 +183,10 @@ def main():
         print("HYBRID " + json.dumps(line, ensure_ascii=False), flush=True)
     print(f"HYBRID-SUMMARY offending_books={offending} line_index_mismatches={failed} "
           f"vectors={'yes' if engine else 'no'} warm_max_ms={max(x['warm_median_ms'] for x in report)} "
-          f"page2_warm_max_ms={max(x['page2_warm_median_ms'] for x in report)}", flush=True)
+          f"page2_warm_max_ms={max(x['page2_warm_median_ms'] for x in report)} "
+          f"session_page1_max_ms={max(x['session_pages_1_2_4_ms'][0] for x in report)} "
+          f"session_page2_max_ms={max(x['session_pages_1_2_4_ms'][1] for x in report)} "
+          f"session_page4_max_ms={max(x['session_pages_1_2_4_ms'][2] for x in report)}", flush=True)
     sys.exit(1 if failed else 0)
 
 

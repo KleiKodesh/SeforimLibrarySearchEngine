@@ -660,3 +660,24 @@ fn streamed_orders_keep_ties_once() {
         assert_eq!(s, f, "{:?}", request.order);
     }
 }
+
+/// After its first batch a streamed search waits for the host to ask for
+/// more than it holds: while the host prepares its first page nothing else
+/// is produced; the next ask gets the rest.
+#[test]
+fn stream_waits_after_its_first_batch() {
+    let texts: Vec<(u64, String)> = (0..20_000u64).map(|i| (i % 7, format!("{A} {B}"))).collect();
+    let refs: Vec<(u64, &str)> = texts.iter().map(|(b, t)| (*b, t.as_str())).collect();
+    let (_d, index) = build(IndexOptions { positions: true, keep_marks: false }, &refs);
+    for request in [SearchRequest { groups: vec![word(A)], ..Default::default() }, relevance(vec![word(A)])] {
+        let mut s = index.search_streaming(&request, None).unwrap();
+        let first = s.hits.len();
+        assert!(first > 0 && first < 20_000, "{first}");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        // only what already arrived: nothing past the first batch
+        assert!(!s.pull(1, None).unwrap());
+        assert_eq!(s.hits.len(), first, "{:?}", request.order);
+        assert!(s.pull(usize::MAX, None).unwrap());
+        assert_eq!(s.hits.len(), 20_000, "{:?}", request.order);
+    }
+}

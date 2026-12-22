@@ -261,6 +261,8 @@ impl SearchResult {
             (crate::search::searcher::streamed_hits::Tx::Free(tx), rx, None)
         };
         let cancel = session.cancel.clone();
+        let demand = std::sync::Arc::new(crate::search::searcher::streamed_hits::Wake::default());
+        let wanted = demand.clone();
         std::thread::Builder::new()
             // its own short name (Linux keeps 15 bytes; the pool's
             // threads are "seforim-search-N")
@@ -270,7 +272,7 @@ impl SearchResult {
                 // dropped): it ends the stream with an error
                 let fail = tx.clone();
                 let fail_cancel = cancel.clone();
-                let run = std::panic::AssertUnwindSafe(|| crate::search::searcher::streamed_hits::produce(source, filter, cancel, tx));
+                let run = std::panic::AssertUnwindSafe(|| crate::search::searcher::streamed_hits::produce(source, filter, cancel, tx, &wanted));
                 if std::panic::catch_unwind(run).is_err() {
                     fail.send(Err(Error::Unsupported("internal panic in the search stream".into())), fail_cancel.as_ref());
                 }
@@ -278,7 +280,7 @@ impl SearchResult {
             .map_err(Error::Io)?;
         let windows = session.word_windows;
         let mut r = SearchResult::new(Vec::new(), session);
-        r.stream = Some(crate::search::searcher::streamed_hits::HitStream { rx, wake });
+        r.stream = Some(crate::search::searcher::streamed_hits::HitStream { rx, wake, demand, first_in: Default::default() });
         if windows {
             r.windows = Some(Vec::new());
         }
@@ -3586,11 +3588,13 @@ pub(crate) fn produce(
     mut filter: Option<HitFilter>,
     cancel: Option<CancelToken>,
     tx: Tx,
+    demand: &Arc<Wake>,
 ) {
     let timing = std::env::var_os("SEFORIM_ENGINE_TIMING").is_some();
     let t = Instant::now();
     let mut chunk = FIRST_CHUNK;
     let (mut candidates, mut kept) = (0usize, 0usize);
+    let mut first_sent = false;
     loop {
         let step = (|| -> Result<(Batch, bool)> {
             CancelToken::check(cancel.as_ref())?;
@@ -3620,6 +3624,16 @@ pub(crate) fn produce(
                 if !tx.send(Ok(batch), cancel.as_ref()) || done {
                     break;
                 }
+                // the first batch out: nothing more until the host asks for
+                // more than it holds, so the host's first page (texts,
+                // snippets, locate on the search pool) does not share the
+                // cores with the next chunks (a relevance order's full sort)
+                if !first_sent {
+                    first_sent = true;
+                    if !wait_for_demand(demand, cancel.as_ref()) {
+                        break;
+                    }
+                }
             }
             Err(e) => {
                 // a cancelled producer that cannot deliver its error just ends:
@@ -3638,11 +3652,35 @@ pub(crate) fn produce(
     }
 }
 
+/// Waits until the host asks for more hits than it holds (`demand`): false
+/// when the search is cancelled or dropped meanwhile (the producer ends).
+fn wait_for_demand(demand: &Arc<Wake>, cancel: Option<&CancelToken>) -> bool {
+    loop {
+        if demand.taken() > 0 {
+            return true;
+        }
+        // the host's stream (the other holder) dropped: nobody will ask
+        if Arc::strong_count(demand) == 1 || cancel.is_some_and(|c| c.is_cancelled()) {
+            return false;
+        }
+        demand.wait(0, DEMAND_POLL);
+    }
+}
+
+/// How often a producer waiting for the host's demand looks at the cancel
+/// token and whether the search was dropped (the host's ask wakes it at once).
+const DEMAND_POLL: Duration = Duration::from_millis(20);
+
 /// The receiving end, held by the search result.
 pub(crate) struct HitStream {
     pub rx: Receiver<Result<Batch>>,
     /// bounded: tells the producer a batch was taken
     pub wake: Option<Arc<Wake>>,
+    /// tells the producer, paused after its first batch, that the host asks
+    /// for more than it holds (a blocking receive after the first batch)
+    pub demand: Arc<Wake>,
+    /// the first batch arrived
+    pub first_in: std::sync::atomic::AtomicBool,
 }
 
 impl HitStream {
@@ -3657,6 +3695,7 @@ impl HitStream {
         let got = self.rx.try_recv();
         if got.is_ok() {
             self.took();
+            self.first_in.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         got
     }
@@ -3664,12 +3703,16 @@ impl HitStream {
     /// The next batch: Ok(Some) a batch, Ok(None) the stream is complete,
     /// Err(None) the wait timed out.
     pub(crate) fn recv(&self, deadline: Option<Instant>) -> std::result::Result<Option<Batch>, Option<Error>> {
+        if self.first_in.load(std::sync::atomic::Ordering::Relaxed) {
+            self.demand.notify();
+        }
         let got = match deadline {
             None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             Some(d) => self.rx.recv_timeout(d.saturating_duration_since(Instant::now()).max(Duration::ZERO)),
         };
         if got.is_ok() {
             self.took();
+            self.first_in.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         match got {
             Ok(Ok(batch)) => Ok(Some(batch)),

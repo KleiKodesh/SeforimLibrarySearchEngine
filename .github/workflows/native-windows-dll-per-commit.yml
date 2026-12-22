@@ -8,7 +8,8 @@
 # vcruntime140_1.dll, msvcp140.dll, vcomp140.dll, x64, from the Visual Studio that built it;
 # dev/release/vc_runtime.py) and their SHA-256 sums (vc-runtime.sha256), for a host to ship beside it: no installed redistributable needed
 # (ENGINE-REFERENCE.md, "Windows runtime").
-# Dispatch with `sha` = an older master commit whose release lacks them (or their sums): adds them.
+# Dispatch with `sha` = an older master commit: builds its release if it has none, or adds the runtime
+# DLLs (and sums) to a release that lacks them.
 name: native-windows-dll-per-commit
 
 on:
@@ -17,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       sha:
-        description: Full sha of an existing native-<sha> release to add the runtime DLLs to (empty = this commit)
+        description: Full sha of an older master commit (no release = build it; release without runtime DLLs = add them). Empty = this commit
         required: false
         default: ""
 
@@ -46,8 +47,17 @@ jobs:
             done
             echo "runtime_missing=$missing" >> "$GITHUB_OUTPUT"
           elif [ "$SHA" != "${{ github.sha }}" ]; then
-            echo "::error::no release native-$SHA: run this workflow on that commit instead"; exit 1
+            # An older commit with no release: build it (it must be on master).
+            git fetch --quiet --unshallow origin master
+            git merge-base --is-ancestor "$SHA" origin/master || { echo "::error::$SHA is not on master"; exit 1; }
           fi
+      # This workflow's scripts (vc_runtime.py, windows_imports.py) as of the workflow's own commit, kept
+      # aside: an older commit built below may predate them.
+      - name: Release scripts
+        run: cp -r dev/release "$RUNNER_TEMP/release-scripts"
+      - name: Check out the commit to build
+        if: steps.have.outputs.release != '1' && steps.have.outputs.sha != github.sha
+        run: git -c advice.detachedHead=false checkout --quiet "${{ steps.have.outputs.sha }}"
       - uses: ./.github/actions/checkout-engine-sources-and-faiss
         if: steps.have.outputs.release != '1'
       - name: Build
@@ -58,7 +68,7 @@ jobs:
           ls -l target/release/seforim_search_native.dll
       - name: Visual C++ runtime DLLs to ship beside the library
         if: steps.have.outputs.release != '1' || steps.have.outputs.runtime_missing == '1'
-        run: python -I -X utf8 dev/release/vc_runtime.py --arch x64 --out vc-runtime
+        run: python -I -X utf8 "$RUNNER_TEMP/release-scripts/vc_runtime.py" --arch x64 --out vc-runtime
       - name: The existing release's library (to check its imports)
         if: steps.have.outputs.release == '1' && steps.have.outputs.runtime_missing == '1'
         env: { GH_TOKEN: "${{ github.token }}" }
@@ -67,15 +77,15 @@ jobs:
           gh release download "native-${{ steps.have.outputs.sha }}" -p seforim_search_native.dll -D target/release
       - name: Imports only Windows and the Visual C++ runtime shipped beside it
         if: steps.have.outputs.release != '1' || steps.have.outputs.runtime_missing == '1'
-        run: python -I -X utf8 dev/release/windows_imports.py target/release/seforim_search_native.dll --shipped vc-runtime
+        run: python -I -X utf8 "$RUNNER_TEMP/release-scripts/windows_imports.py" target/release/seforim_search_native.dll --shipped vc-runtime
       - name: Release
         if: steps.have.outputs.release != '1'
-        env: { GH_TOKEN: "${{ github.token }}" }
+        env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ steps.have.outputs.sha }}" }
         run: |
-          gh release create "native-${{ github.sha }}" target/release/seforim_search_native.dll vc-runtime/* \
-            --target "${{ github.sha }}" --prerelease \
-            --title "Native Windows x64 ${GITHUB_SHA::8}" \
-            --notes "seforim_search_native.dll (windows-x64) built from ${{ github.sha }} by native-windows-dll-per-commit.yml, and the Visual C++ runtime DLLs it imports (x64, from the Visual Studio that built it) to ship beside it."
+          gh release create "native-$SHA" target/release/seforim_search_native.dll vc-runtime/* \
+            --target "$SHA" --prerelease \
+            --title "Native Windows x64 ${SHA::8}" \
+            --notes "seforim_search_native.dll (windows-x64) built from $SHA by native-windows-dll-per-commit.yml, and the Visual C++ runtime DLLs it imports (x64, from the Visual Studio that built it) to ship beside it."
       - name: Add the runtime DLLs to the existing release
         if: steps.have.outputs.release == '1' && steps.have.outputs.runtime_missing == '1'
         env: { GH_TOKEN: "${{ github.token }}" }

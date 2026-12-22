@@ -6,10 +6,11 @@ library;
 
 export 'models.dart';
 export 'index_format.dart';
-export 'native.dart' show SeforimNative, SeforimEngineException, NativeAbiMismatchException, seforimAbiVersion, SearchCancelledException, StaleResumeException, indexNeedsRebuildPrefix, isIndexNeedsRebuild;
+export 'native.dart' show SeforimNative, SeforimEngineException, NativeAbiMismatchException, seforimAbiVersion, SearchCancelledException, StaleResumeException, indexNeedsRebuildPrefix, isIndexNeedsRebuild, engineBusyPrefix, isEngineBusy;
 export 'index.dart' hide writerResortAndCloseAt;
 export 'session.dart';
 export 'documents.dart';
+export 'update_lock.dart';
 export 'async_search.dart';
 export 'regex_text.dart';
 

@@ -68,6 +68,15 @@ final class DocumentsIndex implements Finalizable {
     });
   }
 
+  /// Opens an index READ-ONLY (C ABI 70), for a directory that belongs to
+  /// another program: no writer (it throws), nothing written.
+  static DocumentsIndex openReadOnly(String directory) {
+    return using((a) {
+      final (d, dl) = utf8Native(directory, a);
+      return DocumentsIndex._(_n.checkPtr(_n.docsOpenEx(d, dl, 1)));
+    });
+  }
+
   /// The schema spec, the document count and the latest commit's payload.
   DocumentsInfo info() {
     final j = jsonDecode(_n.takeString(_n.docsInfo(_h))) as Map<String, dynamic>;
@@ -78,6 +87,21 @@ final class DocumentsIndex implements Finalizable {
   /// Shows the latest commit (another process's too) to the searches that
   /// start after it.
   void reload() => _n.checkStatus(_n.docsReload(_h));
+
+  /// True when the last commit on disk is not this index's snapshot (cheap;
+  /// reloads nothing).
+  bool get changed {
+    final r = _n.docsChanged(_h);
+    if (r < 0) throw _n.error();
+    return r == 1;
+  }
+
+  /// Reloads only when [changed]; true when it did.
+  bool reloadIfChanged() {
+    final r = _n.docsReloadIfChanged(_h);
+    if (r < 0) throw _n.error();
+    return r == 1;
+  }
 
   /// Opens the index's one writer. [heapBytes] = the indexing memory budget
   /// (at least 15 MB per thread); [threads] 0 = the engine's choice.

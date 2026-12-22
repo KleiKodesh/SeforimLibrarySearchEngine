@@ -20,5 +20,13 @@ namespace KitveiHakodesh.Search
 
         /// <summary>The index has an older layout the engine does not read (see <see cref="NeedsRebuildPrefix"/>).</summary>
         public bool NeedsRebuild => Message.StartsWith(NeedsRebuildPrefix, StringComparison.Ordinal);
+
+        /// <summary>The fixed start of the engine's busy error (ABI 70): another process holds the index's
+        /// update lock (the message names the owner), or the index is being replaced elsewhere.</summary>
+        public const string BusyPrefix = "busy: ";
+
+        /// <summary>Another holder has the index (see <see cref="BusyPrefix"/>): keep searching the
+        /// current snapshot and retry later (<see cref="UpdateLock.Owner"/> says who).</summary>
+        public bool IsBusy => Message.StartsWith(BusyPrefix, StringComparison.Ordinal);
     }
 }

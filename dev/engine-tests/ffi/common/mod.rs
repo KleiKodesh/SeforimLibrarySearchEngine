@@ -367,3 +367,94 @@ pub fn docs_round_trip(msgpack: bool) {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// One index directory, several handles (ABI 70): read-only opens, changed / reload if
+/// changed, the update lock and its owner, in either wire format (one process: the
+/// cross-process cases are in multi_process.rs).
+#[allow(dead_code)]
+pub fn lock_round_trip(msgpack: bool) {
+    if msgpack {
+        assert_eq!(se_set_wire_format(SE_WIRE_MSGPACK), 0);
+    }
+    let base = std::env::temp_dir().join(format!("se_ffi_lock{}_{}", msgpack as u8, std::process::id()));
+    let l = base.join("lib").to_string_lossy().into_owned();
+    unsafe {
+        // free before anything exists: owner null
+        assert_eq!(take(msgpack, se_update_owner(l.as_ptr(), l.len())), Value::Null);
+        let schema: Value = serde_json::from_str(&seforim_engine::index::schema::sample_line_spec(true, false).to_json()).unwrap();
+        let opts = enc(msgpack, &json!({"schema": schema}));
+        let lib = se_index_create(l.as_ptr(), l.len(), opts.as_ptr(), opts.len());
+        assert!(!lib.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        let ro = se_index_open_ex(l.as_ptr(), l.len(), SE_OPEN_READ_ONLY);
+        assert!(!ro.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        assert!(se_index_open_ex(l.as_ptr(), l.len(), 8).is_null(), "unknown flag");
+        assert_eq!(se_index_changed(ro), 0);
+        assert!(se_writer_open(ro, 30_000_000, 1).is_null(), "a read-only open refuses a writer");
+
+        // the explicit hold: owner visible, joined by this process's writer
+        let owner = "ffi test";
+        let hold = se_update_lock_take(l.as_ptr(), l.len(), owner.as_ptr(), owner.len());
+        assert!(!hold.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        let o = take(msgpack, se_update_owner(l.as_ptr(), l.len()));
+        assert_eq!(o["host"], owner);
+        assert_eq!(o["phase"], "writing");
+        assert_eq!(o["here"], true);
+        assert_eq!(o["pid"], std::process::id());
+        let w = se_writer_open(lib, 30_000_000, 1);
+        assert!(!w.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        let text = "alpha";
+        assert_eq!(se_writer_add(w, 1, 0, 1, text.as_ptr(), text.len()), 0);
+        assert_eq!(se_writer_commit(w, ptr::null(), 0), 0);
+        se_writer_close(w);
+        se_update_lock_free(hold);
+        se_update_lock_free(ptr::null_mut());
+        assert_eq!(take(msgpack, se_update_owner(l.as_ptr(), l.len())), Value::Null);
+
+        // the other handle follows the commit
+        assert_eq!(se_index_num_lines(ro), 0);
+        assert_eq!(se_index_changed(ro), 1);
+        assert_eq!(se_index_reload_if_changed(ro), 1);
+        assert_eq!(se_index_reload_if_changed(ro), 0);
+        assert_eq!(se_index_num_lines(ro), 1);
+        assert_eq!(se_index_changed(ptr::null()), -1);
+        assert_eq!(se_index_reload_if_changed(ptr::null()), -1);
+        se_index_close(ro);
+        se_index_close(lib);
+
+        // documents: the same calls
+        let d = base.join("docs").to_string_lossy().into_owned();
+        let spec = enc(
+            msgpack,
+            &json!({"fields":[{"name":"id","type":"u64","indexed":true,"fast":true},
+                              {"name":"words","type":"text","indexed":true}], "roles":{"key":"id"}}),
+        );
+        let docs = se_docs_create(d.as_ptr(), d.len(), spec.as_ptr(), spec.len());
+        assert!(!docs.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        let dro = se_docs_open_ex(d.as_ptr(), d.len(), SE_OPEN_READ_ONLY);
+        assert!(!dro.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        assert!(se_docs_writer_open(dro, 20_000_000, 1).is_null(), "a read-only open refuses a writer");
+        assert_eq!(se_docs_changed(dro), 0);
+        let dw = se_docs_writer_open(docs, 20_000_000, 1);
+        assert!(!dw.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        let rows = enc(msgpack, &json!([{"id": 1, "words": "alpha"}]));
+        assert!(se_docs_writer_add(dw, rows.as_ptr(), rows.len()) >= 0, "{:?}", CStr::from_ptr(se_last_error()));
+        assert_eq!(se_docs_writer_commit(dw, ptr::null(), 0), 0);
+        se_docs_writer_close(dw);
+        assert_eq!(se_docs_changed(dro), 1);
+        assert_eq!(se_docs_reload_if_changed(dro), 1);
+        assert_eq!(se_docs_reload_if_changed(dro), 0);
+        se_docs_close(dro);
+        se_docs_close(docs);
+
+        // a shareable index opens read-only too
+        let s = base.join("shared").to_string_lossy().into_owned();
+        let sh = se_shared_index_create(s.as_ptr(), s.len(), opts.as_ptr(), opts.len());
+        assert!(!sh.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        se_shared_index_close(sh);
+        let sro = se_shared_index_open_ex(s.as_ptr(), s.len(), SE_OPEN_READ_ONLY);
+        assert!(!sro.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        assert!(se_writer_open(se_shared_index_handle(sro), 30_000_000, 1).is_null());
+        se_shared_index_close(sro);
+    }
+    let _ = std::fs::remove_dir_all(base);
+}

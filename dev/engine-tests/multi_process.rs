@@ -182,7 +182,7 @@ fn child_entry() {
     }
 }
 
-/// 1. The update lock is busy across processes (with the owner) and freed
+/// Case 1: The update lock is busy across processes (with the owner) and freed
 /// at once when its holder dies.
 #[test]
 fn update_lock_busy_across_processes_and_freed_by_a_crash() {
@@ -208,7 +208,7 @@ fn update_lock_busy_across_processes_and_freed_by_a_crash() {
     assert!(update::owner(&dir).unwrap().is_none());
 }
 
-/// 2. While another process updates: a writer here is busy, and an open
+/// Case 2: While another process updates: a writer here is busy, and an open
 /// does not start a background merge on the multi-segment index.
 #[test]
 fn a_writer_is_busy_and_open_does_not_merge_during_another_update() {
@@ -230,7 +230,7 @@ fn a_writer_is_busy_and_open_does_not_merge_during_another_update() {
     assert_eq!(hits(&index, "delta"), 1);
 }
 
-/// 3. Searches never fail while another process updates and merges; the
+/// Case 3: Searches never fail while another process updates and merges; the
 /// change shows after `reload_if_changed` (true once, then false).
 #[test]
 fn searches_run_during_another_update_and_reload_if_changed_follows_it() {
@@ -258,7 +258,7 @@ fn searches_run_during_another_update_and_reload_if_changed_follows_it() {
     assert_eq!(index.searcher().segment_readers().len(), 1);
 }
 
-/// 4. The sidecar: a repair never runs during another process's update,
+/// Case 4: The sidecar: a repair never runs during another process's update,
 /// and a handle on an older snapshot never deletes the newer segment's
 /// sidecar (nor rebuilds the old one).
 #[test]
@@ -315,7 +315,7 @@ fn the_sidecar_repair_waits_for_the_update_lock_and_keeps_newer_sidecars() {
     assert_eq!(fmis(&dir), new);
 }
 
-/// 5. A merge recorded by a process that died restarts at the next open,
+/// Case 5: A merge recorded by a process that died restarts at the next open,
 /// but only once the update lock is free.
 #[test]
 fn a_merge_left_by_a_dead_process_restarts_only_when_the_lock_is_free() {
@@ -347,7 +347,7 @@ fn a_merge_left_by_a_dead_process_restarts_only_when_the_lock_is_free() {
     assert_eq!(hits(&index, "alpha"), 15);
 }
 
-/// 6. Replacing an index another process has open: in place with the same
+/// Case 6: Replacing an index another process has open: in place with the same
 /// schema (the reader keeps its snapshot until it reloads), busy with
 /// another; an open during an exclusive hold fails at once.
 #[test]
@@ -382,7 +382,7 @@ fn replacing_an_index_open_elsewhere() {
     after_death(|| LineIndex::open(&dir));
 }
 
-/// 7. A read-only open writes nothing: no lock file, no merge restart, no
+/// Case 7: A read-only open writes nothing: no lock file, no merge restart, no
 /// sidecar, no garbage collection; writes are refused.
 #[test]
 fn a_read_only_open_writes_nothing() {
@@ -416,7 +416,7 @@ fn a_read_only_open_writes_nothing() {
     assert_eq!(listing(&dir), before);
 }
 
-/// 8. A taker in another process makes the engine's sidecar repair yield:
+/// Case 8: A taker in another process makes the engine's sidecar repair yield:
 /// the repair stops, releases the lock, and the taker gets it within the
 /// wait.
 #[test]

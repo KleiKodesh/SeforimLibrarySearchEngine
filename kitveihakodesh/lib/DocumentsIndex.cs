@@ -91,6 +91,17 @@ namespace KitveiHakodesh.Search
                 return new DocumentsIndex(Interop.Check(NativeMethods.se_docs_open(d, (UIntPtr)dir.Length)));
         }
 
+        /// <summary>Opens an index READ-ONLY (ABI 70), for a directory that belongs to another program:
+        /// no writer (it throws), nothing written.</summary>
+        public static DocumentsIndex OpenReadOnly(string directory)
+        {
+            if (directory == null) throw new ArgumentNullException(nameof(directory));
+            NativeAbi.EnsureLoaded();
+            byte[] dir = Interop.ToUtf8(directory);
+            fixed (byte* d = dir)
+                return new DocumentsIndex(Interop.Check(NativeMethods.se_docs_open_ex(d, (UIntPtr)dir.Length, 1)));
+        }
+
         /// <summary>The schema spec, the document count and the last commit's payload.</summary>
         public DocumentsIndexInfo Info()
         {
@@ -106,6 +117,25 @@ namespace KitveiHakodesh.Search
 
         /// <summary>Shows the latest commit (another process's too) to the searches that start after it.</summary>
         public void Reload() => Interop.Check(NativeMethods.se_docs_reload(_handle));
+
+        /// <summary>True when the last commit on disk is not this index's snapshot (cheap; reloads nothing).</summary>
+        public bool Changed
+        {
+            get
+            {
+                int r = NativeMethods.se_docs_changed(_handle);
+                if (r < 0) throw Interop.Fail(Interop.LastError());
+                return r == 1;
+            }
+        }
+
+        /// <summary>Reloads only when <see cref="Changed"/>; true when it did.</summary>
+        public bool ReloadIfChanged()
+        {
+            int r = NativeMethods.se_docs_reload_if_changed(_handle);
+            if (r < 0) throw Interop.Fail(Interop.LastError());
+            return r == 1;
+        }
 
         /// <summary>Opens the index's one writer. <paramref name="heapBytes"/> is the indexing memory
         /// budget (at least 15 MB per thread); <paramref name="threads"/> 0 = the engine's choice.</summary>

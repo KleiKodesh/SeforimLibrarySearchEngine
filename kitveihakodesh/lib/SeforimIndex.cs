@@ -62,6 +62,17 @@ namespace KitveiHakodesh.Search
                 return new SeforimIndex(Interop.Check(NativeMethods.se_index_open(d, (UIntPtr)dir.Length)));
         }
 
+        /// <summary>Opens an existing index READ-ONLY (ABI 70), for a directory that belongs to another
+        /// program: no writer (it throws), no background merge, no sidecar build, nothing written.
+        /// Searches and reloads work.</summary>
+        public static SeforimIndex OpenReadOnly(string directory)
+        {
+            NativeAbi.EnsureLoaded();
+            byte[] dir = Interop.ToUtf8(directory);
+            fixed (byte* d = dir)
+                return new SeforimIndex(Interop.Check(NativeMethods.se_index_open_ex(d, (UIntPtr)dir.Length, 1)));
+        }
+
         /// <summary><see cref="Open(string)"/> on the thread pool (issue #34): opening reads the
         /// segment metadata and maps the FM sidecar, so a UI thread should not wait on it. A token
         /// cancelled before the open starts returns a cancelled task; a running open is not interrupted.</summary>
@@ -160,6 +171,27 @@ namespace KitveiHakodesh.Search
         {
             if (NativeMethods.se_index_reload(_handle) != 0)
                 throw new SeforimEngineException(Interop.LastError());
+        }
+
+        /// <summary>True when the last commit on disk is not this index's snapshot (another process or
+        /// handle committed, merged or deleted since; attached peers included). Cheap; reloads nothing.</summary>
+        public bool Changed
+        {
+            get
+            {
+                int r = NativeMethods.se_index_changed(_handle);
+                if (r < 0) throw Interop.Fail(Interop.LastError());
+                return r == 1;
+            }
+        }
+
+        /// <summary>Reloads (this index and its peers) only when <see cref="Changed"/>; true when it did.
+        /// The way to follow another process's updates: call it before a search (throttled).</summary>
+        public bool ReloadIfChanged()
+        {
+            int r = NativeMethods.se_index_reload_if_changed(_handle);
+            if (r < 0) throw Interop.Fail(Interop.LastError());
+            return r == 1;
         }
 
         /// <summary>Drops the index's rebuildable caches without closing it (issue #40): the FM

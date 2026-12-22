@@ -22,6 +22,15 @@ const String indexNeedsRebuildPrefix = 'index needs rebuild: ';
 bool isIndexNeedsRebuild(Object error) =>
     error is SeforimEngineException && error.message.startsWith(indexNeedsRebuildPrefix);
 
+/// The fixed start of the engine's busy error (C ABI 70): another process
+/// holds the index's update lock (the message names the owner), or the index
+/// is being replaced elsewhere. Keep searching the current snapshot and retry
+/// later (`UpdateLock.ownerOf` says who).
+const String engineBusyPrefix = 'busy: ';
+
+/// True when [error] is the engine's busy error ([engineBusyPrefix]).
+bool isEngineBusy(Object error) => error is SeforimEngineException && error.message.startsWith(engineBusyPrefix);
+
 /// Thrown when a search's [SearchCancelToken] was cancelled.
 class SearchCancelledException extends SeforimEngineException {
   SearchCancelledException(super.message);
@@ -41,7 +50,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (`SE_ABI_VERSION` (engine/src/ffi.rs);
 /// `dev/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 69;
+const int seforimAbiVersion = 70;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -382,6 +391,31 @@ final class SeforimNative {
       Int32 Function(Pointer<Void>, Uint64, Uint64, Pointer<Uint64>),
       int Function(Pointer<Void>, int, int, Pointer<Uint64>)>('se_writer_scope_before');
 
+
+  // One index directory, several processes (ABI 70).
+  late final Pointer<Void> Function(Pointer<Uint8>, int, int) indexOpenEx = lib.lookupFunction<
+      Pointer<Void> Function(Pointer<Uint8>, Size, Uint32), Pointer<Void> Function(Pointer<Uint8>, int, int)>('se_index_open_ex');
+  late final Pointer<Void> Function(Pointer<Uint8>, int, int) sharedIndexOpenEx = lib.lookupFunction<
+      Pointer<Void> Function(Pointer<Uint8>, Size, Uint32),
+      Pointer<Void> Function(Pointer<Uint8>, int, int)>('se_shared_index_open_ex');
+  late final Pointer<Void> Function(Pointer<Uint8>, int, int) docsOpenEx = lib.lookupFunction<
+      Pointer<Void> Function(Pointer<Uint8>, Size, Uint32), Pointer<Void> Function(Pointer<Uint8>, int, int)>('se_docs_open_ex');
+  late final int Function(Pointer<Void>) indexChanged =
+      lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_index_changed');
+  late final int Function(Pointer<Void>) indexReloadIfChanged =
+      lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_index_reload_if_changed');
+  late final int Function(Pointer<Void>) docsChanged =
+      lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_docs_changed');
+  late final int Function(Pointer<Void>) docsReloadIfChanged =
+      lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('se_docs_reload_if_changed');
+  late final Pointer<Void> Function(Pointer<Uint8>, int, Pointer<Uint8>, int) updateLockTake = lib.lookupFunction<
+      Pointer<Void> Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size),
+      Pointer<Void> Function(Pointer<Uint8>, int, Pointer<Uint8>, int)>('se_update_lock_take');
+  late final void Function(Pointer<Void>) updateLockFree = lib.lookupFunction<_CloseC, _CloseD>('se_update_lock_free');
+  late final NativeFinalizer updateLockFreeFinalizer =
+      NativeFinalizer(lib.lookup<NativeFunction<_CloseC>>('se_update_lock_free').cast());
+  late final Pointer<Utf8> Function(Pointer<Uint8>, int) updateOwner = lib.lookupFunction<
+      Pointer<Utf8> Function(Pointer<Uint8>, Size), Pointer<Utf8> Function(Pointer<Uint8>, int)>('se_update_owner');
 
   // Generic documents index over a host-declared schema (ABI 42).
   late final Pointer<Void> Function(Pointer<Uint8>, int, Pointer<Uint8>, int) docsCreate = lib.lookupFunction<

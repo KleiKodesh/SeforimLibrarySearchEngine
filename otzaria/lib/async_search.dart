@@ -158,6 +158,9 @@ final class SearchWorker {
   /// [SeforimIndex.reload] of a shareable index.
   Future<void> reloadShared(int sharedId) => _call('shared', 'reload', sharedId);
 
+  /// [SeforimIndex.reloadIfChanged] of a shareable index.
+  Future<bool> reloadSharedIfChanged(int sharedId) => _call('shared', 'reloadIfChanged', sharedId);
+
   /// [SeforimIndex.buildFmSidecar] of a shareable index (after its merge).
   Future<bool> buildSharedFmSidecar(int sharedId) => _call('shared', 'buildFmSidecar', sharedId);
 
@@ -173,6 +176,13 @@ final class SearchWorker {
 
   /// [SeforimIndex.reload] on the worker.
   Future<void> reload() => _call('index', 'reload');
+
+  /// [SeforimIndex.changed] on the worker.
+  Future<bool> changed() => _call('index', 'changed');
+
+  /// [SeforimIndex.reloadIfChanged] on the worker: call it before a search
+  /// (throttled) to follow another process's updates.
+  Future<bool> reloadIfChanged() => _call('index', 'reloadIfChanged');
 
   /// [SeforimIndex.releaseMemory] on the worker (issue #40).
   Future<void> releaseMemory() => _call('index', 'releaseMemory');
@@ -589,6 +599,8 @@ void _workerMain((SendPort, String, String?) args) {
               value = sharedOf(b).info();
             case 'reload':
               sharedOf(b).reload();
+            case 'reloadIfChanged':
+              value = sharedOf(b).reloadIfChanged();
             case 'buildFmSidecar':
               value = sharedOf(b).buildFmSidecar();
             case 'storedTexts':
@@ -637,6 +649,10 @@ void _workerMain((SendPort, String, String?) args) {
               value = index.buildFmSidecar();
             case 'reload':
               index.reload();
+            case 'changed':
+              value = index.changed;
+            case 'reloadIfChanged':
+              value = index.reloadIfChanged();
             case 'releaseMemory':
               index.releaseMemory();
             case 'numLines':

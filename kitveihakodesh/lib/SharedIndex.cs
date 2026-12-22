@@ -72,6 +72,15 @@ namespace KitveiHakodesh.Search
                 return new SharedSeforimIndex(Interop.Check(NativeMethods.se_shared_index_open(d, (UIntPtr)dir.Length)));
         }
 
+        /// <summary>Opens an existing index READ-ONLY (as <see cref="SeforimIndex.OpenReadOnly"/>).</summary>
+        public static SharedSeforimIndex OpenReadOnly(string directory)
+        {
+            NativeAbi.EnsureLoaded();
+            byte[] dir = Interop.ToUtf8(directory);
+            fixed (byte* d = dir)
+                return new SharedSeforimIndex(Interop.Check(NativeMethods.se_shared_index_open_ex(d, (UIntPtr)dir.Length, 1)));
+        }
+
         internal IntPtr RawHandle => _handle.DangerousGetHandle();
 
         public void Dispose() => _handle.Dispose();

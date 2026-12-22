@@ -16,7 +16,7 @@ namespace KitveiHakodesh.Search
     public static class NativeAbi
     {
         /// <summary>The C ABI version this package was built for.</summary>
-        public const int Expected = 69;
+        public const int Expected = 70;
 
         private static readonly object Gate = new object();
         private static volatile bool _checked;
@@ -205,6 +205,37 @@ namespace KitveiHakodesh.Search.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern int se_index_release_memory(IndexHandle index);
+
+        // ── One index directory, several processes (ABI 70) ──
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IndexHandle se_index_open_ex(byte* dir, UIntPtr dirLen, uint flags);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern SharedIndexHandle se_shared_index_open_ex(byte* dir, UIntPtr dirLen, uint flags);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern DocsIndexHandle se_docs_open_ex(byte* dir, UIntPtr dirLen, uint flags);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_index_changed(IndexHandle index);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_index_reload_if_changed(IndexHandle index);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_docs_changed(DocsIndexHandle index);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_docs_reload_if_changed(DocsIndexHandle index);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern UpdateLockHandle se_update_lock_take(byte* dir, UIntPtr dirLen, byte* owner, UIntPtr ownerLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void se_update_lock_free(IntPtr lockHandle);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr se_update_owner(byte* dir, UIntPtr dirLen);
 
         // ── Writer ──
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -550,6 +581,14 @@ namespace KitveiHakodesh.Search.Native
         public CancelTokenHandle() : base(IntPtr.Zero, true) { }
         public override bool IsInvalid => handle == IntPtr.Zero;
         protected override bool ReleaseHandle() { NativeMethods.se_cancel_token_free(handle); return true; }
+    }
+
+    /// <summary>Owns a held update lock (se_update_lock_take); released exactly once.</summary>
+    internal sealed class UpdateLockHandle : SafeHandle
+    {
+        public UpdateLockHandle() : base(IntPtr.Zero, true) { }
+        public override bool IsInvalid => handle == IntPtr.Zero;
+        protected override bool ReleaseHandle() { NativeMethods.se_update_lock_free(handle); return true; }
     }
 
     /// <summary>Owns a native documents index pointer; freed exactly once.</summary>

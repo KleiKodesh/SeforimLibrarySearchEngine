@@ -38,6 +38,8 @@ namespace SeforimSearch.Demo
             string command = args[0];
             if (command == "selftest") return SelfTest.Run(args);
             if (command == "semantic-selftest") return SelfTest.RunSemantic(args.Skip(1).ToArray());
+            // the other process of the selftest's two-process case (SelfTest.UpdateLock.cs)
+            if (command == "lock-hold") return SelfTest.LockHold(args);
             string? db = Option(args, "--db") ?? ResolveSeforimDb();
             string index = Option(args, "--index") ?? Path.Combine(AppContext.BaseDirectory, "TantivyIndex");
             if (db == null || !File.Exists(db))

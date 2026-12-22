@@ -222,6 +222,24 @@ final class SeforimIndex implements Finalizable {
     });
   }
 
+  /// Opens an existing index READ-ONLY (C ABI 70), for a directory that
+  /// belongs to another program: no writer (it throws), no background merge,
+  /// no sidecar build, nothing written. Searches and reloads work.
+  static SeforimIndex openReadOnly(String directory) {
+    return using((a) {
+      final (d, dl) = utf8Native(directory, a);
+      return SeforimIndex._(_n.checkPtr(_n.indexOpenEx(d, dl, 1)));
+    });
+  }
+
+  /// [openShared] READ-ONLY (as [openReadOnly]).
+  static SeforimIndex openSharedReadOnly(String directory) {
+    return using((a) {
+      final (d, dl) = utf8Native(directory, a);
+      return SeforimIndex._ofShared(_n.checkPtr(_n.sharedIndexOpenEx(d, dl, 1)));
+    });
+  }
+
   /// True when [directory] holds an index.
   static bool exists(String directory) {
     return using((a) {
@@ -292,6 +310,24 @@ final class SeforimIndex implements Finalizable {
   /// themselves. Running searches keep their snapshot.
   void reload() {
     if (_n.indexReload(handle) != 0) throw _n.error();
+  }
+
+  /// True when the last commit on disk is not this index's snapshot
+  /// (another process or handle committed, merged or deleted since;
+  /// attached peers included). Cheap; reloads nothing (C ABI 70).
+  bool get changed {
+    final r = _n.indexChanged(handle);
+    if (r < 0) throw _n.error();
+    return r == 1;
+  }
+
+  /// Reloads (this index and its peers) only when [changed]; true when it
+  /// did. The way to follow another process's updates: call it before a
+  /// search (throttled).
+  bool reloadIfChanged() {
+    final r = _n.indexReloadIfChanged(handle);
+    if (r < 0) throw _n.error();
+    return r == 1;
   }
 
   /// Drops the index's rebuildable caches without closing it (issue #40):
@@ -653,14 +689,4 @@ final class IndexWriter implements Finalizable {
 /// given by their native addresses (0 = none): the [SearchWorker] uses it,
 /// the caller's isolate keeping both objects alive. Not exported.
 int writerResortAndCloseAt(IndexWriter writer, List<int> bookOrder, int cancelAddress, int progressAddress) =>
-    writer._resortAndClose(bookOrder, cancelAddress == 0 ? nullptr : Pointer.fromAddress(cancelAddress),
-        progressAddress == 0 ? nullptr : Pointer.fromAddress(progressAddress));
-
-// A native lookup's answer: 1 = found (the value is in the out pointer),
-// 0 = none, below 0 = an engine error.
-int? _found(int Function(Pointer<Uint64> out) call) => using((a) {
-      final out = a<Uint64>();
-      final r = call(out);
-      if (r < 0) throw SeforimNative.instance.error();
-      return r == 0 ? null : out.value;
-    });
+    writer._resortAndClose(bookOrder, cancelA

@@ -2081,7 +2081,8 @@ way: every query, collector and statistic sees one index with more segments.
 - **Reader freshness:** a commit, rollback or merge through this handle's writer
   reloads the shared reader before it returns, so the next search on this handle
   sees it (a running search keeps its snapshot). A write through ANOTHER handle or
-  process is seen after `se_index_reload` (C# `Reload()`, Dart `reload()`) or a reopen.
+  process is seen after `se_index_reload` (C# `Reload()`, Dart `reload()`) or a reopen;
+  `se_index_reload_if_changed` reloads only when there is something new (below).
 - **Search before the commit (refresh, C ABI 41):** `se_writer_refresh` (Rust
   `LineWriter::refresh`, C# `LineWriter.Refresh()`, Dart `IndexWriter.refresh()`)
   makes the lines added so far searchable on this handle without committing them,
@@ -2104,6 +2105,63 @@ way: every query, collector and statistic sees one index with more segments.
   with no hits.
 - Load behaviour (concurrent searches while a writer commits) is measured by the
   benchmark's load mode (`search_report.py --load`, below).
+
+#### Several processes on one index folder (C ABI 70, `index/locks.rs`)
+
+Otzaria and Kitvei HaKodesh can open the same index folder at the same time
+(each its own process). Searches always run; updates run one at a time.
+
+- **Update lock** `.seforim-update.lock`: an OS file lock (flock / LockFileEx via
+  fs4), so the OS frees it when the holding process ends, however it ends (no stale
+  lock; Windows may free a dead process's lock a moment later). Writers
+  (`se_writer_open`, auto writer, documents writer), the background merge and the FM
+  sidecar repair take it themselves; within one process the hold is shared
+  (reference counted), so a host's own writers and merges never block each other.
+  A host takes it itself to keep a whole multi-step update its own:
+  `se_update_lock_take(dir, owner)` (C# `UpdateLock.Take(dir, owner)`, Dart
+  `UpdateLock.take(dir, owner: ...)`), released by `se_update_lock_free`
+  (`Dispose()` / `release()`).
+- **Busy:** another process holding it makes the take, a writer open and a create
+  fail with an error starting with `busy: ` (C# `SeforimEngineException.IsBusy`,
+  Dart `isEngineBusy(e)`) naming the owner. The host keeps searching the current
+  snapshot and retries later. `se_update_owner(dir)` (C# `UpdateLock.Owner`, Dart
+  `UpdateLock.ownerOf`) returns null or `{pid, started_ms, phase, host, here}`:
+  phase `writing` / `merging` / `sidecar`, `host` = the owner text given at the take.
+- **The sidecar repair yields:** a take or writer that finds phase `sidecar` writes
+  `.seforim-update.wanted`; the repair polls for it (every 20 ms), stops, releases,
+  and the taker retries for up to 2 s before it returns busy. The repair is put off
+  5 s and runs again later. The repair also skips a stale snapshot (segments on disk
+  differ) and deletes only sidecars of segments that are no longer in `meta.json`.
+- **Open lock** `.seforim-open.lock`: every open handle holds it shared. A create
+  (`se_index_create`, `se_shared_index_create`, `se_docs_create`) takes it
+  exclusive to wipe the folder. When the index is open elsewhere and the schema is
+  the SAME, the create replaces the index in place instead: the first writer
+  deletes every document and the new build's commit publishes the new index (readers
+  keep their snapshot until they reload). A DIFFERENT schema while open elsewhere
+  fails busy ("open in another handle or process and its schema differs"): retry when
+  the other program has closed it. An open while a wipe runs fails busy ("being
+  replaced").
+- **Following another process:** `se_index_changed` (cheap: compares `meta.json`'s
+  segments and delete stamps with the snapshot, peers included) and
+  `se_index_reload_if_changed` (reloads only then; 1 / 0 / -1). C# `Changed` /
+  `ReloadIfChanged()`, Dart `changed` / `reloadIfChanged()`; the same for the
+  documents index (`se_docs_changed` / `se_docs_reload_if_changed`). Call it before a
+  search, throttled. While this handle's writer shows a refreshed view, it reports
+  no change (the view is kept).
+- **Read-only open** (`se_index_open_ex` / `se_shared_index_open_ex` /
+  `se_docs_open_ex` with `SE_OPEN_READ_ONLY`; C# / Dart `OpenReadOnly` /
+  `openReadOnly`): for a folder that belongs to another program. No writer (it
+  fails), no background merge (restart included), no sidecar build, no garbage
+  collection, no lock file created; searches and reloads work. Not checked on
+  read-only media (tantivy may still create `.tantivy-meta.lock`).
+- **Semantic vector sets** use SeforimSemanticSearch's own locks (`.update.lock` for an
+  update, `.lock` for install / compact / retire); its busy error (kind `busy`) has no
+  owner info.
+- Tests: `dev/engine-tests/multi_process.rs` (real child processes: busy and freed by
+  a crash, writers and merges, searches and reload during another update, the sidecar
+  repair waiting and yielding, a dead process's merge, in-place replace, read-only),
+  the C ABI in both wire formats (`ffi/docs_json.rs`, `ffi/docs_msgpack.rs`), the C#
+  selftest "two processes" and Dart `update_lock_test.dart` (each with a second process).
 
 #### Writer resources (issue #19)
 

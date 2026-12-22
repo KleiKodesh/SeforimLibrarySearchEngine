@@ -2,6 +2,7 @@
 // and the `Proximity` / `WordWindows` of `gap_phrase.rs`, MIT, Copyright (c) 2026 otzaria;
 // see THIRD-PARTY-NOTICES.md), in Dart, step for step. Regexes only test single index
 // tokens; phrase gaps are resolved by dynamic programming, any order by the window search.
+import 'otzaria_text_bold.dart' show boldRangesContain;
 import 'otzaria_text_query.dart';
 
 /// How the words of a multi-word query must lie relative to each other.
@@ -192,6 +193,7 @@ RegExp _compile(String pattern) => RegExp(pattern, caseSensitive: false, unicode
 final class PreparedHighlightMatcher {
   PreparedHighlightMatcher._(
       this._words, this._independentWords, this._proximity, this.boundaryEligible, this._groups, this._crossLine,
+      this._pdfWordSlots,
       [this._wholeTerms]);
 
   /// Throws [FormatException] when a pattern does not compile (Otzaria's `Err`).
@@ -243,7 +245,8 @@ final class PreparedHighlightMatcher {
       }
       words.add(modes);
     }
-    return PreparedHighlightMatcher._(words, independent, proximity, boundaryEligible, const [], true);
+    return PreparedHighlightMatcher._(
+        words, independent, proximity, boundaryEligible, const [], true, [for (var i = 0; i < wordCount; i++) i]);
   }
 
   /// A user regex's words (Otzaria's `UserRegexMatcher` over a term regex): each word
@@ -252,13 +255,13 @@ final class PreparedHighlightMatcher {
   factory PreparedHighlightMatcher.wholeTerms(List<bool Function(String term)> tests) {
     final n = tests.length;
     return PreparedHighlightMatcher._(List.filled(n, const <RegExp>[]), List.filled(n, const <RegExp>[]),
-        Proximity.adjacent(n), List.filled(n, true), const [], false, tests);
+        Proximity.adjacent(n), List.filled(n, true), const [], false, const [], tests);
   }
 
   /// Each group stays a complete phrase, even for word matches.
   factory PreparedHighlightMatcher.fromGroups(List<PreparedHighlightMatcher> groups, bool crossLine) =>
       PreparedHighlightMatcher._(const [], const [], const Ordered([]),
-          [for (final g in groups) ...g.boundaryEligible], groups, crossLine);
+          [for (final g in groups) ...g.boundaryEligible], groups, crossLine, const []);
 
   final List<List<RegExp>> _words;
   final List<List<RegExp>> _independentWords;
@@ -268,15 +271,27 @@ final class PreparedHighlightMatcher {
   final bool _crossLine;
   final List<bool Function(String)>? _wholeTerms;
 
+  /// For [findPdfWordMatches]: the query word each matcher word counts as (repeated query
+  /// words count once). Empty for groups: they paint nothing on a PDF page.
+  final List<int> _pdfWordSlots;
+
   bool allowsCrossLine() => _crossLine;
 
-  List<Match> _findGroupMatches(String data, List<bool> requireBoundaries, bool requireAll) {
+  /// The same matcher with each word counted by its [keys] entry (equal keys = one word)
+  /// for [findPdfWordMatches].
+  PreparedHighlightMatcher withPdfWordKeys(List<String> keys) {
+    final slots = <String, int>{};
+    return PreparedHighlightMatcher._(_words, _independentWords, _proximity, boundaryEligible, _groups, _crossLine,
+        [for (final k in keys) slots.putIfAbsent(k, () => slots.length)], _wholeTerms);
+  }
+
+  List<Match> _findGroupMatches(String data, List<bool> requireBoundaries, bool requireAll, List<(int, int)>? allowed) {
     var offset = 0;
     final matches = <Match>[];
     for (final group in _groups) {
       final end = offset + group.boundaryEligible.length;
       final bounds = end <= requireBoundaries.length ? requireBoundaries.sublist(offset, end) : const <bool>[];
-      final found = group.findMatches(data, bounds);
+      final found = group.findMatches(data, bounds, allowed);
       if (requireAll && found.isEmpty) return [];
       matches.addAll(found);
       offset = end;
@@ -309,11 +324,12 @@ final class PreparedHighlightMatcher {
     return merged;
   }
 
-  /// Phrase matches in displayed text (markup included), UTF-16 offsets.
-  List<Match> findMatches(String data, [List<bool> requireBoundaries = const []]) {
-    if (_groups.isNotEmpty) return _findGroupMatches(data, requireBoundaries, true);
+  /// Phrase matches in displayed text (markup included), UTF-16 offsets. With [allowed]
+  /// (UTF-16 ranges of [data]), only tokens lying inside one of them can match.
+  List<Match> findMatches(String data, [List<bool> requireBoundaries = const [], List<(int, int)>? allowed]) {
+    if (_groups.isNotEmpty) return _findGroupMatches(data, requireBoundaries, true, allowed);
     if (_words.isEmpty || data.isEmpty) return [];
-    if (_words.length == 1) return findWordMatches(data, requireBoundaries);
+    if (_words.length == 1) return findWordMatches(data, requireBoundaries, allowed);
     final text = _MappedText.stripMarkup(data);
     final tokens = hebrewTokens(text.text, emitQuoteFree: true);
     final candidates = List.generate(_words.length, (_) => <Range?>[]);
@@ -337,6 +353,7 @@ final class PreparedHighlightMatcher {
           }
         }
       }
+      if (allowed != null && !boldRangesContain(allowed, text.cpStarts[token.from], text.cpEnds[token.to - 1])) continue;
       text.normalizedToken(token.from, token.to, !(token.text.contains("'") || token.text.contains('"')), mapped);
       final hay = mapped.string;
       if (terms != null) {
@@ -360,12 +377,63 @@ final class PreparedHighlightMatcher {
     return _resolve(candidates);
   }
 
-  /// Each word's matches on its own.
-  List<Match> findWordMatches(String data, [List<bool> requireBoundaries = const []]) {
-    if (_groups.isNotEmpty) return _findGroupMatches(data, requireBoundaries, false);
-    final text = _MappedText.stripMarkup(data);
-    final tokens = hebrewTokens(text.text, emitQuoteFree: true);
+  /// Each word's matches on its own. [allowed]: as in [findMatches].
+  List<Match> findWordMatches(String data, [List<bool> requireBoundaries = const [], List<(int, int)>? allowed]) {
+    if (_groups.isNotEmpty) return _findGroupMatches(data, requireBoundaries, false, allowed);
     final ranges = <Range>[];
+    _visitWordRanges(_MappedText.stripMarkup(data), requireBoundaries, allowed, (_, r) => ranges.add(r));
+    return _wordMatches(ranges);
+  }
+
+  /// On a plain-text PDF page ([data], lines split by `\n`, no markup): the words of every
+  /// layout line holding at least [minWords] (of the query's word count) distinct query
+  /// words; when no line does but the page as a whole does, every word match on the page.
+  List<Match> findPdfWordMatches(String data, List<bool> requireBoundaries, int Function(int wordCount) minWords) {
+    if (_pdfWordSlots.isEmpty) return [];
+    final text = _MappedText();
+    final lineEnds = <int>[];
+    var end = 0;
+    for (final c in data.runes) {
+      final start = end;
+      end += c > 0xFFFF ? 2 : 1;
+      if (c == 0x0A) lineEnds.add(end);
+      text._push(c, start, end);
+    }
+    lineEnds.add(end);
+    var wordCount = 0;
+    for (final s in _pdfWordSlots) {
+      if (s + 1 > wordCount) wordCount = s + 1;
+    }
+    final required = minWords(wordCount);
+    final pageWords = List.filled(wordCount, false);
+    final lineWords = List.filled(wordCount, false);
+    int seen(List<bool> words) => words.where((w) => w).length;
+    final page = <Range>[];
+    final matchingLines = <Range>[];
+    var line = 0, first = 0;
+    _visitWordRanges(text, requireBoundaries, null, (word, range) {
+      if (range.start >= lineEnds[line]) {
+        if (seen(lineWords) >= required) matchingLines.addAll(page.sublist(first));
+        first = page.length;
+        while (line < lineEnds.length && lineEnds[line] <= range.start) {
+          line++;
+        }
+        lineWords.fillRange(0, wordCount, false);
+      }
+      final slot = _pdfWordSlots[word];
+      lineWords[slot] = true;
+      pageWords[slot] = true;
+      page.add(range);
+    });
+    if (seen(lineWords) >= required) matchingLines.addAll(page.sublist(first));
+    if (matchingLines.isNotEmpty) return _wordMatches(matchingLines);
+    return seen(pageWords) >= required ? _wordMatches(page) : [];
+  }
+
+  /// Calls [visit] with (word index, source range) for every word match, in token order.
+  void _visitWordRanges(_MappedText text, List<bool> requireBoundaries, List<(int, int)>? allowed,
+      void Function(int word, Range range) visit) {
+    final tokens = hebrewTokens(text.text, emitQuoteFree: true);
     final mapped = _MappedText();
     final terms = _wholeTerms;
     final plans = [
@@ -373,15 +441,17 @@ final class PreparedHighlightMatcher {
         (_independentWords[i][_edge(i, requireBoundaries)], _edge(i, requireBoundaries))
     ];
     for (final token in tokens) {
+      if (allowed != null && !boldRangesContain(allowed, text.cpStarts[token.from], text.cpEnds[token.to - 1])) continue;
       text.normalizedToken(token.from, token.to, !(token.text.contains("'") || token.text.contains('"')), mapped);
       final hay = mapped.string;
       if (terms != null) {
-        for (final test in terms) {
-          if (hay.isNotEmpty && test(hay)) ranges.add(Range(mapped.starts[0], mapped.ends[hay.length - 1]));
+        for (var i = 0; i < terms.length; i++) {
+          if (hay.isNotEmpty && terms[i](hay)) visit(i, Range(mapped.starts[0], mapped.ends[hay.length - 1]));
         }
         continue;
       }
-      for (final (regex, edge) in plans) {
+      for (var word = 0; word < plans.length; word++) {
+        final (regex, edge) = plans[word];
         var at = 0;
         int? lastEnd;
         while (true) {
@@ -394,13 +464,17 @@ final class PreparedHighlightMatcher {
           }
           final g = _rootBounds(found, anchored: edge != _any);
           if (g == null || g.$1 == g.$2) break;
-          ranges.add(Range(mapped.starts[g.$1], mapped.ends[g.$2 - 1]));
+          visit(word, Range(mapped.starts[g.$1], mapped.ends[g.$2 - 1]));
           if (edge != _any) break;
           at = found.end;
           lastEnd = found.end;
         }
       }
     }
+  }
+
+  /// One match per range, in order, dropping a range that overlaps the one before.
+  static List<Match> _wordMatches(List<Range> ranges) {
     ranges.sort((a, b) => a.start != b.start ? a.start - b.start : a.end - b.end);
     final matches = <Match>[];
     var previousEnd = 0;

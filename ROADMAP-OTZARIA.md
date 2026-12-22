@@ -45,16 +45,16 @@ Full-text search (screen, modes, options):
 | plugins' search (`O/lib/plugins/bridge/plugin_search_api.dart:888`) | the same calls | the same new calls |
 | version / diagnostics (`O/lib/search/search_engine_library.dart:21`, `:31`, `:45`; `tantivy_data_provider.dart:218`) | `nativeBuildInfo`, `setEngineTracing`, `takeEngineTraces`, `engineHighlightPatternStats` | `SeforimIndex.nativeVersion` (`E/index.dart:194`); traces: gap G9 |
 
-Text helpers, highlights, in-book find (same names in `E/otzaria_text.dart`, ported from 7.2.0):
+Text helpers, highlights, in-book find (same names in `E/otzaria_text.dart`; output equal to 7.6.2's, golden-tested):
 
 | Otzaria today | Old call | This engine |
 |---|---|---|
 | query split / sanitize (`O/lib/search/search_query_builder.dart:154`, `:370`; `O/lib/search/search_word_settings.dart:91`) | `splitQueryWords`, `sanitizeQuery`, `queryWordSpans` | `E/otzaria_text.dart:20`, `:16`, `:32` |
-| highlight in book / notes (`O/lib/utils/text/text_manipulation.dart:1285`, `:1289`, `:1517`; `O/lib/text_book/utils/section_search_utils.dart:1042`; `O/lib/personal_notes/search/personal_notes_text_matcher.dart:89`) | `generateHighlightPattern`, `generateSmartHighlightPattern`, `findMatches`, `findWordMatches`, `allowsCrossLine` | `E/otzaria_text.dart:140`, `:155`, `:104`, `:115`, `:101` (signature drift: gap G1) |
+| highlight in book / notes (`O/lib/utils/text/text_manipulation.dart:1285`, `:1289`, `:1517`; `O/lib/text_book/utils/section_search_utils.dart:1042`; `O/lib/personal_notes/search/personal_notes_text_matcher.dart:89`) | `generateHighlightPattern`, `generateSmartHighlightPattern(lexicalMode:)`, `findMatches`, `findWordMatches`, `findMatchesInBold`, `findWordMatchesInBold`, `allowsCrossLine` | the same names in `E/otzaria_text.dart` (`SemanticLexicalMode` too); bold ranges `E/otzaria_text_bold.dart` |
 | opened book painted with the index terms (`search_engine_gateway.dart:1197`, `:1206`, `:1262`) | `generateIndex*HighlightPattern` | `E/otzaria_text.dart:185`, `:208`, `:236` + `SearchSession.groupTerms` |
 | literal in-book pattern (`O/lib/search/utils/literal_search_pattern.dart:286`; `O/lib/personal_notes/search/personal_notes_search.dart:60`) | `generateLiteralHighlightPattern` | `E/otzaria_text.dart:38` |
 | regex in a book (`O/lib/search/utils/user_regex_query.dart:28`, `:42`) | `parseUserRegex`, `prepareUserRegexMatcher` | `E/otzaria_text.dart:55`, `:248`; `LineRegex` (`E/regex_text.dart:64`) |
-| PDF word highlight (`O/lib/pdf_book/utils/pdf_word_highlight_pattern.dart:20`) | `findPdfWordMatches` (word match mode, count) | none: gap G1 |
+| PDF word highlight (`O/lib/pdf_book/utils/pdf_word_highlight_pattern.dart:20`) | `findPdfWordMatches` (word match mode, count) | `HighlightMatcher.findPdfWordMatches` (`E/otzaria_text.dart`) |
 
 Index, updates, user books:
 
@@ -90,7 +90,7 @@ Semantic and combined:
 
 | # | Gap | Folder | Needs |
 |---|---|---|---|
-| G1 | Text helpers are ported from 7.2.0; Otzaria is on 7.6.2: `generateSmartHighlightPattern` takes `lexicalMode` there (ours `exact`), `findPdfWordMatches(wordMatchMode, wordMatchCount)` is missing | `otzaria/` | port the 7.2.0 -> 7.6.2 helper changes, regenerate the goldens from 7.6.2 |
+| G1 | ✅ Closed. The helpers already matched 7.6.2 (their output on the golden inputs is identical in 7.2.0 and 7.6.2, checked); three 7.6.2 calls were never ported and are now: `findMatchesInBold`, `findWordMatchesInBold` (with optional `sourceRanges`), `findPdfWordMatches(wordMatchMode, wordMatchCount)`; `generateSmartHighlightPattern` takes Otzaria's `lexicalMode` (or `exact`). Tested against 7.6.2's own output (`dev/otzaria-text/golden-762.json`, generator `golden-762/golden_762.rs`). Dart only: display rules are Otzaria's usage (CONTRIBUTING folder layout), no engine capability needed | `otzaria/` | - |
 | G2 | No release: package 0.3.0 has no `v0.3.0` (hook builds with cargo); Otzaria's CI gate (`O/.github/workflows/search_engine_binaries.yml`) expects published binaries; pub.dev or git dependency undecided | release | tag a release (all desktop + mobile targets, hashes pinned); decide the distribution |
 | G3 | Speed rule not met for every type (BENCHMARK-RESULTS.md, run 51019830170): fuzzy2-common 111 ms, relevance-common 107, relevance-words-common 108, line regex over the library 541 ms / 1.2 s | `engine/` | fix in the engine (no index format change) or report the measured floor |
 | G4 | Economy indexing of the library build (Otzaria toggles it while building) | `otzaria/` (`E/index_builder.dart`) | a priority / threads option on `buildOrUpdateIndex` |
@@ -168,7 +168,7 @@ A live test with both apps at once: ⬜.
 
 ## Phases
 
-1. ⬜ **Engine ready for Otzaria.** G1, G2, G3, G4, G7, G8, G12 closed. Done: a tagged release with every
+1. ⬜ **Engine ready for Otzaria.** G1 (✅), G2, G3, G4, G7, G8, G12 closed. Done: a tagged release with every
    target's hash pinned; `otzaria/demo` tests green with 7.6.2 goldens; BENCHMARK-RESULTS.md with no
    over-budget row (or a measured floor) and the hit-count comparison filled in.
 2. ⬜ **Full-text switch in Otzaria.** Data source over Otzaria's own DB layer (G5, G11), gateway and

@@ -91,6 +91,64 @@ void main() {
     }
   });
 
+  test('7.6.2: highlight matchers, bold-only and PDF-page variants equal otzaria_search_engine 7.6.2', () {
+    // golden-762.json: 7.6.2's own output (dev/otzaria-text/golden-762/golden_762.rs)
+    final input = _json('$shared/inputs.json');
+    final extra = _json('$shared/inputs-762.json');
+    final golden = _json('$shared/golden-762.json');
+    final texts = (input['texts'] as List).cast<String>();
+    final bold = (extra['bold'] as List).cast<String>();
+    final pdf = (extra['pdf'] as List).cast<String>();
+    final modes = [
+      for (final m in extra['pdfModes'] as List)
+        (m[0] == null ? null : WordMatchMode.values.byName(m[0] as String), m[1] as int?)
+    ];
+    final sourceRanges = (extra['sourceRanges'] as List).cast<Map<String, dynamic>>();
+    Map<String, dynamic>? full(HighlightPattern? p) {
+      final base = pattern(p, texts);
+      if (p == null || base == null) return null;
+      final m = p.matcher, b = p.wordBoundaryEligible;
+      return {
+        ...base,
+        'bold': [for (final t in bold) _matches(m.findMatchesInBold(t, requireTokenBoundaries: b))],
+        'boldNoBounds': [for (final t in bold) _matches(m.findMatchesInBold(t))],
+        'boldWords': [for (final t in bold) _matches(m.findWordMatchesInBold(t, requireTokenBoundaries: b))],
+        'boldRanges': [
+          for (final c in sourceRanges)
+            () {
+              final t = bold[c['text'] as int];
+              final r = [for (final x in c['ranges'] as List) HighlightRange(x[0] as int, x[1] as int)];
+              return [
+                _matches(m.findMatchesInBold(t, requireTokenBoundaries: b, sourceRanges: r)),
+                _matches(m.findWordMatchesInBold(t, requireTokenBoundaries: b, sourceRanges: r)),
+              ];
+            }()
+        ],
+        'pdf': [
+          for (final t in pdf)
+            [
+              for (final (mode, count) in modes)
+                _matches(m.findPdfWordMatches(t, requireTokenBoundaries: b, wordMatchMode: mode, wordMatchCount: count))
+            ]
+        ],
+        'pdfNoBounds': [for (final t in pdf) _matches(m.findPdfWordMatches(t))],
+      };
+    }
+
+    final queries = (input['queries'] as List).cast<String>();
+    for (var i = 0; i < queries.length; i++) {
+      final g = golden['queries'][i] as Map<String, dynamic>;
+      expect(full(generateSmartHighlightPattern(query: queries[i], lexicalMode: SemanticLexicalMode.exact)),
+          g['smartExact'], reason: 'smartExact $i');
+      expect(full(generateSmartHighlightPattern(query: queries[i], lexicalMode: SemanticLexicalMode.fuzzy)),
+          g['smartFuzzy'], reason: 'smartFuzzy $i');
+    }
+    final cases = (input['highlight'] as List).cast<Map<String, dynamic>>();
+    for (var i = 0; i < cases.length; i++) {
+      expect(full(highlightCase(cases[i])), golden['highlight'][i], reason: 'highlight $i');
+    }
+  });
+
   test('highlighting speed (printed; numbers that count come from CI)', () {
     final input = _json('$shared/inputs.json');
     final texts = (input['texts'] as List).cast<String>();

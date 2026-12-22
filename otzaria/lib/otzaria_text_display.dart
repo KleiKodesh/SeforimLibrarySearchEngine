@@ -205,6 +205,7 @@ DisplayHighlight? buildDisplayHighlight(String query, int distance, Map<String, 
   final wordPatterns = <String>[];
   final eligible = <bool>[];
   final plans = <List<(String, String, String)>>[];
+  final wordKeys = <String>[];
   for (var i = 0; i < words.length; i++) {
     final flags = wordFlagsAt(words, i, searchOptions);
     final alts = alternativeWords[i] ?? const <String>[];
@@ -214,19 +215,22 @@ DisplayHighlight? buildDisplayHighlight(String query, int distance, Map<String, 
     wordPatterns.add(pattern);
     eligible.add(!flags.hasExpansion);
     plans.add(_matcherBranches(words[i], flags, alts));
+    wordKeys.add(normalizeForIndex(words[i]));
   }
-  return _assemble(wordPatterns, eligible, plans, distance, customSpacing, anyOrder);
+  return _assemble(wordPatterns, eligible, plans, wordKeys, distance, customSpacing, anyOrder);
 }
 
+/// [wordKeys]: each kept word as the index reads it (equal keys count as one word on a
+/// PDF page).
 DisplayHighlight? _assemble(List<String> wordPatterns, List<bool> eligible, List<List<(String, String, String)>> plans,
-    int distance, Map<String, String> customSpacing, bool anyOrder) {
+    List<String> wordKeys, int distance, Map<String, String> customSpacing, bool anyOrder) {
   if (wordPatterns.isEmpty) return null;
   final proximity =
       resolveProximity(resolveGaps(customSpacing, distance, wordPatterns.length), distance, customSpacing, anyOrder);
   final combined = wordPatterns.length == 1 ? wordPatterns.first : '(?!)';
   final PreparedHighlightMatcher matcher;
   try {
-    matcher = PreparedHighlightMatcher(plans, proximity, List.of(eligible));
+    matcher = PreparedHighlightMatcher(plans, proximity, List.of(eligible)).withPdfWordKeys(wordKeys);
   } on FormatException {
     return null;
   }
@@ -285,6 +289,7 @@ DisplayHighlight? buildDisplayHighlightFromTerms(
   final wordPatterns = <String>[];
   final eligible = <bool>[];
   final plans = <List<(String, String, String)>>[];
+  final wordKeys = <String>[];
   for (var i = 0; i < words.length; i++) {
     final word = words[i];
     final flags = wordFlagsAt(words, i, searchOptions);
@@ -326,8 +331,9 @@ DisplayHighlight? buildDisplayHighlightFromTerms(
     wordPatterns.add(pattern);
     eligible.add(boundaryEligible);
     plans.add(plan);
+    wordKeys.add(word);
   }
-  return _assemble(wordPatterns, eligible, plans, distance, customSpacing, anyOrder);
+  return _assemble(wordPatterns, eligible, plans, wordKeys, distance, customSpacing, anyOrder);
 }
 
 // ── Literal in-book pattern ────────────────────────────────────────────────

@@ -2734,7 +2734,7 @@ probe) plus fetching all those texts from seforim.db. The in-order query's
 per-hit arena; the peak moves by a few MB (a chunk's positions) and drops
 for the 2M-hit word.
 
-## Otzaria's text and query helpers (otzaria_search_engine 7.2.0)
+## Otzaria's text and query helpers (otzaria_search_engine 7.2.0 / 7.6.2)
 
 The search helpers an Otzaria host took from its old engine, `otzaria_search_engine` 7.2.0
 (the version the app's `pubspec.lock` pins), built into this engine so the app can drop
@@ -2745,9 +2745,18 @@ the old package. Results are byte-identical to the old engine's (golden tests be
   its second reading only).
 - **Display highlight**: `generateHighlightPattern` (advanced search: distance, per-pair
   spacing, alternative words, per-word options, any order) and
-  `generateSmartHighlightPattern` (smart search, exact / fuzzy), each with its prepared
+  `generateSmartHighlightPattern` (smart search, `lexicalMode` exact / fuzzy), each with its prepared
   matcher (`findMatches`, `findWordMatches`, `allowsCrossLine`; displayed HTML in, UTF-16
   ranges out), and `generateLiteralHighlightPattern` (the literal in-book search regex).
+- **Bold-only and PDF-page matching** (7.6.2's calls): `findMatchesInBold` /
+  `findWordMatchesInBold` match only tokens inside the line's source-bold text (`<b>`,
+  `<strong>`, `<h1>`-`<h6>`, inline `font-weight` 600+; never inside `<script>` /
+  `<style>` / `<template>`; `otzaria_text_bold.dart`), or inside the caller's own
+  `sourceRanges` (malformed ranges match nothing); `findPdfWordMatches(wordMatchMode,
+  wordMatchCount)` paints, on a plain-text PDF page, the words of every layout line holding
+  enough distinct query words, else every word match when only the page as a whole does.
+  Checked against 7.6.2's own output (`dev/otzaria-text/golden-762.json`; the existing
+  helpers give the same output in 7.2.0 and 7.6.2 on the golden inputs).
 - **Index highlight**: `generateIndexHighlightPattern`, `generateIndexFuzzyHighlightPattern`
   and `generateIndexSmartHighlightPattern` (an opened book painted with exactly the index
   terms the search matched). The old engine scanned its own dictionary for each word's

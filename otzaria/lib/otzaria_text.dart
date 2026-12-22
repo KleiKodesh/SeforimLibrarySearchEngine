@@ -1,15 +1,19 @@
 // Otzaria's text and query helpers with the names and shapes of otzaria_search_engine
-// 7.2.0's Dart API (`sanitizeQuery`, `splitQueryWords`, `queryWordSpans`, the highlight
-// patterns and matchers, `parseUserRegex`, `prepareUserRegexMatcher`, the library book
-// `textHash`), so an app switches by changing its import. Pure Dart over the engine's
+// 7.6.2's Dart API (`sanitizeQuery`, `splitQueryWords`, `queryWordSpans`, the highlight
+// patterns and matchers with their bold-only and PDF-page variants, `parseUserRegex`,
+// `prepareUserRegexMatcher`, the library book `textHash`), so an app switches by changing
+// its import. Pure Dart over the engine's
 // generic regex capabilities ([regexPlan], [LineRegex]); byte-identical to the old engine
 // (golden tests: test/otzaria_text_test.dart).
 import 'package:otzaria_search/otzaria_search.dart' show LineRegex, SeforimEngineException, TermRegex, regexPlan;
 
+import 'otzaria_query.dart' show WordMatchMode;
+import 'otzaria_text_bold.dart';
 import 'otzaria_text_display.dart';
 import 'otzaria_text_matcher.dart';
 import 'otzaria_text_query.dart' as q;
 
+export 'otzaria_query.dart' show WordMatchMode;
 export 'otzaria_book_fingerprint.dart' show BookNoteRow, OtzariaBookFingerprint, libraryBookTextFingerprint, rehydrateInlineNotes;
 
 /// Otzaria's `sanitizeQuery`: the query normalised exactly as the engine reads it.
@@ -116,6 +120,48 @@ final class HighlightMatcher {
     if (_userRegex) return findMatches(data);
     return _convert(_matcher!.findWordMatches(data, requireTokenBoundaries));
   }
+
+  /// [findMatches] restricted to the source-bold text of the line's original HTML
+  /// [data] (`<b>`, `<strong>`, headings, inline `font-weight` 600+); offsets stay those
+  /// of [data]. [sourceRanges]: the caller's own bold ranges (UTF-16) instead; malformed
+  /// ones (out of order, empty, past the end, splitting a surrogate pair) match nothing.
+  List<HighlightMatch> findMatchesInBold(String data,
+      {List<bool> requireTokenBoundaries = const [], List<HighlightRange>? sourceRanges}) {
+    final bold = _boldRanges(data, sourceRanges);
+    final line = _line;
+    if (line != null) return [for (final m in findMatches(data)) if (boldRangesContain(bold, m.start, m.end)) m];
+    return _convert(_matcher!.findMatches(data, _userRegex ? const [] : requireTokenBoundaries, bold));
+  }
+
+  /// [findWordMatches] restricted to the source-bold text, as [findMatchesInBold].
+  List<HighlightMatch> findWordMatchesInBold(String data,
+      {List<bool> requireTokenBoundaries = const [], List<HighlightRange>? sourceRanges}) {
+    if (_userRegex) return findMatchesInBold(data, sourceRanges: sourceRanges);
+    return _convert(_matcher!.findWordMatches(data, requireTokenBoundaries, _boldRanges(data, sourceRanges)));
+  }
+
+  /// On a plain-text PDF page ([data], layout lines split by `\n`): paints the words on
+  /// every line holding enough distinct query words for [wordMatchMode] (default: all;
+  /// [wordMatchCount] for [WordMatchMode.atLeast], at least 1, at most the word count);
+  /// when only the page as a whole holds enough, every word match on the page. A smart
+  /// (semantic) pattern paints nothing here; a user regex paints its [findMatches].
+  List<HighlightMatch> findPdfWordMatches(String data,
+      {List<bool> requireTokenBoundaries = const [], WordMatchMode? wordMatchMode, int? wordMatchCount}) {
+    if (_userRegex) return findMatches(data);
+    return _convert(_matcher!.findPdfWordMatches(data, requireTokenBoundaries, (n) {
+      final min = switch (wordMatchMode ?? WordMatchMode.all) {
+        WordMatchMode.all => n,
+        WordMatchMode.anyWord => 1,
+        WordMatchMode.mostWords => n ~/ 2 + 1,
+        WordMatchMode.atLeast => (wordMatchCount ?? 1) < 1 ? 1 : wordMatchCount ?? 1,
+      };
+      return min < n ? min : n;
+    }));
+  }
+
+  static List<(int, int)> _boldRanges(String data, List<HighlightRange>? supplied) => supplied == null
+      ? sourceBoldRanges(data)
+      : checkedSourceBoldRanges(data, [for (final r in supplied) (r.start, r.end)]);
 }
 
 /// Otzaria's `HighlightPattern`.
@@ -151,9 +197,19 @@ HighlightPattern? generateHighlightPattern({
 int _distance(int distance) =>
     distance >= 0 && distance <= 0xFFFFFFFF ? distance : throw RangeError.range(distance, 0, 0xFFFFFFFF, 'distance');
 
-/// Otzaria's `generateSmartHighlightPattern`; [exact] = `SemanticLexicalMode.exact`.
-HighlightPattern? generateSmartHighlightPattern({required String query, required bool exact}) =>
-    _pattern(smartDisplayPattern(query, exact || wholeQueryQuoted(query), (words) => words));
+/// How a smart (semantic) query's words are painted: as typed, or with their fuzzy forms.
+enum SemanticLexicalMode { exact, fuzzy }
+
+/// Otzaria's `generateSmartHighlightPattern`: give [lexicalMode] (Otzaria's call) or
+/// [exact] (`true` = [SemanticLexicalMode.exact]), not both.
+HighlightPattern? generateSmartHighlightPattern(
+    {required String query, SemanticLexicalMode? lexicalMode, bool? exact}) {
+  if ((lexicalMode == null) == (exact == null)) {
+    throw ArgumentError('give exactly one of lexicalMode and exact');
+  }
+  final isExact = exact ?? lexicalMode == SemanticLexicalMode.exact;
+  return _pattern(smartDisplayPattern(query, isExact || wholeQueryQuoted(query), (words) => words));
+}
 
 /// Index terms as Otzaria's plain `text` field holds them: marks dropped, deduplicated.
 List<String> _plainTerms(List<String> terms) {

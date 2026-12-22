@@ -1762,6 +1762,47 @@ fn term_of(dict: &TermDictionary, rowid: u32, buf: &mut Vec<u8>) -> Result<bool>
     Ok(dict.ord_to_term((rowid - 1) as u64, buf)?)
 }
 
+/// `keep` of each dictionary term of `rows` (rowids), in `rows`' order,
+/// the terms that pass. Many rows: read in contiguous ranges on the search
+/// pool (an ordinal's term is a walk from the dictionary's root, the
+/// expansion's main cost for a common core).
+fn terms_of<T: Send>(
+    dict: &TermDictionary,
+    rows: &[u32],
+    cancel: Option<&CancelToken>,
+    keep: impl Fn(&[u8]) -> Option<T> + Sync,
+) -> Result<Vec<T>> {
+    let range = |rows: &[u32]| -> Result<Vec<T>> {
+        let mut buf = Vec::new();
+        let mut out = Vec::new();
+        for (i, &rowid) in rows.iter().enumerate() {
+            check_cancel(i, cancel)?;
+            if term_of(dict, rowid, &mut buf)? {
+                out.extend(keep(&buf));
+            }
+        }
+        Ok(out)
+    };
+    let pool = crate::search::searcher::pool::search_pool();
+    if rows.len() < PARALLEL_ROWS_MIN || pool.current_num_threads() < 2 {
+        return range(rows);
+    }
+    use rayon::prelude::*;
+    let size = rows.len().div_ceil(pool.current_num_threads() * 2);
+    let parts: Vec<Result<Vec<T>>> = pool.install(|| rows.par_chunks(size).map(range).collect());
+    let mut out = Vec::new();
+    for part in parts {
+        out.extend(part?);
+    }
+    Ok(out)
+}
+
+/// Rows at or above this count are read on the search pool ([`terms_of`]).
+const PARALLEL_ROWS_MIN: usize = 4096;
+
+/// [`expand_substring`] reads its rows in blocks of this many.
+const SUBSTRING_BLOCK_ROWS: usize = 64 * 1024;
+
 /// Keeps the best `cap` slots of `ranked` under the walk's order: lowest
 /// rank, then shortest (quotes zero-width, and marks on an index that keeps
 /// them), then highest doc count, then the stripped bytes. As in the walk's
@@ -1896,24 +1937,17 @@ pub fn expand_wildcard(
     marked_terms: bool,
     cancel: Option<&CancelToken>,
 ) -> Result<(Vec<Vec<u8>>, bool)> {
-    let mut buf = Vec::new();
     let mut kept = Vec::new();
     for &(fm, inverted) in parts {
-        let dict = inverted.terms();
-        for (i, rowid) in fm.find_row_ids(core, suffix_only).into_iter().enumerate() {
-            check_cancel(i, cancel)?;
-            if !term_of(dict, rowid, &mut buf)? {
-                continue;
-            }
+        let rows = fm.find_row_ids(core, suffix_only);
+        kept.extend(terms_of(inverted.terms(), &rows, cancel, |term| {
             let ok = if marked_terms && !automaton.requires_marks() {
-                automaton.accepts(&strip_mark_bytes(&buf))
+                automaton.accepts(&strip_mark_bytes(term))
             } else {
-                automaton.accepts(&buf)
+                automaton.accepts(term)
             };
-            if ok {
-                kept.push((0u32, buf.clone()));
-            }
-        }
+            ok.then(|| (0u32, term.to_vec()))
+        })?);
     }
     cap_like_the_walk(parts, kept, cap, marked_terms, &[])
 }
@@ -1929,7 +1963,7 @@ pub fn expand_wildcard(
 /// [`FM_CORE_MIN_CHARS`] (the walk runs then: a path choice, not a limit).
 pub fn expand_cores(
     parts: &[(&FmIndex, &InvertedIndexReader)],
-    accepts: &dyn Fn(&[u8]) -> bool,
+    accepts: &(dyn Fn(&[u8]) -> bool + Sync),
     cores: &[String],
     cap: usize,
     marked_terms: bool,
@@ -1943,22 +1977,12 @@ pub fn expand_cores(
     }
     anchors.sort_unstable();
     anchors.dedup();
-    let mut buf = Vec::new();
     let mut kept = Vec::new();
     for &(fm, inverted) in parts {
-        let dict = inverted.terms();
         let mut rows: Vec<u32> = anchors.iter().flat_map(|a| fm.find_row_ids(a, false)).collect();
         rows.sort_unstable();
         rows.dedup();
-        for (i, rowid) in rows.into_iter().enumerate() {
-            check_cancel(i, cancel)?;
-            if !term_of(dict, rowid, &mut buf)? {
-                continue;
-            }
-            if accepts(&buf) {
-                kept.push((0u32, buf.clone()));
-            }
-        }
+        kept.extend(terms_of(inverted.terms(), &rows, cancel, |term| accepts(term).then(|| (0u32, term.to_vec())))?);
     }
     // the rank only orders a cut: read it only when the candidates overflow the cap
     // (more terms than the cap; the cut itself counts forms, as the walk)
@@ -1986,22 +2010,14 @@ pub fn expand_fuzzy(
     marked_terms: bool,
     cancel: Option<&CancelToken>,
 ) -> Result<(Vec<Vec<u8>>, bool)> {
-    let mut buf = Vec::new();
     let mut kept = Vec::new();
     for &(fm, inverted) in parts {
-        let dict = inverted.terms();
-        for (i, (rowid, _)) in fm.find_fuzzy(&text_form(word), max_distance as usize).into_iter().enumerate() {
-            check_cancel(i, cancel)?;
-            if !term_of(dict, rowid, &mut buf)? {
-                continue;
-            }
-            if let Distance::Exact(d) = dfa.distance(&buf) {
-                // a vocalized word: typo variants only (as the walk's DFA)
-                if d <= max_distance && d >= dfa.min_distance() {
-                    kept.push((d as u32, buf.clone()));
-                }
-            }
-        }
+        let rows: Vec<u32> = fm.find_fuzzy(&text_form(word), max_distance as usize).into_iter().map(|(r, _)| r).collect();
+        kept.extend(terms_of(inverted.terms(), &rows, cancel, |term| match dfa.distance(term) {
+            // a vocalized word: typo variants only (as the walk's DFA)
+            Distance::Exact(d) if d <= max_distance && d >= dfa.min_distance() => Some((d as u32, term.to_vec())),
+            _ => None,
+        })?);
     }
     let pinned = crate::search::term_expansion::ignore_nikud::exact_forms(&strip_term_marks(word));
     cap_like_the_walk(parts, kept, cap, marked_terms, &pinned)
@@ -2054,22 +2070,15 @@ pub fn expand_fuzzy_quote_free(
     let query: Vec<char> = text_form(word).chars().collect();
     // a vocalized word (it carries required marks): typo variants only
     let min_distance = usize::from(word.chars().any(crate::tokenizer::character_classifier::is_term_mark));
-    let mut buf = Vec::new();
     let mut kept = Vec::new();
     for &(fm, inverted) in parts {
-        let dict = inverted.terms();
-        for (i, (rowid, _)) in fm.find_fuzzy(&text_form(word), max_distance as usize).into_iter().enumerate() {
-            check_cancel(i, cancel)?;
-            if !term_of(dict, rowid, &mut buf)? {
-                continue;
-            }
-            let Ok(term) = std::str::from_utf8(&buf) else { continue };
+        let rows: Vec<u32> = fm.find_fuzzy(&text_form(word), max_distance as usize).into_iter().map(|(r, _)| r).collect();
+        kept.extend(terms_of(inverted.terms(), &rows, cancel, |bytes| {
+            let term = std::str::from_utf8(bytes).ok()?;
             let form: Vec<char> = text_form(term).chars().collect();
-            let d = levenshtein_within(&form, &query, max_distance as usize);
-            if let Some(d) = d.filter(|&d| d >= min_distance) {
-                kept.push((d as u32, buf.clone()));
-            }
-        }
+            let d = levenshtein_within(&form, &query, max_distance as usize)?;
+            (d >= min_distance).then(|| (d as u32, bytes.to_vec()))
+        })?);
     }
     let pinned = crate::search::term_expansion::ignore_nikud::exact_forms(&strip_term_marks(word));
     cap_like_the_walk(parts, kept, cap, marked_terms, &pinned)
@@ -2101,24 +2110,21 @@ pub fn expand_substring(
     // the rows are read to count them. A row count within the cap is
     // within it in forms too.
     let zero_width = zero_width_chars(marked_terms);
-    let mut buf = Vec::new();
     let mut kept: Vec<(u32, Vec<u8>)> = Vec::new();
     let mut counted: std::collections::HashSet<Vec<u8>> = std::collections::HashSet::new();
     let mut over = false;
     for &(fm, inverted) in parts {
-        let dict = inverted.terms();
-        for (i, rowid) in fm.find_row_ids(&core, false).into_iter().enumerate() {
-            check_cancel(i, cancel)?;
-            if !term_of(dict, rowid, &mut buf)? {
-                continue;
-            }
-            let key = zero_width.strip(&buf).into_owned();
-            counted.insert(key);
-            kept.push((0, buf.clone()));
-            if counted.len() > cap {
-                over = true;
-                if decline {
-                    return Ok((Vec::new(), true)); // declined: no term needed
+        let rows = fm.find_row_ids(&core, false);
+        // read in blocks, so a decline stops soon after the count goes over
+        for block in rows.chunks(SUBSTRING_BLOCK_ROWS) {
+            for term in terms_of(inverted.terms(), block, cancel, |term| Some(term.to_vec()))? {
+                counted.insert(zero_width.strip(&term).into_owned());
+                kept.push((0, term));
+                if counted.len() > cap {
+                    over = true;
+                    if decline {
+                        return Ok((Vec::new(), true)); // declined: no term needed
+                    }
                 }
             }
         }

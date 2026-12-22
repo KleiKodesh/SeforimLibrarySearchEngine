@@ -52,6 +52,11 @@ pub struct CancelToken(Arc<std::sync::atomic::AtomicBool>);
 /// collected in doc ranges on the search pool.
 const PARALLEL_COLLECT_MIN_DOCS: usize = 256 * 1024;
 
+/// A streamed relevance order of any-order words scans at most this many
+/// hits for its first places (`order::bounded_first_places`); fewer hits
+/// are all scored at once (in parallel, it costs little).
+const BOUNDED_SCAN_LIMIT: usize = 8 * crate::search::searcher::streamed_hits::FIRST_CHUNK;
+
 pub(crate) fn drain_alive(
     scorer: &mut dyn tantivy::DocSet,
     alive: Option<&tantivy::fastfield::AliveBitSet>,
@@ -3046,6 +3051,64 @@ impl LineIndex {
                     .collect(),
                 boosts: request.relevance_params.resolve(),
             };
+            // streamed any-order words: the first places by a bounded scan
+            // of the first hits in catalog order, every other hit scored
+            // when a reader goes past them
+            if let Some(bound) = order::score_bound(&plan).filter(|_| {
+                stream
+                    && self.options.positions
+                    && keys.len() + cross_keys.len() == hits.len()
+                    && request.base_books.is_empty()
+                    && keys.len() > BOUNDED_SCAN_LIMIT
+                    && hits[..keys.len()].windows(2).all(|w| w[0].position <= w[1].position)
+            }) {
+                let first = crate::search::searcher::streamed_hits::FIRST_CHUNK;
+                if let Some(main) = order::main_weights(&searcher, &plan)? {
+                    let found = order::bounded_first_places(
+                        &searcher,
+                        &plan,
+                        &main,
+                        &keys,
+                        bound,
+                        first,
+                        BOUNDED_SCAN_LIMIT,
+                        cancel.as_ref(),
+                    )?;
+                    if let Some(places) = found {
+                        let docs = hits.iter().zip(keys.iter().chain(&cross_keys)).map(|(h, &(s, d))| (h.line_id, s, d)).collect();
+                        let owned = order::ScorePlan {
+                            field: plan.field,
+                            vocalized: plan.vocalized,
+                            marked_terms: plan.marked_terms,
+                            lexical_fuzzy: plan.lexical_fuzzy,
+                            phrase_from_texts: false,
+                            main: plan.main.as_ref().map(|m| order::MainPlan { shape: m.shape, slots: Vec::new(), terms: m.terms.clone() }),
+                            main_membership: None,
+                            phrases_as_count: plan.phrases_as_count,
+                            phrases: Vec::new(),
+                            required: Vec::new(),
+                            boosts: plan.boosts.clone(),
+                        };
+                        let pending = order::PendingScores {
+                            searcher: searcher.clone(),
+                            plan: owned,
+                            main,
+                            keys: std::mem::take(&mut keys),
+                            cross: cross_keys.len(),
+                            base_books: request.base_books.clone(),
+                            cancel: cancel.clone(),
+                        };
+                        let totals = vec![bound.total(); places.len()];
+                        let lazy = order::LazyOrder::pending(places, totals, hits.len(), pending);
+                        if timing {
+                            eprintln!("  [timing] relevance first places of {} (bounded scan): {:.1} ms", hits.len(), t.elapsed().as_secs_f64() * 1000.0);
+                        }
+                        let source =
+                            crate::search::searcher::streamed_hits::Source::Hits { hits, docs, scores: None, at: 0, order: Some(lazy) };
+                        return Ok(self.stream_result(session, source, true)?.with_notices(with_fm_notice(notices)).with_truncated(truncated));
+                    }
+                }
+            }
             let (mut scores, text_phrase) = order::scores(&searcher, &plan, &keys, cancel.as_ref())?;
             // cross-line hits rank after every in-line hit (score 0)
             scores.extend(cross_keys.iter().map(|_| order::RankScore { cross_line: true, ..Default::default() }));
@@ -3483,13 +3546,18 @@ impl Source {
                     },
                     Some(order) => {
                         debug_assert_eq!(order.len(), hits.len());
-                        let places = order.places(*at, end);
-                        Batch {
+                        let places = order.places(*at, end, hits)?;
+                        let batch_scores = match scores.as_ref() {
+                            Some(s) => Some(places.iter().map(|&i| s[i as usize]).collect()),
+                            None => None,
+                        };
+                        let batch = Batch {
                             hits: places.iter().map(|&i| hits[i as usize].clone()).collect(),
                             docs: places.iter().map(|&i| docs[i as usize]).collect(),
-                            scores: scores.as_ref().map(|s| places.iter().map(|&i| s[i as usize]).collect()),
+                            scores: batch_scores,
                             windows: None,
-                        }
+                        };
+                        Batch { scores: batch.scores.or_else(|| order.scores(*at, end)), ..batch }
                     }
                 };
                 *at = end;

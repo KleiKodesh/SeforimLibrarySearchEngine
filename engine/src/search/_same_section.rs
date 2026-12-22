@@ -169,17 +169,25 @@ pub(crate) fn collect(
     let mut out: Vec<WordSections> = (0..weights.len())
         .map(|_| WordSections { docs: vec![Vec::new(); segments.len()], sections: SectionSet::default() })
         .collect();
+    let mut sets: Vec<Vec<SectionSet>> = (0..weights.len()).map(|_| Vec::new()).collect();
     for (w, s, _, docs, sections) in parts {
         if out[w].docs[s].is_empty() {
             out[w].docs[s] = docs;
         } else {
             out[w].docs[s].extend(docs);
         }
-        if out[w].sections.is_empty() {
-            out[w].sections = sections;
-        } else {
-            out[w].sections.extend(sections);
+        sets[w].push(sections);
+    }
+    // each word's sets joined into its largest, sized once for all of them
+    // (growing it set by set rehashed it again and again)
+    for (word, mut parts) in out.iter_mut().zip(sets) {
+        let Some(big) = (0..parts.len()).max_by_key(|&i| parts[i].len()) else { continue };
+        let mut all = parts.swap_remove(big);
+        all.reserve(parts.iter().map(|p| p.len()).sum());
+        for part in parts {
+            all.extend(part);
         }
+        word.sections = all;
     }
     Ok(out)
 }
@@ -202,6 +210,9 @@ pub(crate) fn surviving(per_word: Vec<SectionSet>, min: usize) -> SectionSet {
         return SectionSet::default();
     }
     if min >= n {
+        // the smallest set is the one walked
+        let mut per_word = per_word;
+        per_word.sort_unstable_by_key(|s| s.len());
         let mut iter = per_word.into_iter();
         let mut all = iter.next().unwrap_or_default();
         for set in iter {

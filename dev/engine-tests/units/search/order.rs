@@ -681,3 +681,54 @@ fn stream_waits_after_its_first_batch() {
         assert_eq!(s.hits.len(), 20_000, "{:?}", request.order);
     }
 }
+
+/// Any-order words in relevance order, streamed: the first places come from
+/// a bounded scan of the first hits (the best score is adjacency), the rest
+/// are scored when read. The same hits and scores as the full sort: with
+/// many adjacent hits (the scan finds the first page), with too few (the
+/// whole sort), and with base books (the whole sort).
+#[test]
+fn bounded_relevance_first_places_equal_the_full_sort() {
+    let texts: Vec<(u64, String)> = (0..40_000u64)
+        .map(|i| {
+            let text = match i % 7 {
+                0 => format!("{A} {B} {C}"),
+                1 => format!("{B} {C} {A}"),
+                2 => format!("{A} {C} {D} {B}"),
+                3 => format!("{B} {A}"),
+                4 => format!("{C} {D}"),
+                5 => format!("{A} {C} {B} {A}"),
+                _ => format!("{B} {C} {D} {E} {A}"),
+            };
+            (i % 23, text)
+        })
+        .collect();
+    // few adjacent pairs: only every 100th line holds one
+    let sparse: Vec<(u64, String)> = (0..40_000u64)
+        .map(|i| (i % 23, if i % 100 == 0 { format!("{A} {B}") } else { format!("{A} {C} {D} {B}") }))
+        .collect();
+    for texts in [texts, sparse] {
+        let refs: Vec<(u64, &str)> = texts.iter().map(|(b, t)| (*b, t.as_str())).collect();
+        let (_d, index) = build(IndexOptions { positions: true, keep_marks: false }, &refs);
+        let mut any = relevance(vec![word(A), word(B)]);
+        any.proximity = Some(ProximitySpec::AnyOrder { distance: 40 });
+        // the reference: a base book no hit is in turns the bounded scan off
+        // and changes no place
+        let reference = index.search(&SearchRequest { base_books: vec![999], ..any.clone() }).unwrap();
+        for request in [any.clone(), SearchRequest { base_books: vec![3, 8], ..any.clone() }] {
+            let full = index.search(&request).unwrap();
+            if request.base_books.is_empty() {
+                assert_eq!(ids(&full), ids(&reference));
+                assert_eq!(full.scores(), reference.scores());
+            }
+            assert!(full.hits.len() > 20_000, "{}", full.hits.len());
+            let mut streamed = index.search_streaming(&request, None).unwrap();
+            let first = streamed.hits.len();
+            assert_eq!(ids(&streamed), ids(&full)[..first], "first page");
+            assert_eq!(streamed.scores().unwrap(), &full.scores().unwrap()[..first], "first page scores");
+            streamed.pull(usize::MAX, None).unwrap();
+            assert_eq!(ids(&streamed), ids(&full));
+            assert_eq!(streamed.scores(), full.scores());
+        }
+    }
+}

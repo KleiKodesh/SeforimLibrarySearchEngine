@@ -2652,7 +2652,7 @@ impl HebrewWalkQuery {
 
     /// [`Self::accepts`] with the automaton built once, for checking many
     /// terms (candidates found by substring).
-    pub fn acceptor(&self) -> Box<dyn Fn(&[u8]) -> bool> {
+    pub fn acceptor(&self) -> Box<dyn Fn(&[u8]) -> bool + Send + Sync> {
         let (automaton, mark_free) = self.automaton();
         if mark_free {
             let automaton = crate::search::term_expansion::ignore_nikud::MarkFree::new(automaton);

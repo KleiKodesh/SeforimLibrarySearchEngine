@@ -203,10 +203,10 @@ pub(crate) fn rank_keys<T: Sync>(
     scores: &[RankScore],
     base_books: &[u64],
 ) -> Vec<OrderKey> {
-    let base: std::collections::HashSet<u64> = base_books.iter().copied().collect();
+    let base: rustc_hash::FxHashSet<u64> = base_books.iter().copied().collect();
     let key = |i: usize, h: &T, s: &RankScore| {
         let h = hit(h);
-        let not_base = !base.contains(&h.book_id);
+        let not_base = base.is_empty() || !base.contains(&h.book_id);
         let hi = (u64::from(s.cross_line) << 63) | (u64::from(!float_key(s.tier)) << 31) | (u64::from(not_base) << 30);
         (hi, u64::from(!float_key(s.rest)), h.position, i as u32)
     };
@@ -275,6 +275,16 @@ pub(crate) struct LazyOrder {
     perm: Vec<u32>,
     keys: Vec<OrderKey>,
     whole: bool,
+    /// The number of hits.
+    len: usize,
+    /// First places found by a bounded scan ([`bounded_first_places`]):
+    /// every hit's key and score, computed the first time a reader goes
+    /// past them (`keys` empty until then).
+    pending: Option<PendingScores>,
+    /// Every hit's score once `pending` ran; before, `first_totals` holds
+    /// the first places' (aligned with `perm`).
+    totals: Option<Vec<Score>>,
+    first_totals: Vec<Score>,
 }
 
 impl LazyOrder {
@@ -286,7 +296,7 @@ impl LazyOrder {
         let n = keys.len();
         let first = first.min(n);
         if first == 0 || first == n {
-            let mut order = LazyOrder { perm: Vec::new(), keys, whole: false };
+            let mut order = LazyOrder::of(Vec::new(), keys);
             order.sort_whole();
             return order;
         }
@@ -314,7 +324,19 @@ impl LazyOrder {
             best(0..n)
         };
         perm.sort_unstable_by_key(|&i| keys[i as usize]);
-        LazyOrder { perm, keys, whole: false }
+        LazyOrder::of(perm, keys)
+    }
+
+    fn of(perm: Vec<u32>, keys: Vec<OrderKey>) -> LazyOrder {
+        let len = keys.len();
+        LazyOrder { perm, keys, whole: false, len, pending: None, totals: None, first_totals: Vec::new() }
+    }
+
+    /// A relevance order whose first places (`perm`, sorted, with their
+    /// scores) a bounded scan found: every other hit is scored when a
+    /// reader goes past them.
+    pub(crate) fn pending(perm: Vec<u32>, first_totals: Vec<Score>, len: usize, pending: PendingScores) -> LazyOrder {
+        LazyOrder { perm, keys: Vec::new(), whole: false, len, pending: Some(pending), totals: None, first_totals }
     }
 
     /// Every place in order (the first places come out the same: the keys
@@ -334,15 +356,31 @@ impl LazyOrder {
 
     /// The hit indexes of places `from..to`, sorting every place first when
     /// `to` reaches past the first places.
-    pub(crate) fn places(&mut self, from: usize, to: usize) -> &[u32] {
+    pub(crate) fn places(&mut self, from: usize, to: usize, hits: &[PlacedHit]) -> Result<&[u32]> {
         if to > self.perm.len() && !self.whole {
+            if let Some(pending) = self.pending.take() {
+                let (keys, totals) = pending.run(hits)?;
+                self.keys = keys;
+                self.totals = Some(totals);
+                self.first_totals = Vec::new();
+            }
             self.sort_whole();
         }
-        &self.perm[from..to]
+        Ok(&self.perm[from..to])
+    }
+
+    /// The scores of places `from..to` (read by [`places`](Self::places)
+    /// first) when this order holds them (a pending relevance order).
+    pub(crate) fn scores(&self, from: usize, to: usize) -> Option<Vec<Score>> {
+        match &self.totals {
+            Some(all) => Some(self.perm[from..to].iter().map(|&i| all[i as usize]).collect()),
+            None if !self.first_totals.is_empty() || self.pending.is_some() => Some(self.first_totals[from..to].to_vec()),
+            None => None,
+        }
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.keys.len()
+        self.len
     }
 }
 
@@ -1002,7 +1040,6 @@ pub(crate) fn scores(
     keys: &[(u32, DocId)],
     cancel: Option<&CancelToken>,
 ) -> Result<(Vec<RankScore>, Option<Vec<Vec<String>>>)> {
-    let field = plan.field;
     // Per-search, segment-independent pieces: the tiers and the weights.
     let mut main = match &plan.main {
         Some(m) => Some(MainWeights::new(searcher, plan, m)?),
@@ -1010,6 +1047,18 @@ pub(crate) fn scores(
     };
     // the adjacency boost left to the caller's texts
     let text_phrase = if plan.phrase_from_texts { main.as_mut().and_then(|w| w.fuzzy_phrase.take()) } else { None };
+    Ok((scores_with(searcher, plan, main.as_ref(), keys, cancel)?, text_phrase))
+}
+
+/// [`scores`] with the main query's weights built.
+fn scores_with(
+    searcher: &Searcher,
+    plan: &ScorePlan<'_>,
+    main: Option<&MainWeights>,
+    keys: &[(u32, DocId)],
+    cancel: Option<&CancelToken>,
+) -> Result<Vec<RankScore>> {
+    let field = plan.field;
     let phrase_weights: Vec<Option<Bm25Weight>> = plan
         .phrases
         .iter()
@@ -1034,7 +1083,7 @@ pub(crate) fn scores(
         let size = keys.len().div_ceil(threads * 2);
         let parts: Vec<Result<Vec<RankScore>>> = pool.install(|| {
             keys.par_chunks(size)
-                .map(|range| score_range(searcher, plan, main.as_ref(), &phrase_weights, range, cancel))
+                .map(|range| score_range(searcher, plan, main, &phrase_weights, range, cancel, None))
                 .collect()
         });
         let mut out = Vec::with_capacity(keys.len());
@@ -1043,15 +1092,96 @@ pub(crate) fn scores(
         }
         out
     } else {
-        score_range(searcher, plan, main.as_ref(), &phrase_weights, keys, cancel)?
+        score_range(searcher, plan, main, &phrase_weights, keys, cancel, None)?
     };
-    Ok((out, text_phrase))
+    Ok(out)
+}
+
+/// The best score a hit of `plan` can take, when every hit's score is
+/// bounded by one that common hits reach (then the first places are the
+/// first hits in catalog order that reach it): the any-order shape alone
+/// (`n` words: `n` + 1 / (1 + the tightest span, at least `n` - 1)).
+pub(crate) fn score_bound(plan: &ScorePlan<'_>) -> Option<RankScore> {
+    let m = plan.main.as_ref()?;
+    if m.shape != Shape::AnyOrder
+        || !plan.phrases.is_empty()
+        || !plan.required.is_empty()
+        || plan.main_membership.is_some()
+        || plan.phrase_from_texts
+        || m.terms.len() < 2
+    {
+        return None;
+    }
+    let n = m.terms.len();
+    Some(RankScore { tier: n as Score, rest: 1.0 / (1.0 + (n - 1) as Score), cross_line: false })
+}
+
+/// The first `first` places of a relevance order without scoring every
+/// hit: `keys` are the in-line hits' docs, in catalog order (positions
+/// ascending, no base books), and every score is at most `bound`
+/// ([`score_bound`]). The hits are scored in that order until `first` of
+/// them reach the bound (those are the first places: equal scores go by
+/// position); None when fewer reach it within `limit` hits. Returns the
+/// places' hit indexes, sorted.
+pub(crate) fn bounded_first_places(
+    searcher: &Searcher,
+    plan: &ScorePlan<'_>,
+    main: &MainWeights,
+    keys: &[(u32, DocId)],
+    bound: RankScore,
+    first: usize,
+    limit: usize,
+    cancel: Option<&CancelToken>,
+) -> Result<Option<Vec<u32>>> {
+    if first == 0 || keys.len() <= first {
+        return Ok(None);
+    }
+    let scan = &keys[..keys.len().min(limit)];
+    let got = score_range(searcher, plan, Some(main), &[], scan, cancel, Some((bound, first)))?;
+    debug_assert!(got.iter().all(|s| s.tier < bound.tier || (s.tier == bound.tier && s.rest <= bound.rest)));
+    let places: Vec<u32> = got.iter().enumerate().filter(|(_, s)| **s == bound).map(|(i, _)| i as u32).take(first).collect();
+    Ok((places.len() == first).then_some(places))
+}
+
+/// Builds the main query's weights for [`bounded_first_places`] and
+/// [`PendingScores`].
+pub(crate) fn main_weights(searcher: &Searcher, plan: &ScorePlan<'_>) -> Result<Option<MainWeights>> {
+    match &plan.main {
+        Some(m) => Ok(Some(MainWeights::new(searcher, plan, m)?)),
+        None => Ok(None),
+    }
+}
+
+/// Every hit's relevance key and score, for a [`LazyOrder`] whose first
+/// places came from [`bounded_first_places`]: run when a reader goes past
+/// them. Owns its plan (a [`score_bound`] plan: no phrase, no membership,
+/// so no borrowed group).
+pub(crate) struct PendingScores {
+    pub searcher: Searcher,
+    pub plan: ScorePlan<'static>,
+    pub main: MainWeights,
+    /// The in-line hits' docs (the cross-line hits follow them: score 0).
+    pub keys: Vec<(u32, DocId)>,
+    pub cross: usize,
+    pub base_books: Vec<u64>,
+    pub cancel: Option<CancelToken>,
+}
+
+impl PendingScores {
+    fn run(self, hits: &[PlacedHit]) -> Result<(Vec<OrderKey>, Vec<Score>)> {
+        let mut scores = scores_with(&self.searcher, &self.plan, Some(&self.main), &self.keys, self.cancel.as_ref())?;
+        scores.extend((0..self.cross).map(|_| RankScore { cross_line: true, ..Default::default() }));
+        let keys = rank_keys(hits, |h| h, &scores, &self.base_books);
+        Ok((keys, scores.iter().map(|s| s.total()).collect()))
+    }
 }
 
 /// Relevance hits at or above this count are scored in parallel ranges.
 const PARALLEL_SCORE_MIN: usize = 32 * 1024;
 
 /// The scores of `keys` (ascending), one range of [`scores`].
+/// `until`: stop once this many scores equal this one are in (the scores
+/// so far returned).
 fn score_range(
     searcher: &Searcher,
     plan: &ScorePlan<'_>,
@@ -1059,7 +1189,9 @@ fn score_range(
     phrase_weights: &[Option<Bm25Weight>],
     keys: &[(u32, DocId)],
     cancel: Option<&CancelToken>,
+    until: Option<(RankScore, usize)>,
 ) -> Result<Vec<RankScore>> {
+    let mut reached = 0usize;
     let field = plan.field;
     let mut out = Vec::with_capacity(keys.len());
     let mut start = 0;
@@ -1131,6 +1263,14 @@ fn score_range(
                 }
             }
             out.push(score);
+            if let Some((best, count)) = until {
+                if score == best {
+                    reached += 1;
+                    if reached == count {
+                        return Ok(out);
+                    }
+                }
+            }
         }
         start = end;
     }
@@ -1217,7 +1357,7 @@ fn phrase_part(
 }
 
 /// The main query's segment-independent pieces.
-struct MainWeights {
+pub(crate) struct MainWeights {
     /// Single advanced slot: the matched terms by tier (None: flat 1).
     tiers: Option<[Vec<String>; 4]>,
     /// Per fuzzy slot (aligned with the slots; None for other slots).

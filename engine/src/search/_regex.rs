@@ -1623,6 +1623,9 @@ impl LineIndex {
         // a fragment open at its start reads the FM sidecar (any place in a
         // term) when every part of the search has one; else it walks
         let sidecars = line_sidecars(searcher, parts, cancel)?;
+        // each fragment's terms walked once in this call (the word clauses
+        // and the position atoms often share them)
+        let mut walked = Walked::new();
         // prefix walks (a fragment anchored at the term's start) first:
         // once one clause names few lines the costly ones are skipped
         let mut order: Vec<&Vec<Fragment>> = plan.clauses.iter().collect();
@@ -1637,7 +1640,16 @@ impl LineIndex {
             let mut postings = 0u64;
             let mut selective = true;
             for fragment in clause {
-                match self.fragment_terms(fragment, searcher, sidecars.as_deref(), cancel)? {
+                let key = (fragment.text.clone(), fragment.start, fragment.end);
+                let found = match walked.get(&key) {
+                    Some(found) => found.clone(),
+                    None => {
+                        let found = self.fragment_terms(fragment, searcher, sidecars.as_deref(), cancel)?;
+                        walked.insert(key, found.clone());
+                        found
+                    }
+                };
+                match found {
                     Some((found, n)) => {
                         postings += n;
                         terms.extend(found);
@@ -1663,7 +1675,7 @@ impl LineIndex {
         clauses.sort_by_key(|(postings, _)| *postings);
         let mut must: Vec<(Occur, Box<dyn Query>)> = clauses.into_iter().map(|(_, q)| (Occur::Must, q)).collect();
         // the words where the pattern puts them (index with positions)
-        if let Some(shapes) = self.shape_query(plan, searcher, sidecars.as_deref(), cancel)? {
+        if let Some(shapes) = self.shape_query(plan, searcher, sidecars.as_deref(), cancel, &mut walked)? {
             must.push((Occur::Must, shapes));
         }
         // a whole-line pattern of few words: lines of at most that many
@@ -1709,6 +1721,7 @@ impl LineIndex {
         searcher: &Searcher,
         sidecars: Option<&[Arc<FmIndex>]>,
         cancel: Option<&CancelToken>,
+        walked: &mut Walked,
     ) -> Result<Option<Box<dyn Query>>> {
         use crate::search::_line_shape::{without, ShapeQuery};
         if !self.options.positions || !self.search_paths().line_regex_positions || plan.shapes.is_empty() {
@@ -1725,7 +1738,7 @@ impl LineIndex {
             for atom in &shape.atoms {
                 let key = format!("{:?}|{}|{}", atom.pattern, atom.start, atom.end);
                 if !known.contains_key(&key) {
-                    let found = self.atom_terms(atom, searcher, sidecars, cancel)?;
+                    let found = self.atom_terms(atom, searcher, sidecars, cancel, walked)?;
                     known.insert(key.clone(), found.map(|(t, _)| t));
                 }
                 match &known[&key] {
@@ -1770,9 +1783,19 @@ impl LineIndex {
         searcher: &Searcher,
         sidecars: Option<&[Arc<FmIndex>]>,
         cancel: Option<&CancelToken>,
+        walked: &mut Walked,
     ) -> Result<Option<(BTreeSet<Vec<u8>>, u64)>> {
         match &atom.text {
-            Some(text) => self.fragment_terms(&Fragment { text: text.clone(), start: atom.start, end: atom.end }, searcher, sidecars, cancel),
+            // the word clauses may have walked the same fragment
+            Some(text) => {
+                let key = (text.clone(), atom.start, atom.end);
+                if let Some(found) = walked.get(&key) {
+                    return Ok(found.clone());
+                }
+                let found = self.fragment_terms(&Fragment { text: text.clone(), start: atom.start, end: atom.end }, searcher, sidecars, cancel)?;
+                walked.insert(key, found.clone());
+                Ok(found)
+            }
             None => {
                 let automaton = super::super::pattern_automaton(&atom.pattern, atom.start, atom.end).map_err(Error::Unsupported)?;
                 self.walk_terms(&automaton, searcher, cancel)
@@ -1921,6 +1944,10 @@ fn line_sidecars(searcher: &Searcher, parts: &[(&LineIndex, Searcher)], cancel: 
 
 /// Notice: a line regex is in catalog order (relevance asked).
 pub const NOTICE_LINE_REGEX_CATALOG: &str = "line_regex_catalog_order";
+
+/// The terms (and summed doc counts) of the fragments walked in one
+/// `line_candidates` call, by (text, start, end); None: too many.
+type Walked = std::collections::HashMap<(String, bool, bool), Option<(BTreeSet<Vec<u8>>, u64)>>;
 
 /// The lines with a word too long to be a term ([`long_word_lines`]).
 enum LongWords {

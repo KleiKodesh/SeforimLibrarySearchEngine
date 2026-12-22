@@ -38,7 +38,7 @@ namespace KitveiHakodesh.Search
         public SearchOptions? FullText { get; set; }
         /// <summary>The text the semantic side embeds.</summary>
         public string Query { get; set; } = "";
-        /// <summary>Hits in the page (1..1000).</summary>
+        /// <summary>Hits in the page (1..10,000; offset + k past 10,000 is cut at it).</summary>
         public int K { get; set; } = 20;
         /// <summary>Hits skipped (the next page).</summary>
         public int Offset { get; set; }
@@ -145,7 +145,7 @@ namespace KitveiHakodesh.Search
             Generation = Sss.L(j["generation"]);
             FullTextTotal = Sss.L(j["fulltext_total"]);
             FullTextCandidates = Sss.L(j["fulltext_candidates"]);
-            OrderTruncated = (bool)j["order_truncated"]!;
+            Truncated = (bool)j["truncated"]!;
             HasMore = (bool)j["has_more"]!;
             LatencyMs = Sss.L(j["latency_ms"]);
         }
@@ -163,8 +163,9 @@ namespace KitveiHakodesh.Search
         public long FullTextTotal { get; }
         /// <summary>The full-text lines handed to the ranking.</summary>
         public long FullTextCandidates { get; }
-        /// <summary><see cref="HybridOrder.Books"/>: the list was longer than the part ordered (1000 lines).</summary>
-        public bool OrderTruncated { get; }
+        /// <summary>The ranked list stops at 10,000 lines and was longer: the lines past it cannot be paged
+        /// to (<see cref="HasMore"/> is false at the cap).</summary>
+        public bool Truncated { get; }
         public long LatencyMs { get; }
         /// <summary>More hits after this page (in a <see cref="HybridSession"/>: held, or a wider window may add some).</summary>
         public bool HasMore { get; }
@@ -187,6 +188,7 @@ namespace KitveiHakodesh.Search
             IntPtr raw;
             fixed (byte* p = wire)
                 raw = NativeMethods.se_hybrid_search(_handle, vectors?.Handle ?? IntPtr.Zero, p, (UIntPtr)wire.Length, token);
+            GC.KeepAlive(vectors);
             if (raw == IntPtr.Zero) throw Interop.Fail(Interop.LastError());
             return new HybridSearchResult(Sss.Map(Wire.Take(raw, exactIntegers: true)));
         }
@@ -194,11 +196,14 @@ namespace KitveiHakodesh.Search
 
     /// <summary>One combined result list paged in order, as Otzaria's pagination session: page 2 and on
     /// continue the lines shown (no line repeats or is skipped although a wider window fuses into another
-    /// order), and a page already held costs nothing. A page past what it holds fuses a wider window (up to
-    /// 1000 lines). Use one per result list; one thread at a time; <see cref="Dispose"/> when done.</summary>
+    /// order; under grouping no line shows twice, as a hit or inside a group), and a page already held costs
+    /// nothing. A page past what it holds fuses a wider window (at least double, up to 10,000 lines). Use one
+    /// per result list; one thread at a time; <see cref="Dispose"/> when done. A page asked after the index
+    /// or the vector set changed (a reload, an update, another vector generation) fails with a stale-session
+    /// error: start a new session.</summary>
     public sealed unsafe class HybridSession : IDisposable
     {
-        private IntPtr _h;
+        private readonly HybridSessionHandle _h;
 
         /// <summary>A session of <paramref name="request"/> (its <see cref="HybridSearchRequest.K"/> and
         /// <see cref="HybridSearchRequest.Offset"/> are not used: each page names its own).</summary>
@@ -208,7 +213,7 @@ namespace KitveiHakodesh.Search
             NativeAbi.EnsureLoaded();
             byte[] wire = request.ToWire();
             fixed (byte* p = wire) _h = NativeMethods.se_hybrid_session_new(p, (UIntPtr)wire.Length);
-            if (_h == IntPtr.Zero) throw Interop.Fail(Interop.LastError());
+            if (_h.IsInvalid) throw Interop.Fail(Interop.LastError());
         }
 
         /// <summary>The page <paramref name="offset"/> .. offset + <paramref name="k"/> on <paramref name="index"/>
@@ -219,7 +224,7 @@ namespace KitveiHakodesh.Search
             if (index == null) throw new ArgumentNullException(nameof(index));
             if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
             if (k <= 0) throw new ArgumentOutOfRangeException(nameof(k));
-            if (_h == IntPtr.Zero) throw new ObjectDisposedException(nameof(HybridSession));
+            if (_h.IsClosed) throw new ObjectDisposedException(nameof(HybridSession));
             ct.ThrowIfCancellationRequested();
             using var token = NativeMethods.se_cancel_token_new();
             using var registration = ct.CanBeCanceled
@@ -227,6 +232,7 @@ namespace KitveiHakodesh.Search
                 : default;
             IntPtr raw = NativeMethods.se_hybrid_session_page(index.Handle, vectors?.Handle ?? IntPtr.Zero, _h,
                 (UIntPtr)offset, (UIntPtr)k, token);
+            GC.KeepAlive(vectors);
             if (raw == IntPtr.Zero) throw Interop.Fail(Interop.LastError());
             return new HybridSearchResult(Sss.Map(Wire.Take(raw, exactIntegers: true)));
         }
@@ -235,7 +241,7 @@ namespace KitveiHakodesh.Search
         public void SetVotes(IEnumerable<HybridVote> votes)
         {
             if (votes == null) throw new ArgumentNullException(nameof(votes));
-            if (_h == IntPtr.Zero) throw new ObjectDisposedException(nameof(HybridSession));
+            if (_h.IsClosed) throw new ObjectDisposedException(nameof(HybridSession));
             var w = new WireWriter().BeginArray();
             foreach (var v in votes) w.BeginObject().Field("text", v.Text).Field("relevant", v.Relevant).End();
             byte[] wire = w.End().ToBytes();
@@ -244,14 +250,6 @@ namespace KitveiHakodesh.Search
             if (r != 0) throw Interop.Fail(Interop.LastError());
         }
 
-        public void Dispose()
-        {
-            if (_h == IntPtr.Zero) return;
-            NativeMethods.se_hybrid_session_free(_h);
-            _h = IntPtr.Zero;
-            GC.SuppressFinalize(this);
-        }
-
-        ~HybridSession() { if (_h != IntPtr.Zero) NativeMethods.se_hybrid_session_free(_h); }
+        public void Dispose() => _h.Dispose();
     }
 }

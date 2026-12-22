@@ -164,7 +164,8 @@ void main() {
       expect(r.hits[0].lineId, isNotNull);
       expect(r.fullTextTotal, greaterThanOrEqualTo(1));
       expect(r.hits.every((h) => h.bookId == 2 || h.bookId == 3), isTrue);
-      expect(r.hasMore, r.total > r.hits.length);
+      if (r.total > r.hits.length) expect(r.hasMore, isTrue);
+      expect(r.truncated, isFalse);
 
       final second = index.hybridSearch(request(k: 1, offset: 1), vectors: engine);
       expect((second.hits.single.bookId, second.hits.single.lineIndex), (r.hits[1].bookId, r.hits[1].lineIndex));
@@ -199,6 +200,14 @@ void main() {
         expect((first.hits[0].bookId, first.hits[0].lineIndex), (2, 0));
         session.setVotes([HybridVote(where[(3, 150)]!, relevant: true)]);
         expect(session.page(index, 0, 7, vectors: engine).hits[0].lineIndex, first.hits[0].lineIndex);
+        // The index changed: the session's lines may be gone, so its next page fails.
+        final w2 = index.openWriter(heapBytes: 30000000, threads: 1);
+        w2.add(LineDocument(lineId: 999, position: 999, bookId: 2, text: query));
+        w2.commit();
+        w2.close();
+        index.reload();
+        expect(() => session.page(index, 0, 7, vectors: engine),
+            throwsA(isA<SeforimEngineException>().having((e) => e.toString(), 'message', contains('stale session'))));
       } finally {
         session.close();
       }

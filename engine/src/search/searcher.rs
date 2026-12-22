@@ -985,36 +985,87 @@ impl LineIndex {
         Ok(map)
     }
 
-    /// Each of `books`' first catalog position among its live lines, in this index and its
-    /// attached peers as searches see them now (books with no live line are absent). Every
-    /// segment is sorted by position, so a book's first live doc in a segment holds its least
-    /// position there: [`Self::book_docs`] gives where to start, and the scan skips the
-    /// deleted docs (a per-book update's old copy) and other books' docs (positions that
-    /// overlap until a repack).
-    pub(crate) fn book_first_positions(
+    /// Each of `books`' least catalog position among its live lines in THIS index alone (peers
+    /// not read), as searches see it now; books with no live line are absent. A segment sorted
+    /// by position (every line index's sort setting: create and open require it) holds a
+    /// book's least position in its first live doc of that book; one that is not is scanned
+    /// over the book's doc range. Deleted docs (a per-book update's old copy) and other books'
+    /// docs inside the range (positions that overlap until a repack) are skipped.
+    pub(crate) fn own_book_first_positions(
         &self,
         books: &std::collections::HashSet<u64>,
     ) -> Result<std::collections::HashMap<u64, u64>> {
+        let sorted = self.index.settings().sort_by_field.as_ref().is_some_and(|s| {
+            s.field == self.index.schema().get_field_name(self.fields.position)
+                && s.order == tantivy::Order::Asc
+        });
         let mut out: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
-        for index in std::iter::once(self).chain(self.peers().iter().map(|p| p.as_ref())) {
-            let searcher = index.reader.searcher();
-            for segment in searcher.segment_readers() {
-                let map = index.book_docs(segment)?;
-                let book_col = crate::index::lines::fast_u64(segment, index.fields.book_id)?;
-                let position_col = crate::index::lines::fast_u64(segment, index.fields.position)?;
-                let alive = segment.alive_bitset();
-                for &book in books {
-                    let Some(&(first, last)) = map.get(&book) else { continue };
-                    let found = (first..=last).find(|&d| {
-                        alive.is_none_or(|a| a.is_alive(d)) && book_col.first(d) == Some(book)
-                    });
-                    if let Some(p) = found.and_then(|d| position_col.first(d)) {
-                        out.entry(book).and_modify(|v| *v = (*v).min(p)).or_insert(p);
-                    }
+        let searcher = self.reader.searcher();
+        for segment in searcher.segment_readers() {
+            let map = self.book_docs(segment)?;
+            let book_col = crate::index::lines::fast_u64(segment, self.fields.book_id)?;
+            let position_col = crate::index::lines::fast_u64(segment, self.fields.position)?;
+            let alive = segment.alive_bitset();
+            for &book in books {
+                let Some(&(first, last)) = map.get(&book) else { continue };
+                let mut live = (first..=last).filter(|&d| {
+                    alive.is_none_or(|a| a.is_alive(d)) && book_col.first(d) == Some(book)
+                });
+                let least = if sorted {
+                    live.next().and_then(|d| position_col.first(d))
+                } else {
+                    live.filter_map(|d| position_col.first(d)).min()
+                };
+                if let Some(p) = least {
+                    out.entry(book).and_modify(|v| *v = (*v).min(p)).or_insert(p);
                 }
             }
         }
         Ok(out)
+    }
+
+    /// For each `(line_id, book_id, position)` hit: its book's least live position in the index
+    /// of the set that holds the line (this one or an attached peer, the first holding a live
+    /// line with that id, book and position; positions are never compared across indexes), or
+    /// None when no index holds it.
+    pub(crate) fn hit_book_starts(&self, hits: &[(u64, u64, u64)]) -> Result<Vec<Option<u64>>> {
+        let indexes: Vec<std::sync::Arc<LineIndex>> = self.peers();
+        let all: Vec<&LineIndex> = std::iter::once(self).chain(indexes.iter().map(|p| p.as_ref())).collect();
+        let mut holder: Vec<Option<usize>> = vec![None; hits.len()];
+        if all.len() == 1 {
+            holder.iter_mut().for_each(|h| *h = Some(0));
+        } else {
+            let searchers: Vec<tantivy::Searcher> = all.iter().map(|i| i.reader.searcher()).collect();
+            for (h, &(line_id, book, position)) in hits.iter().enumerate() {
+                'index: for (i, index) in all.iter().enumerate() {
+                    let segments = searchers[i].segment_readers();
+                    for (ord, doc) in crate::index::lines::live_docs_of(&searchers[i], index.fields.line_id, line_id)? {
+                        let segment = &segments[ord];
+                        let book_col = crate::index::lines::fast_u64(segment, index.fields.book_id)?;
+                        let position_col = crate::index::lines::fast_u64(segment, index.fields.position)?;
+                        if book_col.first(doc) == Some(book) && position_col.first(doc) == Some(position) {
+                            holder[h] = Some(i);
+                            break 'index;
+                        }
+                    }
+                }
+            }
+        }
+        let mut starts: Vec<std::collections::HashMap<u64, u64>> = Vec::with_capacity(all.len());
+        for (i, index) in all.iter().enumerate() {
+            let books = hits
+                .iter()
+                .zip(&holder)
+                .filter(|(_, h)| **h == Some(i))
+                .map(|(&(_, b, _), _)| b)
+                .collect();
+            starts.push(index.own_book_first_positions(&books)?);
+        }
+        Ok(hits
+            .iter()
+            .zip(&holder)
+            .map(|(&(_, book, _), h)| h.and_then(|i| starts[i].get(&book).copied()))
+            .collect())
     }
 
     /// The span slot for one group, reporting into `sink`. None when the

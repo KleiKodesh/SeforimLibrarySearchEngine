@@ -845,7 +845,8 @@ class HybridSearchRequest {
   /// The text the semantic side embeds.
   final String query;
 
-  /// Hits in the page (1..1000) and hits skipped (the next page).
+  /// Hits in the page (1..10000) and hits skipped (the next page; offset + k past 10000 is cut
+  /// at it).
   final int k, offset;
 
   /// Books the semantic side may answer from; null = [fullText]'s books.
@@ -954,7 +955,7 @@ class HybridSearchResult {
         generation = (j['generation'] as num).toInt(),
         fullTextTotal = (j['fulltext_total'] as num).toInt(),
         fullTextCandidates = (j['fulltext_candidates'] as num).toInt(),
-        orderTruncated = j['order_truncated'] as bool,
+        truncated = j['truncated'] as bool,
         hasMore = j['has_more'] as bool,
         latencyMs = (j['latency_ms'] as num).toInt();
   final List<HybridHit> hits;
@@ -974,8 +975,9 @@ class HybridSearchResult {
   /// Every line the full-text search matched, and those handed to the ranking.
   final int fullTextTotal, fullTextCandidates;
 
-  /// [HybridOrder.books]: the list was longer than the part ordered (1000 lines).
-  final bool orderTruncated;
+  /// The ranked list stops at 10000 lines and was longer: the lines past it cannot be paged to
+  /// ([hasMore] is false at the cap).
+  final bool truncated;
   final int latencyMs;
 
   /// More hits after this page (in a [HybridSession]: held, or a wider window may add some).
@@ -1019,8 +1021,11 @@ extension SeforimIndexHybrid on SeforimIndex {
 
 /// One combined result list paged in order, as Otzaria's pagination session: page 2 and on
 /// continue the lines shown (no line repeats or is skipped although a wider window fuses into
-/// another order), and a page already held costs nothing. A page past what it holds fuses a
-/// wider window (up to 1000 lines). One per result list, one isolate at a time; [close] when done.
+/// another order; under grouping no line shows twice, as a hit or inside a group), and a page
+/// already held costs nothing. A page past what it holds fuses a wider window (at least double,
+/// up to 10000 lines). One per result list, one isolate at a time; [close] when done. A page
+/// asked after the index or the vector set changed (a reload, an update, another vector
+/// generation) fails with a stale-session error: start a new session.
 final class HybridSession implements Finalizable {
   /// A session of [request] (its `k` and `offset` are not used: each page names its own).
   HybridSession(HybridSearchRequest request) : _h = _open(request) {

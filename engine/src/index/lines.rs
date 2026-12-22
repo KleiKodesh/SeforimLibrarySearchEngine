@@ -177,7 +177,7 @@ pub(crate) fn fast_u64_opt(segment: &tantivy::SegmentReader, field: Option<Field
 
 /// The live documents holding `key` in the u64 key field, in segment order
 /// (deleted documents skipped), as (segment ord, doc).
-fn live_docs_of(searcher: &Searcher, key_field: Field, key: u64) -> tantivy::Result<Vec<(usize, tantivy::DocId)>> {
+pub(crate) fn live_docs_of(searcher: &Searcher, key_field: Field, key: u64) -> tantivy::Result<Vec<(usize, tantivy::DocId)>> {
     use tantivy::DocSet;
     let term = Term::from_field_u64(key_field, key);
     let mut out = Vec::new();

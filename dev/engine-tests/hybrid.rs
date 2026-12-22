@@ -145,3 +145,76 @@ fn full_text_and_semantic_hits_ranked_as_one_list() {
         Err(Error::Cancelled)
     ));
 }
+
+/// The full-text side's position filters and sources hold for the semantic side's lines too.
+#[test]
+fn the_semantic_lines_pass_the_full_text_filters() {
+    let lib = library();
+    let dir = tempfile::tempdir().unwrap();
+    let library_index = index(dir.path(), &lib.lines);
+    let engine =
+        seforim_semantic::Engine::open(seforim_semantic::OpenRequest::new(&lib.vectors)).unwrap();
+    let query = &lib
+        .lines
+        .iter()
+        .find(|(b, l, _)| (*b, *l) == (2, 0))
+        .unwrap()
+        .2;
+    // Book 3's lines 0..=9, but line 5 already held by the caller (positions: 1000 + the line's
+    // place in the library, book 2 first).
+    let start = 1000 + lib.lines.iter().position(|(b, _, _)| *b == 3).unwrap() as u64;
+    let held = start + 5;
+    let mut skip = vec![0u8; (held >> 3) as usize + 1];
+    skip[(held >> 3) as usize] |= 1 << (held & 7);
+    let request: HybridSearchRequest = serde_json::from_value(json!({
+        "full_text": {"terms": [{"text": "קורין"}], "position_ranges": [[start, start + 9]]},
+        "semantic": {"query": query, "k": 20, "mode": "hybrid"},
+    }))
+    .unwrap();
+    let mut request = request;
+    if let Some(ft) = request.full_text.as_mut() {
+        ft.skip_positions = Some(seforim_engine::search::searcher::PositionSet(
+            std::sync::Arc::new(skip),
+        ));
+    }
+    let result = library_index
+        .hybrid_search(&request, Some(&engine), None)
+        .unwrap();
+    assert!(result.semantic_available, "{:?}", result.fallback_reason);
+    assert_eq!(result.hits.len(), 9, "the ten lines less the one held");
+    assert!(
+        result
+            .hits
+            .iter()
+            .all(|h| h.book_id == 3 && h.line_index < 10 && h.line_index != 5),
+        "{:?}",
+        result
+            .hits
+            .iter()
+            .map(|h| (h.book_id, h.line_index))
+            .collect::<Vec<_>>()
+    );
+    // A search of the attached indexes alone: the semantic set holds none of their lines.
+    let peer_dir = tempfile::tempdir().unwrap();
+    let peer = index(peer_dir.path(), &[(7, 0, lib.lines[0].2.clone())]);
+    peer.reload().unwrap();
+    library_index
+        .attach_peers(vec![std::sync::Arc::new(peer)])
+        .unwrap();
+    let peers: HybridSearchRequest = serde_json::from_value(json!({
+        "full_text": {"terms": [{"text": "קורין"}], "sources": "user"},
+        "semantic": {"query": query, "k": 20},
+    }))
+    .unwrap();
+    let result = library_index
+        .hybrid_search(&peers, Some(&engine), None)
+        .unwrap();
+    assert_eq!(
+        result
+            .hits
+            .iter()
+            .map(|h| (h.book_id, h.source))
+            .collect::<Vec<_>>(),
+        [(7, HitSource::Lexical)]
+    );
+}

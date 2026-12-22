@@ -2990,10 +2990,12 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
 
 1. Full-text side: the host's `SearchOptions` (or `full_text_request`), run as usual (exact / fuzzy words,
    books). Scored by BM25 (`with_scores`), or by Otzaria's relevance when its `order` is relevance. The best
-   `lexical_pool` hits (default `offset + 2k`, at most 10,000) are the lexical candidates.
+   `lexical_pool` hits (default twice the window fused, at most 10,000) are the lexical candidates.
 2. Line key: the semantic side names a line `(book.id, lineIndex)`. Its lineIndex = the hit's catalog position
-   less its book's first live position (`LineIndex::book_first_positions`: per segment, the book's doc range
-   from the cached book map, then the first live doc of that book; minimum over segments and peers). This
+   less its book's least live position in the index holding the line (`LineIndex::hit_book_starts`: the index
+   of the set with a live line of that id, book and position; then per segment of that index alone, the book's
+   doc range from the cached book map and its first live doc of that book, the minimum over segments; peers'
+   positions are never mixed in). This
    holds because both apps write a book's lines densely in lineIndex order: the build, a per-book update (the
    book's new start in the current numbering; it may overlap other books' old positions until the repack, which
    does not matter since the start is read per book and deleted docs are skipped) and the repack (keeps each
@@ -3007,10 +3009,16 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
    coordinator ranks the lexical lines alone, with `fallback_reason`.
 4. `votes` (`{text, relevant}`): the query vector moved toward the relevant lines' passage vectors and away
    from the others (Otzaria's Rocchio, weights 1.0 / 0.3); ignored in lexical mode.
-5. `order: books` + `book_order` (the host's catalogue or generation order): the whole fused list (up to 1000
-   lines) is ordered by book, then line, before the page is cut, as Otzaria orders the bounded session before its
-   first page; `order_truncated` when the list was longer.
-6. Result: the page (`book_id`, `line_index`, `line_id` when the full-text side found it, `source`, scores,
+5. `order: books` + `book_order` (the host's catalogue or generation order): the whole fused list (up to 10,000
+   lines, `seforim_semantic::MAX_K`) is ordered by book, then line, before the page is cut, as Otzaria orders the
+   bounded session before its first page. Any list cut at 10,000 lines says `truncated`, and `has_more` is false
+   at the cap (no page past it).
+6. Filters: the semantic side's lines pass the full-text side's `position_ranges` and `skip_positions` too (a
+   semantic line's position = its book's first position in the library index + its line index); with a filter
+   the window widens (doubling) until the page is full or the list ends. `sources: user` (the attached indexes
+   alone) runs lexical only: the vector set holds library lines. Lines out of the semantic key are left out
+   before the lexical pool is cut.
+7. Result: the page (`book_id`, `line_index`, `line_id` when the full-text side found it, `source`, scores,
    `window`, `merged`), `total`, `group_count`, `fulltext_total`, `fulltext_candidates`, mode, fallback.
 
 Lines whose book id or line index does not fit 32 bits (footnotes' virtual notes books, user documents) cannot
@@ -3025,13 +3033,19 @@ The two sides run at once: the full-text search on the calling thread while the 
 embedding, vector scan, resolution) runs on another (`seforim_semantic::Engine::hybrid_search_with`, the
 coordinator's `prepare_semantic` / `fuse_prepared`); then the fusion.
 
-Paging (ABI 74): `HybridSession` (`se_hybrid_session_new / _page / _set_votes / _free`; C# `HybridSession`, Dart
+Paging (ABI 74, 75): `HybridSession` (`se_hybrid_session_new / _page / _set_votes / _free`; C# `HybridSession`, Dart
 `HybridSession`), as Otzaria's pagination session: the pages continue the lines shown, so no line repeats or is
 skipped although a wider window fuses into another order (a stateless `se_hybrid_search` with a larger offset
 fuses a larger window and can). The first page fuses a window of max(100, 2k, offset + k) lines; a page past what
-the session holds fuses a doubled window (up to 1000 lines), keeping the lines shown in their places and adding the
-rest in the new order without the lines held; a page already held is served from the session (no search). New
-votes rank the lines not yet shown again. Every result carries `has_more`.
+the session holds fuses a doubled window (up to 10,000 lines), keeping the lines shown in their places and adding
+the rest in the new order without the lines held; a page already held is served from the session (no search).
+Under grouping every line of a hit's group is held: a later group leaves out the lines held; its new lines join the
+hit holding its lead when that hit is not shown yet, else come as a hit led by the first of them. New votes rank
+the lines not yet shown again (the lines of shown hits stay held). The session is done when the window held every
+fused line and neither side was cut (the lexical pool, or a semantic side that may have filled its window), at the
+cap, or when a wider window adds nothing. Every result carries `has_more`. A page asked after the index (its
+segments or deletes, peers included) or the vector set's generation changed since the session's first page fails
+with a stale-session error: start a new session.
 
 Known limits: on an index with several segments (after an update, before its merge) the book map is read per
 segment per call.

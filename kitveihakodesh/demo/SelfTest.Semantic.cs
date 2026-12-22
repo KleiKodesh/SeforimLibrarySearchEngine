@@ -254,6 +254,15 @@ namespace SeforimSearch.Demo
                     session.SetVotes(new[] { new KitveiHakodesh.Search.HybridVote(where[(3, 150)], true) });
                     var again = session.Page(index, 0, 7, engine);
                     ok(again.Hits.Count == 7 && again.Hits[0].LineIndex == first.Hits[0].LineIndex, "hybrid session: votes keep the shown lines");
+                    ok(!again.Truncated, "hybrid session: a short list is not cut");
+                    using (var writer = index.OpenWriter())
+                    {
+                        writer.Add(new KitveiHakodesh.Search.LineDocument { LineId = 999, Position = 999, BookId = 2, Text = query });
+                        writer.Commit();
+                    }
+                    index.Reload();
+                    try { session.Page(index, 0, 7, engine); ok(false, "hybrid session: stale after the index changed (no error)"); }
+                    catch (Exception e) when (e.Message.Contains("stale session")) { ok(true, "hybrid session: stale after the index changed -> " + e.Message); }
                 }
                 var bad = Request(); bad.LineIndexColumn = "nope";
                 try { index.HybridSearch(bad, engine); ok(false, "hybrid: unknown column (no error)"); }

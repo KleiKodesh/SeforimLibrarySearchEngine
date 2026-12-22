@@ -16,7 +16,7 @@ namespace KitveiHakodesh.Search
     public static class NativeAbi
     {
         /// <summary>The C ABI version this package was built for.</summary>
-        public const int Expected = 74;
+        public const int Expected = 75;
 
         private static readonly object Gate = new object();
         private static volatile bool _checked;
@@ -392,13 +392,13 @@ namespace KitveiHakodesh.Search.Native
         public static extern IntPtr se_hybrid_search(IndexHandle index, IntPtr vectors, byte* request, UIntPtr requestLen, CancelTokenHandle token);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern IntPtr se_hybrid_session_new(byte* request, UIntPtr requestLen);
+        public static extern HybridSessionHandle se_hybrid_session_new(byte* request, UIntPtr requestLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern IntPtr se_hybrid_session_page(IndexHandle index, IntPtr vectors, IntPtr session, UIntPtr offset, UIntPtr k, CancelTokenHandle token);
+        public static extern IntPtr se_hybrid_session_page(IndexHandle index, IntPtr vectors, HybridSessionHandle session, UIntPtr offset, UIntPtr k, CancelTokenHandle token);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int se_hybrid_session_set_votes(IntPtr session, byte* votes, UIntPtr votesLen);
+        public static extern int se_hybrid_session_set_votes(HybridSessionHandle session, byte* votes, UIntPtr votesLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern void se_hybrid_session_free(IntPtr session);
@@ -601,6 +601,15 @@ namespace KitveiHakodesh.Search.Native
         public CancelTokenHandle() : base(IntPtr.Zero, true) { }
         public override bool IsInvalid => handle == IntPtr.Zero;
         protected override bool ReleaseHandle() { NativeMethods.se_cancel_token_free(handle); return true; }
+    }
+
+    /// <summary>Owns a combined search paging session (se_hybrid_session_new); freed exactly once,
+    /// never while a call holds it.</summary>
+    internal sealed class HybridSessionHandle : SafeHandle
+    {
+        public HybridSessionHandle() : base(IntPtr.Zero, true) { }
+        public override bool IsInvalid => handle == IntPtr.Zero;
+        protected override bool ReleaseHandle() { NativeMethods.se_hybrid_session_free(handle); return true; }
     }
 
     /// <summary>Owns a held update lock (se_update_lock_take); released exactly once.</summary>

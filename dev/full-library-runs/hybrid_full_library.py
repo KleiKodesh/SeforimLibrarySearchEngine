@@ -50,9 +50,16 @@ def install_and_open(d, a):
     d.se_sss_open.argtypes = [C.c_char_p, C.c_size_t]
     d.se_sss_info.restype = C.c_void_p
     d.se_sss_info.argtypes = [C.c_void_p]
-    req = json.dumps({"vectors_dir": a.vectors, "library_version": a.library_version, "catalog_url": a.catalog_url,
-                      "api_base": "https://api.github.com/repos/Otzaria/otzaria-semantic-search",
-                      "web_base": "https://github.com/Otzaria/otzaria-semantic-search"}).encode()
+    update = {"vectors_dir": a.vectors, "library_version": a.library_version, "catalog_url": a.catalog_url,
+              "api_base": f"https://api.github.com/repos/{a.releases_repo}",
+              "web_base": f"https://github.com/{a.releases_repo}"}
+    if a.library_tag:
+        update["library_tag"] = a.library_tag
+    if a.cached_releases:
+        # The release list fetched by the caller (an authenticated runner): no anonymous API call.
+        with open(a.cached_releases, encoding="utf-8") as f:
+            update["cached_releases"] = f.read()
+    req = json.dumps(update).encode()
     t = time.perf_counter()
     u = d.se_sss_update_start(req, len(req))
     if not u:
@@ -84,6 +91,10 @@ def main():
     ap.add_argument("--catalog-url")
     ap.add_argument("--library-version", type=int)
     ap.add_argument("--onnx-runtime")
+    ap.add_argument("--releases-repo", default="Otzaria/SeforimLibrary",
+                    help="the repository publishing the vectors releases (Otzaria's app reads SeforimLibrary)")
+    ap.add_argument("--library-tag", help="the library's release tag (v<N>-<timestamp>)")
+    ap.add_argument("--cached-releases", help="a file holding the repository's release list (GitHub's JSON)")
     a = ap.parse_args()
 
     db = sqlite3.connect(f"file:{a.db}?mode=ro", uri=True)

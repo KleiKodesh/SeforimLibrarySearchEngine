@@ -469,11 +469,16 @@ impl LineIndex {
                     // pinned on this thread until the side is done (a reload landing meanwhile,
                     // as in a near-real-time build, is not seen).
                     let _pinned = snapshot_ref.pin(self);
-                    FULL_TEXT_HOOK.with(|hook| {
-                        if let Some(hook) = hook.borrow_mut().as_mut() {
-                            hook()
-                        }
-                    });
+                    // Taken out while it runs (it may search, or set a hook, itself).
+                    if let Some(mut hook) = FULL_TEXT_HOOK.with(|h| h.borrow_mut().take()) {
+                        hook();
+                        FULL_TEXT_HOOK.with(|h| {
+                            let mut slot = h.borrow_mut();
+                            if slot.is_none() {
+                                *slot = Some(hook);
+                            }
+                        });
+                    }
                     let found = self.search_cancellable(&full_text, Some(cancel.clone()))?;
                     // Peers attached or detached meanwhile were not in the pinned view.
                     if !snapshot_ref.same_peers(self) {

@@ -157,4 +157,16 @@ void main() {
       await lib.close();
     }
   });
+
+  // The host takes the first page and closes the library at once (the
+  // search still reading its next chunk): no error escapes.
+  test('closing the library while a search reads past its first page', () async {
+    for (var round = 0; round < 20; round++) {
+      final lib = await openSeforimLibrary(idx, dbPath: dbPath, nativePath: native);
+      final first = await lib.search(SearchOptions(lineRegex: r'/^w[12] /'), pageSize: 1).first;
+      expect(first.results, isNotEmpty);
+      await lib.close();
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+  });
 }

@@ -402,8 +402,15 @@ final class SeforimLibrary {
       } catch (e, st) {
         if (!stopped) out.addError(e, st);
       } finally {
-        await session?.close();
+        final s = session;
         session = null;
+        // a listener that took its pages and closed the library: the worker is
+        // gone with the session (nothing to close, no error for anyone)
+        try {
+          await s?.close();
+        } catch (e, st) {
+          if (!stopped) out.addError(e, st);
+        }
         if (!stopped) await out.close();
       }
     }

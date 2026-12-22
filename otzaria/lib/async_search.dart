@@ -288,7 +288,13 @@ final class SearchWorker {
       } catch (e, st) {
         if (!stopped) out.addError(e, st);
       } finally {
-        await finish();
+        // a listener that took its batches and closed the worker: the session
+        // is gone with it (nothing to close, no error for anyone)
+        try {
+          await finish();
+        } catch (e, st) {
+          if (!stopped) out.addError(e, st);
+        }
         if (!stopped) await out.close();
       }
     }

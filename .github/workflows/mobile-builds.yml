@@ -53,6 +53,14 @@ jobs:
       - uses: ./.github/actions/checkout-engine-sources-and-faiss
         with: { target: '${{ matrix.triple }}' }
       - run: rustup target add ${{ matrix.triple }}
+      # The NDK SeforimSemanticSearch's faiss-prebuilt.yml compiled FAISS with (the runner's
+      # latest): its objects call libc++ symbols an older NDK's libc++_static lacks
+      # (__cxa_init_primary_exception, std::__hash_memory with r27), which the .so then leaves
+      # undefined and dlopen refuses.
+      - name: use the NDK FAISS was built with
+        run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          grep Pkg.Revision "$ANDROID_NDK_LATEST_HOME/source.properties"
       - name: build
         run: |
           set -o pipefail

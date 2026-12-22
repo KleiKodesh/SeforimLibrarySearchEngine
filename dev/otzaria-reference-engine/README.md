@@ -1,6 +1,6 @@
 # otzaria-reference-engine
 
-Headless driver for Otzaria's search engine (`search_engine` 7.0.1 + 38, commit 5babbce = the Otzaria app pin, at
+Headless driver for Otzaria's search engine (`search_engine` 7.6.2, commit e5b040a, at
 git dependency in `Cargo.toml`, unmodified) to benchmark it against SeforimdbSerachEngine on
 the same `seforim.db`.
 
@@ -23,13 +23,21 @@ target/release/otzaria-reference-engine search <seforim.db> <index dir> --mode e
   [--mode exact|advanced|fuzzy] [--distance N] [--options k1,k2] [--exclude "words"]
   [--match all|any|most|atleast] [--match-count N] [--limit N] [--repeat N] [--clear-cache]
   [--scope word|paragraph|section] [--any-order] [--nikud] [--books id,id]
+  [--order catalogue|relevance|generation] [--generations file.json] [--counts file.json]
+target/release/otzaria-reference-engine search <seforim.db> <index dir> --mode regex [--books id,id] [--counts file] /pattern/
 ```
 `--repeat N` runs the search N times in one process (run 1 = cold); `--clear-cache` clears the
 engine's page / highlight caches before each run (through `set_magic_dictionary_path` with a
 missing path: no dictionary, as without it); `--scope` = the positive `SearchScope`
 (WordDistance / SameParagraph / SameSection); `--any-order` = `any_order: Some(true)`;
 `--nikud` = `match_nikud` (exact, fuzzy, advanced); `--books` = facets of those books' `topics`
-exactly as `build` wrote them.
+exactly as `build` wrote them; `--order` = `ResultsOrder`; `--generations` = `{"bookId": generation}`
+(the app's chronologicalOrderForBook): the book order is set again (`set_book_order`, the catalogue order of
+`build`, absent books last) before the search; `--counts FILE` writes
+`{"total", "truncated", "by_book": {"<book id>": n}}` (`count_by_book_*_with_status` with the search's options:
+the numbers of the app's book / facet tree); `--mode regex` = the app's user regex (`/.../`): Otzaria serves its
+page only through a Flutter stream, so the driver gives its counts (`count_user_regex`,
+`count_by_book_user_regex`) and no page.
 
 build prints `indexed books N / M (T s)` per batch of 200, `  stage: <name>: <s>s`
 (catalogue, open, add books, commit, optimize, book order), `build: <lines> lines, ... in <s>s`,
@@ -41,16 +49,19 @@ stderr (one engine call, so both numbers are the same call), then one JSONL line
 `{"book": <id from file_path id:N>, "segment": N, "title", "reference", "text": <snippet html>}`.
 `segment` = 0-based row position by `lineIndex` within the book (TextStorage::LibraryDb).
 
-## API used (verified in the 5babbce source; index schema 11, a v5.0.0 index (schema 7) must be rebuilt)
+## API used (verified in the e5b040a source, rust/src/api/search_engine.rs; index schema 12)
 
-- `configure_line_source(db_path: String) -> Result<()>` — src/api/search_engine.rs:3505
-- `SearchEngine::new(path: &str) -> Self` (panics on open failure) — :5082
-- `add_library_books(&self, Vec<LibraryBookInput>, &IndexingCancellationToken) -> Result<Vec<LibraryBookResult>>` — :9399; types src/api/library_indexing.rs:12-135
-- `open_index_writer(&mut self)` — :9413; `commit(&mut self)` — :9845; `optimize(&mut self)` — :10270
-- `set_book_order(&self, Vec<BookOrderEntry>) -> Result<u64>` — :9879
-- `search_and_count_exact` — :10811; `search_and_count_advanced` — :11446; `search_and_count_fuzzy` — :12095 (each now ends with `cancel_request_id: Option<u32>`, passed None)
-- `split_query_words(query: String) -> Vec<String>` — :3731 (what the app's splitQueryWords calls)
-- option keys: src/hebrew_query.rs:48-80 (pass the Hebrew key strings to `--options`)
+- `configure_line_source(db_path: String) -> Result<()>` — :4177
+- `SearchEngine::new(path: &str) -> Self` (panics on open failure) — :6372
+- `add_library_books(&self, Vec<LibraryBookInput>, &IndexingCancellationToken) -> Result<Vec<LibraryBookResult>>` — :12675; types rust/src/api/library_indexing.rs
+- `open_index_writer(&mut self)` — :12689; `commit(&mut self)` — :13189; `optimize(&mut self)` — :13675
+- `set_book_order(&self, Vec<BookOrderEntry>) -> Result<u64>` — :13231
+- `search_and_count_exact` — :14339; `search_and_count_advanced` — :15095; `search_and_count_fuzzy` — :15785 (each ends with
+  `cancel_request_id`, `bold_only`, `line_ranges`, passed None)
+- `count_by_book_exact_with_status` — :14933; `count_by_book_advanced_with_status` — :15539; `count_by_book_fuzzy_with_status` — :16137
+- `count_user_regex` — :23201; `count_by_book_user_regex` — :23248
+- `split_query_words(query: String) -> Vec<String>` — :4403 (what the app's splitQueryWords calls)
+- option keys: rust/src/hebrew_query.rs (pass the Hebrew key strings to `--options`)
 
 ## Ports and assumptions
 
@@ -70,7 +81,7 @@ stderr (one engine call, so both numbers are the same call), then one JSONL line
   (library.dart:33, stops at 'ספריית אוצריא') and `BookFacet._normalizeCategoryPath`.
   Assumed: `externalLibraryId` null for official books (key `id:N`); `extra_facets` None
   (the app's BookFacetMetadataCache facets are not reproduced); `source_hash` None.
-- **Search**: no facets (whole library) unless `--books`, `ResultsOrder::Catalogue`, offset 0, limit 2000,
+- **Search**: no facets (whole library) unless `--books`, `ResultsOrder::Catalogue` unless `--order`, offset 0, limit 2000,
   no grouping, match_nikud false unless `--nikud`, match_taamim false. Options = the app's `expandGlobalOptionsToWords`
   (same map for every word, key `{word}_{index}`) for the query and, separately, the exclude
   words. Advanced: `distance` used for both positive and negative distance, scope WordDistance,

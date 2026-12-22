@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One-command benchmark: ours (positions / no positions / keep marks) vs FtsLib vs
-# Otzaria (otzaria_search_engine 5babbce) on the full seforim.db. macOS, Linux, Windows (Git Bash).
+# Otzaria (otzaria_search_engine 7.6.2, e5b040a) on the full seforim.db. macOS, Linux, Windows (Git Bash).
 # See dev/full-library-runs/README.md (section 5: agent runbook).
 #
 #   dev/full-library-runs/run-all.sh [--steps a,b,...] [--db PATH] [--out DIR] [--force] [--dry-run]
@@ -94,7 +94,7 @@ OTZ="$HERE/../otzaria-reference-engine/target/release/otzaria-reference-engine$E
 
 FMT_OURS="$(grep -o 'IndexFormatVersion = "[a-z0-9]*"' kitveihakodesh/lib/SeforimDbReading/FullTextSearch/LineIndexAdapter.cs | cut -d'"' -f2)"
 FMT_FTS="$(grep -o 'IndexFormatVersion = "[a-z0-9]*"' "$KITVEI_DIR/CSharpBackend/KitveiHakodesh.Core/SeforimDbFullTextSearch/SeforimDbFtsIndexer.cs" 2>/dev/null | cut -d'"' -f2)"
-FMT_OTZ="otzaria-5babbce"
+FMT_OTZ="otzaria-e5b040a"
 
 has() { case ",$STEPS," in *",$1,"*) return 0;; esac; return 1; }
 done_ok() { [ $FORCE = 0 ] && [ -f "$DONE/$1" ] && [ "$(cat "$DONE/$1")" = "${2:-ok}" ]; }

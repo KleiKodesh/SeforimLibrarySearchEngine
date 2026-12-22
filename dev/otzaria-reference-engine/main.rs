@@ -1,4 +1,4 @@
-//! Headless driver for Otzaria's search engine (crate `search_engine`, commit 5babbce = 7.0.1 + 38), for
+//! Headless driver for Otzaria's search engine (crate `search_engine`, commit e5b040a = 7.6.2), for
 //! benchmarking it against SeforimdbSerachEngine on the same seforim.db.
 //! See README.md for the commands and every port/assumption.
 
@@ -13,7 +13,7 @@ use search_engine::api::library_indexing::{
 };
 use search_engine::api::search_engine::{
     configure_line_source, split_query_words, BookOrderEntry, ResultsOrder, SearchEngine,
-    SearchPageResult, SearchScope, TextStorage, WordMatchMode,
+    SearchPageResult, SearchScope, TextStorage, UserRegexCancellationToken, WordMatchMode,
 };
 
 type Res<T> = Result<T, String>;
@@ -41,7 +41,7 @@ fn main() -> ExitCode {
 }
 
 fn usage() -> String {
-    "usage:\n  otzaria-reference-engine build <seforim.db> <index dir>\n  otzaria-reference-engine search <seforim.db> <index dir> --mode exact|advanced|fuzzy [--distance N] [--options k1,k2] [--exclude \"words\"] [--match all|any|most|atleast] [--match-count N] [--limit N] [--repeat N] [--clear-cache] [--scope word|paragraph|section] [--any-order] [--nikud] [--books id,id] <query...>".into()
+    "usage:\n  otzaria-reference-engine build <seforim.db> <index dir>\n  otzaria-reference-engine search <seforim.db> <index dir> --mode exact|advanced|fuzzy [--distance N] [--options k1,k2] [--exclude \"words\"] [--match all|any|most|atleast] [--match-count N] [--limit N] [--repeat N] [--clear-cache] [--scope word|paragraph|section] [--any-order] [--nikud] [--books id,id] [--order catalogue|relevance|generation] [--generations file.json] [--counts file.json] <query...>\n  (--mode regex: a /.../ user regex; counts only, no result page)".into()
 }
 
 fn run(args: &[String]) -> Res<()> {
@@ -394,6 +394,9 @@ fn search(db_path: &str, index_dir: &str, rest: &[String]) -> Res<()> {
     let mut match_nikud = false;
     let mut clear_cache = false;
     let mut books: Vec<i64> = Vec::new();
+    let mut order_s = String::from("catalogue");
+    let mut generations: Option<String> = None;
+    let mut counts_out: Option<String> = None;
     let mut words = Vec::new();
     let mut i = 0;
     let val = |i: usize| rest.get(i + 1).cloned().ok_or_else(|| format!("missing value for {}", rest[i]));
@@ -435,6 +438,15 @@ fn search(db_path: &str, index_dir: &str, rest: &[String]) -> Res<()> {
                     .map(|s| s.trim().parse::<i64>().map_err(e("--books"))).collect::<Res<Vec<_>>>()?;
                 i += 2;
             }
+            "--order" => {
+                order_s = val(i)?;
+                if !matches!(order_s.as_str(), "catalogue" | "catalog" | "relevance" | "generation") {
+                    return Err(format!("bad --order {order_s}"));
+                }
+                i += 2;
+            }
+            "--generations" => { generations = Some(val(i)?); i += 2; }
+            "--counts" => { counts_out = Some(val(i)?); i += 2; }
             _ => { words.push(rest[i].clone()); i += 1; }
         }
     }
@@ -486,6 +498,56 @@ fn search(db_path: &str, index_dir: &str, rest: &[String]) -> Res<()> {
             .collect()
     };
 
+    let order = || match order_s.as_str() {
+        "relevance" => ResultsOrder::Relevance,
+        "generation" => ResultsOrder::Generation,
+        _ => ResultsOrder::Catalogue,
+    };
+    // --generations: {"bookId": generation} (the app's chronologicalOrderForBook); the book order
+    // is set again with the catalogue order of `build` and these generations (absent = last).
+    if let Some(path) = &generations {
+        let text = std::fs::read_to_string(path).map_err(e("--generations"))?;
+        let gens: HashMap<String, u32> = serde_json::from_str(&text).map_err(e("--generations"))?;
+        let db = Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(e("open db"))?;
+        let order_ids = tree_order(&load_categories(&db)?, &load_books(&db)?);
+        let entries: Vec<BookOrderEntry> = order_ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| BookOrderEntry {
+                file_path: format!("id:{id}"),
+                catalogue_order: i as u32,
+                generation_order: gens.get(&id.to_string()).copied().unwrap_or(u32::MAX),
+            })
+            .collect();
+        engine.set_book_order(entries).map_err(e("set_book_order"))?;
+    }
+    let match_mode = || match match_mode_s.as_deref() {
+        Some("all") => Some(WordMatchMode::All),
+        Some("any") => Some(WordMatchMode::AnyWord),
+        Some("most") => Some(WordMatchMode::MostWords),
+        Some("atleast") => Some(WordMatchMode::AtLeast),
+        _ => None,
+    };
+
+    // A user regex `/.../` (the app's UserRegexQuery): Otzaria's page comes through a Flutter
+    // stream only, so the driver gives its counts (total + per book), no result page.
+    if mode == "regex" {
+        let cancel = UserRegexCancellationToken::new();
+        let t = Instant::now();
+        let c = engine
+            .count_user_regex(query.clone(), facets.clone(), &cancel, None, None)
+            .map_err(e("count_user_regex"))?;
+        eprintln!("search: {} hits in {:.1} ms (first batch {:.1} ms)", c.count, t.elapsed().as_secs_f64() * 1000.0, 0.0);
+        if let Some(path) = &counts_out {
+            let b = engine
+                .count_by_book_user_regex(query.clone(), facets.clone(), &cancel, None, None)
+                .map_err(e("count_by_book_user_regex"))?;
+            write_counts(path, c.count, c.truncated || b.truncated, &b.counts)?;
+        }
+        return Ok(());
+    }
+
     let mut last: Option<SearchPageResult> = None;
     for _run in 0..repeat.max(1) {
     if clear_cache {
@@ -496,12 +558,12 @@ fn search(db_path: &str, index_dir: &str, rest: &[String]) -> Res<()> {
     let t = Instant::now();
     let page: SearchPageResult = match mode.as_str() {
         "exact" => engine.search_and_count_exact(
-            query.clone(), facets.clone(), limit, 0, ResultsOrder::Catalogue, match_nikud, false, None, None,
+            query.clone(), facets.clone(), limit, 0, order(), match_nikud, false, None, None, None, None,
         ),
         "fuzzy" => engine.search_and_count_fuzzy(
             query.clone(), facets.clone(), limit, 0,
             if distance_set { distance as u8 } else { 1 },
-            ResultsOrder::Catalogue, match_nikud, false, None, None,
+            order(), match_nikud, false, None, None, None, None,
         ),
         "advanced" => engine.search_and_count_advanced(
             query.clone(),
@@ -517,22 +579,18 @@ fn search(db_path: &str, index_dir: &str, rest: &[String]) -> Res<()> {
             HashMap::new(),
             expand(&query),
             expand(&exclude),
-            ResultsOrder::Catalogue,
+            order(),
             match_nikud,
             false,
             scope(),
             SearchScope::WordDistance,
             None,
-            match match_mode_s.as_deref() {
-                Some("all") => Some(WordMatchMode::All),
-                Some("any") => Some(WordMatchMode::AnyWord),
-                Some("most") => Some(WordMatchMode::MostWords),
-                Some("atleast") => Some(WordMatchMode::AtLeast),
-                _ => None,
-            },
+            match_mode(),
             match_count,
             any_order,
             None, // cancel_request_id
+            None, // bold_only
+            None, // line_ranges
         ),
         o => return Err(format!("bad --mode {o}")),
     }
@@ -549,6 +607,45 @@ fn search(db_path: &str, index_dir: &str, rest: &[String]) -> Res<()> {
     }
     let page = last.unwrap();
 
+    // --counts: the per-book counts the app's facet tree shows (count_by_book_*, the same
+    // options as the search), with the search's total.
+    if let Some(path) = &counts_out {
+        let b = match mode.as_str() {
+            "exact" => engine.count_by_book_exact_with_status(
+                query.clone(), facets.clone(), match_nikud, false, None, None, None,
+            ),
+            "fuzzy" => engine.count_by_book_fuzzy_with_status(
+                query.clone(), facets.clone(), if distance_set { distance as u8 } else { 1 },
+                match_nikud, false, None, None, None,
+            ),
+            _ => engine.count_by_book_advanced_with_status(
+                query.clone(),
+                exclude.clone(),
+                facets.clone(),
+                distance,
+                distance,
+                HashMap::new(),
+                HashMap::new(),
+                HashMap::new(),
+                HashMap::new(),
+                expand(&query),
+                expand(&exclude),
+                match_nikud,
+                false,
+                scope(),
+                SearchScope::WordDistance,
+                match_mode(),
+                match_count,
+                any_order,
+                None,
+                None,
+                None,
+            ),
+        }
+        .map_err(e("count_by_book"))?;
+        write_counts(path, page.total_count, page.truncated || b.truncated, &b.counts)?;
+    }
+
     use std::io::Write;
     let stdout = std::io::stdout();
     let mut out = std::io::BufWriter::new(stdout.lock());
@@ -564,4 +661,15 @@ fn search(db_path: &str, index_dir: &str, rest: &[String]) -> Res<()> {
         writeln!(out, "{line}").map_err(e("stdout"))?;
     }
     Ok(())
+}
+
+/// `{"total": N, "truncated": bool, "by_book": {"<book id>": n}}`; a facet key that is not
+/// `id:<n>` is kept as given.
+fn write_counts(path: &str, total: u32, truncated: bool, counts: &HashMap<String, u32>) -> Res<()> {
+    let by_book: serde_json::Map<String, serde_json::Value> = counts
+        .iter()
+        .map(|(k, v)| (k.strip_prefix("id:").unwrap_or(k).to_string(), serde_json::json!(v)))
+        .collect();
+    let j = serde_json::json!({ "total": total, "truncated": truncated, "by_book": by_book });
+    std::fs::write(path, j.to_string()).map_err(e("--counts"))
 }

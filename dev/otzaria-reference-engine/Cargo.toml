@@ -13,8 +13,8 @@ path = "main.rs"
 [workspace]
 
 [dependencies]
-# Otzaria's search engine, unmodified, pinned to commit 5babbce (7.0.1 + 38, the Otzaria app pin; fetched by cargo).
-search_engine = { git = "https://github.com/Otzaria/otzaria_search_engine", rev = "5babbce643d69cb20e2e9d4592b6ece120f2723d", default-features = false, features = ["sqlite-bundled"] }
+# Otzaria's search engine, unmodified, pinned to commit e5b040a (7.6.2; fetched by cargo).
+search_engine = { git = "https://github.com/Otzaria/otzaria_search_engine", rev = "e5b040a56797a9ad8b0091516ec706b45adcc163", default-features = false, features = ["sqlite-bundled"] }
 # Same version/features as the Otzaria crate (it does not re-export rusqlite); the
 # bundled SQLite comes through its `sqlite-bundled` feature (rusqlite/bundled).
 rusqlite = { version = "0.32", default-features = false }
@@ -24,8 +24,8 @@ serde_json = "1.0.150"
 # repeated here, or the driver would build a different tantivy / tantivy-fst than the
 # app. tantivy-fst = the copy vendored in the same commit (rust/vendor/tantivy-fst).
 [patch.crates-io]
-tantivy-fst = { git = "https://github.com/Otzaria/otzaria_search_engine", rev = "5babbce643d69cb20e2e9d4592b6ece120f2723d" }
-tantivy = { git = "https://github.com/Otzaria/tantivy", rev = "130b2682807d2a609d09ba432ba4d0ccc8faf7ed" }
+tantivy-fst = { git = "https://github.com/Otzaria/otzaria_search_engine", rev = "e5b040a56797a9ad8b0091516ec706b45adcc163" }
+tantivy = { git = "https://github.com/Otzaria/tantivy", rev = "08766af6c9bcc07e380d9e369e0489d3ef6b71d2" }
 
 [profile.release]
 lto = "thin"

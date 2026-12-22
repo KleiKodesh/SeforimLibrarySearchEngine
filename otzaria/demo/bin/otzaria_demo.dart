@@ -13,6 +13,9 @@ otzaria_demo build  [--db path] [--index dir] [--max-lines N] [--max-books N] [-
 otzaria_demo search [--db path] [--index dir] [options] <query>
 otzaria_demo typespeed [--db path] [--index dir] [search options] [--runs N] [--page N] [--dump-request file] <query>
                     first-page time through the simple API (SeforimLibrary.search): 1 cold + N warm runs, JSON lines
+otzaria_demo parity [--db path] [--index dir] [search options] [--page N] [--dump-request file] <query>
+                    one JSON line for the Otzaria comparison (dev/full-library-runs/otzaria_parity.py): the exact
+                    total and per-book counts, and the first page (--page rows, default 50) through the simple API
 otzaria_demo update [--db path] [--index dir] [--wait] [--watch]
                     per-book update by book.contentHash, then the background merge
 
@@ -38,6 +41,7 @@ search options (Otzaria names):
                       negative options, on every negative word; "" = none). Absent: the options above
   --exclude-scope distance|paragraph|section   (negativeScope; default distance; section: in the engine)
   --scope section     Otzaria's SameSection scope (words anywhere under one heading)
+  --scope paragraph   Otzaria's SameParagraph scope (every word in the line, any order and distance)
   --cross-line        a match may continue onto the next line (Otzaria's continues_to_next_line)
   --book TEXT         only books whose title/category contains TEXT
   --group section     (Otzaria's grouping; limit/offset then count groups)
@@ -103,6 +107,8 @@ Future<void> main(List<String> args) async {
         }
       case 'typespeed':
         await _typespeed(db, indexDir, o, rest.join(' '));
+      case 'parity':
+        await _parity(db, indexDir, o, rest.join(' '));
       case 'search':
         db.clearUnreadable();
         await _search(db, indexDir, o, rest.join(' '));
@@ -441,6 +447,52 @@ Future<void> _typespeed(SeforimDb db, String dir, Map<String, String?> o, String
   }
 }
 
+/// `parity`: what the Otzaria comparison compares, as one JSON line: `total` / `by_book` = the exact
+/// counts (every hit passing every filter, texts validated where the engine needs them, as `--count`),
+/// `page` = the first `--page` rows (default 50) the simple API ([SeforimLibrary.search]) shows, as
+/// `[bookId, lineId]` in result order.
+Future<void> _parity(SeforimDb db, String dir, Map<String, String?> o, String query) async {
+  final index = SeforimIndex.open(dir);
+  final out = <String, Object?>{};
+  try {
+    final request = _buildRequest(db, index.info(), o, query);
+    if (o['dump-request'] != null) File(o['dump-request']!).writeAsStringSync(jsonEncode(request.toJson()));
+    final session = index.search(request);
+    try {
+      final info = session.info();
+      completeCounts(db, session);
+      final c = session.counts();
+      out.addAll({
+        'total': c.total,
+        'candidates': session.hitCount,
+        'truncated': info.truncated,
+        'notices': info.notices,
+        'by_book': {for (final e in c.byBook.entries) '${e.key}': e.value},
+      });
+    } finally {
+      session.close();
+    }
+  } finally {
+    index.close();
+  }
+  final pageSize = _int(o, 'page') ?? 50;
+  final lib = await SeforimLibrary.open(dir, source: db, nativePath: o['native']);
+  try {
+    final request = _buildRequest(db, await lib.worker.info(), o, query);
+    final rows = <List<int>>[];
+    await for (final p in lib.search(request, pageSize: pageSize)) {
+      for (final h in p.results) {
+        if (rows.length < pageSize) rows.add([h.bookId, h.lineId]);
+      }
+      if (rows.length >= pageSize || p.complete) break;
+    }
+    out['page'] = rows;
+  } finally {
+    await lib.close();
+  }
+  stdout.writeln(jsonEncode(out));
+}
+
 /// The engine request of the `search` options (Otzaria's query model, [OtzariaSearch]).
 SearchOptions _buildRequest(SeforimDb db, IndexInfo info, Map<String, String?> o, String query) {
   final words = oq.splitQueryWords(query);
@@ -548,6 +600,11 @@ SearchOptions _buildRequest(SeforimDb db, IndexInfo info, Map<String, String?> o
   req.warnings.toSet().forEach((w) => stderr.writeln('warning: $w'));
   request.crossLine = o.containsKey('cross-line');
   request.sameSection = o['scope'] == 'section';
+  // Otzaria's SameParagraph scope: every word in the line, in any order, at any distance
+  if (o['scope'] == 'paragraph') {
+    request.proximity = null;
+    request.crossLine = false;
+  }
   // positions index: each hit keeps the window decided during the search
   // (word-level descriptor); display only finishes it with the text
   request.wordWindows = info.positions;

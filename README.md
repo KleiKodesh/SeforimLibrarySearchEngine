@@ -33,7 +33,7 @@ Created by pcinfogmach for use with the Otzaria and Kitvei HaKodesh programs.
 - ✅ Folder layout: `engine/`, `otzaria/`, `kitveihakodesh/`
 - ✅ SeforimSemanticSearch as a submodule, compiled into the engine's native library, with its C ABI and C# / Dart APIs
 - ✅ Combined search: one call that searches full-text and semantic and ranks by both (with votes, grouping, books order, paging)
-- ⬜ A lock so Otzaria and Kitvei HaKodesh can use the same data at the same time
+- ✅ A lock so Otzaria and Kitvei HaKodesh can use the same data at the same time
 - ✅ The old semantic code left this repository
 
 - Capabilities: [CAPABILITIES.md](CAPABILITIES.md); the apps' use cases and the gaps: [USE-CASES.md](USE-CASES.md)

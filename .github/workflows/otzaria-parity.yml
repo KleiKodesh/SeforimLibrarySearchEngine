@@ -22,5 +22,5 @@ jobs:
         run: |
           set -o pipefail
           db="$(python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --tag "${{ inputs.db_tag }}" | tail -n1)"
-          python -I -X utf8 dev/scratch-g13/g13_diag.py "$db" C:/bench/diag.json "$PWD" | sed 's/[^ -~]/?/g'
+          python -I -X utf8 dev/scratch-g13/g13_books.py "$db" C:/bench/diag.json "$PWD"
           echo "DIAG-B64-BEGIN"; gzip -c C:/bench/diag.json | base64 -w 0 | fold -w 4000; echo; echo "DIAG-B64-END"

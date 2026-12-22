@@ -751,12 +751,25 @@ impl ShapeScorer {
                 continue;
             }
             self.positions.resize_with(self.unions.len(), Vec::new);
-            for (i, u) in self.unions.iter_mut().enumerate() {
-                self.positions[i].clear();
-                u.positions(&mut self.positions[i]);
-            }
+            let n = self.unions.len();
             let last = self.line_last.as_ref().and_then(|c| c.first(target)).unwrap_or(0);
-            if positions_fit(&self.shape, &self.positions, last) {
+            // the edges first, each on one atom's positions (a line ruled out
+            // there reads no other atom's)
+            self.positions[n - 1].clear();
+            self.unions[n - 1].positions(&mut self.positions[n - 1]);
+            let end_fails = match self.shape.end_slack {
+                Some(slack) if last > 0 => {
+                    self.positions[n - 1].last().is_none_or(|p| u64::from(*p) + u64::from(slack) + 1 < last)
+                }
+                _ => false,
+            };
+            if !end_fails {
+                for i in 0..n - 1 {
+                    self.positions[i].clear();
+                    self.unions[i].positions(&mut self.positions[i]);
+                }
+            }
+            if !end_fails && positions_fit(&self.shape, &self.positions, last) {
                 return target;
             }
             let u = &mut self.unions[self.lead[0]];

@@ -394,3 +394,23 @@ fn the_full_text_side_reads_one_view() {
     let e = attached.unwrap_err();
     assert!(e.to_string().contains("search again"), "{e}");
 }
+
+/// With a vector set open a full-text line's identical-text key is the semantic side's own (the
+/// key of the line's first embedded window, as the key file holds it), so a line either side
+/// finds groups with its copies the same way; a line the set holds no window of has none.
+#[test]
+fn a_full_text_line_is_keyed_as_the_semantic_side_keys_it() {
+    let lib = library();
+    let engine =
+        seforim_semantic::Engine::open(seforim_semantic::OpenRequest::new(&lib.vectors)).unwrap();
+    let version = engine.library_version().unwrap();
+    let keys = line_keys::KeyFile::open(&line_keys::key_file_path(std::path::Path::new(&lib.vectors), version)).unwrap();
+    let places: Vec<(u64, u64)> = lib.lines.iter().map(|(b, l, _)| (*b, *l)).take(40).collect();
+    let got = engine.line_hashes(&places);
+    for (&(book, line), h) in places.iter().zip(&got) {
+        let want = keys.find(book as i64).and_then(|b| keys.block(b).first_key(line as usize));
+        assert_eq!(*h, want, "book {book} line {line}");
+    }
+    assert!(got.iter().any(Option::is_some));
+    assert_eq!(engine.line_hashes(&[(2, 1_000_000), (999_999, 0)]), [None, None]);
+}

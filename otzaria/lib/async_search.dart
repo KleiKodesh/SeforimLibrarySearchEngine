@@ -174,6 +174,12 @@ final class SearchWorker {
     return AsyncIndexWriter._(this, id);
   }
 
+  /// Runs [f] on the worker isolate with its [WorkerObjects] (its index and the objects opened
+  /// there: semantic engines, combined sessions) and returns its value. [f] must capture only
+  /// values that cross isolates (no ports, no native handles of this isolate): build it in a
+  /// static or top-level function from plain arguments. The worker serves one call at a time.
+  Future<T> run<T>(Object? Function(WorkerObjects objects) f) => _call<T>('run', f);
+
   /// [SeforimIndex.reload] on the worker.
   Future<void> reload() => _call('index', 'reload');
 
@@ -508,6 +514,39 @@ final class AsyncIndexWriter {
   }
 }
 
+/// What a [SearchWorker.run] function reads on the worker isolate: its index and the objects
+/// opened there by id ([put] / [get] / [remove]). Objects with a `close()` are closed when the
+/// worker closes.
+final class WorkerObjects {
+  WorkerObjects._(this.index, this._objects, this._nextId);
+
+  /// The worker's index.
+  final SeforimIndex index;
+  final Map<int, Object> _objects;
+  final int Function() _nextId;
+
+  /// Keeps [object] on the worker; returns its id.
+  int put(Object object) {
+    final id = _nextId();
+    _objects[id] = object;
+    return id;
+  }
+
+  /// The object of [id] (a [StateError] once removed).
+  T get<T>(int id) => _objects[id] as T? ?? (throw StateError('the worker object $id is closed'));
+
+  /// Removes the object of [id] and returns it (null when gone).
+  Object? remove(int id) => _objects.remove(id);
+}
+
+void _closeObject(Object o) {
+  try {
+    (o as dynamic).close();
+  } on NoSuchMethodError {
+    // nothing to close
+  }
+}
+
 // -- worker isolate --
 
 void _workerMain((SendPort, String, String?) args) {
@@ -527,6 +566,8 @@ void _workerMain((SendPort, String, String?) args) {
   final writers = <int, IndexWriter>{};
   final shared = <int, SeforimIndex>{};
   SeforimIndex sharedOf(Object? id) => shared[id as int] ?? (throw StateError('shareable index is closed'));
+  final objects = <int, Object>{};
+  final workerObjects = WorkerObjects._(index, objects, () => nextSession++);
 
   control.listen((m) {
     final (id, op, a, b, c) = m as (int, String, Object?, Object?, Object?);
@@ -701,9 +742,16 @@ void _workerMain((SendPort, String, String?) args) {
             default:
               throw StateError('unknown index op $a');
           }
+        case 'run':
+          value = (a as Object? Function(WorkerObjects))(workerObjects);
         case 'close':
           sessions.remove(a as int)?.close();
         case 'dispose':
+          // combined sessions before the semantic engines they page on
+          for (final o in objects.values.toList().reversed) {
+            _closeObject(o);
+          }
+          objects.clear();
           for (final w in writers.values) {
             w.close();
           }

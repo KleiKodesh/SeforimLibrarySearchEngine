@@ -7,6 +7,8 @@
 import 'dart:async';
 
 import 'otzaria_search.dart';
+import 'async_semantic.dart';
+import 'semantic_search.dart';
 import 'data_source.dart';
 import 'grouping.dart';
 import 'index_builder.dart';
@@ -961,7 +963,67 @@ final class SeforimLibrary {
   /// Picks up an index changed by [buildOrUpdateIndex].
   Future<void> reload() => worker.reload();
 
+  // -- semantic and combined search (on the worker) --
+
+  AsyncSemanticEngine? _semantic;
+
+  /// Opens the semantic set installed in [vectorsDir] (the host's folder) on the library's
+  /// worker, in place of one opened before; [onnxRuntime] is the host's ONNX Runtime library
+  /// (null: the engine's own lookup). [semanticSearch], [hybridSearch] and [hybridSession] use
+  /// it. The worker serves one call at a time: a scan waits for a full-text search sent before
+  /// it.
+  Future<AsyncSemanticEngine> openSemantic(String vectorsDir, {String? onnxRuntime, int? scanThreads}) async {
+    await closeSemantic();
+    return _semantic =
+        await AsyncSemanticEngine.open(worker, vectorsDir, onnxRuntime: onnxRuntime, scanThreads: scanThreads);
+  }
+
+  /// The open semantic set (null: none).
+  AsyncSemanticEngine? get semantic => _semantic;
+
+  /// Closes the semantic set (combined searches then rank the full-text lines alone).
+  Future<void> closeSemantic() async {
+    final s = _semantic;
+    _semantic = null;
+    await s?.close();
+  }
+
+  /// Semantic search in the open set ([openSemantic]): one page of lines by meaning; the host
+  /// reads each hit's text by (book id, line index).
+  Future<SemanticResult> semanticSearch(String query,
+          {int k = 20, int offset = 0, List<int>? books, SemanticCancelToken? cancel}) =>
+      (_semantic ?? (throw StateError('no semantic set is open: call openSemantic first')))
+          .search(query, k: k, offset: offset, books: books, cancel: cancel);
+
+  /// Lines like one line ([SemanticEngine.similar]) in the open set.
+  Future<SemanticResult> similarLines(int bookId, int lineIndex,
+          {int k = 20, List<int>? books, SemanticCancelToken? cancel}) =>
+      (_semantic ?? (throw StateError('no semantic set is open: call openSemantic first')))
+          .similar(bookId, lineIndex, k: k, books: books, cancel: cancel);
+
+  /// One page of a combined search: the full-text search on the library and the semantic
+  /// search in the open set (none: the full-text lines alone, ranked the same way). The texts
+  /// the ranking reads come from [source] (only the lines a window ranks). For more than one
+  /// page use [hybridSession] (separate calls rank different windows).
+  Future<HybridSearchResult> hybridSearch(HybridSearchRequest request, {SearchCancelToken? cancel}) =>
+      worker.hybridSearch(_hostTexts(request), vectors: _semantic, cancel: cancel, texts: _lineTexts);
+
+  /// A combined result list paged in order ([AsyncHybridSession.page]), ranked with the open
+  /// semantic set, the texts read from [source]. [AsyncHybridSession.close] when the list
+  /// closes.
+  Future<AsyncHybridSession> hybridSession(HybridSearchRequest request) =>
+      AsyncHybridSession.open(worker, _hostTexts(request), vectors: _semantic, texts: _lineTexts);
+
+  static HybridSearchRequest _hostTexts(HybridSearchRequest r) =>
+      r.hostTexts || r.textColumn != null ? r : r.withHostTexts();
+
+  Future<List<String?>> _lineTexts(List<int> ids) async {
+    final texts = await source.lineTexts(ids);
+    return [for (final id in ids) texts[id]];
+  }
+
   Future<void> close() async {
+    _semantic = null;
     await worker.close();
     if (_ownsSource) source.close();
   }

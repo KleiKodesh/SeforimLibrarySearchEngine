@@ -1,0 +1,29 @@
+[package]
+name = "otzaria-hybrid-reference"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "otzaria-hybrid-reference"
+path = "main.rs"
+
+# Standalone workspace: never built with the engine. Runs Otzaria 7.6.2's combined search on a
+# fixture, for the ranking comparison (README.md).
+[workspace]
+
+[dependencies]
+# Otzaria's search engine 7.6.2, unmodified (fetched by cargo), with the semantic sidecar's
+# deterministic test backend (no ONNX Runtime).
+search_engine = { git = "https://github.com/Otzaria/otzaria_search_engine", rev = "e5b040a56797a9ad8b0091516ec706b45adcc163", default-features = false, features = ["sqlite-bundled", "semantic-mock"] }
+otzaria-semantic-search = { git = "https://github.com/Otzaria/otzaria-semantic-search", rev = "05693cf9276e15c9bf670f7041004fd894b48408", default-features = false, features = ["mock-embedding"] }
+serde_json = "1"
+tempfile = "3"
+
+# [patch] only applies at the root of a build: Otzaria's own patches, repeated.
+[patch.crates-io]
+tantivy-fst = { git = "https://github.com/Otzaria/otzaria_search_engine", rev = "e5b040a56797a9ad8b0091516ec706b45adcc163" }
+tantivy = { git = "https://github.com/Otzaria/tantivy", rev = "08766af6c9bcc07e380d9e369e0489d3ef6b71d2" }
+
+[profile.release]
+debug = false

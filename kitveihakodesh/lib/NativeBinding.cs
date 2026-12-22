@@ -16,7 +16,7 @@ namespace KitveiHakodesh.Search
     public static class NativeAbi
     {
         /// <summary>The C ABI version this package was built for.</summary>
-        public const int Expected = 81;
+        public const int Expected = 82;
 
         private static readonly object Gate = new object();
         private static volatile bool _checked;
@@ -399,6 +399,9 @@ namespace KitveiHakodesh.Search.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern int se_hybrid_session_set_votes(HybridSessionHandle session, byte* votes, UIntPtr votesLen);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_hybrid_session_add_texts(HybridSessionHandle session, ulong* ids, IntPtr* texts, UIntPtr* lens, UIntPtr count);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern void se_hybrid_session_free(IntPtr session);

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using KitveiHakodesh.Search.Native;
 using KitveiHakodesh.Search.Semantic;
 
@@ -68,6 +69,12 @@ namespace KitveiHakodesh.Search
         /// <summary>Book ids in the order <see cref="HybridOrder.Books"/> shows them (the catalogue or
         /// generation order); books not listed come after.</summary>
         public IReadOnlyList<long>? BookOrder { get; set; }
+        /// <summary>The host gives the full-text lines' texts (the library index stores none): the phrase and
+        /// rare-word bonuses read them, and without a vector set the identical-text key. Only the texts of the
+        /// lines a window ranks are asked for (its full-text pool), through the text source of a
+        /// <see cref="HybridSession"/> (or of <see cref="SeforimIndex.HybridSearch"/>). Ignored with
+        /// <see cref="TextColumn"/>.</summary>
+        public bool HostTexts { get; set; }
 
         internal byte[] ToWire()
         {
@@ -91,6 +98,7 @@ namespace KitveiHakodesh.Search
             if (LexicalPool.HasValue) w.Field("lexical_pool", Math.Max(0, LexicalPool.Value));
             if (Order == HybridOrder.Books) w.Field("order", "books");
             if (BookOrder != null) { w.Name("book_order").BeginArray(); foreach (long b in BookOrder) w.Long(b); w.End(); }
+            if (HostTexts) w.Field("host_texts", true);
             return w.End().ToBytes();
         }
     }
@@ -156,7 +164,14 @@ namespace KitveiHakodesh.Search
             Truncated = (bool)j["truncated"]!;
             HasMore = (bool)j["has_more"]!;
             LatencyMs = Sss.L(j["latency_ms"]);
+            var need = new List<long>();
+            if (j.TryGetValue("need_texts", out var n) && n is List<object?> ids)
+                foreach (var id in ids) need.Add(Sss.L(id));
+            NeedTexts = need;
         }
+        /// <summary>Line ids whose texts the session needs first (<see cref="HybridSearchRequest.HostTexts"/>);
+        /// <see cref="HybridSession.Page"/> answers it itself through its text source.</summary>
+        internal IReadOnlyList<long> NeedTexts { get; }
         public IReadOnlyList<HybridHit> Hits { get; }
         /// <summary>Lines in the whole ranked list (under grouping, the grouped lines).</summary>
         public long Total { get; }
@@ -190,8 +205,26 @@ namespace KitveiHakodesh.Search
         /// <paramref name="vectors"/> (null = none: the full-text lines alone, ranked the same way), one ranked
         /// page of both. Cancelling <paramref name="ct"/> stops both sides (<see cref="OperationCanceledException"/>).</summary>
         public HybridSearchResult HybridSearch(HybridSearchRequest request, SemanticEngine? vectors = null, CancellationToken ct = default)
+            => HybridSearch(request, null, vectors, ct);
+
+        /// <summary>The hybrid search with a text source (<see cref="HybridSearchRequest.HostTexts"/>), on the
+        /// thread pool (<paramref name="texts"/> is called there).</summary>
+        public Task<HybridSearchResult> HybridSearchAsync(HybridSearchRequest request, Func<IReadOnlyList<long>, IReadOnlyList<string?>>? texts = null,
+            SemanticEngine? vectors = null, CancellationToken ct = default)
+            => Task.Run(() => HybridSearch(request, texts, vectors, ct), ct);
+
+        /// <summary><see cref="HybridSearch(HybridSearchRequest, SemanticEngine?, CancellationToken)"/> with the
+        /// texts of <see cref="HybridSearchRequest.HostTexts"/> read from <paramref name="texts"/> (line ids to
+        /// their texts, aligned; null for a line it has none of).</summary>
+        public HybridSearchResult HybridSearch(HybridSearchRequest request, Func<IReadOnlyList<long>, IReadOnlyList<string?>>? texts,
+            SemanticEngine? vectors = null, CancellationToken ct = default)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
+            if (request.HostTexts && request.TextColumn == null)
+            {
+                using var session = new HybridSession(request, texts);
+                return session.Page(this, request.Offset, request.K, vectors, ct);
+            }
             ct.ThrowIfCancellationRequested();
             byte[] wire = request.ToWire();
             using var token = NativeMethods.se_cancel_token_new();
@@ -222,12 +255,19 @@ namespace KitveiHakodesh.Search
     public sealed unsafe class HybridSession : IDisposable
     {
         private readonly HybridSessionHandle _h;
+        private readonly Func<IReadOnlyList<long>, IReadOnlyList<string?>>? _texts;
 
         /// <summary>A session of <paramref name="request"/> (its <see cref="HybridSearchRequest.K"/> and
-        /// <see cref="HybridSearchRequest.Offset"/> are not used: each page names its own).</summary>
-        public HybridSession(HybridSearchRequest request)
+        /// <see cref="HybridSearchRequest.Offset"/> are not used: each page names its own).
+        /// <paramref name="texts"/>: with <see cref="HybridSearchRequest.HostTexts"/>, the texts of the given
+        /// line ids, aligned (null for a line it has none of); called from <see cref="Page"/> on its thread,
+        /// with only the lines a window ranks.</summary>
+        public HybridSession(HybridSearchRequest request, Func<IReadOnlyList<long>, IReadOnlyList<string?>>? texts = null)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
+            if (request.HostTexts && request.TextColumn == null && texts == null)
+                throw new ArgumentException("HostTexts needs a text source", nameof(texts));
+            _texts = texts;
             NativeAbi.EnsureLoaded();
             byte[] wire = request.ToWire();
             fixed (byte* p = wire) _h = NativeMethods.se_hybrid_session_new(p, (UIntPtr)wire.Length);
@@ -250,9 +290,38 @@ namespace KitveiHakodesh.Search
                 : default;
             IntPtr Call(IntPtr engine) =>
                 NativeMethods.se_hybrid_session_page(index.Handle, engine, _h, (UIntPtr)offset, (UIntPtr)k, token);
-            IntPtr raw = vectors == null ? Call(IntPtr.Zero) : vectors.Use(Call);
-            if (raw == IntPtr.Zero) throw Interop.Fail(Interop.LastError());
-            return new HybridSearchResult(Sss.Map(Wire.Take(raw, exactIntegers: true)));
+            while (true)
+            {
+                IntPtr raw = vectors == null ? Call(IntPtr.Zero) : vectors.Use(Call);
+                if (raw == IntPtr.Zero) throw Interop.Fail(Interop.LastError());
+                var result = new HybridSearchResult(Sss.Map(Wire.Take(raw, exactIntegers: true)));
+                if (result.NeedTexts.Count == 0) return result;
+                // the window's full-text lines first need their texts: given, the page goes on from the
+                // open search (nothing runs again)
+                ct.ThrowIfCancellationRequested();
+                var texts = _texts!(result.NeedTexts);
+                if (texts == null || texts.Count != result.NeedTexts.Count)
+                    throw new InvalidOperationException("the text source must give one text per line id");
+                AddTexts(result.NeedTexts, texts);
+            }
+        }
+
+        /// <summary><see cref="Page"/> on the thread pool (the text source is called there).</summary>
+        public Task<HybridSearchResult> PageAsync(SeforimIndex index, int offset, int k, SemanticEngine? vectors = null, CancellationToken ct = default)
+            => Task.Run(() => Page(index, offset, k, vectors, ct), ct);
+
+        private void AddTexts(IReadOnlyList<long> ids, IReadOnlyList<string?> texts)
+        {
+            int n = ids.Count;
+            var idArray = new ulong[n];
+            var strings = new string[n];
+            for (int i = 0; i < n; i++) { idArray[i] = (ulong)ids[i]; strings[i] = texts[i] ?? ""; }
+            int r = SearchSession.WithTexts(strings, (p, l) =>
+            {
+                fixed (ulong* idp = idArray)
+                    return NativeMethods.se_hybrid_session_add_texts(_h, idp, p, l, (UIntPtr)n);
+            });
+            if (r != 0) throw Interop.Fail(Interop.LastError());
         }
 
         /// <summary>Replaces the votes: the lines not yet shown are ranked again at the next page.</summary>

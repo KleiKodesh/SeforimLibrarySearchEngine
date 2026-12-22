@@ -168,6 +168,23 @@ await lib.close();
   `SeforimDataSource`); `SeforimDb` (schema probe, zstd) in
   `seforim_db_sqlite.dart`, which the demo re-exports.
 
+### Semantic and combined search (on the worker)
+
+```dart
+await lib.openSemantic(vectorsDir);                  // the host's folder; onnxRuntime: optional
+final r = await lib.semanticSearch(query, k: 20);    // lines by meaning (book id, line index)
+final like = await lib.similarLines(bookId, lineIndex);
+final session = await lib.hybridSession(HybridSearchRequest(fullText: SearchOptions(terms: [WordSpec(word)]), query: query));
+final page = await session.page(0, 20);              // next pages: page(20, 20) ... (nothing re-runs)
+await session.close();                               // when the list closes
+```
+
+- All of it runs on the library's worker isolate (`AsyncSemanticEngine`, `AsyncHybridSession`,
+  `async_semantic.dart`; the same calls as the synchronous `SemanticEngine` / `HybridSession`).
+- The library index stores no line text: a combined page asks for its window's full-text lines'
+  texts (`needTexts`) and `SeforimLibrary` reads them from its `SeforimDataSource`
+  (`lineTexts`); only the window's lines are read. Other hosts pass `texts:` themselves.
+
 ### User documents (issue #44)
 
 A user index beside the library holds host documents (text files, PDFs):

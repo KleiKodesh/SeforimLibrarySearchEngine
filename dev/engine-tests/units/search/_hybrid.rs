@@ -923,3 +923,135 @@ fn a_cancelled_page_leaves_the_open_search_whole() {
     let got = walk(&mut session, 1);
     assert_eq!(got, want[1..]);
 }
+
+/// `host_texts`: a session page first asks for the texts of its window's full-text pool only
+/// (the window's pool, never the whole list), the page after the texts ranks with them (here:
+/// two lines of the same text group under identical-text grouping, which without texts they do
+/// not), and a deeper window asks only for the lines it adds. A one-shot search refuses it.
+#[test]
+fn host_texts_are_asked_for_the_pool_only() {
+    let dir = tempfile::tempdir().unwrap();
+    // 3,000 lines; lines 0 and 1 the same text (identical once the markup is left out).
+    let lines: Vec<(u64, u64, String)> = (0..3000u64)
+        .map(|i| {
+            let text = match i {
+                0 => "שמע שמע שמע מאימתי קורין את שמע בערבית".to_string(),
+                1 => "<b>שמע שמע שמע</b> מאימתי קורין את שמע בערבית".to_string(),
+                _ => format!("שמע {} סוף", "דבר ".repeat((i % 5) as usize)),
+            };
+            (1 + i, (2 + i / 1000) << 32 | i, text)
+        })
+        .collect();
+    let index = plain_lines(dir.path(), &lines);
+    let text_of = |id: u64| lines[(id - 1) as usize].2.clone();
+    let mut r = positions_request();
+    r.semantic.grouping = Some(seforim_engine::search::_hybrid::HybridGrouping::IdenticalText);
+    r.host_texts = true;
+    assert!(index.hybrid_search(&r, None, None).is_err());
+    let mut session = seforim_engine::HybridSession::new(r.clone());
+    let first = index.hybrid_page(&mut session, 0, 10, None, None).unwrap();
+    assert!(first.hits.is_empty());
+    // the first window (100 lines) hands 200 full-text lines to the ranking
+    assert_eq!(first.need_texts.len(), 200);
+    session.add_texts(first.need_texts.iter().map(|&id| (id, text_of(id))));
+    let page = index.hybrid_page(&mut session, 0, 10, None, None).unwrap();
+    assert!(page.need_texts.is_empty());
+    let grouped = page.hits.iter().find(|h| h.line_id == Some(1) || h.line_id == Some(2)).expect("the two lines");
+    assert_eq!(grouped.merged_count, 2, "{grouped:?}");
+    // without the texts the two lines stay apart
+    let mut plain = r.clone();
+    plain.host_texts = false;
+    let mut apart = seforim_engine::HybridSession::new(plain);
+    let page = index.hybrid_page(&mut apart, 0, 10, None, None).unwrap();
+    assert!(page.hits.iter().all(|h| h.merged_count == 1));
+    // a deep page: only the lines its wider window adds
+    let deep = index.hybrid_page(&mut session, 500, 10, None, None).unwrap();
+    assert!(!deep.need_texts.is_empty() && deep.need_texts.iter().all(|&id| !first.need_texts.contains(&id)));
+    assert!(deep.need_texts.len() <= 1020 - 200, "{}", deep.need_texts.len());
+    session.add_texts(deep.need_texts.iter().map(|&id| (id, text_of(id))));
+    let deep = index.hybrid_page(&mut session, 500, 10, None, None).unwrap();
+    assert!(deep.need_texts.is_empty() && deep.hits.len() == 10);
+}
+
+/// The identical-text key without a vector set: letters only (markup, points, spaces and
+/// punctuation left out), 0 under 12 letters.
+#[test]
+fn the_letters_hash_keys_letters_only() {
+    use seforim_engine::search::_hybrid::letters_hash;
+    let a = letters_hash("שמע שמע שמע מאימתי קורין");
+    assert_ne!(a, 0);
+    assert_eq!(a, letters_hash("<b>שְׁמַע</b> שמע, שמע: מאימתי  קורין."));
+    assert_ne!(a, letters_hash("שמע שמע שמע מאימתי קורא"));
+    assert_eq!(letters_hash("שמע ישראל"), 0);
+}
+
+/// The ranking beside Otzaria 7.6.2's (dev/otzaria-hybrid-reference): with
+/// `SEFORIM_OTZARIA_REFERENCE=<fixture.json>,<queries.json>,<otzaria output.json>` set, the same
+/// fixture is indexed here, each query runs as one exact phrase (Otzaria's exact lexical mode)
+/// with the host's texts and no vector set, ungrouped and with identical-text grouping, and each
+/// list is printed beside Otzaria's lexical-only one (book:line, score). Without the variable the
+/// test does nothing.
+#[test]
+fn the_ranking_beside_otzaria() {
+    let Ok(paths) = std::env::var("SEFORIM_OTZARIA_REFERENCE") else { return };
+    let paths: Vec<&str> = paths.split(',').collect();
+    let fixture: Vec<(u64, String)> = serde_json::from_str(&std::fs::read_to_string(paths[0]).unwrap()).unwrap();
+    let queries: Vec<String> = serde_json::from_str(&std::fs::read_to_string(paths[1]).unwrap()).unwrap();
+    let otzaria: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(paths[2]).unwrap()).unwrap();
+    let mut at = std::collections::HashMap::<u64, u64>::new();
+    let lines: Vec<(u64, u64, String)> = fixture
+        .iter()
+        .enumerate()
+        .map(|(i, (book, text))| {
+            let line = at.entry(*book).or_default();
+            let place = *line;
+            *line += 1;
+            (1 + i as u64, book << 32 | (1000 * book + place), text.clone())
+        })
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    let index = plain_lines(dir.path(), &lines);
+    let text_of = |id: u64| lines[(id - 1) as usize].2.clone();
+    let (mut same, mut all) = (0, 0);
+    for q in &queries {
+        for grouping in ["none", "identical_text"] {
+            let words: Vec<serde_json::Value> = q.split(' ').map(|w| json!({"text": w})).collect();
+            let mut r: HybridSearchRequest = serde_json::from_value(json!({
+                "full_text": {"terms": words, "max_word_distance": 0, "require_ordered": true},
+                "semantic": {"query": q, "k": 20},
+                "host_texts": true,
+            }))
+            .unwrap();
+            if grouping == "identical_text" {
+                r.semantic.grouping = Some(seforim_engine::search::_hybrid::HybridGrouping::IdenticalText);
+            }
+            let mut session = seforim_engine::HybridSession::new(r);
+            let mut page = index.hybrid_page(&mut session, 0, 20, None, None).unwrap();
+            if !page.need_texts.is_empty() {
+                session.add_texts(page.need_texts.iter().map(|&id| (id, text_of(id))));
+                page = index.hybrid_page(&mut session, 0, 20, None, None).unwrap();
+            }
+            let ours: Vec<String> = page
+                .hits
+                .iter()
+                .map(|h| format!("{}:{} x{} {:.4}", h.book_id, h.line_index, h.merged_count, h.score))
+                .collect();
+            let theirs: Vec<String> = otzaria[q][format!("lexical/{grouping}")]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|h| format!("{}:{} x{} {:.4}", h["book"], h["line"], h["merged_count"], h["score"].as_f64().unwrap()))
+                .collect();
+            let key = |s: &String| s.split(' ').take(2).collect::<Vec<_>>().join(" ");
+            let matching = ours.iter().zip(&theirs).filter(|(a, b)| key(a) == key(b)).count();
+            same += matching;
+            all += ours.len().max(theirs.len());
+            println!("== {q} / {grouping}: {matching} of {} places the same line", ours.len().max(theirs.len()));
+            for i in 0..ours.len().max(theirs.len()) {
+                let (a, b) = (ours.get(i).cloned().unwrap_or_default(), theirs.get(i).cloned().unwrap_or_default());
+                println!("{}{:>3}  ours {:<24} otzaria {}", if key(&a) == key(&b) { ' ' } else { '*' }, i, a, b);
+            }
+        }
+    }
+    println!("== in all: {same} of {all} places the same line");
+}

@@ -3065,9 +3065,23 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
    does not matter since the start is read per book and deleted docs are skipped) and the repack (keeps each
    book's spacing). No extra column and no rebuild. A host with other positions names a u64 column
    (`columns.line_index`). Optional `columns.section` / `line_hash` (u64) and `text` (stored) feed the section
-   bonus, duplicate penalty / identical-text grouping and the phrase / rare-word bonuses; without them those
-   terms are 0 (the library index stores no text: a known difference from Otzaria, whose lexical side carries
-   the line text).
+   bonus, duplicate penalty / identical-text grouping and the phrase / rare-word bonuses.
+   The library index stores no text, so the host gives it (`host_texts`, ABI 82; sessions only): a page
+   answers `need_texts`, the line ids of its window's full-text pool it holds no text of (never more than the
+   pool: windowed), the host gives them (`se_hybrid_session_add_texts`; C# a text source on `HybridSession`,
+   Dart `HybridSession.page(texts:)`, `AsyncHybridSession`, `SeforimLibrary.hybridSession` reads its data
+   source itself) and asks again; the page goes on from the open search (nothing runs twice). Markup tags are
+   read as spaces. The texts feed the phrase / rare-word bonuses. The identical-text key (duplicate penalty,
+   identical-text grouping) of a full-text line is, with a vector set, the semantic side's own key of that line
+   (its first window's key in the key file, `Engine::line_hashes`), so a line both sides find groups with the
+   same copies; without a set, its text's letters (FNV-1a over letters only, 0 under 12 letters, as Otzaria's
+   line hash). Where this differs from Otzaria 7.6.2: Otzaria keys every line (both sides) by its letters; here
+   with a set both sides use the first window's key, which for a short line embedded with its neighbours'
+   context is not its letters (Otzaria gives lines under 12 letters no key; whether every short line here is
+   under 12 letters is not checked). Sections are
+   0 for the semantic side's lines (the key file holds none) unless the host names `columns.section` (then
+   the full-text lines' only), and book facets are none (the foundational-books bonus needs the host's
+   `metadata_bonus`).
 3. Semantic side, fusion, ranking, grouping, page: SeforimSemanticSearch's own `HybridCoordinator` through
    `seforim_semantic::Engine::hybrid_search` (not re-implemented here). Without a vector set the same
    coordinator ranks the lexical lines alone, with `fallback_reason`.

@@ -147,11 +147,26 @@ Map<String, Object?> _map(Object? v) => (v as Map).cast<String, Object?>();
 
 /// Cancels the calls it is passed to, from any isolate's thread; [dispose] when done.
 final class SemanticCancelToken {
-  SemanticCancelToken() : _p = _Sss.instance.cancelNew();
+  SemanticCancelToken()
+      : _p = _Sss.instance.cancelNew(),
+        _owned = true;
+
+  /// The token at [address] (another isolate's [SemanticCancelToken.address]), not owned: the
+  /// owner keeps it alive while it is used here, and [dispose] of this one frees nothing.
+  SemanticCancelToken.borrowed(int address)
+      : _p = Pointer.fromAddress(address),
+        _owned = false;
+
   _P _p;
+  final bool _owned;
+
+  /// The native address, for [SemanticCancelToken.borrowed] on another isolate (a worker)
+  /// while this token is alive.
+  int get address => _p.address;
+
   void cancel() => _Sss.instance.cancel(_p);
   void dispose() {
-    _Sss.instance.cancelFree(_p);
+    if (_owned && _p != nullptr) _Sss.instance.cancelFree(_p);
     _p = nullptr;
   }
 }
@@ -836,6 +851,7 @@ class HybridSearchRequest {
     this.lexicalPool,
     this.order = HybridOrder.relevance,
     this.bookOrder,
+    this.hostTexts = false,
   });
 
   /// The full-text side, as for [SeforimIndex.search] (exact or fuzzy words, books). Null:
@@ -881,6 +897,35 @@ class HybridSearchRequest {
   /// order); books not listed come after.
   final List<int>? bookOrder;
 
+  /// The host gives the full-text lines' texts (the library index stores none): the phrase and
+  /// rare-word bonuses read them, and without a vector set the identical-text key. Only the
+  /// texts of the lines a window ranks are asked for (its full-text pool), through the text
+  /// source of [HybridSession.page] (or [SeforimIndexHybrid.hybridSearch]); `SeforimLibrary`
+  /// reads them from its data source itself. Ignored with [textColumn].
+  final bool hostTexts;
+
+  /// This request with [hostTexts] on.
+  HybridSearchRequest withHostTexts() => HybridSearchRequest(
+        fullText: fullText,
+        query: query,
+        k: k,
+        offset: offset,
+        books: books,
+        mode: mode,
+        grouping: grouping,
+        profile: profile,
+        ranking: ranking,
+        votes: votes,
+        lineIndexColumn: lineIndexColumn,
+        sectionColumn: sectionColumn,
+        lineHashColumn: lineHashColumn,
+        textColumn: textColumn,
+        lexicalPool: lexicalPool,
+        order: order,
+        bookOrder: bookOrder,
+        hostTexts: true,
+      );
+
   Map<String, Object?> toJson() => {
         if (fullText != null) 'full_text': fullText!.toJson(),
         'semantic': {
@@ -904,6 +949,7 @@ class HybridSearchRequest {
         if (lexicalPool != null) 'lexical_pool': lexicalPool,
         if (order == HybridOrder.books) 'order': 'books',
         if (bookOrder != null) 'book_order': bookOrder,
+        if (hostTexts) 'host_texts': true,
       };
 }
 
@@ -964,7 +1010,8 @@ class HybridSearchResult {
         fullTextCandidates = (j['fulltext_candidates'] as num).toInt(),
         truncated = j['truncated'] as bool,
         hasMore = j['has_more'] as bool,
-        latencyMs = (j['latency_ms'] as num).toInt();
+        latencyMs = (j['latency_ms'] as num).toInt(),
+        needTexts = [for (final id in (j['need_texts'] as List?) ?? const []) (id as num).toInt()];
   final List<HybridHit> hits;
 
   /// Lines in the whole ranked list (under grouping, the grouped lines).
@@ -995,7 +1042,16 @@ class HybridSearchResult {
 
   /// More hits after this page (in a [HybridSession]: held, or a wider window may add some).
   final bool hasMore;
+
+  /// [HybridSearchRequest.hostTexts]: the line ids whose texts the session needs before this
+  /// page (nothing else in the result counts while it is not empty): give them with
+  /// [HybridSession.addTexts] and ask for the page again. [HybridSession.page] with a text
+  /// source does it itself.
+  final List<int> needTexts;
 }
+
+/// The texts of [lineIds], aligned (null for a line the host has none of).
+typedef HybridTextSource = List<String?> Function(List<int> lineIds);
 
 typedef _HybridC = Pointer<Utf8> Function(_P, _P, Pointer<Uint8>, Size, _P);
 typedef _SessionNewC = _P Function(Pointer<Uint8>, Size);
@@ -1004,6 +1060,10 @@ typedef _SessionPageC = Pointer<Utf8> Function(_P, _P, _P, Size, Size, _P);
 typedef _SessionPageDart = Pointer<Utf8> Function(_P, _P, _P, int, int, _P);
 typedef _SessionVotesC = Int32 Function(_P, Pointer<Uint8>, Size);
 typedef _SessionVotesDart = int Function(_P, Pointer<Uint8>, int);
+typedef _SessionTextsC = Int32 Function(_P, Pointer<Uint64>, Pointer<Pointer<Uint8>>, Pointer<Size>, Size);
+typedef _SessionTextsDart = int Function(_P, Pointer<Uint64>, Pointer<Pointer<Uint8>>, Pointer<Size>, int);
+final _SessionTextsDart _sessionTexts =
+    SeforimNative.instance.lib.lookupFunction<_SessionTextsC, _SessionTextsDart>('se_hybrid_session_add_texts');
 final _SessionNewDart _sessionNew =
     SeforimNative.instance.lib.lookupFunction<_SessionNewC, _SessionNewDart>('se_hybrid_session_new');
 final _SessionPageDart _sessionPage =
@@ -1021,8 +1081,20 @@ final _HybridDart _hybridSearch = SeforimNative.instance.lib.lookupFunction<_Hyb
 extension SeforimIndexHybrid on SeforimIndex {
   /// The full-text search on this index and the semantic search on [vectors] (null = none:
   /// the full-text lines alone, ranked the same way), one ranked page of both. [cancel] stops
-  /// both sides ([SearchCancelledException]). Blocks: run it on a background isolate in an app.
-  HybridSearchResult hybridSearch(HybridSearchRequest request, {SemanticEngine? vectors, SearchCancelToken? cancel}) {
+  /// both sides ([SearchCancelledException]). Blocks: run it on a background isolate in an app
+  /// (`SearchWorker.hybridSearch`, `SeforimLibrary.hybridSearch`). [texts]: the text source of
+  /// [HybridSearchRequest.hostTexts] (required then).
+  HybridSearchResult hybridSearch(HybridSearchRequest request,
+      {SemanticEngine? vectors, SearchCancelToken? cancel, HybridTextSource? texts}) {
+    if (request.hostTexts && request.textColumn == null) {
+      if (texts == null) throw ArgumentError('hostTexts needs a text source', 'texts');
+      final session = HybridSession(request);
+      try {
+        return session.page(this, request.offset, request.k, vectors: vectors, cancel: cancel, texts: texts);
+      } finally {
+        session.close();
+      }
+    }
     final engine = vectors == null ? nullptr : vectors._handle;
     final json = using((a) {
       final (p, len) = utf8Native(jsonEncode(request.toJson()), a);
@@ -1060,14 +1132,53 @@ final class HybridSession implements Finalizable {
   _P get _handle => _h != nullptr ? _h : throw StateError('the hybrid session is closed');
 
   /// The page [offset] .. offset + [k] on [index] and [vectors] (null = no vector set). [cancel]
-  /// stops it ([SearchCancelledException]).
-  HybridSearchResult page(SeforimIndex index, int offset, int k, {SemanticEngine? vectors, SearchCancelToken? cancel}) {
+  /// stops it ([SearchCancelledException]). [texts]: the text source of
+  /// [HybridSearchRequest.hostTexts], called with only the lines a window ranks; without one a
+  /// page that needs texts comes back with [HybridSearchResult.needTexts].
+  HybridSearchResult page(SeforimIndex index, int offset, int k,
+          {SemanticEngine? vectors, SearchCancelToken? cancel, HybridTextSource? texts}) =>
+      pageWithToken(index, offset, k, vectors: vectors, cancelAddress: cancel?.address ?? 0, texts: texts);
+
+  /// [page] with the cancel token given by its native address ([SearchCancelToken.address]; 0 =
+  /// none): a worker isolate's call, the caller keeping the token alive.
+  HybridSearchResult pageWithToken(SeforimIndex index, int offset, int k,
+      {SemanticEngine? vectors, int cancelAddress = 0, HybridTextSource? texts}) {
     if (offset < 0) throw RangeError.value(offset, 'offset');
     if (k <= 0) throw RangeError.value(k, 'k');
-    final engine = vectors == null ? nullptr : vectors._handle;
-    final json = SeforimNative.instance
-        .takeString(_sessionPage(index.handle, engine, _handle, offset, k, cancel?.handle ?? nullptr));
-    return HybridSearchResult.fromJson(_map(jsonDecode(json)));
+    while (true) {
+      final engine = vectors == null ? nullptr : vectors._handle;
+      final json = SeforimNative.instance
+          .takeString(_sessionPage(index.handle, engine, _handle, offset, k, Pointer.fromAddress(cancelAddress)));
+      final result = HybridSearchResult.fromJson(_map(jsonDecode(json)));
+      if (result.needTexts.isEmpty || texts == null) return result;
+      // the window's full-text lines first need their texts: given, the page goes on from the
+      // open search (nothing runs again)
+      final given = texts(result.needTexts);
+      if (given.length != result.needTexts.length) {
+        throw ArgumentError('the text source must give one text per line id', 'texts');
+      }
+      addTexts(result.needTexts, given);
+    }
+  }
+
+  /// [HybridSearchRequest.hostTexts]: the texts of the lines a page asked for
+  /// ([HybridSearchResult.needTexts]), aligned (null = empty).
+  void addTexts(List<int> lineIds, List<String?> texts) {
+    if (lineIds.length != texts.length) throw ArgumentError('one text per line id');
+    final n = lineIds.length;
+    if (n == 0) return;
+    using((a) {
+      final ids = a<Uint64>(n);
+      final ptrs = a<Pointer<Uint8>>(n);
+      final lens = a<Size>(n);
+      for (var i = 0; i < n; i++) {
+        ids[i] = lineIds[i];
+        final (p, len) = utf8Native(texts[i] ?? '', a);
+        ptrs[i] = p;
+        lens[i] = len;
+      }
+      if (_sessionTexts(_handle, ids, ptrs, lens, n) != 0) throw SeforimNative.instance.error();
+    });
   }
 
   /// Replaces the votes: the lines not yet shown are ranked again at the next page.

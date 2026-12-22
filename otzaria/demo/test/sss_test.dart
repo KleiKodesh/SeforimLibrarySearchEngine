@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:otzaria_search/otzaria_search.dart';
+import 'package:otzaria_search/async_semantic.dart';
 import 'package:otzaria_search/semantic_search.dart';
 import 'package:test/test.dart';
 
@@ -227,6 +228,43 @@ void main() {
         fresh.close();
       }
 
+      // The host gives the full-text lines' texts (the index stores none): a page asks for its
+      // window's pool only, then ranks with them.
+      final textOf = <int, String>{};
+      {
+        var i = 0;
+        final at2 = <int, int>{};
+        for (final (book, text) in lines) {
+          final line = at2[book] ?? 0;
+          at2[book] = line + 1;
+          if (book == 1) continue;
+          textOf[1000 + i] = text;
+          i++;
+        }
+      }
+      final asked = <int>[];
+      List<String?> source(List<int> ids) {
+        asked.addAll(ids);
+        return [for (final id in ids) textOf[id]];
+      }
+
+      final texted = HybridSession(request().withHostTexts());
+      try {
+        final bare = texted.page(index, 0, 7, vectors: engine);
+        expect(bare.hits, isEmpty);
+        expect(bare.needTexts, isNotEmpty);
+        final p = texted.page(index, 0, 7, vectors: engine, texts: source);
+        expect(p.needTexts, isEmpty);
+        expect(p.hits, isNotEmpty);
+        expect(asked.toSet(), bare.needTexts.toSet());
+        expect(asked.length, lessThanOrEqualTo(200));
+      } finally {
+        texted.close();
+      }
+      final once = index.hybridSearch(request().withHostTexts(), vectors: engine, texts: source);
+      expect(once.hits, isNotEmpty);
+      expect(() => index.hybridSearch(request().withHostTexts(), vectors: engine), throwsArgumentError);
+
       final cancel = SearchCancelToken()..cancel();
       expect(() => index.hybridSearch(request(), vectors: engine, cancel: cancel),
           throwsA(isA<SearchCancelledException>()));
@@ -235,6 +273,80 @@ void main() {
     } finally {
       engine.close();
       index.close();
+      dir.deleteSync(recursive: true);
+    }
+  }, skip: skip);
+
+  test('semantic and combined search on the worker isolate', () async {
+    final dir = Directory.systemTemp.createTempSync('sss-worker');
+    final index = SeforimIndex.create(dir.path);
+    final textOf = <int, String>{};
+    String? query;
+    try {
+      final at = <int, int>{};
+      final w = index.openWriter(heapBytes: 30000000, threads: 1);
+      var n = 0;
+      for (final (book, text) in lines) {
+        final line = at[book] ?? 0;
+        at[book] = line + 1;
+        if (book == 1) continue;
+        if ((book, line) == (2, 0)) query = text;
+        w.add(LineDocument(lineId: 1000 + n, position: 1000 + n, bookId: book, text: text));
+        textOf[1000 + n] = text;
+        n++;
+      }
+      w.commit();
+      w.close();
+    } finally {
+      index.close();
+    }
+    final worker = await SearchWorker.spawn(dir.path, nativePath: native);
+    final sync = SemanticEngine.open(vectors);
+    final syncIndex = SeforimIndex.open(dir.path);
+    try {
+      final engine = await AsyncSemanticEngine.open(worker, vectors);
+      expect(await engine.libraryVersion, sync.libraryVersion);
+      final got = await engine.search(query!, k: 10);
+      final want = sync.search(query, k: 10);
+      expect([for (final h in got.hits) (h.bookId, h.lineIndex)], [for (final h in want.hits) (h.bookId, h.lineIndex)]);
+      expect((await engine.similar(2, 0, k: 5)).hits.length, sync.similar(2, 0, k: 5).hits.length);
+      final token = SemanticCancelToken()..cancel();
+      await expectLater(engine.search(query, cancel: token), throwsA(isA<SeforimEngineException>()));
+      token.dispose();
+
+      final request = HybridSearchRequest(
+          fullText: SearchOptions(terms: [WordSpec(query.split(' ')[1])], books: [2, 3]), query: query, k: 7);
+      final asked = <int>[];
+      Future<List<String?>> source(List<int> ids) async {
+        asked.addAll(ids);
+        return [for (final id in ids) textOf[id]];
+      }
+
+      // the worker's session pages as the session on this isolate does
+      final session = await AsyncHybridSession.open(worker, request.withHostTexts(), vectors: engine, texts: source);
+      final here = HybridSession(request.withHostTexts());
+      try {
+        for (final offset in [0, 7, 14]) {
+          final a = await session.page(offset, 7);
+          final b = here.page(syncIndex, offset, 7, vectors: sync, texts: (ids) => [for (final id in ids) textOf[id]]);
+          expect([for (final h in a.hits) (h.bookId, h.lineIndex, h.score)], [for (final h in b.hits) (h.bookId, h.lineIndex, h.score)]);
+        }
+        expect(asked, isNotEmpty);
+      } finally {
+        await session.close();
+        here.close();
+      }
+      final one = await worker.hybridSearch(request, vectors: engine);
+      expect(one.hits, isNotEmpty);
+      final cancelled = SearchCancelToken()..cancel();
+      await expectLater(worker.hybridSearch(request, vectors: engine, cancel: cancelled),
+          throwsA(isA<SearchCancelledException>()));
+      await engine.close();
+      await expectLater(engine.search(query), throwsA(isA<StateError>()));
+    } finally {
+      sync.close();
+      syncIndex.close();
+      await worker.close();
       dir.deleteSync(recursive: true);
     }
   }, skip: skip);

@@ -277,6 +277,34 @@ namespace SeforimSearch.Demo
                     try { session.Page(index, 150, 7, engine); ok(false, "hybrid session: stale after the index changed (no error)"); }
                     catch (Exception e) when (e.Message.Contains("stale session")) { ok(true, "hybrid session: a wider window after the index changed -> " + e.Message); }
                 }
+                // The host gives the full-text lines' texts (the index stores none): only the
+                // window's pool is asked for; the async page answers as the sync one.
+                var textOf = new Dictionary<long, string>();
+                foreach (var d in docs) textOf[d.LineId] = d.Text;
+                var asked = new List<long>();
+                IReadOnlyList<string?> Texts(IReadOnlyList<long> ids)
+                {
+                    asked.AddRange(ids);
+                    var t = new string?[ids.Count];
+                    for (int i = 0; i < ids.Count; i++) t[i] = textOf.TryGetValue(ids[i], out var x) ? x : null;
+                    return t;
+                }
+                var texted = Request(); texted.HostTexts = true;
+                try { new KitveiHakodesh.Search.HybridSession(texted).Dispose(); ok(false, "host texts: no text source (no error)"); }
+                catch (ArgumentException) { ok(true, "host texts: a session needs a text source"); }
+                using (var a = new KitveiHakodesh.Search.HybridSession(texted, Texts))
+                using (var b = new KitveiHakodesh.Search.HybridSession(texted, Texts))
+                {
+                    var p = a.Page(index, 0, 7, engine);
+                    ok(p.Hits.Count == 7 && asked.Count > 0 && asked.Count <= 200, "host texts: the page ranks after the window's texts (" + asked.Count + " asked)");
+                    var q = b.PageAsync(index, 0, 7, engine).GetAwaiter().GetResult();
+                    bool same = p.Hits.Count == q.Hits.Count;
+                    for (int i = 0; same && i < p.Hits.Count; i++)
+                        same = p.Hits[i].BookId == q.Hits[i].BookId && p.Hits[i].LineIndex == q.Hits[i].LineIndex && p.Hits[i].Score == q.Hits[i].Score;
+                    ok(same, "host texts: PageAsync gives the same page");
+                }
+                var once = index.HybridSearchAsync(texted, Texts, engine).GetAwaiter().GetResult();
+                ok(once.Hits.Count > 0, "host texts: one async search");
                 var closed = SemanticEngine.Open(vectors);
                 closed.Dispose();
                 try { index.HybridSearch(Request(), closed); ok(false, "hybrid: a closed engine (no error)"); }

@@ -693,6 +693,55 @@ fn open_union<S: AsRef<str>>(
     Ok((!postings.is_empty()).then(|| SimpleUnion::build(postings)))
 }
 
+/// The docs of several terms' postings, asked in ascending order, for a part
+/// that only asks whether a doc is held: only the postings behind the asked
+/// doc move (a min-heap by current doc), so a doc costs the terms that hold
+/// it, not every term ([`SimpleUnion`] seeks each one: a common word's marked
+/// spellings can be hundreds of terms).
+struct DocUnion {
+    postings: Vec<SegmentPostings>,
+    heap: std::collections::BinaryHeap<std::cmp::Reverse<(DocId, u32)>>,
+}
+
+impl DocUnion {
+    /// The union of `terms` in this segment; None when no term is in it.
+    fn open<S: AsRef<str>>(
+        inverted: &InvertedIndexReader,
+        field: Field,
+        terms: &[S],
+        option: IndexRecordOption,
+    ) -> Result<Option<DocUnion>> {
+        let mut postings = Vec::new();
+        for t in terms {
+            if let Some(p) = inverted.read_postings(&Term::from_field_text(field, t.as_ref()), option)? {
+                postings.push(p);
+            }
+        }
+        let heap = postings
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.doc() != tantivy::TERMINATED)
+            .map(|(i, p)| std::cmp::Reverse((p.doc(), i as u32)))
+            .collect();
+        Ok((!postings.is_empty()).then_some(DocUnion { postings, heap }))
+    }
+
+    /// True when a term holds `doc` (docs asked in ascending order).
+    fn holds(&mut self, doc: DocId) -> bool {
+        while let Some(&std::cmp::Reverse((at, i))) = self.heap.peek() {
+            if at >= doc {
+                return at == doc;
+            }
+            self.heap.pop();
+            let next = self.postings[i as usize].seek(doc);
+            if next != tantivy::TERMINATED {
+                self.heap.push(std::cmp::Reverse((next, i)));
+            }
+        }
+        false
+    }
+}
+
 /// True when the union holds `doc` (docs asked in ascending order).
 fn holds(union: &mut TermUnion, doc: DocId) -> bool {
     union.seek(doc) == doc
@@ -701,16 +750,16 @@ fn holds(union: &mut TermUnion, doc: DocId) -> bool {
 /// One part of a score, opened on one segment, asked docs in ascending order.
 enum Part {
     /// `boost` when the union holds the doc.
-    Const { union: TermUnion, boost: Score },
+    Const { union: DocUnion, boost: Score },
     /// Fuzzy mode's exact word: floor + BM25 over the spellings' summed frequencies.
     Exact { union: TermUnion, bm25: Bm25Weight, fieldnorms: tantivy::fieldnorm::FieldNormReader, floor: Score, factor: Score },
     /// Plain BM25 of a term union (term frequency 1, as a `Basic` term query).
-    Bm25 { union: TermUnion, bm25: Bm25Weight, fieldnorms: tantivy::fieldnorm::FieldNormReader },
+    Bm25 { union: DocUnion, bm25: Bm25Weight, fieldnorms: tantivy::fieldnorm::FieldNormReader },
     /// Phrase BM25 (`similarity` Some) or a constant when it exists.
     Phrase { scorer: Box<PhraseScorer<TermUnion>>, constant: Option<Score> },
     /// The union count when every union holds the doc (Otzaria's all-required
     /// const-1 words), else 0.
-    AllOf { unions: Vec<TermUnion> },
+    AllOf { unions: Vec<DocUnion> },
     /// Any order: slot count + 1 / (1 + tightest span).
     Span { unions: Vec<TermUnion>, positions: Vec<Vec<u32>> },
 }
@@ -721,7 +770,7 @@ impl Part {
     fn score(&mut self, doc: DocId) -> (Score, Score) {
         match self {
             Part::Const { union, boost } => {
-                if holds(union, doc) {
+                if union.holds(doc) {
                     (*boost, 0.0)
                 } else {
                     (0.0, 0.0)
@@ -737,7 +786,7 @@ impl Part {
                 )
             }
             Part::Bm25 { union, bm25, fieldnorms } => {
-                if !holds(union, doc) {
+                if !union.holds(doc) {
                     return (0.0, 0.0);
                 }
                 (0.0, bm25.score(fieldnorms.fieldnorm_id(doc), 1))
@@ -758,7 +807,7 @@ impl Part {
                 let mut all = true;
                 for u in unions.iter_mut() {
                     // every union is asked, so each stays positioned for the next doc
-                    all &= holds(u, doc);
+                    all &= u.holds(doc);
                 }
                 if all {
                     (unions.len() as Score, 0.0)
@@ -1013,7 +1062,7 @@ fn score_range(
                     // one word: 1; several words anywhere: 1 per word, all required
                     let mut unions = Vec::with_capacity(terms.len());
                     for t in terms {
-                        match open_union(&inverted, field, t, IndexRecordOption::Basic)? {
+                        match DocUnion::open(&inverted, field, t, IndexRecordOption::Basic)? {
                             Some(u) => unions.push(u),
                             None => {
                                 unions.clear();
@@ -1355,7 +1404,7 @@ impl MainWeights {
         let mut parts = Vec::new();
         let basic = IndexRecordOption::Basic;
         let slot_const = |terms: &[String], boost: Score, parts: &mut Vec<Part>| -> Result<()> {
-            if let Some(union) = open_union(inverted, field, terms, basic)? {
+            if let Some(union) = DocUnion::open(inverted, field, terms, basic)? {
                 parts.push(Part::Const { union, boost });
             }
             Ok(())
@@ -1380,7 +1429,7 @@ impl MainWeights {
                 slot_const(&f.forms, boosts.fuzzy_lexical, parts)?;
             }
             if let Some((spellings, bm25)) = &f.quoteless {
-                if let Some(union) = open_union(inverted, field, spellings, IndexRecordOption::Basic)? {
+                if let Some(union) = DocUnion::open(inverted, field, spellings, IndexRecordOption::Basic)? {
                     parts.push(Part::Bm25 { union, bm25: bm25.clone(), fieldnorms: fieldnorms.clone() });
                 }
             }
@@ -1410,7 +1459,7 @@ impl MainWeights {
                 for (terms, words, bm25) in &self.required {
                     let mut unions = Vec::with_capacity(terms.len());
                     for t in terms {
-                        match open_union(inverted, field, t, IndexRecordOption::Basic)? {
+                        match DocUnion::open(inverted, field, t, IndexRecordOption::Basic)? {
                             Some(u) => unions.push(u),
                             None => {
                                 unions.clear();
@@ -1435,7 +1484,7 @@ impl MainWeights {
                 let (words, bm25) = self.lexical_phrase.as_ref().unwrap();
                 let mut unions = Vec::with_capacity(m.terms.len());
                 for t in &m.terms {
-                    match open_union(inverted, field, t, IndexRecordOption::Basic)? {
+                    match DocUnion::open(inverted, field, t, IndexRecordOption::Basic)? {
                         Some(u) => unions.push(u),
                         None => return Ok(parts),
                     }

@@ -16,7 +16,7 @@ namespace KitveiHakodesh.Search
     public static class NativeAbi
     {
         /// <summary>The C ABI version this package was built for.</summary>
-        public const int Expected = 72;
+        public const int Expected = 73;
 
         private static readonly object Gate = new object();
         private static volatile bool _checked;
@@ -755,5 +755,11 @@ namespace KitveiHakodesh.Search.Semantic
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void se_sss_update_cancel(IntPtr update);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_update_wait(IntPtr update);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void se_sss_update_free(IntPtr update);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_http_next(IntPtr update, uint waitMs);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern int se_sss_http_head(IntPtr update, ulong id, ushort status, byte* headers, UIntPtr len);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern int se_sss_http_body(IntPtr update, ulong id, byte* data, UIntPtr len, uint waitMs);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern int se_sss_http_end(IntPtr update, ulong id, byte* error, UIntPtr len);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_vectors_format(byte* dir, UIntPtr len);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_model_check(byte* request, UIntPtr len, IntPtr cancel);
     }
 }

@@ -579,13 +579,16 @@ mod sss {
 
 use std::cell::RefCell;
 use std::ffi::{c_char, CString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr;
+use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
+use otzaria_semantic_search::semantic::{keyed_set, segment_set};
 use seforim_semantic::{
     CancellationToken, CompactPolicy, Engine, Error, HighlightRequest, NearestRequest,
     OpenRequest, ReleaseSource, SearchRequest, SimilarRequest, Update, UpdateRequest,
+    VectorsInfo,
 };
 
 use super::{guard, in_value, in_value_or_default, out_value, str_arg};
@@ -756,14 +759,68 @@ pub unsafe extern "C" fn se_sss_close(engine: *mut Engine) {
     }
 }
 
-/// What `vectors_dir` holds without opening it (`VectorsInfo`), or `null` (the JSON value)
-/// when nothing is installed. Null pointer on error.
+/// `VectorsInfo` and the set's format.
+#[derive(serde::Serialize)]
+struct VectorsInfoOut {
+    /// `"keyed"`: the set this engine opens; `"oxv"`: Otzaria's earlier segment set, which it
+    /// does not open (`models_installed` empty; an update replaces it).
+    format: &'static str,
+    generation: u64,
+    library_version: u32,
+    library_release_tag: String,
+    segments: usize,
+    slots_live: u64,
+    bytes_on_disk: u64,
+    needs_compaction: bool,
+    model_family: String,
+    models_installed: Vec<String>,
+}
+
+impl VectorsInfoOut {
+    fn keyed(i: VectorsInfo) -> Self {
+        Self {
+            format: "keyed",
+            generation: i.generation,
+            library_version: i.library_version,
+            library_release_tag: i.library_release_tag,
+            segments: i.segments,
+            slots_live: i.slots_live,
+            bytes_on_disk: i.bytes_on_disk,
+            needs_compaction: i.needs_compaction,
+            model_family: i.model_family,
+            models_installed: i.models_installed,
+        }
+    }
+}
+
+/// What `vectors_dir` holds without opening it: `VectorsInfo` with `format` (`"keyed"`, or
+/// `"oxv"` for Otzaria's earlier format, read as such, not as a damaged set), or `null`
+/// (the JSON value) when nothing is installed. Null pointer on error (a damaged set).
 ///
 /// # Safety
 /// `dir` valid for `dir_len`.
 #[no_mangle]
 pub unsafe extern "C" fn se_sss_vectors_info(dir: *const u8, dir_len: usize) -> *mut c_char {
-    sss_guard(ptr::null_mut(), || out(&Engine::vectors_info(&path_arg(dir, dir_len)?)?))
+    sss_guard(ptr::null_mut(), || {
+        let dir = path_arg(dir, dir_len)?;
+        if !keyed_set::is_keyed(&dir) {
+            if let Ok(Some(old)) = segment_set::info(&dir) {
+                return out(&VectorsInfoOut {
+                    format: "oxv",
+                    generation: old.generation,
+                    library_version: old.library_version,
+                    library_release_tag: old.library_release_tag,
+                    segments: old.segments.len(),
+                    slots_live: old.slots_live,
+                    bytes_on_disk: old.bytes_on_disk,
+                    needs_compaction: old.needs_compaction,
+                    model_family: old.identity.model.family_id,
+                    models_installed: Vec::new(),
+                });
+            }
+        }
+        out(&Engine::vectors_info(&dir)?.map(VectorsInfoOut::keyed))
+    })
 }
 
 /// Coverage of the installed set at `dir` against its key file (`Coverage`).
@@ -987,20 +1044,68 @@ struct UpdateIn {
     /// default; negative = fail with kind `busy` instead.
     #[serde(default)]
     busy_retry_delay_ms: Option<i64>,
+    /// The host sends every request (`se_sss_http_next` ...): its own HTTP stack, proxy,
+    /// certificates, or a mirror. Absent = the engine's own HTTPS.
+    #[serde(default)]
+    host_http: bool,
+    /// With `host_http`: the host answers from a local source (a mirror folder, a drive):
+    /// no page probe, no cached release list, no timeouts, no retries (Otzaria's
+    /// `LocalSourceClient`).
+    #[serde(default)]
+    local_source: bool,
+    /// Plan only: stop before the first download; the outcome's `plan` says what the update
+    /// would fetch (releases, bytes), for a consent step.
+    #[serde(default)]
+    check_only: bool,
+    /// Update from a mirror folder instead of the network: Otzaria's update mirror
+    /// (`otzaria-mirror-api.json`: the releases lists and a file for each download URL), on a
+    /// drive or a folder the user filled. A local source; not with `host_http`.
+    #[serde(default)]
+    mirror_dir: Option<PathBuf>,
 }
 
-/// Starts an update check on its own thread (`Engine::check_for_updates`):
+/// An update started by `se_sss_update_start`: the check itself, and the host's HTTP queue
+/// when the host sends the requests.
+pub struct SssUpdate {
+    update: Update,
+    http: Option<Arc<host_http::HostHttp>>,
+}
+
+impl SssUpdate {
+    fn cancel(&self) {
+        self.update.cancel();
+        if let Some(http) = &self.http {
+            http.close();
+        }
+    }
+
+    fn http(&self) -> Result<&host_http::HostHttp, Failure> {
+        self.http
+            .as_deref()
+            .ok_or_else(|| "this update does not use the host's HTTP (start it with host_http)".into())
+    }
+}
+
+/// Starts an update on its own thread (`Engine::check_for_updates`):
 /// `{"vectors_dir", "library_version", "library_tag"?, "catalog_url", "api_base",
-/// "web_base"?, "cached_releases"?, "network_retry_delays_ms"?, "busy_retry_delay_ms"?}`.
+/// "web_base"?, "cached_releases"?, "network_retry_delays_ms"?, "busy_retry_delay_ms"?,
+/// "host_http"?, "local_source"?, "check_only"?, "mirror_dir"?}`.
 /// Poll `se_sss_update_progress`, `se_sss_update_cancel`, then `se_sss_update_wait`; free
-/// with `se_sss_update_free` (cancels and waits). Null on error.
+/// with `se_sss_update_free` (cancels and waits). With `host_http` the host answers the
+/// update's requests (`se_sss_http_next`, `_head`, `_body`, `_end`). Null on error.
 ///
 /// # Safety
 /// `request` valid for `request_len`.
 #[no_mangle]
-pub unsafe extern "C" fn se_sss_update_start(request: *const u8, request_len: usize) -> *mut Update {
+pub unsafe extern "C" fn se_sss_update_start(request: *const u8, request_len: usize) -> *mut SssUpdate {
     sss_guard(ptr::null_mut(), || {
         let r: UpdateIn = in_value(request, request_len)?;
+        if r.local_source && !r.host_http {
+            return Err("local_source needs host_http: the host answers from its local source".into());
+        }
+        if r.mirror_dir.is_some() && r.host_http {
+            return Err("mirror_dir and host_http exclude each other: the mirror answers every request".into());
+        }
         let mut u = UpdateRequest::new(
             r.vectors_dir,
             r.library_version,
@@ -1016,47 +1121,68 @@ pub unsafe extern "C" fn se_sss_update_start(request: *const u8, request_len: us
             Some(ms) => u.busy_retry_delay = Some(Duration::from_millis(ms as u64)),
             None => {}
         }
-        Ok(Box::into_raw(Box::new(Engine::check_for_updates(u))))
+        let http = r.host_http.then(|| Arc::new(host_http::HostHttp::new(r.local_source)));
+        if let Some(http) = &http {
+            u.client = Some(Arc::new(host_http::HostClient(http.clone())));
+        }
+        if let Some(dir) = &r.mirror_dir {
+            u.client = Some(Arc::new(mirror::MirrorClient::open(dir).map_err(Error::NotFound)?));
+        }
+        u.check_only = r.check_only;
+        Ok(Box::into_raw(Box::new(SssUpdate { update: Engine::check_for_updates(u), http })))
     })
 }
 
-/// The check's `Progress` now.
+/// The update's `Progress` now.
 ///
 /// # Safety
 /// `update` live.
 #[no_mangle]
-pub unsafe extern "C" fn se_sss_update_progress(update: *const Update) -> *mut c_char {
-    sss_guard(ptr::null_mut(), || out(&update.as_ref().ok_or("null update")?.progress()))
+pub unsafe extern "C" fn se_sss_update_progress(update: *const SssUpdate) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || out(&update.as_ref().ok_or("null update")?.update.progress()))
 }
 
-/// Asks the check to stop.
+/// Asks the update to stop; a request the host is answering is dropped.
 ///
 /// # Safety
 /// `update` live.
 #[no_mangle]
-pub unsafe extern "C" fn se_sss_update_cancel(update: *const Update) {
+pub unsafe extern "C" fn se_sss_update_cancel(update: *const SssUpdate) {
     if let Some(u) = update.as_ref() {
         u.cancel();
     }
 }
 
-/// Blocks until the check ends: its `UpdateOutcome` (once), or null with the error.
+/// Blocks until the update ends: its `UpdateOutcome` once (with `check_only`, its `plan`:
+/// `{"releases": [{"release_tag", "from", "to", "bytes", "retrain"}...], "bytes",
+/// "model_bytes", "model_label"}`, or null when nothing would be downloaded); or null with the
+/// error. With `host_http`, keep answering requests on another thread until the progress
+/// leaves `running`.
 ///
 /// # Safety
 /// `update` live.
 #[no_mangle]
-pub unsafe extern "C" fn se_sss_update_wait(update: *const Update) -> *mut c_char {
-    sss_guard(ptr::null_mut(), || out(&update.as_ref().ok_or("null update")?.wait()?))
+pub unsafe extern "C" fn se_sss_update_wait(update: *const SssUpdate) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || {
+        let u = update.as_ref().ok_or("null update")?;
+        let result = u.update.wait().map_err(Failure::from).and_then(|o| out(&o));
+        if let Some(http) = &u.http {
+            http.close();
+        }
+        result
+    })
 }
 
-/// Cancels the check if it runs, waits, frees.
+/// Cancels the update if it runs, waits, frees.
 ///
 /// # Safety
-/// `update` from `se_sss_update_start`, not freed twice.
+/// `update` from `se_sss_update_start`, not freed twice, no `se_sss_http_*` call running on it.
 #[no_mangle]
-pub unsafe extern "C" fn se_sss_update_free(update: *mut Update) {
+pub unsafe extern "C" fn se_sss_update_free(update: *mut SssUpdate) {
     if !update.is_null() {
-        drop(Box::from_raw(update));
+        let u = Box::from_raw(update);
+        u.cancel();
+        drop(u);
     }
 }
 
@@ -1088,6 +1214,849 @@ pub unsafe extern "C" fn se_hybrid_search(
         let r: seforim_engine::HybridSearchRequest = in_value(request, request_len)?;
         let result = index.hybrid_search(&r, engine.as_ref(), token.as_ref().cloned()).map_err(|e| e.to_string())?;
         out_value(&result)
+    })
+}
+
+// ── The host's HTTP ─────────────────────────────────────────────────────
+
+/// The next request the update needs the host to send, waiting up to `wait_ms` for one:
+/// `{"id", "method": "GET" | "HEAD", "url", "headers": [[name, value]...],
+/// "follow_redirects", "timeout_ms"}` (`timeout_ms` null: a download, no ceiling), or
+/// `null` (the JSON value) when none came. The host sends it with its own HTTP stack (a
+/// mirror maps the URL to its own source), then answers with `se_sss_http_head`, the body
+/// with `se_sss_http_body`, and `se_sss_http_end`; or only `se_sss_http_end` with an error.
+/// An HTTP error status is a response, not an error. Requests may come several at a time.
+///
+/// # Safety
+/// `update` live.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_http_next(update: *const SssUpdate, wait_ms: u32) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || {
+        let http = update.as_ref().ok_or("null update")?.http()?;
+        out(&http.next(Duration::from_millis(u64::from(wait_ms))))
+    })
+}
+
+/// The response to request `id`: its status and headers (`[[name, value]...]`, empty = none).
+/// 0: go on with the body; 1: the update no longer wants it (stop sending); -1 on error.
+///
+/// # Safety
+/// `update` live, `headers` valid for `headers_len`.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_http_head(update: *const SssUpdate, id: u64, status: u16, headers: *const u8, headers_len: usize) -> i32 {
+    sss_guard(-1, || {
+        let http = update.as_ref().ok_or("null update")?.http()?;
+        let headers: Vec<(String, String)> = in_value_or_default(headers, headers_len)?;
+        Ok(http.head(id, status, headers)?)
+    })
+}
+
+/// The next bytes of request `id`'s body, in order. 0: taken; 1: the update no longer wants
+/// the body (stop sending); 2: the update's buffer is full and stayed full for `wait_ms`
+/// (send the same bytes again); -1 on error.
+///
+/// # Safety
+/// `update` live, `data` valid for `len`.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_http_body(update: *const SssUpdate, id: u64, data: *const u8, len: usize, wait_ms: u32) -> i32 {
+    sss_guard(-1, || {
+        let http = update.as_ref().ok_or("null update")?.http()?;
+        let bytes = if len == 0 {
+            &[][..]
+        } else if data.is_null() {
+            return Err("null data".into());
+        } else {
+            std::slice::from_raw_parts(data, len)
+        };
+        Ok(http.body(id, bytes, Duration::from_millis(u64::from(wait_ms)))?)
+    })
+}
+
+/// Ends request `id`: `error` empty (null, 0) when the body is complete; else why the call
+/// failed (no connection, refused certificate, cut off), before the head or within the body.
+/// 0: done; 1: the update no longer wanted it; -1 on error.
+///
+/// # Safety
+/// `update` live, `error` valid for `error_len`.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_http_end(update: *const SssUpdate, id: u64, error: *const u8, error_len: usize) -> i32 {
+    sss_guard(-1, || {
+        let http = update.as_ref().ok_or("null update")?.http()?;
+        let error = str_arg(error, error_len)?;
+        Ok(http.end(id, (!error.is_empty()).then(|| error.to_string()))?)
+    })
+}
+
+mod host_http {
+    //! The update's requests sent by the host: `HostClient` puts each on a queue the host
+    //! takes from (`se_sss_http_next`), and reads the answer the host feeds back, the body
+    //! through a bounded buffer, so a download never sits in memory whole.
+
+    use seforim_semantic::http::Method;
+    use seforim_semantic::{HttpClient, HttpRequest, HttpResponse};
+    use std::collections::{HashMap, VecDeque};
+    use std::io::{self, Read};
+    use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+    use std::time::{Duration, Instant};
+
+    /// How long the engine waits for a host that went quiet (a response head with no ceiling
+    /// of its own, or the next bytes of a body), as the built-in client's stall timeout; a
+    /// local source has none.
+    const STALL: Duration = Duration::from_secs(30);
+    /// Body bytes the host may send ahead of the update's reads.
+    const BUFFER: usize = 8 << 20;
+
+    /// A request's answer: `head` once the host gave it, then the body.
+    #[derive(Default)]
+    struct Call {
+        head: Option<Result<(u16, Vec<(String, String)>), String>>,
+        chunks: VecDeque<Vec<u8>>,
+        /// Bytes of the first chunk read already.
+        read: usize,
+        buffered: usize,
+        /// `Some(None)`: the body is complete; `Some(Some(e))`: it was cut off.
+        end: Option<Option<String>>,
+    }
+
+    #[derive(Default)]
+    struct State {
+        closed: bool,
+        next_id: u64,
+        queue: VecDeque<serde_json::Value>,
+        calls: HashMap<u64, Call>,
+    }
+
+    pub struct HostHttp {
+        local: bool,
+        state: Mutex<State>,
+        changed: Condvar,
+    }
+
+    /// Not `Interrupted`, which readers retry for ever.
+    fn stopped() -> io::Error {
+        io::Error::other("the update was stopped")
+    }
+
+    impl HostHttp {
+        pub fn new(local: bool) -> Self {
+            Self { local, state: Mutex::default(), changed: Condvar::new() }
+        }
+
+        fn lock(&self) -> MutexGuard<'_, State> {
+            self.state.lock().unwrap_or_else(|e| e.into_inner())
+        }
+
+        /// Waits for a change until `deadline` (none: for ever); `false` once it has passed.
+        fn wait<'a>(&self, guard: MutexGuard<'a, State>, deadline: Option<Instant>) -> (MutexGuard<'a, State>, bool) {
+            match deadline {
+                None => (self.changed.wait(guard).unwrap_or_else(|e| e.into_inner()), true),
+                Some(deadline) => {
+                    let now = Instant::now();
+                    if now >= deadline {
+                        return (guard, false);
+                    }
+                    let (guard, _) = self.changed.wait_timeout(guard, deadline - now).unwrap_or_else(|e| e.into_inner());
+                    (guard, true)
+                }
+            }
+        }
+
+        /// No more requests or answers: every wait ends.
+        pub fn close(&self) {
+            let mut state = self.lock();
+            state.closed = true;
+            state.queue.clear();
+            state.calls.clear();
+            drop(state);
+            self.changed.notify_all();
+        }
+
+        pub fn next(&self, wait: Duration) -> Option<serde_json::Value> {
+            let deadline = Some(Instant::now() + wait);
+            let mut state = self.lock();
+            loop {
+                if let Some(request) = state.queue.pop_front() {
+                    return Some(request);
+                }
+                if state.closed {
+                    return None;
+                }
+                let (s, more) = self.wait(state, deadline);
+                state = s;
+                if !more {
+                    return None;
+                }
+            }
+        }
+
+        pub fn head(&self, id: u64, status: u16, headers: Vec<(String, String)>) -> Result<i32, String> {
+            let mut state = self.lock();
+            let Some(call) = state.calls.get_mut(&id) else { return Ok(1) };
+            if call.head.is_some() {
+                return Err(format!("request {id} has its head already"));
+            }
+            call.head = Some(Ok((status, headers)));
+            drop(state);
+            self.changed.notify_all();
+            Ok(0)
+        }
+
+        pub fn body(&self, id: u64, bytes: &[u8], wait: Duration) -> Result<i32, String> {
+            let deadline = Some(Instant::now() + wait);
+            let mut state = self.lock();
+            loop {
+                let Some(call) = state.calls.get_mut(&id) else { return Ok(1) };
+                match (&call.head, &call.end) {
+                    (None, _) => return Err(format!("request {id}: body before its head")),
+                    (_, Some(_)) => return Err(format!("request {id}: body after its end")),
+                    _ => {}
+                }
+                if bytes.is_empty() {
+                    return Ok(0);
+                }
+                if call.buffered < BUFFER {
+                    call.buffered += bytes.len();
+                    call.chunks.push_back(bytes.to_vec());
+                    drop(state);
+                    self.changed.notify_all();
+                    return Ok(0);
+                }
+                let (s, more) = self.wait(state, deadline);
+                state = s;
+                if !more {
+                    return Ok(2);
+                }
+            }
+        }
+
+        pub fn end(&self, id: u64, error: Option<String>) -> Result<i32, String> {
+            let mut state = self.lock();
+            let Some(call) = state.calls.get_mut(&id) else { return Ok(1) };
+            if call.end.is_some() {
+                return Err(format!("request {id} has ended already"));
+            }
+            match (&call.head, error) {
+                (None, error) => {
+                    call.head = Some(Err(error.unwrap_or_else(|| "the host gave no response".into())));
+                }
+                (Some(_), error) => call.end = Some(error),
+            }
+            drop(state);
+            self.changed.notify_all();
+            Ok(0)
+        }
+
+        fn forget(&self, id: u64) {
+            let mut state = self.lock();
+            state.calls.remove(&id);
+            state.queue.retain(|r| r["id"] != id);
+            drop(state);
+            self.changed.notify_all();
+        }
+    }
+
+    /// The update's client: every request goes to the host.
+    pub struct HostClient(pub Arc<HostHttp>);
+
+    impl HttpClient for HostClient {
+        fn send(&self, request: &HttpRequest) -> io::Result<HttpResponse> {
+            let http = &self.0;
+            let mut state = http.lock();
+            if state.closed {
+                return Err(stopped());
+            }
+            let id = state.next_id;
+            state.next_id += 1;
+            state.queue.push_back(serde_json::json!({
+                "id": id,
+                "method": match request.method { Method::Get => "GET", Method::Head => "HEAD" },
+                "url": request.url,
+                "headers": request.headers,
+                "follow_redirects": request.follow_redirects,
+                "timeout_ms": request.timeout.map(|t| t.as_millis() as u64),
+            }));
+            state.calls.insert(id, Call::default());
+            http.changed.notify_all();
+            let deadline = (!http.local).then(|| Instant::now() + request.timeout.unwrap_or(STALL));
+            loop {
+                if state.closed {
+                    return Err(stopped());
+                }
+                match state.calls.get(&id).and_then(|c| c.head.clone()) {
+                    Some(Ok((status, headers))) => {
+                        drop(state);
+                        let body = Body { http: http.clone(), id };
+                        return Ok(HttpResponse { status, headers, body: Box::new(body) });
+                    }
+                    Some(Err(error)) => {
+                        drop(state);
+                        http.forget(id);
+                        return Err(io::Error::new(io::ErrorKind::ConnectionAborted, error));
+                    }
+                    None => {}
+                }
+                let (s, more) = http.wait(state, deadline);
+                state = s;
+                if !more {
+                    drop(state);
+                    http.forget(id);
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, format!("{}: the host did not answer", request.url)));
+                }
+            }
+        }
+
+        fn is_local_source(&self) -> bool {
+            self.0.local
+        }
+    }
+
+    /// A response's body, as the host sends it.
+    struct Body {
+        http: Arc<HostHttp>,
+        id: u64,
+    }
+
+    impl Read for Body {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if buf.is_empty() {
+                return Ok(0);
+            }
+            let http = &self.http;
+            let deadline = (!http.local).then(|| Instant::now() + STALL);
+            let mut state = http.lock();
+            loop {
+                if state.closed {
+                    return Err(stopped());
+                }
+                let call = state.calls.get_mut(&self.id).ok_or_else(stopped)?;
+                if let Some(front) = call.chunks.front() {
+                    let rest = &front[call.read..];
+                    let n = buf.len().min(rest.len());
+                    buf[..n].copy_from_slice(&rest[..n]);
+                    if n == rest.len() {
+                        call.chunks.pop_front();
+                        call.read = 0;
+                    } else {
+                        call.read += n;
+                    }
+                    call.buffered -= n;
+                    drop(state);
+                    http.changed.notify_all();
+                    return Ok(n);
+                }
+                match &call.end {
+                    Some(None) => return Ok(0),
+                    Some(Some(error)) => return Err(io::Error::new(io::ErrorKind::ConnectionAborted, error.clone())),
+                    None => {}
+                }
+                let (s, more) = http.wait(state, deadline);
+                state = s;
+                if !more {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "the host sent no bytes for 30 s"));
+                }
+            }
+        }
+    }
+
+    impl Drop for Body {
+        fn drop(&mut self) {
+            self.http.forget(self.id);
+        }
+    }
+}
+
+mod mirror {
+    //! Updates from a mirror folder (a drive, a folder the user filled), never the network:
+    //! Otzaria's update mirror (`otzaria-mirror-api.json`, format 1, its `LibraryMirror` and
+    //! `LibraryMirrorHttpClient`): the index lists each mirrored GitHub repository's release
+    //! list (GitHub's JSON, newest first, `latest` optional) and maps each download URL to a
+    //! file (`path` relative to the folder, `size`, `sha256` optional). This client answers
+    //! the update's URLs from it as GitHub would: the releases API (pages, `latest`, `tags/`),
+    //! the files with `Range`; anything else is 404. A local source: no page probe, no
+    //! timeouts, no retries.
+
+    use seforim_semantic::http::Method;
+    use seforim_semantic::{HttpClient, HttpRequest, HttpResponse};
+    use serde_json::Value;
+    use std::collections::HashMap;
+    use std::fs::File;
+    use std::io::{self, Read, Seek, SeekFrom};
+    use std::path::{Component, Path, PathBuf};
+    use std::sync::Mutex;
+
+    /// The index file at the mirror's root.
+    pub const INDEX: &str = "otzaria-mirror-api.json";
+    /// The index format read.
+    const FORMAT: u64 = 1;
+    const API_HOST: &str = "api.github.com";
+    const DEFAULT_PER_PAGE: usize = 30;
+    const MAX_PER_PAGE: usize = 100;
+
+    struct Repository {
+        releases: PathBuf,
+        latest: Option<String>,
+    }
+
+    struct MirrorFile {
+        path: PathBuf,
+        size: u64,
+        sha256: Option<String>,
+    }
+
+    pub struct MirrorClient {
+        root: PathBuf,
+        repositories: HashMap<String, Repository>,
+        files: HashMap<String, MirrorFile>,
+        releases: Mutex<HashMap<PathBuf, Vec<Value>>>,
+    }
+
+    fn invalid(what: impl std::fmt::Display) -> String {
+        format!("the mirror's index {INDEX} is not valid: {what}")
+    }
+
+    /// A URL's key: scheme and host in lower case, the path's segments decoded; no query.
+    fn url_key(url: &str) -> Option<String> {
+        let url = url::Url::parse(url).ok()?;
+        let host = url.host_str()?.to_ascii_lowercase();
+        let segments: Vec<String> = url
+            .path_segments()
+            .map(|s| s.map(|x| percent_encoding::percent_decode_str(x).decode_utf8_lossy().into_owned()).collect())
+            .unwrap_or_default();
+        Some(format!("{}://{host}/{}", url.scheme().to_ascii_lowercase(), segments.join("/")))
+    }
+
+    /// `relative` (`a/b/c`) under `root`; refused when it could leave it.
+    fn resolve(root: &Path, relative: &Value) -> Result<PathBuf, String> {
+        let relative = relative.as_str().filter(|r| !r.is_empty()).ok_or_else(|| invalid("a path is missing"))?;
+        let bad = relative.starts_with('/')
+            || relative.contains('\\')
+            || relative.contains(':')
+            || relative
+                .split('/')
+                .any(|s| s.is_empty() || s == "." || s == ".." || (cfg!(windows) && (s.ends_with('.') || s.ends_with(' '))));
+        if bad {
+            return Err(invalid(format!("the path {relative} leaves the mirror")));
+        }
+        Ok(relative.split('/').fold(root.to_path_buf(), |p, s| p.join(s)))
+    }
+
+    /// `path` opened only as a regular file reached through directories, no link on the way.
+    fn open_plain(root: &Path, path: &Path) -> io::Result<File> {
+        let relative = path.strip_prefix(root).map_err(|_| io::Error::other("the file is outside the mirror"))?;
+        let mut current = root.to_path_buf();
+        let parts: Vec<_> = relative.components().collect();
+        for (i, part) in parts.iter().enumerate() {
+            let Component::Normal(name) = part else {
+                return Err(io::Error::other("the file is outside the mirror"));
+            };
+            current.push(name);
+            let kind = std::fs::symlink_metadata(&current)?.file_type();
+            let fits = if i + 1 == parts.len() { kind.is_file() } else { kind.is_dir() };
+            if !fits {
+                return Err(io::Error::new(io::ErrorKind::NotFound, format!("{} is not a plain file of the mirror", current.display())));
+            }
+        }
+        File::open(path)
+    }
+
+    fn response(status: u16, headers: Vec<(String, String)>, body: Box<dyn Read + Send>) -> HttpResponse {
+        HttpResponse { status, headers, body }
+    }
+
+    fn json(value: &Value, head: bool) -> HttpResponse {
+        let bytes = if head { Vec::new() } else { value.to_string().into_bytes() };
+        response(200, vec![("content-type".into(), "application/json; charset=utf-8".into())], Box::new(io::Cursor::new(bytes)))
+    }
+
+    fn status(code: u16) -> HttpResponse {
+        let body = br#"{"message":"Not available offline"}"#.to_vec();
+        response(code, vec![("content-type".into(), "application/json; charset=utf-8".into())], Box::new(io::Cursor::new(body)))
+    }
+
+    /// `Range: bytes=a-b` read as an HTTP server does: `None` the whole file, `Some(None)`
+    /// unsatisfiable, `Some(Some((start, end_inclusive)))`.
+    fn range(header: Option<&str>, length: u64) -> Option<Option<(u64, u64)>> {
+        let spec = header?.trim().strip_prefix("bytes=")?;
+        let (first, last) = spec.split_once('-')?;
+        let (first, last) = (first.trim(), last.trim());
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        if (!first.is_empty() && !digits(first)) || (!last.is_empty() && !digits(last)) {
+            return None;
+        }
+        let (first, last) = (first.parse::<u64>().ok(), last.parse::<u64>().ok());
+        match first {
+            None => {
+                let n = last?;
+                if n == 0 || length == 0 {
+                    return Some(None);
+                }
+                Some(Some((length.saturating_sub(n), length - 1)))
+            }
+            Some(first) => {
+                if last.is_some_and(|l| l < first) {
+                    return None;
+                }
+                if first >= length {
+                    return Some(None);
+                }
+                Some(Some((first, last.unwrap_or(length - 1).min(length - 1))))
+            }
+        }
+    }
+
+    impl MirrorClient {
+        /// Reads and checks the index at `root`.
+        pub fn open(root: &Path) -> Result<Self, String> {
+            let root = std::path::absolute(root).map_err(|e| format!("{}: {e}", root.display()))?;
+            let index = root.join(INDEX);
+            let mut text = String::new();
+            open_plain(&root, &index)
+                .and_then(|mut f| f.read_to_string(&mut text))
+                .map_err(|e| format!("the mirror at {} has no readable {INDEX}: {e}", root.display()))?;
+            let json: Value = serde_json::from_str(&text).map_err(invalid)?;
+            let version = json["formatVersion"].as_u64().ok_or_else(|| invalid("formatVersion"))?;
+            if version > FORMAT {
+                return Err(format!("the mirror's index is format {version}; this engine reads format {FORMAT}"));
+            }
+            let (Some(repositories_json), Some(files_json)) = (json["repositories"].as_object(), json["files"].as_object()) else {
+                return Err(invalid("repositories / files"));
+            };
+            let mut repositories = HashMap::new();
+            for (key, value) in repositories_json {
+                let parts: Vec<&str> = key.split('/').collect();
+                if parts.len() != 2 || parts.iter().any(|p| p.is_empty()) || !value.is_object() {
+                    return Err(invalid(format!("repository {key}")));
+                }
+                let latest = match &value["latest"] {
+                    Value::Null => None,
+                    Value::String(tag) => Some(tag.clone()),
+                    _ => return Err(invalid(format!("repository {key}: latest"))),
+                };
+                repositories.insert(key.to_ascii_lowercase(), Repository { releases: resolve(&root, &value["releases"])?, latest });
+            }
+            let mut files = HashMap::new();
+            for (url, value) in files_json {
+                let key = url_key(url).ok_or_else(|| invalid(format!("the URL {url}")))?;
+                let size = value["size"].as_u64().ok_or_else(|| invalid(format!("{url}: size")))?;
+                let sha256 = match &value["sha256"] {
+                    Value::Null => None,
+                    Value::String(s) if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) => Some(s.to_ascii_lowercase()),
+                    _ => return Err(invalid(format!("{url}: sha256"))),
+                };
+                files.insert(key, MirrorFile { path: resolve(&root, &value["path"])?, size, sha256 });
+            }
+            Ok(Self { root, repositories, files, releases: Mutex::default() })
+        }
+
+        /// A repository's release list, each asset without a `digest` given the file's
+        /// SHA-256 from the index, as GitHub reports it.
+        fn releases(&self, repository: &Repository) -> io::Result<Vec<Value>> {
+            let mut cache = self.releases.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(list) = cache.get(&repository.releases) {
+                return Ok(list.clone());
+            }
+            let mut text = String::new();
+            open_plain(&self.root, &repository.releases)?.read_to_string(&mut text)?;
+            let Ok(Value::Array(mut list)) = serde_json::from_str::<Value>(&text) else {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, invalid("a release list is not GitHub's JSON")));
+            };
+            if !list.iter().all(Value::is_object) {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, invalid("a release list is not GitHub's JSON")));
+            }
+            for release in &mut list {
+                if let Some(assets) = release["assets"].as_array_mut() {
+                    for asset in assets.iter_mut().filter(|a| a.is_object() && !a["digest"].is_string()) {
+                        let sha = asset["browser_download_url"]
+                            .as_str()
+                            .and_then(url_key)
+                            .and_then(|k| self.files.get(&k))
+                            .and_then(|f| f.sha256.clone());
+                        if let Some(sha) = sha {
+                            asset["digest"] = format!("sha256:{sha}").into();
+                        }
+                    }
+                }
+            }
+            cache.insert(repository.releases.clone(), list.clone());
+            Ok(list)
+        }
+
+        fn api(&self, url: &url::Url, head: bool) -> io::Result<HttpResponse> {
+            let segments: Vec<String> = url
+                .path_segments()
+                .map(|s| s.filter(|x| !x.is_empty()).map(|x| percent_encoding::percent_decode_str(x).decode_utf8_lossy().into_owned()).collect())
+                .unwrap_or_default();
+            if segments.len() < 4 || segments[0] != "repos" || segments[3] != "releases" {
+                return Ok(status(404));
+            }
+            let key = format!("{}/{}", segments[1], segments[2]).to_ascii_lowercase();
+            let Some(repository) = self.repositories.get(&key) else { return Ok(status(404)) };
+            let releases = self.releases(repository)?;
+            let by_tag = |tag: &str| releases.iter().find(|r| r["tag_name"] == tag).cloned();
+            let body = match &segments[4..] {
+                [] => {
+                    let param = |name: &str| url.query_pairs().find(|(k, _)| k == name).and_then(|(_, v)| v.parse::<i64>().ok());
+                    let per_page = param("per_page").unwrap_or(DEFAULT_PER_PAGE as i64).clamp(1, MAX_PER_PAGE as i64) as usize;
+                    let page = param("page").unwrap_or(1).max(1) as usize;
+                    Some(Value::Array(releases.iter().skip((page - 1).saturating_mul(per_page)).take(per_page).cloned().collect()))
+                }
+                [latest] if latest == "latest" => match &repository.latest {
+                    Some(tag) => by_tag(tag),
+                    None => releases.iter().find(|r| r["draft"] != true && r["prerelease"] != true).cloned(),
+                },
+                [tags, tag] if tags == "tags" => by_tag(tag),
+                _ => None,
+            };
+            Ok(body.map_or_else(|| status(404), |b| json(&b, head)))
+        }
+
+        fn file(&self, file: &MirrorFile, request: &HttpRequest, head: bool) -> io::Result<HttpResponse> {
+            let mut source = open_plain(&self.root, &file.path)?;
+            let length = source.metadata()?.len();
+            // A cut file counts as missing: a download would resume from it and fail only at
+            // the final check.
+            if length != file.size {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{} in the mirror is {length} bytes, its index says {}", file.path.display(), file.size),
+                ));
+            }
+            let mut headers: Vec<(String, String)> =
+                vec![("accept-ranges".into(), "bytes".into()), ("content-type".into(), "application/octet-stream".into())];
+            if let Some(sha) = &file.sha256 {
+                headers.push(("etag".into(), format!("\"{sha}\"")));
+            }
+            let asked = request.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case("range")).map(|(_, v)| v.as_str());
+            let (status, start, end) = match range(asked, length) {
+                None => (200, 0, length),
+                Some(None) => {
+                    headers.push(("content-range".into(), format!("bytes */{length}")));
+                    return Ok(response(416, headers, Box::new(io::empty())));
+                }
+                Some(Some((start, last))) => {
+                    headers.push(("content-range".into(), format!("bytes {start}-{last}/{length}")));
+                    (206, start, last + 1)
+                }
+            };
+            headers.push(("content-length".into(), (end - start).to_string()));
+            if head {
+                return Ok(response(status, headers, Box::new(io::empty())));
+            }
+            source.seek(SeekFrom::Start(start))?;
+            Ok(response(status, headers, Box::new(source.take(end - start))))
+        }
+    }
+
+    impl HttpClient for MirrorClient {
+        fn send(&self, request: &HttpRequest) -> io::Result<HttpResponse> {
+            let head = request.method == Method::Head;
+            let Ok(url) = url::Url::parse(&request.url) else { return Ok(status(404)) };
+            if url.host_str().is_some_and(|h| h.eq_ignore_ascii_case(API_HOST)) {
+                return self.api(&url, head);
+            }
+            match url_key(&request.url).and_then(|k| self.files.get(&k)) {
+                Some(file) => self.file(file, request, head),
+                None => Ok(status(404)),
+            }
+        }
+
+        fn is_local_source(&self) -> bool {
+            true
+        }
+    }
+}
+
+// ── Without a set ───────────────────────────────────────────────────────
+
+/// The format of what `vectors_dir` holds, without opening it: `"keyed"` (the set this
+/// engine opens), `"oxv"` (Otzaria's earlier segment set, which it does not; an update
+/// replaces it), `"unknown"` (something it cannot read: damaged, or a newer format), or
+/// `null` (the JSON value) when nothing is installed.
+///
+/// # Safety
+/// `dir` valid for `dir_len`.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_vectors_format(dir: *const u8, dir_len: usize) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || {
+        let dir = path_arg(dir, dir_len)?;
+        out(&set_format(&dir))
+    })
+}
+
+fn set_format(dir: &Path) -> Option<&'static str> {
+    if keyed_set::is_keyed(dir) {
+        return Some("keyed");
+    }
+    match segment_set::info(dir) {
+        Ok(Some(_)) => return Some("oxv"),
+        Ok(None) if matches!(keyed_set::info(dir), Ok(None)) => return None,
+        _ => {}
+    }
+    Some("unknown")
+}
+
+#[derive(serde::Deserialize)]
+struct ModelCheckIn {
+    model_dir: PathBuf,
+    /// The ONNX graph's file name in `model_dir`; absent: the installed model's own
+    /// (`package.json`), else the one `.onnx` file there.
+    #[serde(default)]
+    graph: Option<String>,
+    #[serde(default)]
+    onnx_runtime: Option<PathBuf>,
+    /// The text embedded as a query; absent: a short Hebrew word.
+    #[serde(default)]
+    text: Option<String>,
+}
+
+/// What `se_sss_model_check` loaded and ran.
+#[derive(serde::Serialize)]
+struct ModelCheck {
+    family_id: String,
+    checksum: String,
+    quantization: String,
+    tokenizer_checksum: String,
+    embedding_dim: u32,
+    graph: PathBuf,
+    /// The embedding backend that ran (`onnx`; the test build's stand-in otherwise).
+    backend: Option<String>,
+    /// The query vector's norm: 1 for a vector the engine accepted (it normalizes each).
+    norm: f32,
+    load_ms: u64,
+    embed_ms: u64,
+}
+
+/// The graph in `dir`: the installed model's (`package.json`), else the one `.onnx` file.
+fn model_graph(dir: &Path) -> Result<PathBuf, Failure> {
+    if let Ok(bytes) = std::fs::read(dir.join("package.json")) {
+        if let Some(graph) = serde_json::from_slice::<serde_json::Value>(&bytes).ok().and_then(|v| v["graph"].as_str().map(str::to_owned)) {
+            return Ok(dir.join(graph));
+        }
+    }
+    let entries = std::fs::read_dir(dir).map_err(|e| Error::NotFound(format!("cannot read {}: {e}", dir.display())))?;
+    let graphs: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "onnx"))
+        .collect();
+    match graphs.as_slice() {
+        [one] => Ok(one.clone()),
+        [] => Err(Error::ModelMissing(format!("{} holds no .onnx graph", dir.display())).into()),
+        _ => Err(format!("{} holds several .onnx graphs: name one (`graph`)", dir.display()).into()),
+    }
+}
+
+fn model_check(r: ModelCheckIn, cancel: &CancellationToken) -> Result<ModelCheck, Failure> {
+    use otzaria_semantic_search::errors::SemanticSearchError;
+    use otzaria_semantic_search::semantic::backend::Pooling;
+    use otzaria_semantic_search::semantic::embedding::{EmbeddingConfig, EmbeddingDeployment, EmbeddingRuntime};
+    use otzaria_semantic_search::semantic::model_package::validate_model;
+    use otzaria_semantic_search::semantic::recipe::{query_input, EmbeddingTextRecipe, TextNormalizationRecipe};
+    use otzaria_semantic_search::semantic::versioning::ModelIdentity;
+    let engine_error = |e: SemanticSearchError| Failure::Api(Error::from(e));
+    let identity_path = r.model_dir.join("model.json");
+    let bytes = std::fs::read(&identity_path)
+        .map_err(|e| Error::ModelMissing(format!("cannot read {}: {e}", identity_path.display())))?;
+    let family: ModelIdentity = serde_json::from_slice(&bytes)
+        .map_err(|e| Error::Invalid(format!("{} is not a model identity: {e}", identity_path.display())))?;
+    let graph = match &r.graph {
+        Some(name) => r.model_dir.join(name),
+        None => model_graph(&r.model_dir)?,
+    };
+    let checksum = validate_model(&graph)
+        .map_err(|e| engine_error(e.into()))?
+        .checksum()
+        .to_string();
+    let package = family
+        .query_packages
+        .iter()
+        .find(|p| p.checksum == checksum)
+        .cloned()
+        .ok_or_else(|| {
+            Error::Invalid(format!(
+                "the graph {} (package {checksum}) is not one of the query packages of family {}",
+                graph.display(),
+                family.family_id
+            ))
+        })?;
+    let text_recipe = EmbeddingTextRecipe::from_version(family.embedding_text_version).map_err(|e| engine_error(e.into()))?;
+    let normalization = TextNormalizationRecipe::from_version(family.normalization_version).map_err(|e| engine_error(e.into()))?;
+    let pooling = Pooling::parse(&family.pooling).map_err(|e| engine_error(e.into()))?;
+    let deployment = EmbeddingDeployment { onnx_runtime: r.onnx_runtime.clone(), ..Default::default() }
+        .for_text_recipe(family.embedding_text_version);
+    let mut runtime = EmbeddingRuntime::with_deployment(
+        EmbeddingConfig {
+            model_path: graph.clone(),
+            embedding_dim: family.embedding_dim,
+            pooling,
+            max_tokens: family.max_tokens,
+            batch_size: 1,
+        },
+        deployment,
+    );
+    if cancel.is_cancelled() {
+        return Err(Error::Cancelled.into());
+    }
+    let started = std::time::Instant::now();
+    runtime.load().map_err(|e| engine_error(e.into()))?;
+    let load_ms = started.elapsed().as_millis() as u64;
+    if runtime.tokenizer_checksum() != Some(family.tokenizer_checksum.as_str()) {
+        return Err(Error::Invalid(format!(
+            "the model's tokenizer is not the one family {} declares ({})",
+            family.family_id, family.tokenizer_checksum
+        ))
+        .into());
+    }
+    if cancel.is_cancelled() {
+        return Err(Error::Cancelled.into());
+    }
+    let text = query_input(text_recipe, normalization, r.text.as_deref().unwrap_or("בדיקה"))
+        .map_err(|e| engine_error(e.into()))?;
+    let started = std::time::Instant::now();
+    let vector = runtime
+        .embed_one_capped(&text, family.query_max_tokens.unwrap_or(family.max_tokens))
+        .map_err(|e| engine_error(e.into()))?;
+    let embed_ms = started.elapsed().as_millis() as u64;
+    if vector.len() != family.embedding_dim as usize {
+        return Err(Error::Invalid(format!(
+            "the model gave a vector of {} values, and family {} declares {}",
+            vector.len(),
+            family.family_id,
+            family.embedding_dim
+        ))
+        .into());
+    }
+    Ok(ModelCheck {
+        family_id: family.family_id,
+        checksum,
+        quantization: package.quantization,
+        tokenizer_checksum: family.tokenizer_checksum,
+        embedding_dim: family.embedding_dim,
+        graph,
+        backend: runtime.backend_id().map(str::to_owned),
+        norm: vector.iter().map(|x| x * x).sum::<f32>().sqrt(),
+        load_ms,
+        embed_ms,
+    })
+}
+
+/// Loads a query model with no vector set and embeds one text with it, as a search would:
+/// `{"model_dir", "graph"?, "onnx_runtime"?, "text"?}` → `{"family_id", "checksum",
+/// "quantization", "tokenizer_checksum", "embedding_dim", "graph", "backend", "norm",
+/// "load_ms", "embed_ms"}`. `model_dir` holds the model's files and its `model.json` (a
+/// catalogue download, or an installed `models/<checksum>/`); `onnx_runtime` is the host's
+/// ONNX Runtime library, so a host proves its own runtime against the real model. Refused
+/// (kinds `model_missing`, `onnx_runtime_unavailable`, `invalid`, `engine`) when it does not
+/// load or run. ONNX Runtime stays loaded in the process: a later call or open with another
+/// runtime path is refused.
+///
+/// # Safety
+/// `request` valid for `request_len`; `cancel` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_model_check(request: *const u8, request_len: usize, cancel: *const CancellationToken) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || {
+        let r: ModelCheckIn = in_value(request, request_len)?;
+        out(&model_check(r, &token(cancel))?)
     })
 }
 }
@@ -1269,7 +2238,7 @@ pub extern "C" fn se_version() -> *const c_char {
 /// value they were built for (`NativeAbi.Expected` / `seforimAbiVersion`) and
 /// refuse to load a library with another value. `dev/release/check_sync.py`
 /// fails CI when the three disagree.
-pub const SE_ABI_VERSION: u32 = 72; // 72: se_hybrid_search (one call: the full-text search on an index and the semantic search on an se_sss engine, ranked as one list by SeforimSemanticSearch's coordinator; votes, grouping, books order, paging); 71: library search runs a line regex (search option `line_regex`, Otzaria's line kind: candidates from the pattern's fixed words, decided by the host's texts through se_search_locate_batch / se_search_count_batch, count_needs_text true); se_find_in_texts (the library search's words + flags on texts with no index, all matches marked); 70: one index directory, several processes (index/locks.rs): se_index_open_ex / se_shared_index_open_ex / se_docs_open_ex (flag SE_OPEN_READ_ONLY), se_index_changed / _reload_if_changed, se_docs_changed / _reload_if_changed, se_update_lock_take / _free, se_update_owner; writers, the background merge and the FM sidecar repair take the directory's update lock (busy across processes: an error starting with `busy: `), a create over an index open elsewhere replaces it in place when the schema is the same (busy otherwise); 69: the user documents layer leaves the engine (app usage): se_user_id_base, se_user_index_create / _open / _handle / _close, se_index_attach_user / _users, se_writer_put_document, se_writer_doc_begin / _lines / _end, se_writer_delete_documents, se_index_documents, se_index_line_sources, se_index_line_texts, index info `user_index` and search option `path_prefixes` removed, ids from 2^62 no longer refused; generic se_shared_index_create / _open / _handle / _close, se_index_attach_peers, se_index_set_rules, se_writer_add_lines_values (values of the schema's own columns), se_index_stored_texts; 68: Otzaria's text helpers leave the engine (they are Dart in otzaria/lib): se_text_helper, se_matcher_open / _find / _free and se_book_content_fingerprint removed, feature `otzaria` gone; se_regex_plan (a user regex query's kind and folded patterns), se_term_regex_open / _is_match / _free (a whole-term matcher of one word pattern) and se_line_regex_open / _find / _free (the line matcher of a pattern that spans spaces, UTF-16 ranges) added; 67: the old semantic C ABI removed (its code lives on branch old-semantic): se_vectors_*, se_semantic_search / _nearest / _moved_query / _artifact_check, se_hybrid_*, se_knn_*, se_query_*, se_oxv_*, se_passage_*, se_live_keys_*, se_writer_book_chunk_keys, se_index_line_hashes; writers no longer write the chunk-recipe columns; 66: SeforimSemanticSearch C ABI (se_sss_*, src/sss.rs): open / close, vectors_info, coverage, covered_books (+ stamp), window_span, library_version, info, model_info, reload, search, similar, nearest, embed, query_tokens, highlights, highlights_now, compact, verify, retire_previous, update_start / _progress / _cancel / _wait / _free, cancel tokens, se_sss_last_error (kind JSON); 65: se_vectors_verify (Otzaria verifySemanticVectors, the sidecar scrub: a failing segment condemned by its verdict file `segments/<id>.corrupt`; opens, dir info and installs pass a condemned generation over; installs and compactions settle verdicts; a compaction condemns a damaged source); 64: autocomplete session (se_completion_open / _set_text / _add_texts / _next / _close); 63: hybrid page / window meta `group_count` (Otzaria 7.6.1: under grouping the groups, `total_count` their lines) and `timings` (Otzaria SemanticTimings: expansions, lexical_ms, semantic_ms, embed_ms, scan_ms, resolve_ms, fuse_ms, hydrate_ms, page_ms, total_ms; absent in the fallback without a vector set); 62: Otzaria 7.6.1 hybrid `grouping` (same_section / identical_text; hit `merged_count`, `merged`), `order` (relevance / catalogue / generation with `book_ranks`), `metadata_bonus` per book, se_hybrid_set_lexical_count (a later page turns the lexical count on); 61: Otzaria semanticCoveredBooks (se_vectors_covered_books, se_vectors_coverage_add_named_book_rows, coverage book JSON `name`; coverage counts live vectors only, alias rows through a live vector), retirePreviousSemanticGeneration / retirePreviousOpenedSemanticGeneration (se_vectors_retire_previous), se_vectors_compact refuses a policy out of range (`invalid`, policy.<option>); 60: se_semantic_nearest (Otzaria semanticNearest: points, top_k, books, exclude, min_score, best / per-point pools, max_candidates, rescore), se_hybrid_set_vector (Otzaria votes on a session: unshown results ranked again), se_semantic_moved_query (Otzaria's Rocchio vote vector), hybrid option `lexical_count` and meta `lexical_count_skipped`; 59: se_semantic_artifact_check (Otzaria openSemanticArtifact identity check: model.json vs the set identity, the graph package checksum among query_packages, tokenizer checksum, dims); 58: se_query_embed_batch (texts as a query or a stored passage, Otzaria semanticEmbed(texts, asPassage)), se_query_tokens_batch, se_query_token_counts (Otzaria semanticQueryTokens); Otzaria embedding_text_version 4; 57: semantic query model (se_query_runtime_init, se_query_model_open / _close / _dims, se_query_embed, se_query_tokens: Otzaria model.json and Pardes pardes-model.json); 56: se_docs_writer_add_batch (a compact binary batch of documents: strings once, field names once, varint numbers; indexed exactly as se_docs_writer_add); 55: streamed user document put (se_writer_doc_begin / se_writer_doc_lines / se_writer_doc_end: a document's lines fed in batches, one open document per writer, a commit while one is open fails); 54: se_search_hit_positions (lazy matched-token positions of chosen hits, from the index positions); 53: Lucene byte-vector index searched as Lucene 10.5 does (se_knn_open / _close / _info / _search / _prefetch; Pardes's pardes.vec.lucene); 52: se_docs_search takes a cancel token (null = none); documents query `fuzzy` takes optional `max_expansions` (one cap over the whole index) and `expansion_rank` (`edits` | `relative_similarity`: Lucene's order, terms of similarity <= 0 dropped); 51: documents search request `presence` (terms whose presence is read per match as a bit set), se_docs_matches_presence_words / se_docs_matches_presence; request `flags` (sub-queries whose match is read per match as a bit set), se_docs_matches_flag_words / se_docs_matches_flags; 50: search option `relevance_params` (the relevance order's scoring parameters `tier_boosts`, `fuzzy_exact`, `fuzzy_exact_bm25`, `fuzzy_lexical`, `fuzzy_edit`, `fuzzy_phrase`, each optional; unset = the previous ranking); 49: se_writer_put_document lines take `scope_key` (the index within the document of the line opening the line's scope, the host's value; absent = the line's own scope) instead of `section_id`, unknown line fields are refused; the engine no longer applies the heading rule to user documents (hosts apply ScopeKeys); 48: the library takes words + flags only (appendix H step 5): search options `query`, `user_regex`, `words` and `exclude.query` / `exclude.words` removed, phrase alternatives take `terms` (words) instead of `query`, a string alternative / form is a plain word (no syntax read), a request is the SearchOptions form when it has `terms`; se_user_regex_kind removed (the app decides a regex's kind); 47: search option `terms` (appendix H: the words with their flags, no query syntax; beside the transitional `query`, never both) with word flags `wildcard`, `ftslib_grammar`, `regex`, `exclude`, `phrase`, `gap_to_next`, alternatives / forms as a string or a word object, and `line_regex`; a request with `terms` is the SearchOptions form; 46: a user regex of several words is AND-ed word walks (distance / order only from the distance options, no longer Otzaria's adjacent ordered Sequence): se_user_regex_kind returns "words" instead of "sequence"; 45: the line kind of user regex is rejected in library search (an unsupported error; it runs in one book's text): se_search_line_status, se_search_line_match_batch, se_search_line_scan_batch and se_search_copy_line_hits removed (se_user_regex_kind still returns "line"); 44: a line's scope key is the host's value: se_writer_add_line parameter `section_of` -> `scope_key`, SE_LINE_HAS_SECTION_OF -> SE_LINE_HAS_SCOPE_KEY (2, the value itself, no longer an anchor line), SeLineRecord.section_of -> scope_key (layout unchanged); the engine no longer computes sections (no heading rule: without the flag a line is its own scope); se_index_scope_of / se_index_scope_before (as searches see the index) and se_writer_scope_of / se_writer_scope_before (the last commit only) read stored scope values back; 43: the line index runs on a host-declared schema: se_index_create / se_user_index_create options are `{"schema": <schema spec>}` (required; `positions` / `keep_marks` keys removed, read from the text field), roles `marked`, `first_word`, `last_word` in the schema spec, an index without a stored schema spec does not open (rebuild); 42: the generic documents index over a host-declared schema (se_docs_create / _open / _close / _info / _reload, se_docs_writer_open / _add / _delete / _commit / _rollback / _merge / _close, se_docs_search, se_docs_matches_free / _count / _addresses / _scores / _column_size / _numbers / _blobs / _positions_size / _positions / _document, se_docs_terms); 41: se_writer_refresh (the lines added so far become searchable on this handle without a commit: near-real-time search during a build; C# LineWriter.Refresh, Dart IndexWriter.refresh); 40: search option `skip_positions` (base64 bitmap of catalog positions the caller holds: such lines are no hits; FtsLib's skipPositions); 39: optional MessagePack wire format (se_set_wire_format / se_wire_format, SE_WIRE_JSON 0 default, SE_WIRE_MSGPACK 1, process-wide): every JSON result becomes a length-prefixed MessagePack blob (8-byte LE length, then rmp-serde named maps with the JSON keys) freed with se_msgpack_free, and every JSON request is read as MessagePack; nothing goes through JSON on that path; 38: opt-in per-hit BM25 score over the union's global statistics (search option `with_scores`, se_search_copy_scores; not with order "relevance"); 37: user indexes as a SET (issue #44): se_index_attach_users (any number, one search over their union, a user index may lead the set so no library is needed), documents carry their PATH (JSON `key` is now `path`; `key` still read by se_writer_put_document), path-prefix filter `path_prefixes` in the search options, se_writer_put_document `store_text` (false = the host supplies the text), `stored` in documents / line sources, se_user_id_base is 2^62 and ids are 2^62 + (hash of the path << 22) + line (unique across every user index), se_index_attach_user replaces the whole set; 36: se_writer_add_line / SeLineRecord field `section_id` becomes `section_of` (flag 2 `SE_LINE_HAS_SECTION_OF`: the line whose section a footnote line takes); the engine computes each line's section by Otzaria's rule (a new section at each heading line), hosts no longer feed TOC entries; 35: Otzaria-compat option `otzaria_compat` of se_semantic_search / se_hybrid_open options (default off; re-check of column hits, search plans, line hash uses, moved windows), result fields `unverified` / `stale`, hit field `stale`, hybrid meta `unverified`, se_vectors_library_changed; 34: host rows' notes (se_vectors_add_rows / se_hybrid_add_rows) carry `row` (index in the call) and `line_index` = the database lineIndex; the resolver reads a line from its whole book's rows (Otzaria's whole-book read); 33: se_index_line_hashes (index columns `line_hash` per line and `text_hash` per book, Otzaria's lineHash / textHash; identical-text grouping from the index); 32: lazy semantic resolver like Otzaria (issue #18): index column `chunk_key` (se_writer_book_chunk_keys at build and per-book update), se_vectors_add_rows / se_hybrid_add_rows (`need_rows` of se_semantic_search / se_hybrid_page / se_hybrid_window), se_vectors_map_book / se_vectors_map_book_rows / se_vectors_set_mapping removed, info `books_mapped` = set books the index holds; 31: se_vectors_coverage_add_book_rows (a coverage book from its raw rows + notes, Otzaria semantic_coverage), se_passage_window_texts (a semantic hit's embedded window text, Otzaria embedded_window_texts), se_vectors_book_lines (a book's lines and heading-count sections as Otzaria indexes them), live keys for compaction (se_live_keys_open / _add_book_rows / _free, se_vectors_compact takes `live`: Otzaria's live_library_version re-anchoring), issue #18; 30: search word option `fuzzy_distance` (0..=2, 0 = Otzaria's distance-0 fuzzy word), hybrid `fuzzy_max_distance` 0 accepted (Otzaria's smart search; several words on an index without positions: the adjacency boost from the line texts); 29: hybrid session options `retrieval`, `lexical_mode`, `fuzzy_max_distance`, `match_nikud`, `match_teamim`; page fields `lexical_truncated`, `total_count`, `counts_are_exact`, `requested_mode`, `executed_mode`, `semantic_available`, `fallback_reason`, `fallback_kind`, `candidate_window_truncated`, `stale_dropped`; hit fields `matched_window`, `section_id`; no vector set = Otzaria's lexical fallback; se_hybrid_window (otzaria_search_engine 7.2.0 search_semantic port, issue #18); 28: se_vectors_coverage_add_book requires one section per line, a passage target's missing section means no context window (Otzaria context_window); 27: semantic passage highlights (se_passage_plan, se_passage_mark), vector set directory info and coverage (se_vectors_dir_info, se_vectors_coverage_open / _add_book / _result / _free; vector install error kind `missing`), otzaria_search_engine 7.2.0 port (issue #18); 26: search request fuzzy group field `exact_quotes` (default off: Otzaria's quote-transparent fuzzy rule); 25: se_search_group_terms, index highlight matchers (se_matcher_open kinds index_highlight / index_fuzzy / index_smart, se_text_helper ops fuzzy_index_highlight_tokens / smart_index_highlight_words); 24: Otzaria's text / query helpers (se_text_helper, se_matcher_open / _find / _free, se_book_content_fingerprint, otzaria_search_engine 7.2.0 port); 23: se_vectors_compact (vector set compaction, Otzaria sidecar port, issue #18); 22: se_hybrid_open options `ranking` (Otzaria's RankingProfile) and `foundational_books` replace `fusion` / the penalties (issue #18); 21: Otzaria's hybrid search session (se_hybrid_open, se_hybrid_page, se_hybrid_add_texts, se_hybrid_close; se_search_fuse_semantic removed, issue #18); 20: se_vectors_install report `needs_compaction` (Otzaria sidecar compaction policy, issue #18); 19: user index (se_user_index_create / _open / _handle / _close, se_index_attach_user, se_writer_put_document, se_writer_delete_documents, se_index_documents, se_index_line_sources, se_index_line_texts, se_user_id_base), search option `sources`, info `user_index` (issue #44); 18: se_oxv_verify and se_vectors_install take a cancel token, se_vectors_install the query model's model.json (issue #18); 17: se_oxv_verify, se_vectors_install (vector set install, Otzaria sidecar port, issue #18); 16: se_vectors_map_book_rows (Otzaria's text check + newline-row split, issue #18); 15: semantic search like Otzaria over its own vector set (se_vectors_open, se_vectors_close, se_vectors_map_book, se_vectors_set_mapping; se_vectors_info / se_semantic_search JSON changed; se_vectors_update and se_vectors_import_oxv removed, issue #18); 14: search options `position_ranges`, `decline_over_cap`, `substring`, info `declined` (issue G-K1); 13: Otzaria vector import (se_oxv_expand, se_oxv_info, se_vectors_import_oxv), several vectors (chunks) per line (se_vectors_update `chunks`, hit `chunk`, info `vectors`, option `chunk_penalty`, issue #18); 12: se_index_release_memory (issue #40); 11: semantic search (se_vectors_update, se_vectors_info, se_semantic_search, se_search_fuse_semantic)
+pub const SE_ABI_VERSION: u32 = 73; // 73: semantic updates through the host (update options `host_http` with se_sss_http_next / _head / _body / _end, `local_source`, `check_only` with the outcome's `plan`: releases, bytes, model_bytes, model_label; `mirror_dir`: an Otzaria update mirror folder the user has), se_sss_vectors_format (keyed / oxv / unknown), vectors_info `format` (an oxv set reads as format oxv, not as damage), se_sss_model_check (a query model and ONNX Runtime checked with no set); 72: se_hybrid_search (one call: the full-text search on an index and the semantic search on an se_sss engine, ranked as one list by SeforimSemanticSearch's coordinator; votes, grouping, books order, paging); 71: library search runs a line regex (search option `line_regex`, Otzaria's line kind: candidates from the pattern's fixed words, decided by the host's texts through se_search_locate_batch / se_search_count_batch, count_needs_text true); se_find_in_texts (the library search's words + flags on texts with no index, all matches marked); 70: one index directory, several processes (index/locks.rs): se_index_open_ex / se_shared_index_open_ex / se_docs_open_ex (flag SE_OPEN_READ_ONLY), se_index_changed / _reload_if_changed, se_docs_changed / _reload_if_changed, se_update_lock_take / _free, se_update_owner; writers, the background merge and the FM sidecar repair take the directory's update lock (busy across processes: an error starting with `busy: `), a create over an index open elsewhere replaces it in place when the schema is the same (busy otherwise); 69: the user documents layer leaves the engine (app usage): se_user_id_base, se_user_index_create / _open / _handle / _close, se_index_attach_user / _users, se_writer_put_document, se_writer_doc_begin / _lines / _end, se_writer_delete_documents, se_index_documents, se_index_line_sources, se_index_line_texts, index info `user_index` and search option `path_prefixes` removed, ids from 2^62 no longer refused; generic se_shared_index_create / _open / _handle / _close, se_index_attach_peers, se_index_set_rules, se_writer_add_lines_values (values of the schema's own columns), se_index_stored_texts; 68: Otzaria's text helpers leave the engine (they are Dart in otzaria/lib): se_text_helper, se_matcher_open / _find / _free and se_book_content_fingerprint removed, feature `otzaria` gone; se_regex_plan (a user regex query's kind and folded patterns), se_term_regex_open / _is_match / _free (a whole-term matcher of one word pattern) and se_line_regex_open / _find / _free (the line matcher of a pattern that spans spaces, UTF-16 ranges) added; 67: the old semantic C ABI removed (its code lives on branch old-semantic): se_vectors_*, se_semantic_search / _nearest / _moved_query / _artifact_check, se_hybrid_*, se_knn_*, se_query_*, se_oxv_*, se_passage_*, se_live_keys_*, se_writer_book_chunk_keys, se_index_line_hashes; writers no longer write the chunk-recipe columns; 66: SeforimSemanticSearch C ABI (se_sss_*, src/sss.rs): open / close, vectors_info, coverage, covered_books (+ stamp), window_span, library_version, info, model_info, reload, search, similar, nearest, embed, query_tokens, highlights, highlights_now, compact, verify, retire_previous, update_start / _progress / _cancel / _wait / _free, cancel tokens, se_sss_last_error (kind JSON); 65: se_vectors_verify (Otzaria verifySemanticVectors, the sidecar scrub: a failing segment condemned by its verdict file `segments/<id>.corrupt`; opens, dir info and installs pass a condemned generation over; installs and compactions settle verdicts; a compaction condemns a damaged source); 64: autocomplete session (se_completion_open / _set_text / _add_texts / _next / _close); 63: hybrid page / window meta `group_count` (Otzaria 7.6.1: under grouping the groups, `total_count` their lines) and `timings` (Otzaria SemanticTimings: expansions, lexical_ms, semantic_ms, embed_ms, scan_ms, resolve_ms, fuse_ms, hydrate_ms, page_ms, total_ms; absent in the fallback without a vector set); 62: Otzaria 7.6.1 hybrid `grouping` (same_section / identical_text; hit `merged_count`, `merged`), `order` (relevance / catalogue / generation with `book_ranks`), `metadata_bonus` per book, se_hybrid_set_lexical_count (a later page turns the lexical count on); 61: Otzaria semanticCoveredBooks (se_vectors_covered_books, se_vectors_coverage_add_named_book_rows, coverage book JSON `name`; coverage counts live vectors only, alias rows through a live vector), retirePreviousSemanticGeneration / retirePreviousOpenedSemanticGeneration (se_vectors_retire_previous), se_vectors_compact refuses a policy out of range (`invalid`, policy.<option>); 60: se_semantic_nearest (Otzaria semanticNearest: points, top_k, books, exclude, min_score, best / per-point pools, max_candidates, rescore), se_hybrid_set_vector (Otzaria votes on a session: unshown results ranked again), se_semantic_moved_query (Otzaria's Rocchio vote vector), hybrid option `lexical_count` and meta `lexical_count_skipped`; 59: se_semantic_artifact_check (Otzaria openSemanticArtifact identity check: model.json vs the set identity, the graph package checksum among query_packages, tokenizer checksum, dims); 58: se_query_embed_batch (texts as a query or a stored passage, Otzaria semanticEmbed(texts, asPassage)), se_query_tokens_batch, se_query_token_counts (Otzaria semanticQueryTokens); Otzaria embedding_text_version 4; 57: semantic query model (se_query_runtime_init, se_query_model_open / _close / _dims, se_query_embed, se_query_tokens: Otzaria model.json and Pardes pardes-model.json); 56: se_docs_writer_add_batch (a compact binary batch of documents: strings once, field names once, varint numbers; indexed exactly as se_docs_writer_add); 55: streamed user document put (se_writer_doc_begin / se_writer_doc_lines / se_writer_doc_end: a document's lines fed in batches, one open document per writer, a commit while one is open fails); 54: se_search_hit_positions (lazy matched-token positions of chosen hits, from the index positions); 53: Lucene byte-vector index searched as Lucene 10.5 does (se_knn_open / _close / _info / _search / _prefetch; Pardes's pardes.vec.lucene); 52: se_docs_search takes a cancel token (null = none); documents query `fuzzy` takes optional `max_expansions` (one cap over the whole index) and `expansion_rank` (`edits` | `relative_similarity`: Lucene's order, terms of similarity <= 0 dropped); 51: documents search request `presence` (terms whose presence is read per match as a bit set), se_docs_matches_presence_words / se_docs_matches_presence; request `flags` (sub-queries whose match is read per match as a bit set), se_docs_matches_flag_words / se_docs_matches_flags; 50: search option `relevance_params` (the relevance order's scoring parameters `tier_boosts`, `fuzzy_exact`, `fuzzy_exact_bm25`, `fuzzy_lexical`, `fuzzy_edit`, `fuzzy_phrase`, each optional; unset = the previous ranking); 49: se_writer_put_document lines take `scope_key` (the index within the document of the line opening the line's scope, the host's value; absent = the line's own scope) instead of `section_id`, unknown line fields are refused; the engine no longer applies the heading rule to user documents (hosts apply ScopeKeys); 48: the library takes words + flags only (appendix H step 5): search options `query`, `user_regex`, `words` and `exclude.query` / `exclude.words` removed, phrase alternatives take `terms` (words) instead of `query`, a string alternative / form is a plain word (no syntax read), a request is the SearchOptions form when it has `terms`; se_user_regex_kind removed (the app decides a regex's kind); 47: search option `terms` (appendix H: the words with their flags, no query syntax; beside the transitional `query`, never both) with word flags `wildcard`, `ftslib_grammar`, `regex`, `exclude`, `phrase`, `gap_to_next`, alternatives / forms as a string or a word object, and `line_regex`; a request with `terms` is the SearchOptions form; 46: a user regex of several words is AND-ed word walks (distance / order only from the distance options, no longer Otzaria's adjacent ordered Sequence): se_user_regex_kind returns "words" instead of "sequence"; 45: the line kind of user regex is rejected in library search (an unsupported error; it runs in one book's text): se_search_line_status, se_search_line_match_batch, se_search_line_scan_batch and se_search_copy_line_hits removed (se_user_regex_kind still returns "line"); 44: a line's scope key is the host's value: se_writer_add_line parameter `section_of` -> `scope_key`, SE_LINE_HAS_SECTION_OF -> SE_LINE_HAS_SCOPE_KEY (2, the value itself, no longer an anchor line), SeLineRecord.section_of -> scope_key (layout unchanged); the engine no longer computes sections (no heading rule: without the flag a line is its own scope); se_index_scope_of / se_index_scope_before (as searches see the index) and se_writer_scope_of / se_writer_scope_before (the last commit only) read stored scope values back; 43: the line index runs on a host-declared schema: se_index_create / se_user_index_create options are `{"schema": <schema spec>}` (required; `positions` / `keep_marks` keys removed, read from the text field), roles `marked`, `first_word`, `last_word` in the schema spec, an index without a stored schema spec does not open (rebuild); 42: the generic documents index over a host-declared schema (se_docs_create / _open / _close / _info / _reload, se_docs_writer_open / _add / _delete / _commit / _rollback / _merge / _close, se_docs_search, se_docs_matches_free / _count / _addresses / _scores / _column_size / _numbers / _blobs / _positions_size / _positions / _document, se_docs_terms); 41: se_writer_refresh (the lines added so far become searchable on this handle without a commit: near-real-time search during a build; C# LineWriter.Refresh, Dart IndexWriter.refresh); 40: search option `skip_positions` (base64 bitmap of catalog positions the caller holds: such lines are no hits; FtsLib's skipPositions); 39: optional MessagePack wire format (se_set_wire_format / se_wire_format, SE_WIRE_JSON 0 default, SE_WIRE_MSGPACK 1, process-wide): every JSON result becomes a length-prefixed MessagePack blob (8-byte LE length, then rmp-serde named maps with the JSON keys) freed with se_msgpack_free, and every JSON request is read as MessagePack; nothing goes through JSON on that path; 38: opt-in per-hit BM25 score over the union's global statistics (search option `with_scores`, se_search_copy_scores; not with order "relevance"); 37: user indexes as a SET (issue #44): se_index_attach_users (any number, one search over their union, a user index may lead the set so no library is needed), documents carry their PATH (JSON `key` is now `path`; `key` still read by se_writer_put_document), path-prefix filter `path_prefixes` in the search options, se_writer_put_document `store_text` (false = the host supplies the text), `stored` in documents / line sources, se_user_id_base is 2^62 and ids are 2^62 + (hash of the path << 22) + line (unique across every user index), se_index_attach_user replaces the whole set; 36: se_writer_add_line / SeLineRecord field `section_id` becomes `section_of` (flag 2 `SE_LINE_HAS_SECTION_OF`: the line whose section a footnote line takes); the engine computes each line's section by Otzaria's rule (a new section at each heading line), hosts no longer feed TOC entries; 35: Otzaria-compat option `otzaria_compat` of se_semantic_search / se_hybrid_open options (default off; re-check of column hits, search plans, line hash uses, moved windows), result fields `unverified` / `stale`, hit field `stale`, hybrid meta `unverified`, se_vectors_library_changed; 34: host rows' notes (se_vectors_add_rows / se_hybrid_add_rows) carry `row` (index in the call) and `line_index` = the database lineIndex; the resolver reads a line from its whole book's rows (Otzaria's whole-book read); 33: se_index_line_hashes (index columns `line_hash` per line and `text_hash` per book, Otzaria's lineHash / textHash; identical-text grouping from the index); 32: lazy semantic resolver like Otzaria (issue #18): index column `chunk_key` (se_writer_book_chunk_keys at build and per-book update), se_vectors_add_rows / se_hybrid_add_rows (`need_rows` of se_semantic_search / se_hybrid_page / se_hybrid_window), se_vectors_map_book / se_vectors_map_book_rows / se_vectors_set_mapping removed, info `books_mapped` = set books the index holds; 31: se_vectors_coverage_add_book_rows (a coverage book from its raw rows + notes, Otzaria semantic_coverage), se_passage_window_texts (a semantic hit's embedded window text, Otzaria embedded_window_texts), se_vectors_book_lines (a book's lines and heading-count sections as Otzaria indexes them), live keys for compaction (se_live_keys_open / _add_book_rows / _free, se_vectors_compact takes `live`: Otzaria's live_library_version re-anchoring), issue #18; 30: search word option `fuzzy_distance` (0..=2, 0 = Otzaria's distance-0 fuzzy word), hybrid `fuzzy_max_distance` 0 accepted (Otzaria's smart search; several words on an index without positions: the adjacency boost from the line texts); 29: hybrid session options `retrieval`, `lexical_mode`, `fuzzy_max_distance`, `match_nikud`, `match_teamim`; page fields `lexical_truncated`, `total_count`, `counts_are_exact`, `requested_mode`, `executed_mode`, `semantic_available`, `fallback_reason`, `fallback_kind`, `candidate_window_truncated`, `stale_dropped`; hit fields `matched_window`, `section_id`; no vector set = Otzaria's lexical fallback; se_hybrid_window (otzaria_search_engine 7.2.0 search_semantic port, issue #18); 28: se_vectors_coverage_add_book requires one section per line, a passage target's missing section means no context window (Otzaria context_window); 27: semantic passage highlights (se_passage_plan, se_passage_mark), vector set directory info and coverage (se_vectors_dir_info, se_vectors_coverage_open / _add_book / _result / _free; vector install error kind `missing`), otzaria_search_engine 7.2.0 port (issue #18); 26: search request fuzzy group field `exact_quotes` (default off: Otzaria's quote-transparent fuzzy rule); 25: se_search_group_terms, index highlight matchers (se_matcher_open kinds index_highlight / index_fuzzy / index_smart, se_text_helper ops fuzzy_index_highlight_tokens / smart_index_highlight_words); 24: Otzaria's text / query helpers (se_text_helper, se_matcher_open / _find / _free, se_book_content_fingerprint, otzaria_search_engine 7.2.0 port); 23: se_vectors_compact (vector set compaction, Otzaria sidecar port, issue #18); 22: se_hybrid_open options `ranking` (Otzaria's RankingProfile) and `foundational_books` replace `fusion` / the penalties (issue #18); 21: Otzaria's hybrid search session (se_hybrid_open, se_hybrid_page, se_hybrid_add_texts, se_hybrid_close; se_search_fuse_semantic removed, issue #18); 20: se_vectors_install report `needs_compaction` (Otzaria sidecar compaction policy, issue #18); 19: user index (se_user_index_create / _open / _handle / _close, se_index_attach_user, se_writer_put_document, se_writer_delete_documents, se_index_documents, se_index_line_sources, se_index_line_texts, se_user_id_base), search option `sources`, info `user_index` (issue #44); 18: se_oxv_verify and se_vectors_install take a cancel token, se_vectors_install the query model's model.json (issue #18); 17: se_oxv_verify, se_vectors_install (vector set install, Otzaria sidecar port, issue #18); 16: se_vectors_map_book_rows (Otzaria's text check + newline-row split, issue #18); 15: semantic search like Otzaria over its own vector set (se_vectors_open, se_vectors_close, se_vectors_map_book, se_vectors_set_mapping; se_vectors_info / se_semantic_search JSON changed; se_vectors_update and se_vectors_import_oxv removed, issue #18); 14: search options `position_ranges`, `decline_over_cap`, `substring`, info `declined` (issue G-K1); 13: Otzaria vector import (se_oxv_expand, se_oxv_info, se_vectors_import_oxv), several vectors (chunks) per line (se_vectors_update `chunks`, hit `chunk`, info `vectors`, option `chunk_penalty`, issue #18); 12: se_index_release_memory (issue #40); 11: semantic search (se_vectors_update, se_vectors_info, se_semantic_search, se_search_fuse_semantic)
 
 /// The C ABI version of this library (see [`SE_ABI_VERSION`]).
 #[no_mangle]

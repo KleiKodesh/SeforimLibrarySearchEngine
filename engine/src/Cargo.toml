@@ -36,6 +36,12 @@ rmp-serde = "1"
 # SeforimSemanticSearch (submodule engine/SeforimSemanticSearch), C ABI se_sss_* (ffi.rs). Its IVF
 # search links a prebuilt static FAISS: OTZARIA_FAISS_DIR=$(dev/faiss-prebuilt/fetch_prebuilt.sh [<triple>]).
 seforim-semantic = { path = "../SeforimSemanticSearch/crates/api", features = ["faiss-ivf"] }
+# Its engine crate, for what the host API does not cover yet: a set's format (keyed_set::is_keyed,
+# segment_set::info) and a query model run with no set (se_sss_model_check).
+otzaria-semantic-search = { path = "../SeforimSemanticSearch/crates/engine" }
+# Update mirror folders (se_sss_update_start `mirror_dir`): its URLs read as Otzaria reads them.
+url = "2"
+percent-encoding = "2"
 
 [features]
 default = ["onnx"]

@@ -1,7 +1,8 @@
 // SeforimSemanticSearch through se_sss_*: every call of the Dart API against the small
 // installed set `dev/semantic-test-library` writes (mock embedding; a native library built with
 // `--no-default-features --features semantic-test`). Needs SEFORIM_SEMANTIC_TEST_LIBRARY
-// (the fixture's printed JSON, saved to a file) and SEFORIM_SEARCH_NATIVE; skipped without.
+// (the fixture's printed JSON, saved to a file; its stand-in GitHub serving, `--serve`) and
+// SEFORIM_SEARCH_NATIVE; skipped without. The fixture's texts are read from books 2 and 3 only.
 
 import 'dart:convert';
 import 'dart:io';
@@ -28,12 +29,18 @@ void main() {
 
   test('a set read without opening it', () {
     final info = SemanticEngine.vectorsInfo(vectors)!;
-    expect(info['library_version'], fixture['library_version']);
+    expect(info.libraryVersion, fixture['library_version']);
+    expect(info.format, 'keyed');
+    expect(info.modelsInstalled, contains('int8'));
     expect(SemanticEngine.vectorsInfo('${vectors}_none'), isNull);
+    expect(SemanticEngine.vectorsFormat(vectors), 'keyed');
+    expect(SemanticEngine.vectorsFormat('${vectors}_none'), isNull);
     final coverage = SemanticEngine.coverage(vectors);
-    expect(coverage['books_covered'], greaterThan(0));
+    expect(coverage.booksCovered, greaterThan(0));
+    expect(coverage.ratio, greaterThan(0));
     final books = SemanticEngine.coveredBooks(vectors);
-    expect((books['book_ids'] as List), isNotEmpty);
+    expect(books.bookIds, isNotEmpty);
+    expect(books.setKey, isNotEmpty);
     expect(SemanticEngine.coveredBooksStamp(vectors), isNotNull);
     final span = SemanticEngine.windowSpan(lines[4].$2, 0);
     expect(span == null || span.$1 <= span.$2, isTrue);
@@ -48,8 +55,11 @@ void main() {
     final engine = SemanticEngine.open(vectors);
     try {
       expect(engine.libraryVersion, fixture['library_version']);
-      expect(engine.info['library_version'], fixture['library_version']);
-      expect(engine.modelInfo['family_id'], isNotEmpty);
+      expect(engine.info.libraryVersion, fixture['library_version']);
+      expect(engine.info.modelFamily, SemanticEngine.vectorsInfo(vectors)!.modelFamily);
+      expect(engine.modelInfo.familyId, engine.info.modelFamily);
+      expect(engine.modelInfo.quantization, 'int8');
+      expect(engine.modelInfo.license, hasLength(1));
       expect(engine.reload()['reloaded'], isFalse);
 
       // A line's own text finds that line first (the stand-in embeds text by hash).
@@ -76,7 +86,7 @@ void main() {
 
       final vectorsOut = engine.embed([query, lines[3].$2]);
       expect(vectorsOut.length, 2);
-      expect(vectorsOut[0].length, engine.info['embedding_dim']);
+      expect(vectorsOut[0].length, engine.info.embeddingDim);
       // The hash stand-in has no tokenizer: the call reaches the engine and says so.
       expect(() => engine.queryTokens([query]),
           throwsA(isA<SemanticSearchException>().having((e) => e.kind, 'kind', 'engine')));
@@ -182,4 +192,113 @@ void main() {
       dir.deleteSync(recursive: true);
     }
   }, skip: skip);
+
+  group('updates', () {
+    late Directory dir;
+    late String catalogUrl, apiBase, webBase;
+    late HttpClient http;
+    // The host's HTTP stack pointed at the stand-in GitHub: https://host/path goes to
+    // http://127.0.0.1:port/host/path.
+    Uri standIn(Uri url) => Uri.parse('http://127.0.0.1:${fixture['port']}/${url.host}${url.path}${url.hasQuery ? '?${url.query}' : ''}');
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('sss-updates');
+      catalogUrl = fixture['catalog_url'] as String;
+      apiBase = fixture['api_base'] as String;
+      webBase = fixture['web_base'] as String;
+      http = HttpClient();
+    });
+    tearDown(() {
+      http.close(force: true);
+      dir.deleteSync(recursive: true);
+    });
+    SemanticUpdate start(String vectorsDir, int version,
+            {bool hostHttp = false, bool checkOnly = false, String? mirrorDir}) =>
+        SemanticUpdate.start(
+          vectorsDir: vectorsDir,
+          libraryVersion: version,
+          catalogUrl: catalogUrl,
+          apiBase: apiBase,
+          webBase: webBase,
+          networkRetryDelays: const [],
+          failWhenBusy: true,
+          hostHttp: hostHttp,
+          checkOnly: checkOnly,
+          mirrorDir: mirrorDir,
+        );
+
+    test('check only through the host HTTP: the delta planned, nothing downloaded', () async {
+      final version = fixture['library_version'] as int;
+      final update = start(vectors, version + 1, hostHttp: true, checkOnly: true);
+      try {
+        await update.serveHttp(http, mapUrl: standIn);
+        final outcome = update.wait();
+        expect(outcome.updated, isFalse);
+        expect(outcome.from, version);
+        final plan = outcome.plan!;
+        expect(plan.releases, hasLength(1));
+        expect(plan.releases.single.from, version);
+        expect(plan.releases.single.to, version + 1);
+        expect(plan.releases.single.releaseTag, contains('delta'));
+        expect(plan.modelBytes, 0);
+        expect(plan.bytes, plan.releases.single.bytes);
+        expect(SemanticEngine.vectorsInfo(vectors)!.libraryVersion, version);
+      } finally {
+        update.dispose();
+      }
+    }, skip: skip);
+
+    test('an update through the host HTTP installs the set', () async {
+      final fresh = '${dir.path}/vectors';
+      final update = start(fresh, fixture['library_version'] as int, hostHttp: true);
+      try {
+        await update.serveHttp(http, mapUrl: standIn);
+        final outcome = update.wait();
+        expect(outcome.updated, isTrue);
+        expect(outcome.packages.single.from, isNull);
+        expect(outcome.model!.downloaded, isTrue);
+        expect(outcome.downloadedBytes, greaterThan(0));
+        expect(outcome.plan, isNull);
+        expect(update.progress.state, 'done');
+        expect(SemanticEngine.vectorsFormat(fresh), 'keyed');
+      } finally {
+        update.dispose();
+      }
+    }, skip: skip);
+
+    test('a mirror folder installs the vectors the user has, never the network', () {
+      final fresh = '${dir.path}/from-mirror';
+      final version = fixture['library_version'] as int;
+      final mirror = fixture['mirror_dir'] as String;
+      final check = start(fresh, version + 1, mirrorDir: mirror, checkOnly: true);
+      try {
+        final plan = check.wait().plan!;
+        expect(plan.modelBytes, greaterThan(0));
+        expect(plan.releases.single.from, isNull);
+        expect(plan.releases.single.to, version + 1);
+      } finally {
+        check.dispose();
+      }
+      final update = start(fresh, version + 1, mirrorDir: mirror);
+      try {
+        final outcome = update.wait();
+        expect(outcome.updated, isTrue);
+        expect(outcome.to, version + 1);
+        expect(SemanticEngine.vectorsInfo(fresh)!.libraryVersion, version + 1);
+      } finally {
+        update.dispose();
+      }
+      expect(() => start(fresh, version, mirrorDir: '${dir.path}/none'),
+          throwsA(isA<SemanticSearchException>().having((e) => e.kind, 'kind', 'not_found')));
+    }, skip: skip);
+
+    test('the query model runs with no set', () {
+      final ran = SemanticEngine.modelCheck(fixture['model_dir'] as String, text: lines[4].$2);
+      expect(ran.familyId, SemanticEngine.vectorsInfo(vectors)!.modelFamily);
+      expect(ran.quantization, 'int8');
+      expect(ran.embeddingDim, greaterThan(0));
+      expect((ran.norm - 1).abs(), lessThan(1e-3));
+      expect(() => SemanticEngine.modelCheck('${dir.path}/no-model'),
+          throwsA(isA<SemanticSearchException>().having((e) => e.kind, 'kind', 'model_missing')));
+    }, skip: skip);
+  });
 }

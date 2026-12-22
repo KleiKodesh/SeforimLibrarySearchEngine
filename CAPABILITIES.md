@@ -69,7 +69,9 @@ Design and details: [ENGINE-REFERENCE.md](ENGINE-REFERENCE.md).
 - Embed texts (query or passage) and count query tokens.
 - Highlights: the clause closest to the query in each text; ready-now highlights.
 - Coverage and covered books of a set (with a cheap stamp); window span of a text.
-- Update check and download of model + vectors (base or deltas) with progress and cancel.
+- Update check and download of model + vectors (base or deltas) with progress and cancel; through the host's own HTTP stack (`host_http`); check only: the releases and bytes an update would download (`check_only`, outcome `plan`); install from a folder the user has (Otzaria's update mirror, `mirror_dir`).
+- Set format without an error (`se_sss_vectors_format`: keyed, Otzaria's earlier oxv, unknown); a query model and ONNX Runtime checked with no set (`se_sss_model_check`).
+- Typed results in C# and Dart (info, model info, vectors info, coverage, update outcome and plan, model check).
 - Compact, verify, retire the previous generation; cancellation tokens.
 - Combined search (`se_hybrid_search`): full-text + semantic ranked as one list by SeforimSemanticSearch's coordinator; votes (good / bad marks), grouping, relevance or books order, paging, one cancel token.
 

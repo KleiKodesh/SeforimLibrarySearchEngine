@@ -434,13 +434,17 @@ version = "0.1.0"
 dependencies = [
  "fs4",
  "ftslib-query-syntax",
+ "line-keys",
+ "otzaria-semantic-search",
  "rmp-serde",
  "seforim-engine",
  "seforim-semantic",
  "serde",
  "serde_json",
+ "sha2",
  "tantivy",
  "tempfile",
+ "zstd 0.13.5",
 ]
 
 [[package]]
@@ -1433,6 +1437,8 @@ dependencies = [
  "levenshtein_automata",
  "libc",
  "memmap2",
+ "otzaria-semantic-search",
+ "percent-encoding",
  "rayon",
  "regex",
  "regex-automata",
@@ -1445,6 +1451,7 @@ dependencies = [
  "tantivy",
  "tantivy-fst",
  "unicode-general-category",
+ "url",
  "winapi",
 ]
 

@@ -76,7 +76,7 @@ Semantic:
 - Mark results good / bad to re-rank the rest (`lib/semantic_search/bloc/semantic_results_bloc.dart:657`) -> **gap 2**.
 - Highlight the matching clause (`lib/semantic_search/bloc/semantic_results_bloc.dart:443`) -> `se_sss_highlights`.
 - Category counts of semantic results (`lib/semantic_search/view/semantic_search_results_screen.dart:283`) -> app.
-- Download / update the model and vectors (`lib/semantic_search/repository/semantic_search_repository.dart:447`) -> `se_sss_update_*` (the engine downloads); the app's own download, mirror or Drive import, then install of the local files (`:1805`) -> **gap 6**.
+- Download / update the model and vectors (`lib/semantic_search/repository/semantic_search_repository.dart:447`) -> `se_sss_update_*` (the engine downloads); the app's own download, mirror or Drive import, then install of the local files (`:1805`) -> `se_sss_update_start` with `mirror_dir` (or `host_http` + `local_source`).
 - Verify, compact, retire the old generation (`lib/semantic_search/repository/semantic_search_repository.dart:804`, `:1866`, `:1875`) -> `se_sss_verify` / `_compact` / `_retire_previous`.
 - Coverage and covered books (`lib/semantic_search/repository/semantic_search_repository.dart:812`, `:849`) -> `se_sss_coverage` / `_covered_books`.
 - Plugins: nearest lines, embed, query tokens (`lib/plugins/bridge/plugin_semantic_bridge.dart:249`, `:106`, `:90`) -> `se_sss_nearest` / `_embed` / `_query_tokens`.
@@ -106,7 +106,7 @@ Library search:
 Search by meaning:
 
 - Search by meaning tab (`V/features/full-text-search/useFullTextSearch.ts:398`) -> Otzaria sets: `se_sss_search`; Pardes / Zayit packs: **gap 4** (`C/KitveiHakodesh.Core/SemanticSearch/SemanticSearcher.cs:169`).
-- Install / update / remove a pack (`V/webview-host/semanticApi.ts:82`, `:83`) -> `se_sss_update_*` (Otzaria sets); Pardes pack list: app.
+- Install / update / remove a pack (`V/webview-host/semanticApi.ts:82`, `:83`) -> `se_sss_update_*` (Otzaria sets; vectors the user downloaded: `mirror_dir`); Pardes pack list: app.
 - Grade results (`V/webview-host/semanticApi.ts:98`) -> app.
 
 Typing and finding in texts:
@@ -147,5 +147,5 @@ Catalog and lookups:
 | 3 | Regex across spaces or anchored over the whole library | Otzaria | Closed in ABI 71: search option `line_regex` (candidates from the pattern's fixed words, the host's texts decide them) | - |
 | 4 | Search by meaning on Pardes's own pack (tandem Pardes / Zayit) | Kitvei HaKodesh | A reader of Pardes's Lucene vector pack (old `se_knn_*`, ABI 67); SeforimSemanticSearch reads only its own IVF sets | M |
 | 5 | Find with word signs, distance and order in a text with no index (book view, PDF, folder text) | Kitvei HaKodesh | Closed in ABI 71: `se_find_in_texts` (C# `TextFinder.Find`, Dart `findInTexts`) runs the library search's request on given texts | - |
-| 6 | Install semantic vectors the app downloaded itself (mirror, Drive import) | Otzaria | No C ABI call installs local package files (`se_sss_update_start` takes URLs); whether a mirror URL covers it: not checked | S |
+| 6 | Install semantic vectors the app downloaded itself (mirror, Drive import) | both | ✅ Closed (ABI 73): update option `mirror_dir` (a folder with Otzaria's mirror index `otzaria-mirror-api.json`: never the network), or `host_http` + `local_source` (the host answers from its own source); C# `SemanticUpdateRequest.MirrorDir` / `HostHttp`, Dart `SemanticUpdate.start(mirrorDir:, hostHttp:)`; `check_only` shows what it would install. A bare folder of release assets with no mirror index: not supported | - |
 | 7 | Both apps on the same data at once: Kitvei HaKodesh reads another app's installed pack in place (`C/KitveiHakodesh.Core/SemanticSearch/SemanticSearchLibrary.cs:69`) | both | A lock shared by the apps (README roadmap, open) | M |

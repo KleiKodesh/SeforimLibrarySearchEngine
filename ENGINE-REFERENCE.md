@@ -2922,6 +2922,45 @@ or file formats is in the engine: the host extracts the text and feeds lines.
 
 The old semantic code lives on branch `old-semantic`. On master only SeforimSemanticSearch remains (see CLAUDE.md, "SeforimSemanticSearch").
 
+### Updates, installs and checks (ABI 73, `mod sss` in `engine/src/ffi.rs`)
+
+`se_sss_update_start(request)` runs SeforimSemanticSearch's `Engine::check_for_updates` on its own thread
+(progress / cancel / wait / free). The request (`UpdateRequest`) also takes:
+
+- `host_http`: every request goes through the host's own HTTP stack (proxy, certificates, a mirror's
+  handler). The engine queues them; the host takes one with `se_sss_http_next(update, wait_ms)` (`{"id",
+  "method", "url", "headers", "follow_redirects", "timeout_ms"}` or null) and answers with
+  `se_sss_http_head` (status + headers), `se_sss_http_body` (bytes in order into an 8 MiB buffer: 0 taken,
+  1 gone, 2 full = send again) and `se_sss_http_end` (null error = complete). A pull model, so a Dart host
+  needs no native callback on a foreign thread. A request with no answer for 30 s fails as a network error.
+  C# `SemanticUpdate.ServeHttp(HttpClient)`, Dart `SemanticUpdate.serveHttp(HttpClient, mapUrl:)` serve them.
+- `local_source` (with `host_http`): the host answers from a local source: no page probe, timeouts or retries.
+- `check_only`: the check stops before its first download; the outcome's `plan` (`UpdatePlan`: `releases`
+  [{`release_tag`, `from`, `to`, `bytes`, `retrain`}], `bytes`, `model_bytes`, `model_label`) says what the
+  update would install, for a consent step; null when up to date or nothing is published for the host's
+  version. Nothing is downloaded or installed. (In the submodule: `UpdateRequest::check_only`.)
+- `mirror_dir`: install from a folder the user has (gap 6: Otzaria's update mirror, a Drive copy):
+  `otzaria-mirror-api.json` (formatVersion 1: `repositories {"owner/name": {releases, latest?}}`, `files
+  {url: {path, size, sha256?}}`) at its root. The engine answers the GitHub releases API (pages, `latest`,
+  `tags/`) and the files (with Range) from it, never the network; a URL it does not list is 404. Paths stay
+  inside the folder (no symlinks). Not with `host_http`. A folder without the index: `not_found`.
+
+Without a set or an engine:
+- `se_sss_vectors_format(dir)`: `keyed` (the set this engine opens), `oxv` (Otzaria's earlier format: an
+  update replaces it), `unknown` (damaged or newer), null (nothing installed). No error for a foreign format.
+- `se_sss_vectors_info(dir)` carries `format`; an `oxv` set reads as such (its library version, segments),
+  not as damage.
+- `se_sss_model_check({"model_dir", "graph"?, "onnx_runtime"?, "text"?}, cancel)`: loads the query model with
+  the given ONNX Runtime and embeds one query, as a search would: `{family_id, checksum, quantization,
+  tokenizer_checksum, embedding_dim, graph, backend, norm, load_ms, embed_ms}`; `model_missing` /
+  `onnx_runtime_unavailable` when it does not load.
+
+C# and Dart return typed results for every semantic call (`SemanticInfo`, `SemanticModelInfo`,
+`SemanticVectorsInfo`, `SemanticCoverage`, `SemanticCoveredBooks`, `SemanticUpdateOutcome` with
+`SemanticUpdatePlan`, `SemanticModelCheck`); the wire format is unchanged. Tests:
+`dev/engine-tests/ffi/sss.rs` (both wire formats, a local stand-in GitHub), the C# `semantic-selftest`,
+Dart `otzaria/demo/test/sss_test.dart`; CI job `sss-bindings` (push-checks.yml).
+
 ### Combined (hybrid) search (ABI 72, `search/_hybrid.rs`)
 
 One call, `LineIndex::hybrid_search` / `se_hybrid_search(index, sss engine or null, request, token)`;

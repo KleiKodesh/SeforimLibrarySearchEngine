@@ -4,7 +4,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Text.Json;
 using KitveiHakodesh.Search.Semantic;
 
@@ -39,10 +43,13 @@ namespace SeforimSearch.Demo
             }
 
             var info = SemanticEngine.VectorsInfo(vectors)!;
-            Ok(Convert.ToInt64(info["library_version"]) == version, "vectors_info library_version");
+            Ok(info.LibraryVersion == version && info.Format == "keyed" && info.ModelsInstalled.Contains("int8"), "vectors_info (typed, format keyed)");
             Ok(SemanticEngine.VectorsInfo(vectors + "_none") == null, "vectors_info of nothing is null");
-            Ok(Convert.ToInt64(SemanticEngine.Coverage(vectors)["books_covered"]) > 0, "coverage");
-            Ok(((List<object?>)SemanticEngine.CoveredBooks(vectors)["book_ids"]!).Count > 0, "covered_books");
+            Ok(SemanticEngine.VectorsFormat(vectors) == "keyed" && SemanticEngine.VectorsFormat(vectors + "_none") == null, "vectors_format");
+            var coverage = SemanticEngine.Coverage(vectors);
+            Ok(coverage.BooksCovered > 0 && coverage.Ratio > 0 && coverage.VectorsLibraryVersion == version, "coverage (typed)");
+            var covered = SemanticEngine.CoveredBooks(vectors);
+            Ok(covered.BookIds.Count > 0 && covered.SetKey.Length > 0, "covered_books (typed)");
             Ok(SemanticEngine.CoveredBooksStamp(vectors) != null, "covered_books_stamp");
             var span = SemanticEngine.WindowSpan(lines[4].Text, 0);
             Ok(span == null || span.Value.Start <= span.Value.End, "window_span");
@@ -51,8 +58,10 @@ namespace SeforimSearch.Demo
             using (var engine = SemanticEngine.Open(vectors))
             {
                 Ok(engine.LibraryVersion == version, "library_version");
-                Ok(Convert.ToInt64(engine.Info["library_version"]) == version, "info");
-                Ok(!string.IsNullOrEmpty(engine.ModelInfo["family_id"] as string), "model_info");
+                var engineInfo = engine.Info;
+                Ok(engineInfo.LibraryVersion == version && engineInfo.ModelFamily == info.ModelFamily && engineInfo.EmbeddingDim > 0, "info (typed)");
+                var model = engine.ModelInfo;
+                Ok(model.FamilyId == info.ModelFamily && model.Quantization == "int8" && model.License.Count == 1, "model_info (typed, licence)");
                 Ok(engine.Reload()["reloaded"] is false, "reload");
                 string query = lines[4].Text;
                 var result = engine.Search(query, k: 5);
@@ -68,7 +77,7 @@ namespace SeforimSearch.Demo
                 });
                 Ok(((List<object?>)near["hits"]!).Count > 0, "nearest");
                 var emb = engine.Embed(new[] { query, lines[3].Text });
-                Ok(emb.Count == 2 && emb[0].Length == Convert.ToInt64(engine.Info["embedding_dim"]), "embed");
+                Ok(emb.Count == 2 && emb[0].Length == engine.Info.EmbeddingDim, "embed");
                 Throws("engine", () => engine.QueryTokens(new[] { query }), "query_tokens (the stand-in has no tokenizer)");
                 Ok(engine.Highlights(query, new[] { query, lines[3].Text }).Count == 2, "highlights");
                 Ok(engine.HighlightsNow(query, new[] { query }).Highlights.Count == 1, "highlights_now");
@@ -90,6 +99,73 @@ namespace SeforimSearch.Demo
                 catch (SemanticSearchException e) { Ok(true, "update against nothing fails -> " + e.Kind); }
                 Ok(update.Progress.State == "failed" && update.Progress.Error != null, "update progress");
             }
+
+            // Updates through the host's HTTP (HttpClient to the stand-in GitHub), check-only, a mirror
+            // folder (vectors the user has on a drive), and the query model run with no set.
+            var root = doc.RootElement;
+            string catalogUrl = root.GetProperty("catalog_url").GetString()!, apiBase = root.GetProperty("api_base").GetString()!;
+            string webBase = root.GetProperty("web_base").GetString()!, mirrorDir = root.GetProperty("mirror_dir").GetString()!;
+            string modelDir = root.GetProperty("model_dir").GetString()!;
+            using var http = new HttpClient(new StandIn(root.GetProperty("port").GetInt32()) { InnerHandler = new HttpClientHandler() });
+            SemanticUpdateRequest Request(string dir, long v) => new SemanticUpdateRequest(dir, v, catalogUrl, apiBase)
+            { WebBase = webBase, NetworkRetryDelays = Array.Empty<TimeSpan>(), FailWhenBusy = true };
+
+            using (var update = SemanticUpdate.Start(new SemanticUpdateRequest(vectors, version + 1, catalogUrl, apiBase)
+                   { WebBase = webBase, HostHttp = true, CheckOnly = true, NetworkRetryDelays = Array.Empty<TimeSpan>(), FailWhenBusy = true }))
+            {
+                update.ServeHttp(http);
+                var check = update.Wait();
+                var plan = check.Plan;
+                Ok(!check.Updated && check.From == version && plan != null && plan.Releases.Count == 1 && plan.Releases[0].From == version
+                   && plan.Releases[0].To == version + 1 && plan.Releases[0].ReleaseTag.Contains("delta") && plan.ModelBytes == 0
+                   && plan.Bytes == plan.Releases[0].Bytes && plan.Bytes > 0, "check only: the delta planned (tag, bytes), nothing downloaded");
+                Ok(SemanticEngine.VectorsInfo(vectors)!.LibraryVersion == version, "check only: the set unchanged");
+            }
+            string fresh = Path.Combine(tmp, "host-http");
+            var hostRequest = Request(fresh, version);
+            hostRequest.HostHttp = true;
+            using (var update = SemanticUpdate.Start(hostRequest))
+            {
+                update.ServeHttp(http);
+                var outcome = update.Wait();
+                Ok(outcome.Updated && outcome.To == version && outcome.Packages.Count == 1 && outcome.Packages[0].From == null
+                   && outcome.DownloadedBytes > 0 && outcome.Model != null && outcome.Model.Downloaded && outcome.Plan == null,
+                   "update through the host's HTTP (typed outcome)");
+                Ok(update.Progress.State == "done", "update progress done");
+                Ok(SemanticEngine.VectorsFormat(fresh) == "keyed", "the update installed a keyed set");
+            }
+            using (var update = SemanticUpdate.Start(hostRequest))
+            {
+                using var stop = new CancellationTokenSource();
+                stop.Cancel();
+                update.ServeHttp(http, stop.Token);
+                try { update.Wait(); Ok(false, "a cancelled update fails"); }
+                catch (SemanticSearchException e) { Ok(e.Kind == "cancelled", "a cancelled update -> " + e.Kind); }
+            }
+            string fromMirror = Path.Combine(tmp, "from-mirror");
+            var mirrorCheck = Request(fromMirror, version + 1);
+            mirrorCheck.MirrorDir = mirrorDir;
+            mirrorCheck.CheckOnly = true;
+            using (var update = SemanticUpdate.Start(mirrorCheck))
+            {
+                var check = update.Wait();
+                Ok(check.From == null && check.Plan != null && check.Plan.ModelBytes > 0 && check.Plan.Releases.Count == 1
+                   && check.Plan.Releases[0].From == null && check.Plan.Releases[0].To == version + 1, "mirror folder: check only");
+            }
+            mirrorCheck.CheckOnly = false;
+            using (var update = SemanticUpdate.Start(mirrorCheck))
+            {
+                var outcome = update.Wait();
+                Ok(outcome.Updated && outcome.To == version + 1, "mirror folder: installed the vectors the user has");
+                Ok(SemanticEngine.VectorsInfo(fromMirror)!.LibraryVersion == version + 1, "mirror folder: the set is at the new version");
+            }
+            mirrorCheck.MirrorDir = Path.Combine(tmp, "no-mirror");
+            Throws("not_found", () => SemanticUpdate.Start(mirrorCheck).Dispose(), "a folder with no mirror index");
+
+            var ran = SemanticEngine.ModelCheck(modelDir, text: lines[4].Text);
+            Ok(ran.FamilyId == info.ModelFamily && ran.EmbeddingDim > 0 && Math.Abs(ran.Norm - 1) < 1e-3 && ran.Quantization == "int8", "model check with no set");
+            Throws("model_missing", () => SemanticEngine.ModelCheck(Path.Combine(tmp, "no-model")), "model check of nothing");
+
             try { Directory.Delete(tmp, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
 
             Console.WriteLine(failed == 0 ? "all passed" : failed + " failed");
@@ -164,6 +240,21 @@ namespace SeforimSearch.Demo
                 catch (KitveiHakodesh.Search.SeforimEngineException e) { ok(e.Message.Contains("nope"), "hybrid: unknown column -> " + e.Message); }
             }
             try { Directory.Delete(dir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+
+        /// <summary>The host's HTTP stack pointed at the stand-in GitHub: https://host/path goes to
+        /// http://127.0.0.1:port/host/path.</summary>
+        private sealed class StandIn : DelegatingHandler
+        {
+            private readonly int _port;
+            public StandIn(int port) { _port = port; }
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                var uri = request.RequestUri!;
+                request.RequestUri = new Uri($"http://127.0.0.1:{_port}/{uri.Host}{uri.PathAndQuery}");
+                return base.SendAsync(request, cancellationToken);
+            }
         }
     }
 }

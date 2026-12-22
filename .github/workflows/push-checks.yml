@@ -45,7 +45,12 @@ jobs:
         run: |
           set -o pipefail
           cargo build --release --locked -p seforim-engine --no-default-features --features semantic-test --target-dir target/sss-test 2>&1 | tail -3
-          cargo run --release --locked -p semantic-test-library -- "$RUNNER_TEMP/semantic-test-library" > "$RUNNER_TEMP/semantic-test-library.json"
+          cargo build --release --locked -p semantic-test-library 2>&1 | tail -3
+          # --serve: the fixture's stand-in GitHub keeps answering (updates through the host's HTTP)
+          # until the job ends; its JSON is written once the library is built.
+          target/release/semantic-test-library "$RUNNER_TEMP/semantic-test-library" --serve > "$RUNNER_TEMP/semantic-test-library.json" &
+          for i in $(seq 300); do [ -s "$RUNNER_TEMP/semantic-test-library.json" ] && break; sleep 1; done
+          [ -s "$RUNNER_TEMP/semantic-test-library.json" ] || { echo "the test library was not built"; exit 1; }
           case "$RUNNER_OS" in
             Windows) lib=seforim_search_native.dll ;;
             macOS) lib=libseforim_search_native.dylib ;;
@@ -54,6 +59,8 @@ jobs:
           echo "SSS_NATIVE=$(pwd -W 2>/dev/null || pwd)/target/sss-test/release/$lib" >> "$GITHUB_ENV"
       - name: Rust hybrid search (dev/engine-tests/hybrid.rs)
         run: SEFORIM_SEMANTIC_TEST_LIBRARY="$RUNNER_TEMP/semantic-test-library.json" cargo test --release --locked -p engine-tests --no-default-features --features semantic-test --target-dir target/sss-test --test hybrid
+      - name: Rust se_sss_* through the C ABI (dev/engine-tests/ffi/sss.rs)
+        run: cargo test --release --locked -p engine-tests --no-default-features --features semantic-test --target-dir target/sss-test --test sss_ffi
       - name: C# (JSON, then MessagePack)
         run: |
           p=kitveihakodesh/demo

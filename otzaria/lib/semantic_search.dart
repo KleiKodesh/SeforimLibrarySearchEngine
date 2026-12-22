@@ -1,12 +1,16 @@
 /// Semantic search: SeforimSemanticSearch (Otzaria's semantic library, submodule
 /// engine/SeforimSemanticSearch) through its C ABI (se_sss_*, engine/src/ffi.rs), in the same
 /// native library as the full-text engine: open an installed set, search, similar lines,
-/// nearest, highlights, embeddings, updates, compaction, verification. Results are the API's
-/// own JSON. Import `package:otzaria_search/semantic_search.dart`.
+/// nearest, highlights, embeddings, updates (through the host's own HTTP, check-only, from a
+/// mirror folder or a folder of release files), the query model with no set, compaction,
+/// verification. Results are typed (the rarer maintenance results stay the API's JSON).
+/// Import `package:otzaria_search/semantic_search.dart`.
 library;
 
 import 'dart:convert';
 import 'dart:ffi';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
@@ -72,7 +76,18 @@ final class _Sss {
         updateProgress = n.lib.lookupFunction<_S Function(_P), _S Function(_P)>('se_sss_update_progress'),
         updateCancel = n.lib.lookupFunction<Void Function(_P), void Function(_P)>('se_sss_update_cancel'),
         updateWait = n.lib.lookupFunction<_S Function(_P), _S Function(_P)>('se_sss_update_wait'),
-        updateFree = n.lib.lookupFunction<Void Function(_P), void Function(_P)>('se_sss_update_free');
+        updateFree = n.lib.lookupFunction<Void Function(_P), void Function(_P)>('se_sss_update_free'),
+        httpNext = n.lib.lookupFunction<_S Function(_P, Uint32), _S Function(_P, int)>('se_sss_http_next'),
+        httpHead = n.lib.lookupFunction<Int32 Function(_P, Uint64, Uint16, Pointer<Uint8>, Size),
+            int Function(_P, int, int, Pointer<Uint8>, int)>('se_sss_http_head'),
+        httpBody = n.lib.lookupFunction<Int32 Function(_P, Uint64, Pointer<Uint8>, Size, Uint32),
+            int Function(_P, int, Pointer<Uint8>, int, int)>('se_sss_http_body'),
+        httpEnd = n.lib.lookupFunction<Int32 Function(_P, Uint64, Pointer<Uint8>, Size),
+            int Function(_P, int, Pointer<Uint8>, int)>('se_sss_http_end'),
+        vectorsFormat = n.lib.lookupFunction<_S Function(Pointer<Uint8>, Size), _S Function(Pointer<Uint8>, int)>(
+            'se_sss_vectors_format'),
+        modelCheck = n.lib.lookupFunction<_S Function(Pointer<Uint8>, Size, _P), _S Function(Pointer<Uint8>, int, _P)>(
+            'se_sss_model_check');
 
   static _S Function(_P, Pointer<Uint8>, int, _P) _req(SeforimNative n, String name) =>
       n.lib.lookupFunction<_S Function(_P, Pointer<Uint8>, Size, _P), _S Function(_P, Pointer<Uint8>, int, _P)>(name);
@@ -82,8 +97,12 @@ final class _Sss {
   final _P Function() cancelNew;
   final void Function(_P) cancel, cancelFree, close, updateCancel, updateFree;
   final _P Function(Pointer<Uint8>, int) open, updateStart;
-  final _S Function(Pointer<Uint8>, int) vectorsInfo, coveredBooksStamp;
-  final _S Function(Pointer<Uint8>, int, _P) coverage, coveredBooks;
+  final _S Function(Pointer<Uint8>, int) vectorsInfo, coveredBooksStamp, vectorsFormat;
+  final _S Function(Pointer<Uint8>, int, _P) coverage, coveredBooks, modelCheck;
+  final _S Function(_P, int) httpNext;
+  final int Function(_P, int, int, Pointer<Uint8>, int) httpHead;
+  final int Function(_P, int, Pointer<Uint8>, int, int) httpBody;
+  final int Function(_P, int, Pointer<Uint8>, int) httpEnd;
   final _S Function(Pointer<Uint8>, int, int) windowSpan;
   final int Function(_P) libraryVersion;
   final _S Function(_P) info, modelInfo, reload, updateProgress, updateWait;
@@ -183,6 +202,268 @@ class QuickHighlights {
   final List<int> pending;
 }
 
+int? _optInt(Object? v) => (v as num?)?.toInt();
+int _int(Object? v) => (v as num).toInt();
+
+/// A licence or notice file of the query model, as its authors wrote it.
+class SemanticLicenseText {
+  SemanticLicenseText.fromJson(Map<String, Object?> j)
+      : file = j['file'] as String,
+        text = j['text'] as String;
+  final String file, text;
+}
+
+/// What an open engine holds (`Info`).
+class SemanticInfo {
+  SemanticInfo.fromJson(Map<String, Object?> j)
+      : vectorsDir = j['vectors_dir'] as String,
+        generation = _int(j['generation']),
+        libraryVersion = _int(j['library_version']),
+        libraryReleaseTag = j['library_release_tag'] as String,
+        setBooks = _int(j['set_books']),
+        segments = _int(j['segments']),
+        slotsLive = _int(j['slots_live']),
+        slotsDead = _int(j['slots_dead']),
+        bytesOnDisk = _int(j['bytes_on_disk']),
+        needsCompaction = j['needs_compaction'] as bool,
+        recoveredFromPrevious = j['recovered_from_previous'] as bool,
+        identityDigest = j['identity_digest'] as String,
+        modelFamily = j['model_family'] as String,
+        embeddingDim = _int(j['embedding_dim']),
+        modelLoaded = j['model_loaded'] as bool,
+        embeddingBackend = j['embedding_backend'] as String?;
+  final String vectorsDir, libraryReleaseTag, identityDigest;
+
+  /// The model family, as `repository@revision`.
+  final String modelFamily;
+  final int generation, libraryVersion, segments, slotsLive, slotsDead, bytesOnDisk, embeddingDim;
+
+  /// Books the key file of the open generation holds.
+  final int setBooks;
+  final bool needsCompaction, recoveredFromPrevious, modelLoaded;
+  final String? embeddingBackend;
+}
+
+/// The query model an engine opened, with its licence (`ModelInfo`).
+class SemanticModelInfo {
+  SemanticModelInfo.fromJson(Map<String, Object?> j)
+      : familyId = j['family_id'] as String,
+        tokenizerChecksum = j['tokenizer_checksum'] as String,
+        checksum = j['checksum'] as String,
+        quantization = j['quantization'] as String,
+        embeddingDim = _int(j['embedding_dim']),
+        graph = j['graph'] as String,
+        license = [for (final l in (j['license'] as List?) ?? const []) SemanticLicenseText.fromJson(_map(l))];
+  final String familyId, tokenizerChecksum;
+
+  /// The package checksum (`otzaria-onnx-package-v1`).
+  final String checksum;
+
+  /// `int8` or `fp32`.
+  final String quantization;
+  final int embeddingDim;
+
+  /// The ONNX graph the engine runs.
+  final String graph;
+  final List<SemanticLicenseText> license;
+}
+
+/// What a set directory holds, read without opening it (`VectorsInfo`).
+class SemanticVectorsInfo {
+  SemanticVectorsInfo.fromJson(Map<String, Object?> j)
+      : format = j['format'] as String,
+        generation = _int(j['generation']),
+        libraryVersion = _int(j['library_version']),
+        libraryReleaseTag = j['library_release_tag'] as String,
+        segments = _int(j['segments']),
+        slotsLive = _int(j['slots_live']),
+        bytesOnDisk = _int(j['bytes_on_disk']),
+        needsCompaction = j['needs_compaction'] as bool,
+        modelFamily = j['model_family'] as String,
+        modelsInstalled = [for (final m in j['models_installed'] as List) m as String];
+
+  /// `keyed`: the set this engine opens; `oxv`: Otzaria's earlier format, which it does not
+  /// open (an update replaces it).
+  final String format;
+  final int generation, libraryVersion, segments, slotsLive, bytesOnDisk;
+  final String libraryReleaseTag, modelFamily;
+  final bool needsCompaction;
+
+  /// The precisions of the installed models the set accepts; empty when it needs a model.
+  final List<String> modelsInstalled;
+}
+
+/// How much of the library a set covers (`Coverage`).
+class SemanticCoverage {
+  SemanticCoverage.fromJson(Map<String, Object?> j)
+      : liveKeyedLines = _int(j['live_keyed_lines']),
+        coveredLines = _int(j['covered_lines']),
+        booksLive = _int(j['books_live']),
+        booksCovered = _int(j['books_covered']),
+        vectorsLibraryVersion = _int(j['vectors_library_version']),
+        ratio = (j['ratio'] as num).toDouble();
+
+  /// Lines the recipe embeds.
+  final int liveKeyedLines;
+  final int coveredLines, booksLive, booksCovered, vectorsLibraryVersion;
+
+  /// `coveredLines / liveKeyedLines`, or 0.
+  final double ratio;
+}
+
+/// The books a set covers, and the state of the set the answer is for (`CoveredBooks`).
+class SemanticCoveredBooks {
+  SemanticCoveredBooks.fromJson(Map<String, Object?> j)
+      : bookIds = [for (final id in j['book_ids'] as List) _int(id)],
+        setKey = j['set_key'] as String,
+        generation = _int(j['generation']),
+        vectorsLibraryVersion = _int(j['vectors_library_version']),
+        recoveredFromPrevious = j['recovered_from_previous'] as bool;
+  final List<int> bookIds;
+
+  /// Compare for equality only.
+  final String setKey;
+  final int generation, vectorsLibraryVersion;
+  final bool recoveredFromPrevious;
+}
+
+/// A release an update installed (or a check-only update would install).
+class SemanticPlannedRelease {
+  SemanticPlannedRelease.fromJson(Map<String, Object?> j)
+      : releaseTag = j['release_tag'] as String,
+        from = _optInt(j['from']),
+        to = _int(j['to']),
+        bytes = _int(j['bytes']),
+        retrain = j['retrain'] as String?;
+  final String releaseTag;
+
+  /// The library version a delta starts from; null for a base.
+  final int? from;
+  final int to, bytes;
+  final String? retrain;
+}
+
+/// The query model an update left installed.
+class SemanticModelOutcome {
+  SemanticModelOutcome.fromJson(Map<String, Object?> j)
+      : label = j['label'] as String,
+        familyId = j['family_id'] as String,
+        quantization = j['quantization'] as String,
+        checksum = j['checksum'] as String,
+        downloaded = j['downloaded'] as bool;
+
+  /// The catalogue's name for it, to show the user.
+  final String label;
+  final String familyId, quantization, checksum;
+
+  /// Downloaded by this update: an open engine opens again to use it.
+  final bool downloaded;
+}
+
+/// What a check-only update would download, for a consent step ("update available, N MB").
+class SemanticUpdatePlan {
+  SemanticUpdatePlan.fromJson(Map<String, Object?> j)
+      : releases = [for (final r in j['releases'] as List) SemanticPlannedRelease.fromJson(_map(r))],
+        bytes = _int(j['bytes']),
+        modelBytes = _int(j['model_bytes']),
+        modelLabel = j['model_label'] as String;
+
+  /// The releases the update would install, in order (a base, or a chain of deltas).
+  final List<SemanticPlannedRelease> releases;
+
+  /// Bytes the update would download: the model's missing files and the releases'.
+  final int bytes;
+
+  /// Of those, the model's (0 when the model it needs is installed).
+  final int modelBytes;
+
+  /// The catalogue's name of the model the vectors need, to show the user.
+  final String modelLabel;
+}
+
+/// What an update did (`UpdateOutcome`).
+class SemanticUpdateOutcome {
+  SemanticUpdateOutcome.fromJson(Map<String, Object?> j)
+      : updated = j['updated'] as bool,
+        from = _optInt(j['from']),
+        to = _optInt(j['to']),
+        packages = [for (final p in j['packages'] as List) SemanticPlannedRelease.fromJson(_map(p))],
+        downloadedBytes = _int(j['downloaded_bytes']),
+        unpublishedVersion = _optInt(j['unpublished_version']),
+        model = j['model'] == null ? null : SemanticModelOutcome.fromJson(_map(j['model'])),
+        plan = j['plan'] == null ? null : SemanticUpdatePlan.fromJson(_map(j['plan']));
+
+  /// Whether a release was installed.
+  final bool updated;
+  final int? from, to;
+  final List<SemanticPlannedRelease> packages;
+  final int downloadedBytes;
+
+  /// The host's version, when no vectors are published for it yet.
+  final int? unpublishedVersion;
+  final SemanticModelOutcome? model;
+
+  /// A check-only update's plan, when it would download anything; null when up to date or
+  /// nothing is published for the host's version.
+  final SemanticUpdatePlan? plan;
+}
+
+/// A query model loaded and run with no vector set ([SemanticEngine.modelCheck]).
+class SemanticModelCheck {
+  SemanticModelCheck.fromJson(Map<String, Object?> j)
+      : familyId = j['family_id'] as String,
+        checksum = j['checksum'] as String,
+        quantization = j['quantization'] as String,
+        tokenizerChecksum = j['tokenizer_checksum'] as String,
+        embeddingDim = _int(j['embedding_dim']),
+        graph = j['graph'] as String,
+        backend = j['backend'] as String?,
+        norm = (j['norm'] as num).toDouble(),
+        loadMs = _int(j['load_ms']),
+        embedMs = _int(j['embed_ms']);
+  final String familyId, checksum, quantization, tokenizerChecksum, graph;
+  final int embeddingDim, loadMs, embedMs;
+
+  /// The embedding backend that ran (`onnx` in a release build).
+  final String? backend;
+
+  /// The query vector's norm: 1 for a good vector.
+  final double norm;
+}
+
+/// A request an update asks the host to send (`hostHttp`).
+class SemanticHttpRequest {
+  SemanticHttpRequest.fromJson(Map<String, Object?> j)
+      : id = _int(j['id']),
+        method = j['method'] as String,
+        url = j['url'] as String,
+        headers = [for (final h in j['headers'] as List) ((h as List)[0] as String, h[1] as String)],
+        followRedirects = j['follow_redirects'] as bool,
+        timeout = j['timeout_ms'] == null ? null : Duration(milliseconds: _int(j['timeout_ms']));
+  final int id;
+
+  /// `GET` or `HEAD`.
+  final String method;
+  final String url;
+  final List<(String, String)> headers;
+  final bool followRedirects;
+
+  /// The whole call's ceiling; null for a download (it runs as long as bytes come).
+  final Duration? timeout;
+}
+
+/// What the update did with body bytes the host sent.
+enum SemanticBodyResult {
+  /// Taken.
+  taken,
+
+  /// The update no longer wants this response: stop sending it.
+  gone,
+
+  /// The update's buffer stayed full for the wait: send the same bytes again.
+  full,
+}
+
 /// An update check's progress.
 class SemanticUpdateProgress {
   SemanticUpdateProgress.fromJson(Map<String, Object?> j)
@@ -206,12 +487,20 @@ class SemanticUpdateProgress {
   final String? error;
 }
 
-/// An update check running on its own native thread (`Engine::check_for_updates`).
+/// An update running on its own native thread (`Engine::check_for_updates`): poll [progress],
+/// [cancel], then [wait]. With `hostHttp`, [serveHttp] sends its requests first.
 final class SemanticUpdate {
   SemanticUpdate._(this._p);
 
-  /// Starts a check: [libraryVersion] (and [libraryTag]) is the host's library, [catalogUrl]
+  /// Starts an update: [libraryVersion] (and [libraryTag]) is the host's library, [catalogUrl]
   /// Otzaria's model catalogue, [apiBase] / [webBase] where the vectors releases are.
+  /// [hostHttp]: the host sends every request ([serveHttp], or [nextHttpRequest] and the rest):
+  /// its own HTTP stack, proxy, certificates. [localSource] (with [hostHttp]): the host answers
+  /// from a local source: no page probe, no timeouts, no retries. [checkOnly]: stop before the
+  /// first download; [wait]'s outcome has the [SemanticUpdateOutcome.plan] (releases, bytes),
+  /// nothing downloaded or installed. [mirrorDir]: install from a mirror folder the user has
+  /// (Otzaria's update mirror, `otzaria-mirror-api.json` at its root), never the network; not
+  /// with [hostHttp].
   factory SemanticUpdate.start({
     required String vectorsDir,
     required int libraryVersion,
@@ -223,6 +512,10 @@ final class SemanticUpdate {
     List<Duration>? networkRetryDelays,
     Duration? busyRetryDelay,
     bool failWhenBusy = false,
+    bool hostHttp = false,
+    bool localSource = false,
+    bool checkOnly = false,
+    String? mirrorDir,
   }) {
     final s = _Sss.instance;
     final p = s.withJson({
@@ -235,6 +528,10 @@ final class SemanticUpdate {
       'cached_releases': cachedReleases,
       if (networkRetryDelays != null) 'network_retry_delays_ms': [for (final d in networkRetryDelays) d.inMilliseconds],
       if (failWhenBusy) 'busy_retry_delay_ms': -1 else if (busyRetryDelay != null) 'busy_retry_delay_ms': busyRetryDelay.inMilliseconds,
+      'host_http': hostHttp,
+      'local_source': localSource,
+      'check_only': checkOnly,
+      'mirror_dir': mirrorDir,
     }, s.updateStart);
     if (p == nullptr) throw s.error();
     return SemanticUpdate._(p);
@@ -245,10 +542,106 @@ final class SemanticUpdate {
   SemanticUpdateProgress get progress => SemanticUpdateProgress.fromJson(_map(_Sss.instance.take(_Sss.instance.updateProgress(_p))));
   void cancel() => _Sss.instance.updateCancel(_p);
 
-  /// Blocks until the check ends: its outcome (`UpdateOutcome` JSON), once.
-  Map<String, Object?> wait() => _map(_Sss.instance.take(_Sss.instance.updateWait(_p)));
+  /// Blocks until the update ends: its outcome (with `checkOnly`, its plan), once.
+  SemanticUpdateOutcome wait() =>
+      SemanticUpdateOutcome.fromJson(_map(_Sss.instance.take(_Sss.instance.updateWait(_p))));
 
-  /// Cancels a running check, waits for it, frees it.
+  static int _ms(Duration d) => d.inMilliseconds.clamp(0, 0xFFFFFFFF);
+
+  /// The next request the update needs sent (`hostHttp`), waiting up to [wait] (blocking);
+  /// null when none came.
+  SemanticHttpRequest? nextHttpRequest({Duration wait = Duration.zero}) {
+    final s = _Sss.instance;
+    final v = s.take(s.httpNext(_p, _ms(wait)));
+    return v == null ? null : SemanticHttpRequest.fromJson(_map(v));
+  }
+
+  /// The response to request [id]: its status and headers. False: the update no longer wants
+  /// it (send nothing more).
+  bool respondHttp(int id, int status, List<(String, String)> headers) {
+    final s = _Sss.instance;
+    final code = s.withJson([for (final (n, v) in headers) [n, v]], (p, l) => s.httpHead(_p, id, status, p, l));
+    if (code < 0) throw s.error();
+    return code == 0;
+  }
+
+  /// The next bytes of request [id]'s body, in order; waits (blocking) up to [wait] while the
+  /// update's buffer is full.
+  SemanticBodyResult sendHttpBody(int id, Uint8List bytes, {Duration wait = Duration.zero}) {
+    final s = _Sss.instance;
+    final buffer = calloc<Uint8>(bytes.isEmpty ? 1 : bytes.length);
+    try {
+      buffer.asTypedList(bytes.length).setAll(0, bytes);
+      final code = s.httpBody(_p, id, buffer, bytes.length, _ms(wait));
+      if (code < 0) throw s.error();
+      return switch (code) { 0 => SemanticBodyResult.taken, 1 => SemanticBodyResult.gone, _ => SemanticBodyResult.full };
+    } finally {
+      calloc.free(buffer);
+    }
+  }
+
+  /// Ends request [id]: [error] null when the body is complete, else why the call failed
+  /// (before the response or within the body). False: the update no longer wanted it.
+  bool endHttp(int id, [String? error]) {
+    final s = _Sss.instance;
+    final code = s.withBytes(error ?? '', (p, l) => s.httpEnd(_p, id, p, l));
+    if (code < 0) throw s.error();
+    return code == 0;
+  }
+
+  /// Sends the update's requests through [client] (the host's own HTTP stack) until the update
+  /// ends; then call [wait]. [mapUrl] rewrites each URL before it is sent (a mirror's or a
+  /// stand-in's address). Requests go one at a time, as the update sends them.
+  Future<void> serveHttp(HttpClient client, {Uri Function(Uri url)? mapUrl}) async {
+    while (true) {
+      final request = nextHttpRequest();
+      if (request == null) {
+        if (progress.state != 'running') return;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        continue;
+      }
+      await _send(client, request, mapUrl);
+    }
+  }
+
+  Future<void> _send(HttpClient client, SemanticHttpRequest request, Uri Function(Uri url)? mapUrl) async {
+    try {
+      final url = Uri.parse(request.url);
+      Future<void> call() async {
+        final sent = await client.openUrl(request.method, mapUrl == null ? url : mapUrl(url));
+        sent.followRedirects = request.followRedirects;
+        for (final (name, value) in request.headers) {
+          sent.headers.set(name, value);
+        }
+        final response = await sent.close();
+        final headers = <(String, String)>[];
+        response.headers.forEach((name, values) => headers.add((name, values.join(', '))));
+        if (!respondHttp(request.id, response.statusCode, headers)) {
+          await response.drain<void>();
+          return;
+        }
+        await for (final chunk in response) {
+          final bytes = chunk is Uint8List ? chunk : Uint8List.fromList(chunk);
+          var sentBody = sendHttpBody(request.id, bytes);
+          while (sentBody == SemanticBodyResult.full) {
+            await Future<void>.delayed(const Duration(milliseconds: 5));
+            sentBody = sendHttpBody(request.id, bytes);
+          }
+          if (sentBody == SemanticBodyResult.gone) return;
+        }
+        endHttp(request.id);
+      }
+
+      final timeout = request.timeout;
+      await (timeout == null ? call() : call().timeout(timeout));
+    } on SemanticSearchException {
+      rethrow;
+    } catch (e) {
+      endHttp(request.id, '$e');
+    }
+  }
+
+  /// Cancels a running update, waits for it, frees it. Not while [serveHttp] runs.
   void dispose() {
     if (_p == nullptr) return;
     _Sss.instance.updateFree(_p);
@@ -275,23 +668,45 @@ final class SemanticEngine {
 
   _P get _handle => _p != nullptr ? _p : throw StateError('the semantic engine is closed');
 
-  /// What [vectorsDir] holds without opening it (`VectorsInfo`), or null when nothing is.
-  static Map<String, Object?>? vectorsInfo(String vectorsDir) {
+  /// What [vectorsDir] holds without opening it, or null when nothing is installed. Otzaria's
+  /// earlier format reads as format `oxv` (not as damage); a damaged set throws.
+  static SemanticVectorsInfo? vectorsInfo(String vectorsDir) {
     final s = _Sss.instance;
     final v = s.take(s.withBytes(vectorsDir, s.vectorsInfo));
-    return v == null ? null : _map(v);
+    return v == null ? null : SemanticVectorsInfo.fromJson(_map(v));
   }
 
-  /// How much of the library the set at [vectorsDir] covers (`Coverage`).
-  static Map<String, Object?> coverage(String vectorsDir, {SemanticCancelToken? cancel}) {
+  /// The format of what [vectorsDir] holds: `keyed` (the set this engine opens), `oxv`
+  /// (Otzaria's earlier format), `unknown` (damaged or newer), or null when nothing is installed.
+  static String? vectorsFormat(String vectorsDir) {
     final s = _Sss.instance;
-    return _map(s.take(s.withBytes(vectorsDir, (p, l) => s.coverage(p, l, _tok(cancel)))));
+    return s.take(s.withBytes(vectorsDir, s.vectorsFormat)) as String?;
   }
 
-  /// The books the set at [vectorsDir] covers (`CoveredBooks`).
-  static Map<String, Object?> coveredBooks(String vectorsDir, {SemanticCancelToken? cancel}) {
+  /// How much of the library the set at [vectorsDir] covers.
+  static SemanticCoverage coverage(String vectorsDir, {SemanticCancelToken? cancel}) {
     final s = _Sss.instance;
-    return _map(s.take(s.withBytes(vectorsDir, (p, l) => s.coveredBooks(p, l, _tok(cancel)))));
+    return SemanticCoverage.fromJson(_map(s.take(s.withBytes(vectorsDir, (p, l) => s.coverage(p, l, _tok(cancel))))));
+  }
+
+  /// The books the set at [vectorsDir] covers.
+  static SemanticCoveredBooks coveredBooks(String vectorsDir, {SemanticCancelToken? cancel}) {
+    final s = _Sss.instance;
+    return SemanticCoveredBooks.fromJson(
+        _map(s.take(s.withBytes(vectorsDir, (p, l) => s.coveredBooks(p, l, _tok(cancel))))));
+  }
+
+  /// Loads a query model with no vector set and embeds [text] as a query, as a search would:
+  /// proves [onnxRuntime] (the host's ONNX Runtime library) against the model. [modelDir] holds
+  /// the model's files and `model.json` (a catalogue download or an installed
+  /// `models/<checksum>`); [graph] names the `.onnx` file when there are several. ONNX Runtime
+  /// stays loaded in the process.
+  static SemanticModelCheck modelCheck(String modelDir,
+      {String? onnxRuntime, String? graph, String? text, SemanticCancelToken? cancel}) {
+    final s = _Sss.instance;
+    return SemanticModelCheck.fromJson(_map(s.take(s.withJson(
+        {'model_dir': modelDir, 'onnx_runtime': onnxRuntime, 'graph': graph, 'text': text},
+        (p, l) => s.modelCheck(p, l, _tok(cancel))))));
   }
 
   /// A cheap stamp of [coveredBooks]'s answer, or null.
@@ -315,11 +730,11 @@ final class SemanticEngine {
     return v;
   }
 
-  /// `Info` of the open set.
-  Map<String, Object?> get info => _map(_s.take(_s.info(_p)));
+  /// What the open set holds.
+  SemanticInfo get info => SemanticInfo.fromJson(_map(_s.take(_s.info(_p))));
 
-  /// `ModelInfo` of the query model.
-  Map<String, Object?> get modelInfo => _map(_s.take(_s.modelInfo(_p)));
+  /// The query model, with its licence.
+  SemanticModelInfo get modelInfo => SemanticModelInfo.fromJson(_map(_s.take(_s.modelInfo(_p))));
 
   /// Takes up a newer installed generation (`ReloadResult`).
   Map<String, Object?> reload() => _map(_s.take(_s.reload(_p)));

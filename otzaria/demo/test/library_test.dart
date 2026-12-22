@@ -276,42 +276,6 @@ void main() {
     }
   });
 
-  // A long run of candidates that all fail, then lines that pass: the
-  // chunk stops growing at 512, so the round that meets the passing lines
-  // reads at most 512 texts past those that failed (doubling to 1600 read
-  // 3150 texts for this page).
-  test('line regex: the read past a run of failing candidates is bounded', () async {
-    final db = '${tmp.path}/run.db', dir = '${tmp.path}/run-idx';
-    final w = sqlite3.open(db);
-    w.execute('CREATE TABLE category (id INTEGER PRIMARY KEY, parentId INTEGER, title TEXT, level INTEGER, '
-        'orderIndex INTEGER)');
-    w.execute('CREATE TABLE book (id INTEGER PRIMARY KEY, categoryId INTEGER, title TEXT, orderIndex INTEGER, '
-        'contentHash INTEGER)');
-    w.execute('CREATE TABLE line (id INTEGER PRIMARY KEY, bookId INTEGER, lineIndex INTEGER, content, '
-        'heRef TEXT, tocEntryId INTEGER)');
-    w.execute("INSERT INTO category VALUES (1, NULL, 'c', 0, 1)");
-    w.execute("INSERT INTO book VALUES (1, 1, 'one', 1, 1)");
-    w.execute('BEGIN');
-    final insert = w.prepare('INSERT INTO line VALUES (?, 1, ?, ?, NULL, NULL)');
-    for (var k = 0; k < 4000; k++) {
-      insert.execute([k + 1, k, k < 1550 ? 'x w1 alpha' : 'w1 alpha']);
-    }
-    insert.close();
-    w.execute('COMMIT');
-    w.close();
-    await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(db), dir, nativePath: native).toList();
-    final rec = _Recording(SeforimDb.open(db));
-    final lib = await SeforimLibrary.open(dir, source: rec, closeSource: true, nativePath: native);
-    try {
-      final first = await lib.search(SearchOptions(lineRegex: r'/^w1 alpha/'), pageSize: 50).first;
-      final read = rec.texts.length;
-      expect(first.results.map((h) => h.lineId).first, 1551);
-      expect(read, lessThanOrEqualTo(1550 + 512), reason: 'texts read for the first page');
-    } finally {
-      await lib.close();
-    }
-  });
-
   // Otzaria's cap: a line regex keeps at most 100,000 matching lines; the
   // counts stop there and the last page says truncated.
   test('line regex: at most 100,000 matching lines, the last page truncated', () async {

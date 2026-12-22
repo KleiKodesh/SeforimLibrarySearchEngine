@@ -1,0 +1,65 @@
+# Combined (hybrid) search on the full library (dev/full-library-runs/hybrid_full_library.py): the seforim.db
+# check that every book's lineIndex runs 0..n-1 (the combined search reads it from positions), each hit's
+# line index checked against seforim.db, and the first page's time (cold and warm median) with no vector
+# set (the full-text side and the fusion coordinator; CI has no full vector set). Printed into the log.
+name: hybrid-full-library
+
+on:
+  workflow_dispatch:
+    inputs:
+      db_tag:
+        description: Otzaria/SeforimLibrary release tag of seforim.db
+        default: v37-20261105163520
+      page:
+        description: first-page size
+        default: "50"
+
+env:
+  OUT: C:/bench
+  PYTHONUTF8: "1"
+
+jobs:
+  db:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: C:/bench/data/seforim-schema7.db.zst
+          key: seforim-db-${{ inputs.db_tag }}
+      - name: download seforim.db
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          printf 'OUT_DIR=/c/bench\nDB_TAG=%s\n' "${{ inputs.db_tag }}" > dev/full-library-runs/full-library.local.env
+          dev/full-library-runs/run-all.sh --steps db
+          rm -f /c/bench/data/seforim.db
+
+  hybrid:
+    needs: db
+    runs-on: windows-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: ./.github/actions/full-library-setup
+        with: { db_tag: "${{ inputs.db_tag }}" }
+      - name: tools and the library index (the app's options, built by the C# demo)
+        shell: bash
+        run: |
+          cat >> dev/full-library-runs/full-library.local.env <<EOF
+          TOOLS="engine demo"
+          INDEXES="marks"
+          EOF
+          dev/full-library-runs/run-all.sh --steps detect,db,build-tools,build-indexes
+      - name: lineIndex check, hits checked, first page
+        shell: bash
+        run: |
+          python -I -X utf8 dev/full-library-runs/hybrid_full_library.py --lib "$PWD/target/release/seforim_search_native.dll" \
+            --index C:/bench/indexes/ours-marks \
+            --db "$(python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --find-only | tail -n1)" \
+            --page "${{ inputs.page }}"

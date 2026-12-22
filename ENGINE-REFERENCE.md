@@ -943,7 +943,10 @@ way: every query, collector and statistic sees one index with more segments.
     of hundreds of terms moves only the postings behind each step; `$` read first on the last
     atom, then each atom's positions only when the chain gets to it); a stretch that can hold no
     separator or quote (`[א-ת]+`) counts as one word at most; a lone atom with no edge bound
-    reads no positions (the word clauses already ask for it). No index change; the host's texts only confirm
+    reads no positions (the word clauses already ask for it). A pattern that spans the whole line
+    (`^...$` on every path) with a bounded number of words (`/^.{3} .{3}$/`: at most 4) also asks
+    the `line_last` fast field for at most that many (+ 2 for a leading enumerator `^` may skip): a
+    pattern with no fixed word no longer names every line. No index change; the host's texts only confirm
     the candidates. A property test (random patterns over a random library,
     `line_regex_candidates_hold_every_match`) checks the candidates hold every match a brute
     force run finds. `SEFORIM_LINE_REGEX=words` (A/B): the fixed words alone.

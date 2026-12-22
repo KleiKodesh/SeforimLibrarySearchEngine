@@ -954,6 +954,10 @@ pub struct LinePlan {
     /// of chains, one of which every matching line meets; empty when none
     /// bounds a word.
     pub shapes: Vec<crate::search::_line_shape::Shape>,
+    /// Every match spans the whole line (`^...$` on every path) and holds
+    /// at most this many words: the line's `line_last` is at most this (its
+    /// leading enumerator words, which `^` may skip, counted in).
+    pub max_words: Option<u32>,
     /// The pattern asserts `\A` (`\z`) somewhere: it also holds after a
     /// leading (before a trailing) enumerator such as `(x) `.
     starts_line: bool,
@@ -987,15 +991,25 @@ impl LinePlan {
                 .map_err(|e| format!("too complex: {e}"))
         };
         let looks = whole.properties().look_set();
+        let requires_start = whole.properties().look_set_prefix().contains(Look::Start);
+        let requires_end = whole.properties().look_set_suffix().contains(Look::End);
+        let max_words = if requires_start && requires_end {
+            crate::search::_line_shape::span(&whole)
+                .max_starts()
+                .map(|n| n.saturating_add(crate::search::_line_shape::EDGE_MARKER_WORDS))
+        } else {
+            None
+        };
         Ok(LinePlan {
+            max_words,
             regex: build_line_regex(&source)?,
             prefilter: build(&without_word_looks(&whole).to_string())?,
             clauses: required_clauses(elements),
             shapes: crate::search::_line_shape::compile(elements),
             starts_line: looks.contains(Look::Start),
             ends_line: looks.contains(Look::End),
-            requires_start: whole.properties().look_set_prefix().contains(Look::Start),
-            requires_end: whole.properties().look_set_suffix().contains(Look::End),
+            requires_start,
+            requires_end,
         })
     }
 
@@ -1648,16 +1662,34 @@ impl LineIndex {
         if let Some(shapes) = self.shape_query(plan, searcher, sidecars.as_deref(), cancel)? {
             must.push((Occur::Must, shapes));
         }
+        // a whole-line pattern of few words: lines of at most that many
+        // (a fast-field range; long words take a position too)
+        let short = match (plan.max_words, self.fields.line_last) {
+            (Some(n), Some(field)) if self.search_paths().line_regex_positions => {
+                use std::ops::Bound;
+                let bound = |v: u64| Bound::Included(tantivy::Term::from_field_u64(field, v));
+                Some(Box::new(tantivy::query::RangeQuery::new(bound(0), bound(u64::from(n)))) as Box<dyn Query>)
+            }
+            _ => None,
+        };
         if must.is_empty() {
-            return Ok(None);
+            return Ok(short);
         }
         let narrowed: Box<dyn Query> = Box::new(BooleanQuery::new(must));
+        let with_short = |q: Box<dyn Query>| -> Box<dyn Query> {
+            match &short {
+                Some(range) => Box::new(BooleanQuery::new(vec![(Occur::Must, q), (Occur::Must, range.box_clone())])),
+                None => q,
+            }
+        };
         Ok(match long_word_lines(searcher, self.fields.line_flags)? {
-            LongWords::Lines(long) => Some(Box::new(BooleanQuery::new(vec![(Occur::Should, narrowed), (Occur::Should, Box::new(long))]))),
-            LongWords::NoLine => Some(narrowed),
+            LongWords::Lines(long) => {
+                Some(with_short(Box::new(BooleanQuery::new(vec![(Occur::Should, narrowed), (Occur::Should, Box::new(long))]))))
+            }
+            LongWords::NoLine => Some(with_short(narrowed)),
             // no flags column: a line's too-long word is unknown, so the
-            // fixed words cannot narrow (every line a candidate)
-            LongWords::Unknown => None,
+            // fixed words cannot narrow (every line a candidate, or the short ones)
+            LongWords::Unknown => short,
         })
     }
 

@@ -147,6 +147,12 @@ fn random_pattern(r: &mut Rng) -> String {
         " ", " ", "\\s+", ".*", ".{0,6}", "\\s+\\S+\\s+", "(\\S+\\s){1,2}", "[ ,]+", " (רבי )?", "\\W+", ", ", ".", " .* ",
         " [א-ת.]+ ", "[א-ת]*\\s", " [^\\s,]+ ", ",[א-ת]?,", ",[א-ת]*,", ",ץ*,", "(\\s|,)+", ",,",
     ];
+    if r.chance(8) {
+        // no word at all, the whole line: only its length bounds it
+        return r
+            .pick(&["/^.{3} .{3}$/", "/^.{1,4}( .{1,4})?$/", "/^\\S+$/", "/^[^ ]{2,5}\\s\\S{1,3}$/", "/^(.{2}|.{9}) .$/", "/^.{0,12}$/", "/^\\W*\\w{2}\\W*$/"])
+            .to_string();
+    }
     let mut out = String::new();
     if r.chance(35) {
         out.push('^');
@@ -242,6 +248,11 @@ fn line_regex_optional_letters_are_no_word() {
         "אבא",
         "שמע",
         "x מרים",
+        "(א) אבא בר",
+        "אבא בר (ב)",
+        "אב,גד הו",
+        "<b>אבג</b> דהו",
+        "ab&amp;cd ef",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -257,6 +268,10 @@ fn line_regex_optional_letters_are_no_word() {
         "/[א-ת]? (רבי )?(שמע|מר)/",
         "/[א-ת]*[ ,]+מר\\w*/",
         "/^(רבי|) שמע/",
+        "/^.{3} .{3}$/",
+        "/^.{1,5} .{1,3}$/",
+        "/^.{2},.{2} .{2}$/",
+        "/^\\w+ \\w+$/",
     ] {
         let (matches, _) = check(&index, &lines, pattern, &mut view).unwrap_or_else(|| panic!("{pattern}: not a line pattern"));
         assert!(matches > 0, "{pattern}: the case matches a line");

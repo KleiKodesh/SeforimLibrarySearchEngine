@@ -216,31 +216,49 @@ fn many_lines(dir: &std::path::Path, n: usize) -> LineIndex {
     index
 }
 
-/// Otzaria's `run_line_search` keeps at most 100,000 matching lines
-/// (`MAX_LINE_HITS`), then ends with `truncated`: the texts that count the
-/// hits stop the search at the 100,000th passing line.
-#[test]
-fn at_most_100_000_matching_lines_then_truncated() {
-    let dir = tempfile::tempdir().unwrap();
-    let index = many_lines(dir.path(), 100_050);
-    let mut r = index.search_options_streaming(&regex("/^שמע ישראל/"), None).unwrap();
+/// Counts every hit as a host does (texts in hit order), pulling as it goes.
+fn count_all(r: &mut SearchResult) {
     let mut counted = 0;
     loop {
         r.pull(counted + 4096, None).unwrap();
         let end = r.hits.len().min(counted + 4096);
-        if end == counted {
+        if end <= counted {
             break;
         }
         let texts = vec!["שמע ישראל"; end - counted];
         r.count_batch(&texts).unwrap();
         counted = r.counts().validated as usize;
     }
+}
+
+/// Otzaria's `run_line_search` keeps at most 100,000 matching lines
+/// (`MAX_LINE_HITS`) and is truncated when another one exists: the count
+/// that meets the 100,001st passing line drops it and every hit after it.
+#[test]
+fn at_most_100_000_matching_lines_then_truncated() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = many_lines(dir.path(), 100_050);
+    let mut r = index.search_options_streaming(&regex("/^שמע ישראל/"), None).unwrap();
+    count_all(&mut r);
     let c = r.counts();
     assert_eq!((c.total, c.exact), (100_000, true));
     assert_eq!(r.hits.len(), 100_000);
     assert!(r.truncated());
     // catalog order across the two segments
     assert!(r.hits.windows(2).all(|w| w[0].position < w[1].position));
+}
+
+/// Exactly 100,000 matching lines: all kept, not truncated (Otzaria sets
+/// `truncated` only when a further line matches).
+#[test]
+fn exactly_100_000_matching_lines_are_not_truncated() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = many_lines(dir.path(), 100_000);
+    let mut r = index.search_options_streaming(&regex("/^שמע ישראל/"), None).unwrap();
+    count_all(&mut r);
+    let c = r.counts();
+    assert_eq!((c.total, c.exact), (100_000, true));
+    assert!(!r.truncated());
 }
 
 /// The candidates stream with back pressure: a host that reads one page

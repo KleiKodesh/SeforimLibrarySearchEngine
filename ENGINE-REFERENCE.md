@@ -934,16 +934,17 @@ way: every query, collector and statistic sees one index with more segments.
     host's texts decide them, the same feed as distance / order (`se_search_locate_batch`:
     null = not a match; `se_search_count_batch` for the exact counts). The snippet is the whole
     line, each regex match marked with term id 0 (the pattern). As Otzaria (`MAX_LINE_HITS`),
-    at most 100,000 matching lines are kept: the count that reaches the 100,000th passing line
-    (`count_batch`) drops the hits after it, ends the stream and sets `truncated` (C#
+    at most 100,000 matching lines are kept: the count that meets one more passing line
+    (`count_batch`) drops it and the hits after it, ends the stream and sets `truncated`
+    (exactly 100,000 matches: not truncated, as Otzaria) (C#
     `SearchSession.GetInfo().Truncated`, `HitCount` / `IsComplete` refreshed by `CountBatch`;
     Dart `SearchSession.info().truncated`, the Library's last `ResultPage.truncated`).
     Unverified candidates are never counted (the ABI 45 reason the line kind was rejected).
     Memory: the candidates stream with back pressure (the producer is at most one batch ahead
     of the hits the host took in), each segment's scorer read in catalog order and several
     segments (or attached indexes) merged by position, so a pattern with no selective word
-    never holds every line; generation order collects and sorts first, as every search in
-    that order. Otzaria's 5,000-candidate fetch (`CANDIDATE_FETCH_LIMIT`) has no counterpart:
+    never holds every line; generation order (and an older index with no sort setting)
+    collects and sorts first, as every search in that order. Otzaria's 5,000-candidate fetch (`CANDIDATE_FETCH_LIMIT`) has no counterpart:
     the stream is windowed.
     - Plan: the regex with a word boundary implied on each edge that can
       be a word char, plus a prefilter without word-boundary assertions;

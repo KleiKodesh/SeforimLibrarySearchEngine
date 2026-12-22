@@ -453,25 +453,28 @@ impl SearchResult {
             CancelToken::check(self.session.cancel.as_ref())?;
             vec![true; texts.len()]
         };
-        // a line regex keeps at most MAX_LINE_HITS matching lines, then ends
-        // truncated (Otzaria's run_line_search)
-        let cap = if self.session.is_line_regex() { crate::search::_regex::line::library::MAX_LINE_HITS as u64 } else { u64::MAX };
+        // a line regex keeps at most MAX_LINE_HITS matching lines; one more
+        // ends it truncated (Otzaria's run_line_search: `truncated` only when
+        // a further line matches)
+        let cap = if self.session.is_line_regex() { crate::search::_regex::line::MAX_LINE_HITS as u64 } else { u64::MAX };
         let mut passed = 0;
         let mut end = end;
+        let mut over = false;
         for (i, (hit, ok)) in self.hits[start..end].iter().zip(pass).enumerate() {
             if ok {
-                *self.tally.books.entry(hit.book_id).or_default() += 1;
-                passed += 1;
                 if self.tally.total + passed as u64 >= cap {
-                    end = start + i + 1;
+                    // the first line past the cap: it and every hit after it go
+                    end = start + i;
+                    over = true;
                     break;
                 }
+                *self.tally.books.entry(hit.book_id).or_default() += 1;
+                passed += 1;
             }
         }
         self.tally.total += passed as u64;
         self.tally.validated = end;
-        if self.tally.total >= cap {
-            // the hits past the last kept one go, and the stream with them
+        if over {
             self.hits.truncate(end);
             if let Some(w) = self.windows.as_mut() {
                 w.truncate(end);

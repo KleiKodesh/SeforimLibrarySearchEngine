@@ -702,24 +702,22 @@ impl LineIndex {
         self.fm_repair.running()
     }
 
-    /// True when the docs of `searcher` are in ascending catalog `position`
-    /// order: the index is sorted by position (meta.json settings) and has a
-    /// single segment. An update (delete + add) adds a segment, which turns
-    /// this off until the next [`LineWriter::merge_all`]; deletes alone keep
-    /// it. An empty index (no segment) is not. Older indexes (no sort
-    /// setting) are never catalog-ordered.
-    /// The index is sorted by position (every segment is, in catalog order).
+    /// The index is sorted by position (meta.json settings): every segment's
+    /// docs are in catalog order. Older indexes (no sort setting) are not.
     pub(crate) fn position_sorted(&self) -> bool {
         self.index.settings().sort_by_field.as_ref().is_some_and(|s| {
             s.field == self.index.schema().get_field_name(self.fields.position) && s.order == Order::Asc
         })
     }
 
+    /// True when the docs of `searcher` are in ascending catalog `position`
+    /// order: the index is sorted by position (meta.json settings) and has a
+    /// single segment. An update (delete + add) adds a segment, which turns
+    /// this off until the next [`LineWriter::merge_all`]; deletes alone keep
+    /// it. An empty index (no segment) is not. Older indexes (no sort
+    /// setting) are never catalog-ordered.
     pub fn catalog_ordered(&self, searcher: &Searcher) -> bool {
-        let sorted = self.index.settings().sort_by_field.as_ref().is_some_and(|s| {
-            s.field == self.index.schema().get_field_name(self.fields.position) && s.order == Order::Asc
-        });
-        sorted && searcher.segment_readers().len() == 1
+        self.position_sorted() && searcher.segment_readers().len() == 1
     }
 
     /// The first doc of `segment` whose position is after `after`, when the

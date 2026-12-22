@@ -875,8 +875,10 @@ pub const CLAUSE_POSTINGS_CAP: u64 = 3_000_000;
 /// Otzaria's `CLAUSE_MAX_TERMS`: a partial fragment matching more terms than
 /// this is not selective (dropped).
 pub const CLAUSE_MAX_TERMS: usize = 50_000;
-/// Otzaria's `MAX_LINE_HITS`: line hits kept by one search; more end it with
-/// the truncated flag.
+/// Otzaria's `MAX_LINE_HITS`: the matching lines one line-regex search over
+/// the library keeps; the count that meets one more passing line drops it
+/// and the hits after it and ends the search truncated
+/// (`SearchResult::count_batch`).
 pub const MAX_LINE_HITS: usize = 100_000;
 
 /// Otzaria's `BREAKING_TAG_NAMES` (`hebrew_query.rs`): tags the line view
@@ -1422,11 +1424,6 @@ use crate::{Error, Result, ResultsOrder, SearchRequest};
 /// more candidates, never fewer matches).
 const FEW_POSTINGS: u64 = 10_000;
 
-/// Otzaria's `MAX_LINE_HITS`: the matching lines one line-regex search
-/// keeps; the texts that count the hits stop the search at the last one
-/// (`SearchResult::count_batch`), which then reads as truncated.
-pub(crate) const MAX_LINE_HITS: usize = 100_000;
-
 impl LineIndex {
     /// Otzaria's line kind of user regex over the library (its
     /// `run_line_search`): the pattern's selective fixed words
@@ -1484,11 +1481,11 @@ impl LineIndex {
         );
         session.count_needs_text = true;
         let weight = query.weight(EnableScoring::disabled_from_searcher(&searcher))?;
-        // catalog order (Otzaria sorts its line hits by catalogue): every
-        // segment of a line index is sorted by position, so each segment's
-        // scorer streams in catalog order and several are merged by position,
-        // nothing collected ahead; generation order collects and sorts first
-        // (as every search in that order)
+        // catalog order (Otzaria sorts its line hits by catalogue): on an
+        // index sorted by position each segment's scorer streams in catalog
+        // order and several are merged by position, nothing collected ahead;
+        // generation order, or an older index with no sort setting, collects
+        // and sorts first (as every search in that order / on that index)
         let scan = |ord: usize, segment: &tantivy::SegmentReader| -> Result<Source> {
             let start = match request.after_position {
                 Some(after) => self.first_doc_after(segment, after)?,

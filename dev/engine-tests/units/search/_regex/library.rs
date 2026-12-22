@@ -156,3 +156,21 @@ fn cancel_stops_the_search() {
     token.cancel();
     assert!(matches!(index.search_options_cancellable(&regex("/^שמע /"), Some(token)), Err(Error::Cancelled)));
 }
+
+/// The infallible `locate` answers as every other search's does, a
+/// cancelled token or not (it has no way to say "cancelled"); the fallible
+/// calls report the cancel.
+#[test]
+fn locate_after_cancel_answers_and_the_try_calls_report_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = build(dir.path(), IndexOptions::default(), TEXTS);
+    let token = CancelToken::new();
+    let mut r = index.search_options_cancellable(&regex("/^שמע ישראל/"), Some(token.clone())).unwrap();
+    token.cancel();
+    let snippet = r.session.locate(TEXTS[0].1);
+    assert!(snippet.is_some_and(|s| s.marks.len() == 3), "the line matches: a snippet, not a hidden cancel");
+    assert!(r.session.locate(TEXTS[1].1).is_none());
+    let windows = [(WordWindow::NONE, TEXTS[0].1, None)];
+    assert!(matches!(r.session.try_finish_windows(&windows), Err(Error::Cancelled)));
+    assert!(matches!(r.session.try_locate_many(&[TEXTS[0].1]), Err(Error::Cancelled)));
+}

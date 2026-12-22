@@ -2916,9 +2916,9 @@ impl SnippetSession {
     /// A line-regex search's snippets: the whole line is the window (never
     /// short), every match marked with the pattern's term id. None: the line
     /// does not match.
-    fn line_snippets(&mut self, texts: &[&str]) -> Result<Vec<Option<Snippet>>> {
+    fn line_snippets(&mut self, texts: &[&str], cancel: Option<&CancelToken>) -> Result<Vec<Option<Snippet>>> {
         let line = self.line.clone().expect("a line-regex search");
-        let found = line.run(texts, self.cancel.as_ref(), |l, t| l.ranges(t))?;
+        let found = line.run(texts, cancel, |l, t| l.ranges(t))?;
         let id = if found.iter().any(|r| !r.is_empty()) { self.terms.id_of(&line.term) } else { 0 };
         Ok(found
             .into_iter()
@@ -2998,7 +2998,9 @@ impl SnippetSession {
     /// `text + "\n" + next` and its `break_at` is the `\n`'s offset.
     pub fn locate_pair(&mut self, text: &str, next: Option<&str>) -> Option<Snippet> {
         if self.line.is_some() {
-            return self.line_snippets(&[text]).ok().and_then(|mut v| v.pop().flatten());
+            // infallible, as every search's locate: no cancel check (one text);
+            // the try_ calls report a cancel
+            return self.line_snippets(&[text], None).ok().and_then(|mut v| v.pop().flatten());
         }
         let next = next.filter(|_| self.cross_line);
         let (i, s) = locate_with(&self.matchers, &self.negative, &mut self.locator, (text, next))?;
@@ -3021,7 +3023,8 @@ impl SnippetSession {
     pub fn try_locate_pairs(&mut self, texts: &[(&str, Option<&str>)]) -> Result<Vec<Option<Snippet>>> {
         if self.line.is_some() {
             let lines: Vec<&str> = texts.iter().map(|t| t.0).collect();
-            return self.line_snippets(&lines);
+            let cancel = self.cancel.clone();
+            return self.line_snippets(&lines, cancel.as_ref());
         }
         if self.matchers.is_empty() {
             return Ok(vec![None; texts.len()]);
@@ -3045,7 +3048,8 @@ impl SnippetSession {
     /// per chunk of work).
     pub fn try_locate_many(&mut self, texts: &[&str]) -> Result<Vec<Option<Snippet>>> {
         if self.line.is_some() {
-            return self.line_snippets(texts);
+            let cancel = self.cancel.clone();
+            return self.line_snippets(texts, cancel.as_ref());
         }
         if self.matchers.is_empty() {
             return Ok(vec![None; texts.len()]);
@@ -3184,7 +3188,12 @@ impl SnippetSession {
         let mut out = Vec::with_capacity(items.len());
         for &(w, text, next) in items {
             CancelToken::check(self.cancel.as_ref())?;
-            let usable = w.is_some() && (w.matcher as usize) < self.matchers.len() && self.line.is_none();
+            if self.line.is_some() {
+                let cancel = self.cancel.clone();
+                out.push(self.line_snippets(&[text], cancel.as_ref())?.pop().flatten());
+                continue;
+            }
+            let usable = w.is_some() && (w.matcher as usize) < self.matchers.len();
             if !usable {
                 out.push(self.locate_pair(text, next));
                 continue;

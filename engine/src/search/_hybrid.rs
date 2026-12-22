@@ -382,6 +382,7 @@ impl LineIndex {
             semantic.books = full_text.as_ref().and_then(|r| r.books.clone());
         }
         // The view the search, the filters and the line indexes read (pinned for the search).
+        let started = std::time::Instant::now();
         let snapshot = self.set_snapshot();
         let stamp = (snapshot.stamp(), vectors.map_or(0, |v| v.generation()));
         // The semantic side can serve no line: a semantic-only search ends empty (with why), a
@@ -390,7 +391,15 @@ impl LineIndex {
         // Position ranges: the semantic side scans only the books they cover (its lines are then
         // filtered line by line).
         if let Some(ranges) = full_text.as_ref().and_then(|r| r.position_ranges.as_ref()) {
+            let t = std::time::Instant::now();
             let covered = self.books_in_ranges(ranges, &snapshot.searchers[0])?;
+            if std::env::var_os("SEFORIM_ENGINE_TIMING").is_some() {
+                eprintln!(
+                    "  [timing] hybrid books in ranges: {} books, {:.1} ms",
+                    covered.len(),
+                    t.elapsed().as_secs_f64() * 1000.0
+                );
+            }
             let none_covered = covered.is_empty();
             let books: Vec<u64> = match &semantic.books {
                 Some(b) => b.iter().copied().filter(|b| covered.contains(b)).collect(),
@@ -479,7 +488,10 @@ impl LineIndex {
                             }
                         });
                     }
+                    let timing = std::env::var_os("SEFORIM_ENGINE_TIMING").is_some();
+                    let t = std::time::Instant::now();
                     let found = self.search_cancellable(&full_text, Some(cancel.clone()))?;
+                    let t_search = t.elapsed();
                     // Peers attached or detached meanwhile were not in the pinned view.
                     if !snapshot_ref.same_peers(self) {
                         return Err(Error::Unsupported(
@@ -487,6 +499,7 @@ impl LineIndex {
                         ));
                     }
                     let total = found.hits.len() as u64;
+                    let t = std::time::Instant::now();
                     let scores = found.scores().ok_or_else(|| {
                         Error::Unsupported("hybrid search: the full-text search gave no scores".into())
                     })?;
@@ -504,6 +517,8 @@ impl LineIndex {
                     let best: Vec<usize> =
                         best_by_score(&key_scores, pool).into_iter().map(|j| in_key[j]).collect();
                     let keys: Vec<u64> = best.iter().map(|&i| found.hits[i].line_id).collect();
+                    let t_pool = t.elapsed();
+                    let t = std::time::Instant::now();
                     let columns = &request.columns;
                     let line_index: Vec<Option<u64>> = match &columns.line_index {
                         Some(name) => column(self, name, &keys)?,
@@ -522,6 +537,8 @@ impl LineIndex {
                                 .collect()
                         }
                     };
+                    let t_lines = t.elapsed();
+                    let t = std::time::Instant::now();
                     let section = columns.section.as_deref().map(|n| column(self, n, &keys)).transpose()?;
                     let line_hash = columns.line_hash.as_deref().map(|n| column(self, n, &keys)).transpose()?;
                     let text = columns.text.as_deref().map(|n| self.stored_text(n, &keys)).transpose()?;
@@ -543,6 +560,18 @@ impl LineIndex {
                             line_hash: line_hash.as_ref().and_then(|h| h[j]).unwrap_or(0),
                             facets: Vec::new(),
                         });
+                    }
+                    if timing {
+                        eprintln!(
+                            "  [timing] hybrid full-text side: search {:.1} ms ({} hits, {} segments), scores + pool {:.1} ms ({} kept), line indexes {:.1} ms, columns + lines {:.1} ms",
+                            t_search.as_secs_f64() * 1000.0,
+                            found.hits.len(),
+                            snapshot_ref.searchers[0].segment_readers().len(),
+                            t_pool.as_secs_f64() * 1000.0,
+                            best.len(),
+                            t_lines.as_secs_f64() * 1000.0,
+                            t.elapsed().as_secs_f64() * 1000.0
+                        );
                     }
                     (lexical, lines, total, found.info())
                 }
@@ -576,6 +605,12 @@ impl LineIndex {
             }
         };
         let result = result.map_err(semantic_error)?;
+        if std::env::var_os("SEFORIM_ENGINE_TIMING").is_some() {
+            eprintln!(
+                "  [timing] hybrid window {window}: both sides and the fusion {:.1} ms",
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+        }
         CancelToken::check(Some(&cancel))?;
         let (lexical, fulltext_total, info) = side.unwrap_or_default();
         let fused = result.group_count.unwrap_or(result.total) as usize;

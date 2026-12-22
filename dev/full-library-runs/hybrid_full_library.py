@@ -352,6 +352,12 @@ def segments_check(d, a, db, library):
             cold = run()
             warm = statistics.median(run() for _ in range(a.runs))
             out[name] = {"cold_ms": round(cold, 1), "warm_median_ms": round(warm, 1)}
+            # One more, warm, with the engine's stage timings (stderr), after the measured runs.
+            print(f"SEGMENTS-TIMING {phase} {name}:", flush=True)
+            os.environ["SEFORIM_ENGINE_TIMING"] = "1"
+            run()
+            del os.environ["SEFORIM_ENGINE_TIMING"]
+            sys.stderr.flush()
         print("SEGMENTS " + json.dumps(out, ensure_ascii=False), flush=True)
         return out
 

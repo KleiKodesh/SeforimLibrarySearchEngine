@@ -1155,18 +1155,35 @@ impl LineIndex {
             } else {
                 vec![(0, segment.max_doc())]
             };
+            let full = matches!(book_col.index, tantivy::columnar::ColumnIndex::Full);
+            let mut block = vec![0u64; 65_536];
             for (a, b) in spans {
-                for d in a..b {
-                    if alive.is_some_and(|al| !al.is_alive(d)) {
-                        continue;
+                let mut doc = a;
+                while doc < b {
+                    // the book ids in blocks (one doc = one row), as `book_docs` reads them
+                    let n = (b - doc).min(block.len() as u32) as usize;
+                    if full {
+                        book_col.values.get_range(doc as u64, &mut block[..n]);
                     }
-                    let in_range = sorted
-                        || position_col.first(d).is_some_and(|p| ranges.iter().any(|&(x, y)| x <= p && p <= y));
-                    if in_range {
-                        if let Some(book) = book_col.first(d) {
-                            out.insert(book);
+                    let mut last = None;
+                    for (i, &value) in block[..n].iter().enumerate() {
+                        let d = doc + i as u32;
+                        if alive.is_some_and(|al| !al.is_alive(d)) {
+                            continue;
+                        }
+                        let book = if full { Some(value) } else { book_col.first(d) };
+                        // a run of one book's docs is inserted once
+                        if book.is_none() || book == last {
+                            continue;
+                        }
+                        let in_range = sorted
+                            || position_col.first(d).is_some_and(|p| ranges.iter().any(|&(x, y)| x <= p && p <= y));
+                        if in_range {
+                            out.extend(book);
+                            last = book;
                         }
                     }
+                    doc += n as u32;
                 }
             }
         }

@@ -346,7 +346,9 @@ def segments_check(d, a, db, library):
         out = {"phase": phase, "segments": segs, "book": book, "range": broad[0]}
         for name, run in [("books_search", lambda: hits_of({"terms": [{"text": word}], "books": [book]})[0]),
                           ("books_hybrid", lambda: hybrid({"books": [book]})[0]),
-                          ("broad_range_hybrid", lambda: hybrid({"position_ranges": broad})[0])]:
+                          ("broad_range_search", lambda: hits_of({"terms": [{"text": word}], "position_ranges": broad})[0]),
+                          ("broad_range_hybrid", lambda: hybrid({"position_ranges": broad})[0]),
+                          ("no_range_hybrid", lambda: hybrid({})[0])]:
             cold = run()
             warm = statistics.median(run() for _ in range(a.runs))
             out[name] = {"cold_ms": round(cold, 1), "warm_median_ms": round(warm, 1)}
@@ -389,6 +391,8 @@ def segments_check(d, a, db, library):
     d.se_index_close(index)
     worst = max(m[k]["warm_median_ms"] for m in (merged, after)
                 for k in ("books_search", "books_hybrid", "broad_range_hybrid"))
+    # (broad_range_search / no_range_hybrid: what the full-text search alone and a search with no
+    # range take, beside it)
     print(f"SEGMENTS-SUMMARY warm_max_ms={worst} segments_after={after['segments']}", flush=True)
 
 

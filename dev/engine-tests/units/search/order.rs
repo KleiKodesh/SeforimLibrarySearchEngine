@@ -687,7 +687,7 @@ fn stream_waits_after_its_first_batch() {
 /// is adjacency, or every word), the rest are scored when read. The same
 /// hits and scores as the full sort: with many best-scoring hits (the scan
 /// finds the first page), with too few (the whole sort), and with base books
-/// (the whole sort).
+/// (their hits first).
 #[test]
 fn bounded_relevance_first_places_equal_the_full_sort() {
     let texts: Vec<(u64, String)> = (0..40_000u64)
@@ -717,16 +717,18 @@ fn bounded_relevance_first_places_equal_the_full_sort() {
         let refs: Vec<(u64, &str)> = texts.iter().map(|(b, t)| (*b, t.as_str())).collect();
         let (_d, index) = build(IndexOptions { positions: true, keep_marks: false }, &refs);
         for any in [any_order.clone(), anywhere.clone()] {
-            // the reference: a base book no hit is in turns the bounded scan
-            // off and changes no place
-            let reference = index.search(&SearchRequest { base_books: vec![999], ..any.clone() }).unwrap();
-            for request in [any.clone(), SearchRequest { base_books: vec![3, 8], ..any.clone() }] {
+            // no base book, two, one (the sparse lines: fewer base hits at
+            // the bound than a page, the base group is scored whole)
+            for request in [any.clone(), SearchRequest { base_books: vec![3, 8], ..any.clone() }, SearchRequest { base_books: vec![22], ..any.clone() }] {
+                // the reference: every hit scored (the bounded scan turned off;
+                // the other tests' searches give the same results either way)
+                std::env::set_var("SEFORIM_NO_BOUNDED_SCAN", "1");
+                let reference = index.search(&request).unwrap();
+                std::env::remove_var("SEFORIM_NO_BOUNDED_SCAN");
                 let full = index.search(&request).unwrap();
                 assert!(full.hits.len() > 20_000, "{}", full.hits.len());
-                if request.base_books.is_empty() {
-                    assert_eq!(ids(&full), ids(&reference));
-                    assert_eq!(full.scores(), reference.scores());
-                }
+                assert_eq!(ids(&full), ids(&reference));
+                assert_eq!(full.scores(), reference.scores());
                 let mut streamed = index.search_streaming(&request, None).unwrap();
                 let first = streamed.hits.len();
                 assert_eq!(ids(&streamed), ids(&full)[..first], "first page");

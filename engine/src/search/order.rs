@@ -1086,30 +1086,62 @@ pub(crate) fn score_bound(plan: &ScorePlan<'_>, main: &MainWeights) -> Option<Ra
 }
 
 /// The first `first` places of a relevance order without scoring every
-/// hit: `keys` are the in-line hits' docs, in catalog order (positions
-/// ascending, no base books), and every score is at most `bound`
-/// ([`score_bound`]). The hits are scored in that order until `first` of
-/// them reach the bound (those are the first places: equal scores go by
-/// position); None when fewer reach it within `limit` hits. Returns the
-/// places' hit indexes, sorted.
+/// hit. `keys` are the in-line hits' docs; `groups` the hit indexes of the
+/// base books' hits, then of the others (each in catalog order: positions
+/// and docs ascending); every score is at most `bound` ([`score_bound`]),
+/// whose tier every hit holding all the words reaches. A group is scored in
+/// order until the places left are filled by hits at the bound (equal
+/// scores go by position); a group that does not fill them is scored whole
+/// and its hits at the bound's tier come next, ordered by score (they rank
+/// before any later group's, the base books first; lower tiers after every
+/// hit at the tier). None when the places are not filled so within `limit`
+/// scored hits. Returns the places' hit indexes and scores, in order.
 pub(crate) fn bounded_first_places(
     searcher: &Searcher,
     plan: &ScorePlan<'_>,
     main: &MainWeights,
     keys: &[(u32, DocId)],
+    groups: &[Vec<u32>],
     bound: RankScore,
     first: usize,
     limit: usize,
     cancel: Option<&CancelToken>,
-) -> Result<Option<Vec<u32>>> {
+) -> Result<Option<(Vec<u32>, Vec<Score>)>> {
     if first == 0 || keys.len() <= first {
         return Ok(None);
     }
-    let scan = &keys[..keys.len().min(limit)];
-    let got = score_range(searcher, plan, Some(main), &[], scan, cancel, Some((bound, first)))?;
-    debug_assert!(got.iter().all(|s| s.tier < bound.tier || (s.tier == bound.tier && s.rest <= bound.rest)));
-    let places: Vec<u32> = got.iter().enumerate().filter(|(_, s)| **s == bound).map(|(i, _)| i as u32).take(first).collect();
-    Ok((places.len() == first).then_some(places))
+    let (mut places, mut totals) = (Vec::with_capacity(first), Vec::with_capacity(first));
+    let mut budget = limit;
+    for group in groups {
+        let need = first - places.len();
+        let scan: Vec<(u32, DocId)> = group.iter().take(budget).map(|&i| keys[i as usize]).collect();
+        let got = score_range(searcher, plan, Some(main), &[], &scan, cancel, Some((bound, need)))?;
+        budget -= got.len();
+        debug_assert!(got.iter().all(|s| s.tier < bound.tier || (s.tier == bound.tier && s.rest <= bound.rest)));
+        let at_bound = got.iter().filter(|s| **s == bound).count();
+        if at_bound >= need {
+            for (i, s) in got.iter().enumerate().filter(|(_, s)| **s == bound).take(need) {
+                places.push(group[i]);
+                totals.push(s.total());
+            }
+            return Ok(Some((places, totals)));
+        }
+        if got.len() < group.len() {
+            return Ok(None);
+        }
+        // the whole group scored: its hits at the bound's tier, best first
+        // (stable: equal scores keep catalog order)
+        let mut tier: Vec<usize> = (0..got.len()).filter(|&i| got[i].tier == bound.tier).collect();
+        tier.sort_by(|&a, &b| got[b].rest.total_cmp(&got[a].rest));
+        for i in tier.into_iter().take(need) {
+            places.push(group[i]);
+            totals.push(got[i].total());
+        }
+        if places.len() == first {
+            return Ok(Some((places, totals)));
+        }
+    }
+    Ok(None)
 }
 
 /// Builds the main query's weights for [`bounded_first_places`] and

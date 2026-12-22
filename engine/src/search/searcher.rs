@@ -3235,24 +3235,30 @@ impl LineIndex {
             let bounded = stream
                 && self.options.positions
                 && keys.len() + cross_keys.len() == hits.len()
-                && request.base_books.is_empty()
                 && keys.len() > BOUNDED_SCAN_LIMIT
+                && std::env::var_os("SEFORIM_NO_BOUNDED_SCAN").is_none()
                 && hits[..keys.len()].windows(2).all(|w| w[0].position <= w[1].position);
             let main = if bounded { order::main_weights(&searcher, &plan)? } else { None };
             if let Some((main, bound)) = main.and_then(|w| order::score_bound(&plan, &w).map(|b| (w, b))) {
                 let first = crate::search::searcher::streamed_hits::FIRST_CHUNK;
                 {
+                    // the base books' hits first, then the others
+                    let base: rustc_hash::FxHashSet<u64> = request.base_books.iter().copied().collect();
+                    let (based, others): (Vec<u32>, Vec<u32>) =
+                        (0..keys.len() as u32).partition(|&i| base.contains(&hits[i as usize].book_id));
+                    let groups: Vec<Vec<u32>> = [based, others].into_iter().filter(|g| !g.is_empty()).collect();
                     let found = order::bounded_first_places(
                         &searcher,
                         &plan,
                         &main,
                         &keys,
+                        &groups,
                         bound,
                         first,
                         BOUNDED_SCAN_LIMIT,
                         cancel.as_ref(),
                     )?;
-                    if let Some(places) = found {
+                    if let Some((places, totals)) = found {
                         let docs = hits.iter().zip(keys.iter().chain(&cross_keys)).map(|(h, &(s, d))| (h.line_id, s, d)).collect();
                         let owned = order::ScorePlan {
                             field: plan.field,
@@ -3276,7 +3282,6 @@ impl LineIndex {
                             base_books: request.base_books.clone(),
                             cancel: cancel.clone(),
                         };
-                        let totals = vec![bound.total(); places.len()];
                         let lazy = order::LazyOrder::pending(places, totals, hits.len(), pending);
                         if timing {
                             eprintln!("  [timing] relevance first places of {} (bounded scan): {:.1} ms", hits.len(), t.elapsed().as_secs_f64() * 1000.0);

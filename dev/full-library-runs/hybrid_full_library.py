@@ -3,12 +3,15 @@
 1. seforim.db: per book, lineIndex runs 0..n-1 with no gap and no duplicate (the combined search reads a
    line's lineIndex as its position less its book's first position: ENGINE-REFERENCE.md "Combined (hybrid)
    search"). Prints the offending books' count and the first few.
-2. The library index (built by the C# demo): se_hybrid_search per query with no vector set (the full-text
-   side and SeforimSemanticSearch's coordinator; the semantic side needs a vector set CI does not have),
-   first page cold and warm (median), and every hit's (book_id, line_index) checked against seforim.db by
-   its line id.
+2. The library index (built by the C# demo): se_hybrid_search per query, first page and second page,
+   cold and warm (median), and every hit's (book_id, line_index) checked against seforim.db by its line
+   id. Without --vectors: no vector set (the full-text side and the coordinator alone). With --vectors (and
+   --catalog-url, --library-version, --onnx-runtime): Otzaria's published vector set and query model are
+   installed there first through the engine's own update API (se_sss_update_*), then searched in hybrid
+   and semantic mode.
 
 Usage: python -I hybrid_full_library.py --lib <native> --index <dir> --db <seforim.db> [--runs 5] [--page 50]
+       [--vectors <dir> --catalog-url <url> --library-version <n> --onnx-runtime <dll>]
 Exit 1 when a hit's line index disagrees with seforim.db or a call fails.
 """
 import argparse
@@ -34,6 +37,42 @@ def check_db(db):
     return len(bad)
 
 
+def install_and_open(d, a):
+    """Installs the recommended profile's model and the vector set of --library-version into --vectors
+    through the engine's update API (no-op when installed), then opens it."""
+    d.se_sss_last_error.restype = C.c_char_p
+    d.se_sss_update_start.restype = C.c_void_p
+    d.se_sss_update_start.argtypes = [C.c_char_p, C.c_size_t]
+    d.se_sss_update_wait.restype = C.c_void_p
+    d.se_sss_update_wait.argtypes = [C.c_void_p]
+    d.se_sss_update_free.argtypes = [C.c_void_p]
+    d.se_sss_open.restype = C.c_void_p
+    d.se_sss_open.argtypes = [C.c_char_p, C.c_size_t]
+    d.se_sss_info.restype = C.c_void_p
+    d.se_sss_info.argtypes = [C.c_void_p]
+    req = json.dumps({"vectors_dir": a.vectors, "library_version": a.library_version, "catalog_url": a.catalog_url,
+                      "api_base": "https://api.github.com/repos/Otzaria/otzaria-semantic-search",
+                      "web_base": "https://github.com/Otzaria/otzaria-semantic-search"}).encode()
+    t = time.perf_counter()
+    u = d.se_sss_update_start(req, len(req))
+    if not u:
+        sys.exit(f"update start: {d.se_sss_last_error().decode()}")
+    out = d.se_sss_update_wait(u)
+    if not out:
+        sys.exit(f"update: {d.se_sss_last_error().decode()}")
+    print(f"UPDATE {C.string_at(out).decode()[:2000]} ({time.perf_counter() - t:.0f} s)", flush=True)
+    d.se_string_free(out)
+    d.se_sss_update_free(u)
+    req = json.dumps({"vectors_dir": a.vectors, "onnx_runtime": a.onnx_runtime}).encode()
+    e = d.se_sss_open(req, len(req))
+    if not e:
+        sys.exit(f"open the set: {d.se_sss_last_error().decode()}")
+    info = d.se_sss_info(e)
+    print(f"SET {C.string_at(info).decode()[:2000]}", flush=True)
+    d.se_string_free(info)
+    return e
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--lib", required=True)
@@ -41,6 +80,10 @@ def main():
     ap.add_argument("--db", required=True)
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--page", type=int, default=50)
+    ap.add_argument("--vectors")
+    ap.add_argument("--catalog-url")
+    ap.add_argument("--library-version", type=int)
+    ap.add_argument("--onnx-runtime")
     a = ap.parse_args()
 
     db = sqlite3.connect(f"file:{a.db}?mode=ro", uri=True)
@@ -58,11 +101,16 @@ def main():
     if not index:
         sys.exit(f"open: {d.se_last_error().decode()}")
 
-    def call(query):
+    engine = None
+    if a.vectors:
+        engine = install_and_open(d, a)
+
+    def call(query, offset=0, mode="hybrid"):
         words = [{"text": w} for w in query.split()]
-        req = json.dumps({"full_text": {"terms": words}, "semantic": {"query": query, "k": a.page}}).encode()
+        req = json.dumps({"full_text": {"terms": words},
+                          "semantic": {"query": query, "k": a.page, "offset": offset, "mode": mode}}).encode()
         t = time.perf_counter()
-        p = d.se_hybrid_search(index, None, req, len(req), None)
+        p = d.se_hybrid_search(index, engine, req, len(req), None)
         ms = (time.perf_counter() - t) * 1000
         if not p:
             sys.exit(f"{query}: {d.se_last_error().decode()}")
@@ -72,11 +120,15 @@ def main():
 
     failed = 0
     report = []
-    for q in QUERIES:
-        cold, r = call(q)
-        warm = statistics.median(call(q)[0] for _ in range(a.runs))
+    modes = ["hybrid", "semantic"] if engine else ["hybrid"]
+    for q, mode in [(q, m) for m in modes for q in QUERIES]:
+        cold, r = call(q, mode=mode)
+        warm = statistics.median(call(q, mode=mode)[0] for _ in range(a.runs))
+        page2 = statistics.median(call(q, offset=a.page, mode=mode)[0] for _ in range(a.runs))
         checked = virtual = 0
         for h in r["hits"]:
+            if h["line_id"] is None:
+                continue  # a line only the semantic side found
             row = db.execute("SELECT bookId, lineIndex FROM line WHERE id=?", (h["line_id"],)).fetchone()
             if row is None:
                 virtual += 1  # a footnote line (a virtual notes book): not in the line table
@@ -85,13 +137,17 @@ def main():
             if tuple(row) != (h["book_id"], h["line_index"]):
                 failed += 1
                 print(f"  MISMATCH {q}: line {h['line_id']} db {tuple(row)} engine {(h['book_id'], h['line_index'])}")
-        line = {"query": q, "cold_ms": round(cold, 1), "warm_median_ms": round(warm, 1), "hits": len(r["hits"]),
+        line = {"query": q, "mode": mode, "cold_ms": round(cold, 1), "warm_median_ms": round(warm, 1),
+                "page2_warm_median_ms": round(page2, 1), "hits": len(r["hits"]),
+                "semantic_available": r["semantic_available"], "fallback_reason": r["fallback_reason"],
+                "sources": {s: sum(h["source"] == s for h in r["hits"]) for s in ("both", "lexical", "semantic")},
                 "fulltext_total": r["fulltext_total"], "checked": checked, "notes_lines": virtual,
-                "engine_latency_ms": r["latency_ms"], "mode": r["mode"]}
+                "engine_latency_ms": r["latency_ms"], "ran": r["mode"]}
         report.append(line)
         print("HYBRID " + json.dumps(line, ensure_ascii=False), flush=True)
     print(f"HYBRID-SUMMARY offending_books={offending} line_index_mismatches={failed} "
-          f"warm_max_ms={max(x['warm_median_ms'] for x in report)}", flush=True)
+          f"vectors={'yes' if engine else 'no'} warm_max_ms={max(x['warm_median_ms'] for x in report)} "
+          f"page2_warm_max_ms={max(x['page2_warm_median_ms'] for x in report)}", flush=True)
     sys.exit(1 if failed else 0)
 
 

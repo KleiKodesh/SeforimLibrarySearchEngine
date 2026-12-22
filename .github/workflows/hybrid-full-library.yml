@@ -1,7 +1,9 @@
 # Combined (hybrid) search on the full library (dev/full-library-runs/hybrid_full_library.py): the seforim.db
 # check that every book's lineIndex runs 0..n-1 (the combined search reads it from positions), each hit's
-# line index checked against seforim.db, and the first page's time (cold and warm median) with no vector
-# set (the full-text side and the fusion coordinator; CI has no full vector set). Printed into the log.
+# line index checked against seforim.db, and the first and second page's time (cold and warm median):
+# with no vector set, then with Otzaria's published vector set and query model for the library's version
+# (installed into the runner's temp folder through the engine's own update API; ONNX Runtime from PyPI).
+# Printed into the log.
 name: hybrid-full-library
 
 on:
@@ -13,6 +15,9 @@ on:
       page:
         description: first-page size
         default: "50"
+      otzaria_rev:
+        description: Otzaria/otzaria commit whose assets/semantic/catalog.json names the models
+        default: 79cc0fc5d00de329fbe4ff97fb437f3831b9441e
 
 env:
   OUT: C:/bench
@@ -63,3 +68,17 @@ jobs:
             --index C:/bench/indexes/ours-marks \
             --db "$(python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --find-only | tail -n1)" \
             --page "${{ inputs.page }}"
+      - name: with Otzaria's vector set and query model
+        shell: bash
+        run: |
+          # ONNX Runtime's DLL from its PyPI wheel (any Python version's wheel holds the same DLL)
+          python -m pip download --quiet onnxruntime --only-binary=:all: --python-version 3.12 --platform win_amd64 --no-deps -d "$RUNNER_TEMP/ort"
+          python -c "import zipfile, glob, sys; zipfile.ZipFile(glob.glob(sys.argv[1] + '/onnxruntime-*.whl')[0]).extractall(sys.argv[1] + '/x')" "$RUNNER_TEMP/ort"
+          ort="$(ls "$RUNNER_TEMP"/ort/x/onnxruntime/capi/onnxruntime.dll)"
+          tag="${{ inputs.db_tag }}"; version="${tag%%-*}"; version="${version#v}"
+          python -I -X utf8 dev/full-library-runs/hybrid_full_library.py --lib "$PWD/target/release/seforim_search_native.dll" \
+            --index C:/bench/indexes/ours-marks \
+            --db "$(python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --find-only | tail -n1)" \
+            --page "${{ inputs.page }}" --vectors "$RUNNER_TEMP/semantic-vectors" --library-version "$version" \
+            --catalog-url "https://raw.githubusercontent.com/Otzaria/otzaria/${{ inputs.otzaria_rev }}/assets/semantic/catalog.json" \
+            --onnx-runtime "$ort"

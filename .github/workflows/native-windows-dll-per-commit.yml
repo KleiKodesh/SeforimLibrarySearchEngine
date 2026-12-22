@@ -43,12 +43,22 @@ jobs:
           # "release not found" = no release; any other gh error (rate limit, network) is retried, then fails:
           # never a rebuild because of a lookup error.
           # A draft (left by a refused create) is not a release: it is deleted and the commit is built again.
+          # Every page of releases (one release per commit, so a draft can be past the first page); a failed list
+          # is retried, then fails the step, never read as "no drafts".
+          drop_drafts() { local ids attempt id
+            for attempt in 1 2 3; do
+              ids="$(gh api --paginate "repos/$REPO/releases?per_page=100" --jq ".[] | select(.draft and .tag_name == \"native-$SHA\") | .id")" && break
+              ids=FAILED; [ "$attempt" = 3 ] || sleep $((attempt * 15))
+            done
+            [ "$ids" != FAILED ] || { echo "::error::could not list releases to find drafts of native-$SHA"; return 1; }
+            for id in $ids; do
+              gh api -X DELETE "repos/$REPO/releases/$id" >/dev/null || { echo "::error::could not delete draft $id of native-$SHA"; return 1; }
+              echo "deleted draft $id of native-$SHA"
+            done; }
           for attempt in 1 2 3 4 5; do
             if info="$(gh release view "native-$SHA" --json isDraft,assets --jq '(.isDraft | tostring), .assets[].name' 2>err.txt)"; then
               if [ "$(head -n1 <<<"$info")" = true ]; then
-                for id in $(gh api "repos/$REPO/releases?per_page=100" --jq ".[] | select(.draft and .tag_name == \"native-$SHA\") | .id"); do
-                  gh api -X DELETE "repos/$REPO/releases/$id" && echo "deleted draft $id of native-$SHA"
-                done
+                drop_drafts || exit 1
                 found=0
               else
                 assets="$(tail -n +2 <<<"$info")"; found=1
@@ -113,9 +123,16 @@ jobs:
           create() { gh release create "native-$SHA" target/release/seforim_search_native.dll vc-runtime/* \
             --target "$1" --prerelease --title "Native Windows x64 ${SHA::8}" --notes "$notes$2" 2>err.txt; }
           # A draft the refused create left behind (gh drafts, uploads, then publishes; publishing makes the tag).
-          drop_drafts() {
-            for id in $(gh api "repos/$REPO/releases?per_page=100" --jq ".[] | select(.draft and .tag_name == \"native-$SHA\") | .id"); do
-              gh api -X DELETE "repos/$REPO/releases/$id" && echo "deleted leftover draft $id"
+          # Same listing as in "What this commit's release has": every page, a failed list fails.
+          drop_drafts() { local ids attempt id
+            for attempt in 1 2 3; do
+              ids="$(gh api --paginate "repos/$REPO/releases?per_page=100" --jq ".[] | select(.draft and .tag_name == \"native-$SHA\") | .id")" && break
+              ids=FAILED; [ "$attempt" = 3 ] || sleep $((attempt * 15))
+            done
+            [ "$ids" != FAILED ] || { echo "::error::could not list releases to find drafts of native-$SHA"; return 1; }
+            for id in $ids; do
+              gh api -X DELETE "repos/$REPO/releases/$id" >/dev/null || { echo "::error::could not delete draft $id of native-$SHA"; return 1; }
+              echo "deleted draft $id of native-$SHA"
             done; }
           # Published after all (e.g. an earlier attempt or a retry did it): success when it has every asset.
           published() { local names f
@@ -131,7 +148,7 @@ jobs:
           # for 14e02fe, c5b3175, 82224ad): only then does the tag go on master's head; name and notes say what
           # was built. Any other failure fails the step.
           grep -q "Resource not accessible by integration" err.txt || { echo "::error::creating native-$SHA failed"; exit 1; }
-          drop_drafts
+          drop_drafts || exit 1
           head=""
           for attempt in 1 2 3; do
             head="$(gh api "repos/$REPO/commits/master" --jq .sha)" && break
@@ -142,7 +159,7 @@ jobs:
           if ! create "$head" " The tag is on master's head $head: GitHub refused a tag on $SHA to the workflow token (its workflow files differ from master's)."; then
             cat err.txt
             published && exit 0
-            drop_drafts
+            drop_drafts || exit 1
             echo "::error::creating native-$SHA on master's head failed too"; exit 1
           fi
       - name: Add the runtime DLLs to the existing release

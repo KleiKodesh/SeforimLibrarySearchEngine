@@ -771,6 +771,27 @@ fn many_bm25_scores_equal_narrow_ones() {
     for (h, s) in narrow.hits.iter().zip(narrow.scores().unwrap()) {
         assert_eq!(by_line[&h.line_id], *s, "line {}", h.line_id);
     }
+    // the combined search's `otzaria_ranking`: words counted once, and the exact phrase scored
+    // as Otzaria's phrase query (A then A twice in a row in the `3` lines), in ranges too
+    let phrase = SearchRequest {
+        groups: vec![word(A), word(A)],
+        gaps: Some(vec![0]),
+        require_ordered: true,
+        with_scores: true,
+        term_freq_one: true,
+        ..Default::default()
+    };
+    for all in [SearchRequest { term_freq_one: true, ..all.clone() }, phrase] {
+        let wide = index.search(&all).unwrap();
+        assert!(wide.hits.len() > 10_000, "{}", wide.hits.len());
+        let narrow = index.search(&SearchRequest { position_ranges: Some(vec![(1000, 1999)]), ..all.clone() }).unwrap();
+        assert!(!narrow.hits.is_empty());
+        let by_line: std::collections::HashMap<u64, f32> =
+            wide.hits.iter().zip(wide.scores().unwrap()).map(|(h, &s)| (h.line_id, s)).collect();
+        for (h, s) in narrow.hits.iter().zip(narrow.scores().unwrap()) {
+            assert_eq!(by_line[&h.line_id], *s, "line {}", h.line_id);
+        }
+    }
 }
 
 /// NE-014: `typed_phrase` adds its bonus to a line holding the typed words

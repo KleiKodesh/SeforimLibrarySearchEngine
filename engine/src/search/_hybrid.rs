@@ -123,8 +123,9 @@ pub struct HybridSearchRequest {
     pub host_texts: bool,
     /// Rank as Otzaria 7.6.2 ranks with no ranking options: its default ranking (rank fusion,
     /// `1 / (60 + rank)` from each side, no text bonuses; [`otzaria_ranking_profile`]) and the
-    /// full-text side's lines in Otzaria's lexical order (BM25 counting each word once per line,
-    /// as its exact-mode candidates score). `semantic.ranking`, when given, still wins.
+    /// full-text side's lines in Otzaria's lexical order (exact words: BM25 counting each word
+    /// once per line, adjacent words as its exact phrase; fuzzy words: the relevance order, its
+    /// ranked fuzzy query). `semantic.ranking`, when given, still wins.
     #[serde(default)]
     pub otzaria_ranking: bool,
 }
@@ -488,6 +489,12 @@ impl LineIndex {
         };
         if let Some(r) = full_text.as_mut() {
             r.term_freq_one = request.otzaria_ranking;
+            // Otzaria's fuzzy candidates come in its fuzzy relevance order (its ranked fuzzy query,
+            // `build_smart_fuzzy_query`): the relevance order, whose scores are Otzaria's.
+            let fuzzy = request.full_text.as_ref().is_some_and(|o| o.terms.iter().any(|t| t.options.fuzzy_distance.is_some()));
+            if request.otzaria_ranking && fuzzy {
+                r.order = ResultsOrder::Relevance;
+            }
         }
         Ok(full_text)
     }

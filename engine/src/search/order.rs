@@ -1809,8 +1809,15 @@ pub(crate) fn bm25_scores(
         }
         Ok(out)
     };
-    // Many keys: contiguous ranges across the search pool (a doc's score
-    // depends on that doc alone), joined in key order.
+    scored_in_ranges(keys, range)
+}
+
+/// The scores of ascending `keys`, `range` scoring one run of them: many keys in contiguous
+/// ranges across the search pool (a doc's score depends on that doc alone), joined in key order.
+fn scored_in_ranges(
+    keys: &[(u32, DocId)],
+    range: impl Fn(&[(u32, DocId)]) -> Result<Vec<Score>> + Sync,
+) -> Result<Vec<Score>> {
     let pool = crate::search::searcher::pool::search_pool();
     let threads = pool.current_num_threads();
     if keys.len() < PARALLEL_SCORE_MIN || threads < 2 {
@@ -1818,7 +1825,7 @@ pub(crate) fn bm25_scores(
     }
     use rayon::prelude::*;
     let size = keys.len().div_ceil(threads * 2);
-    let parts: Vec<Result<Vec<Score>>> = pool.install(|| keys.par_chunks(size).map(range).collect());
+    let parts: Vec<Result<Vec<Score>>> = pool.install(|| keys.par_chunks(size).map(&range).collect());
     let mut out = Vec::with_capacity(keys.len());
     for part in parts {
         out.extend(part?);
@@ -1850,31 +1857,36 @@ fn phrase_scores(
     cancel: Option<&CancelToken>,
 ) -> Result<Vec<Score>> {
     let phrases = phrase_weights(searcher, field, slot_terms)?;
-    let mut out = vec![0.0; keys.len()];
-    let mut i = 0;
-    while i < keys.len() {
-        let ord = keys[i].0;
-        let end = i + keys[i..].iter().take_while(|k| k.0 == ord).count();
-        CancelToken::check(cancel)?;
-        let segment = searcher.segment_reader(ord);
-        let inverted = segment.inverted_index(field)?;
-        for (slots, bm25) in &phrases {
-            let Some(Part::Phrase { mut scorer, .. }) = phrase_part(segment, &inverted, field, slots, Some(bm25.clone()), 0, None)?
-            else {
-                continue;
-            };
-            for (k, &(_, doc)) in keys[i..end].iter().enumerate() {
-                if scorer.doc() < doc {
-                    scorer.seek(doc);
-                }
-                if scorer.doc() == doc {
-                    out[i + k] += tantivy::query::Scorer::score(scorer.as_mut());
+    // the scores of a run of ascending keys (each range its own phrase scorers)
+    let range = |keys: &[(u32, DocId)]| -> Result<Vec<Score>> {
+        let mut out = vec![0.0; keys.len()];
+        let mut i = 0;
+        while i < keys.len() {
+            let ord = keys[i].0;
+            let end = i + keys[i..].iter().take_while(|k| k.0 == ord).count();
+            CancelToken::check(cancel)?;
+            let segment = searcher.segment_reader(ord);
+            let inverted = segment.inverted_index(field)?;
+            for (slots, bm25) in &phrases {
+                let Some(Part::Phrase { mut scorer, .. }) =
+                    phrase_part(segment, &inverted, field, slots, Some(bm25.clone()), 0, None)?
+                else {
+                    continue;
+                };
+                for (k, &(_, doc)) in keys[i..end].iter().enumerate() {
+                    if scorer.doc() < doc {
+                        scorer.seek(doc);
+                    }
+                    if scorer.doc() == doc {
+                        out[i + k] += tantivy::query::Scorer::score(scorer.as_mut());
+                    }
                 }
             }
+            i = end;
         }
-        i = end;
-    }
-    Ok(out)
+        Ok(out)
+    };
+    scored_in_ranges(keys, range)
 }
 
 /// Orders `hits` (aligned with `scores`) by relevance: the tier (higher

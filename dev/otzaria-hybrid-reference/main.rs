@@ -1,7 +1,8 @@
 //! Otzaria 7.6.2's combined search on a fixture (README.md): builds its lexical index and its
 //! semantic sidecar (deterministic test embedding) from `fixture.json` (`[[book, text], ...]`, each
-//! book's lines in order), runs each query of `queries.json` (`["...", ...]`) lexical-only and
-//! hybrid, with no grouping and with identical-text grouping, and prints one JSON object:
+//! book's lines in order), runs each query of `queries.json` (`["...", ...]`) lexical-only
+//! (`lexical`: exact words; `fuzzy`: fuzzy words, distance 1), with no grouping and with
+//! identical-text grouping, and prints one JSON object:
 //! `{"<query>": {"<mode>/<grouping>": [{"book", "line", "score", "lexical", "semantic",
 //! "merged_count"}, ...]}}` (the first 20 lines).
 //!
@@ -96,7 +97,7 @@ fn main() {
     let mut out = serde_json::Map::new();
     for q in &queries {
         let mut runs = serde_json::Map::new();
-        for (mode, retrieval) in [("lexical", SemanticRetrievalMode::LexicalOnly), ("hybrid", SemanticRetrievalMode::Hybrid)] {
+        for (mode, lexical, distance) in [("lexical", SemanticLexicalMode::Exact, 0), ("fuzzy", SemanticLexicalMode::Fuzzy, 1)] {
             for (gname, grouping) in [("none", None), ("identical_text", Some(SemanticGroupingMode::IdenticalText))] {
                 let r = engine
                     .search_semantic(
@@ -104,9 +105,9 @@ fn main() {
                         Vec::new(),
                         20,
                         0,
-                        SemanticLexicalMode::Exact,
-                        0,
-                        retrieval,
+                        lexical,
+                        distance,
+                        SemanticRetrievalMode::LexicalOnly,
                         grouping,
                         false,
                         false,

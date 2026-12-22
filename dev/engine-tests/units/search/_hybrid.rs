@@ -1017,10 +1017,16 @@ fn the_ranking_beside_otzaria() {
     for otzaria_ranking in [false, true] {
     println!("==== otzaria_ranking: {otzaria_ranking}");
     for q in &queries {
-        for grouping in ["none", "identical_text"] {
-            let words: Vec<serde_json::Value> = q.split(' ').map(|w| json!({"text": w})).collect();
+        for (mode, grouping) in [("lexical", "none"), ("lexical", "identical_text"), ("fuzzy", "none"), ("fuzzy", "identical_text")] {
+            let full_text = if mode == "fuzzy" {
+                let words: Vec<serde_json::Value> = q.split(' ').map(|w| json!({"text": w, "fuzzy_distance": 1})).collect();
+                json!({"terms": words})
+            } else {
+                let words: Vec<serde_json::Value> = q.split(' ').map(|w| json!({"text": w})).collect();
+                json!({"terms": words, "max_word_distance": 0, "require_ordered": true})
+            };
             let mut r: HybridSearchRequest = serde_json::from_value(json!({
-                "full_text": {"terms": words, "max_word_distance": 0, "require_ordered": true},
+                "full_text": full_text,
                 "semantic": {"query": q, "k": 20},
                 "host_texts": true,
                 "otzaria_ranking": otzaria_ranking,
@@ -1040,7 +1046,7 @@ fn the_ranking_beside_otzaria() {
                 .iter()
                 .map(|h| format!("{}:{} x{} {:.4}", h.book_id, h.line_index, h.merged_count, h.score))
                 .collect();
-            let theirs: Vec<String> = otzaria[q][format!("lexical/{grouping}")]
+            let theirs: Vec<String> = otzaria[q][format!("{mode}/{grouping}")]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -1053,10 +1059,10 @@ fn the_ranking_beside_otzaria() {
                 all += ours.len().max(theirs.len());
                 // the same lines, groups and fused scores (Otzaria's are f32, printed as f64)
                 if ours != theirs {
-                    otzaria_ranking_differs.push(format!("{q} / {grouping}"));
+                    otzaria_ranking_differs.push(format!("{q} / {mode} / {grouping}"));
                 }
             }
-            println!("== {q} / {grouping}: {matching} of {} places the same line", ours.len().max(theirs.len()));
+            println!("== {q} / {mode} / {grouping}: {matching} of {} places the same line", ours.len().max(theirs.len()));
             for i in 0..ours.len().max(theirs.len()) {
                 let (a, b) = (ours.get(i).cloned().unwrap_or_default(), theirs.get(i).cloned().unwrap_or_default());
                 println!("{}{:>3}  ours {:<24} otzaria {}", if key(&a) == key(&b) { ' ' } else { '*' }, i, a, b);

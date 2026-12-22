@@ -21,10 +21,14 @@ on:
       otzaria_rev:
         description: Otzaria/otzaria commit whose assets/semantic/catalog.json names the models
         default: 79cc0fc5d00de329fbe4ff97fb437f3831b9441e
+      extra:
+        description: 'fields added to every combined-search request (JSON, e.g. {"otzaria_ranking": true}; its "full_text" object is merged into full_text)'
+        default: ""
 
 env:
   OUT: C:/bench
   PYTHONUTF8: "1"
+  SEFORIM_HYBRID_EXTRA: ${{ inputs.extra }}
 
 jobs:
   db:

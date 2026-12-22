@@ -22,6 +22,7 @@ Exit 1 when a hit's line index disagrees with seforim.db or a call fails.
 import argparse
 import ctypes as C
 import json
+import os
 import sqlite3
 import statistics
 import sys
@@ -30,6 +31,19 @@ import time
 # Common words (no Divine Name), each a plain one-word full-text search.
 QUERIES = ["שבת", "תפילין", "אבן", "מאימתי קורין", "צדקה", "בית המקדש"]
 
+
+
+# Fields added to every combined-search request (SEFORIM_HYBRID_EXTRA, a JSON object; its
+# "full_text" object is merged into the request's full_text), e.g. {"otzaria_ranking": true,
+# "full_text": {"max_word_distance": 0, "require_ordered": true}}: the same runs with another option.
+HYBRID_EXTRA = json.loads(os.environ.get("SEFORIM_HYBRID_EXTRA") or "{}")
+
+
+def hybrid_request(req):
+    extra = dict(HYBRID_EXTRA)
+    if "full_text" in extra and "full_text" in req:
+        req = {**req, "full_text": {**req["full_text"], **extra.pop("full_text")}}
+    return json.dumps({**req, **extra}).encode()
 
 def check_db(db):
     rows = db.execute(
@@ -124,8 +138,8 @@ def main():
 
     def call(query, offset=0, mode="hybrid", full_text=None):
         words = [{"text": w} for w in query.split()]
-        req = json.dumps({"full_text": {"terms": words, **(full_text or {})},
-                          "semantic": {"query": query, "k": a.page, "offset": offset, "mode": mode}}).encode()
+        req = hybrid_request({"full_text": {"terms": words, **(full_text or {})},
+                              "semantic": {"query": query, "k": a.page, "offset": offset, "mode": mode}})
         t = time.perf_counter()
         p = d.se_hybrid_search(index, engine, req, len(req), None)
         ms = (time.perf_counter() - t) * 1000
@@ -165,7 +179,7 @@ def main():
         may repeat, and a page may come back short only at the end."""
         words = [{"text": w} for w in query.split()]
         semantic = {"query": query, "mode": mode, **({"grouping": grouping} if grouping else {})}
-        req = json.dumps({"full_text": {"terms": words}, "semantic": semantic}).encode()
+        req = hybrid_request({"full_text": {"terms": words}, "semantic": semantic})
         s = d.se_hybrid_session_new(req, len(req))
         if not s:
             sys.exit(f"{query} session: {d.se_last_error().decode()}")
@@ -322,8 +336,8 @@ def session_memory(d, a, index, engine, query="שבת", n=20):
     """The memory an open combined session holds: `n` sessions of `query` open at once, after their
     first page and after a page at the cap (the full-text side read to its 10,001 lines), then freed.
     Lines SESSION-MEMORY (kB per session)."""
-    req = json.dumps({"full_text": {"terms": [{"text": w} for w in query.split()]},
-                      "semantic": {"query": query, "mode": "hybrid"}}).encode()
+    req = hybrid_request({"full_text": {"terms": [{"text": w} for w in query.split()]},
+                          "semantic": {"query": query, "mode": "hybrid"}})
 
     def page(s, offset):
         p = d.se_hybrid_session_page(index, engine, s, offset, a.page, None)
@@ -390,8 +404,8 @@ def segments_check(d, a, db, library):
         return ms, [(buf[3 * i], buf[3 * i + 1], buf[3 * i + 2]) for i in range(n)]
 
     def hybrid(full_text):
-        req = json.dumps({"full_text": {"terms": [{"text": word}], **full_text},
-                          "semantic": {"query": word, "k": a.page}}).encode()
+        req = hybrid_request({"full_text": {"terms": [{"text": word}], **full_text},
+                              "semantic": {"query": word, "k": a.page}})
         t = time.perf_counter()
         p = d.se_hybrid_search(index, None, req, len(req), None)
         ms = (time.perf_counter() - t) * 1000
@@ -427,7 +441,7 @@ def segments_check(d, a, db, library):
             del os.environ["SEFORIM_ENGINE_TIMING"]
             sys.stderr.flush()
         # A session walked to the cap (10,000 lines): each page's milliseconds.
-        req = json.dumps({"full_text": {"terms": [{"text": word}]}, "semantic": {"query": word}}).encode()
+        req = hybrid_request({"full_text": {"terms": [{"text": word}]}, "semantic": {"query": word}})
         sess = d.se_hybrid_session_new(req, len(req))
         if not sess:
             sys.exit(f"session: {d.se_last_error().decode()}")

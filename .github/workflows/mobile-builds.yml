@@ -1,7 +1,7 @@
 # Mobile builds with semantic search (FAISS) compiled in, and a smoke test of each library
 # (ROADMAP-OTZARIA.md G12). Builds the release library for Android (arm64-v8a, armeabi-v7a,
 # x86_64) and iOS (device arm64, simulator arm64 and x86_64) exactly as release.yml's mobile job
-# does, reports each library's size, then loads it on an Android emulator / iOS simulator and runs
+# does, reports each library's size, then loads it on an Android API 30 x86_64 emulator (ARM ABIs through its ARM translation) / iOS simulator and runs
 # dev/mobile-smoke/smoke.c: documents index create + search, and the semantic test set's info and
 # open (dev/semantic-test-library). Separate from release.yml: publishes nothing.
 name: mobile-builds
@@ -67,7 +67,21 @@ jobs:
           so=out/libseforim_search_native.so
           size=$(stat -c %s $so); gz=$(gzip -9c $so | wc -c)
           "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -d $so | grep NEEDED
-          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only $so | grep -c ' T se_sss_' | sed 's/^/se_sss_* exports: /'
+          nm="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          $nm -D --defined-only $so | grep -c ' T se_sss_' | sed 's/^/se_sss_* exports: /'
+          # Every undefined symbol must come from the system libraries Android ships (libc, libm,
+          # libdl, liblog): a C++ runtime symbol left undefined fails dlopen on the device.
+          $nm -D --undefined-only $so | awk '{print $NF}' | grep -E '^(_Z|__cxa|__gxx|_Unwind|omp_|__kmp)' > undefined-cxx.txt || true
+          if [ -s undefined-cxx.txt ]; then
+            echo "undefined C++/OpenMP symbols:"; cat undefined-cxx.txt
+            sysroot="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib"
+            for sym in $(cat undefined-cxx.txt); do
+              for a in "$OTZARIA_FAISS_DIR"/lib/*.a "$sysroot/${{ matrix.triple == 'armv7-linux-androideabi' && 'arm-linux-androideabi' || matrix.triple }}"/*.a; do
+                $nm -A "$a" 2>/dev/null | grep " $sym\$" | sed "s|^|  |" | head -3
+              done
+            done
+            exit 1
+          fi
           echo "| ${{ matrix.name }} | $size | $gz |" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with: { name: 'mobile-${{ matrix.name }}', path: 'out/*' }
@@ -92,7 +106,7 @@ jobs:
           ls -R dist
           cat > run-device.sh <<'SH'
           #!/usr/bin/env bash
-          # x86_64 is the emulator's own ABI (asserted); the ARM ABIs run only through the image's
+          # x86_64 is the emulator's own ABI (asserted); the ARM ABIs run only through the API 30 image's
           # ARM translation, if it runs plain executables (reported, not asserted).
           set -u
           adb shell getprop ro.product.cpu.abilist
@@ -108,8 +122,8 @@ jobs:
             adb shell chmod 755 $dev/smoke
             echo "=== $name"
             adb shell "$dev/smoke $dev/libseforim_search_native.so $dev/scratch /data/local/tmp/sset/vectors; echo EXIT=\$?" | tee $name.log
-            if grep -q 'SMOKE PASS' $name.log; then echo "| $name | emulator API 34 x86_64 | pass |" >> summary.md
-            else echo "| $name | emulator API 34 x86_64 | FAIL |" >> summary.md; [ "$name" = android-x64 ] && status=1; fi
+            if grep -q 'SMOKE PASS' $name.log; then echo "| $name | emulator API 30 x86_64 | pass |" >> summary.md
+            else echo "| $name | emulator API 30 x86_64 | FAIL |" >> summary.md; [ "$name" = android-x64 ] && status=1; fi
             grep '^SEMANTIC_OPEN' $name.log | sed "s/^/$name: /" >> summary.md || true
           done
           exit $status
@@ -117,7 +131,7 @@ jobs:
           chmod +x run-device.sh
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: 30
           arch: x86_64
           target: google_apis
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot

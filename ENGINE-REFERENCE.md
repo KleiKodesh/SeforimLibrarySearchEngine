@@ -2922,6 +2922,43 @@ or file formats is in the engine: the host extracts the text and feeds lines.
 
 The old semantic code lives on branch `old-semantic`. On master only SeforimSemanticSearch remains (see CLAUDE.md, "SeforimSemanticSearch").
 
+### Combined (hybrid) search (ABI 72, `search/_hybrid.rs`)
+
+One call, `LineIndex::hybrid_search` / `se_hybrid_search(index, sss engine or null, request, token)`;
+C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, CancellationToken)`, Dart
+`SeforimIndex.hybridSearch(HybridSearchRequest, vectors:, cancel:)`. Behaves as Otzaria's hybrid mode
+(otzaria_search_engine 7.6.x `SemanticEngineBackend`).
+
+1. Full-text side: the host's `SearchOptions` (or `full_text_request`), run as usual (exact / fuzzy words,
+   books). Scored by BM25 (`with_scores`), or by Otzaria's relevance when its `order` is relevance. The best
+   `lexical_pool` hits (default `offset + 2k`, at most 10,000) are the lexical candidates.
+2. Line key: the semantic side names a line `(book.id, lineIndex)`. Its lineIndex = the hit's catalog position
+   less its book's first live position (`LineIndex::book_first_positions`: per segment, the book's doc range
+   from the cached book map, then the first live doc of that book; minimum over segments and peers). This
+   holds because both apps write a book's lines densely in lineIndex order: the build, a per-book update (the
+   book's new start in the current numbering; it may overlap other books' old positions until the repack, which
+   does not matter since the start is read per book and deleted docs are skipped) and the repack (keeps each
+   book's spacing). No extra column and no rebuild. A host with other positions names a u64 column
+   (`columns.line_index`). Optional `columns.section` / `line_hash` (u64) and `text` (stored) feed the section
+   bonus, duplicate penalty / identical-text grouping and the phrase / rare-word bonuses; without them those
+   terms are 0 (the library index stores no text: a known difference from Otzaria, whose lexical side carries
+   the line text).
+3. Semantic side, fusion, ranking, grouping, page: SeforimSemanticSearch's own `HybridCoordinator` through
+   `seforim_semantic::Engine::hybrid_search` (not re-implemented here). Without a vector set the same
+   coordinator ranks the lexical lines alone, with `fallback_reason`.
+4. `votes` (`{text, relevant}`): the query vector moved toward the relevant lines' passage vectors and away
+   from the others (Otzaria's Rocchio, weights 1.0 / 0.3); ignored in lexical mode.
+5. `order: books` + `book_order` (the host's catalogue or generation order): the whole fused list (up to 1000
+   lines) is ordered by book, then line, before the page is cut, as Otzaria orders the bounded session before its
+   first page; `order_truncated` when the list was longer.
+6. Result: the page (`book_id`, `line_index`, `line_id` when the full-text side found it, `source`, scores,
+   `window`, `merged`), `total`, `group_count`, `fulltext_total`, `fulltext_candidates`, mode, fallback.
+
+Known limits: the two sides run one after the other (not in parallel); no paging session (each page is a new
+call:
+the full-text search runs again); on an index with several segments (after an update, before its merge) the
+book map is read per segment per call. First-page time against the 100 ms rule: not measured.
+
 ## Parity with FtsLib (measured)
 
 `dev/ftslib-parity/` runs KitveiHakodesh Core's own searcher on the installed FtsLib

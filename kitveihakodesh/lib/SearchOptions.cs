@@ -579,6 +579,13 @@ namespace KitveiHakodesh.Search
         internal byte[] ToWire()
         {
             var w = new WireWriter();
+            Write(w);
+            return w.ToBytes();
+        }
+
+        /// <summary>Writes these options as one wire object (also inside a larger request).</summary>
+        internal void Write(WireWriter w)
+        {
             w.BeginObject();
             w.Name("terms").BeginArray();
             foreach (var t in Terms) t.Write(w);
@@ -639,7 +646,7 @@ namespace KitveiHakodesh.Search
                 foreach (var phrase in PhraseAlternatives) phrase.Write(w);
                 w.End();
             }
-            return w.End().ToBytes();
+            w.End();
         }
 
         /// <summary>Writes the word-option fields (",name":value), skipping nulls.</summary>

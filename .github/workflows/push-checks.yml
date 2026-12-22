@@ -52,6 +52,8 @@ jobs:
             *) lib=libseforim_search_native.so ;;
           esac
           echo "SSS_NATIVE=$(pwd -W 2>/dev/null || pwd)/target/sss-test/release/$lib" >> "$GITHUB_ENV"
+      - name: Rust hybrid search (dev/engine-tests/hybrid.rs)
+        run: SEFORIM_SEMANTIC_TEST_LIBRARY="$RUNNER_TEMP/semantic-test-library.json" cargo test --release --locked -p engine-tests --no-default-features --features semantic-test --target-dir target/sss-test --test hybrid
       - name: C# (JSON, then MessagePack)
         run: |
           p=kitveihakodesh/demo

@@ -80,6 +80,8 @@ namespace SeforimSearch.Demo
                 Throws("cancelled", () => engine.Search(query, cancel: cancel), "cancelled search");
             }
 
+            HybridChecks(vectors, lines, Ok);
+
             string tmp = Path.Combine(Path.GetTempPath(), "semantic-selftest-update-" + Environment.ProcessId);
             using (var update = SemanticUpdate.Start(Path.Combine(tmp, "vectors"), 30, "http://127.0.0.1:9/catalog.json",
                        "http://127.0.0.1:9/repos/a/b", networkRetryDelays: Array.Empty<TimeSpan>(), failWhenBusy: true))
@@ -96,6 +98,72 @@ namespace SeforimSearch.Demo
             Console.Error.WriteLine("semantic-selftest runs on .NET 10 only");
             return 2;
 #endif
+        }
+
+        /// <summary>Hybrid search: a line index of the set's lines (books 2 and 3; book 1's text holds a
+        /// Divine Name), positions dense per book in line order, searched with the set.</summary>
+        private static void HybridChecks(string vectors, List<(long Book, string Text)> lines, Action<bool, string> ok)
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "semantic-selftest-hybrid-" + Environment.ProcessId);
+            var options = new KitveiHakodesh.Search.IndexOptions();
+            var at = new Dictionary<long, long>();
+            var docs = new List<KitveiHakodesh.Search.LineDocument>();
+            var where = new Dictionary<(long, long), string>();
+            foreach (var (book, text) in lines)
+            {
+                long line = at.TryGetValue(book, out var n) ? n : 0;
+                at[book] = line + 1;
+                if (book == 1) continue;
+                where[(book, line)] = text;
+                docs.Add(new KitveiHakodesh.Search.LineDocument
+                {
+                    LineId = 1000 + docs.Count, Position = 1000 + docs.Count, BookId = book, Text = text,
+                });
+            }
+            using (var index = KitveiHakodesh.Search.SeforimIndex.Create(dir, options))
+            {
+                using (var writer = index.OpenWriter())
+                {
+                    foreach (var d in docs) writer.Add(d);
+                    writer.Commit();
+                }
+                index.Reload();
+                string query = where[(2, 0)];
+                string word = query.Split(' ')[1];
+                KitveiHakodesh.Search.HybridSearchRequest Request() => new KitveiHakodesh.Search.HybridSearchRequest
+                {
+                    FullText = new KitveiHakodesh.Search.SearchOptions(new[] { new KitveiHakodesh.Search.WordSpec(word) }) { Books = new List<long> { 2, 3 } },
+                    Query = query, K = 20,
+                };
+                using var engine = SemanticEngine.Open(vectors);
+                var r = index.HybridSearch(Request(), engine);
+                ok(r.SemanticAvailable && r.Mode == KitveiHakodesh.Search.HybridMode.Hybrid, "hybrid: both sides ran");
+                ok(r.Hits.Count > 1 && r.Hits[0].BookId == 2 && r.Hits[0].LineIndex == 0
+                   && r.Hits[0].Source == KitveiHakodesh.Search.HybridSource.Both && r.Hits[0].LineId.HasValue,
+                   "hybrid: the line both sides found comes first");
+                ok(r.FullTextTotal >= 1 && r.Total >= r.Hits.Count, "hybrid: counts");
+                ok(System.Linq.Enumerable.All(r.Hits, h => h.BookId == 2 || h.BookId == 3), "hybrid: books");
+                var page = Request(); page.K = 1; page.Offset = 1;
+                var second = index.HybridSearch(page, engine);
+                ok(second.Hits.Count == 1 && second.Hits[0].BookId == r.Hits[1].BookId && second.Hits[0].LineIndex == r.Hits[1].LineIndex, "hybrid: paging");
+                var voted = Request(); voted.Mode = KitveiHakodesh.Search.HybridMode.Semantic;
+                voted.Votes.Add(new KitveiHakodesh.Search.HybridVote(where[(3, 150)], true));
+                var v = index.HybridSearch(voted, engine);
+                ok(v.Hits.Count > 0 && v.Hits[0].BookId == 3 && v.Hits[0].LineIndex == 150, "hybrid: a vote moves the marked line first");
+                var ordered = Request(); ordered.Order = KitveiHakodesh.Search.HybridOrder.Books; ordered.BookOrder = new long[] { 3, 2 };
+                var o = index.HybridSearch(ordered, engine);
+                ok(o.Hits.Count > 0 && o.Hits[0].BookId == 3, "hybrid: books order");
+                var alone = index.HybridSearch(Request());
+                ok(!alone.SemanticAvailable && alone.Mode == KitveiHakodesh.Search.HybridMode.Lexical && alone.Hits.Count >= 1, "hybrid: without a set, the full-text lines alone");
+                using var cts = new System.Threading.CancellationTokenSource();
+                cts.Cancel();
+                try { index.HybridSearch(Request(), engine, cts.Token); ok(false, "hybrid: cancelled (no error)"); }
+                catch (OperationCanceledException) { ok(true, "hybrid: cancelled"); }
+                var bad = Request(); bad.LineIndexColumn = "nope";
+                try { index.HybridSearch(bad, engine); ok(false, "hybrid: unknown column (no error)"); }
+                catch (KitveiHakodesh.Search.SeforimEngineException e) { ok(e.Message.Contains("nope"), "hybrid: unknown column -> " + e.Message); }
+            }
+            try { Directory.Delete(dir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 }

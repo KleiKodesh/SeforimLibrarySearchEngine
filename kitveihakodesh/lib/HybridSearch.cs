@@ -1,0 +1,193 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using KitveiHakodesh.Search.Native;
+using KitveiHakodesh.Search.Semantic;
+
+namespace KitveiHakodesh.Search
+{
+    /// <summary>Which sides a hybrid search takes its lines from.</summary>
+    public enum HybridMode { Hybrid, Lexical, Semantic }
+
+    /// <summary>Grouping of a hybrid list: lines of one section, or lines of the same text, as one hit.</summary>
+    public enum HybridGrouping { None, SameSection, IdenticalText }
+
+    /// <summary>The order of a hybrid list: by the fused score, or by book (<see cref="HybridSearchRequest.BookOrder"/>)
+    /// then line.</summary>
+    public enum HybridOrder { Relevance, Books }
+
+    /// <summary>Which side found a line.</summary>
+    public enum HybridSource { Both, Lexical, Semantic }
+
+    /// <summary>A user's mark on a result line: the semantic side's query moves toward the lines
+    /// marked relevant and away from the others (Otzaria's votes).</summary>
+    public readonly struct HybridVote
+    {
+        public HybridVote(string text, bool relevant) { Text = text ?? throw new ArgumentNullException(nameof(text)); Relevant = relevant; }
+        /// <summary>The marked line's text.</summary>
+        public string Text { get; }
+        public bool Relevant { get; }
+    }
+
+    /// <summary>One hybrid search (<see cref="SeforimIndex.HybridSearch"/>): the full-text search, the
+    /// semantic query and how the one list is ranked and paged.</summary>
+    public sealed class HybridSearchRequest
+    {
+        /// <summary>The full-text side, as for <see cref="SeforimIndex.Search(SearchOptions)"/> (exact or
+        /// fuzzy words, books). Null: semantic mode only.</summary>
+        public SearchOptions? FullText { get; set; }
+        /// <summary>The text the semantic side embeds.</summary>
+        public string Query { get; set; } = "";
+        /// <summary>Hits in the page (1..1000).</summary>
+        public int K { get; set; } = 20;
+        /// <summary>Hits skipped (the next page).</summary>
+        public int Offset { get; set; }
+        /// <summary>Books the semantic side may answer from; null = the full-text side's
+        /// <see cref="SearchOptions.Books"/>.</summary>
+        public IReadOnlyList<long>? Books { get; set; }
+        public HybridMode Mode { get; set; }
+        public HybridGrouping Grouping { get; set; }
+        /// <summary>The ranking preset: "Fast", "Balanced" (null) or "Best".</summary>
+        public string? Profile { get; set; }
+        /// <summary>Every ranking parameter (a RankingProfile object), in place of <see cref="Profile"/>.</summary>
+        public IDictionary<string, object?>? Ranking { get; set; }
+        public List<HybridVote> Votes { get; } = new List<HybridVote>();
+        /// <summary>Optional number column holding each line's index in its book. Null (the default): the
+        /// line's catalog position less its book's first position (the index's positions are dense per book
+        /// in line order, as the library build and per-book updates write them).</summary>
+        public string? LineIndexColumn { get; set; }
+        /// <summary>Optional number column: the line's section (section bonus, same-section grouping).</summary>
+        public string? SectionColumn { get; set; }
+        /// <summary>Optional number column: a hash of the line's text (duplicates, identical-text grouping).</summary>
+        public string? LineHashColumn { get; set; }
+        /// <summary>Optional stored text column: the line's text (phrase and rare-word bonuses).</summary>
+        public string? TextColumn { get; set; }
+        /// <summary>Full-text lines handed to the ranking; null = Offset + 2K (10,000 at most).</summary>
+        public int? LexicalPool { get; set; }
+        public HybridOrder Order { get; set; }
+        /// <summary>Book ids in the order <see cref="HybridOrder.Books"/> shows them (the catalogue or
+        /// generation order); books not listed come after.</summary>
+        public IReadOnlyList<long>? BookOrder { get; set; }
+
+        internal byte[] ToWire()
+        {
+            var w = new WireWriter().BeginObject();
+            if (FullText != null) { w.Name("full_text"); FullText.Write(w); }
+            w.Name("semantic").BeginObject().Field("query", Query).Field("k", K).Field("offset", Offset)
+                .Field("mode", Mode switch { HybridMode.Lexical => "lexical", HybridMode.Semantic => "semantic", _ => "hybrid" });
+            if (Books != null) { w.Name("books").BeginArray(); foreach (long b in Books) w.Long(b); w.End(); }
+            if (Grouping != HybridGrouping.None) w.Field("grouping", Grouping == HybridGrouping.SameSection ? "same_section" : "identical_text");
+            if (Profile != null) w.Field("profile", Profile);
+            if (Ranking != null) { w.Name("ranking"); Sss.Write(w, Ranking); }
+            w.Name("votes").BeginArray();
+            foreach (var v in Votes) w.BeginObject().Field("text", v.Text).Field("relevant", v.Relevant).End();
+            w.End().End();
+            w.Name("columns").BeginObject();
+            if (LineIndexColumn != null) w.Field("line_index", LineIndexColumn);
+            if (SectionColumn != null) w.Field("section", SectionColumn);
+            if (LineHashColumn != null) w.Field("line_hash", LineHashColumn);
+            if (TextColumn != null) w.Field("text", TextColumn);
+            w.End();
+            if (LexicalPool.HasValue) w.Field("lexical_pool", Math.Max(0, LexicalPool.Value));
+            if (Order == HybridOrder.Books) w.Field("order", "books");
+            if (BookOrder != null) { w.Name("book_order").BeginArray(); foreach (long b in BookOrder) w.Long(b); w.End(); }
+            return w.End().ToBytes();
+        }
+    }
+
+    /// <summary>A line of a hybrid list: the host reads its text by (BookId, LineIndex).</summary>
+    public sealed class HybridHit
+    {
+        internal HybridHit(Dictionary<string, object?> j)
+        {
+            BookId = Sss.L(j["book_id"]); LineIndex = Sss.L(j["line_index"]);
+            LineId = j["line_id"] == null ? (long?)null : Sss.L(j["line_id"]);
+            Source = (j["source"] as string) switch { "both" => HybridSource.Both, "lexical" => HybridSource.Lexical, _ => HybridSource.Semantic };
+            Score = Sss.D(j["score"]);
+            LexicalScore = j["lexical_score"] == null ? (double?)null : Sss.D(j["lexical_score"]);
+            SemanticScore = j["semantic_score"] == null ? (double?)null : Sss.D(j["semantic_score"]);
+            Window = j["window"] == null ? (int?)null : (int)Sss.L(j["window"]);
+            MergedCount = (int)Sss.L(j["merged_count"]);
+            var merged = new List<(long, long)>();
+            foreach (var m in (List<object?>)j["merged"]!) { var g = Sss.Map(m); merged.Add((Sss.L(g["book_id"]), Sss.L(g["line_index"]))); }
+            Merged = merged;
+        }
+        public long BookId { get; }
+        public long LineIndex { get; }
+        /// <summary>The full-text side's line id, when it found the line.</summary>
+        public long? LineId { get; }
+        public HybridSource Source { get; }
+        /// <summary>The fused score the list is ranked by.</summary>
+        public double Score { get; }
+        public double? LexicalScore { get; }
+        public double? SemanticScore { get; }
+        /// <summary>The window whose vector matched, when the semantic side found the line.</summary>
+        public int? Window { get; }
+        /// <summary>Lines this hit stands for under grouping, itself included.</summary>
+        public int MergedCount { get; }
+        /// <summary>The other lines grouped under it.</summary>
+        public IReadOnlyList<(long BookId, long LineIndex)> Merged { get; }
+    }
+
+    /// <summary>What a hybrid search found: one page of the ranked list and its counts.</summary>
+    public sealed class HybridSearchResult
+    {
+        internal HybridSearchResult(Dictionary<string, object?> j)
+        {
+            var hits = new List<HybridHit>();
+            foreach (var h in (List<object?>)j["hits"]!) hits.Add(new HybridHit(Sss.Map(h)));
+            Hits = hits;
+            Total = Sss.L(j["total"]);
+            GroupCount = j["group_count"] == null ? (long?)null : Sss.L(j["group_count"]);
+            Mode = (j["mode"] as string) switch { "lexical" => HybridMode.Lexical, "semantic" => HybridMode.Semantic, _ => HybridMode.Hybrid };
+            SemanticAvailable = (bool)j["semantic_available"]!;
+            FallbackReason = j["fallback_reason"] as string;
+            Generation = Sss.L(j["generation"]);
+            FullTextTotal = Sss.L(j["fulltext_total"]);
+            FullTextCandidates = Sss.L(j["fulltext_candidates"]);
+            OrderTruncated = (bool)j["order_truncated"]!;
+            LatencyMs = Sss.L(j["latency_ms"]);
+        }
+        public IReadOnlyList<HybridHit> Hits { get; }
+        /// <summary>Lines in the whole ranked list (under grouping, the grouped lines).</summary>
+        public long Total { get; }
+        /// <summary>Groups in the whole list, under grouping.</summary>
+        public long? GroupCount { get; }
+        /// <summary>The mode that ran: Lexical when the semantic side could not serve a hybrid search.</summary>
+        public HybridMode Mode { get; }
+        public bool SemanticAvailable { get; }
+        public string? FallbackReason { get; }
+        public long Generation { get; }
+        /// <summary>Every line the full-text search matched.</summary>
+        public long FullTextTotal { get; }
+        /// <summary>The full-text lines handed to the ranking.</summary>
+        public long FullTextCandidates { get; }
+        /// <summary><see cref="HybridOrder.Books"/>: the list was longer than the part ordered (1000 lines).</summary>
+        public bool OrderTruncated { get; }
+        public long LatencyMs { get; }
+        /// <summary>More hits after this page.</summary>
+        public bool HasMore(int offset) => offset + Hits.Count < (GroupCount ?? Total);
+    }
+
+    public sealed unsafe partial class SeforimIndex
+    {
+        /// <summary>Hybrid search: the full-text search on this index and the semantic search on
+        /// <paramref name="vectors"/> (null = none: the full-text lines alone, ranked the same way), one ranked
+        /// page of both. Cancelling <paramref name="ct"/> stops both sides (<see cref="OperationCanceledException"/>).</summary>
+        public HybridSearchResult HybridSearch(HybridSearchRequest request, SemanticEngine? vectors = null, CancellationToken ct = default)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            ct.ThrowIfCancellationRequested();
+            byte[] wire = request.ToWire();
+            using var token = NativeMethods.se_cancel_token_new();
+            using var registration = ct.CanBeCanceled
+                ? ct.Register(s => NativeMethods.se_cancel_token_cancel(((CancelTokenHandle)s!).DangerousGetHandle()), token)
+                : default;
+            IntPtr raw;
+            fixed (byte* p = wire)
+                raw = NativeMethods.se_hybrid_search(_handle, vectors?.Handle ?? IntPtr.Zero, p, (UIntPtr)wire.Length, token);
+            if (raw == IntPtr.Zero) throw Interop.Fail(Interop.LastError());
+            return new HybridSearchResult(Sss.Map(Wire.Take(raw, exactIntegers: true)));
+        }
+    }
+}

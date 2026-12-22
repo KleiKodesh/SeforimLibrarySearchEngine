@@ -27,6 +27,7 @@ pub mod search {
     pub mod _cross_line;
     pub mod _fuzzy;
     pub mod _grammar;
+    pub mod _hybrid;
     pub mod _regex;
     pub(crate) mod _same_section;
     pub mod _wildcard;
@@ -59,6 +60,7 @@ pub use search::options::{
     ExcludeOptions, ExcludeSpec, FtsLibGrammar, GroupSpec, KtivRulesSpec, PhraseOptions, ProximityBase, ProximitySpec, SearchOptions,
     SearchRequest, TypoModeSpec, WalkOptionsSpec, WordForm, WordMatchSpec, WordOptions, WordSpec,
 };
+pub use search::_hybrid::{HybridColumns, HybridHit, HybridOrder, HybridSearchRequest, HybridSearchResult};
 pub use search::_regex::{HebrewRegexQuery, UserRegex, UserRegexError};
 pub use search::searcher::{CancelToken, HitCounts, PlacedHit, SearchInfo, SearchPaths, SearchResult};
 pub use search::snippets::session::{

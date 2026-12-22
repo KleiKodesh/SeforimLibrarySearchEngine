@@ -273,6 +273,9 @@ namespace KitveiHakodesh.Search.Semantic
         private IntPtr _h;
         private SemanticEngine(IntPtr h) { _h = h; }
 
+        /// <summary>The native engine for a call that takes it (hybrid search); throws once disposed.</summary>
+        internal IntPtr Handle => _h != IntPtr.Zero ? _h : throw new ObjectDisposedException(nameof(SemanticEngine));
+
         private static IntPtr Tok(SemanticCancelToken? c) => c?.Handle ?? IntPtr.Zero;
 
         /// <summary>Opens the set installed in <paramref name="vectorsDir"/>; <paramref name="onnxRuntime"/>

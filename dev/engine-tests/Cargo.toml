@@ -12,7 +12,9 @@ autoexamples = false
 autobenches = false
 
 [dependencies]
-seforim_engine = { package = "seforim-engine", path = "../../engine/src" }
+seforim_engine = { package = "seforim-engine", path = "../../engine/src", default-features = false }
+# The hybrid test opens the semantic test library's set (dev/semantic-test-library).
+seforim-semantic = { path = "../../engine/SeforimSemanticSearch/crates/api" }
 ftslib-query-syntax = { path = "../ftslib-query-syntax" }
 serde_json = "1"
 tantivy = { path = "../../engine/tantivy" }
@@ -20,6 +22,18 @@ fs4 = "0.13.1"
 tempfile = "3"
 rmp-serde = "1"
 serde = "1"
+
+[features]
+default = ["onnx"]
+onnx = ["seforim_engine/onnx"]
+# The hybrid search over the semantic test library (mock embedding): run with
+# `--no-default-features --features semantic-test --test hybrid` and SEFORIM_SEMANTIC_TEST_LIBRARY set.
+semantic-test = ["seforim_engine/semantic-test"]
+
+[[test]]
+name = "hybrid"
+path = "hybrid.rs"
+required-features = ["semantic-test"]
 
 [[test]]
 name = "all_matches"

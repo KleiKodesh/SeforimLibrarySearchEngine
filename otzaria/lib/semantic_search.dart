@@ -10,6 +10,8 @@ import 'dart:ffi';
 
 import 'package:ffi/ffi.dart';
 
+import 'index.dart';
+import 'models.dart';
 import 'native.dart';
 
 /// An error of a se_sss_* call, with the API's error kind.
@@ -271,6 +273,8 @@ final class SemanticEngine {
   _P _p;
   _Sss get _s => _Sss.instance;
 
+  _P get _handle => _p != nullptr ? _p : throw StateError('the semantic engine is closed');
+
   /// What [vectorsDir] holds without opening it (`VectorsInfo`), or null when nothing is.
   static Map<String, Object?>? vectorsInfo(String vectorsDir) {
     final s = _Sss.instance;
@@ -368,5 +372,215 @@ final class SemanticEngine {
     if (_p == nullptr) return;
     _s.close(_p);
     _p = nullptr;
+  }
+}
+
+
+// ── Hybrid search ───────────────────────────────────────────────────────
+
+/// Which sides a hybrid search takes its lines from.
+enum HybridMode { hybrid, lexical, semantic }
+
+/// Grouping of a hybrid list: the lines of one section, or of the same text, as one hit.
+enum HybridGrouping { none, sameSection, identicalText }
+
+/// The order of a hybrid list: by the fused score, or by book ([HybridSearchRequest.bookOrder]) then line.
+enum HybridOrder { relevance, books }
+
+/// Which side found a line.
+enum HybridSource { both, lexical, semantic }
+
+/// A user's mark on a result line: the semantic side's query moves toward the lines marked
+/// relevant and away from the others (Otzaria's votes).
+class HybridVote {
+  const HybridVote(this.text, {required this.relevant});
+
+  /// The marked line's text.
+  final String text;
+  final bool relevant;
+}
+
+/// One hybrid search ([SeforimIndexHybrid.hybridSearch]): the full-text search, the semantic
+/// query, and how the one list is ranked and paged.
+class HybridSearchRequest {
+  const HybridSearchRequest({
+    this.fullText,
+    required this.query,
+    this.k = 20,
+    this.offset = 0,
+    this.books,
+    this.mode = HybridMode.hybrid,
+    this.grouping = HybridGrouping.none,
+    this.profile,
+    this.ranking,
+    this.votes = const [],
+    this.lineIndexColumn,
+    this.sectionColumn,
+    this.lineHashColumn,
+    this.textColumn,
+    this.lexicalPool,
+    this.order = HybridOrder.relevance,
+    this.bookOrder,
+  });
+
+  /// The full-text side, as for [SeforimIndex.search] (exact or fuzzy words, books). Null:
+  /// semantic mode only.
+  final SearchOptions? fullText;
+
+  /// The text the semantic side embeds.
+  final String query;
+
+  /// Hits in the page (1..1000) and hits skipped (the next page).
+  final int k, offset;
+
+  /// Books the semantic side may answer from; null = [fullText]'s books.
+  final List<int>? books;
+  final HybridMode mode;
+  final HybridGrouping grouping;
+
+  /// The ranking preset: `Fast`, `Balanced` (null) or `Best`.
+  final String? profile;
+
+  /// Every ranking parameter (a RankingProfile object), in place of [profile].
+  final Map<String, Object?>? ranking;
+  final List<HybridVote> votes;
+
+  /// Optional number column holding each line's index in its book. Null: the line's catalog
+  /// position less its book's first position (positions are dense per book in line order, as
+  /// the library build and per-book updates write them).
+  final String? lineIndexColumn;
+
+  /// Optional number columns: the line's section (section bonus, same-section grouping) and a
+  /// hash of its text (duplicates, identical-text grouping).
+  final String? sectionColumn, lineHashColumn;
+
+  /// Optional stored text column: the line's text (phrase and rare-word bonuses).
+  final String? textColumn;
+
+  /// Full-text lines handed to the ranking; null = offset + 2k (10,000 at most).
+  final int? lexicalPool;
+  final HybridOrder order;
+
+  /// Book ids in the order [HybridOrder.books] shows them (the catalogue or generation
+  /// order); books not listed come after.
+  final List<int>? bookOrder;
+
+  Map<String, Object?> toJson() => {
+        if (fullText != null) 'full_text': fullText!.toJson(),
+        'semantic': {
+          'query': query,
+          'k': k,
+          'offset': offset,
+          if (books != null) 'books': books,
+          'mode': mode.name,
+          if (grouping != HybridGrouping.none)
+            'grouping': grouping == HybridGrouping.sameSection ? 'same_section' : 'identical_text',
+          if (profile != null) 'profile': profile,
+          if (ranking != null) 'ranking': ranking,
+          'votes': [for (final v in votes) {'text': v.text, 'relevant': v.relevant}],
+        },
+        'columns': {
+          if (lineIndexColumn != null) 'line_index': lineIndexColumn,
+          if (sectionColumn != null) 'section': sectionColumn,
+          if (lineHashColumn != null) 'line_hash': lineHashColumn,
+          if (textColumn != null) 'text': textColumn,
+        },
+        if (lexicalPool != null) 'lexical_pool': lexicalPool,
+        if (order == HybridOrder.books) 'order': 'books',
+        if (bookOrder != null) 'book_order': bookOrder,
+      };
+}
+
+/// A line of a hybrid list: the host reads its text by ([bookId], [lineIndex]).
+class HybridHit {
+  HybridHit.fromJson(Map<String, Object?> j)
+      : bookId = (j['book_id'] as num).toInt(),
+        lineIndex = (j['line_index'] as num).toInt(),
+        lineId = (j['line_id'] as num?)?.toInt(),
+        source = HybridSource.values.byName(j['source'] as String),
+        score = (j['score'] as num).toDouble(),
+        lexicalScore = (j['lexical_score'] as num?)?.toDouble(),
+        semanticScore = (j['semantic_score'] as num?)?.toDouble(),
+        window = (j['window'] as num?)?.toInt(),
+        mergedCount = (j['merged_count'] as num).toInt(),
+        merged = [
+          for (final m in j['merged'] as List)
+            (bookId: ((m as Map)['book_id'] as num).toInt(), lineIndex: (m['line_index'] as num).toInt())
+        ];
+  final int bookId, lineIndex;
+
+  /// The full-text side's line id, when it found the line.
+  final int? lineId;
+  final HybridSource source;
+
+  /// The fused score the list is ranked by.
+  final double score;
+  final double? lexicalScore, semanticScore;
+
+  /// The window whose vector matched, when the semantic side found the line.
+  final int? window;
+
+  /// Lines this hit stands for under grouping, itself included.
+  final int mergedCount;
+
+  /// The other lines grouped under it.
+  final List<({int bookId, int lineIndex})> merged;
+}
+
+/// What a hybrid search found: one page of the ranked list and its counts.
+class HybridSearchResult {
+  HybridSearchResult.fromJson(Map<String, Object?> j)
+      : hits = [for (final h in j['hits'] as List) HybridHit.fromJson(_map(h))],
+        total = (j['total'] as num).toInt(),
+        groupCount = (j['group_count'] as num?)?.toInt(),
+        mode = HybridMode.values.byName(j['mode'] as String),
+        semanticAvailable = j['semantic_available'] as bool,
+        fallbackReason = j['fallback_reason'] as String?,
+        generation = (j['generation'] as num).toInt(),
+        fullTextTotal = (j['fulltext_total'] as num).toInt(),
+        fullTextCandidates = (j['fulltext_candidates'] as num).toInt(),
+        orderTruncated = j['order_truncated'] as bool,
+        latencyMs = (j['latency_ms'] as num).toInt();
+  final List<HybridHit> hits;
+
+  /// Lines in the whole ranked list (under grouping, the grouped lines).
+  final int total;
+
+  /// Groups in the whole list, under grouping.
+  final int? groupCount;
+
+  /// The mode that ran: lexical when the semantic side could not serve a hybrid search.
+  final HybridMode mode;
+  final bool semanticAvailable;
+  final String? fallbackReason;
+  final int generation;
+
+  /// Every line the full-text search matched, and those handed to the ranking.
+  final int fullTextTotal, fullTextCandidates;
+
+  /// [HybridOrder.books]: the list was longer than the part ordered (1000 lines).
+  final bool orderTruncated;
+  final int latencyMs;
+
+  /// More hits after this page, which started at [offset].
+  bool hasMore(int offset) => offset + hits.length < (groupCount ?? total);
+}
+
+typedef _HybridC = Pointer<Utf8> Function(_P, _P, Pointer<Uint8>, Size, _P);
+typedef _HybridDart = Pointer<Utf8> Function(_P, _P, Pointer<Uint8>, int, _P);
+final _HybridDart _hybridSearch = SeforimNative.instance.lib.lookupFunction<_HybridC, _HybridDart>('se_hybrid_search');
+
+/// Hybrid search on a line index.
+extension SeforimIndexHybrid on SeforimIndex {
+  /// The full-text search on this index and the semantic search on [vectors] (null = none:
+  /// the full-text lines alone, ranked the same way), one ranked page of both. [cancel] stops
+  /// both sides ([SearchCancelledException]). Blocks: run it on a background isolate in an app.
+  HybridSearchResult hybridSearch(HybridSearchRequest request, {SemanticEngine? vectors, SearchCancelToken? cancel}) {
+    final engine = vectors == null ? nullptr : vectors._handle;
+    final json = using((a) {
+      final (p, len) = utf8Native(jsonEncode(request.toJson()), a);
+      return SeforimNative.instance.takeString(_hybridSearch(handle, engine, p, len, cancel?.handle ?? nullptr));
+    });
+    return HybridSearchResult.fromJson(_map(jsonDecode(json)));
   }
 }

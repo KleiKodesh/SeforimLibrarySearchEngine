@@ -22,6 +22,7 @@ mod search {
     }
     mod _fuzzy;
     mod _grammar;
+    mod _hybrid;
     mod options;
     mod _regex;
     mod searcher;

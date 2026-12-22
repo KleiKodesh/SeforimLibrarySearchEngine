@@ -118,4 +118,68 @@ void main() {
       dir.deleteSync(recursive: true);
     }
   }, skip: skip);
+
+  // Books 2 and 3 only (book 1's text holds a Divine Name); positions dense per book in line order.
+  test('hybrid search: the full-text and semantic lines ranked as one list', () {
+    final dir = Directory.systemTemp.createTempSync('sss-hybrid');
+    final index = SeforimIndex.create(dir.path);
+    final engine = SemanticEngine.open(vectors);
+    try {
+      final at = <int, int>{};
+      final where = <(int, int), String>{};
+      final w = index.openWriter(heapBytes: 30000000, threads: 1);
+      var n = 0;
+      for (final (book, text) in lines) {
+        final line = at[book] ?? 0;
+        at[book] = line + 1;
+        if (book == 1) continue;
+        where[(book, line)] = text;
+        w.add(LineDocument(lineId: 1000 + n, position: 1000 + n, bookId: book, text: text));
+        n++;
+      }
+      w.commit();
+      w.close();
+      index.reload();
+      final query = where[(2, 0)]!;
+      HybridSearchRequest request({int k = 20, int offset = 0, HybridMode mode = HybridMode.hybrid,
+              List<HybridVote> votes = const [], HybridOrder order = HybridOrder.relevance, List<int>? bookOrder}) =>
+          HybridSearchRequest(
+              fullText: SearchOptions(terms: [WordSpec(query.split(' ')[1])], books: [2, 3]),
+              query: query, k: k, offset: offset, mode: mode, votes: votes, order: order, bookOrder: bookOrder);
+
+      final r = index.hybridSearch(request(), vectors: engine);
+      expect(r.semanticAvailable, isTrue);
+      expect(r.mode, HybridMode.hybrid);
+      expect((r.hits[0].bookId, r.hits[0].lineIndex, r.hits[0].source), (2, 0, HybridSource.both));
+      expect(r.hits[0].lineId, isNotNull);
+      expect(r.fullTextTotal, greaterThanOrEqualTo(1));
+      expect(r.hits.every((h) => h.bookId == 2 || h.bookId == 3), isTrue);
+      expect(r.hasMore(0), r.total > r.hits.length);
+
+      final second = index.hybridSearch(request(k: 1, offset: 1), vectors: engine);
+      expect((second.hits.single.bookId, second.hits.single.lineIndex), (r.hits[1].bookId, r.hits[1].lineIndex));
+
+      final voted = index.hybridSearch(
+          request(mode: HybridMode.semantic, votes: [HybridVote(where[(3, 150)]!, relevant: true)]), vectors: engine);
+      expect((voted.hits[0].bookId, voted.hits[0].lineIndex), (3, 150));
+
+      final ordered = index.hybridSearch(request(order: HybridOrder.books, bookOrder: [3, 2]), vectors: engine);
+      expect(ordered.hits[0].bookId, 3);
+
+      final alone = index.hybridSearch(request());
+      expect(alone.semanticAvailable, isFalse);
+      expect(alone.mode, HybridMode.lexical);
+      expect(alone.hits, isNotEmpty);
+
+      final cancel = SearchCancelToken()..cancel();
+      expect(() => index.hybridSearch(request(), vectors: engine, cancel: cancel),
+          throwsA(isA<SearchCancelledException>()));
+      expect(() => index.hybridSearch(HybridSearchRequest(query: query, k: 0, fullText: SearchOptions(terms: [WordSpec('x')]))),
+          throwsA(isA<SeforimEngineException>()));
+    } finally {
+      engine.close();
+      index.close();
+      dir.deleteSync(recursive: true);
+    }
+  }, skip: skip);
 }

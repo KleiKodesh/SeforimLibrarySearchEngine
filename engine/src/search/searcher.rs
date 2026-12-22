@@ -985,6 +985,38 @@ impl LineIndex {
         Ok(map)
     }
 
+    /// Each of `books`' first catalog position among its live lines, in this index and its
+    /// attached peers as searches see them now (books with no live line are absent). Every
+    /// segment is sorted by position, so a book's first live doc in a segment holds its least
+    /// position there: [`Self::book_docs`] gives where to start, and the scan skips the
+    /// deleted docs (a per-book update's old copy) and other books' docs (positions that
+    /// overlap until a repack).
+    pub(crate) fn book_first_positions(
+        &self,
+        books: &std::collections::HashSet<u64>,
+    ) -> Result<std::collections::HashMap<u64, u64>> {
+        let mut out: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
+        for index in std::iter::once(self).chain(self.peers().iter().map(|p| p.as_ref())) {
+            let searcher = index.reader.searcher();
+            for segment in searcher.segment_readers() {
+                let map = index.book_docs(segment)?;
+                let book_col = crate::index::lines::fast_u64(segment, index.fields.book_id)?;
+                let position_col = crate::index::lines::fast_u64(segment, index.fields.position)?;
+                let alive = segment.alive_bitset();
+                for &book in books {
+                    let Some(&(first, last)) = map.get(&book) else { continue };
+                    let found = (first..=last).find(|&d| {
+                        alive.is_none_or(|a| a.is_alive(d)) && book_col.first(d) == Some(book)
+                    });
+                    if let Some(p) = found.and_then(|d| position_col.first(d)) {
+                        out.entry(book).and_modify(|v| *v = (*v).min(p)).or_insert(p);
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// The span slot for one group, reporting into `sink`. None when the
     /// group cannot search.
     fn group_slot(

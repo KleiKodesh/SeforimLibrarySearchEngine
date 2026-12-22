@@ -71,6 +71,7 @@ Design and details: [ENGINE-REFERENCE.md](ENGINE-REFERENCE.md).
 - Coverage and covered books of a set (with a cheap stamp); window span of a text.
 - Update check and download of model + vectors (base or deltas) with progress and cancel.
 - Compact, verify, retire the previous generation; cancellation tokens.
+- Combined search (`se_hybrid_search`): full-text + semantic ranked as one list by SeforimSemanticSearch's coordinator; votes (good / bad marks), grouping, relevance or books order, paging, one cancel token.
 
 ## C ABI and bindings
 

@@ -588,3 +588,7 @@ FAISS: `git submodule update --init engine/tantivy engine/SeforimSemanticSearch`
 `.github/actions/checkout-engine-sources-and-faiss`; the Dart hook's cargo source fetches it itself). Queries embed with ONNX Runtime,
 loaded at run time (feature `onnx`, default). Tests: CI job `sss-bindings` (the engine with
 `--no-default-features --features semantic-test`: the hash stand-in embeds; fixture `dev/semantic-test-library`).
+Combined search (`search/_hybrid.rs`, `se_hybrid_search`, ABI 72): fusion stays in the submodule's coordinator
+(`seforim_semantic::Engine::hybrid_search`; never re-implement it here); a line's lineIndex = position - its
+book's first live position (no column); design in ENGINE-REFERENCE.md "Combined (hybrid) search". Tests:
+units `search/_hybrid.rs`, `dev/engine-tests/hybrid.rs` (job sss-bindings), C# semantic-selftest, Dart `sss_test.dart`.

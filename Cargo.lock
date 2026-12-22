@@ -436,6 +436,7 @@ dependencies = [
  "ftslib-query-syntax",
  "rmp-serde",
  "seforim-engine",
+ "seforim-semantic",
  "serde",
  "serde_json",
  "tantivy",

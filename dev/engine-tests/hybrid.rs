@@ -1,0 +1,147 @@
+//! Hybrid search end to end: the full-text search on a line index of the semantic test
+//! library's lines and the semantic search on its installed set (mock embedding), ranked as
+//! one list. Needs `SEFORIM_SEMANTIC_TEST_LIBRARY` (the JSON `semantic-test-library <dir>`
+//! prints) and a `semantic-test` build: `cargo test -p engine-tests --no-default-features
+//! --features semantic-test --test hybrid`. Books 2 and 3 only (book 1's text holds a
+//! Divine Name).
+
+use seforim_engine::index::schema::sample_line_spec;
+use seforim_engine::search::_hybrid::{HitSource, HybridMode};
+use seforim_engine::{CancelToken, Error, HybridSearchRequest, LineDoc, LineIndex};
+use serde_json::json;
+
+struct Library {
+    vectors: String,
+    lines: Vec<(u64, u64, String)>,
+}
+
+fn library() -> Library {
+    let path = std::env::var("SEFORIM_SEMANTIC_TEST_LIBRARY")
+        .expect("SEFORIM_SEMANTIC_TEST_LIBRARY: the JSON dev/semantic-test-library prints");
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut next = std::collections::HashMap::<u64, u64>::new();
+    let lines = v["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| {
+            let book = l[0].as_u64().unwrap();
+            let at = next.entry(book).or_default();
+            let line = *at;
+            *at += 1;
+            (book, line, l[1].as_str().unwrap().to_string())
+        })
+        .filter(|(book, _, _)| *book != 1)
+        .collect();
+    Library {
+        vectors: v["vectors_dir"].as_str().unwrap().into(),
+        lines,
+    }
+}
+
+/// A line index of `lines` in their order, positions dense from 1000: the line's index in its
+/// book is read from its position (no line-index column).
+fn index(dir: &std::path::Path, lines: &[(u64, u64, String)]) -> LineIndex {
+    let index = LineIndex::create(dir, &sample_line_spec(true, false)).unwrap();
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    for (i, (book, _, text)) in lines.iter().enumerate() {
+        let id = 1000 + i as u64;
+        w.add(&LineDoc {
+            line_id: id,
+            position: id,
+            book_id: *book,
+            text: text.clone(),
+            scope_key: None,
+            no_cross: false,
+            extra: Vec::new(),
+        })
+        .unwrap();
+    }
+    w.commit(None).unwrap();
+    index
+}
+
+#[test]
+fn full_text_and_semantic_hits_ranked_as_one_list() {
+    let lib = library();
+    let dir = tempfile::tempdir().unwrap();
+    let index = index(dir.path(), &lib.lines);
+    let engine =
+        seforim_semantic::Engine::open(seforim_semantic::OpenRequest::new(&lib.vectors)).unwrap();
+    let query = &lib
+        .lines
+        .iter()
+        .find(|(b, l, _)| (*b, *l) == (2, 0))
+        .unwrap()
+        .2;
+    let request = |extra: serde_json::Value| -> HybridSearchRequest {
+        let mut r = json!({
+            "full_text": {"terms": [{"text": "קורין"}], "books": [2, 3]},
+            "semantic": {"query": query, "k": 20},
+        });
+        for (k, v) in extra.as_object().unwrap() {
+            r[k] = v.clone();
+        }
+        serde_json::from_value(r).unwrap()
+    };
+
+    let result = index
+        .hybrid_search(&request(json!({})), Some(&engine), None)
+        .unwrap();
+    assert!(result.semantic_available, "{:?}", result.fallback_reason);
+    assert_eq!(result.mode, HybridMode::Hybrid);
+    assert!(result.generation > 0);
+    assert_eq!(result.fulltext_total, 1);
+    let first = &result.hits[0];
+    assert_eq!(
+        (first.book_id, first.line_index, first.source),
+        (2, 0, HitSource::Both)
+    );
+    assert!(
+        first.line_id.is_some() && first.lexical_score.is_some() && first.semantic_score.is_some()
+    );
+    assert!(first.window.is_some());
+    assert!(result
+        .hits
+        .iter()
+        .skip(1)
+        .all(|h| h.source == HitSource::Semantic && h.line_id.is_none()));
+    assert!(result.hits.iter().all(|h| h.book_id == 2 || h.book_id == 3));
+
+    // Votes move the semantic side's query: the marked line comes first.
+    let marked = lib
+        .lines
+        .iter()
+        .find(|(b, l, _)| (*b, *l) == (3, 150))
+        .unwrap();
+    let voted = index
+        .hybrid_search(
+            &request(
+                json!({"semantic": {"query": query, "k": 20, "mode": "semantic",
+                "votes": [{"text": marked.2, "relevant": true}]}}),
+            ),
+            Some(&engine),
+            None,
+        )
+        .unwrap();
+    assert_eq!((voted.hits[0].book_id, voted.hits[0].line_index), (3, 150));
+
+    // Lexical only ignores the set.
+    let lexical = index
+        .hybrid_search(
+            &request(json!({"semantic": {"query": query, "k": 20, "mode": "lexical"}})),
+            Some(&engine),
+            None,
+        )
+        .unwrap();
+    assert_eq!(lexical.hits.len(), 1);
+    assert_eq!(lexical.hits[0].source, HitSource::Lexical);
+
+    let token = CancelToken::new();
+    token.cancel();
+    assert!(matches!(
+        index.hybrid_search(&request(json!({})), Some(&engine), Some(token)),
+        Err(Error::Cancelled)
+    ));
+}

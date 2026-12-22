@@ -30,6 +30,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
+      # the engine links FAISS (semantic search): its prebuilt and OTZARIA_FAISS_DIR
+      - uses: ./.github/actions/checkout-engine-sources-and-faiss
       - uses: Swatinem/rust-cache@v2
       - name: build the bench
         run: cargo build --release -p micro-benchmarks --example search_cold_start 2>&1 | tee build.log; exit ${PIPESTATUS[0]}

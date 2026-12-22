@@ -105,6 +105,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
+      # the engine links FAISS (semantic search): its prebuilt and OTZARIA_FAISS_DIR
+      - uses: ./.github/actions/checkout-engine-sources-and-faiss
       - uses: actions/setup-python@v5
         with: { python-version: "3.14" }
       - uses: actions/setup-dotnet@v4

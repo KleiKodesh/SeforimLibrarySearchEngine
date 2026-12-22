@@ -193,9 +193,14 @@ namespace SeforimSearch.Demo
                 using (var wl = low.OpenWriter(50_000_000, 1, lowPriority: true))
                 {
                     wl.PutDocument("c:/low.txt", "s1", new[] { new UserDocumentLine("alpha") });
+                    // locator runs (a run per paragraph, some shared): each line resolves to its own
+                    var locators = new long[] { 10, 10, 20, 30, 30, 40, 50 };
+                    wl.PutDocument("c:/runs.txt", "s1", locators.Select(l => new UserDocumentLine("alpha", l)).ToArray());
                     wl.Commit();
                 }
-                Check(low.Documents().Count == 1 && Hits(low.Index, new SearchOptions(FtsQuerySyntax.Terms("alpha"))).Count == 1, "low-priority writer");
+                Check(low.Documents().Count == 2 && Hits(low.Index, new SearchOptions(FtsQuerySyntax.Terms("alpha"))).Count == 8, "low-priority writer");
+                var runs = low.LineSources(Hits(low.Index, new SearchOptions(FtsQuerySyntax.Terms("alpha")))).Where(r => r!.Path == "c:/runs.txt").ToList();
+                Check(runs.Count == 7 && runs.All(r => r!.Locator == new long[] { 10, 10, 20, 30, 30, 40, 50 }[r.Line]), "each line's locator from its run");
             }
 
             // same-section scopes come from the host rule: a new scope at each heading line

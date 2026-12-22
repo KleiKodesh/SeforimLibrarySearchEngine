@@ -120,6 +120,18 @@ void main() {
     expect(src[2]!.stored, isFalse);
     expect(await user.lineTexts([a1, 5, b0]), ['alpha', null, null]);
 
+    // locator runs (a run per paragraph, some shared): each line resolves to its own
+    const runs = [10, 10, 20, 30, 30, 40, 50];
+    await user.update(put: [
+      ('c:/docs/runs.txt', 'h3', [for (final l in runs) UserDocumentLine('omega', locator: l)], false),
+    ]);
+    final r = user.documents().firstWhere((d) => d.key == 'c:/docs/runs.txt');
+    final rBase = userIdBase + ((r.bookId - userIdBase) << 22);
+    final rSrc = user.lineSources([for (var i = 0; i < runs.length; i++) rBase + i]);
+    expect([for (final s in rSrc) s!.locator], runs);
+    expect([for (final s in rSrc) s!.line], [for (var i = 0; i < runs.length; i++) i]);
+    expect(await user.update(delete: ['c:/docs/runs.txt']), 1);
+
     expect(await user.update(delete: ['c:/docs/b.txt', 'none']), 1);
     expect(user.documents().single.key, 'c:/docs/a.pdf');
     expect((await ids(SearchSources.all)).toSet(), {5, a1});
@@ -141,6 +153,22 @@ void main() {
     (user, rebuilt) = await UserIndex.open(worker, '${tmp.path}/old', library: const IndexOptions());
     expect(rebuilt, isTrue);
     expect(user.documents(), isEmpty);
+    await user.close();
+
+    // lines with no registry in the host payload (the engine's own user documents before 3ff5dd2 kept it
+    // in a payload section): created fresh too, never an empty registry over the old lines
+    final bare = SeforimIndex.createShared('${tmp.path}/bare', UserIndex.optionsOver(const IndexOptions()));
+    final bw = bare.openWriter(heapBytes: 30000000, threads: 1);
+    bw.add(const LineDocument(lineId: userIdBase + 5, position: userIdBase + 5, bookId: userIdBase, text: 'alpha'));
+    bw.commit();
+    bw.close();
+    bare.close();
+    (user, rebuilt) = await UserIndex.open(worker, '${tmp.path}/bare', library: const IndexOptions());
+    expect(rebuilt, isTrue);
+    expect(user.documents(), isEmpty);
+    await user.close();
+    (user, rebuilt) = await UserIndex.open(worker, '${tmp.path}/bare', library: const IndexOptions());
+    expect(rebuilt, isFalse);
     await user.close();
     await worker.close();
     tmp.deleteSync(recursive: true);

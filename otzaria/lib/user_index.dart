@@ -127,13 +127,20 @@ class _Entry {
   /// Locator runs (first line, locator), ascending.
   final loc = <(int, int)>[];
 
+  /// The locator of the run holding [line] (0 before the first run): a
+  /// binary search, since a document can have a run per paragraph and every
+  /// hit asks.
   int locatorOf(int line) {
-    var l = 0;
-    for (final (first, locator) in loc) {
-      if (first > line) break;
-      l = locator;
+    var lo = 0, hi = loc.length;
+    while (lo < hi) {
+      final mid = lo + ((hi - lo) >> 1);
+      if (loc[mid].$1 <= line) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
     }
-    return l;
+    return lo == 0 ? 0 : loc[lo - 1].$2;
   }
 
   _Entry copy() => _Entry(no, stamp, stored)
@@ -268,7 +275,14 @@ final class UserIndex {
       try {
         id = await worker.openShared(directory, rules: _rules);
         try {
-          reg = _Registry.parse((await worker.sharedInfo(id)).payload);
+          final info = await worker.sharedInfo(id);
+          reg = _Registry.parse(info.payload);
+          // lines but no documents: the registry is not in the host payload (an index written by the
+          // engine's own user documents, before 3ff5dd2, kept it in a payload section this code cannot
+          // read); re-putting into it would leave every old line in place
+          if (reg.docs.isEmpty && info.numLines > 0) {
+            throw SeforimEngineException('${indexNeedsRebuildPrefix}$directory holds lines but no documents registry (an older layout)');
+          }
         } catch (_) {
           await worker.closeShared(id);
           rethrow;

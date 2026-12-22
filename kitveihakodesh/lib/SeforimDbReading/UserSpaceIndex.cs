@@ -559,15 +559,18 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             /// <summary>Locator runs (first line, locator), ascending.</summary>
             public List<(long First, long Locator)> Loc = new List<(long, long)>();
 
+            /// <summary>The locator of the run holding <paramref name="line"/> (0 before the first run): a binary
+            /// search, since a FastDocView document has a run per paragraph and every hit asks.</summary>
             public long LocatorOf(long line)
             {
-                long loc = 0;
-                foreach (var r in Loc)
+                // the first run starting after the line; the one before it holds the line
+                int lo = 0, hi = Loc.Count;
+                while (lo < hi)
                 {
-                    if (r.First > line) break;
-                    loc = r.Locator;
+                    int mid = lo + (hi - lo) / 2;
+                    if (Loc[mid].First <= line) lo = mid + 1; else hi = mid;
                 }
-                return loc;
+                return lo == 0 ? 0 : Loc[lo - 1].Locator;
             }
 
             public Entry Copy() => new Entry { Stored = Stored, No = No, Stamp = Stamp, Lines = Lines, Loc = new List<(long, long)>(Loc) };

@@ -8,8 +8,8 @@ using KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch;
 namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
 {
     /// <summary>
-    /// Ported from KitveiHakodesh Core as is (only the artifact probe differs: next to the
-    /// app, <c>SearchExpansion/expansion-routed.db</c>, where Core asks its AppFileLocator).
+    /// Ported from KitveiHakodesh Core as is (the artifact's path comes from the host, as Core
+    /// gets it from its AppFileLocator).
     /// Expands a full-text query's plain Hebrew words to their RELATED FORMS — not synonyms in
     /// general, not stemming, not wildcards: inflections of the same lexeme, sense-gated
     /// dictionary synonyms, and Targum bridge pairs, every channel human-audited into the
@@ -20,7 +20,7 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
     /// expanded terms flow through the ordinary parse/normalise/highlight path with zero engine
     /// changes.
     ///
-    /// The artifact ships beside the app and is found by probing (rule 2); when it is absent
+    /// The host passes the artifact's path (the engine picks no folder); when it is absent
     /// this whole class is inert and queries pass through unchanged — a missing artifact is a
     /// state, not an error. The old SEARCH_EXPANSION_DB env override is DELETED, not migrated:
     /// Core reads no environment, and a caller with a special artifact passes its path in.
@@ -58,9 +58,8 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
         private readonly SeforimDbSqliteRelatedFormLexicon? _lexicon;
 
         /// <param name="lexicon">The artifact as the host reads it (the host layer holds no SQL of its own;
-        /// default: the demo's SeforimDb/ SeforimDbSqliteRelatedFormLexicon, which also finds
-        /// it next to the app), or null for "not installed": the expander is then inert rather
-        /// than broken.</param>
+        /// default: the demo's SeforimDb/ SeforimDbSqliteRelatedFormLexicon over the path the host
+        /// passes), or null for "not installed": the expander is then inert rather than broken.</param>
         public SeforimDbFtsRelatedFormExpander(SeforimDbSqliteRelatedFormLexicon? lexicon)
         {
             _lexicon = lexicon;

@@ -2266,8 +2266,8 @@ stay available):
   `SeforimDbFtsCorpus` leases with line texts in catalog order, per-book reads + content
   hashes for updates, snippet texts with neighbours, placements, catalog order, book
   position ranges, footnotes as virtual ids; unreadable rows are reported to
-  `SeforimDbFtsUnreadableRows.Current`; `SeforimDbSqliteRelatedFormLexicon(path)` /
-  `.FindNextToApp()` for the related-forms artifact). The former FtsLib-shaped facade
+  `SeforimDbFtsUnreadableRows.Current`; `SeforimDbSqliteRelatedFormLexicon(path)` for the
+  related-forms artifact, at the path the host passes). The former FtsLib-shaped facade
   project (`SeforimSearch.FtsFacade`) is gone: KitveiHakodesh runs on the engine through
   its own drop-in (`FtsLib.Tantivy`).
 - **Scope: what KitveiHakodesh's UI uses, nothing more** (user's rule, 2026-11-16): the C#
@@ -2924,6 +2924,23 @@ or file formats is in the engine: the host extracts the text and feeds lines.
 ## Semantic search
 
 The old semantic code lives on branch `old-semantic`. On master only SeforimSemanticSearch remains (see CLAUDE.md, "SeforimSemanticSearch").
+
+### Where files go (CONTRIBUTING, "The host chooses every folder")
+
+Everything the semantic engine writes or reads lies in a folder the host passes: `vectors_dir` (the
+set and its generation folders, each with its key directory `gen-N/keys.okd`; the key files in `keys/`;
+the models in `models/<checksum>/` with their `.staging-` folders; downloads in `incoming/`) and, for
+`mirror_dir`, the mirror. Nothing goes to a temporary, AppData, home or other default folder. One read
+is not through a folder the host passes: the ONNX Runtime library is the host's `onnx_runtime` path,
+else the one `OTZARIA_ONNX_RUNTIME` names, else the one beside the graph. Two work files, inside the
+host's folder:
+
+- The int8 copy of the query graph that highlights run (`<graph>.int8-<pid>-<n>.onnx`) is written beside
+  the graph while the backend loads and removed right after; a copy left by a process that ended while
+  loading is removed at the next load once it is an hour old. It needs write access and room for one
+  graph in the model's folder, also when the host only searches; a folder that refuses it (read-only)
+  leaves highlights on the query session, as any failed highlight load does.
+- A vectors folder that refuses `keys.okd` gets the key directory built in memory (no scratch file).
 
 ### Updates, installs and checks (ABI 73, `mod sss` in `engine/src/ffi.rs`)
 

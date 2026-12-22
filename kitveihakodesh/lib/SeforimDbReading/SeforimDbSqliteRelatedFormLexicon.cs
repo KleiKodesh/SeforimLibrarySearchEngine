@@ -33,13 +33,6 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             _databasePath = databasePath;
         }
 
-        /// <summary>Core's probe: <c>SearchExpansion/expansion-routed.db</c> next to the app.</summary>
-        public static SeforimDbSqliteRelatedFormLexicon FindNextToApp()
-        {
-            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SearchExpansion", "expansion-routed.db");
-            return new SeforimDbSqliteRelatedFormLexicon(File.Exists(path) ? path : null);
-        }
-
         public bool IsAvailable => !string.IsNullOrWhiteSpace(_databasePath) && File.Exists(_databasePath);
 
         public SeforimDbSqliteRelatedFormLexicon.Lookup Open()

@@ -11,6 +11,8 @@ import 'package:otzaria_search/otzaria_search.dart';
 const _usage = '''
 otzaria_demo build  [--db path] [--index dir] [--max-lines N] [--max-books N] [--keep-marks] [--no-positions]
                     [--text-parts]  (each line with its footnotes as its parts, IndexOptions.textParts)
+                    [--otzaria-notes]  (with --text-parts: footnotes laid out as Otzaria 7.6.2 indexes them,
+                                        NoteLayout.otzaria)
 otzaria_demo search [--db path] [--index dir] [options] <query>
 otzaria_demo typespeed [--db path] [--index dir] [search options] [--runs N] [--page N] [--dump-request file] <query>
                     first-page time through the simple API (SeforimLibrary.search): 1 cold + N warm runs, JSON lines
@@ -137,10 +139,14 @@ void _build(SeforimDb db, String dir, Map<String, String?> o) {
   final sw = Stopwatch()..start();
   stdout.writeln('DB: ${db.path} (split=${db.splitContent}, zstd=${db.compressed})');
   final textParts = o.containsKey('text-parts');
+  final layout = textParts && o.containsKey('otzaria-notes') ? NoteLayout.otzaria : NoteLayout.appended;
   final index = SeforimIndex.create(
       dir,
       IndexOptions(
-          positions: !o.containsKey('no-positions'), keepMarks: o.containsKey('keep-marks'), textParts: textParts));
+          positions: !o.containsKey('no-positions'),
+          keepMarks: o.containsKey('keep-marks'),
+          textParts: textParts,
+          noteLayout: layout));
   final w = index.openWriter(); // auto mode (issue #19)
   var position = 0;
   // lines go to the engine in batches (one FFI call per 1000 lines), bounded by
@@ -171,7 +177,7 @@ void _build(SeforimDb db, String dir, Map<String, String?> o) {
         // section at each heading; a footnote takes its anchor line's), a heading
         // interrupts the text, a footnote stands alone (issue #13); with
         // --text-parts each line carries its footnotes as parts instead
-        for (final doc in bookLineDocuments(db, bookId, position, textParts: textParts)) {
+        for (final doc in bookLineDocuments(db, bookId, position, textParts: textParts, layout: layout)) {
           if (maxLines > 0 && position >= maxLines) break outer;
           batch.add(doc);
           position++;
@@ -181,7 +187,8 @@ void _build(SeforimDb db, String dir, Map<String, String?> o) {
         }
       }
       flush();
-      w.commit('{"lines":$position,"db":"${db.fingerprint()}","notes":${db.hasNotes ? 1 : 0}}');
+      w.commit('{"lines":$position,"db":"${db.fingerprint()}","notes":${db.hasNotes ? 1 : 0}'
+          '${layout.payloadValue == null ? '' : ',"note_layout":"${layout.payloadValue}"'}}');
     } catch (_) {
       w.rollback();
       rethrow;
@@ -228,12 +235,15 @@ void _build(SeforimDb db, String dir, Map<String, String?> o) {
 /// The `search` index reads lines of parts (IndexOptions.textParts): every
 /// line text it checks or shows is the line with its notes.
 var _textParts = false;
+var _noteLayout = NoteLayout.appended;
 
 Map<int, String> _lineTexts(SeforimDb db, Iterable<int> ids) =>
-    _textParts ? db.lineTextsWithNotes(ids) : db.lineTexts(ids);
+    _textParts ? db.lineTextsWithNotes(ids, layout: _noteLayout) : db.lineTexts(ids);
 
 Map<int, SnippetText> _snippetTexts(SeforimDb db, Iterable<int> lineIds, Iterable<int> shortLineIds) =>
-    _textParts ? db.snippetTextsWithNotes(lineIds, shortLineIds) : db.snippetTexts(lineIds, shortLineIds);
+    _textParts
+        ? db.snippetTextsWithNotes(lineIds, shortLineIds, layout: _noteLayout)
+        : db.snippetTexts(lineIds, shortLineIds);
 
 String _ms(int ms) => ms < 1000 ? '$ms ms' : '${(ms / 60000).toStringAsFixed(2)} min';
 
@@ -334,6 +344,7 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
   final index = SeforimIndex.open(dir);
   final info = index.info();
   _textParts = info.textParts;
+  _noteLayout = info.noteLayout;
   final request = _buildRequest(db, info, o, query);
   final contextWords = request.contextWords;
 
@@ -473,7 +484,7 @@ Future<void> _parity(SeforimDb db, String dir, Map<String, String?> o, String qu
     final session = index.search(request);
     try {
       final info = session.info();
-      completeCounts(db, session, textParts: index.info().textParts);
+      completeCounts(db, session, textParts: index.info().textParts, noteLayout: index.info().noteLayout);
       final c = session.counts();
       out.addAll({
         'total': c.total,
@@ -803,7 +814,7 @@ Future<void> _showPages(
 /// validates them.
 void _printCounts(SeforimDb db, SearchSession session, Map<int, String> titles) {
   final sw = Stopwatch()..start();
-  completeCounts(db, session, textParts: _textParts);
+  completeCounts(db, session, textParts: _textParts, noteLayout: _noteLayout);
   final c = session.counts();
   stdout.writeln('Exact count: ${c.total} lines in ${c.byBook.length} books '
       '(${session.countNeedsText ? 'texts validated' : 'no text needed'}, '

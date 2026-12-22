@@ -173,6 +173,19 @@ await lib.close();
   `completeCounts(textParts: true)`); the source must implement `LineNotesSource`
   (`SeforimSqlDb` and `CompositeSeforimDataSource` do; `open` refuses one that
   holds notes without it). Default off: notes stay virtual notes books.
+  `IndexOptions(textParts: true, noteLayout: NoteLayout.otzaria)` lays a line
+  out as Otzaria 7.6.2 indexes it (`note_layout.dart`, read in its source:
+  `inline_notes::rehydrate_inline_notes`, `note_spans`, `note_positions`): the
+  `line_note` bodies go back at their `charPos` (`rehydrateLineNotes`), then
+  every footnote marker (`<sup class="footnote-marker">`) and body is cut out of
+  the line, whose words keep consecutive positions across the cut (a phrase
+  runs over a marker), and each run of adjacent markers / bodies is one part
+  (`otzariaNoteParts`; a marker's number stays a word of its line, beside its
+  note). Lines without notes lose their markers too. The layout is recorded in
+  the index payload (`"note_layout":"otzaria"`, `IndexInfo.noteLayout`; the
+  per-book update and `needsBuild` follow it) and the texts given back are the
+  laid-out ones (`otzariaNoteLayout`; `LineNotesSource.lineNoteRows` reads
+  `charPos` / `hasMarker`). Demo: `build --text-parts --otzaria-notes`.
 - `optional: true` (hook user-define): when no native library can be had
   (no file, no pinned prebuilt, no cargo) the build bundles nothing instead of
   failing; the app then must not load the engine.

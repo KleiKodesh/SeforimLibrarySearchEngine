@@ -11,6 +11,7 @@ import 'package:ffi/ffi.dart';
 import 'otzaria_search.dart';
 import 'book_updates.dart';
 import 'note_ids.dart';
+import 'note_layout.dart';
 import 'data_source.dart';
 import 'composite_source.dart' show CompositeSeforimDataSource;
 import 'seforim_sql_db.dart' show SeforimSqlDb;
@@ -58,12 +59,53 @@ int lineDocumentBytes(LineDocument d) {
 /// [textParts] (an index built with [IndexOptions.textParts]): each line
 /// carries its footnotes as parts, the line first and then each note's body
 /// in `noteIndex` order ([lineNoteParts]: none for a line that already holds
-/// a body inline), so the line and its notes are one document, as Otzaria
-/// 7.6.2 indexes a line with its notes put back into it; the notes are not fed
-/// as notes-book lines ([feedsBook]). The notes are read beside the lines,
-/// from the book's notes book in the same order (no per-line query).
-Iterable<LineDocument> bookLineDocuments(SeforimDataSource db, int bookId, int position, {bool textParts = false}) sync* {
+/// a body inline), so the line and its notes are one document; the notes are
+/// not fed as notes-book lines ([feedsBook]). The notes are read beside the
+/// lines, from the book's notes book in the same order (no per-line query).
+///
+/// [layout] [NoteLayout.otzaria] (with [textParts]): every line is laid out
+/// as Otzaria 7.6.2 indexes it ([otzariaNoteParts]: its footnote markers and
+/// bodies out of the line, one part per run of adjacent ones), its notes'
+/// `line_note` rows read per chunk of 1000 lines
+/// ([LineNotesSource.lineNoteRows], synchronous on the build isolate).
+Iterable<LineDocument> bookLineDocuments(SeforimDataSource db, int bookId, int position,
+    {bool textParts = false, NoteLayout layout = NoteLayout.appended}) sync* {
   if (!feedsBook(bookId, textParts)) return;
+  if (textParts && layout == NoteLayout.otzaria && !isVirtualId(bookId)) {
+    LineNotesSource? notes;
+    if (db.hasNotes) {
+      if (db is! LineNotesSource) {
+        throw StateError('NoteLayout.otzaria: the source holds footnotes but does not read them per line '
+            '(LineNotesSource)');
+      }
+      notes = db as LineNotesSource;
+    }
+    final chunk = <DbLine>[];
+    Iterable<LineDocument> flush() sync* {
+      if (chunk.isEmpty) return;
+      final read = notes?.lineNoteRows([for (final l in chunk) l.id]);
+      if (read is Future) throw StateError('NoteLayout.otzaria: the build needs a synchronous lineNoteRows');
+      final rows = read;
+      for (final line in chunk) {
+        final (text, parts) = otzariaNoteParts(line.text, rows?[line.id]);
+        yield LineDocument(
+            lineId: line.id,
+            position: position++,
+            bookId: line.bookId,
+            text: text,
+            parts: parts,
+            noCross: line.text.startsWith('<h'));
+      }
+      chunk.clear();
+    }
+
+    for (final line in db.bookLines(bookId)) {
+      chunk.add(line);
+      if (chunk.length == 1000) yield* flush();
+    }
+    yield* flush();
+    return;
+  }
   if (!textParts || !db.hasNotes || isVirtualId(bookId)) {
     for (final line in db.bookLines(bookId)) {
       yield LineDocument(
@@ -153,7 +195,8 @@ void buildIndexFromDb(SeforimDataSource db, String dir,
       report(IndexBuildStage.indexing, 0, total);
       for (final bookId in books) {
         if (cancelled?.call() ?? false) throw const IndexBuildCancelled();
-        for (final doc in bookLineDocuments(db, bookId, position, textParts: options.textParts)) {
+        for (final doc in bookLineDocuments(db, bookId, position,
+            textParts: options.textParts, layout: options.effectiveNoteLayout)) {
           batch.add(doc);
           position++;
           batchBytes += lineDocumentBytes(doc);
@@ -172,7 +215,9 @@ void buildIndexFromDb(SeforimDataSource db, String dir,
         }
       }
       w.addAll(batch);
-      w.commit('{"lines":$position,"db":"${db.fingerprint()}","notes":${db.hasNotes ? 1 : 0}}');
+      final layout = options.effectiveNoteLayout.payloadValue;
+      w.commit('{"lines":$position,"db":"${db.fingerprint()}","notes":${db.hasNotes ? 1 : 0}'
+          '${layout == null ? '' : ',"note_layout":"$layout"'}}');
     } catch (_) {
       w.rollback();
       w.close();
@@ -218,7 +263,8 @@ abstract final class SeforimIndexBuilder {
         if (options != null &&
             (info.positions != options.positions ||
                 info.keepMarks != options.keepMarks ||
-                info.textParts != options.textParts)) {
+                info.textParts != options.textParts ||
+                info.noteLayout != options.effectiveNoteLayout)) {
           return true;
         }
         // built with the old semantic columns (payload `chunk_keys`, format tantivy22): rebuild

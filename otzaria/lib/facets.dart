@@ -409,13 +409,14 @@ List<BookHits> groupPage(List<PlacedHit> page, Map<int, int> sections) => [
 /// order, with their next lines (cross-line), until [HitCounts.exact].
 /// No-op when the engine counts without texts. [textParts]: the index reads
 /// lines of parts ([IndexInfo.textParts]): each line's text with its notes
-/// ([SeforimSqlDb.lineTextsWithNotes]).
-void completeCounts(SeforimDb db, SearchSession session, {int batch = 4096, bool textParts = false}) {
+/// as [noteLayout] lays them out ([SeforimSqlDb.lineTextsWithNotes]).
+void completeCounts(SeforimDb db, SearchSession session,
+    {int batch = 4096, bool textParts = false, NoteLayout noteLayout = NoteLayout.appended}) {
   if (!session.countNeedsText) return;
   for (var o = session.counts().validated; o < session.hitCount; o += batch) {
     final hits = session.hits(o, batch);
     final ids = [...hits.map((h) => h.lineId), for (final h in hits) if (h.nextLineId != null) h.nextLineId!];
-    final texts = textParts ? db.lineTextsWithNotes(ids) : db.lineTexts(ids);
+    final texts = textParts ? db.lineTextsWithNotes(ids, layout: noteLayout) : db.lineTexts(ids);
     session.countBatchPairs([for (final h in hits) texts[h.lineId] ?? ''],
         [for (final h in hits) h.nextLineId == null ? null : texts[h.nextLineId] ?? '']);
   }
@@ -448,10 +449,14 @@ class SearchPage {
   /// Takes the snapshot. With [exactCounts] the count is completed first
   /// ([completeCounts]), as Otzaria's searchAndCount; without it the totals
   /// are what the engine has counted so far ([status] says which).
-  /// [textParts]: as [completeCounts].
+  /// [textParts], [noteLayout]: as [completeCounts].
   static SearchPage take(SeforimDb db, SearchSession session, Catalog catalog,
-      {int offset = 0, int count = 50, bool exactCounts = true, bool textParts = false}) {
-    if (exactCounts) completeCounts(db, session, textParts: textParts);
+      {int offset = 0,
+      int count = 50,
+      bool exactCounts = true,
+      bool textParts = false,
+      NoteLayout noteLayout = NoteLayout.appended}) {
+    if (exactCounts) completeCounts(db, session, textParts: textParts, noteLayout: noteLayout);
     final c = session.counts();
     final page = session.hits(offset, count);
     return SearchPage._(c, session.info().truncated, session.hitCount, facetCounts(c.byBook, catalog), offset, page,

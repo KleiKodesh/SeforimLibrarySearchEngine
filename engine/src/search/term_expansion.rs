@@ -1300,8 +1300,9 @@ pub mod options_automaton {
 //! - סיומות ארמיות: ending equivalence ה↔א, ם↔ן on the root.
 //! - Always (unless `exact_quotes`): an index term also matches by its
 //!   quote-free form, רמבם ↔ רמב"ם (Otzaria's quote-free twin, at query time).
-//! - קידומות/סיומות מתקדם: ANY letters — ≤3 before (≤5 for a short word),
-//!   ≤5 after (≤7 for a short word); both together ≡ חלק ממילה.
+//! - קידומות/סיומות מתקדם: ANY letters — before the root ≤5 / ≤4 / ≤3 letters for a
+//!   root of 1 / 2 / 3+ chars, after it ≤7 / ≤6 / ≤5 (Otzaria's `user_prefix_window` /
+//!   `user_suffix_window`, marks not counted); both together ≡ חלק ממילה.
 //! - התעלם מגרשיים: the canonical '"' is transparent anywhere.
 //! - שגיאות כתיב (Otzaria's typo option, `generate_typo_variations` /
 //!   its Levenshtein-1 scan): a typed word of ≥4 letters (quotes and marks
@@ -1324,9 +1325,31 @@ use crate::search::term_expansion::ignore_quotes::QuoteFree;
 use crate::search::term_expansion::term_set_automaton::SetAutomaton;
 use crate::search::term_expansion::word_variants;
 
-/// A word with ≤ this many letters counts as "short" (raises the advanced
-/// prefix/suffix allowances).
+/// A word with ≤ this many letters counts as "short" (part of word: 3 letters
+/// on each side instead of 2).
 pub const SHORT_WORD_MAX_LETTERS: usize = 3;
+
+/// קידומות (מתקדם): the default window before a root of `root_len` chars
+/// (marks not counted), Otzaria 7.6.2 `user_prefix_window`: 5, 4, then 3.
+pub fn advanced_prefix_window(root_len: usize) -> u32 {
+    match root_len {
+        0 => 0,
+        1 => 5,
+        2 => 4,
+        _ => 3,
+    }
+}
+
+/// סיומות (מתקדם): the default window after a root, Otzaria 7.6.2
+/// `user_suffix_window`: 7, 6, then 5.
+pub fn advanced_suffix_window(root_len: usize) -> u32 {
+    match root_len {
+        0 => 0,
+        1 => 7,
+        2 => 6,
+        _ => 5,
+    }
+}
 
 /// Which rule set the ktiv male / haser option uses.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -1375,10 +1398,10 @@ pub struct WalkOptions {
     /// חלק ממילה
     pub part_of_word: bool,
     /// קידומות (מתקדם) — up to N Hebrew letters (and quotes) before the word:
-    /// 5 for a short word, else 3; `prefix_max_letters` overrides
+    /// [`advanced_prefix_window`] (5 / 4 / 3); `prefix_max_letters` overrides
     pub advanced_prefixes: bool,
     /// סיומות (מתקדם) — up to N Hebrew letters (and quotes) after the word:
-    /// 7 for a short word, else 5; `suffix_max_letters` overrides
+    /// [`advanced_suffix_window`] (7 / 6 / 5); `suffix_max_letters` overrides
     pub advanced_suffixes: bool,
     /// התעלם מגרשיים
     pub ignore_quotes: bool,
@@ -1408,11 +1431,11 @@ pub struct WalkOptions {
     pub marked_terms: bool,
 
     // ── Limits, set by the caller (Otzaria). None = the defaults below. ──
-    /// קידומות (מתקדם): max letters before the word. Default 3, or 5 for a
-    /// word of ≤3 letters.
+    /// קידומות (מתקדם): max letters before the word. Default
+    /// [`advanced_prefix_window`]: 5 / 4 / 3 for a word of 1 / 2 / 3+ chars.
     pub prefix_max_letters: Option<u32>,
-    /// סיומות (מתקדם): max letters after the word. Default 5, or 7 for a
-    /// word of ≤3 letters.
+    /// סיומות (מתקדם): max letters after the word. Default
+    /// [`advanced_suffix_window`]: 7 / 6 / 5 for a word of 1 / 2 / 3+ chars.
     pub suffix_max_letters: Option<u32>,
     /// חלק ממילה: max letters on each side. Default 3, or 2 for a word of
     /// ≥4 letters.
@@ -2057,7 +2080,6 @@ impl HebrewWalkAutomaton {
     ) -> HebrewWalkAutomaton {
         let free_marks = word.chars().any(crate::tokenizer::character_classifier::is_term_mark);
         let letters = word.chars().filter(|&c| crate::tokenizer::character_classifier::starts_word(c)).count(); // letters and digits, marks not
-        let short = letters <= SHORT_WORD_MAX_LETTERS;
 
         let grammar_prefixes = options.grammar_prefixes || options.aramaic_prefixes;
 
@@ -2071,15 +2093,14 @@ impl HebrewWalkAutomaton {
             any_pre = part_of_word_max;
             any_post = part_of_word_max;
         } else {
+            // Otzaria's windows (`user_prefix_window` / `user_suffix_window`) by the root's
+            // length, every char but its marks counted (`base_len`: quotes too).
+            let root_len = word.chars().filter(|&c| !crate::tokenizer::character_classifier::is_term_mark(c)).count();
             if options.advanced_prefixes {
-                any_pre = options
-                    .prefix_max_letters
-                    .unwrap_or(if short { 5 } else { 3 });
+                any_pre = options.prefix_max_letters.unwrap_or(advanced_prefix_window(root_len));
             }
             if options.advanced_suffixes {
-                any_post = options
-                    .suffix_max_letters
-                    .unwrap_or(if short { 7 } else { 5 });
+                any_post = options.suffix_max_letters.unwrap_or(advanced_suffix_window(root_len));
             }
         }
         let grammar_prefix_max = options.grammar_prefix_max_letters.map(|m| m as usize);

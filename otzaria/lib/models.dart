@@ -3,7 +3,12 @@ import 'dart:typed_data';
 
 /// How an index is built. Fixed at creation.
 class IndexOptions {
-  const IndexOptions({this.positions = true, this.keepMarks = false, this.textParts = false, this.extraFields = const []});
+  const IndexOptions(
+      {this.positions = true,
+      this.keepMarks = false,
+      this.textParts = false,
+      this.noteLayout = NoteLayout.appended,
+      this.extraFields = const []});
 
   /// Store word positions. Off: a smaller index; word distance is still
   /// validated from the line text by the snippet locator.
@@ -25,6 +30,12 @@ class IndexOptions {
   /// same parts.
   final bool textParts;
 
+  /// How the package's index builder lays out a line's footnotes in an index
+  /// of lines of parts ([textParts]; ignored without it). Recorded in the
+  /// index payload (`"note_layout"`), not in the schema: the engine reads
+  /// lines of parts either way.
+  final NoteLayout noteLayout;
+
   /// The caller's own columns after the line profile's (values written with
   /// [IndexWriter.addLinesWithValues], text read back with
   /// [SeforimIndex.storedTexts]). Part of the index format.
@@ -32,7 +43,16 @@ class IndexOptions {
 
   /// A copy with [extra] appended to [extraFields].
   IndexOptions withExtraFields(List<IndexField> extra) =>
-      IndexOptions(positions: positions, keepMarks: keepMarks, textParts: textParts, extraFields: [...extraFields, ...extra]);
+      IndexOptions(
+          positions: positions,
+          keepMarks: keepMarks,
+          textParts: textParts,
+          noteLayout: noteLayout,
+          extraFields: [...extraFields, ...extra]);
+
+  /// [noteLayout] as an index of these options lays footnotes out:
+  /// [NoteLayout.appended] without [textParts].
+  NoteLayout get effectiveNoteLayout => textParts ? noteLayout : NoteLayout.appended;
 
   /// The schema's field names, in order.
   List<String> fieldNames() => [
@@ -152,6 +172,11 @@ class IndexInfo {
   /// The payload committed with the last commit, or null.
   final String? payload;
 
+  /// How the index lays out a line's footnotes ([IndexOptions.noteLayout],
+  /// as its build recorded it in the payload); [NoteLayout.appended] unless
+  /// [textParts].
+  NoteLayout get noteLayout => textParts ? NoteLayout.ofPayload(payload) : NoteLayout.appended;
+
   factory IndexInfo.fromJson(Map<String, dynamic> j) => IndexInfo(
         numLines: (j['num_lines'] as num).toInt(),
         positions: j['positions'] as bool,
@@ -215,6 +240,27 @@ class LineDocument {
 
   /// The raw line text (HTML allowed).
   final String text;
+}
+
+/// How an index of lines of parts ([IndexOptions.textParts]) lays out a
+/// line's footnotes (note_layout.dart).
+enum NoteLayout {
+  /// The line as stored (its footnote markers in place), then each
+  /// `line_note` body as a part, in `noteIndex` order ([lineNoteParts]).
+  appended,
+
+  /// Otzaria 7.6.2's layout (`otzariaNoteParts`): footnote markers and
+  /// bodies cut out of the line (its words keep consecutive positions across
+  /// them), one part per run of adjacent markers / bodies.
+  otzaria;
+
+  /// The value an index payload records (`"note_layout"`); null for
+  /// [appended] (no key).
+  String? get payloadValue => this == otzaria ? 'otzaria' : null;
+
+  /// The layout an index payload records.
+  static NoteLayout ofPayload(String? payload) =>
+      payload != null && payload.contains('"note_layout":"otzaria"') ? otzaria : appended;
 }
 
 /// The char between two parts of a line's text (U+001F,
@@ -347,10 +393,11 @@ class WalkOptions {
   final bool matchTeamim;
 
   /// Max letters before the word (advanced prefixes). Null = engine default
-  /// (3, or 5 for a word of ≤3 letters).
+  /// (Otzaria's: 5 / 4 / 3 for a word of 1 / 2 / 3+ chars).
   final int? prefixMaxLetters;
 
-  /// Max letters after the word (advanced suffixes). Null = default (5, or 7).
+  /// Max letters after the word (advanced suffixes). Null = default (Otzaria's:
+  /// 7 / 6 / 5 for a word of 1 / 2 / 3+ chars).
   final int? suffixMaxLetters;
 
   /// Part of word: max letters per side. Null = default (3, or 2 for 4+ letters).

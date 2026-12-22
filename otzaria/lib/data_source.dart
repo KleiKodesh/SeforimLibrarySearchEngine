@@ -5,6 +5,8 @@
 // [SeforimDataSource]; package:otzaria_search/seforim_db_sqlite.dart is the ready-made one.
 import 'dart:async';
 
+import 'note_layout.dart' show LineNote;
+
 /// A line's book and line index ([SeforimDataSource.lineLocations]).
 typedef LineLocation = ({int bookId, int lineIndex});
 
@@ -110,4 +112,10 @@ abstract interface class LineNotesSource {
   /// `noteIndex` order; a line without notes is absent. An unreadable body is
   /// left out (and recorded as the source records unreadable rows).
   FutureOr<Map<int, List<String>>> lineNotes(Iterable<int> lineIds);
+
+  /// The `line_note` rows of the real lines [lineIds] (charPos, hasMarker,
+  /// body), each line's in `noteIndex` order; a line without notes is absent:
+  /// what an index of `NoteLayout.otzaria` lays out (note_layout.dart). An
+  /// unreadable body is left out, as in [lineNotes].
+  FutureOr<Map<int, List<LineNote>>> lineNoteRows(Iterable<int> lineIds);
 }

@@ -7,6 +7,7 @@ import 'dart:async';
 
 import 'data_source.dart';
 import 'note_ids.dart';
+import 'note_layout.dart' show LineNote;
 import 'seforim_sql_db.dart' show SeforimSqlDb;
 
 /// Bits of a part's own (local) line / book / section id: each must be below 2^30.
@@ -172,6 +173,14 @@ class CompositeSeforimDataSource implements SeforimDataSource, LineNotesSource {
         if (s case final LineNotesSource n) return n.lineNotes(local);
         if (s.hasNotes) throw StateError('composite source: a part holds footnotes but does not read them per line (LineNotesSource)');
         return const <int, List<String>>{};
+      });
+
+  /// Each part's [LineNotesSource.lineNoteRows], as [lineNotes].
+  @override
+  FutureOr<Map<int, List<LineNote>>> lineNoteRows(Iterable<int> lineIds) => _lineMap(lineIds, (s, local) {
+        if (s case final LineNotesSource n) return n.lineNoteRows(local);
+        if (s.hasNotes) throw StateError('composite source: a part holds footnotes but does not read them per line (LineNotesSource)');
+        return const <int, List<LineNote>>{};
       });
 
   @override

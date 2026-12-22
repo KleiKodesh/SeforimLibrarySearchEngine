@@ -18,6 +18,7 @@ export 'composite_source.dart';
 export 'seforim_sql_db.dart';
 export 'lexical_dictionary.dart' show LexicalDictionary, isBlacklisted, indexToken;
 export 'note_ids.dart';
+export 'note_layout.dart';
 export 'snippet_texts.dart';
 export 'book_updates.dart';
 export 'index_builder.dart';

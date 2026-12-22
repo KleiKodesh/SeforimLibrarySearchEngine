@@ -37,6 +37,20 @@ Created by pcinfogmach for use with the Otzaria and Kitvei HaKodesh programs.
 - ✅ The old semantic code left this repository
 - ⬜ Otzaria runs on this engine: call map, gaps and phases in [ROADMAP-OTZARIA.md](ROADMAP-OTZARIA.md)
 
+## Releasing
+
+- Dry run: run `.github/workflows/release.yml` by hand (Actions, "Run workflow"). It builds every target in
+  `dev/release/targets.py` (desktop required, mobile best effort), checks that each library has the semantic
+  search and FAISS compiled in (`dev/release/semantic_included.py`), writes SHA256SUMS, the pinned hashes file
+  for `v<version>` and the NuGet package (artifact `release-dry-run`), and has the Dart build hook download the
+  libraries by version from a local mirror on Windows, Linux and macOS. It publishes nothing.
+- Release: one version in `engine/src/Cargo.toml`, `otzaria/pubspec.yaml` and the C# csproj
+  (`dev/release/check_sync.py`), then push the tag `v<version>`. The workflow publishes the GitHub release
+  (libraries, SHA256SUMS, NuGet package) and opens a pull request that pins the hashes; once it is merged, the
+  Dart hook (default `source: prebuilt`) downloads `seforim_search_native-<target>` of `v<version>`, SHA-256
+  checked, instead of building with cargo. A later native change needs a new version and release: the hook
+  takes the pinned library of the package's version.
+
 - Capabilities: [CAPABILITIES.md](CAPABILITIES.md); the apps' use cases and the gaps: [USE-CASES.md](USE-CASES.md)
 - Design, specs, parity and history: [ENGINE-REFERENCE.md](ENGINE-REFERENCE.md)
 - License: [LICENSE](LICENSE); contributions: [CONTRIBUTING.md](CONTRIBUTING.md)

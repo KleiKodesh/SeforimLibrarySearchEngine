@@ -1,0 +1,9450 @@
+{
+ "meta": {
+  "otzaria": "otzaria_search_engine 7.6.2 (e5b040a)",
+  "commit": "d8af7fcd09",
+  "run": "51166749415",
+  "index": "ours-marks",
+  "page": 50,
+  "segment_offset": 0
+ },
+ "cases": [
+  {
+   "id": "type:single-common",
+   "group": "single",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "אמר"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "אמר"
+   ],
+   "ours": {
+    "total": 823211,
+    "candidates": 823211,
+    "truncated": false,
+    "notices": [],
+    "real_total": 823211,
+    "notes_total": 0,
+    "books": 7143
+   },
+   "otz": {
+    "total": 823210,
+    "truncated": false,
+    "books": 7143
+   },
+   "book_diffs": [
+    [
+     7535,
+     123,
+     122,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 1,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "lines": {
+    "ours_raw": 823211,
+    "ours_lines": 823211,
+    "otz_lines": 823210,
+    "both": 823210,
+    "ours_only": 1,
+    "otz_only": 0,
+    "ours_only_footnoted": 1,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [
+     [
+      7963799,
+      "footnoted,tag,sup,quote,marks,len577",
+      "1a.9.18.15., c.14.9. b.19.c.17.7. 1.10.5. c.4.17.18.9.1., 5.19.c.7. c.5. 4.17.1.\"4. 4.0.9.c. 1a.7.1a.9.5.<sup class=\"footnote-marker\">2250</sup>, 5.4.9.4. 10.0.7.6. 1.11.1.a. 1.17.18.10.9.5.<sup class=\"footnote-marker\">2251</sup>, 5.1.0. 4.19.8.f. 5.4.1a.9.18.5.<sup class=\"footnote-marker\">2252</sup>, 5.4.10.9.11. 0.5.1a.5. 1a.5.a. 4.e.12.18.4.. 5.0.1.18.4.d. 18.15. 0.7.18.9.5. 1.1a.5.a. 4.e.12.18",
+      ""
+     ]
+    ],
+    "otz_only_sample": [],
+    "errors": []
+   },
+   "class": "entity rule (intended)",
+   "reason": "Otzaria's HTML rule deletes an entity (`&[^;]+;`), gluing the letters around it into one word (`&lt;ו&gt;אמר` -> ואמר); ours treats an entity as a word break (FtsLib rule). Line 7963799 (book 7535, `&lt;` / `&gt;` around a letter), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  },
+  {
+   "id": "type:single-medium",
+   "group": "single",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 120855,
+    "candidates": 120855,
+    "truncated": false,
+    "notices": [],
+    "real_total": 120855,
+    "notes_total": 0,
+    "books": 4733
+   },
+   "otz": {
+    "total": 120855,
+    "truncated": false,
+    "books": 4733
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:single-rare",
+   "group": "single",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "זרזיר"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "זרזיר"
+   ],
+   "ours": {
+    "total": 284,
+    "candidates": 284,
+    "truncated": false,
+    "notices": [],
+    "real_total": 284,
+    "notes_total": 0,
+    "books": 175
+   },
+   "otz": {
+    "total": 284,
+    "truncated": false,
+    "books": 175
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:and-common",
+   "group": "and",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "אמר",
+    "רבי"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "אמר",
+    "רבי"
+   ],
+   "ours": {
+    "total": 156191,
+    "candidates": 156191,
+    "truncated": false,
+    "notices": [],
+    "real_total": 156191,
+    "notes_total": 0,
+    "books": 4750
+   },
+   "otz": {
+    "total": 156191,
+    "truncated": false,
+    "books": 4750
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:and-medium",
+   "group": "and",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "אברהם",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "אברהם",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 24747,
+    "candidates": 24747,
+    "truncated": false,
+    "notices": [],
+    "real_total": 24747,
+    "notes_total": 0,
+    "books": 2404
+   },
+   "otz": {
+    "total": 24747,
+    "truncated": false,
+    "books": 2404
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:and-rare",
+   "group": "and",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "זרזיר",
+    "עורב"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "זרזיר",
+    "עורב"
+   ],
+   "ours": {
+    "total": 162,
+    "candidates": 162,
+    "truncated": false,
+    "notices": [],
+    "real_total": 162,
+    "notes_total": 0,
+    "books": 113
+   },
+   "otz": {
+    "total": 162,
+    "truncated": false,
+    "books": 113
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:phrase-common",
+   "group": "phrase",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "אמר",
+    "רבי"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "--cross-line",
+    "אמר",
+    "רבי"
+   ],
+   "ours": {
+    "total": 67652,
+    "candidates": 67652,
+    "truncated": false,
+    "notices": [],
+    "real_total": 67652,
+    "notes_total": 0,
+    "books": 3083
+   },
+   "otz": {
+    "total": 67652,
+    "truncated": false,
+    "books": 3083
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:phrase-medium",
+   "group": "phrase",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "אברהם",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "--cross-line",
+    "אברהם",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 5069,
+    "candidates": 5069,
+    "truncated": false,
+    "notices": [],
+    "real_total": 5069,
+    "notes_total": 0,
+    "books": 1234
+   },
+   "otz": {
+    "total": 5069,
+    "truncated": false,
+    "books": 1234
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:phrase-rare",
+   "group": "phrase",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "זרזיר",
+    "מתנים"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "--cross-line",
+    "זרזיר",
+    "מתנים"
+   ],
+   "ours": {
+    "total": 65,
+    "candidates": 65,
+    "truncated": false,
+    "notices": [],
+    "real_total": 65,
+    "notes_total": 0,
+    "books": 47
+   },
+   "otz": {
+    "total": 65,
+    "truncated": false,
+    "books": 47
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:dist-ordered-common",
+   "group": "dist-ordered",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "3",
+    "אמר",
+    "רבי"
+   ],
+   "dart_args": [
+    "--distance",
+    "3",
+    "--cross-line",
+    "אמר",
+    "רבי"
+   ],
+   "ours": {
+    "total": 80515,
+    "candidates": 80515,
+    "truncated": false,
+    "notices": [],
+    "real_total": 80515,
+    "notes_total": 0,
+    "books": 3383
+   },
+   "otz": {
+    "total": 80515,
+    "truncated": false,
+    "books": 3383
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:dist-ordered-medium",
+   "group": "dist-ordered",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "3",
+    "אברהם",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--distance",
+    "3",
+    "--cross-line",
+    "אברהם",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 10839,
+    "candidates": 10839,
+    "truncated": false,
+    "notices": [],
+    "real_total": 10839,
+    "notes_total": 0,
+    "books": 1703
+   },
+   "otz": {
+    "total": 10839,
+    "truncated": false,
+    "books": 1703
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:dist-ordered-rare",
+   "group": "dist-ordered",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "3",
+    "זרזיר",
+    "מתנים"
+   ],
+   "dart_args": [
+    "--distance",
+    "3",
+    "--cross-line",
+    "זרזיר",
+    "מתנים"
+   ],
+   "ours": {
+    "total": 66,
+    "candidates": 66,
+    "truncated": false,
+    "notices": [],
+    "real_total": 66,
+    "notes_total": 0,
+    "books": 48
+   },
+   "otz": {
+    "total": 66,
+    "truncated": false,
+    "books": 48
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:dist-any-common",
+   "group": "dist-any",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "3",
+    "--any-order",
+    "אמר",
+    "רבי"
+   ],
+   "dart_args": [
+    "--distance",
+    "3",
+    "--any-order",
+    "אמר",
+    "רבי"
+   ],
+   "ours": {
+    "total": 94377,
+    "candidates": 94377,
+    "truncated": false,
+    "notices": [],
+    "real_total": 94377,
+    "notes_total": 0,
+    "books": 3605
+   },
+   "otz": {
+    "total": 94377,
+    "truncated": false,
+    "books": 3605
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:dist-any-medium",
+   "group": "dist-any",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "3",
+    "--any-order",
+    "אברהם",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--distance",
+    "3",
+    "--any-order",
+    "אברהם",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 12997,
+    "candidates": 12997,
+    "truncated": false,
+    "notices": [],
+    "real_total": 12997,
+    "notes_total": 0,
+    "books": 1865
+   },
+   "otz": {
+    "total": 12997,
+    "truncated": false,
+    "books": 1865
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:dist-any-rare",
+   "group": "dist-any",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "3",
+    "--any-order",
+    "זרזיר",
+    "מתנים"
+   ],
+   "dart_args": [
+    "--distance",
+    "3",
+    "--any-order",
+    "זרזיר",
+    "מתנים"
+   ],
+   "ours": {
+    "total": 66,
+    "candidates": 66,
+    "truncated": false,
+    "notices": [],
+    "real_total": 66,
+    "notes_total": 0,
+    "books": 48
+   },
+   "otz": {
+    "total": 66,
+    "truncated": false,
+    "books": 48
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:prefix-common",
+   "group": "prefix",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "סיומות",
+    "אמר"
+   ],
+   "dart_args": [
+    "--suffixes",
+    "אמר"
+   ],
+   "ours": {
+    "total": 1262036,
+    "candidates": 1262036,
+    "truncated": false,
+    "notices": [],
+    "real_total": 1262036,
+    "notes_total": 0,
+    "books": 7469
+   },
+   "otz": {
+    "total": 1262035,
+    "truncated": false,
+    "books": 7469
+   },
+   "book_diffs": [
+    [
+     7535,
+     177,
+     176,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 1,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "lines": {
+    "ours_raw": 1262036,
+    "ours_lines": 1262036,
+    "otz_lines": 1000000,
+    "both": 1000000,
+    "ours_only": 262036,
+    "otz_only": 0,
+    "ours_only_footnoted": 4419,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [
+     [
+      209263,
+      "tag,quote,len751",
+      "(2.) 19.4.9.5. 16.3.5.17.9.f. 0.5.e.18.9.d. e.1.9.0.9.d. 1a.e.9.3.9.f. e.19.c. 9.7.9.3. 5.6.4. e.1.9.0. 19.1.1a. 0.7.3. 5.6.4. e.1.9.0. 1.' 19.1.1a.5.1a. 5.6.4. e.1.9.0. 19.c.19.9.d. 9.5.d.. 5.e.4. 4.9.5. 3.5.18.19.9.d. 0.e.18.5. b.1a.5.1. 1.1a.5.18.4. 0.1a. 4.b.1.19. 0.7.3. 1a.12.19.4. 1.1.17.18.. c.9.7.9.3. e.19.e.12.. 0.e.18.5. c.4.d. 7.b.e.9.d. 0.9.f. 0.1a.d. 18.19.0.9.d. c.12.19.5.1a. b.f. c.",
+      ""
+     ],
+     [
+      209265,
+      "quote,len1211",
+      "(4.) 5.0.9.6.4. 6.5. 12.16.18.1a.. 5.4.c.0. c.0. 10.16.18.b.5. c.b.1a.5.1. b.c. 4.9.e.9.d. 8.5.1.9.d. 19.1.e.2.9.c.4.. 0.c.0. 19.4.9.5. 3.10.9.f. b.10.2.3. 1.9.9.1a.5.11.9.f. 19.4.9.5. 0.5.e.18.9.d. 12.16.18.1a. c.0.7.18. 19.1.1a. 10.8.14.c. c.4.d. 18.' 9.5.7.10.f. 1.f. 6.b.0.9. 0.e.18. c.4.d. 19.5.8.9.d. 6.5. e.10.9.9.f. c.b.d. 5.c.0. 4.9.4. 1.4.d. 0.3.d. 19.4.7.6.9.18. c.5. 3.1.18. 7.5.15. e.6.1",
+      ""
+     ],
+     [
+      209270,
+      "tag,quote,len388",
+      "(3.) 5.6.5. 4.19.9.1. 18.' 9.4.5.19.12. 0.1a. 18.' 0.c.9.12.6.18. 19.4.9.4. 18.\"0. 0.5.e.18. 0.1.18. e.f. 4.7.9. 8.e.0. 5.0.1.18. e.f. 4.e.1a. 8.4.5.18. 0.e.18. c.5. 18.' 9.4.5.19.12. 0.d. 0.1.18. e.f. 4.7.9. 8.e.0. 17.\"5. e.f. 4.e.1a. e.4. 0.d. 4.7.9. 19.4.5.0. 8.4.5.18. 0.1.18. 4.14.5.18.19. e.e.10.5. 8.e.0. 4.e.1a. 19.4.5.0. 8.e.0. c.0. b.\"19.. 5.b.1a.5.1. 1.e.2.9.c.1a. 1a.12.10.9.1a. 14.11.7.0",
+      ""
+     ],
+     [
+      209281,
+      "quote,len2219",
+      "(5.) b.19.1.0.5. 1.10.9. 9.19.e.12.0.c. c.12.5.18.18. 12.c. 9.19.18.0.c. 12.c. 4.1.b.5.18.4. 5.1.0.5. 12.e.4.d. 19.1a.9. e.19.14.7.5.1a. 18.12.5.1a. b.10.12.10.9.9.d. 5.e.16.18.9.9.d. 0.e.18.5. e.9. 9.c.a. 5.9.3.5.f. 12.e.4.d. 0.e.18. c.4.d. 2.1.9.4.0. 1.f. 14.11.9.11.0. 19.5.12.18. 4.1.9.1a. c.7.b.e.9.d. 0.10.9. 0.c.a. 5.0.3.5.f. 12.e.4.d.. 0.e.18.5. c.5. 4.6.4.18. 19.c.0. 1a.7.c.5.8. 0.1a. 9.19.",
+      ""
+     ],
+     [
+      209284,
+      "quote,len659",
+      "(1.) e.14.10.9. 19.4.9.4. b.1a.5.1. 5.e.5.10.7. c.16.3.5.17.9.f. 11.14.18. 2.6.9.18.5.1a. 0.c.5. 19.10.11.17.c.9.f. 0.c.5. 19.10.19.18.14.9.f. 5.0.c.5. 19.10.4.18.2.9.f. 5.0.c.5. 19.10.7.10.17.9.f. 5.b.19.4.9.5. b.5.1a.1.9.f. 0.3.d. 19.5.0.c. 5.4.5.c.a. 5.18.5.0.4. 1.11.14.18. 0.5.' c.4.d. e.10.9.9.f. 0.1a.4. 9.5.3.12.9.f. 19.6.4. 7.9.9.1. 11.17.9.c.4. 5.6.4. 7.9.9.1. 19.18.9.14.4. 5.6.4. 7.9.9.1.",
+      ""
+     ],
+     [
+      209287,
+      "tag,quote,len321",
+      "(1.) e.14.10.9. 19.b.19.12.c.1a.4. 2.c.5.1a. 18.0.19.5.10.4. c.0. 4.9.5. e.1.9.0.9.f. 1.5. 17.18.1.f. 12.16.9.d. 0.e.18.5. 7.b.e.9.d. c.e.7.18. b.19.9.12.c.5. 4.2.c.9.5.1a. 0.13. 4.d. 9.4.9.5. 16.18.9.b.9.f. c.4.1.9.0. 4.1a.17.9.10.5. c.4.d. 7.b.e.9.d. 0.1a. 9.5.d. 8.\"5. 1.0.1. 19.9.4.9.5. e.1.9.0.9.d. 1.5. 17.18.1.f. 12.16.9.d. 5.b.c. e.9. 19.4.5.0. e.12.c.4. 17.18.1.f. c.e.17.3.19. 0.14.9.' 12.1",
+      ""
+     ]
+    ],
+    "otz_only_sample": [],
+    "errors": [
+     "offset 1000000: exit 1: open: 7 ms\nerror: search: invalid search argument: offset + limit is 1100000, at most 1000000 is allowed\n"
+    ]
+   },
+   "class": "entity rule (intended)",
+   "reason": "Otzaria's HTML rule deletes an entity (`&[^;]+;`), gluing the letters around it into one word (`&lt;ו&gt;אמר` -> ואמר); ours treats an entity as a word break (FtsLib rule). Line 7963799 (book 7535, `&lt;` / `&gt;` around a letter), checked against Otzaria 7.6.2's indexing path; the only differing book (Otzaria lists at most 1,000,000 lines, so the line list is partial). The advanced suffix window is Otzaria's since d8af7fc (7 / 6 / 5 letters after a root of 1 / 2 / 3+)"
+  },
+  {
+   "id": "type:prefix-medium",
+   "group": "prefix",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "סיומות",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--suffixes",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 121311,
+    "candidates": 121311,
+    "truncated": false,
+    "notices": [],
+    "real_total": 121311,
+    "notes_total": 0,
+    "books": 4745
+   },
+   "otz": {
+    "total": 121311,
+    "truncated": false,
+    "books": 4745
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:prefix-rare",
+   "group": "prefix",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "סיומות",
+    "זרזיר"
+   ],
+   "dart_args": [
+    "--suffixes",
+    "זרזיר"
+   ],
+   "ours": {
+    "total": 293,
+    "candidates": 293,
+    "truncated": false,
+    "notices": [],
+    "real_total": 293,
+    "notes_total": 0,
+    "books": 179
+   },
+   "otz": {
+    "total": 293,
+    "truncated": false,
+    "books": 179
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:suffix-common",
+   "group": "suffix",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "קידומות",
+    "אמר"
+   ],
+   "dart_args": [
+    "--prefixes",
+    "אמר"
+   ],
+   "ours": {
+    "total": 1694134,
+    "candidates": 1694134,
+    "truncated": false,
+    "notices": [],
+    "real_total": 1694134,
+    "notes_total": 0,
+    "books": 7647
+   },
+   "otz": {
+    "total": 1694133,
+    "truncated": false,
+    "books": 7647
+   },
+   "book_diffs": [
+    [
+     8042,
+     4152,
+     4151,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 1,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "Otzaria bug",
+   "reason": "one line holds a bare `&` with a `;` later in the line: Otzaria's entity rule `&[^;]+;` deletes every word up to it (Otzaria bug, as with 5babbce): line 10431629 (book 8042, `lift & cut) ... ;`, the word במאמר deleted), checked against Otzaria 7.6.2's indexing path; every other line equal. The advanced prefix window is Otzaria's since d8af7fc (5 / 4 / 3 letters before a root of 1 / 2 / 3+): was +1,555 lines"
+  },
+  {
+   "id": "type:suffix-medium",
+   "group": "suffix",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "קידומות",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--prefixes",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 129360,
+    "candidates": 129360,
+    "truncated": false,
+    "notices": [],
+    "real_total": 129360,
+    "notes_total": 0,
+    "books": 4810
+   },
+   "otz": {
+    "total": 129360,
+    "truncated": false,
+    "books": 4810
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:suffix-rare",
+   "group": "suffix",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "קידומות",
+    "זרזיר"
+   ],
+   "dart_args": [
+    "--prefixes",
+    "זרזיר"
+   ],
+   "ours": {
+    "total": 439,
+    "candidates": 439,
+    "truncated": false,
+    "notices": [],
+    "real_total": 439,
+    "notes_total": 0,
+    "books": 220
+   },
+   "otz": {
+    "total": 439,
+    "truncated": false,
+    "books": 220
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:infix-common",
+   "group": "infix",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "חלק ממילה",
+    "אמר"
+   ],
+   "dart_args": [
+    "--partial",
+    "אמר"
+   ],
+   "ours": {
+    "total": 2183656,
+    "candidates": 2183656,
+    "truncated": true,
+    "notices": [],
+    "real_total": 2183656,
+    "notes_total": 0,
+    "books": 7765
+   },
+   "otz": {
+    "total": 2200107,
+    "truncated": false,
+    "books": 7767
+   },
+   "book_diffs": [
+    [
+     7577,
+     13134,
+     13357,
+     0
+    ],
+    [
+     3900,
+     9740,
+     9938,
+     0
+    ],
+    [
+     7556,
+     6908,
+     7103,
+     0
+    ],
+    [
+     7574,
+     8456,
+     8645,
+     0
+    ],
+    [
+     6871,
+     4626,
+     4789,
+     0
+    ],
+    [
+     5869,
+     13289,
+     13451,
+     0
+    ],
+    [
+     6640,
+     1859,
+     1983,
+     0
+    ],
+    [
+     7558,
+     12930,
+     13048,
+     0
+    ],
+    [
+     7568,
+     8665,
+     8782,
+     0
+    ],
+    [
+     7564,
+     6395,
+     6509,
+     0
+    ],
+    [
+     8042,
+     7518,
+     7631,
+     0
+    ],
+    [
+     6877,
+     3526,
+     3637,
+     0
+    ],
+    [
+     7567,
+     6907,
+     7018,
+     0
+    ],
+    [
+     7554,
+     8031,
+     8141,
+     0
+    ],
+    [
+     7808,
+     5714,
+     5810,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 2458,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "expansion cap (intended)",
+   "reason": "our walk hit its expansion cap (truncated=true); with Otzaria's cap of 50,000 forms (type:infix-cap50k-common) ours equals Otzaria but for the bare-`&` line"
+  },
+  {
+   "id": "type:infix-medium",
+   "group": "infix",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "חלק ממילה",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--partial",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 129855,
+    "candidates": 129855,
+    "truncated": false,
+    "notices": [],
+    "real_total": 129855,
+    "notes_total": 0,
+    "books": 4821
+   },
+   "otz": {
+    "total": 129855,
+    "truncated": false,
+    "books": 4821
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:infix-rare",
+   "group": "infix",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "חלק ממילה",
+    "זרזיר"
+   ],
+   "dart_args": [
+    "--partial",
+    "זרזיר"
+   ],
+   "ours": {
+    "total": 452,
+    "candidates": 452,
+    "truncated": false,
+    "notices": [],
+    "real_total": 452,
+    "notes_total": 0,
+    "books": 227
+   },
+   "otz": {
+    "total": 452,
+    "truncated": false,
+    "books": 227
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:infix-cap50k-common",
+   "group": "infix-cap50k",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "חלק ממילה",
+    "אמר"
+   ],
+   "dart_args": [
+    "--max-expanded",
+    "50000",
+    "--partial",
+    "אמר"
+   ],
+   "ours": {
+    "total": 2200108,
+    "candidates": 2200108,
+    "truncated": false,
+    "notices": [],
+    "real_total": 2200108,
+    "notes_total": 0,
+    "books": 7767
+   },
+   "otz": {
+    "total": 2200107,
+    "truncated": false,
+    "books": 7767
+   },
+   "book_diffs": [
+    [
+     8042,
+     7632,
+     7631,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 1,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "Otzaria bug",
+   "reason": "one line holds a bare `&` with a `;` later in the line: Otzaria's entity rule `&[^;]+;` deletes every word up to it (Otzaria bug, as with 5babbce): line 10431629 (book 8042, `lift & cut) ... ;`, the word במאמר deleted), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  },
+  {
+   "id": "type:infix-cap50k-medium",
+   "group": "infix-cap50k",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "חלק ממילה",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--max-expanded",
+    "50000",
+    "--partial",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 129855,
+    "candidates": 129855,
+    "truncated": false,
+    "notices": [],
+    "real_total": 129855,
+    "notes_total": 0,
+    "books": 4821
+   },
+   "otz": {
+    "total": 129855,
+    "truncated": false,
+    "books": 4821
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:infix-cap50k-rare",
+   "group": "infix-cap50k",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "חלק ממילה",
+    "זרזיר"
+   ],
+   "dart_args": [
+    "--max-expanded",
+    "50000",
+    "--partial",
+    "זרזיר"
+   ],
+   "ours": {
+    "total": 452,
+    "candidates": 452,
+    "truncated": false,
+    "notices": [],
+    "real_total": 452,
+    "notes_total": 0,
+    "books": 227
+   },
+   "otz": {
+    "total": 452,
+    "truncated": false,
+    "books": 227
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:typo-partial-common",
+   "group": "typo-partial",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "שגיאות כתיב,חלק ממילה",
+    "אמר"
+   ],
+   "dart_args": [
+    "--typos",
+    "--partial",
+    "אמר"
+   ],
+   "ours": {
+    "total": 2180359,
+    "candidates": 2180359,
+    "truncated": true,
+    "notices": [],
+    "real_total": 2180359,
+    "notes_total": 0,
+    "books": 7765
+   },
+   "otz": {
+    "total": 2242125,
+    "truncated": false,
+    "books": 7776
+   },
+   "book_diffs": [
+    [
+     3900,
+     9852,
+     10499,
+     0
+    ],
+    [
+     5869,
+     13830,
+     14462,
+     0
+    ],
+    [
+     8042,
+     7640,
+     8199,
+     0
+    ],
+    [
+     7577,
+     12974,
+     13482,
+     0
+    ],
+    [
+     3779,
+     10162,
+     10610,
+     0
+    ],
+    [
+     7808,
+     5424,
+     5865,
+     0
+    ],
+    [
+     6871,
+     4555,
+     4979,
+     0
+    ],
+    [
+     7574,
+     8358,
+     8777,
+     0
+    ],
+    [
+     7556,
+     6882,
+     7293,
+     0
+    ],
+    [
+     3819,
+     5578,
+     5948,
+     0
+    ],
+    [
+     7568,
+     8442,
+     8799,
+     0
+    ],
+    [
+     6392,
+     10237,
+     10576,
+     0
+    ],
+    [
+     8154,
+     3641,
+     3974,
+     0
+    ],
+    [
+     7558,
+     12806,
+     13111,
+     0
+    ],
+    [
+     3899,
+     5022,
+     5325,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 4088,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "expansion cap (intended)",
+   "reason": "our walk hit its expansion cap (truncated=true: the fewest-change forms are kept, CONTRIBUTING / ENGINE-REFERENCE appendix G); Otzaria expands every form (the typo edits, each with 2-3 letters on each side): the per-book counts differ by forms past our cap (typo-partial-medium, uncapped, is notes only since 71643d4)"
+  },
+  {
+   "id": "type:typo-partial-medium",
+   "group": "typo-partial",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "שגיאות כתיב,חלק ממילה",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--typos",
+    "--partial",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 157807,
+    "candidates": 157807,
+    "truncated": false,
+    "notices": [],
+    "real_total": 157807,
+    "notes_total": 0,
+    "books": 5321
+   },
+   "otz": {
+    "total": 157807,
+    "truncated": false,
+    "books": 5321
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:typo-partial-rare",
+   "group": "typo-partial",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "שגיאות כתיב,חלק ממילה",
+    "זרזיר"
+   ],
+   "dart_args": [
+    "--typos",
+    "--partial",
+    "זרזיר"
+   ],
+   "ours": {
+    "total": 1081,
+    "candidates": 1081,
+    "truncated": false,
+    "notices": [],
+    "real_total": 1081,
+    "notes_total": 0,
+    "books": 571
+   },
+   "otz": {
+    "total": 1081,
+    "truncated": false,
+    "books": 571
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:fuzzy1-common",
+   "group": "fuzzy1",
+   "otz_args": [
+    "--mode",
+    "fuzzy",
+    "--distance",
+    "1",
+    "תורה"
+   ],
+   "dart_args": [
+    "--mode",
+    "fuzzy",
+    "--fuzzy-distance",
+    "1",
+    "תורה"
+   ],
+   "ours": {
+    "total": 713134,
+    "candidates": 713134,
+    "truncated": false,
+    "notices": [],
+    "real_total": 713134,
+    "notes_total": 0,
+    "books": 7700
+   },
+   "otz": {
+    "total": 713134,
+    "truncated": false,
+    "books": 7700
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:fuzzy1-medium",
+   "group": "fuzzy1",
+   "otz_args": [
+    "--mode",
+    "fuzzy",
+    "--distance",
+    "1",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--mode",
+    "fuzzy",
+    "--fuzzy-distance",
+    "1",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 140101,
+    "candidates": 140101,
+    "truncated": false,
+    "notices": [],
+    "real_total": 140101,
+    "notes_total": 0,
+    "books": 5039
+   },
+   "otz": {
+    "total": 140101,
+    "truncated": false,
+    "books": 5039
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:fuzzy1-rare",
+   "group": "fuzzy1",
+   "otz_args": [
+    "--mode",
+    "fuzzy",
+    "--distance",
+    "1",
+    "זרזיר"
+   ],
+   "dart_args": [
+    "--mode",
+    "fuzzy",
+    "--fuzzy-distance",
+    "1",
+    "זרזיר"
+   ],
+   "ours": {
+    "total": 561,
+    "candidates": 561,
+    "truncated": false,
+    "notices": [],
+    "real_total": 561,
+    "notes_total": 0,
+    "books": 302
+   },
+   "otz": {
+    "total": 561,
+    "truncated": false,
+    "books": 302
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:fuzzy2-common",
+   "group": "fuzzy2",
+   "otz_args": [
+    "--mode",
+    "fuzzy",
+    "--distance",
+    "2",
+    "תורה"
+   ],
+   "dart_args": [
+    "--mode",
+    "fuzzy",
+    "--fuzzy-distance",
+    "2",
+    "תורה"
+   ],
+   "ours": {
+    "total": 3065270,
+    "candidates": 3065270,
+    "truncated": true,
+    "notices": [],
+    "real_total": 3065270,
+    "notes_total": 0,
+    "books": 8115
+   },
+   "otz": {
+    "total": 3278302,
+    "truncated": false,
+    "books": 8118
+   },
+   "book_diffs": [
+    [
+     5869,
+     50943,
+     58940,
+     0
+    ],
+    [
+     8042,
+     28319,
+     33312,
+     0
+    ],
+    [
+     6049,
+     63388,
+     66647,
+     0
+    ],
+    [
+     7414,
+     34695,
+     37564,
+     0
+    ],
+    [
+     6050,
+     44377,
+     46770,
+     0
+    ],
+    [
+     6392,
+     13386,
+     15287,
+     0
+    ],
+    [
+     5766,
+     8568,
+     10076,
+     0
+    ],
+    [
+     5793,
+     2043,
+     3443,
+     0
+    ],
+    [
+     5795,
+     2968,
+     4191,
+     0
+    ],
+    [
+     3779,
+     19537,
+     20607,
+     0
+    ],
+    [
+     6800,
+     5292,
+     6332,
+     0
+    ],
+    [
+     5753,
+     2083,
+     3093,
+     0
+    ],
+    [
+     8159,
+     6341,
+     7303,
+     0
+    ],
+    [
+     7568,
+     9726,
+     10678,
+     0
+    ],
+    [
+     8154,
+     10134,
+     10979,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 5864,
+   "page": {
+    "same": false,
+    "first_diff": 1,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": false,
+    "common": 48,
+    "ours_from": [
+     6172901,
+     6172917,
+     6172925
+    ],
+    "otz_from": [
+     6172886,
+     6172901,
+     6172917
+    ],
+    "notes_on_page": 0,
+    "one_side": 4,
+    "one_side_footnoted": 0
+   },
+   "class": "expansion cap (intended)",
+   "reason": "our walk hit its expansion cap (truncated=true: the fewest-change forms are kept, CONTRIBUTING / ENGINE-REFERENCE appendix G); Otzaria expands every form: the first page differs by forms past our cap"
+  },
+  {
+   "id": "type:fuzzy2-medium",
+   "group": "fuzzy2",
+   "otz_args": [
+    "--mode",
+    "fuzzy",
+    "--distance",
+    "2",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--mode",
+    "fuzzy",
+    "--fuzzy-distance",
+    "2",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 806020,
+    "candidates": 806020,
+    "truncated": false,
+    "notices": [],
+    "real_total": 806020,
+    "notes_total": 0,
+    "books": 7358
+   },
+   "otz": {
+    "total": 806020,
+    "truncated": false,
+    "books": 7358
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:fuzzy2-rare",
+   "group": "fuzzy2",
+   "otz_args": [
+    "--mode",
+    "fuzzy",
+    "--distance",
+    "2",
+    "זרזיר"
+   ],
+   "dart_args": [
+    "--mode",
+    "fuzzy",
+    "--fuzzy-distance",
+    "2",
+    "זרזיר"
+   ],
+   "ours": {
+    "total": 162500,
+    "candidates": 162500,
+    "truncated": false,
+    "notices": [],
+    "real_total": 162500,
+    "notes_total": 0,
+    "books": 5941
+   },
+   "otz": {
+    "total": 162500,
+    "truncated": false,
+    "books": 5941
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:nikud-free-common",
+   "group": "nikud-free",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "אָמַר"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "אָמַר"
+   ],
+   "ours": {
+    "total": 823211,
+    "candidates": 823211,
+    "truncated": false,
+    "notices": [],
+    "real_total": 823211,
+    "notes_total": 0,
+    "books": 7143
+   },
+   "otz": {
+    "total": 823210,
+    "truncated": false,
+    "books": 7143
+   },
+   "book_diffs": [
+    [
+     7535,
+     123,
+     122,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 1,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "lines": {
+    "ours_raw": 823211,
+    "ours_lines": 823211,
+    "otz_lines": 823210,
+    "both": 823210,
+    "ours_only": 1,
+    "otz_only": 0,
+    "ours_only_footnoted": 1,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [
+     [
+      7963799,
+      "footnoted,tag,sup,quote,marks,len577",
+      "1a.9.18.15., c.14.9. b.19.c.17.7. 1.10.5. c.4.17.18.9.1., 5.19.c.7. c.5. 4.17.1.\"4. 4.0.9.c. 1a.7.1a.9.5.<sup class=\"footnote-marker\">2250</sup>, 5.4.9.4. 10.0.7.6. 1.11.1.a. 1.17.18.10.9.5.<sup class=\"footnote-marker\">2251</sup>, 5.1.0. 4.19.8.f. 5.4.1a.9.18.5.<sup class=\"footnote-marker\">2252</sup>, 5.4.10.9.11. 0.5.1a.5. 1a.5.a. 4.e.12.18.4.. 5.0.1.18.4.d. 18.15. 0.7.18.9.5. 1.1a.5.a. 4.e.12.18",
+      ""
+     ]
+    ],
+    "otz_only_sample": [],
+    "errors": []
+   },
+   "class": "entity rule (intended)",
+   "reason": "Otzaria's HTML rule deletes an entity (`&[^;]+;`), gluing the letters around it into one word (`&lt;ו&gt;אמר` -> ואמר); ours treats an entity as a word break (FtsLib rule). Line 7963799 (book 7535, `&lt;` / `&gt;` around a letter), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  },
+  {
+   "id": "type:nikud-free-medium",
+   "group": "nikud-free",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "יִצְחָק"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "יִצְחָק"
+   ],
+   "ours": {
+    "total": 120855,
+    "candidates": 120855,
+    "truncated": false,
+    "notices": [],
+    "real_total": 120855,
+    "notes_total": 0,
+    "books": 4733
+   },
+   "otz": {
+    "total": 120855,
+    "truncated": false,
+    "books": 4733
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:nikud-free-rare",
+   "group": "nikud-free",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "זַרְזִיר"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "זַרְזִיר"
+   ],
+   "ours": {
+    "total": 284,
+    "candidates": 284,
+    "truncated": false,
+    "notices": [],
+    "real_total": 284,
+    "notes_total": 0,
+    "books": 175
+   },
+   "otz": {
+    "total": 284,
+    "truncated": false,
+    "books": 175
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:nikud-req-common",
+   "group": "nikud-req",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "ניקוד",
+    "אָמַר"
+   ],
+   "dart_args": [
+    "--nikud",
+    "אָמַר"
+   ],
+   "ours": {
+    "total": 76091,
+    "candidates": 76091,
+    "truncated": false,
+    "notices": [],
+    "real_total": 76091,
+    "notes_total": 0,
+    "books": 676
+   },
+   "otz": {
+    "total": 76091,
+    "truncated": false,
+    "books": 676
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:nikud-req-medium",
+   "group": "nikud-req",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "ניקוד",
+    "יִצְחָק"
+   ],
+   "dart_args": [
+    "--nikud",
+    "יִצְחָק"
+   ],
+   "ours": {
+    "total": 10253,
+    "candidates": 10253,
+    "truncated": false,
+    "notices": [],
+    "real_total": 10253,
+    "notes_total": 0,
+    "books": 341
+   },
+   "otz": {
+    "total": 10253,
+    "truncated": false,
+    "books": 341
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:nikud-req-rare",
+   "group": "nikud-req",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "ניקוד",
+    "זַרְזִיר"
+   ],
+   "dart_args": [
+    "--nikud",
+    "זַרְזִיר"
+   ],
+   "ours": {
+    "total": 32,
+    "candidates": 32,
+    "truncated": false,
+    "notices": [],
+    "real_total": 32,
+    "notes_total": 0,
+    "books": 23
+   },
+   "otz": {
+    "total": 32,
+    "truncated": false,
+    "books": 23
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 32,
+    "otz_len": 32,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 32,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:grammar-common",
+   "group": "grammar",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "קידומות דקדוקיות,סיומות דקדוקיות",
+    "תורה"
+   ],
+   "dart_args": [
+    "--grammar-prefixes",
+    "--grammar-suffixes",
+    "תורה"
+   ],
+   "ours": {
+    "total": 642327,
+    "candidates": 642327,
+    "truncated": false,
+    "notices": [],
+    "real_total": 642327,
+    "notes_total": 0,
+    "books": 7541
+   },
+   "otz": {
+    "total": 642327,
+    "truncated": false,
+    "books": 7541
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:grammar-medium",
+   "group": "grammar",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "קידומות דקדוקיות,סיומות דקדוקיות",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--grammar-prefixes",
+    "--grammar-suffixes",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 129795,
+    "candidates": 129795,
+    "truncated": false,
+    "notices": [],
+    "real_total": 129795,
+    "notes_total": 0,
+    "books": 4820
+   },
+   "otz": {
+    "total": 129795,
+    "truncated": false,
+    "books": 4820
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:grammar-rare",
+   "group": "grammar",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "קידומות דקדוקיות,סיומות דקדוקיות",
+    "זרזיר"
+   ],
+   "dart_args": [
+    "--grammar-prefixes",
+    "--grammar-suffixes",
+    "זרזיר"
+   ],
+   "ours": {
+    "total": 446,
+    "candidates": 446,
+    "truncated": false,
+    "notices": [],
+    "real_total": 446,
+    "notes_total": 0,
+    "books": 222
+   },
+   "otz": {
+    "total": 446,
+    "truncated": false,
+    "books": 222
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:ktiv-common",
+   "group": "ktiv",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "כתיב מלא/חסר",
+    "תורה"
+   ],
+   "dart_args": [
+    "--ktiv",
+    "תורה"
+   ],
+   "ours": {
+    "total": 256774,
+    "candidates": 256774,
+    "truncated": false,
+    "notices": [],
+    "real_total": 256774,
+    "notes_total": 0,
+    "books": 6908
+   },
+   "otz": {
+    "total": 256774,
+    "truncated": false,
+    "books": 6908
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:ktiv-medium",
+   "group": "ktiv",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "כתיב מלא/חסר",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--ktiv",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 120891,
+    "candidates": 120891,
+    "truncated": false,
+    "notices": [],
+    "real_total": 120891,
+    "notes_total": 0,
+    "books": 4734
+   },
+   "otz": {
+    "total": 120891,
+    "truncated": false,
+    "books": 4734
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:ktiv-rare",
+   "group": "ktiv",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--options",
+    "כתיב מלא/חסר",
+    "זרזיר"
+   ],
+   "dart_args": [
+    "--ktiv",
+    "זרזיר"
+   ],
+   "ours": {
+    "total": 293,
+    "candidates": 293,
+    "truncated": false,
+    "notices": [],
+    "real_total": 293,
+    "notes_total": 0,
+    "books": 181
+   },
+   "otz": {
+    "total": 293,
+    "truncated": false,
+    "books": 181
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:negative-common",
+   "group": "negative",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--exclude",
+    "רבי",
+    "אמר"
+   ],
+   "dart_args": [
+    "--exclude",
+    "רבי",
+    "אמר"
+   ],
+   "ours": {
+    "total": 667020,
+    "candidates": 667020,
+    "truncated": false,
+    "notices": [],
+    "real_total": 667020,
+    "notes_total": 0,
+    "books": 7011
+   },
+   "otz": {
+    "total": 667019,
+    "truncated": false,
+    "books": 7011
+   },
+   "book_diffs": [
+    [
+     7535,
+     89,
+     88,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 1,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "lines": {
+    "ours_raw": 667020,
+    "ours_lines": 667020,
+    "otz_lines": 667019,
+    "both": 667019,
+    "ours_only": 1,
+    "otz_only": 0,
+    "ours_only_footnoted": 1,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [
+     [
+      7963799,
+      "footnoted,tag,sup,quote,marks,len577",
+      "1a.9.18.15., c.14.9. b.19.c.17.7. 1.10.5. c.4.17.18.9.1., 5.19.c.7. c.5. 4.17.1.\"4. 4.0.9.c. 1a.7.1a.9.5.<sup class=\"footnote-marker\">2250</sup>, 5.4.9.4. 10.0.7.6. 1.11.1.a. 1.17.18.10.9.5.<sup class=\"footnote-marker\">2251</sup>, 5.1.0. 4.19.8.f. 5.4.1a.9.18.5.<sup class=\"footnote-marker\">2252</sup>, 5.4.10.9.11. 0.5.1a.5. 1a.5.a. 4.e.12.18.4.. 5.0.1.18.4.d. 18.15. 0.7.18.9.5. 1.1a.5.a. 4.e.12.18",
+      ""
+     ]
+    ],
+    "otz_only_sample": [],
+    "errors": []
+   },
+   "class": "entity rule (intended)",
+   "reason": "Otzaria's HTML rule deletes an entity (`&[^;]+;`), gluing the letters around it into one word (`&lt;ו&gt;אמר` -> ואמר); ours treats an entity as a word break (FtsLib rule). Line 7963799 (book 7535, `&lt;` / `&gt;` around a letter), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  },
+  {
+   "id": "type:negative-medium",
+   "group": "negative",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--exclude",
+    "אברהם",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--exclude",
+    "אברהם",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 96108,
+    "candidates": 96108,
+    "truncated": false,
+    "notices": [],
+    "real_total": 96108,
+    "notes_total": 0,
+    "books": 4447
+   },
+   "otz": {
+    "total": 96107,
+    "truncated": true,
+    "books": 4446
+   },
+   "book_diffs": [
+    [
+     3053,
+     1,
+     0,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 1,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "lines": {
+    "ours_raw": 96108,
+    "ours_lines": 96108,
+    "otz_lines": 96107,
+    "both": 96107,
+    "ours_only": 1,
+    "otz_only": 0,
+    "ours_only_footnoted": 0,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [
+     [
+      1746294,
+      "quote,len430",
+      "5.11.5.3. 19.d. 1.f. 3.' 0.5.1a.9.5.1a., 4.5.0. 19.'e.'9.'d.', c.14.9. 3.18.a. 4.b.14.c.1a. 7.16.9.5. 4.18.0.19.5.f. 12.c. 12.16.e.5., 5.4.5.0. 1.12.16.e.5., 12.5.3. 12.c. 7.16.9.5. 4.0.7.18.5.f.. 5.0.e.10.d. 7.16.9.5. 12.c. 7.16.9.5., 5.7.16.9.5. 12.c. 7.16.9.5., b.c.5.e.18. 6.4. 12.c. 12.16.e.5. 5.6.4. 12.c. 12.16.e.5. 9.'4.'5.'4.' 19.'e.'5.', 5.b.19.1a.19.9.d. 0.5.1a.5. e.c.0. 1.e.1.8.0.5. 12.c",
+      ""
+     ]
+    ],
+    "otz_only_sample": [],
+    "errors": []
+   },
+   "class": "Otzaria truncated",
+   "reason": "one line (1746294, no footnotes): Otzaria reports truncated=true for this query (its expansion stopped), ours does not; the line holds the word's only matching form in the same token on both sides. Otzaria's exact cap not pinned"
+  },
+  {
+   "id": "type:negative-rare",
+   "group": "negative",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--exclude",
+    "עורב",
+    "זרזיר"
+   ],
+   "dart_args": [
+    "--exclude",
+    "עורב",
+    "זרזיר"
+   ],
+   "ours": {
+    "total": 122,
+    "candidates": 122,
+    "truncated": false,
+    "notices": [],
+    "real_total": 122,
+    "notes_total": 0,
+    "books": 84
+   },
+   "otz": {
+    "total": 122,
+    "truncated": false,
+    "books": 84
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:regex-common",
+   "group": "regex",
+   "otz_args": [
+    "--mode",
+    "regex",
+    "/אמר.?/"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "/אמר.?/"
+   ],
+   "ours": {
+    "total": 1097751,
+    "candidates": 1097751,
+    "truncated": false,
+    "notices": [],
+    "real_total": 1097751,
+    "notes_total": 0,
+    "books": 7384
+   },
+   "otz": {
+    "total": 1097750,
+    "truncated": false,
+    "books": 7384
+   },
+   "book_diffs": [
+    [
+     7535,
+     165,
+     164,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 1,
+   "page": null,
+   "class": "entity rule (intended)",
+   "reason": "Otzaria's HTML rule deletes an entity (`&[^;]+;`), gluing the letters around it into one word (`&lt;ו&gt;אמר` -> ואמר); ours treats an entity as a word break (FtsLib rule). Line 7963799 (book 7535, `&lt;` / `&gt;` around a letter), checked against Otzaria 7.6.2's indexing path; the only differing book"
+  },
+  {
+   "id": "type:regex-medium",
+   "group": "regex",
+   "otz_args": [
+    "--mode",
+    "regex",
+    "/יצח.?/"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "/יצח.?/"
+   ],
+   "ours": {
+    "total": 120922,
+    "candidates": 120922,
+    "truncated": false,
+    "notices": [],
+    "real_total": 120922,
+    "notes_total": 0,
+    "books": 4737
+   },
+   "otz": {
+    "total": 120922,
+    "truncated": false,
+    "books": 4737
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": null,
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:regex-rare",
+   "group": "regex",
+   "otz_args": [
+    "--mode",
+    "regex",
+    "/זרזי.?/"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "/זרזי.?/"
+   ],
+   "ours": {
+    "total": 394,
+    "candidates": 394,
+    "truncated": false,
+    "notices": [],
+    "real_total": 394,
+    "notes_total": 0,
+    "books": 248
+   },
+   "otz": {
+    "total": 394,
+    "truncated": false,
+    "books": 248
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": null,
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:regex-line-common",
+   "group": "regex-line",
+   "otz_args": [
+    "--mode",
+    "regex",
+    "/^אמר רבי/"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "/^אמר רבי/"
+   ],
+   "ours": {
+    "total": 14933,
+    "candidates": 246426,
+    "truncated": false,
+    "notices": [],
+    "real_total": 14933,
+    "notes_total": 0,
+    "books": 922
+   },
+   "otz": {
+    "total": 14885,
+    "truncated": false,
+    "books": 917
+   },
+   "book_diffs": [
+    [
+     7679,
+     18,
+     1,
+     0
+    ],
+    [
+     7728,
+     7,
+     4,
+     0
+    ],
+    [
+     7921,
+     5,
+     2,
+     0
+    ],
+    [
+     2372,
+     25,
+     23,
+     0
+    ],
+    [
+     7719,
+     4,
+     2,
+     0
+    ],
+    [
+     7729,
+     4,
+     2,
+     0
+    ],
+    [
+     7951,
+     2,
+     0,
+     0
+    ],
+    [
+     7959,
+     3,
+     1,
+     0
+    ],
+    [
+     8061,
+     5,
+     3,
+     0
+    ],
+    [
+     2459,
+     3,
+     2,
+     0
+    ],
+    [
+     2460,
+     6,
+     5,
+     0
+    ],
+    [
+     6794,
+     183,
+     182,
+     0
+    ],
+    [
+     6824,
+     34,
+     33,
+     0
+    ],
+    [
+     7667,
+     1,
+     0,
+     0
+    ],
+    [
+     7952,
+     2,
+     1,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 22,
+   "page": null,
+   "class": "line regex over inline notes",
+   "reason": "Otzaria matches a line regex over the line with its notes put back inline (LineView / LinePlan::is_match over the rehydrated text); ours over the indexed line of parts (the line, then its footnote domains): a pattern that runs from the line into a note, or over a marker, differs. Every differing line reproduced exactly with Otzaria's rehydrated text (e.g. 7005288, 1345214, 616388, 9659244, 10559473, 9960009, 9534528); not matched: it would need the inline text per request"
+  },
+  {
+   "id": "type:regex-line-medium",
+   "group": "regex-line",
+   "otz_args": [
+    "--mode",
+    "regex",
+    "/משה[ ,]+ואהרן/"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "/משה[ ,]+ואהרן/"
+   ],
+   "ours": {
+    "total": 6427,
+    "candidates": 9579,
+    "truncated": false,
+    "notices": [],
+    "real_total": 6427,
+    "notes_total": 0,
+    "books": 1222
+   },
+   "otz": {
+    "total": 6427,
+    "truncated": false,
+    "books": 1222
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": null,
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:regex-line-rare",
+   "group": "regex-line",
+   "otz_args": [
+    "--mode",
+    "regex",
+    "/^זרזיר/"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "/^זרזיר/"
+   ],
+   "ours": {
+    "total": 35,
+    "candidates": 294,
+    "truncated": false,
+    "notices": [],
+    "real_total": 35,
+    "notes_total": 0,
+    "books": 28
+   },
+   "otz": {
+    "total": 35,
+    "truncated": false,
+    "books": 28
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": null,
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:regex-line-scan",
+   "group": "regex-line",
+   "otz_args": [
+    "--mode",
+    "regex",
+    "/^.{3} .{3}$/"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "/^.{3} .{3}$/"
+   ],
+   "ours": {
+    "total": 18053,
+    "candidates": 2105081,
+    "truncated": false,
+    "notices": [],
+    "real_total": 18053,
+    "notes_total": 0,
+    "books": 960
+   },
+   "otz": {
+    "total": 18053,
+    "truncated": false,
+    "books": 960
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": null,
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:regex-line-alt",
+   "group": "regex-line",
+   "otz_args": [
+    "--mode",
+    "regex",
+    "/^(אמר|תני) רבי/"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "/^(אמר|תני) רבי/"
+   ],
+   "ours": {
+    "total": 15318,
+    "candidates": 688649,
+    "truncated": false,
+    "notices": [],
+    "real_total": 15318,
+    "notes_total": 0,
+    "books": 946
+   },
+   "otz": {
+    "total": 15268,
+    "truncated": false,
+    "books": 939
+   },
+   "book_diffs": [
+    [
+     7679,
+     18,
+     1,
+     0
+    ],
+    [
+     7728,
+     7,
+     4,
+     0
+    ],
+    [
+     7921,
+     5,
+     2,
+     0
+    ],
+    [
+     2372,
+     25,
+     23,
+     0
+    ],
+    [
+     7719,
+     4,
+     2,
+     0
+    ],
+    [
+     7729,
+     4,
+     2,
+     0
+    ],
+    [
+     7951,
+     2,
+     0,
+     0
+    ],
+    [
+     7959,
+     3,
+     1,
+     0
+    ],
+    [
+     8061,
+     5,
+     3,
+     0
+    ],
+    [
+     2459,
+     3,
+     2,
+     0
+    ],
+    [
+     2460,
+     6,
+     5,
+     0
+    ],
+    [
+     6794,
+     185,
+     184,
+     0
+    ],
+    [
+     6824,
+     35,
+     34,
+     0
+    ],
+    [
+     7667,
+     1,
+     0,
+     0
+    ],
+    [
+     7727,
+     1,
+     0,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 24,
+   "page": null,
+   "class": "line regex over inline notes",
+   "reason": "Otzaria matches a line regex over the line with its notes put back inline (LineView / LinePlan::is_match over the rehydrated text); ours over the indexed line of parts (the line, then its footnote domains): a pattern that runs from the line into a note, or over a marker, differs. Every differing line reproduced exactly with Otzaria's rehydrated text (e.g. 7005288, 1345214, 616388, 9659244, 10559473, 9960009, 9534528); not matched: it would need the inline text per request"
+  },
+  {
+   "id": "type:regex-line-gap",
+   "group": "regex-line",
+   "otz_args": [
+    "--mode",
+    "regex",
+    "/אמר רבי .{0,20} משום/"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "/אמר רבי .{0,20} משום/"
+   ],
+   "ours": {
+    "total": 1809,
+    "candidates": 58593,
+    "truncated": false,
+    "notices": [],
+    "real_total": 1809,
+    "notes_total": 0,
+    "books": 500
+   },
+   "otz": {
+    "total": 1807,
+    "truncated": false,
+    "books": 500
+   },
+   "book_diffs": [
+    [
+     2459,
+     2,
+     1,
+     0
+    ],
+    [
+     6794,
+     29,
+     28,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 2,
+   "page": null,
+   "class": "line regex over inline notes",
+   "reason": "Otzaria matches a line regex over the line with its notes put back inline (LineView / LinePlan::is_match over the rehydrated text); ours over the indexed line of parts (the line, then its footnote domains): a pattern that runs from the line into a note, or over a marker, differs. Every differing line reproduced exactly with Otzaria's rehydrated text (e.g. 7005288, 1345214, 616388, 9659244, 10559473, 9960009, 9534528); not matched: it would need the inline text per request"
+  },
+  {
+   "id": "type:regex-line-words",
+   "group": "regex-line",
+   "otz_args": [
+    "--mode",
+    "regex",
+    "/אמר\\s+\\S+\\s+רבי/"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "/אמר\\s+\\S+\\s+רבי/"
+   ],
+   "ours": {
+    "total": 9901,
+    "candidates": 385979,
+    "truncated": false,
+    "notices": [],
+    "real_total": 9901,
+    "notes_total": 0,
+    "books": 1322
+   },
+   "otz": {
+    "total": 9894,
+    "truncated": false,
+    "books": 1322
+   },
+   "book_diffs": [
+    [
+     6824,
+     49,
+     46,
+     0
+    ],
+    [
+     6818,
+     120,
+     118,
+     0
+    ],
+    [
+     6819,
+     63,
+     61,
+     0
+    ],
+    [
+     889,
+     13,
+     14,
+     0
+    ],
+    [
+     6724,
+     2,
+     3,
+     0
+    ],
+    [
+     6800,
+     127,
+     126,
+     0
+    ],
+    [
+     6811,
+     38,
+     37,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 7,
+   "page": null,
+   "class": "line regex over inline notes",
+   "reason": "Otzaria matches a line regex over the line with its notes put back inline (LineView / LinePlan::is_match over the rehydrated text); ours over the indexed line of parts (the line, then its footnote domains): a pattern that runs from the line into a note, or over a marker, differs. Every differing line reproduced exactly with Otzaria's rehydrated text (e.g. 7005288, 1345214, 616388, 9659244, 10559473, 9960009, 9534528); not matched: it would need the inline text per request"
+  },
+  {
+   "id": "type:regex-line-partial",
+   "group": "regex-line",
+   "otz_args": [
+    "--mode",
+    "regex",
+    "/^רבי יוחנ\\w* אמר/"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "/^רבי יוחנ\\w* אמר/"
+   ],
+   "ours": {
+    "total": 506,
+    "candidates": 38167,
+    "truncated": false,
+    "notices": [],
+    "real_total": 506,
+    "notes_total": 0,
+    "books": 180
+   },
+   "otz": {
+    "total": 505,
+    "truncated": false,
+    "books": 180
+   },
+   "book_diffs": [
+    [
+     6811,
+     10,
+     9,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 1,
+   "page": null,
+   "class": "line regex over inline notes",
+   "reason": "Otzaria matches a line regex over the line with its notes put back inline (LineView / LinePlan::is_match over the rehydrated text); ours over the indexed line of parts (the line, then its footnote domains): a pattern that runs from the line into a note, or over a marker, differs. Every differing line reproduced exactly with Otzaria's rehydrated text (e.g. 7005288, 1345214, 616388, 9659244, 10559473, 9960009, 9534528); not matched: it would need the inline text per request"
+  },
+  {
+   "id": "type:regex-line-end",
+   "group": "regex-line",
+   "otz_args": [
+    "--mode",
+    "regex",
+    "/אמר לו$/"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "/אמר לו$/"
+   ],
+   "ours": {
+    "total": 3,
+    "candidates": 593467,
+    "truncated": false,
+    "notices": [],
+    "real_total": 3,
+    "notes_total": 0,
+    "books": 3
+   },
+   "otz": {
+    "total": 3,
+    "truncated": false,
+    "books": 3
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": null,
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:regex-line-class",
+   "group": "regex-line",
+   "otz_args": [
+    "--mode",
+    "regex",
+    "/^[וש]אמר רב/"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "/^[וש]אמר רב/"
+   ],
+   "ours": {
+    "total": 1316,
+    "candidates": 733656,
+    "truncated": false,
+    "notices": [],
+    "real_total": 1316,
+    "notes_total": 0,
+    "books": 302
+   },
+   "otz": {
+    "total": 1315,
+    "truncated": false,
+    "books": 302
+   },
+   "book_diffs": [
+    [
+     6824,
+     5,
+     4,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 1,
+   "page": null,
+   "class": "line regex over inline notes",
+   "reason": "Otzaria matches a line regex over the line with its notes put back inline (LineView / LinePlan::is_match over the rehydrated text); ours over the indexed line of parts (the line, then its footnote domains): a pattern that runs from the line into a note, or over a marker, differs. Every differing line reproduced exactly with Otzaria's rehydrated text (e.g. 7005288, 1345214, 616388, 9659244, 10559473, 9960009, 9534528); not matched: it would need the inline text per request"
+  },
+  {
+   "id": "type:cross-line-common",
+   "group": "cross-line",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "0",
+    "אמר",
+    "רבי"
+   ],
+   "dart_args": [
+    "--distance",
+    "0",
+    "--cross-line",
+    "אמר",
+    "רבי"
+   ],
+   "ours": {
+    "total": 67652,
+    "candidates": 67652,
+    "truncated": false,
+    "notices": [],
+    "real_total": 67652,
+    "notes_total": 0,
+    "books": 3083
+   },
+   "otz": {
+    "total": 67652,
+    "truncated": false,
+    "books": 3083
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:cross-line-medium",
+   "group": "cross-line",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "0",
+    "אברהם",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--distance",
+    "0",
+    "--cross-line",
+    "אברהם",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 5069,
+    "candidates": 5069,
+    "truncated": false,
+    "notices": [],
+    "real_total": 5069,
+    "notes_total": 0,
+    "books": 1234
+   },
+   "otz": {
+    "total": 5069,
+    "truncated": false,
+    "books": 1234
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:cross-line-rare",
+   "group": "cross-line",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "0",
+    "זרזיר",
+    "מתנים"
+   ],
+   "dart_args": [
+    "--distance",
+    "0",
+    "--cross-line",
+    "זרזיר",
+    "מתנים"
+   ],
+   "ours": {
+    "total": 65,
+    "candidates": 65,
+    "truncated": false,
+    "notices": [],
+    "real_total": 65,
+    "notes_total": 0,
+    "books": 47
+   },
+   "otz": {
+    "total": 65,
+    "truncated": false,
+    "books": 47
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:same-section-common",
+   "group": "same-section",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "section",
+    "אמר",
+    "רבי"
+   ],
+   "dart_args": [
+    "--scope",
+    "section",
+    "אמר",
+    "רבי"
+   ],
+   "ours": {
+    "total": 474979,
+    "candidates": 474979,
+    "truncated": false,
+    "notices": [],
+    "real_total": 474979,
+    "notes_total": 0,
+    "books": 5118
+   },
+   "otz": {
+    "total": 474978,
+    "truncated": false,
+    "books": 5118
+   },
+   "book_diffs": [
+    [
+     7535,
+     177,
+     176,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 1,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "lines": {
+    "ours_raw": 474979,
+    "ours_lines": 474979,
+    "otz_lines": 474978,
+    "both": 474978,
+    "ours_only": 1,
+    "otz_only": 0,
+    "ours_only_footnoted": 1,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [
+     [
+      7963799,
+      "footnoted,tag,sup,quote,marks,len577",
+      "1a.9.18.15., c.14.9. b.19.c.17.7. 1.10.5. c.4.17.18.9.1., 5.19.c.7. c.5. 4.17.1.\"4. 4.0.9.c. 1a.7.1a.9.5.<sup class=\"footnote-marker\">2250</sup>, 5.4.9.4. 10.0.7.6. 1.11.1.a. 1.17.18.10.9.5.<sup class=\"footnote-marker\">2251</sup>, 5.1.0. 4.19.8.f. 5.4.1a.9.18.5.<sup class=\"footnote-marker\">2252</sup>, 5.4.10.9.11. 0.5.1a.5. 1a.5.a. 4.e.12.18.4.. 5.0.1.18.4.d. 18.15. 0.7.18.9.5. 1.1a.5.a. 4.e.12.18",
+      ""
+     ]
+    ],
+    "otz_only_sample": [],
+    "errors": []
+   },
+   "class": "entity rule (intended)",
+   "reason": "Otzaria's HTML rule deletes an entity (`&[^;]+;`), gluing the letters around it into one word (`&lt;ו&gt;אמר` -> ואמר); ours treats an entity as a word break (FtsLib rule). Line 7963799 (book 7535, `&lt;` / `&gt;` around a letter), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  },
+  {
+   "id": "type:same-section-medium",
+   "group": "same-section",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "section",
+    "אברהם",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--scope",
+    "section",
+    "אברהם",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 78586,
+    "candidates": 78586,
+    "truncated": false,
+    "notices": [],
+    "real_total": 78586,
+    "notes_total": 0,
+    "books": 2684
+   },
+   "otz": {
+    "total": 78586,
+    "truncated": false,
+    "books": 2684
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:same-section-rare",
+   "group": "same-section",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "section",
+    "זרזיר",
+    "עורב"
+   ],
+   "dart_args": [
+    "--scope",
+    "section",
+    "זרזיר",
+    "עורב"
+   ],
+   "ours": {
+    "total": 272,
+    "candidates": 272,
+    "truncated": false,
+    "notices": [],
+    "real_total": 272,
+    "notes_total": 0,
+    "books": 120
+   },
+   "otz": {
+    "total": 272,
+    "truncated": false,
+    "books": 120
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:books50-common",
+   "group": "books50",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "--books",
+    "top:50",
+    "אמר"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "--books",
+    "top:50",
+    "אמר"
+   ],
+   "ours": {
+    "total": 143150,
+    "candidates": 143150,
+    "truncated": false,
+    "notices": [],
+    "real_total": 143150,
+    "notes_total": 0,
+    "books": 50
+   },
+   "otz": {
+    "total": 143150,
+    "truncated": false,
+    "books": 50
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:books50-medium",
+   "group": "books50",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "--books",
+    "top:50",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "--books",
+    "top:50",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 31099,
+    "candidates": 31099,
+    "truncated": false,
+    "notices": [],
+    "real_total": 31099,
+    "notes_total": 0,
+    "books": 50
+   },
+   "otz": {
+    "total": 31099,
+    "truncated": false,
+    "books": 50
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:books50-rare",
+   "group": "books50",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "--books",
+    "top:50",
+    "זרזיר"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "--books",
+    "top:50",
+    "זרזיר"
+   ],
+   "ours": {
+    "total": 42,
+    "candidates": 42,
+    "truncated": false,
+    "notices": [],
+    "real_total": 42,
+    "notes_total": 0,
+    "books": 8
+   },
+   "otz": {
+    "total": 42,
+    "truncated": false,
+    "books": 8
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 42,
+    "otz_len": 42,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 42,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:books1-common",
+   "group": "books1",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "--books",
+    "top:1",
+    "אמר"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "--books",
+    "top:1",
+    "אמר"
+   ],
+   "ours": {
+    "total": 3428,
+    "candidates": 3428,
+    "truncated": false,
+    "notices": [],
+    "real_total": 3428,
+    "notes_total": 0,
+    "books": 1
+   },
+   "otz": {
+    "total": 3428,
+    "truncated": false,
+    "books": 1
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:relevance-common",
+   "group": "relevance",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "--order",
+    "relevance",
+    "אמר"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "--order",
+    "relevance",
+    "אמר"
+   ],
+   "ours": {
+    "total": 823211,
+    "candidates": 823211,
+    "truncated": false,
+    "notices": [],
+    "real_total": 823211,
+    "notes_total": 0,
+    "books": 7143
+   },
+   "otz": {
+    "total": 823210,
+    "truncated": false,
+    "books": 7143
+   },
+   "book_diffs": [
+    [
+     7535,
+     123,
+     122,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 1,
+   "page": {
+    "same": false,
+    "first_diff": 0,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": false,
+    "common": 0,
+    "ours_from": [
+     6172934,
+     6172936,
+     6172949
+    ],
+    "otz_from": [
+     4143500,
+     9603761,
+     5225427
+    ],
+    "notes_on_page": 0,
+    "one_side": 100,
+    "one_side_footnoted": 0
+   },
+   "lines": {
+    "ours_raw": 823211,
+    "ours_lines": 823211,
+    "otz_lines": 823210,
+    "both": 823210,
+    "ours_only": 1,
+    "otz_only": 0,
+    "ours_only_footnoted": 1,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [
+     [
+      7963799,
+      "footnoted,tag,sup,quote,marks,len577",
+      "1a.9.18.15., c.14.9. b.19.c.17.7. 1.10.5. c.4.17.18.9.1., 5.19.c.7. c.5. 4.17.1.\"4. 4.0.9.c. 1a.7.1a.9.5.<sup class=\"footnote-marker\">2250</sup>, 5.4.9.4. 10.0.7.6. 1.11.1.a. 1.17.18.10.9.5.<sup class=\"footnote-marker\">2251</sup>, 5.1.0. 4.19.8.f. 5.4.1a.9.18.5.<sup class=\"footnote-marker\">2252</sup>, 5.4.10.9.11. 0.5.1a.5. 1a.5.a. 4.e.12.18.4.. 5.0.1.18.4.d. 18.15. 0.7.18.9.5. 1.1a.5.a. 4.e.12.18",
+      ""
+     ]
+    ],
+    "otz_only_sample": [],
+    "errors": []
+   },
+   "class": "relevance order: tie order (intended)",
+   "reason": "hits: one line differs (entity rule, line 7963799). By default ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog. With the option otzaria_relevance (bd5e1b5) the scores follow Otzaria 7.6.2's rule; lines of equal score stay in catalog order, while Otzaria orders them by their place in its own index files, a side effect of its build (user decision 2026-12-22: ties keep the catalog order), so first pages share only part of their rows (run 51103463015)"
+  },
+  {
+   "id": "type:relevance-medium",
+   "group": "relevance",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "--order",
+    "relevance",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "--order",
+    "relevance",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 120855,
+    "candidates": 120855,
+    "truncated": false,
+    "notices": [],
+    "real_total": 120855,
+    "notes_total": 0,
+    "books": 4733
+   },
+   "otz": {
+    "total": 120855,
+    "truncated": false,
+    "books": 4733
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": false,
+    "first_diff": 0,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": false,
+    "common": 0,
+    "ours_from": [
+     6173294,
+     6173296,
+     6173394
+    ],
+    "otz_from": [
+     4204832,
+     9560936,
+     142439
+    ],
+    "notes_on_page": 0,
+    "one_side": 100,
+    "one_side_footnoted": 0
+   },
+   "class": "relevance order: tie order (intended)",
+   "reason": "same hits. By default ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog. With the option otzaria_relevance (bd5e1b5) the scores follow Otzaria 7.6.2's rule; lines of equal score stay in catalog order, while Otzaria orders them by their place in its own index files, a side effect of its build (user decision 2026-12-22: ties keep the catalog order), so first pages share only part of their rows (run 51103463015)"
+  },
+  {
+   "id": "type:relevance-rare",
+   "group": "relevance",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "--order",
+    "relevance",
+    "זרזיר"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "--order",
+    "relevance",
+    "זרזיר"
+   ],
+   "ours": {
+    "total": 284,
+    "candidates": 284,
+    "truncated": false,
+    "notices": [],
+    "real_total": 284,
+    "notes_total": 0,
+    "books": 175
+   },
+   "otz": {
+    "total": 284,
+    "truncated": false,
+    "books": 175
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": false,
+    "first_diff": 0,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": false,
+    "common": 13,
+    "ours_from": [
+     6192583,
+     6243743,
+     6255223
+    ],
+    "otz_from": [
+     4434655,
+     6835287,
+     6732669
+    ],
+    "notes_on_page": 0,
+    "one_side": 74,
+    "one_side_footnoted": 3
+   },
+   "class": "relevance order: tie order (intended)",
+   "reason": "same hits. By default ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog. With the option otzaria_relevance (bd5e1b5) the scores follow Otzaria 7.6.2's rule; lines of equal score stay in catalog order, while Otzaria orders them by their place in its own index files, a side effect of its build (user decision 2026-12-22: ties keep the catalog order), so first pages share only part of their rows (run 51103463015)"
+  },
+  {
+   "id": "type:relevance-words-common",
+   "group": "relevance-words",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "--order",
+    "relevance",
+    "אמר",
+    "רבי"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "--order",
+    "relevance",
+    "אמר",
+    "רבי"
+   ],
+   "ours": {
+    "total": 156191,
+    "candidates": 156191,
+    "truncated": false,
+    "notices": [],
+    "real_total": 156191,
+    "notes_total": 0,
+    "books": 4750
+   },
+   "otz": {
+    "total": 156191,
+    "truncated": false,
+    "books": 4750
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": false,
+    "first_diff": 0,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": false,
+    "common": 0,
+    "ours_from": [
+     6200302,
+     6200306,
+     6200320
+    ],
+    "otz_from": [
+     4427205,
+     4427310,
+     4427312
+    ],
+    "notes_on_page": 0,
+    "one_side": 100,
+    "one_side_footnoted": 0
+   },
+   "class": "relevance order: tie order (intended)",
+   "reason": "same hits. By default ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog. With the option otzaria_relevance (bd5e1b5) the scores follow Otzaria 7.6.2's rule; lines of equal score stay in catalog order, while Otzaria orders them by their place in its own index files, a side effect of its build (user decision 2026-12-22: ties keep the catalog order), so first pages share only part of their rows (run 51103463015)"
+  },
+  {
+   "id": "type:relevance-words-medium",
+   "group": "relevance-words",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "--order",
+    "relevance",
+    "אברהם",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "--order",
+    "relevance",
+    "אברהם",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 24747,
+    "candidates": 24747,
+    "truncated": false,
+    "notices": [],
+    "real_total": 24747,
+    "notes_total": 0,
+    "books": 2404
+   },
+   "otz": {
+    "total": 24747,
+    "truncated": false,
+    "books": 2404
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": false,
+    "first_diff": 0,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": false,
+    "common": 0,
+    "ours_from": [
+     6173394,
+     6173395,
+     6173399
+    ],
+    "otz_from": [
+     4427166,
+     4427226,
+     4427458
+    ],
+    "notes_on_page": 0,
+    "one_side": 100,
+    "one_side_footnoted": 0
+   },
+   "class": "relevance order: tie order (intended)",
+   "reason": "same hits. By default ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog. With the option otzaria_relevance (bd5e1b5) the scores follow Otzaria 7.6.2's rule; lines of equal score stay in catalog order, while Otzaria orders them by their place in its own index files, a side effect of its build (user decision 2026-12-22: ties keep the catalog order), so first pages share only part of their rows (run 51103463015)"
+  },
+  {
+   "id": "type:relevance-words-rare",
+   "group": "relevance-words",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "--order",
+    "relevance",
+    "זרזיר",
+    "עורב"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "--order",
+    "relevance",
+    "זרזיר",
+    "עורב"
+   ],
+   "ours": {
+    "total": 162,
+    "candidates": 162,
+    "truncated": false,
+    "notices": [],
+    "real_total": 162,
+    "notes_total": 0,
+    "books": 113
+   },
+   "otz": {
+    "total": 162,
+    "truncated": false,
+    "books": 113
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": false,
+    "first_diff": 0,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": false,
+    "common": 16,
+    "ours_from": [
+     6243743,
+     6270562,
+     141296
+    ],
+    "otz_from": [
+     4125041,
+     4130350,
+     4135537
+    ],
+    "notes_on_page": 0,
+    "one_side": 68,
+    "one_side_footnoted": 7
+   },
+   "class": "relevance order: tie order (intended)",
+   "reason": "same hits. By default ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog. With the option otzaria_relevance (bd5e1b5) the scores follow Otzaria 7.6.2's rule; lines of equal score stay in catalog order, while Otzaria orders them by their place in its own index files, a side effect of its build (user decision 2026-12-22: ties keep the catalog order), so first pages share only part of their rows (run 51103463015)"
+  },
+  {
+   "id": "type:generation-common",
+   "group": "generation",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "--order",
+    "generation",
+    "--generations",
+    "@generations",
+    "אמר"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "--order",
+    "generation",
+    "--generations",
+    "@generations",
+    "אמר"
+   ],
+   "ours": {
+    "total": 823211,
+    "candidates": 823211,
+    "truncated": false,
+    "notices": [],
+    "real_total": 823211,
+    "notes_total": 0,
+    "books": 7143
+   },
+   "otz": {
+    "total": 823210,
+    "truncated": false,
+    "books": 7143
+   },
+   "book_diffs": [
+    [
+     7535,
+     123,
+     122,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 1,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "lines": {
+    "ours_raw": 823211,
+    "ours_lines": 823211,
+    "otz_lines": 823210,
+    "both": 823210,
+    "ours_only": 1,
+    "otz_only": 0,
+    "ours_only_footnoted": 1,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [
+     [
+      7963799,
+      "footnoted,tag,sup,quote,marks,len577",
+      "1a.9.18.15., c.14.9. b.19.c.17.7. 1.10.5. c.4.17.18.9.1., 5.19.c.7. c.5. 4.17.1.\"4. 4.0.9.c. 1a.7.1a.9.5.<sup class=\"footnote-marker\">2250</sup>, 5.4.9.4. 10.0.7.6. 1.11.1.a. 1.17.18.10.9.5.<sup class=\"footnote-marker\">2251</sup>, 5.1.0. 4.19.8.f. 5.4.1a.9.18.5.<sup class=\"footnote-marker\">2252</sup>, 5.4.10.9.11. 0.5.1a.5. 1a.5.a. 4.e.12.18.4.. 5.0.1.18.4.d. 18.15. 0.7.18.9.5. 1.1a.5.a. 4.e.12.18",
+      ""
+     ]
+    ],
+    "otz_only_sample": [],
+    "errors": []
+   },
+   "class": "entity rule (intended)",
+   "reason": "Otzaria's HTML rule deletes an entity (`&[^;]+;`), gluing the letters around it into one word (`&lt;ו&gt;אמר` -> ואמר); ours treats an entity as a word break (FtsLib rule). Line 7963799 (book 7535, `&lt;` / `&gt;` around a letter), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  },
+  {
+   "id": "type:generation-medium",
+   "group": "generation",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "--order",
+    "generation",
+    "--generations",
+    "@generations",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "--order",
+    "generation",
+    "--generations",
+    "@generations",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 120855,
+    "candidates": 120855,
+    "truncated": false,
+    "notices": [],
+    "real_total": 120855,
+    "notes_total": 0,
+    "books": 4733
+   },
+   "otz": {
+    "total": 120855,
+    "truncated": false,
+    "books": 4733
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "type:generation-rare",
+   "group": "generation",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "--order",
+    "generation",
+    "--generations",
+    "@generations",
+    "זרזיר"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "--order",
+    "generation",
+    "--generations",
+    "@generations",
+    "זרזיר"
+   ],
+   "ours": {
+    "total": 284,
+    "candidates": 284,
+    "truncated": false,
+    "notices": [],
+    "real_total": 284,
+    "notes_total": 0,
+    "books": 175
+   },
+   "otz": {
+    "total": 284,
+    "truncated": false,
+    "books": 175
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "diff10:0",
+   "group": "diff10",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "אברהם",
+    "יצחק",
+    "יעקב"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "אברהם",
+    "יצחק",
+    "יעקב"
+   ],
+   "ours": {
+    "total": 10227,
+    "candidates": 10227,
+    "truncated": false,
+    "notices": [],
+    "real_total": 10227,
+    "notes_total": 0,
+    "books": 1488
+   },
+   "otz": {
+    "total": 10227,
+    "truncated": false,
+    "books": 1488
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "diff10:1",
+   "group": "diff10",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "בית",
+    "המקדש"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "בית",
+    "המקדש"
+   ],
+   "ours": {
+    "total": 21067,
+    "candidates": 21067,
+    "truncated": false,
+    "notices": [],
+    "real_total": 21067,
+    "notes_total": 0,
+    "books": 2780
+   },
+   "otz": {
+    "total": 21067,
+    "truncated": false,
+    "books": 2780
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "diff10:9",
+   "group": "diff10",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "אלו",
+    "דברים",
+    "שאין",
+    "להם",
+    "שיעור"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "אלו",
+    "דברים",
+    "שאין",
+    "להם",
+    "שיעור"
+   ],
+   "ours": {
+    "total": 1194,
+    "candidates": 1194,
+    "truncated": false,
+    "notices": [],
+    "real_total": 1194,
+    "notes_total": 0,
+    "books": 548
+   },
+   "otz": {
+    "total": 1194,
+    "truncated": false,
+    "books": 548
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:0",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "אמר"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "אמר"
+   ],
+   "ours": {
+    "total": 823211,
+    "candidates": 823211,
+    "truncated": false,
+    "notices": [],
+    "real_total": 823211,
+    "notes_total": 0,
+    "books": 7143
+   },
+   "otz": {
+    "total": 823210,
+    "truncated": false,
+    "books": 7143
+   },
+   "book_diffs": [
+    [
+     7535,
+     123,
+     122,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 1,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "lines": {
+    "ours_raw": 823211,
+    "ours_lines": 823211,
+    "otz_lines": 823210,
+    "both": 823210,
+    "ours_only": 1,
+    "otz_only": 0,
+    "ours_only_footnoted": 1,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [
+     [
+      7963799,
+      "footnoted,tag,sup,quote,marks,len577",
+      "1a.9.18.15., c.14.9. b.19.c.17.7. 1.10.5. c.4.17.18.9.1., 5.19.c.7. c.5. 4.17.1.\"4. 4.0.9.c. 1a.7.1a.9.5.<sup class=\"footnote-marker\">2250</sup>, 5.4.9.4. 10.0.7.6. 1.11.1.a. 1.17.18.10.9.5.<sup class=\"footnote-marker\">2251</sup>, 5.1.0. 4.19.8.f. 5.4.1a.9.18.5.<sup class=\"footnote-marker\">2252</sup>, 5.4.10.9.11. 0.5.1a.5. 1a.5.a. 4.e.12.18.4.. 5.0.1.18.4.d. 18.15. 0.7.18.9.5. 1.1a.5.a. 4.e.12.18",
+      ""
+     ]
+    ],
+    "otz_only_sample": [],
+    "errors": []
+   },
+   "class": "entity rule (intended)",
+   "reason": "Otzaria's HTML rule deletes an entity (`&[^;]+;`), gluing the letters around it into one word (`&lt;ו&gt;אמר` -> ואמר); ours treats an entity as a word break (FtsLib rule). Line 7963799 (book 7535, `&lt;` / `&gt;` around a letter), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  },
+  {
+   "id": "large:1",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "תורה"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "תורה"
+   ],
+   "ours": {
+    "total": 256038,
+    "candidates": 256038,
+    "truncated": false,
+    "notices": [],
+    "real_total": 256038,
+    "notes_total": 0,
+    "books": 6901
+   },
+   "otz": {
+    "total": 256038,
+    "truncated": false,
+    "books": 6901
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:2",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "ישראל"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "ישראל"
+   ],
+   "ours": {
+    "total": 473503,
+    "candidates": 473503,
+    "truncated": false,
+    "notices": [],
+    "real_total": 473503,
+    "notes_total": 0,
+    "books": 6494
+   },
+   "otz": {
+    "total": 473503,
+    "truncated": false,
+    "books": 6494
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:3",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "שבת"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "שבת"
+   ],
+   "ours": {
+    "total": 247193,
+    "candidates": 247193,
+    "truncated": false,
+    "notices": [],
+    "real_total": 247193,
+    "notes_total": 0,
+    "books": 5670
+   },
+   "otz": {
+    "total": 247193,
+    "truncated": false,
+    "books": 5670
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:4",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "מצוה"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "מצוה"
+   ],
+   "ours": {
+    "total": 189996,
+    "candidates": 189996,
+    "truncated": false,
+    "notices": [],
+    "real_total": 189996,
+    "notes_total": 0,
+    "books": 5364
+   },
+   "otz": {
+    "total": 189996,
+    "truncated": false,
+    "books": 5364
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:5",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "פסח"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "פסח"
+   ],
+   "ours": {
+    "total": 59200,
+    "candidates": 59200,
+    "truncated": false,
+    "notices": [],
+    "real_total": 59200,
+    "notes_total": 0,
+    "books": 3784
+   },
+   "otz": {
+    "total": 59200,
+    "truncated": false,
+    "books": 3784
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:6",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "ירושלים"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "ירושלים"
+   ],
+   "ours": {
+    "total": 28007,
+    "candidates": 28007,
+    "truncated": false,
+    "notices": [],
+    "real_total": 28007,
+    "notes_total": 0,
+    "books": 3311
+   },
+   "otz": {
+    "total": 28007,
+    "truncated": false,
+    "books": 3311
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:7",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "אלקים"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "אלקים"
+   ],
+   "ours": {
+    "total": 102656,
+    "candidates": 102656,
+    "truncated": false,
+    "notices": [],
+    "real_total": 102656,
+    "notes_total": 0,
+    "books": 3715
+   },
+   "otz": {
+    "total": 37740,
+    "truncated": false,
+    "books": 1690
+   },
+   "book_diffs": [
+    [
+     3025,
+     925,
+     9,
+     0
+    ],
+    [
+     444,
+     893,
+     29,
+     0
+    ],
+    [
+     3770,
+     956,
+     144,
+     0
+    ],
+    [
+     7910,
+     712,
+     4,
+     0
+    ],
+    [
+     3505,
+     695,
+     33,
+     0
+    ],
+    [
+     7914,
+     654,
+     2,
+     0
+    ],
+    [
+     3032,
+     648,
+     23,
+     0
+    ],
+    [
+     3496,
+     593,
+     4,
+     0
+    ],
+    [
+     3562,
+     554,
+     8,
+     0
+    ],
+    [
+     7916,
+     530,
+     1,
+     0
+    ],
+    [
+     3157,
+     605,
+     79,
+     0
+    ],
+    [
+     7915,
+     521,
+     4,
+     0
+    ],
+    [
+     3560,
+     479,
+     2,
+     0
+    ],
+    [
+     244,
+     468,
+     0,
+     0
+    ],
+    [
+     3483,
+     468,
+     0,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 3045,
+   "page": {
+    "same": false,
+    "first_diff": 0,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": false,
+    "common": 0,
+    "ours_from": [
+     6172878,
+     6172879,
+     6172880
+    ],
+    "otz_from": [
+     9337788,
+     9337834,
+     9341488
+    ],
+    "notes_on_page": 0,
+    "one_side": 100,
+    "one_side_footnoted": 0
+   },
+   "lines": {
+    "ours_raw": 102656,
+    "ours_lines": 102656,
+    "otz_lines": 37740,
+    "both": 37740,
+    "ours_only": 64916,
+    "otz_only": 0,
+    "ours_only_footnoted": 2643,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [
+     [
+      135779,
+      "tag,quote,len655",
+      "<b>0.e.18. 4.e.2.9.3. 19.0.1.18.4.d. 0.12.?4.</b> 1.12.5.3.5. 1.e.12.18.4. c.0. 4.9.4. c.5. e.9.10.17.1a. 19.1a.10.9.17.4.5., 1.b.4. 5.19.e.12. 4.19.9.?1a. 1.b.9.9.1a.5. 5.19.c.7. c.2.1.18.9.0.c. 4.e.c.0.a. c.7.9.5.1a. 0.5.1a.5. 5.c.1a.1a. c.5. 7.c.1., b.9. 4.9.4. e.5.16.9.0. c.5. 7.c.1. e.0.16.1.12.5. 4.9.e.9.f. 5.4.9.4. 9.5.10.17. e.e.10.5. 12.3. 19.4.9.4. 0.1.18.4.d. 1.f. 12.19.18.4. 9.e.9.d., ",
+      ""
+     ],
+     [
+      135781,
+      "tag,quote,len822",
+      "<b>0.e.18. 4.e.2.9.3. 19.b.c. 4.19.18.9.d.</b> 19.4.9.5. 19.d. 1a.e.4.5. 1a.e.9.4. 2.3.5.c.4. e.0.c.5. 4.3.1.18.9.d., 5.1.9.f. b.a. 5.1.9.f. b.a. 1.0. 4.19.8.f. 1.3.e.5.1a. 0.3.d. c.1.5.19. e.19.9. 19.7.5.18. 5.4.c.a. 5.4.19.1a.7.5.4. c.14.10.9. 4.e.c.a. 10.e.18.3. 12.3. 19.0.e.18. c.5. 4.e.c.a. 4.18.d. 18.0.19.a. 5.19.0.c. 7.14.16.a., 0.e.18. c.5. e.4. 0.1a.4. 3.5.0.2. 5.1.c.1.d. 1a.e.4.9.d. e.9.",
+      ""
+     ],
+     [
+      135802,
+      "tag,quote,len3457",
+      "<b>5.16.3.17.1a.5. 19.c. 0.1.18.4.d. 0.1.9.10.5.</b> <small>(4.c.19.5.f. e.2.5.e.2.d., 2.d. 7.11.18. 14.4. 4.18.1.4., 5.b.10.18.0.4. 18.16.4. 4.11.5.14.18. c.11.14.18. 0.9.a. 19.1.18. 0.1.18.4.d. 0.1a. 4.14.11.9.c.9.d., 5.4.9.4. 10.3.5.f. c.14.10.9. 10.e.18.3., 5.2.6.18. 12.c.9.5. c.4.19.c.9.b.5. c.1a.5.a. b.1.19.f. 4.0.19., 5.b.9. 4.19.c.4.1.1a. 4.9.1a.4. 2.3.5.c.4. b.?b. 19.c.0. 9.b.c.5. c.2.19.",
+      ""
+     ],
+     [
+      135817,
+      "tag,quote,len1210",
+      "14.18.17. 0.3.4.?18. 4.5.0. e.0.5.1a.f. 4.e.3.18.19.9.d. 12.?3. 4.e.11.14.18.9.d.. 5.9.19. e.e.10.5. 19.1a.9. 10.5.11.7.0.5.1a., 4.19.10.9.4. 10.1.3.c.4. e.4.18.0.19.5.10.4. 1.e.4. 19.11.18.11.4. 0.1a. 4.11.3.18. 10.7.19. 0.3.d. 7.5.4. 4.0.18.15., 1a.7.1a. 0.3.d. 7.5.4. 10.7.19. 4.0.18.15., 5.e.10.0.4. 18.17. c.?8. e.c.17.5.1a. 1a.7.1a. e.' e.c.17.5.1a., 1.10.5.11.7.0. 0.'. e.11.14.18. 4.e.c.17.5.",
+      ""
+     ],
+     [
+      135846,
+      "tag,quote,len698",
+      "<b>b.c. 4.14.18.19.4. 4.6.5.</b> 0.4.18.f. 4.9.4. e.1a.10.1.0. c.4.d. 1.e.16.18.9.d., 5.e.10.9.f. 19.0.4.18.f. e.1a.10.1.0. c.4.d. 1.e.16.18.9.d. 19.10.0.e.18. 5.9.1.0. 0.9.19. 0.c.4.9.d. 0.c. 0.c.9. 5.2.5.' (19.?0. 1.') 5.b.1a.9.1. 5.1.7.5.18. 0.5.1a.5. 5.2.5.?. c.b.a. 0.e.18. e.19.4.: 0.4.18.f. 0.7.9. 4.9.4. e.1a.10.1.0. c.4.d. b.c. 4.19.10.9.d. 4.c.c.5. 12.b.19.9.5. 0.c.a. 0.10.9. 0.c.9.5., 0.e",
+      ""
+     ],
+     [
+      135849,
+      "tag,quote,len428",
+      "<b>12.3. 19.c.0. 12.e.3. 0.4.c. e.5.12.3.</b> 3.1.18. 0.c.9.5. (c.e.19.4.) 1.11.10.4. 19.10.0.e.18. 5.9.17.18.0. 0.c.9.5. 0.c.4.9.d. e.1a.5.a. 4.11.10.4., 5.3.1.18. 12.e.5. 1.e.3.9.f. 19.10.0.e.18. 5.9.0.e.18. 4.' 0.c. e.19.4. 1.e.3.9.f., 5.3.1.18. 12.e.5. 1.e.16.18.9.d. 19.10.0.e.18. 5.9.4.9. 1.9.5.d. 3.1.18. 4.' 0.c. e.19.4. 1.0.18.15. e.16.18.9.d., 5.3.1.18. 12.e.5. 1.11.9.10.9. 19.10.0.e.18. 5",
+      ""
+     ]
+    ],
+    "otz_only_sample": [],
+    "errors": []
+   },
+   "class": "divine names (intentional)",
+   "reason": "divine-name placeholder spellings are query-side alternatives in ours, always on (issue #39, user decision): the ours-only lines hold the other spelling; Otzaria searches the typed spelling only (its few Otzaria-only lines carry footnotes)"
+  },
+  {
+   "id": "large:8",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "נבוכדנצר"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "נבוכדנצר"
+   ],
+   "ours": {
+    "total": 4381,
+    "candidates": 4381,
+    "truncated": false,
+    "notices": [],
+    "real_total": 4381,
+    "notes_total": 0,
+    "books": 1019
+   },
+   "otz": {
+    "total": 4381,
+    "truncated": false,
+    "books": 1019
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:9",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "אחשורוש"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "אחשורוש"
+   ],
+   "ours": {
+    "total": 5556,
+    "candidates": 5556,
+    "truncated": false,
+    "notices": [],
+    "real_total": 5556,
+    "notes_total": 0,
+    "books": 902
+   },
+   "otz": {
+    "total": 5556,
+    "truncated": false,
+    "books": 902
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:10",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "רש\"י"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "רש\"י"
+   ],
+   "ours": {
+    "total": 362015,
+    "candidates": 362015,
+    "truncated": false,
+    "notices": [],
+    "real_total": 362015,
+    "notes_total": 0,
+    "books": 5261
+   },
+   "otz": {
+    "total": 362015,
+    "truncated": false,
+    "books": 5261
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:11",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "רמב\"ם"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "רמב\"ם"
+   ],
+   "ours": {
+    "total": 40114,
+    "candidates": 40114,
+    "truncated": false,
+    "notices": [],
+    "real_total": 40114,
+    "notes_total": 0,
+    "books": 1656
+   },
+   "otz": {
+    "total": 40114,
+    "truncated": false,
+    "books": 1656
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:12",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "רמב\"ן"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "רמב\"ן"
+   ],
+   "ours": {
+    "total": 17780,
+    "candidates": 17780,
+    "truncated": false,
+    "notices": [],
+    "real_total": 17780,
+    "notes_total": 0,
+    "books": 1274
+   },
+   "otz": {
+    "total": 17780,
+    "truncated": false,
+    "books": 1274
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:13",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "ז\"ל"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "ז\"ל"
+   ],
+   "ours": {
+    "total": 508209,
+    "candidates": 508209,
+    "truncated": false,
+    "notices": [],
+    "real_total": 508209,
+    "notes_total": 0,
+    "books": 5578
+   },
+   "otz": {
+    "total": 508209,
+    "truncated": false,
+    "books": 5578
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:14",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "ע\"ש"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "ע\"ש"
+   ],
+   "ours": {
+    "total": 308533,
+    "candidates": 308533,
+    "truncated": false,
+    "notices": [],
+    "real_total": 308533,
+    "notes_total": 0,
+    "books": 4613
+   },
+   "otz": {
+    "total": 308533,
+    "truncated": false,
+    "books": 4613
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:15",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "חז\"ל"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "חז\"ל"
+   ],
+   "ours": {
+    "total": 59810,
+    "candidates": 59810,
+    "truncated": false,
+    "notices": [],
+    "real_total": 59810,
+    "notes_total": 0,
+    "books": 2681
+   },
+   "otz": {
+    "total": 59810,
+    "truncated": false,
+    "books": 2681
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:16",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "תוס'"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "תוס'"
+   ],
+   "ours": {
+    "total": 182424,
+    "candidates": 182424,
+    "truncated": false,
+    "notices": [],
+    "real_total": 182424,
+    "notes_total": 0,
+    "books": 3321
+   },
+   "otz": {
+    "total": 182424,
+    "truncated": false,
+    "books": 3321
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:17",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "רמבם"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "רמבם"
+   ],
+   "ours": {
+    "total": 40169,
+    "candidates": 40169,
+    "truncated": false,
+    "notices": [],
+    "real_total": 40169,
+    "notes_total": 0,
+    "books": 1658
+   },
+   "otz": {
+    "total": 40169,
+    "truncated": false,
+    "books": 1658
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:18",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "רשי"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "רשי"
+   ],
+   "ours": {
+    "total": 363479,
+    "candidates": 363479,
+    "truncated": false,
+    "notices": [],
+    "real_total": 363479,
+    "notes_total": 0,
+    "books": 5272
+   },
+   "otz": {
+    "total": 363478,
+    "truncated": false,
+    "books": 5272
+   },
+   "book_diffs": [
+    [
+     5793,
+     197,
+     196,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 1,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "lines": {
+    "ours_raw": 363479,
+    "ours_lines": 363479,
+    "otz_lines": 363478,
+    "both": 363478,
+    "ours_only": 1,
+    "otz_only": 0,
+    "ours_only_footnoted": 0,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [
+     [
+      3575814,
+      "tag,quote,amp,len1507",
+      "<b>e.12.19.4. </b> 19.4.9.4. b.a. 4.9.4. 0.9.19. 9.4.5.3.9. 0.7.3. 7.' 10.b.1.3. 5.18.5.14.0. 10.11.12. e.0.18.15. e.5.c.3.1a.5. 5.9.1.0. c.2.5.18. 1.0.\"9. b.9. 19.e.12. b.9. 0.10.19.9. 7.11.3. 4.e.4. 5.1.0. 4.e.c.a. 11.5.c.8.0.f. e.5.18.0.3. 0.c. 4.e.17.5.d. 0.19.18. 4.e.c.a. 19.5.b.f. 19.d. 1.12.9.18. e.c.b.5.1a.5. 4.9. 0.9.10.3.9.18.10.9. 5.9.18.0.5.4.5. 19.18.9. 4.e.c.a. b.9. 8.5.1. 4.0.9.19. ",
+      ""
+     ]
+    ],
+    "otz_only_sample": [],
+    "errors": []
+   },
+   "class": "Otzaria bug",
+   "reason": "one line holds a bare `&` with a `;` later in the line: Otzaria's entity rule `&[^;]+;` deletes every word up to it (Otzaria bug, as with 5babbce): line 3575814, checked against Otzaria 7.6.2's indexing path; every other line equal"
+  },
+  {
+   "id": "large:19",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "זל"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "זל"
+   ],
+   "ours": {
+    "total": 508773,
+    "candidates": 508773,
+    "truncated": false,
+    "notices": [],
+    "real_total": 508773,
+    "notes_total": 0,
+    "books": 5591
+   },
+   "otz": {
+    "total": 508773,
+    "truncated": false,
+    "books": 5591
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:20",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "משה",
+    "רבנו"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "משה",
+    "רבנו"
+   ],
+   "ours": {
+    "total": 3701,
+    "candidates": 3701,
+    "truncated": false,
+    "notices": [],
+    "real_total": 3701,
+    "notes_total": 0,
+    "books": 786
+   },
+   "otz": {
+    "total": 3701,
+    "truncated": false,
+    "books": 786
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:21",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "אברהם",
+    "יצחק",
+    "יעקב"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "אברהם",
+    "יצחק",
+    "יעקב"
+   ],
+   "ours": {
+    "total": 10227,
+    "candidates": 10227,
+    "truncated": false,
+    "notices": [],
+    "real_total": 10227,
+    "notes_total": 0,
+    "books": 1488
+   },
+   "otz": {
+    "total": 10227,
+    "truncated": false,
+    "books": 1488
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:22",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "בית",
+    "המקדש"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "בית",
+    "המקדש"
+   ],
+   "ours": {
+    "total": 21067,
+    "candidates": 21067,
+    "truncated": false,
+    "notices": [],
+    "real_total": 21067,
+    "notes_total": 0,
+    "books": 2780
+   },
+   "otz": {
+    "total": 21067,
+    "truncated": false,
+    "books": 2780
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:23",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "קריאת",
+    "שמע"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "קריאת",
+    "שמע"
+   ],
+   "ours": {
+    "total": 8124,
+    "candidates": 8124,
+    "truncated": false,
+    "notices": [],
+    "real_total": 8124,
+    "notes_total": 0,
+    "books": 1233
+   },
+   "otz": {
+    "total": 8124,
+    "truncated": false,
+    "books": 1233
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:24",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "תלמוד",
+    "תורה"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "תלמוד",
+    "תורה"
+   ],
+   "ours": {
+    "total": 9240,
+    "candidates": 9240,
+    "truncated": false,
+    "notices": [],
+    "real_total": 9240,
+    "notes_total": 0,
+    "books": 1981
+   },
+   "otz": {
+    "total": 9240,
+    "truncated": false,
+    "books": 1981
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:25",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "עבודה",
+    "זרה"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "עבודה",
+    "זרה"
+   ],
+   "ours": {
+    "total": 17763,
+    "candidates": 17763,
+    "truncated": false,
+    "notices": [],
+    "real_total": 17763,
+    "notes_total": 0,
+    "books": 1793
+   },
+   "otz": {
+    "total": 17763,
+    "truncated": false,
+    "books": 1793
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:26",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "יום",
+    "טוב"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "יום",
+    "טוב"
+   ],
+   "ours": {
+    "total": 42021,
+    "candidates": 42021,
+    "truncated": false,
+    "notices": [],
+    "real_total": 42021,
+    "notes_total": 0,
+    "books": 3357
+   },
+   "otz": {
+    "total": 42021,
+    "truncated": false,
+    "books": 3357
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:27",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "ארץ",
+    "ישראל"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "ארץ",
+    "ישראל"
+   ],
+   "ours": {
+    "total": 33813,
+    "candidates": 33813,
+    "truncated": false,
+    "notices": [],
+    "real_total": 33813,
+    "notes_total": 0,
+    "books": 3208
+   },
+   "otz": {
+    "total": 33813,
+    "truncated": false,
+    "books": 3208
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:28",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "0",
+    "משה",
+    "אהרן"
+   ],
+   "dart_args": [
+    "--distance",
+    "0",
+    "--cross-line",
+    "משה",
+    "אהרן"
+   ],
+   "ours": {
+    "total": 628,
+    "candidates": 628,
+    "truncated": false,
+    "notices": [],
+    "real_total": 628,
+    "notes_total": 0,
+    "books": 315
+   },
+   "otz": {
+    "total": 628,
+    "truncated": false,
+    "books": 315
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:29",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "3",
+    "משה",
+    "אהרן"
+   ],
+   "dart_args": [
+    "--distance",
+    "3",
+    "--cross-line",
+    "משה",
+    "אהרן"
+   ],
+   "ours": {
+    "total": 4691,
+    "candidates": 4691,
+    "truncated": false,
+    "notices": [],
+    "real_total": 4691,
+    "notes_total": 0,
+    "books": 1003
+   },
+   "otz": {
+    "total": 4691,
+    "truncated": false,
+    "books": 1003
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:30",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "0",
+    "שמע",
+    "ישראל"
+   ],
+   "dart_args": [
+    "--distance",
+    "0",
+    "--cross-line",
+    "שמע",
+    "ישראל"
+   ],
+   "ours": {
+    "total": 5735,
+    "candidates": 5735,
+    "truncated": false,
+    "notices": [],
+    "real_total": 5735,
+    "notes_total": 0,
+    "books": 1138
+   },
+   "otz": {
+    "total": 5735,
+    "truncated": false,
+    "books": 1138
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:31",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "2",
+    "ויאמר",
+    "משה"
+   ],
+   "dart_args": [
+    "--distance",
+    "2",
+    "--cross-line",
+    "ויאמר",
+    "משה"
+   ],
+   "ours": {
+    "total": 7236,
+    "candidates": 7236,
+    "truncated": false,
+    "notices": [],
+    "real_total": 7236,
+    "notes_total": 0,
+    "books": 1037
+   },
+   "otz": {
+    "total": 7236,
+    "truncated": false,
+    "books": 1037
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:32",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "1",
+    "אמר",
+    "רבי"
+   ],
+   "dart_args": [
+    "--distance",
+    "1",
+    "--cross-line",
+    "אמר",
+    "רבי"
+   ],
+   "ours": {
+    "total": 75935,
+    "candidates": 75935,
+    "truncated": false,
+    "notices": [],
+    "real_total": 75935,
+    "notes_total": 0,
+    "books": 3243
+   },
+   "otz": {
+    "total": 75935,
+    "truncated": false,
+    "books": 3243
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:33",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "0",
+    "רבי",
+    "יוחנן"
+   ],
+   "dart_args": [
+    "--distance",
+    "0",
+    "--cross-line",
+    "רבי",
+    "יוחנן"
+   ],
+   "ours": {
+    "total": 35400,
+    "candidates": 35400,
+    "truncated": false,
+    "notices": [],
+    "real_total": 35400,
+    "notes_total": 0,
+    "books": 2349
+   },
+   "otz": {
+    "total": 35400,
+    "truncated": false,
+    "books": 2349
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:34",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "5",
+    "רבי",
+    "עקיבא"
+   ],
+   "dart_args": [
+    "--distance",
+    "5",
+    "--cross-line",
+    "רבי",
+    "עקיבא"
+   ],
+   "ours": {
+    "total": 17014,
+    "candidates": 17014,
+    "truncated": false,
+    "notices": [],
+    "real_total": 17014,
+    "notes_total": 0,
+    "books": 1982
+   },
+   "otz": {
+    "total": 17014,
+    "truncated": false,
+    "books": 1982
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:50",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "fuzzy",
+    "--distance",
+    "1",
+    "יצחק"
+   ],
+   "dart_args": [
+    "--mode",
+    "fuzzy",
+    "--fuzzy-distance",
+    "1",
+    "יצחק"
+   ],
+   "ours": {
+    "total": 140101,
+    "candidates": 140101,
+    "truncated": false,
+    "notices": [],
+    "real_total": 140101,
+    "notes_total": 0,
+    "books": 5039
+   },
+   "otz": {
+    "total": 140101,
+    "truncated": false,
+    "books": 5039
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:51",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "fuzzy",
+    "--distance",
+    "1",
+    "ירושלים"
+   ],
+   "dart_args": [
+    "--mode",
+    "fuzzy",
+    "--fuzzy-distance",
+    "1",
+    "ירושלים"
+   ],
+   "ours": {
+    "total": 56312,
+    "candidates": 56312,
+    "truncated": false,
+    "notices": [],
+    "real_total": 56312,
+    "notes_total": 0,
+    "books": 4482
+   },
+   "otz": {
+    "total": 56312,
+    "truncated": false,
+    "books": 4482
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:52",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "fuzzy",
+    "--distance",
+    "2",
+    "אברהם"
+   ],
+   "dart_args": [
+    "--mode",
+    "fuzzy",
+    "--fuzzy-distance",
+    "2",
+    "אברהם"
+   ],
+   "ours": {
+    "total": 1055769,
+    "candidates": 1055769,
+    "truncated": false,
+    "notices": [],
+    "real_total": 1055769,
+    "notes_total": 0,
+    "books": 7480
+   },
+   "otz": {
+    "total": 1055769,
+    "truncated": false,
+    "books": 7480
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:53",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "fuzzy",
+    "--distance",
+    "1",
+    "שבת"
+   ],
+   "dart_args": [
+    "--mode",
+    "fuzzy",
+    "--fuzzy-distance",
+    "1",
+    "שבת"
+   ],
+   "ours": {
+    "total": 956068,
+    "candidates": 956068,
+    "truncated": false,
+    "notices": [],
+    "real_total": 956068,
+    "notes_total": 0,
+    "books": 7319
+   },
+   "otz": {
+    "total": 956067,
+    "truncated": false,
+    "books": 7319
+   },
+   "book_diffs": [
+    [
+     7535,
+     372,
+     371,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 1,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "lines": {
+    "ours_raw": 956068,
+    "ours_lines": 956068,
+    "otz_lines": 956067,
+    "both": 956067,
+    "ours_only": 1,
+    "otz_only": 0,
+    "ours_only_footnoted": 1,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [
+     [
+      7963787,
+      "footnoted,tag,sup,quote,marks,len580",
+      "<b>19.11.0..</b> b.5.1a.1.9.f.<sup class=\"footnote-marker\">1a.1a.12.8.</sup> 1.e.6.5.6.4., e.b.5.5.10.9.f. b.10.2.3. 4.19.d. 19.c. 3.' 0.5.1a.9.5.1a., b.5.1a.1.9.d. 1.12.1.18. 4.0.7.18. 4.19.d. <b>b.5.6.\"5.</b>, b.9. 4.19.d. 7.9.c.5.14.9.5. 1.0.c.14.0. 1.9.1a.0. 4.19.10.9.5.1a. c.5. - <b>b.5.6.\"5.</b><sup class=\"footnote-marker\">2187</sup>. 0.c.4.9.10.5., b.5.1a.1.9.f. 1.0.7.18. b.10.2.3.5. <b>1.e",
+      ""
+     ]
+    ],
+    "otz_only_sample": [],
+    "errors": []
+   },
+   "class": "entity rule (intended)",
+   "reason": "as type:single-common: line 7963787 (book 7535, שכת&lt;ו&gt;ב), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  },
+  {
+   "id": "large:54",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "fuzzy",
+    "--distance",
+    "1",
+    "רש\"י"
+   ],
+   "dart_args": [
+    "--mode",
+    "fuzzy",
+    "--fuzzy-distance",
+    "1",
+    "רש\"י"
+   ],
+   "ours": {
+    "total": 625206,
+    "candidates": 625206,
+    "truncated": false,
+    "notices": [],
+    "real_total": 625206,
+    "notes_total": 0,
+    "books": 6560
+   },
+   "otz": {
+    "total": 625205,
+    "truncated": false,
+    "books": 6560
+   },
+   "book_diffs": [
+    [
+     5793,
+     484,
+     483,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 1,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "lines": {
+    "ours_raw": 625206,
+    "ours_lines": 625206,
+    "otz_lines": 625205,
+    "both": 625205,
+    "ours_only": 1,
+    "otz_only": 0,
+    "ours_only_footnoted": 0,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [
+     [
+      3575814,
+      "tag,quote,amp,len1507",
+      "<b>e.12.19.4. </b> 19.4.9.4. b.a. 4.9.4. 0.9.19. 9.4.5.3.9. 0.7.3. 7.' 10.b.1.3. 5.18.5.14.0. 10.11.12. e.0.18.15. e.5.c.3.1a.5. 5.9.1.0. c.2.5.18. 1.0.\"9. b.9. 19.e.12. b.9. 0.10.19.9. 7.11.3. 4.e.4. 5.1.0. 4.e.c.a. 11.5.c.8.0.f. e.5.18.0.3. 0.c. 4.e.17.5.d. 0.19.18. 4.e.c.a. 19.5.b.f. 19.d. 1.12.9.18. e.c.b.5.1a.5. 4.9. 0.9.10.3.9.18.10.9. 5.9.18.0.5.4.5. 19.18.9. 4.e.c.a. b.9. 8.5.1. 4.0.9.19. ",
+      ""
+     ]
+    ],
+    "otz_only_sample": [],
+    "errors": []
+   },
+   "class": "Otzaria bug",
+   "reason": "one line holds a bare `&` with a `;` later in the line: Otzaria's entity rule `&[^;]+;` deletes every word up to it (Otzaria bug, as with 5babbce): line 3575814, checked against Otzaria 7.6.2's indexing path; every other line equal"
+  },
+  {
+   "id": "large:58",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "תלמוד",
+    "תורה",
+    "כנגד",
+    "כולם"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "תלמוד",
+    "תורה",
+    "כנגד",
+    "כולם"
+   ],
+   "ours": {
+    "total": 325,
+    "candidates": 325,
+    "truncated": false,
+    "notices": [],
+    "real_total": 325,
+    "notes_total": 0,
+    "books": 187
+   },
+   "otz": {
+    "total": 325,
+    "truncated": false,
+    "books": 187
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:59",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "אלו",
+    "דברים",
+    "שאין",
+    "להם",
+    "שיעור"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "אלו",
+    "דברים",
+    "שאין",
+    "להם",
+    "שיעור"
+   ],
+   "ours": {
+    "total": 1194,
+    "candidates": 1194,
+    "truncated": false,
+    "notices": [],
+    "real_total": 1194,
+    "notes_total": 0,
+    "books": 548
+   },
+   "otz": {
+    "total": 1194,
+    "truncated": false,
+    "books": 548
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "large:60",
+   "group": "large",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "שמע",
+    "ישראל",
+    "ה'",
+    "אלקינו",
+    "ה'",
+    "אחד"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "שמע",
+    "ישראל",
+    "ה'",
+    "אלקינו",
+    "ה'",
+    "אחד"
+   ],
+   "ours": {
+    "total": 1888,
+    "candidates": 1888,
+    "truncated": false,
+    "notices": [],
+    "real_total": 1888,
+    "notes_total": 0,
+    "books": 566
+   },
+   "otz": {
+    "total": 692,
+    "truncated": false,
+    "books": 208
+   },
+   "book_diffs": [
+    [
+     7545,
+     69,
+     9,
+     0
+    ],
+    [
+     3157,
+     28,
+     2,
+     0
+    ],
+    [
+     240,
+     26,
+     1,
+     0
+    ],
+    [
+     3770,
+     30,
+     6,
+     0
+    ],
+    [
+     7554,
+     25,
+     3,
+     0
+    ],
+    [
+     244,
+     19,
+     0,
+     0
+    ],
+    [
+     7577,
+     21,
+     3,
+     0
+    ],
+    [
+     3249,
+     16,
+     0,
+     0
+    ],
+    [
+     3749,
+     16,
+     0,
+     0
+    ],
+    [
+     7914,
+     18,
+     2,
+     0
+    ],
+    [
+     414,
+     14,
+     0,
+     0
+    ],
+    [
+     412,
+     14,
+     1,
+     0
+    ],
+    [
+     3562,
+     13,
+     0,
+     0
+    ],
+    [
+     3554,
+     12,
+     0,
+     0
+    ],
+    [
+     3258,
+     10,
+     0,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 417,
+   "page": {
+    "same": false,
+    "first_diff": 0,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": false,
+    "common": 5,
+    "ours_from": [
+     9338149,
+     9348597,
+     2507139
+    ],
+    "otz_from": [
+     2430658,
+     2590861,
+     2469624
+    ],
+    "notes_on_page": 0,
+    "one_side": 90,
+    "one_side_footnoted": 1
+   },
+   "lines": {
+    "ours_raw": 1888,
+    "ours_lines": 1888,
+    "otz_lines": 692,
+    "both": 692,
+    "ours_only": 1196,
+    "otz_only": 0,
+    "ours_only_footnoted": 89,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [
+     [
+      135935,
+      "tag,quote,len622",
+      "5.19.d. e.c.b.d. 12.5.6.9.0.c., 5.19.d. 4.10.19.9.0. 4.2.3.5.c. 0.c.9.16.14.f. e.1.10.9. 0.4.c.9.0.1. c.e.8.4. 3.f., 5.3.2.c.5. c.1.f. b.1a.5.1. 1.19.7.5.18.: 19.e.12. 9.19.18.0.c. 4.? 0.c.4.9.10.5. 4.? 0.7.3.. 5.1.12.1a. 0.19.18. 9.1.17.19. c.16.0.1a. c.e.c.7.e.4. 9.16.12.17. 4.16.5.12.17. 1.17.5.c. 19.5.14.18. 5.9.1.0. 19.18. 4.16.1.0. 5.9.16.0.5. 4.7.9.9.c.5.1a. e.0.4. 5.12.19.18.9.d. 0.c.13. 3",
+      ""
+     ],
+     [
+      136057,
+      "tag,quote,len2279",
+      "<b>1.9.5.d. 4.19.10.9.</b> 1.18.0. (4.19.e.9.d. 5.1.18.0.) 4.e.c.0.b.9.d. 5.4.18.17.9.12. 5.0.19. 19.c. 1.19.18. 5.3.d. 5.0.19. 19.c. 2.9.4.10.d.. 5.4.c.0. 19.e.9.d. 1.9.5.d. 4.18.0.19.5.f. 10.1.18.0.5. 19.10.0.e.18. 1.18.0.19.9.1a. 1.18.0. 0.c.4.9.d. 0.1a. 4.19.e.9.d. 5.0.9.6.4.5. 18.17.9.12. 1.18.0. 1.9.5.d. 4.19.10.9.? 18.? 0.c.9.12.6.18. 0.5.e.18. ?18.17.9.12.? 19.4.5.0. b.12.9.f. 17.18.7. 4.1",
+      ""
+     ],
+     [
+      137572,
+      "tag,quote,len2990",
+      "<b>1a.10.5. 18.1.10.f.,</b> 1.9.e.9. e.c.b.5.1a. 9.5.f. 4.18.19.12.4. 2.6.18.5. 12.c. 9.19.18.0.c. 19.b.c. e.9. 19.9.19. c.5. 1.18.9.7. 1.1a.5.a. 1.9.1a.5. 9.7.17.5.17. 12.c.9.5. 19.0.9.f. c.19.5.10.0.9. 9.19.18.0.c. <small>(c.9.19.10.0. e.12.c.9.0. 10.17.9.8.)</small> 7.c.17. 5.10.7.c.4. 1.0.c.4.9. 9.19.18.0.c., e.9.3. 4.c.b.5. 9.19.18.0.c. 5.12.17.18.5. 1.18.9.7.9.d. 19.1.1.1a.9.4.d.. 5.12.5.3. ",
+      ""
+     ],
+     [
+      137653,
+      "tag,quote,len3282",
+      "<b>1a.10.5. 18.1.10.f.</b> 17.5.3.d. 19.1a.14.5.c. 0.3.5.d. 4.18.19.12.4. 12.19.18.4. e.17.5.e.5.1a. 9.7.18.1.5. 5.12.19.18.4. 19.5.14.18.5.1a. 9.1a.17.12.5. 5.12.19.18.4. 17.5.c.5.1a. 9.19.e.12.5. 5.7.e.19. 12.19.18.4. e.3.9.10.5.1a. 9.17.8.c.5. 6.5.12.5.1a. 5.12.19.18.4. 17.18.10.5.1a. e.c.b.5.1a. 9.4.14.b.5. <small>(1.14.18.17.9. e.19.9.7. 4.10.5.11.7.0. e.19.5.10.4.)</small> 5.e.c.a. 12.6. 14.",
+      ""
+     ],
+     [
+      137662,
+      "tag,quote,len2495",
+      "<b>e.12.19.4. 19.1.0. e.c.a. 4.2.5.9.d.</b> 12.c. 9.18.5.19.c.d. 12.d. 0.18.1.12.9.d. 0.c.13. 2.1.5.18.9. 7.9.c. 5.9.16.18. 12.c.9.4. 9.e.9.d. 18.1.9.d., 5.9.17.5.16.5. 1.10.9. 9.19.18.0.c. e.14.10.9.4.d. 1.e.16.5.18. 5.1.e.16.5.17. 5.9.4.9.5. 1.16.18.4. 2.3.5.c.4.. 5.4.9.1a.4. 1.9.18.5.19.c.d. 10.12.18.4. e.1.10.5.1a. 4.10.1.9.0.9.d., 5.1.18.0.5.1a.4. b.9. 2.3.c. 4.19.1.18. 5.12.16.d. 4.16.12.18.",
+      ""
+     ],
+     [
+      137826,
+      "tag,quote,len2722",
+      "<b>5.9.17.18.0. 9.12.17.1. 0.c. 1.10.9.5.</b>, c.0. 4.9.4. 16.18.9.a. 17.18.0. c.5.e.18. 0.c.0. 5.9.17.18.0. 12.19.5. c.e.4. 19.4.5.0. 2.3.5.c., 0.c.0. 0.e.18. 4.b.1a.5.1. b.9. c.0. 19.0.5.c. 1a.5.3.a. e.5.1a. 9.4.c.c.a., 5.e.9. e.5.3.4. e.9. 19.4.5.0. 7.9. 5.e.19.1a.7.5.4. c.7.9. 19.10.0.e.18. 7.9. 7.9. 4.5.0. 9.5.3.a. b.e.5.10.9. 4.9.5.d.. 0.\"18. 7.10.9.10.0. 1.10.5.4.2. 19.1.12.5.c.d. 12.1.3. 0",
+      ""
+     ]
+    ],
+    "otz_only_sample": [],
+    "errors": []
+   },
+   "class": "divine names (intentional)",
+   "reason": "divine-name placeholder spellings are query-side alternatives in ours, always on (issue #39, user decision): the ours-only lines hold the other spelling; Otzaria searches the typed spelling only (its few Otzaria-only lines carry footnotes)"
+  },
+  {
+   "id": "words:0",
+   "group": "words",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "ה'",
+    "הארץ"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "ה'",
+    "הארץ"
+   ],
+   "ours": {
+    "total": 40673,
+    "candidates": 40673,
+    "truncated": false,
+    "notices": [],
+    "real_total": 40673,
+    "notes_total": 0,
+    "books": 2841
+   },
+   "otz": {
+    "total": 40673,
+    "truncated": false,
+    "books": 2841
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "words:1",
+   "group": "words",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "0",
+    "ר'",
+    "עקיבא"
+   ],
+   "dart_args": [
+    "--distance",
+    "0",
+    "--cross-line",
+    "ר'",
+    "עקיבא"
+   ],
+   "ours": {
+    "total": 10701,
+    "candidates": 10701,
+    "truncated": false,
+    "notices": [],
+    "real_total": 10701,
+    "notes_total": 0,
+    "books": 1959
+   },
+   "otz": {
+    "total": 10701,
+    "truncated": false,
+    "books": 1959
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "words:2",
+   "group": "words",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "0",
+    "אמר",
+    "ר"
+   ],
+   "dart_args": [
+    "--distance",
+    "0",
+    "--cross-line",
+    "אמר",
+    "ר"
+   ],
+   "ours": {
+    "total": 40316,
+    "candidates": 40316,
+    "truncated": false,
+    "notices": [],
+    "real_total": 40316,
+    "notes_total": 0,
+    "books": 3584
+   },
+   "otz": {
+    "total": 40316,
+    "truncated": false,
+    "books": 3584
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "words:3",
+   "group": "words",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "ב",
+    "ג"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "ב",
+    "ג"
+   ],
+   "ours": {
+    "total": 138071,
+    "candidates": 138071,
+    "truncated": false,
+    "notices": [],
+    "real_total": 138071,
+    "notes_total": 0,
+    "books": 4733
+   },
+   "otz": {
+    "total": 138070,
+    "truncated": false,
+    "books": 4733
+   },
+   "book_diffs": [
+    [
+     8019,
+     217,
+     216,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 1,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "lines": {
+    "ours_raw": 138071,
+    "ours_lines": 138071,
+    "otz_lines": 138070,
+    "both": 138070,
+    "ours_only": 1,
+    "otz_only": 0,
+    "ours_only_footnoted": 1,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [
+     [
+      9323398,
+      "footnoted,tag,sup,quote,amp,len1855",
+      "<b>b.1a.9.1.</b><sup class=\"footnote-marker\">426</sup> 18.1.5.1a. e.7.19.1.5.1a. 1.c.1. 0.9.19. 5.12.16.1a. 9.9.9.' 4.9.0. 1a.17.5.d. (e.19.c.9. 9.8., b.0.). 3.1.18. 9.3.5.12. 4.5.0. 5.e.5.19.b.c. 18.0.19.5.f. b.9. 4.18.19.5.1a. 10.1a.5.10.4. c.b.c. 0.3.d. c.12.19.5.1a. 7.14.16.5. 5.18.16.5.10.5. 1.12.10.9.9.f. 9.18.0.1a. 9.9.9.' b.e.5. 19.0.e.18.4. 1a.5.18.4. 18.0.4. 10.1a.1a.9. c.14.10.9.a. 4.9.",
+      ""
+     ]
+    ],
+    "otz_only_sample": [],
+    "errors": []
+   },
+   "class": "entity rule (intended)",
+   "reason": "as type:single-common: line 9323398 (book 8019, an entity between letters), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  },
+  {
+   "id": "words:4",
+   "group": "words",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "1",
+    "משה",
+    "אהרן"
+   ],
+   "dart_args": [
+    "--distance",
+    "1",
+    "--cross-line",
+    "משה",
+    "אהרן"
+   ],
+   "ours": {
+    "total": 3225,
+    "candidates": 3225,
+    "truncated": false,
+    "notices": [],
+    "real_total": 3225,
+    "notes_total": 0,
+    "books": 813
+   },
+   "otz": {
+    "total": 3225,
+    "truncated": false,
+    "books": 813
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "words:5",
+   "group": "words",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "0",
+    "משה",
+    "ו",
+    "אהרן"
+   ],
+   "dart_args": [
+    "--distance",
+    "0",
+    "--cross-line",
+    "משה",
+    "ו",
+    "אהרן"
+   ],
+   "ours": {
+    "total": 1,
+    "candidates": 1,
+    "truncated": false,
+    "notices": [],
+    "real_total": 1,
+    "notes_total": 0,
+    "books": 1
+   },
+   "otz": {
+    "total": 1,
+    "truncated": false,
+    "books": 1
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 1,
+    "otz_len": 1,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 1,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "words:6",
+   "group": "words",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "פרק",
+    "1"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "פרק",
+    "1"
+   ],
+   "ours": {
+    "total": 6575,
+    "candidates": 6575,
+    "truncated": false,
+    "notices": [],
+    "real_total": 6575,
+    "notes_total": 0,
+    "books": 143
+   },
+   "otz": {
+    "total": 6575,
+    "truncated": false,
+    "books": 143
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "words:7",
+   "group": "words",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "סימן",
+    "12"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "סימן",
+    "12"
+   ],
+   "ours": {
+    "total": 282,
+    "candidates": 282,
+    "truncated": false,
+    "notices": [],
+    "real_total": 282,
+    "notes_total": 0,
+    "books": 62
+   },
+   "otz": {
+    "total": 282,
+    "truncated": false,
+    "books": 62
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "words:8",
+   "group": "words",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "1",
+    "דף",
+    "2",
+    "עמוד"
+   ],
+   "dart_args": [
+    "--distance",
+    "1",
+    "--cross-line",
+    "דף",
+    "2",
+    "עמוד"
+   ],
+   "ours": {
+    "total": 0,
+    "candidates": 0,
+    "truncated": false,
+    "notices": [],
+    "real_total": 0,
+    "notes_total": 0,
+    "books": 0
+   },
+   "otz": {
+    "total": 0,
+    "truncated": false,
+    "books": 0
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 0,
+    "otz_len": 0,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 0,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "words:9",
+   "group": "words",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "ב5"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "ב5"
+   ],
+   "ours": {
+    "total": 7,
+    "candidates": 7,
+    "truncated": false,
+    "notices": [],
+    "real_total": 7,
+    "notes_total": 0,
+    "books": 2
+   },
+   "otz": {
+    "total": 7,
+    "truncated": false,
+    "books": 2
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 7,
+    "otz_len": 7,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 7,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "words:11",
+   "group": "words",
+   "otz_args": [
+    "--mode",
+    "fuzzy",
+    "--distance",
+    "1",
+    "א"
+   ],
+   "dart_args": [
+    "--mode",
+    "fuzzy",
+    "--fuzzy-distance",
+    "1",
+    "א"
+   ],
+   "ours": {
+    "total": 5308262,
+    "candidates": 5308262,
+    "truncated": false,
+    "notices": [],
+    "real_total": 5308262,
+    "notes_total": 0,
+    "books": 8150
+   },
+   "otz": {
+    "total": 5308258,
+    "truncated": false,
+    "books": 8150
+   },
+   "book_diffs": [
+    [
+     3083,
+     5954,
+     5953,
+     0
+    ],
+    [
+     6748,
+     194,
+     193,
+     0
+    ],
+    [
+     7923,
+     82,
+     81,
+     0
+    ],
+    [
+     8445,
+     661,
+     660,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 4,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "entity rule (intended) + not pinned",
+   "reason": "books 3083, 7923, 8445: one line each with an entity between letters (6726804, 9535661, 10549515; checked against Otzaria 7.6.2's indexing path); book 6748 (+1): not pinned (its lines give the same words as Otzaria's indexing path except line 5018026, a base64 image, where ours keeps 11 long tokens Otzaria drops; no short token differs)"
+  },
+  {
+   "id": "words:12",
+   "group": "words",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "2",
+    "אמר",
+    "ה"
+   ],
+   "dart_args": [
+    "--distance",
+    "2",
+    "--cross-line",
+    "אמר",
+    "ה"
+   ],
+   "ours": {
+    "total": 16840,
+    "candidates": 16840,
+    "truncated": false,
+    "notices": [],
+    "real_total": 16840,
+    "notes_total": 0,
+    "books": 1907
+   },
+   "otz": {
+    "total": 16840,
+    "truncated": false,
+    "books": 1907
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "words:13",
+   "group": "words",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "0",
+    "ס\"ק",
+    "3"
+   ],
+   "dart_args": [
+    "--distance",
+    "0",
+    "--cross-line",
+    "ס\"ק",
+    "3"
+   ],
+   "ours": {
+    "total": 1,
+    "candidates": 1,
+    "truncated": false,
+    "notices": [],
+    "real_total": 1,
+    "notes_total": 0,
+    "books": 1
+   },
+   "otz": {
+    "total": 1,
+    "truncated": false,
+    "books": 1
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 1,
+    "otz_len": 1,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 1,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "rules:0",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "ע.ש"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "ע.ש"
+   ],
+   "ours": {
+    "total": 309661,
+    "candidates": 309661,
+    "truncated": false,
+    "notices": [],
+    "real_total": 309661,
+    "notes_total": 0,
+    "books": 4714
+   },
+   "otz": {
+    "total": 309661,
+    "truncated": false,
+    "books": 4714
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "rules:1",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "עש"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "עש"
+   ],
+   "ours": {
+    "total": 309661,
+    "candidates": 309661,
+    "truncated": false,
+    "notices": [],
+    "real_total": 309661,
+    "notes_total": 0,
+    "books": 4714
+   },
+   "otz": {
+    "total": 309661,
+    "truncated": false,
+    "books": 4714
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "rules:2",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "א.ב"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "א.ב"
+   ],
+   "ours": {
+    "total": 58767,
+    "candidates": 58767,
+    "truncated": false,
+    "notices": [],
+    "real_total": 58767,
+    "notes_total": 0,
+    "books": 4425
+   },
+   "otz": {
+    "total": 58767,
+    "truncated": false,
+    "books": 4425
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "rules:3",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "וי[א]מר"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "וי[א]מר"
+   ],
+   "ours": {
+    "total": 72547,
+    "candidates": 72547,
+    "truncated": false,
+    "notices": [],
+    "real_total": 72547,
+    "notes_total": 0,
+    "books": 4093
+   },
+   "otz": {
+    "total": 72547,
+    "truncated": false,
+    "books": 4093
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "rules:4",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "0",
+    "ויאמר‏",
+    "משה"
+   ],
+   "dart_args": [
+    "--distance",
+    "0",
+    "--cross-line",
+    "ויאמר‏",
+    "משה"
+   ],
+   "ours": {
+    "total": 3298,
+    "candidates": 3298,
+    "truncated": false,
+    "notices": [],
+    "real_total": 3298,
+    "notes_total": 0,
+    "books": 708
+   },
+   "otz": {
+    "total": 3298,
+    "truncated": false,
+    "books": 708
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "rules:5",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "the"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "the"
+   ],
+   "ours": {
+    "total": 2777,
+    "candidates": 2777,
+    "truncated": false,
+    "notices": [],
+    "real_total": 2777,
+    "notes_total": 0,
+    "books": 21
+   },
+   "otz": {
+    "total": 2776,
+    "truncated": false,
+    "books": 21
+   },
+   "book_diffs": [
+    [
+     5869,
+     1095,
+     1094,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 1,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "lines": {
+    "ours_raw": 2777,
+    "ours_lines": 2777,
+    "otz_lines": 2776,
+    "both": 2776,
+    "ours_only": 1,
+    "otz_only": 0,
+    "ours_only_footnoted": 0,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [
+     [
+      3760145,
+      "amp,len772",
+      "This Rov who gave this Shiur & made this Ha'arah about not being able to put anything in one's pockets in a camp etc., had the opportunity to speak with R' Dovid Feinstein. And he publicly retracted this Halacha. R' DF told him- \"according to your chumra, then one shouldn't be allowed to put anything in his pockets while sitting in his own house in Brooklyn/Lkwd (where there's no Eruv) lest he may",
+      ""
+     ]
+    ],
+    "otz_only_sample": [],
+    "errors": []
+   },
+   "class": "Otzaria bug",
+   "reason": "one line holds a bare `&` with a `;` later in the line: Otzaria's entity rule `&[^;]+;` deletes every word up to it (Otzaria bug, as with 5babbce): line 3760145 (`Shiur & made ... ;`), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  },
+  {
+   "id": "rules:6",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "torah"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "torah"
+   ],
+   "ours": {
+    "total": 53,
+    "candidates": 53,
+    "truncated": false,
+    "notices": [],
+    "real_total": 53,
+    "notes_total": 0,
+    "books": 5
+   },
+   "otz": {
+    "total": 53,
+    "truncated": false,
+    "books": 5
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "rules:7",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "de",
+    "la"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "de",
+    "la"
+   ],
+   "ours": {
+    "total": 4,
+    "candidates": 4,
+    "truncated": false,
+    "notices": [],
+    "real_total": 4,
+    "notes_total": 0,
+    "books": 2
+   },
+   "otz": {
+    "total": 4,
+    "truncated": false,
+    "books": 2
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 4,
+    "otz_len": 4,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 4,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "rules:8",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "בabc"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "בabc"
+   ],
+   "ours": {
+    "total": 0,
+    "candidates": 0,
+    "truncated": false,
+    "notices": [],
+    "real_total": 0,
+    "notes_total": 0,
+    "books": 0
+   },
+   "otz": {
+    "total": 0,
+    "truncated": false,
+    "books": 0
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 0,
+    "otz_len": 0,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 0,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "rules:9",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "και"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "και"
+   ],
+   "ours": {
+    "total": 0,
+    "candidates": 0,
+    "truncated": false,
+    "notices": [],
+    "real_total": 0,
+    "notes_total": 0,
+    "books": 0
+   },
+   "otz": {
+    "total": 0,
+    "truncated": false,
+    "books": 0
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 0,
+    "otz_len": 0,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 0,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "rules:10",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "תוס'"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "תוס'"
+   ],
+   "ours": {
+    "total": 182424,
+    "candidates": 182424,
+    "truncated": false,
+    "notices": [],
+    "real_total": 182424,
+    "notes_total": 0,
+    "books": 3321
+   },
+   "otz": {
+    "total": 182424,
+    "truncated": false,
+    "books": 3321
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "rules:11",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "2",
+    "תוס'",
+    "ד״ה"
+   ],
+   "dart_args": [
+    "--distance",
+    "2",
+    "--cross-line",
+    "תוס'",
+    "ד״ה"
+   ],
+   "ours": {
+    "total": 50869,
+    "candidates": 50869,
+    "truncated": false,
+    "notices": [],
+    "real_total": 50869,
+    "notes_total": 0,
+    "books": 1732
+   },
+   "otz": {
+    "total": 50869,
+    "truncated": false,
+    "books": 1732
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "rules:12",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "0",
+    "ר'",
+    "יוחנן"
+   ],
+   "dart_args": [
+    "--distance",
+    "0",
+    "--cross-line",
+    "ר'",
+    "יוחנן"
+   ],
+   "ours": {
+    "total": 43780,
+    "candidates": 43780,
+    "truncated": false,
+    "notices": [],
+    "real_total": 43780,
+    "notes_total": 0,
+    "books": 3583
+   },
+   "otz": {
+    "total": 43780,
+    "truncated": false,
+    "books": 3583
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "rules:13",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "רש”י"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "רש”י"
+   ],
+   "ours": {
+    "total": 362015,
+    "candidates": 362015,
+    "truncated": false,
+    "notices": [],
+    "real_total": 362015,
+    "notes_total": 0,
+    "books": 5261
+   },
+   "otz": {
+    "total": 362015,
+    "truncated": false,
+    "books": 5261
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "rules:14",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "ז’ל"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "ז’ל"
+   ],
+   "ours": {
+    "total": 38,
+    "candidates": 38,
+    "truncated": false,
+    "notices": [],
+    "real_total": 38,
+    "notes_total": 0,
+    "books": 31
+   },
+   "otz": {
+    "total": 38,
+    "truncated": false,
+    "books": 31
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 38,
+    "otz_len": 38,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 38,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "rules:15",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "3",
+    "רמב”ם",
+    "הלכות"
+   ],
+   "dart_args": [
+    "--distance",
+    "3",
+    "--cross-line",
+    "רמב”ם",
+    "הלכות"
+   ],
+   "ours": {
+    "total": 1417,
+    "candidates": 1417,
+    "truncated": false,
+    "notices": [],
+    "real_total": 1417,
+    "notes_total": 0,
+    "books": 264
+   },
+   "otz": {
+    "total": 1417,
+    "truncated": false,
+    "books": 264
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "rules:16",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "exact",
+    "שׂלום"
+   ],
+   "dart_args": [
+    "--mode",
+    "exact",
+    "שׂלום"
+   ],
+   "ours": {
+    "total": 58313,
+    "candidates": 58313,
+    "truncated": false,
+    "notices": [],
+    "real_total": 58313,
+    "notes_total": 0,
+    "books": 3981
+   },
+   "otz": {
+    "total": 58313,
+    "truncated": false,
+    "books": 3981
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "rules:17",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--scope",
+    "paragraph",
+    "(הוצא)",
+    "[היצא]"
+   ],
+   "dart_args": [
+    "--scope",
+    "paragraph",
+    "(הוצא)",
+    "[היצא]"
+   ],
+   "ours": {
+    "total": 237,
+    "candidates": 237,
+    "truncated": false,
+    "notices": [],
+    "real_total": 237,
+    "notes_total": 0,
+    "books": 146
+   },
+   "otz": {
+    "total": 237,
+    "truncated": false,
+    "books": 146
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "rules:18",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "1",
+    "היצא",
+    "אותם"
+   ],
+   "dart_args": [
+    "--distance",
+    "1",
+    "--cross-line",
+    "היצא",
+    "אותם"
+   ],
+   "ours": {
+    "total": 1,
+    "candidates": 1,
+    "truncated": false,
+    "notices": [],
+    "real_total": 1,
+    "notes_total": 0,
+    "books": 1
+   },
+   "otz": {
+    "total": 1,
+    "truncated": false,
+    "books": 1
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 1,
+    "otz_len": 1,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 1,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  },
+  {
+   "id": "rules:19",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "1",
+    "משה",
+    "אאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאא",
+    "רבנו"
+   ],
+   "dart_args": [
+    "--distance",
+    "1",
+    "--cross-line",
+    "משה",
+    "אאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאא",
+    "רבנו"
+   ],
+   "ours": {
+    "total": 1786,
+    "candidates": 1786,
+    "truncated": false,
+    "notices": [],
+    "real_total": 1786,
+    "notes_total": 0,
+    "books": 399
+   },
+   "otz": {
+    "total": 0,
+    "truncated": false,
+    "books": 0
+   },
+   "book_diffs": [
+    [
+     390,
+     375,
+     0,
+     0
+    ],
+    [
+     387,
+     58,
+     0,
+     0
+    ],
+    [
+     7414,
+     52,
+     0,
+     0
+    ],
+    [
+     3244,
+     50,
+     0,
+     0
+    ],
+    [
+     394,
+     46,
+     0,
+     0
+    ],
+    [
+     8296,
+     44,
+     0,
+     0
+    ],
+    [
+     8020,
+     39,
+     0,
+     0
+    ],
+    [
+     275,
+     31,
+     0,
+     0
+    ],
+    [
+     3165,
+     26,
+     0,
+     0
+    ],
+    [
+     3245,
+     26,
+     0,
+     0
+    ],
+    [
+     6101,
+     26,
+     0,
+     0
+    ],
+    [
+     7507,
+     24,
+     0,
+     0
+    ],
+    [
+     268,
+     22,
+     0,
+     0
+    ],
+    [
+     244,
+     20,
+     0,
+     0
+    ],
+    [
+     440,
+     18,
+     0,
+     0
+    ]
+   ],
+   "notes_explains": false,
+   "book_diffs_count": 399,
+   "page": {
+    "same": false,
+    "first_diff": 0,
+    "ours_len": 50,
+    "otz_len": 0,
+    "notes_shift": false,
+    "same_set": false,
+    "common": 0,
+    "ours_from": [
+     6082167,
+     9337506,
+     9337533
+    ],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 50,
+    "one_side_footnoted": 2
+   },
+   "lines": {
+    "ours_raw": 1786,
+    "ours_lines": 1786,
+    "otz_lines": 0,
+    "both": 0,
+    "ours_only": 1786,
+    "otz_only": 0,
+    "ours_only_footnoted": 141,
+    "otz_only_footnoted": 0,
+    "ours_only_sample": [
+     [
+      139936,
+      "tag,quote,len5007",
+      "<b>5.9.0.e.18. 4.? 0.c. e.19.4.</b> 4.f. 17.18.1.5. 9.e.9.a. c.e.5.1a. 17.18.0. 0.1a. 9.4.5.19.12. 5.4.1a.9.16.1.5. 1.0.5.4.c. e.5.12.3., 6.19.?4. 4.f. 16.3.9.17. 1.0.18.15. 9.19.5.c.d. 0.13. b.9. 18.19.12. 5.7.5.8.0., 5.b.1a.5.1. b.9. 0.3.d. 0.9.f. 16.3.9.17. 1.0.18.15. 0.19.18. 9.12.19.4. 8.5.1. 5.c.0. 9.7.8.0., 8.12.d. 1.0.18.15., e.14.10.9. 18.5.1. 2.11.5.1a. 4.7.5.e.18. 4.12.1. 4.2.5.18.d. c.",
+      ""
+     ],
+     [
+      139937,
+      "tag,quote,marks,len9262",
+      "<b>4.f. 17.18.1.5. 9.e.9.a. c.e.5.1a. 17.18.0. 0.1a. 9.4.5.19.12.</b>, 0.e.18. e.19.4. c.14.10.9. 4.17.1.?4., 18.1.19.?12. e.14.10.9. 9.4.5.19.12. 0.10.9. e.1a., 0.?c. b.1.5.3.5. 19.c. 9.4.5.19.12. 3.5.7.4. 0.5.1a.a.. 0.?c. e.19.4. 18.1.19.?12. 0.d. 1.19.1.9.c. b.1.5.3.5. 19.c. 9.4.5.19.12. 0.10.9. e.1a. 9.b.10.11. 4.5.0. c.19.18.18.4. 5.0.10.9. [0.1a.14.8.18.] e.e.10.4.. 0.?c. 5.12.5.19.4. 0.1a.4",
+      ""
+     ],
+     [
+      139938,
+      "tag,quote,len6870",
+      "<b>b.9.5.f. 19.4.19.c.9.d. e.19.4. 10.14.19.5. c.e.9.1a.4.</b> 14.1a.7. 4.17.1.?4. 5.0.e.18. e.9. 9.17.5.d. c.9. 12.d. e.18.12.9.d., e.9. 9.12.e.5.3. c.9. c.9.19.18.0.c. 1.19.12.1a. b.12.11.9., e.9. 9.12.e.5.3. c.9. 1.e.c.7.e.1a.f. 19.c. 1.10.9., e.9. 9.1.17.19. 18.7.e.9.d. 12.c.9.4.d. 1.19.12.4. 19.4.d. 7.5.8.0.9.f. c.14.10.9., 1.0.5.1a.4. 19.12.4. 1.0. e.8.8.18.5.f. 5.10.14.c. 12.c. 14.10.9.5. 5",
+      ""
+     ],
+     [
+      139940,
+      "tag,quote,len12503",
+      "<b>0.?18. 9.0.19.9.4.</b> 1.0.5.1a.4. 19.12.4. 12.19.4. e.19.4. c.9.4.5.19.12. b.1.5.3. 2.3.5.c. c.12.9.10.9. b.c. 9.19.18.0.c., 5.4.9.4. 4.b.18.5.6. 9.5.16.0. e.c.14.10.9.5. 5.4.5.c.a. 1.b.c. e.7.10.4. 9.19.18.0.c. 5.16.5.12.17. 5.0.5.e.18., 1.5.0.5. 5.19.e.12.5. 3.1.18.9. 4.10.1.9.0. 4.7.3.19. 19.9.17.9.d. 4.17.1.?4. 12.c.9.b.d. 4.9.5.d., e.9.3. 12.c.5. b.c. 9.19.18.0.c. c.b.1.5.3.5. 5.0.9.e.1a.",
+      ""
+     ],
+     [
+      139941,
+      "tag,quote,len4775",
+      "<b>5.0.c. 9.12.c.4. 12.c. c.1. 0.9.19.</b> 19.e.19.4. 18.1.10.5. 4.9.4. e.16.8.12.18. 12.c. 0.b.9.c.1a. 4.14.9.18.5.1a., b.9. 4.b.c. 18.e.6. c.17.9.5.d. 4.e.16.5.1a. 4.10.5.4.2.5.1a. 1.4. 9.5.1a.18. e.19.0.18. 0.18.16.5.1a., c.14.9. 19.4.9.0. 7.1.9.1.4. e.b.c. 4.0.18.16.5.1a., 19.10.0.e.18. 0.18.15. 0.19.18. 4.? 0.c.17.9.a. 3.5.18.19. 0.5.1a.4. 1a.e.9.3. 12.9.10.9. 4.? 0.c.17.9.a. 1.4., 5.4.9.0. 1",
+      ""
+     ],
+     [
+      139942,
+      "tag,quote,len1426",
+      "<b>1.0.5.1a.4. 19.12.4. 17.16.13. 4.17.1.?4.</b> 12.c.9.5. 5.0.?c. 16.0. 5.4.1.0. c.9. 10.19.e.1a.5. 19.c. e.19.4.. 4.19.9.1. 11.e.0.c. 5.0.e.18., 18.1.19.?12., 0.d. 0.1a.4. 0.5.e.18. c.9. 16.0. c.2.9.4.10.d. 5.4.14.5.a. 1a.7.1a.5.10.4. c.12.c.9.5.10.4. 1.18.2.12. 0.7.3. 0.12.19.4. 5.c.0. 0.0.7.18. c.12.19.5.1a. 3.1.18.9.a., 0.1.c. c.14.10.9. 1.f. 12.e.18.d. 0.9.10.9. 9.b.5.c. c.12.e.5.3.. 0.?c. 4",
+      ""
+     ]
+    ],
+    "otz_only_sample": [],
+    "errors": []
+   },
+   "class": "deliberate deviation",
+   "reason": "a query word of 128 bytes or more is dropped from the query, its position kept (user decision 2026-11-15); Otzaria keeps it as a required word and finds nothing"
+  },
+  {
+   "id": "rules:20",
+   "group": "rules",
+   "otz_args": [
+    "--mode",
+    "advanced",
+    "--distance",
+    "0",
+    "משה",
+    "רבנו"
+   ],
+   "dart_args": [
+    "--distance",
+    "0",
+    "--cross-line",
+    "משה",
+    "רבנו"
+   ],
+   "ours": {
+    "total": 1738,
+    "candidates": 1738,
+    "truncated": false,
+    "notices": [],
+    "real_total": 1738,
+    "notes_total": 0,
+    "books": 388
+   },
+   "otz": {
+    "total": 1738,
+    "truncated": false,
+    "books": 388
+   },
+   "book_diffs": [],
+   "notes_explains": false,
+   "book_diffs_count": 0,
+   "page": {
+    "same": true,
+    "first_diff": null,
+    "ours_len": 50,
+    "otz_len": 50,
+    "notes_shift": false,
+    "same_set": true,
+    "common": 50,
+    "ours_from": [],
+    "otz_from": [],
+    "notes_on_page": 0,
+    "one_side": 0,
+    "one_side_footnoted": 0
+   },
+   "class": "equal",
+   "reason": "same count, books and first page"
+  }
+ ]
+}

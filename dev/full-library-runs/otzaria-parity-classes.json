@@ -133,5 +133,148 @@
    "expansion cap (intended)",
    "our walk hit its expansion cap (truncated=true: the fewest-change forms are kept, CONTRIBUTING / ENGINE-REFERENCE appendix G); Otzaria expands every form (the typo edits, each with 2-3 letters on each side): the per-book counts differ by forms past our cap (typo-partial-medium, uncapped, is notes only since 71643d4)"
   ]
- }
+ },
+ "text_parts": {
+  "type:single-common": [
+   "entity rule (intended)",
+   "Otzaria's HTML rule deletes an entity (`&[^;]+;`), gluing the letters around it into one word (`&lt;ו&gt;אמר` -> ואמר); ours treats an entity as a word break (FtsLib rule). Line 7963799 (book 7535, `&lt;` / `&gt;` around a letter), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  ],
+  "type:nikud-free-common": [
+   "entity rule (intended)",
+   "Otzaria's HTML rule deletes an entity (`&[^;]+;`), gluing the letters around it into one word (`&lt;ו&gt;אמר` -> ואמר); ours treats an entity as a word break (FtsLib rule). Line 7963799 (book 7535, `&lt;` / `&gt;` around a letter), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  ],
+  "type:negative-common": [
+   "entity rule (intended)",
+   "Otzaria's HTML rule deletes an entity (`&[^;]+;`), gluing the letters around it into one word (`&lt;ו&gt;אמר` -> ואמר); ours treats an entity as a word break (FtsLib rule). Line 7963799 (book 7535, `&lt;` / `&gt;` around a letter), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  ],
+  "type:same-section-common": [
+   "entity rule (intended)",
+   "Otzaria's HTML rule deletes an entity (`&[^;]+;`), gluing the letters around it into one word (`&lt;ו&gt;אמר` -> ואמר); ours treats an entity as a word break (FtsLib rule). Line 7963799 (book 7535, `&lt;` / `&gt;` around a letter), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  ],
+  "type:generation-common": [
+   "entity rule (intended)",
+   "Otzaria's HTML rule deletes an entity (`&[^;]+;`), gluing the letters around it into one word (`&lt;ו&gt;אמר` -> ואמר); ours treats an entity as a word break (FtsLib rule). Line 7963799 (book 7535, `&lt;` / `&gt;` around a letter), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  ],
+  "large:0": [
+   "entity rule (intended)",
+   "Otzaria's HTML rule deletes an entity (`&[^;]+;`), gluing the letters around it into one word (`&lt;ו&gt;אמר` -> ואמר); ours treats an entity as a word break (FtsLib rule). Line 7963799 (book 7535, `&lt;` / `&gt;` around a letter), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  ],
+  "type:regex-common": [
+   "entity rule (intended)",
+   "Otzaria's HTML rule deletes an entity (`&[^;]+;`), gluing the letters around it into one word (`&lt;ו&gt;אמר` -> ואמר); ours treats an entity as a word break (FtsLib rule). Line 7963799 (book 7535, `&lt;` / `&gt;` around a letter), checked against Otzaria 7.6.2's indexing path; the only differing book"
+  ],
+  "type:prefix-common": [
+   "entity rule (intended)",
+   "Otzaria's HTML rule deletes an entity (`&[^;]+;`), gluing the letters around it into one word (`&lt;ו&gt;אמר` -> ואמר); ours treats an entity as a word break (FtsLib rule). Line 7963799 (book 7535, `&lt;` / `&gt;` around a letter), checked against Otzaria 7.6.2's indexing path; the only differing book (Otzaria lists at most 1,000,000 lines, so the line list is partial). The advanced suffix window is Otzaria's since d8af7fc (7 / 6 / 5 letters after a root of 1 / 2 / 3+)"
+  ],
+  "type:relevance-common": [
+   "relevance order: tie order (intended)",
+   "hits: one line differs (entity rule, line 7963799). By default ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog. With the option otzaria_relevance (bd5e1b5) the scores follow Otzaria 7.6.2's rule; lines of equal score stay in catalog order, while Otzaria orders them by their place in its own index files, a side effect of its build (user decision 2026-12-22: ties keep the catalog order), so first pages share only part of their rows (run 51103463015)"
+  ],
+  "large:53": [
+   "entity rule (intended)",
+   "as type:single-common: line 7963787 (book 7535, שכת&lt;ו&gt;ב), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  ],
+  "words:3": [
+   "entity rule (intended)",
+   "as type:single-common: line 9323398 (book 8019, an entity between letters), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  ],
+  "words:11": [
+   "entity rule (intended) + not pinned",
+   "books 3083, 7923, 8445: one line each with an entity between letters (6726804, 9535661, 10549515; checked against Otzaria 7.6.2's indexing path); book 6748 (+1): not pinned (its lines give the same words as Otzaria's indexing path except line 5018026, a base64 image, where ours keeps 11 long tokens Otzaria drops; no short token differs)"
+  ],
+  "type:suffix-common": [
+   "Otzaria bug",
+   "one line holds a bare `&` with a `;` later in the line: Otzaria's entity rule `&[^;]+;` deletes every word up to it (Otzaria bug, as with 5babbce): line 10431629 (book 8042, `lift & cut) ... ;`, the word במאמר deleted), checked against Otzaria 7.6.2's indexing path; every other line equal. The advanced prefix window is Otzaria's since d8af7fc (5 / 4 / 3 letters before a root of 1 / 2 / 3+): was +1,555 lines"
+  ],
+  "type:infix-cap50k-common": [
+   "Otzaria bug",
+   "one line holds a bare `&` with a `;` later in the line: Otzaria's entity rule `&[^;]+;` deletes every word up to it (Otzaria bug, as with 5babbce): line 10431629 (book 8042, `lift & cut) ... ;`, the word במאמר deleted), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  ],
+  "large:18": [
+   "Otzaria bug",
+   "one line holds a bare `&` with a `;` later in the line: Otzaria's entity rule `&[^;]+;` deletes every word up to it (Otzaria bug, as with 5babbce): line 3575814, checked against Otzaria 7.6.2's indexing path; every other line equal"
+  ],
+  "large:54": [
+   "Otzaria bug",
+   "one line holds a bare `&` with a `;` later in the line: Otzaria's entity rule `&[^;]+;` deletes every word up to it (Otzaria bug, as with 5babbce): line 3575814, checked against Otzaria 7.6.2's indexing path; every other line equal"
+  ],
+  "rules:5": [
+   "Otzaria bug",
+   "one line holds a bare `&` with a `;` later in the line: Otzaria's entity rule `&[^;]+;` deletes every word up to it (Otzaria bug, as with 5babbce): line 3760145 (`Shiur & made ... ;`), checked against Otzaria 7.6.2's indexing path; every other line equal"
+  ],
+  "type:infix-common": [
+   "expansion cap (intended)",
+   "our walk hit its expansion cap (truncated=true); with Otzaria's cap of 50,000 forms (type:infix-cap50k-common) ours equals Otzaria but for the bare-`&` line"
+  ],
+  "type:negative-medium": [
+   "Otzaria truncated",
+   "one line (1746294, no footnotes): Otzaria reports truncated=true for this query (its expansion stopped), ours does not; the line holds the word's only matching form in the same token on both sides. Otzaria's exact cap not pinned"
+  ],
+  "type:typo-partial-common": [
+   "expansion cap (intended)",
+   "our walk hit its expansion cap (truncated=true: the fewest-change forms are kept, CONTRIBUTING / ENGINE-REFERENCE appendix G); Otzaria expands every form (the typo edits, each with 2-3 letters on each side): the per-book counts differ by forms past our cap (typo-partial-medium, uncapped, is notes only since 71643d4)"
+  ],
+  "type:fuzzy2-common": [
+   "expansion cap (intended)",
+   "our walk hit its expansion cap (truncated=true: the fewest-change forms are kept, CONTRIBUTING / ENGINE-REFERENCE appendix G); Otzaria expands every form: the first page differs by forms past our cap"
+  ],
+  "large:7": [
+   "divine names (intentional)",
+   "divine-name placeholder spellings are query-side alternatives in ours, always on (issue #39, user decision): the ours-only lines hold the other spelling; Otzaria searches the typed spelling only (its few Otzaria-only lines carry footnotes)"
+  ],
+  "large:60": [
+   "divine names (intentional)",
+   "divine-name placeholder spellings are query-side alternatives in ours, always on (issue #39, user decision): the ours-only lines hold the other spelling; Otzaria searches the typed spelling only (its few Otzaria-only lines carry footnotes)"
+  ],
+  "rules:19": [
+   "deliberate deviation",
+   "a query word of 128 bytes or more is dropped from the query, its position kept (user decision 2026-11-15); Otzaria keeps it as a required word and finds nothing"
+  ],
+  "type:relevance-medium": [
+   "relevance order: tie order (intended)",
+   "same hits. By default ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog. With the option otzaria_relevance (bd5e1b5) the scores follow Otzaria 7.6.2's rule; lines of equal score stay in catalog order, while Otzaria orders them by their place in its own index files, a side effect of its build (user decision 2026-12-22: ties keep the catalog order), so first pages share only part of their rows (run 51103463015)"
+  ],
+  "type:relevance-rare": [
+   "relevance order: tie order (intended)",
+   "same hits. By default ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog. With the option otzaria_relevance (bd5e1b5) the scores follow Otzaria 7.6.2's rule; lines of equal score stay in catalog order, while Otzaria orders them by their place in its own index files, a side effect of its build (user decision 2026-12-22: ties keep the catalog order), so first pages share only part of their rows (run 51103463015)"
+  ],
+  "type:relevance-words-common": [
+   "relevance order: tie order (intended)",
+   "same hits. By default ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog. With the option otzaria_relevance (bd5e1b5) the scores follow Otzaria 7.6.2's rule; lines of equal score stay in catalog order, while Otzaria orders them by their place in its own index files, a side effect of its build (user decision 2026-12-22: ties keep the catalog order), so first pages share only part of their rows (run 51103463015)"
+  ],
+  "type:relevance-words-medium": [
+   "relevance order: tie order (intended)",
+   "same hits. By default ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog. With the option otzaria_relevance (bd5e1b5) the scores follow Otzaria 7.6.2's rule; lines of equal score stay in catalog order, while Otzaria orders them by their place in its own index files, a side effect of its build (user decision 2026-12-22: ties keep the catalog order), so first pages share only part of their rows (run 51103463015)"
+  ],
+  "type:relevance-words-rare": [
+   "relevance order: tie order (intended)",
+   "same hits. By default ours ranks a plain word by Otzaria's match tiers, then base books first (issue #6, user decision), then catalog. With the option otzaria_relevance (bd5e1b5) the scores follow Otzaria 7.6.2's rule; lines of equal score stay in catalog order, while Otzaria orders them by their place in its own index files, a side effect of its build (user decision 2026-12-22: ties keep the catalog order), so first pages share only part of their rows (run 51103463015)"
+  ],
+  "type:regex-line-common": [
+   "line regex over inline notes",
+   "Otzaria matches a line regex over the line with its notes put back inline (LineView / LinePlan::is_match over the rehydrated text); ours over the indexed line of parts (the line, then its footnote domains): a pattern that runs from the line into a note, or over a marker, differs. Every differing line reproduced exactly with Otzaria's rehydrated text (e.g. 7005288, 1345214, 616388, 9659244, 10559473, 9960009, 9534528); not matched: it would need the inline text per request"
+  ],
+  "type:regex-line-alt": [
+   "line regex over inline notes",
+   "Otzaria matches a line regex over the line with its notes put back inline (LineView / LinePlan::is_match over the rehydrated text); ours over the indexed line of parts (the line, then its footnote domains): a pattern that runs from the line into a note, or over a marker, differs. Every differing line reproduced exactly with Otzaria's rehydrated text (e.g. 7005288, 1345214, 616388, 9659244, 10559473, 9960009, 9534528); not matched: it would need the inline text per request"
+  ],
+  "type:regex-line-gap": [
+   "line regex over inline notes",
+   "Otzaria matches a line regex over the line with its notes put back inline (LineView / LinePlan::is_match over the rehydrated text); ours over the indexed line of parts (the line, then its footnote domains): a pattern that runs from the line into a note, or over a marker, differs. Every differing line reproduced exactly with Otzaria's rehydrated text (e.g. 7005288, 1345214, 616388, 9659244, 10559473, 9960009, 9534528); not matched: it would need the inline text per request"
+  ],
+  "type:regex-line-words": [
+   "line regex over inline notes",
+   "Otzaria matches a line regex over the line with its notes put back inline (LineView / LinePlan::is_match over the rehydrated text); ours over the indexed line of parts (the line, then its footnote domains): a pattern that runs from the line into a note, or over a marker, differs. Every differing line reproduced exactly with Otzaria's rehydrated text (e.g. 7005288, 1345214, 616388, 9659244, 10559473, 9960009, 9534528); not matched: it would need the inline text per request"
+  ],
+  "type:regex-line-partial": [
+   "line regex over inline notes",
+   "Otzaria matches a line regex over the line with its notes put back inline (LineView / LinePlan::is_match over the rehydrated text); ours over the indexed line of parts (the line, then its footnote domains): a pattern that runs from the line into a note, or over a marker, differs. Every differing line reproduced exactly with Otzaria's rehydrated text (e.g. 7005288, 1345214, 616388, 9659244, 10559473, 9960009, 9534528); not matched: it would need the inline text per request"
+  ],
+  "type:regex-line-class": [
+   "line regex over inline notes",
+   "Otzaria matches a line regex over the line with its notes put back inline (LineView / LinePlan::is_match over the rehydrated text); ours over the indexed line of parts (the line, then its footnote domains): a pattern that runs from the line into a note, or over a marker, differs. Every differing line reproduced exactly with Otzaria's rehydrated text (e.g. 7005288, 1345214, 616388, 9659244, 10559473, 9960009, 9534528); not matched: it would need the inline text per request"
+  ]
+ },
+ "text_parts_note": "Section text_parts: the index of lines of parts with Otzaria's footnote layout (IndexOptions(textParts: true, noteLayout: NoteLayout.otzaria), otzaria-parity.yml text_parts=true otzaria_notes=true); run 51166749415, commit d8af7fc. Every class checked line by line with Otzaria 7.6.2's own code (e5b040a)."
 }

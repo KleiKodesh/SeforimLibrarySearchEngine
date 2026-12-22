@@ -89,10 +89,10 @@ jobs:
           # The whole release list (newest first) through the runner's token (the anonymous API limit
           # is shared by runners), as one JSON array
           gh api --paginate --slurp "repos/Otzaria/SeforimLibrary/releases?per_page=100" > "$RUNNER_TEMP/pages.json"
-          python -I -c "import json, sys; json.dump([r for p in json.load(open(sys.argv[1])) for r in p], open(sys.argv[2], 'w'))" \
+          python -I -X utf8 -c "import json, sys; json.dump([r for p in json.load(open(sys.argv[1], encoding='utf-8')) for r in p], open(sys.argv[2], 'w', encoding='utf-8'))" \
             "$RUNNER_TEMP/pages.json" "$RUNNER_TEMP/releases.json"
           # What Otzaria published for this model (each vectors release and its assets), for the log
-          python -I -c "import json, sys; [print('RELEASE', r['tag_name'], 'prerelease' if r['prerelease'] else '', ' '.join(a['name'] for a in r['assets'])) for r in json.load(open(sys.argv[1])) if r['tag_name'].startswith('vectors-daas-')]" \
+          python -I -X utf8 -c "import json, sys; [print('RELEASE', r['tag_name'], 'prerelease' if r['prerelease'] else '', ' '.join(a['name'] for a in r['assets'])) for r in json.load(open(sys.argv[1], encoding='utf-8')) if r['tag_name'].startswith('vectors-daas-')]" \
             "$RUNNER_TEMP/releases.json"
           python -I -X utf8 dev/full-library-runs/hybrid_full_library.py --lib "$PWD/target/release/seforim_search_native.dll" \
             --index C:/bench/indexes/ours-marks \

@@ -2005,7 +2005,7 @@ pub fn expand_wildcard(
 }
 
 /// An Otzaria open-letter word walk (advanced prefixes / suffixes, part of
-/// word, with any other option but typo) through the sidecar: every term
+/// word, with any other option, typos included) through the sidecar: every term
 /// holding one of `cores` (the walk's
 /// [`substring_cores`](crate::HebrewWalkQuery::substring_cores)) in
 /// its quote- and mark-free form is a candidate, verified with the walk's

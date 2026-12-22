@@ -491,6 +491,26 @@ pub(crate) struct ScorePlan<'a> {
     pub boosts: Boosts,
 }
 
+impl ScorePlan<'_> {
+    /// This plan owning what it holds, for scores computed later ([`PendingScores`]): a
+    /// [`score_bound`] plan (no phrase, no membership, no required phrase, so no borrowed group).
+    pub(crate) fn owned(&self) -> ScorePlan<'static> {
+        ScorePlan {
+            field: self.field,
+            vocalized: self.vocalized,
+            marked_terms: self.marked_terms,
+            lexical_fuzzy: self.lexical_fuzzy,
+            phrase_from_texts: false,
+            main: self.main.as_ref().map(|m| MainPlan { shape: m.shape, slots: Vec::new(), terms: m.terms.clone() }),
+            main_membership: None,
+            phrases_as_count: self.phrases_as_count,
+            phrases: Vec::new(),
+            required: Vec::new(),
+            boosts: self.boosts,
+        }
+    }
+}
+
 /// True when the phrase alternatives score as a word count (see
 /// [`ScorePlan::phrases_as_count`]): several main slots, words anywhere.
 pub(crate) fn phrases_as_count(shape: Shape, slots: usize) -> bool {
@@ -1099,48 +1119,82 @@ pub(crate) fn score_bound(plan: &ScorePlan<'_>, main: &MainWeights) -> Option<Ra
     }
 }
 
+/// The one score every hit of `plan` takes, when they all score alike: one word (not fuzzy
+/// mode's, not Otzaria's BM25 word) whose matched terms all fall in one tier, or any one word
+/// on the vocalized field (no tiers: a constant). Its order is then the base books' hits, then
+/// the others', each in catalog order: no hit needs scoring.
+pub(crate) fn uniform_score(plan: &ScorePlan<'_>) -> Option<Score> {
+    let m = plan.main.as_ref()?;
+    if m.shape != Shape::Single
+        || !plan.phrases.is_empty()
+        || !plan.required.is_empty()
+        || plan.main_membership.is_some()
+        || plan.phrase_from_texts
+        || plan.boosts.otzaria
+    {
+        return None;
+    }
+    let (slot, terms) = (m.slots.first()?, m.terms.first()?);
+    if terms.is_empty() {
+        return None;
+    }
+    // the vocalized field: no tiers, no fuzzy ranking, one constant (`MainWeights::open`)
+    if plan.vocalized {
+        return Some(1.0);
+    }
+    if fuzzy_slot_of(slot).is_some() {
+        return None;
+    }
+    let mut r = Vec::new();
+    roots(slot, &mut r);
+    let tier = match_tier(&terms[0], &r);
+    terms.iter().all(|t| match_tier(t, &r) == tier).then(|| plan.boosts.tiers[usize::from(tier)])
+}
+
 /// The first `first` places of a relevance order without scoring every
-/// hit. `keys` are the in-line hits' docs; `groups` the hit indexes of the
-/// base books' hits, then of the others (each in catalog order: positions
-/// and docs ascending); every score is at most `bound` ([`score_bound`]),
+/// hit. `group(budget)` gives the next group's first hits (at most `budget`),
+/// as docs in catalog order (positions and docs ascending), and whether they
+/// are the whole group: the base books' hits, then the others' (None: no
+/// group left); every score is at most `bound` ([`score_bound`]),
 /// whose tier every hit holding all the words reaches. A group is scored in
 /// order until the places left are filled by hits at the bound (equal
 /// scores go by position); a group that does not fill them is scored whole
 /// and its hits at the bound's tier come next, ordered by score (they rank
 /// before any later group's, the base books first; lower tiers after every
 /// hit at the tier). None when the places are not filled so within `limit`
-/// scored hits. Returns the places' hit indexes and scores, in order.
+/// scored hits. Returns the places (each its group and its index there) and
+/// their scores, in order.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn bounded_first_places(
     searcher: &Searcher,
     plan: &ScorePlan<'_>,
     main: &MainWeights,
-    keys: &[(u32, DocId)],
-    groups: &[Vec<u32>],
+    mut group: impl FnMut(usize) -> Result<Option<(Vec<(u32, DocId)>, bool)>>,
     bound: RankScore,
     first: usize,
     limit: usize,
     cancel: Option<&CancelToken>,
-) -> Result<Option<(Vec<u32>, Vec<Score>)>> {
-    if first == 0 || keys.len() <= first {
+) -> Result<Option<(Vec<(usize, usize)>, Vec<Score>)>> {
+    if first == 0 {
         return Ok(None);
     }
     let (mut places, mut totals) = (Vec::with_capacity(first), Vec::with_capacity(first));
     let mut budget = limit;
-    for group in groups {
+    let mut g = 0;
+    while let Some((scan, whole)) = group(budget)? {
         let need = first - places.len();
-        let scan: Vec<(u32, DocId)> = group.iter().take(budget).map(|&i| keys[i as usize]).collect();
         let got = score_range(searcher, plan, Some(main), &[], &scan, cancel, Some((bound, need)))?;
         budget -= got.len();
         debug_assert!(got.iter().all(|s| s.tier < bound.tier || (s.tier == bound.tier && s.rest <= bound.rest)));
         let at_bound = got.iter().filter(|s| **s == bound).count();
         if at_bound >= need {
             for (i, s) in got.iter().enumerate().filter(|(_, s)| **s == bound).take(need) {
-                places.push(group[i]);
+                places.push((g, i));
                 totals.push(s.total());
             }
             return Ok(Some((places, totals)));
         }
-        if got.len() < group.len() {
+        if !whole || got.len() < scan.len() {
             return Ok(None);
         }
         // the whole group scored: its hits at the bound's tier, best first
@@ -1148,12 +1202,13 @@ pub(crate) fn bounded_first_places(
         let mut tier: Vec<usize> = (0..got.len()).filter(|&i| got[i].tier == bound.tier).collect();
         tier.sort_by(|&a, &b| got[b].rest.total_cmp(&got[a].rest));
         for i in tier.into_iter().take(need) {
-            places.push(group[i]);
+            places.push((g, i));
             totals.push(got[i].total());
         }
         if places.len() == first {
             return Ok(Some((places, totals)));
         }
+        g += 1;
     }
     Ok(None)
 }
@@ -1183,7 +1238,7 @@ pub(crate) struct PendingScores {
 }
 
 impl PendingScores {
-    fn run(self, hits: &[PlacedHit]) -> Result<(Vec<OrderKey>, Vec<Score>)> {
+    pub(crate) fn run(self, hits: &[PlacedHit]) -> Result<(Vec<OrderKey>, Vec<Score>)> {
         let mut scores = scores_with(&self.searcher, &self.plan, Some(&self.main), &self.keys, self.cancel.as_ref())?;
         scores.extend((0..self.cross).map(|_| RankScore { cross_line: true, ..Default::default() }));
         let keys = rank_keys(hits, |h| h, &scores, &self.base_books);

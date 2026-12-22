@@ -766,6 +766,19 @@ fn open_letter_options_fm_equals_walk() {
             o.part_of_word = true;
             o.ktiv_male_haser = true;
         }),
+        ("part_of_word + typos", |o| {
+            o.part_of_word = true;
+            o.spelling_errors = true;
+        }),
+        ("prefixes + typos", |o| {
+            o.advanced_prefixes = true;
+            o.spelling_errors = true;
+        }),
+        ("suffixes + typos + ktiv", |o| {
+            o.advanced_suffixes = true;
+            o.spelling_errors = true;
+            o.ktiv_male_haser = true;
+        }),
         ("suffixes + aramaic", |o| {
             o.advanced_suffixes = true;
             o.aramaic_suffixes = true;
@@ -800,7 +813,7 @@ fn open_letter_options_fm_equals_walk() {
             }
         }
     }
-    assert_eq!(cases, 2 * 6 * 9 * 8);
+    assert_eq!(cases, 2 * 6 * 12 * 8);
     assert!(with_hits > cases / 4, "too few cases found anything: {with_hits}");
     assert!(capped > 0, "the cap was never hit");
 }

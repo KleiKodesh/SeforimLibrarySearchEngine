@@ -158,6 +158,28 @@ fn part_of_word() {
     assert!(!matches(&a4, "אבגתורות")); // 3 before > 2
 }
 
+// Otzaria's part-of-word window is per root (`affix_arms(root)` for every typo edit and ktiv
+// form): a typo edit that drops a letter of a 4-letter word leaves a 3-letter root, which takes
+// 3 letters on each side; the word itself keeps 2 (parity run 51104145572, typo-partial-medium).
+#[test]
+fn part_of_word_window_is_per_root() {
+    let a = walk("יצחק", otz(WalkOptions { part_of_word: true, ..Default::default() }));
+    // יחק (צ dropped) + 3 letters after, 1 before
+    assert!(matches(&a, "ויחקרנו"));
+    // לו + יצק (ח dropped) ... 3 letters before
+    assert!(matches(&a, "מלויצק"));
+    // the whole word takes only 2 per side, and no edit root covers 3 + 3
+    assert!(!matches(&a, "אבגיצחקדהו"));
+    assert!(matches(&a, "אביצחקדה"));
+    // a caller-set window is one window for every root
+    let one = walk("יצחק", otz(WalkOptions { part_of_word: true, part_of_word_max_letters: Some(2), ..Default::default() }));
+    assert!(!matches(&one, "ויחקרנו"));
+    // the same through the walk query on an index that keeps marks
+    let q = marked("יצחק", otz(WalkOptions { part_of_word: true, ..Default::default() }));
+    assert!(acc(&q, "ויחקרנו"));
+    assert!(!acc(&q, "אבגיצחקדהו"));
+}
+
 #[test]
 fn caller_set_limits_override_defaults() {
     // advanced prefixes: default 3 for a 4-letter word; caller sets 1

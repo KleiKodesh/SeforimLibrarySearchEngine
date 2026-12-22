@@ -857,3 +857,80 @@ fn otzaria_relevance_ranks_as_otzaria() {
     let o = SearchOptions { order: ResultsOrder::Relevance, otzaria_relevance: true, ..ftslib_query_syntax::opts_plain(A) };
     assert!(o.to_request(false).unwrap().otzaria_relevance);
 }
+
+/// Orders made of whole groups of books stream group by group from the scorer, with no
+/// collect: a generation order (one group per generation, the books with none last) and a
+/// relevance order whose hits all score alike (one word, one tier: the base books, then the
+/// others). The same hits, order and scores as the full sort (the references: the catalog
+/// hits sorted here by generation then position; relevance with the scan ahead turned off),
+/// for books in runs (no range overlaps: no per-hit book check) and interleaved (every group's
+/// ranges overlap), with a book filter, a resume bound, and more generations than stream by
+/// groups (then collected and sorted).
+#[test]
+fn group_orders_equal_the_full_sort() {
+    let line = |i: u64| match i % 4 {
+        0 => format!("{A} {B}"),
+        1 => format!("{C} {A} {D}"),
+        2 => format!("{B} {C}"),
+        _ => format!("{A}"),
+    };
+    let runs: Vec<(u64, String)> = (0..30_000u64).map(|i| (i / 400, line(i))).collect();
+    let interleaved: Vec<(u64, String)> = (0..30_000u64).map(|i| (i % 23, line(i))).collect();
+    for texts in [runs, interleaved] {
+        let refs: Vec<(u64, &str)> = texts.iter().map(|(b, t)| (*b, t.as_str())).collect();
+        let (_d, index) = build(IndexOptions { positions: true, keep_marks: false }, &refs);
+        let catalog = index.search(&SearchRequest { groups: vec![word(A)], ..Default::default() }).unwrap();
+        assert!(catalog.hits.len() > 20_000, "{}", catalog.hits.len());
+        // a few generations (book 5 and every 4th book have none), and one per book
+        let few: Vec<(u64, u32)> = (0..80u64).filter(|b| b % 4 != 1 && *b != 5).map(|b| (b, ((b * 7) % 5) as u32)).collect();
+        let many: Vec<(u64, u32)> = (0..80u64).map(|b| (b, (80 - b) as u32)).collect();
+        for generations in [few, many] {
+            let rank: std::collections::HashMap<u64, u32> = generations.iter().copied().collect();
+            let books: Vec<u64> = (0..80u64).filter(|b| b % 3 != 0).collect();
+            for (filter, after) in [(None, None), (Some(books.clone()), None), (None, Some(9_000u64)), (Some(books), Some(9_000))] {
+                let mut expected: Vec<&seforim_engine::PlacedHit> = catalog
+                    .hits
+                    .iter()
+                    .filter(|h| filter.as_ref().is_none_or(|f| f.contains(&h.book_id)) && after.is_none_or(|a| h.position > a))
+                    .collect();
+                expected.sort_by_key(|h| (rank.get(&h.book_id).map_or(u64::MAX, |&g| u64::from(g)), h.position));
+                let expected: Vec<u64> = expected.iter().map(|h| h.line_id - 100).collect();
+                let request = SearchRequest {
+                    groups: vec![word(A)],
+                    order: ResultsOrder::Generation,
+                    book_generations: generations.clone(),
+                    books: filter.clone(),
+                    after_position: after,
+                    ..Default::default()
+                };
+                let full = index.search(&request).unwrap();
+                assert_eq!(ids(&full), expected, "generation, filter {:?}, after {after:?}", filter.is_some());
+                let mut streamed = index.search_streaming(&request, None).unwrap();
+                let first = streamed.hits.len();
+                assert!(first < expected.len(), "{first}");
+                assert_eq!(ids(&streamed), expected[..first]);
+                streamed.pull(usize::MAX, None).unwrap();
+                assert_eq!(ids(&streamed), expected);
+            }
+        }
+        for request in [
+            relevance(vec![word(A)]),
+            SearchRequest { base_books: vec![3, 8, 40], ..relevance(vec![word(A)]) },
+            SearchRequest { base_books: vec![2], books: Some(vec![1, 2, 4, 7, 60]), ..relevance(vec![word(A)]) },
+        ] {
+            std::env::set_var("SEFORIM_NO_BOUNDED_SCAN", "1");
+            let reference = index.search(&request).unwrap();
+            std::env::remove_var("SEFORIM_NO_BOUNDED_SCAN");
+            assert!(reference.scores().unwrap().iter().all(|&s| s == TIER_BOOSTS[0]));
+            let full = index.search(&request).unwrap();
+            assert_eq!(ids(&full), ids(&reference));
+            assert_eq!(full.scores(), reference.scores());
+            let mut streamed = index.search_streaming(&request, None).unwrap();
+            let first = streamed.hits.len();
+            assert_eq!(ids(&streamed), ids(&reference)[..first], "first page");
+            streamed.pull(usize::MAX, None).unwrap();
+            assert_eq!(ids(&streamed), ids(&reference));
+            assert_eq!(streamed.scores(), reference.scores());
+        }
+    }
+}

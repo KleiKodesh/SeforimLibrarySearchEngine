@@ -3437,7 +3437,8 @@ it shows the user (e.g. FtsLib's) into these flags (appendix H, done: ABI 48).
 Per word:
 - **Prefix / suffix / infix walk**: `advanced_prefixes`, `advanced_suffixes`,
   `part_of_word`: up to N Hebrew letters (and quotes) added (prefix 5 for a short word,
-  else 3; suffix 7 or 5; part of word 3 or 2; `*_max_letters` override), not any letters. Word start uses the FST; word end / inside uses the FM index (the FST
+  else 3; suffix 7 or 5; part of word 3 or 2, per root as Otzaria: a typo edit or ktiv form of
+  at most 3 letters takes 3; `*_max_letters` override), not any letters. Word start uses the FST; word end / inside uses the FM index (the FST
   cannot start from the middle of a word).
 - **Optional / any single letter**: `wildcard` (a `*` / `?` pattern; flag since ABI 47).
 - **Fuzzy**: `fuzzy_distance` 0..2 = number of typos; two swapped letters = one typo. Goes

@@ -1460,6 +1460,10 @@ const CORE_VERB: u8 = 4;
 const CORE_WINDOW: u8 = 8;
 /// The form takes grammatical prefixes (root long enough, or an abbreviation).
 const CORE_PREFIXABLE: u8 = 16;
+/// Part of a word with per-form windows ([`HebrewWalkAutomaton::narrow_window`]): the form's
+/// root takes the wide window (Otzaria `partial_word_window`: 3 letters for a root of at
+/// most 3 letters); untagged forms take the narrow one.
+const CORE_WIDE: u8 = 32;
 
 /// The closed prefix set: Otzaria's `prefix_group`, three optional slots
 /// `(A)?(B)?(ה)?` with A = [`GRAM_PREFIX_A`] (or [`ARAMAIC_PREFIX_A`]),
@@ -1881,6 +1885,12 @@ const TAG_POST_VERB: u64 = 5;
 /// A core config reached through a grammatical prefix (bit 38): its form
 /// must be tagged [`CORE_PREFIXABLE`] to end or take a suffix.
 const PREFIXED: u64 = 1 << 38;
+/// Per-form windows: the letters the any-letter window before the root read (bits 57..59),
+/// carried by the core configs so the form's own window is checked where it ends.
+const PRE_COUNT_SHIFT: u32 = 57;
+const PRE_COUNT: u64 = 0b11 << PRE_COUNT_SHIFT;
+/// Per-form windows: an any-letter suffix window of a narrow form (bit 59).
+const NARROW_POST: u64 = 1 << 59;
 
 const PEND_NONE: u64 = 0;
 const PEND_LETTER: u64 = 1;
@@ -1906,7 +1916,7 @@ const DATA_SHIFT: u32 = 40;
 /// marks); unedited it is the typed form, whose marks are required.
 const FREE: u64 = 1 << 56;
 /// The bits a core config carries through every step.
-const CORE_BITS: u64 = PREFIXED | EDITED | FREE;
+const CORE_BITS: u64 = PREFIXED | EDITED | FREE | PRE_COUNT | NARROW_POST;
 
 #[inline]
 fn data(c: Config) -> u16 {
@@ -1980,6 +1990,11 @@ pub struct HebrewWalkAutomaton {
     /// Grammatical suffixes plus the past-tense endings (verb-sized roots).
     verb_suffixes: Option<SetAutomaton>,
     any_suffix_max: u32,
+    /// Part of a word, Otzaria's windows: each root takes the window of its own letters
+    /// (`partial_word_window(base_len(root))`), so a typo edit or a ktiv form shorter than
+    /// the word may take the wider one. Some(narrow) when the roots differ: both windows are
+    /// then the wide one for forms tagged [`CORE_WIDE`] and `narrow` for the others.
+    narrow_window: Option<u32>,
     /// A grammatical prefix needs a core form tagged [`CORE_PREFIXABLE`].
     /// Off under Aramaic prefixes: Otzaria's Aramaic arm has no root floor.
     gate_prefixes: bool,
@@ -2093,6 +2108,24 @@ impl HebrewWalkAutomaton {
             (None, None)
         };
         let mut tagged = Vec::new();
+        // Otzaria applies the part-of-word window per root (`affix_arms(root)`), from the
+        // root's own letters, marks not counted (`base_len`): forms of at most 3 letters
+        // take 3 letters on each side, longer ones 2. One window for every form when the
+        // caller set it.
+        let per_form = (options.part_of_word || (options.advanced_prefixes && options.advanced_suffixes))
+            && options.part_of_word_max_letters.is_none();
+        let wide = |form: &str| per_form && form_letters(form) <= SHORT_WORD_MAX_LETTERS;
+        let mut wide_forms = 0usize;
+        let mut forms = 0usize;
+        let mut push = |tagged: &mut Vec<(String, u8)>, from: usize, form: &str| {
+            forms += 1;
+            if wide(form) {
+                wide_forms += 1;
+                for (_, flags) in &mut tagged[from..] {
+                    *flags |= CORE_WIDE;
+                }
+            }
+        };
         let bases = ktiv_max.map(|_| ktiv_bases(word, options, edits));
         for form in core_variants(word, options, edits) {
             if let (Some(max), Some(bases)) = (ktiv_max, &bases) {
@@ -2100,11 +2133,32 @@ impl HebrewWalkAutomaton {
                     continue;
                 }
             }
+            let from = tagged.len();
             tagged_forms(&form, options, any_post > 0, &mut tagged);
+            push(&mut tagged, from, &form);
         }
         if let Some(base) = typo_edit_word(word, options).filter(|_| edits) {
             for form in typo_edit_wild_roots(&base) {
+                let from = tagged.len();
                 tagged_wild_form(&form, options, any_post > 0, &mut tagged);
+                push(&mut tagged, from, &form);
+            }
+        }
+        let mut narrow_window = None;
+        if per_form && forms > 0 {
+            let (wide_max, narrow) = (3, 2);
+            if wide_forms == forms {
+                (any_pre, any_post) = (wide_max, wide_max);
+            } else if wide_forms == 0 {
+                (any_pre, any_post) = (narrow, narrow);
+            } else {
+                (any_pre, any_post) = (wide_max, wide_max);
+                narrow_window = Some(narrow);
+            }
+        }
+        if narrow_window.is_none() {
+            for (_, flags) in &mut tagged {
+                *flags &= !CORE_WIDE;
             }
         }
 
@@ -2116,6 +2170,7 @@ impl HebrewWalkAutomaton {
             suffixes,
             verb_suffixes,
             any_suffix_max: any_post,
+            narrow_window,
             gate_prefixes: !options.aramaic_prefixes,
             typo,
             trie_only: prefixes_none
@@ -2152,12 +2207,17 @@ impl HebrewWalkAutomaton {
                 }
             }
             TAG_PRE_ANY => {
-                self.close_into(pack(TAG_CORE, PEND_NONE, SetAutomaton::ROOT), set);
+                let count = if self.narrow_window.is_some() {
+                    (value(config) as u64) << PRE_COUNT_SHIFT
+                } else {
+                    0
+                };
+                self.close_into(pack(TAG_CORE, PEND_NONE, SetAutomaton::ROOT) | count, set);
             }
             TAG_CORE => {
                 // Typo deletion: skip one character of the core form.
                 if self.typo == Typo::Full && config & EDITED == 0 {
-                    let gate = config & PREFIXED;
+                    let gate = config & (PREFIXED | PRE_COUNT);
                     self.for_each_child_char(value(config), |_, target| {
                         self.close_into(pack(TAG_CORE, PEND_NONE, target) | gate | EDITED, set);
                     });
@@ -2184,7 +2244,12 @@ impl HebrewWalkAutomaton {
                     }
                 }
                 if flags & CORE_WINDOW != 0 && self.any_suffix_max > 0 {
-                    self.close_into(pack(TAG_POST_ANY, PEND_NONE, 0), set);
+                    let narrow = if self.narrow_window.is_some() && flags & CORE_WIDE == 0 {
+                        NARROW_POST
+                    } else {
+                        0
+                    };
+                    self.close_into(pack(TAG_POST_ANY, PEND_NONE, 0) | narrow, set);
                 }
             }
             _ => {}
@@ -2210,10 +2275,15 @@ impl HebrewWalkAutomaton {
     fn core_flags(&self, config: Config) -> u8 {
         let flags = self.core.node_flags(value(config));
         if config & PREFIXED != 0 && flags & CORE_PREFIXABLE == 0 {
-            0
-        } else {
-            flags
+            return 0;
         }
+        // a narrow form read through more window letters before it than its window allows
+        if let Some(narrow) = self.narrow_window {
+            if flags & CORE_WIDE == 0 && ((config & PRE_COUNT) >> PRE_COUNT_SHIFT) as u32 > narrow {
+                return 0;
+            }
+        }
+        flags
     }
 
     /// Calls `f(char_key, node)` for every one- or two-byte character the
@@ -2252,7 +2322,7 @@ impl HebrewWalkAutomaton {
     /// the form's next-but-one, swapped with the next).
     fn typo_after_char(&self, config: Config, read: u16, out: &mut Vec<Config>) {
         let node = value(config);
-        let gate = config & PREFIXED;
+        let gate = config & (PREFIXED | PRE_COUNT);
         match self.typo {
             Typo::Off => {}
             Typo::Confusions => {
@@ -2336,7 +2406,7 @@ impl HebrewWalkAutomaton {
             // Second byte of a Hebrew letter in an any-letter phase.
             PEND_LETTER => {
                 if is_affix_tail(byte) {
-                    self.close_into(pack(t, PEND_NONE, value(config) + 1), out);
+                    self.close_into(pack(t, PEND_NONE, value(config) + 1) | (config & NARROW_POST), out);
                 }
                 return;
             }
@@ -2374,10 +2444,13 @@ impl HebrewWalkAutomaton {
                 }
             }
             TAG_PRE_ANY | TAG_POST_ANY => {
+                let narrow = config & NARROW_POST;
                 let (count, max) = (
                     value(config),
                     if t == TAG_PRE_ANY {
                         self.any_prefix_max
+                    } else if narrow != 0 {
+                        self.narrow_window.unwrap_or(self.any_suffix_max)
                     } else {
                         self.any_suffix_max
                     },
@@ -2386,9 +2459,9 @@ impl HebrewWalkAutomaton {
                     // Otzaria `AFFIX_LETTER`, single-byte part: a geresh / gershayim in
                     // the index form; an any-letter window adds only these and Hebrew letters
                     if crate::tokenizer::character_classifier::is_term_quote_byte(byte) {
-                        self.close_into(pack(t, PEND_NONE, count + 1), out);
+                        self.close_into(pack(t, PEND_NONE, count + 1) | narrow, out);
                     } else if byte == HEBREW_LEAD {
-                        self.close_into(pack(t, PEND_LETTER, count), out);
+                        self.close_into(pack(t, PEND_LETTER, count) | narrow, out);
                     }
                 }
                 // Otzaria `NOTE_DIGITS` (`[0-9]*` before the window's
@@ -2706,19 +2779,31 @@ impl HebrewWalkQuery {
     /// stems, the Aramaic ending swap, the ktiv variants), contiguous once
     /// quotes and marks are dropped. Some only
     /// for the open-letter options (advanced prefixes / suffixes, part of
-    /// word), whose walk visits wide dictionary branches; None for a typo
-    /// word (its edit states are no core form) and for every other option
-    /// set (the walk is cheap there).
+    /// word), whose walk visits wide dictionary branches; their typos are
+    /// core forms too (the sampled list, the edit roots). None for a typo
+    /// word walked with edit states (no core form) and for every other
+    /// option set (the walk is cheap there).
     pub fn substring_cores(&self) -> Option<Vec<String>> {
         let o = &self.options;
-        if o.spelling_errors || !(o.part_of_word || o.advanced_prefixes || o.advanced_suffixes) {
+        if !(o.part_of_word || o.advanced_prefixes || o.advanced_suffixes) {
             return None;
         }
         let typed = required_marks_form(&self.word, o.match_nikud, o.match_teamim);
-        // window = true: a superset of the trie's forms whatever the sides
+        // typos as edit states of the automaton have no forms (open-letter options never
+        // take that plan: their typos are core forms, the sampled list and the edit roots)
+        if matches!(typo_plan(&typed, o), TypoPlan::Automaton(_)) {
+            return None;
+        }
+        // window = true: a superset of the trie's forms whatever the sides; the same core
+        // forms as the automaton (`HebrewWalkAutomaton::build`, edits included)
         let mut tagged = Vec::new();
-        for form in core_variants(&typed, o, false) {
+        for form in core_variants(&typed, o, true) {
             tagged_forms(&form, o, true, &mut tagged);
+        }
+        if let Some(base) = typo_edit_word(&typed, o) {
+            for form in typo_edit_wild_roots(&base) {
+                tagged_wild_form(&form, o, true, &mut tagged);
+            }
         }
         let mut forms: Vec<String> = tagged.into_iter().map(|(f, _)| f).collect();
         forms.sort_unstable();

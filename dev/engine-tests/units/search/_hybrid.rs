@@ -262,3 +262,31 @@ fn line_index_from_positions_also_after_a_book_update() {
     index.reload().unwrap();
     assert_eq!(positions(&index), [(104, 3, 1), (201, 2, 1), (202, 2, 2)]);
 }
+
+/// A line whose book id does not fit the semantic key (a footnote's virtual notes book) is left
+/// out of the combined list instead of failing the search.
+#[test]
+fn lines_outside_the_semantic_key_are_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = library(dir.path());
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    w.add(&LineDoc {
+        line_id: 900,
+        position: 900,
+        book_id: 1 << 40,
+        text: "שמע בהערה".into(),
+        scope_key: None,
+        no_cross: false,
+        extra: Vec::new(),
+    })
+    .unwrap();
+    w.commit(None).unwrap();
+    drop(w);
+    index.reload().unwrap();
+    let mut r = request(json!({}));
+    r.columns = Default::default();
+    let result = index.hybrid_search(&r, None, None).unwrap();
+    assert_eq!(result.fulltext_total, 4);
+    assert_eq!(result.fulltext_candidates, 3);
+    assert!(result.hits.iter().all(|h| h.book_id < 1 << 32));
+}

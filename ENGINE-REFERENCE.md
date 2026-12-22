@@ -2993,6 +2993,11 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
 6. Result: the page (`book_id`, `line_index`, `line_id` when the full-text side found it, `source`, scores,
    `window`, `merged`), `total`, `group_count`, `fulltext_total`, `fulltext_candidates`, mode, fallback.
 
+Lines whose book id or line index does not fit 32 bits (footnotes' virtual notes books, user documents) cannot
+be named on the semantic side and are left out of the combined list (`fulltext_total` still counts them).
+Checked on the full seforim.db (hybrid-full-library.yml): every book's lineIndex runs 0..n-1 (0 offending books
+of 8154, run 50940655199), and each combined hit's (book, lineIndex) matches seforim.db by its line id.
+
 Known limits: the two sides run one after the other (not in parallel); no paging session (each page is a new
 call:
 the full-text search runs again); on an index with several segments (after an update, before its merge) the

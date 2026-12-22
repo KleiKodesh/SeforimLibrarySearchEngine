@@ -295,6 +295,11 @@ impl LineIndex {
                 for (j, &i) in best.iter().enumerate() {
                     let Some(line) = line_index[j] else { continue };
                     let hit = found.hits[i];
+                    // The semantic key holds 32-bit book ids and line indexes: a line outside it
+                    // (a footnote's virtual notes book, a user document) is left out of the list.
+                    if hit.book_id > u64::from(u32::MAX) || line > u64::from(u32::MAX) {
+                        continue;
+                    }
                     line_ids.insert((hit.book_id, line), hit.line_id);
                     lexical.push(LexicalHit {
                         book_id: hit.book_id,

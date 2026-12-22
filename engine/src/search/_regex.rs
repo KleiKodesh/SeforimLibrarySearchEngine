@@ -1517,7 +1517,8 @@ impl LineIndex {
 
     /// Otzaria's `candidate_query`: the lines holding every selective clause
     /// (rarest first), plus the lines with a word too long to be a term (no
-    /// clause can name it); None when no clause narrows the search.
+    /// clause can name it); None when no clause narrows the search, or
+    /// the index has no line flags (a too-long word's lines are unknown).
     fn line_candidates(
         &self,
         plan: &LinePlan,
@@ -1571,10 +1572,13 @@ impl LineIndex {
         clauses.sort_by_key(|(postings, _)| *postings);
         let must: Vec<(Occur, Box<dyn Query>)> = clauses.into_iter().map(|(_, q)| (Occur::Must, q)).collect();
         let narrowed: Box<dyn Query> = Box::new(BooleanQuery::new(must));
-        Ok(Some(match long_word_lines(searcher, self.fields.line_flags)? {
-            Some(long) => Box::new(BooleanQuery::new(vec![(Occur::Should, narrowed), (Occur::Should, Box::new(long))])),
-            None => narrowed,
-        }))
+        Ok(match long_word_lines(searcher, self.fields.line_flags)? {
+            LongWords::Lines(long) => Some(Box::new(BooleanQuery::new(vec![(Occur::Should, narrowed), (Occur::Should, Box::new(long))]))),
+            LongWords::NoLine => Some(narrowed),
+            // no flags column: a line's too-long word is unknown, so the
+            // fixed words cannot narrow (every line a candidate)
+            LongWords::Unknown => None,
+        })
     }
 
     /// Every searched segment's FM sidecar, aligned with the searcher's
@@ -1673,9 +1677,19 @@ impl LineIndex {
 /// Notice: a line regex is in catalog order (relevance asked).
 pub const NOTICE_LINE_REGEX_CATALOG: &str = "line_regex_catalog_order";
 
+/// The lines with a word too long to be a term ([`long_word_lines`]).
+enum LongWords {
+    /// None in any segment.
+    NoLine,
+    /// These, live, per segment.
+    Lines(DocSetQuery),
+    /// A segment has no flags column: which lines hold one is unknown.
+    Unknown,
+}
+
 /// The lines with a word too long to be a term (`LINE_FLAG_LONG_WORD`),
-/// live, per segment; None when there is none (or no flags column).
-fn long_word_lines(searcher: &Searcher, flags: Option<tantivy::schema::Field>) -> Result<Option<DocSetQuery>> {
+/// live, per segment.
+fn long_word_lines(searcher: &Searcher, flags: Option<tantivy::schema::Field>) -> Result<LongWords> {
     // a segment's flags never change: its flagged docs are read once and
     // kept (a few docs per segment); deletes are applied per search
     type Flagged = std::collections::HashMap<tantivy::index::SegmentId, Arc<Vec<DocId>>>;
@@ -1689,7 +1703,7 @@ fn long_word_lines(searcher: &Searcher, flags: Option<tantivy::schema::Field>) -
             Some(flagged) => flagged,
             None => {
                 let Ok(column) = crate::index::lines::fast_u64_opt(segment, flags) else {
-                    return Ok(None);
+                    return Ok(LongWords::Unknown);
                 };
                 let flagged: Arc<Vec<DocId>> = Arc::new(
                     (0..segment.max_doc()).filter(|&doc| column.first(doc).is_some_and(|f| f & LINE_FLAG_LONG_WORD != 0)).collect(),
@@ -1707,7 +1721,7 @@ fn long_word_lines(searcher: &Searcher, flags: Option<tantivy::schema::Field>) -
         any |= !found.is_empty();
         docs.push(found);
     }
-    Ok(any.then(|| DocSetQuery::new(searcher, docs)))
+    Ok(if any { LongWords::Lines(DocSetQuery::new(searcher, docs)) } else { LongWords::NoLine })
 }
 }
 }

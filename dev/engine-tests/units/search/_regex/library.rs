@@ -174,3 +174,28 @@ fn locate_after_cancel_answers_and_the_try_calls_report_it() {
     assert!(matches!(r.session.try_finish_windows(&windows), Err(Error::Cancelled)));
     assert!(matches!(r.session.try_locate_many(&[TEXTS[0].1]), Err(Error::Cancelled)));
 }
+
+/// An index whose schema has no line flags (no first / last word roles):
+/// nothing tells which lines hold a word too long to be a term, so the
+/// fixed words do not narrow (every line a candidate) and the long-word
+/// line is still found.
+#[test]
+fn without_line_flags_a_long_word_line_is_still_a_candidate() {
+    let line = format!("אחר שמע{}", "א".repeat(200));
+    let dir = tempfile::tempdir().unwrap();
+    let mut spec = seforim_engine::index::schema::sample_line_spec(true, false);
+    spec.fields.retain(|f| !["line_first", "line_last", "line_flags"].contains(&f.name.as_str()));
+    spec.roles.retain(|r, _| {
+        !matches!(r, seforim_engine::index::schema::Role::FirstWord | seforim_engine::index::schema::Role::LastWord | seforim_engine::index::schema::Role::Flags)
+    });
+    let index = LineIndex::create(dir.path(), &spec).unwrap();
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    for (i, text) in ["אחר", line.as_str(), "שמע ישראל"].iter().enumerate() {
+        w.add(&LineDoc { line_id: 100 + i as u64, position: i as u64, book_id: 1, text: (*text).into(), scope_key: None, no_cross: false, extra: Vec::new() })
+            .unwrap();
+    }
+    w.commit(None).unwrap();
+    let r = index.search_options(&regex("/שמע\\w+$/")).unwrap();
+    let ids: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
+    assert!(ids.contains(&101), "the long-word line is a candidate: {ids:?}");
+}

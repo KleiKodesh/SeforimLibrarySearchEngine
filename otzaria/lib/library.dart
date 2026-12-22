@@ -116,8 +116,10 @@ final class BookMatch {
 
 /// The largest chunk of candidates read at once when the texts decide the
 /// hits (a line regex): the chunk doubles from the page size up to it, cut
-/// by the pass rate so far ([_decidedRead]).
-const int _maxDecidedChunk = 4096;
+/// by the pass rate so far ([_decidedRead]). Kept small: after a run of
+/// failing candidates the round that meets passing lines reads at most this
+/// many texts past the page; the time goes to the texts, not the rounds.
+const int _maxDecidedChunk = 512;
 
 /// The candidates to read for [needed] passing hits after [read]
 /// candidates of which [passed] passed: the growing [chunk], cut to a quarter
@@ -412,7 +414,7 @@ final class SeforimLibrary {
             if (at > s.hitCount) at = s.hitCount;
             if (decided) {
               passed += got.length;
-              if (chunk < _maxDecidedChunk) chunk *= 2;
+              chunk = chunk * 2 < _maxDecidedChunk ? chunk * 2 : _maxDecidedChunk;
             }
             if (skip > 0) {
               final drop = skip < got.length ? skip : got.length;

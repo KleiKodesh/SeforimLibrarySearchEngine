@@ -10,6 +10,11 @@
    installed there first through the engine's own update API (se_sss_update_*), then searched in hybrid
    and semantic mode.
 
+3. With --segments <dir>: the index is copied there and measured twice, merged (one segment) and after a
+   per-book update (one more segment, its book's new line numbering overlapping the next book's, before the
+   repack): the first page of a full-text search limited to a book (se_search and se_hybrid_search) and of a
+   combined search with a broad position range (half the library). Cold and warm (median). Lines SEGMENTS.
+
 Usage: python -I hybrid_full_library.py --lib <native> --index <dir> --db <seforim.db> [--runs 5] [--page 50]
        [--vectors <dir> --catalog-url <url> --library-version <n> --onnx-runtime <dll>]
 Exit 1 when a hit's line index disagrees with seforim.db or a call fails.
@@ -94,6 +99,7 @@ def main():
     ap.add_argument("--releases-repo", default="Otzaria/SeforimLibrary",
                     help="the repository publishing the vectors releases (Otzaria's app reads SeforimLibrary)")
     ap.add_argument("--library-tag", help="the library's release tag (v<N>-<timestamp>)")
+    ap.add_argument("--segments", help="a folder to copy the index into for the segments measurement")
     ap.add_argument("--cached-releases", help="a file holding the repository's release list (GitHub's JSON)")
     a = ap.parse_args()
 
@@ -269,6 +275,8 @@ def main():
                 "engine_latency_ms": r["latency_ms"], "ran": r["mode"]}
         report.append(line)
         print("HYBRID " + json.dumps(line, ensure_ascii=False), flush=True)
+    if a.segments:
+        segments_check(d, a, db, index)
     failed = sum(counts.values())
     page1 = [x['session_pages_1_2_4_ms'][0] for x in report if x['session_pages_1_2_4_ms'][0] is not None]
     print(f"HYBRID-SUMMARY offending_books={offending} " + " ".join(f"{k}={v}" for k, v in counts.items()) +
@@ -278,6 +286,110 @@ def main():
           f"deep_walk_max_page_ms={max(x['deep_walk']['max_page_ms'] for x in report)} "
           f"range_warm_max_ms={max(x['range']['warm_median_ms'] for x in report)}", flush=True)
     sys.exit(1 if failed or offending else 0)
+
+
+def segments_check(d, a, db, library):
+    """Books-filter and broad-range first pages on a copy of the index, merged and after a per-book update."""
+    import os
+    import shutil
+    d.se_index_close.argtypes = [C.c_void_p]
+    d.se_writer_open.restype = C.c_void_p
+    d.se_writer_open.argtypes = [C.c_void_p, C.c_size_t, C.c_size_t]
+    d.se_writer_delete_book.argtypes = [C.c_void_p, C.c_uint64]
+    d.se_writer_add_line.argtypes = [C.c_void_p, C.c_uint64, C.c_uint64, C.c_uint64, C.c_uint64, C.c_uint32,
+                                     C.c_char_p, C.c_size_t]
+    d.se_writer_commit.argtypes = [C.c_void_p, C.c_char_p, C.c_size_t]
+    d.se_writer_close.argtypes = [C.c_void_p]
+    shutil.rmtree(a.segments, ignore_errors=True)
+    shutil.copytree(a.index, a.segments)
+    path = a.segments.encode()
+    index = d.se_index_open(path, len(path))
+    if not index:
+        sys.exit(f"open the copy: {d.se_last_error().decode()}")
+    word = "שבת"
+
+    def hits_of(req):
+        req = json.dumps(req).encode()
+        t = time.perf_counter()
+        sr = d.se_search(index, req, len(req))
+        ms = (time.perf_counter() - t) * 1000
+        if not sr:
+            sys.exit(f"search: {d.se_last_error().decode()}")
+        n = d.se_search_hit_count(sr)
+        buf = (C.c_uint64 * (3 * n))()
+        d.se_search_copy_hits(sr, 0, n, buf)
+        d.se_search_close(sr)
+        return ms, [(buf[3 * i], buf[3 * i + 1], buf[3 * i + 2]) for i in range(n)]
+
+    def hybrid(full_text):
+        req = json.dumps({"full_text": {"terms": [{"text": word}], **full_text},
+                          "semantic": {"query": word, "k": a.page}}).encode()
+        t = time.perf_counter()
+        p = d.se_hybrid_search(index, None, req, len(req), None)
+        ms = (time.perf_counter() - t) * 1000
+        if not p:
+            sys.exit(f"hybrid: {d.se_last_error().decode()}")
+        r = json.loads(C.string_at(p).decode())
+        d.se_string_free(p)
+        return ms, r
+
+    _, hits = hits_of({"terms": [{"text": word}]})
+    by_book = {}
+    for pos, _, book in hits:
+        by_book[book] = by_book.get(book, 0) + 1
+    book = max(by_book, key=by_book.get)
+    positions = sorted(p for p, _, _ in hits)
+    broad = [[positions[0], positions[len(positions) // 2]]]
+
+    def measure(phase):
+        segs = len(json.load(open(os.path.join(a.segments, "meta.json"), encoding="utf-8"))["segments"])
+        out = {"phase": phase, "segments": segs, "book": book, "range": broad[0]}
+        for name, run in [("books_search", lambda: hits_of({"terms": [{"text": word}], "books": [book]})[0]),
+                          ("books_hybrid", lambda: hybrid({"books": [book]})[0]),
+                          ("broad_range_hybrid", lambda: hybrid({"position_ranges": broad})[0])]:
+            cold = run()
+            warm = statistics.median(run() for _ in range(a.runs))
+            out[name] = {"cold_ms": round(cold, 1), "warm_median_ms": round(warm, 1)}
+        print("SEGMENTS " + json.dumps(out, ensure_ascii=False), flush=True)
+        return out
+
+    merged = measure("merged")
+    # A per-book update of the book and the one after it: each gets one line more, so its new numbering
+    # overlaps the next book's old one until a repack (none is started).
+    first_pos = {}
+    for pos, line_id, b in hits:
+        if b not in first_pos:
+            row = db.execute("SELECT lineIndex FROM line WHERE id=?", (line_id,)).fetchone()
+            if row:
+                first_pos[b] = pos - row[0]
+    next_id = db.execute("SELECT MAX(id) FROM line").fetchone()[0] + 1
+    w = d.se_writer_open(index, 200_000_000, 1)
+    if not w:
+        sys.exit(f"writer: {d.se_last_error().decode()}")
+    updated = []
+    for b in sorted(first_pos, key=lambda b: first_pos[b]):
+        if b != book and len(updated) == 0:
+            continue
+        ids = [r[0] for r in db.execute("SELECT id FROM line WHERE bookId=? ORDER BY lineIndex", (b,))]
+        if d.se_writer_delete_book(w, b) != 0:
+            sys.exit(f"delete book: {d.se_last_error().decode()}")
+        for i, line_id in enumerate(ids + [next_id]):
+            text = f"{word} שורה {i}".encode()
+            if d.se_writer_add_line(w, line_id, first_pos[b] + i, b, 0, 0, text, len(text)) != 0:
+                sys.exit(f"add: {d.se_last_error().decode()}")
+        next_id += 1
+        updated.append(b)
+        if len(updated) == 2:
+            break
+    if d.se_writer_commit(w, None, 0) != 0:
+        sys.exit(f"commit: {d.se_last_error().decode()}")
+    d.se_writer_close(w)
+    print(f"SEGMENTS-UPDATE books={updated}", flush=True)
+    after = measure("after a per-book update")
+    d.se_index_close(index)
+    worst = max(m[k]["warm_median_ms"] for m in (merged, after)
+                for k in ("books_search", "books_hybrid", "broad_range_hybrid"))
+    print(f"SEGMENTS-SUMMARY warm_max_ms={worst} segments_after={after['segments']}", flush=True)
 
 
 if __name__ == "__main__":

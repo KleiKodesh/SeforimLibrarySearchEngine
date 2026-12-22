@@ -72,7 +72,7 @@ jobs:
           python -I -X utf8 dev/full-library-runs/hybrid_full_library.py --lib "$PWD/target/release/seforim_search_native.dll" \
             --index C:/bench/indexes/ours-marks \
             --db "$(python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --find-only | tail -n1)" \
-            --page "$PAGE"
+            --page "$PAGE" --segments "$RUNNER_TEMP/segments-index"
       - name: with Otzaria's vector set and query model
         shell: bash
         env:

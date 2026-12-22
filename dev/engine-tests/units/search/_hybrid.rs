@@ -565,6 +565,27 @@ fn a_session_fails_once_its_index_changed() {
     assert!(e.to_string().contains("stale session"), "{e}");
 }
 
+/// The session's view is the first window that succeeded: a window that failed (here
+/// cancelled) sets nothing, so an index change after it is not a stale session.
+#[test]
+fn a_failed_first_window_leaves_the_session_unset() {
+    let dir = tempfile::tempdir().unwrap();
+    let lines: Vec<(u64, u64, String)> =
+        (0..30u64).map(|i| (1000 + i, 2 << 32 | i, format!("שמע {i}"))).collect();
+    let index = plain_lines(dir.path(), &lines);
+    let mut session = seforim_engine::HybridSession::new(positions_request());
+    let token = CancelToken::new();
+    token.cancel();
+    assert!(index.hybrid_page(&mut session, 0, 10, None, Some(token)).is_err());
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    w.delete(1029);
+    w.commit(None).unwrap();
+    drop(w);
+    index.reload().unwrap();
+    let page = index.hybrid_page(&mut session, 0, 10, None, None).unwrap();
+    assert_eq!(page.hits.len(), 10);
+}
+
 #[test]
 fn the_pool_is_cut_after_lines_out_of_the_key_are_left_out() {
     let dir = tempfile::tempdir().unwrap();

@@ -3027,13 +3027,19 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
 6. Filters: the semantic side's lines pass the full-text side's `position_ranges` and `skip_positions` too (a
    semantic line's position = its book's first position in the library index + its line index), grouped lines
    included; a lead out of them gives its place to its first grouped line in them (that line's own line id,
-   full-text score and source; the group's fused score keeps its rank). `position_ranges` narrow the semantic
-   side to the books they cover (read from the book map: no whole-library scan for a search inside a book).
+   full-text score, its own best vector score and window, and its source, `both` when both sides found it; the
+   group's fused score keeps its rank; every grouped line carries `semantic_score` / `window` when the semantic
+   side found it). `position_ranges` narrow the semantic side to the books they cover (the ranges' docs found by
+   binary search on the position column, only their book ids read: no whole-library scan for a search inside a
+   book).
    With a filter the window widens (doubling) until the page is full or no wider window can add a line (the
    window is the cap, 10,000, or held the whole fused list); `order: books` fuses once (its window is the cap).
-   `sources: user` (the attached indexes alone) runs lexical only: the vector set holds library lines. Lines
-   out of the semantic key are left out before the lexical pool is cut. The full-text search and the line
-   indexes read one view of the index set: a reload landing during the search runs it again.
+   When the semantic side can serve no line (`sources: user`, the attached indexes alone: the vector set holds
+   library lines; or ranges that cover no library book) a hybrid search runs on the full-text side alone and a
+   semantic-only search returns no hits, with `fallback_reason` saying why. Lines out of the semantic key are
+   left out before the lexical pool is cut. The full-text search, its scores and the line indexes read one view
+   of the index set: its searchers are pinned on the calling thread for the search, so a reload landing
+   meanwhile (a near-real-time build refreshes often) is not seen.
 7. Result: the page (`book_id`, `line_index`, `line_id` when the full-text side found it, `source`, scores,
    `window`, `merged`), `total`, `group_count`, `fulltext_total`, `fulltext_candidates`, mode, fallback.
 
@@ -3064,8 +3070,9 @@ served from the lines held always comes; one that needs a wider window after the
 peers included) or the vector set's generation changed since the session's first window fails with a stale-session
 error: start a new session.
 
-Each index keeps the book map of its 16 most recently read segments (an index with a few segments after an
-update reads each segment's map once).
+`truncated` is true whenever the fused list passed the 10,000-line cap; with `order: books` and a vector set it
+almost always is (the semantic side fills its candidate window), and only means the lines past the cap are not
+ordered or paged.
 
 ## Parity with FtsLib (measured)
 

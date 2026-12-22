@@ -163,8 +163,9 @@ namespace KitveiHakodesh.Search
         public long FullTextTotal { get; }
         /// <summary>The full-text lines handed to the ranking.</summary>
         public long FullTextCandidates { get; }
-        /// <summary>The ranked list stops at 10,000 lines and was longer: the lines past it cannot be paged
-        /// to (<see cref="HasMore"/> is false at the cap).</summary>
+        /// <summary>The fused list passed the 10,000-line cap: the lines past it cannot be paged to
+        /// (<see cref="HasMore"/> is false at the cap). With <see cref="HybridOrder.Books"/> and a vector set it is
+        /// almost always true (the semantic side fills its window); it says nothing is wrong with the page.</summary>
         public bool Truncated { get; }
         public long LatencyMs { get; }
         /// <summary>More hits after this page (in a <see cref="HybridSession"/>: held, or a wider window may add some).</summary>

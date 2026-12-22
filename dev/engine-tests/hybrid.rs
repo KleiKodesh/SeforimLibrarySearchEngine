@@ -256,10 +256,9 @@ fn the_filters_hold_for_grouped_lines() {
     // Line 3's group (103, 173, 130, ...) is led by its first line in range.
     assert!(seen.contains(&(3, 173)) && seen.contains(&(3, 130)), "{seen:?}");
     let promoted = result.hits.iter().find(|h| h.line_index == 173).unwrap();
-    assert_eq!(
-        (promoted.source, promoted.line_id, promoted.semantic_score, promoted.window),
-        (HitSource::Semantic, None, None, None)
-    );
+    // Found by the semantic side alone: its own vector score and window, no line id.
+    assert_eq!((promoted.source, promoted.line_id), (HitSource::Semantic, None));
+    assert!(promoted.semantic_score.is_some() && promoted.window.is_some(), "{promoted:?}");
 }
 
 /// A session under a filter that most of the first window fails: it widens until every line in
@@ -294,4 +293,39 @@ fn a_filtered_session_walks_to_the_end() {
         assert!(offset < 100, "endless pages");
     }
     assert_eq!(seen.len(), 10, "{seen:?}");
+}
+
+/// A semantic-only search the semantic side can serve no line of (ranges before the library's
+/// first position, or the attached indexes alone) ends empty and says why; it never turns into a
+/// full-text search.
+#[test]
+fn a_semantic_search_with_no_library_line_ends_empty() {
+    let lib = library();
+    let dir = tempfile::tempdir().unwrap();
+    let library_index = index(dir.path(), &lib.lines);
+    let engine =
+        seforim_semantic::Engine::open(seforim_semantic::OpenRequest::new(&lib.vectors)).unwrap();
+    let query = &lib.lines[0].2;
+    let ranges: HybridSearchRequest = serde_json::from_value(json!({
+        "full_text": {"terms": [{"text": "קורין"}], "position_ranges": [[0, 10]]},
+        "semantic": {"query": query, "mode": "semantic"},
+    }))
+    .unwrap();
+    let r = library_index.hybrid_search(&ranges, Some(&engine), None).unwrap();
+    assert!(r.hits.is_empty() && !r.has_more, "{:?}", r.hits);
+    assert_eq!(r.mode, HybridMode::Semantic);
+    assert!(r.fallback_reason.as_deref().is_some_and(|w| w.contains("no semantic lines")), "{:?}", r.fallback_reason);
+
+    let peer_dir = tempfile::tempdir().unwrap();
+    let peer = index(peer_dir.path(), &[(7, 0, lib.lines[0].2.clone())]);
+    peer.reload().unwrap();
+    library_index.attach_peers(vec![std::sync::Arc::new(peer)]).unwrap();
+    let peers: HybridSearchRequest = serde_json::from_value(json!({
+        "full_text": {"terms": [{"text": "קורין"}], "sources": "user"},
+        "semantic": {"query": query, "mode": "semantic"},
+    }))
+    .unwrap();
+    let r = library_index.hybrid_search(&peers, Some(&engine), None).unwrap();
+    assert!(r.hits.is_empty(), "{:?}", r.hits);
+    assert_eq!(r.mode, HybridMode::Semantic);
 }

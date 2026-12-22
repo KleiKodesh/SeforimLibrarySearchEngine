@@ -975,8 +975,9 @@ class HybridSearchResult {
   /// Every line the full-text search matched, and those handed to the ranking.
   final int fullTextTotal, fullTextCandidates;
 
-  /// The ranked list stops at 10000 lines and was longer: the lines past it cannot be paged to
-  /// ([hasMore] is false at the cap).
+  /// The fused list passed the 10000-line cap: the lines past it cannot be paged to ([hasMore]
+  /// is false at the cap). With [HybridOrder.books] and a vector set it is almost always true
+  /// (the semantic side fills its window); it says nothing is wrong with the page.
   final bool truncated;
   final int latencyMs;
 

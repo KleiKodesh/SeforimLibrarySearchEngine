@@ -354,10 +354,7 @@ pub struct LineIndex {
     /// Each book's first and last doc in the catalog-ordered segment, built
     /// on the first book-filtered scan and kept for that segment (see
     /// `LineIndex::scope_doc_ranges`).
-    /// The book map of the segments read most recently (newest last), at most
-    /// [`crate::search::searcher::BOOK_DOCS_KEPT`]: an index with a few segments (after an
-    /// update, before its merge) reads each segment's map once.
-    pub(crate) book_docs: std::sync::Mutex<Vec<(tantivy::index::SegmentId, crate::search::searcher::BookDocs)>>,
+    pub(crate) book_docs: std::sync::Mutex<Option<(tantivy::index::SegmentId, crate::search::searcher::BookDocs)>>,
     /// The reader's page warmer (it holds only a weak reference): see [`page_warmer`].
     _page_warmer: Option<std::sync::Arc<dyn tantivy::Warmer>>,
     /// Opened read-only ([`LineIndex::open_read_only`]): no writer, no
@@ -1394,12 +1391,50 @@ pub(crate) struct SharedReader {
     switch: std::sync::Arc<std::sync::Mutex<()>>,
 }
 
+thread_local! {
+    /// Searchers pinned on this thread ([`SharedReader::pin`]), by reader.
+    static PINNED: std::cell::RefCell<Vec<(usize, Searcher)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Ends a pin of [`SharedReader::pin`] when dropped.
+pub(crate) struct Pin {
+    id: usize,
+}
+
+impl Drop for Pin {
+    fn drop(&mut self) {
+        PINNED.with(|p| {
+            let mut p = p.borrow_mut();
+            if let Some(at) = p.iter().rposition(|(id, _)| *id == self.id) {
+                p.remove(at);
+            }
+        });
+    }
+}
+
 impl SharedReader {
-    /// The current snapshot. When a reload after a write is pending it is
-    /// retried first; if it fails again the previous snapshot is returned
-    /// (never an error: the data it shows is a committed state).
+    fn id(&self) -> usize {
+        std::sync::Arc::as_ptr(&self.pending) as usize
+    }
+
+    /// Until the returned guard drops, [`Self::searcher`] on this thread returns `searcher`
+    /// (a snapshot this reader gave): every read of one search sees one view of the index
+    /// although a reload lands meanwhile (a near-real-time build refreshes often).
+    pub(crate) fn pin(&self, searcher: Searcher) -> Pin {
+        let id = self.id();
+        PINNED.with(|p| p.borrow_mut().push((id, searcher)));
+        Pin { id }
+    }
+
+    /// The current snapshot (the pinned one on a thread that pinned one). When a reload after
+    /// a write is pending it is retried first; if it fails again the previous snapshot is
+    /// returned (never an error: the data it shows is a committed state).
     pub(crate) fn searcher(&self) -> Searcher {
         use std::sync::atomic::Ordering;
+        let id = self.id();
+        if let Some(pinned) = PINNED.with(|p| p.borrow().iter().rev().find(|(i, _)| *i == id).map(|(_, s)| s.clone())) {
+            return pinned;
+        }
         // clear BEFORE reloading: a write that fails its reload meanwhile
         // sets the flag again and is not lost
         if self.pending.swap(false, Ordering::AcqRel) && self.try_reload().is_err() {

@@ -577,21 +577,36 @@ pub(crate) struct SetSnapshot {
 }
 
 impl SetSnapshot {
-    /// Whether `index`'s set is still this one: the same peers, each reader still at the same
-    /// generation (a search run in between read exactly these searchers).
-    pub(crate) fn current(&self, index: &LineIndex) -> bool {
-        let peers = index.peers();
-        peers.len() == self.peers.len()
-            && peers.iter().zip(&self.peers).all(|(a, b)| Arc::ptr_eq(a, b))
-            && std::iter::once(index)
-                .chain(peers.iter().map(|p| p.as_ref()))
-                .zip(&self.searchers)
-                .all(|(i, s)| i.reader.searcher().generation().generation_id() == s.generation().generation_id())
+    /// Pins this view on the calling thread ([`crate::index::lines::SharedReader::pin`]) for
+    /// `index` (the index the snapshot was taken of) and its peers.
+    pub(crate) fn pin(&self, index: &LineIndex) -> Vec<crate::index::lines::Pin> {
+        std::iter::once(index)
+            .chain(self.peers.iter().map(|p| p.as_ref()))
+            .zip(&self.searchers)
+            .map(|(i, s)| i.reader.pin(s.clone()))
+            .collect()
+    }
+
+    /// Whether `index`'s attached peers are still this snapshot's.
+    pub(crate) fn same_peers(&self, index: &LineIndex) -> bool {
+        let now = index.peers();
+        now.len() == self.peers.len() && now.iter().zip(&self.peers).all(|(a, b)| Arc::ptr_eq(a, b))
+    }
+
+    /// What the view is: each index's segments and their deletes (a reload, an update or a merge
+    /// changes it).
+    pub(crate) fn stamp(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for searcher in &self.searchers {
+            for s in searcher.segment_readers() {
+                out.push(format!("{}:{}", s.segment_id().uuid_string(), s.num_deleted_docs()));
+            }
+            out.push("|".into());
+        }
+        out
     }
 }
 
-/// How many segments' book maps an index keeps ([`LineIndex::book_docs`]).
-pub(crate) const BOOK_DOCS_KEPT: usize = 16;
 
 impl HitScope {
     /// The scope of `request`; None when it restricts nothing.
@@ -1016,11 +1031,10 @@ impl LineIndex {
     fn book_docs(&self, segment: &SegmentReader) -> Result<BookDocs> {
         let id = segment.segment_id();
         let mut cache = self.book_docs.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(at) = cache.iter().position(|(cached, _)| *cached == id) {
-            let entry = cache.remove(at);
-            let map = entry.1.clone();
-            cache.push(entry);
-            return Ok(map);
+        if let Some((cached, map)) = cache.as_ref() {
+            if *cached == id {
+                return Ok(map.clone());
+            }
         }
         let column = crate::index::lines::fast_u64(segment, self.fields.book_id)?;
         let mut map: std::collections::HashMap<u64, (DocId, DocId)> = std::collections::HashMap::new();
@@ -1060,10 +1074,7 @@ impl LineIndex {
             close(&mut map, b, first, max_doc - 1);
         }
         let map = Arc::new(map);
-        if cache.len() >= BOOK_DOCS_KEPT {
-            cache.remove(0);
-        }
-        cache.push((id, map.clone()));
+        *cache = Some((id, map.clone()));
         Ok(map)
     }
 
@@ -1112,10 +1123,10 @@ impl LineIndex {
         Ok(out)
     }
 
-    /// The books of THIS index (in `searcher`) with a doc whose position may fall in one of
-    /// `ranges` (inclusive): each book's doc range spans the positions of its first and last doc
-    /// (deleted docs included, so a book can be named whose live lines all fall outside; never
-    /// the other way). On an index not sorted by position every book is named.
+    /// The books of THIS index (in `searcher`) with a live line whose position falls in one of
+    /// `ranges` (inclusive). Each segment is sorted by position: a range's docs are found by
+    /// binary search on the position column ([`LineIndex::first_doc_after`]) and only their
+    /// book ids are read. On an index not sorted by position every doc is read.
     pub(crate) fn books_in_ranges(
         &self,
         ranges: &[(u64, u64)],
@@ -1124,23 +1135,34 @@ impl LineIndex {
         let sorted = self.position_sorted();
         let mut out = std::collections::HashSet::new();
         for segment in searcher.segment_readers() {
-            let map = self.book_docs(segment)?;
+            let book_col = crate::index::lines::fast_u64(segment, self.fields.book_id)?;
             let position_col = crate::index::lines::fast_u64(segment, self.fields.position)?;
-            for (&book, &(first, last)) in map.iter() {
-                if out.contains(&book) {
-                    continue;
+            let alive = segment.alive_bitset();
+            let spans: Vec<(DocId, DocId)> = if sorted {
+                let mut spans = Vec::with_capacity(ranges.len());
+                for &(first, last) in ranges {
+                    let a = if first == 0 { 0 } else { self.first_doc_after(segment, first - 1)? };
+                    let b = self.first_doc_after(segment, last)?;
+                    if a < b {
+                        spans.push((a, b));
+                    }
                 }
-                let span = if sorted {
-                    position_col.first(first).zip(position_col.first(last))
-                } else {
-                    None
-                };
-                let inside = match span {
-                    Some((lo, hi)) => ranges.iter().any(|&(a, b)| a <= hi && lo <= b),
-                    None => true,
-                };
-                if inside {
-                    out.insert(book);
+                spans
+            } else {
+                vec![(0, segment.max_doc())]
+            };
+            for (a, b) in spans {
+                for d in a..b {
+                    if alive.is_some_and(|al| !al.is_alive(d)) {
+                        continue;
+                    }
+                    let in_range = sorted
+                        || position_col.first(d).is_some_and(|p| ranges.iter().any(|&(x, y)| x <= p && p <= y));
+                    if in_range {
+                        if let Some(book) = book_col.first(d) {
+                            out.insert(book);
+                        }
+                    }
                 }
             }
         }

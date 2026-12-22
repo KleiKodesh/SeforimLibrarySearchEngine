@@ -330,6 +330,11 @@ impl LazyOrder {
         LazyOrder::of(perm, keys)
     }
 
+    /// The first places, sorted (every place when the order was given no more than that many).
+    pub(crate) fn into_first_places(self) -> Vec<u32> {
+        self.perm
+    }
+
     fn of(perm: Vec<u32>, keys: Vec<OrderKey>) -> LazyOrder {
         let len = keys.len();
         LazyOrder { perm, keys, whole: false, len, pending: None, totals: None, first_totals: Vec::new() }

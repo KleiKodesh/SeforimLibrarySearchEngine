@@ -3082,48 +3082,55 @@ impl LineIndex {
             if let (Some(limit), true) = (request.by_score, aligned) {
                 // The combined search's full-text side: the lines the semantic key can name,
                 // best score first, ties in the requested order; at most `limit` held.
-                let keys = order::score_keys(&hits, &scores, request.order, &request.book_generations);
-                let mut chosen: Vec<usize> = (0..hits.len()).filter(|&i| hits[i].book_id <= u64::from(u32::MAX)).collect();
+                let mut keys = order::score_keys(&hits, &scores, request.order, &request.book_generations);
                 let streamed = stream && self.options.positions;
                 // the positions still decide the hits (a phrase, a distance): the producer
                 // keeps the first `limit` that pass; otherwise only the best `limit` are kept
                 let decided = streamed && session.positions.is_some() && (session.count_needs_text || session.word_windows);
+                // lines the semantic key cannot name sort after every other (then are dropped)
+                let mut out_of_key = 0;
+                for (k, h) in keys.iter_mut().zip(&hits) {
+                    if h.book_id > u64::from(u32::MAX) {
+                        k.0 = u64::MAX;
+                        out_of_key += 1;
+                    }
+                }
                 // every line matched, those out of the key included (decided: not known yet)
                 let total = (!decided).then_some(hits.len());
-                let out_of_key = hits.len() - chosen.len();
-                if !decided && chosen.len() > limit {
-                    if limit == 0 {
-                        chosen.clear();
-                    } else {
-                        chosen.select_nth_unstable_by_key(limit - 1, |&i| keys[i]);
-                        chosen.truncate(limit);
-                    }
-                    chosen.sort_unstable();
-                }
-                let keys: Vec<order::OrderKey> = chosen.iter().map(|&i| keys[i]).collect();
-                let scores: Vec<Score> = chosen.iter().map(|&i| scores[i]).collect();
-                let docs: Vec<(u64, u32, DocId)> = chosen.iter().map(|&i| (hits[i].line_id, all_keys[i].0, all_keys[i].1)).collect();
-                let hits: Vec<PlacedHit> = chosen.iter().map(|&i| hits[i]).collect();
+                // Not decided: the best `limit`, sorted now (in parallel), the rest freed. Decided:
+                // every line in the key, ordered as far as the producer reads (it stops at `limit`).
+                let mut lazy = None;
+                let chosen: Vec<u32> = if decided {
+                    let chosen: Vec<u32> =
+                        (0..hits.len() as u32).filter(|&i| hits[i as usize].book_id <= u64::from(u32::MAX)).collect();
+                    let sub = chosen.iter().map(|&i| keys[i as usize]).collect();
+                    lazy = Some(order::LazyOrder::new(sub, crate::search::searcher::streamed_hits::FIRST_CHUNK));
+                    chosen
+                } else {
+                    let first = limit.min(hits.len() - out_of_key);
+                    let mut chosen = order::LazyOrder::new(keys, first).into_first_places();
+                    chosen.truncate(first);
+                    chosen
+                };
+                let scores: Vec<Score> = chosen.iter().map(|&i| scores[i as usize]).collect();
+                let docs: Vec<(u64, u32, DocId)> =
+                    chosen.iter().map(|&i| (hits[i as usize].line_id, all_keys[i as usize].0, all_keys[i as usize].1)).collect();
+                let hits: Vec<PlacedHit> = chosen.iter().map(|&i| hits[i as usize]).collect();
                 drop(chosen);
+                if timing {
+                    eprintln!("  [timing] score order, best {} places: {:.1} ms", hits.len(), t_sort.elapsed().as_secs_f64() * 1000.0);
+                }
                 if streamed {
-                    let lazy = order::LazyOrder::new(keys, crate::search::searcher::streamed_hits::FIRST_CHUNK);
-                    if timing {
-                        eprintln!("  [timing] score order, first places of {}: {:.1} ms", hits.len(), t_sort.elapsed().as_secs_f64() * 1000.0);
-                    }
                     let source =
-                        crate::search::searcher::streamed_hits::Source::Hits { hits, docs, scores: Some(scores), at: 0, order: Some(lazy) };
+                        crate::search::searcher::streamed_hits::Source::Hits { hits, docs, scores: Some(scores), at: 0, order: lazy };
                     let mut result = self.stream_result_limited(session, source, limit)?;
                     result.scored_total = total;
                     result.out_of_key = out_of_key;
                     return Ok(result.with_notices(with_fm_notice(notices)).with_truncated(truncated));
                 }
-                let mut perm: Vec<usize> = (0..hits.len()).collect();
-                perm.sort_unstable_by_key(|&i| keys[i]);
-                perm.truncate(limit);
-                let mut result =
-                    SearchResult::new(perm.iter().map(|&i| hits[i]).collect(), session).with_notices(with_fm_notice(notices)).with_truncated(truncated);
-                result.scores = Some(perm.iter().map(|&i| scores[i]).collect());
-                result.scored_total = total.or(Some(hits.len() + out_of_key));
+                let mut result = SearchResult::new(hits, session).with_notices(with_fm_notice(notices)).with_truncated(truncated);
+                result.scores = Some(scores);
+                result.scored_total = total;
                 return Ok(result);
             }
             let mut scored: Vec<(PlacedHit, Option<(u32, DocId)>, Score)> = hits

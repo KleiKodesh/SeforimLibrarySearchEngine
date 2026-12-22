@@ -2499,12 +2499,21 @@ impl LineIndex {
                 let span = (segment.max_doc() - start).div_ceil(threads as u32 * 2);
                 let ranges: Vec<(DocId, DocId)> =
                     (0..threads as u32 * 2).map(|i| (start + i * span, (start + (i + 1) * span).min(segment.max_doc()))).filter(|(lo, hi)| lo < hi).collect();
+                // the first range's scorer built here, before the fan-out: a
+                // walk's capped term set (computed by the weight's first
+                // scorer) is then computed once, not by every range at once
+                let first = std::sync::Mutex::new(Some(pool.install(|| weight.scorer(segment, 1.0))?));
                 let parts: Vec<Result<(Vec<PlacedHit>, Vec<DocId>)>> = pool.install(|| {
                     ranges
                         .par_iter()
-                        .map(|&(lo, hi)| {
+                        .enumerate()
+                        .map(|(i, &(lo, hi))| {
                             let mut child = collector.for_segment(ord as SegmentOrdinal, segment)?;
-                            let mut scorer = weight.scorer(segment, 1.0)?;
+                            let built = if i == 0 { first.lock().unwrap_or_else(|e| e.into_inner()).take() } else { None };
+                            let mut scorer = match built {
+                                Some(scorer) => scorer,
+                                None => weight.scorer(segment, 1.0)?,
+                            };
                             if scorer.doc() < lo {
                                 scorer.seek(lo);
                             }

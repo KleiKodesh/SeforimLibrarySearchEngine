@@ -110,6 +110,17 @@ pub(crate) fn collect(
         .flat_map(|w| (0..segments.len()).flat_map(move |s| (0..ranges(s)).map(move |r| (w, s, r, ranges(s)))))
         .collect();
     let tasks_len = tasks.len();
+    let pool = crate::search::searcher::pool::search_pool();
+    // each word's first scorer (first segment, first range) built here, one
+    // word after another, before the fan-out: a walk's capped term set
+    // (computed by the weight's first scorer) is then computed once per word
+    let mut first: Vec<std::sync::Mutex<Option<Box<dyn tantivy::query::Scorer>>>> = Vec::with_capacity(weights.len());
+    for weight in weights {
+        first.push(std::sync::Mutex::new(match segments.first() {
+            Some(segment) if tasks_len > 1 => Some(pool.install(|| weight.scorer(segment, 1.0))?),
+            _ => None,
+        }));
+    }
     let run = || -> Result<Vec<(usize, usize, usize, Vec<DocId>, SectionSet)>> {
         tasks
             .into_par_iter()
@@ -119,7 +130,11 @@ pub(crate) fn collect(
                 let max_doc = segment.max_doc() as u64;
                 let (lo, hi) = ((max_doc * r as u64 / n as u64) as DocId, (max_doc * (r as u64 + 1) / n as u64) as DocId);
                 let columns = SectionColumns::open(segment, scope)?;
-                let mut scorer = weights[w].scorer(segment, 1.0)?;
+                let built = if s == 0 && r == 0 { first[w].lock().unwrap_or_else(|e| e.into_inner()).take() } else { None };
+                let mut scorer = match built {
+                    Some(scorer) => scorer,
+                    None => weights[w].scorer(segment, 1.0)?,
+                };
                 if scorer.doc() < lo {
                     scorer.seek(lo);
                 }
@@ -148,7 +163,7 @@ pub(crate) fn collect(
             .collect::<Result<Vec<_>>>()
     };
     // the engine's search pool, as the other parallel search steps
-    let mut parts = if tasks_len > 1 { crate::search::searcher::pool::search_pool().install(run)? } else { run()? };
+    let mut parts = if tasks_len > 1 { pool.install(run)? } else { run()? };
     // each segment's docs in range order
     parts.sort_unstable_by_key(|p| (p.0, p.1, p.2));
     let mut out: Vec<WordSections> = (0..weights.len())

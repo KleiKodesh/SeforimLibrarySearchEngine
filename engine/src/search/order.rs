@@ -179,8 +179,10 @@ pub(crate) fn sort_hits<T>(
 }
 
 /// One hit's place in a requested order as plain integers, compared in
-/// tuple order (see [`rank_keys`], [`generation_keys`]).
-pub(crate) type OrderKey = (u64, u64, u64);
+/// tuple order (see [`rank_keys`], [`generation_keys`]); the last is the
+/// hit's index, so no two keys tie (an in-line hit and a cross-line pair
+/// share their line's position) and every way of sorting them agrees.
+pub(crate) type OrderKey = (u64, u64, u64, u32);
 
 /// An f32 as a u32 in [`f32::total_cmp`] order.
 fn float_key(f: Score) -> u32 {
@@ -194,7 +196,7 @@ fn float_key(f: Score) -> u32 {
 
 /// [`sort_by_score`]'s order as keys, one per hit (aligned with `hits`):
 /// in-line before cross-line, higher tier, base book, higher rest, then
-/// catalog position.
+/// catalog position, then the hit's index.
 pub(crate) fn rank_keys<T: Sync>(
     hits: &[T],
     hit: impl Fn(&T) -> &PlacedHit + Sync,
@@ -202,18 +204,18 @@ pub(crate) fn rank_keys<T: Sync>(
     base_books: &[u64],
 ) -> Vec<OrderKey> {
     let base: std::collections::HashSet<u64> = base_books.iter().copied().collect();
-    let key = |h: &T, s: &RankScore| {
+    let key = |i: usize, h: &T, s: &RankScore| {
         let h = hit(h);
         let not_base = !base.contains(&h.book_id);
         let hi = (u64::from(s.cross_line) << 63) | (u64::from(!float_key(s.tier)) << 31) | (u64::from(not_base) << 30);
-        (hi, u64::from(!float_key(s.rest)), h.position)
+        (hi, u64::from(!float_key(s.rest)), h.position, i as u32)
     };
     if parallel_order(hits.len()) {
         use rayon::prelude::*;
         crate::search::searcher::pool::search_pool()
-            .install(|| hits.par_iter().zip(scores).with_min_len(4096).map(|(h, s)| key(h, s)).collect())
+            .install(|| hits.par_iter().zip(scores).enumerate().with_min_len(4096).map(|(i, (h, s))| key(i, h, s)).collect())
     } else {
-        hits.iter().zip(scores).map(|(h, s)| key(h, s)).collect()
+        hits.iter().zip(scores).enumerate().map(|(i, (h, s))| key(i, h, s)).collect()
     }
 }
 
@@ -224,13 +226,15 @@ fn parallel_order(n: usize) -> bool {
 }
 
 /// [`sort_hits`]'s generation order as keys, one per hit (aligned with
-/// `hits`): the book's generation (books without one last), then position.
+/// `hits`): the book's generation (books without one last), then position,
+/// then the hit's index.
 pub(crate) fn generation_keys<T>(hits: &[T], hit: impl Fn(&T) -> &PlacedHit, generations: &[(u64, u32)]) -> Vec<OrderKey> {
     let rank: HashMap<u64, u32> = generations.iter().copied().collect();
     // consecutive hits mostly share a book: one map lookup per run of a book
     let mut last: Option<(u64, u64)> = None;
     hits.iter()
-        .map(|h| {
+        .enumerate()
+        .map(|(i, h)| {
             let h = hit(h);
             let g = match last {
                 Some((book, g)) if book == h.book_id => g,
@@ -240,7 +244,7 @@ pub(crate) fn generation_keys<T>(hits: &[T], hit: impl Fn(&T) -> &PlacedHit, gen
                     g
                 }
             };
-            (g, h.position, 0)
+            (g, h.position, 0, i as u32)
         })
         .collect()
 }
@@ -258,7 +262,7 @@ pub(crate) struct LazyOrder {
 
 impl LazyOrder {
     /// `keys` aligned with the hits (each key unique: they end with the
-    /// hit's position); the first `first` places sorted. Many hits: each
+    /// hit's index); the first `first` places sorted. Many hits: each
     /// range of the search pool keeps its own `first` best, then the best of
     /// those.
     pub(crate) fn new(keys: Vec<OrderKey>, first: usize) -> LazyOrder {

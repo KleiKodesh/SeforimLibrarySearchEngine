@@ -541,3 +541,122 @@ fn large_segment_collected_in_ranges() {
     // one tier: catalog order
     assert_eq!(ids(&r)[..3], [0, 3, 6]);
 }
+
+/// Searches whose scorers are built on several search-pool jobs at once (a
+/// 300K-doc segment collected in doc ranges, same-section pass 1 per word and
+/// range) over a capped fuzzy word whose dictionary walk is itself split on
+/// the pool (over 200K terms): they finish, alone and two at a time, with
+/// the same hits each round. The capped term set is one per search: a job
+/// must never wait on a sibling job's walk from the thread that runs it.
+#[test]
+fn parallel_scorers_share_one_capped_walk() {
+    let letters: Vec<char> = ('\u{05D0}'..='\u{05EA}').filter(|c| !"\u{05DA}\u{05DD}\u{05DF}\u{05E3}\u{05E5}".contains(*c)).collect();
+    assert_eq!(letters.len(), 22);
+    let word = |i: u64| (0..5u32).map(|k| letters[((i / 22u64.pow(k)) % 22) as usize]).collect::<String>();
+    let dir = tempfile::tempdir().unwrap();
+    let index = LineIndex::create_sample(dir.path(), IndexOptions { positions: true, keep_marks: false }).unwrap();
+    for (from, to) in [(0u64, 300_000u64), (300_000, 360_000)] {
+        let mut w = index.writer(200_000_000, 1).unwrap();
+        for i in from..to {
+            let text = format!("{} {}", word(i), if i % 2 == 0 { A } else { B });
+            w.add(&LineDoc { line_id: i, position: i, book_id: i % 50, text, scope_key: Some(i / 10), no_cross: false, extra: Vec::new() })
+                .unwrap();
+        }
+        w.commit(None).unwrap();
+    }
+    let index = std::sync::Arc::new(index);
+    let fuzzy = || GroupSpec::Fuzzy { word: word(7), distance: 2, ignore_quotes: true, exact_quotes: false };
+    let requests = vec![
+        relevance(vec![fuzzy()]),
+        SearchRequest { groups: vec![fuzzy(), word_group(A)], same_section: true, ..Default::default() },
+        SearchRequest { groups: vec![fuzzy()], ..Default::default() },
+    ];
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker = {
+        let index = index.clone();
+        std::thread::spawn(move || {
+            let run = |r: &SearchRequest| index.search(r).unwrap().hits.iter().map(|h| h.line_id).collect::<Vec<u64>>();
+            let first: Vec<Vec<u64>> = requests.iter().map(run).collect();
+            for round in 0..20 {
+                // two searches at once, then each alone
+                let (a, b) = std::thread::scope(|s| {
+                    let a = s.spawn(|| run(&requests[round % 3]));
+                    let b = s.spawn(|| run(&requests[(round + 1) % 3]));
+                    (a.join().unwrap(), b.join().unwrap())
+                });
+                assert_eq!(a, first[round % 3], "round {round}");
+                assert_eq!(b, first[(round + 1) % 3], "round {round}");
+            }
+            tx.send(first.iter().map(Vec::len).collect::<Vec<_>>()).unwrap();
+        })
+    };
+    match rx.recv_timeout(std::time::Duration::from_secs(300)) {
+        Ok(lens) => {
+            assert!(lens.iter().all(|&n| n > 1_000), "{lens:?}");
+            worker.join().unwrap();
+        }
+        Err(e) => {
+            if worker.is_finished() {
+                worker.join().unwrap();
+            }
+            panic!("the searches did not finish: {e:?} (a hang)");
+        }
+    }
+}
+
+fn word_group(w: &str) -> GroupSpec {
+    word(w)
+}
+
+/// In-line hits and cross-line pairs mixed, past the first places: a
+/// streamed generation or relevance order hands out every hit once, the same
+/// ones as the collected search's sort (the order keys end with the hit's
+/// index, so no two tie even where two hits share a catalog position; on an
+/// index with positions a line found in-line is not also a cross-line pair).
+#[test]
+fn streamed_orders_keep_ties_once() {
+    // book (k % 7): line 2k "C A" + line 2k+1 "B C": the phrase A B across;
+    // or line 2k "A B A": in-line (the in-line hit wins over the pair)
+    let texts: Vec<(u64, String)> = (0..8_000u64)
+        .map(|i| {
+            let text = match (i % 2, i / 2 % 2) {
+                (0, 0) => format!("{C} {A}"),
+                (0, _) => format!("{A} {B} {A}"),
+                _ => format!("{B} {C}"),
+            };
+            (i / 2 % 7, text)
+        })
+        .collect();
+    let refs: Vec<(u64, &str)> = texts.iter().map(|(b, t)| (*b, t.as_str())).collect();
+    let (_d, index) = build(IndexOptions { positions: true, keep_marks: false }, &refs);
+    let phrase = || -> Vec<GroupSpec> { vec![word(A), word(B)] };
+    let ordered = Some(ProximitySpec::Ordered { gaps: vec![0] });
+    let generations: Vec<(u64, u32)> = (0..7u64).map(|b| (b, (b % 3) as u32)).collect();
+    for request in [
+        SearchRequest {
+            groups: phrase(),
+            proximity: ordered.clone(),
+            cross_line: true,
+            order: ResultsOrder::Generation,
+            book_generations: generations.clone(),
+            ..Default::default()
+        },
+        SearchRequest { proximity: ordered.clone(), cross_line: true, ..relevance(phrase()) },
+    ] {
+        let full = index.search(&request).unwrap();
+        let mut streamed = index.search_streaming(&request, None).unwrap();
+        streamed.pull(usize::MAX, None).unwrap();
+        let pairs = |r: &seforim_engine::SearchResult| {
+            let mut p: Vec<(u64, Option<u64>)> = r.hits.iter().map(|h| (h.line_id, h.next_line_id)).collect();
+            let n = p.len();
+            p.sort_unstable();
+            p.dedup();
+            assert_eq!(p.len(), n, "{:?}: a hit twice", request.order);
+            p
+        };
+        let (s, f) = (pairs(&streamed), pairs(&full));
+        let across = s.iter().filter(|p| p.1.is_some()).count();
+        assert!(across > 1_500 && s.len() - across > 1_500, "{:?} {} hits, {across} across", request.order, s.len());
+        assert_eq!(s, f, "{:?}", request.order);
+    }
+}

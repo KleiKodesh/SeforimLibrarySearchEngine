@@ -93,6 +93,9 @@ jobs:
       - name: build (android)
         if: startsWith(matrix.name, 'android')
         run: |
+          # the NDK the prebuilt FAISS was built with (faiss-prebuilt.yml): the default NDK's C++
+          # runtime lacks symbols it calls, and the .so then fails to load on a device
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           cargo install cargo-ndk --locked
           cargo ndk -t ${{ matrix.abi }} --platform 24 build --release --locked -p seforim-engine
       - name: build (ios)

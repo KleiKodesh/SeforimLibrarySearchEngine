@@ -1,0 +1,56 @@
+using System;
+using System.IO;
+using System.Linq;
+using KitveiHakodesh.Search;
+
+namespace SeforimSearch.Demo
+{
+    internal static partial class SelfTest
+    {
+        /// <summary>Line regex over the library (Otzaria's line kind): the pattern's fixed words
+        /// pick candidates, the texts decide them (locate: the whole line, every match), exact
+        /// counts from the texts, book filter.</summary>
+        private static void LineRegexTest(string unusedDb, string dir)
+        {
+            string root = Path.Combine(dir, "lineregex-" + Guid.NewGuid().ToString("N"));
+            const string Alpha = "\u05d0\u05dc\u05e4\u05d4", Beta = "\u05d1\u05d9\u05ea", Gamma = "\u05d2\u05de\u05dc";
+            string[] texts = { $"{Alpha} {Beta} {Gamma}", $"{Alpha} {Gamma}", $"{Beta} {Alpha}", $"(\u05d0) {Alpha} {Beta}" };
+            using (var index = SeforimIndex.Create(root))
+            {
+                using (var w = index.OpenWriter(50_000_000, 1))
+                {
+                    for (int i = 0; i < texts.Length; i++)
+                        w.Add(new LineDocument { LineId = 10 + i, Position = i, BookId = 1 + i / 2, Text = texts[i] });
+                    w.Commit(null);
+                }
+                long[] Matching(SearchOptions o, out HitCounts counts)
+                {
+                    using var s = index.Search(o);
+                    Check(s.CountNeedsText, "a line regex is decided by the texts");
+                    var hits = s.AllHits().ToArray();
+                    var lines = hits.Select(h => texts[h.LineId - 10]).ToArray();
+                    var snippets = s.LocateBatch(lines);
+                    s.CountBatch(lines);
+                    counts = s.GetCounts();
+                    return hits.Where((h, i) => snippets[i] != null).Select(h => h.LineId).ToArray();
+                }
+                var ids = Matching(new SearchOptions { LineRegex = $"/^{Alpha}[ ,]/" }, out var c);
+                Check(ids.SequenceEqual(new long[] { 10, 11, 13 }), "^ anchors the line, past a leading (x): " + string.Join(",", ids));
+                Check(c.Exact && c.Total == 3, "exact count from the texts: " + c.Total);
+                ids = Matching(new SearchOptions { LineRegex = $"/{Alpha} .*{Gamma}$/" }, out _);
+                Check(ids.SequenceEqual(new long[] { 10, 11 }), "a pattern across spaces: " + string.Join(",", ids));
+                ids = Matching(new SearchOptions { LineRegex = $"/^{Alpha}[ ,]/", Books = new() { 2 } }, out c);
+                Check(ids.SequenceEqual(new long[] { 13 }) && c.Total == 1, "book filter: " + string.Join(",", ids));
+                using (var s = index.Search(new SearchOptions { LineRegex = $"/{Beta}[ ,]{Gamma}/" }))
+                {
+                    var one = s.Locate(texts[0]);
+                    Check(one != null && one.Start == 0 && one.End == texts[0].Length && one.Marks.Length == 3
+                          && one.Marks[0] == Alpha.Length + 1 && one.Marks[1] == Beta.Length + 1 + Gamma.Length,
+                        "the snippet: the whole line, the match marked");
+                    Check(s.Locate(texts[1]) == null, "a candidate that does not match: no snippet");
+                }
+            }
+            Directory.Delete(root, true);
+        }
+    }
+}

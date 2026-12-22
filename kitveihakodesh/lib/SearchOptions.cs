@@ -434,6 +434,15 @@ namespace KitveiHakodesh.Search
         /// same-section fields.</summary>
         public List<WordSpec> Terms { get; } = new List<WordSpec>();
 
+        /// <summary>A line regex (a user regex <c>/.../</c> crossing spaces, or with <c>^</c>,
+        /// <c>$</c> or <c>\b</c>; Otzaria's line kind), searched over the library: the whole query,
+        /// so <see cref="Terms"/> and the word options are unused. The hits are candidates from
+        /// the pattern's fixed words; the texts decide them (<see cref="SearchSession.CountNeedsText"/>
+        /// is true): <see cref="SearchSession.LocateBatch"/> gives a matching line's every match
+        /// (the whole line, never short) or null, <see cref="SearchSession.CountBatch"/> counts
+        /// exactly. Books, position ranges, resume and sources apply.</summary>
+        public string? LineRegex { get; set; }
+
         /// <summary>Which indexes of a set the search reads (<see cref="SeforimIndex.AttachPeers"/>): the
         /// index and its peers as one (default), the index alone, or the peers alone.</summary>
         public SearchSources Sources { get; set; } = SearchSources.All;
@@ -574,6 +583,7 @@ namespace KitveiHakodesh.Search
             w.Name("terms").BeginArray();
             foreach (var t in Terms) t.Write(w);
             w.End();
+            if (LineRegex != null) w.Field("line_regex", LineRegex);
             if (AfterPosition.HasValue) w.Field("after_position", AfterPosition.Value);
             if (ResumeStamp != null) w.Field("resume_stamp", ResumeStamp);
             if (MaxExpandedTerms.HasValue)

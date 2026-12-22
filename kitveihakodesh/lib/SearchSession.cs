@@ -354,10 +354,10 @@ namespace KitveiHakodesh.Search
             }
         }
 
-        private delegate T TextsCall<T>(IntPtr* texts, UIntPtr* lens);
+        internal delegate T TextsCall<T>(IntPtr* texts, UIntPtr* lens);
 
         /// <summary>Pins the texts as UTF-8 and passes them as pointer + length arrays.</summary>
-        private static T WithTexts<T>(IReadOnlyList<string> texts, TextsCall<T> call)
+        internal static T WithTexts<T>(IReadOnlyList<string> texts, TextsCall<T> call)
         {
             int n = texts.Count;
             var pins = new GCHandle[n];

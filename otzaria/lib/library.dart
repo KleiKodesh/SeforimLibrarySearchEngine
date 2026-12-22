@@ -301,7 +301,10 @@ final class SeforimLibrary {
   /// Runs [options] and streams ready pages of [pageSize] results in the
   /// search's order: the first page as soon as it is decided, then on
   /// demand (a paused listener pauses the search's paging). [offset] skips
-  /// the first hits (load more); [limit] > 0 stops the results after that
+  /// the first hits (load more); when the texts decide the hits (a line
+  /// regex: [SearchOptions.lineRegex], or text-level checks on an index
+  /// without positions) a candidate that does not pass is left out and
+  /// [offset] counts passing hits; [limit] > 0 stops the results after that
   /// many. [withCounts]: the last page carries the exact [HitCounts] (the
   /// same search, run to its end; no texts read past [limit]). Cancelling
   /// the subscription (or [cancel]) stops the search.
@@ -326,22 +329,40 @@ final class SeforimLibrary {
           await _grouped(s, out, grouping, options.contextWords, offset, limit, pageSize, withCounts, () => stopped);
           return;
         }
-        var at = offset, sent = 0;
+        // hits the texts decide (a line regex, or text-level checks on an
+        // index without positions): a candidate whose text does not pass is
+        // left out, and [offset] counts passing hits
+        final decided = options.lineRegex != null || await s.countNeedsText;
+        var at = decided ? 0 : offset, sent = 0, skip = decided ? offset : 0;
         var done = false;
         while (!stopped && (limit <= 0 || sent < limit)) {
           if (out.isPaused) await (resumed = Completer<void>()).future;
           if (stopped) break;
           final n = limit > 0 && limit - sent < pageSize ? limit - sent : pageSize;
-          if (at + n > s.hitCount && !s.isComplete) await s.pull(at + n);
-          final placed = at < s.hitCount ? await s.hits(at, n) : const <PlacedHit>[];
-          at += placed.length;
-          sent += placed.length;
-          final ready = await _ready(s, placed, options.contextWords);
+          var ready = <SearchHit>[];
+          var placed = const <PlacedHit>[];
+          while (!stopped && ready.length < n) {
+            final want = n - ready.length;
+            if (at + want > s.hitCount && !s.isComplete) await s.pull(at + want);
+            placed = at < s.hitCount ? await s.hits(at, want) : const <PlacedHit>[];
+            at += placed.length;
+            if (placed.isEmpty) break;
+            var got = await _ready(s, placed, options.contextWords);
+            if (decided) got = [for (final h in got) if (h.snippet != null) h];
+            if (skip > 0) {
+              final drop = skip < got.length ? skip : got.length;
+              got = got.sublist(drop);
+              skip -= drop;
+            }
+            ready = [...ready, ...got];
+            if (!decided) break;
+          }
+          sent += ready.length;
           if (stopped) break;
           done = s.isComplete && at >= s.hitCount;
           out.add(ResultPage(ready, s.hitCount, done,
               counts: done && withCounts ? await _exactCounts(s) : null, terms: await s.takeNewTerms()));
-          if (done || placed.isEmpty) break;
+          if (done || (placed.isEmpty && ready.isEmpty)) break;
         }
         if (withCounts && !done && !stopped) {
           final c = await _exactCounts(s);
@@ -384,6 +405,24 @@ final class SeforimLibrary {
     final all = <PlacedHit>[];
     for (var at = 0; at < s.hitCount; at += 65536) {
       all.addAll(await s.hits(at, 65536));
+    }
+    if (await s.countNeedsText) {
+      // the texts decide the hits (a line regex): group only the passing ones
+      final kept = <PlacedHit>[];
+      for (var at = 0; at < all.length; at += 2048) {
+        final page = all.sublist(at, at + 2048 < all.length ? at + 2048 : all.length);
+        final texts = await _texts({for (final h in page) h.lineId, for (final h in page) ?h.nextLineId});
+        final lines = [for (final h in page) texts[h.lineId] ?? ''];
+        final snippets = page.any((h) => h.nextLineId != null)
+            ? await s.locatePairs(lines, [for (final h in page) h.nextLineId == null ? null : texts[h.nextLineId]])
+            : await s.locateBatch(lines);
+        for (var i = 0; i < page.length; i++) {
+          if (snippets[i] != null) kept.add(page[i]);
+        }
+      }
+      all
+        ..clear()
+        ..addAll(kept);
     }
     final ids = [for (final h in all) h.lineId];
     final sections = <int, int>{};

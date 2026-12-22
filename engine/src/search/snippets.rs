@@ -2591,6 +2591,66 @@ pub struct SnippetSession {
     pub(crate) word_span: bool,
     /// See `SearchRequest::word_windows`.
     pub(crate) word_windows: bool,
+    /// A line-regex search (Otzaria's Line kind, `SearchRequest::line_regex`):
+    /// the pattern decides each hit on its text (the hits are candidates)
+    /// and marks every match; the matchers are unused.
+    pub(crate) line: Option<LineSearch>,
+}
+
+/// The line pattern of a line-regex search and the term its marks name.
+#[derive(Clone)]
+pub(crate) struct LineSearch {
+    pub(crate) plan: std::sync::Arc<crate::search::_regex::line::LinePlan>,
+    /// The pattern as the host typed it: the one term of the term table.
+    pub(crate) term: String,
+}
+
+thread_local! {
+    static LINE_VIEW: std::cell::RefCell<crate::search::_regex::line::LineView> = Default::default();
+}
+
+impl LineSearch {
+    /// The matches of `text` as UTF-16 `(start, end)` ranges; empty: no match.
+    fn ranges(&self, text: &str) -> Vec<(u32, u32)> {
+        LINE_VIEW.with(|v| self.plan.match_ranges(text, &mut v.borrow_mut()))
+    }
+
+    /// Whether `text` matches (no ranges built).
+    fn passes(&self, text: &str) -> bool {
+        LINE_VIEW.with(|v| {
+            let mut v = v.borrow_mut();
+            v.fill(text, false);
+            self.plan.is_match(&v.text)
+        })
+    }
+
+    /// Runs `f` on every text, across the search pool for a large batch
+    /// (contiguous chunks, results in input order); checks `cancel` per chunk.
+    fn run<T: Send>(&self, texts: &[&str], cancel: Option<&CancelToken>, f: impl Fn(&Self, &str) -> T + Sync) -> Result<Vec<T>> {
+        CancelToken::check(cancel)?;
+        let bytes: usize = texts.iter().map(|t| t.len()).sum();
+        let pool = crate::search::searcher::pool::search_pool();
+        if texts.len() < 2 || !crate::search::searcher::pool::parallel(bytes, crate::search::searcher::pool::PARALLEL_MIN_BYTES) {
+            return Ok(texts.iter().map(|t| f(self, t)).collect());
+        }
+        use rayon::prelude::*;
+        let chunk = texts.len().div_ceil(pool.current_num_threads() * 4).max(1);
+        let parts: Vec<Result<Vec<T>>> = pool.install(|| {
+            texts
+                .par_chunks(chunk)
+                .map(|part| {
+                    CancelToken::check(cancel)?;
+                    Ok(part.iter().map(|t| f(self, t)).collect())
+                })
+                .collect()
+        });
+        let mut out = Vec::with_capacity(texts.len());
+        for p in parts {
+            out.extend(p?);
+        }
+        CancelToken::check(cancel)?;
+        Ok(out)
+    }
 }
 
 /// Term id -> ordinal maps of a positioned locate (see `crate::search::snippets::from_positions`):
@@ -2853,6 +2913,77 @@ impl SnippetSession {
         self.match_mode
     }
 
+    /// A line-regex search's snippets: the whole line is the window (never
+    /// short), every match marked with the pattern's term id. None: the line
+    /// does not match.
+    fn line_snippets(&mut self, texts: &[&str]) -> Result<Vec<Option<Snippet>>> {
+        let line = self.line.clone().expect("a line-regex search");
+        let found = line.run(texts, self.cancel.as_ref(), |l, t| l.ranges(t))?;
+        let id = if found.iter().any(|r| !r.is_empty()) { self.terms.id_of(&line.term) } else { 0 };
+        Ok(found
+            .into_iter()
+            .zip(texts)
+            .map(|(ranges, text)| {
+                if ranges.is_empty() {
+                    return None;
+                }
+                let mut marks = Vec::with_capacity(ranges.len() * 3);
+                for (s, e) in ranges {
+                    marks.extend_from_slice(&[s, e - s, id]);
+                }
+                Some(Snippet {
+                    score: 0,
+                    word_distance: 0,
+                    window_word_count: usize::MAX,
+                    start: 0,
+                    end: text.encode_utf16().count(),
+                    marks,
+                    flags: 0,
+                    break_at: None,
+                })
+            })
+            .collect())
+    }
+
+    /// The session of a line-regex search (`_regex::line::library`).
+    pub(crate) fn for_line_regex(line: LineSearch, context_words: usize, keep_marks: bool, cancel: Option<CancelToken>) -> SnippetSession {
+        let locator = if keep_marks {
+            SnippetWindowLocator::keeping_marks(context_words)
+        } else {
+            SnippetWindowLocator::new(context_words)
+        };
+        SnippetSession {
+            matchers: Vec::new(),
+            original_group_count: 0,
+            require_ordered: false,
+            max_word_distance: usize::MAX,
+            min_groups: 0,
+            context_words,
+            keep_marks,
+            negative: Vec::new(),
+            terms: TermTable::default(),
+            locator,
+            pool: Vec::new(),
+            count_needs_text: true,
+            cancel,
+            cross_line: false,
+            positions: None,
+            force_positions: false,
+            unmarked: Default::default(),
+            group_terms: Vec::new(),
+            match_mode: crate::MatchMode::BestWindow,
+            word_span: false,
+            word_windows: false,
+            line: Some(line),
+        }
+    }
+
+    /// True for a line-regex search (`SearchRequest::line_regex`): each hit
+    /// is a candidate its text decides; snippets mark every match.
+    pub fn is_line_regex(&self) -> bool {
+        self.line.is_some()
+    }
+
     /// Locates the snippet in one matched line. None when the line does not
     /// pass (not all groups present, wrong order, too far apart, or the
     /// excluded words present).
@@ -2866,6 +2997,9 @@ impl SnippetSession {
     /// alone is tried first; a cross-line snippet's offsets are into
     /// `text + "\n" + next` and its `break_at` is the `\n`'s offset.
     pub fn locate_pair(&mut self, text: &str, next: Option<&str>) -> Option<Snippet> {
+        if self.line.is_some() {
+            return self.line_snippets(&[text]).ok().and_then(|mut v| v.pop().flatten());
+        }
         let next = next.filter(|_| self.cross_line);
         let (i, s) = locate_with(&self.matchers, &self.negative, &mut self.locator, (text, next))?;
         Some(self.number_marks(i, s))
@@ -2885,6 +3019,10 @@ impl SnippetSession {
     /// [`try_locate_many`](Self::try_locate_many) for hits given with their
     /// next line's text when they have one (see [`locate_pair`](Self::locate_pair)).
     pub fn try_locate_pairs(&mut self, texts: &[(&str, Option<&str>)]) -> Result<Vec<Option<Snippet>>> {
+        if self.line.is_some() {
+            let lines: Vec<&str> = texts.iter().map(|t| t.0).collect();
+            return self.line_snippets(&lines);
+        }
         if self.matchers.is_empty() {
             return Ok(vec![None; texts.len()]);
         }
@@ -2906,6 +3044,9 @@ impl SnippetSession {
     /// [`Error::Cancelled`] when the search's token is cancelled (checked
     /// per chunk of work).
     pub fn try_locate_many(&mut self, texts: &[&str]) -> Result<Vec<Option<Snippet>>> {
+        if self.line.is_some() {
+            return self.line_snippets(texts);
+        }
         if self.matchers.is_empty() {
             return Ok(vec![None; texts.len()]);
         }
@@ -2938,7 +3079,7 @@ impl SnippetSession {
         let joined: Vec<std::borrow::Cow<'_, str>> = hits.iter().map(|h| join_lines(h.lines)).collect();
         // all matches needs every word of the text: the text path
         let all = self.match_mode == crate::MatchMode::AllMatches;
-        if self.positions.is_none() || self.matchers.is_empty() || all {
+        if self.positions.is_none() || self.matchers.is_empty() || all || self.line.is_some() {
             let refs: Vec<&str> = joined.iter().map(|j| j.as_ref()).collect();
             return self.try_locate_many(&refs);
         }
@@ -3043,7 +3184,7 @@ impl SnippetSession {
         let mut out = Vec::with_capacity(items.len());
         for &(w, text, next) in items {
             CancelToken::check(self.cancel.as_ref())?;
-            let usable = w.is_some() && (w.matcher as usize) < self.matchers.len();
+            let usable = w.is_some() && (w.matcher as usize) < self.matchers.len() && self.line.is_none();
             if !usable {
                 out.push(self.locate_pair(text, next));
                 continue;
@@ -3091,6 +3232,9 @@ impl SnippetSession {
     /// cross-line hit: no in-line window). Err(Unsupported): the index has
     /// no positions.
     pub fn try_hit_positions(&mut self, line_ids: &[u64]) -> Result<Vec<Option<Vec<u32>>>> {
+        if self.line.is_some() {
+            return Err(Error::Unsupported("a line regex is decided on the line text: no hit positions".into()));
+        }
         if self.matchers.is_empty() || line_ids.is_empty() {
             // nothing can match (no positions are read)
             return Ok(vec![None; line_ids.len()]);
@@ -3165,6 +3309,10 @@ impl SnippetSession {
     /// returning Some), across all cores; the term table is not touched.
     /// Each hit comes with its next line's text when it has one.
     pub fn passes_pairs(&mut self, texts: &[(&str, Option<&str>)]) -> Result<Vec<bool>> {
+        if let Some(line) = self.line.clone() {
+            let lines: Vec<&str> = texts.iter().map(|t| t.0).collect();
+            return line.run(&lines, self.cancel.as_ref(), |l, t| l.passes(t));
+        }
         if self.matchers.is_empty() {
             return Ok(vec![false; texts.len()]);
         }

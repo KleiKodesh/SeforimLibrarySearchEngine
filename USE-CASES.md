@@ -26,7 +26,7 @@ Library search:
 - Exclude words, with their own distance and scope (`lib/search/view/search_dialog.dart:2051`) -> `exclude`.
 - Match nikud / te'amim as typed (`lib/search/view/advanced_search_controls.dart:19`) -> `match_nikud` / `match_teamim` (keep-marks index).
 - Regex per word `/.../` (`lib/search/utils/user_regex_query.dart:24`) -> `_regex.rs`, `otzaria/lib/regex_text.dart`.
-- Regex across spaces or anchored (`^`, `$`) over the library (`lib/search/bloc/search_bloc.dart:386`) -> **gap 3**.
+- Regex across spaces or anchored (`^`, `$`) over the library (`lib/search/bloc/search_bloc.dart:386`) -> search option `line_regex` (ABI 71; gap 3 closed).
 - Acronyms expanded (`lib/data/data_providers/tantivy_data_provider.dart:545`) -> `phrase_alternatives`, `otzaria/lib/acronym_lexicon.dart`.
 - Smart search: dictionary forms and Aramaic translations (`lib/search/search_repository.dart:206`, `lib/data/data_providers/tantivy_data_provider.dart:493`) -> `lexical_forms`, `otzaria/lib/lexical_dictionary.dart`, `translation_lexicon.dart`.
 - Sort by relevance / catalogue / generation (`lib/search/view/full_text_settings_widgets.dart:788`) -> `order.rs` (`base_books`, `book_generations`).
@@ -113,8 +113,8 @@ Typing and finding in texts:
 
 - Autocomplete while writing a notebook (`V/features/fast-doc-view/useFastDocViewInlineCompletion.ts:210`) -> `inline_suggest.rs` (`C/FtsLib-Csharp/FtsLib/Index/FtsSeforimCompletion.cs:44`).
 - Find in the open book, plain text (`V/features/book-view/useBookViewSearch.ts:172`) -> `substring` (`C/FtsLib-Csharp/FtsLib/Index/FtsSeforimIndex.cs:682`).
-- Find in the open book with signs, distance, order (`V/features/book-view/useBookViewSearch.ts:157`) -> **gap 5** (app's FtsTextQuery today).
-- Find in a PDF (`V/features/pdf-reader/pdfDocumentSearch.ts:26`) -> **gap 5** for signs; plain text: app.
+- Find in the open book with signs, distance, order (`V/features/book-view/useBookViewSearch.ts:157`) -> `se_find_in_texts`, C# `TextFinder.Find` (ABI 71; gap 5 closed; the app still uses its FtsTextQuery).
+- Find in a PDF (`V/features/pdf-reader/pdfDocumentSearch.ts:26`) -> `se_find_in_texts` for signs (ABI 71); plain text: app.
 - Find in a FastDocView document / its notes (`V/webview-host/fastDocViewApi.ts:352`, `:358`) -> app.
 - Find / replace in a notebook (`V/webview-host/notebooksApi.ts:388`, `:413`) -> app.
 - Spelling suggestions (`V/webview-host/notebooksApi.ts:491`) -> Windows spell checker.
@@ -123,7 +123,7 @@ Typing and finding in texts:
 User space and files:
 
 - Index a folder, search it, snippets (`V/webview-host/bridge.ts:1016`, `:1064`) -> shared index + peers, `LocateLines` (`C/KitveiHakodesh.Core/UserSpace/UserSpaceFolderIndexSearch.cs:57`, `:267`).
-- Search a folder's text with no index (`V/webview-host/bridge.ts:899`) -> **gap 5**.
+- Search a folder's text with no index (`V/webview-host/bridge.ts:899`) -> `se_find_in_texts` (ABI 71).
 - Find files by name (`V/webview-host/bridge.ts:865`) -> documents index (`C/KitveiHakodesh.Core/LocalFiles/LocalFileIndex.EngineSearch.cs:72`).
 
 Catalog and lookups:
@@ -144,8 +144,8 @@ Catalog and lookups:
 |---|---|---|---|---|
 | 1 | Meaning + words in one ranked list (exact / fuzzy words, counts, grouping, order, paging) | Otzaria | Combined search (README roadmap, open); the old `se_hybrid_*` left in ABI 67 | L |
 | 2 | Mark results good / bad to re-rank the rest | Otzaria | A query vector moved by the marks, applied to a running combined search (old `se_semantic_moved_query`, ABI 67) | M, with 1 |
-| 3 | Regex across spaces or anchored over the whole library | Otzaria | The line kind in library search: rejected since ABI 45; runs only in one text | M |
+| 3 | Regex across spaces or anchored over the whole library | Otzaria | Closed in ABI 71: search option `line_regex` (candidates from the pattern's fixed words, the host's texts decide them) | - |
 | 4 | Search by meaning on Pardes's own pack (tandem Pardes / Zayit) | Kitvei HaKodesh | A reader of Pardes's Lucene vector pack (old `se_knn_*`, ABI 67); SeforimSemanticSearch reads only its own IVF sets | M |
-| 5 | Find with word signs, distance and order in a text with no index (book view, PDF, folder text) | Kitvei HaKodesh | Words + flags matched on a given text; `se_find_all_matches` takes plain words or a phrase only | M |
+| 5 | Find with word signs, distance and order in a text with no index (book view, PDF, folder text) | Kitvei HaKodesh | Closed in ABI 71: `se_find_in_texts` (C# `TextFinder.Find`, Dart `findInTexts`) runs the library search's request on given texts | - |
 | 6 | Install semantic vectors the app downloaded itself (mirror, Drive import) | Otzaria | No C ABI call installs local package files (`se_sss_update_start` takes URLs); whether a mirror URL covers it: not checked | S |
 | 7 | Both apps on the same data at once: Kitvei HaKodesh reads another app's installed pack in place (`C/KitveiHakodesh.Core/SemanticSearch/SemanticSearchLibrary.cs:69`) | both | A lock shared by the apps (README roadmap, open) | M |

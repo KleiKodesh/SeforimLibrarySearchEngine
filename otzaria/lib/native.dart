@@ -50,7 +50,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (`SE_ABI_VERSION` (engine/src/ffi.rs);
 /// `dev/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 70;
+const int seforimAbiVersion = 71;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -219,6 +219,10 @@ final class SeforimNative {
             SeBuffer Function(Pointer<Uint8>, Size, Pointer<Pointer<Uint8>>, Pointer<Size>, Size, Uint32),
             SeBuffer Function(Pointer<Uint8>, int, Pointer<Pointer<Uint8>>, Pointer<Size>, int, int)>(
             'se_find_all_matches'),
+        findInTexts = lib.lookupFunction<
+            Pointer<Utf8> Function(Pointer<Uint8>, Size, Pointer<Pointer<Uint8>>, Pointer<Size>, Size, Pointer<Void>),
+            Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Pointer<Uint8>>, Pointer<Size>, int, Pointer<Void>)>(
+            'se_find_in_texts'),
         takeNewTerms = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>),
             Pointer<Utf8> Function(Pointer<Void>)>('se_search_take_new_terms'),
         groupTerms = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Void>),
@@ -324,6 +328,7 @@ final class SeforimNative {
   final SeBuffer Function(Pointer<Void>, Pointer<Pointer<Uint8>>, Pointer<Size>, int) locateBatch;
   final int Function(Pointer<Void>, int) searchSetMatchMode;
   final SeBuffer Function(Pointer<Uint8>, int, Pointer<Pointer<Uint8>>, Pointer<Size>, int, int) findAllMatches;
+  final Pointer<Utf8> Function(Pointer<Uint8>, int, Pointer<Pointer<Uint8>>, Pointer<Size>, int, Pointer<Void>) findInTexts;
   final SeBuffer Function(Pointer<Void>, Pointer<Int64>, Pointer<Size>, int, Pointer<Uint64>,
       Pointer<Pointer<Uint8>>, Pointer<Size>) locateLines;
   final Pointer<Utf8> Function(Pointer<Void>) takeNewTerms;

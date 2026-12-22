@@ -31,7 +31,7 @@ Design and details: [ENGINE-REFERENCE.md](ENGINE-REFERENCE.md).
 - Fuzzy words: Levenshtein 0..2, a swap of two adjacent letters = one edit (`_fuzzy.rs`).
 - Grammatical prefixes / suffixes (Hebrew and Aramaic), FtsLib's `%` forms (`_grammar.rs`).
 - Wildcards `*` / `?` with no letter-count limit (`_wildcard.rs`).
-- User regex per word as dictionary walks; the line kind runs only in one text (`_regex.rs`, `se_line_regex_*`, `se_term_regex_*`).
+- User regex per word as dictionary walks; the line kind (across spaces, `^` / `$`) in one text and over the whole library: candidates from the pattern's fixed words (FM sidecar or dictionary walk), the host's texts decide them, streamed and cancellable (`_regex.rs`, search option `line_regex`, `se_line_regex_*`, `se_term_regex_*`).
 - Cross-line matches: one line break, any search type (`_cross_line.rs`).
 - Same-section scope: all words under one heading, by host scope keys (`_same_section.rs`).
 
@@ -53,7 +53,7 @@ Design and details: [ENGINE-REFERENCE.md](ENGINE-REFERENCE.md).
 - Matched terms per word group returned with the hits (`se_search_group_terms`).
 - Snippets: window, context words, marks as UTF-16 offsets on host texts; best window or all matches (`snippets.rs`).
 - Hit positions of chosen hits from the postings, no text (`se_search_hit_positions`).
-- Find in an open text with no index: words or a phrase, quote / mark options (`se_find_all_matches`).
+- Find in an open text with no index: words or a phrase, quote / mark options (`se_find_all_matches`); the library search's whole request (word signs, distance, order, proximity, phrases, negative words, cross-line) on given texts, equal to the indexed search (`find_in_text.rs`, `se_find_in_texts`).
 
 ## Other (`engine/src`)
 

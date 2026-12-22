@@ -223,7 +223,7 @@ impl SearchResult {
     }
 
     /// A result whose hits a producer thread streams (see `crate::search::searcher::streamed_hits`).
-    fn streamed(
+    pub(crate) fn streamed(
         mut session: SnippetSession,
         source: crate::search::searcher::streamed_hits::Source,
         filter: Option<crate::search::searcher::streamed_hits::HitFilter>,
@@ -319,7 +319,7 @@ impl SearchResult {
         }
     }
 
-    fn with_notices(mut self, notices: Vec<String>) -> SearchResult {
+    pub(crate) fn with_notices(mut self, notices: Vec<String>) -> SearchResult {
         self.notices = notices;
         self
     }
@@ -637,6 +637,31 @@ impl Default for SearchPaths {
             chained_cross_line: *CHAINED.get_or_init(|| std::env::var("SEFORIM_CROSS_LINE").as_deref() == Ok("chained")),
         }
     }
+}
+
+/// True when a request matches nikud / te'amim as typed somewhere (it
+/// needs an index that keeps marks and its `marked` line flag).
+pub(crate) fn is_vocalized(request: &SearchRequest) -> bool {
+        fn wants(g: &GroupSpec) -> bool {
+            match g {
+                GroupSpec::Word { options, .. } => options.match_nikud || options.match_teamim,
+                // a wildcard / fuzzy word with typed marks left is vocalized
+                GroupSpec::Wildcard { pattern: w, .. } | GroupSpec::Fuzzy { word: w, .. } => {
+                    w.chars().any(crate::tokenizer::character_classifier::is_term_mark)
+                }
+                GroupSpec::Any { alternatives } => alternatives.iter().any(wants),
+                GroupSpec::Unmarked { group } | GroupSpec::Lexical { group } | GroupSpec::Capped { group, .. } => {
+                    wants(group)
+                }
+                _ => false,
+            }
+        }
+        let ex = request.exclude.as_ref();
+        let any = request.vocalized
+            || ex.is_some_and(|e| e.vocalized || e.groups.iter().any(wants) || e.phrase_alternatives.iter().flatten().any(wants))
+            || request.groups.iter().any(wants)
+            || request.phrase_alternatives.iter().flatten().any(wants);
+        any
 }
 
 // ── Collector: every matching doc with its placement, from fast fields ───
@@ -1267,26 +1292,7 @@ impl LineIndex {
 
     /// Errors when `request` asks for vocalized matching the index cannot serve.
     fn check_vocalized(&self, request: &SearchRequest) -> Result<()> {
-        fn wants(g: &GroupSpec) -> bool {
-            match g {
-                GroupSpec::Word { options, .. } => options.match_nikud || options.match_teamim,
-                // a wildcard / fuzzy word with typed marks left is vocalized
-                GroupSpec::Wildcard { pattern: w, .. } | GroupSpec::Fuzzy { word: w, .. } => {
-                    w.chars().any(crate::tokenizer::character_classifier::is_term_mark)
-                }
-                GroupSpec::Any { alternatives } => alternatives.iter().any(wants),
-                GroupSpec::Unmarked { group } | GroupSpec::Lexical { group } | GroupSpec::Capped { group, .. } => {
-                    wants(group)
-                }
-                _ => false,
-            }
-        }
-        let ex = request.exclude.as_ref();
-        let any = request.vocalized
-            || ex.is_some_and(|e| e.vocalized || e.groups.iter().any(wants) || e.phrase_alternatives.iter().flatten().any(wants))
-            || request.groups.iter().any(wants)
-            || request.phrase_alternatives.iter().flatten().any(wants);
-        if any {
+        if is_vocalized(request) {
             self.marked_field()?;
         }
         Ok(())
@@ -1301,7 +1307,7 @@ impl LineIndex {
     /// current single segment, and whether a sidecar file exists but is
     /// unusable (the search then runs walks and carries
     /// [`NOTICE_FM_SIDECAR_UNUSABLE`](crate::index::fm_index::file::NOTICE_FM_SIDECAR_UNUSABLE)).
-    fn fm_sidecar_for(&self, searcher: &tantivy::Searcher, cancel: Option<&CancelToken>) -> (Option<Arc<FmIndex>>, bool) {
+    pub(crate) fn fm_sidecar_for(&self, searcher: &tantivy::Searcher, cancel: Option<&CancelToken>) -> (Option<Arc<FmIndex>>, bool) {
         if !self.search_paths().fm_sidecar {
             return (None, false);
         }
@@ -1633,10 +1639,9 @@ impl LineIndex {
 
     fn search_unstamped(&self, request: &SearchRequest, peers: &[Arc<LineIndex>], cancel: Option<CancelToken>) -> Result<SearchResult> {
         CancelToken::check(cancel.as_ref())?;
-        if request.line_regex.is_some() {
-            return Err(Error::Unsupported(
-                "a line regex (a pattern crossing spaces, or with ^, $ or \\b) is not a library search: it runs in one book's text (the book view)".into(),
-            ));
+        if let Some(pattern) = &request.line_regex {
+            // Otzaria's line kind: candidates the host's texts decide (`_regex::line::library`)
+            return self.line_regex_search(pattern, request, peers, cancel);
         }
         self.check_vocalized(request)?;
         // Otzaria's word options know whether the word stands alone (its
@@ -1709,6 +1714,7 @@ impl LineIndex {
             match_mode: crate::MatchMode::BestWindow,
             word_span: self.options.positions,
             word_windows: request.word_windows && self.options.positions,
+            line: None,
         };
         session.locator.set_word_span(session.word_span);
         if section {

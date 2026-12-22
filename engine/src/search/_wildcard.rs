@@ -6,7 +6,7 @@
 //!   after another `?` or `*`) is dropped; a run of `?`s is one toggle.
 //!
 //!
-//! No FtsLib limit (USAGE-CAPABILITIES-API appendix F, a named difference
+//! No FtsLib limit (ENGINE-REFERENCE.md appendix F, a named difference
 //! from FtsLib): any number of letters (one included), a `*` matches any
 //! number of chars, any number of `?`s. The only limit is the walk's cap
 //! (`max_expanded_terms`, default 2000, shortest first, one cap across all

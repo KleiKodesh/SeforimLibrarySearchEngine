@@ -1398,4 +1398,316 @@ impl LineView {
         (self.starts[range.start], self.ends[range.end - 1])
     }
 }
+
+/// A line pattern over the whole library (Otzaria's `run_line_search`, as
+/// candidates the host's texts decide): see [`LineIndex::line_regex_search`].
+pub mod library {
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use tantivy::query::{AllQuery, BooleanQuery, EnableScoring, Occur, Query};
+use tantivy::{DocId, Searcher};
+
+use super::{Fragment, LinePlan, CLAUSE_MAX_TERMS, CLAUSE_POSTINGS_CAP};
+use crate::index::fm_index::FmIndex;
+use crate::index::lines::{LineIndex, LINE_FLAG_LONG_WORD};
+use crate::search::_same_section::DocSetQuery;
+use crate::search::searcher::streamed_hits::Source;
+use crate::search::searcher::{CancelToken, HitScope, PlacedCollector, SearchResult};
+use crate::search::snippets::session::{LineSearch, SnippetSession};
+use crate::{Error, Result, ResultsOrder, SearchRequest};
+
+/// Otzaria's `FEW_CANDIDATES` rule: once a clause names this few lines, the
+/// clauses that walk the whole dictionary are skipped (fewer clauses give
+/// more candidates, never fewer matches).
+const FEW_POSTINGS: u64 = 10_000;
+
+impl LineIndex {
+    /// Otzaria's line kind of user regex over the library (its
+    /// `run_line_search`): the pattern's selective fixed words
+    /// ([`LinePlan::clauses`]) pick the candidate lines from the index, a
+    /// superset of the matching lines (no selective word: every line in
+    /// scope); the hits stream in catalog order as CANDIDATES that the host's
+    /// texts decide, as an index without positions streams its hits
+    /// (`count_needs_text`): the session's locate gives the line's matches or
+    /// None, `count_batch` counts the matching lines exactly. Book filters,
+    /// position ranges, skip positions, resume and sources apply; the word
+    /// options, distance, negative words and phrase alternatives do not (the
+    /// whole query is the regex, as Otzaria).
+    pub(crate) fn line_regex_search(
+        &self,
+        pattern: &str,
+        request: &SearchRequest,
+        peers: &[Arc<LineIndex>],
+        cancel: Option<CancelToken>,
+    ) -> Result<SearchResult> {
+        let plan = Arc::new(crate::search::_regex::parse_line(pattern).map_err(|e| Error::Unsupported(e.to_string()))?);
+        let timing = std::env::var_os("SEFORIM_ENGINE_TIMING").is_some();
+        let t = std::time::Instant::now();
+        let searcher = self.request_searcher(peers)?;
+        let candidates = self.line_candidates(&plan, &searcher, peers, cancel.as_ref())?;
+        if timing {
+            eprintln!(
+                "  [timing] line regex candidates ({}): {:.1} ms",
+                if candidates.is_some() { "narrowed" } else { "every line" },
+                t.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+        CancelToken::check(cancel.as_ref())?;
+        let query: Box<dyn Query> = candidates.unwrap_or_else(|| Box::new(AllQuery));
+        let books = HitScope::of(request);
+        let collector = PlacedCollector {
+            fields: self.fields,
+            scope: books.clone(),
+            drop_sections: None,
+            keep_docs: false,
+            after: request.after_position,
+        };
+        let mut session = SnippetSession::for_line_regex(
+            LineSearch { plan, term: pattern.trim().to_string() },
+            request.context_words,
+            self.options.keep_marks,
+            cancel.clone(),
+        );
+        session.count_needs_text = true;
+        let weight = query.weight(EnableScoring::disabled_from_searcher(&searcher))?;
+        // catalog order (Otzaria sorts its line hits by catalogue): a
+        // catalog-ordered index streams straight from the scorer, any other
+        // collects and sorts first; generation order sorts by it
+        let source = if request.order != ResultsOrder::Generation && self.catalog_ordered(&searcher) {
+            let segment = &searcher.segment_readers()[0];
+            let start = match request.after_position {
+                Some(after) => self.first_doc_after(segment, after)?,
+                None => 0,
+            };
+            let child = tantivy::collector::Collector::for_segment(&collector, 0, segment)?;
+            let ranges = match books.as_deref() {
+                Some(scope) => Some(self.scope_doc_ranges(segment, scope)?),
+                None => None,
+            };
+            Source::scan(child, weight.scorer(segment, 1.0)?, segment, start, ranges)
+        } else {
+            let mut hits = Vec::new();
+            for (ord, segment) in searcher.segment_readers().iter().enumerate() {
+                CancelToken::check(cancel.as_ref())?;
+                let mut child = tantivy::collector::Collector::for_segment(&collector, ord as u32, segment)?;
+                let alive = segment.alive_bitset();
+                let mut scorer = weight.scorer(segment, 1.0)?;
+                crate::search::searcher::drain_alive(scorer.as_mut(), alive, cancel.as_ref(), |doc, live| {
+                    if live {
+                        child.collect_doc(doc);
+                    }
+                    std::ops::ControlFlow::Continue(())
+                })?;
+                hits.extend(tantivy::collector::SegmentCollector::harvest(child));
+            }
+            let order = if request.order == ResultsOrder::Generation { ResultsOrder::Generation } else { ResultsOrder::Catalog };
+            crate::search::order::sort_hits(&mut hits, |h| h, order, &request.book_generations);
+            // docs are read only with positions, which a line search never uses
+            let docs = hits.iter().map(|h| (h.line_id, 0, 0)).collect();
+            Source::Hits { hits, docs, scores: None, at: 0 }
+        };
+        let notices = if request.order == ResultsOrder::Relevance {
+            vec![NOTICE_LINE_REGEX_CATALOG.to_string()]
+        } else {
+            Vec::new()
+        };
+        Ok(SearchResult::streamed(session, source, None, false)?.with_notices(notices))
+    }
+
+    /// Otzaria's `candidate_query`: the lines holding every selective clause
+    /// (rarest first), plus the lines with a word too long to be a term (no
+    /// clause can name it); None when no clause narrows the search.
+    fn line_candidates(
+        &self,
+        plan: &LinePlan,
+        searcher: &Searcher,
+        peers: &[Arc<LineIndex>],
+        cancel: Option<&CancelToken>,
+    ) -> Result<Option<Box<dyn Query>>> {
+        // a fragment open at its start reads the FM sidecar (any place in a
+        // term) when every part of the search has one; else it walks
+        let sidecars = self.line_sidecars(searcher, peers, cancel)?;
+        // prefix walks (a fragment anchored at the term's start) first:
+        // once one clause names few lines the costly ones are skipped
+        let mut order: Vec<&Vec<Fragment>> = plan.clauses.iter().collect();
+        order.sort_by_key(|clause| !clause.iter().all(|f| f.start));
+        let mut clauses: Vec<(u64, Box<dyn Query>)> = Vec::new();
+        for clause in order {
+            let cheap = clause.iter().all(|f| f.start);
+            if !cheap && clauses.iter().any(|(postings, _)| *postings <= FEW_POSTINGS) {
+                break;
+            }
+            let mut terms: BTreeSet<Vec<u8>> = BTreeSet::new();
+            let mut postings = 0u64;
+            let mut selective = true;
+            for fragment in clause {
+                match self.fragment_terms(fragment, searcher, sidecars.as_deref(), cancel)? {
+                    Some((found, n)) => {
+                        postings += n;
+                        terms.extend(found);
+                        if terms.len() >= CLAUSE_MAX_TERMS || postings > CLAUSE_POSTINGS_CAP {
+                            selective = false;
+                        }
+                    }
+                    None => selective = false,
+                }
+                if !selective {
+                    break;
+                }
+            }
+            if selective {
+                if terms.is_empty() {
+                    // a fixed word no line holds: no line matches (save the long words)
+                    clauses.push((0, Box::new(tantivy::query::EmptyQuery)));
+                } else {
+                    clauses.push((postings, Box::new(crate::ExactTermsQuery::new(self.fields.text, terms.into_iter().collect()))));
+                }
+            }
+        }
+        if clauses.is_empty() {
+            return Ok(None);
+        }
+        clauses.sort_by_key(|(postings, _)| *postings);
+        let must: Vec<(Occur, Box<dyn Query>)> = clauses.into_iter().map(|(_, q)| (Occur::Must, q)).collect();
+        let narrowed: Box<dyn Query> = Box::new(BooleanQuery::new(must));
+        Ok(Some(match long_word_lines(searcher, self.fields.line_flags)? {
+            Some(long) => Box::new(BooleanQuery::new(vec![(Occur::Should, narrowed), (Occur::Should, Box::new(long))])),
+            None => narrowed,
+        }))
+    }
+
+    /// Every searched segment's FM sidecar, aligned with the searcher's
+    /// segments; None when one has none (the fragments then walk).
+    fn line_sidecars(&self, searcher: &Searcher, peers: &[Arc<LineIndex>], cancel: Option<&CancelToken>) -> Result<Option<Vec<Arc<FmIndex>>>> {
+        let mut out = Vec::new();
+        for index in std::iter::once(self).chain(peers.iter().map(|p| p.as_ref())) {
+            let own = index.reader.searcher();
+            if own.segment_readers().len() != 1 {
+                return Ok(None);
+            }
+            let (Some(fm), _) = index.fm_sidecar_for(&own, cancel) else { return Ok(None) };
+            CancelToken::check(cancel)?;
+            out.push(fm);
+        }
+        // the union searcher's segments are the parts' own, in order
+        Ok((out.len() == searcher.segment_readers().len()).then_some(out))
+    }
+
+    /// The index terms `fragment` names (quote transparent, marks zero
+    /// width on an index that keeps them) and their summed doc counts; None
+    /// when it names too many to narrow anything.
+    fn fragment_terms(
+        &self,
+        fragment: &Fragment,
+        searcher: &Searcher,
+        sidecars: Option<&[Arc<FmIndex>]>,
+        cancel: Option<&CancelToken>,
+    ) -> Result<Option<(BTreeSet<Vec<u8>>, u64)>> {
+        let automaton = super::super::fragment_automaton(&fragment.text, fragment.start, fragment.end).map_err(Error::Unsupported)?;
+        let accepts = |term: &[u8]| {
+            if self.options.keep_marks {
+                crate::search::term_expansion::options_automaton::run(
+                    &crate::MarkFree::new(&automaton),
+                    term,
+                )
+            } else {
+                crate::search::term_expansion::options_automaton::run(&automaton, term)
+            }
+        };
+        let field = self.fields.text;
+        let mut found = BTreeSet::new();
+        let mut postings = 0u64;
+        let mut seen = 0u64;
+        let mut keep = |term: &[u8], doc_freq: u32, found: &mut BTreeSet<Vec<u8>>| -> Result<bool> {
+            seen += 1;
+            if seen % 4096 == 0 {
+                CancelToken::check(cancel)?;
+            }
+            if found.insert(term.to_vec()) {
+                postings += u64::from(doc_freq);
+            }
+            Ok(found.len() < CLAUSE_MAX_TERMS && postings <= CLAUSE_POSTINGS_CAP)
+        };
+        for (i, segment) in searcher.segment_readers().iter().enumerate() {
+            let inverted = segment.inverted_index(field)?;
+            let dict = inverted.terms();
+            match sidecars.filter(|_| !fragment.start) {
+                Some(fms) => {
+                    let core = crate::index::fm_index::file::text_form(&fragment.text);
+                    let mut buf = Vec::new();
+                    for rowid in fms[i].find_row_ids(&core, fragment.end) {
+                        buf.clear();
+                        if !dict.ord_to_term(u64::from(rowid) - 1, &mut buf)? || !accepts(&buf) {
+                            continue;
+                        }
+                        let doc_freq = dict.get(&buf)?.map_or(0, |i| i.doc_freq);
+                        if !keep(&buf, doc_freq, &mut found)? {
+                            return Ok(None);
+                        }
+                    }
+                }
+                None => {
+                    macro_rules! walk {
+                        ($a:expr) => {{
+                            let mut stream = dict.search($a).into_stream()?;
+                            while stream.advance() {
+                                if !keep(stream.key(), stream.value().doc_freq, &mut found)? {
+                                    return Ok(None);
+                                }
+                            }
+                        }};
+                    }
+                    if self.options.keep_marks {
+                        walk!(crate::MarkFree::new(&automaton));
+                    } else {
+                        walk!(&automaton);
+                    }
+                }
+            }
+        }
+        Ok(Some((found, postings)))
+    }
+}
+
+/// Notice: a line regex is in catalog order (relevance asked).
+pub const NOTICE_LINE_REGEX_CATALOG: &str = "line_regex_catalog_order";
+
+/// The lines with a word too long to be a term (`LINE_FLAG_LONG_WORD`),
+/// live, per segment; None when there is none (or no flags column).
+fn long_word_lines(searcher: &Searcher, flags: Option<tantivy::schema::Field>) -> Result<Option<DocSetQuery>> {
+    // a segment's flags never change: its flagged docs are read once and
+    // kept (a few docs per segment); deletes are applied per search
+    type Flagged = std::collections::HashMap<tantivy::index::SegmentId, Arc<Vec<DocId>>>;
+    static FLAGGED: std::sync::OnceLock<std::sync::Mutex<Flagged>> = std::sync::OnceLock::new();
+    let cache = FLAGGED.get_or_init(Default::default);
+    let mut docs: Vec<Vec<DocId>> = Vec::with_capacity(searcher.segment_readers().len());
+    let mut any = false;
+    for segment in searcher.segment_readers() {
+        let known = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&segment.segment_id()).cloned();
+        let flagged = match known {
+            Some(flagged) => flagged,
+            None => {
+                let Ok(column) = crate::index::lines::fast_u64_opt(segment, flags) else {
+                    return Ok(None);
+                };
+                let flagged: Arc<Vec<DocId>> = Arc::new(
+                    (0..segment.max_doc()).filter(|&doc| column.first(doc).is_some_and(|f| f & LINE_FLAG_LONG_WORD != 0)).collect(),
+                );
+                let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
+                if map.len() >= 64 {
+                    map.clear(); // segments come and go: keep the map small
+                }
+                map.insert(segment.segment_id(), flagged.clone());
+                flagged
+            }
+        };
+        let alive = segment.alive_bitset();
+        let found: Vec<DocId> = flagged.iter().copied().filter(|&doc| alive.is_none_or(|a| a.is_alive(doc))).collect();
+        any |= !found.is_empty();
+        docs.push(found);
+    }
+    Ok(any.then(|| DocSetQuery::new(searcher, docs)))
+}
+}
 }

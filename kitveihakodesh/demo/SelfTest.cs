@@ -60,6 +60,8 @@ namespace SeforimSearch.Demo
                 ("scope keys (C ABI 44): a caller's key, the lookups", ScopeKeysTest),
                 ("query syntax (appendix H): FtsLib syntax parsed to terms, every parity query searches; -word and >N = their flags", QuerySyntaxTest),
                 ("autocomplete (C ABI 64): texts asked and fed, first rank decides, open, missing line, cancel", CompletionTest),
+                ("line regex over the library (Otzaria's line kind): candidates the texts decide, counts, books", LineRegexTest),
+                ("find in texts (C ABI 71): the library search on texts with no index equals the indexed search", TextFinderTest),
                 ("two processes (C ABI 70): update lock busy with its owner, freed when the process ends, reload if changed, read-only open", TwoProcessesTest),
             };
             int failed = 0;

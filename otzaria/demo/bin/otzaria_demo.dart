@@ -318,14 +318,9 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
   final request = _buildRequest(db, info, o, query);
   final contextWords = request.contextWords;
 
-  if (request.lineRegex != null) {
-    // Otzaria's Line kind (a pattern crossing spaces, ^, $, \b) is not a
-    // library search: the engine rejects it; it runs in one book's text.
-    stderr.writeln('line regex: not supported in library search (it runs inside an open book)');
-    index.close();
-    exitCode = 2;
-    return;
-  }
+  // Otzaria's line kind (a pattern crossing spaces, ^, $, \b): candidates the
+  // texts decide (the pages below keep the passing ones, as without positions)
+  final textDecided = request.lineRegex != null;
 
   final limit = _int(o, 'limit') ?? 100, offset = _int(o, 'offset') ?? 0;
   final titles = db.bookTitles();
@@ -335,8 +330,8 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
   // keep the sync session.
   if (o['group'] != 'section' && !o.containsKey('count')) {
     index.close();
-    await _pageAsync(
-        db, dir, o['native'], request, contextWords, titles, limit, offset, _int(o, 'pages') ?? 1, info.positions);
+    await _pageAsync(db, dir, o['native'], request, contextWords, titles, limit, offset, _int(o, 'pages') ?? 1,
+        info.positions && !textDecided);
     return;
   }
   final sw = Stopwatch()..start();
@@ -385,7 +380,7 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
   await _showPages(
       db,
       titles,
-      info.positions,
+      info.positions && !textDecided,
       contextWords,
       limit,
       offset,

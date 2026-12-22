@@ -90,6 +90,55 @@ void main() {
     s.close();
   });
 
+  test('findInTexts: the library search on texts with no index equals the indexed search', () {
+    const texts = [
+      '\u05d5\u05d9\u05d0\u05de\u05e8 \u05de\u05e9\u05d4 \u05d0\u05dc \u05d4\u05e2\u05dd',
+      '\u05d0\u05de\u05e8 \u05e8\u05d1\u05d9 \u05d9\u05d5\u05d7\u05e0\u05df',
+      '\u05e8\u05d1\u05d9 \u05d9\u05d5\u05d7\u05e0\u05df \u05d0\u05de\u05e8',
+      '<b>\u05de\u05e9\u05d4</b> \u05d0\u05de\u05e8 \u05dc\u05e8\u05d1\u05d9',
+    ];
+    const moshe = '\u05de\u05e9\u05d4', rabbi = '\u05e8\u05d1\u05d9', amar = '\u05d0\u05de\u05e8';
+    final dir = Directory.systemTemp.createTempSync('se_dart_find_in_texts_');
+    final idx = SeforimIndex.create(dir.path);
+    final w = idx.openWriter(heapBytes: 30000000, threads: 1);
+    for (var i = 0; i < texts.length; i++) {
+      w.add(LineDocument(lineId: i, position: i, bookId: 0, text: texts[i]));
+    }
+    w.commit();
+    w.close();
+    String indexed(SearchOptions o) {
+      final s = idx.search(o);
+      s.matchMode = SnippetMatchMode.allMatches;
+      final hits = s.hits(0, 100);
+      final snippets = s.locateBatch([for (final h in hits) texts[h.lineId]]);
+      final out = [
+        for (var i = 0; i < hits.length; i++)
+          if (snippets[i] case final sn?) '${hits[i].lineId}:${[for (final m in sn.marks) '${m.start}+${m.length}'].join(',')}'
+      ].join(';');
+      s.close();
+      return out;
+    }
+    String found(TextFindResult r) =>
+        [for (final t in r.texts) '${t.text}:${[for (final m in t.matches) '${m.start}+${m.length}'].join(',')}'].join(';');
+    for (final o in [
+      SearchOptions(terms: [WordSpec(moshe)]),
+      SearchOptions(terms: [WordSpec(rabbi, options: WordOptions(grammarPrefixes: true)), WordSpec(amar)]),
+      SearchOptions(terms: [WordSpec(rabbi), WordSpec(amar)], maxWordDistance: 1, requireOrdered: true),
+      SearchOptions(terms: [WordSpec('$amar*', wildcard: '$amar*'), WordSpec(rabbi, exclude: true)]),
+    ]) {
+      final r = findInTexts(o, texts);
+      expect(r.texts, isNotEmpty, reason: '${o.toJson()}');
+      expect(found(r), indexed(o), reason: '${o.toJson()}');
+    }
+    final one = findInTexts(SearchOptions(terms: [WordSpec(moshe)]), texts);
+    expect(one.terms, [moshe]);
+    expect(one.texts.first.matches, [const TextMatch(6, 3, 0)]);
+    final cancel = SearchCancelToken()..cancel();
+    expect(() => findInTexts(SearchOptions(terms: [WordSpec(moshe)]), texts, cancel: cancel), throwsA(isA<SeforimEngineException>()));
+    idx.close();
+    dir.deleteSync(recursive: true);
+  });
+
   test('findAllMatches: words, phrase, marks, quotes, UTF-16 (issues #14 / #23)', () {
     const a = 'אב', b = 'גד';
     final t = '$a $b $a <b>$b</b> $a';
@@ -442,7 +491,7 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  test('user regex of the line kind is rejected in library search', () {
+  test('user regex of the line kind searches the library: candidates the texts decide', () {
     final dir = Directory.systemTemp.createTempSync('se_dart_line_');
     final idx = SeforimIndex.create(dir.path);
     final w = idx.openWriter(heapBytes: 30000000, threads: 1);
@@ -460,11 +509,29 @@ void main() {
     final words = idx.search(SearchOptions(terms: [WordSpec(gamma, regex: gamma), WordSpec(alpha, regex: alpha)]));
     expect(words.hits(0, 10).map((h) => h.lineId).toList(), [10, 11]);
     words.close();
-    // the line kind is not a library search: it runs in one book's text
-    for (final q in ['/$alpha .* $gamma/', r'/\w[ ]c/', '/^$alpha/']) {
-      expect(() => idx.search(SearchOptions(lineRegex: q)),
-          throwsA(isA<SeforimEngineException>().having((e) => e.toString(), 'message', contains('line regex'))));
+    // the line kind: the pattern's fixed words pick candidates, the texts decide
+    for (final (q, want) in [
+      ('/$alpha .* $gamma/', [10]),
+      ('/^$alpha[ ,]$gamma\$/', [11]),
+      ('/^$alpha/', [10, 11]),
+      (r'/^\w[ ]c/', [12]),
+    ]) {
+      final s = idx.search(SearchOptions(lineRegex: q));
+      expect(s.countNeedsText, isTrue, reason: q);
+      final hits = s.hits(0, 10);
+      final snippets = s.locateBatch([for (final h in hits) texts[h.lineId - 10]]);
+      expect([for (var i = 0; i < hits.length; i++) if (snippets[i] != null) hits[i].lineId], want, reason: q);
+      s.countBatch([for (final h in hits) texts[h.lineId - 10]]);
+      final c = s.counts();
+      expect((c.total, c.exact), (want.length, true), reason: q);
+      s.close();
     }
+    // a matching line's snippet: the whole line, every match marked
+    final s = idx.search(SearchOptions(lineRegex: '/^$alpha/'));
+    final one = s.locateBatch(['$alpha $beta'])[0]!;
+    expect((one.start, one.end, one.marks.length), (0, alpha.length + 1 + beta.length, 1));
+    expect(s.takeNewTerms(), ['/^$alpha/']);
+    s.close();
     idx.close();
     dir.deleteSync(recursive: true);
   });

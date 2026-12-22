@@ -1,5 +1,6 @@
 //! The tests of `seforim_engine::search::_regex`, over the public API.
 
+mod library;
 mod line;
 
 use seforim_engine::search::_regex::*;

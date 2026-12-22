@@ -30,6 +30,7 @@ pub mod search {
     pub mod _regex;
     pub(crate) mod _same_section;
     pub mod _wildcard;
+    pub mod find_in_text;
     pub mod options;
     pub mod order;
     pub mod searcher;
@@ -63,6 +64,7 @@ pub use search::searcher::{CancelToken, HitCounts, PlacedHit, SearchInfo, Search
 pub use search::snippets::session::{
     HitLines, Snippet, SnippetSession, WordWindow, SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_TRAILING_ELLIPSIS,
 };
+pub use search::find_in_text::{find_in_texts, find_in_texts_request, TextMatch, TextMatches};
 pub use search::_wildcard::{HebrewWildcardQuery, WildcardPattern, WildcardRejected};
 pub use search::term_expansion::ignore_nikud::MarkFree;
 pub use search::term_expansion::options_automaton::{HebrewWalkAutomaton, HebrewWalkQuery, KtivRules, TypoMode, WalkOptions, DEFAULT_MAX_EXPANDED_TERMS};

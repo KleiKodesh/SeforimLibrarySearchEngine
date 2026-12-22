@@ -112,7 +112,7 @@ pub const MARKED_LINE: u64 = 1;
 /// The key, sort, group and text roles are required; the others turn their
 /// capability on (marked: vocalized search; first / last word and flags:
 /// cross-line phrases; scope: same-section search).
-fn line_fields(spec: &SchemaSpec, schema: &Schema) -> Result<LineFields> {
+pub(crate) fn line_fields(spec: &SchemaSpec, schema: &Schema) -> Result<LineFields> {
     let resolved = crate::index::schema::ResolvedSchema::new(spec.clone(), schema)?;
     let need = |role: Role| {
         resolved
@@ -141,7 +141,7 @@ fn line_fields(spec: &SchemaSpec, schema: &Schema) -> Result<LineFields> {
 
 /// The build options a schema stands for: positions = the text field keeps
 /// them; keep_marks = it is tokenized by the mark-keeping tokenizer.
-fn options_of(spec: &SchemaSpec) -> Result<IndexOptions> {
+pub(crate) fn options_of(spec: &SchemaSpec) -> Result<IndexOptions> {
     let bad = |m: &str| crate::Error::Unsupported(format!("line index schema: {m}"));
     let text = spec.role(Role::Text).and_then(|n| spec.field(n)).ok_or_else(|| bad("no field with the text role"))?;
     let keep_marks = match text.tokenizer.as_deref() {
@@ -474,6 +474,12 @@ impl LineIndex {
             replace: Default::default(),
             _open_lock: open_lock,
         })
+    }
+
+    /// An index held in memory (`search::find_in_text`): read-only (no
+    /// writer, no sidecar repair, no merge), no directory.
+    pub(crate) fn in_memory(index: Index, fields: LineFields, options: IndexOptions) -> Result<LineIndex> {
+        Self::wrap(index, fields, options, Path::new(""), false, true, None)
     }
 
     /// Opens an existing index.
@@ -1497,7 +1503,7 @@ impl LineWriter {
     }
 
     /// The tantivy document of a line (pure; its extras checked by the caller).
-    fn build_document(f: LineFields, line: &LineDoc, section: u64) -> tantivy::TantivyDocument {
+    pub(crate) fn build_document(f: LineFields, line: &LineDoc, section: u64) -> tantivy::TantivyDocument {
         let mut document = doc!(
             f.line_id => line.line_id,
             f.position => line.position,

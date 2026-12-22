@@ -424,3 +424,77 @@ List<TextMatch> findAllMatches(String text, List<String> words,
   });
   return [for (var i = 0; i + 2 < data.length; i += 3) TextMatch(data[i], data[i + 1], data[i + 2])];
 }
+
+/// The matches of one text found by [findInTexts].
+final class TextMatches {
+  const TextMatches(this.text, this.matches, this.breakAt);
+
+  /// The text's index in the call.
+  final int text;
+
+  /// Every occurrence, UTF-16 offsets into the text (a cross-line match:
+  /// into `text + "\n" + next`, see [breakAt]); [TextMatch.term] indexes
+  /// [TextFindResult.terms].
+  final List<TextMatch> matches;
+
+  /// A cross-line match: the offset of the "\n" joining the text to the next
+  /// one. Null: offsets into the text itself.
+  final int? breakAt;
+}
+
+/// What [findInTexts] found.
+final class TextFindResult {
+  const TextFindResult(this.texts, this.terms, this.truncated, this.declined);
+
+  /// The matching texts, in the given order.
+  final List<TextMatches> texts;
+
+  /// The terms the matches name (term id = index).
+  final List<String> terms;
+
+  /// A word's expansion hit its cap ([SearchInfo.truncated]).
+  final bool truncated;
+
+  /// The request cannot be answered without an index (a substring search).
+  final bool declined;
+}
+
+/// Find in texts with no index (a book view, a PDF page, a folder's files):
+/// the library search's [options] (words with their flags: wildcards,
+/// grammar, fuzzy, spelling variants, alternatives, phrases, distance, order,
+/// proximity, word match, negative words, cross-line) run on [texts] by the
+/// same engine code as the library search, so the matches equal the indexed
+/// search's on these texts. Each text is one line, in order; every
+/// occurrence in a matching text is marked. [cancel] stops it (a
+/// [SeforimEngineException]).
+TextFindResult findInTexts(SearchOptions options, List<String> texts, {SearchCancelToken? cancel}) {
+  final n = SeforimNative.instance;
+  final json = using((a) {
+    final (j, jl) = utf8Native(jsonEncode(options.toJson()), a);
+    final ptrs = a<Pointer<Uint8>>(texts.isEmpty ? 1 : texts.length);
+    final lens = a<Size>(texts.isEmpty ? 1 : texts.length);
+    for (var i = 0; i < texts.length; i++) {
+      final (p, l) = utf8Native(texts[i], a);
+      ptrs[i] = p;
+      lens[i] = l;
+    }
+    return n.takeString(n.findInTexts(j, jl, ptrs, lens, texts.length, cancel?.handle ?? nullptr));
+  });
+  final o = jsonDecode(json) as Map<String, dynamic>;
+  return TextFindResult(
+    [
+      for (final m in o['matches'] as List)
+        TextMatches(
+          (m as Map<String, dynamic>)['text'] as int,
+          _triples((m['marks'] as List).cast<int>()),
+          m['break_at'] as int?,
+        ),
+    ],
+    (o['terms'] as List).cast<String>(),
+    o['truncated'] as bool,
+    o['declined'] as bool,
+  );
+}
+
+List<TextMatch> _triples(List<int> marks) =>
+    [for (var i = 0; i + 2 < marks.length; i += 3) TextMatch(marks[i], marks[i + 1], marks[i + 2])];

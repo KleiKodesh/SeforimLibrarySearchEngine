@@ -143,6 +143,38 @@ pub fn round_trip(msgpack: bool) {
         let r = se_search(lib, q.as_ptr(), q.len());
         assert_eq!(se_search_hit_count(r), 1);
         se_search_close(r);
+        // a line regex over the library (Otzaria's line kind): candidates the
+        // host's texts decide, every match marked, exact counts from the texts
+        let q = enc(msgpack, &json!({"line_regex": "/^alpha[ ,]beta$/", "sources": "library"}));
+        let r = se_search_stream(lib, q.as_ptr(), q.len(), ptr::null());
+        assert!(!r.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        assert_eq!(se_search_stream_pull(r, u64::MAX, -1), 1);
+        assert_eq!(se_search_hit_count(r), 1);
+        assert_eq!(se_search_count_needs_text(r), 1);
+        let texts = ["alpha beta", "alpha  beta gamma"];
+        let ptrs: Vec<*const u8> = texts.iter().map(|t| t.as_ptr()).collect();
+        let lens: Vec<usize> = texts.iter().map(|t| t.len()).collect();
+        let b = se_search_locate_batch(r, ptrs.as_ptr(), lens.as_ptr(), 2);
+        let flat = std::slice::from_raw_parts(b.data, b.len).to_vec();
+        se_buffer_free(b);
+        // [1, score, distance, window words, start 0, end 10, flags, 1 mark, (0, 10, term 0)], then [0]
+        assert_eq!(flat, vec![1, 0, 0, u32::MAX, 0, 10, 0, 1, 0, 10, 0, 0]);
+        assert_eq!(take(msgpack, se_search_take_new_terms(r)), json!(["/^alpha[ ,]beta$/"]));
+        assert_eq!(take(msgpack, se_search_counts(r))["exact"], false);
+        assert_eq!(se_search_count_batch(r, ptrs.as_ptr(), lens.as_ptr(), 1), 1);
+        let counts = take(msgpack, se_search_counts(r));
+        assert_eq!((&counts["total"], &counts["exact"]), (&json!(1), &json!(true)));
+        se_search_close(r);
+        // find in texts with no index: the library search's words + flags on given texts
+        let q = enc(msgpack, &json!({"terms": [{"text": "beta"}, {"text": "alpha"}], "max_word_distance": 1, "require_ordered": true}));
+        let texts = ["alpha beta", "alpha x beta and alpha y y beta", "beta alpha"];
+        let ptrs: Vec<*const u8> = texts.iter().map(|t| t.as_ptr()).collect();
+        let lens: Vec<usize> = texts.iter().map(|t| t.len()).collect();
+        let found = take(msgpack, se_find_in_texts(q.as_ptr(), q.len(), ptrs.as_ptr(), lens.as_ptr(), 3, ptr::null()));
+        assert_eq!(found["matches"], json!([{"text": 1, "marks": [8, 4, 0, 17, 5, 1]}, {"text": 2, "marks": [0, 4, 0, 5, 5, 1]}]), "{found}");
+        assert_eq!(found["terms"], json!(["beta", "alpha"]));
+        let bad = enc(msgpack, &json!({"line_regex": "/a b$/"}));
+        assert!(se_find_in_texts(bad.as_ptr(), bad.len(), ptrs.as_ptr(), lens.as_ptr(), 3, ptr::null()).is_null());
         se_index_close(lib);
 
         // a user regex plan, and the line matcher of a pattern that spans a space

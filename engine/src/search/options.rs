@@ -41,8 +41,9 @@ pub struct SearchOptions {
     /// options below. Words with `exclude` form the negative query.
     pub terms: Vec<WordSpec>,
     /// A line regex (a pattern crossing spaces, or with `^` / `$` / `\b`;
-    /// Otzaria's user regex Line kind, decided by the app): not a library search (the search rejects it, see
-    /// `SearchRequest::line_regex`); it runs in one book's text.
+    /// Otzaria's user regex Line kind, decided by the app): the whole query,
+    /// matched on each line's text over the library (see
+    /// `SearchRequest::line_regex`); `terms` and the word options are unused.
     pub line_regex: Option<String>,
 
     // ── Word options: every word, unless the word's own flags override ──
@@ -561,9 +562,12 @@ impl SearchOptions {
 
     fn to_request_inner(&self, keep_marks: bool) -> Result<SearchRequest> {
         if let Some(pattern) = &self.line_regex {
-            // a line regex is not a library search (see `SearchRequest::line_regex`)
+            // the whole query is the line pattern: no word options (see `SearchRequest::line_regex`)
             return Ok(SearchRequest {
                 line_regex: Some(pattern.clone()),
+                order: self.order,
+                book_generations: self.book_generations.clone(),
+                sources: self.sources,
                 context_words: self.context_words,
                 books: self.books.clone(),
                 position_ranges: self.position_ranges.clone(),
@@ -1794,9 +1798,15 @@ pub struct SearchRequest {
     /// whenever a text-level rule applies). Off (default): costs nothing.
     pub word_windows: bool,
     /// Otzaria's user regex of the `Line` kind (the whole wrapped query,
-    /// `/.../`). Not a library search: a request carrying it is rejected
-    /// with [`Error::Unsupported`]; the line kind runs in one book's text
-    /// (a host's regex-in-book helper).
+    /// `/.../`), matched on each line's TEXT over the library
+    /// (`search::_regex::line::library`): the hits are candidates from the
+    /// pattern's fixed words (every line in scope when none is selective),
+    /// streamed in catalog order (generation order when asked), and the
+    /// host's texts decide them (`count_needs_text`: the session's locate
+    /// gives a matching line's every match, None otherwise; `count_batch`
+    /// counts exactly). The groups, word options, distance, negative words
+    /// and phrase alternatives are unused; book filters, position ranges,
+    /// skip positions, resume and sources apply.
     pub line_regex: Option<String>,
     /// Resume (FtsLib's `afterPosition`): only lines at catalog positions
     /// strictly after this one; None = from the start. Positions are the

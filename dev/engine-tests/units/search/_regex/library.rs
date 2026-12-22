@@ -1,0 +1,158 @@
+//! The tests of `seforim_engine::search::_regex::line::library`: Otzaria's
+//! line kind of user regex over the whole library, the hits candidates the
+//! texts decide.
+
+use seforim_engine::*;
+
+fn build(dir: &std::path::Path, options: IndexOptions, texts: &[(u64, &str)]) -> LineIndex {
+    let index = LineIndex::create_sample(dir, options).unwrap();
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    for (i, (book, text)) in texts.iter().enumerate() {
+        w.add(&LineDoc {
+            line_id: 100 + i as u64,
+            position: i as u64,
+            book_id: *book,
+            text: (*text).into(),
+            scope_key: None,
+            no_cross: false,
+            extra: Vec::new(),
+        })
+        .unwrap();
+    }
+    w.commit(None).unwrap();
+    index
+}
+
+const TEXTS: &[(u64, &str)] = &[
+    (1, "שמע ישראל אמר משה"),
+    (1, "ישראל שמע"),
+    (1, "(א) שמע בני מוסר אביך"),
+    (2, "אמר רבי שמע ישראל"),
+    (2, "שמעון אמר ישראל"),
+    (2, "ספר"),
+    (3, "ספר תורה"),
+    (3, "<b>שמע</b> ישראל"),
+];
+
+fn text_of<'a>(index_text: &[(u64, &'a str)], line_id: u64) -> &'a str {
+    index_text[(line_id - 100) as usize].1
+}
+
+/// The matching lines of a line regex (ids) and the counts, fed as a host does.
+fn run(index: &LineIndex, options: SearchOptions) -> (Vec<u64>, HitCounts, usize) {
+    let mut r = index.search_options_streaming(&options, None).unwrap_or_else(|e| panic!("{:?}: {e}", options.line_regex));
+    r.pull(usize::MAX, None).unwrap();
+    assert!(r.count_needs_text(), "a line regex is decided by the texts");
+    assert!(r.session.is_line_regex());
+    let texts: Vec<&str> = r.hits.iter().map(|h| text_of(TEXTS, h.line_id)).collect();
+    let snippets = r.session.try_locate_many(&texts).unwrap();
+    let matched: Vec<u64> = r.hits.iter().zip(&snippets).filter(|(_, s)| s.is_some()).map(|(h, _)| h.line_id).collect();
+    r.count_batch(&texts).unwrap();
+    (matched, r.counts(), r.hits.len())
+}
+
+fn regex(q: &str) -> SearchOptions {
+    SearchOptions { line_regex: Some(q.into()), ..Default::default() }
+}
+
+#[test]
+fn anchored_and_cross_space_patterns_over_the_library() {
+    for options in [
+        IndexOptions { positions: true, keep_marks: false },
+        IndexOptions { positions: false, keep_marks: false },
+        IndexOptions { positions: true, keep_marks: true },
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let index = build(dir.path(), options, TEXTS);
+        // `^` anchors the line, past a leading enumerator `(x) `; markup is no text
+        let (ids, counts, candidates) = run(&index, regex("/^שמע /"));
+        assert_eq!(ids, vec![100, 102, 107], "{options:?}");
+        assert_eq!(counts.total, 3);
+        assert!(counts.exact);
+        assert_eq!(counts.books, vec![(1, 2), (3, 1)]);
+        assert!(candidates >= 3 && candidates <= TEXTS.len());
+        // `$`, and a pattern crossing a space
+        assert_eq!(run(&index, regex("/ישראל$/")).0, vec![103, 104, 107], "{options:?}");
+        assert_eq!(run(&index, regex("/שמע[ ,].*משה/")).0, vec![100], "{options:?}");
+        // a whole line of one word (no fixed word narrows past it: the word itself)
+        assert_eq!(run(&index, regex("/^ספר$/")).0, vec![105], "{options:?}");
+        // a word fragment glued in a longer term (`שמעון`) is a candidate, never a match
+        let (ids, _, candidates) = run(&index, regex("/^שמע\\b/"));
+        assert_eq!(ids, vec![100, 102, 107]);
+        assert!(candidates >= 4, "the term `שמעון` is a candidate of the open fragment");
+        // no selective fixed word: every line is a candidate
+        let (ids, _, candidates) = run(&index, regex("/^\\S+ \\S+$/"));
+        assert_eq!(ids, vec![101, 106, 107], "{options:?}");
+        assert_eq!(candidates, TEXTS.len());
+    }
+}
+
+#[test]
+fn filters_resume_order_and_snippets() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = build(dir.path(), IndexOptions::default(), TEXTS);
+    // book filter and resume
+    let books = SearchOptions { books: Some(vec![2, 3]), ..regex("/ישראל$/") };
+    assert_eq!(run(&index, books).0, vec![103, 104, 107]);
+    let books = SearchOptions { books: Some(vec![1]), ..regex("/ישראל$/") };
+    assert!(run(&index, books).0.is_empty());
+    let after = SearchOptions { after_position: Some(3), ..regex("/ישראל$/") };
+    assert_eq!(run(&index, after).0, vec![104, 107]);
+    // generation order: the generations decide, catalog inside a generation
+    let generation = SearchOptions {
+        order: ResultsOrder::Generation,
+        book_generations: vec![(1, 3), (2, 2), (3, 1)],
+        ..regex("/^שמע /")
+    };
+    assert_eq!(run(&index, generation).0, vec![107, 100, 102]);
+    // relevance is served in catalog order, with a notice
+    let mut r = index.search_options(&SearchOptions { order: ResultsOrder::Relevance, ..regex("/^שמע /") }).unwrap();
+    assert!(r.notices().iter().any(|n| n == search::_regex::line::library::NOTICE_LINE_REGEX_CATALOG));
+    // the snippet: the whole line, every match marked, the pattern its one term
+    let text = "שמע ישראל אמר שמע ישראל";
+    let s = r.session.locate(text).unwrap();
+    assert_eq!((s.start, s.end), (0, text.encode_utf16().count()));
+    assert_eq!(s.marks, vec![0, 3, 0]);
+    let mut every = index.search_options(&regex("/שמע[ ,]ישראל/")).unwrap();
+    assert_eq!(every.session.locate(text).unwrap().marks, vec![0, 9, 0, 14, 9, 0]);
+    assert!(!s.is_short(8));
+    assert_eq!(r.session.all_terms(), ["/^שמע /"]);
+    // a candidate that does not match: no snippet, not counted
+    assert!(r.session.locate("שמעון אמר").is_none());
+}
+
+#[test]
+fn open_fragments_read_the_fm_sidecar_like_the_walk() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = build(dir.path(), IndexOptions::default(), TEXTS);
+    let walked: Vec<_> = ["/\\w*מע .*ראל$/", "/\\w+מע[ ,]ישר\\w*/", "/אמר .*/"].iter().map(|q| run(&index, regex(q))).collect();
+    assert!(index.build_fm_sidecar().unwrap());
+    let read: Vec<_> = ["/\\w*מע .*ראל$/", "/\\w+מע[ ,]ישר\\w*/", "/אמר .*/"].iter().map(|q| run(&index, regex(q))).collect();
+    assert_eq!(walked, read);
+    assert_eq!(read[0].0, vec![103, 107]);
+    assert_eq!(read[1].0, vec![100, 103, 107]);
+    assert_eq!(read[2].0, vec![100, 103, 104]);
+}
+
+#[test]
+fn a_word_too_long_to_be_a_term_is_still_a_candidate() {
+    // the long word holds the fixed word, but no index term names it
+    let line = format!("אחר שמע{}", "א".repeat(200));
+    let texts: Vec<(u64, &str)> = vec![(1, "אחר"), (1, &line), (1, "שמע ישראל")];
+    let dir = tempfile::tempdir().unwrap();
+    let index = build(dir.path(), IndexOptions::default(), &texts);
+    let mut r = index.search_options(&regex("/שמע\\w+$/")).unwrap();
+    let ids: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
+    assert_eq!(ids, vec![101, 102]);
+    assert!(r.session.locate(&line).is_some());
+    assert!(r.session.locate("שמע ישראל").is_none());
+}
+
+#[test]
+fn cancel_stops_the_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = build(dir.path(), IndexOptions::default(), TEXTS);
+    let token = CancelToken::new();
+    token.cancel();
+    assert!(matches!(index.search_options_cancellable(&regex("/^שמע /"), Some(token)), Err(Error::Cancelled)));
+}

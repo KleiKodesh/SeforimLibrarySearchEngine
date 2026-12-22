@@ -105,6 +105,16 @@ void main() {
       expect(reps.first.siblings.map((x) => x.lineIndex), [1, 2]);
       expect(g.last.counts!.total, 10);
 
+      // a line regex (Otzaria's line kind): only the lines the texts pass,
+      // offset counts passing hits, exact counts from the texts
+      final rx = await lib.search(SearchOptions(lineRegex: r'/^w[12] /'), pageSize: 1, withCounts: true).toList();
+      expect([for (final p in rx) ...p.results].map((h) => h.lineId), [7, 8, 2, 3]);
+      expect(rx.last.counts!.total, 4);
+      expect(rx.last.counts!.byBook, {1: 2, 2: 2});
+      final rxMore = await lib.search(SearchOptions(lineRegex: r'/^w[12] /'), offset: 1, limit: 2).toList();
+      expect([for (final p in rxMore) ...p.results].map((h) => h.lineId), [8, 2]);
+      expect((await lib.counts(SearchOptions(lineRegex: r'/^w3 alpha/'))).total, 2);
+
       final c = await lib.counts(SearchOptions(terms: ftsTerms('alpha')));
       expect(c.exact, isTrue);
       expect(c.total, 10);

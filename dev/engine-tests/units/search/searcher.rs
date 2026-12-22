@@ -1861,11 +1861,12 @@ fn user_regex_queries_walk_the_dictionary() {
         assert_eq!(found_with(Some(1), true), vec![0, 1], "positions={positions}");
         assert_eq!(found_with(None, true), vec![0, 1], "positions={positions}");
         // an invalid pattern is plain text (no hit here); a pattern spanning
-        // a space is the Line kind: rejected in library search (book view only)
+        // a space is the Line kind: a library search of candidates the texts
+        // decide (tests in `_regex::library`)
         assert_eq!(found("/a(b/"), Vec::<u64>::new());
         for q in ["/a[ ,]b/", "/^ab/", "/ab$/", "/a\\b b/"] {
-            let e = index.search_options(&ftslib_query_syntax::opts(&q));
-            assert!(matches!(e, Err(seforim_engine::Error::Unsupported(ref m)) if m.contains("line regex")), "{q}");
+            let r = index.search_options(&ftslib_query_syntax::opts(&q)).unwrap_or_else(|e| panic!("{q}: {e}"));
+            assert!(r.session.is_line_regex() && r.count_needs_text() == !r.hits.is_empty(), "{q}");
         }
         // off (FtsLib's default): the slashes are plain text, no regex
         let plain = ftslib_query_syntax::opts_plain("/AB[CD]/");

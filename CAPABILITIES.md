@@ -53,7 +53,7 @@ Design and details: [ENGINE-REFERENCE.md](ENGINE-REFERENCE.md).
 - Matched terms per word group returned with the hits (`se_search_group_terms`).
 - Snippets: window, context words, marks as UTF-16 offsets on host texts; best window or all matches (`snippets.rs`).
 - Hit positions of chosen hits from the postings, no text (`se_search_hit_positions`).
-- Find in an open text with no index: words or a phrase, quote / mark options (`se_find_all_matches`); the library search's whole request (word signs, distance, order, proximity, phrases, negative words, cross-line) on given texts, equal to the indexed search (`find_in_text.rs`, `se_find_in_texts`).
+- Unindexed search (find in an open text with no index): words or a phrase, quote / mark options (`se_find_all_matches`); the library search's whole request (word signs, distance, order, proximity, phrases, negative words, cross-line) on given texts, equal to the indexed search (`unindexed_search.rs`, `se_find_in_texts`).
 
 ## Other (`engine/src`)
 

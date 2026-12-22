@@ -2458,7 +2458,7 @@ The snippet locator (`SnippetWindowLocator`, FtsLib's too) has a match mode
   into an index held in memory for the call (positions on; marks kept only when the request is
   vocalized), the real search runs, and the matching texts are located in all-matches mode.
   So the matches equal the indexed search's on the same texts (unit test
-  `find_in_text::every_kind_of_request_equals_the_indexed_search`, C# SelfTest "find in texts", Dart
+  `unindexed_search::every_kind_of_request_equals_the_indexed_search`, C# SelfTest "find in texts", Dart
   `findInTexts` test). Output: `{matches:[{text, marks:[start,length,term,...], break_at?}],
   terms, truncated, declined}`; a cross-line match's offsets are into `text + "\n" + next`,
   `break_at` the `\n`. Not for `line_regex` (one text: `se_line_regex_*`). Cost: one in-memory

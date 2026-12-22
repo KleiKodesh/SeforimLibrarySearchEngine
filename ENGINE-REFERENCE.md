@@ -3004,7 +3004,11 @@ Checked on the full seforim.db (hybrid-full-library.yml, run 50947374523, the C#
 median: 7-20 ms, 78 ms for שבת (250,061 full-text hits). The semantic side's own time (query embedding and the
 vector scan) is not in that number: CI has no full vector set.
 
-Known limits: the two sides run one after the other (not in parallel); no paging session (each page is a new
+The two sides run at once: the full-text search on the calling thread while the semantic side (votes, query
+embedding, vector scan, resolution) runs on another (`seforim_semantic::Engine::hybrid_search_with`, the
+coordinator's `prepare_semantic` / `fuse_prepared`); then the fusion.
+
+Known limits: no paging session (each page is a new
 call:
 the full-text search runs again); on an index with several segments (after an update, before its merge) the
 book map is read per segment per call. First-page time with a real vector set: not measured (see above).

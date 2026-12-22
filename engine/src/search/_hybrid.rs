@@ -20,7 +20,8 @@
 //!    (`seforim_semantic::Engine::hybrid_search`). Without a vector set the lexical
 //!    candidates are ranked by the same coordinator alone, with the reason.
 //!
-//! One cancel token stops both sides.
+//! The full-text side runs on the calling thread while the semantic side embeds and scans on
+//! another (`seforim_semantic::Engine::hybrid_search_with`). One cancel token stops both sides.
 
 use std::collections::HashMap;
 
@@ -246,85 +247,108 @@ impl LineIndex {
             })
             .min(MAX_LEXICAL_POOL);
 
-        // 1. The full-text side, unless the search is semantic only.
-        let (lexical, line_ids, fulltext_total, info) = match full_text {
-            None => (Vec::new(), HashMap::new(), 0, SearchInfo::default()),
-            Some(_) if semantic.mode == HybridMode::Semantic => {
-                (Vec::new(), HashMap::new(), 0, SearchInfo::default())
-            }
-            Some(mut full_text) => {
-                full_text.with_scores = full_text.order != ResultsOrder::Relevance;
-                let found = self.search_cancellable(&full_text, Some(cancel.clone()))?;
-                let total = found.hits.len() as u64;
-                let scores = found.scores().ok_or_else(|| {
-                    Error::Unsupported("hybrid search: the full-text search gave no scores".into())
-                })?;
-                let best = best_by_score(scores, pool);
-                let keys: Vec<u64> = best.iter().map(|&i| found.hits[i].line_id).collect();
-                let columns = &request.columns;
-                let line_index: Vec<Option<u64>> = match &columns.line_index {
-                    Some(name) => column(self, name, &keys)?,
-                    None => {
-                        let books = best.iter().map(|&i| found.hits[i].book_id).collect();
-                        let first = self.book_first_positions(&books)?;
-                        best.iter()
-                            .map(|&i| {
-                                let hit = &found.hits[i];
-                                first.get(&hit.book_id).and_then(|&f| hit.position.checked_sub(f))
-                            })
-                            .collect()
-                    }
-                };
-                let section = columns
-                    .section
-                    .as_deref()
-                    .map(|n| column(self, n, &keys))
-                    .transpose()?;
-                let line_hash = columns
-                    .line_hash
-                    .as_deref()
-                    .map(|n| column(self, n, &keys))
-                    .transpose()?;
-                let text = columns
-                    .text
-                    .as_deref()
-                    .map(|n| self.stored_text(n, &keys))
-                    .transpose()?;
-                let mut lexical = Vec::with_capacity(best.len());
-                let mut line_ids = HashMap::with_capacity(best.len());
-                for (j, &i) in best.iter().enumerate() {
-                    let Some(line) = line_index[j] else { continue };
-                    let hit = found.hits[i];
-                    // The semantic key holds 32-bit book ids and line indexes: a line outside it
-                    // (a footnote's virtual notes book, a user document) is left out of the list.
-                    if hit.book_id > u64::from(u32::MAX) || line > u64::from(u32::MAX) {
-                        continue;
-                    }
-                    line_ids.insert((hit.book_id, line), hit.line_id);
-                    lexical.push(LexicalHit {
-                        book_id: hit.book_id,
-                        line_index: line,
-                        score: scores[i],
-                        text: text.as_ref().and_then(|t| t[j].clone()).unwrap_or_default(),
-                        section: section.as_ref().and_then(|s| s[j]).unwrap_or(0),
-                        line_hash: line_hash.as_ref().and_then(|h| h[j]).unwrap_or(0),
-                        facets: Vec::new(),
-                    });
+        // 1. The full-text side (unless the search is semantic only), run on this thread while
+        //    the semantic side embeds and scans on another (`hybrid_search_with`).
+        let mut side: Option<(HashMap<(u64, u64), u64>, u64, SearchInfo)> = None;
+        let full_text_side = || -> Result<Vec<LexicalHit>> {
+            let (lexical, line_ids, total, info) = match full_text {
+                None => (Vec::new(), HashMap::new(), 0, SearchInfo::default()),
+                Some(_) if semantic.mode == HybridMode::Semantic => {
+                    (Vec::new(), HashMap::new(), 0, SearchInfo::default())
                 }
-                (lexical, line_ids, total, found.info())
-            }
+                Some(mut full_text) => {
+                    full_text.with_scores = full_text.order != ResultsOrder::Relevance;
+                    let found = self.search_cancellable(&full_text, Some(cancel.clone()))?;
+                    let total = found.hits.len() as u64;
+                    let scores = found.scores().ok_or_else(|| {
+                        Error::Unsupported("hybrid search: the full-text search gave no scores".into())
+                    })?;
+                    let best = best_by_score(scores, pool);
+                    let keys: Vec<u64> = best.iter().map(|&i| found.hits[i].line_id).collect();
+                    let columns = &request.columns;
+                    let line_index: Vec<Option<u64>> = match &columns.line_index {
+                        Some(name) => column(self, name, &keys)?,
+                        None => {
+                            let books = best.iter().map(|&i| found.hits[i].book_id).collect();
+                            let first = self.book_first_positions(&books)?;
+                            best.iter()
+                                .map(|&i| {
+                                    let hit = &found.hits[i];
+                                    first.get(&hit.book_id).and_then(|&f| hit.position.checked_sub(f))
+                                })
+                                .collect()
+                        }
+                    };
+                    let section = columns
+                        .section
+                        .as_deref()
+                        .map(|n| column(self, n, &keys))
+                        .transpose()?;
+                    let line_hash = columns
+                        .line_hash
+                        .as_deref()
+                        .map(|n| column(self, n, &keys))
+                        .transpose()?;
+                    let text = columns
+                        .text
+                        .as_deref()
+                        .map(|n| self.stored_text(n, &keys))
+                        .transpose()?;
+                    let mut lexical = Vec::with_capacity(best.len());
+                    let mut line_ids = HashMap::with_capacity(best.len());
+                    for (j, &i) in best.iter().enumerate() {
+                        let Some(line) = line_index[j] else { continue };
+                        let hit = found.hits[i];
+                        // The semantic key holds 32-bit book ids and line indexes: a line outside it
+                        // (a footnote's virtual notes book, a user document) is left out of the list.
+                        if hit.book_id > u64::from(u32::MAX) || line > u64::from(u32::MAX) {
+                            continue;
+                        }
+                        line_ids.insert((hit.book_id, line), hit.line_id);
+                        lexical.push(LexicalHit {
+                            book_id: hit.book_id,
+                            line_index: line,
+                            score: scores[i],
+                            text: text.as_ref().and_then(|t| t[j].clone()).unwrap_or_default(),
+                            section: section.as_ref().and_then(|s| s[j]).unwrap_or(0),
+                            line_hash: line_hash.as_ref().and_then(|h| h[j]).unwrap_or(0),
+                            facets: Vec::new(),
+                        });
+                    }
+                    (lexical, line_ids, total, found.info())
+                }
+            };
+            side = Some((line_ids, total, info));
+            Ok(lexical)
         };
-        CancelToken::check(Some(&cancel))?;
 
         // 2. The semantic side and the fusion: SeforimSemanticSearch's coordinator.
         let token = seforim_semantic::CancellationToken::from_flag(cancel.flag());
-        let result = match vectors {
-            Some(engine) => engine.hybrid_search(&semantic, &lexical, &token),
-            None => {
-                seforim_semantic::Engine::hybrid_search_without_vectors(&semantic, &lexical, &token)
+        let (result, lexical_count) = match vectors {
+            Some(engine) => {
+                let mut count = 0;
+                let result = engine.hybrid_search_with(
+                    &semantic,
+                    || {
+                        let lexical = full_text_side()?;
+                        count = lexical.len();
+                        Ok::<_, Error>(lexical)
+                    },
+                    &token,
+                )?;
+                (result, count)
             }
-        }
-        .map_err(semantic_error)?;
+            None => {
+                let lexical = full_text_side()?;
+                CancelToken::check(Some(&cancel))?;
+                let result =
+                    seforim_semantic::Engine::hybrid_search_without_vectors(&semantic, &lexical, &token);
+                (result, lexical.len())
+            }
+        };
+        let result = result.map_err(semantic_error)?;
+        CancelToken::check(Some(&cancel))?;
+        let (line_ids, fulltext_total, info) = side.unwrap_or_default();
         let mut hits = result.hits;
         let mut order_truncated = false;
         if ordered {
@@ -367,7 +391,7 @@ impl LineIndex {
             fallback_reason: result.fallback_reason,
             generation: result.generation,
             fulltext_total,
-            fulltext_candidates: lexical.len() as u32,
+            fulltext_candidates: lexical_count as u32,
             order_truncated,
             fulltext: info,
             latency_ms: started.elapsed().as_millis() as u64,

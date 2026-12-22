@@ -167,7 +167,7 @@ void main() {
       '$a[$b]$c': ['$a$b$c'],
       '$a\u200F $b\u200E$c': [a, '$b$c'],
       '$a*$b~$c': ['$a$b$c'],
-      '\u05D6\u2019\u05DC $a\u2018': ["\u05D6'\u05DC", a],
+      '\u05D6\u2019\u05DC $a\u2018': ["\u05D6'\u05DC", "$a'"], // a trailing geresh stays (as in Otzaria)
       '$a:$b!$c?': [a, b, c],
       '$a($b)': [a, b],
       '$a\u05C3 $b\u05C0$c': [a, b, c], // sof pasuq, paseq

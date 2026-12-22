@@ -1031,15 +1031,24 @@ impl LineIndex {
         Ok(merged)
     }
 
-    /// Each book's first and last doc in `segment`, read once per segment.
+    /// Each book's first and last doc in `segment`. The map of one segment is kept: the
+    /// largest read lately. A segment less than half its size (a per-book update's, until the
+    /// merge) is read each time and does not replace it, so a search over both does not
+    /// read the large one's whole column again on every call; a merged segment (about as large
+    /// or larger) replaces it, and so does any segment once the kept one left the index.
     fn book_docs(&self, segment: &SegmentReader) -> Result<BookDocs> {
         let id = segment.segment_id();
+        let max_doc = segment.max_doc();
         let mut cache = self.book_docs.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((cached, map)) = cache.as_ref() {
+        if let Some((cached, _, map)) = cache.as_ref() {
             if *cached == id {
                 return Ok(map.clone());
             }
         }
+        // (a kept segment no longer in the index's view, after a merge, is replaced at once)
+        let keep = cache.as_ref().is_none_or(|(kept_id, kept, _)| {
+            max_doc >= kept / 2 || !self.reader.searcher().segment_readers().iter().any(|s| s.segment_id() == *kept_id)
+        });
         let column = crate::index::lines::fast_u64(segment, self.fields.book_id)?;
         let mut map: std::collections::HashMap<u64, (DocId, DocId)> = std::collections::HashMap::new();
         // a book's docs are one run in catalog order: the map is touched
@@ -1078,7 +1087,9 @@ impl LineIndex {
             close(&mut map, b, first, max_doc - 1);
         }
         let map = Arc::new(map);
-        *cache = Some((id, map.clone()));
+        if keep {
+            *cache = Some((id, max_doc, map.clone()));
+        }
         Ok(map)
     }
 

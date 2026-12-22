@@ -21,11 +21,11 @@ jobs:
             dev/otzaria-hybrid-reference
       - name: Otzaria 7.6.2's lists
         run: |
-          d=dev/otzaria-hybrid-reference
+          d="$GITHUB_WORKSPACE/dev/otzaria-hybrid-reference"
           cargo run --release --locked --manifest-path $d/Cargo.toml -- $d/fixture.json $d/queries.json > "$RUNNER_TEMP/otzaria.json"
-          python3 -m json.tool --no-ensure-ascii "$RUNNER_TEMP/otzaria.json" | head -400
+          cat "$RUNNER_TEMP/otzaria.json"; echo
       - name: Ours beside them
         run: |
-          d=dev/otzaria-hybrid-reference
+          d="$GITHUB_WORKSPACE/dev/otzaria-hybrid-reference"
           SEFORIM_OTZARIA_REFERENCE="$d/fixture.json,$d/queries.json,$RUNNER_TEMP/otzaria.json" \
             cargo test --release --locked -p engine-tests --test units -- search::_hybrid::the_ranking_beside_otzaria --nocapture --exact

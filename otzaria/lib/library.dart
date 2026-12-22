@@ -139,7 +139,8 @@ final class SeforimLibrary {
       SeforimIndexBuilder.needsBuild(indexDir, options: options);
 
   /// Opens the index at [indexDir] on a worker isolate, reading the database
-  /// through [source] (the host's own data layer). [closeSource]: [close]
+  /// through [source] (the host's own data layer), and reads the book titles
+  /// once (the result pages need them). [closeSource]: [close]
   /// also closes [source]. [userIndexDir]: also opens (with
   /// [createUserIndex], creates) that user index and attaches it
   /// ([openUserIndex]).
@@ -151,6 +152,15 @@ final class SeforimLibrary {
       String? nativePath}) async {
     final worker = await SearchWorker.spawn(indexDir, nativePath: nativePath);
     final lib = SeforimLibrary._(source, worker, indexDir, closeSource);
+    // the book titles every result page shows, read here once, so the first
+    // search after the app starts does not wait for them (CONTRIBUTING.md
+    // "Search speed": the cold first search as low as practical)
+    try {
+      await lib.bookTitles();
+    } catch (_) {
+      await worker.close();
+      rethrow;
+    }
     if (userIndexDir != null) {
       try {
         await lib.openUserIndex(userIndexDir, create: createUserIndex);

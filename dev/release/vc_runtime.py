@@ -8,10 +8,12 @@ installed redistributable.
 Source: the Visual Studio that built the library (vswhere -latest), its default redist
 folder VC/Redist/MSVC/<Microsoft.VCRedistVersion.default.txt>/<arch>/ (Microsoft.VC14x.CRT
 and Microsoft.VC14x.OpenMP): the runtime of the toolset that compiled the library, never older.
-Fails when a file is missing or built for another machine type.
+Fails when a file is missing or built for another machine type. Writes DIR/vc-runtime.sha256
+("<sha256>  <file>" per DLL), which hosts check before they ship the DLLs.
 """
 import argparse
 import glob
+import hashlib
 import os
 import shutil
 import struct
@@ -55,6 +57,7 @@ def main():
         version = f.read().strip()
     base = os.path.join(vs, r"VC\Redist\MSVC", version, args.arch)
     os.makedirs(args.out, exist_ok=True)
+    sums = []
     for folder, names in (("CRT", CRT), ("OpenMP", OPENMP)):
         dirs = [d for d in glob.glob(os.path.join(base, f"Microsoft.VC*.{folder}")) if os.path.isdir(d)]
         if len(dirs) != 1:
@@ -67,7 +70,12 @@ def main():
                 raise SystemExit(f"{src}: machine {machine(src):#x}, expected {args.arch}")
             dst = os.path.join(args.out, name)
             shutil.copyfile(src, dst)
+            with open(dst, "rb") as f:
+                sums.append(f"{hashlib.sha256(f.read()).hexdigest()}  {name}\n")
             print(f"{name:22} {os.path.getsize(dst):>9} bytes  from {dirs[0]}")
+    with open(os.path.join(args.out, "vc-runtime.sha256"), "w", newline="\n") as f:
+        f.writelines(sums)
+    print("".join(sums), end="")
     print(f"Visual C++ redistributable {version} ({args.arch})")
 
 

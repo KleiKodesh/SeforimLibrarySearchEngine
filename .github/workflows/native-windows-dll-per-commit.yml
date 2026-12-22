@@ -6,9 +6,9 @@
 # kitveihakodesh/lib/KitveiHakodesh.Search.csproj picks it up.
 # The same release carries the Visual C++ runtime DLLs the library imports (vcruntime140.dll,
 # vcruntime140_1.dll, msvcp140.dll, vcomp140.dll, x64, from the Visual Studio that built it;
-# dev/release/vc_runtime.py), for a host to ship beside it: no installed redistributable needed
+# dev/release/vc_runtime.py) and their SHA-256 sums (vc-runtime.sha256), for a host to ship beside it: no installed redistributable needed
 # (ENGINE-REFERENCE.md, "Windows runtime").
-# Dispatch with `sha` = an older master commit whose release has no runtime DLLs yet: adds them.
+# Dispatch with `sha` = an older master commit whose release lacks them (or their sums): adds them.
 name: native-windows-dll-per-commit
 
 on:
@@ -41,7 +41,7 @@ jobs:
           if assets="$(gh release view "native-$SHA" --json assets --jq '.assets[].name' 2>/dev/null)"; then
             echo "release=1" >> "$GITHUB_OUTPUT"
             missing=0
-            for f in vcruntime140.dll vcruntime140_1.dll msvcp140.dll vcomp140.dll; do
+            for f in vcruntime140.dll vcruntime140_1.dll msvcp140.dll vcomp140.dll vc-runtime.sha256; do
               grep -qx "$f" <<<"$assets" || missing=1
             done
             echo "runtime_missing=$missing" >> "$GITHUB_OUTPUT"
@@ -72,11 +72,11 @@ jobs:
         if: steps.have.outputs.release != '1'
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release create "native-${{ github.sha }}" target/release/seforim_search_native.dll vc-runtime/*.dll \
+          gh release create "native-${{ github.sha }}" target/release/seforim_search_native.dll vc-runtime/* \
             --target "${{ github.sha }}" --prerelease \
             --title "Native Windows x64 ${GITHUB_SHA::8}" \
             --notes "seforim_search_native.dll (windows-x64) built from ${{ github.sha }} by native-windows-dll-per-commit.yml, and the Visual C++ runtime DLLs it imports (x64, from the Visual Studio that built it) to ship beside it."
       - name: Add the runtime DLLs to the existing release
         if: steps.have.outputs.release == '1' && steps.have.outputs.runtime_missing == '1'
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release upload "native-${{ steps.have.outputs.sha }}" vc-runtime/*.dll --clobber
+        run: gh release upload "native-${{ steps.have.outputs.sha }}" vc-runtime/* --clobber

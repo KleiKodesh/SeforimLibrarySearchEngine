@@ -471,7 +471,8 @@ redistributable (many PCs have none, or a 2015 / 2017 one without `vcruntime140_
 the four DLLs beside the library (Microsoft's app-local deployment). The per-commit release
 `native-<sha>` (`native-windows-dll-per-commit.yml`) carries them beside the library: x64,
 copied by `dev/release/vc_runtime.py` from the Visual Studio that built it (`VC\Redist\MSVC\<default
-version>\x64\Microsoft.VC14x.CRT` and `...OpenMP`), so they are never older than its toolset; dispatch
+version>\x64\Microsoft.VC14x.CRT` and `...OpenMP`), so they are never older than its toolset, with
+their SHA-256 sums in `vc-runtime.sha256` (hosts verify before use); dispatch
 the workflow with `sha` to add them to an older release. Kitvei HaKodesh fetches them with the library
 (its `KitveiHakodesh.Core.csproj`, target `FetchEngineVcRuntime`) into every output beside
 `seforim_search_native.dll`. The tagged release (`release.yml`, x64 + arm64) does not carry them yet:

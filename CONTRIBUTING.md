@@ -38,6 +38,9 @@ Binding for every contributor: people, Claude and any other agent.
 - No other folders, and never scatter new ones around. A new top-level folder needs the maintainer's OK.
 - Folder names are plain and language-neutral (`lib`, `demo`), never `src`, `code`, `library` or
   project names.
+  One exception: `engine/src` stays. `engine/` also holds the submodules `tantivy` and
+  `SeforimSemanticSearch` (separate Cargo workspaces); Cargo refuses a package folder that contains
+  them, so the engine crate needs its own subfolder. Do not move it up.
 - The demos are the test projects, so a `lib` holds no tests: Dart tests in `otzaria/demo/test`,
   C# checks in `kitveihakodesh/demo` (`SelfTest*.cs`); the engine's Rust tests in `dev/engine-tests`.
 - Needed docs live at the root (`CAPABILITIES.md`, `USE-CASES.md`, `ENGINE-REFERENCE.md`), with no `docs/` folder.

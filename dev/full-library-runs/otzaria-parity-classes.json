@@ -86,24 +86,24 @@
    "real-book counts equal (1315); ours adds hits in notes books (issue #13)"
   ],
   "type:regex-line-gap": [
-   "notes + 1 line unexplained",
-   "Otzaria matches the line regex over the line with its notes rehydrated (15 footnoted books differ that way); book 2459: ours 2 lines, Otzaria 1, no footnotes: not explained (Otzaria's regex page is a Flutter stream only, no line list)"
+   "notes (intentional)",
+   "Otzaria matches the line regex over the line with its footnotes rehydrated (issue #13): in 15 footnoted books a note adds a match, in book 2459 (line 7005288, 2 footnotes) the rehydrated notes push the gap past .{0,20}; checked line by line (Otzaria's own LineView + LinePlan::is_match and inline_notes::rehydrate_inline_notes at e5b040a, ours se_line_regex_find, over every line of the differing books): on the raw line text both match the same lines, with the line's line_note bodies put back as Otzaria does every book's count is Otzaria's"
   ],
   "type:regex-line-words": [
-   "notes + 2 lines unexplained",
-   "footnoted books differ through rehydrated notes (issue #13); book 2372: ours 5 lines, Otzaria 3, no footnotes: not explained (no Otzaria line list for a regex)"
+   "notes (intentional)",
+   "Otzaria matches the line regex over the line with its footnotes rehydrated (issue #13): notes add matches in footnoted books, and a note body rehydrated between the words removes 3 (book 2372 lines 1345214, 1345592; book 6811 line 10572919); checked line by line (Otzaria's own LineView + LinePlan::is_match and inline_notes::rehydrate_inline_notes at e5b040a, ours se_line_regex_find, over every line of the differing books): on the raw line text both match the same lines, with the line's line_note bodies put back as Otzaria does every book's count is Otzaria's"
   ],
   "type:regex-line-scan": [
-   "unexplained (ours +5 lines)",
-   "5 books, ours one line more each (6014, 6790, 6811 without notes; 7728, 7988 with); the pattern ^.{3} .{3}$ is decided on the line text: not explained (no Otzaria line list for a regex)"
+   "notes (intentional)",
+   "Otzaria matches the line regex over the line with its footnotes rehydrated (issue #13: ours keeps notes as a separate book); the 5 ours-only lines are footnoted lines whose rehydrated note body breaks ^.{3} .{3}$ (9068453, 9916768, 9944530, 9535477, 9155933 in books 6014, 6790, 6811, 7728, 7988); checked line by line (Otzaria's own LineView + LinePlan::is_match and inline_notes::rehydrate_inline_notes at e5b040a, ours se_line_regex_find, over every line of the differing books): on the raw line text both match the same lines, with the line's line_note bodies put back as Otzaria does every book's count is Otzaria's"
   ],
   "type:regex-line-partial": [
-   "unexplained (ours +1 line)",
-   "book 6811: ours 10 lines, Otzaria 9, no footnotes: not explained (no Otzaria line list for a regex)"
+   "notes (intentional)",
+   "book 6811 line 10573551 starts with a footnote marker: ours (and Otzaria on the raw text) skip it as an edge enumerator so ^ holds; Otzaria rehydrates the note body after the marker (issue #13), so ^ no longer holds; checked line by line (Otzaria's own LineView + LinePlan::is_match and inline_notes::rehydrate_inline_notes at e5b040a, ours se_line_regex_find, over every line of the differing books): on the raw line text both match the same lines, with the line's line_note bodies put back as Otzaria does every book's count is Otzaria's"
   ],
   "rules:12": [
-   "first-page order (unexplained)",
-   "same 43780 lines (line-level equal after notes); on the first page our row 18 is line 6530217, which Otzaria shows later: one line placed differently, not explained"
+   "notes (intentional)",
+   "same 43780 lines (line-level equal after notes); first page: our row 17 is line 6530217 (book 3523) and row 18 our notes-book hit of that line's footnote (issue #13); Otzaria shows the line once, its note rehydrated into it, so our later rows shift by one (the page check now reads such a shift as notes: page.notes_shift)"
   ],
   "type:relevance-common": [
    "relevance order differs (ours, needs a decision)",

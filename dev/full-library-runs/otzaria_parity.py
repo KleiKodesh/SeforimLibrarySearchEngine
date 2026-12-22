@@ -163,7 +163,7 @@ def classify(c, classes):
         return tuple(classes[c["id"]])
     # every differing line carries footnotes (and the first page differs only in footnoted lines):
     # Otzaria rehydrates a line's notes into it, ours keeps them as a notes book
-    page_ok = not pg or pg["same"] or pg["one_side"] == pg["one_side_footnoted"]
+    page_ok = not pg or pg["same"] or pg["one_side"] == pg["one_side_footnoted"] or pg.get("notes_shift")
     if ln.get("ours_lines") is not None and not ln.get("errors") and page_ok and \
             ln["ours_only"] == ln["ours_only_footnoted"] and ln["otz_only"] == ln["otz_only_footnoted"]:
         return "notes (intentional)", ("footnotes are a separate virtual notes book (user decision, issue #13); Otzaria "
@@ -253,7 +253,12 @@ def main():
                 # the page's lines one side lacks: footnoted lines (and our notes hits) are where
                 # the notes rule moves a hit (Otzaria: on its line; ours: in the notes book)
                 miss = [l for l in zp if l not in set(op)] + [l for l in op if l not in set(zp)]
+                # our notes rows dropped: the rest is Otzaria's page in order (a notes hit takes a row of
+                # its own, Otzaria shows that line once, with the note in it), so only the tail shifts
+                real = [parent(l) for _, l in ours["page"] if l < R]
+                notes_shift = len(real) < len(op) and real == zp[:len(real)]
                 c["page"] = dict(same=first is None, first_diff=first, ours_len=len(op), otz_len=len(zp),
+                                 notes_shift=notes_shift,
                                  same_set=set(op) == set(zp), common=len(set(op) & set(zp)),
                                  ours_from=op[first:first + 3] if first is not None else [],
                                  otz_from=zp[first:first + 3] if first is not None else [],

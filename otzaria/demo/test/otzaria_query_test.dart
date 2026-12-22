@@ -43,7 +43,7 @@ void main() {
     ).toOptions().toJson();
     expect(all['proximity'], {
       'mode': 'ordered',
-      'gaps': [1, 1]
+      'gaps': [1, 2]
     });
   });
 

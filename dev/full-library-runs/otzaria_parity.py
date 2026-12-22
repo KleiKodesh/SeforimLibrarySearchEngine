@@ -5,7 +5,8 @@ through the Dart simple API (otzaria_demo `parity`) beside Otzaria's engine (dev
 
 usage: python -I -X utf8 dev/full-library-runs/otzaria_parity.py --lib <seforim_search_native> --index <ours>
          --db <seforim.db> --dart <otzaria_demo exe> --otz <driver exe> --otz-index <dir> --out <dir>
-         [--page 50] [--only id,id] [--diff-max 1500000] [--sample 6] [--otzaria-relevance]
+         [--page 50] [--only id,id] [--diff-max 1500000] [--sample 6] [--otzaria-relevance] [--variant text_parts]
+       python -I -X utf8 dev/full-library-runs/otzaria_parity.py --reclassify <result dir> [--variant text_parts]
 
 Cases (every search type):
 - `type:<id>`: dev/full-library-runs/search-speed-by-type-queries.json, each query with the Otzaria args
@@ -21,7 +22,9 @@ books account for, book by book, is classified `notes` automatically.
 For a case whose count differs (Otzaria total <= --diff-max), every hit of both sides is listed (ours: the
 request the Dart API built, through the C ABI; Otzaria: --limit all), notes lines mapped to their line, and
 sampled ours-only / Otzaria-only lines (with features) go into the result. Hand classes:
-dev/full-library-runs/otzaria-parity-classes.json (case id -> [class, reason]); else `unclassified`.
+dev/full-library-runs/otzaria-parity-classes.json (case id -> [class, reason]; section `cases`, or `--variant`'s
+own whole section, e.g. `text_parts` for an index of lines of parts); else `unclassified`. --reclassify: a published result
+folder's classes and report again with the current hand classes.
 --otzaria-relevance: ours ranks relevance as Otzaria 7.6.2 (search option `otzaria_relevance`) on every
 relevance case.
 Writes <out>/parity.json and <out>/parity-report.md. ASCII output only."""
@@ -174,10 +177,32 @@ def classify(c, classes):
     return "unclassified", "not analysed yet"
 
 
+def load_classes(variant):
+    """The hand classes: `cases`, or a variant's own whole section (e.g. `text_parts`: the index of lines of parts)."""
+    cf = HERE / "otzaria-parity-classes.json"
+    j = json.loads(cf.read_text(encoding="utf-8")) if cf.exists() else {}
+    return j.get(variant, {}) if variant else j.get("cases", {})
+
+
+def reclassify(path, variant):
+    """Classes and report of a published result folder again, with the current hand classes."""
+    d = Path(path)
+    data = json.loads((d / "parity.json").read_text(encoding="utf-8"))
+    classes = load_classes(variant)
+    for c in data["cases"]:
+        c["class"], c["reason"] = classify(c, classes)
+    (d / "parity.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    (d / "parity-report.md").write_text(report(data["meta"], data["cases"]), encoding="utf-8")
+    return 0
+
+
 def main():
+    if len(sys.argv) >= 3 and sys.argv[1] == "--reclassify":
+        return reclassify(sys.argv[2], sys.argv[4] if len(sys.argv) > 4 and sys.argv[3] == "--variant" else None)
     ap = argparse.ArgumentParser()
     for a in ("--lib", "--index", "--db", "--dart", "--otz", "--otz-index", "--out"):
         ap.add_argument(a, required=True)
+    ap.add_argument("--variant", help="hand classes of this section of the classes file (text_parts: lines of parts)")
     ap.add_argument("--page", type=int, default=50)
     ap.add_argument("--only")
     ap.add_argument("--diff-max", type=int, default=1_500_000)
@@ -191,8 +216,7 @@ def main():
     if o.only:
         only = set(o.only.split(","))
         cases = [c for c in cases if c["id"] in only or c["group"] in only]
-    cf = HERE / "otzaria-parity-classes.json"
-    classes = json.loads(cf.read_text(encoding="utf-8")).get("cases", {}) if cf.exists() else {}
+    classes = load_classes(o.variant)
     L = Lines(o.db)
     T = Texts(o.db)
     con = sqlite3.connect(f"file:{o.db}?mode=ro", uri=True)

@@ -173,6 +173,19 @@ await lib.close();
   `completeCounts(textParts: true)`); the source must implement `LineNotesSource`
   (`SeforimSqlDb` and `CompositeSeforimDataSource` do; `open` refuses one that
   holds notes without it). Default off: notes stay virtual notes books.
+  `IndexOptions(textParts: true, noteLayout: NoteLayout.otzaria)` lays a line
+  out as Otzaria 7.6.2 indexes it (`note_layout.dart`, read in its source:
+  `inline_notes::rehydrate_inline_notes`, `note_spans`, `note_positions`): the
+  `line_note` bodies go back at their `charPos` (`rehydrateLineNotes`), then
+  every footnote marker (`<sup class="footnote-marker">`) and body is cut out of
+  the line, whose words keep consecutive positions across the cut (a phrase
+  runs over a marker), and each run of adjacent markers / bodies is one part
+  (`otzariaNoteParts`; a marker's number stays a word of its line, beside its
+  note). Lines without notes lose their markers too. The layout is recorded in
+  the index payload (`"note_layout":"otzaria"`, `IndexInfo.noteLayout`; the
+  per-book update and `needsBuild` follow it) and the texts given back are the
+  laid-out ones (`otzariaNoteLayout`; `LineNotesSource.lineNoteRows` reads
+  `charPos` / `hasMarker`). Demo: `build --text-parts --otzaria-notes`.
 - `optional: true` (hook user-define): when no native library can be had
   (no file, no pinned prebuilt, no cargo) the build bundles nothing instead of
   failing; the app then must not load the engine.
@@ -273,7 +286,7 @@ The current Otzaria app is [github.com/Otzaria/otzaria](https://github.com/Otzar
 | תרגום ארמי | Host-side port of Otzaria's `TranslationLexicon` (package `TranslationLexicon`) over the app's `assets/dictionary.json`: both directions, single-word glosses only, cap 16, appended to the word's `WordOptions.alternatives`, as Otzaria's `translation_alternatives`. Demo: `--translation --dictionary path`. |
 | ניקוד / טעמים (match the typed marks) | `matchNikud` / `matchTeamim` (global or per word): Otzaria's rule (typed marks of the class required, untyped free) and its vocalized mode (only lines that carry a mark). Needs an index built with `--keep-marks`; without the options such an index searches exactly like the mark-stripped one. |
 | `distance` (gap), default scope "in order" | `SearchOptions.proximity = Proximity.ordered([distance, ...])`: the engine's own Otzaria proximity (each pair at most `distance` words apart, in order); positions index = span query, no-positions index = validated on the text by the locator, same lines. |
-| `customSpacing` | `Proximity.ordered(gaps)`, gap i = `customSpacing[i]`, a missing pair = the largest custom value (Otzaria's `resolve_gaps`); any order is ignored with it, as in Otzaria. |
+| `customSpacing` | `Proximity.ordered(gaps)`, gap i = `customSpacing[i]`, a missing pair = `distance` (Otzaria 7.6.2's `resolve_gaps`); any order is ignored with it, as in Otzaria. |
 | word indexes, dropped words | Index i = the i-th word as typed (the demo's split words joined by spaces), so `wordOptions`, `alternativeWords` and the gaps are sent as the user set them. The engine maps an override to every part of a word its separators split, and cuts the words it cannot search (one letter, 30+ letters, no letters) out of the proximity, merging their gaps (`g0 + g1`; any order: window minus one per dropped word). |
 | `anyOrder` | `Proximity.anyOrder(distance)`: all words inside one window of (k-1)(distance+1) positions, each at its own word (Otzaria's `Proximity::any_order`). |
 | `alternativeWords[i]` | `SearchOptions.words[i].alternatives`. In the CLI, write `a,b`. |

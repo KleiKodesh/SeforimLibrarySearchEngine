@@ -255,6 +255,23 @@ fn advanced_suffixes_any_letter() {
     assert!(!matches(&a, "תורהקקקקקק")); // 6 > 5
 }
 
+// Otzaria 7.6.2 user_prefix_window / user_suffix_window: the windows by the root's length.
+#[test]
+fn advanced_windows_follow_the_roots_length() {
+    let prefix = WalkOptions { advanced_prefixes: true, ..Default::default() };
+    let suffix = WalkOptions { advanced_suffixes: true, ..Default::default() };
+    let k = |n: usize| "\u{05E7}".repeat(n);
+    // (root, letters before, letters after)
+    for (root, before, after) in [("\u{05D0}\u{05DE}\u{05E8}", 3, 5), ("\u{05E8}\u{05D1}", 4, 6), ("\u{05E8}", 5, 7)] {
+        let p = walk(root, prefix.clone());
+        assert!(matches(&p, &format!("{}{root}", k(before))), "{root} {before}");
+        assert!(!matches(&p, &format!("{}{root}", k(before + 1))), "{root} {before}+1");
+        let s = walk(root, suffix.clone());
+        assert!(matches(&s, &format!("{root}{}", k(after))), "{root} {after}");
+        assert!(!matches(&s, &format!("{root}{}", k(after + 1))), "{root} {after}+1");
+    }
+}
+
 #[test]
 fn affix_windows_add_only_hebrew_letters_and_quotes() {
     // Otzaria hebrew_query.rs affix_windows_add_only_hebrew_letters_and_quotes

@@ -7,8 +7,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'data_source.dart';
-import 'models.dart' show joinLineParts;
+import 'models.dart' show NoteLayout, joinLineParts;
 import 'note_ids.dart';
+import 'note_layout.dart';
 
 /// A read-only SQL connection the host owns (its own sqlite library).
 abstract interface class SqlReadConnection {
@@ -335,23 +336,58 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource {
     return out;
   }
 
+  /// The `line_note` rows of real lines (an index of `NoteLayout.otzaria`):
+  /// one statement per chunk of line ids, each line's rows in `noteIndex`
+  /// order. An unreadable body is left out and recorded in
+  /// [unreadableLineIds] (under its virtual line id).
+  @override
+  Map<int, List<LineNote>> lineNoteRows(Iterable<int> lineIds) {
+    final out = <int, List<LineNote>>{};
+    if (!hasNotes) return out;
+    final ids = {for (final id in lineIds) if (!isVirtualId(id) && id >= 0 && id <= maxNoteSourceLineId) id}.toList();
+    for (final chunk in _chunks(ids)) {
+      final rs = _select(
+          'SELECT n.lineId, n.noteIndex, n.charPos, n.hasMarker, n.body FROM line_note n JOIN line l ON l.id = n.lineId'
+          ' WHERE n.lineId IN (${List.filled(chunk.length, '?').join(',')}) ORDER BY n.lineId, n.noteIndex',
+          chunk);
+      for (final r in rs) {
+        final lineId = r[0] as int, noteIndex = r[1] as int;
+        if (noteIndex < 0 || noteIndex > maxNoteIndex) continue;
+        final t = _lenientText(noteLineId(lineId, noteIndex), r[4]);
+        if (t != null) (out[lineId] ??= []).add(LineNote((r[2] as int?) ?? -1, ((r[3] as int?) ?? 0) != 0, t));
+      }
+    }
+    return out;
+  }
+
   /// [lineTexts] as an index of lines of parts (`IndexOptions.textParts`)
-  /// reads them: each real line joined with its notes ([joinLineParts] of
-  /// [lineNoteParts], the index builder's rule). The texts a synchronous host
-  /// passes to such an index's checks (counts, snippets).
-  Map<int, String> lineTextsWithNotes(Iterable<int> ids) => _withNotes(lineTexts(ids));
+  /// reads them: each real line with its notes as [layout] lays them out
+  /// ([lineTextForLayout], the index builder's rule). The texts a synchronous
+  /// host passes to such an index's checks (counts, snippets).
+  Map<int, String> lineTextsWithNotes(Iterable<int> ids, {NoteLayout layout = NoteLayout.appended}) =>
+      _withNotes(lineTexts(ids), layout);
 
   /// [snippetTexts] with each line's text as [lineTextsWithNotes] reads it
   /// (the neighbour context stays the plain lines).
-  Map<int, SnippetText> snippetTextsWithNotes(Iterable<int> lineIds, Iterable<int> shortLineIds) {
+  Map<int, SnippetText> snippetTextsWithNotes(Iterable<int> lineIds, Iterable<int> shortLineIds,
+      {NoteLayout layout = NoteLayout.appended}) {
     final read = snippetTexts(lineIds, shortLineIds);
-    final texts = _withNotes({for (final e in read.entries) e.key: e.value.text});
+    final texts = _withNotes({for (final e in read.entries) e.key: e.value.text}, layout);
     return {
       for (final e in read.entries) e.key: SnippetText(e.value.lineId, texts[e.key]!, e.value.before, e.value.after),
     };
   }
 
-  Map<int, String> _withNotes(Map<int, String> texts) {
+  Map<int, String> _withNotes(Map<int, String> texts, NoteLayout layout) {
+    if (layout == NoteLayout.otzaria) {
+      // every real line: its markers leave the line even without notes
+      final real = [for (final id in texts.keys) if (!isVirtualId(id)) id];
+      final rows = hasNotes ? lineNoteRows(real) : const <int, List<LineNote>>{};
+      for (final id in real) {
+        texts[id] = otzariaNoteLayout(texts[id]!, rows[id]);
+      }
+      return texts;
+    }
     if (!hasNotes) return texts;
     for (final e in lineNotes(texts.keys).entries) {
       final t = texts[e.key]!;

@@ -65,11 +65,11 @@ namespace KitveiHakodesh.Search
         public bool MatchTeamim { get; set; }
 
         /// <summary>קידומות (מתקדם): max letters before the word. Null = default
-        /// (3, or 5 for a word of ≤3 letters).</summary>
+        /// (Otzaria's: 5 / 4 / 3 for a word of 1 / 2 / 3+ chars).</summary>
         public int? PrefixMaxLetters { get; set; }
 
         /// <summary>סיומות (מתקדם): max letters after the word. Null = default
-        /// (5, or 7 for a word of ≤3 letters).</summary>
+        /// (Otzaria's: 7 / 6 / 5 for a word of 1 / 2 / 3+ chars).</summary>
         public int? SuffixMaxLetters { get; set; }
 
         /// <summary>חלק ממילה: max letters on each side. Null = default

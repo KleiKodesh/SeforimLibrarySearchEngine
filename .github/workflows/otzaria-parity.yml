@@ -3,7 +3,8 @@
 # (dev/full-library-runs/search-speed-by-type-queries.json) and of the FtsLib parity sets, the hit count, the
 # per-book counts and the first page (books, lines, order), ours through the Dart simple API on the app's
 # index (positions + keep marks) beside Otzaria's engine on its own index, one runner. text_parts: ours is built by
-# the Dart index builder with lines of parts (each line with its footnotes as one document, roadmap G13).
+# the Dart index builder with lines of parts (each line with its footnotes as one document, roadmap G13);
+# otzaria_notes: with text_parts, footnotes laid out as Otzaria 7.6.2 indexes them (NoteLayout.otzaria).
 # Results are printed into the log (artifact downloads may be blocked): the report, and the result folder as
 # base64 tar.gz between PARITY-B64-BEGIN / -END (strip the timestamps, `base64 -d | tar xz`); publish it as
 # dev/full-library-runs/results/otzaria-parity/.
@@ -27,6 +28,10 @@ on:
         default: false
       text_parts:
         description: ours built by the Dart index builder with lines of parts (IndexOptions.textParts, each line with its footnotes)
+        type: boolean
+        default: false
+      otzaria_notes:
+        description: with text_parts, footnote markers and bodies laid out as Otzaria 7.6.2 indexes them (NoteLayout.otzaria)
         type: boolean
         default: false
 
@@ -100,7 +105,7 @@ jobs:
           mkdir -p /c/bench/logs
           C:/bench/dartcli/bundle/bin/otzaria_demo.exe build --native "$PWD/target/release/seforim_search_native.dll" \
             --db "$(python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --find-only | tail -n1)" \
-            --index C:/bench/indexes/ours-marks --keep-marks --text-parts 2>&1 | tee /c/bench/logs/build-marks.log | sed 's/[^ -~]/?/g' | grep -vE '^  [0-9]+ lines, '
+            --index C:/bench/indexes/ours-marks --keep-marks --text-parts $([ "${{ inputs.otzaria_notes }}" = "true" ] && echo --otzaria-notes) 2>&1 | tee /c/bench/logs/build-marks.log | sed 's/[^ -~]/?/g' | grep -vE '^  [0-9]+ lines, '
           test -f C:/bench/indexes/ours-marks/meta.json
       - name: parity (ours through Dart vs Otzaria's engine)
         shell: bash
@@ -110,6 +115,7 @@ jobs:
           only=()
           [ -n "${{ inputs.only }}" ] && only=(--only "${{ inputs.only }}")
           [ "${{ inputs.otzaria_relevance }}" = "true" ] && only+=(--otzaria-relevance)
+          [ "${{ inputs.text_parts }}" = "true" ] && only+=(--variant text_parts)
           python -I -X utf8 dev/full-library-runs/otzaria_parity.py --lib "$PWD/target/release/seforim_search_native.dll" \
             --index C:/bench/indexes/ours-marks \
             --db "$(python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --find-only | tail -n1)" \

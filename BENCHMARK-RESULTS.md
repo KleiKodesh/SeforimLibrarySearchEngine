@@ -311,3 +311,28 @@ Otzaria otzaria_search_engine 7.6.2 (e5b040a) beside ours through the Dart simpl
 | large:60 | 692 | 1884 (1863) | divine names (intentional) | divine-name placeholder spellings are query-side alternatives in ours, always on (issue #39, user decision): the ours-only lines hold the other spelling; Otzaria searches the typed spelling only (its few Otzaria-only lines carry footnotes) |
 | rules:5 | 2776 | 2815 (2772) | Otzaria bug + notes | one line (3575814/3760145) holds a bare `&`: Otzaria's entity rule `&[^;]+;` deletes the words up to the next `;` (Otzaria bug, as with 5babbce); every other differing line carries footnotes (notes are a separate book, issue #13) |
 | rules:19 | 0 | 1786 (1754) | deliberate deviation | a query word of 128 bytes or more is dropped from the query, its position kept (user decision 2026-11-15); Otzaria keeps it as a required word and finds nothing |
+
+### Lines of parts with Otzaria's footnote layout (roadmap G13)
+
+The same comparison with ours built as lines of parts with Otzaria 7.6.2's footnote layout
+(`IndexOptions(textParts: true, noteLayout: NoteLayout.otzaria)`; otzaria-parity.yml `text_parts=true
+otzaria_notes=true`), run 51166749415 (commit d8af7fc): 163 cases, 128 equal (lines of parts with the markers kept
+in the line, run 51144273543: 120). Every class checked line by line with Otzaria 7.6.2's own code (e5b040a). Every case:
+[results/otzaria-parity/text-parts/parity-report.md](dev/full-library-runs/results/otzaria-parity/text-parts/parity-report.md);
+classes: `text_parts` in [otzaria-parity-classes.json](dev/full-library-runs/otzaria-parity-classes.json).
+
+| Class | Cases | Cause (checked) |
+|---|---:|---|
+| equal | 128 | |
+| entity rule (intended) | 11 | Otzaria deletes an HTML entity, gluing the letters around it into one word; ours breaks the word there (FtsLib rule). One line per case (e.g. 7963799); words:11's book 6748 (+1) not pinned |
+| line regex over inline notes | 6 | Otzaria runs a line regex over the line with its notes put back inline; ours over the indexed line of parts. Every differing line reproduced |
+| relevance order: tie order (intended) | 6 | as above |
+| Otzaria bug | 5 | a bare `&` with a later `;`: Otzaria's entity rule deletes the words between (lines 10431629, 3575814, 3760145) |
+| expansion cap (intended) | 3 | our expansion cap (infix-common equals Otzaria at Otzaria's 50,000-form cap but for the bare-`&` line) |
+| divine names (intentional) | 2 | as above |
+| Otzaria truncated | 1 | negative-medium: Otzaria reports truncated=true; one line |
+| deliberate deviation | 1 | as above |
+
+Fixed on the way (d8af7fc, both index layouts): advanced prefixes / suffixes take Otzaria's windows (5 / 4 / 3 letters
+before, 7 / 6 / 5 after a root of 1 / 2 / 3+ letters; was 5 / 7 for any word of up to 3 letters: suffix-common +1,555
+lines, prefix-common's book differences).

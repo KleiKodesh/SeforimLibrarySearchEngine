@@ -13,6 +13,7 @@ import 'data_source.dart';
 import 'grouping.dart';
 import 'index_builder.dart';
 import 'note_ids.dart' show isVirtualId, lineNoteParts;
+import 'note_layout.dart' show LineNote, otzariaNoteLayout;
 import 'user_documents.dart';
 import 'user_index.dart';
 
@@ -182,8 +183,10 @@ final class SeforimLibrary {
   final String indexDir;
 
   /// The index reads lines of parts ([IndexOptions.textParts]): a library
-  /// line's text is [joinLineParts] of the line and its notes ([withNotes]).
+  /// line's text is the line with its notes as [_noteLayout] lays them out
+  /// ([withNotes]).
   bool _textParts = false;
+  NoteLayout _noteLayout = NoteLayout.appended;
   Map<int, String>? _titles;
   Map<int, String>? _userTitles;
   UserIndex? _user;
@@ -217,7 +220,9 @@ final class SeforimLibrary {
     final lib = SeforimLibrary._(source, worker, indexDir, closeSource);
     try {
       // lines of parts: every text given back is the line joined with its notes
-      lib._textParts = (await worker.info()).textParts;
+      final info = await worker.info();
+      lib._textParts = info.textParts;
+      lib._noteLayout = info.noteLayout;
       if (lib._textParts && source.hasNotes && source is! LineNotesSource) {
         throw ArgumentError.value(source, 'source',
             'the index reads lines of parts (IndexOptions.textParts) and the database holds footnotes: '
@@ -334,10 +339,21 @@ final class SeforimLibrary {
   /// [texts] (library line texts by id, as [SeforimDataSource.lineTexts]
   /// reads them) as the index reads them: on an index of lines of parts
   /// ([IndexOptions.textParts]) each line joined with its footnote bodies
-  /// ([joinLineParts] of [lineNoteParts], the index builder's rule), in place;
+  /// ([joinLineParts] of [lineNoteParts], the index builder's rule), or with
+  /// [NoteLayout.otzaria] every line laid out as [otzariaNoteLayout], in place;
   /// otherwise unchanged. What a host passes to the engine's checks, and
   /// shows, for a hit's text ([snippetTexts] does the same).
   Future<Map<int, String>> withNotes(Map<int, String> texts) async {
+    if (_textParts && _noteLayout == NoteLayout.otzaria) {
+      // every real line: its footnote markers leave the line even without notes
+      final ids = [for (final id in texts.keys) if (!isVirtualId(id) && !_isUser(id)) id];
+      if (ids.isEmpty) return texts;
+      final rows = source.hasNotes ? await (source as LineNotesSource).lineNoteRows(ids) : const <int, List<LineNote>>{};
+      for (final id in ids) {
+        texts[id] = otzariaNoteLayout(texts[id]!, rows[id]);
+      }
+      return texts;
+    }
     if (!_textParts || !source.hasNotes) return texts;
     final ids = [for (final id in texts.keys) if (!isVirtualId(id)) id];
     if (ids.isEmpty) return texts;
@@ -354,7 +370,7 @@ final class SeforimLibrary {
   /// fetch for a host's [SnippetTextCache].
   Future<Map<int, SnippetText>> snippetTexts(List<int> lineIds, List<int> shortLineIds) async {
     final read = await source.snippetTexts(lineIds, shortLineIds);
-    if (!_textParts || !source.hasNotes) return read;
+    if (!_textParts || (!source.hasNotes && _noteLayout != NoteLayout.otzaria)) return read;
     final texts = await withNotes({for (final e in read.entries) e.key: e.value.text});
     return {
       for (final e in read.entries) e.key: SnippetText(e.value.lineId, texts[e.key]!, e.value.before, e.value.after),

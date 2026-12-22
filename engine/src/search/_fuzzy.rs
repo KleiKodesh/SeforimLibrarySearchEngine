@@ -50,6 +50,12 @@ impl LevenshteinDfa {
     /// non-matches), quotes skipped when they are transparent, marks when
     /// the index keeps them (FtsLib's Levenshtein ran on mark-free terms).
     pub fn distance(&self, term: &[u8]) -> Distance {
+        // (a quote is one ASCII byte: never part of a two-byte mark)
+        let quoted = term.iter().any(|&b| crate::tokenizer::character_classifier::is_term_quote_byte(b));
+        if !quoted || !(self.transparent_quotes || self.quote_free_terms) {
+            // the common case, measured as the term is read (no mark-free copy)
+            return self.eval_without_marks(term);
+        }
         let unmarked;
         let term = if self.transparent_marks {
             unmarked = crate::search::term_expansion::ignore_nikud::strip_mark_bytes(term);
@@ -71,6 +77,26 @@ impl LevenshteinDfa {
             return literal;
         }
         closer(literal, self.dfa.eval(stripped))
+    }
+
+    /// The DFA's distance of `term`, its marks skipped when the index keeps
+    /// them: the same as [`DFA::eval`] on
+    /// [`strip_mark_bytes`](crate::search::term_expansion::ignore_nikud::strip_mark_bytes)`(term)`.
+    fn eval_without_marks(&self, term: &[u8]) -> Distance {
+        if !self.transparent_marks {
+            return self.dfa.eval(term);
+        }
+        let mut state = self.dfa.initial_state();
+        let mut i = 0;
+        while i < term.len() {
+            if i + 1 < term.len() && crate::search::term_expansion::ignore_nikud::is_mark_char(term[i], term[i + 1]) {
+                i += 2;
+                continue;
+            }
+            state = self.dfa.transition(state, term[i]);
+            i += 1;
+        }
+        self.dfa.distance(state)
     }
 
     /// The fewest edits a match takes (1: typo variants only).

@@ -275,3 +275,44 @@ fn the_stream_waits_for_the_host() {
     assert!(!r.is_complete());
 }
 
+
+/// A cancelled search whose result the host still holds lets its producer
+/// go (it waits for the host with the cancel token in view): no thread, and
+/// no index snapshot, stays pinned.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_cancelled_stream_frees_its_producer() {
+    // counts threads: alone in a process of its own (other tests stream too)
+    const CHILD: &str = "SEFORIM_TEST_ALONE";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["search::_regex::library::a_cancelled_stream_frees_its_producer", "--exact", "--test-threads=1"])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "the check in its own process failed");
+        return;
+    }
+    fn streams() -> usize {
+        std::fs::read_dir("/proc/self/task")
+            .unwrap()
+            .filter_map(|t| std::fs::read_to_string(t.ok()?.path().join("comm")).ok())
+            .filter(|c| c.trim_end() == "seforim-search-")
+            .count()
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let index = many_lines(dir.path(), 200_000);
+    // the search pool's threads (same short name) exist before counting
+    let _ = index.search_options(&regex("/^שמע ישראל/"));
+    let before = streams();
+    let token = CancelToken::new();
+    let mut r = index.search_options_streaming(&regex("/^.{3} .{5}$/"), Some(token.clone())).unwrap();
+    r.pull(1, None).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(streams(), before + 1, "the producer waits for the host");
+    token.cancel();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(streams(), before, "cancelled, the producer is gone while the result is held");
+    assert!(matches!(r.pull(usize::MAX, None), Err(Error::Cancelled)), "the host reads the cancel");
+    drop(r);
+}

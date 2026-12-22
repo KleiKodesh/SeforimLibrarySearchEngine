@@ -264,7 +264,7 @@ impl SearchResult {
                 let fail = tx.clone();
                 let run = std::panic::AssertUnwindSafe(|| crate::search::searcher::streamed_hits::produce(source, filter, cancel, tx));
                 if std::panic::catch_unwind(run).is_err() {
-                    fail.send(Err(Error::Unsupported("internal panic in the search stream".into())));
+                    fail.send(Err(Error::Unsupported("internal panic in the search stream".into())), None);
                 }
             })
             .map_err(Error::Io)?;
@@ -306,7 +306,11 @@ impl SearchResult {
             };
             match got {
                 Ok(Some(batch)) => self.append(batch),
-                Ok(None) => self.stream = None,
+                Ok(None) => {
+                    self.stream = None;
+                    // a cancelled producer may end without sending its error
+                    CancelToken::check(self.session.cancel.as_ref())?;
+                }
                 Err(Some(e)) => {
                     self.stream = None;
                     return Err(e);
@@ -3001,11 +3005,31 @@ pub(crate) enum Tx {
 }
 
 impl Tx {
-    /// False once the receiving end is gone (the search dropped).
-    pub(crate) fn send(&self, item: Result<Batch>) -> bool {
+    /// False once the receiving end is gone (the search dropped), or, for a
+    /// bounded stream waiting for the host, once `cancel` is cancelled (a
+    /// cancelled search the host still holds must not pin the producer and
+    /// its index snapshot).
+    pub(crate) fn send(&self, item: Result<Batch>, cancel: Option<&CancelToken>) -> bool {
         match self {
             Tx::Free(tx) => tx.send(item).is_ok(),
-            Tx::Bounded(tx) => tx.send(item).is_ok(),
+            Tx::Bounded(tx) => {
+                let mut item = item;
+                let mut wait = Duration::from_millis(1);
+                loop {
+                    match tx.try_send(item) {
+                        Ok(()) => return true,
+                        Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return false,
+                        Err(std::sync::mpsc::TrySendError::Full(back)) => {
+                            if cancel.is_some_and(|t| t.is_cancelled()) {
+                                return false;
+                            }
+                            item = back;
+                            std::thread::sleep(wait);
+                            wait = (wait * 2).min(Duration::from_millis(50));
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -3437,12 +3461,14 @@ pub(crate) fn produce(
         })();
         match step {
             Ok((batch, done)) => {
-                if !tx.send(Ok(batch)) || done {
+                if !tx.send(Ok(batch), cancel.as_ref()) || done {
                     break;
                 }
             }
             Err(e) => {
-                tx.send(Err(e));
+                // a cancelled producer that cannot deliver its error just ends:
+                // the host's pull reads the cancel from the token
+                tx.send(Err(e), cancel.as_ref());
                 break;
             }
         }

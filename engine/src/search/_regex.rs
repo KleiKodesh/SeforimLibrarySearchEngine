@@ -453,6 +453,30 @@ fn split(query: &str) -> Result<(Vec<Hir>, Vec<Hir>, bool), UserRegexError> {
     Ok((elements, parts, spans_space))
 }
 
+/// A line pattern's word atom (letters and letter classes, `pattern`) as
+/// a whole-term automaton, quote transparent: any text before it unless
+/// `start`, after it unless `end` ([`fragment_automaton`] for a pattern).
+pub fn pattern_automaton(pattern: &Hir, start: bool, end: bool) -> Result<QuoteFree<RegexTermAutomaton>, String> {
+    let any = || {
+        Hir::repetition(Repetition {
+            min: 0,
+            max: None,
+            greedy: true,
+            sub: Box::new(Hir::class(Class::Unicode(ClassUnicode::new([ClassUnicodeRange::new('\0', char::MAX)])))),
+        })
+    };
+    let mut parts = Vec::with_capacity(3);
+    if !start {
+        parts.push(any());
+    }
+    parts.push(pattern.clone());
+    if !end {
+        parts.push(any());
+    }
+    let dfa = build_dfa(&Hir::concat(parts))?;
+    Ok(QuoteFree::new(RegexTermAutomaton(Arc::new(TermPart { dfa, verify: None })), true))
+}
+
 /// A line pattern's candidate clause as a whole-term automaton, quote
 /// transparent (Otzaria's `contains_part` / `glued_part`): the term is
 /// `fragment`, with any text before it unless `start` and after it unless
@@ -909,6 +933,10 @@ pub struct LinePlan {
     prefilter: Regex,
     /// Fixed words: every clause (an OR of fragments) holds in every matching line.
     pub clauses: Vec<Vec<Fragment>>,
+    /// The pattern as word positions ([`crate::search::_line_shape`]): an OR
+    /// of chains, one of which every matching line meets; empty when none
+    /// bounds a word.
+    pub shapes: Vec<crate::search::_line_shape::Shape>,
     /// The pattern asserts `\A` (`\z`) somewhere: it also holds after a
     /// leading (before a trailing) enumerator such as `(x) `.
     starts_line: bool,
@@ -946,6 +974,7 @@ impl LinePlan {
             regex: build_line_regex(&source)?,
             prefilter: build(&without_word_looks(&whole).to_string())?,
             clauses: required_clauses(elements),
+            shapes: crate::search::_line_shape::compile(elements),
             starts_line: looks.contains(Look::Start),
             ends_line: looks.contains(Look::End),
             requires_start: whole.properties().look_set_prefix().contains(Look::Start),
@@ -1426,10 +1455,16 @@ const FEW_POSTINGS: u64 = 10_000;
 
 impl LineIndex {
     /// Otzaria's line kind of user regex over the library (its
-    /// `run_line_search`): the pattern's selective fixed words
-    /// ([`LinePlan::clauses`]) pick the candidate lines from the index, a
-    /// superset of the matching lines (no selective word: every line in
-    /// scope); the hits stream in catalog order as CANDIDATES that the host's
+    /// `run_line_search`). How the candidates are chosen: the pattern's
+    /// selective fixed words ([`LinePlan::clauses`]) must all be in the line,
+    /// and on an index with positions the words must also sit where the
+    /// pattern puts them ([`LinePlan::shapes`], `crate::search::_line_shape`:
+    /// the pattern compiled into word atoms with bounded position gaps, `^` /
+    /// `$` near the line's edges, alternation as an OR). Every line the
+    /// pattern matches meets that condition, so the candidates are a superset
+    /// of the matches that the index narrows as far as it can (no selective
+    /// word: every line in scope); the host's text check only CONFIRMS them.
+    /// The hits stream in catalog order as CANDIDATES that the host's
     /// texts decide, as an index without positions streams its hits
     /// (`count_needs_text`): the session's locate gives the line's matches or
     /// None, `count_batch` counts the matching lines exactly. Book filters,
@@ -1590,11 +1625,15 @@ impl LineIndex {
                 }
             }
         }
-        if clauses.is_empty() {
+        clauses.sort_by_key(|(postings, _)| *postings);
+        let mut must: Vec<(Occur, Box<dyn Query>)> = clauses.into_iter().map(|(_, q)| (Occur::Must, q)).collect();
+        // the words where the pattern puts them (index with positions)
+        if let Some(shapes) = self.shape_query(plan, searcher, sidecars.as_deref(), cancel)? {
+            must.push((Occur::Must, shapes));
+        }
+        if must.is_empty() {
             return Ok(None);
         }
-        clauses.sort_by_key(|(postings, _)| *postings);
-        let must: Vec<(Occur, Box<dyn Query>)> = clauses.into_iter().map(|(_, q)| (Occur::Must, q)).collect();
         let narrowed: Box<dyn Query> = Box::new(BooleanQuery::new(must));
         Ok(match long_word_lines(searcher, self.fields.line_flags)? {
             LongWords::Lines(long) => Some(Box::new(BooleanQuery::new(vec![(Occur::Should, narrowed), (Occur::Should, Box::new(long))]))),
@@ -1605,6 +1644,120 @@ impl LineIndex {
         })
     }
 
+
+    /// The pattern's word-position condition ([`LinePlan::shapes`]) as a
+    /// query: an OR of [`ShapeQuery`]s, each chain with the atoms that name
+    /// few enough terms and postings (the rest dropped, the gaps around them
+    /// widened). None when the index has no positions or some chain keeps no
+    /// atom (it bounds nothing); an empty query when no chain can match.
+    fn shape_query(
+        &self,
+        plan: &LinePlan,
+        searcher: &Searcher,
+        sidecars: Option<&[Arc<FmIndex>]>,
+        cancel: Option<&CancelToken>,
+    ) -> Result<Option<Box<dyn Query>>> {
+        use crate::search::_line_shape::{without, ShapeQuery};
+        if !self.options.positions || !self.search_paths().line_regex_positions || plan.shapes.is_empty() {
+            return Ok(None);
+        }
+        let line_last = self.fields.line_last.map(|f| searcher.schema().get_field_name(f).to_string());
+        let mut known: std::collections::HashMap<String, Option<BTreeSet<Vec<u8>>>> = std::collections::HashMap::new();
+        let mut alternatives: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+        for shape in &plan.shapes {
+            let mut keep = Vec::with_capacity(shape.atoms.len());
+            let mut terms = Vec::new();
+            let mut impossible = false;
+            for atom in &shape.atoms {
+                let key = format!("{:?}|{}|{}", atom.pattern, atom.start, atom.end);
+                if !known.contains_key(&key) {
+                    let found = self.atom_terms(atom, searcher, sidecars, cancel)?;
+                    known.insert(key.clone(), found.map(|(t, _)| t));
+                }
+                match &known[&key] {
+                    Some(t) if t.is_empty() => impossible = true,
+                    Some(t) => {
+                        keep.push(true);
+                        terms.push(t.iter().cloned().collect::<Vec<_>>());
+                    }
+                    None => keep.push(false),
+                }
+            }
+            if impossible {
+                // a word no line holds: this chain matches no line
+                continue;
+            }
+            let Some(kept) = without(shape, &keep) else {
+                return Ok(None);
+            };
+            alternatives.push((Occur::Should, Box::new(ShapeQuery { field: self.fields.text, line_last: line_last.clone(), shape: kept, terms })));
+        }
+        Ok(Some(match alternatives.len() {
+            0 => Box::new(tantivy::query::EmptyQuery),
+            1 => alternatives.pop().expect("one").1,
+            _ => Box::new(BooleanQuery::new(alternatives)),
+        }))
+    }
+
+    /// An atom's index terms ([`Self::fragment_terms`] for a spelled-out
+    /// word, a dictionary walk of its pattern otherwise); None when it names
+    /// too many to narrow anything.
+    fn atom_terms(
+        &self,
+        atom: &crate::search::_line_shape::Atom,
+        searcher: &Searcher,
+        sidecars: Option<&[Arc<FmIndex>]>,
+        cancel: Option<&CancelToken>,
+    ) -> Result<Option<(BTreeSet<Vec<u8>>, u64)>> {
+        match &atom.text {
+            Some(text) => self.fragment_terms(&Fragment { text: text.clone(), start: atom.start, end: atom.end }, searcher, sidecars, cancel),
+            None => {
+                let automaton = super::super::pattern_automaton(&atom.pattern, atom.start, atom.end).map_err(Error::Unsupported)?;
+                self.walk_terms(&automaton, searcher, cancel)
+            }
+        }
+    }
+
+    /// The index terms `automaton` accepts (marks zero width on an index
+    /// that keeps them), walking the dictionary, and their summed doc
+    /// counts; None when it names too many to narrow anything.
+    fn walk_terms(
+        &self,
+        automaton: &crate::search::term_expansion::ignore_quotes::QuoteFree<super::super::RegexTermAutomaton>,
+        searcher: &Searcher,
+        cancel: Option<&CancelToken>,
+    ) -> Result<Option<(BTreeSet<Vec<u8>>, u64)>> {
+        let mut found = BTreeSet::new();
+        let mut postings = 0u64;
+        let mut seen = 0u64;
+        for segment in searcher.segment_readers() {
+            let inverted = segment.inverted_index(self.fields.text)?;
+            let dict = inverted.terms();
+            macro_rules! walk {
+                ($a:expr) => {{
+                    let mut stream = dict.search($a).into_stream()?;
+                    while stream.advance() {
+                        seen += 1;
+                        if seen % 4096 == 0 {
+                            CancelToken::check(cancel)?;
+                        }
+                        if found.insert(stream.key().to_vec()) {
+                            postings += u64::from(stream.value().doc_freq);
+                        }
+                        if found.len() >= CLAUSE_MAX_TERMS || postings > CLAUSE_POSTINGS_CAP {
+                            return Ok(None);
+                        }
+                    }
+                }};
+            }
+            if self.options.keep_marks {
+                walk!(crate::MarkFree::new(automaton));
+            } else {
+                walk!(automaton);
+            }
+        }
+        Ok(Some((found, postings)))
+    }
 
     /// The index terms `fragment` names (quote transparent, marks zero
     /// width on an index that keeps them) and their summed doc counts; None

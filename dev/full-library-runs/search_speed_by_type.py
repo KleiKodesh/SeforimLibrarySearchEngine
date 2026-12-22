@@ -81,6 +81,8 @@ def engine_one(lib, index, db, req_file, runs, page):
     d.se_search_copy_hits.argtypes = [C.c_void_p, C.c_uint64, C.c_uint64, C.POINTER(C.c_uint64)]
     d.se_search_locate_batch.restype = Buf
     d.se_search_locate_batch.argtypes = [C.c_void_p, C.POINTER(C.c_char_p), C.POINTER(C.c_size_t), C.c_size_t]
+    d.se_search_count_batch.restype = C.c_int64
+    d.se_search_count_batch.argtypes = [C.c_void_p, C.POINTER(C.c_char_p), C.POINTER(C.c_size_t), C.c_size_t]
     d.se_buffer_free.argtypes = [Buf]
     d.se_last_error.restype = C.c_char_p
     d.se_search_close.argtypes = [C.c_void_p]
@@ -97,6 +99,9 @@ def engine_one(lib, index, db, req_file, runs, page):
     js = Path(req_file).read_bytes()
     # TYPESPEED_FIRST_ONLY=1 (the perf profile): the session closed after the first page
     first_only = os.environ.get("TYPESPEED_FIRST_ONLY") == "1"
+    # a line regex on the timing run: its candidates' texts counted too (the
+    # matching lines beside the candidates the index gave)
+    matches_wanted = os.environ.get("SEFORIM_ENGINE_TIMING") == "1" and json.loads(js).get("line_regex")
     for r in range(runs + 1):
         a = time.perf_counter()
         s = d.se_search_stream(ix, js, len(js), None)
@@ -123,10 +128,30 @@ def engine_one(lib, index, db, req_file, runs, page):
             print(json.dumps({"run": r, "error": err()})); return 1
         f = time.perf_counter()
         hits = d.se_search_hit_count(s)
+        extra = {}
+        if matches_wanted and not first_only:
+            # every candidate's text counted in hit order (the cap of 100,000
+            # matching lines ends the count where it is met)
+            matched, at = 0, 0
+            while at < hits:
+                n = min(4096, hits - at)
+                ids = (C.c_uint64 * (3 * n))()
+                n = d.se_search_copy_hits(s, at, n, ids)
+                if n == 0:
+                    break
+                rows = [(t or "").encode("utf-8") for t in texts.get_many([ids[3 * i + 1] for i in range(n)])]
+                ptrs = (C.c_char_p * n)(*rows)
+                lens = (C.c_size_t * n)(*[len(p) for p in rows])
+                got = d.se_search_count_batch(s, ptrs, lens, n)
+                if got < 0:
+                    break
+                matched += got
+                at += n
+            extra = {"candidates": hits, "matches": matched}
         d.se_search_close(s)
         ms = lambda x, y: (y - x) * 1000
         print(json.dumps({"run": r, "hits": hits, "page": k, "engine_first_ms": ms(a, b), "text_ms": ms(b, c),
-                          "locate_ms": ms(c, e), "first_ms": ms(a, e), "rest_ms": ms(e, f), "total_ms": ms(a, f)}),
+                          "locate_ms": ms(c, e), "first_ms": ms(a, e), "rest_ms": ms(e, f), "total_ms": ms(a, f), **extra}),
               flush=True)
     return 0
 
@@ -334,6 +359,14 @@ def main():
                 # one more run with the engine's stage timing on stderr (profile; not in the numbers)
                 run_json_lines(one + ["1", str(o.page)], out / f"q-{q['id']}-engine-timing.log",
                                env=dict(os.environ, SEFORIM_ENGINE_TIMING="1"))
+            if q["id"].startswith("regex-line") and req.exists():
+                # the same run's baseline: candidates from the fixed words alone
+                # (no word positions), Dart first page and the engine's counts
+                words = dict(os.environ, SEFORIM_LINE_REGEX="words")
+                r["dart_words"] = run_json_lines(host_cmd(o.dart) + ["typespeed", "--native", o.lib] + common
+                                                 + resolve(q["dart"], o.db, out), out / f"q-{q['id']}-dart-words.log", env=words)
+                run_json_lines(one + ["1", str(o.page)], out / f"q-{q['id']}-engine-timing-words.log",
+                               env=dict(words, SEFORIM_ENGINE_TIMING="1"))
             if o.perf and req.exists():
                 perf_profile(o, one, q["id"], out)
             if o.otz and q.get("otz") is not None:

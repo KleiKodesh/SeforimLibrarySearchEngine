@@ -927,6 +927,22 @@ way: every query, collector and statistic sees one index with more segments.
     keep-marks index); a clause with too many terms (`CLAUSE_MAX_TERMS`) or postings
     (`CLAUSE_POSTINGS_CAP`) is not selective and dropped; the kept clauses are AND-ed rarest
     first, plus the lines flagged as holding a word too long to index (`LINE_FLAG_LONG_WORD`).
+    On an index with positions the candidates are also narrowed by WHERE the words sit
+    (`engine/src/search/_line_shape.rs`, Russ Cox's regex-to-index-query method taken to
+    words and positions): the pattern's syntax tree compiles into an OR of chains of word
+    atoms (a fixed word, whole or cut by the pattern: prefix / suffix / infix; or a word
+    pattern of letters and letter classes, walked over the dictionary), with the positions
+    allowed between consecutive atoms bounded by what the pattern can match between them
+    (a separator: at least one word apart; at most one more than the words that can start
+    there, unbounded after `.*` / `\S+`); `^` puts the first atom within 2 positions (an edge
+    enumerator) plus the words that can start before it of the line's start, `$` the last
+    within as many of the line's last content word (`line_last`, already in the index);
+    alternation is an OR, a repetition's further copies and optional parts widen gaps, an
+    atom naming too much is dropped and the gaps around it add up. `ShapeQuery` checks a
+    chain on the atoms' positional postings. No index change; the host's texts only confirm
+    the candidates. A property test (random patterns over a random library,
+    `line_regex_candidates_hold_every_match`) checks the candidates hold every match a brute
+    force run finds. `SEFORIM_LINE_REGEX=words` (A/B): the fixed words alone.
     No selective clause: every line is a candidate (Otzaria's full scan). The candidates
     stream in catalog order (resume, book filter and scope as any search; generation order
     sorts them; relevance order is not defined for a regex: catalog order with notice

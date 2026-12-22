@@ -1115,9 +1115,75 @@
      ],
      "cs": null,
      "otz": null
+    },
+    {
+     "id": "regex-line-alt",
+     "tier": "medium",
+     "dart": [
+      "--mode",
+      "exact",
+      "/^(אמר|תני) רבי/"
+     ],
+     "cs": null,
+     "otz": null
+    },
+    {
+     "id": "regex-line-gap",
+     "tier": "medium",
+     "dart": [
+      "--mode",
+      "exact",
+      "/אמר רבי .{0,20} משום/"
+     ],
+     "cs": null,
+     "otz": null
+    },
+    {
+     "id": "regex-line-words",
+     "tier": "common",
+     "dart": [
+      "--mode",
+      "exact",
+      "/אמר\\s+\\S+\\s+רבי/"
+     ],
+     "cs": null,
+     "otz": null
+    },
+    {
+     "id": "regex-line-partial",
+     "tier": "medium",
+     "dart": [
+      "--mode",
+      "exact",
+      "/רבי יוחנ\\w* אמר/"
+     ],
+     "cs": null,
+     "otz": null
+    },
+    {
+     "id": "regex-line-end",
+     "tier": "medium",
+     "dart": [
+      "--mode",
+      "exact",
+      "/אמר לו$/"
+     ],
+     "cs": null,
+     "otz": null
+    },
+    {
+     "id": "regex-line-class",
+     "tier": "medium",
+     "dart": [
+      "--mode",
+      "exact",
+      "/^[וש]אמר רב/"
+     ],
+     "cs": null,
+     "otz": null
     }
    ],
-   "note": "Dart only: the C# API carries line_regex but Kitvei HaKodesh does not use it; Otzaria: not run. The hits are candidates the texts decide (the Dart Library pulls until the page is filled). regex-line-scan has no selective fixed word: every line is a candidate (the worst case)."
+   "note": "Dart only: the C# API carries line_regex but Kitvei HaKodesh does not use it; Otzaria: not run. The hits are candidates the texts decide (the Dart Library pulls until the page is filled); the engine timing log's `candidates` / `matches` give how many lines the index named beside how many match. regex-line-scan has no selective fixed word: every line is a candidate (the worst case); the others: alternation, a bounded gap, one word between, a partial word, `$`, a letter class."
   },
   {
    "id": "cross-line",

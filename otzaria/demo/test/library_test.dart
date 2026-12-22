@@ -227,15 +227,16 @@ void main() {
       rec.texts.clear();
       final one = await lib.search(SearchOptions(lineRegex: r'/^w[12] /'), pageSize: 50, limit: 1).toList();
       expect([for (final p in one) ...p.results].map((h) => h.lineId), [7]);
-      // catalog order: book 2 (lines 6..10) first; line 6 fails, line 7 passes
-      expect(rec.texts, {6, 7});
+      // catalog order: book 2 (lines 6..10) first; the word positions leave
+      // out the lines whose first word is not w1 / w2 (line 6), line 7 passes
+      expect(rec.texts, {7});
       // an offset is read with the page: never past the hit wanted, in fewer
       // reads than one candidate at a time
       rec.texts.clear();
       rec.textReads = 0;
       final third = await lib.search(SearchOptions(lineRegex: r'/^w[12] /'), pageSize: 50, offset: 2, limit: 1).toList();
       expect([for (final p in third) ...p.results].map((h) => h.lineId), [2]);
-      expect(rec.texts, {6, 7, 8, 9, 10, 1, 2});
+      expect(rec.texts, {7, 8, 2});
       expect(rec.textReads, lessThan(7));
     } finally {
       await lib.close();

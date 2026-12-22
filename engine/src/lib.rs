@@ -28,6 +28,7 @@ pub mod search {
     pub mod _fuzzy;
     pub mod _grammar;
     pub mod _hybrid;
+    pub mod _line_shape;
     pub mod _regex;
     pub(crate) mod _same_section;
     pub mod _wildcard;

@@ -716,12 +716,18 @@ pub struct SearchPaths {
     /// postings); default false: the bitmap pass, unless
     /// `SEFORIM_CROSS_LINE=chained`.
     pub chained_cross_line: bool,
+    /// A line regex's candidates are the lines where its words sit as the
+    /// pattern puts them (word positions, default); false: the lines holding
+    /// its fixed words anywhere (`SEFORIM_LINE_REGEX=words`, the A/B
+    /// baseline).
+    pub line_regex_positions: bool,
 }
 
 impl Default for SearchPaths {
     fn default() -> Self {
         static FUZZY_FM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         static CHAINED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        static LINE_WORDS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         SearchPaths {
             fm_sidecar: true,
             // The FST walk (Levenshtein DFA) by default (user's design, appendix A): the FM
@@ -732,6 +738,7 @@ impl Default for SearchPaths {
             decide_by_positions: true,
             stream: true,
             chained_cross_line: *CHAINED.get_or_init(|| std::env::var("SEFORIM_CROSS_LINE").as_deref() == Ok("chained")),
+            line_regex_positions: !*LINE_WORDS.get_or_init(|| std::env::var("SEFORIM_LINE_REGEX").as_deref() == Ok("words")),
         }
     }
 }

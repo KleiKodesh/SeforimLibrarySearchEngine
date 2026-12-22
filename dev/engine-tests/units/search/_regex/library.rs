@@ -324,3 +324,126 @@ fn a_cancelled_stream_frees_its_producer() {
     assert!(matches!(r.pull(usize::MAX, None), Err(Error::Cancelled)), "the host reads the cancel");
     drop(r);
 }
+
+/// A small deterministic generator (xorshift64*) for the property test.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+    fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
+        items[self.below(items.len())]
+    }
+    fn chance(&mut self, percent: u64) -> bool {
+        self.next() % 100 < percent
+    }
+}
+
+const VOCAB: &[&str] = &["אמר", "רבי", "יוחנן", "שמע", "ישראל", "אמרו", "ורבי", "אבא", "בר", "ר'", "ש\"ס", "מר", "רבא", "אמר", "רבי", "12", "Abc", "תורה", "ספר"];
+
+/// A random line: words with punctuation, markup, nikud, a maqaf, an
+/// entity, a paired reading and edge enumerators now and then.
+fn random_line(r: &mut Rng) -> String {
+    let mut out = String::new();
+    if r.chance(15) {
+        out.push_str(r.pick(&["(א) ", "[ב] ", "(12) ", "{ג} ", "(א'''ב) "]));
+    }
+    let n = 1 + r.below(10);
+    for i in 0..n {
+        if i > 0 {
+            out.push_str(r.pick(&[" ", " ", " ", ", ", " - ", "־", "&nbsp;", " : ", "  ", ". "]));
+        }
+        let w = r.pick(VOCAB);
+        match r.below(12) {
+            0 => out.push_str(&format!("<b>{w}</b>")),
+            1 => out.push_str(&format!("({w}) [{}]", r.pick(VOCAB))),
+            2 if w.starts_with('א') => out.push_str(&w.replacen('א', "אָ", 1)),
+            3 => out.push_str(&format!("{w}{}", r.pick(VOCAB))),
+            _ => out.push_str(w),
+        }
+    }
+    if r.chance(15) {
+        out.push_str(r.pick(&[" (מט)", " {ד}", ".", ":"]));
+    }
+    out
+}
+
+/// A random line pattern from word atoms, letter classes, gaps of every
+/// kind, alternation, optional parts and anchors.
+fn random_pattern(r: &mut Rng) -> String {
+    let atom = |r: &mut Rng| -> String {
+        let w = r.pick(VOCAB).to_string();
+        match r.below(8) {
+            0 => w.chars().skip(1).collect(),
+            1 => w.chars().take(2).collect(),
+            2 => format!("[אבר]{}", w.chars().skip(1).collect::<String>()),
+            3 => format!("{w}\\w*"),
+            4 => format!("({w}|{})", r.pick(VOCAB)),
+            _ => w,
+        }
+    };
+    let gaps = [" ", " ", "\\s+", ".*", ".{0,6}", "\\s+\\S+\\s+", "(\\S+\\s){1,2}", "[ ,]+", " (רבי )?", "\\W+", ", ", ".", " .* "];
+    let mut out = String::new();
+    if r.chance(35) {
+        out.push('^');
+    }
+    let parts = 1 + r.below(3);
+    for i in 0..parts {
+        if i > 0 {
+            out.push_str(r.pick(&gaps));
+        }
+        out.push_str(&atom(r));
+    }
+    if parts == 1 {
+        out.push_str(r.pick(&[" ", "\\s", " \\S+"]));
+    }
+    if r.chance(35) {
+        out.push('$');
+    }
+    format!("/{out}/")
+}
+
+/// The word-position candidates of a line regex never miss a match: over a
+/// random library, random patterns' candidates hold every line a
+/// brute-force run of the pattern over every line matches.
+#[test]
+fn line_regex_candidates_hold_every_match() {
+    let mut r = Rng(0x9E37_79B9_7F4A_7C15);
+    let lines: Vec<String> = (0..400).map(|_| random_line(&mut r)).collect();
+    let texts: Vec<(u64, &str)> = lines.iter().enumerate().map(|(i, t)| (1 + (i / 100) as u64, t.as_str())).collect();
+    for options in [IndexOptions { positions: true, keep_marks: false }, IndexOptions { positions: true, keep_marks: true }] {
+        let dir = tempfile::tempdir().unwrap();
+        let index = build(dir.path(), options, &texts);
+        let (mut patterns, mut candidates, mut matches, mut all) = (0usize, 0usize, 0usize, 0usize);
+        let mut view = seforim_engine::search::_regex::line::LineView::default();
+        for _ in 0..300 {
+            let pattern = random_pattern(&mut r);
+            let Ok(plan) = seforim_engine::search::_regex::parse_line(&pattern) else { continue };
+            let mut result = match index.search_options_streaming(&regex(&pattern), None) {
+                Ok(result) => result,
+                Err(_) => continue,
+            };
+            result.pull(usize::MAX, None).unwrap();
+            let found: std::collections::BTreeSet<u64> = result.hits.iter().map(|h| h.line_id).collect();
+            for (i, text) in lines.iter().enumerate() {
+                view.fill(text, false);
+                if plan.is_match(&view.text) {
+                    matches += 1;
+                    assert!(found.contains(&(100 + i as u64)), "{options:?} {pattern}: line {text:?} matches but is no candidate");
+                }
+            }
+            patterns += 1;
+            candidates += found.len();
+            all += lines.len();
+        }
+        assert!(patterns > 150, "{patterns} patterns parsed");
+        eprintln!("{options:?}: {patterns} patterns, {matches} matches, {candidates} candidates of {all} lines");
+    }
+}

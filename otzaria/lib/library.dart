@@ -131,6 +131,37 @@ int _decidedRead(int needed, int chunk, int read, int passed) {
   return want < needed ? needed : want;
 }
 
+/// A line regex's group while it is built ([SeforimLibrary._groupedLines]):
+/// its first members (the representative and the siblings shown) and its
+/// size.
+final class _LineGroup {
+  _LineGroup(PlacedHit first) : members = [first];
+  final List<PlacedHit> members;
+  int size = 1;
+  void add(PlacedHit h) {
+    size++;
+    if (members.length <= mergedSiblingsCap) members.add(h);
+  }
+}
+
+/// [rep] as a group's card: its size and siblings.
+SearchHit _groupedHit(SearchHit rep, int size, List<GroupSibling> siblings) => SearchHit(
+      position: rep.position,
+      lineId: rep.lineId,
+      bookId: rep.bookId,
+      bookTitle: rep.bookTitle,
+      lineIndex: rep.lineIndex,
+      reference: rep.reference,
+      text: rep.text,
+      snippet: rep.snippet,
+      before: rep.before,
+      after: rep.after,
+      nextLineId: rep.nextLineId,
+      groupSize: size,
+      siblings: siblings,
+      userSource: rep.userSource,
+    );
+
 /// seforim.db + its index, ready to search; optionally a user index of host
 /// documents beside it (issue #44).
 final class SeforimLibrary {
@@ -362,7 +393,12 @@ final class SeforimLibrary {
         final s = session = await worker.searchStreaming(options, cancel: token);
         if (matchMode != SnippetMatchMode.bestWindow) await s.setMatchMode(matchMode);
         if (grouping != null) {
-          await _grouped(s, out, grouping, options.contextWords, offset, limit, pageSize, withCounts, () => stopped);
+          if (options.lineRegex != null) {
+            await _groupedLines(s, out, grouping, options.contextWords, offset, limit, pageSize, withCounts,
+                () => stopped || token.isCancelled);
+          } else {
+            await _grouped(s, out, grouping, options.contextWords, offset, limit, pageSize, withCounts, () => stopped);
+          }
           return;
         }
         // hits the texts decide (a line regex, or text-level checks on an
@@ -397,11 +433,17 @@ final class SeforimLibrary {
             // pass rate so far says is needed (each text read past the page
             // is wasted)
             final needed = n - ready.length + skip;
-            final want = !decided
+            var want = !decided
                 ? n - ready.length
                 : limit > 0
                     ? needed
                     : _decidedRead(needed, chunk, at, passed);
+            // a large offset is read over rounds (each a bounded read, the
+            // cancel token seen between them), never in one read
+            if (decided && want > _maxDecidedChunk && want > n - ready.length) {
+              want = n - ready.length > _maxDecidedChunk ? n - ready.length : _maxDecidedChunk;
+            }
+            if (token.isCancelled) throw SearchCancelledException('search cancelled');
             if (at + want > s.hitCount && !s.isComplete) await s.pull(at + want);
             final first = at;
             placed = at < s.hitCount ? await s.hits(at, want) : const <PlacedHit>[];
@@ -473,6 +515,153 @@ final class SeforimLibrary {
       },
     );
     return out.stream;
+  }
+
+  /// [_grouped] for a line regex, windowed: the candidates are read in
+  /// chunks in catalog order, each counted as it is read (the engine's cap
+  /// ends the search where the 100,000th passing line is, as in the
+  /// ungrouped pages) and the passing ones grouped; a section never spans
+  /// books, so a book's groups are final when the next book starts and go
+  /// out as pages. Held at once: one chunk, the open book's groups (each its
+  /// first [mergedSiblingsCap] + 1 members and its size) and the groups not
+  /// yet sent.
+  Future<void> _groupedLines(AsyncSearchSession s, StreamController<ResultPage> out, Grouping grouping,
+      int contextWords, int offset, int limit, int pageSize, bool withCounts, bool Function() stopped) async {
+    final open = <(int, int), _LineGroup>{};
+    var openBook = -1;
+    final ready = <_LineGroup>[];
+    // groups seen (skipped by the offset, sent, or waiting), passing lines
+    var groupCount = 0, passed = 0, sent = 0, skip = offset;
+    var at = 0, chunk = pageSize < 256 ? 256 : pageSize;
+    var exhausted = false;
+    void close() {
+      for (final g in open.values) {
+        if (skip > 0) {
+          skip--;
+        } else {
+          ready.add(g);
+        }
+      }
+      open.clear();
+    }
+
+    final titles = await bookTitles();
+    final userTitles = await _userBookTitles();
+    final wanted = limit > 0 ? limit : -1;
+    // after the limit: with counts the rest is still read (the exact counts
+    // and the group count), nothing more is shown
+    var showing = true;
+    while (!stopped()) {
+      while (!exhausted && !stopped() && (!showing || ready.length < pageSize)) {
+        if (!s.isComplete && at + chunk > s.hitCount) await s.pull(at + chunk);
+        final first = at;
+        var placed = at < s.hitCount ? await s.hits(at, chunk) : const <PlacedHit>[];
+        if (placed.isEmpty) {
+          exhausted = true;
+          break;
+        }
+        at += placed.length;
+        if (chunk < _maxDecidedChunk) chunk *= 2;
+        final texts = await _texts({for (final h in placed) h.lineId, for (final h in placed) ?h.nextLineId});
+        var lines = [for (final h in placed) texts[h.lineId] ?? ''];
+        final pairs = placed.any((h) => h.nextLineId != null);
+        final next = [for (final h in placed) h.nextLineId == null ? null : texts[h.nextLineId]];
+        if (pairs) {
+          await s.countBatchPairs(lines, next);
+        } else {
+          await s.countBatch(lines);
+        }
+        // the cap: the hits past it went
+        final kept = s.hitCount - first;
+        if (kept < placed.length) {
+          placed = placed.sublist(0, kept < 0 ? 0 : kept);
+          lines = lines.sublist(0, placed.length);
+        }
+        if (at > s.hitCount) at = s.hitCount;
+        if (placed.isEmpty) continue;
+        final snippets =
+            pairs ? await s.locatePairs(lines, next.sublist(0, placed.length)) : await s.locateBatch(lines);
+        final pass = [for (var i = 0; i < placed.length; i++) if (snippets[i] != null) placed[i]];
+        passed += pass.length;
+        final sections = await _sectionsOf(grouping, [for (final h in pass) h.lineId]);
+        for (final h in pass) {
+          if (h.bookId != openBook) {
+            close();
+            openBook = h.bookId;
+          }
+          final key = groupKey(grouping, tocEntryId: sections[h.lineId] ?? 0, lineId: h.lineId);
+          final g = open[key];
+          if (g == null) {
+            groupCount++;
+            open[key] = _LineGroup(h);
+          } else {
+            g.add(h);
+          }
+        }
+      }
+      if (exhausted) close();
+      if (!showing) {
+        ready.clear();
+        if (exhausted || stopped()) break;
+        continue;
+      }
+      var take = ready.length < pageSize ? ready.length : pageSize;
+      if (wanted >= 0 && sent + take > wanted) take = wanted - sent;
+      final page = ready.sublist(0, take);
+      ready.removeRange(0, take);
+      sent += take;
+      final last = wanted >= 0 && sent >= wanted;
+      final done = exhausted && ready.isEmpty;
+      final reps = page.isEmpty ? const <SearchHit>[] : await _ready(s, [for (final g in page) g.members.first], contextWords);
+      final sib = [for (final g in page) g.members.skip(1).toList()];
+      final sibIds = [for (final l in sib) for (final h in l) h.lineId];
+      final (where, sources) = await _locations(sibIds);
+      final refs = await source.heRefs([for (final id in sibIds) if (!_isUser(id)) id]);
+      final counts = done && withCounts ? await _exactCounts(s) : null;
+      if (stopped()) break;
+      out.add(ResultPage([
+        for (var i = 0; i < reps.length; i++)
+          _groupedHit(reps[i], page[i].size, [
+            for (final h in sib[i])
+              GroupSibling(h.lineId, h.bookId, titles[h.bookId] ?? userTitles[h.bookId] ?? '',
+                  where[h.lineId]?.lineIndex ?? 0, refs[h.lineId] ?? '',
+                  userSource: sources[h.lineId]),
+          ]),
+      ], passed, done,
+          counts: counts,
+          terms: await s.takeNewTerms(),
+          groupCount: done ? groupCount : null,
+          truncated: done && (await s.info()).truncated));
+      if (done) return;
+      if (last) {
+        if (!withCounts) return;
+        showing = false;
+      }
+    }
+    if (!stopped() && !showing) {
+      final c = await _exactCounts(s);
+      if (!stopped()) {
+        out.add(ResultPage(const [], c.total, true,
+            counts: c, terms: await s.takeNewTerms(), groupCount: groupCount, truncated: (await s.info()).truncated));
+      }
+    }
+  }
+
+  /// The section of each line, for [grouping] (user lines: their document
+  /// and locator).
+  Future<Map<int, int>> _sectionsOf(Grouping grouping, List<int> ids) async {
+    final sections = <int, int>{};
+    if (grouping != Grouping.sameSection || ids.isEmpty) return sections;
+    final lib = [for (final id in ids) if (!_isUser(id)) id];
+    if (lib.isNotEmpty) sections.addAll(await source.sectionsOf(lib));
+    final user = [for (final id in ids) if (_isUser(id)) id];
+    if (user.isNotEmpty) {
+      final (_, src) = await _locations(user);
+      for (final id in user) {
+        if (src[id] case final x?) sections[id] = _userSectionKey(id, x.locator);
+      }
+    }
+    return sections;
   }
 
   /// Otzaria's grouping, by the host over every hit (grouping.dart): groups

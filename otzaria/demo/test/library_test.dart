@@ -28,10 +28,11 @@ class _Recording implements SeforimDataSource {
   _Recording(this.inner);
   final SeforimDataSource inner;
   final texts = <int>{}, refs = <int>{}, locations = <int>{};
-  var textReads = 0;
+  var textReads = 0, largestRead = 0;
   @override
   FutureOr<Map<int, String>> lineTexts(Iterable<int> ids) {
     textReads++;
+    if (ids.length > largestRead) largestRead = ids.length;
     texts.addAll(ids);
     return inner.lineTexts(ids);
   }
@@ -276,6 +277,41 @@ void main() {
     }
   });
 
+  // A large offset is read over rounds of at most 4096 texts (the search
+  // can be cancelled between them), never in one read of the whole offset.
+  test('line regex: a large offset is read in bounded rounds', () async {
+    final db = '${tmp.path}/offset.db', dir = '${tmp.path}/offset-idx';
+    final w = sqlite3.open(db);
+    w.execute('CREATE TABLE category (id INTEGER PRIMARY KEY, parentId INTEGER, title TEXT, level INTEGER, '
+        'orderIndex INTEGER)');
+    w.execute('CREATE TABLE book (id INTEGER PRIMARY KEY, categoryId INTEGER, title TEXT, orderIndex INTEGER, '
+        'contentHash INTEGER)');
+    w.execute('CREATE TABLE line (id INTEGER PRIMARY KEY, bookId INTEGER, lineIndex INTEGER, content, '
+        'heRef TEXT, tocEntryId INTEGER)');
+    w.execute("INSERT INTO category VALUES (1, NULL, 'c', 0, 1)");
+    w.execute("INSERT INTO book VALUES (1, 1, 'one', 1, 1)");
+    w.execute('BEGIN');
+    final insert = w.prepare('INSERT INTO line VALUES (?, 1, ?, ?, NULL, NULL)');
+    for (var k = 0; k < 10000; k++) {
+      insert.execute([k + 1, k, 'w1 alpha']);
+    }
+    insert.close();
+    w.execute('COMMIT');
+    w.close();
+    await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(db), dir, nativePath: native).toList();
+    final rec = _Recording(SeforimDb.open(db));
+    final lib = await SeforimLibrary.open(dir, source: rec, closeSource: true, nativePath: native);
+    try {
+      final pages =
+          await lib.search(SearchOptions(lineRegex: r'/^w1 alpha/'), pageSize: 50, offset: 9000, limit: 10).toList();
+      expect([for (final p in pages) ...p.results].map((h) => h.lineId), [for (var i = 9001; i <= 9010; i++) i]);
+      expect(rec.largestRead, lessThanOrEqualTo(4096));
+      expect(rec.texts.length, 9010, reason: 'never past the hits wanted');
+    } finally {
+      await lib.close();
+    }
+  });
+
   // Otzaria's cap: a line regex keeps at most 100,000 matching lines; the
   // counts stop there and the last page says truncated.
   test('line regex: at most 100,000 matching lines, the last page truncated', () async {
@@ -308,6 +344,47 @@ void main() {
       final all = await lib.search(SearchOptions(lineRegex: r'/^w1 alpha$/'), pageSize: 4096).toList();
       expect(all.fold<int>(0, (n, p) => n + p.results.length), 100000);
       expect((all.last.hitCount, all.last.complete, all.last.truncated), (100000, true, true));
+    } finally {
+      await lib.close();
+    }
+  }, timeout: const Timeout(Duration(minutes: 3)));
+
+  // Grouped, the same cap: the lines counted as they are kept, so the one
+  // section holds 100,000 lines beside the total 100,000 (not every
+  // passing line).
+  test('line regex grouped: at most 100,000 matching lines', () async {
+    final db = '${tmp.path}/many-grouped.db', dir = '${tmp.path}/many-grouped-idx';
+    final w = sqlite3.open(db);
+    w.execute('CREATE TABLE category (id INTEGER PRIMARY KEY, parentId INTEGER, title TEXT, level INTEGER, '
+        'orderIndex INTEGER)');
+    w.execute('CREATE TABLE book (id INTEGER PRIMARY KEY, categoryId INTEGER, title TEXT, orderIndex INTEGER, '
+        'contentHash INTEGER)');
+    w.execute('CREATE TABLE line (id INTEGER PRIMARY KEY, bookId INTEGER, lineIndex INTEGER, content, '
+        'heRef TEXT, tocEntryId INTEGER)');
+    w.execute("INSERT INTO category VALUES (1, NULL, 'c', 0, 1)");
+    w.execute("INSERT INTO book VALUES (1, 1, 'one', 1, 1)");
+    w.execute('BEGIN');
+    final insert = w.prepare('INSERT INTO line VALUES (?, 1, ?, ?, NULL, 1)');
+    for (var k = 0; k < 100050; k++) {
+      insert.execute([k + 1, k, 'w1 alpha']);
+    }
+    insert.close();
+    w.execute('COMMIT');
+    w.close();
+    await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(db), dir, nativePath: native).toList();
+    final rec = _Recording(SeforimDb.open(db));
+    final lib = await SeforimLibrary.open(dir, source: rec, closeSource: true, nativePath: native);
+    try {
+      final pages = await lib
+          .search(SearchOptions(lineRegex: r'/^w1 alpha$/'), grouping: Grouping.sameSection, withCounts: true)
+          .toList();
+      final groups = [for (final p in pages) ...p.results];
+      expect(groups.length, 1);
+      expect(groups.single.groupSize, 100000);
+      expect(groups.single.siblings.length, mergedSiblingsCap);
+      expect((pages.last.counts!.total, pages.last.groupCount, pages.last.truncated, pages.last.complete),
+          (100000, 1, true, true));
+      expect(rec.largestRead, lessThanOrEqualTo(4096), reason: 'the candidates are read in chunks');
     } finally {
       await lib.close();
     }

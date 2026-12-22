@@ -371,6 +371,7 @@ def segments_check(d, a, db, library):
             if row:
                 first_pos[b] = pos - row[0]
     next_id = db.execute("SELECT MAX(id) FROM line").fetchone()[0] + 1
+    hit_ids = {line_id for _, line_id, _ in hits}
     w = d.se_writer_open(index, 200_000_000, 1)
     if not w:
         sys.exit(f"writer: {d.se_last_error().decode()}")
@@ -382,7 +383,8 @@ def segments_check(d, a, db, library):
         if d.se_writer_delete_book(w, b) != 0:
             sys.exit(f"delete book: {d.se_last_error().decode()}")
         for i, line_id in enumerate(ids + [next_id]):
-            text = f"{word} שורה {i}".encode()
+            # the word stays in the lines that held it, so the hit counts stay as before
+            text = (f"{word} שורה {i}" if line_id in hit_ids else f"שורה {i}").encode()
             if d.se_writer_add_line(w, line_id, first_pos[b] + i, b, 0, 0, text, len(text)) != 0:
                 sys.exit(f"add: {d.se_last_error().decode()}")
         next_id += 1

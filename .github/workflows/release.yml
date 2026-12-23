@@ -1,8 +1,9 @@
-# Release: on a version tag v<version> (or a manual run with publish: true, which creates that
-# tag), build seforim_search_native for every target in dev/release/targets.py (desktop, Android,
-# iOS; any failure fails the release), attach them (+ the Windows PDBs, SHA256SUMS, the pinned
-# Dart hashes file and the NuGet package) to the GitHub release, and open a pull request that pins
-# the hashes in the Dart package.
+# Release: a manual run with publish: true (or a pushed version tag v<version>) builds
+# seforim_search_native for every target in dev/release/targets.py (desktop, Android, iOS; any
+# failure fails the release) and attaches them (+ the Windows PDBs, SHA256SUMS, the pinned Dart
+# hashes file and the NuGet package) to the GitHub release. A manual publish commits the pinned
+# hashes on master and tags that commit, so the tag holds its own hashes; a pushed tag gets a pull
+# request that pins them.
 # Cutting a release: see README "Releasing". Nothing is published without a tag push or publish: true.
 name: release
 
@@ -13,11 +14,11 @@ on:
   # has the semantic search compiled in, makes SHA256SUMS, the pinned hashes file (for v<version>)
   # and the NuGet package, uploads them as the workflow artifact release-dry-run, and has the Dart
   # build hook download the prebuilt libraries by version from a local mirror on Windows, Linux and
-  # macOS. Publishes nothing: no release, no tag, no pin pull request.
+  # macOS. Publishes nothing: no release, no tag, no pin commit or pull request.
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish v<version> (as a tag push does): create the tag at this commit, the GitHub release and the pin pull request. master only; refused when the tag or release exists.'
+        description: 'Publish v<version>: commit the pinned hashes on master (fast-forward), tag that commit and create the GitHub release. master only; refused when the tag or release exists.'
         type: boolean
         default: false
       allow_mobile_failure:
@@ -236,20 +237,35 @@ jobs:
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then echo "::error::release $TAG already exists"; exit 1; fi
           # the release step creates the tag (the git refs API refuses the workflow token here: HTTP 403)
+      # publish: true (manual): the pinned hashes are committed on top of this run's commit and pushed to
+      # master (fast-forward only: a master that moved meanwhile fails here, before anything is
+      # published), and the release's tag goes on that commit, so the tag holds its own hashes.
+      - name: pin the hashes on master (manual publish)
+        if: env.PUBLISH == 'true' && github.ref_type != 'tag'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add otzaria/lib/native_asset_hashes.g.dart
+          git commit -m "Pin native library hashes for ${TAG}"
+          git push origin "HEAD:refs/heads/master" || { echo "::error::master moved since $GITHUB_SHA: re-run the publish on the new master"; exit 1; }
+          echo "PIN_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - name: GitHub release
         if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: '${{ github.token }}'
           NOTE_MOBILE: ${{ needs.check.outputs.mobile_faiss != 'true' && ' The Android and iOS libraries are built without FAISS (semantic search runs the exact scan).' || '' }}
         run: |
-          notes="Native libraries (Windows, Linux, macOS, Android, iOS), the Windows PDBs (seforim_search_native-<target>-pdb.zip), SHA256SUMS and the NuGet package for ${TAG}.${NOTE_MOBILE} The Dart package downloads these only after the pin pull request is merged."
+          notes="Native libraries (Windows, Linux, macOS, Android, iOS), the Windows PDBs (seforim_search_native-<target>-pdb.zip), SHA256SUMS and the NuGet package for ${TAG}.${NOTE_MOBILE} The tag pins these hashes in the Dart package (otzaria/lib/native_asset_hashes.g.dart)."
           if [ "${GITHUB_REF_TYPE}" = tag ]; then
             gh release view "$TAG" >/dev/null 2>&1 && gh release upload "$TAG" dist/* --clobber || gh release create "$TAG" dist/* --title "$TAG" --notes "$notes"
           else
-            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TAG" --notes "$notes"
+            # the tag goes on the commit that pins this release's hashes (next step's PIN_SHA), so a
+            # dependency on ref: v<version> finds its own binaries
+            gh release create "$TAG" dist/* --target "$PIN_SHA" --title "$TAG" --notes "$notes"
           fi
+      # a tag push: the tag is already fixed, so the hashes come to master by pull request
       - name: pin pull request
-        if: env.PUBLISH == 'true'
+        if: env.PUBLISH == 'true' && github.ref_type == 'tag'
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           branch="pin-native-${TAG}"

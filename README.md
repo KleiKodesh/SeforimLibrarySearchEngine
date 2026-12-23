@@ -51,9 +51,11 @@ Created by pcinfogmach for use with the Otzaria and Kitvei HaKodesh programs.
   (artifact `release-dry-run`), and has the Dart build hook download the libraries by version from a local
   mirror on Windows, Linux and macOS. It publishes nothing.
 - Release: one version in `engine/src/Cargo.toml`, `otzaria/pubspec.yaml` and the C# csproj
-  (`dev/release/check_sync.py`), then push the tag `v<version>`, or run the workflow on master with `publish`
-  on (it creates the tag at that commit; refused when the tag or release exists). The workflow publishes the
-  GitHub release (libraries, Windows PDBs, SHA256SUMS, NuGet package) and opens a pull request that pins the hashes; once it is merged, the
+  (`dev/release/check_sync.py`), then run the workflow on master with `publish` on (refused when the tag or
+  release exists). It builds, commits the pinned hashes on master (fast-forward; a master that moved meanwhile
+  fails the run before anything is published), puts the tag `v<version>` on that commit and publishes the
+  GitHub release (libraries, Windows PDBs, SHA256SUMS, NuGet package), so `ref: v<version>` holds its own
+  hashes. A pushed tag can't hold them: then the workflow opens a pull request that pins them. The
   Dart hook (default `source: prebuilt`) downloads `seforim_search_native-<target>` of `v<version>`, SHA-256
   checked, instead of building with cargo. A later native change needs a new version and release: the hook
   takes the pinned library of the package's version.

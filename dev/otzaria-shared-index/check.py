@@ -12,7 +12,12 @@ Checks, Kitvei HaKodesh's C# builder (kitveihakodesh/demo `otzaria-*`) against O
    buildOrUpdateIndex indexes no line) and searches exactly as Otzaria's own build (hits, snippet windows and
    marks, with and without a word distance);
 3. two processes: while C# builds (holding the folder's update lock) Otzaria's buildOrUpdateIndex waits, then
-   keeps the C# build; while a Dart process builds, the C# BuildIfNeeded waits, then keeps the Dart build.
+   keeps the C# build; while a Dart process builds, the C# BuildIfNeeded waits, then keeps the Dart build;
+4. per-book updates (OtzariaBookUpdates, the C# port of book_updates.dart): after seforim.db changes (a book's
+   text and contentHash, a line added to another book: a repack), the C# update of the shared folder searches
+   exactly as a fresh Otzaria build of the changed database and Otzaria then has nothing to do; and both
+   programs updating one folder at once (C# holding the lock first, Otzaria waiting, then the other way round):
+   one of them writes, the other finds nothing to do, and the folder searches as the fresh build.
 
 Usage (from the repository root, after `cargo build --release -p seforim-engine` and
 `dotnet build kitveihakodesh/demo -c Release -f net10.0`):
@@ -149,6 +154,100 @@ def feeds_equal(db, work, max_books):
     fail("the feeds differ (%d vs %d lines)" % (len(a), len(b)))
 
 
+def change_db(src, dst):
+    """A copy of the generated database as an update changes it: book 3's text (and contentHash), a line added
+    to book 2 (its line count changes: a repack), book 6 removed."""
+    shutil.copyfile(src, dst)
+    db = sqlite3.connect(dst)
+    db.execute("UPDATE line SET content = content || ' תורה אור' WHERE bookId = 3")
+    db.execute("UPDATE book SET contentHash = contentHash + 1 WHERE id = 3")
+    top = db.execute("SELECT MAX(id), MAX(lineIndex) FROM line").fetchone()
+    db.execute("INSERT INTO line VALUES (?,2,?,?,'r',NULL)", (top[0] + 5, top[1] + 1, "שלום אמת חסד"))
+    db.execute("UPDATE book SET contentHash = contentHash + 1 WHERE id = 2")
+    db.execute("DELETE FROM line_note WHERE lineId IN (SELECT id FROM line WHERE bookId = 6)")
+    db.execute("DELETE FROM line WHERE bookId = 6")
+    db.execute("DELETE FROM book WHERE id = 6")
+    db.commit()
+    db.close()
+
+
+def per_book_updates(db, work, queries):
+    changed = os.path.join(work, "changed.db")
+    change_db(db, changed)
+    fresh = os.path.join(work, "upd-fresh", "library")
+    shutil.rmtree(os.path.dirname(fresh), ignore_errors=True)
+    run(DART + ["bin/otzaria_index_check.dart", "build", changed, fresh, "0"], cwd=DART_DIR)
+    base = os.path.join(work, "upd-base", "library")
+    shutil.rmtree(os.path.dirname(base), ignore_errors=True)
+    run(CS + ["otzaria-build", "--db", db, "--index", base])
+    # the Dart build records the per-book hashes at the first update; give the base its record
+    out = run(CS + ["otzaria-ensure", "--db", db, "--index", base]).split()
+    if out[0] != "kept":
+        fail("an unchanged database updated the index: " + " ".join(out))
+
+    # 4a. C# alone
+    index = os.path.join(work, "upd-a", "library")
+    shutil.rmtree(os.path.dirname(index), ignore_errors=True)
+    shutil.copytree(os.path.dirname(base), os.path.dirname(index))
+    out = run(CS + ["otzaria-ensure", "--db", changed, "--index", index]).strip()
+    if not out.startswith("updated") or "2 changed, 0 added, 1 removed" not in out:
+        fail("the C# per-book update: " + out)
+    print("per-book update (C#): " + out.splitlines()[-1], flush=True)
+    print(run(DART + ["bin/otzaria_index_check.dart", "accept", changed, index], cwd=DART_DIR).strip().splitlines()[-1], flush=True)
+    print(run(DART + ["bin/otzaria_index_check.dart", "compare", changed, index, fresh] + queries, cwd=DART_DIR).strip(), flush=True)
+
+    # 4b. both at once: one holds the lock, the other waits and then finds nothing to do
+    for first in ("cs", "dart"):
+        index = os.path.join(work, "upd-" + first, "library")
+        shutil.rmtree(os.path.dirname(index), ignore_errors=True)
+        shutil.copytree(os.path.dirname(base), os.path.dirname(index))
+        signals = os.path.join(work, "signals-upd-" + first)
+        shutil.rmtree(signals, ignore_errors=True)
+        os.makedirs(signals)
+        if first == "cs":
+            holder = subprocess.Popen(CS + ["otzaria-ensure", "--db", changed, "--index", index, "--signals", signals],
+                                      cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
+            wait_file(os.path.join(signals, "locked"), holder, "C# taking the lock")
+            waiter = subprocess.Popen(DART + ["bin/otzaria_index_check.dart", "ensure", changed, index], cwd=DART_DIR,
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
+            sign = "waiting: Kitvei HaKodesh is updating the index"
+        else:
+            native = os.environ.get("SEFORIM_SEARCH_NATIVE", "")
+            holder = subprocess.Popen(DART + ["bin/otzaria_index_check.dart", "ensure-held", changed, index, signals],
+                                      cwd=DART_DIR, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                      encoding="utf-8")
+            wait_file(os.path.join(signals, "locked"), holder, "Dart taking the lock")
+            waiter = subprocess.Popen(CS + ["otzaria-ensure", "--db", changed, "--index", index], cwd=ROOT,
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
+            sign = "progress: waiting"
+        seen = ""
+        start = time.time()
+        while sign not in seen:
+            line = waiter.stdout.readline()
+            if not line:
+                fail(first + " first: the other ended without waiting:\n" + seen)
+            seen += line
+            if time.time() - start > 180:
+                fail(first + " first: the other never reported waiting")
+        time.sleep(1)
+        if waiter.poll() is not None:
+            fail(first + " first: the other finished while the folder was held")
+        open(os.path.join(signals, "go"), "w").close()
+        held = holder.communicate(timeout=600)[0]
+        seen += waiter.communicate(timeout=600)[0]
+        if holder.returncode != 0 or waiter.returncode != 0:
+            fail(first + " first: holder\n" + held + "\nwaiter\n" + seen)
+        cs_out, dart_out = (held, seen) if first == "cs" else (seen, held)
+        cs_wrote = "updated" in cs_out.split() or "built" in cs_out.split()
+        dart_wrote = "0 changed, 0 added, 0 removed" not in dart_out or "progress: indexing" in dart_out
+        if not (cs_wrote ^ dart_wrote) or (first == "cs") != cs_wrote:
+            fail(first + " first: the holder must write and the other find nothing\nC#:\n" + cs_out + "\nDart:\n" + dart_out)
+        print(run(DART + ["bin/otzaria_index_check.dart", "compare", changed, index, fresh] + queries, cwd=DART_DIR)
+              .strip().splitlines()[-1], flush=True)
+        print("per-book updates, both at once (%s holding the lock): one wrote, the other found nothing to do" % first,
+              flush=True)
+
+
 def wait_file(path, proc, what, timeout=180):
     start = time.time()
     while not os.path.exists(path):
@@ -280,6 +379,9 @@ def main():
     if cs.returncode != 0 or "kept" not in seen.split():
         fail("C# did not keep Otzaria's build:\n" + seen)
     print("two processes: Kitvei HaKodesh waited for Otzaria's build and kept it", flush=True)
+
+    # 4. per-book updates
+    per_book_updates(db, work, queries)
     print("ALL PASSED", flush=True)
 
 

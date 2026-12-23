@@ -72,13 +72,38 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
         }
 
         /// <summary><c>waiting</c> (another program holds the folder), <c>indexing</c>, <c>merging</c>,
-        /// <c>sidecar</c>, <c>done</c>.</summary>
+        /// <c>sidecar</c>, <c>updating</c> (a per-book update), <c>done</c>.</summary>
         public string Stage { get; }
         public long Done { get; }
         public long Total { get; }
         /// <summary>For <c>waiting</c>: who holds the folder.</summary>
         public string? Message { get; }
         public override string ToString() => Stage + " " + Done + "/" + Total + (Message == null ? "" : " " + Message);
+    }
+
+    /// <summary>What <see cref="OtzariaIndexBuilder.Ensure"/> did.</summary>
+    public enum OtzariaEnsureOutcome
+    {
+        /// <summary>The index was up to date (built, every book's hash as recorded): nothing written.</summary>
+        Kept,
+        /// <summary>The per-book update wrote the changed books.</summary>
+        Updated,
+        /// <summary>A full build.</summary>
+        Built,
+    }
+
+    /// <summary>The outcome of <see cref="OtzariaIndexBuilder.Ensure"/>, with the per-book update's report when
+    /// one ran.</summary>
+    public sealed class OtzariaEnsureResult
+    {
+        public OtzariaEnsureResult(OtzariaEnsureOutcome outcome, OtzariaBookUpdateReport? update)
+        {
+            Outcome = outcome; Update = update;
+        }
+
+        public OtzariaEnsureOutcome Outcome { get; }
+        public OtzariaBookUpdateReport? Update { get; }
+        public override string ToString() => Outcome.ToString().ToLowerInvariant() + (Update == null ? "" : " (" + Update + ")");
     }
 
     /// <summary>
@@ -233,6 +258,51 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
             if (!OtzariaIndexFormat.NeedsBuild(directory)) return false;
             BuildLocked(databasePath, directory, progress, ct, maxBooks);
             return true;
+        }
+
+        /// <summary>
+        /// Brings <paramref name="directory"/> up to date with seforim.db at <paramref name="databasePath"/>, as
+        /// Otzaria's start-up does (Dart <c>SeforimIndexBuilder.ensure</c>): under the folder's update lock (waiting
+        /// while another program holds it, then deciding on what that program left), a full build when the folder
+        /// needs one (<see cref="OtzariaIndexFormat.NeedsBuild"/>), else the per-book update
+        /// (<see cref="OtzariaBookUpdates.UpdateChangedBooks"/>, waiting for its background merge), and a full build
+        /// when the update cannot serve the change. Synchronous; run it on a background thread.
+        /// </summary>
+        public static OtzariaEnsureResult Ensure(string databasePath, string directory, IProgress<OtzariaBuildProgress>? progress = null,
+            CancellationToken ct = default, string owner = DefaultLockOwner, Action<string>? log = null)
+        {
+            using var hold = TakeUpdateLockWaiting(directory, owner, ct,
+                o => progress?.Report(new OtzariaBuildProgress("waiting", 0, 0,
+                    o == null || string.IsNullOrEmpty(o.Host) ? "another program" : o.Host)));
+            return EnsureLocked(databasePath, directory, progress, ct, log);
+        }
+
+        /// <summary><see cref="Ensure"/> for a caller that holds <paramref name="directory"/>'s update lock
+        /// (<see cref="TakeUpdateLockWaiting"/>).</summary>
+        public static OtzariaEnsureResult EnsureLocked(string databasePath, string directory, IProgress<OtzariaBuildProgress>? progress = null,
+            CancellationToken ct = default, Action<string>? log = null)
+        {
+            if (OtzariaIndexFormat.NeedsBuild(directory))
+            {
+                BuildLocked(databasePath, directory, progress, ct, 0);
+                return new OtzariaEnsureResult(OtzariaEnsureOutcome.Built, null);
+            }
+            OtzariaBookUpdateReport report;
+            using (var db = new OtzariaSeforimSource(databasePath))
+            using (var index = SeforimIndex.Open(directory))
+            {
+                progress?.Report(new OtzariaBuildProgress("updating", 0, 0));
+                report = OtzariaBookUpdates.UpdateChangedBooks(index, db, log, ct: ct);
+                if (report.Applicable && report.MergeStarted) index.WaitBackgroundMerge();
+            }
+            if (!report.Applicable)
+            {
+                log?.Invoke(report.ToString());
+                BuildLocked(databasePath, directory, progress, ct, 0);
+                return new OtzariaEnsureResult(OtzariaEnsureOutcome.Built, report);
+            }
+            progress?.Report(new OtzariaBuildProgress("done", report.LinesWritten, report.LinesWritten, report.ToString()));
+            return new OtzariaEnsureResult(report.NothingChanged ? OtzariaEnsureOutcome.Kept : OtzariaEnsureOutcome.Updated, report);
         }
 
         /// <summary>Builds a fresh index (Dart <c>buildIndexFromDb</c>) whatever the folder holds, under its

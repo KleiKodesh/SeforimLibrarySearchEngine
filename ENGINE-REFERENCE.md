@@ -2342,9 +2342,13 @@ Otzaria and Kitvei HaKodesh can open the same index folder at the same time
   Kitvei HaKodesh builds the same format with the same rule when it uses Otzaria's seforim.db
   (`kitveihakodesh/lib/SeforimDbReading/OtzariaIndex`: `OtzariaIndexBuilder.BuildIfNeeded`, the feed of
   `index_builder.dart` + `note_layout.dart` rule for rule, `OtzariaIndexLocation` = `<db folder>/../index/library`
-  or one level higher). Checked by `dev/otzaria-shared-index/check.py` (workflow `otzaria-shared-index`, Windows:
-  identical feeds, a C#-built index accepted by Otzaria and searching as Otzaria's own, both programs on one
-  folder at once) and Dart `index_build_lock_test.dart`.
+  or one level higher), and runs Otzaria's start-up step the same way (`OtzariaIndexBuilder.Ensure`: under the
+  lock, a build when needed, else `OtzariaBookUpdates.UpdateChangedBooks`, the C# port of `book_updates.dart`
+  rule for rule: the same payload record, positions, scope keys and repack decision; whichever program takes the
+  lock first writes, the other finds every hash as recorded). Checked by `dev/otzaria-shared-index/check.py`
+  (workflow `otzaria-shared-index`, Windows: identical feeds, a C#-built index accepted by Otzaria and searching
+  as Otzaria's own, both programs on one folder at once, a C# per-book update searching as a fresh Otzaria build
+  of the changed database, and both programs updating one folder at once) and Dart `index_build_lock_test.dart`.
 - **Read-only open** (`se_index_open_ex` / `se_shared_index_open_ex` /
   `se_docs_open_ex` with `SE_OPEN_READ_ONLY`; C# / Dart `OpenReadOnly` /
   `openReadOnly`): for a folder that belongs to another program. No writer (it

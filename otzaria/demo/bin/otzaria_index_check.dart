@@ -6,6 +6,10 @@
 //       its progress, then "accepted"
 //   ensure <seforim.db> <index>   runs buildOrUpdateIndex, printing each
 //       progress report (the two-process check's Otzaria)
+//   ensure-held <seforim.db> <index> <signals>   takes the folder's update lock,
+//       writes `locked`, waits for `go`, then runs Otzaria's per-book update
+//       (updateChangedBooks, waiting for its background merge) under that hold
+//       and prints its report (the per-book check's Otzaria holding the lock)
 //   build <seforim.db> <index> <max books>   a full build of the first books
 //   compare <seforim.db> <index A> <index B> <query>...   every query, with no
 //       distance and with distance 3, returns the same hits (line ids in order,
@@ -46,6 +50,30 @@ Future<void> main(List<String> args) async {
       await for (final p in SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(db), args[2],
           options: options, nativePath: native)) {
         stdout.writeln('progress: $p');
+      }
+      stdout.writeln('ensured');
+    case 'ensure-held':
+      final index = args[2], signals = args[3];
+      final source = SeforimDb.opener(db)();
+      final hold = UpdateLock.take(index, owner: 'Otzaria');
+      try {
+        File('$signals/locked').writeAsStringSync('1');
+        final deadline = DateTime.now().add(const Duration(minutes: 3));
+        while (!File('$signals/go').existsSync() && DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        final i = SeforimIndex.open(index);
+        try {
+          final r = updateChangedBooks(i, source);
+          if (!r.applicable) fail('$r');
+          if (r.mergeStarted) i.waitBackgroundMerge();
+          stdout.writeln('progress: done $r');
+        } finally {
+          i.close();
+        }
+      } finally {
+        source.close();
+        hold.release();
       }
       stdout.writeln('ensured');
     case 'build':

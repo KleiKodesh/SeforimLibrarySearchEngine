@@ -17,6 +17,11 @@ namespace SeforimSearch.Demo
     ///       "built" or "kept". --always: build whatever the folder holds. --signals: the two-process check's
     ///       handshake (writes "waiting" when it has to wait, "locked" when it holds the lock; then waits for
     ///       "go" before building)
+    ///   otzaria-ensure --db seforim.db --index dir [--signals dir]
+    ///       Otzaria's start-up step (Dart SeforimIndexBuilder.ensure): a build when needed, else the per-book
+    ///       update of the changed books, under the folder's update lock; prints "built", "updated" or "kept" and
+    ///       the update's report. --signals: writes "locked" once it holds the lock, then waits for "go" and
+    ///       runs under that hold
     ///   otzaria-needs-build --index dir      prints true / false
     ///   otzaria-locate --db seforim.db       prints Otzaria's library index folder for it, or nothing
     /// </summary>
@@ -28,6 +33,7 @@ namespace SeforimSearch.Demo
             {
                 case "otzaria-feed": return Feed(args);
                 case "otzaria-build": return Build(args);
+                case "otzaria-ensure": return Ensure(args);
                 case "otzaria-needs-build":
                     Console.WriteLine(OtzariaIndexFormat.NeedsBuild(Need(args, "--index")) ? "true" : "false");
                     return 0;
@@ -83,6 +89,32 @@ namespace SeforimSearch.Demo
                 bool built = OtzariaIndexBuilder.BuildIfNeeded(db, index, progress, default, OtzariaIndexBuilder.DefaultLockOwner, maxBooks);
                 Console.WriteLine(built ? "built" : "kept");
             }
+            return 0;
+        }
+
+        private static int Ensure(string[] args)
+        {
+            string db = Need(args, "--db"), index = Need(args, "--index");
+            string? signals = Program.OptionOf(args, "--signals");
+            var progress = new Progress(signals);
+            OtzariaEnsureResult result;
+            if (signals == null)
+            {
+                result = OtzariaIndexBuilder.Ensure(db, index, progress, default, OtzariaIndexBuilder.DefaultLockOwner, Console.Error.WriteLine);
+            }
+            else
+            {
+                // hold the folder first, signal, then run on "go" under the same hold
+                using (OtzariaIndexBuilder.TakeUpdateLockWaiting(index, OtzariaIndexBuilder.DefaultLockOwner))
+                {
+                    File.WriteAllText(Path.Combine(signals, "locked"), "1");
+                    var deadline = DateTime.UtcNow.AddMinutes(3);
+                    while (!File.Exists(Path.Combine(signals, "go")) && DateTime.UtcNow < deadline) Thread.Sleep(50);
+                    result = OtzariaIndexBuilder.EnsureLocked(db, index, progress, default, Console.Error.WriteLine);
+                }
+            }
+            Console.WriteLine(result.Outcome.ToString().ToLowerInvariant());
+            if (result.Update != null) Console.WriteLine(result.Update.ToString());
             return 0;
         }
 

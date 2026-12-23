@@ -12,6 +12,7 @@ on:
     paths:
       - 'kitveihakodesh/lib/SeforimDbReading/OtzariaIndex/**'
       - 'kitveihakodesh/demo/OtzariaIndexCommand.cs'
+      - 'otzaria/lib/book_updates.dart'
       - 'otzaria/lib/index_builder.dart'
       - 'otzaria/lib/note_layout.dart'
       - 'otzaria/lib/note_ids.dart'

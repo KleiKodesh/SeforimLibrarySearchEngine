@@ -22,7 +22,7 @@ namespace SeforimSearch.Demo
     ///          [--books 1,2,3] [--opt Name,Name] query...   (first-page time through the simple API; see TypeSpeedCommand)
     ///   resort [--db path] [--index dir] [--simulate-move-tenth]
     ///          (re-sort the index into the DB's current catalog order without re-indexing; see ResortCommand)
-    ///   otzaria-feed | otzaria-build | otzaria-needs-build | otzaria-locate
+    ///   otzaria-feed | otzaria-build | otzaria-ensure | otzaria-needs-build | otzaria-locate
     ///          (Kitvei HaKodesh on Otzaria's index, in Otzaria's format; see OtzariaIndexCommand)
     /// The seforim.db path defaults to KitveiHakodesh's resolution order
     /// (registry choice, then Otzaria, then Zayit).

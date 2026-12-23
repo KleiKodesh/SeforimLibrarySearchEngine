@@ -287,6 +287,42 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
             return result;
         }
 
+        /// <summary>
+        /// The texts an index of Otzaria's format holds for the given real lines (the line laid out with its
+        /// footnotes, <see cref="OtzariaNoteLayout.LaidOutText"/>): what the index positions of a hit refer to, so a
+        /// snippet window decided from the positions is finished on it. Read for exactly these ids (by primary
+        /// key, 900 per statement; the notes of these lines only). A line that is gone, or whose content cannot be
+        /// decoded, is absent.
+        /// </summary>
+        public Dictionary<long, string> LaidOutTexts(IReadOnlyList<long> lineIds)
+        {
+            var lines = new Dictionary<long, string>();
+            var ids = new List<long>();
+            var seen = new HashSet<long>();
+            foreach (long id in lineIds)
+                if (!SeforimDbNoteIds.IsVirtual(id) && id >= 0 && seen.Add(id)) ids.Add(id);
+            for (int i = 0; i < ids.Count; i += 900)
+            {
+                var chunk = ids.GetRange(i, Math.Min(900, ids.Count - i));
+                var sql = "SELECT l.id, " + ContentCol + " FROM line l" + ContentJoin
+                    + " WHERE l.id IN (" + string.Join(",", chunk.Select((_, k) => "$" + (k + 1))) + ")";
+                foreach (var r in Select(sql, chunk.Cast<object>().ToArray()))
+                {
+                    long id = Long(r[0])!.Value;
+                    try { lines[id] = Text(id, r[1]); }
+                    catch (SeforimDbContentCodecException) { }
+                }
+            }
+            var notes = LineNoteRows(new List<long>(lines.Keys));
+            var result = new Dictionary<long, string>(lines.Count);
+            foreach (var kv in lines)
+            {
+                notes.TryGetValue(kv.Key, out var rows);
+                result[kv.Key] = OtzariaNoteLayout.LaidOutText(kv.Value, rows);
+            }
+            return result;
+        }
+
         public void Dispose() => _db.Dispose();
     }
 }

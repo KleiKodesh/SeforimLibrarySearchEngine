@@ -1,15 +1,17 @@
-{"open_ms": 11.293000000023312}
-{"run": 0, "hits": 121449, "page": 50, "engine_first_ms": 39.05799999984083, "text_ms": 2.0733000001200708, "locate_ms": 0.35680000019056024, "first_ms": 41.48810000015146, "rest_ms": 41.9952999995985, "total_ms": 83.48339999974996, "count_ms": 17.44349999989936, "count_total": 121449, "count_exact": true}
-{"run": 1, "hits": 121449, "page": 50, "engine_first_ms": 5.781500000011874, "text_ms": 0.7888000000093598, "locate_ms": 0.3990000000158034, "first_ms": 6.9693000000370375, "rest_ms": 41.970300000230054, "total_ms": 48.93960000026709, "count_ms": 16.662600000017846, "count_total": 121449, "count_exact": true}
+{"open_ms": 11.0818999996809}
+{"run": 0, "hits": 121449, "page": 50, "engine_first_ms": 43.63599999987855, "text_ms": 2.099899999848276, "locate_ms": 0.39430000015272526, "first_ms": 46.13019999987955, "rest_ms": 43.03590000017721, "total_ms": 89.16610000005676, "count_ms": 18.67549999997209, "count_total": 121449, "count_exact": true}
+{"run": 1, "hits": 121449, "page": 50, "engine_first_ms": 5.508100000042759, "text_ms": 1.1085999999522755, "locate_ms": 0.7394999997814011, "first_ms": 7.356199999776436, "rest_ms": 42.8726000000097, "total_ms": 50.22879999978613, "count_ms": 17.788500000278873, "count_total": 121449, "count_exact": true}
   [timing] weight (walks + caps): 0.1 ms
-  [timing] collect 0 hits: 1.5 ms
-  [timing] relevance by groups, every hit 1000: 32.9 ms
-  [timing] stream: 121449 candidates, 121449 hits, 46.0 ms
+  [timing] collect 0 hits: 1.6 ms
+  [timing] matched terms -> matchers: 0.1 ms
+  [timing] relevance by groups, every hit 1000: 37.0 ms
+  [timing] stream: 121449 candidates, 121449 hits, 47.2 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] count 121449 hits: 17.0 ms
+  [timing] count 121449 hits: 18.1 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] collect 0 hits: 0.5 ms
-  [timing] relevance by groups, every hit 1000: 1.0 ms
-  [timing] stream: 121449 candidates, 121449 hits, 44.7 ms
+  [timing] collect 0 hits: 0.6 ms
+  [timing] matched terms -> matchers: 0.0 ms
+  [timing] relevance by groups, every hit 1000: 1.1 ms
+  [timing] stream: 121449 candidates, 121449 hits, 45.7 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] count 121449 hits: 16.1 ms
+  [timing] count 121449 hits: 17.2 ms

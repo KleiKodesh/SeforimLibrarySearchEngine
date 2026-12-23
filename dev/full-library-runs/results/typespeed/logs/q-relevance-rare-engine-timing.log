@@ -1,15 +1,17 @@
-{"open_ms": 9.733800000049087}
-{"run": 0, "hits": 284, "page": 50, "engine_first_ms": 36.18240000014339, "text_ms": 2.4207000001297274, "locate_ms": 0.7910999997875479, "first_ms": 39.394200000060664, "rest_ms": 0.011999999969702912, "total_ms": 39.40620000003037, "count_ms": 13.295100000050297, "count_total": 284, "count_exact": true}
-{"run": 1, "hits": 284, "page": 50, "engine_first_ms": 8.463099999971746, "text_ms": 1.2544000001071254, "locate_ms": 0.5513999999493535, "first_ms": 10.268900000028225, "rest_ms": 0.007200000254670158, "total_ms": 10.276100000282895, "count_ms": 12.525300000106654, "count_total": 284, "count_exact": true}
+{"open_ms": 9.755300000051648}
+{"run": 0, "hits": 284, "page": 50, "engine_first_ms": 40.40759999998045, "text_ms": 2.448400000048423, "locate_ms": 0.8587000002080458, "first_ms": 43.71470000023692, "rest_ms": 0.015799999800947262, "total_ms": 43.730500000037864, "count_ms": 14.270899999701214, "count_total": 284, "count_exact": true}
+{"run": 1, "hits": 284, "page": 50, "engine_first_ms": 9.458400000312395, "text_ms": 1.3335999997252657, "locate_ms": 0.6192000000737607, "first_ms": 11.411200000111421, "rest_ms": 0.008600000001024455, "total_ms": 11.419800000112446, "count_ms": 14.544200000273122, "count_total": 284, "count_exact": true}
   [timing] weight (walks + caps): 0.0 ms
-  [timing] collect 0 hits: 1.0 ms
-  [timing] relevance by groups, every hit 1000: 27.4 ms
-  [timing] stream: 284 candidates, 284 hits, 6.9 ms
+  [timing] collect 0 hits: 1.1 ms
+  [timing] matched terms -> matchers: 0.0 ms
+  [timing] relevance by groups, every hit 1000: 29.8 ms
+  [timing] stream: 284 candidates, 284 hits, 8.4 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] count 284 hits: 13.0 ms
+  [timing] count 284 hits: 13.9 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] collect 0 hits: 0.3 ms
+  [timing] collect 0 hits: 0.4 ms
+  [timing] matched terms -> matchers: 0.0 ms
   [timing] relevance by groups, every hit 1000: 1.1 ms
-  [timing] stream: 284 candidates, 284 hits, 6.6 ms
+  [timing] stream: 284 candidates, 284 hits, 7.2 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] count 284 hits: 12.3 ms
+  [timing] count 284 hits: 14.2 ms

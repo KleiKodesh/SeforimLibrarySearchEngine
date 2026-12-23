@@ -1,15 +1,17 @@
-{"open_ms": 11.271299999862094}
-{"run": 0, "hits": 826951, "page": 50, "engine_first_ms": 40.78660000004675, "text_ms": 1.9579999998313724, "locate_ms": 0.3864999998768326, "first_ms": 43.13109999975495, "rest_ms": 290.73020000032557, "total_ms": 333.8613000000805, "count_ms": 30.223799999930634, "count_total": 826951, "count_exact": true}
-{"run": 1, "hits": 826951, "page": 50, "engine_first_ms": 6.241200000204117, "text_ms": 0.812700000096811, "locate_ms": 0.39839999999458087, "first_ms": 7.452300000295509, "rest_ms": 282.9244999998082, "total_ms": 290.3768000001037, "count_ms": 29.10790000032648, "count_total": 826951, "count_exact": true}
+{"open_ms": 11.68710000001738}
+{"run": 0, "hits": 826951, "page": 50, "engine_first_ms": 42.828499999814085, "text_ms": 2.149400000234891, "locate_ms": 0.4478999999264488, "first_ms": 45.425799999975425, "rest_ms": 289.40879999981917, "total_ms": 334.8345999997946, "count_ms": 30.220900000131223, "count_total": 826951, "count_exact": true}
+{"run": 1, "hits": 826951, "page": 50, "engine_first_ms": 6.573499999831256, "text_ms": 0.878600000305596, "locate_ms": 0.4229999999552092, "first_ms": 7.875100000092061, "rest_ms": 291.0964999996395, "total_ms": 298.97159999973155, "count_ms": 30.618799999956536, "count_total": 826951, "count_exact": true}
   [timing] weight (walks + caps): 0.1 ms
   [timing] collect 0 hits: 2.2 ms
-  [timing] relevance by groups, every hit 1000: 33.3 ms
-  [timing] stream: 826951 candidates, 826951 hits, 296.5 ms
+  [timing] matched terms -> matchers: 0.2 ms
+  [timing] relevance by groups, every hit 1000: 35.4 ms
+  [timing] stream: 826951 candidates, 826951 hits, 295.1 ms
   [timing] weight (walks + caps): 0.0 ms
   [timing] count 826951 hits: 29.6 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] collect 0 hits: 0.9 ms
+  [timing] collect 0 hits: 1.0 ms
+  [timing] matched terms -> matchers: 0.1 ms
   [timing] relevance by groups, every hit 1000: 1.0 ms
-  [timing] stream: 826951 candidates, 826951 hits, 286.8 ms
+  [timing] stream: 826951 candidates, 826951 hits, 295.5 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] count 826951 hits: 28.6 ms
+  [timing] count 826951 hits: 30.0 ms

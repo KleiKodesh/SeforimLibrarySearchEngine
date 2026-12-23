@@ -1,13 +1,23 @@
-{"open_ms": 7.093100000020058}
-{"run": 0, "hits": 65, "page": 50, "engine_first_ms": 14.988200000061624, "text_ms": 3.638499999851774, "locate_ms": 1.2225000000398722, "first_ms": 19.84919999995327, "rest_ms": 0.01059999999597494, "total_ms": 19.859799999949246}
-{"run": 1, "hits": 65, "page": 50, "engine_first_ms": 12.8405999998904, "text_ms": 1.959599999963757, "locate_ms": 0.7376000000931526, "first_ms": 15.53779999994731, "rest_ms": 0.006199999916134402, "total_ms": 15.543999999863445}
+{"open_ms": 11.242400000355701}
+{"run": 0, "hits": 65, "page": 50, "engine_first_ms": 21.488700000190875, "text_ms": 3.835699999854114, "locate_ms": 1.0714000000007218, "first_ms": 26.39580000004571, "rest_ms": 0.010799999927257886, "total_ms": 26.40659999997297, "count_ms": 14.804599999933998, "count_total": 65, "count_exact": true}
+{"run": 1, "hits": 65, "page": 50, "engine_first_ms": 14.93080000000191, "text_ms": 2.189299999827199, "locate_ms": 0.9295999998357729, "first_ms": 18.04969999966488, "rest_ms": 0.010400000064691994, "total_ms": 18.060099999729573, "count_ms": 14.830300000085117, "count_total": 65, "count_exact": true}
   [timing] weight (walks + caps): 0.0 ms
-  [timing] scorer (postings read): 3.4 ms
-  [timing] collect 0 hits: 6.4 ms
+  [timing] scorer (postings read): 4.3 ms
+  [timing] collect 0 hits: 9.6 ms
+  [timing] cross-line lines 0..7920835: 0 pairs, 2.6 ms
+  [timing] stream: 65 candidates, 65 hits, 3.2 ms
+  [timing] weight (walks + caps): 0.0 ms
+  [timing] scorer (postings read): 2.9 ms
+  [timing] collect 0 hits: 6.1 ms
+  [timing] cross-line lines 0..7920835: 0 pairs, 1.8 ms
+  [timing] stream: 65 candidates, 65 hits, 2.1 ms
+  [timing] weight (walks + caps): 0.0 ms
+  [timing] scorer (postings read): 3.1 ms
+  [timing] collect 0 hits: 5.9 ms
   [timing] cross-line lines 0..7920835: 0 pairs, 2.4 ms
-  [timing] stream: 65 candidates, 65 hits, 3.1 ms
+  [timing] stream: 65 candidates, 65 hits, 2.7 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] scorer (postings read): 2.8 ms
-  [timing] collect 0 hits: 5.4 ms
-  [timing] cross-line lines 0..7920835: 0 pairs, 2.0 ms
-  [timing] stream: 65 candidates, 65 hits, 2.4 ms
+  [timing] scorer (postings read): 3.1 ms
+  [timing] collect 0 hits: 5.9 ms
+  [timing] cross-line lines 0..7920835: 0 pairs, 2.2 ms
+  [timing] stream: 65 candidates, 65 hits, 2.5 ms

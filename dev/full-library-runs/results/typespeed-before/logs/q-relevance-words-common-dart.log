@@ -1,11 +1,30 @@
 $ C:/bench/dartcli/bundle/bin/otzaria_demo.exe typespeed --native D:/a/SeforimSearchEngine/SeforimSearchEngine/target/release/seforim_search_native.dll --dump-request C:\bench\typespeed\q-relevance-words-common-request.json --db C:\bench\data\seforim.db --index C:/bench/indexes/ours-marks --runs 5 --page 50 --any-order --distance 30 --order relevance אמר רבי
 exit 0
-{"open_ms":2.378}
-{"run":0,"first_ms":394.793,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
-{"run":1,"first_ms":304.508,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
-{"run":2,"first_ms":309.577,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
-{"run":3,"first_ms":305.039,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
-{"run":4,"first_ms":309.572,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
-{"run":5,"first_ms":318.114,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"open_ms":108.231}
+{"run":0,"first_ms":45.373,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"run":1,"first_ms":23.485,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"run":2,"first_ms":25.489,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"run":3,"first_ms":24.669,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"run":4,"first_ms":26.57,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
+{"run":5,"first_ms":25.249,"rows":50,"snippets":50,"hits_so_far":1024,"complete":false}
 
 --- stderr ---
+
+thread 'seforim-stream' (9116) panicked at engine\src\search\order.rs:390:22:
+range start index 1024 out of range for slice of length 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'seforim-stream' (5336) panicked at engine\src\search\order.rs:390:22:
+range start index 1024 out of range for slice of length 0
+
+thread 'seforim-stream' (6264) panicked at engine\src\search\order.rs:390:22:
+range start index 1024 out of range for slice of length 0
+
+thread 'seforim-stream' (10152) panicked at engine\src\search\order.rs:390:22:
+range start index 1024 out of range for slice of length 0
+
+thread 'seforim-stream' (3128) panicked at engine\src\search\order.rs:390:22:
+range start index 1024 out of range for slice of length 0
+
+thread 'seforim-stream' (8728) panicked at engine\src\search\order.rs:390:22:
+range start index 1024 out of range for slice of length 0

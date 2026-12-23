@@ -1,15 +1,19 @@
-{"open_ms": 11.13519999989876}
-{"run": 0, "hits": 273, "page": 50, "engine_first_ms": 20.087600000351813, "text_ms": 3.9500999996562314, "locate_ms": 1.3349000000744127, "first_ms": 25.372600000082457, "rest_ms": 0.01160000010713702, "total_ms": 25.384200000189594, "count_ms": 24.91150000014386, "count_total": 273, "count_exact": true}
-{"run": 1, "hits": 273, "page": 50, "engine_first_ms": 10.840099999768427, "text_ms": 1.9225000000915315, "locate_ms": 1.0972999998557498, "first_ms": 13.859899999715708, "rest_ms": 0.007699999969190685, "total_ms": 13.867599999684899, "count_ms": 23.71610000000146, "count_total": 273, "count_exact": true}
+{"open_ms": 11.316399999941495}
+{"run": 0, "hits": 273, "page": 50, "engine_first_ms": 22.738099999969563, "text_ms": 2.7909999998882995, "locate_ms": 1.0944999999082938, "first_ms": 26.623599999766157, "rest_ms": 0.013300000318849925, "total_ms": 26.636900000085006, "count_ms": 29.225100000076054, "count_total": 273, "count_exact": true}
+{"run": 1, "hits": 273, "page": 50, "engine_first_ms": 15.30880000018442, "text_ms": 1.9597000000430853, "locate_ms": 1.09359999987646, "first_ms": 18.362100000103965, "rest_ms": 0.011099999937869143, "total_ms": 18.373200000041834, "count_ms": 27.003500000319036, "count_total": 273, "count_exact": true}
   [timing] weight (walks + caps): 0.0 ms
-  [timing] scorer (postings read): 1.5 ms
-  [timing] collect 0 hits: 5.4 ms
+  [timing] scorer (postings read): 1.6 ms
+  [timing] collect 0 hits: 6.2 ms
+  [timing] matched terms -> matchers: 0.0 ms
+  [timing] session ready: 0.1 ms after collect
   [timing] stream: 273 candidates, 273 hits, 0.8 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] count 273 hits: 17.9 ms
+  [timing] count 273 hits: 21.0 ms
   [timing] weight (walks + caps): 0.0 ms
   [timing] scorer (postings read): 1.0 ms
-  [timing] collect 0 hits: 3.8 ms
+  [timing] collect 0 hits: 4.0 ms
+  [timing] matched terms -> matchers: 0.0 ms
+  [timing] session ready: 0.0 ms after collect
   [timing] stream: 273 candidates, 273 hits, 0.4 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] count 273 hits: 17.4 ms
+  [timing] count 273 hits: 17.6 ms

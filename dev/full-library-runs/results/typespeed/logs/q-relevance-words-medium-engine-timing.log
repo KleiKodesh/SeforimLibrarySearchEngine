@@ -1,15 +1,17 @@
-{"open_ms": 11.333299999932933}
-{"run": 0, "hits": 20661, "page": 50, "engine_first_ms": 44.344099999761966, "text_ms": 2.3202000002129353, "locate_ms": 0.7147000001168635, "first_ms": 47.379000000091764, "rest_ms": 54.0155999997296, "total_ms": 101.39459999982137, "count_ms": 35.74049999997442, "count_total": 20661, "count_exact": true}
-{"run": 1, "hits": 20661, "page": 50, "engine_first_ms": 12.013200000183133, "text_ms": 1.4011999996910163, "locate_ms": 0.6402000003618014, "first_ms": 14.05460000023595, "rest_ms": 54.090699999960634, "total_ms": 68.14530000019658, "count_ms": 33.7416000002122, "count_total": 20661, "count_exact": true}
+{"open_ms": 11.410000000068976}
+{"run": 0, "hits": 20661, "page": 50, "engine_first_ms": 44.38120000031631, "text_ms": 2.5625999996918836, "locate_ms": 0.6880000000819564, "first_ms": 47.63180000009015, "rest_ms": 55.13229999996838, "total_ms": 102.76410000005853, "count_ms": 35.00370000028852, "count_total": 20661, "count_exact": true}
+{"run": 1, "hits": 20661, "page": 50, "engine_first_ms": 11.692000000039116, "text_ms": 1.5324999999393185, "locate_ms": 0.6432000000131666, "first_ms": 13.8676999999916, "rest_ms": 52.64570000008462, "total_ms": 66.51340000007622, "count_ms": 33.02660000008473, "count_total": 20661, "count_exact": true}
   [timing] weight (walks + caps): 0.0 ms
-  [timing] collect 0 hits: 6.1 ms
-  [timing] relevance first places (bounded scan ahead): 35.9 ms
-  [timing] stream: 20661 candidates, 20661 hits, 57.4 ms
+  [timing] collect 0 hits: 5.2 ms
+  [timing] matched terms -> matchers: 0.1 ms
+  [timing] relevance first places (bounded scan ahead): 37.0 ms
+  [timing] stream: 20661 candidates, 20661 hits, 59.0 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] count 20661 hits: 35.2 ms
+  [timing] count 20661 hits: 34.4 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] collect 0 hits: 3.7 ms
+  [timing] collect 0 hits: 3.5 ms
+  [timing] matched terms -> matchers: 0.1 ms
   [timing] relevance first places (bounded scan ahead): 6.5 ms
-  [timing] stream: 20661 candidates, 20661 hits, 56.5 ms
+  [timing] stream: 20661 candidates, 20661 hits, 55.3 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] count 20661 hits: 33.3 ms
+  [timing] count 20661 hits: 32.5 ms

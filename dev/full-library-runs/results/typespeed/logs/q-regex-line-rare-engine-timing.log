@@ -1,11 +1,11 @@
-{"open_ms": 11.211200000161625}
-{"run": 0, "hits": 46, "page": 46, "engine_first_ms": 83.28120000032868, "text_ms": 2.359199999773409, "locate_ms": 0.9635000001253502, "first_ms": 86.60390000022744, "rest_ms": 0.0006999998731771484, "total_ms": 86.60460000010062, "candidates": 46, "matches": 35, "count_ms": 3.764000000046508, "count_total": 46, "count_exact": false}
-{"run": 1, "hits": 46, "page": 46, "engine_first_ms": 4.34240000004138, "text_ms": 0.798300000042218, "locate_ms": 0.5403000000114844, "first_ms": 5.681000000095082, "rest_ms": 0.0006999998731771484, "total_ms": 5.681699999968259, "candidates": 46, "matches": 35, "count_ms": 4.0393000003859925, "count_total": 46, "count_exact": false}
-  [timing] line regex candidates (narrowed): 78.5 ms
-  [timing] stream: 46 candidates, 46 hits, 0.1 ms
+{"open_ms": 9.50779999993756}
+{"run": 0, "hits": 46, "page": 46, "engine_first_ms": 67.1290999998746, "text_ms": 2.1863000001758337, "locate_ms": 0.8600999999544001, "first_ms": 70.17550000000483, "rest_ms": 0.0006999998731771484, "total_ms": 70.17619999987801, "candidates": 46, "matches": 35, "count_ms": 5.111500000111846, "count_total": 46, "count_exact": false}
+{"run": 1, "hits": 46, "page": 46, "engine_first_ms": 4.298599999856378, "text_ms": 0.7884999999987485, "locate_ms": 0.6011999998918327, "first_ms": 5.68829999974696, "rest_ms": 0.0007000003279244993, "total_ms": 5.689000000074884, "candidates": 46, "matches": 35, "count_ms": 4.573799999889161, "count_total": 46, "count_exact": false}
+  [timing] line regex candidates (narrowed): 61.8 ms
+  [timing] stream: 46 candidates, 46 hits, 0.2 ms
   [timing] line regex candidates (narrowed): 0.4 ms
-  [timing] stream: 46 candidates, 46 hits, 0.1 ms
+  [timing] stream: 46 candidates, 46 hits, 0.2 ms
+  [timing] line regex candidates (narrowed): 0.3 ms
+  [timing] stream: 46 candidates, 46 hits, 0.2 ms
   [timing] line regex candidates (narrowed): 0.4 ms
-  [timing] stream: 46 candidates, 46 hits, 0.1 ms
-  [timing] line regex candidates (narrowed): 0.4 ms
-  [timing] stream: 46 candidates, 46 hits, 0.1 ms
+  [timing] stream: 46 candidates, 46 hits, 0.2 ms

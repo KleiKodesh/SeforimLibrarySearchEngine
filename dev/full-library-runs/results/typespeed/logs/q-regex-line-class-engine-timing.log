@@ -1,11 +1,11 @@
-{"open_ms": 11.226000000078784}
-{"run": 0, "hits": 5214, "page": 50, "engine_first_ms": 110.35220000030677, "text_ms": 2.4281999999402615, "locate_ms": 0.8161000000654894, "first_ms": 113.59650000031252, "rest_ms": 76.71469999968394, "total_ms": 190.31119999999646, "candidates": 5214, "matches": 1315, "count_ms": 126.6195999996853, "count_total": 5214, "count_exact": false}
-{"run": 1, "hits": 5214, "page": 50, "engine_first_ms": 48.16739999978381, "text_ms": 2.3018000001684413, "locate_ms": 1.1024000000361411, "first_ms": 51.57159999998839, "rest_ms": 74.03469999962908, "total_ms": 125.60629999961748, "candidates": 5214, "matches": 1315, "count_ms": 123.94259999973656, "count_total": 5214, "count_exact": false}
-  [timing] line regex candidates (narrowed): 70.2 ms
-  [timing] stream: 5214 candidates, 5214 hits, 93.0 ms
-  [timing] line regex candidates (narrowed): 11.9 ms
-  [timing] stream: 5214 candidates, 5214 hits, 90.5 ms
+{"open_ms": 12.02640000019528}
+{"run": 0, "hits": 5214, "page": 50, "engine_first_ms": 105.50710000006802, "text_ms": 2.3003999999673397, "locate_ms": 0.9424999998373096, "first_ms": 108.74999999987267, "rest_ms": 69.37610000022687, "total_ms": 178.12610000009954, "candidates": 5214, "matches": 1315, "count_ms": 111.88200000015058, "count_total": 5214, "count_exact": false}
+{"run": 1, "hits": 5214, "page": 50, "engine_first_ms": 41.90779999998995, "text_ms": 1.629400000183523, "locate_ms": 1.0437000000820262, "first_ms": 44.5809000002555, "rest_ms": 66.6707000000315, "total_ms": 111.251600000287, "candidates": 5214, "matches": 1315, "count_ms": 111.51429999972606, "count_total": 5214, "count_exact": false}
+  [timing] line regex candidates (narrowed): 71.1 ms
+  [timing] stream: 5214 candidates, 5214 hits, 83.6 ms
   [timing] line regex candidates (narrowed): 12.0 ms
-  [timing] stream: 5214 candidates, 5214 hits, 89.8 ms
+  [timing] stream: 5214 candidates, 5214 hits, 80.6 ms
+  [timing] line regex candidates (narrowed): 12.0 ms
+  [timing] stream: 5214 candidates, 5214 hits, 79.6 ms
   [timing] line regex candidates (narrowed): 12.1 ms
-  [timing] stream: 5214 candidates, 5214 hits, 88.0 ms
+  [timing] stream: 5214 candidates, 5214 hits, 79.8 ms

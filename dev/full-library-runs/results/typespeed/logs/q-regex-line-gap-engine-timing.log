@@ -1,11 +1,11 @@
-{"open_ms": 11.267599999882805}
-{"run": 0, "hits": 3995, "page": 50, "engine_first_ms": 114.65110000017376, "text_ms": 3.179599999839411, "locate_ms": 2.119499999935215, "first_ms": 119.95019999994838, "rest_ms": 69.11930000023858, "total_ms": 189.06950000018696, "candidates": 3995, "matches": 1790, "count_ms": 119.97079999991911, "count_total": 3995, "count_exact": false}
-{"run": 1, "hits": 3995, "page": 50, "engine_first_ms": 49.34469999989233, "text_ms": 2.385400000093796, "locate_ms": 5.353999999897496, "first_ms": 57.08409999988362, "rest_ms": 63.482699999894976, "total_ms": 120.5667999997786, "candidates": 3995, "matches": 1790, "count_ms": 121.90670000018144, "count_total": 3995, "count_exact": false}
-  [timing] line regex candidates (narrowed): 67.8 ms
-  [timing] stream: 3995 candidates, 3995 hits, 96.4 ms
-  [timing] line regex candidates (narrowed): 9.6 ms
-  [timing] stream: 3995 candidates, 3995 hits, 91.6 ms
-  [timing] line regex candidates (narrowed): 9.6 ms
-  [timing] stream: 3995 candidates, 3995 hits, 91.7 ms
-  [timing] line regex candidates (narrowed): 9.5 ms
-  [timing] stream: 3995 candidates, 3995 hits, 92.5 ms
+{"open_ms": 11.751900000035675}
+{"run": 0, "hits": 3995, "page": 50, "engine_first_ms": 116.42540000002555, "text_ms": 3.0822000003354333, "locate_ms": 2.3355999996965693, "first_ms": 121.84320000005755, "rest_ms": 67.7944000003663, "total_ms": 189.63760000042384, "candidates": 3995, "matches": 1790, "count_ms": 118.7699000001885, "count_total": 3995, "count_exact": false}
+{"run": 1, "hits": 3995, "page": 50, "engine_first_ms": 48.44150000008085, "text_ms": 2.3585000003549794, "locate_ms": 5.911599999762984, "first_ms": 56.711600000198814, "rest_ms": 61.71489999996993, "total_ms": 118.42650000016874, "candidates": 3995, "matches": 1790, "count_ms": 118.32110000023022, "count_total": 3995, "count_exact": false}
+  [timing] line regex candidates (narrowed): 70.6 ms
+  [timing] stream: 3995 candidates, 3995 hits, 94.1 ms
+  [timing] line regex candidates (narrowed): 9.9 ms
+  [timing] stream: 3995 candidates, 3995 hits, 89.9 ms
+  [timing] line regex candidates (narrowed): 9.8 ms
+  [timing] stream: 3995 candidates, 3995 hits, 89.6 ms
+  [timing] line regex candidates (narrowed): 10.3 ms
+  [timing] stream: 3995 candidates, 3995 hits, 88.4 ms

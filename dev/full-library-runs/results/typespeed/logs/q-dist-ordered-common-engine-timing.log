@@ -1,47 +1,55 @@
-{"open_ms": 9.846500000094238}
-{"run": 0, "hits": 80651, "page": 50, "engine_first_ms": 28.309399999898233, "text_ms": 2.668699999958335, "locate_ms": 0.9320999999999913, "first_ms": 31.91019999985656, "rest_ms": 314.23979999999574, "total_ms": 346.1499999998523, "count_ms": 282.87970000019413, "count_total": 80651, "count_exact": true}
-{"run": 1, "hits": 80651, "page": 50, "engine_first_ms": 27.64230000002499, "text_ms": 1.8181999998887477, "locate_ms": 0.8354999999937718, "first_ms": 30.295999999907508, "rest_ms": 313.40369999998074, "total_ms": 343.69969999988825, "count_ms": 282.46229999990646, "count_total": 80651, "count_exact": true}
+{"open_ms": 11.348300000008749}
+{"run": 0, "hits": 80651, "page": 50, "engine_first_ms": 32.95619999994415, "text_ms": 1.934700000219891, "locate_ms": 0.7396999999400578, "first_ms": 35.630600000104096, "rest_ms": 310.5742000000191, "total_ms": 346.2048000001232, "count_ms": 297.79020000000855, "count_total": 80651, "count_exact": true}
+{"run": 1, "hits": 80651, "page": 50, "engine_first_ms": 26.37660000004871, "text_ms": 1.1409999999614229, "locate_ms": 0.6617000001369888, "first_ms": 28.179300000147123, "rest_ms": 324.69300000002477, "total_ms": 352.8723000001719, "count_ms": 291.1810000000514, "count_total": 80651, "count_exact": true}
   [timing] weight (walks + caps): 0.0 ms
-  [timing] scorer (postings read): 8.3 ms
-  [timing] collect 0 hits: 12.2 ms
-  [timing] cross-line lines 0..497718: 1 pairs, 7.7 ms
-  [timing] cross-line lines 497718..871103: 6 pairs, 11.7 ms
-  [timing] cross-line lines 871103..921318: 44 pairs, 6.8 ms
-  [timing] cross-line lines 921318..1556131: 39 pairs, 22.5 ms
-  [timing] cross-line lines 1556131..3067988: 97 pairs, 50.3 ms
-  [timing] cross-line lines 3067988..6354450: 68 pairs, 73.0 ms
-  [timing] cross-line lines 6354450..7920835: 11 pairs, 47.1 ms
-  [timing] stream: 80651 candidates, 80651 hits, 325.7 ms
-  [timing] weight (walks + caps): 0.0 ms
-  [timing] scorer (postings read): 6.9 ms
-  [timing] collect 0 hits: 9.9 ms
+  [timing] scorer (postings read): 10.1 ms
+  [timing] collect 0 hits: 15.2 ms
+  [timing] matched terms -> matchers: 0.2 ms
+  [timing] session ready: 7.1 ms after collect
   [timing] cross-line lines 0..497718: 1 pairs, 7.5 ms
-  [timing] cross-line lines 497718..871103: 6 pairs, 10.9 ms
-  [timing] cross-line lines 871103..921318: 44 pairs, 7.1 ms
-  [timing] cross-line lines 921318..1556131: 39 pairs, 22.4 ms
-  [timing] cross-line lines 1556131..3067988: 97 pairs, 43.8 ms
-  [timing] cross-line lines 3067988..6354450: 68 pairs, 73.4 ms
-  [timing] cross-line lines 6354450..7920835: 11 pairs, 44.9 ms
-  [timing] stream: 80651 candidates, 80651 hits, 262.5 ms
+  [timing] cross-line lines 497718..871103: 6 pairs, 11.4 ms
+  [timing] cross-line lines 871103..921318: 44 pairs, 7.2 ms
+  [timing] cross-line lines 921318..1556131: 39 pairs, 22.8 ms
+  [timing] cross-line lines 1556131..3067988: 97 pairs, 43.9 ms
+  [timing] cross-line lines 3067988..6354450: 68 pairs, 74.8 ms
+  [timing] cross-line lines 6354450..7920835: 11 pairs, 47.2 ms
+  [timing] stream: 80651 candidates, 80651 hits, 320.6 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] scorer (postings read): 6.6 ms
-  [timing] collect 0 hits: 9.8 ms
-  [timing] cross-line lines 0..497718: 1 pairs, 7.7 ms
-  [timing] cross-line lines 497718..871103: 6 pairs, 11.1 ms
-  [timing] cross-line lines 871103..921318: 44 pairs, 7.1 ms
-  [timing] cross-line lines 921318..1556131: 39 pairs, 23.0 ms
-  [timing] cross-line lines 1556131..3067988: 97 pairs, 51.0 ms
-  [timing] cross-line lines 3067988..6354450: 68 pairs, 75.8 ms
-  [timing] cross-line lines 6354450..7920835: 11 pairs, 44.5 ms
-  [timing] stream: 80651 candidates, 80651 hits, 323.6 ms
-  [timing] weight (walks + caps): 0.0 ms
-  [timing] scorer (postings read): 6.8 ms
-  [timing] collect 0 hits: 10.2 ms
-  [timing] cross-line lines 0..497718: 1 pairs, 7.7 ms
-  [timing] cross-line lines 497718..871103: 6 pairs, 11.1 ms
+  [timing] scorer (postings read): 7.3 ms
+  [timing] collect 0 hits: 10.8 ms
+  [timing] matched terms -> matchers: 0.1 ms
+  [timing] session ready: 5.3 ms after collect
+  [timing] cross-line lines 0..497718: 1 pairs, 8.1 ms
+  [timing] cross-line lines 497718..871103: 6 pairs, 10.8 ms
   [timing] cross-line lines 871103..921318: 44 pairs, 6.9 ms
+  [timing] cross-line lines 921318..1556131: 39 pairs, 22.6 ms
+  [timing] cross-line lines 1556131..3067988: 97 pairs, 44.5 ms
+  [timing] cross-line lines 3067988..6354450: 68 pairs, 84.3 ms
+  [timing] cross-line lines 6354450..7920835: 11 pairs, 45.5 ms
+  [timing] stream: 80651 candidates, 80651 hits, 276.8 ms
+  [timing] weight (walks + caps): 0.0 ms
+  [timing] scorer (postings read): 6.7 ms
+  [timing] collect 0 hits: 10.4 ms
+  [timing] matched terms -> matchers: 0.1 ms
+  [timing] session ready: 5.7 ms after collect
+  [timing] cross-line lines 0..497718: 1 pairs, 7.7 ms
+  [timing] cross-line lines 497718..871103: 6 pairs, 11.3 ms
+  [timing] cross-line lines 871103..921318: 44 pairs, 7.5 ms
   [timing] cross-line lines 921318..1556131: 39 pairs, 22.1 ms
-  [timing] cross-line lines 1556131..3067988: 97 pairs, 43.2 ms
-  [timing] cross-line lines 3067988..6354450: 68 pairs, 73.0 ms
-  [timing] cross-line lines 6354450..7920835: 11 pairs, 45.9 ms
-  [timing] stream: 80651 candidates, 80651 hits, 262.3 ms
+  [timing] cross-line lines 1556131..3067988: 97 pairs, 51.6 ms
+  [timing] cross-line lines 3067988..6354450: 68 pairs, 86.9 ms
+  [timing] cross-line lines 6354450..7920835: 11 pairs, 46.2 ms
+  [timing] stream: 80651 candidates, 80651 hits, 333.8 ms
+  [timing] weight (walks + caps): 0.0 ms
+  [timing] scorer (postings read): 6.4 ms
+  [timing] collect 0 hits: 9.6 ms
+  [timing] matched terms -> matchers: 0.1 ms
+  [timing] session ready: 5.4 ms after collect
+  [timing] cross-line lines 0..497718: 1 pairs, 7.8 ms
+  [timing] cross-line lines 497718..871103: 6 pairs, 12.2 ms
+  [timing] cross-line lines 871103..921318: 44 pairs, 6.9 ms
+  [timing] cross-line lines 921318..1556131: 39 pairs, 22.8 ms
+  [timing] cross-line lines 1556131..3067988: 97 pairs, 47.9 ms
+  [timing] cross-line lines 3067988..6354450: 68 pairs, 74.2 ms
+  [timing] cross-line lines 6354450..7920835: 11 pairs, 46.1 ms
+  [timing] stream: 80651 candidates, 80651 hits, 271.1 ms

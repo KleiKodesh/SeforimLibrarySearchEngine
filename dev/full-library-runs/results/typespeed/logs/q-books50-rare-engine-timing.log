@@ -1,15 +1,19 @@
-{"open_ms": 11.233100000026752}
-{"run": 0, "hits": 42, "page": 42, "engine_first_ms": 37.57189999987531, "text_ms": 2.4346000000150525, "locate_ms": 0.8476000002701767, "first_ms": 40.85410000016054, "rest_ms": 0.0009000000318337698, "total_ms": 40.855000000192376, "count_ms": 13.078399999812973, "count_total": 42, "count_exact": true}
-{"run": 1, "hits": 42, "page": 42, "engine_first_ms": 3.947600000174134, "text_ms": 1.3708999999835214, "locate_ms": 0.6254999998418498, "first_ms": 5.943999999999505, "rest_ms": 0.0010000003385357559, "total_ms": 5.945000000338041, "count_ms": 14.051199999812525, "count_total": 42, "count_exact": true}
+{"open_ms": 9.518999999727384}
+{"run": 0, "hits": 42, "page": 42, "engine_first_ms": 34.96519999998782, "text_ms": 2.4241999999503605, "locate_ms": 0.8005999998204061, "first_ms": 38.189999999758584, "rest_ms": 0.0007000003279244993, "total_ms": 38.19070000008651, "count_ms": 13.9550999997482, "count_total": 42, "count_exact": true}
+{"run": 1, "hits": 42, "page": 42, "engine_first_ms": 4.562399999940681, "text_ms": 1.2983000001440814, "locate_ms": 0.6731999997100502, "first_ms": 6.533899999794812, "rest_ms": 0.001100000190490391, "total_ms": 6.534999999985303, "count_ms": 13.677099999767961, "count_total": 42, "count_exact": true}
   [timing] weight (walks + caps): 0.1 ms
-  [timing] scorer (postings read): 0.8 ms
-  [timing] collect 0 hits: 36.3 ms
+  [timing] scorer (postings read): 1.0 ms
+  [timing] collect 0 hits: 33.5 ms
+  [timing] matched terms -> matchers: 0.0 ms
+  [timing] session ready: 0.1 ms after collect
   [timing] stream: 42 candidates, 42 hits, 0.2 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] count 42 hits: 12.8 ms
+  [timing] count 42 hits: 13.6 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] scorer (postings read): 0.3 ms
-  [timing] collect 0 hits: 3.2 ms
+  [timing] scorer (postings read): 0.4 ms
+  [timing] collect 0 hits: 3.5 ms
+  [timing] matched terms -> matchers: 0.0 ms
+  [timing] session ready: 0.0 ms after collect
   [timing] stream: 42 candidates, 42 hits, 0.1 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] count 42 hits: 13.8 ms
+  [timing] count 42 hits: 13.3 ms

@@ -1,11 +1,15 @@
-{"open_ms": 8.906999999908294}
-{"run": 0, "hits": 3137149, "page": 50, "engine_first_ms": 333.4858999999142, "text_ms": 1.459100000147373, "locate_ms": 0.4985000000488071, "first_ms": 335.44350000011036, "rest_ms": 1560.3126999999404, "total_ms": 1895.7562000000507}
-{"run": 1, "hits": 3137149, "page": 50, "engine_first_ms": 322.0782999999301, "text_ms": 0.8398999998462386, "locate_ms": 0.3763000001981709, "first_ms": 323.2944999999745, "rest_ms": 1582.1179999998094, "total_ms": 1905.412499999784}
-  [timing] weight (walks + caps): 0.7 ms
-  [timing] scorer (postings read): 306.1 ms
-  [timing] collect 0 hits: 309.9 ms
-  [timing] stream: 3137149 candidates, 3137149 hits, 1572.2 ms
+{"open_ms": 11.928200000056677}
+{"run": 0, "hits": 3137149, "page": 50, "engine_first_ms": 131.9851999999173, "text_ms": 1.8437000001085835, "locate_ms": 0.8224999999129068, "first_ms": 134.6513999999388, "rest_ms": 2032.0873000000574, "total_ms": 2166.7386999999962, "count_ms": 464.882100000068, "count_total": 3137149, "count_exact": true}
+{"run": 1, "hits": 3137149, "page": 50, "engine_first_ms": 97.78080000000955, "text_ms": 1.0115000000041618, "locate_ms": 0.5120000000715663, "first_ms": 99.30430000008528, "rest_ms": 1918.6244999998507, "total_ms": 2017.928799999936, "count_ms": 501.3147999998182, "count_total": 3137149, "count_exact": true}
+  [timing] weight (walks + caps): 0.8 ms
+  [timing] scorer (postings read): 97.3 ms
+  [timing] collect 0 hits: 102.4 ms
+  [timing] stream: 3137149 candidates, 3137149 hits, 2046.6 ms
   [timing] weight (walks + caps): 0.1 ms
-  [timing] scorer (postings read): 298.7 ms
-  [timing] collect 0 hits: 301.0 ms
-  [timing] stream: 3137149 candidates, 3137149 hits, 1591.1 ms
+  [timing] count 3137149 hits: 462.5 ms
+  [timing] weight (walks + caps): 0.1 ms
+  [timing] scorer (postings read): 69.6 ms
+  [timing] collect 0 hits: 72.5 ms
+  [timing] stream: 3137149 candidates, 3137149 hits, 1929.3 ms
+  [timing] weight (walks + caps): 0.1 ms
+  [timing] count 3137149 hits: 499.0 ms

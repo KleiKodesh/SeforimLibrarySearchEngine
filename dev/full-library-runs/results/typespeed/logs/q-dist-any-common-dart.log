@@ -1,11 +1,11 @@
 $ C:/bench/dartcli/bundle/bin/otzaria_demo.exe typespeed --native D:/a/SeforimSearchEngine/SeforimSearchEngine/target/release/seforim_search_native.dll --dump-request C:\bench\typespeed\q-dist-any-common-request.json --db C:\bench\data\seforim.db --index C:/bench/indexes/ours-marks --runs 5 --page 50 --distance 3 --any-order --cross-line אמר רבי
 exit 0
-{"open_ms":111.975}
-{"run":0,"first_ms":28.273,"rows":50,"snippets":50,"hits_so_far":1025,"complete":false}
-{"run":1,"first_ms":27.663,"rows":50,"snippets":50,"hits_so_far":1025,"complete":false}
-{"run":2,"first_ms":27.245,"rows":50,"snippets":50,"hits_so_far":1025,"complete":false}
-{"run":3,"first_ms":27.523,"rows":50,"snippets":50,"hits_so_far":1025,"complete":false}
-{"run":4,"first_ms":27.711,"rows":50,"snippets":50,"hits_so_far":1025,"complete":false}
-{"run":5,"first_ms":27.623,"rows":50,"snippets":50,"hits_so_far":1025,"complete":false}
+{"open_ms":103.652}
+{"run":0,"first_ms":31.202,"rows":50,"snippets":50,"hits_so_far":1025,"complete":false}
+{"run":1,"first_ms":27.69,"rows":50,"snippets":50,"hits_so_far":1025,"complete":false}
+{"run":2,"first_ms":27.618,"rows":50,"snippets":50,"hits_so_far":1025,"complete":false}
+{"run":3,"first_ms":28.562,"rows":50,"snippets":50,"hits_so_far":1025,"complete":false}
+{"run":4,"first_ms":27.946,"rows":50,"snippets":50,"hits_so_far":1025,"complete":false}
+{"run":5,"first_ms":27.91,"rows":50,"snippets":50,"hits_so_far":1025,"complete":false}
 
 --- stderr ---

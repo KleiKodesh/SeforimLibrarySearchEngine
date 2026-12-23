@@ -1,11 +1,19 @@
-{"open_ms": 8.678500000087297}
-{"run": 0, "hits": 153, "page": 50, "engine_first_ms": 11.247500000081345, "text_ms": 3.5861999999724503, "locate_ms": 1.1793999999554217, "first_ms": 16.013100000009217, "rest_ms": 0.009200000022246968, "total_ms": 16.022300000031464}
-{"run": 1, "hits": 153, "page": 50, "engine_first_ms": 8.198300000003655, "text_ms": 1.5080999999099731, "locate_ms": 0.9844000001066888, "first_ms": 10.690800000020317, "rest_ms": 0.000999999883788405, "total_ms": 10.691799999904106}
+{"open_ms": 8.923400000185211}
+{"run": 0, "hits": 153, "page": 50, "engine_first_ms": 70.04730000016934, "text_ms": 3.11809999993784, "locate_ms": 1.232899999649817, "first_ms": 74.398299999757, "rest_ms": 0.010600000223348616, "total_ms": 74.40889999998035, "count_ms": 26.647199999842996, "count_total": 153, "count_exact": true}
+{"run": 1, "hits": 153, "page": 50, "engine_first_ms": 40.91199999993478, "text_ms": 1.8552000001363922, "locate_ms": 0.9489999997640552, "first_ms": 43.716199999835226, "rest_ms": 0.0008000001798791345, "total_ms": 43.717000000015105, "count_ms": 27.12149999979374, "count_total": 153, "count_exact": true}
   [timing] weight (walks + caps): 0.0 ms
-  [timing] collect 153 hits: 9.3 ms
-  [timing] relevance 153 hits: 0.6 ms
-  [timing] stream: 153 candidates, 153 hits, 0.5 ms
-  [timing] weight (walks + caps): 0.0 ms
-  [timing] collect 153 hits: 7.2 ms
-  [timing] relevance 153 hits: 0.3 ms
+  [timing] collect 0 hits: 3.7 ms
+  [timing] collect 153 hits: 64.9 ms
+  [timing] relevance scores of 153 hits: 65.1 ms
+  [timing] relevance first places of 153: 65.1 ms
   [timing] stream: 153 candidates, 153 hits, 0.2 ms
+  [timing] weight (walks + caps): 0.0 ms
+  [timing] count 153 hits: 26.3 ms
+  [timing] weight (walks + caps): 0.0 ms
+  [timing] collect 0 hits: 2.8 ms
+  [timing] collect 153 hits: 37.0 ms
+  [timing] relevance scores of 153 hits: 37.2 ms
+  [timing] relevance first places of 153: 37.2 ms
+  [timing] stream: 153 candidates, 153 hits, 0.2 ms
+  [timing] weight (walks + caps): 0.0 ms
+  [timing] count 153 hits: 26.8 ms

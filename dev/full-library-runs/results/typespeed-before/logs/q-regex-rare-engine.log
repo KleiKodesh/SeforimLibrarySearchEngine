@@ -1,11 +1,11 @@
 $ C:\hostedtoolcache\windows\Python\3.14.11\x64\python.exe -I -X utf8 D:\a\SeforimSearchEngine\SeforimSearchEngine\dev\full-library-runs\search_speed_by_type.py engine-one D:/a/SeforimSearchEngine/SeforimSearchEngine/target/release/seforim_search_native.dll C:/bench/indexes/ours-marks C:\bench\data\seforim.db C:\bench\typespeed\q-regex-rare-request.json 5 50
 exit 0
-{"open_ms": 7.184400000141977}
-{"run": 0, "hits": 394, "page": 50, "engine_first_ms": 5.916399999932764, "text_ms": 2.2902000000613043, "locate_ms": 0.527700000020559, "first_ms": 8.734300000014628, "rest_ms": 0.00670000008540228, "total_ms": 8.74100000010003}
-{"run": 1, "hits": 394, "page": 50, "engine_first_ms": 3.724099999999453, "text_ms": 0.8204999999179563, "locate_ms": 0.42910000001938897, "first_ms": 4.973699999936798, "rest_ms": 0.0007000001005508238, "total_ms": 4.974400000037349}
-{"run": 2, "hits": 394, "page": 50, "engine_first_ms": 3.805100000136008, "text_ms": 1.0509999999612774, "locate_ms": 0.4065000000537111, "first_ms": 5.2626000001509965, "rest_ms": 0.0003999998625658918, "total_ms": 5.263000000013562}
-{"run": 3, "hits": 394, "page": 50, "engine_first_ms": 4.376099999944927, "text_ms": 0.8603999999650114, "locate_ms": 0.3587000001061824, "first_ms": 5.595200000016121, "rest_ms": 0.0004999999418942025, "total_ms": 5.595699999958015}
-{"run": 4, "hits": 394, "page": 50, "engine_first_ms": 4.051399999980276, "text_ms": 0.7743999999547668, "locate_ms": 0.3618000000642496, "first_ms": 5.187599999999293, "rest_ms": 0.0003999998625658918, "total_ms": 5.187999999861859}
-{"run": 5, "hits": 394, "page": 50, "engine_first_ms": 4.254700000046796, "text_ms": 0.7284999999228603, "locate_ms": 0.34279999999853317, "first_ms": 5.3259999999681895, "rest_ms": 0.0003000000106112566, "total_ms": 5.326299999978801}
+{"open_ms": 11.299799999960669}
+{"run": 0, "hits": 394, "page": 50, "engine_first_ms": 8.139699999901495, "text_ms": 3.405500000098982, "locate_ms": 0.6628000001001055, "first_ms": 12.208000000100583, "rest_ms": 0.012399999832268804, "total_ms": 12.220399999932852, "count_ms": 18.92970000017158, "count_total": 394, "count_exact": true}
+{"run": 1, "hits": 394, "page": 50, "engine_first_ms": 4.4966000000385975, "text_ms": 1.0145000001102744, "locate_ms": 0.6202999998095038, "first_ms": 6.131399999958376, "rest_ms": 0.001100000190490391, "total_ms": 6.132500000148866, "count_ms": 13.990999999805354, "count_total": 394, "count_exact": true}
+{"run": 2, "hits": 394, "page": 50, "engine_first_ms": 4.71319999996922, "text_ms": 1.009399999929883, "locate_ms": 0.4837999999836029, "first_ms": 6.206399999882706, "rest_ms": 0.0006999998731771484, "total_ms": 6.207099999755883, "count_ms": 13.829699999860168, "count_total": 394, "count_exact": true}
+{"run": 3, "hits": 394, "page": 50, "engine_first_ms": 4.4861999999739055, "text_ms": 1.0497000002942514, "locate_ms": 0.4642999997486186, "first_ms": 6.0002000000167754, "rest_ms": 0.0005000001692678779, "total_ms": 6.000700000186043, "count_ms": 13.287100000070495, "count_total": 394, "count_exact": true}
+{"run": 4, "hits": 394, "page": 50, "engine_first_ms": 4.051200000048993, "text_ms": 1.0253000000375323, "locate_ms": 0.4602999997587176, "first_ms": 5.536799999845243, "rest_ms": 0.0003999998625658918, "total_ms": 5.537199999707809, "count_ms": 12.107800000194402, "count_total": 394, "count_exact": true}
+{"run": 5, "hits": 394, "page": 50, "engine_first_ms": 4.431099999692378, "text_ms": 0.9548000002723711, "locate_ms": 0.48500000002604793, "first_ms": 5.870899999990797, "rest_ms": 0.0003999998625658918, "total_ms": 5.871299999853363, "count_ms": 13.731900000038877, "count_total": 394, "count_exact": true}
 
 --- stderr ---

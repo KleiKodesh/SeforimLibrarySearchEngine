@@ -1,15 +1,19 @@
-{"open_ms": 11.559000000033848}
-{"run": 0, "hits": 826951, "page": 50, "engine_first_ms": 8.917399999972986, "text_ms": 2.1467999999913445, "locate_ms": 0.6246999998893443, "first_ms": 11.688899999853675, "rest_ms": 309.56030000015744, "total_ms": 321.2492000000111, "count_ms": 29.970699999921635, "count_total": 826951, "count_exact": true}
-{"run": 1, "hits": 826951, "page": 50, "engine_first_ms": 5.2185000001827575, "text_ms": 0.8093999999800872, "locate_ms": 0.41809999993347446, "first_ms": 6.446000000096319, "rest_ms": 282.51270000009754, "total_ms": 288.95870000019386, "count_ms": 29.012599999987287, "count_total": 826951, "count_exact": true}
+{"open_ms": 11.416499999995722}
+{"run": 0, "hits": 826951, "page": 50, "engine_first_ms": 8.867400000099224, "text_ms": 2.0750999999563646, "locate_ms": 0.6104000001414533, "first_ms": 11.552900000197042, "rest_ms": 304.3289999998251, "total_ms": 315.88190000002214, "count_ms": 30.758800000057818, "count_total": 826951, "count_exact": true}
+{"run": 1, "hits": 826951, "page": 50, "engine_first_ms": 5.597400000169728, "text_ms": 0.8759999998346757, "locate_ms": 0.46180000003914756, "first_ms": 6.935200000043551, "rest_ms": 306.5527999999631, "total_ms": 313.48800000000665, "count_ms": 30.68780000012339, "count_total": 826951, "count_exact": true}
   [timing] weight (walks + caps): 0.1 ms
-  [timing] scorer (postings read): 1.9 ms
-  [timing] collect 0 hits: 6.8 ms
-  [timing] stream: 826951 candidates, 826951 hits, 312.7 ms
+  [timing] scorer (postings read): 2.0 ms
+  [timing] collect 0 hits: 6.6 ms
+  [timing] matched terms -> matchers: 0.1 ms
+  [timing] session ready: 0.2 ms after collect
+  [timing] stream: 826951 candidates, 826951 hits, 307.2 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] count 826951 hits: 29.3 ms
+  [timing] count 826951 hits: 30.1 ms
   [timing] weight (walks + caps): 0.0 ms
   [timing] scorer (postings read): 1.1 ms
-  [timing] collect 0 hits: 4.0 ms
-  [timing] stream: 826951 candidates, 826951 hits, 283.5 ms
+  [timing] collect 0 hits: 4.2 ms
+  [timing] matched terms -> matchers: 0.1 ms
+  [timing] session ready: 0.1 ms after collect
+  [timing] stream: 826951 candidates, 826951 hits, 307.6 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] count 826951 hits: 28.5 ms
+  [timing] count 826951 hits: 30.0 ms

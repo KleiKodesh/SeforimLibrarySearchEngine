@@ -1,19 +1,21 @@
-{"open_ms": 8.923400000185211}
-{"run": 0, "hits": 153, "page": 50, "engine_first_ms": 70.04730000016934, "text_ms": 3.11809999993784, "locate_ms": 1.232899999649817, "first_ms": 74.398299999757, "rest_ms": 0.010600000223348616, "total_ms": 74.40889999998035, "count_ms": 26.647199999842996, "count_total": 153, "count_exact": true}
-{"run": 1, "hits": 153, "page": 50, "engine_first_ms": 40.91199999993478, "text_ms": 1.8552000001363922, "locate_ms": 0.9489999997640552, "first_ms": 43.716199999835226, "rest_ms": 0.0008000001798791345, "total_ms": 43.717000000015105, "count_ms": 27.12149999979374, "count_total": 153, "count_exact": true}
+{"open_ms": 11.611500000071828}
+{"run": 0, "hits": 153, "page": 50, "engine_first_ms": 77.87890000008701, "text_ms": 2.981199999794626, "locate_ms": 1.1943000004066562, "first_ms": 82.0544000002883, "rest_ms": 0.0010999997357430402, "total_ms": 82.05550000002404, "count_ms": 28.419100000064645, "count_total": 153, "count_exact": true}
+{"run": 1, "hits": 153, "page": 50, "engine_first_ms": 42.24149999981819, "text_ms": 1.8748000002233312, "locate_ms": 0.9989999998651911, "first_ms": 45.11529999990671, "rest_ms": 0.000999999883788405, "total_ms": 45.1162999997905, "count_ms": 26.626500000020314, "count_total": 153, "count_exact": true}
   [timing] weight (walks + caps): 0.0 ms
-  [timing] collect 0 hits: 3.7 ms
-  [timing] collect 153 hits: 64.9 ms
-  [timing] relevance scores of 153 hits: 65.1 ms
-  [timing] relevance first places of 153: 65.1 ms
+  [timing] collect 0 hits: 4.5 ms
+  [timing] matched terms -> matchers: 0.1 ms
+  [timing] collect 153 hits: 71.8 ms
+  [timing] relevance scores of 153 hits: 71.9 ms
+  [timing] relevance first places of 153: 72.0 ms
+  [timing] stream: 153 candidates, 153 hits, 0.2 ms
+  [timing] weight (walks + caps): 0.0 ms
+  [timing] count 153 hits: 27.9 ms
+  [timing] weight (walks + caps): 0.0 ms
+  [timing] collect 0 hits: 2.6 ms
+  [timing] matched terms -> matchers: 0.0 ms
+  [timing] collect 153 hits: 38.4 ms
+  [timing] relevance scores of 153 hits: 38.6 ms
+  [timing] relevance first places of 153: 38.7 ms
   [timing] stream: 153 candidates, 153 hits, 0.2 ms
   [timing] weight (walks + caps): 0.0 ms
   [timing] count 153 hits: 26.3 ms
-  [timing] weight (walks + caps): 0.0 ms
-  [timing] collect 0 hits: 2.8 ms
-  [timing] collect 153 hits: 37.0 ms
-  [timing] relevance scores of 153 hits: 37.2 ms
-  [timing] relevance first places of 153: 37.2 ms
-  [timing] stream: 153 candidates, 153 hits, 0.2 ms
-  [timing] weight (walks + caps): 0.0 ms
-  [timing] count 153 hits: 26.8 ms

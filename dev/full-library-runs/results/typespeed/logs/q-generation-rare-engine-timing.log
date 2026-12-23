@@ -1,15 +1,19 @@
-{"open_ms": 9.359899999708432}
-{"run": 0, "hits": 284, "page": 50, "engine_first_ms": 45.603900000060094, "text_ms": 3.9028000001053442, "locate_ms": 1.4431999998123501, "first_ms": 50.94989999997779, "rest_ms": 20.37060000020574, "total_ms": 71.32050000018353, "count_ms": 18.519000000196684, "count_total": 284, "count_exact": true}
-{"run": 1, "hits": 284, "page": 50, "engine_first_ms": 16.92929999990156, "text_ms": 1.8881999999393884, "locate_ms": 0.5938999997852079, "first_ms": 19.411399999626155, "rest_ms": 22.03780000036204, "total_ms": 41.449199999988195, "count_ms": 13.707499999782158, "count_total": 284, "count_exact": true}
+{"open_ms": 11.122699999759789}
+{"run": 0, "hits": 284, "page": 50, "engine_first_ms": 52.35279999988052, "text_ms": 2.641600000060862, "locate_ms": 0.7451000001310604, "first_ms": 55.73950000007244, "rest_ms": 23.312299999815878, "total_ms": 79.05179999988832, "count_ms": 15.826800000013463, "count_total": 284, "count_exact": true}
+{"run": 1, "hits": 284, "page": 50, "engine_first_ms": 19.808000000011816, "text_ms": 1.8422999996801082, "locate_ms": 0.8947000001171546, "first_ms": 22.54499999980908, "rest_ms": 24.505299999873387, "total_ms": 47.050299999682466, "count_ms": 15.380000000277505, "count_total": 284, "count_exact": true}
+  [timing] weight (walks + caps): 0.1 ms
+  [timing] scorer (postings read): 1.0 ms
+  [timing] collect 0 hits: 39.2 ms
+  [timing] matched terms -> matchers: 0.0 ms
+  [timing] session ready: 0.4 ms after collect
+  [timing] stream: 284 candidates, 284 hits, 37.4 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] scorer (postings read): 0.9 ms
-  [timing] collect 0 hits: 32.5 ms
-  [timing] stream: 284 candidates, 284 hits, 37.0 ms
+  [timing] count 284 hits: 14.7 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] count 284 hits: 17.0 ms
+  [timing] scorer (postings read): 0.5 ms
+  [timing] collect 0 hits: 5.5 ms
+  [timing] matched terms -> matchers: 0.0 ms
+  [timing] session ready: 0.4 ms after collect
+  [timing] stream: 284 candidates, 284 hits, 39.7 ms
   [timing] weight (walks + caps): 0.0 ms
-  [timing] scorer (postings read): 0.3 ms
-  [timing] collect 0 hits: 4.7 ms
-  [timing] stream: 284 candidates, 284 hits, 35.2 ms
-  [timing] weight (walks + caps): 0.0 ms
-  [timing] count 284 hits: 12.6 ms
+  [timing] count 284 hits: 14.3 ms

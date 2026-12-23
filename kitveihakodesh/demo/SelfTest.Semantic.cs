@@ -289,7 +289,14 @@ namespace SeforimSearch.Demo
                     for (int i = 0; i < ids.Count; i++) t[i] = textOf.TryGetValue(ids[i], out var x) ? x : null;
                     return t;
                 }
-                var texted = Request(); texted.HostTexts = true;
+                // the Best preset reads the texts (phrase / rare-word bonuses); the default one does not
+                var texted = Request(); texted.HostTexts = true; texted.Profile = "Best";
+                var plainTexted = Request(); plainTexted.HostTexts = true;
+                using (var c = new KitveiHakodesh.Search.HybridSession(plainTexted, Texts))
+                {
+                    var p0 = c.Page(index, 0, 7, engine);
+                    ok(p0.Hits.Count == 7 && asked.Count == 0, "host texts: none asked when the ranking reads none (" + asked.Count + " asked)");
+                }
                 try { new KitveiHakodesh.Search.HybridSession(texted).Dispose(); ok(false, "host texts: no text source (no error)"); }
                 catch (ArgumentException) { ok(true, "host texts: a session needs a text source"); }
                 using (var a = new KitveiHakodesh.Search.HybridSession(texted, Texts))

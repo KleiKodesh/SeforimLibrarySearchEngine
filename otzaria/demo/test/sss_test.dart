@@ -153,10 +153,12 @@ void main() {
       index.reload();
       final query = where[(2, 0)]!;
       HybridSearchRequest request({int k = 20, int offset = 0, HybridMode mode = HybridMode.hybrid,
-              List<HybridVote> votes = const [], HybridOrder order = HybridOrder.relevance, List<int>? bookOrder}) =>
+              List<HybridVote> votes = const [], HybridOrder order = HybridOrder.relevance, List<int>? bookOrder,
+              String? profile}) =>
           HybridSearchRequest(
               fullText: SearchOptions(terms: [WordSpec(query.split(' ')[1])], books: [2, 3]),
-              query: query, k: k, offset: offset, mode: mode, votes: votes, order: order, bookOrder: bookOrder);
+              query: query, k: k, offset: offset, mode: mode, votes: votes, order: order, bookOrder: bookOrder,
+              profile: profile);
 
       final r = index.hybridSearch(request(), vectors: engine);
       expect(r.semanticAvailable, isTrue);
@@ -248,7 +250,17 @@ void main() {
         return [for (final id in ids) textOf[id]];
       }
 
-      final texted = HybridSession(request().withHostTexts());
+      // the default preset reads no texts: none asked
+      final untexted = HybridSession(request().withHostTexts());
+      try {
+        final p = untexted.page(index, 0, 7, vectors: engine);
+        expect(p.needTexts, isEmpty);
+        expect(p.hits, isNotEmpty);
+      } finally {
+        untexted.close();
+      }
+      // the Best preset reads them (phrase / rare-word bonuses)
+      final texted = HybridSession(request(profile: 'Best').withHostTexts());
       try {
         final bare = texted.page(index, 0, 7, vectors: engine);
         expect(bare.hits, isEmpty);
@@ -315,7 +327,8 @@ void main() {
       token.dispose();
 
       final request = HybridSearchRequest(
-          fullText: SearchOptions(terms: [WordSpec(query.split(' ')[1])], books: [2, 3]), query: query, k: 7);
+          fullText: SearchOptions(terms: [WordSpec(query.split(' ')[1])], books: [2, 3]), query: query, k: 7,
+          profile: 'Best');
       final asked = <int>[];
       Future<List<String?>> source(List<int> ids) async {
         asked.addAll(ids);

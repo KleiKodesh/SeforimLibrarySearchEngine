@@ -58,3 +58,44 @@ fn search_thread_limit() {
     }
     assert_eq!(seforim_engine::ffi::se_index_format(), seforim_engine::INDEX_FORMAT);
 }
+
+/// A closed search is freed off the caller's thread (`se_search_close`); closing its index
+/// waits for that, so the index files are released and the folder can be removed at once.
+#[test]
+fn closed_searches_are_freed_before_their_index_closes() {
+    use seforim_engine::ffi::*;
+    use std::ffi::CStr;
+    let dir = std::env::temp_dir().join(format!("se_ffi_freed_{}", std::process::id()));
+    let path = dir.join("lib").to_string_lossy().into_owned();
+    unsafe {
+        let schema = seforim_engine::index::schema::sample_line_spec(true, false).to_json();
+        let opts = format!(r#"{{"schema":{schema}}}"#);
+        let index = se_index_create(path.as_ptr(), path.len(), opts.as_ptr(), opts.len());
+        assert!(!index.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        let w = se_writer_open(index, 30_000_000, 1);
+        for i in 0..200u64 {
+            let text = format!("alpha beta{i} gamma{}", i % 7);
+            assert_eq!(se_writer_add(w, i, i, 1 + i % 3, text.as_ptr(), text.len()), 0);
+        }
+        assert_eq!(se_writer_commit(w, std::ptr::null(), 0), 0);
+        se_writer_close(w);
+        let q = serde_json::to_vec(&serde_json::json!({"terms": ftslib_query_syntax::terms("alpha beta*")})).unwrap();
+        for round in 0..20 {
+            // streamed (closed after the first page, as the hosts do) and whole
+            let s = if round % 2 == 0 {
+                let s = se_search_stream(index, q.as_ptr(), q.len(), std::ptr::null());
+                assert!(!s.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+                assert!(se_search_stream_pull(s, 10, -1) >= 0);
+                s
+            } else {
+                se_search(index, q.as_ptr(), q.len())
+            };
+            assert!(!s.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+            assert!(se_search_hit_count(s) >= 10);
+            se_search_close(s);
+        }
+        se_search_close(std::ptr::null_mut());
+        se_index_close(index);
+    }
+    std::fs::remove_dir_all(&dir).expect("every closed search released the index files");
+}

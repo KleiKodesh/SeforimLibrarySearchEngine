@@ -37,8 +37,19 @@ namespace SeforimSearch.Demo
                     w.CloseAndWait();
                 }
                 Check(index.NumLines == 20, "every commit is in");
+                // closed searches are freed off the caller's thread; disposing the index waits for
+                // them, so the folder is deleted below at once
+                for (int i = 0; i < 10; i++)
+                {
+                    using var s = i % 2 == 0
+                        ? index.SearchStreaming(new SearchOptions(FtsQuerySyntax.Terms("alpha")))
+                        : index.Search(new SearchOptions(FtsQuerySyntax.Terms("beta")));
+                    s.Pull(5);
+                    Check(s.HitCount >= 5, "a search before its index closes");
+                }
             }
             using (var shared = SharedSeforimIndex.OpenNoMerge(lib)) { }
+            Directory.Delete(Path.GetDirectoryName(lib)!, true);
             Check("tantivy" + SeforimIndex.EngineIndexFormat == LineIndexAdapter.IndexFormatVersion,
                   "the engine's index format is the host's format name");
             SeforimIndex.SetSearchThreads(0);

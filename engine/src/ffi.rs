@@ -3,7 +3,8 @@
 //!
 //! Conventions (stable for C#, Dart, C):
 //! - Objects are opaque pointers: `se_*_open/create` returns one (null on
-//!   error), `se_*_close` frees it. Never use one after closing it.
+//!   error), `se_*_close` frees it (a search on the engine's freeing thread, off the
+//!   caller's path; closing an index waits for its closed searches). Never use one after closing it.
 //! - Text crosses as UTF-8 `ptr + len` (no terminator needed).
 //! - Status-returning calls return 0 on success, -1 on error.
 //! - On any error, `se_last_error()` returns the message for the calling
@@ -2925,6 +2926,8 @@ pub unsafe extern "C" fn se_index_exists(dir: *const u8, dir_len: usize) -> i32 
 #[no_mangle]
 pub unsafe extern "C" fn se_index_close(index: *mut LineIndex) {
     if !index.is_null() {
+        // the searches closed before it are freed (their snapshots release the index files)
+        freed_later::wait();
         drop(Box::from_raw(index));
     }
 }
@@ -4741,15 +4744,90 @@ pub unsafe extern "C" fn se_search_group_terms(search: *const SearchResult) -> *
     })
 }
 
-/// Closes a search.
+/// Closes a search: it is freed on the engine's freeing thread, off the caller's path (see `freed_later`).
 ///
 /// # Safety
 /// `search` must come from `se_search` and not be closed twice.
 #[no_mangle]
 pub unsafe extern "C" fn se_search_close(search: *mut SearchResult) {
     if !search.is_null() {
-        drop(Box::from_raw(search));
+        freed_later::free(Box::from_raw(search));
     }
+}
+
+/// A closed search freed off the caller's thread: a wide search's session holds
+/// thousands of matched terms in several maps (a fuzzy word's 12,861 forms), and
+/// freeing them took the host's close call, which C# times inside its search
+/// (`using`) and the Dart worker runs before the next search. One thread frees
+/// the closed searches in turn; `se_index_close` / `se_shared_index_close` wait
+/// for it, so no closed search still holds index files once its index is closed
+/// (a host may then replace the directory).
+mod freed_later {
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Condvar, Mutex, OnceLock};
+
+type Item = Box<dyn Send>;
+
+struct Queue {
+    /// None when the thread could not start: freed on the caller's thread.
+    tx: Option<Mutex<Sender<Item>>>,
+    /// Searches handed over and not freed yet.
+    pending: Mutex<usize>,
+    idle: Condvar,
+}
+
+fn queue() -> &'static Queue {
+    static Q: OnceLock<Queue> = OnceLock::new();
+    Q.get_or_init(|| {
+        let (tx, rx) = channel::<Item>();
+        let started = std::thread::Builder::new().name("se-free".into()).spawn(move || {
+            let timing = std::env::var_os("SEFORIM_ENGINE_TIMING").is_some();
+            for item in rx {
+                let t = std::time::Instant::now();
+                // a panicking drop must not stop the thread (the count below still drops)
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(item)));
+                if timing {
+                    eprintln!("  [timing] search freed: {:.1} ms (off the caller's thread)", t.elapsed().as_secs_f64() * 1000.0);
+                }
+                let q = queue();
+                let mut n = q.pending.lock().unwrap_or_else(|e| e.into_inner());
+                *n -= 1;
+                if *n == 0 {
+                    q.idle.notify_all();
+                }
+            }
+        });
+        Queue { tx: started.ok().map(|_| Mutex::new(tx)), pending: Mutex::new(0), idle: Condvar::new() }
+    })
+}
+
+/// Frees `item` on the freeing thread (on the caller's when it cannot start).
+pub(super) fn free<T: Send + 'static>(item: Box<T>) {
+    let q = queue();
+    let Some(tx) = &q.tx else {
+        drop(item);
+        return;
+    };
+    *q.pending.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    let sent = tx.lock().unwrap_or_else(|e| e.into_inner()).send(item as Item);
+    if let Err(back) = sent {
+        drop(back.0);
+        let mut n = q.pending.lock().unwrap_or_else(|e| e.into_inner());
+        *n -= 1;
+        if *n == 0 {
+            q.idle.notify_all();
+        }
+    }
+}
+
+/// Waits until every search handed to [`free`] so far is freed.
+pub(super) fn wait() {
+    let q = queue();
+    let mut n = q.pending.lock().unwrap_or_else(|e| e.into_inner());
+    while *n > 0 {
+        n = q.idle.wait(n).unwrap_or_else(|e| e.into_inner());
+    }
+}
 }
 
 // ---------------------------------------------------------------------------
@@ -4935,6 +5013,7 @@ pub unsafe extern "C" fn se_shared_index_handle(shared: *const SharedIndex) -> *
 #[no_mangle]
 pub unsafe extern "C" fn se_shared_index_close(shared: *mut SharedIndex) {
     if !shared.is_null() {
+        freed_later::wait();
         drop(Box::from_raw(shared));
     }
 }

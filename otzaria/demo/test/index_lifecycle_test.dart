@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:otzaria_search/otzaria_search.dart';
 import 'package:test/test.dart';
 
+import 'support/fts_terms.dart';
+
 String? _nativePath() {
   final env = Platform.environment['SEFORIM_SEARCH_NATIVE'];
   if (env != null) return env;
@@ -41,6 +43,16 @@ void main() {
       }
       w2.closeAndWait();
       expect(noMerge.info().numLines, 20);
+      // closed searches are freed off the caller's thread; closing the index waits for
+      // them, so the folder is removed below at once
+      for (var i = 0; i < 10; i++) {
+        final s = i.isEven
+            ? noMerge.searchStreaming(SearchOptions(terms: ftsTerms('alpha')))
+            : noMerge.search(SearchOptions(terms: ftsTerms('beta')));
+        s.pull(5);
+        expect(s.hitCount, greaterThanOrEqualTo(5));
+        s.close();
+      }
       noMerge.close();
       final shared = SeforimIndex.openShared(lib, noMerge: true);
       expect(shared.info().numLines, 20);

@@ -411,8 +411,9 @@ void main() {
       s.close();
       expect([c.total, c.byBook, c.exact, c.truncated, c.declined], [want.total, want.byBook, true, false, false]);
     }
+    // a fuzzy distance above 2 is the host's to refuse (the engine searches at 3 at most)
     expect(() => index.count(SearchOptions(terms: [WordSpec('x', options: WordOptions(fuzzyDistance: 9))])),
-        throwsA(isA<SeforimEngineException>()));
+        returnsNormally);
     // a column's first value per line id (0: unknown line)
     expect(index.firstValues('book_id', [8, 7, 99]), [2, 1, 0]);
     expect(index.firstValues('book_id', []), <int>[]);
@@ -567,18 +568,19 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  test('a line regex keeps at most 100,000 matching lines, then reads as truncated', () async {
+  // maxHits (Otzaria's profile sends 100,000 for a line regex, its MAX_LINE_HITS)
+  test('a line regex keeps at most maxHits matching lines, then reads as truncated', () async {
     final dir = Directory.systemTemp.createTempSync('se_dart_line_cap_');
     final idx = SeforimIndex.create(dir.path);
     final w = idx.openWriter(heapBytes: 100000000, threads: 1);
     const line = '\u05d0\u05dc\u05e4\u05d4 \u05d1\u05d9\u05ea';
-    for (var i = 0; i < 100010; i++) {
-      w.add(LineDocument(lineId: i, position: i, bookId: 1 + i ~/ 1000, text: line));
+    for (var i = 0; i < 1010; i++) {
+      w.add(LineDocument(lineId: i, position: i, bookId: 1 + i ~/ 100, text: line));
     }
     w.commit();
     w.close();
     const pattern = '/^\u05d0\u05dc\u05e4\u05d4[ ,]\u05d1\u05d9\u05ea\$/';
-    final s = idx.searchStreaming(SearchOptions(lineRegex: pattern));
+    final s = idx.searchStreaming(SearchOptions(lineRegex: pattern, maxHits: 1000));
     var counted = 0;
     while (true) {
       s.pull(counted + 8192);
@@ -588,13 +590,13 @@ void main() {
       counted = s.counts().validated;
     }
     final c = s.counts();
-    expect((c.total, c.exact), (100000, true));
-    expect((s.hitCount, s.isComplete), (100000, true));
+    expect((c.total, c.exact), (1000, true));
+    expect((s.hitCount, s.isComplete), (1000, true));
     expect(s.info().truncated, isTrue);
     s.close();
     // the same through the worker isolate
     final worker = await SearchWorker.spawn(dir.path, nativePath: _nativePath());
-    final a = await worker.searchStreaming(SearchOptions(lineRegex: pattern));
+    final a = await worker.searchStreaming(SearchOptions(lineRegex: pattern, maxHits: 1000));
     counted = 0;
     while (true) {
       await a.pull(counted + 8192);
@@ -603,7 +605,7 @@ void main() {
       await a.countBatch(List.filled(end - counted, line));
       counted = (await a.counts()).validated;
     }
-    expect((a.hitCount, a.isComplete), (100000, true));
+    expect((a.hitCount, a.isComplete), (1000, true));
     expect((await a.info()).truncated, isTrue);
     await a.close();
     await worker.close();

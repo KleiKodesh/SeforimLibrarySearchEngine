@@ -64,9 +64,9 @@ namespace KitveiHakodesh.Search
             return IsComplete;
         }
 
-        /// <summary>A count can end the search: a line regex keeps at most 100,000 matching
-        /// lines (Otzaria's cap), the hits past the last one go and the search is complete
-        /// and truncated (<see cref="GetInfo"/>).</summary>
+        /// <summary>A count can end the search: a request with the engine's max_hits keeps at
+        /// most that many matching lines (this package sends none), the hits past the last
+        /// one go and the search is complete and truncated (<see cref="GetInfo"/>).</summary>
         private void AfterCount()
         {
             if (!IsComplete)

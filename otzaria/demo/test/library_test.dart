@@ -354,16 +354,16 @@ void main() {
       // the Otzaria profile's line regex sends its cap
       expect(userRegexOptions(r'/^w1 alpha$/').maxHits, otzariaMaxLineHits);
       expect(isRegexSearch(userRegexOptions(r'/^w1 alpha$/')), isFalse);
-      expect(isRegexSearch(userRegexOptions(r'/^w1/')), isTrue);
+      expect(isRegexSearch(userRegexOptions(r'/w1/')), isTrue);
     } finally {
       await lib.close();
     }
   }, timeout: const Timeout(Duration(minutes: 3)));
 
-  // Grouped, the same cap: the lines counted as they are kept, so the one
-  // section holds 100,000 lines beside the total 100,000 (not every
-  // passing line).
-  test('line regex grouped: at most 100,000 matching lines', () async {
+  // Grouped, the same maxHits: the lines counted as they are kept, so the
+  // one section holds 1,000 lines beside the total 1,000 (not every passing
+  // line).
+  test('line regex grouped: at most maxHits matching lines', () async {
     final db = '${tmp.path}/many-grouped.db', dir = '${tmp.path}/many-grouped-idx';
     final w = sqlite3.open(db);
     w.execute('CREATE TABLE category (id INTEGER PRIMARY KEY, parentId INTEGER, title TEXT, level INTEGER, '
@@ -376,7 +376,7 @@ void main() {
     w.execute("INSERT INTO book VALUES (1, 1, 'one', 1, 1)");
     w.execute('BEGIN');
     final insert = w.prepare('INSERT INTO line VALUES (?, 1, ?, ?, NULL, 1)');
-    for (var k = 0; k < 100050; k++) {
+    for (var k = 0; k < 1050; k++) {
       insert.execute([k + 1, k, 'w1 alpha']);
     }
     insert.close();
@@ -387,14 +387,14 @@ void main() {
     final lib = await SeforimLibrary.open(dir, source: rec, closeSource: true, nativePath: native);
     try {
       final pages = await lib
-          .search(SearchOptions(lineRegex: r'/^w1 alpha$/'), grouping: Grouping.sameSection, withCounts: true)
+          .search(SearchOptions(lineRegex: r'/^w1 alpha$/', maxHits: 1000), grouping: Grouping.sameSection, withCounts: true)
           .toList();
       final groups = [for (final p in pages) ...p.results];
       expect(groups.length, 1);
-      expect(groups.single.groupSize, 100000);
+      expect(groups.single.groupSize, 1000);
       expect(groups.single.siblings.length, mergedSiblingsCap);
       expect((pages.last.counts!.total, pages.last.groupCount, pages.last.truncated, pages.last.complete),
-          (100000, 1, true, true));
+          (1000, 1, true, true));
       expect(rec.largestRead, lessThanOrEqualTo(4096), reason: 'the candidates are read in chunks');
     } finally {
       await lib.close();

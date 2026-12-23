@@ -64,10 +64,15 @@ void main() {
     expect(termsQuery(s), '$a $b');
     expect(s['word_match'], {'mode': 'at_least', 'count': 2});
     expect(s.containsKey('proximity'), isFalse);
+    // Otzaria's prefix window by each root's length (2 letters: 4), sent by the profile
     expect(termsWords(s), {
       '0': {
         'advanced_prefixes': true,
-        'alternatives': [x, y]
+        'prefix_max_letters': 4,
+        'alternatives': [
+          {'text': x, 'prefix_max_letters': 4},
+          {'text': y, 'prefix_max_letters': 4}
+        ]
       }
     });
     // all words: the repeated word stays (ordered phrase)
@@ -133,7 +138,8 @@ void main() {
         'alternatives': [torah],
         'grammar_prefixes': false
       },
-      '1': {'ktiv_male_haser': true},
+      // ktiv through grammatical prefixes: Otzaria's 16 forms, sent by the profile
+      '1': {'ktiv_male_haser': true, 'ktiv_max_variants': 16},
     });
   });
 

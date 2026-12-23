@@ -76,14 +76,14 @@ namespace SeforimSearch.Demo
                 Check(s.HitCount == 3000, $"every hit taken in: {s.HitCount} (first {first})");
             }
             Directory.Delete(two, true);
-            // Otzaria's cap: at most 100,000 matching lines, then truncated
+            // no cap in the engine (Otzaria's 100,000 is its host's max_hits): every matching line
             string many = Path.Combine(dir, "lineregex-many-" + Guid.NewGuid().ToString("N"));
             using (var index = SeforimIndex.Create(many))
             {
                 string line = $"{Alpha} {Beta}";
                 using (var w = index.OpenWriter(100_000_000, 1))
                 {
-                    for (int i = 0; i < 100_010; i++)
+                    for (int i = 0; i < 1_010; i++)
                         w.Add(new LineDocument { LineId = i, Position = i, BookId = 1 + i / 1000, Text = line });
                     w.Commit(null);
                 }
@@ -97,9 +97,9 @@ namespace SeforimSearch.Demo
                     s.CountBatch(Enumerable.Repeat(line, (int)(end - counted)).ToArray());
                     counted = s.GetCounts().Validated;
                 }
-                var capped = s.GetCounts();
-                Check(capped.Total == 100_000 && capped.Exact, "at most 100,000 matching lines: " + capped.Total);
-                Check(s.GetInfo().Truncated, "the capped line regex reads as truncated");
+                var all = s.GetCounts();
+                Check(all.Total == 1_010 && all.Exact, "every matching line: " + all.Total);
+                Check(!s.GetInfo().Truncated, "the line regex is not truncated");
             }
             Directory.Delete(many, true);
             Directory.Delete(root, true);

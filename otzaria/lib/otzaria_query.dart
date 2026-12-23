@@ -438,9 +438,13 @@ class OtzariaSearch {
       if (!part && advSuf && !advPre && suffixMaxLetters == null) {
         o.suffixMaxLetters ??= otzariaSuffixWindow(_rootLength(w.text));
       }
-      if (grammar) o.ktivMaxVariants ??= otzariaGrammaticalKtivVariants;
-      if (phrase) o.typoListMax ??= otzariaPhraseTypoList;
+      final ktiv = eff(o.ktivMaleHaser, parent?.ktivMaleHaser, s.ktivMaleHaser);
+      final typo = eff(o.spellingErrors, parent?.spellingErrors, s.spellingErrors);
+      if (ktiv && grammar) o.ktivMaxVariants ??= otzariaGrammaticalKtivVariants;
+      if (typo && phrase) o.typoListMax ??= otzariaPhraseTypoList;
       final up = WordOptions(
+        ktivMaleHaser: ktiv,
+        spellingErrors: typo,
         advancedPrefixes: advPre,
         advancedSuffixes: advSuf,
         partOfWord: part,

@@ -95,7 +95,7 @@ jobs:
           (cd otzaria && dart pub get >/dev/null)
           cd otzaria/demo
           dart pub get >/dev/null
-          dart build cli -o C:/bench/dartcli 2>&1 | tail -20
+          dart build cli -t bin/otzaria_demo.dart -o C:/bench/dartcli 2>&1 | tail -20
           ls C:/bench/dartcli/bundle/bin
       - name: first-page speed per type (Dart, C#, engine, Otzaria; same runner)
         shell: bash
@@ -177,7 +177,7 @@ jobs:
           (cd otzaria && dart pub get >/dev/null)
           cd otzaria/demo
           dart pub get >/dev/null
-          dart build cli -o /mnt/bench/dartcli 2>&1 | tail -20
+          dart build cli -t bin/otzaria_demo.dart -o /mnt/bench/dartcli 2>&1 | tail -20
       - name: first page under perf
         run: |
           set -o pipefail

@@ -91,7 +91,7 @@ jobs:
           (cd otzaria && dart pub get >/dev/null)
           cd otzaria/demo
           dart pub get >/dev/null
-          dart build cli -o C:/bench/dartcli 2>&1 | tail -20
+          dart build cli -t bin/otzaria_demo.dart -o C:/bench/dartcli 2>&1 | tail -20
           ls C:/bench/dartcli/bundle/bin
       - name: ours index by the Dart builder (keep marks + lines of parts)
         if: inputs.text_parts

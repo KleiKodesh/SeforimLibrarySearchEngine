@@ -3143,6 +3143,7 @@ impl LineIndex {
         if timing {
             eprintln!("  [timing] collect {} hits: {:.1} ms", hits.len(), t.elapsed().as_secs_f64() * 1000.0);
         }
+        let t_terms = std::time::Instant::now();
         // The walks ran inside scorer creation: their caps are known now.
         let truncated = watched.iter().any(|s| s.is_truncated());
         if request.decline_over_cap && truncated {
@@ -3295,6 +3296,9 @@ impl LineIndex {
         let phrase_needs_text =
             !self.options.positions && request.phrase_alternatives.iter().any(|p| p.len() > 1);
         session.count_needs_text = main_needs_text || phrase_needs_text || !session.negative.is_empty();
+        if timing {
+            eprintln!("  [timing] matched terms -> matchers: {:.1} ms", t_terms.elapsed().as_secs_f64() * 1000.0);
+        }
         if self.options.positions && !session.matchers.is_empty() {
             session.positions = Some(crate::search::snippets::from_positions::PositionSource::new(
                 searcher.clone(),
@@ -3804,6 +3808,9 @@ impl LineIndex {
             return Ok(result);
         }
         if stream || scan.is_some() {
+            if timing {
+                eprintln!("  [timing] session ready: {:.1} ms after collect", t_terms.elapsed().as_secs_f64() * 1000.0);
+            }
             let source = match scan {
                 Some(source) => source,
                 None => self.sorted_source(&mut session, hits, None),

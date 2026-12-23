@@ -1992,7 +1992,6 @@ pub mod from_positions {
 //! identical; a text that disagrees with its positions falls back to the
 //! text path.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::PreparedQueryGroups;
@@ -2063,7 +2062,7 @@ impl PositionSource {
     ) -> PositionSource {
         let matchers: Vec<&PreparedQueryGroups> = matchers.collect();
         let negatives: Vec<&PreparedQueryGroups> = negatives.collect();
-        let mut ids: HashMap<&str, u32> = HashMap::new();
+        let mut ids: rustc_hash::FxHashMap<&str, u32> = rustc_hash::FxHashMap::default();
         let mut terms: Vec<String> = Vec::new();
         for p in matchers.iter().chain(&negatives) {
             for o in 0..p.term_count() {
@@ -2287,7 +2286,6 @@ pub mod query_groups {
 //! With tantivy, each AND group's expansion comes straight from that group's
 //! `MatchedTermsSink` after the search, so no re-expansion is needed.
 
-use std::collections::HashMap;
 
 use rustc_hash::FxHashMap;
 
@@ -2336,7 +2334,7 @@ impl PreparedQueryGroups {
         T: AsRef<str>,
     {
         let mut building: Vec<(String, Vec<usize>)> = Vec::new();
-        let mut index: HashMap<String, usize> = HashMap::new();
+        let mut index: FxHashMap<&str, usize> = FxHashMap::default();
         for (gi, group) in query_groups.iter().enumerate() {
             for term in group.as_ref() {
                 let slot = Self::slot_for(term.as_ref(), &mut building, &mut index);
@@ -2353,7 +2351,7 @@ impl PreparedQueryGroups {
     /// a term repeated N times must appear at least N times in the window.
     pub fn from_literal_terms<T: AsRef<str>>(query_terms: &[T]) -> PreparedQueryGroups {
         let mut building: Vec<(String, Vec<usize>)> = Vec::new();
-        let mut index: HashMap<String, usize> = HashMap::new();
+        let mut index: FxHashMap<&str, usize> = FxHashMap::default();
         for (g, term) in query_terms.iter().enumerate() {
             let slot = Self::slot_for(term.as_ref(), &mut building, &mut index);
             building[slot].1.push(g);
@@ -2383,15 +2381,18 @@ impl PreparedQueryGroups {
         Self::from_literal_terms(&terms)
     }
 
-    fn slot_for(
-        term: &str,
+    /// The term's place in `building` (added when new). `index` borrows the
+    /// caller's terms: one copy per distinct term, a fast hash (a broad
+    /// expansion hands over thousands of terms).
+    fn slot_for<'a>(
+        term: &'a str,
         building: &mut Vec<(String, Vec<usize>)>,
-        index: &mut HashMap<String, usize>,
+        index: &mut FxHashMap<&'a str, usize>,
     ) -> usize {
         if let Some(&i) = index.get(term) {
             return i;
         }
-        index.insert(term.to_string(), building.len());
+        index.insert(term, building.len());
         building.push((term.to_string(), Vec::with_capacity(1)));
         building.len() - 1
     }

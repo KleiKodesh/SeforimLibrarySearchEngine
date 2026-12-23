@@ -1329,8 +1329,9 @@ use crate::search::term_expansion::word_variants;
 /// on each side instead of 2).
 pub const SHORT_WORD_MAX_LETTERS: usize = 3;
 
-/// קידומות (מתקדם): the default window before a root of `root_len` chars
-/// (marks not counted), Otzaria 7.6.2 `user_prefix_window`: 5, 4, then 3.
+/// קידומות (מתקדם): Otzaria 7.6.2's window (`user_prefix_window`) before a
+/// root of `root_len` chars (marks not counted): 5, 4, then 3. Used only with
+/// [`WalkOptions::otzaria_affix_windows`].
 pub fn advanced_prefix_window(root_len: usize) -> u32 {
     match root_len {
         0 => 0,
@@ -1340,8 +1341,8 @@ pub fn advanced_prefix_window(root_len: usize) -> u32 {
     }
 }
 
-/// סיומות (מתקדם): the default window after a root, Otzaria 7.6.2
-/// `user_suffix_window`: 7, 6, then 5.
+/// סיומות (מתקדם): Otzaria 7.6.2's window (`user_suffix_window`) after a
+/// root: 7, 6, then 5. Used only with [`WalkOptions::otzaria_affix_windows`].
 pub fn advanced_suffix_window(root_len: usize) -> u32 {
     match root_len {
         0 => 0,
@@ -1431,11 +1432,13 @@ pub struct WalkOptions {
     pub marked_terms: bool,
 
     // ── Limits, set by the caller (Otzaria). None = the defaults below. ──
-    /// קידומות (מתקדם): max letters before the word. Default
-    /// [`advanced_prefix_window`]: 5 / 4 / 3 for a word of 1 / 2 / 3+ chars.
+    /// קידומות (מתקדם): max letters before the word. Default 5 for a word of
+    /// up to [`SHORT_WORD_MAX_LETTERS`] letters, else 3; with
+    /// `otzaria_affix_windows`, [`advanced_prefix_window`] (5 / 4 / 3).
     pub prefix_max_letters: Option<u32>,
-    /// סיומות (מתקדם): max letters after the word. Default
-    /// [`advanced_suffix_window`]: 7 / 6 / 5 for a word of 1 / 2 / 3+ chars.
+    /// סיומות (מתקדם): max letters after the word. Default 7 for a word of
+    /// up to [`SHORT_WORD_MAX_LETTERS`] letters, else 5; with
+    /// `otzaria_affix_windows`, [`advanced_suffix_window`] (7 / 6 / 5).
     pub suffix_max_letters: Option<u32>,
     /// חלק ממילה: max letters on each side. Default 3, or 2 for a word of
     /// ≥4 letters.

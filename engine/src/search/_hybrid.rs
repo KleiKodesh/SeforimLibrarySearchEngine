@@ -541,7 +541,7 @@ impl LineIndex {
         if let Some(ranges) = full_text.as_ref().and_then(|r| r.position_ranges.as_ref()) {
             let t = std::time::Instant::now();
             let covered = self.books_in_ranges(ranges, &snapshot.searchers[0])?;
-            if std::env::var_os("SEFORIM_ENGINE_TIMING").is_some() {
+            if crate::engine_timing() {
                 eprintln!(
                     "  [timing] hybrid books in ranges: {} books, {:.1} ms",
                     covered.len(),
@@ -624,7 +624,7 @@ impl LineIndex {
                     return Ok(Vec::new());
                 }
             };
-            let timing = std::env::var_os("SEFORIM_ENGINE_TIMING").is_some();
+            let timing = crate::engine_timing();
             let t = std::time::Instant::now();
             if open.is_none() {
                 *open = Some(self.open_full_text(full_text, request.whole_full_text, snapshot_ref, &cancel)?);
@@ -726,7 +726,7 @@ impl LineIndex {
             }
         };
         let result = result.map_err(semantic_error)?;
-        if std::env::var_os("SEFORIM_ENGINE_TIMING").is_some() {
+        if crate::engine_timing() {
             eprintln!(
                 "  [timing] hybrid window {window}: both sides and the fusion {:.1} ms",
                 started.elapsed().as_secs_f64() * 1000.0

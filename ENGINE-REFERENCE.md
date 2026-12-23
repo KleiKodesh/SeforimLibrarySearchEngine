@@ -1013,7 +1013,7 @@ way: every query, collector and statistic sees one index with more segments.
     pattern with no fixed word no longer names every line. No index change; the host's texts only confirm
     the candidates. A property test (random patterns over a random library,
     `line_regex_candidates_hold_every_match`) checks the candidates hold every match a brute
-    force run finds. `SEFORIM_LINE_REGEX=words` (A/B): the fixed words alone.
+    force run finds.
     No selective clause: every line is a candidate (Otzaria's full scan). The candidates
     stream in catalog order (resume, book filter and scope as any search; generation order
     sorts them; relevance order is not defined for a regex: catalog order with notice
@@ -1330,20 +1330,15 @@ way: every query, collector and statistic sees one index with more segments.
     neither line flagged, the book filter, the negative query and the
     negative section scope on L (Otzaria applies its filters to the
     attributed line).
-  - The pass that finds them: the bitmap pass by default (each slot's
-    lines as bitmaps, candidates by shift-and-AND, the pairs' positions
-    read again). The chained pass (`SEFORIM_CROSS_LINE=chained`, opt-in):
-    each way of
-    matching's postings are read once in doc order, like a phrase scorer,
-    except that a match may continue from L into L+1: every line's slots
-    and positions are kept until the next line is read and the pair is
-    decided there by the rules above and below (no bitmaps, no second read
-    of the positions; lines of several segments merged by position). It
-    measured SLOWER (typespeed run 46339044079: common phrase / distance
-    totals 281-330 ms vs 200-242 ms with the bitmap pass), so it stays an
-    A/B option (`dev/full-library-runs/search_speed_by_type.py` rows); every test search crossing lines runs both and asserts equal
-    pairs (`cross_line_chained_pass_equals_legacy` compares hits, next line
-    ids, windows and counts end to end).
+  - The pass that finds them: the bitmap pass (each slot's lines as
+    bitmaps, candidates by shift-and-AND, the pairs' positions read again).
+    A chained pass (each way of matching's postings read once in doc order,
+    a pair decided when L+1 is read) measured slower (typespeed run
+    46339044079: common phrase / distance totals 281-330 ms vs 200-242 ms)
+    and was removed. A test checks the pass against a brute-force text
+    reference (`cross_line_pass_equals_text_reference`: every line located
+    alone, else joined with the next one, on its text; hits, crossed or
+    not, and counts, on one to five segments and both flavours).
   - In-line wins: a line found in-line is not a cross-line hit (removed
     from the candidates when the in-line hits are exact; otherwise the
     text check tries the line alone first).

@@ -3102,7 +3102,7 @@ impl SnippetSession {
             return self.try_locate_many(&refs);
         }
         CancelToken::check(self.cancel.as_ref())?;
-        let timing = std::env::var_os("SEFORIM_ENGINE_TIMING").is_some();
+        let timing = crate::engine_timing();
         let t = std::time::Instant::now();
         let source = self.positions.as_mut().unwrap();
         // only where it should be faster (see `PositionSource::pays_off`)

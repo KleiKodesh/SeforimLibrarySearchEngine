@@ -4203,7 +4203,7 @@ pub unsafe extern "C" fn se_search_locate_batch(
     };
     guard(empty, || {
         let search = search.as_mut().ok_or("null search")?;
-        let timing = std::env::var_os("SEFORIM_ENGINE_TIMING").is_some();
+        let timing = crate::engine_timing();
         let t0 = std::time::Instant::now();
         let strs = text_args(texts, lens, count)?;
         let t1 = std::time::Instant::now();
@@ -4781,7 +4781,7 @@ fn queue() -> &'static Queue {
     Q.get_or_init(|| {
         let (tx, rx) = channel::<Item>();
         let started = std::thread::Builder::new().name("se-free".into()).spawn(move || {
-            let timing = std::env::var_os("SEFORIM_ENGINE_TIMING").is_some();
+            let timing = crate::engine_timing();
             for item in rx {
                 let t = std::time::Instant::now();
                 // a panicking drop must not stop the thread (the count below still drops)

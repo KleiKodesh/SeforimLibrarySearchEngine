@@ -1534,7 +1534,7 @@ impl LineIndex {
         cancel: Option<CancelToken>,
     ) -> Result<SearchResult> {
         let plan = Arc::new(crate::search::_regex::parse_line(pattern).map_err(|e| Error::Unsupported(e.to_string()))?);
-        let timing = std::env::var_os("SEFORIM_ENGINE_TIMING").is_some();
+        let timing = crate::engine_timing();
         let t = std::time::Instant::now();
         // one snapshot per part, taken once: the search's searcher is these
         // (or their union) and each part's FM sidecar is its own snapshot's

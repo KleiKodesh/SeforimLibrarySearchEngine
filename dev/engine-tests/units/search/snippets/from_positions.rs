@@ -202,14 +202,34 @@ fn hits_decided_from_positions_equal_the_text_decision() {
                 Err(e) => panic!("{e}"),
             };
             assert!(r.is_complete() && !r.count_needs_text(), "{}", json.escape_unicode());
-            if request.cross_line {
-                // the chained cross-line pass finds the same pairs as the bitmap pass
-                index.set_search_paths(SearchPaths { chained_cross_line: true, ..Default::default() });
-                let chained = index.search(&request).unwrap();
-                index.set_search_paths(SearchPaths { chained_cross_line: false, ..Default::default() });
-                let bitmap = index.search(&request).unwrap();
-                index.set_search_paths(SearchPaths::default());
-                assert_eq!(chained.hits, bitmap.hits, "{}", json.escape_unicode());
+            // (`gaps` are decided in the query only: the text locator does not
+            // apply them, so it is no reference for them)
+            if request.cross_line && request.gaps.is_none() {
+                // the pairs a brute-force text reference finds (every line
+                // located alone, else joined with the next one)
+                let live: Vec<&LineDoc> = lines.iter().collect();
+                // the negative query, located on the line's text by a search of its own
+                let mut negative = request.exclude.as_ref().map(|x| {
+                    let neg = SearchRequest {
+                        groups: x.groups.clone(),
+                        max_word_distance: x.max_word_distance,
+                        require_ordered: x.require_ordered,
+                        gaps: x.gaps.clone(),
+                        proximity: x.proximity.clone(),
+                        ..Default::default()
+                    };
+                    index.search(&neg).unwrap().session
+                });
+                let want = crate::search::_cross_line::oracle::text_hits(&mut r.session, &live, |l| {
+                    negative.as_mut().is_none_or(|s| s.locate(&l.text).is_none())
+                });
+                let hits = r.hits.clone();
+                let got: Vec<(u64, bool)> = hits
+                    .iter()
+                    .filter_map(|h| r.session.locate_pair(text_of(h.line_id), h.next_line_id.map(text_of)).map(|s| (h.line_id, s.break_at.is_some())))
+                    .collect();
+                assert_eq!(got, want, "{}", json.escape_unicode());
+                assert_eq!(got.len(), hits.len(), "{}", json.escape_unicode());
             }
             crossed += r.hits.iter().filter(|h| h.next_line_id.is_some()).count();
             // the candidates: the same index, the text deciding

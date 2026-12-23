@@ -19,6 +19,7 @@ mod search {
     mod snippets;
     mod _cross_line {
         mod edges;
+        pub(crate) mod oracle;
     }
     mod _fuzzy;
     mod _grammar;

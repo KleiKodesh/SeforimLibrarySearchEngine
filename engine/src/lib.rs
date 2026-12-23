@@ -87,6 +87,13 @@ pub use tokenizer::plain_text_tokenizer::keep_second_of_paired_readings as reduc
 /// The trait every dictionary walk of this crate implements.
 pub use tantivy_fst::Automaton;
 
+/// Whether `SEFORIM_ENGINE_TIMING` is set: the engine's stage timings and
+/// build counters go to stderr (profiling runs). Read once per process.
+pub(crate) fn engine_timing() -> bool {
+    static TIMING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TIMING.get_or_init(|| std::env::var_os("SEFORIM_ENGINE_TIMING").is_some())
+}
+
 /// Engine errors.
 #[derive(Debug)]
 pub enum Error {

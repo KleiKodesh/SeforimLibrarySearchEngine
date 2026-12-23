@@ -943,12 +943,43 @@ fn intersect_ranges(mut a: Vec<(DocId, DocId)>, mut b: Vec<(DocId, DocId)>) -> V
     out
 }
 
+/// `SEFORIM_ENGINE_TIMING`: a fuzzy word's expansion through the FM sidecar
+/// (`fm_terms`, its terms verified and capped), timed from `t`.
+fn fuzzy_expansion_timing(group: &GroupSpec, path: &str, terms: usize, t: std::time::Instant) {
+    if crate::engine_timing() && matches!(group, GroupSpec::Fuzzy { .. }) {
+        eprintln!("  [timing] fuzzy expansion ({path}): {terms} terms, {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
+    }
+}
+
+/// `SEFORIM_ENGINE_TIMING`: a fuzzy word's expansion through the Levenshtein
+/// walk, timed on a weight of its own (the search's own weight walks again
+/// in its scorer, so the search's time still holds one walk): the walk
+/// alone, apart from the postings read.
+fn walk_expansion_timing(q: &HebrewFuzzyQuery, searcher: &tantivy::Searcher) {
+    if !crate::engine_timing() {
+        return;
+    }
+    let t = std::time::Instant::now();
+    let terms = crate::search::searcher::pool::search_pool().install(|| -> tantivy::Result<usize> {
+        let slot = q.span_slot(searcher)?;
+        let mut n = 0;
+        for segment in searcher.segment_readers() {
+            n += slot.match_term_infos(segment)?.len();
+        }
+        Ok(n)
+    });
+    match terms {
+        Ok(n) => eprintln!("  [timing] fuzzy expansion (walk): {n} terms, {:.1} ms", t.elapsed().as_secs_f64() * 1000.0),
+        Err(e) => eprintln!("  [timing] fuzzy expansion (walk): {e}"),
+    }
+}
+
 /// Which of the engine's equivalent internal paths a search on one index
 /// takes ([`LineIndex::set_search_paths`]): every choice returns the same
 /// hits and words; they differ in speed and memory only. For A/B speed runs
 /// and for checks that two paths agree. [`Default`] is the production choice;
-/// the environment variables `SEFORIM_FUZZY_PATH` (`fm` / `walk`) and
-/// `SEFORIM_CROSS_LINE` (`chained`) set the default for a whole process.
+/// the environment variable `SEFORIM_FUZZY_PATH=fm` sets the fuzzy default
+/// for a whole process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SearchPaths {
     /// Leading-`*`, inner and open-letter words expand through the FM-index
@@ -967,22 +998,19 @@ pub struct SearchPaths {
     /// order (default); false: every hit is collected first (one cross-line
     /// pass over every line).
     pub stream: bool,
-    /// Cross-line pairs through the chained pass (one walk over the slots'
-    /// postings); default false: the bitmap pass, unless
-    /// `SEFORIM_CROSS_LINE=chained`.
-    pub chained_cross_line: bool,
     /// A line regex's candidates are the lines where its words sit as the
     /// pattern puts them (word positions, default); false: the lines holding
-    /// its fixed words anywhere (`SEFORIM_LINE_REGEX=words`, the A/B
-    /// baseline).
+    /// its fixed words anywhere.
     pub line_regex_positions: bool,
+    /// A relevance search on a catalog-ordered index with positions scores
+    /// only the hits its first places need (the bounded scan, default);
+    /// false: every hit is scored (the tests' reference).
+    pub bounded_scan: bool,
 }
 
 impl Default for SearchPaths {
     fn default() -> Self {
         static FUZZY_FM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        static CHAINED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        static LINE_WORDS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         SearchPaths {
             fm_sidecar: true,
             // The FST walk (Levenshtein DFA) by default (user's design, appendix A): the FM
@@ -992,8 +1020,8 @@ impl Default for SearchPaths {
             fuzzy_through_fm: *FUZZY_FM.get_or_init(|| std::env::var("SEFORIM_FUZZY_PATH").as_deref() == Ok("fm")),
             decide_by_positions: true,
             stream: true,
-            chained_cross_line: *CHAINED.get_or_init(|| std::env::var("SEFORIM_CROSS_LINE").as_deref() == Ok("chained")),
-            line_regex_positions: !*LINE_WORDS.get_or_init(|| std::env::var("SEFORIM_LINE_REGEX").as_deref() == Ok("words")),
+            line_regex_positions: true,
+            bounded_scan: true,
         }
     }
 }
@@ -1631,7 +1659,9 @@ impl LineIndex {
         walk: Walk<'_>,
     ) -> Result<Option<Arc<dyn SpanTermSource>>> {
         let field = self.fields.text;
+        let t_fm = std::time::Instant::now();
         if let Some((terms, truncated)) = self.fm_terms(walk, searcher, group)? {
+            fuzzy_expansion_timing(group, "fm", terms.len(), t_fm);
             if truncated {
                 sink.mark_truncated();
             }
@@ -1698,6 +1728,7 @@ impl LineIndex {
                 if let Some((scope, _)) = walk.scope {
                     q.set_term_scope(scope.clone());
                 }
+                walk_expansion_timing(&q, searcher);
                 Some(q.span_slot(searcher)?)
             }
             GroupSpec::Unindexed { .. } | GroupSpec::Substring { .. } => None,
@@ -1789,7 +1820,9 @@ impl LineIndex {
         searcher: &tantivy::Searcher,
         walk: Walk<'_>,
     ) -> Result<Option<Box<dyn Query>>> {
+        let t_fm = std::time::Instant::now();
         if let Some((terms, truncated)) = self.fm_terms(walk, searcher, group)? {
+            fuzzy_expansion_timing(group, "fm", terms.len(), t_fm);
             if truncated {
                 sink.mark_truncated();
             }
@@ -1864,6 +1897,7 @@ impl LineIndex {
                 if let Some((scope, _)) = walk.scope {
                     q.set_term_scope(scope.clone());
                 }
+                walk_expansion_timing(&q, searcher);
                 Some(Box::new(q))
             }
             GroupSpec::Unindexed { .. } | GroupSpec::Substring { .. } => None,
@@ -2977,7 +3011,7 @@ impl LineIndex {
             Box::new(BooleanQuery::new(clauses))
         };
 
-        let timing = std::env::var_os("SEFORIM_ENGINE_TIMING").is_some();
+        let timing = crate::engine_timing();
         let t = std::time::Instant::now();
         CancelToken::check(cancel.as_ref())?;
         let weight: Arc<dyn tantivy::query::Weight> =
@@ -3074,7 +3108,7 @@ impl LineIndex {
             && alternatives.is_empty()
             && request.required_phrases.is_empty()
             && self.catalog_ordered(&searcher)
-            && std::env::var_os("SEFORIM_NO_BOUNDED_SCAN").is_none()
+            && self.search_paths().bounded_scan
         {
             let segment = &searcher.segment_readers()[0];
             ahead = Some(crate::search::searcher::pool::search_pool().install(|| weight.scorer(segment, 1.0))?);
@@ -3719,7 +3753,7 @@ impl LineIndex {
                 && self.options.positions
                 && keys.len() + cross_keys.len() == hits.len()
                 && keys.len() > BOUNDED_SCAN_LIMIT
-                && std::env::var_os("SEFORIM_NO_BOUNDED_SCAN").is_none()
+                && self.search_paths().bounded_scan
                 && hits[..keys.len()].windows(2).all(|w| w[0].position <= w[1].position);
             let main = if bounded { order::main_weights(&searcher, &plan)? } else { None };
             if let Some((main, bound)) = main.and_then(|w| order::score_bound(&plan, &w).map(|b| (w, b))) {
@@ -4516,7 +4550,7 @@ impl CrossRun {
             },
             Some(&self.columns),
         )?;
-        if std::env::var_os("SEFORIM_ENGINE_TIMING").is_some() {
+        if crate::engine_timing() {
             eprintln!(
                 "  [timing] cross-line lines {}..{}: {} pairs, {:.1} ms",
                 self.lo,
@@ -4597,7 +4631,7 @@ pub(crate) fn produce(
     demand: &Wake,
     shape: Shape,
 ) {
-    let timing = std::env::var_os("SEFORIM_ENGINE_TIMING").is_some();
+    let timing = crate::engine_timing();
     let t = Instant::now();
     let mut chunk = FIRST_CHUNK;
     let (mut candidates, mut kept) = (0usize, 0usize);

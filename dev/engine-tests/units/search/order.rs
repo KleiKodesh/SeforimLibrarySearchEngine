@@ -723,9 +723,9 @@ fn bounded_relevance_first_places_equal_the_full_sort() {
             for request in [any.clone(), SearchRequest { base_books: vec![3, 8], ..any.clone() }, SearchRequest { base_books: vec![22], ..any.clone() }] {
                 // the reference: every hit scored (the bounded scan turned off;
                 // the other tests' searches give the same results either way)
-                std::env::set_var("SEFORIM_NO_BOUNDED_SCAN", "1");
+                index.set_search_paths(SearchPaths { bounded_scan: false, ..Default::default() });
                 let reference = index.search(&request).unwrap();
-                std::env::remove_var("SEFORIM_NO_BOUNDED_SCAN");
+                index.set_search_paths(SearchPaths::default());
                 let full = index.search(&request).unwrap();
                 assert!(full.hits.len() > 20_000, "{}", full.hits.len());
                 assert_eq!(ids(&full), ids(&reference));
@@ -918,9 +918,9 @@ fn group_orders_equal_the_full_sort() {
             SearchRequest { base_books: vec![3, 8, 40], ..relevance(vec![word(A)]) },
             SearchRequest { base_books: vec![2], books: Some(vec![1, 2, 4, 7, 60]), ..relevance(vec![word(A)]) },
         ] {
-            std::env::set_var("SEFORIM_NO_BOUNDED_SCAN", "1");
+            index.set_search_paths(SearchPaths { bounded_scan: false, ..Default::default() });
             let reference = index.search(&request).unwrap();
-            std::env::remove_var("SEFORIM_NO_BOUNDED_SCAN");
+            index.set_search_paths(SearchPaths::default());
             assert!(reference.scores().unwrap().iter().all(|&s| s == TIER_BOOSTS[0]));
             let full = index.search(&request).unwrap();
             assert_eq!(ids(&full), ids(&reference));

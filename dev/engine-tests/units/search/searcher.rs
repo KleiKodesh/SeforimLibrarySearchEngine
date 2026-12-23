@@ -2219,17 +2219,17 @@ fn cross_line_deleted_next_line_and_in_line_wins() {
     assert_eq!(passing(&index, &o, &texts), vec![(2, false)]);
 }
 
-/// The chained cross-line pass (`SEFORIM_CROSS_LINE=chained`) equals the
-/// default bitmap pass: hits, next line ids, windows and counts,
-/// over an enumerated fixture (phrases, ordered / any-order distances,
-/// proximity, words anywhere, partial matching, a negative, a book filter,
-/// resume, no-cross lines, edge enumerators, a deleted line) on both
-/// flavours and on layouts of one to five segments built deterministically
-/// (one indexing thread, a commit per segment: pairs across a segment
-/// boundary). Every search crossing lines in a test also asserts the two
-/// passes' pairs equal inside `cross_line::find`.
+/// The cross-line pass equals a brute-force text reference
+/// (`_cross_line::oracle`: every line located alone, else joined with the
+/// next one, on the texts): the passing hits, crossed or not, and the
+/// counts, over an enumerated fixture (phrases, ordered / any-order
+/// distances, proximity, words anywhere, partial matching, a negative, a
+/// book filter, resume, no-cross lines, edge enumerators, a deleted line) on
+/// both flavours and on layouts of one to five segments built
+/// deterministically (one indexing thread, a commit per segment: pairs
+/// across a segment boundary).
 #[test]
-fn cross_line_chained_pass_equals_legacy() {
+fn cross_line_pass_equals_text_reference() {
     const Q: &str = "\u{05e7}";
     let words = [XA, XB, XC, XF];
     // an enumerated corpus: every line 1-3 words, some edge enumerators
@@ -2278,6 +2278,7 @@ fn cross_line_chained_pass_equals_legacy() {
             },
         ]
     };
+    let mut crossed = 0;
     for positions in [true, false] {
         // 1..=5 segments: the docs split in order into `parts` commits
         for parts in 1..=5usize {
@@ -2292,31 +2293,44 @@ fn cross_line_chained_pass_equals_legacy() {
             }
             w.delete(21);
             w.commit(None).unwrap();
+            let live: Vec<&LineDoc> = docs.iter().filter(|d| d.line_id != 21).collect();
             for (n, o) in requests.iter().enumerate() {
-                let run = |legacy: bool| {
-                    index.set_search_paths(SearchPaths { chained_cross_line: !legacy, ..Default::default() });
-                    let mut r = index.search_options(o).unwrap();
-                    let hits = r.hits.clone();
-                    let windows: Vec<String> = hits
-                        .iter()
-                        .map(|h| {
-                            let next = h.next_line_id.map(|x| texts[x as usize].as_str());
-                            format!("{:?}", r.session.locate_pair(&texts[h.line_id as usize], next))
-                        })
-                        .collect();
-                    let hit_texts: Vec<&str> = hits.iter().map(|h| texts[h.line_id as usize].as_str()).collect();
-                    if r.count_needs_text() {
-                        r.count_batch(&hit_texts).unwrap();
-                    }
-                    (hits, windows, r.counts())
+                let mut r = index.search_options(o).unwrap();
+                // the negative word, located on the line's text by a search of its own
+                let mut negative = o.terms.iter().any(|t| t.options.exclude == Some(true)).then(|| {
+                    index.search_options(&ftslib_query_syntax::opts_plain(XF)).unwrap().session
+                });
+                let in_scope = |l: &LineDoc| {
+                    o.books.as_ref().is_none_or(|b| b.contains(&l.book_id))
+                        && o.after_position.is_none_or(|a| l.position > a)
+                        && negative.as_mut().is_none_or(|s| s.locate(&l.text).is_none())
                 };
-                let legacy = run(true);
-                let chained = run(false);
-                index.set_search_paths(SearchPaths { chained_cross_line: false, ..Default::default() });
-                assert_eq!(chained, legacy, "positions={positions} segments={parts} request {n}");
+                let want = super::_cross_line::oracle::text_hits(&mut r.session, &live, in_scope);
+                let hits = r.hits.clone();
+                let got: Vec<(u64, bool)> = hits
+                    .iter()
+                    .filter_map(|h| {
+                        let next = h.next_line_id.map(|x| texts[x as usize].as_str());
+                        r.session.locate_pair(&texts[h.line_id as usize], next).map(|s| (h.line_id, s.break_at.is_some()))
+                    })
+                    .collect();
+                let what = format!("positions={positions} segments={parts} request {n}");
+                assert_eq!(got, want, "{what}");
+                crossed += want.iter().filter(|&&(_, c)| c).count();
+                if positions {
+                    // decided on the positions: every hit passes
+                    assert_eq!(got.len(), hits.len(), "{what}");
+                }
+                // the counts when the index decided every hit (no text needed)
+                if !r.count_needs_text() {
+                    let c = r.counts();
+                    assert!(c.exact, "{what}");
+                    assert_eq!(c.total, want.len() as u64, "{what}");
+                }
             }
         }
     }
+    assert!(crossed > 50, "too few crossed pairs to compare: {crossed}");
 }
 
 /// Resume after a position (FtsLib's `afterPosition`): cross-line hits

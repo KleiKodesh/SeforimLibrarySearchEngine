@@ -456,13 +456,13 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   H58, issue #37 = Otzaria 5babbce; `html_tags::is_transparent_sup` = FtsLib `IsTransparentSup`).
 - An unterminated `<` (no `>` later in the line) is a plain separator in both scanners
   (Otzaria keeps it); it used to swallow the rest of the line.
-- Cross-line hits come from the BITMAP pass (default). The chained pass (each way of matching's
-  postings read once in doc order, a pair decided when L + 1 is read; `SEFORIM_CROSS_LINE=chained`)
-  measured slower (run 46339044079: 281 vs 200 ms common phrase total): reading positions of every
-  line holding a slot term costs more than the bitmap AND + positions of the candidate pairs only. In tests `cross_line::find` runs both and asserts equal pairs.
-- Line regex candidates come from word positions (default; `engine/src/search/_line_shape.rs`).
-  `SEFORIM_LINE_REGEX=words` (A/B only, read once per process like `SEFORIM_CROSS_LINE`) gives the
-  old candidates (the fixed words anywhere): the typespeed run's baseline. No host sets it.
+- Cross-line hits come from the BITMAP pass (the only one). A chained pass (postings read once in doc
+  order, a pair decided when L + 1 is read) measured slower (run 46339044079: 281 vs 200 ms common phrase
+  total) and was removed; `cross_line_pass_equals_text_reference` checks the pass against a brute-force
+  text reference (`dev/engine-tests/units/search/_cross_line/oracle.rs`).
+- Line regex candidates come from word positions (`engine/src/search/_line_shape.rs`).
+- `SEFORIM_ENGINE_TIMING` is read once per process (`crate::engine_timing()`); test-only path switches
+  are `SearchPaths` fields (`LineIndex::set_search_paths`).
 - Cross-line joins CONTENT words (Otzaria `content_range`): line-edge enumerators are
   skipped via the `line_first` / `line_last` fields (`engine/src/search/_cross_line.rs`).
 - `%` is FtsLib's GrammarExpander (its own 34/32 tables), NOT the Otzaria walk options.

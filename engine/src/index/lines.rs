@@ -1402,7 +1402,9 @@ struct BuildTiming {
 
 impl BuildTiming {
     fn from_env(threads: usize, budget: usize, low_priority: bool) -> Option<Box<BuildTiming>> {
-        std::env::var_os("SEFORIM_ENGINE_TIMING")?;
+        if !crate::engine_timing() {
+            return None;
+        }
         eprintln!(
             "engine timing: writer open: {threads} indexing threads, {:.1} MB budget per thread, low priority {low_priority}, cores {}",
             budget as f64 / 1e6,

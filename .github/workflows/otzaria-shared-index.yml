@@ -62,11 +62,11 @@ jobs:
       - name: seforim.db
         if: inputs.db_tag != ''
         run: |
-          python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --tag "${{ inputs.db_tag }}" | tail -n1
-          echo "REAL_DB=$(python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --find-only | tail -n1)" >> "$GITHUB_ENV"
+          python -I -X utf8 dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --tag "${{ inputs.db_tag }}" | tail -n1
+          echo "REAL_DB=$(python -I -X utf8 dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --find-only | tail -n1)" >> "$GITHUB_ENV"
       - name: check
         run: |
           export SEFORIM_SEARCH_NATIVE="$(pwd -W)/target/release/seforim_search_native.dll"
           args=(--work "$RUNNER_TEMP/otz-shared")
           if [ -n "${REAL_DB:-}" ]; then args+=(--db "$REAL_DB" --max-books "${{ inputs.max_books }}"); fi
-          python -I dev/otzaria-shared-index/check.py "${args[@]}"
+          python -I -X utf8 dev/otzaria-shared-index/check.py "${args[@]}"

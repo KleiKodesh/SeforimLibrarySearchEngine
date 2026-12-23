@@ -160,6 +160,8 @@ def wait_file(path, proc, what, timeout=180):
 
 
 def main():
+    # Hebrew queries and results in the log, whatever the console's code page (python -I ignores PYTHONUTF8)
+    sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", help="a real seforim.db for the feed parity (with --max-books)")
     ap.add_argument("--max-books", type=int, default=0)

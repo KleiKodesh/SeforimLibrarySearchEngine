@@ -149,7 +149,9 @@ final class SearchWorker {
   /// indexes ([openShared] ids; empty detaches).
   Future<void> attachPeers(List<int> sharedIds) => _call('shared', 'attach', sharedIds);
 
-  /// Closes a shareable index (attached, it stays open until detached).
+  /// Closes a shareable index (attached, it stays open until detached). As
+  /// its last holder it waits on the worker until nothing of it runs on
+  /// ([SeforimIndex.closeAndWait]): the folder may then be deleted or replaced.
   Future<void> closeShared(int sharedId) => _call('shared', 'close', sharedId);
 
   /// [SeforimIndex.info] of a shareable index (its payload included).
@@ -333,7 +335,10 @@ final class SearchWorker {
   Future<void>? _closing;
 
   /// Stops the worker: frees its sessions and its index, then the isolate.
-  /// Idempotent; calls still in flight fail with [StateError].
+  /// The index is closed with [SeforimIndex.closeAndWait] on the worker's
+  /// isolate, so once this completes no file in the index folder changes
+  /// (delete or replace the folder only after it). Idempotent; calls still
+  /// in flight fail with [StateError].
   Future<void> close() => _closing ??= _close();
 
   Future<void> _close() async {
@@ -683,7 +688,9 @@ void _workerMain((SendPort, String, String?) args) {
             case 'attach':
               index.attachPeers([for (final x in (b as List).cast<int>()) sharedOf(x)]);
             case 'close':
-              shared.remove(b as int)?.close();
+              // the worker's own isolate: the waiting close (the folder may be
+              // deleted or replaced right after)
+              shared.remove(b as int)?.closeAndWait();
             case 'info':
               value = sharedOf(b).info();
             case 'reload':
@@ -782,9 +789,11 @@ void _workerMain((SendPort, String, String?) args) {
             s.close();
           }
           sessions.clear();
-          index.close();
+          // the worker's own isolate: the waiting closes (the folders may be
+          // deleted or replaced right after)
+          index.closeAndWait();
           for (final x in shared.values) {
-            x.close();
+            x.closeAndWait();
           }
           shared.clear();
           control.close();

@@ -1831,10 +1831,11 @@ way: every query, collector and statistic sees one index with more segments.
     `fm_sidecar_rebuilding()` tells whether it runs (C ABI
     `se_index_set_fm_auto_repair` / `se_index_fm_sidecar_rebuilding`, C#
     `SeforimIndex.SetFmAutoRepair` / `FmSidecarRebuilding`, Dart
-    `fmAutoRepair` / `fmSidecarRebuilding`; ABI 7). The rebuild thread is
-    never joined: dropping the index sets a cancel flag the build checks
-    between stages, so it stops promptly and never delays a drop or the
-    process exit. Each build writes a temp file of its own
+    `fmAutoRepair` / `fmSidecarRebuilding`; ABI 7). A drop (plain close,
+    finalizer) never joins the rebuild thread: it sets a cancel flag the
+    build checks between stages (and before it takes the update lock), so it
+    stops promptly and never delays a drop or the process exit. The waiting
+    close (`se_index_close_wait`, ABI 89, see "Close and wait") joins it. Each build writes a temp file of its own
     (`<segment>.fmi.<pid>-<n>.tmp`) under an exclusive OS lock until it is
     published; a temp file left by a build that never finished (the app
     closed mid-build) is removed when the index is opened and before every
@@ -2312,6 +2313,18 @@ Otzaria and Kitvei HaKodesh can open the same index folder at the same time
   (uncommitted work discarded, as `se_writer_close`) and waits for its merges still
   running, so their files are released on return (Windows cannot delete or replace a
   file a merge holds). `se_writer_close` keeps returning at once.
+- **Close an index and wait** (ABI 89, `se_index_close_wait` / `se_shared_index_close_wait`;
+  Rust `LineIndex::close_wait`, C# `SeforimIndex.Dispose` / `SharedSeforimIndex.Dispose`,
+  Dart `SeforimIndex.closeAndWait`, used by `SearchWorker.close` / `closeShared`): closes
+  the index and waits until nothing of it runs on: the FM sidecar repair, the background
+  merge (a repack stops at its next check; a plain merge already running finishes), the
+  sidecar page warmer and the producers of its streamed searches are cancelled and
+  joined, so no file in its folder changes after it returns. **Use it before deleting or
+  replacing the index folder.** A shared index waits only when the handle held it last
+  (an index it is attached to keeps it; peers this index held last are closed the same
+  way). Close writers (`se_writer_close_wait`) and searches first: a search still open
+  ends as cancelled. It blocks: hosts call it off the UI thread. The plain closes and the
+  C# / Dart finalizers stay non-waiting (a finalizer must never block).
 - **Small files beside an index** (`schema_spec.json`, `background_merge.json`) are
   written to a temp file and renamed over the old one; on Windows a rename or delete
   that meets access denied / a sharing violation (a reader or a virus scan holding the

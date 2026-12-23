@@ -1264,8 +1264,9 @@ pub(crate) struct Repair {
     /// Held by every sidecar build (background or explicit).
     pub(crate) build_lock: Mutex<()>,
     /// Set when the index is dropped: a running background build stops at
-    /// its next check. The thread is never joined, so it cannot delay a
-    /// drop or the process exit.
+    /// its next check. A drop never joins the thread, so it cannot delay a
+    /// drop or the process exit; `LineIndex::close_wait` joins it (the thread
+    /// is one of the index's `Threads`).
     pub(crate) cancel: AtomicBool,
     /// How many background builds were started ([`FmSidecarStats`]).
     pub(crate) starts: AtomicUsize,
@@ -1341,8 +1342,12 @@ impl Repair {
         searcher: &tantivy::Searcher,
         text: Field,
         dir: &Path,
+        threads: &crate::index::lines::Threads,
     ) {
-        if !self.auto.load(Ordering::Acquire) || self.writers.load(Ordering::Acquire) > 0 {
+        if !self.auto.load(Ordering::Acquire)
+            || self.writers.load(Ordering::Acquire) > 0
+            || self.cancel.load(Ordering::Relaxed)
+        {
             return;
         }
         let segments = searcher.segment_readers();
@@ -1368,20 +1373,18 @@ impl Repair {
         let cache = cache.clone();
         let searcher = searcher.clone();
         let dir = dir.to_path_buf();
-        let spawned = std::thread::Builder::new()
-            .name("seforim-fm-repair".into())
-            .spawn(move || {
-                crate::throttle::begin_background();
-                let outcome = repair.build_in_background(&cache, &searcher, text, &dir);
-                crate::throttle::end_background();
-                let mut state = repair.state();
-                state.running = false;
-                match outcome {
-                    Outcome::Done => {}
-                    Outcome::PutOff => state.retry_after = Some(std::time::Instant::now() + PUT_OFF),
-                    Outcome::NoSidecar(reason) => state.attempted = Some((segment, reason)),
-                }
-            });
+        let spawned = threads.spawn("seforim-fm-repair", move || {
+            crate::throttle::begin_background();
+            let outcome = repair.build_in_background(&cache, &searcher, text, &dir);
+            crate::throttle::end_background();
+            let mut state = repair.state();
+            state.running = false;
+            match outcome {
+                Outcome::Done => {}
+                Outcome::PutOff => state.retry_after = Some(std::time::Instant::now() + PUT_OFF),
+                Outcome::NoSidecar(reason) => state.attempted = Some((segment, reason)),
+            }
+        });
         if let Err(e) = spawned {
             let mut state = self.state();
             state.running = false;
@@ -1400,6 +1403,11 @@ impl Repair {
     fn build_in_background(&self, cache: &FmCache, searcher: &tantivy::Searcher, text: Field, dir: &Path) -> Outcome {
         use crate::index::locks::update;
         let _build = self.build_lock.lock().unwrap_or_else(|e| e.into_inner());
+        // the index was dropped (or is closing) while this build waited to
+        // start: nothing to take the update lock for
+        if self.cancel.load(Ordering::Relaxed) {
+            return Outcome::Done;
+        }
         // a writer opened after this check is harmless: the file is named by
         // this snapshot's segment and published atomically
         if self.writers.load(Ordering::Acquire) > 0 {

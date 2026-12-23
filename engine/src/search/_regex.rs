@@ -1626,7 +1626,7 @@ impl LineIndex {
         } else {
             Vec::new()
         };
-        Ok(SearchResult::streamed_with(session, source, None, false, true)?.with_notices(notices))
+        Ok(SearchResult::streamed_with(&self.threads, session, source, None, false, true)?.with_notices(notices))
     }
 
     /// Otzaria's `candidate_query`: the lines holding every selective clause

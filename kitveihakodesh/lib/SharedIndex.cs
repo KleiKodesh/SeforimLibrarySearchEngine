@@ -94,7 +94,15 @@ namespace KitveiHakodesh.Search
 
         internal IntPtr RawHandle => _handle.DangerousGetHandle();
 
-        public void Dispose() => _handle.Dispose();
+        /// <summary>Frees the handle. As the index's last holder (no index it is attached to keeps it) it
+        /// WAITS as <see cref="SeforimIndex.Dispose"/> (ABI 89, <c>se_shared_index_close_wait</c>): use it
+        /// before deleting or replacing the folder; dispose off the UI thread. The finalizer's close never
+        /// waits.</summary>
+        public void Dispose()
+        {
+            _handle.WaitOnRelease = true;
+            _handle.Dispose();
+        }
     }
 
     public sealed unsafe partial class SeforimIndex

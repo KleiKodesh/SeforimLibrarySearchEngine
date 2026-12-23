@@ -520,16 +520,33 @@ final class SeforimIndex implements Finalizable {
     });
   }
 
-  /// Frees the index. Close writers and sessions first.
-  void close() {
+  /// Frees the index. Close writers and sessions first. Never blocks: the
+  /// index's background threads (FM sidecar repair, background merge, page
+  /// warmer, search streams) are cancelled and end on their own, so a
+  /// sidecar repair may still write to the folder for a moment. Use
+  /// [closeAndWait] before deleting or replacing the folder.
+  void close() => _close(false);
+
+  /// [close] that WAITS until nothing of the index runs on (C ABI 89,
+  /// `se_index_close_wait` / `se_shared_index_close_wait`): its FM sidecar
+  /// repair, background merge, page warmer and search streams are cancelled
+  /// and joined, so no file in its folder changes after it returns (a
+  /// shareable index waits only when this was its last holder: an index it
+  /// is attached to keeps it). Use it before deleting or replacing the
+  /// folder. Blocking (a plain merge already running finishes first): run it
+  /// off the UI isolate. Close writers and sessions first (a session still
+  /// open ends as cancelled).
+  void closeAndWait() => _close(true);
+
+  void _close(bool wait) {
     if (_handle == nullptr) return;
     if (_shared != nullptr) {
       _n.sharedIndexCloseFinalizer.detach(this);
-      _n.sharedIndexClose(_shared);
+      (wait ? _n.sharedIndexCloseWait : _n.sharedIndexClose)(_shared);
       _shared = nullptr;
     } else {
       _n.indexCloseFinalizer.detach(this);
-      _n.indexClose(_handle);
+      (wait ? _n.indexCloseWait : _n.indexClose)(_handle);
     }
     _handle = nullptr;
   }

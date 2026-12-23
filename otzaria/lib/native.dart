@@ -50,7 +50,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (`SE_ABI_VERSION` (engine/src/ffi.rs);
 /// `dev/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 88;
+const int seforimAbiVersion = 89;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -371,6 +371,9 @@ final class SeforimNative {
       lib.lookupFunction<Pointer<Void> Function(Pointer<Void>), Pointer<Void> Function(Pointer<Void>)>(
           'se_shared_index_handle');
   late final void Function(Pointer<Void>) sharedIndexClose = lib.lookupFunction<_CloseC, _CloseD>('se_shared_index_close');
+  late final void Function(Pointer<Void>) indexCloseWait = lib.lookupFunction<_CloseC, _CloseD>('se_index_close_wait');
+  late final void Function(Pointer<Void>) sharedIndexCloseWait =
+      lib.lookupFunction<_CloseC, _CloseD>('se_shared_index_close_wait');
   late final NativeFinalizer sharedIndexCloseFinalizer =
       NativeFinalizer(lib.lookup<NativeFunction<_CloseC>>('se_shared_index_close').cast());
   late final int Function(Pointer<Void>, Pointer<Pointer<Void>>, int) indexAttachPeers = lib.lookupFunction<

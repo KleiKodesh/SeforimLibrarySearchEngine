@@ -71,6 +71,7 @@ s.close(); index.close();
 - **Offsets.** `Snippet.start`, `end` and the marks are UTF-16 offsets, so they index Dart strings directly.
 - **Freeing.** Every handle (index, writer, search) has a `NativeFinalizer`. `close()` frees the handle and detaches the finalizer, so a handle is never freed twice, and calling `close()` again does nothing.
 - **Lifetimes.** A writer or session keeps a reference to its index, so the index cannot be garbage-collected first. An explicit `index.close()` must still come last.
+- **Before deleting or replacing an index folder** use the waiting close: `index.closeAndWait()` (blocking: off the UI isolate) or `SearchWorker.close()` / `closeShared()`, which call it on the worker's isolate. The plain `close()` and the finalizer never wait, so a background sidecar repair may still write to the folder for a moment after them.
 - **Errors.** Native failures throw `SeforimEngineException`, carrying the message from `se_last_error`.
 
 ## Host API (`package:otzaria_search/seforim_db.dart`)

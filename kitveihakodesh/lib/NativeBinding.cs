@@ -16,7 +16,7 @@ namespace KitveiHakodesh.Search
     public static class NativeAbi
     {
         /// <summary>The C ABI version this package was built for.</summary>
-        public const int Expected = 88;
+        public const int Expected = 89;
 
         private static readonly object Gate = new object();
         private static volatile bool _checked;
@@ -158,6 +158,9 @@ namespace KitveiHakodesh.Search.Native
         public static extern void se_shared_index_close(IntPtr shared);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void se_shared_index_close_wait(IntPtr shared);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern int se_index_attach_peers(IndexHandle index, IntPtr* peers, UIntPtr count);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -187,6 +190,9 @@ namespace KitveiHakodesh.Search.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern void se_index_close(IntPtr index);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void se_index_close_wait(IntPtr index);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern IntPtr se_index_info(IndexHandle index);
@@ -572,7 +578,17 @@ namespace KitveiHakodesh.Search.Native
         /// never closed from here.</summary>
         internal IndexHandle(IntPtr borrowed) : base(IntPtr.Zero, false) { SetHandle(borrowed); }
         public override bool IsInvalid => handle == IntPtr.Zero;
-        protected override bool ReleaseHandle() { NativeMethods.se_index_close(handle); return true; }
+
+        /// <summary>Set by an explicit Dispose: the release waits until nothing of the index runs on
+        /// (<c>se_index_close_wait</c>); the finalizer's release never waits.</summary>
+        internal volatile bool WaitOnRelease;
+
+        protected override bool ReleaseHandle()
+        {
+            if (WaitOnRelease) NativeMethods.se_index_close_wait(handle);
+            else NativeMethods.se_index_close(handle);
+            return true;
+        }
     }
 
     /// <summary>Owns a native shareable index pointer; freed exactly once. The index stays
@@ -581,7 +597,17 @@ namespace KitveiHakodesh.Search.Native
     {
         public SharedIndexHandle() : base(IntPtr.Zero, true) { }
         public override bool IsInvalid => handle == IntPtr.Zero;
-        protected override bool ReleaseHandle() { NativeMethods.se_shared_index_close(handle); return true; }
+
+        /// <summary>Set by an explicit Dispose: the release waits as <c>se_shared_index_close_wait</c>
+        /// (only when this handle held the index last); the finalizer's release never waits.</summary>
+        internal volatile bool WaitOnRelease;
+
+        protected override bool ReleaseHandle()
+        {
+            if (WaitOnRelease) NativeMethods.se_shared_index_close_wait(handle);
+            else NativeMethods.se_shared_index_close(handle);
+            return true;
+        }
     }
 
     /// <summary>Owns a native writer pointer; freed exactly once.</summary>

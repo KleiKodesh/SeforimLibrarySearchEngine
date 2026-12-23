@@ -501,8 +501,16 @@ namespace KitveiHakodesh.Search
             return result;
         }
 
+        /// <summary>Closes the index and WAITS until nothing of it runs on (ABI 89,
+        /// <c>se_index_close_wait</c>): its FM sidecar repair, background merge, page warmer and search
+        /// streams are cancelled and joined, so no file in its folder changes after it returns. Use it
+        /// before deleting or replacing the folder. Blocking (a plain merge already running finishes
+        /// first): dispose off the UI thread. Dispose writers and sessions first (a session still open
+        /// ends as cancelled). The finalizer's close never waits. An index owned by a
+        /// <see cref="SharedSeforimIndex"/> is closed by it, not here.</summary>
         public void Dispose()
         {
+            _handle.WaitOnRelease = true;
             _handle.Dispose();
         }
     }

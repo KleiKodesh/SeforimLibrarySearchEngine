@@ -241,6 +241,12 @@ impl CancelToken {
         self.listen(Listener::Wake(Arc::downgrade(wake)));
     }
 
+    /// From now on, cancelling this token also cancels `to` (for as long as
+    /// `to` lives).
+    pub(crate) fn cancels(&self, to: &CancelToken) {
+        self.listen(Listener::Token(Arc::downgrade(&to.0)));
+    }
+
     /// While the returned link is held, cancelling this token cancels `to`.
     pub(crate) fn link<'a>(&'a self, to: &CancelToken) -> CancelLink<'a> {
         let weak = Arc::downgrade(&to.0);
@@ -414,19 +420,22 @@ impl SearchResult {
     }
 
     /// A result whose hits a producer thread streams (see `crate::search::searcher::streamed_hits`).
+    /// `threads`: the searched index's (its producer is one of them).
     pub(crate) fn streamed(
+        threads: &crate::index::lines::Threads,
         session: SnippetSession,
         source: crate::search::searcher::streamed_hits::Source,
         filter: Option<crate::search::searcher::streamed_hits::HitFilter>,
         relevance: bool,
     ) -> Result<SearchResult> {
-        Self::streamed_shaped(session, source, filter, relevance, crate::search::searcher::streamed_hits::Shape::default())
+        Self::streamed_shaped(threads, session, source, filter, relevance, crate::search::searcher::streamed_hits::Shape::default())
     }
 
     /// [`streamed`](Self::streamed); `bounded`: the producer waits for the
     /// host (at most one batch ahead of the hits taken in), for a source
     /// that may hold every line (a line regex with no selective word).
     pub(crate) fn streamed_with(
+        threads: &crate::index::lines::Threads,
         session: SnippetSession,
         source: crate::search::searcher::streamed_hits::Source,
         filter: Option<crate::search::searcher::streamed_hits::HitFilter>,
@@ -434,11 +443,12 @@ impl SearchResult {
         bounded: bool,
     ) -> Result<SearchResult> {
         let shape = crate::search::searcher::streamed_hits::Shape { bounded, ..Default::default() };
-        Self::streamed_shaped(session, source, filter, relevance, shape)
+        Self::streamed_shaped(threads, session, source, filter, relevance, shape)
     }
 
     /// [`streamed`](Self::streamed) of the given [`Shape`](crate::search::searcher::streamed_hits::Shape).
     pub(crate) fn streamed_shaped(
+        threads: &crate::index::lines::Threads,
         mut session: SnippetSession,
         source: crate::search::searcher::streamed_hits::Source,
         filter: Option<crate::search::searcher::streamed_hits::HitFilter>,
@@ -460,7 +470,14 @@ impl SearchResult {
             let (tx, rx) = std::sync::mpsc::channel();
             (crate::search::searcher::streamed_hits::Tx::Free(tx), rx, None)
         };
-        let cancel = session.cancel.clone();
+        // the producer's own token: the search's cancel and the index's
+        // close_wait both stop it
+        let stop = CancelToken::new();
+        if let Some(search) = &session.cancel {
+            search.cancels(&stop);
+        }
+        threads.closing.cancels(&stop);
+        let cancel = Some(stop.clone());
         let demand = std::sync::Arc::new(crate::search::searcher::streamed_hits::Wake::default());
         let wanted = demand.clone();
         // a cancel wakes a producer waiting for the host
@@ -470,11 +487,10 @@ impl SearchResult {
                 c.wake_on_cancel(w);
             }
         }
-        std::thread::Builder::new()
-            // its own short name (Linux keeps 15 bytes; the pool's
-            // threads are "seforim-search-N")
-            .name("seforim-stream".into())
-            .spawn(move || {
+        // its own short name (Linux keeps 15 bytes; the pool's threads are
+        // "seforim-search-N")
+        threads
+            .spawn("seforim-stream", move || {
                 // a panic must not read as a complete stream (the sender
                 // dropped): it ends the stream with an error
                 let fail = tx.clone();
@@ -487,7 +503,7 @@ impl SearchResult {
             .map_err(Error::Io)?;
         let windows = session.word_windows;
         let mut r = SearchResult::new(Vec::new(), session);
-        r.stream = Some(crate::search::searcher::streamed_hits::HitStream { rx, wake, demand, first_in: Default::default(), idle: Default::default() });
+        r.stream = Some(crate::search::searcher::streamed_hits::HitStream { rx, wake, demand, stop, first_in: Default::default(), idle: Default::default() });
         if windows {
             r.windows = Some(Vec::new());
         }
@@ -524,9 +540,14 @@ impl SearchResult {
             match got {
                 Ok(Some(batch)) => self.append(batch),
                 Ok(None) => {
+                    let stopped = stream.stop.is_cancelled();
                     self.stream = None;
                     // a cancelled producer may end without sending its error
+                    // (cancelled by the search's token or the index's close_wait)
                     CancelToken::check(self.session.cancel.as_ref())?;
+                    if stopped {
+                        return Err(Error::Cancelled);
+                    }
                 }
                 Err(Some(e)) => {
                     self.stream = None;
@@ -2036,7 +2057,7 @@ impl LineIndex {
         };
         // no usable sidecar: the engine mends it in the background (once per
         // problem, never while a writer is open); this search walks
-        self.fm_repair.maybe_start(&self.fm, searcher, self.fields.text, &self.dir);
+        self.fm_repair.maybe_start(&self.fm, searcher, self.fields.text, &self.dir, &self.threads);
         found
     }
 
@@ -3960,7 +3981,7 @@ impl LineIndex {
         relevance: bool,
     ) -> Result<SearchResult> {
         let filter = self.stream_filter(&session);
-        SearchResult::streamed(session, source, filter, relevance)
+        SearchResult::streamed(&self.threads, session, source, filter, relevance)
     }
 
     /// The positions' decision of a streamed search's hits (None: every hit passes).
@@ -3993,7 +4014,7 @@ impl LineIndex {
         limit: usize,
     ) -> Result<SearchResult> {
         let filter = self.stream_filter(&session);
-        SearchResult::streamed_shaped(session, source, filter, true, crate::search::searcher::streamed_hits::Shape { bounded: false, pause: false, limit: Some(limit) })
+        SearchResult::streamed_shaped(&self.threads, session, source, filter, true, crate::search::searcher::streamed_hits::Shape { bounded: false, pause: false, limit: Some(limit) })
     }
 }
 
@@ -4731,6 +4752,9 @@ pub(crate) struct HitStream {
     /// tells the producer, paused after its first batch, that the host asks
     /// for more than it holds (a blocking receive after the first batch)
     pub demand: Arc<Wake>,
+    /// the producer's token (cancelled by the search's token or the index's
+    /// `close_wait`): a stream that ends without its error reads as cancelled
+    pub stop: crate::search::searcher::CancelToken,
     /// the first batch arrived
     pub first_in: std::sync::atomic::AtomicBool,
     /// Takes that found nothing new since the first batch arrived: the second

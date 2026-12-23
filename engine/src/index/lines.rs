@@ -410,11 +410,49 @@ pub struct LineIndex {
     pub(crate) replace: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// This handle's shared open lock (see [`crate::index::locks::open`]).
     _open_lock: Option<crate::index::locks::open::OpenLock>,
+    /// The threads this index leaves running on their own (see [`Threads`]).
+    pub(crate) threads: std::sync::Arc<Threads>,
+}
+
+/// The threads an index starts and leaves running on their own: the FM
+/// sidecar repair, the sidecar page warmer and the producers of streamed
+/// searches. A drop never waits for them (a host's finalizer must not
+/// block); [`LineIndex::close_wait`] stops and joins them.
+#[derive(Default)]
+pub(crate) struct Threads {
+    /// Cancelled by [`LineIndex::close_wait`]: the warmer and the stream
+    /// producers stop at their next check.
+    pub(crate) closing: crate::search::searcher::CancelToken,
+    running: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>>,
+}
+
+impl Threads {
+    /// Starts a thread and keeps its handle (finished ones are let go).
+    pub(crate) fn spawn(&self, name: &str, f: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+        let handle = std::thread::Builder::new().name(name.into()).spawn(f)?;
+        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        running.retain(|h| !h.is_finished());
+        running.push(handle);
+        Ok(())
+    }
+
+    /// Waits for every thread started so far (and any they start meanwhile).
+    fn join_all(&self) {
+        loop {
+            let all = std::mem::take(&mut *self.running.lock().unwrap_or_else(|e| e.into_inner()));
+            if all.is_empty() {
+                return;
+            }
+            for h in all {
+                let _ = h.join();
+            }
+        }
+    }
 }
 
 impl Drop for LineIndex {
     /// Stops a running background sidecar build at its next check (never
-    /// waits for it).
+    /// waits for it; [`LineIndex::close_wait`] stops and joins every thread).
     fn drop(&mut self) {
         self.fm_repair.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         // a background merge stops at its next check (a plain merge already
@@ -490,7 +528,8 @@ impl LineIndex {
         open_lock: Option<crate::index::locks::open::OpenLock>,
     ) -> Result<LineIndex> {
         let fm: std::sync::Arc<crate::index::fm_index::file::FmCache> = Default::default();
-        let page_warmer = warm.then(|| page_warmer(fm.clone(), dir.to_path_buf(), fields.text));
+        let threads: std::sync::Arc<Threads> = Default::default();
+        let page_warmer = warm.then(|| page_warmer(fm.clone(), dir.to_path_buf(), fields.text, threads.clone()));
         let warmers = page_warmer.iter().map(std::sync::Arc::downgrade).collect();
         let reader = SharedReader {
             reader: index.reader_builder().reload_policy(ReloadPolicy::Manual).warmers(warmers).try_into()?,
@@ -517,7 +556,34 @@ impl LineIndex {
             no_merge: false,
             replace: Default::default(),
             _open_lock: open_lock,
+            threads,
         })
+    }
+
+    /// Closes the index and WAITS until nothing of it runs on: the FM
+    /// sidecar repair, the background merge, the page warmer and the
+    /// producers of its streamed searches are cancelled and joined (a plain
+    /// drop only cancels them; they end on their own threads, and a sidecar
+    /// repair may still write `.fmi` files). Use it before deleting or
+    /// replacing the index directory. Searches of this index still held by
+    /// the host end as cancelled (free them first: they keep the index files
+    /// open). An open [`LineWriter`] is not closed by this (see
+    /// [`LineWriter::close_wait`]). Peers attached to this index are closed
+    /// the same way when this index held them last.
+    pub fn close_wait(self) {
+        self.threads.closing.cancel();
+        self.fm_repair.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        // the directory's merge: cancelled and joined (a plain merge already
+        // running finishes; it publishes atomically)
+        self.bg.stop();
+        self.threads.join_all();
+        let peers = std::mem::take(&mut *self.peers.write().unwrap_or_else(|e| e.into_inner()));
+        drop(self);
+        for peer in peers {
+            if let Ok(peer) = std::sync::Arc::try_unwrap(peer) {
+                peer.close_wait();
+            }
+        }
     }
 
     /// An index held in memory (`unindexed_search`): read-only (no
@@ -2388,8 +2454,14 @@ fn join_payload(host: Option<&str>, sections: &std::collections::BTreeMap<String
 /// replaces the file) and its pages read. So the first search after app start
 /// waits on no page fault. Postings and positions are left to the search (the
 /// whole index).
-fn page_warmer(fm: std::sync::Arc<crate::index::fm_index::file::FmCache>, dir: PathBuf, text: Field) -> std::sync::Arc<dyn tantivy::Warmer> {
+fn page_warmer(
+    fm: std::sync::Arc<crate::index::fm_index::file::FmCache>,
+    dir: PathBuf,
+    text: Field,
+    threads: std::sync::Arc<Threads>,
+) -> std::sync::Arc<dyn tantivy::Warmer> {
     std::sync::Arc::new(LineWarmer {
+        threads,
         pages: tantivy::PageWarmer::new(tantivy::PageWarmer::dictionary_components()),
         fm,
         dir,
@@ -2399,6 +2471,8 @@ fn page_warmer(fm: std::sync::Arc<crate::index::fm_index::file::FmCache>, dir: P
 }
 
 struct LineWarmer {
+    /// The index's threads: the sidecar warmer runs as one of them.
+    threads: std::sync::Arc<Threads>,
     pages: tantivy::PageWarmer,
     fm: std::sync::Arc<crate::index::fm_index::file::FmCache>,
     dir: PathBuf,
@@ -2416,10 +2490,18 @@ impl tantivy::Warmer for LineWarmer {
         };
         if self.fm_warmed.lock().unwrap_or_else(|e| e.into_inner()).replace(segment) != Some(segment) {
             let (fm, dir, text, searcher) = (self.fm.clone(), self.dir.clone(), self.text, searcher.clone());
-            let _ = std::thread::Builder::new().name("seforim-fm-warmer".into()).spawn(move || {
+            let closing = self.threads.closing.clone();
+            let _ = self.threads.spawn("seforim-fm-warmer", move || {
+                if closing.is_cancelled() {
+                    return;
+                }
                 if let Some(fm) = fm.get(&dir, &searcher, text) {
                     let mut sum = 0u8;
-                    for page in fm.bytes().chunks(4096) {
+                    for (i, page) in fm.bytes().chunks(4096).enumerate() {
+                        // the index is closing: stop (checked every 1 MB)
+                        if i % 256 == 0 && closing.is_cancelled() {
+                            break;
+                        }
                         sum = sum.wrapping_add(page[0]);
                     }
                     std::hint::black_box(sum);

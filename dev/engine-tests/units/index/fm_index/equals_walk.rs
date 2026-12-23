@@ -817,3 +817,39 @@ fn open_letter_options_fm_equals_walk() {
     assert!(with_hits > cases / 4, "too few cases found anything: {with_hits}");
     assert!(capped > 0, "the cap was never hit");
 }
+
+/// Every file of `dir` with its length and modification time, by name.
+fn folder_state(dir: &std::path::Path) -> Vec<(std::path::PathBuf, u64, std::time::SystemTime)> {
+    let mut all: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| {
+            let e = e.unwrap();
+            let m = e.metadata().unwrap();
+            (e.path(), m.len(), m.modified().unwrap())
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn close_wait_leaves_nothing_writing_the_folder() {
+    let lines = corpus();
+    let (dir, index) = index_over(&lines, false);
+    index.set_fm_auto_repair(true);
+    let o = ftslib_query_syntax::opts_plain(&format!("*{}*", s(&[SHIN, LAMED])));
+    // the search finds no sidecar and starts the background build
+    index.search_options(&o).unwrap();
+    assert_eq!(starts(&index), 1);
+    // a search the host still holds at the close
+    let mut held = index.search_streaming(&o.to_request(false).unwrap(), None).unwrap();
+    index.close_wait();
+    // nothing of the index runs on: no file in its folder changes
+    let before = folder_state(dir.path());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(folder_state(dir.path()), before);
+    // the held search ends (complete or cancelled), it never hangs
+    assert!(matches!(held.pull(usize::MAX, Some(std::time::Duration::from_secs(10))), Ok(true) | Err(Error::Cancelled)));
+    drop(held);
+    dir.close().unwrap();
+}

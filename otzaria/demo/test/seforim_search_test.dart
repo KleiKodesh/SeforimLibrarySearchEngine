@@ -647,7 +647,9 @@ void main() {
     expect((one.start, one.end, one.marks.length), (0, alpha.length + 1 + beta.length, 1));
     expect(s.takeNewTerms(), ['/^$alpha/']);
     s.close();
-    idx.close();
+    // the waiting close: the FM sidecar repair the searches started writes no
+    // file once it returns (issue #52: the plain close let deleteSync race it)
+    idx.closeAndWait();
     dir.deleteSync(recursive: true);
   });
   test('FM sidecar auto-repair: built in the background, switchable (issue #28)', () {

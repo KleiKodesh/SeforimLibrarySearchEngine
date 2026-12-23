@@ -140,6 +140,14 @@ separator, as before (test `index::lines::text_parts`). Known limit: a line whos
 first part has no word, located together with other lines in one joined text
 (`tokenize_positioned`), takes its first word as its base position.
 
+What a line's parts are is the host's choice. The Dart package (`otzaria/lib`) lays a
+line's footnotes out as Otzaria 7.6.2 indexes them (`note_layout.dart`: bodies back at
+their `charPos`, markers and bodies cut out of the line, one part per run of adjacent
+ones), recorded in the index payload (`"note_layout":"otzaria"`); that is its only
+layout (ballot V12): an index of lines of parts built with its earlier appended layout
+(each note's body a part after the line) has no such record and needs a rebuild
+(`IndexInfo.oldNoteLayout`, `SeforimIndexBuilder.needsBuild`).
+
 The C# and Dart packages hold the line profile (`IndexOptions`: the field names
 and roles for a positions / keep-marks / text-parts choice), so their callers are unchanged.
 Rust tests and benchmarks use a sample schema (`schema::sample_line_spec`).

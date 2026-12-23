@@ -1,5 +1,5 @@
-/// Footnotes laid out as Otzaria 7.6.2 indexes them (roadmap G13, the opt-in
-/// `NoteLayout.otzaria` of an index of lines of parts).
+/// Footnotes laid out as Otzaria 7.6.2 indexes them (roadmap G13): the one
+/// layout of an index of lines of parts (`IndexOptions.textParts`).
 ///
 /// Otzaria 7.6.2 (otzaria_search_engine e5b040a) indexes a line in two steps,
 /// read in its source:
@@ -22,8 +22,8 @@
 /// The rules are this package's own code, written to match those functions.
 library;
 
-import 'models.dart' show NoteLayout, joinLineParts;
-import 'note_ids.dart' show lineHoldsFootnoteBody, lineNoteParts;
+import 'models.dart' show joinLineParts;
+import 'note_ids.dart' show lineHoldsFootnoteBody;
 
 /// One `line_note` row of a line (schema 7).
 class LineNote {
@@ -303,12 +303,3 @@ String otzariaNoteLayout(String line, List<LineNote>? notes) {
   final (text, parts) = otzariaNoteParts(line, notes);
   return joinLineParts(text, parts);
 }
-
-/// The text an index of [layout] reads for [line] with its `line_note` rows
-/// [notes] (the builder's rule; every reader gives back the same):
-/// [NoteLayout.appended]: the line with the bodies as parts ([lineNoteParts]),
-/// [NoteLayout.otzaria]: [otzariaNoteLayout].
-String lineTextForLayout(NoteLayout layout, String line, List<LineNote>? notes) => switch (layout) {
-      NoteLayout.appended => joinLineParts(line, lineNoteParts(line, notes?.map((n) => n.body).toList())),
-      NoteLayout.otzaria => otzariaNoteLayout(line, notes),
-    };

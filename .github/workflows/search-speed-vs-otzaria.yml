@@ -99,6 +99,8 @@ jobs:
           ls C:/bench/dartcli/bundle/bin
       - name: first-page speed per type (Dart, C#, engine, Otzaria; same runner)
         shell: bash
+        # the Dart Library's per-read stages of hits the texts decide (a line regex), in q-<id>-dart.log
+        env: { SEFORIM_LIBRARY_TIMING: "1" }
         run: |
           set -o pipefail
           mkdir -p /c/bench/typespeed

@@ -5,6 +5,7 @@
 // SeforimDataSource. Everything below it stays public for hosts that need the
 // low-level calls.
 import 'dart:async';
+import 'dart:io' show Platform, stderr;
 
 import 'otzaria_search.dart';
 import 'async_semantic.dart';
@@ -12,7 +13,7 @@ import 'semantic_search.dart';
 import 'data_source.dart';
 import 'grouping.dart';
 import 'index_builder.dart';
-import 'note_ids.dart' show isVirtualId, lineNoteParts;
+import 'note_ids.dart' show isVirtualId;
 import 'note_layout.dart' show LineNote, otzariaNoteLayout;
 import 'user_documents.dart';
 import 'user_index.dart';
@@ -139,6 +140,12 @@ int _decidedRead(int needed, int chunk, int read, int passed) {
   return want < needed ? needed : want;
 }
 
+/// `SEFORIM_LIBRARY_TIMING=1`: [SeforimLibrary.search] writes, per read of
+/// hits the texts decide, the candidates read, how many passed and each
+/// stage's milliseconds to stderr (the speed harness's per-query logs), as
+/// the engine's `SEFORIM_ENGINE_TIMING`.
+final bool _timing = Platform.environment['SEFORIM_LIBRARY_TIMING'] == '1';
+
 /// A line regex's group while it is built ([SeforimLibrary._groupedLines]):
 /// its first members (the representative and the siblings shown) and its
 /// size.
@@ -184,10 +191,9 @@ final class SeforimLibrary {
   final String indexDir;
 
   /// The index reads lines of parts ([IndexOptions.textParts]): a library
-  /// line's text is the line with its notes as [_noteLayout] lays them out
+  /// line's text is the line with its notes laid out as Otzaria's
   /// ([withNotes]).
   bool _textParts = false;
-  NoteLayout _noteLayout = NoteLayout.appended;
   Map<int, String>? _titles;
   Map<int, String>? _userTitles;
   UserIndex? _user;
@@ -223,7 +229,10 @@ final class SeforimLibrary {
       // lines of parts: every text given back is the line joined with its notes
       final info = await worker.info();
       lib._textParts = info.textParts;
-      lib._noteLayout = info.noteLayout;
+      if (info.oldNoteLayout) {
+        throw StateError('the index was built with the old appended footnote layout: rebuild it '
+            '(needsBuild / buildOrUpdateIndex)');
+      }
       if (lib._textParts && source.hasNotes && source is! LineNotesSource) {
         throw ArgumentError.value(source, 'source',
             'the index reads lines of parts (IndexOptions.textParts) and the database holds footnotes: '
@@ -340,29 +349,18 @@ final class SeforimLibrary {
 
   /// [texts] (library line texts by id, as [SeforimDataSource.lineTexts]
   /// reads them) as the index reads them: on an index of lines of parts
-  /// ([IndexOptions.textParts]) each line joined with its footnote bodies
-  /// ([joinLineParts] of [lineNoteParts], the index builder's rule), or with
-  /// [NoteLayout.otzaria] every line laid out as [otzariaNoteLayout], in place;
-  /// otherwise unchanged. What a host passes to the engine's checks, and
-  /// shows, for a hit's text ([snippetTexts] does the same).
+  /// ([IndexOptions.textParts]) every library line laid out as
+  /// [otzariaNoteLayout] (the index builder's rule), in place; otherwise
+  /// unchanged. What a host passes to the engine's checks, and shows, for a
+  /// hit's text ([snippetTexts] does the same).
   Future<Map<int, String>> withNotes(Map<int, String> texts) async {
-    if (_textParts && _noteLayout == NoteLayout.otzaria) {
-      // every real line: its footnote markers leave the line even without notes
-      final ids = [for (final id in texts.keys) if (!isVirtualId(id) && !_isUser(id)) id];
-      if (ids.isEmpty) return texts;
-      final rows = source.hasNotes ? await (source as LineNotesSource).lineNoteRows(ids) : const <int, List<LineNote>>{};
-      for (final id in ids) {
-        texts[id] = otzariaNoteLayout(texts[id]!, rows[id]);
-      }
-      return texts;
-    }
-    if (!_textParts || !source.hasNotes) return texts;
-    final ids = [for (final id in texts.keys) if (!isVirtualId(id)) id];
+    if (!_textParts) return texts;
+    // every real line: its footnote markers leave the line even without notes
+    final ids = [for (final id in texts.keys) if (!isVirtualId(id) && !_isUser(id)) id];
     if (ids.isEmpty) return texts;
-    final notes = await (source as LineNotesSource).lineNotes(ids);
-    for (final e in notes.entries) {
-      final t = texts[e.key];
-      if (t != null) texts[e.key] = joinLineParts(t, lineNoteParts(t, e.value));
+    final rows = source.hasNotes ? await (source as LineNotesSource).lineNoteRows(ids) : const <int, List<LineNote>>{};
+    for (final id in ids) {
+      texts[id] = otzariaNoteLayout(texts[id]!, rows[id]);
     }
     return texts;
   }
@@ -372,7 +370,7 @@ final class SeforimLibrary {
   /// fetch for a host's [SnippetTextCache].
   Future<Map<int, SnippetText>> snippetTexts(List<int> lineIds, List<int> shortLineIds) async {
     final read = await source.snippetTexts(lineIds, shortLineIds);
-    if (!_textParts || (!source.hasNotes && _noteLayout != NoteLayout.otzaria)) return read;
+    if (!_textParts) return read;
     final texts = await withNotes({for (final e in read.entries) e.key: e.value.text});
     return {
       for (final e in read.entries) e.key: SnippetText(e.value.lineId, texts[e.key]!, e.value.before, e.value.after),
@@ -517,12 +515,23 @@ final class SeforimLibrary {
               want = n - ready.length > _maxDecidedChunk ? n - ready.length : _maxDecidedChunk;
             }
             if (token.isCancelled) throw SearchCancelledException('search cancelled');
+            final clock = _timing ? (Stopwatch()..start()) : null;
             if (at + want > s.hitCount && !s.isComplete) await s.pull(at + want);
+            final pulled = clock?.elapsedMicroseconds;
             final first = at;
             placed = at < s.hitCount ? await s.hits(at, want) : const <PlacedHit>[];
             at += placed.length;
             if (placed.isEmpty) break;
-            var got = await _ready(s, placed, options.contextWords, passingOnly: decided, countFrom: decided ? first : null);
+            final stages = clock == null ? null : <String, int>{};
+            var got = await _ready(s, placed, options.contextWords,
+                passingOnly: decided, countFrom: decided ? first : null, stages: stages);
+            if (clock != null) {
+              String ms(int us) => (us / 1000).toStringAsFixed(1);
+              stderr.writeln('  [library] read ${placed.length} at $first (asked $want, hits in ${s.hitCount}'
+                  '${s.isComplete ? ', complete' : ''}): ${got.length} passed; pull ${ms(pulled!)} ms, '
+                  '${[for (final e in stages!.entries) '${e.key} ${ms(e.value)} ms'].join(', ')}, '
+                  'total ${ms(clock.elapsedMicroseconds)} ms');
+            }
             // a count can end the search (a line regex's cap): the hits past it went
             if (at > s.hitCount) at = s.hitCount;
             if (decided) {
@@ -875,10 +884,19 @@ final class SeforimLibrary {
   /// regex's cap ends the search where it is met (the hits past it are not
   /// shown).
   Future<List<SearchHit>> _ready(AsyncSearchSession s, List<PlacedHit> placed, int contextWords,
-      {bool passingOnly = false, int? countFrom}) async {
+      {bool passingOnly = false, int? countFrom, Map<String, int>? stages}) async {
     if (placed.isEmpty) return const [];
+    // [stages]: each stage's microseconds (`SEFORIM_LIBRARY_TIMING`)
+    final clock = stages == null ? null : (Stopwatch()..start());
+    void stage(String name) {
+      if (clock == null) return;
+      stages![name] = clock.elapsedMicroseconds;
+      clock.reset();
+    }
+
     final ids = <int>{for (final h in placed) h.lineId, for (final h in placed) ?h.nextLineId};
     final texts = await _texts(ids);
+    stage('texts');
     final pairs = placed.any((h) => h.nextLineId != null);
     var lineTexts = [for (final h in placed) texts[h.lineId] ?? ''];
     // counted here: which lines passed (only those are located)
@@ -895,10 +913,12 @@ final class SeforimLibrary {
         lineTexts = lineTexts.sublist(0, placed.length);
         if (placed.isEmpty) return const [];
       }
+      stage('count');
     }
     var snippets = pairs
         ? await s.locatePairs(lineTexts, [for (final h in placed) h.nextLineId == null ? null : texts[h.nextLineId]])
         : await _locatePassing(s, lineTexts, passing);
+    stage('locate');
     if (passingOnly) {
       // the texts decide the hits: the rest (references, places, titles,
       // context) only for the lines that pass
@@ -923,6 +943,7 @@ final class SeforimLibrary {
     final refs = libIds.isEmpty ? const <int, String>{} : await source.heRefs(libIds);
     final titles = await bookTitles();
     final userTitles = userSources.isEmpty ? const <int, String>{} : await _userBookTitles();
+    stage('rows');
     return [
       for (var i = 0; i < placed.length; i++)
         SearchHit(

@@ -10,9 +10,8 @@ import 'package:otzaria_search/otzaria_search.dart';
 
 const _usage = '''
 otzaria_demo build  [--db path] [--index dir] [--max-lines N] [--max-books N] [--keep-marks] [--no-positions]
-                    [--text-parts]  (each line with its footnotes as its parts, IndexOptions.textParts)
-                    [--otzaria-notes]  (with --text-parts: footnotes laid out as Otzaria 7.6.2 indexes them,
-                                        NoteLayout.otzaria)
+                    [--text-parts]  (each line with its footnotes as its parts, IndexOptions.textParts:
+                                     laid out as Otzaria 7.6.2 indexes them)
 otzaria_demo search [--db path] [--index dir] [options] <query>
 otzaria_demo typespeed [--db path] [--index dir] [search options] [--runs N] [--page N] [--dump-request file] <query>
                     first-page time through the simple API (SeforimLibrary.search): 1 cold + N warm runs, JSON lines
@@ -54,6 +53,8 @@ search options (Otzaria names):
   --order catalog|relevance|generation  results order (Otzaria's sortBy; default catalog)
   --otzaria-relevance relevance ranked as Otzaria 7.6.2 (search option bm25Relevance: exact word by BM25, no tiers, no base books first)
   --max-expanded N    each word's expansion cap (Otzaria's maxExpansions; default the engine's)
+  --typo-mode edit_roots|sampled_list|full_edit1   the typo option's mode instead of the Otzaria
+                      profile's sampled_list (edit_roots = the engine's default)
   --generations file  generation order: {"bookId": generation} (the app's chronologicalOrderForBook)
   --books 1,2,3       only these book ids
   word alternatives: write a,b in the query (Otzaria sets them per word in the UI)
@@ -68,7 +69,7 @@ Map<String, String?> _parse(List<String> args, List<String> rest) {
     'match-count', 'exclude', 'exclude-scope', 'exclude-options', 'dictionary', 'acronyms', 'group', 'group-scan',
     'order', 'scope', 'lexical', 'max-books', 'books', 'k', 'ort', 'model', 'query-file', 'vectors', 'line', //
     'lines', 'query', 'threads', 'repeat', 'chunking-identity', 'report', 'graph', 'identity', 'queries', 'segment', 'manifest', //
-    'replay', 'runs', 'page', 'dump-request', 'generations', 'max-expanded', 'exclude-distance',
+    'replay', 'runs', 'page', 'dump-request', 'generations', 'max-expanded', 'exclude-distance', 'typo-mode',
   };
   for (var i = 0; i < args.length; i++) {
     final a = args[i];
@@ -140,14 +141,9 @@ void _build(SeforimDb db, String dir, Map<String, String?> o) {
   final sw = Stopwatch()..start();
   stdout.writeln('DB: ${db.path} (split=${db.splitContent}, zstd=${db.compressed})');
   final textParts = o.containsKey('text-parts');
-  final layout = textParts && o.containsKey('otzaria-notes') ? NoteLayout.otzaria : NoteLayout.appended;
   final index = SeforimIndex.create(
       dir,
-      IndexOptions(
-          positions: !o.containsKey('no-positions'),
-          keepMarks: o.containsKey('keep-marks'),
-          textParts: textParts,
-          noteLayout: layout));
+      IndexOptions(positions: !o.containsKey('no-positions'), keepMarks: o.containsKey('keep-marks'), textParts: textParts));
   final w = index.openWriter(); // auto mode (issue #19)
   var position = 0;
   // lines go to the engine in batches (one FFI call per 1000 lines), bounded by
@@ -178,7 +174,7 @@ void _build(SeforimDb db, String dir, Map<String, String?> o) {
         // section at each heading; a footnote takes its anchor line's), a heading
         // interrupts the text, a footnote stands alone (issue #13); with
         // --text-parts each line carries its footnotes as parts instead
-        for (final doc in bookLineDocuments(db, bookId, position, textParts: textParts, layout: layout)) {
+        for (final doc in bookLineDocuments(db, bookId, position, textParts: textParts)) {
           if (maxLines > 0 && position >= maxLines) break outer;
           batch.add(doc);
           position++;
@@ -189,7 +185,7 @@ void _build(SeforimDb db, String dir, Map<String, String?> o) {
       }
       flush();
       w.commit('{"lines":$position,"db":"${db.fingerprint()}","notes":${db.hasNotes ? 1 : 0}'
-          '${layout.payloadValue == null ? '' : ',"note_layout":"${layout.payloadValue}"'}}');
+          '${textParts ? ',$noteLayoutPayload' : ''}}');
     } catch (_) {
       w.rollback();
       rethrow;
@@ -236,14 +232,13 @@ void _build(SeforimDb db, String dir, Map<String, String?> o) {
 /// The `search` index reads lines of parts (IndexOptions.textParts): every
 /// line text it checks or shows is the line with its notes.
 var _textParts = false;
-var _noteLayout = NoteLayout.appended;
 
 Map<int, String> _lineTexts(SeforimDb db, Iterable<int> ids) =>
-    _textParts ? db.lineTextsWithNotes(ids, layout: _noteLayout) : db.lineTexts(ids);
+    _textParts ? db.lineTextsWithNotes(ids) : db.lineTexts(ids);
 
 Map<int, SnippetText> _snippetTexts(SeforimDb db, Iterable<int> lineIds, Iterable<int> shortLineIds) =>
     _textParts
-        ? db.snippetTextsWithNotes(lineIds, shortLineIds, layout: _noteLayout)
+        ? db.snippetTextsWithNotes(lineIds, shortLineIds)
         : db.snippetTexts(lineIds, shortLineIds);
 
 String _ms(int ms) => ms < 1000 ? '$ms ms' : '${(ms / 60000).toStringAsFixed(2)} min';
@@ -345,7 +340,10 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
   final index = SeforimIndex.open(dir);
   final info = index.info();
   _textParts = info.textParts;
-  _noteLayout = info.noteLayout;
+  if (info.oldNoteLayout) {
+    stderr.writeln('the index was built with the old appended footnote layout: rebuild it (build --text-parts)');
+    exit(65);
+  }
   final request = _buildRequest(db, info, o, query);
   final contextWords = request.contextWords;
 
@@ -485,7 +483,7 @@ Future<void> _parity(SeforimDb db, String dir, Map<String, String?> o, String qu
     final session = index.search(request);
     try {
       final info = session.info();
-      completeCounts(db, session, textParts: index.info().textParts, noteLayout: index.info().noteLayout);
+      completeCounts(db, session, textParts: index.info().textParts);
       final c = session.counts();
       out.addAll({
         'total': c.total,
@@ -626,6 +624,11 @@ SearchOptions _buildRequest(SeforimDb db, IndexInfo info, Map<String, String?> o
   if (request.order == ResultsOrder.relevance) request.baseBooks.addAll(db.baseBooks());
   request.bm25Relevance = o.containsKey('bm25-relevance') || o.containsKey('otzaria-relevance');
   if (o['max-expanded'] != null) request.maxExpandedTerms = int.parse(o['max-expanded']!);
+  // --typo-mode: the engine's own typo modes beside the profile's sampled list (the speed harness)
+  if (o['typo-mode'] case final m?) {
+    request.typoMode = TypoMode.values.firstWhere((t) => t.wire == m,
+        orElse: () => throw ArgumentError('--typo-mode: edit_roots, sampled_list or full_edit1, not "$m"'));
+  }
   req.warnings.toSet().forEach((w) => stderr.writeln('warning: $w'));
   request.crossLine = o.containsKey('cross-line');
   request.sameSection = o['scope'] == 'section';
@@ -817,7 +820,7 @@ Future<void> _showPages(
 /// validates them.
 void _printCounts(SeforimDb db, SearchSession session, Map<int, String> titles) {
   final sw = Stopwatch()..start();
-  completeCounts(db, session, textParts: _textParts, noteLayout: _noteLayout);
+  completeCounts(db, session, textParts: _textParts);
   final c = session.counts();
   stdout.writeln('Exact count: ${c.total} lines in ${c.byBook.length} books '
       '(${session.countNeedsText ? 'texts validated' : 'no text needed'}, '

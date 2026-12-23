@@ -101,21 +101,16 @@ abstract class SeforimDataSource {
 /// or static function, or a closure over plain values such as a path.
 typedef SeforimDataSourceOpener = SeforimDataSource Function();
 
-/// A [SeforimDataSource] that also reads each line's footnote bodies: what a
+/// A [SeforimDataSource] that also reads each line's footnotes: what a
 /// library needs over an index built with lines of parts
-/// (`IndexOptions.textParts`), where a line is indexed with its notes as its
-/// parts (note_ids.dart `lineNoteParts`) and every text the library gives
-/// back for it (`SeforimLibrary`'s snippets and checks) is that joined text.
-/// `SeforimSqlDb` and `CompositeSeforimDataSource` implement it.
+/// (`IndexOptions.textParts`), where a line is indexed with its notes laid
+/// out as Otzaria's (note_layout.dart `otzariaNoteParts`) and every text the
+/// library gives back for it (`SeforimLibrary`'s snippets and checks) is that
+/// laid-out text. `SeforimSqlDb` and `CompositeSeforimDataSource` implement it.
 abstract interface class LineNotesSource {
-  /// The footnote bodies of the real lines [lineIds], each line's in
-  /// `noteIndex` order; a line without notes is absent. An unreadable body is
-  /// left out (and recorded as the source records unreadable rows).
-  FutureOr<Map<int, List<String>>> lineNotes(Iterable<int> lineIds);
-
   /// The `line_note` rows of the real lines [lineIds] (charPos, hasMarker,
-  /// body), each line's in `noteIndex` order; a line without notes is absent:
-  /// what an index of `NoteLayout.otzaria` lays out (note_layout.dart). An
-  /// unreadable body is left out, as in [lineNotes].
+  /// body), each line's in `noteIndex` order; a line without notes is absent.
+  /// An unreadable body is left out (and recorded as the source records
+  /// unreadable rows).
   FutureOr<Map<int, List<LineNote>>> lineNoteRows(Iterable<int> lineIds);
 }

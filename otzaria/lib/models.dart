@@ -7,7 +7,6 @@ class IndexOptions {
       {this.positions = true,
       this.keepMarks = false,
       this.textParts = false,
-      this.noteLayout = NoteLayout.appended,
       this.extraFields = const []});
 
   /// Store word positions. Off: a smaller index; word distance is still
@@ -27,14 +26,13 @@ class IndexOptions {
   /// [linePartGap] positions after the previous part's, so no phrase or word
   /// distance spans two parts; the cross-line edges are the first part's.
   /// The texts given back for snippets and checks are [joinLineParts] of the
-  /// same parts.
+  /// same parts. The package's index builder lays a line's footnotes out as
+  /// Otzaria 7.6.2 indexes them (note_layout.dart: markers and bodies cut out
+  /// of the line, one part per run of adjacent ones) and records it in the
+  /// index payload (`"note_layout":"otzaria"`); an index of lines of parts
+  /// without that record was built with the removed appended layout and needs
+  /// a rebuild ([IndexInfo.oldNoteLayout]).
   final bool textParts;
-
-  /// How the package's index builder lays out a line's footnotes in an index
-  /// of lines of parts ([textParts]; ignored without it). Recorded in the
-  /// index payload (`"note_layout"`), not in the schema: the engine reads
-  /// lines of parts either way.
-  final NoteLayout noteLayout;
 
   /// The caller's own columns after the line profile's (values written with
   /// [IndexWriter.addLinesWithValues], text read back with
@@ -47,12 +45,7 @@ class IndexOptions {
           positions: positions,
           keepMarks: keepMarks,
           textParts: textParts,
-          noteLayout: noteLayout,
           extraFields: [...extraFields, ...extra]);
-
-  /// [noteLayout] as an index of these options lays footnotes out:
-  /// [NoteLayout.appended] without [textParts].
-  NoteLayout get effectiveNoteLayout => textParts ? noteLayout : NoteLayout.appended;
 
   /// The schema's field names, in order.
   List<String> fieldNames() => [
@@ -172,10 +165,13 @@ class IndexInfo {
   /// The payload committed with the last commit, or null.
   final String? payload;
 
-  /// How the index lays out a line's footnotes ([IndexOptions.noteLayout],
-  /// as its build recorded it in the payload); [NoteLayout.appended] unless
-  /// [textParts].
-  NoteLayout get noteLayout => textParts ? NoteLayout.ofPayload(payload) : NoteLayout.appended;
+  /// An index of lines of parts ([textParts]) whose payload does not record
+  /// Otzaria's footnote layout (`"note_layout":"otzaria"`): built with the
+  /// removed appended layout (each note's body after the line, markers kept),
+  /// so its texts no longer match what the package gives back: rebuild it
+  /// ([SeforimIndexBuilder.needsBuild] says so). False for an index without
+  /// a payload yet (a build in progress; needsBuild rebuilds it anyway).
+  bool get oldNoteLayout => textParts && payload != null && !payload!.contains(noteLayoutPayload);
 
   factory IndexInfo.fromJson(Map<String, dynamic> j) => IndexInfo(
         numLines: (j['num_lines'] as num).toInt(),
@@ -242,26 +238,13 @@ class LineDocument {
   final String text;
 }
 
-/// How an index of lines of parts ([IndexOptions.textParts]) lays out a
-/// line's footnotes (note_layout.dart).
-enum NoteLayout {
-  /// The line as stored (its footnote markers in place), then each
-  /// `line_note` body as a part, in `noteIndex` order ([lineNoteParts]).
-  appended,
-
-  /// Otzaria 7.6.2's layout (`otzariaNoteParts`): footnote markers and
-  /// bodies cut out of the line (its words keep consecutive positions across
-  /// them), one part per run of adjacent markers / bodies.
-  otzaria;
-
-  /// The value an index payload records (`"note_layout"`); null for
-  /// [appended] (no key).
-  String? get payloadValue => this == otzaria ? 'otzaria' : null;
-
-  /// The layout an index payload records.
-  static NoteLayout ofPayload(String? payload) =>
-      payload != null && payload.contains('"note_layout":"otzaria"') ? otzaria : appended;
-}
+/// What the package's index builder records in the payload of an index of
+/// lines of parts ([IndexOptions.textParts]): its footnotes laid out as
+/// Otzaria 7.6.2 indexes them (note_layout.dart, `otzariaNoteParts`: markers
+/// and bodies cut out of the line, its words keeping consecutive positions
+/// across them, one part per run of adjacent ones). The only layout; an index
+/// without it is rebuilt ([IndexInfo.oldNoteLayout]).
+const String noteLayoutPayload = '"note_layout":"otzaria"';
 
 /// The char between two parts of a line's text (U+001F,
 /// [IndexOptions.textParts]).

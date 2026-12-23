@@ -108,7 +108,8 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
   // so notes books feed no lines and take no positions
   final info = index.info();
   final textParts = info.textParts;
-  final layout = info.noteLayout;
+  // built with the removed appended footnote layout: only a rebuild fits it
+  if (info.oldNoteLayout) return notApplicable('index built with the old appended footnote layout: rebuild it');
   final order = [for (final b in db.catalogBookOrder()) if (feedsBook(b, textParts)) b];
   final counts = db.bookLineCounts();
   final first = <int, int>{}; // engine positions, from 0
@@ -200,7 +201,7 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
           final start = first[id];
           if (start == null) continue;
           final batch = <LineDocument>[];
-          for (final doc in bookLineDocuments(db, id, start, textParts: textParts, layout: layout)) {
+          for (final doc in bookLineDocuments(db, id, start, textParts: textParts)) {
             batch.add(doc);
             if (batch.length == 1000) {
               w.addAll(batch);

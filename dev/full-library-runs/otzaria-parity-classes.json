@@ -276,5 +276,5 @@
    "Otzaria matches a line regex over the line with its notes put back inline (LineView / LinePlan::is_match over the rehydrated text); ours over the indexed line of parts (the line, then its footnote domains): a pattern that runs from the line into a note, or over a marker, differs. Every differing line reproduced exactly with Otzaria's rehydrated text (e.g. 7005288, 1345214, 616388, 9659244, 10559473, 9960009, 9534528); not matched: it would need the inline text per request"
   ]
  },
- "text_parts_note": "Section text_parts: the index of lines of parts with Otzaria's footnote layout (IndexOptions(textParts: true, noteLayout: NoteLayout.otzaria), otzaria-parity.yml text_parts=true otzaria_notes=true); run 51166749415, commit d8af7fc. Every class checked line by line with Otzaria 7.6.2's own code (e5b040a)."
+ "text_parts_note": "Section text_parts: the index of lines of parts with Otzaria's footnote layout (IndexOptions(textParts: true), the only footnote layout since ballot V12; run 51166749415 with otzaria-parity.yml text_parts=true otzaria_notes=true, the input V12 removed; commit d8af7fc). Every class checked line by line with Otzaria 7.6.2's own code (e5b040a)."
 }

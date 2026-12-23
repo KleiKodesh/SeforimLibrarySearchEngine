@@ -81,11 +81,3 @@ bool lineHoldsFootnoteBody(String line) {
   final sups = _supElement.allMatches(line).toList();
   return bodies.any((b) => !sups.any((s) => s.start <= b.start && b.start < s.end));
 }
-
-/// The parts a line carries in an index built with lines of parts
-/// (IndexOptions.textParts): its footnote bodies ([notes], in `noteIndex`
-/// order), or null when it has none or already holds a body inline
-/// ([lineHoldsFootnoteBody]). The index builder and every reader of such an
-/// index use this one rule, so the text they give back is the text indexed.
-List<String>? lineNoteParts(String line, List<String>? notes) =>
-    notes == null || notes.isEmpty || lineHoldsFootnoteBody(line) ? null : notes;

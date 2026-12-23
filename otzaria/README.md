@@ -162,31 +162,31 @@ await lib.close();
   runs on its own isolate, cancellable (`cancel:` future). A cancelled or
   failed build removes the half-built directory.
 - Footnotes as parts of their line (roadmap G13, opt-in): `buildOrUpdateIndex(...,
-  options: IndexOptions(textParts: true))` feeds each line with its `line_note`
-  bodies as its parts (the line first, then each note in `noteIndex` order;
-  `bookLineDocuments`, `lineNoteParts`), so the line and its notes are one
-  document as Otzaria 7.6.2 indexes a line with its notes put back into it, and
-  no notes-book lines are written (the per-book update likewise). A line that
-  already holds a footnote body inline gets no parts (Otzaria leaves it alone).
-  Every text the library gives back for such an index is `joinLineParts` of the
-  line and its notes (`SeforimLibrary.withNotes` / `snippetTexts`, the fetch for a
-  `SnippetTextCache`; synchronous: `SeforimSqlDb.lineTextsWithNotes`,
-  `completeCounts(textParts: true)`); the source must implement `LineNotesSource`
-  (`SeforimSqlDb` and `CompositeSeforimDataSource` do; `open` refuses one that
-  holds notes without it). Default off: notes stay virtual notes books.
-  `IndexOptions(textParts: true, noteLayout: NoteLayout.otzaria)` lays a line
-  out as Otzaria 7.6.2 indexes it (`note_layout.dart`, read in its source:
+  options: IndexOptions(textParts: true))` lays each line out as Otzaria 7.6.2
+  indexes it (`note_layout.dart`, read in its source:
   `inline_notes::rehydrate_inline_notes`, `note_spans`, `note_positions`): the
-  `line_note` bodies go back at their `charPos` (`rehydrateLineNotes`), then
-  every footnote marker (`<sup class="footnote-marker">`) and body is cut out of
-  the line, whose words keep consecutive positions across the cut (a phrase
-  runs over a marker), and each run of adjacent markers / bodies is one part
-  (`otzariaNoteParts`; a marker's number stays a word of its line, beside its
-  note). Lines without notes lose their markers too. The layout is recorded in
-  the index payload (`"note_layout":"otzaria"`, `IndexInfo.noteLayout`; the
-  per-book update and `needsBuild` follow it) and the texts given back are the
-  laid-out ones (`otzariaNoteLayout`; `LineNotesSource.lineNoteRows` reads
-  `charPos` / `hasMarker`). Demo: `build --text-parts --otzaria-notes`.
+  `line_note` bodies go back at their `charPos` (`rehydrateLineNotes`; a line
+  that already holds a footnote body inline is left alone), then every footnote
+  marker (`<sup class="footnote-marker">`) and body is cut out of the line,
+  whose words keep consecutive positions across the cut (a phrase runs over a
+  marker), and each run of adjacent markers / bodies is one part
+  (`otzariaNoteParts`, `bookLineDocuments`; a marker's number stays a word of
+  its line, beside its note). Lines without notes lose their markers too. The
+  line and its notes are one document and no notes-book lines are written (the
+  per-book update likewise). Every text the library gives back for such an
+  index is the laid-out line (`otzariaNoteLayout`: `SeforimLibrary.withNotes` /
+  `snippetTexts`, the fetch for a `SnippetTextCache`; synchronous:
+  `SeforimSqlDb.lineTextsWithNotes`, `completeCounts(textParts: true)`); the
+  source must implement `LineNotesSource` (`lineNoteRows`: `charPos` /
+  `hasMarker` / body; `SeforimSqlDb` and `CompositeSeforimDataSource` do;
+  `open` refuses one that holds notes without it). The layout is recorded in
+  the index payload (`"note_layout":"otzaria"`, `noteLayoutPayload`). It is the
+  only layout (ballot V12): the earlier appended layout (each note's body as a
+  part after the line, markers kept) is removed, and an index of lines of parts
+  built with it (no `note_layout` in its payload, `IndexInfo.oldNoteLayout`)
+  needs a rebuild: `needsBuild` says so, `buildOrUpdateIndex` rebuilds it, the
+  per-book update and `SeforimLibrary.open` refuse it. Default off: notes stay
+  virtual notes books. Demo: `build --text-parts`.
 - `optional: true` (hook user-define): when no native library can be had
   (no file, no pinned prebuilt, no cargo) the build bundles nothing instead of
   failing; the app then must not load the engine.

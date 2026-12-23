@@ -1,5 +1,5 @@
-// Footnotes laid out as Otzaria 7.6.2 indexes them (roadmap G13,
-// NoteLayout.otzaria): the line_note bodies put back by Otzaria's rule
+// Footnotes laid out as Otzaria 7.6.2 indexes them (roadmap G13, the one
+// layout of an index of lines of parts): the line_note bodies put back by Otzaria's rule
 // (rehydrateLineNotes), then every footnote marker and body cut out of the
 // line into parts, one per run of adjacent ones (otzariaNoteParts); built,
 // searched and read back.
@@ -109,11 +109,11 @@ void main() {
     });
   });
 
-  group('an index of NoteLayout.otzaria', () {
+  group('an index of lines of parts (Otzaria\'s footnote layout)', () {
     late Directory tmp;
     late String dbPath;
     final native = _nativePath();
-    const options = IndexOptions(textParts: true, noteLayout: NoteLayout.otzaria);
+    const options = IndexOptions(textParts: true);
 
     setUpAll(() {
       SeforimNative.load(native);
@@ -139,13 +139,14 @@ void main() {
       expect(progress.last.stage, IndexBuildStage.done);
       expect(progress.last.done, 4);
       expect(SeforimIndexBuilder.needsBuild(idx, options: options), isFalse);
-      expect(SeforimIndexBuilder.needsBuild(idx, options: const IndexOptions(textParts: true)), isTrue);
+      expect(SeforimIndexBuilder.needsBuild(idx, options: const IndexOptions()), isTrue);
 
       final line1 = otzariaNoteLayout('alpha${_m}1</sup> beta', [const LineNote(6, true, 'gamma first')]);
       final lib = await SeforimLibrary.open(idx, source: SeforimDb.open(dbPath), closeSource: true, nativePath: native);
       try {
         final info = await lib.worker.info();
-        expect((info.textParts, info.noteLayout), (true, NoteLayout.otzaria));
+        expect((info.textParts, info.oldNoteLayout), (true, false));
+        expect(info.payload, contains(noteLayoutPayload));
         // the words around a marker are adjacent (Otzaria's body positions)
         final phrase = await search(lib, '"alpha beta"');
         expect([for (final h in phrase) h.lineId], [1]);
@@ -168,23 +169,46 @@ void main() {
       final db = SeforimDb.open(dbPath);
       try {
         expect([for (final r in db.lineNoteRows([1, 3])[1]!) (r.charPos, r.hasMarker, r.body)], [(6, true, 'gamma first')]);
-        expect(db.lineTextsWithNotes([1, 3], layout: NoteLayout.otzaria), {1: line1, 3: 'alpha plain'});
-        expect(db.snippetTextsWithNotes([1], const [], layout: NoteLayout.otzaria)[1]!.text, line1);
+        expect(db.lineTextsWithNotes([1, 3]), {1: line1, 3: 'alpha plain'});
+        expect(db.snippetTextsWithNotes([1], const [])[1]!.text, line1);
       } finally {
         db.close();
       }
     });
 
-    test('the appended layout keeps the marker in the line (no phrase across it)', () async {
+    test('an index of the removed appended layout is rebuilt', () async {
       final idx = '${tmp.path}/appended';
-      await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(dbPath), idx,
-              options: const IndexOptions(textParts: true), nativePath: native)
+      await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(dbPath), idx, options: options, nativePath: native)
           .toList();
+      // what an index built with the appended layout records: lines of parts,
+      // no note_layout in its payload
+      final index = SeforimIndex.open(idx);
+      try {
+        final payload = index.info().payload!;
+        expect(payload, contains(',$noteLayoutPayload'));
+        final w = index.openWriter();
+        w.commit(payload.replaceFirst(',$noteLayoutPayload', ''));
+        w.close();
+        expect(index.info().oldNoteLayout, isTrue);
+      } finally {
+        index.close();
+      }
+      expect(SeforimIndexBuilder.needsBuild(idx), isTrue);
+      expect(SeforimIndexBuilder.needsBuild(idx, options: options), isTrue);
+      final plain = SeforimDb.open(dbPath);
+      try {
+        await expectLater(SeforimLibrary.open(idx, source: plain, nativePath: native), throwsA(isA<StateError>()));
+      } finally {
+        plain.close();
+      }
+      final again =
+          await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(dbPath), idx, options: options, nativePath: native)
+              .toList();
+      expect(again.last.stage, IndexBuildStage.done);
+      expect(SeforimIndexBuilder.needsBuild(idx, options: options), isFalse);
       final lib = await SeforimLibrary.open(idx, source: SeforimDb.open(dbPath), closeSource: true, nativePath: native);
       try {
-        expect((await lib.worker.info()).noteLayout, NoteLayout.appended);
-        expect(await search(lib, '"alpha beta"'), isEmpty);
-        expect([for (final h in await search(lib, '"alpha 1 beta"')) h.lineId], [1]);
+        expect([for (final h in await search(lib, '"alpha beta"')) h.lineId], [1]);
       } finally {
         await lib.close();
       }
@@ -206,7 +230,7 @@ void main() {
       expect(again.first.stage, IndexBuildStage.updating);
       final lib = await SeforimLibrary.open(idx, source: SeforimDb.open(path), closeSource: true, nativePath: native);
       try {
-        expect((await lib.worker.info()).noteLayout, NoteLayout.otzaria);
+        expect((await lib.worker.info()).oldNoteLayout, isFalse);
         expect([for (final h in await search(lib, '"kappa mu"')) h.lineId], [2]);
         expect([for (final h in await search(lib, '"alpha beta"')) h.lineId], [1]);
       } finally {

@@ -1033,10 +1033,6 @@ pub struct SearchPaths {
     /// order (default); false: every hit is collected first (one cross-line
     /// pass over every line).
     pub stream: bool,
-    /// A line regex's candidates are the lines where its words sit as the
-    /// pattern puts them (word positions, default); false: the lines holding
-    /// its fixed words anywhere.
-    pub line_regex_positions: bool,
     /// A relevance search on a catalog-ordered index with positions scores
     /// only the hits its first places need (the bounded scan, default);
     /// false: every hit is scored (the tests' reference).
@@ -1055,7 +1051,6 @@ impl Default for SearchPaths {
             fm_sidecar: true,
             decide_by_positions: true,
             stream: true,
-            line_regex_positions: true,
             bounded_scan: true,
             windows_on_demand: true,
         }

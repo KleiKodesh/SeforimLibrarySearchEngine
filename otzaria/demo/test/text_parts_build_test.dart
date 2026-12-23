@@ -1,7 +1,8 @@
 // Lines built of parts in the host's index build (roadmap G13): with
 // IndexOptions.textParts the build feeds each line with its footnotes as its
-// parts (no notes-book lines), the per-book update does the same, and every
-// text the library gives back is the line joined with its notes.
+// parts, laid out as Otzaria 7.6.2 indexes them (no notes-book lines), the
+// per-book update does the same, and every text the library gives back is
+// that laid-out line.
 import 'dart:io';
 
 import 'package:otzaria_search/otzaria_search.dart';
@@ -25,6 +26,17 @@ String? _nativePath() {
 
 const _inline = 'iota<sup class="footnote-marker">1</sup><i class="footnote">held inline</i>';
 const _inSup = 'rho<sup class="footnote-marker"><i class="footnote">in sup</i></sup>';
+
+/// The `line_note` rows [_createDb] writes (charPos 0, a marker), by line.
+const _rows = {
+  1: [LineNote(0, true, 'gamma first'), LineNote(0, true, 'delta second')],
+  3: [LineNote(0, true, 'kappa')],
+  4: [LineNote(0, true, 'sigma')],
+  5: [LineNote(0, true, 'zeta')],
+};
+
+/// Line [id]'s text as the index reads it and the library gives it back.
+String _laid(int id, String text) => otzariaNoteLayout(text, _rows[id]);
 
 /// Book 1 (lines 1..4) and book 2 (line 5); notes on lines 1 (two), 3, 4 and 5.
 void _createDb(String path) {
@@ -81,19 +93,15 @@ void main() {
   Future<List<SearchHit>> search(SeforimLibrary lib, String q) async =>
       [for (final p in await lib.search(SearchOptions(terms: ftsTerms(q))).toList()) ...p.results];
 
-  test('the parts rule: notes in noteIndex order, none for a line holding a body inline', () {
-    expect(lineNoteParts('a', ['x', 'y']), ['x', 'y']);
-    expect(lineNoteParts('a', const []), isNull);
-    expect(lineNoteParts('a', null), isNull);
+  test('a line holding a body inline; notes books are not fed with lines of parts', () {
     expect(lineHoldsFootnoteBody(_inline), isTrue);
-    expect(lineNoteParts(_inline, ['kappa']), isNull);
     expect(lineHoldsFootnoteBody(_inSup), isFalse); // a body inside a sup does not count
     expect(lineHoldsFootnoteBody('a <i class="footnote">open'), isFalse); // no closing tag
     expect(feedsBook(notesBookId(1), true), isFalse);
     expect(feedsBook(notesBookId(1), false), isTrue);
   });
 
-  test('build: each line with its notes as one document, read back joined', () async {
+  test('build: each line with its notes as one document, read back laid out', () async {
     final idx = '${tmp.path}/parts';
     const options = IndexOptions(textParts: true);
     expect(SeforimIndexBuilder.needsBuild(idx, options: options), isTrue);
@@ -105,11 +113,12 @@ void main() {
     expect(SeforimIndexBuilder.needsBuild(idx, options: options), isFalse);
     expect(SeforimIndexBuilder.needsBuild(idx, options: const IndexOptions()), isTrue);
 
-    final joined = joinLineParts('alpha beta', ['gamma first', 'delta second']);
+    final joined = _laid(1, 'alpha beta');
+    expect(joined, contains(linePartBreak)); // the notes are parts of the line
     final lib = await SeforimLibrary.open(idx, source: SeforimDb.open(dbPath), closeSource: true, nativePath: native);
     try {
       expect((await lib.worker.info()).textParts, isTrue);
-      // a note's word finds its line (no virtual notes line), the text is the joined one
+      // a note's word finds its line (no virtual notes line), the text is the laid-out one
       final gamma = await search(lib, 'gamma');
       expect([for (final h in gamma) h.lineId], [1]);
       expect(gamma.single.text, joined);
@@ -124,13 +133,13 @@ void main() {
       expect([for (final h in await search(lib, '"gamma first"')) h.lineId], [1]);
       // a line already holding its body inline is left alone (Otzaria's rule)
       expect(await search(lib, 'kappa'), isEmpty);
-      expect([for (final h in await search(lib, 'iota')) h.text], [_inline]);
-      expect([for (final h in await search(lib, 'sigma')) h.text], [joinLineParts(_inSup, ['sigma'])]);
+      expect([for (final h in await search(lib, 'iota')) h.text], [_laid(3, _inline)]);
+      expect([for (final h in await search(lib, 'sigma')) h.text], [_laid(4, _inSup)]);
       expect([for (final h in await search(lib, 'zeta')) (h.lineId, h.bookId)], [(5, 2)]);
-      // the readers a host calls give back the same joined texts
+      // the readers a host calls give back the same laid-out texts
       expect((await lib.snippetTexts([1, 2], const []))[1]!.text, joined);
       expect((await lib.snippetTexts([1, 2], const []))[2]!.text, 'alpha plain');
-      expect(await lib.withNotes({3: _inline, 5: 'omega'}), {3: _inline, 5: joinLineParts('omega', ['zeta'])});
+      expect(await lib.withNotes({3: _inline, 5: 'omega'}), {3: _laid(3, _inline), 5: _laid(5, 'omega')});
     } finally {
       await lib.close();
     }
@@ -138,7 +147,10 @@ void main() {
     // the synchronous readers (completeCounts and the demo)
     final db = SeforimDb.open(dbPath);
     try {
-      expect(db.lineNotes([1, 2, 5, notesBookId(1)]), {
+      expect({
+        for (final e in db.lineNoteRows([1, 2, 5, notesBookId(1)]).entries)
+          e.key: [for (final r in e.value) r.body]
+      }, {
         1: ['gamma first', 'delta second'],
         5: ['zeta'],
       });
@@ -188,7 +200,7 @@ void main() {
     try {
       expect([for (final h in await search(lib, 'lambda')) h.lineId], [5]);
       expect(await search(lib, 'zeta'), isEmpty);
-      expect([for (final h in await search(lib, 'mu')) h.text], [joinLineParts('alpha plain', ['mu'])]);
+      expect([for (final h in await search(lib, 'mu')) h.text], [otzariaNoteLayout('alpha plain', const [LineNote(0, true, 'mu')])]);
       expect([for (final h in await search(lib, 'gamma')) h.lineId], [1]);
       expect((await lib.worker.info()).numLines, 5);
     } finally {
@@ -199,19 +211,25 @@ void main() {
   test('composite source: notes per line under composite ids', () {
     final c = CompositeSeforimDataSource([CompositePart(0, SeforimDb.open(dbPath)), CompositePart(2, SeforimDb.open(dbPath))]);
     try {
-      expect(c.lineNotes([1, compositeLineId(2, 5)]), {
+      expect({
+        for (final e in (c.lineNoteRows([1, compositeLineId(2, 5)]) as Map<int, List<LineNote>>).entries)
+          e.key: [for (final r in e.value) r.body]
+      }, {
         1: ['gamma first', 'delta second'],
         compositeLineId(2, 5): ['zeta'],
       });
       final docs = bookLineDocuments(c, compositeBookId(2, 1), 7, textParts: true).toList();
       expect([for (final d in docs) d.lineId], [for (final l in [1, 2, 3, 4]) compositeLineId(2, l)]);
       expect([for (final d in docs) d.position], [7, 8, 9, 10]);
-      expect([for (final d in docs) d.parts], [
-        ['gamma first', 'delta second'],
-        null,
-        null,
-        ['sigma'],
-      ]);
+      final laid = [
+        otzariaNoteParts('alpha beta', _rows[1]),
+        otzariaNoteParts('alpha plain', null),
+        otzariaNoteParts(_inline, _rows[3]),
+        otzariaNoteParts(_inSup, _rows[4]),
+      ];
+      expect([for (final d in docs) d.text], [for (final l in laid) l.$1]);
+      expect([for (final d in docs) d.parts], [for (final l in laid) l.$2]);
+      expect(docs.first.parts, ['gamma first delta second']); // two notes at one place: one part
       expect(bookLineDocuments(c, notesBookId(compositeBookId(2, 1)), 0, textParts: true), isEmpty);
     } finally {
       c.close();

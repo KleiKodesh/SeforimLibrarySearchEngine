@@ -683,6 +683,159 @@
    ]
   },
   {
+   "id": "typo-partial-default",
+   "name": "Typos and part of a word together, the engine's default typo mode (edit roots)",
+   "note": "Dart: --typos --partial with --typo-mode edit_roots (the engine's default) instead of the Otzaria profile's sampled list; compare with typo-partial. C# / Otzaria: none.",
+   "queries": [
+    {
+     "id": "typo-partial-default-common",
+     "tier": "common",
+     "dart": [
+      "--typo-mode",
+      "edit_roots",
+      "--typos",
+      "--partial",
+      "אמר"
+     ],
+     "cs": null,
+     "otz": null
+    },
+    {
+     "id": "typo-partial-default-medium",
+     "tier": "medium",
+     "dart": [
+      "--typo-mode",
+      "edit_roots",
+      "--typos",
+      "--partial",
+      "יצחק"
+     ],
+     "cs": null,
+     "otz": null
+    },
+    {
+     "id": "typo-partial-default-rare",
+     "tier": "rare",
+     "dart": [
+      "--typo-mode",
+      "edit_roots",
+      "--typos",
+      "--partial",
+      "זרזיר"
+     ],
+     "cs": null,
+     "otz": null
+    }
+   ]
+  },
+  {
+   "id": "typo-phrase",
+   "name": "Typos, two adjacent words in order: the Otzaria profile (sampled list)",
+   "note": "Dart: --typos on two adjacent words in order (the profile: a sampled list of 64 per word of a phrase); Otzaria: the typo option on the words.",
+   "queries": [
+    {
+     "id": "typo-phrase-common",
+     "tier": "common",
+     "dart": [
+      "--typos",
+      "אמר",
+      "רבי"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "שגיאות כתיב",
+      "אמר",
+      "רבי"
+     ]
+    },
+    {
+     "id": "typo-phrase-medium",
+     "tier": "medium",
+     "dart": [
+      "--typos",
+      "אברהם",
+      "יצחק"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "שגיאות כתיב",
+      "אברהם",
+      "יצחק"
+     ]
+    },
+    {
+     "id": "typo-phrase-rare",
+     "tier": "rare",
+     "dart": [
+      "--typos",
+      "זרזיר",
+      "מתנים"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "שגיאות כתיב",
+      "זרזיר",
+      "מתנים"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "typo-phrase-default",
+   "name": "Typos, two adjacent words in order: the engine's default typo mode (edit roots)",
+   "note": "Dart: as typo-phrase with --typo-mode edit_roots (the engine's default). C# / Otzaria: none.",
+   "queries": [
+    {
+     "id": "typo-phrase-default-common",
+     "tier": "common",
+     "dart": [
+      "--typo-mode",
+      "edit_roots",
+      "--typos",
+      "אמר",
+      "רבי"
+     ],
+     "cs": null,
+     "otz": null
+    },
+    {
+     "id": "typo-phrase-default-medium",
+     "tier": "medium",
+     "dart": [
+      "--typo-mode",
+      "edit_roots",
+      "--typos",
+      "אברהם",
+      "יצחק"
+     ],
+     "cs": null,
+     "otz": null
+    },
+    {
+     "id": "typo-phrase-default-rare",
+     "tier": "rare",
+     "dart": [
+      "--typo-mode",
+      "edit_roots",
+      "--typos",
+      "זרזיר",
+      "מתנים"
+     ],
+     "cs": null,
+     "otz": null
+    }
+   ]
+  },
+  {
    "id": "fuzzy1",
    "name": "Fuzzy, distance 1",
    "queries": [

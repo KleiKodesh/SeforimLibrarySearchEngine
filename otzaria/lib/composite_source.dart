@@ -165,17 +165,9 @@ class CompositeSeforimDataSource implements SeforimDataSource, LineNotesSource {
   @override
   FutureOr<Map<int, String>> lineTexts(Iterable<int> ids) => _lineMap(ids, (s, local) => s.lineTexts(local));
 
-  /// Each part's [LineNotesSource.lineNotes]; a part that holds notes but
+  /// Each part's [LineNotesSource.lineNoteRows]; a part that holds notes but
   /// cannot read them per line throws (its lines' texts would not be the
   /// texts indexed).
-  @override
-  FutureOr<Map<int, List<String>>> lineNotes(Iterable<int> lineIds) => _lineMap(lineIds, (s, local) {
-        if (s case final LineNotesSource n) return n.lineNotes(local);
-        if (s.hasNotes) throw StateError('composite source: a part holds footnotes but does not read them per line (LineNotesSource)');
-        return const <int, List<String>>{};
-      });
-
-  /// Each part's [LineNotesSource.lineNoteRows], as [lineNotes].
   @override
   FutureOr<Map<int, List<LineNote>>> lineNoteRows(Iterable<int> lineIds) => _lineMap(lineIds, (s, local) {
         if (s case final LineNotesSource n) return n.lineNoteRows(local);

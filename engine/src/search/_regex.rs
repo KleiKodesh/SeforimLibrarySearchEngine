@@ -1718,7 +1718,7 @@ impl LineIndex {
         // a whole-line pattern of few words: lines of at most that many
         // (a fast-field range; long words take a position too)
         let short = match (plan.max_words, self.fields.line_last) {
-            (Some(n), Some(field)) if self.search_paths().line_regex_positions => {
+            (Some(n), Some(field)) => {
                 use std::ops::Bound;
                 let bound = |v: u64| Bound::Included(tantivy::Term::from_field_u64(field, v));
                 Some(Box::new(tantivy::query::RangeQuery::new(bound(0), bound(u64::from(n)))) as Box<dyn Query>)
@@ -1763,7 +1763,7 @@ impl LineIndex {
         walked: &mut Walked,
     ) -> Result<Option<Box<dyn Query>>> {
         use crate::search::_line_shape::{without, ShapeQuery};
-        if !self.options.positions || !self.search_paths().line_regex_positions || plan.shapes.is_empty() {
+        if !self.options.positions || plan.shapes.is_empty() {
             return Ok(None);
         }
         let line_last = self.fields.line_last.map(|f| searcher.schema().get_field_name(f).to_string());

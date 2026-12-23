@@ -56,26 +56,20 @@ int lineDocumentBytes(LineDocument d) {
 /// (Otzaria indexes a note inside its line) and stands alone (no cross-line
 /// phrase); a heading line interrupts the text.
 ///
-/// [textParts] (an index built with [IndexOptions.textParts]): each line
-/// carries its footnotes as parts, the line first and then each note's body
-/// in `noteIndex` order ([lineNoteParts]: none for a line that already holds
-/// a body inline), so the line and its notes are one document; the notes are
-/// not fed as notes-book lines ([feedsBook]). The notes are read beside the
-/// lines, from the book's notes book in the same order (no per-line query).
-///
-/// [layout] [NoteLayout.otzaria] (with [textParts]): every line is laid out
-/// as Otzaria 7.6.2 indexes it ([otzariaNoteParts]: its footnote markers and
-/// bodies out of the line, one part per run of adjacent ones), its notes'
-/// `line_note` rows read per chunk of 1000 lines
-/// ([LineNotesSource.lineNoteRows], synchronous on the build isolate).
+/// [textParts] (an index built with [IndexOptions.textParts]): the line and
+/// its footnotes are one document, every line laid out as Otzaria 7.6.2
+/// indexes it ([otzariaNoteParts]: its footnote markers and bodies out of the
+/// line, one part per run of adjacent ones), its notes' `line_note` rows read
+/// per chunk of 1000 lines ([LineNotesSource.lineNoteRows], synchronous on the
+/// build isolate); the notes are not fed as notes-book lines ([feedsBook]).
 Iterable<LineDocument> bookLineDocuments(SeforimDataSource db, int bookId, int position,
-    {bool textParts = false, NoteLayout layout = NoteLayout.appended}) sync* {
+    {bool textParts = false}) sync* {
   if (!feedsBook(bookId, textParts)) return;
-  if (textParts && layout == NoteLayout.otzaria && !isVirtualId(bookId)) {
+  if (textParts && !isVirtualId(bookId)) {
     LineNotesSource? notes;
     if (db.hasNotes) {
       if (db is! LineNotesSource) {
-        throw StateError('NoteLayout.otzaria: the source holds footnotes but does not read them per line '
+        throw StateError('lines of parts: the source holds footnotes but does not read them per line '
             '(LineNotesSource)');
       }
       notes = db as LineNotesSource;
@@ -84,7 +78,7 @@ Iterable<LineDocument> bookLineDocuments(SeforimDataSource db, int bookId, int p
     Iterable<LineDocument> flush() sync* {
       if (chunk.isEmpty) return;
       final read = notes?.lineNoteRows([for (final l in chunk) l.id]);
-      if (read is Future) throw StateError('NoteLayout.otzaria: the build needs a synchronous lineNoteRows');
+      if (read is Future) throw StateError('lines of parts: the build needs a synchronous lineNoteRows');
       final rows = read;
       for (final line in chunk) {
         final (text, parts) = otzariaNoteParts(line.text, rows?[line.id]);
@@ -106,39 +100,14 @@ Iterable<LineDocument> bookLineDocuments(SeforimDataSource db, int bookId, int p
     yield* flush();
     return;
   }
-  if (!textParts || !db.hasNotes || isVirtualId(bookId)) {
-    for (final line in db.bookLines(bookId)) {
-      yield LineDocument(
-          lineId: line.id,
-          position: position++,
-          bookId: line.bookId,
-          text: line.text,
-          sectionOf: noteSourceOf(line.id)?.sourceLineId,
-          noCross: line.text.startsWith('<h') || isVirtualId(line.id));
-    }
-    return;
-  }
-  // the notes book lists every note in its line's reading order (lineIndex,
-  // line id, noteIndex): one walk beside the lines
-  final notes = db.bookLines(notesBookId(bookId)).iterator;
-  var hasNote = notes.moveNext();
   for (final line in db.bookLines(bookId)) {
-    List<String>? bodies;
-    while (hasNote && noteSourceOf(notes.current.id)?.sourceLineId == line.id) {
-      (bodies ??= []).add(notes.current.text);
-      hasNote = notes.moveNext();
-    }
     yield LineDocument(
         lineId: line.id,
         position: position++,
         bookId: line.bookId,
         text: line.text,
-        parts: lineNoteParts(line.text, bodies),
-        noCross: line.text.startsWith('<h'));
-  }
-  if (hasNote) {
-    throw StateError('book $bookId: note line ${notes.current.id} matches no line in reading order '
-        '(the notes book must list notes in their lines\' order)');
+        sectionOf: noteSourceOf(line.id)?.sourceLineId,
+        noCross: line.text.startsWith('<h') || isVirtualId(line.id));
   }
 }
 
@@ -196,7 +165,7 @@ void buildIndexFromDb(SeforimDataSource db, String dir,
       for (final bookId in books) {
         if (cancelled?.call() ?? false) throw const IndexBuildCancelled();
         for (final doc in bookLineDocuments(db, bookId, position,
-            textParts: options.textParts, layout: options.effectiveNoteLayout)) {
+            textParts: options.textParts)) {
           batch.add(doc);
           position++;
           batchBytes += lineDocumentBytes(doc);
@@ -215,9 +184,8 @@ void buildIndexFromDb(SeforimDataSource db, String dir,
         }
       }
       w.addAll(batch);
-      final layout = options.effectiveNoteLayout.payloadValue;
       w.commit('{"lines":$position,"db":"${db.fingerprint()}","notes":${db.hasNotes ? 1 : 0}'
-          '${layout == null ? '' : ',"note_layout":"$layout"'}}');
+          '${options.textParts ? ',$noteLayoutPayload' : ''}}');
     } catch (_) {
       w.rollback();
       w.close();
@@ -263,10 +231,11 @@ abstract final class SeforimIndexBuilder {
         if (options != null &&
             (info.positions != options.positions ||
                 info.keepMarks != options.keepMarks ||
-                info.textParts != options.textParts ||
-                info.noteLayout != options.effectiveNoteLayout)) {
+                info.textParts != options.textParts)) {
           return true;
         }
+        // lines of parts with the removed appended footnote layout: rebuild
+        if (info.oldNoteLayout) return true;
         // built with the old semantic columns (payload `chunk_keys`, format tantivy22): rebuild
         return p == null || !p.contains('"lines"') || p.contains('"chunk_keys"');
       } finally {

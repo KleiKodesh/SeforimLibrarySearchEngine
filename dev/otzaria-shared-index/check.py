@@ -239,7 +239,9 @@ def per_book_updates(db, work, queries):
             fail(first + " first: holder\n" + held + "\nwaiter\n" + seen)
         cs_out, dart_out = (held, seen) if first == "cs" else (seen, held)
         cs_wrote = "updated" in cs_out.split() or "built" in cs_out.split()
-        dart_wrote = "0 changed, 0 added, 0 removed" not in dart_out or "progress: indexing" in dart_out
+        # a waiting report is an indexing stage at 0/0 ("progress: indexing 0/0 0ms waiting: ..."): not a build
+        dart_wrote = "0 changed, 0 added, 0 removed" not in dart_out or any(
+            l.startswith("progress: indexing") and " 0/0 " not in l for l in dart_out.splitlines())
         if not (cs_wrote ^ dart_wrote) or (first == "cs") != cs_wrote:
             fail(first + " first: the holder must write and the other find nothing\nC#:\n" + cs_out + "\nDart:\n" + dart_out)
         print(run(DART + ["bin/otzaria_index_check.dart", "compare", changed, index, fresh] + queries, cwd=DART_DIR)

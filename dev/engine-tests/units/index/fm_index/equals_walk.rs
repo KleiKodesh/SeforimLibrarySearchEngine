@@ -90,9 +90,9 @@ fn corpus() -> Vec<LineDoc> {
 type Outcome = (Vec<u64>, Vec<String>, bool);
 
 fn run(index: &LineIndex, lines: &[LineDoc], o: &SearchOptions, disable_fm: bool) -> Outcome {
-    index.set_search_paths(seforim_engine::SearchPaths { fm_sidecar: !disable_fm, fuzzy_through_fm: true, ..Default::default() });
+    index.set_search_paths(seforim_engine::SearchPaths { fm_sidecar: !disable_fm, ..Default::default() });
     let r = index.search_options(o);
-    index.set_search_paths(seforim_engine::SearchPaths { fm_sidecar: true, fuzzy_through_fm: true, ..Default::default() });
+    index.set_search_paths(seforim_engine::SearchPaths { fm_sidecar: true, ..Default::default() });
     let mut r = match r {
         Ok(r) => r,
         Err(e) => return (vec![], vec![format!("ERR {e}")], false),
@@ -393,9 +393,6 @@ fn cancel_stops_an_fm_expansion() {
     let core = s(&[SHIN, LAMED]);
     let q = seforim_engine::search::_wildcard::HebrewWildcardQuery::new(index.fields().text, &format!("*{core}*")).unwrap();
     let r = seforim_engine::index::fm_index::expansion::expand_wildcard(&[(&fm, &*inverted)], &q.automaton(), &core, false, 2000, false, Some(&token), None);
-    assert!(matches!(r, Err(Error::Cancelled)));
-    let word = s(&[ALEF, BET, SHIN, LAMED, ALEF]);
-    let r = seforim_engine::index::fm_index::expansion::expand_fuzzy_quote_free(&[(&fm, &*inverted)], &word, 1, 2000, false, Some(&token), None);
     assert!(matches!(r, Err(Error::Cancelled)));
     // uncancelled, the same expansion runs
     let r = seforim_engine::index::fm_index::expansion::expand_wildcard(&[(&fm, &*inverted)], &q.automaton(), &core, false, 2000, false, None, None);

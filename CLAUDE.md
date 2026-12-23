@@ -266,7 +266,7 @@ engine/tantivy/ (our copy)   MatchedTermsSink · shortest-first capped walk · S
 engine/src/           tokenizer (FtsLib scanner) · walks · wildcard · snippet locator
    ↑
 engine/src/       line index fed by host · search in catalog order · snippet session
-                      · FM-index sidecar (FtsLib FmIndex) for leading-* and fuzzy
+                      · FM-index sidecar (FtsLib FmIndex) for leading-* (fuzzy: the walk)
    ↑
 engine/src/ffi.rs        C ABI → seforim_search_native.dll (the engine crate's cdylib)
    ↑
@@ -433,9 +433,9 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   merged could not be found in the SegmentManager" (two full builds died this way; the
   first error was lost to a `| tail`). `merge_all` now sets `NoMergePolicy`, reads ids
   from `index.searchable_segment_ids()`, and retries if an in-flight merge wins.
-- **Leading-`*` goes through the FM-index sidecar; fuzzy through the FST walk since 2026-12-07 (appendix A; `SEFORIM_FUZZY_PATH=fm` for A/B)** (`engine/src/index/fm_index.rs`,
+- **Leading-`*` goes through the FM-index sidecar; fuzzy only through the FST walk (appendix A: the FM fuzzy path was removed after run 51282670253 measured the walk as fast or faster)** (`engine/src/index/fm_index.rs`,
   a port of FtsLib's `FmIndex.cs`; `index::fm_index::file` builds `<segment>.fmi` after the merge;
-  `index::fm_index::expansion` = FtsLib's `IsFmWildcard` / `ExpandWildcardWithFm` / `ExpandFuzzy`).
+  `index::fm_index::expansion` = FtsLib's `IsFmWildcard` / `ExpandWildcardWithFm`).
   The user's instruction: "build an fm index like in fts lib", not a trigram index. The
   sidecar only finds candidates (its text is quote-stripped); each is verified with the
   walk's own automaton and capped with the walk's order, so FM == walk (the
@@ -447,9 +447,8 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
   a fuzzy match reads its term off the term-start row (BWT == SEP) instead. FtsLib
   used a rank→rowid table for the same reason.
 - Fuzzy counts a swap of two adjacent letters as ONE edit (user's decision 2026-10-22,
-  = Otzaria): DFA `transposition = true`, FtsLib `Levenshtein.Distance` / FM `FindFuzzy`
-  and our FM verify are optimal string alignment. A q-gram filter must allow n + 1 grams
-  lost per swap.
+  = Otzaria): DFA `transposition = true` (optimal string alignment; fuzzy words take the DFA
+  walk only). A q-gram filter must allow n + 1 grams lost per swap.
 - `<sup>` / `<sub>` breaks a word, except between Hebrew letters around ONE letter (marks optional,
   presentation forms count) or a vocalized letter run (at least one mark): transparent. Bidi / CGJ
   chars and inline tags around it are skipped; a `footnote-marker` attribute always splits (issue #2

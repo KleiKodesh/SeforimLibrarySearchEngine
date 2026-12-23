@@ -1,5 +1,6 @@
 //! Port of FtsLib `FmIndex.cs`: an FM-index over the term dictionary for
-//! infix (`*x*`), suffix (`*x`) and fuzzy (Levenshtein) lookups. Returns
+//! infix (`*x*`) and suffix (`*x`) lookups (FtsLib's fuzzy lookup is not
+//! ported: fuzzy words take the Levenshtein walk). Returns
 //! EXACT matching term rowids. Read through a memory map.
 //!
 //! Text: `SEP t0 SEP t1 ... SEP t(k-1) SEP END`, one code per char
@@ -9,11 +10,10 @@
 //!
 //! Suffix order: compare codes up to and including the first SEP/END
 //! ("stop"); if equal, by text position. The position tie-break keeps
-//! backward search valid when the pattern ends with SEP (suffix and fuzzy
-//! queries), and backward search never steps through any other SEP. The
-//! one place LF order and this order differ is the SEP range itself (rows
-//! "SEP t ..." sorted by position, not by t), so nothing ever maps INTO it:
-//! a fuzzy match reads its term off the term-start row (see `FuzzySearch`).
+//! backward search valid when the pattern ends with SEP (suffix queries),
+//! and backward search never steps through any other SEP. The one place LF
+//! order and this order differ is the SEP range itself (rows "SEP t ..."
+//! sorted by position, not by t), so nothing ever maps INTO it.
 //!
 //! Parts:
 //! * BWT as a Huffman-shaped binary wavelet tree: one bitvector per internal
@@ -26,7 +26,7 @@
 //! Differences from FtsLib, both deliberate:
 //! * Here the terms handed in are the dictionary's QUOTE-STRIPPED forms (FtsLib's
 //!   terms carried no quotes), so two dictionary terms (רשי, רש"י) may share
-//!   one text form. Duplicates are therefore allowed, and a fuzzy match reads
+//!   one text form. Duplicates are therefore allowed, and a match reads
 //!   its rowids off the row → rowid section (FtsLib used a rank → rowid
 //!   table, which assumes the text forms sort like the rowids; stripped
 //!   forms do not).
@@ -46,8 +46,9 @@
 //!   bitvectors : bitvectorBytes
 //!   rowIds  : textLength x rowIdBits, packed, + 8 zero bytes of padding
 //!
-//! Sections: [`file`](mod@file) (the `.fmi` sidecar file), [`expansion`] (expanding leading-`*`
-//! and fuzzy words through it).
+//! Sections: [`file`](mod@file) (the `.fmi` sidecar file), [`expansion`] (expanding leading-`*`,
+//! open-letter and substring words through it; fuzzy words take the Levenshtein walk, measured
+//! as fast or faster in typespeed run 51282670253).
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -592,9 +593,6 @@ pub struct FmIndex {
     c: Vec<u32>,
     code_of: Vec<Code>, // 65536 entries; 0 = char not in alphabet
     astral: Vec<(u32, Code)>, // the alphabet's chars outside the BMP, sorted
-    left: Vec<i32>,
-    right: Vec<i32>,
-    root: usize,
     node_offset: Vec<u64>, // absolute file offset of each node's rank blocks
     path_nodes: Vec<Vec<usize>>,
     path_bits: Vec<Vec<bool>>,
@@ -697,9 +695,6 @@ impl FmIndex {
             c,
             code_of,
             astral,
-            root: tree.root,
-            left: tree.left,
-            right: tree.right,
             node_offset,
             path_nodes: tree.path_nodes,
             path_bits: tree.path_bits,
@@ -828,157 +823,6 @@ impl FmIndex {
         ids.dedup();
         ids
     }
-
-    // ── Fuzzy ─────────────────────────────────────────────────────────
-
-    /// Every term within edit distance `max_distance` of `query` (a swap of
-    /// two adjacent letters is one edit, FtsLib's `FindFuzzy`), as
-    /// (rowid, distance), sorted by rowid.
-    ///
-    /// Backward search from SEP walks a trie of the REVERSED terms: the range
-    /// for the string "x SEP" holds every term ending with x, and its children
-    /// are the distinct BWT symbols in that range (found by descending the
-    /// wavelet tree once). One Levenshtein DP row per trie level, against the
-    /// reversed query; a branch dies when its row minimum exceeds the limit.
-    /// A SEP child means x itself is a term.
-    pub fn find_fuzzy(&self, query: &str, max_distance: usize) -> Vec<(u32, u32)> {
-        let qchars: Vec<char> = query.chars().collect();
-        let m = qchars.len();
-        // u32: a char outside the alphabet is u32::MAX, which no symbol
-        // equals (any u16 code can be a real symbol once sigma passes 255).
-        let reversed: Vec<u32> = (0..m)
-            .map(|j| match self.code(qchars[m - 1 - j]) {
-                0 => u32::MAX,
-                code => u32::from(code),
-            })
-            .collect();
-        let mut search = FuzzySearch {
-            fm: self,
-            query: reversed,
-            max_distance,
-            m,
-            results: Vec::new(),
-            children: vec![Vec::new(); m + max_distance + 2],
-            rows: vec![vec![0usize; m + 1]; m + max_distance + 3],
-        };
-        let first_row: Vec<usize> = (0..=m).collect();
-        let sep = SEPARATOR_CODE as usize;
-        search.visit(self.c[sep] as usize, self.c[sep + 1] as usize, &first_row, 0, None, 0);
-        let mut results = search.results;
-        results.sort_unstable();
-        results
-    }
-}
-
-struct FuzzySearch<'a> {
-    fm: &'a FmIndex,
-    query: Vec<u32>,
-    max_distance: usize,
-    m: usize,
-    results: Vec<(u32, u32)>,
-    // Per-depth scratch, reused across siblings: child symbols with their Occ
-    // ranges, and the DP rows handed down to each child. Depth never exceeds
-    // m + max_distance: row[0] == depth, so deeper rows are pruned.
-    children: Vec<Vec<(Code, usize, usize)>>,
-    rows: Vec<Vec<usize>>,
-}
-
-impl FuzzySearch<'_> {
-    /// `parent`: the row one level up (None at the root); an adjacent swap
-    /// of `last` (the symbol that made `row`) and a child's symbol reads it.
-    fn visit(&mut self, lo: usize, hi: usize, row: &[usize], depth: usize, parent: Option<&[usize]>, last: Code) {
-        let mut children = std::mem::take(&mut self.children[depth]);
-        children.clear();
-        self.enumerate_symbols(self.fm.root, lo, hi, &mut children);
-        let mut next = std::mem::take(&mut self.rows[depth + 1]);
-
-        for &(code, occ_lo, occ_hi) in &children {
-            if code == SEPARATOR_CODE {
-                // x is a complete term. The rows of [lo, hi) are the suffixes
-                // "x SEP ...": those preceded by SEP start a term equal to x
-                // (several dictionary terms may share one text form). The SEP
-                // rows themselves are in position order, not LF order, so the
-                // term is read off its own row, never through the SEP range.
-                if depth > 0 && row[self.m] <= self.max_distance {
-                    let distance = row[self.m] as u32;
-                    if occ_hi - occ_lo == hi - lo {
-                        for r in lo..hi {
-                            self.results.push((self.fm.rowid_at_row(r), distance));
-                        }
-                    } else {
-                        for r in lo..hi {
-                            if self.fm.occ(SEPARATOR_CODE, r + 1) != self.fm.occ(SEPARATOR_CODE, r) {
-                                self.results.push((self.fm.rowid_at_row(r), distance));
-                            }
-                        }
-                    }
-                }
-                continue;
-            }
-            if code == END_CODE {
-                continue;
-            }
-
-            next[0] = row[0] + 1;
-            let mut min = next[0];
-            for j in 1..=self.m {
-                let mut v = row[j - 1] + usize::from(self.query[j - 1] != u32::from(code));
-                let delete = row[j] + 1;
-                let insert = next[j - 1] + 1;
-                if delete < v {
-                    v = delete;
-                }
-                if insert < v {
-                    v = insert;
-                }
-                // adjacent swap (the reversed strings: still an adjacent swap)
-                if let Some(parent) = parent {
-                    if j > 1 && self.query[j - 1] == u32::from(last) && self.query[j - 2] == u32::from(code) && parent[j - 2] + 1 < v {
-                        v = parent[j - 2] + 1;
-                    }
-                }
-                next[j] = v;
-                if v < min {
-                    min = v;
-                }
-            }
-            // Sound with swaps too: a grandchild's swap cell, row[j - 2] + 1,
-            // is never below next[j - 1] (<= row[j - 2] + 1).
-            if min > self.max_distance {
-                continue;
-            }
-            let c = self.fm.c[code as usize] as usize;
-            // The child's own children overwrite rows[depth + 2], never this
-            // row, and siblings are processed after the child returns.
-            let next_copy = next.clone();
-            self.visit(c + occ_lo, c + occ_hi, &next_copy, depth + 1, Some(row), code);
-        }
-
-        self.rows[depth + 1] = next;
-        self.children[depth] = children;
-    }
-
-    /// Distinct symbols in BWT[lo, hi) with their Occ at lo and hi.
-    fn enumerate_symbols(&self, node: usize, lo: usize, hi: usize, into: &mut Vec<(Code, usize, usize)>) {
-        let ones_lo = self.fm.rank1(node, lo);
-        let ones_hi = self.fm.rank1(node, hi);
-        let zeros_lo = lo - ones_lo;
-        let zeros_hi = hi - ones_hi;
-        if zeros_hi > zeros_lo {
-            self.descend(self.fm.left[node], zeros_lo, zeros_hi, into);
-        }
-        if ones_hi > ones_lo {
-            self.descend(self.fm.right[node], ones_lo, ones_hi, into);
-        }
-    }
-
-    fn descend(&self, child: i32, lo: usize, hi: usize, into: &mut Vec<(Code, usize, usize)>) {
-        if child < 0 {
-            into.push(((-child - 1) as Code, lo, hi));
-        } else {
-            self.enumerate_symbols(child as usize, lo, hi, into);
-        }
-    }
 }
 
 pub mod file {
@@ -986,7 +830,7 @@ pub mod file {
 //! segment it was built from, over the dictionary's quote- and mark-stripped
 //! term forms (rowid = ordinal + 1; on an index that keeps marks the
 //! vocalized spellings of a word are rows of the same text). Built after the merge into one segment;
-//! loaded lazily and memory-mapped on the first leading-`*` or fuzzy search.
+//! loaded lazily and memory-mapped on the first search that expands through it (leading `*`, open letters, substring).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1515,7 +1359,7 @@ pub enum FmLookup {
 }
 
 /// The notice a search carries when the index's FM sidecar exists but cannot
-/// be used: leading-`*` and fuzzy words ran as walks (same results, slower).
+/// be used: the words it would expand ran as walks (same results, slower).
 /// Rebuild the sidecar (`build_fm_sidecar`) to fix it.
 pub const NOTICE_FM_SIDECAR_UNUSABLE: &str = "fm_sidecar_unusable";
 
@@ -1741,9 +1585,11 @@ impl Drop for Flight<'_> {
 }
 
 pub mod expansion {
-//! Expanding leading-`*` wildcards and fuzzy words through the FM-index
-//! sidecar instead of an FST walk (FtsLib's `IsFmWildcard` /
-//! `ExpandWildcardWithFm` / `ExpandFuzzy`).
+//! Expanding leading-`*` wildcards (and open-letter and substring words)
+//! through the FM-index sidecar instead of an FST walk (FtsLib's
+//! `IsFmWildcard` / `ExpandWildcardWithFm`). Fuzzy words take the
+//! Levenshtein walk (FtsLib's `ExpandFuzzy` through the sidecar was no
+//! faster: typespeed run 51282670253).
 //!
 //! The sidecar only finds CANDIDATES (its text is the quote-stripped form of
 //! each term). Every candidate is verified with the very automaton the walk
@@ -1755,7 +1601,6 @@ pub mod expansion {
 use std::cmp::Reverse;
 
 use crate::tokenizer::character_classifier::strip_term_marks;
-use crate::search::_fuzzy::{Distance, LevenshteinDfa};
 use crate::search::_wildcard::WildcardAutomaton;
 use crate::search::term_expansion::ignore_nikud::{strip_mark_bytes, zero_width_chars};
 use tantivy::termdict::TermDictionary;
@@ -1866,7 +1711,7 @@ const SUBSTRING_BLOCK_ROWS: usize = 64 * 1024;
 /// them), then highest doc count, then the stripped bytes. As in the walk's
 /// cap, a term and its quoted or vocalized variants are ONE slot (FtsLib's
 /// index stored only the quote-free term), ranked by their summed doc count;
-/// a kept slot keeps all of them. `pinned` (the walk's pinned terms: a fuzzy
+/// a kept slot keeps all of them. `pinned` (the walk's pinned terms, e.g. a
 /// word's exact typed form and its quote-free twin) always keep a slot when
 /// they match, taken from the worst kept slot, as the walk's
 /// `capped_terms`. Also returns whether the cap left out a matching term
@@ -2054,100 +1899,6 @@ pub fn expand_cores(
         }
     }
     Ok(Some(cap_like_the_walk(parts, kept, cap, marked_terms, pinned)?))
-}
-
-/// FtsLib `ExpandFuzzy`, verified: the terms within `max_distance` edits of
-/// `word` by the walk's DFA, closest first, capped like the walk.
-///
-/// The sidecar is searched with the quote-stripped word: dropping quotes from
-/// both strings never increases their edit distance, so the sidecar's hits
-/// are a superset of the walk's; the DFA then gives each its real distance
-/// (on the mark-free form when the DFA was built for a marks-keeping index).
-pub fn expand_fuzzy(
-    parts: &[(&FmIndex, &InvertedIndexReader)],
-    dfa: &LevenshteinDfa,
-    word: &str,
-    max_distance: u8,
-    cap: usize,
-    marked_terms: bool,
-    cancel: Option<&CancelToken>,
-    in_scope: Option<InScope<'_>>,
-) -> Result<(Vec<Vec<u8>>, bool)> {
-    let mut kept = Vec::new();
-    for (part, &(fm, inverted)) in parts.iter().enumerate() {
-        let rows: Vec<u32> = fm.find_fuzzy(&text_form(word), max_distance as usize).into_iter().map(|(r, _)| r).collect();
-        let got = terms_of(inverted.terms(), &rows, cancel, |term| match dfa.distance(term) {
-            // a vocalized word: typo variants only (as the walk's DFA)
-            Distance::Exact(d) if d <= max_distance && d >= dfa.min_distance() => Some((d as u32, term.to_vec())),
-            _ => None,
-        })?;
-        kept.extend(scoped(part, got, in_scope)?);
-    }
-    let pinned = crate::search::term_expansion::ignore_nikud::exact_forms(&strip_term_marks(word));
-    cap_like_the_walk(parts, kept, cap, marked_terms, &pinned)
-}
-
-/// Edit distance over chars (insert, delete, substitute, and a swap of two
-/// adjacent chars as one edit: optimal string alignment, FtsLib's
-/// `Levenshtein.Distance`), or None when it exceeds `max`.
-pub fn levenshtein_within(a: &[char], b: &[char], max: usize) -> Option<usize> {
-    if a.len().abs_diff(b.len()) > max {
-        return None;
-    }
-    let mut prev2 = vec![0usize; b.len() + 1]; // row i - 1 (swaps)
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    let mut cur = vec![0usize; b.len() + 1];
-    for (i, &ca) in a.iter().enumerate() {
-        cur[0] = i + 1;
-        let mut row_min = cur[0];
-        for (j, &cb) in b.iter().enumerate() {
-            let sub = prev[j] + usize::from(ca != cb);
-            cur[j + 1] = sub.min(prev[j + 1] + 1).min(cur[j] + 1);
-            if i > 0 && j > 0 && ca == b[j - 1] && a[i - 1] == cb {
-                cur[j + 1] = cur[j + 1].min(prev2[j - 1] + 1);
-            }
-            row_min = row_min.min(cur[j + 1]);
-        }
-        // still sound with swaps: a swap cell of the next row, prev[j - 1] + 1,
-        // is never below cur[j] (<= prev[j - 1] + 1)
-        if row_min > max {
-            return None;
-        }
-        std::mem::swap(&mut prev2, &mut prev);
-        std::mem::swap(&mut prev, &mut cur);
-    }
-    (prev[b.len()] <= max).then_some(prev[b.len()])
-}
-
-/// FtsLib `ExpandFuzzy` with the quote transparent: the sidecar's candidates
-/// (quote-free forms) are confirmed with the plain Levenshtein distance on
-/// the quote-free forms, exactly FtsLib's `Levenshtein.Distance` on its
-/// quote-free terms; distance up to 3 as FtsLib. Capped like the walk.
-pub fn expand_fuzzy_quote_free(
-    parts: &[(&FmIndex, &InvertedIndexReader)],
-    word: &str,
-    max_distance: u8,
-    cap: usize,
-    marked_terms: bool,
-    cancel: Option<&CancelToken>,
-    in_scope: Option<InScope<'_>>,
-) -> Result<(Vec<Vec<u8>>, bool)> {
-    let query: Vec<char> = text_form(word).chars().collect();
-    // a vocalized word (it carries required marks): typo variants only
-    let min_distance = usize::from(word.chars().any(crate::tokenizer::character_classifier::is_term_mark));
-    let mut kept = Vec::new();
-    for (part, &(fm, inverted)) in parts.iter().enumerate() {
-        let rows: Vec<u32> = fm.find_fuzzy(&text_form(word), max_distance as usize).into_iter().map(|(r, _)| r).collect();
-        let got = terms_of(inverted.terms(), &rows, cancel, |bytes| {
-            let term = std::str::from_utf8(bytes).ok()?;
-            let form: Vec<char> = text_form(term).chars().collect();
-            let d = levenshtein_within(&form, &query, max_distance as usize)?;
-            (d >= min_distance).then(|| (d as u32, bytes.to_vec()))
-        })?;
-        kept.extend(scoped(part, got, in_scope)?);
-    }
-    let pinned = crate::search::term_expansion::ignore_nikud::exact_forms(&strip_term_marks(word));
-    cap_like_the_walk(parts, kept, cap, marked_terms, &pinned)
 }
 
 /// FtsLib `FindSubstringCandidates`' fragment group (issue G-K1): EVERY

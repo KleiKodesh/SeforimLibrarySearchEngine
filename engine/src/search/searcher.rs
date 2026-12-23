@@ -995,53 +995,16 @@ fn intersect_ranges(mut a: Vec<(DocId, DocId)>, mut b: Vec<(DocId, DocId)>) -> V
     out
 }
 
-/// `SEFORIM_ENGINE_TIMING`: a fuzzy word's expansion through the FM sidecar
-/// (`fm_terms`, its terms verified and capped), timed from `t`.
-fn fuzzy_expansion_timing(group: &GroupSpec, path: &str, terms: usize, t: std::time::Instant) {
-    if crate::engine_timing() && matches!(group, GroupSpec::Fuzzy { .. }) {
-        eprintln!("  [timing] fuzzy expansion ({path}): {terms} terms, {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
-    }
-}
-
-/// `SEFORIM_ENGINE_TIMING`: a fuzzy word's expansion through the Levenshtein
-/// walk, timed on a weight of its own (the search's own weight walks again
-/// in its scorer, so the search's time still holds one walk): the walk
-/// alone, apart from the postings read.
-fn walk_expansion_timing(q: &HebrewFuzzyQuery, searcher: &tantivy::Searcher) {
-    if !crate::engine_timing() {
-        return;
-    }
-    let t = std::time::Instant::now();
-    let terms = crate::search::searcher::pool::search_pool().install(|| -> tantivy::Result<usize> {
-        let slot = q.span_slot(searcher)?;
-        let mut n = 0;
-        for segment in searcher.segment_readers() {
-            n += slot.match_term_infos(segment)?.len();
-        }
-        Ok(n)
-    });
-    match terms {
-        Ok(n) => eprintln!("  [timing] fuzzy expansion (walk): {n} terms, {:.1} ms", t.elapsed().as_secs_f64() * 1000.0),
-        Err(e) => eprintln!("  [timing] fuzzy expansion (walk): {e}"),
-    }
-}
-
 /// Which of the engine's equivalent internal paths a search on one index
 /// takes ([`LineIndex::set_search_paths`]): every choice returns the same
 /// hits and words; they differ in speed and memory only. For A/B speed runs
-/// and for checks that two paths agree. [`Default`] is the production choice;
-/// the environment variable `SEFORIM_FUZZY_PATH=fm` sets the fuzzy default
-/// for a whole process.
+/// and for checks that two paths agree. [`Default`] is the production choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SearchPaths {
     /// Leading-`*`, inner and open-letter words expand through the FM-index
     /// sidecar when the index has a usable one (default); false: FST walks
     /// over the term dictionary.
     pub fm_sidecar: bool,
-    /// Fuzzy words expand through the FM sidecar too (when `fm_sidecar` and
-    /// a sidecar is there); default false: the Levenshtein DFA walk (shortest
-    /// first, capped inside the walk), unless `SEFORIM_FUZZY_PATH=fm`.
-    pub fuzzy_through_fm: bool,
     /// An index with positions decides its hits (distance, order, cross-line
     /// pairs) on the postings' positions (default); false: the hits stay
     /// undecided and the texts the host fetches decide them.
@@ -1062,14 +1025,8 @@ pub struct SearchPaths {
 
 impl Default for SearchPaths {
     fn default() -> Self {
-        static FUZZY_FM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         SearchPaths {
             fm_sidecar: true,
-            // The FST walk (Levenshtein DFA) by default (user's design, appendix A): the FM
-            // sidecar serves word end / inside only. Same words both ways (the FM == walk
-            // tests); typespeed run 46339044079 measured FM faster (distance 2 medium 43 vs
-            // 77 ms), both well under a second.
-            fuzzy_through_fm: *FUZZY_FM.get_or_init(|| std::env::var("SEFORIM_FUZZY_PATH").as_deref() == Ok("fm")),
             decide_by_positions: true,
             stream: true,
             line_regex_positions: true,
@@ -1717,9 +1674,7 @@ impl LineIndex {
         walk: Walk<'_>,
     ) -> Result<Option<Arc<dyn SpanTermSource>>> {
         let field = self.fields.text;
-        let t_fm = std::time::Instant::now();
         if let Some((terms, truncated)) = self.fm_terms(walk, searcher, group)? {
-            fuzzy_expansion_timing(group, "fm", terms.len(), t_fm);
             if truncated {
                 sink.mark_truncated();
             }
@@ -1786,7 +1741,6 @@ impl LineIndex {
                 if let Some((scope, _)) = walk.scope {
                     q.set_term_scope(scope.clone());
                 }
-                walk_expansion_timing(&q, searcher);
                 Some(q.span_slot(searcher)?)
             }
             GroupSpec::Unindexed { .. } | GroupSpec::Substring { .. } => None,
@@ -1878,9 +1832,7 @@ impl LineIndex {
         searcher: &tantivy::Searcher,
         walk: Walk<'_>,
     ) -> Result<Option<Box<dyn Query>>> {
-        let t_fm = std::time::Instant::now();
         if let Some((terms, truncated)) = self.fm_terms(walk, searcher, group)? {
-            fuzzy_expansion_timing(group, "fm", terms.len(), t_fm);
             if truncated {
                 sink.mark_truncated();
             }
@@ -1955,7 +1907,6 @@ impl LineIndex {
                 if let Some((scope, _)) = walk.scope {
                     q.set_term_scope(scope.clone());
                 }
-                walk_expansion_timing(&q, searcher);
                 Some(Box::new(q))
             }
             GroupSpec::Unindexed { .. } | GroupSpec::Substring { .. } => None,
@@ -2093,7 +2044,7 @@ impl LineIndex {
     }
 
     /// The exact terms for a group the sidecar can expand (a leading-`*`
-    /// wildcard of FtsLib's FM shape, or a fuzzy word under `SEFORIM_FUZZY_PATH=fm`),
+    /// wildcard of FtsLib's FM shape, an open-letter word, a substring),
     /// verified and capped
     /// like the walk, and whether the cap left terms out. None: the group
     /// runs as a walk.
@@ -2155,40 +2106,6 @@ impl LineIndex {
                     walk.cancel,
                     in_scope,
                 )?;
-                Ok(Some(terms))
-            }
-            GroupSpec::Fuzzy { word, distance, ignore_quotes, exact_quotes } => {
-                if word.is_empty() || !self.search_paths().fuzzy_through_fm {
-                    return Ok(None);
-                }
-                let mut q = HebrewFuzzyQuery::new(field, word.clone(), *distance);
-                q.set_ignore_quotes(*ignore_quotes);
-                q.set_quote_free_terms(!*exact_quotes);
-                q.set_marked_terms(self.options.keep_marks);
-                let Some(sidecars) = sidecars()? else { return Ok(None) };
-                let parts: Vec<_> = sidecars.iter().map(|(fm, inv)| (*fm, &**inv)).collect();
-                let terms = if *ignore_quotes {
-                    expansion::expand_fuzzy_quote_free(
-                        &parts,
-                        q.word(),
-                        q.distance_limit(),
-                        cap,
-                        self.options.keep_marks,
-                        walk.cancel,
-                        in_scope,
-                    )?
-                } else {
-                    expansion::expand_fuzzy(
-                        &parts,
-                        &q.automaton(),
-                        q.word(),
-                        q.distance_limit(),
-                        cap,
-                        self.options.keep_marks,
-                        walk.cancel,
-                        in_scope,
-                    )?
-                };
                 Ok(Some(terms))
             }
             GroupSpec::Substring { fragment } => {

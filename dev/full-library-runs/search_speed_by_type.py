@@ -170,46 +170,6 @@ def engine_one(lib, index, db, req_file, runs, page):
 
 
 # ---------------------------------------------------------------- orchestration
-def fuzzy_expansion(log, path):
-    """The fuzzy expansion's terms and warm median ms from an engine timing log
-    (`[timing] fuzzy expansion (<path>): N terms, X ms`, one per search and one
-    per count; the cold run's two lines dropped)."""
-    got = [(int(m.group(1)), float(m.group(2))) for m in re.finditer(
-        rf"\[timing\] fuzzy expansion \({path}\): (\d+) terms, ([0-9.]+) ms", log.read_text(encoding="utf-8"))]
-    warm = got[2:] or got
-    return {"terms": warm[0][0] if warm else None, "ms": median([ms for _, ms in warm])}
-
-
-def fuzzy_ab(spec, rows):
-    """The fuzzy A/B table: FM sidecar vs walk, engine first page (warm median),
-    expansion and the rest (postings read, scan, page) apart."""
-    md = ["## Fuzzy: FM sidecar vs Levenshtein walk (engine C ABI, same run)\n",
-          "Engine first page warm (median) per path; expansion = the fuzzy word's terms (walk: timed on a weight "
-          "of its own; fm: the sidecar's expansion, verified and capped); rest = first page minus expansion "
-          "(postings read, scan, the page).\n",
-          "| query | hits | walk: first / expansion / rest (terms) | fm: first / expansion / rest (terms) |",
-          "|---|---|---|---|"]
-    for ty in spec["types"]:
-        for q in ty["queries"]:
-            r = rows.get(q["id"], {})
-            if "engine_fm" not in r:
-                continue
-
-            def cell(host, path):
-                e, x = r.get(host) or {}, r.get(f"expansion_{path}") or {}
-                if not e or e.get("exit"):
-                    return f"exit {e.get('exit')}" if e else "-"
-                first = e["warm"].get("engine_first_ms")
-                ms = x.get("ms")
-                rest = first - ms if first is not None and ms is not None else None
-                return f"{t(first)} / {t(ms)} / {t(rest)} ({x.get('terms')})"
-
-            e = r.get("engine") or {}
-            hits = f"{e['hits']:,}" if e and not e.get("exit") else "-"
-            md.append(f"| {q['id']} | {hits} | {cell('engine', 'walk')} | {cell('engine_fm', 'fm')} |")
-    return "\n".join(md) + "\n"
-
-
 def top_books(db, n, cache={}):
     if n not in cache:
         con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
@@ -412,16 +372,6 @@ def main():
                 # one more run with the engine's stage timing on stderr (profile; not in the numbers)
                 run_json_lines(one + ["1", str(o.page)], out / f"q-{q['id']}-engine-timing.log",
                                env=dict(os.environ, SEFORIM_ENGINE_TIMING="1"))
-            if q["id"].startswith("fuzzy") and req.exists():
-                # the same run's A/B: the fuzzy word through the FM sidecar
-                # (SEFORIM_FUZZY_PATH=fm) beside the default walk, and each
-                # path's expansion timed apart (engine stage timing, warm runs)
-                fm = dict(os.environ, SEFORIM_FUZZY_PATH="fm")
-                r["engine_fm"] = run_json_lines(one + [str(o.runs), str(o.page)], out / f"q-{q['id']}-engine-fm.log", env=fm)
-                for path, env in (("walk", os.environ), ("fm", fm)):
-                    log = out / f"q-{q['id']}-engine-timing-{path}.log"
-                    run_json_lines(one + [str(o.runs), str(o.page)], log, env=dict(env, SEFORIM_ENGINE_TIMING="1"))
-                    r[f"expansion_{path}"] = fuzzy_expansion(log, path)
             if o.perf and req.exists():
                 perf_profile(o, one, q["id"], out)
             if o.otz and q.get("otz") is not None:
@@ -433,7 +383,7 @@ def main():
                     bad.append(f"{q['id']}/{h}")
             line = " | ".join(f"{h} " + (f"exit {x['exit']} {x.get('error', '')[:100]!a}" if x.get("exit")
                                          else f"warm {t(x['warm']['first_ms'])} cold {t(x['cold']['first_ms'])}")
-                              for h, x in r.items() if "exit" in x)
+                              for h, x in r.items())
             print(f"[{n}/{total_q}] {q['id']}: {line}", flush=True)
     meta = (f"Index {Path(o.index).name}; page {o.page}; {o.runs} warm runs after one cold run; machine: "
             f"{os.environ.get('TYPESPEED_MACHINE', 'see machine.txt')}; commit {os.environ.get('GITHUB_SHA', '?')[:10]}, "
@@ -444,8 +394,6 @@ def main():
                                                               for ty in spec["types"]], "rows": rows}, indent=1),
                                         encoding="utf-8")
     md, over = report(spec, rows, meta, o.page)
-    if any("engine_fm" in r for r in rows.values()):
-        md += "\n" + fuzzy_ab(spec, rows)
     (out / "typespeed-report.md").write_text(md, encoding="utf-8")
     print(md)
     print(f"done; failed: {bad}; over budget: {[f'{q}/{h}' for q, h, x in over if not x.get('exit')]}", flush=True)

@@ -1269,8 +1269,7 @@ fn fuzzy_quote_is_not_an_edit_when_ignored() {
             w.merge_all().unwrap();
             assert!(index.build_fm_sidecar().unwrap());
         }
-        // fuzzy words take the walk by default: the FM pass asks for the FM path
-        index.set_search_paths(SearchPaths { fuzzy_through_fm: fm, ..Default::default() });
+        // fuzzy words take the walk, with a sidecar or without
         assert!(index.search(&fuzzy(false, true)).unwrap().hits.is_empty(), "fm={fm}: quote counts as an edit");
         for (ignore, exact) in [(true, false), (true, true), (false, false)] {
             let mut r = index.search(&fuzzy(ignore, exact)).unwrap();
@@ -1330,18 +1329,6 @@ fn fm_sidecar_equals_the_walk() {
         pattern: p.into(),
         ignore_quotes,
     };
-    let fuzzy = |w: &str, d: u8| GroupSpec::Fuzzy {
-        word: w.into(),
-        distance: d,
-        ignore_quotes: false,
-        exact_quotes: false,
-    };
-    let fuzzy_q = |w: &str, d: u8| GroupSpec::Fuzzy {
-        word: w.into(),
-        distance: d,
-        ignore_quotes: true,
-        exact_quotes: false,
-    };
     let groups: Vec<GroupSpec> = vec![
         wildcard("*אב", false),
         wildcard("*אב*", false),
@@ -1362,27 +1349,10 @@ fn fm_sidecar_equals_the_walk() {
         wildcard("*ק", true),
         wildcard("א*", false),
         wildcard("א?ב*", false),
-        fuzzy("שלום", 1),
-        fuzzy("שלום", 2),
-        fuzzy("רשי", 1),
-        fuzzy("רמב\"ם", 1),
-        fuzzy("רמבם", 1),
-        fuzzy("יצחק", 2),
-        fuzzy("אב", 2),
-        fuzzy("זזזז", 1),
-        // quote transparent: FM path (plain Levenshtein on quote-free
-        // forms) must equal the walk (DFA skipping the quote byte)
-        fuzzy_q("רשי", 1),
-        fuzzy_q("רמב\"ם", 1),
-        fuzzy_q("שלום", 2),
-        fuzzy_q("יצחק", 2),
-        // FtsLib's distance 3
-        fuzzy("שלום", 3),
-        fuzzy_q("יצחק", 3),
     ];
     for g in &groups {
         let run = |disable_fm: bool| {
-            index.set_search_paths(SearchPaths { fm_sidecar: !disable_fm, fuzzy_through_fm: true, ..Default::default() });
+            index.set_search_paths(SearchPaths { fm_sidecar: !disable_fm, ..Default::default() });
             let mut r = index
                 .search(&SearchRequest {
                     groups: vec![g.clone()],
@@ -1407,7 +1377,7 @@ fn fm_sidecar_equals_the_walk() {
         let walk = run(true);
         assert_eq!(fm, walk, "group {g:?}");
     }
-    index.set_search_paths(SearchPaths { fm_sidecar: true, fuzzy_through_fm: true, ..Default::default() });
+    index.set_search_paths(SearchPaths { fm_sidecar: true, ..Default::default() });
     // the cap really bit: more than 2000 terms contain אב
     let mut r = index
         .search(&SearchRequest {
@@ -1426,7 +1396,7 @@ fn fm_sidecar_equals_the_walk() {
     // bounded (timings printed with --nocapture)
     for p in ["א*", "*א", "*ב*"] {
         for disable_fm in [true, false] {
-            index.set_search_paths(SearchPaths { fm_sidecar: !disable_fm, fuzzy_through_fm: true, ..Default::default() });
+            index.set_search_paths(SearchPaths { fm_sidecar: !disable_fm, ..Default::default() });
             let t = std::time::Instant::now();
             let mut r = index
                 .search(&SearchRequest { groups: vec![wildcard(p, false)], ..Default::default() })
@@ -1447,7 +1417,7 @@ fn fm_sidecar_equals_the_walk() {
             println!("appendix F timing: pattern {:?} fm={} terms={} hits={} {ms:.1} ms", p.escape_unicode().to_string(), !disable_fm, seen.len(), r.hits.len());
         }
     }
-    index.set_search_paths(SearchPaths { fm_sidecar: true, fuzzy_through_fm: true, ..Default::default() });
+    index.set_search_paths(SearchPaths { fm_sidecar: true, ..Default::default() });
 
     // a second commit makes two segments: the sidecar steps aside, the
     // walk still answers; rebuilding after a merge brings it back
@@ -1665,10 +1635,6 @@ fn marks_index_default_search_equals_the_stripped_index() {
         let marked = build_one_segment(d2.path(), IndexOptions { positions, keep_marks: true }, &lines);
         // the FM sidecar serves a marks index too (its text is mark-free)
         assert!(stripped.build_fm_sidecar().unwrap() && marked.build_fm_sidecar().unwrap());
-        // fuzzy words take the walk by default: the FM fuzzy query below asks for the FM path
-        for index in [&stripped, &marked] {
-            index.set_search_paths(SearchPaths { fuzzy_through_fm: true, ..Default::default() });
-        }
         let queries: Vec<SearchOptions> = vec![
             ftslib_query_syntax::opts_plain(&SHALOM),
             ftslib_query_syntax::opts_plain(&SHALOM_V), // typed marks ignored
@@ -1676,7 +1642,7 @@ fn marks_index_default_search_equals_the_stripped_index() {
             SearchOptions { ignore_quotes: true, ktiv_male_haser: true, ..ftslib_query_syntax::opts_plain(&SHALOM) },
             SearchOptions { ..ftslib_query_syntax::opts_plain("*\u{05DC}\u{05D5}\u{05DD}") }, // leading *: FM
             SearchOptions { ignore_quotes: true, ..ftslib_query_syntax::opts_plain("\u{05E9}\u{05DC}*") },
-            SearchOptions { ignore_quotes: true, ..ftslib_query_syntax::opts_plain(&format!("{SHALOM}~1")) }, // FM fuzzy
+            SearchOptions { ignore_quotes: true, ..ftslib_query_syntax::opts_plain(&format!("{SHALOM}~1")) }, // fuzzy
             SearchOptions { ..ftslib_query_syntax::opts_plain(&format!("%{SHALOM}")) },
             SearchOptions { ..ftslib_query_syntax::opts("/\u{05E9}\u{05DC}.\u{05DD}/") },
             SearchOptions { max_word_distance: Some(0), ..ftslib_query_syntax::opts_plain(&format!("{SHALOM} {OLAM}")) },

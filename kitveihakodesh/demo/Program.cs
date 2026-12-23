@@ -135,7 +135,7 @@ namespace SeforimSearch.Demo
                 foreach (var g in files.GroupBy(f => f.Extension).OrderByDescending(g => g.Sum(f => f.Length)))
                     Console.Error.WriteLine($"  {g.Key,-10} {g.Sum(f => f.Length) / 1e6,9:F1} MB");
                 long fmi = files.Where(f => f.Extension == ".fmi").Sum(f => f.Length);
-                Console.Error.WriteLine(fmi > 0 ? $"FM sidecar: {fmi / 1e6:F1} MB" : "FM sidecar: none (leading-* and fuzzy use the walk)");
+                Console.Error.WriteLine(fmi > 0 ? $"FM sidecar: {fmi / 1e6:F1} MB" : "FM sidecar: none (leading-* uses the walk)");
             }
             return 0;
         }

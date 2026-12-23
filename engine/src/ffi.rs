@@ -4720,7 +4720,7 @@ pub unsafe extern "C" fn se_search_counts(search: *const SearchResult) -> *mut c
 /// `notices` are not errors: `"relevance_needs_positions"` = relevance order
 /// was asked for a phrase / proximity / multi-word fuzzy query on an index
 /// without positions, so the hits are in catalog order; `"fm_sidecar_unusable"` =
-/// the FM sidecar file is corrupt or stale, so leading-`*` and fuzzy words ran
+/// the FM sidecar file is corrupt or stale, so leading-`*` words ran
 /// as walks (same hits, slower; rebuild it). `truncated`: a walk
 /// hit its expansion cap (`max_expanded_terms`, default 2000, one cap
 /// across all segments), so terms beyond it were not

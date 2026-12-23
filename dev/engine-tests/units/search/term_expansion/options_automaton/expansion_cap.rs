@@ -31,9 +31,9 @@ fn index_of(words: &[(&str, usize)], keep_marks: bool) -> (tempfile::TempDir, Li
 
 /// The terms the search kept (every group), sorted, and the truncated flag.
 fn kept(index: &LineIndex, o: &SearchOptions, disable_fm: bool) -> (Vec<String>, bool) {
-    index.set_search_paths(seforim_engine::SearchPaths { fm_sidecar: !disable_fm, fuzzy_through_fm: true, ..Default::default() });
+    index.set_search_paths(seforim_engine::SearchPaths { fm_sidecar: !disable_fm, ..Default::default() });
     let r = index.search_options(o);
-    index.set_search_paths(seforim_engine::SearchPaths { fm_sidecar: true, fuzzy_through_fm: true, ..Default::default() });
+    index.set_search_paths(seforim_engine::SearchPaths { fm_sidecar: true, ..Default::default() });
     let r = r.unwrap();
     let mut terms: Vec<String> = r.session.group_terms().iter().flatten().cloned().collect();
     terms.sort();
@@ -81,7 +81,8 @@ fn wildcard_keeps_fewest_extra_letters_then_doc_count() {
 }
 
 /// Fuzzy: fewest edits, then fewest letters, then doc count: a 2-edit word
-/// never pushes out a 1-edit word, however short or frequent. Walk and FM.
+/// never pushes out a 1-edit word, however short or frequent (the walk,
+/// with a sidecar or without).
 #[test]
 fn fuzzy_keeps_fewest_edits_first() {
     let words = [

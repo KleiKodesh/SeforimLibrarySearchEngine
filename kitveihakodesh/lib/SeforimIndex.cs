@@ -162,7 +162,7 @@ namespace KitveiHakodesh.Search
         }
 
         /// <summary>Builds the FM-index sidecar over the term dictionary (FtsLib's
-        /// FM sidecar): leading-<c>*</c> wildcards and fuzzy words then run through
+        /// FM sidecar): leading-<c>*</c> wildcards (and open-letter words) then run through
         /// it instead of walking the whole dictionary, with identical results.
         /// Needs a single segment: call after <see cref="SeforimIndexWriter.MergeAndClose"/>.
         /// Idempotent. Returns false (nothing built; searches use the walk) when the

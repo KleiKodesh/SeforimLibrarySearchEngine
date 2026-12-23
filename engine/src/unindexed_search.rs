@@ -142,6 +142,6 @@ fn memory_index(texts: &[&str], keep_marks: bool, cancel: Option<&CancelToken>) 
         writer.commit()?;
     }
     let index = LineIndex::in_memory(index, fields, crate::index::lines::options_of(&spec)?)?;
-    index.set_search_paths(crate::SearchPaths { fm_sidecar: false, fuzzy_through_fm: false, ..index.search_paths() });
+    index.set_search_paths(crate::SearchPaths { fm_sidecar: false, ..index.search_paths() });
     Ok(index)
 }

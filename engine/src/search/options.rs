@@ -85,6 +85,10 @@ pub struct SearchOptions {
     pub suffix_max_letters: Option<u32>,
     pub part_of_word_max_letters: Option<u32>,
     pub grammar_prefix_max_letters: Option<u32>,
+    /// Advanced prefixes / suffixes take Otzaria 7.6.2's windows by the root's
+    /// length (5 / 4 / 3 before, 7 / 6 / 5 after a root of 1 / 2 / 3+ chars).
+    /// Off (default): 5 before / 7 after a word of up to 3 letters, else 3 / 5.
+    pub otzaria_affix_windows: bool,
 
     // ── Query-level ──
     /// FtsLib's word distance: max words between the matched words. None = no limit.
@@ -231,6 +235,7 @@ impl Default for SearchOptions {
             suffix_max_letters: None,
             part_of_word_max_letters: None,
             grammar_prefix_max_letters: None,
+            otzaria_affix_windows: false,
             max_word_distance: None,
             require_ordered: false,
             min_groups: None,
@@ -478,6 +483,7 @@ impl SearchOptions {
             suffix_max_letters: self.suffix_max_letters,
             part_of_word_max_letters: self.part_of_word_max_letters,
             grammar_prefix_max_letters: self.grammar_prefix_max_letters,
+            otzaria_affix_windows: self.otzaria_affix_windows,
         }
     }
 
@@ -1005,6 +1011,7 @@ impl WordOptions {
             suffix_max_letters: self.suffix_max_letters.or(base.suffix_max_letters),
             part_of_word_max_letters: self.part_of_word_max_letters.or(base.part_of_word_max_letters),
             grammar_prefix_max_letters: self.grammar_prefix_max_letters.or(base.grammar_prefix_max_letters),
+            otzaria_affix_windows: base.otzaria_affix_windows,
         }
     }
 }
@@ -1770,6 +1777,9 @@ pub struct WalkOptionsSpec {
     pub suffix_max_letters: Option<u32>,
     pub part_of_word_max_letters: Option<u32>,
     pub grammar_prefix_max_letters: Option<u32>,
+    /// Otzaria 7.6.2's advanced prefix / suffix windows (see SearchOptions).
+    #[serde(default)]
+    pub otzaria_affix_windows: bool,
 }
 
 impl From<WalkOptionsSpec> for WalkOptions {
@@ -1802,6 +1812,7 @@ impl From<WalkOptionsSpec> for WalkOptions {
             suffix_max_letters: s.suffix_max_letters,
             part_of_word_max_letters: s.part_of_word_max_letters,
             grammar_prefix_max_letters: s.grammar_prefix_max_letters,
+            otzaria_affix_windows: s.otzaria_affix_windows,
         }
     }
 }

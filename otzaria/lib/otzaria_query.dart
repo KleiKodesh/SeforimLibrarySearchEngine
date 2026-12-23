@@ -358,7 +358,10 @@ class OtzariaSearch {
       ..prefixMaxLetters = prefixMaxLetters
       ..suffixMaxLetters = suffixMaxLetters
       ..partOfWordMaxLetters = partOfWordMaxLetters
-      ..grammarPrefixMaxLetters = grammarPrefixMaxLetters;
+      ..grammarPrefixMaxLetters = grammarPrefixMaxLetters
+      // Otzaria 7.6.2's advanced prefix / suffix windows (user_prefix_window /
+      // user_suffix_window), by the root's length.
+      ..otzariaAffixWindows = true;
     return s;
   }
 

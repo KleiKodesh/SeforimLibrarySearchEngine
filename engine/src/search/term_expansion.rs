@@ -1443,6 +1443,12 @@ pub struct WalkOptions {
     /// קידומות דקדוקיות: optional cap on the letters of a stacked prefix.
     /// None (default) = Otzaria's full three-slot set (up to 5 letters).
     pub grammar_prefix_max_letters: Option<u32>,
+    /// Advanced prefixes / suffixes take Otzaria 7.6.2's windows by the root's
+    /// length ([`advanced_prefix_window`] / [`advanced_suffix_window`]). Off
+    /// (default): 5 before / 7 after a word of up to [`SHORT_WORD_MAX_LETTERS`]
+    /// letters, else 3 / 5. Either way the capped walk keeps the best-ranked
+    /// forms, so the window is a bound on the letters, not the result's size.
+    pub otzaria_affix_windows: bool,
 }
 
 /// First slot of the grammatical prefix (Otzaria `GRAM_PREFIX_ALTS_A`).
@@ -2096,11 +2102,19 @@ impl HebrewWalkAutomaton {
             // Otzaria's windows (`user_prefix_window` / `user_suffix_window`) by the root's
             // length, every char but its marks counted (`base_len`: quotes too).
             let root_len = word.chars().filter(|&c| !crate::tokenizer::character_classifier::is_term_mark(c)).count();
+            let short = letters <= SHORT_WORD_MAX_LETTERS;
+            let (pre, post) = if options.otzaria_affix_windows {
+                (advanced_prefix_window(root_len), advanced_suffix_window(root_len))
+            } else if short {
+                (5, 7)
+            } else {
+                (3, 5)
+            };
             if options.advanced_prefixes {
-                any_pre = options.prefix_max_letters.unwrap_or(advanced_prefix_window(root_len));
+                any_pre = options.prefix_max_letters.unwrap_or(pre);
             }
             if options.advanced_suffixes {
-                any_post = options.suffix_max_letters.unwrap_or(advanced_suffix_window(root_len));
+                any_post = options.suffix_max_letters.unwrap_or(post);
             }
         }
         let grammar_prefix_max = options.grammar_prefix_max_letters.map(|m| m as usize);

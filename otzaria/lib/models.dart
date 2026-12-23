@@ -882,6 +882,7 @@ class SearchOptions {
     this.divineNameSpellings = true,
     this.alternativesAsPhrases = false,
     this.otzariaRelevance = false,
+    this.otzariaAffixWindows = false,
   })  : terms = terms ?? [],
         phraseAlternatives = phraseAlternatives ?? [],
         bookGenerations = bookGenerations ?? {},
@@ -1011,6 +1012,12 @@ class SearchOptions {
   /// other spellings. Default on; false: the word as typed only.
   bool divineNameSpellings;
 
+  /// Advanced prefixes / suffixes take Otzaria 7.6.2's windows by the root's
+  /// length (5 / 4 / 3 letters before, 7 / 6 / 5 after a root of 1 / 2 / 3+
+  /// chars). Off (default): 5 before / 7 after a word of up to 3 letters,
+  /// else 3 / 5. The capped walk keeps the best-ranked forms either way.
+  bool otzariaAffixWindows;
+
   /// A word's alternative of several words ([WordSpec.alternatives]) is
   /// searched as a phrase in the word's place: its words adjacent and in
   /// order where the word stands. Off (default): each of its words joins the
@@ -1089,6 +1096,7 @@ class SearchOptions {
         if (!divineNameSpellings) 'divine_name_spellings': false,
         if (alternativesAsPhrases) 'alternatives_as_phrases': true,
         if (otzariaRelevance) 'otzaria_relevance': true,
+        if (otzariaAffixWindows) 'otzaria_affix_windows': true,
         if (substring) 'substring': true,
         if (phraseAlternatives.isNotEmpty) 'phrase_alternatives': [for (final p in phraseAlternatives) p.toJson()],
         if (order != ResultsOrder.catalog) 'order': order.name,

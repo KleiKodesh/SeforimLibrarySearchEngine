@@ -537,6 +537,10 @@ namespace KitveiHakodesh.Search
         /// <summary>A plain word that is a divine name in one spelling also searches its other
         /// spellings. Default on; false: the word as typed only.</summary>
         public bool DivineNameSpellings { get; set; } = true;
+        /// <summary>Advanced prefixes / suffixes take Otzaria 7.6.2's windows by the root's length
+        /// (5 / 4 / 3 letters before, 7 / 6 / 5 after a root of 1 / 2 / 3+ chars). Off (default):
+        /// 5 before / 7 after a word of up to 3 letters, else 3 / 5.</summary>
+        public bool OtzariaAffixWindows { get; set; }
         /// <summary>A word's alternative of several words is searched as a phrase in the word's
         /// place: its words adjacent and in order where the word stands. Off (default): each of its
         /// words joins the word's slot on its own. Takes a query of one word or an in-order
@@ -666,6 +670,7 @@ namespace KitveiHakodesh.Search
             if (!DivineNameSpellings) w.Field("divine_name_spellings", false);
             if (AlternativesAsPhrases) w.Field("alternatives_as_phrases", true);
             if (OtzariaRelevance) w.Field("otzaria_relevance", true);
+            if (OtzariaAffixWindows) w.Field("otzaria_affix_windows", true);
             if (Substring) w.Field("substring", true);
             if (PhraseAlternatives.Count > 0)
             {

@@ -830,6 +830,16 @@ way: every query, collector and statistic sees one index with more segments.
       one of ו מ דא כש כ ב ש ל ה ד, then one of כש כ ב ש ל ה ד, then ה
       (up to 5 letters: דאכשה־); Aramaic prefixes add א to the first slot.
       Composes with the advanced prefix window (union, as Otzaria's lead).
+    - **Advanced prefix / suffix window sizes**: by default 5 letters before / 7
+      after a word of up to 3 letters, else 3 / 5. Search option
+      `otzaria_affix_windows` (Dart `otzariaAffixWindows`, C# `OtzariaAffixWindows`;
+      `OtzariaSearch` sets it) takes Otzaria 7.6.2's `user_prefix_window` /
+      `user_suffix_window` instead: 5 / 4 / 3 before and 7 / 6 / 5 after a root of
+      1 / 2 / 3+ chars. `prefix_max_letters` / `suffix_max_letters` override both.
+      Note (maintainer): a fixed window is no longer what keeps the result
+      sane. The capped walk keeps the best-ranked forms, which is the
+      integrated, dynamic limit; the window only bounds the letters a form
+      may add.
     - **Any-letter windows** (advanced prefixes / suffixes, part of word):
       Otzaria's `AFFIX_LETTER`: each unit is a Hebrew letter U+05D0..U+05EA,
       a Yiddish ligature U+05F0..U+05F2 or a geresh / gershayim (`'` `"`),

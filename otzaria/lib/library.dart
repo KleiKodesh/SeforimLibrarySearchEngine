@@ -146,11 +146,6 @@ int _decidedRead(int needed, int chunk, int read, int passed) {
 /// the engine's `SEFORIM_ENGINE_TIMING`.
 final bool _timing = Platform.environment['SEFORIM_LIBRARY_TIMING'] == '1';
 
-/// The texts the library reads and counts at once for hits the texts decide
-/// ([SeforimLibrary._ready]): a larger read is split into slices, each
-/// counted on the worker while the next is read.
-const int _countSlice = 512;
-
 /// After a page goes out, before the next read: one turn of the event loop,
 /// so the listener takes the page (the stream delivers it in a microtask)
 /// and can pause or cancel first. Without it the next page's read (a line
@@ -910,42 +905,26 @@ final class SeforimLibrary {
       clock.reset();
     }
 
+    final ids = <int>{for (final h in placed) h.lineId, for (final h in placed) ?h.nextLineId};
+    final texts = await _texts(ids);
+    stage('texts');
     final pairs = placed.any((h) => h.nextLineId != null);
-    Set<int> idsOf(Iterable<PlacedHit> hits) => {for (final h in hits) h.lineId, for (final h in hits) ?h.nextLineId};
-    final Map<int, String> texts;
+    var lineTexts = [for (final h in placed) texts[h.lineId] ?? ''];
     // counted here: which lines passed (only those are located)
     List<bool>? passing;
-    if (countFrom == null) {
-      texts = await _texts(idsOf(placed));
-      stage('texts');
-    } else {
-      // read in slices, each counted on the worker while this isolate reads
-      // the next (the reads and the count overlap; the count stays in hit
-      // order); a count that meets the cap ends the reads
-      texts = {};
-      if (!pairs) passing = [];
-      Future<void>? counting;
-      for (var from = 0; from < placed.length; from += _countSlice) {
-        final slice = placed.sublist(from, from + _countSlice < placed.length ? from + _countSlice : placed.length);
-        texts.addAll(await _texts(idsOf(slice)));
-        await counting;
-        if (s.hitCount < countFrom + placed.length) break;
-        final lines = [for (final h in slice) texts[h.lineId] ?? ''];
-        counting = pairs
-            ? s.countBatchPairs(lines, [for (final h in slice) h.nextLineId == null ? null : texts[h.nextLineId]])
-            : s.countBatchPassing(lines).then((r) => passing!.addAll(r.$2));
-      }
-      await counting;
-      stage('texts+count');
-    }
-    var lineTexts = [for (final h in placed) texts[h.lineId] ?? ''];
     if (countFrom != null) {
+      if (pairs) {
+        await s.countBatchPairs(lineTexts, [for (final h in placed) h.nextLineId == null ? null : texts[h.nextLineId]]);
+      } else {
+        (_, passing) = await s.countBatchPassing(lineTexts);
+      }
       final kept = s.hitCount - countFrom;
       if (kept < placed.length) {
         placed = placed.sublist(0, kept < 0 ? 0 : kept);
         lineTexts = lineTexts.sublist(0, placed.length);
         if (placed.isEmpty) return const [];
       }
+      stage('count');
     }
     var snippets = pairs
         ? await s.locatePairs(lineTexts, [for (final h in placed) h.nextLineId == null ? null : texts[h.nextLineId]])

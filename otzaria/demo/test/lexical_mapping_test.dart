@@ -113,8 +113,18 @@ void main() {
     expect(o.proximity, isNull);
   });
 
-  test("the negative query's default is Otzaria's distance and any order", () {
-    final o = OtzariaSearch(query: '$halachti $shuv', distance: 3, anyOrder: true, customSpacing: {0: 5}).toOptions();
-    expect(o.toJson()['proximity_base'], {'distance': 3, 'any_order': true});
+  test("the negative query's rule: negativeDistance ?? distance, sent by the profile", () {
+    Map<String, dynamic>? exclude(OtzariaSearch s) => s.toOptions().toJson()['exclude'] as Map<String, dynamic>?;
+    final q = '$halachti $shuv';
+    // the positive distance and order (no inheritance in the engine: the profile sends it)
+    var e = exclude(OtzariaSearch(query: q, distance: 3, anyOrder: true, customSpacing: {0: 5}, negativeQuery: '$holech $ken'));
+    expect(e!['proximity'], {'mode': 'any_order', 'distance': 3});
+    expect(e.containsKey('proximity_base'), isFalse);
+    // its own distance
+    e = exclude(OtzariaSearch(query: q, distance: 3, negativeDistance: 1, negativeQuery: '$holech $ken'));
+    expect(e!['proximity'], {'mode': 'ordered', 'gaps': [1]});
+    // one negative word or the paragraph scope: no rule (anywhere in the line)
+    e = exclude(OtzariaSearch(query: q, distance: 3, negativeQuery: holech));
+    expect(e!.containsKey('proximity'), isFalse);
   });
 }

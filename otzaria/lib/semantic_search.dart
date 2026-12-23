@@ -854,7 +854,7 @@ class HybridSearchRequest {
     this.order = HybridOrder.relevance,
     this.bookOrder,
     this.hostTexts = false,
-    this.otzariaRanking = false,
+    this.plainFusion = false,
   });
 
   /// The full-text side, as for [SeforimIndex.search] (exact or fuzzy words, books). Null:
@@ -907,10 +907,10 @@ class HybridSearchRequest {
   /// reads them from its data source itself. Ignored with [textColumn].
   final bool hostTexts;
 
-  /// Rank as Otzaria 7.6.2 does with no ranking options: rank fusion (1 / (60 + rank) from each
-  /// side, no text bonuses) and the full-text lines in Otzaria's lexical order (each word counted
-  /// once per line). An explicit [ranking] still wins.
-  final bool otzariaRanking;
+  /// Plain rank fusion, as Otzaria 7.6.2 ranks with no ranking options: rank fusion
+  /// (1 / (60 + rank) from each side, no text bonuses) and the full-text lines in Otzaria's lexical
+  /// order (each word counted once per line). An explicit [ranking] still wins.
+  final bool plainFusion;
 
   /// This request with [hostTexts] on.
   HybridSearchRequest withHostTexts() => HybridSearchRequest(
@@ -932,7 +932,7 @@ class HybridSearchRequest {
         order: order,
         bookOrder: bookOrder,
         hostTexts: true,
-        otzariaRanking: otzariaRanking,
+        plainFusion: plainFusion,
       );
 
   Map<String, Object?> toJson() => {
@@ -959,7 +959,7 @@ class HybridSearchRequest {
         if (order == HybridOrder.books) 'order': 'books',
         if (bookOrder != null) 'book_order': bookOrder,
         if (hostTexts) 'host_texts': true,
-        if (otzariaRanking) 'otzaria_ranking': true,
+        if (plainFusion) 'plain_fusion': true,
       };
 }
 

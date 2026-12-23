@@ -418,7 +418,7 @@ void main() {
     expect(index.firstValues('book_id', []), <int>[]);
     // the options' wire form: sent only when set
     final plain = SearchOptions(terms: [WordSpec('a')]).toJson();
-    for (final k in ['divine_name_spellings', 'alternatives_as_phrases', 'cap_in_scope', 'otzaria_relevance']) {
+    for (final k in ['divine_name_spellings', 'alternatives_as_phrases', 'cap_in_scope', 'bm25_relevance', 'max_hits', 'window_per_form', 'typo_mode']) {
       expect(plain.containsKey(k), isFalse, reason: k);
     }
     final on = SearchOptions(
@@ -426,12 +426,17 @@ void main() {
       divineNameSpellings: false,
       alternativesAsPhrases: true,
       capInScope: true,
-      otzariaRelevance: true,
+      bm25Relevance: true,
+      maxHits: 5,
+      windowPerForm: true,
+      typoMode: TypoMode.sampledList,
+      ktivMaxVariants: 16,
       relevanceParams: const RelevanceParams(typedPhrase: 7),
       exclude: ExcludeOptions(sameSection: true, sameSectionAdjacent: true),
     ).toJson();
-    expect([on['divine_name_spellings'], on['alternatives_as_phrases'], on['cap_in_scope'], on['otzaria_relevance']],
+    expect([on['divine_name_spellings'], on['alternatives_as_phrases'], on['cap_in_scope'], on['bm25_relevance']],
         [false, true, true, true]);
+    expect([on['max_hits'], on['window_per_form'], on['typo_mode'], on['ktiv_max_variants']], [5, true, 'sampled_list', 16]);
     expect(on['relevance_params'], {'typed_phrase': 7.0});
     expect((on['exclude'] as Map)['same_section_adjacent'], isTrue);
   });

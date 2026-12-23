@@ -571,7 +571,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
 - Done: result order option (catalog / Otzaria relevance / generation, `results/order.rs`);
   exact totals + per-book counts (`SearchResult::counts` / `count_batch`);
   cancellation (`CancelToken`, pull-based streaming); user regex `/.../` term kinds
-  (Word; several words AND-ed, not Otzaria's Sequence, ABI 46; Line only in a book's text, rejected in library search since ABI 45); vocalized walks (keep_marks); ktiv_rules (otzaria / ftslib);
+  (Word; several words AND-ed, not Otzaria's Sequence, ABI 46; Line only in a book's text, rejected in library search since ABI 45); vocalized walks (keep_marks); ktiv_rules (vav_yod, old name otzaria / ftslib);
   truncated flag + relevance-needs-positions notice; positions snippets; Dart binding; full-DB side-by-side parity (16/17); FM sidecar; wordMatchMode;
   negative query (`ExcludeSpec`); תרגום ארמי as a HOST lexicon (Dart demo
   `translation_lexicon.dart`) and ראשי תיבות (host `acronym_lexicon.dart` + engine

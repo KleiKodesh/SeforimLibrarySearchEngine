@@ -76,10 +76,6 @@ namespace KitveiHakodesh.Search
         /// <see cref="HybridSession"/> (or of <see cref="SeforimIndex.HybridSearch"/>). Ignored with
         /// <see cref="TextColumn"/>.</summary>
         public bool HostTexts { get; set; }
-        /// <summary>Rank as Otzaria 7.6.2 does with no ranking options: rank fusion (1 / (60 + rank) from each
-        /// side, no text bonuses) and the full-text lines in Otzaria's lexical order (each word counted once per
-        /// line). An explicit <see cref="Ranking"/> still wins.</summary>
-        public bool OtzariaRanking { get; set; }
 
         internal byte[] ToWire()
         {
@@ -104,7 +100,6 @@ namespace KitveiHakodesh.Search
             if (Order == HybridOrder.Books) w.Field("order", "books");
             if (BookOrder != null) { w.Name("book_order").BeginArray(); foreach (long b in BookOrder) w.Long(b); w.End(); }
             if (HostTexts) w.Field("host_texts", true);
-            if (OtzariaRanking) w.Field("otzaria_ranking", true);
             return w.End().ToBytes();
         }
     }

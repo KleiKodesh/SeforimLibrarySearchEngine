@@ -28,9 +28,6 @@ use crate::{Error, Result};
 /// lexical fuzzy mode allows between neighbours.
 pub(crate) const LEXICAL_FUZZY_PHRASE_SLOP: u32 = 1;
 
-/// Otzaria's fuzzy distance limit ("fuzzy distance is limited to 2").
-const MAX_FUZZY_DISTANCE: u8 = 2;
-
 /// A search: its words with their flags and the options of every word.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -80,15 +77,28 @@ pub struct SearchOptions {
     /// Otzaria's `match_taamim`: the same for te'amim.
     pub match_teamim: bool,
     pub typo_mode: TypoModeSpec,
-    /// Limits (Otzaria). None = the walk's defaults.
+    /// Limits. None = the walk's defaults: advanced prefixes 5 letters before
+    /// a word of up to 3 letters, else 3; advanced suffixes 7 / 5; part of
+    /// word 3 a side, 2 for a word of 4+ letters; grammatical prefixes the
+    /// whole three-slot set. A host with windows by the root's length sends
+    /// them per word.
     pub prefix_max_letters: Option<u32>,
     pub suffix_max_letters: Option<u32>,
     pub part_of_word_max_letters: Option<u32>,
     pub grammar_prefix_max_letters: Option<u32>,
-    /// Advanced prefixes / suffixes take Otzaria 7.6.2's windows by the root's
-    /// length (5 / 4 / 3 before, 7 / 6 / 5 after a root of 1 / 2 / 3+ chars).
-    /// Off (default): 5 before / 7 after a word of up to 3 letters, else 3 / 5.
-    pub otzaria_affix_windows: bool,
+    /// The most כתיב מלא/חסר variants of one form (the vav / yod rules,
+    /// closest forms first). None = 32. Per word too.
+    pub ktiv_max_variants: Option<u32>,
+    /// [`TypoModeSpec::SampledList`]: the length of the sampled typo list.
+    /// None = 128. Per word too.
+    pub typo_list_max: Option<u32>,
+    /// Part of word (or advanced prefixes and suffixes together) with no
+    /// `part_of_word_max_letters`: the window is decided per core form of
+    /// the word (each ktiv variant, typo root, ending swap) from that form's
+    /// own letters, 3 a side for a form of up to 3 letters, else 2 (mixed
+    /// sets keep each form to its own window). Off (default): one window
+    /// for every form, from the typed word's letters.
+    pub window_per_form: bool,
 
     // ── Query-level ──
     /// FtsLib's word distance: max words between the matched words. None = no limit.
@@ -111,7 +121,9 @@ pub struct SearchOptions {
     pub proximity: Option<ProximitySpec>,
     /// The negative query's rules (Otzaria's negative query): its words are
     /// the `terms` with `exclude`; they take the word options above as their
-    /// default and have their own flags.
+    /// default and have their own flags. Their distance / order rule is
+    /// their own (`ExcludeOptions`): none = anywhere in the line, whatever
+    /// the positive query's rule.
     pub exclude: Option<ExcludeOptions>,
     /// Filtered search: only these book ids. None = every book.
     pub books: Option<Vec<u64>>,
@@ -158,11 +170,6 @@ pub struct SearchOptions {
     /// word between neighbours (Otzaria's lexical fuzzy phrase); off, a
     /// quoted phrase is literal and adjacent.
     pub lexical_fuzzy: bool,
-    /// Otzaria's `distance` / `any_order` under `proximity` (which carries
-    /// its customSpacing when set): the negative query's default rule, as
-    /// Otzaria's negativeDistance defaults to its distance and its negative
-    /// custom spacing to none. None: taken from `proximity`.
-    pub proximity_base: Option<ProximityBase>,
     /// Filtered search by catalog position: inclusive `[first, last]`
     /// ranges (see `SearchRequest::position_ranges`). None = every position.
     pub position_ranges: Option<Vec<(u64, u64)>>,
@@ -207,8 +214,15 @@ pub struct SearchOptions {
     /// same-section and FtsLib distance queries are refused. Unmarked
     /// alternatives and negative words are not affected.
     pub alternatives_as_phrases: bool,
-    /// See `SearchRequest::otzaria_relevance`.
-    pub otzaria_relevance: bool,
+    /// See `SearchRequest::bm25_relevance` (old wire name `otzaria_relevance`).
+    #[serde(alias = "otzaria_relevance")]
+    pub bm25_relevance: bool,
+    /// The most hits the search keeps, in the order they are delivered: the
+    /// hit that would be one more ends the search there, with
+    /// [`SearchResult::truncated`](crate::SearchResult::truncated) (hits
+    /// decided by the texts count as the host's count reaches them). Never a
+    /// selection of the best ones. None (default) = every hit.
+    pub max_hits: Option<u64>,
 }
 
 impl Default for SearchOptions {
@@ -235,7 +249,9 @@ impl Default for SearchOptions {
             suffix_max_letters: None,
             part_of_word_max_letters: None,
             grammar_prefix_max_letters: None,
-            otzaria_affix_windows: false,
+            ktiv_max_variants: None,
+            typo_list_max: None,
+            window_per_form: false,
             max_word_distance: None,
             require_ordered: false,
             min_groups: None,
@@ -256,12 +272,12 @@ impl Default for SearchOptions {
             resume_stamp: None,
             max_expanded_terms: crate::DEFAULT_MAX_EXPANDED_TERMS,
             lexical_fuzzy: false,
-            proximity_base: None,
             position_ranges: None,
             skip_positions: None,
             decline_over_cap: false,
             cap_in_scope: false,
-            otzaria_relevance: false,
+            bm25_relevance: false,
+            max_hits: None,
             substring: false,
             sources: Default::default(),
             with_scores: false,
@@ -295,6 +311,8 @@ pub struct WordOptions {
     pub suffix_max_letters: Option<u32>,
     pub part_of_word_max_letters: Option<u32>,
     pub grammar_prefix_max_letters: Option<u32>,
+    pub ktiv_max_variants: Option<u32>,
+    pub typo_list_max: Option<u32>,
     /// Extra words for this word's slot (Otzaria's alternativeWords),
     /// searched with this word's options. A string is a plain word (no
     /// syntax read; the word rule may cut it into sub-words); a [`WordSpec`]
@@ -318,7 +336,9 @@ pub struct WordOptions {
     /// instead of the request's `max_expanded_terms` (0 = uncapped).
     pub max_expanded_terms: Option<usize>,
     /// This word (and its alternatives) as a fuzzy word at this edit
-    /// distance, 0 to 2 (Otzaria's smart fuzzy query, `build_smart_fuzzy_query`).
+    /// distance (Otzaria's smart fuzzy query, `build_smart_fuzzy_query`);
+    /// above 3 it searches at 3 (the fuzzy walk's limit), a host with a
+    /// lower limit clamps it.
     /// Distance 0 is Otzaria's distance-0 fuzzy word: the word itself,
     /// quotes zero-width, or its quote-free form; no spelling variants. None:
     /// the word as typed (its own `~N`, if any).
@@ -405,15 +425,6 @@ impl From<WordSpec> for WordForm {
     }
 }
 
-/// Otzaria's plain `distance` and `any_order` under the query's rule
-/// (its `customSpacing` aside): the negative query's default rule.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ProximityBase {
-    pub distance: u32,
-    pub any_order: bool,
-}
-
 /// The negative query's rules (Otzaria's negativeQuery). Its words are the
 /// search's `terms` with `exclude`. Options are per word: a negative word is
 /// a word like any other, with the global word options of [`SearchOptions`]
@@ -429,14 +440,15 @@ pub struct ExcludeOptions {
     /// expansion of the negative words): a line carrying any of them, as
     /// a phrase, is dropped too.
     pub phrase_alternatives: Vec<PhraseOptions>,
+    /// FtsLib's distance / order fields for the negative words. Nothing is
+    /// taken from the positive query: with no rule here (these, nor
+    /// `proximity`) the negative words count anywhere in the line.
     pub max_word_distance: Option<usize>,
     pub require_ordered: bool,
-    /// Per negative word, as [`SearchOptions::proximity`]. None
-    /// (with no `max_word_distance` / `require_ordered`) = the positive
-    /// query's rule, as Otzaria's negativeDistance defaults to its distance:
-    /// an any-order distance as is, an ordered rule with one distance for
-    /// every pair; per-pair custom spacing is not inherited. Without a
-    /// proximity, the query's `max_word_distance` / `require_ordered`.
+    /// Per negative word, as [`SearchOptions::proximity`]. None (with no
+    /// `max_word_distance` / `require_ordered`) = no rule: a line holding
+    /// every negative word anywhere is dropped. A host whose negative query
+    /// shares the positive distance sends it here.
     pub proximity: Option<ProximitySpec>,
     /// Otzaria's SameSection negative scope: a section holding every
     /// negative word is dropped whole (see `ExcludeSpec::same_section`).
@@ -483,7 +495,9 @@ impl SearchOptions {
             suffix_max_letters: self.suffix_max_letters,
             part_of_word_max_letters: self.part_of_word_max_letters,
             grammar_prefix_max_letters: self.grammar_prefix_max_letters,
-            otzaria_affix_windows: self.otzaria_affix_windows,
+            ktiv_max_variants: self.ktiv_max_variants,
+            typo_list_max: self.typo_list_max,
+            window_per_form: self.window_per_form,
         }
     }
 
@@ -498,27 +512,10 @@ impl SearchOptions {
     /// vocalized when the global flags are on (Otzaria passes the global
     /// flags to both builds).
     pub fn to_request(&self, keep_marks: bool) -> Result<SearchRequest> {
-        // Otzaria's limit ("fuzzy distance is limited to 2"), refused as it does
-        let mut words: Vec<&WordOptions> = Vec::new();
-        fn nested<'w>(w: &'w WordOptions, out: &mut Vec<&'w WordOptions>) {
-            out.push(w);
-            for f in w.alternatives.iter().chain(&w.unmarked_alternatives) {
-                if let WordForm::Word(spec) = f {
-                    nested(&spec.options, out);
-                }
-            }
-        }
-        for t in &self.terms {
-            nested(&t.options, &mut words);
-        }
-        if let Some(d) =
-            words.iter().filter_map(|w| w.fuzzy_distance).find(|&d| d > MAX_FUZZY_DISTANCE)
-        {
-            return Err(Error::Unsupported(format!("fuzzy distance is limited to 0..=2, got {d}")));
-        }
         let mut request = self.terms_options()?.to_request_inner(keep_marks)?;
         request.sources = self.sources;
         request.with_scores = self.with_scores;
+        request.max_hits = self.max_hits;
         Ok(request)
     }
 
@@ -645,7 +642,7 @@ impl SearchOptions {
                 skip_positions: self.skip_positions.clone(),
                 decline_over_cap: self.decline_over_cap,
                 cap_in_scope: self.cap_in_scope,
-                otzaria_relevance: self.otzaria_relevance,
+                bm25_relevance: self.bm25_relevance,
                 word_windows: self.word_windows,
                 after_position: self.after_position,
                 resume_stamp: self.resume_stamp.clone(),
@@ -862,32 +859,9 @@ impl SearchOptions {
                 // options are the default, the word's flags its own
                 let negative = self.negative_terms();
                 let ex = lower_words(typed_from_specs(&negative, global, keep_marks), keep_marks, &[]);
-                // No rule of its own: the positive query's (Otzaria's
-                // `negativeDistance ?? distance` with the query's any order;
-                // its negative custom spacing defaults to none).
-                let own_rule = e.proximity.is_some() || e.max_word_distance.is_some() || e.require_ordered;
-                // (FtsLib's distance / order fields, when the positive
-                // query has no proximity, are inherited as they are; the
-                // user's rule is kept even when a whole quoted phrase
-                // replaces it for the positive query, as Otzaria passes
-                // its distance to the negative query then too)
-                let (max_word_distance, require_ordered) = if own_rule || self.proximity_base.is_some() || self.proximity.is_some() {
-                    (e.max_word_distance, e.require_ordered)
-                } else {
-                    (self.max_word_distance, self.require_ordered)
-                };
-                let inherited = if !own_rule {
-                    match self.proximity_base {
-                        Some(b) if b.any_order => Some(ProximitySpec::AnyOrder { distance: b.distance }),
-                        Some(b) => Some(ProximitySpec::Ordered {
-                            gaps: vec![b.distance; ex.typed.len().saturating_sub(1)],
-                        }),
-                        None => self.proximity.as_ref().and_then(|p| inherited_proximity(p, ex.typed.len())),
-                    }
-                } else {
-                    None
-                };
-                let (groups, proximity) = match e.proximity.as_ref().or(inherited.as_ref()) {
+                // the negative words' own rule only: none = anywhere in the line
+                let (max_word_distance, require_ordered) = (e.max_word_distance, e.require_ordered);
+                let (groups, proximity) = match e.proximity.as_ref() {
                     Some(p) => (ex.searched_groups(), Some(ex.lower(p)?)),
                     None => (ex.groups.clone(), None),
                 };
@@ -931,7 +905,7 @@ impl SearchOptions {
             skip_positions: self.skip_positions.clone(),
             decline_over_cap: self.decline_over_cap,
             cap_in_scope: self.cap_in_scope,
-            otzaria_relevance: self.otzaria_relevance,
+            bm25_relevance: self.bm25_relevance,
             order: self.order,
             book_generations: self.book_generations.clone(),
             base_books: self.base_books.clone(),
@@ -951,6 +925,7 @@ impl SearchOptions {
             by_score: None,
             count_only: false,
             term_freq_one: false,
+            max_hits: None,
         })
     }
 }
@@ -1011,7 +986,9 @@ impl WordOptions {
             suffix_max_letters: self.suffix_max_letters.or(base.suffix_max_letters),
             part_of_word_max_letters: self.part_of_word_max_letters.or(base.part_of_word_max_letters),
             grammar_prefix_max_letters: self.grammar_prefix_max_letters.or(base.grammar_prefix_max_letters),
-            otzaria_affix_windows: base.otzaria_affix_windows,
+            ktiv_max_variants: self.ktiv_max_variants.or(base.ktiv_max_variants),
+            typo_list_max: self.typo_list_max.or(base.typo_list_max),
+            window_per_form: base.window_per_form,
         }
     }
 }
@@ -1134,7 +1111,7 @@ fn group(term: QueryTerm, o: WalkOptionsSpec) -> GroupSpec {
             // place on them (Otzaria), so they match mark-free
             let plain = crate::tokenizer::character_classifier::strip_term_marks(&pattern);
             let variants: Vec<GroupSpec> = match (o.ktiv_male_haser, star_core(&plain)) {
-                (true, Some((lead, core, trail))) => ktiv_variants(core, o.ktiv_rules)
+                (true, Some((lead, core, trail))) => ktiv_variants(core, o.ktiv_rules, o.ktiv_max_variants)
                     .into_iter()
                     .map(|v| GroupSpec::Wildcard { pattern: format!("{lead}{v}{trail}"), ignore_quotes })
                     .collect(),
@@ -1164,7 +1141,7 @@ fn group(term: QueryTerm, o: WalkOptionsSpec) -> GroupSpec {
         }
         QueryTerm::Grammar { word, prefixes, suffixes } => {
             let variants: Vec<GroupSpec> = if o.ktiv_male_haser {
-                ktiv_variants(&word, o.ktiv_rules)
+                ktiv_variants(&word, o.ktiv_rules, o.ktiv_max_variants)
                     .into_iter()
                     .map(|v| GroupSpec::Grammar { word: v, prefixes, suffixes, ignore_quotes })
                     .collect()
@@ -1228,17 +1205,27 @@ fn star_core(pattern: &str) -> Option<(&str, &str, &str)> {
     Some((&pattern[..start], core, &pattern[start + core.len()..]))
 }
 
-/// The ktiv male / haser variants of `word`, the word itself left out.
-fn ktiv_variants(word: &str, rules: KtivRulesSpec) -> Vec<String> {
+/// The ktiv male / haser variants of `word`, the word itself left out
+/// (the vav / yod rules: at most `max` forms, None = 32).
+fn ktiv_variants(word: &str, rules: KtivRulesSpec, max: Option<u32>) -> Vec<String> {
     match rules {
         KtivRulesSpec::FtsLib => crate::search::term_expansion::spelling_variants::ftslib_ketiv_variants(
             word,
             crate::search::term_expansion::spelling_variants::FTSLIB_KTIV_MAX_VARIANTS,
         ),
-        KtivRulesSpec::Otzaria => {
-            crate::search::term_expansion::word_variants::ktiv_male_haser_variants(word).into_iter().filter(|v| v != word).collect()
+        KtivRulesSpec::VavYod => {
+            crate::search::term_expansion::word_variants::ktiv_male_haser_variants_limited(word, ktiv_limit(max))
+                .into_iter()
+                .filter(|v| v != word)
+                .collect()
         }
     }
+}
+
+/// The ktiv variant limit of `max` (None = the default 32; at least 1, the
+/// form itself).
+pub(crate) fn ktiv_limit(max: Option<u32>) -> usize {
+    max.map_or(crate::search::term_expansion::word_variants::KTIV_VARIANTS_CAP, |m| (m as usize).max(1))
 }
 
 /// `base`, or an OR slot of `base` and its variants.
@@ -1366,25 +1353,6 @@ impl Slots {
             }
             ProximitySpec::Window { .. } => p.clone(),
         })
-    }
-}
-
-/// The positive query's proximity rule for a negative query of `typed`
-/// typed words: its any-order distance as is, an ordered rule when its gaps
-/// are one distance (that distance for every negative pair). Per-pair
-/// custom spacing is not inherited (Otzaria's negative custom spacing
-/// defaults to none, and the plain distance under it is not in the
-/// request), nor a resolved `Window`.
-fn inherited_proximity(p: &ProximitySpec, typed: usize) -> Option<ProximitySpec> {
-    match p {
-        ProximitySpec::AnyOrder { distance } => Some(ProximitySpec::AnyOrder { distance: *distance }),
-        ProximitySpec::Ordered { gaps } => {
-            let d = *gaps.first()?;
-            gaps.iter()
-                .all(|&g| g == d)
-                .then(|| ProximitySpec::Ordered { gaps: vec![d; typed.saturating_sub(1)] })
-        }
-        ProximitySpec::Window { .. } => None,
     }
 }
 
@@ -1714,27 +1682,36 @@ pub enum GroupSpec {
 }
 
 /// Serializable mirror of [`crate::TypoMode`]: which typo behaviour
-/// `spelling_errors` uses. JSON `"otzaria"` (default) / `"full_edit1"`.
+/// `spelling_errors` uses. JSON `"edit_roots"` (default) / `"sampled_list"`
+/// (old name `"otzaria"`) / `"full_edit1"`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TypoModeSpec {
-    /// Exactly Otzaria: the Levenshtein-1 scan for a lone 4+-letter word
-    /// with typo as its only option, Otzaria's sampled list otherwise.
+    /// Edit distance 1: a lone 4+-letter word with typo as its only
+    /// option by the edit automaton, otherwise its single edits as core
+    /// forms; 3 letters the letter confusions.
     #[default]
-    Otzaria,
+    EditRoots,
+    /// The sampled typo list (`typo_list_max`) plus the single edits, the
+    /// edits ending in a changed or added last letter taking the plain
+    /// affix rules (Otzaria 7.0.1's typo search).
+    #[serde(alias = "otzaria")]
+    SampledList,
     /// Edit distance 1 in every combination (≥4 letters).
     #[serde(rename = "full_edit1")]
     FullEdit1,
 }
 
 /// Serializable mirror of [`crate::KtivRules`]: which rules
-/// `ktiv_male_haser` uses. JSON `"otzaria"` (default) / `"ftslib"`.
+/// `ktiv_male_haser` uses. JSON `"vav_yod"` (default; old name
+/// `"otzaria"`) / `"ftslib"`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KtivRulesSpec {
-    /// Otzaria's vav / yod rules.
+    /// The vav / yod rules (Otzaria's).
     #[default]
-    Otzaria,
+    #[serde(alias = "otzaria")]
+    VavYod,
     /// FtsLib's `KetivExpander` rules.
     #[serde(rename = "ftslib")]
     FtsLib,
@@ -1772,14 +1749,15 @@ pub struct WalkOptionsSpec {
     pub match_nikud: bool,
     /// Otzaria's `match_taamim`: the same for te'amim.
     pub match_teamim: bool,
-    /// Caller-set limits (Otzaria). Absent = the walk's defaults.
+    /// Caller-set limits. Absent = the walk's defaults (see SearchOptions).
     pub prefix_max_letters: Option<u32>,
     pub suffix_max_letters: Option<u32>,
     pub part_of_word_max_letters: Option<u32>,
     pub grammar_prefix_max_letters: Option<u32>,
-    /// Otzaria 7.6.2's advanced prefix / suffix windows (see SearchOptions).
-    #[serde(default)]
-    pub otzaria_affix_windows: bool,
+    pub ktiv_max_variants: Option<u32>,
+    pub typo_list_max: Option<u32>,
+    /// The part-of-word window per core form (see SearchOptions).
+    pub window_per_form: bool,
 }
 
 impl From<WalkOptionsSpec> for WalkOptions {
@@ -1791,7 +1769,7 @@ impl From<WalkOptionsSpec> for WalkOptions {
             aramaic_suffixes: s.aramaic_suffixes,
             ktiv_male_haser: s.ktiv_male_haser,
             ktiv_rules: match s.ktiv_rules {
-                KtivRulesSpec::Otzaria => crate::KtivRules::Otzaria,
+                KtivRulesSpec::VavYod => crate::KtivRules::VavYod,
                 KtivRulesSpec::FtsLib => crate::KtivRules::FtsLib,
             },
             part_of_word: s.part_of_word,
@@ -1801,7 +1779,8 @@ impl From<WalkOptionsSpec> for WalkOptions {
             exact_quotes: s.exact_quotes,
             spelling_errors: s.spelling_errors,
             typo_mode: match s.typo_mode {
-                TypoModeSpec::Otzaria => crate::TypoMode::Otzaria,
+                TypoModeSpec::EditRoots => crate::TypoMode::EditRoots,
+                TypoModeSpec::SampledList => crate::TypoMode::SampledList,
                 TypoModeSpec::FullEdit1 => crate::TypoMode::FullEdit1,
             },
             phrase_word: s.phrase_word,
@@ -1812,7 +1791,9 @@ impl From<WalkOptionsSpec> for WalkOptions {
             suffix_max_letters: s.suffix_max_letters,
             part_of_word_max_letters: s.part_of_word_max_letters,
             grammar_prefix_max_letters: s.grammar_prefix_max_letters,
-            otzaria_affix_windows: s.otzaria_affix_windows,
+            ktiv_max_variants: s.ktiv_max_variants,
+            typo_list_max: s.typo_list_max,
+            window_per_form: s.window_per_form,
         }
     }
 }
@@ -2001,8 +1982,9 @@ pub struct SearchRequest {
     /// search), no base-books-first rule (`base_books`
     /// ignored); words anywhere in the line (paragraph scope) score alike, so
     /// they keep the catalog order. Off (default): the ranking as before.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub otzaria_relevance: bool,
+    /// (Old wire name `otzaria_relevance`.)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not", alias = "otzaria_relevance")]
+    pub bm25_relevance: bool,
     /// The order of the hits: catalog (default, costs nothing), Otzaria's
     /// relevance, or Otzaria's generation order (see `relevance`).
     pub order: ResultsOrder,
@@ -2125,9 +2107,12 @@ pub struct SearchRequest {
     /// ([`Self::otzaria_scores`]): each word once per line (its term queries carry no
     /// frequencies), or words adjacent in order as one exact phrase (its phrase query: the
     /// phrase's occurrences in the line, the words' IDFs summed). The combined search's
-    /// `otzaria_ranking`. Not part of the JSON request.
+    /// `plain_fusion`. Not part of the JSON request.
     #[serde(skip)]
     pub term_freq_one: bool,
+    /// See [`SearchOptions::max_hits`]. None = every hit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_hits: Option<u64>,
 }
 
 impl SearchRequest {
@@ -2169,7 +2154,7 @@ impl Default for SearchRequest {
             skip_positions: None,
             decline_over_cap: false,
             cap_in_scope: false,
-            otzaria_relevance: false,
+            bm25_relevance: false,
             order: ResultsOrder::Catalog,
             book_generations: Vec::new(),
             base_books: Vec::new(),
@@ -2189,6 +2174,7 @@ impl Default for SearchRequest {
             by_score: None,
             count_only: false,
             term_freq_one: false,
+            max_hits: None,
         }
     }
 }

@@ -151,7 +151,7 @@ pub struct Boosts {
     pub fuzzy_edit: Score,
     pub fuzzy_phrase: Score,
     pub typed_phrase: Option<Score>,
-    /// `SearchRequest::otzaria_relevance`: Otzaria 7.6.2's own ranking
+    /// `SearchRequest::bm25_relevance`: Otzaria 7.6.2's own ranking
     /// (an unexpanded exact word by its BM25, no match tiers; an expanded one
     /// in the tiers; the base-books-first rule is the caller's).
     pub otzaria: bool,
@@ -1929,7 +1929,7 @@ fn scored_in_ranges(
 }
 
 /// How [`bm25_scores`] scores as Otzaria's exact-mode lexical candidates do (the combined
-/// search's `otzaria_ranking`).
+/// search's `plain_fusion`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OtzariaScores {
     /// BM25 with each word's frequency in the line.

@@ -231,34 +231,69 @@ fn count_all(r: &mut SearchResult) {
     }
 }
 
-/// Otzaria's `run_line_search` keeps at most 100,000 matching lines
-/// (`MAX_LINE_HITS`) and is truncated when another one exists: the count
-/// that meets the 100,001st passing line drops it and every hit after it.
+/// `max_hits` (Otzaria's profile sends its `MAX_LINE_HITS`, 100,000, as Otzaria's
+/// `run_line_search`): at most that many matching lines, truncated when another one exists:
+/// the count that meets one more passing line drops it and every hit after it.
 #[test]
-fn at_most_100_000_matching_lines_then_truncated() {
+fn at_most_max_hits_matching_lines_then_truncated() {
     let dir = tempfile::tempdir().unwrap();
-    let index = many_lines(dir.path(), 100_050);
-    let mut r = index.search_options_streaming(&regex("/^שמע ישראל/"), None).unwrap();
+    let index = many_lines(dir.path(), 1_050);
+    let mut r = index
+        .search_options_streaming(&SearchOptions { max_hits: Some(1_000), ..regex("/^שמע ישראל/") }, None)
+        .unwrap();
     count_all(&mut r);
     let c = r.counts();
-    assert_eq!((c.total, c.exact), (100_000, true));
-    assert_eq!(r.hits.len(), 100_000);
+    assert_eq!((c.total, c.exact), (1_000, true));
+    assert_eq!(r.hits.len(), 1_000);
     assert!(r.truncated());
     // catalog order across the two segments
     assert!(r.hits.windows(2).all(|w| w[0].position < w[1].position));
-}
-
-/// Exactly 100,000 matching lines: all kept, not truncated (Otzaria sets
-/// `truncated` only when a further line matches).
-#[test]
-fn exactly_100_000_matching_lines_are_not_truncated() {
-    let dir = tempfile::tempdir().unwrap();
-    let index = many_lines(dir.path(), 100_000);
+    // no max_hits: every matching line (the engine has no cap of its own)
     let mut r = index.search_options_streaming(&regex("/^שמע ישראל/"), None).unwrap();
     count_all(&mut r);
-    let c = r.counts();
-    assert_eq!((c.total, c.exact), (100_000, true));
+    assert_eq!(r.counts().total, 1_050);
     assert!(!r.truncated());
+}
+
+/// Exactly `max_hits` matching lines: all kept, not truncated (Otzaria sets
+/// `truncated` only when a further line matches).
+#[test]
+fn exactly_max_hits_matching_lines_are_not_truncated() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = many_lines(dir.path(), 1_000);
+    let mut r = index
+        .search_options_streaming(&SearchOptions { max_hits: Some(1_000), ..regex("/^שמע ישראל/") }, None)
+        .unwrap();
+    count_all(&mut r);
+    let c = r.counts();
+    assert_eq!((c.total, c.exact), (1_000, true));
+    assert!(!r.truncated());
+}
+
+/// `max_hits` on hits the index decides (a plain word, streamed or not, and the count): the
+/// first that many in catalog order, the stream ended, truncated; never a choice of the best.
+#[test]
+fn max_hits_on_decided_hits() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = many_lines(dir.path(), 1_050);
+    let words = |max: Option<u64>| SearchOptions { max_hits: max, ..ftslib_query_syntax::opts_plain("שמע") };
+    for streaming in [false, true] {
+        let mut r = if streaming {
+            index.search_options_streaming(&words(Some(700)), None).unwrap()
+        } else {
+            index.search_options(&words(Some(700))).unwrap()
+        };
+        r.pull(usize::MAX, None).unwrap();
+        assert_eq!(r.hits.len(), 700, "streaming {streaming}");
+        assert!(r.truncated() && r.is_complete());
+        assert!(r.hits.iter().enumerate().all(|(i, h)| h.position == i as u64));
+        assert_eq!(r.counts().total, 700);
+    }
+    let all = index.search_options(&words(Some(1_050))).unwrap();
+    assert_eq!(all.hits.len(), 1_050);
+    assert!(!all.truncated());
+    let c = index.count(&words(Some(700)).to_request(false).unwrap(), None).unwrap();
+    assert_eq!((c.total, c.truncated), (700, true));
 }
 
 /// The candidates stream with back pressure: a host that reads one page

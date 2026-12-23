@@ -127,22 +127,23 @@ pub struct HybridSearchRequest {
     /// `columns.text` names a stored field.
     #[serde(default)]
     pub host_texts: bool,
-    /// Rank as Otzaria 7.6.2 ranks with no ranking options: its default ranking (rank fusion,
-    /// `1 / (60 + rank)` from each side, no text bonuses; [`otzaria_ranking_profile`]) and the
+    /// Plain rank fusion (Otzaria 7.6.2's ranking with no ranking options; old wire name
+    /// `otzaria_ranking`): rank fusion, `1 / (60 + rank)` from each side, no text bonuses
+    /// ([`plain_fusion_profile`]), and the
     /// full-text side's lines in Otzaria's lexical order (exact words: BM25 counting each word
     /// once per line, adjacent words as its exact phrase; fuzzy words: the relevance order, its
     /// ranked fuzzy query). `semantic.ranking`, when given, still wins.
-    #[serde(default)]
-    pub otzaria_ranking: bool,
+    #[serde(default, alias = "otzaria_ranking")]
+    pub plain_fusion: bool,
 }
 
 impl HybridSearchRequest {
-    /// The ranking given to the coordinator: `semantic.ranking`, else Otzaria's with
-    /// `otzaria_ranking` (None: the coordinator takes the preset `semantic.profile`).
+    /// The ranking given to the coordinator: `semantic.ranking`, else the plain fusion with
+    /// `plain_fusion` (None: the coordinator takes the preset `semantic.profile`).
     fn ranking(&self) -> Option<RankingProfile> {
         match &self.semantic.ranking {
             Some(r) => Some(r.clone()),
-            None => self.otzaria_ranking.then(otzaria_ranking_profile),
+            None => self.plain_fusion.then(plain_fusion_profile),
         }
     }
 
@@ -186,7 +187,7 @@ impl HybridSearchRequest {
 /// no phrase / rare-word / section bonus or duplicate penalty, no metadata ranking, candidate
 /// window x2, foundational bonus 0.002 with a half-share foundational query, window and alias
 /// penalties 0.04, BM25 saturation 10, the query-type alphas 1 / 0.85 / 0.7 / 0.5 / 0.3 / 0.5.
-pub fn otzaria_ranking_profile() -> RankingProfile {
+pub fn plain_fusion_profile() -> RankingProfile {
     use seforim_semantic::FusionStrategy;
     let preset = RankingProfile::from_profile(SearchProfile::Balanced);
     RankingProfile {
@@ -544,11 +545,11 @@ impl LineIndex {
             }
         };
         if let Some(r) = full_text.as_mut() {
-            r.term_freq_one = request.otzaria_ranking;
+            r.term_freq_one = request.plain_fusion;
             // Otzaria's fuzzy candidates come in its fuzzy relevance order (its ranked fuzzy query,
             // `build_smart_fuzzy_query`): the relevance order, whose scores are Otzaria's.
             let fuzzy = request.full_text.as_ref().is_some_and(|o| o.terms.iter().any(|t| t.options.fuzzy_distance.is_some()));
-            if request.otzaria_ranking && fuzzy {
+            if request.plain_fusion && fuzzy {
                 r.order = ResultsOrder::Relevance;
             }
         }

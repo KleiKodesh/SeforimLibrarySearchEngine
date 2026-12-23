@@ -25,9 +25,16 @@ fn w(word: &str) -> GroupSpec {
     GroupSpec::Word { word: word.into(), options: WalkOptionsSpec::default() }
 }
 
+/// A word with Otzaria's options as its profile (otzaria/lib `OtzariaSearch`)
+/// sends them: the sampled typo list, the part-of-word window per form, and
+/// at most 16 ktiv forms for a word with grammatical prefixes / suffixes or
+/// Aramaic prefixes (Otzaria's `spelling_limit`).
 fn wo(word: &str, f: impl FnOnce(&mut WalkOptionsSpec)) -> GroupSpec {
-    let mut o = WalkOptionsSpec::default();
+    let mut o = WalkOptionsSpec { typo_mode: TypoModeSpec::SampledList, window_per_form: true, ..Default::default() };
     f(&mut o);
+    if o.ktiv_male_haser && (o.grammar_prefixes || o.grammar_suffixes || o.aramaic_prefixes) {
+        o.ktiv_max_variants.get_or_insert(16);
+    }
     GroupSpec::Word { word: word.into(), options: o }
 }
 
@@ -80,8 +87,17 @@ fn ordered(groups: Vec<GroupSpec>, d: u32) -> SearchRequest {
     spacing(groups, gaps)
 }
 
-/// Otzaria's customSpacing: one limit per consecutive pair, in order.
-fn spacing(groups: Vec<GroupSpec>, gaps: Vec<u32>) -> SearchRequest {
+/// Otzaria's customSpacing: one limit per consecutive pair, in order. A word
+/// of a several-word query takes the sampled typo list's phrase length, 64
+/// (Otzaria's `PHRASE_BUDGET`, sent by its profile).
+fn spacing(mut groups: Vec<GroupSpec>, gaps: Vec<u32>) -> SearchRequest {
+    if groups.len() > 1 {
+        for g in &mut groups {
+            if let GroupSpec::Word { options, .. } = g {
+                options.typo_list_max.get_or_insert(64);
+            }
+        }
+    }
     SearchRequest { groups, proximity: Some(ProximitySpec::Ordered { gaps }), ..Default::default() }
 }
 

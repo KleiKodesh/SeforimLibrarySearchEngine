@@ -55,8 +55,21 @@ final class UserRegexPlan {
   final String? reason;
 }
 
-/// Otzaria's `parseUserRegex`: the engine's analysis of a `/.../` query ([regexPlan]).
+/// Otzaria's `MAX_PATTERN_CHARS`: a `/.../` query whose inner pattern is longer is invalid
+/// (searched as plain text). Otzaria's own limit: the engine's bound is a safety limit only.
+const int otzariaMaxPatternChars = 300;
+
+/// Otzaria's `parseUserRegex`: the engine's analysis of a `/.../` query ([regexPlan]),
+/// with Otzaria's pattern length limit ([otzariaMaxPatternChars]).
 UserRegexPlan parseUserRegex(String raw) {
+  final q = raw.trim();
+  if (q.length > 2 &&
+      q.startsWith('/') &&
+      q.endsWith('/') &&
+      q.substring(1, q.length - 1).runes.length > otzariaMaxPatternChars) {
+    return const UserRegexPlan(
+        UserRegexKind.invalid, '', <String>[], 'longer than $otzariaMaxPatternChars characters');
+  }
   final p = regexPlan(raw);
   final kind = switch (p.kind) {
     'word' => UserRegexKind.singleWord,

@@ -335,6 +335,8 @@ pub struct SearchResult {
     /// `SearchRequest::count_only`: the hits counted as the scorer yielded
     /// them (none collected); [`counts`](Self::counts) returns these.
     counted: Option<HitCounts>,
+    /// `SearchRequest::max_hits`: the most hits kept (None = every hit).
+    max_hits: Option<u64>,
 }
 
 /// How a search was served (see [`SearchResult::info`]).
@@ -416,6 +418,7 @@ impl SearchResult {
             scored_total: None,
             out_of_key: 0,
             counted: None,
+            max_hits: None,
         }
     }
 
@@ -538,7 +541,10 @@ impl SearchResult {
                 stream.recv(deadline)
             };
             match got {
-                Ok(Some(batch)) => self.append(batch),
+                Ok(Some(batch)) => {
+                    self.append(batch);
+                    self.cut_to_max_hits();
+                }
                 Ok(None) => {
                     let stopped = stream.stop.is_cancelled();
                     self.stream = None;
@@ -578,6 +584,43 @@ impl SearchResult {
         if let (Some(all), Some(s)) = (self.scores.as_mut(), batch.scores) {
             all.extend(s);
         }
+    }
+
+    /// `SearchRequest::max_hits`: keeps at most `max` hits from here on
+    /// (the hits already in included).
+    pub(crate) fn set_max_hits(&mut self, max: Option<u64>) {
+        self.max_hits = max;
+        self.cut_to_max_hits();
+    }
+
+    /// Final hits (no text decides them) past `max_hits`: the one more
+    /// and every hit after it go, the stream ends, the result is truncated.
+    /// Hits the texts decide are cut by [`count_batch`](Self::count_batch).
+    fn cut_to_max_hits(&mut self) {
+        let Some(max) = self.max_hits else { return };
+        if self.session.count_needs_text || self.counted.is_some() {
+            return;
+        }
+        let max = usize::try_from(max).unwrap_or(usize::MAX);
+        if self.hits.len() > max {
+            self.cut_hits(max);
+        }
+    }
+
+    /// Drops the hits from `end` on, ends the stream, sets `truncated`.
+    fn cut_hits(&mut self, end: usize) {
+        self.hits.truncate(end);
+        if let Some(w) = self.windows.as_mut() {
+            w.truncate(end);
+        }
+        if let Some(sc) = self.scores.as_mut() {
+            sc.truncate(end);
+        }
+        if let Some(p) = self.session.positions.as_mut() {
+            p.hit_docs.truncate(end);
+        }
+        self.stream = None;
+        self.truncated = true;
     }
 
     pub(crate) fn with_notices(mut self, notices: Vec<String>) -> SearchResult {
@@ -731,10 +774,9 @@ impl SearchResult {
             CancelToken::check(self.session.cancel.as_ref())?;
             vec![true; texts.len()]
         };
-        // a line regex keeps at most MAX_LINE_HITS matching lines; one more
-        // ends it truncated (Otzaria's run_line_search: `truncated` only when
-        // a further line matches)
-        let cap = if self.session.is_line_regex() { crate::search::_regex::line::MAX_LINE_HITS as u64 } else { u64::MAX };
+        // `max_hits`: one more passing hit ends the search truncated (as
+        // Otzaria's run_line_search: `truncated` only when a further line matches)
+        let cap = self.max_hits.unwrap_or(u64::MAX);
         let mut passed = 0;
         let mut end = end;
         let mut over = false;
@@ -759,18 +801,7 @@ impl SearchResult {
         self.tally.total += passed as u64;
         self.tally.validated = end;
         if over {
-            self.hits.truncate(end);
-            if let Some(w) = self.windows.as_mut() {
-                w.truncate(end);
-            }
-            if let Some(sc) = self.scores.as_mut() {
-                sc.truncate(end);
-            }
-            if let Some(p) = self.session.positions.as_mut() {
-                p.hit_docs.truncate(end);
-            }
-            self.stream = None;
-            self.truncated = true;
+            self.cut_hits(end);
         }
         Ok(passed)
     }
@@ -2273,6 +2304,7 @@ impl LineIndex {
         let token = cancel.clone();
         let mut result = self.search_unstamped(request, peers, cancel)?;
         result.order_stamp = stamp;
+        result.set_max_hits(request.max_hits);
         // a streamed search (an index with positions) is complete on return
         result.pull(usize::MAX, None)?;
         // a walk the cancel ended early found fewer terms: never a result
@@ -2308,6 +2340,7 @@ impl LineIndex {
         let token = cancel.clone();
         let mut result = self.search_unstamped(request, peers, cancel)?;
         result.order_stamp = stamp;
+        result.set_max_hits(request.max_hits);
         result.pull(1, None)?;
         // a walk the cancel ended early found fewer terms: never a result
         CancelToken::check(token.as_ref())?;
@@ -2338,7 +2371,8 @@ impl LineIndex {
         r.with_scores = false;
         r.word_windows = false;
         r.by_score = None;
-        r.count_only = true;
+        // `max_hits` cuts the hits: they are collected, not only counted
+        r.count_only = r.max_hits.is_none();
         let result = self.search_cancellable(&r, cancel)?;
         let info = result.info();
         if info.declined {
@@ -3653,8 +3687,8 @@ impl LineIndex {
                 order::sort_hits(&mut hits, |h| h, order, &request.book_generations);
             }
         }
-        // Otzaria's own relevance (`otzaria_relevance`): no base-books-first rule
-        let base_books: &[u64] = if request.otzaria_relevance { &[] } else { &request.base_books };
+        // the plain BM25 relevance (`bm25_relevance`, Otzaria's own): no base-books-first rule
+        let base_books: &[u64] = if request.bm25_relevance { &[] } else { &request.base_books };
         if let Some(main_terms) = main_terms {
             CancelToken::check(cancel.as_ref())?;
             let t = std::time::Instant::now();
@@ -3680,7 +3714,7 @@ impl LineIndex {
                     .iter()
                     .map(|(groups, sinks)| (*groups, sinks.iter().map(|s| s.take_strings()).collect()))
                     .collect(),
-                boosts: order::Boosts { otzaria: request.otzaria_relevance, ..request.relevance_params.resolve() },
+                boosts: order::Boosts { otzaria: request.bm25_relevance, ..request.relevance_params.resolve() },
             };
             // The hits not collected yet (`ahead`): every hit scores alike, or the first places
             // come from a bounded scan ahead of the collect, or every hit is collected now.

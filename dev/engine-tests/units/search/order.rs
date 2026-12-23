@@ -841,7 +841,7 @@ fn otzaria_relevance_ranks_as_otzaria() {
     let (_d, index) = build(IndexOptions::default(), &texts);
     let req = |groups: Vec<GroupSpec>, otzaria_relevance: bool| SearchRequest {
         base_books: vec![2],
-        otzaria_relevance,
+        bm25_relevance: otzaria_relevance,
         ..relevance(groups)
     };
     // before: one tier for the typed word, the base book first
@@ -854,8 +854,8 @@ fn otzaria_relevance_ranks_as_otzaria() {
     assert_eq!(ids(&index.search(&req(vec![word(A), word(B)], false)).unwrap()), vec![1, 0, 2, 3]);
     assert_eq!(ids(&index.search(&req(vec![word(A), word(B)], true)).unwrap()), vec![0, 1, 2, 3]);
     // through the options
-    let o = SearchOptions { order: ResultsOrder::Relevance, otzaria_relevance: true, ..ftslib_query_syntax::opts_plain(A) };
-    assert!(o.to_request(false).unwrap().otzaria_relevance);
+    let o = SearchOptions { order: ResultsOrder::Relevance, bm25_relevance: true, ..ftslib_query_syntax::opts_plain(A) };
+    assert!(o.to_request(false).unwrap().bm25_relevance);
 }
 
 /// Orders made of whole groups of books stream group by group from the scorer, with no

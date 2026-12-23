@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:otzaria_search/seforim_db_sqlite.dart';
+import 'package:otzaria_search/otzaria_query.dart';
 import 'package:otzaria_search/otzaria_search.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
@@ -313,9 +314,10 @@ void main() {
     }
   });
 
-  // Otzaria's cap: a line regex keeps at most 100,000 matching lines; the
-  // counts stop there and the last page says truncated.
-  test('line regex: at most 100,000 matching lines, the last page truncated', () async {
+  // maxHits (Otzaria's profile sends its 100,000 for a line regex): at most that
+  // many matching lines; the counts stop there and the last page says truncated.
+  // Without it, every matching line.
+  test('line regex: at most maxHits matching lines, the last page truncated', () async {
     final db = '${tmp.path}/many.db', dir = '${tmp.path}/many-idx';
     final w = sqlite3.open(db);
     w.execute('CREATE TABLE category (id INTEGER PRIMARY KEY, parentId INTEGER, title TEXT, level INTEGER, '
@@ -328,7 +330,7 @@ void main() {
     w.execute("INSERT INTO book VALUES (1, 1, 'one', 1, 1)");
     w.execute('BEGIN');
     final insert = w.prepare('INSERT INTO line VALUES (?, 1, ?, ?, NULL, NULL)');
-    for (var k = 0; k < 100010; k++) {
+    for (var k = 0; k < 1010; k++) {
       insert.execute([k + 1, k, 'w1 alpha']);
     }
     insert.close();
@@ -337,14 +339,20 @@ void main() {
     await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(db), dir, nativePath: native).toList();
     final lib = await openSeforimLibrary(dir, dbPath: db, nativePath: native);
     try {
-      final pages = await lib.search(SearchOptions(lineRegex: r'/^w1 alpha$/'), pageSize: 50, limit: 50, withCounts: true).toList();
-      expect(pages.last.counts!.total, 100000);
+      SearchOptions capped() => SearchOptions(lineRegex: r'/^w1 alpha$/', maxHits: 1000);
+      final pages = await lib.search(capped(), pageSize: 50, limit: 50, withCounts: true).toList();
+      expect(pages.last.counts!.total, 1000);
       expect(pages.last.truncated, isTrue);
       expect(pages.first.results.length, 50);
       // paging every result (no counts asked): the same cap, the hits shown
-      final all = await lib.search(SearchOptions(lineRegex: r'/^w1 alpha$/'), pageSize: 4096).toList();
-      expect(all.fold<int>(0, (n, p) => n + p.results.length), 100000);
-      expect((all.last.hitCount, all.last.complete, all.last.truncated), (100000, true, true));
+      final all = await lib.search(capped(), pageSize: 4096).toList();
+      expect(all.fold<int>(0, (n, p) => n + p.results.length), 1000);
+      expect((all.last.hitCount, all.last.complete, all.last.truncated), (1000, true, true));
+      // no maxHits: every line
+      final every = await lib.search(SearchOptions(lineRegex: r'/^w1 alpha$/'), pageSize: 4096).toList();
+      expect((every.last.hitCount, every.last.truncated), (1010, false));
+      // the Otzaria profile's line regex sends its cap
+      expect(userRegexOptions(r'/^w1 alpha$/').maxHits, otzariaMaxLineHits);
     } finally {
       await lib.close();
     }

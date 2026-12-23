@@ -284,24 +284,40 @@ String firstLinePart(String text) {
 
 /// How the typo option (שגיאות כתיב) expands a word.
 enum TypoMode {
-  /// Exactly Otzaria: edit distance 1 (its Levenshtein-1 scan) for a lone
-  /// word of 4+ letters with typo as its only option; otherwise Otzaria's
-  /// sampled list (confusions, transpositions, deletions, insertions of 13
-  /// letters; 3 letters: confusions only).
-  otzaria,
+  /// Default: edit distance 1. A lone word of 4+ letters with typo as its
+  /// only option by the edit automaton; otherwise each single-letter edit is
+  /// a root of its own, through the other options; 3 letters: the letter
+  /// confusions. On a cap overflow the forms without a typo come first.
+  editRoots('edit_roots'),
+
+  /// Otzaria 7.0.1: as [editRoots], plus its sampled list (confusions,
+  /// transpositions, deletions, insertions of 13 letters; at most
+  /// [SearchOptions.typoListMax], 128 by default) before the edits, and the
+  /// last letter's edits with the plain affix rules ([OtzariaSearch] sets it).
+  sampledList('sampled_list'),
 
   /// Edit distance 1 for every 4+-letter word in every combination
   /// (confusions only for 3 letters, nothing for 2 or fewer).
-  fullEdit1,
+  fullEdit1('full_edit1');
+
+  const TypoMode(this.wire);
+
+  /// The engine's JSON name.
+  final String wire;
 }
 
 /// Which rules the ktiv male / haser option uses.
 enum KtivRules {
-  /// Otzaria's vav / yod rules (default).
-  otzaria,
+  /// The vav / yod rules (Otzaria's; default).
+  vavYod('vav_yod'),
 
   /// FtsLib's KetivExpander rules (cap 40), as the walk's core forms.
-  ftslib,
+  ftslib('ftslib');
+
+  const KtivRules(this.wire);
+
+  /// The engine's JSON name.
+  final String wire;
 }
 
 /// The order of the hits (Otzaria's ResultsOrder).
@@ -329,20 +345,23 @@ class WalkOptions {
     this.aramaicPrefixes = false,
     this.aramaicSuffixes = false,
     this.ktivMaleHaser = false,
-    this.ktivRules = KtivRules.otzaria,
+    this.ktivRules = KtivRules.vavYod,
     this.partOfWord = false,
     this.advancedPrefixes = false,
     this.advancedSuffixes = false,
     this.ignoreQuotes = false,
     this.exactQuotes = false,
     this.spellingErrors = false,
-    this.typoMode = TypoMode.otzaria,
+    this.typoMode = TypoMode.editRoots,
     this.matchNikud = false,
     this.matchTeamim = false,
     this.prefixMaxLetters,
     this.suffixMaxLetters,
     this.partOfWordMaxLetters,
     this.grammarPrefixMaxLetters,
+    this.ktivMaxVariants,
+    this.typoListMax,
+    this.windowPerForm = false,
   });
 
   /// קידומות דקדוקיות.
@@ -360,7 +379,7 @@ class WalkOptions {
   /// כתיב מלא/חסר.
   final bool ktivMaleHaser;
 
-  /// Which rules [ktivMaleHaser] uses. Default [KtivRules.otzaria].
+  /// Which rules [ktivMaleHaser] uses. Default [KtivRules.vavYod].
   final KtivRules ktivRules;
 
   /// חלק ממילה.
@@ -382,7 +401,7 @@ class WalkOptions {
   /// שגיאות כתיב, expanded per [typoMode].
   final bool spellingErrors;
 
-  /// Which typo behaviour [spellingErrors] uses. Default [TypoMode.otzaria].
+  /// Which typo behaviour [spellingErrors] uses. Default [TypoMode.editRoots].
   final TypoMode typoMode;
 
   /// Otzaria's match_nikud: typed nikud required on its letter, untyped marks
@@ -393,11 +412,11 @@ class WalkOptions {
   final bool matchTeamim;
 
   /// Max letters before the word (advanced prefixes). Null = engine default
-  /// (Otzaria's: 5 / 4 / 3 for a word of 1 / 2 / 3+ chars).
+  /// (5 for a word of up to 3 letters, else 3).
   final int? prefixMaxLetters;
 
-  /// Max letters after the word (advanced suffixes). Null = default (Otzaria's:
-  /// 7 / 6 / 5 for a word of 1 / 2 / 3+ chars).
+  /// Max letters after the word (advanced suffixes). Null = default (7 for a
+  /// word of up to 3 letters, else 5).
   final int? suffixMaxLetters;
 
   /// Part of word: max letters per side. Null = default (3, or 2 for 4+ letters).
@@ -405,6 +424,15 @@ class WalkOptions {
 
   /// Grammar prefixes: max total letters of a stacked prefix. Null = no cap.
   final int? grammarPrefixMaxLetters;
+
+  /// Ktiv (vav / yod rules): the most variants of one form. Null = 32.
+  final int? ktivMaxVariants;
+
+  /// [TypoMode.sampledList]: the sampled list's length. Null = 128.
+  final int? typoListMax;
+
+  /// The part-of-word window per core form (see [SearchOptions.windowPerForm]).
+  final bool windowPerForm;
 
   Map<String, Object?> toJson() {
     final m = <String, Object?>{};
@@ -420,6 +448,9 @@ class WalkOptions {
     limit('suffix_max_letters', suffixMaxLetters);
     limit('part_of_word_max_letters', partOfWordMaxLetters);
     limit('grammar_prefix_max_letters', grammarPrefixMaxLetters);
+    limit('ktiv_max_variants', ktivMaxVariants);
+    limit('typo_list_max', typoListMax);
+    flag('window_per_form', windowPerForm);
     flag('grammar_prefixes', grammarPrefixes);
     flag('grammar_suffixes', grammarSuffixes);
     flag('aramaic_prefixes', aramaicPrefixes);
@@ -431,8 +462,8 @@ class WalkOptions {
     flag('ignore_quotes', ignoreQuotes);
     flag('exact_quotes', exactQuotes);
     flag('spelling_errors', spellingErrors);
-    if (typoMode == TypoMode.fullEdit1) m['typo_mode'] = 'full_edit1';
-    if (ktivRules == KtivRules.ftslib) m['ktiv_rules'] = 'ftslib';
+    if (typoMode != TypoMode.editRoots) m['typo_mode'] = typoMode.wire;
+    if (ktivRules != KtivRules.vavYod) m['ktiv_rules'] = ktivRules.wire;
     flag('match_nikud', matchNikud);
     flag('match_teamim', matchTeamim);
     return m;
@@ -838,7 +869,7 @@ class SearchOptions {
     this.aramaicPrefixes = false,
     this.aramaicSuffixes = false,
     this.ktivMaleHaser = false,
-    this.ktivRules = KtivRules.otzaria,
+    this.ktivRules = KtivRules.vavYod,
     this.partOfWord = false,
     this.advancedPrefixes = false,
     this.advancedSuffixes = false,
@@ -847,11 +878,14 @@ class SearchOptions {
     this.spellingErrors = false,
     this.matchNikud = false,
     this.matchTeamim = false,
-    this.typoMode = TypoMode.otzaria,
+    this.typoMode = TypoMode.editRoots,
     this.prefixMaxLetters,
     this.suffixMaxLetters,
     this.partOfWordMaxLetters,
     this.grammarPrefixMaxLetters,
+    this.ktivMaxVariants,
+    this.typoListMax,
+    this.windowPerForm = false,
     this.maxWordDistance,
     this.requireOrdered = false,
     this.minGroups,
@@ -872,7 +906,6 @@ class SearchOptions {
     this.resumeStamp,
     this.maxExpandedTerms,
     this.lexicalFuzzy = false,
-    this.proximityBase,
     this.positionRanges,
     this.skipPositions,
     this.declineOverCap = false,
@@ -881,8 +914,8 @@ class SearchOptions {
     this.sources = SearchSources.all,
     this.divineNameSpellings = true,
     this.alternativesAsPhrases = false,
-    this.otzariaRelevance = false,
-    this.otzariaAffixWindows = false,
+    this.bm25Relevance = false,
+    this.maxHits,
   })  : terms = terms ?? [],
         phraseAlternatives = phraseAlternatives ?? [],
         bookGenerations = bookGenerations ?? {},
@@ -941,11 +974,6 @@ class SearchOptions {
   /// between neighbours. Off: a quoted phrase is literal and adjacent.
   bool lexicalFuzzy;
 
-  /// Otzaria's plain distance / any order under [proximity] (which carries
-  /// its customSpacing when set): the negative query's default rule. Null:
-  /// taken from [proximity].
-  ({int distance, bool anyOrder})? proximityBase;
-
   // Word options: every word, unless the word's own flags override (see [WalkOptions]
   // for each one's meaning).
   bool grammarPrefixes, grammarSuffixes, aramaicPrefixes, aramaicSuffixes;
@@ -957,6 +985,23 @@ class SearchOptions {
   TypoMode typoMode;
   KtivRules ktivRules;
   int? prefixMaxLetters, suffixMaxLetters, partOfWordMaxLetters, grammarPrefixMaxLetters;
+
+  /// Ktiv (vav / yod rules): the most variants of one form. Null = 32. Per word too.
+  int? ktivMaxVariants;
+
+  /// [TypoMode.sampledList]: the sampled list's length. Null = 128. Per word too.
+  int? typoListMax;
+
+  /// Part of word (or advanced prefixes and suffixes together) with no
+  /// [partOfWordMaxLetters]: the window per core form of the word (ktiv
+  /// variant, typo root), 3 a side for a form of up to 3 letters, else 2.
+  /// Off (default): one window from the typed word's letters.
+  bool windowPerForm;
+
+  /// The most hits kept, in the order they are delivered: one more ends the
+  /// search there with [SearchInfo.truncated] (hits the texts decide: as the
+  /// count reaches them). Never a choice of the best. Null = every hit.
+  int? maxHits;
 
   /// FtsLib's word distance. Null = no limit.
   int? maxWordDistance;
@@ -1012,12 +1057,6 @@ class SearchOptions {
   /// other spellings. Default on; false: the word as typed only.
   bool divineNameSpellings;
 
-  /// Advanced prefixes / suffixes take Otzaria 7.6.2's windows by the root's
-  /// length (5 / 4 / 3 letters before, 7 / 6 / 5 after a root of 1 / 2 / 3+
-  /// chars). Off (default): 5 before / 7 after a word of up to 3 letters,
-  /// else 3 / 5. The capped walk keeps the best-ranked forms either way.
-  bool otzariaAffixWindows;
-
   /// A word's alternative of several words ([WordSpec.alternatives]) is
   /// searched as a phrase in the word's place: its words adjacent and in
   /// order where the word stands. Off (default): each of its words joins the
@@ -1027,13 +1066,13 @@ class SearchOptions {
   /// alternatives are not affected.
   bool alternativesAsPhrases;
 
-  /// [ResultsOrder.relevance] ranks as Otzaria 7.6.2 does: an exact word by
+  /// [ResultsOrder.relevance] by plain BM25 (as Otzaria 7.6.2 ranks): an exact word by
   /// its BM25 (its spellings as one term, frequency not counted: shorter
   /// lines first), no match tiers for it (an expanded word, by prefixes, ktiv,
   /// alternatives..., keeps the tiers), no base-books-first rule
   /// ([baseBooks] ignored); words anywhere in the line score alike (catalog
   /// order). Off (default): the ranking as before.
-  bool otzariaRelevance;
+  bool bm25Relevance;
 
   /// FtsLib's substring query (`FindSubstringCandidates`): every word is cut
   /// into the indexer's terms, each matching EVERY term containing it (no
@@ -1075,12 +1114,12 @@ class SearchOptions {
         if (resumeStamp != null) 'resume_stamp': resumeStamp,
         if (maxExpandedTerms != null) 'max_expanded_terms': maxExpandedTerms,
         if (lexicalFuzzy) 'lexical_fuzzy': true,
-        if (proximityBase != null)
-          'proximity_base': {'distance': proximityBase!.distance, 'any_order': proximityBase!.anyOrder},
         ..._wordFields(grammarPrefixes, grammarSuffixes, aramaicPrefixes, aramaicSuffixes, ktivMaleHaser,
             partOfWord, advancedPrefixes, advancedSuffixes, ignoreQuotes, exactQuotes, spellingErrors,
             matchNikud, matchTeamim, typoMode, prefixMaxLetters, suffixMaxLetters, partOfWordMaxLetters,
-            grammarPrefixMaxLetters, ktivRules),
+            grammarPrefixMaxLetters, ktivRules, ktivMaxVariants, typoListMax),
+        if (windowPerForm) 'window_per_form': true,
+        if (maxHits != null) 'max_hits': maxHits! < 0 ? 0 : maxHits,
         if (maxWordDistance != null) 'max_word_distance': maxWordDistance,
         if (requireOrdered) 'require_ordered': true,
         if (minGroups != null) 'min_groups': minGroups,
@@ -1096,8 +1135,7 @@ class SearchOptions {
         if (capInScope) 'cap_in_scope': true,
         if (!divineNameSpellings) 'divine_name_spellings': false,
         if (alternativesAsPhrases) 'alternatives_as_phrases': true,
-        if (otzariaRelevance) 'otzaria_relevance': true,
-        if (otzariaAffixWindows) 'otzaria_affix_windows': true,
+        if (bm25Relevance) 'bm25_relevance': true,
         if (substring) 'substring': true,
         if (phraseAlternatives.isNotEmpty) 'phrase_alternatives': [for (final p in phraseAlternatives) p.toJson()],
         if (order != ResultsOrder.catalog) 'order': order.name,
@@ -1196,7 +1234,9 @@ Map<String, Object?> _wordFields(
     int? suffixMaxLetters,
     int? partOfWordMaxLetters,
     int? grammarPrefixMaxLetters,
-    [KtivRules? ktivRules]) {
+    [KtivRules? ktivRules,
+    int? ktivMaxVariants,
+    int? typoListMax]) {
   final m = <String, Object?>{};
   void flag(String k, bool? v) {
     if (v != null) m[k] = v;
@@ -1219,12 +1259,14 @@ Map<String, Object?> _wordFields(
   flag('spelling_errors', spellingErrors);
   flag('match_nikud', matchNikud);
   flag('match_teamim', matchTeamim);
-  if (typoMode != null) m['typo_mode'] = typoMode == TypoMode.fullEdit1 ? 'full_edit1' : 'otzaria';
-  if (ktivRules != null) m['ktiv_rules'] = ktivRules == KtivRules.ftslib ? 'ftslib' : 'otzaria';
+  if (typoMode != null) m['typo_mode'] = typoMode.wire;
+  if (ktivRules != null) m['ktiv_rules'] = ktivRules.wire;
   limit('prefix_max_letters', prefixMaxLetters);
   limit('suffix_max_letters', suffixMaxLetters);
   limit('part_of_word_max_letters', partOfWordMaxLetters);
   limit('grammar_prefix_max_letters', grammarPrefixMaxLetters);
+  limit('ktiv_max_variants', ktivMaxVariants);
+  limit('typo_list_max', typoListMax);
   return m;
 }
 
@@ -1251,6 +1293,8 @@ class WordOptions {
     this.suffixMaxLetters,
     this.partOfWordMaxLetters,
     this.grammarPrefixMaxLetters,
+    this.ktivMaxVariants,
+    this.typoListMax,
     List<String>? alternatives,
     List<String>? unmarkedAlternatives,
     List<String>? lexicalForms,
@@ -1268,6 +1312,7 @@ class WordOptions {
   TypoMode? typoMode;
   KtivRules? ktivRules;
   int? prefixMaxLetters, suffixMaxLetters, partOfWordMaxLetters, grammarPrefixMaxLetters;
+  int? ktivMaxVariants, typoListMax;
 
   /// Extra words for this word's slot (Otzaria's alternativeWords), in query
   /// syntax, searched with this word's options.
@@ -1304,7 +1349,7 @@ class WordOptions {
         ..._wordFields(grammarPrefixes, grammarSuffixes, aramaicPrefixes, aramaicSuffixes, ktivMaleHaser,
             partOfWord, advancedPrefixes, advancedSuffixes, ignoreQuotes, exactQuotes, spellingErrors,
             matchNikud, matchTeamim, typoMode, prefixMaxLetters, suffixMaxLetters, partOfWordMaxLetters,
-            grammarPrefixMaxLetters, ktivRules),
+            grammarPrefixMaxLetters, ktivRules, ktivMaxVariants, typoListMax),
       };
 }
 
@@ -1421,11 +1466,9 @@ class ExcludeOptions {
   bool requireOrdered;
 
   /// Per typed negative word. Null (and no [maxWordDistance] /
-  /// [requireOrdered]) = the positive query's rule, as Otzaria's
-  /// negativeDistance defaults to its distance: an any-order distance as is,
-  /// an ordered rule with one distance for every pair; per-pair custom
-  /// spacing is not inherited. Without a proximity, the query's
-  /// maxWordDistance / requireOrdered.
+  /// [requireOrdered]) = no rule: a line holding every negative word
+  /// anywhere is dropped. Nothing is taken from the positive query: a host
+  /// whose negative words share its distance sends it here.
   Proximity? proximity;
 
   /// Otzaria's SameSection negative scope: a section holding every negative

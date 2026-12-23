@@ -169,12 +169,37 @@ WordSpec otzariaWord(String w, {WordOptions? options, int? phrase, int? fuzzy}) 
   return WordSpec(w, options: o, phrase: phrase);
 }
 
+/// Otzaria's `MAX_LINE_HITS`: the matching lines one line-regex search keeps; one more
+/// ends it truncated (the engine's `maxHits`).
+const int otzariaMaxLineHits = 100000;
+
+/// Otzaria 7.6.2's advanced prefix window (`user_prefix_window`) before a root of
+/// [rootLength] chars (marks not counted): 5, 4, then 3.
+int otzariaPrefixWindow(int rootLength) => switch (rootLength) { 0 => 0, 1 => 5, 2 => 4, _ => 3 };
+
+/// Otzaria 7.6.2's advanced suffix window (`user_suffix_window`) after a root: 7, 6, then 5.
+int otzariaSuffixWindow(int rootLength) => switch (rootLength) { 0 => 0, 1 => 7, 2 => 6, _ => 5 };
+
+/// Otzaria's `MAX_SPELLING_BRANCHES` through the grammatical arms
+/// (`MAX_GRAMMATICAL_SPELLING_BRANCHES`): the ktiv variants of a word with grammatical prefixes /
+/// suffixes or Aramaic prefixes (the engine's default, 32, is Otzaria's other value).
+const int otzariaGrammaticalKtivVariants = 16;
+
+/// Otzaria's typo list budget for a word of a several-word query (`PHRASE_BUDGET`; its single
+/// word budget, 128, is the engine's default).
+const int otzariaPhraseTypoList = 64;
+
+/// A root's length as Otzaria counts it (`base_len`): every char but the marks.
+int _rootLength(String w) =>
+    w.runes.where((c) => !(c >= 0x0591 && c <= 0x05C7) && !(c >= 0x0300 && c <= 0x036F)).length;
+
 /// A user regex query (`/.../`, valid) as the engine's words: one regex word
-/// per space-separated part, or (Otzaria's line kind) a line regex.
+/// per space-separated part, or (Otzaria's line kind) a line regex, which
+/// keeps at most [otzariaMaxLineHits] matching lines.
 SearchOptions userRegexOptions(String query, {int contextWords = 8}) {
   final q = query.trim();
   if (parseUserRegex(q).kind == UserRegexKind.crossSpace) {
-    return SearchOptions(lineRegex: q, contextWords: contextWords);
+    return SearchOptions(lineRegex: q, contextWords: contextWords, maxHits: otzariaMaxLineHits);
   }
   final parts = q.substring(1, q.length - 1).split(RegExp(r'\s+')).where((p) => p.isNotEmpty);
   return SearchOptions(terms: [for (final p in parts) WordSpec(p, regex: p)], contextWords: contextWords);
@@ -198,8 +223,10 @@ class OtzariaSearch {
     this.partOfWordMaxLetters,
     this.grammarPrefixMaxLetters,
     this.marksIndex = false,
+    this.positionsIndex = true,
     this.customSpacing,
     this.negativeQuery = '',
+    this.negativeDistance,
     this.negativeScope = NegativeScope.wordDistance,
     this.negativeWordOptions,
     Map<int, List<String>>? negativeAlternativeWords,
@@ -228,6 +255,9 @@ class OtzariaSearch {
   /// Fuzzy mode edit distance (Otzaria kMaxFuzzyDistance = 2).
   final int fuzzyDistance;
 
+  /// [fuzzyDistance] within Otzaria's 0..2 (the engine takes any distance).
+  int get _fuzzy => fuzzyDistance.clamp(0, 2);
+
   /// Otzaria's wordMatchMode / wordMatchCount (count is for atLeast). Only
   /// the advanced mode honours it (exact and fuzzy run "all").
   final WordMatchMode wordMatchMode;
@@ -247,16 +277,27 @@ class OtzariaSearch {
   /// The index was built with keepMarks (nikud/te'amim kept in terms).
   final bool marksIndex;
 
+  /// The index stores word positions ([IndexInfo.positions]): a quoted phrase
+  /// among the negative words of [NegativeScope.sameSection] (and an acronym
+  /// phrase) then drops only a section holding it adjacent and in order, as
+  /// Otzaria's phrase query (the engine's `sameSectionAdjacent`, which needs
+  /// positions). Without positions each of its words counts anywhere in the section.
+  final bool positionsIndex;
+
   /// Otzaria's customSpacing: gap per consecutive word pair (index i = between
   /// word i and i+1). As Otzaria 7.6.2's `resolve_gaps`: a missing pair takes
   /// [distance], and any order is ignored when it is set.
   final Map<int, int>? customSpacing;
 
-  /// Otzaria's negativeQuery: words that must not appear. It runs with the
-  /// same distance / order as the positive query (Otzaria passes
-  /// `negativeDistance: state.distance`, `negativeScope: proximityScope`),
-  /// with options per word ([negativeWordOptions]). Empty = none.
+  /// Otzaria's negativeQuery: words that must not appear. It runs with its own
+  /// distance ([negativeDistance], Otzaria's `negativeDistance ?? distance`) and the
+  /// positive query's order (Otzaria passes `negativeScope: proximityScope`), with
+  /// options per word ([negativeWordOptions]). Empty = none.
   final String negativeQuery;
+
+  /// Otzaria's negativeDistance: the negative words' distance under
+  /// [NegativeScope.wordDistance]. Null = [distance], as Otzaria.
+  final int? negativeDistance;
 
   /// Otzaria's negativeSearchOptions as the app sends them
   /// (`effectiveNegativeSearchOptions`: its negative global set expanded onto
@@ -359,10 +400,58 @@ class OtzariaSearch {
       ..suffixMaxLetters = suffixMaxLetters
       ..partOfWordMaxLetters = partOfWordMaxLetters
       ..grammarPrefixMaxLetters = grammarPrefixMaxLetters
-      // Otzaria 7.6.2's advanced prefix / suffix windows (user_prefix_window /
-      // user_suffix_window), by the root's length.
-      ..otzariaAffixWindows = true;
+      // Otzaria 7.0.1's typo search (its sampled list, the last letter's edits
+      // with the plain affix rules)
+      ..typoMode = TypoMode.sampledList
+      // Otzaria applies the part-of-word window per root (`affix_arms(root)`)
+      ..windowPerForm = true;
     return s;
+  }
+
+  /// Otzaria's per-word limits, which the engine leaves to its host: the advanced prefix /
+  /// suffix windows by the root's length ([otzariaPrefixWindow] / [otzariaSuffixWindow], unless
+  /// [prefixMaxLetters] / [suffixMaxLetters] are set), the ktiv variants through the
+  /// grammatical arms ([otzariaGrammaticalKtivVariants]) and the typo list of a word of a
+  /// several-word query ([otzariaPhraseTypoList]). Each word and each word-object alternative
+  /// takes them from its own effective options (its own flag, else its word's, else the
+  /// global one).
+  void _otzariaLimits(SearchOptions s) {
+    final positives = s.terms.where((t) => t.exclude != true).length;
+    final negatives = s.terms.where((t) => t.exclude == true).length;
+    void visit(WordSpec w, WordOptions? parent, bool phrase) {
+      final o = w.options;
+      bool eff(bool? own, bool? up, bool global) => own ?? up ?? global;
+      final advPre = eff(o.advancedPrefixes, parent?.advancedPrefixes, s.advancedPrefixes);
+      final advSuf = eff(o.advancedSuffixes, parent?.advancedSuffixes, s.advancedSuffixes);
+      final part = eff(o.partOfWord, parent?.partOfWord, s.partOfWord);
+      final grammar = eff(o.grammarPrefixes, parent?.grammarPrefixes, s.grammarPrefixes) ||
+          eff(o.grammarSuffixes, parent?.grammarSuffixes, s.grammarSuffixes) ||
+          eff(o.aramaicPrefixes, parent?.aramaicPrefixes, s.aramaicPrefixes);
+      // one side alone: both sides together are the part-of-word window
+      if (!part && advPre && !advSuf && prefixMaxLetters == null) {
+        o.prefixMaxLetters ??= otzariaPrefixWindow(_rootLength(w.text));
+      }
+      if (!part && advSuf && !advPre && suffixMaxLetters == null) {
+        o.suffixMaxLetters ??= otzariaSuffixWindow(_rootLength(w.text));
+      }
+      if (grammar) o.ktivMaxVariants ??= otzariaGrammaticalKtivVariants;
+      if (phrase) o.typoListMax ??= otzariaPhraseTypoList;
+      final up = WordOptions(
+        advancedPrefixes: advPre,
+        advancedSuffixes: advSuf,
+        partOfWord: part,
+        grammarPrefixes: eff(o.grammarPrefixes, parent?.grammarPrefixes, s.grammarPrefixes),
+        grammarSuffixes: eff(o.grammarSuffixes, parent?.grammarSuffixes, s.grammarSuffixes),
+        aramaicPrefixes: eff(o.aramaicPrefixes, parent?.aramaicPrefixes, s.aramaicPrefixes),
+      );
+      for (final a in w.alternatives) {
+        if (a is WordSpec) visit(a, up, phrase);
+      }
+    }
+
+    for (final t in s.terms) {
+      visit(t, null, t.exclude == true ? negatives > 1 : positives > 1);
+    }
   }
 
   /// Word [i]'s overrides of the global options ([own] vs [global]) and its
@@ -426,15 +515,18 @@ class OtzariaSearch {
     }
     // proximityScope: wordDistance → distance/order; sameParagraph → the
     // whole line, no limits.
+    // The engine takes no rule from the positive query: the rule is sent here.
     final limits = negativeScope == NegativeScope.wordDistance && words.length > 1;
     // the demo has no separate negative spacing (Otzaria's
-    // negativeCustomSpacing): the positive distance and order
+    // negativeCustomSpacing, which defaults to none): negativeDistance ??
+    // distance for every pair, with the positive order
     // sameSection: the engine drops every line of a section holding every
     // negative word (the index keeps each line's section id)
     return ExcludeOptions(
         phraseAlternatives: _phraseAlternatives(words, (i) => options[i]),
-        proximity: limits ? _proximity(words.length, null) : null,
-        sameSection: negativeScope == NegativeScope.sameSection);
+        proximity: limits ? _proximity(words.length, null, distance: negativeDistance ?? distance) : null,
+        sameSection: negativeScope == NegativeScope.sameSection,
+        sameSectionAdjacent: negativeScope == NegativeScope.sameSection && positionsIndex);
   }
 
   /// Otzaria's `resolve_gaps` + `resolve_proximity` (hebrew_query.rs) for
@@ -442,13 +534,14 @@ class OtzariaSearch {
   /// [spacing], each pair its value (a missing pair takes [distance], as
   /// Otzaria 7.6.2), in order; without, [distance] for every pair, in order or (anyOrder)
   /// all words inside one window of (k-1)(distance+1) positions.
-  Proximity _proximity(int wordCount, Map<int, int>? spacing) {
+  Proximity _proximity(int wordCount, Map<int, int>? spacing, {int? distance}) {
+    final d = distance ?? this.distance;
     if (spacing == null || spacing.isEmpty) {
       return anyOrder
-          ? Proximity.anyOrder(distance)
-          : Proximity.ordered(List.filled(wordCount - 1, distance));
+          ? Proximity.anyOrder(d)
+          : Proximity.ordered(List.filled(wordCount - 1, d));
     }
-    return Proximity.ordered([for (var i = 0; i < wordCount - 1; i++) spacing[i] ?? distance]);
+    return Proximity.ordered([for (var i = 0; i < wordCount - 1; i++) spacing[i] ?? d]);
   }
 
   /// The negative words (advanced mode only). As for the positive words,
@@ -540,9 +633,9 @@ class OtzariaSearch {
       terms.add(otzariaWord(words[k],
           options: _wordOverride(o, global, alts),
           phrase: sentPhrases[k],
-          fuzzy: mode == SearchMode.fuzzy ? fuzzyDistance : null)
+          fuzzy: mode == SearchMode.fuzzy ? _fuzzy : null)
         // a word-object alternative inherits no kind flag (fuzzy included): give it the word's
-        ..alternatives.addAll([for (final a in alts) otzariaWord(a, fuzzy: mode == SearchMode.fuzzy ? fuzzyDistance : null)]));
+        ..alternatives.addAll([for (final a in alts) otzariaWord(a, fuzzy: mode == SearchMode.fuzzy ? _fuzzy : null)]));
     }
     final negatives = <WordSpec>[];
     final exclude = _exclude(negatives);
@@ -577,9 +670,7 @@ class OtzariaSearch {
       magicDictionary!.expand(s, {for (var k = 0; k < words.length; k++) k: words[k]},
           phraseWords: {for (var k = 0; k < words.length; k++) if (lexicalPhrase || sentPhrases[k] != null) k});
     }
-    // the negative query's default: Otzaria's distance and any order (its
-    // negative custom spacing defaults to none)
-    if (mode == SearchMode.advanced) s.proximityBase = (distance: distance, anyOrder: anyOrder);
+    _otzariaLimits(s);
     return s;
   }
 }

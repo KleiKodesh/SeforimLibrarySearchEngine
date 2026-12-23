@@ -125,7 +125,7 @@ pub fn round_trip(msgpack: bool) {
             assert_eq!((&c["total"], &c["exact"], &c["declined"]), (&json!(want.len()), &json!(true), &json!(false)), "{sources}");
             assert_eq!(c["books"], counts["books"], "{sources}");
         }
-        let bad = enc(msgpack, &json!({"terms": [{"text": "alpha", "fuzzy_distance": 9}]}));
+        let bad = enc(msgpack, &json!({"terms": [{"text": "alpha", "fuzzy_distance": "nine"}]}));
         assert!(se_search_count(lib, bad.as_ptr(), bad.len(), ptr::null()).is_null());
 
         // the low-level request form (no "terms")

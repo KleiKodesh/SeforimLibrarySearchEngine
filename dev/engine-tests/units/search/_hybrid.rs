@@ -1089,7 +1089,7 @@ fn otzaria_ranking_ranks_by_place_with_each_word_once() {
     let mut r = positions_request();
     let plain = index.hybrid_search(&r, None, None).unwrap();
     assert_eq!(plain.hits[0].line_index, 0, "term frequencies count without the option");
-    r.otzaria_ranking = true;
+    r.plain_fusion = true;
     let got = index.hybrid_search(&r, None, None).unwrap();
     let order: Vec<u64> = got.hits.iter().map(|h| h.line_index).collect();
     assert_eq!(order, vec![1, 2, 0]);

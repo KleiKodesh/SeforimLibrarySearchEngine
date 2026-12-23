@@ -43,6 +43,7 @@ search options (Otzaria names):
   --exclude-options grammar-prefixes,ktiv,...   the negative words' own options (Otzaria's
                       negative options, on every negative word; "" = none). Absent: the options above
   --exclude-scope distance|paragraph|section   (negativeScope; default distance; section: in the engine)
+  --exclude-distance N   (negativeDistance; default --distance)
   --scope section     Otzaria's SameSection scope (words anywhere under one heading)
   --scope paragraph   Otzaria's SameParagraph scope (every word in the line, any order and distance)
   --cross-line        a match may continue onto the next line (Otzaria's continues_to_next_line)
@@ -51,7 +52,7 @@ search options (Otzaria names):
   --limit N (100: rows per page) --offset N (0) --pages N (1: pages shown one after another)  --context N (8)
   --count             exact totals: all lines passing every filter, and per book
   --order catalog|relevance|generation  results order (Otzaria's sortBy; default catalog)
-  --otzaria-relevance relevance ranked as Otzaria 7.6.2 (exact word by BM25, no tiers, no base books first)
+  --otzaria-relevance relevance ranked as Otzaria 7.6.2 (search option bm25Relevance: exact word by BM25, no tiers, no base books first)
   --max-expanded N    each word's expansion cap (Otzaria's maxExpansions; default the engine's)
   --generations file  generation order: {"bookId": generation} (the app's chronologicalOrderForBook)
   --books 1,2,3       only these book ids
@@ -67,7 +68,7 @@ Map<String, String?> _parse(List<String> args, List<String> rest) {
     'match-count', 'exclude', 'exclude-scope', 'exclude-options', 'dictionary', 'acronyms', 'group', 'group-scan',
     'order', 'scope', 'lexical', 'max-books', 'books', 'k', 'ort', 'model', 'query-file', 'vectors', 'line', //
     'lines', 'query', 'threads', 'repeat', 'chunking-identity', 'report', 'graph', 'identity', 'queries', 'segment', 'manifest', //
-    'replay', 'runs', 'page', 'dump-request', 'generations', 'max-expanded',
+    'replay', 'runs', 'page', 'dump-request', 'generations', 'max-expanded', 'exclude-distance',
   };
   for (var i = 0; i < args.length; i++) {
     final a = args[i];
@@ -581,6 +582,7 @@ SearchOptions _buildRequest(SeforimDb db, IndexInfo info, Map<String, String?> o
     },
     wordMatchCount: _int(o, 'match-count') ?? 1,
     negativeQuery: negWords.join(' '),
+    negativeDistance: _int(o, 'exclude-distance'),
     negativeWordOptions: negOptions == null ? null : {for (var i = 0; i < negWords.length; i++) i: negOptions},
     negativeAlternativeWords: negAlts,
     acronymLexicon: o['acronyms'] == null ? null : AcronymLexicon.load(o['acronyms']!),
@@ -597,6 +599,7 @@ SearchOptions _buildRequest(SeforimDb db, IndexInfo info, Map<String, String?> o
     partOfWordMaxLetters: _int(o, 'partial-max'),
     grammarPrefixMaxLetters: _int(o, 'grammar-prefix-max'),
     marksIndex: info.keepMarks,
+    positionsIndex: info.positions,
     customSpacing:
         o['spacing'] == null ? null : {for (final (i, g) in o['spacing']!.split(',').indexed) i: int.parse(g.trim())},
   );
@@ -621,7 +624,7 @@ SearchOptions _buildRequest(SeforimDb db, IndexInfo info, Map<String, String?> o
   }
   // relevance: base books (isBaseBook) first within each tier (issue #6)
   if (request.order == ResultsOrder.relevance) request.baseBooks.addAll(db.baseBooks());
-  request.otzariaRelevance = o.containsKey('otzaria-relevance');
+  request.bm25Relevance = o.containsKey('bm25-relevance') || o.containsKey('otzaria-relevance');
   if (o['max-expanded'] != null) request.maxExpandedTerms = int.parse(o['max-expanded']!);
   req.warnings.toSet().forEach((w) => stderr.writeln('warning: $w'));
   request.crossLine = o.containsKey('cross-line');

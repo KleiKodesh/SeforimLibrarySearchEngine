@@ -158,12 +158,17 @@ fn part_of_word() {
     assert!(!matches(&a4, "אבגתורות")); // 3 before > 2
 }
 
-// Otzaria's part-of-word window is per root (`affix_arms(root)` for every typo edit and ktiv
-// form): a typo edit that drops a letter of a 4-letter word leaves a 3-letter root, which takes
-// 3 letters on each side; the word itself keeps 2 (parity run 51104145572, typo-partial-medium).
+// `window_per_form` (Otzaria's part-of-word window per root, `affix_arms(root)` for every typo
+// edit and ktiv form): a typo edit that drops a letter of a 4-letter word leaves a 3-letter
+// root, which takes 3 letters on each side; the word itself keeps 2 (parity run 51104145572,
+// typo-partial-medium). Off (default): one window, from the typed word's letters.
 #[test]
 fn part_of_word_window_is_per_root() {
-    let a = walk("יצחק", otz(WalkOptions { part_of_word: true, ..Default::default() }));
+    let off = walk("יצחק", otz(WalkOptions { part_of_word: true, ..Default::default() }));
+    assert!(!matches(&off, "ויחקרנו"));
+    assert!(!matches(&off, "מלויצק"));
+    assert!(matches(&off, "ויחקרנ"));
+    let a = walk("יצחק", otz(WalkOptions { part_of_word: true, window_per_form: true, ..Default::default() }));
     // יחק (צ dropped) + 3 letters after, 1 before
     assert!(matches(&a, "ויחקרנו"));
     // לו + יצק (ח dropped) ... 3 letters before
@@ -172,10 +177,13 @@ fn part_of_word_window_is_per_root() {
     assert!(!matches(&a, "אבגיצחקדהו"));
     assert!(matches(&a, "אביצחקדה"));
     // a caller-set window is one window for every root
-    let one = walk("יצחק", otz(WalkOptions { part_of_word: true, part_of_word_max_letters: Some(2), ..Default::default() }));
+    let one = walk(
+        "יצחק",
+        otz(WalkOptions { part_of_word: true, part_of_word_max_letters: Some(2), window_per_form: true, ..Default::default() }),
+    );
     assert!(!matches(&one, "ויחקרנו"));
     // the same through the walk query on an index that keeps marks
-    let q = marked("יצחק", otz(WalkOptions { part_of_word: true, ..Default::default() }));
+    let q = marked("יצחק", otz(WalkOptions { part_of_word: true, window_per_form: true, ..Default::default() }));
     assert!(acc(&q, "ויחקרנו"));
     assert!(!acc(&q, "אבגיצחקדהו"));
 }
@@ -255,9 +263,9 @@ fn advanced_suffixes_any_letter() {
     assert!(!matches(&a, "תורהקקקקקק")); // 6 > 5
 }
 
-fn check_windows(otzaria: bool, cases: [(&str, usize, usize); 4]) {
-    let prefix = WalkOptions { advanced_prefixes: true, otzaria_affix_windows: otzaria, ..Default::default() };
-    let suffix = WalkOptions { advanced_suffixes: true, otzaria_affix_windows: otzaria, ..Default::default() };
+fn check_windows(cases: [(&str, usize, usize); 4]) {
+    let prefix = WalkOptions { advanced_prefixes: true, ..Default::default() };
+    let suffix = WalkOptions { advanced_suffixes: true, ..Default::default() };
     let k = |n: usize| "\u{05E7}".repeat(n);
     // (root, letters before, letters after)
     for (root, before, after) in cases {
@@ -270,26 +278,11 @@ fn check_windows(otzaria: bool, cases: [(&str, usize, usize); 4]) {
     }
 }
 
-// Otzaria 7.6.2 user_prefix_window / user_suffix_window (option otzaria_affix_windows):
-// the windows by the root's length.
-#[test]
-fn advanced_windows_follow_the_roots_length() {
-    check_windows(
-        true,
-        [
-            ("\u{05D0}\u{05DE}\u{05E8}", 3, 5),
-            ("\u{05E8}\u{05D1}", 4, 6),
-            ("\u{05E8}", 5, 7),
-            ("\u{05EA}\u{05D5}\u{05E8}\u{05D4}", 3, 5),
-        ],
-    );
-}
-
-// Default (option off): 5 before / 7 after a word of up to 3 letters, else 3 / 5.
+// Default: 5 before / 7 after a word of up to 3 letters, else 3 / 5 (a host with windows by
+// the root's length, as Otzaria's profile, sends `prefix_max_letters` / `suffix_max_letters`).
 #[test]
 fn advanced_windows_default_short_word_rule() {
     check_windows(
-        false,
         [
             ("\u{05D0}\u{05DE}\u{05E8}", 5, 7),
             ("\u{05E8}\u{05D1}", 5, 7),
@@ -375,10 +368,72 @@ fn typo() -> WalkOptions {
 }
 
 fn otz(o: WalkOptions) -> WalkOptions {
-    WalkOptions { spelling_errors: true, typo_mode: TypoMode::Otzaria, ..o }
+    WalkOptions { spelling_errors: true, typo_mode: TypoMode::SampledList, ..o }
 }
 
-// TypoMode::Otzaria, Otzaria's typo_tolerance_scales_with_word_length
+fn edits(o: WalkOptions) -> WalkOptions {
+    WalkOptions { spelling_errors: true, ..o }
+}
+
+// The default typo mode (TypoMode::EditRoots): a lone 4+-letter word with typo only is the edit
+// automaton; with another option or in a phrase every single edit is a core form (no sampled
+// list: a list form through ktiv, two changes, is not reached); the last letter's edits take
+// the ordinary affix rules of the edited root; 3 letters the confusions.
+#[test]
+fn default_typo_is_edit_roots() {
+    assert_eq!(WalkOptions::default().typo_mode, TypoMode::EditRoots);
+    let a = walk("ברכה", edits(WalkOptions::default()));
+    for v in ["ברכה", "ברכ", "רבכה", "בברכה", "ברקה", "ברכגה", "ברזה"] {
+        assert!(matches(&a, v), "{v}");
+    }
+    assert!(!matches(&a, "ברזגה"));
+    let a = walk("ברכה", edits(WalkOptions { grammar_prefixes: true, ..Default::default() }));
+    for v in ["ברכ", "רבכה", "בברכה", "וברכה", "ברכגה", "וברזה", "ברכהת", "רכה"] {
+        assert!(matches(&a, v), "{v}");
+    }
+    assert!(!matches(&a, "ברזגה"));
+    // no sampled list: a transposition through a ktiv insertion (two changes) is out; the
+    // sampled list mode reaches it
+    let ktiv = WalkOptions { ktiv_male_haser: true, ..Default::default() };
+    assert!(!matches(&walk("ברכה", edits(ktiv)), "רביכה"));
+    assert!(matches(&walk("ברכה", otz(ktiv)), "רביכה"));
+    // the last letter's edits are ordinary roots: a final letter takes a suffix on its base
+    // form only (the sampled list mode reads them as any letter)
+    let a = walk("\u{05E9}\u{05DC}\u{05D5}\u{05DD}", edits(WalkOptions { grammar_suffixes: true, ..Default::default() }));
+    assert!(matches(&a, "\u{05E9}\u{05DC}\u{05D5}\u{05E0}\u{05D5}")); // last letter edited + suffix
+    assert!(!matches(&a, "\u{05E9}\u{05DC}\u{05D5}\u{05DF}\u{05D5}")); // a final letter takes none
+    assert!(matches(&a, "\u{05E9}\u{05DC}\u{05DE}\u{05D9}\u{05DD}")); // deletion root, base form + suffix
+    // 3 letters: the confusions, also in a phrase
+    let a = walk("שבת", edits(WalkOptions { phrase_word: true, ..Default::default() }));
+    assert!(matches(&a, "שבט"));
+    assert!(matches(&a, "סבת"));
+    assert!(!matches(&a, "שבר"));
+    // typos as core forms reach the FM sidecar (cores), the lone word does not (edit states)
+    let q = marked("ברכה", edits(WalkOptions { part_of_word: true, ..Default::default() }));
+    let cores = q.substring_cores().unwrap();
+    assert!(cores.iter().any(|c| c == "ברזה") && cores.iter().any(|c| c == "ברכ"));
+    assert!(marked("ברכה", edits(WalkOptions::default())).substring_cores().is_none());
+}
+
+// `ktiv_max_variants`: one limit (default 32), the same with grammatical options (no halving);
+// the sampled list's length is `typo_list_max` (default 128, also in a phrase).
+#[test]
+fn ktiv_and_typo_list_limits_are_values() {
+    let word = "\u{05D2}\u{05D5}\u{05E8}\u{05D9}\u{05D5}\u{05EA}\u{05D9}\u{05D4}\u{05DD}";
+    let all = word_variants::ktiv_male_haser_variants_limited(word, 32);
+    assert!(all.len() > 16, "{}", all.len());
+    let late = &all[all.len() - 1];
+    let gram = WalkOptions { ktiv_male_haser: true, grammar_prefixes: true, ..Default::default() };
+    assert!(matches(&walk(word, gram), late), "{late}");
+    assert!(!matches(&walk(word, WalkOptions { ktiv_max_variants: Some(16), ..gram }), late), "{late}");
+    assert!(matches(&walk(word, WalkOptions { ktiv_max_variants: Some(1), ..gram }), word));
+    // the sampled list (its forms through ktiv): `typo_list_max` long, in a phrase too
+    let ktiv = otz(WalkOptions { ktiv_male_haser: true, phrase_word: true, ..Default::default() });
+    assert!(matches(&walk("ברכה", ktiv), "רביכה"));
+    assert!(!matches(&walk("ברכה", WalkOptions { typo_list_max: Some(1), ..ktiv }), "רביכה"));
+}
+
+// TypoMode::SampledList (Otzaria), Otzaria's typo_tolerance_scales_with_word_length
 // and advanced_typo_only_single_word_covers_full_edit_distance: a lone
 // 4+-letter word with typo only gets the Levenshtein-1 scan.
 #[test]
@@ -398,7 +453,7 @@ fn otzaria_typo_lone_word_is_edit_distance_1() {
     assert!(!matches(&walk("אב", otz(WalkOptions::default())), "עב"));
 }
 
-// TypoMode::Otzaria (engine 7.0.1): with another option, or inside a
+// TypoMode::SampledList (Otzaria engine 7.0.1): with another option, or inside a
 // phrase, the sampled list (generate_typo_variations) plus every
 // single-letter edit of the typed form (generate_typo_edits) replace
 // the scan.

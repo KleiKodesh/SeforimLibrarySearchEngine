@@ -753,12 +753,9 @@ use std::collections::{BTreeSet, HashSet};
 // `query_words_hold_only_term_quotes`).
 use crate::tokenizer::character_classifier::is_term_quote;
 
-/// Cap on כתיב מלא/חסר variants of one form (Otzaria `MAX_SPELLING_BRANCHES`).
+/// The default cap on כתיב מלא/חסר variants of one form (Otzaria
+/// `MAX_SPELLING_BRANCHES`); a request sets its own (`ktiv_max_variants`).
 pub const KTIV_VARIANTS_CAP: usize = 32;
-
-/// The same cap when the variants fan through grammatical prefixes/suffixes or
-/// Aramaic prefixes (Otzaria `MAX_GRAMMATICAL_SPELLING_BRANCHES`).
-pub const KTIV_GRAMMATICAL_VARIANTS_CAP: usize = 16;
 
 /// כתיב מלא/חסר, a port of Otzaria's `generate_spelling_variations`
 /// (hebrew_query.rs): up to `limit` variants by rule-based edits of י/ו, the
@@ -1030,6 +1027,21 @@ fn common_typo_variations(chars: &[char], out: &mut Vec<String>, seen: &mut Hash
     }
 }
 
+/// The letter confusions of `word` ([`typo_substitutions`]): each letter
+/// that has confusions replaced by one of them, one letter at a time.
+pub fn typo_confusions(word: &str) -> BTreeSet<String> {
+    let chars: Vec<char> = word.chars().collect();
+    let mut out = BTreeSet::new();
+    for (i, &c) in chars.iter().enumerate() {
+        for &sub in typo_substitutions(c) {
+            let mut v = chars.clone();
+            v[i] = sub;
+            out.insert(v.iter().collect());
+        }
+    }
+    out
+}
+
 /// Otzaria `generate_typo_variations`, original first, capped at `max`:
 /// nothing for ≤2 letters, the letter confusions for 3, and for ≥4 the
 /// confusions and transpositions, then single deletions, then single
@@ -1276,17 +1288,17 @@ pub mod options_automaton {
 //! prefixes/suffixes, incl. Aramaic) or a counted any-letter run (advanced /
 //! part-of-word). Core variants come from the enabled generators (ktiv
 //! מלא/חסר, Aramaic endings); the typo option adds edit states to the core
-//! phase (a lone word, or `TypoMode::FullEdit1`) or, in Otzaria mode, its
-//! sampled list and the 7.0.1 single-letter edit roots as core forms (their
-//! affixes derived from each edited root). The walk visits only branches a candidate shape allows; the index
-//! itself verifies existence.
+//! phase (a lone word, or `TypoMode::FullEdit1`) or, by default, its
+//! single-letter edits as core forms (their affixes derived from each edited
+//! root; `TypoMode::SampledList` adds a sampled list first). The walk visits
+//! only branches a candidate shape allows; the index itself verifies existence.
 //!
 //! Options (per the Otzaria spec):
 //! - חלק ממילה: word inside a larger word, ≤3 any-letters per side (≤2 when
 //!   the word has ≥4 letters). ספר ↔ מספרים.
 //! - כתיב מלא/חסר: Otzaria's י/ו rules (`word_variants::ktiv_male_haser_variants_limited`):
-//!   מצות ↔ מצוות but not מצת, אותו ↛ אות, שבת ↛ שבות (≤32 variants, 16
-//!   with grammatical options).
+//!   מצות ↔ מצוות but not מצת, אותו ↛ אות, שבת ↛ שבות (≤32 variants, or the
+//!   request's `ktiv_max_variants`).
 //! - קידומות דקדוקיות: Otzaria's three optional slots (`prefix_group`):
 //!   one of ו מ דא כש כ ב ש ל ה ד, then one of כש כ ב ש ל ה ד, then ה
 //!   (והתורה, ושבכשה…); with Aramaic the first slot also takes א
@@ -1300,9 +1312,9 @@ pub mod options_automaton {
 //! - סיומות ארמיות: ending equivalence ה↔א, ם↔ן on the root.
 //! - Always (unless `exact_quotes`): an index term also matches by its
 //!   quote-free form, רמבם ↔ רמב"ם (Otzaria's quote-free twin, at query time).
-//! - קידומות/סיומות מתקדם: ANY letters — before the root ≤5 / ≤4 / ≤3 letters for a
-//!   root of 1 / 2 / 3+ chars, after it ≤7 / ≤6 / ≤5 (Otzaria's `user_prefix_window` /
-//!   `user_suffix_window`, marks not counted); both together ≡ חלק ממילה.
+//! - קידומות/סיומות מתקדם: ANY letters — before the word ≤5 letters for a word of up
+//!   to 3 letters, else ≤3; after it ≤7 / ≤5 (or the caller's `prefix_max_letters` /
+//!   `suffix_max_letters`); both together ≡ חלק ממילה.
 //! - התעלם מגרשיים: the canonical '"' is transparent anywhere.
 //! - שגיאות כתיב (Otzaria's typo option, `generate_typo_variations` /
 //!   its Levenshtein-1 scan): a typed word of ≥4 letters (quotes and marks
@@ -1329,35 +1341,12 @@ use crate::search::term_expansion::word_variants;
 /// on each side instead of 2).
 pub const SHORT_WORD_MAX_LETTERS: usize = 3;
 
-/// קידומות (מתקדם): Otzaria 7.6.2's window (`user_prefix_window`) before a
-/// root of `root_len` chars (marks not counted): 5, 4, then 3. Used only with
-/// [`WalkOptions::otzaria_affix_windows`].
-pub fn advanced_prefix_window(root_len: usize) -> u32 {
-    match root_len {
-        0 => 0,
-        1 => 5,
-        2 => 4,
-        _ => 3,
-    }
-}
-
-/// סיומות (מתקדם): Otzaria 7.6.2's window (`user_suffix_window`) after a
-/// root: 7, 6, then 5. Used only with [`WalkOptions::otzaria_affix_windows`].
-pub fn advanced_suffix_window(root_len: usize) -> u32 {
-    match root_len {
-        0 => 0,
-        1 => 7,
-        2 => 6,
-        _ => 5,
-    }
-}
-
 /// Which rule set the ktiv male / haser option uses.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum KtivRules {
-    /// Otzaria's vav / yod rules (`word_variants::ktiv_male_haser_variants_limited`).
+    /// The vav / yod rules (Otzaria's, `word_variants::ktiv_male_haser_variants_limited`).
     #[default]
-    Otzaria,
+    VavYod,
     /// FtsLib's `KetivExpander` rules (`spelling_variants::ftslib_ketiv_variants`,
     /// cap 40): the word and its variants as core forms.
     FtsLib,
@@ -1366,16 +1355,26 @@ pub enum KtivRules {
 /// How the typo option (שגיאות כתיב) expands a word.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TypoMode {
-    /// Exactly Otzaria (engine 7.0.1, default): edit distance 1 (its
-    /// Levenshtein-1 scan) when the word has 4+ letters, typo is its only
-    /// expansion option and it is the query's only word; otherwise Otzaria's
-    /// sampled list (`generate_typo_variations`: confusions, transpositions,
-    /// deletions, insertions of 13 letters; 3 letters: confusions only; cap
-    /// 128, 64 in a phrase), composed with the other options, plus from 4
-    /// letters every single-letter edit of the typed form as its own root
-    /// (`generate_typo_edits`, see [`typo_edit_roots`]).
+    /// Default: edit distance 1. A word of 4+ letters that is the query's
+    /// only word with typo as its only expansion option takes the edit
+    /// states of the walk; otherwise every single-letter edit of the typed
+    /// form is a core form of its own (see [`typo_edit_roots`]: its affixes
+    /// derived from the edited root), composed with the other options (the
+    /// FM sidecar finds their terms by substring). 3 letters: the letter
+    /// confusions ([`word_variants::typo_substitutions`]) as core forms; ≤2
+    /// letters nothing. A cap that overflows keeps the forms without a typo
+    /// first.
     #[default]
-    Otzaria,
+    EditRoots,
+    /// Otzaria 7.0.1's typo search: as [`TypoMode::EditRoots`], plus its
+    /// sampled list before the edits (`generate_typo_variations`:
+    /// confusions, transpositions, deletions, insertions of 13 letters; at
+    /// most [`WalkOptions::typo_list_max`], default 128), whose forms also
+    /// fan through ktiv; the edits ending in a changed or added last letter
+    /// take the plain affix rules (Otzaria's wildcard letter: no
+    /// final-letter base form, no final-he stems); a cap that overflows
+    /// keeps the forms without a typo, then the list, then the edits.
+    SampledList,
     /// Edit distance 1 for every word of ≥4 letters in every combination
     /// (confusions only for 3 letters, nothing for ≤2).
     FullEdit1,
@@ -1398,11 +1397,11 @@ pub struct WalkOptions {
     pub ktiv_rules: KtivRules,
     /// חלק ממילה
     pub part_of_word: bool,
-    /// קידומות (מתקדם) — up to N Hebrew letters (and quotes) before the word:
-    /// [`advanced_prefix_window`] (5 / 4 / 3); `prefix_max_letters` overrides
+    /// קידומות (מתקדם) — up to N Hebrew letters (and quotes) before the word
+    /// (see `prefix_max_letters`)
     pub advanced_prefixes: bool,
-    /// סיומות (מתקדם) — up to N Hebrew letters (and quotes) after the word:
-    /// [`advanced_suffix_window`] (7 / 6 / 5); `suffix_max_letters` overrides
+    /// סיומות (מתקדם) — up to N Hebrew letters (and quotes) after the word
+    /// (see `suffix_max_letters`)
     pub advanced_suffixes: bool,
     /// התעלם מגרשיים
     pub ignore_quotes: bool,
@@ -1415,8 +1414,8 @@ pub struct WalkOptions {
     pub spelling_errors: bool,
     /// Which typo behaviour [`Self::spelling_errors`] uses.
     pub typo_mode: TypoMode,
-    /// The word is one of several in the query (Otzaria's phrase budget,
-    /// and no Levenshtein scan in [`TypoMode::Otzaria`]). Set by the engine.
+    /// The word is one of several in the query (no edit states for its
+    /// typos unless [`TypoMode::FullEdit1`]). Set by the engine.
     pub phrase_word: bool,
     /// Otzaria's `match_nikud` (its nikud option): every nikud mark typed in the word
     /// (vowels, dagesh, rafe, shin / sin dots, qamatz qatan) is required on
@@ -1431,14 +1430,12 @@ pub struct WalkOptions {
     /// ([`crate::search::term_expansion::ignore_nikud::MarkFree`]) unless the word requires typed marks.
     pub marked_terms: bool,
 
-    // ── Limits, set by the caller (Otzaria). None = the defaults below. ──
+    // ── Limits, set by the caller. None = the defaults below. ──
     /// קידומות (מתקדם): max letters before the word. Default 5 for a word of
-    /// up to [`SHORT_WORD_MAX_LETTERS`] letters, else 3; with
-    /// `otzaria_affix_windows`, [`advanced_prefix_window`] (5 / 4 / 3).
+    /// up to [`SHORT_WORD_MAX_LETTERS`] letters, else 3.
     pub prefix_max_letters: Option<u32>,
     /// סיומות (מתקדם): max letters after the word. Default 7 for a word of
-    /// up to [`SHORT_WORD_MAX_LETTERS`] letters, else 5; with
-    /// `otzaria_affix_windows`, [`advanced_suffix_window`] (7 / 6 / 5).
+    /// up to [`SHORT_WORD_MAX_LETTERS`] letters, else 5.
     pub suffix_max_letters: Option<u32>,
     /// חלק ממילה: max letters on each side. Default 3, or 2 for a word of
     /// ≥4 letters.
@@ -1446,12 +1443,19 @@ pub struct WalkOptions {
     /// קידומות דקדוקיות: optional cap on the letters of a stacked prefix.
     /// None (default) = Otzaria's full three-slot set (up to 5 letters).
     pub grammar_prefix_max_letters: Option<u32>,
-    /// Advanced prefixes / suffixes take Otzaria 7.6.2's windows by the root's
-    /// length ([`advanced_prefix_window`] / [`advanced_suffix_window`]). Off
-    /// (default): 5 before / 7 after a word of up to [`SHORT_WORD_MAX_LETTERS`]
-    /// letters, else 3 / 5. Either way the capped walk keeps the best-ranked
-    /// forms, so the window is a bound on the letters, not the result's size.
-    pub otzaria_affix_windows: bool,
+    /// כתיב מלא/חסר (vav / yod rules): the most variants of one form.
+    /// None = [`word_variants::KTIV_VARIANTS_CAP`] (32).
+    pub ktiv_max_variants: Option<u32>,
+    /// [`TypoMode::SampledList`]: the sampled list's length. None = 128.
+    pub typo_list_max: Option<u32>,
+    /// Part of word (or advanced prefixes and suffixes together) without
+    /// `part_of_word_max_letters`: the window per core form, from the form's
+    /// own letters (3 a side for a form of up to [`SHORT_WORD_MAX_LETTERS`]
+    /// letters, else 2; mixed sets keep each form to its own window). Off
+    /// (default): one window for every form, from the typed word's letters.
+    /// Either way the capped walk keeps the best-ranked forms, so the window
+    /// is a bound on the letters, not the result's size.
+    pub window_per_form: bool,
 }
 
 /// First slot of the grammatical prefix (Otzaria `GRAM_PREFIX_ALTS_A`).
@@ -1633,8 +1637,11 @@ fn core_variants(word: &str, options: &WalkOptions, edits: bool) -> BTreeSet<Str
         set.insert(word);
         // 7.0.1 edits of the mark-free base, matched with free marks; no
         // Aramaic swap (`word_to_pattern_vocalized` has none)
-        if edits && matches!(typo_plan(&stripped, options), TypoPlan::ListAndEdits(_)) {
+        if edits && typo_plan(&stripped, options).edits() {
             set.extend(typo_edit_roots(&stripped, false));
+            if !typo_plan(&stripped, options).wild_tagged() {
+                set.extend(typo_edit_wild_roots(&stripped));
+            }
         }
         return set;
     }
@@ -1644,6 +1651,10 @@ fn core_variants(word: &str, options: &WalkOptions, edits: bool) -> BTreeSet<Str
     match plan {
         TypoPlan::List(cap) | TypoPlan::ListAndEdits(cap) => {
             set.extend(word_variants::otzaria_typo_variations(&word, cap))
+        }
+        TypoPlan::Confusions => {
+            set.insert(word.clone());
+            set.extend(word_variants::typo_confusions(&word));
         }
         _ => {
             set.insert(word.clone());
@@ -1665,13 +1676,9 @@ fn core_variants(word: &str, options: &WalkOptions, edits: bool) -> BTreeSet<Str
             forms
         });
     } else if options.ktiv_male_haser {
-        // Otzaria `spelling_limit`: a tighter cap through the grammatical arms.
-        let limit = if options.grammar_prefixes || options.grammar_suffixes || options.aramaic_prefixes
-        {
-            word_variants::KTIV_GRAMMATICAL_VARIANTS_CAP
-        } else {
-            word_variants::KTIV_VARIANTS_CAP
-        };
+        // one limit for every option set (a host wanting a tighter one
+        // through the grammatical arms, as Otzaria's `spelling_limit`, sends it)
+        let limit = crate::search::options::ktiv_limit(options.ktiv_max_variants);
         set = word_variants::expand_set(&set, |w| {
             word_variants::ktiv_male_haser_variants_limited(w, limit)
                 .into_iter()
@@ -1679,10 +1686,19 @@ fn core_variants(word: &str, options: &WalkOptions, edits: bool) -> BTreeSet<Str
         });
     }
     // 7.0.1 `typo_edit_branches`: the edits after the other forms, each its
-    // own root through `word_to_pattern` without spelling (so no ktiv
-    // variant), its affixes derived from the edited root itself
-    if edits && matches!(plan, TypoPlan::ListAndEdits(_)) {
+    // own root without spelling (so no ktiv variant), its affixes derived
+    // from the edited root itself; by default the edits of the last letter
+    // too (the sampled list mode tags them apart: [`tagged_wild_form`])
+    if edits && plan.edits() {
         set.extend(typo_edit_roots(&word, options.aramaic_suffixes));
+        if !plan.wild_tagged() {
+            let wild = typo_edit_wild_roots(&word);
+            set.extend(if options.aramaic_suffixes {
+                word_variants::expand_set(&wild, word_variants::aramaic_ending_variants)
+            } else {
+                wild
+            });
+        }
     }
     set
 }
@@ -1803,14 +1819,15 @@ fn typo_edit_wild_roots(word: &str) -> BTreeSet<String> {
 
 /// The word the 7.0.1 edits start from ([`core_variants`]' preparation:
 /// quotes stripped under ignore-quotes, the mark-free base), when its
-/// typo plan takes them.
+/// typo plan takes them with the wildcard-ended edits tagged apart
+/// ([`TypoMode::SampledList`]).
 fn typo_edit_word(word: &str, options: &WalkOptions) -> Option<String> {
     let word: String = word
         .chars()
         .filter(|&c| !(options.ignore_quotes && crate::tokenizer::character_classifier::is_term_quote(c)))
         .collect();
     let base = crate::tokenizer::character_classifier::strip_term_marks(&word).into_owned();
-    matches!(typo_plan(&base, options), TypoPlan::ListAndEdits(_)).then_some(base)
+    typo_plan(&base, options).wild_tagged().then_some(base)
 }
 
 /// [`tagged_forms`] for a root ending in Otzaria's typo wildcard: the
@@ -1846,11 +1863,30 @@ enum TypoPlan {
     Off,
     /// Edit states in the walk's core phase.
     Automaton(Typo),
+    /// The letter confusions as core forms (a 3-letter word).
+    Confusions,
+    /// Every single-letter edit as a core form ([`typo_edit_roots`] and
+    /// [`typo_edit_wild_roots`], plain affix rules).
+    Edits,
     /// Otzaria's sampled list (cap) as core forms of the walk's trie.
     List(usize),
     /// The sampled list plus the 7.0.1 edit roots ([`typo_edit_roots`]),
-    /// all core forms (a 4+-letter word in a phrase or with other options).
+    /// all core forms (a 4+-letter word in a phrase or with other options),
+    /// the wildcard-ended edits tagged apart ([`tagged_wild_form`]).
     ListAndEdits(usize),
+}
+
+impl TypoPlan {
+    /// The single-letter edits are core forms.
+    fn edits(&self) -> bool {
+        matches!(self, TypoPlan::Edits | TypoPlan::ListAndEdits(_))
+    }
+
+    /// The edits ending in a changed or added last letter take the plain
+    /// affix rules ([`tagged_wild_form`]), not the edited root's own.
+    fn wild_tagged(&self) -> bool {
+        matches!(self, TypoPlan::ListAndEdits(_))
+    }
 }
 
 /// Otzaria `WordFlags::expands_beyond_typo`.
@@ -1876,15 +1912,22 @@ fn typo_plan(word: &str, options: &WalkOptions) -> TypoPlan {
             3 => TypoPlan::Automaton(Typo::Confusions),
             _ => TypoPlan::Automaton(Typo::Full),
         },
-        TypoMode::Otzaria => {
+        TypoMode::EditRoots => match letters {
+            0..=2 => TypoPlan::Off,
+            3 => TypoPlan::Confusions,
+            _ if !options.phrase_word && !expands_beyond_typo(options) => TypoPlan::Automaton(Typo::Full),
+            _ => TypoPlan::Edits,
+        },
+        TypoMode::SampledList => {
             if letters < 3 {
                 TypoPlan::Off
             } else if letters >= 4 && !options.phrase_word && !expands_beyond_typo(options) {
                 TypoPlan::Automaton(Typo::Full)
             } else {
-                // SINGLE_WORD_BUDGET / PHRASE_BUDGET `typo_variations`, then
-                // (7.0.1 `typo_edit_branches`) the full edits from 4 letters.
-                let cap = if options.phrase_word { 64 } else { 128 };
+                // `typo_variations` (Otzaria's SINGLE_WORD_BUDGET 128; its
+                // PHRASE_BUDGET 64 is the host's value), then (7.0.1
+                // `typo_edit_branches`) the full edits from 4 letters.
+                let cap = options.typo_list_max.map_or(128, |m| m as usize);
                 if letters >= 4 {
                     TypoPlan::ListAndEdits(cap)
                 } else {
@@ -2102,17 +2145,10 @@ impl HebrewWalkAutomaton {
             any_pre = part_of_word_max;
             any_post = part_of_word_max;
         } else {
-            // Otzaria's windows (`user_prefix_window` / `user_suffix_window`) by the root's
-            // length, every char but its marks counted (`base_len`: quotes too).
-            let root_len = word.chars().filter(|&c| !crate::tokenizer::character_classifier::is_term_mark(c)).count();
+            // by the typed word's letters (a host with windows by the root's length,
+            // as Otzaria's `user_prefix_window` / `user_suffix_window`, sends them)
             let short = letters <= SHORT_WORD_MAX_LETTERS;
-            let (pre, post) = if options.otzaria_affix_windows {
-                (advanced_prefix_window(root_len), advanced_suffix_window(root_len))
-            } else if short {
-                (5, 7)
-            } else {
-                (3, 5)
-            };
+            let (pre, post) = if short { (5, 7) } else { (3, 5) };
             if options.advanced_prefixes {
                 any_pre = options.prefix_max_letters.unwrap_or(pre);
             }
@@ -2123,7 +2159,7 @@ impl HebrewWalkAutomaton {
         let grammar_prefix_max = options.grammar_prefix_max_letters.map(|m| m as usize);
         let typo = match typo_plan(word, options) {
             TypoPlan::Automaton(t) => t,
-            TypoPlan::Off | TypoPlan::List(_) | TypoPlan::ListAndEdits(_) => Typo::Off,
+            _ => Typo::Off,
         };
 
         // Otzaria's lead is the union of the prefix window and the
@@ -2146,11 +2182,12 @@ impl HebrewWalkAutomaton {
             (None, None)
         };
         let mut tagged = Vec::new();
-        // Otzaria applies the part-of-word window per root (`affix_arms(root)`), from the
-        // root's own letters, marks not counted (`base_len`): forms of at most 3 letters
-        // take 3 letters on each side, longer ones 2. One window for every form when the
-        // caller set it.
-        let per_form = (options.part_of_word || (options.advanced_prefixes && options.advanced_suffixes))
+        // `window_per_form` (Otzaria applies the part-of-word window per root,
+        // `affix_arms(root)`): from each form's own letters, marks not counted
+        // (`base_len`): forms of at most 3 letters take 3 letters on each side,
+        // longer ones 2. One window for every form when the caller set it.
+        let per_form = options.window_per_form
+            && (options.part_of_word || (options.advanced_prefixes && options.advanced_suffixes))
             && options.part_of_word_max_letters.is_none();
         let wide = |form: &str| per_form && form_letters(form) <= SHORT_WORD_MAX_LETTERS;
         let mut wide_forms = 0usize;
@@ -2716,11 +2753,12 @@ impl HebrewWalkQuery {
         }
     }
 
-    /// Otzaria 7.0.1 (`collect_in_branch_order`): when a typo word's
-    /// expansion overflows the cap, the forms the other options match
-    /// without a typo come first (rank 0), then the sampled typo list (1),
-    /// then the single-letter edits (2); within a rank the cap's own order.
-    /// None for any other word (shortest first only).
+    /// A typo word whose typos are core forms: when its expansion
+    /// overflows the cap, the forms the other options match without a typo
+    /// come first (rank 0), then the typos (1); [`TypoMode::SampledList`]
+    /// as Otzaria 7.0.1 (`collect_in_branch_order`): the sampled typo list
+    /// (1), then the single-letter edits (2). Within a rank the cap's own
+    /// order. None for any other word (shortest first only).
     ///
     /// A ktiv word (appendix G): the forms with the typed spelling first
     /// (rank 0), then by the fewest ktiv changes (rank k = the form needs k
@@ -2732,9 +2770,11 @@ impl HebrewWalkQuery {
         let o = &self.options;
         let typed = required_marks_form(&self.word, o.match_nikud, o.match_teamim);
         let plain = crate::tokenizer::character_classifier::strip_term_marks(&typed);
-        if !matches!(typo_plan(&plain, o), TypoPlan::ListAndEdits(_)) {
-            return self.ktiv_rank(mark_free);
-        }
+        let tiers = match typo_plan(&plain, o) {
+            TypoPlan::ListAndEdits(_) => 3,
+            TypoPlan::Confusions | TypoPlan::Edits => 2,
+            _ => return self.ktiv_rank(mark_free),
+        };
         let quote_free = !o.exact_quotes;
         let exact = QuoteFree::new(
             HebrewWalkAutomaton::new(
@@ -2746,8 +2786,17 @@ impl HebrewWalkQuery {
             ),
             quote_free,
         );
-        let list = QuoteFree::new(HebrewWalkAutomaton::build(&typed, o, false), quote_free);
         type Accepts = Box<dyn Fn(&[u8]) -> bool + Send + Sync>;
+        if tiers == 2 {
+            let exact: Accepts = if mark_free {
+                let e = crate::search::term_expansion::ignore_nikud::MarkFree::new(exact);
+                Box::new(move |t| run(&e, t))
+            } else {
+                Box::new(move |t| run(&exact, t))
+            };
+            return Some(Arc::new(move |key: &[u8]| if exact(key) { 0 } else { 1 }));
+        }
+        let list = QuoteFree::new(HebrewWalkAutomaton::build(&typed, o, false), quote_free);
         let (exact, list): (Accepts, Accepts) = if mark_free {
             let (e, l) = (
                 crate::search::term_expansion::ignore_nikud::MarkFree::new(exact),
@@ -2818,7 +2867,7 @@ impl HebrewWalkQuery {
     /// quotes and marks are dropped. Some only
     /// for the open-letter options (advanced prefixes / suffixes, part of
     /// word), whose walk visits wide dictionary branches; their typos are
-    /// core forms too (the sampled list, the edit roots). None for a typo
+    /// core forms too (the edit roots, the confusions, the sampled list). None for a typo
     /// word walked with edit states (no core form) and for every other
     /// option set (the walk is cheap there).
     pub fn substring_cores(&self) -> Option<Vec<String>> {
@@ -2828,7 +2877,7 @@ impl HebrewWalkQuery {
         }
         let typed = required_marks_form(&self.word, o.match_nikud, o.match_teamim);
         // typos as edit states of the automaton have no forms (open-letter options never
-        // take that plan: their typos are core forms, the sampled list and the edit roots)
+        // take that plan: their typos are core forms, the edit roots and the sampled list)
         if matches!(typo_plan(&typed, o), TypoPlan::Automaton(_)) {
             return None;
         }

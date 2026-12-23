@@ -108,7 +108,8 @@ final class ResultPage {
   final int? groupCount;
 
   /// The search kept fewer hits than matched ([SearchInfo.truncated]: a
-  /// walk's cap, or a line regex's 100,000 matching lines, Otzaria's cap).
+  /// walk's cap, or the request's [SearchOptions.maxHits]: a line regex's
+  /// 100,000 matching lines in Otzaria's profile).
   /// Set on the last page.
   final bool truncated;
 }
@@ -252,7 +253,8 @@ final class SeforimLibrary {
     return lib;
   }
 
-  /// Book titles by id (virtual notes books included), cached.
+  /// Book titles by id (virtual notes books included), cached until the index
+  /// changes ([reload], [resort]).
   Future<Map<int, String>> bookTitles() async => _titles ??= await source.bookTitles();
 
   // -- user documents (issue #44) --
@@ -589,8 +591,8 @@ final class SeforimLibrary {
   }
 
   /// [_grouped] for a line regex, windowed: the candidates are read in
-  /// chunks in catalog order, each counted as it is read (the engine's cap
-  /// ends the search where the 100,000th passing line is, as in the
+  /// chunks in catalog order, each counted as it is read (the request's
+  /// [SearchOptions.maxHits] ends the search where its last passing line is, as in the
   /// ungrouped pages) and the passing ones grouped; a section never spans
   /// books, so a book's groups are final when the next book starts and go
   /// out as pages (a page as soon as it has [pageSize] final groups). The
@@ -1031,10 +1033,15 @@ final class SeforimLibrary {
     final w = await worker.openWriter();
     await w.resortAndClose(bookOrder, cancel: cancel);
     await worker.reload();
+    _titles = null;
   }
 
-  /// Picks up an index changed by [buildOrUpdateIndex].
-  Future<void> reload() => worker.reload();
+  /// Picks up an index changed by [buildOrUpdateIndex] (the book titles are
+  /// read again: a per-book update may add, drop or rename books).
+  Future<void> reload() async {
+    await worker.reload();
+    _titles = null;
+  }
 
   // -- semantic and combined search (on the worker) --
 

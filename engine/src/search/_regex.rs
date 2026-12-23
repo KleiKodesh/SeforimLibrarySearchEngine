@@ -7,7 +7,8 @@
 //! - The inner pattern is folded the way the index folds text: Hebrew marks
 //!   (U+0591..U+05C7) dropped, maqaf / paseq a space, geresh and typographic
 //!   single quotes `'`, gershayim and typographic double quotes `"`. At most
-//!   300 chars (Otzaria's `MAX_PATTERN_CHARS`).
+//!   [`MAX_PATTERN_CHARS`] chars, a safety bound only (a host's own limit,
+//!   e.g. Otzaria's 300, is the host's check).
 //! - Parsed case-insensitively in the Rust `regex` dialect (classes, `\w`,
 //!   `{m,n}`, alternation, Unicode classes; no lookaround, no
 //!   backreferences). Word boundaries, empty items and whitespace at the
@@ -62,8 +63,11 @@ const NFA_SIZE_LIMIT: usize = 10 << 20;
 const DFA_SIZE_LIMIT: usize = 32 << 20;
 const DETERMINIZE_SIZE_LIMIT: usize = 64 << 20;
 
-/// Otzaria's `MAX_PATTERN_CHARS`: the folded inner pattern's limit.
-pub const MAX_PATTERN_CHARS: usize = 300;
+/// The inner pattern's length limit: a safety bound against a host passing
+/// a whole text by mistake, far above any typed pattern. The compile's own
+/// size limits bound the work a pattern may cause; a host's limit for its
+/// users (Otzaria's `MAX_PATTERN_CHARS`, 300) is checked by the host.
+pub const MAX_PATTERN_CHARS: usize = 10_000;
 
 /// Why a wrapped query is not a term regex.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -936,12 +940,6 @@ pub fn set_clause_caps_for_tests(terms: usize, postings: u64) {
     CAP_TERMS.store(terms, std::sync::atomic::Ordering::Relaxed);
     CAP_POSTINGS.store(postings, std::sync::atomic::Ordering::Relaxed);
 }
-/// Otzaria's `MAX_LINE_HITS`: the matching lines one line-regex search over
-/// the library keeps; the count that meets one more passing line drops it
-/// and the hits after it and ends the search truncated
-/// (`SearchResult::count_batch`).
-pub const MAX_LINE_HITS: usize = 100_000;
-
 /// Otzaria's `BREAKING_TAG_NAMES` (`hebrew_query.rs`): tags the line view
 /// turns into a space; every other tag vanishes.
 const BREAKING_TAG_NAMES: &[&str] = &[

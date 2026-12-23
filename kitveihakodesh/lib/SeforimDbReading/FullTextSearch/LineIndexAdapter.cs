@@ -269,7 +269,6 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
                 IgnoreQuotes = w.IgnoreQuotes,
                 ExactQuotes = w.ExactQuotes,
                 SpellingErrors = w.SpellingErrors,
-                TypoMode = w.TypoMode,
                 MatchNikud = w.MatchNikud,
                 MatchTeamim = w.MatchTeamim,
                 PrefixMaxLetters = w.PrefixMaxLetters,

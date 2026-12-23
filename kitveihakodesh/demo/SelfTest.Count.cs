@@ -50,7 +50,7 @@ namespace SeforimSearch.Demo
             var plain = new SearchOptions(FtsQuerySyntax.Terms("alpha"));
             var on = new SearchOptions(FtsQuerySyntax.Terms("alpha"))
             {
-                Books = new System.Collections.Generic.List<long> { 2 }, CapInScope = true, DivineNameSpellings = false, OtzariaRelevance = true,
+                Books = new System.Collections.Generic.List<long> { 2 }, CapInScope = true, DivineNameSpellings = false,
             };
             using (var a = index.Search(new SearchOptions(FtsQuerySyntax.Terms("alpha")) { Books = new System.Collections.Generic.List<long> { 2 } }))
             using (var b = index.Search(on))
@@ -58,10 +58,9 @@ namespace SeforimSearch.Demo
             if (NativeAbi.MessagePackEnabled) return; // the wire checks read JSON
             string wire = System.Text.Encoding.UTF8.GetString(on.ToWire());
             Check(wire.Contains("\"cap_in_scope\":true") && wire.Contains("\"divine_name_spellings\":false")
-                  && wire.Contains("\"otzaria_relevance\":true"), "options on the wire");
+                  && wire.Contains("\"ktiv_rules\":\"vav_yod\"") && !wire.Contains("typo_mode"), "options on the wire");
             string plainWire = System.Text.Encoding.UTF8.GetString(plain.ToWire());
-            Check(!plainWire.Contains("cap_in_scope") && !plainWire.Contains("divine_name") && !plainWire.Contains("otzaria_relevance")
-                  && !plainWire.Contains("alternatives_as_phrases"), "options off: not sent");
+            Check(!plainWire.Contains("cap_in_scope") && !plainWire.Contains("divine_name"), "options off: not sent");
         }
     }
 }

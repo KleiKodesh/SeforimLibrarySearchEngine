@@ -4,24 +4,11 @@ using System.Text;
 
 namespace KitveiHakodesh.Search
 {
-    /// <summary>How the typo option (שגיאות כתיב) expands a word.</summary>
-    public enum TypoMode
-    {
-        /// <summary>Exactly Otzaria: edit distance 1 (its Levenshtein-1 scan) for a
-        /// lone word of 4+ letters with typo as its only option; otherwise
-        /// Otzaria's sampled list (confusions, transpositions, deletions,
-        /// insertions of 13 letters; 3 letters: confusions only).</summary>
-        Otzaria = 0,
-        /// <summary>Edit distance 1 for every 4+-letter word in every combination
-        /// (confusions only for 3 letters, nothing for 2 or fewer).</summary>
-        FullEdit1 = 1,
-    }
-
     /// <summary>Which rules the ktiv male / haser option uses.</summary>
     public enum KtivRules
     {
-        /// <summary>Otzaria's vav / yod rules (default).</summary>
-        Otzaria = 0,
+        /// <summary>The vav / yod rules (Otzaria's; default).</summary>
+        VavYod = 0,
         /// <summary>FtsLib's KetivExpander rules (cap 40), the walk's core forms.</summary>
         FtsLib = 1,
     }
@@ -40,7 +27,7 @@ namespace KitveiHakodesh.Search
         /// <summary>כתיב מלא/חסר.</summary>
         public bool KtivMaleHaser { get; set; }
         /// <summary>Which rules <see cref="KtivMaleHaser"/> uses. Default
-        /// <see cref="KtivRules.Otzaria"/>; the C# demo (FtsLib rules) sets <see cref="KtivRules.FtsLib"/>.</summary>
+        /// <see cref="KtivRules.VavYod"/>; the C# demo (FtsLib rules) sets <see cref="KtivRules.FtsLib"/>.</summary>
         public KtivRules KtivRules { get; set; }
         /// <summary>חלק ממילה.</summary>
         public bool PartOfWord { get; set; }
@@ -53,11 +40,8 @@ namespace KitveiHakodesh.Search
         /// <summary>Index terms must match as written. Off (default, Otzaria):
         /// a term also matches by its quote-free form, so רמבם finds רמב"ם.</summary>
         public bool ExactQuotes { get; set; }
-        /// <summary>שגיאות כתיב, expanded per <see cref="TypoMode"/>.</summary>
+        /// <summary>שגיאות כתיב: edit distance 1 (the engine's default typo mode).</summary>
         public bool SpellingErrors { get; set; }
-        /// <summary>Which typo behaviour <see cref="SpellingErrors"/> uses. Default
-        /// <see cref="TypoMode.Otzaria"/>.</summary>
-        public TypoMode TypoMode { get; set; }
         /// <summary>Otzaria's match_nikud: typed nikud required on its letter, untyped marks
         /// free, only lines that carry a mark. Needs a KeepMarks index (else an error).</summary>
         public bool MatchNikud { get; set; }
@@ -65,13 +49,11 @@ namespace KitveiHakodesh.Search
         public bool MatchTeamim { get; set; }
 
         /// <summary>קידומות (מתקדם): max letters before the word. Null = default
-        /// (5 for a word of up to 3 letters, else 3; with OtzariaAffixWindows
-        /// Otzaria's 5 / 4 / 3 for a word of 1 / 2 / 3+ chars).</summary>
+        /// (5 for a word of up to 3 letters, else 3).</summary>
         public int? PrefixMaxLetters { get; set; }
 
         /// <summary>סיומות (מתקדם): max letters after the word. Null = default
-        /// (7 for a word of up to 3 letters, else 5; with OtzariaAffixWindows
-        /// Otzaria's 7 / 6 / 5 for a word of 1 / 2 / 3+ chars).</summary>
+        /// (7 for a word of up to 3 letters, else 5).</summary>
         public int? SuffixMaxLetters { get; set; }
 
         /// <summary>חלק ממילה: max letters on each side. Null = default
@@ -108,7 +90,6 @@ namespace KitveiHakodesh.Search
             Flag("ignore_quotes", IgnoreQuotes);
             Flag("exact_quotes", ExactQuotes);
             Flag("spelling_errors", SpellingErrors);
-            if (TypoMode == TypoMode.FullEdit1) w.Field("typo_mode", "full_edit1");
             if (KtivRules == KtivRules.FtsLib) w.Field("ktiv_rules", "ftslib");
             Flag("match_nikud", MatchNikud);
             Flag("match_teamim", MatchTeamim);
@@ -442,10 +423,8 @@ namespace KitveiHakodesh.Search
         /// the pattern's fixed words; the texts decide them (<see cref="SearchSession.CountNeedsText"/>
         /// is true): <see cref="SearchSession.LocateBatch"/> gives a matching line's every match
         /// (the whole line, never short) or null, <see cref="SearchSession.CountBatch"/> counts
-        /// exactly. Books, position ranges, resume and sources apply. As Otzaria, at most 100,000
-        /// matching lines: the <see cref="SearchSession.CountBatch"/> that meets one more ends the
-        /// search there (the hits past it go; <see cref="SearchSession.GetInfo"/> truncated), so
-        /// count the hits in order as they are shown (the cap applies to what is counted).</summary>
+        /// exactly. Books, position ranges, resume and sources apply. Every matching line is kept
+        /// (the engine's <c>max_hits</c>, which stops a search at a count, is not in this package).</summary>
         public string? LineRegex { get; set; }
 
         /// <summary>Which indexes of a set the search reads (<see cref="SeforimIndex.AttachPeers"/>): the
@@ -471,7 +450,7 @@ namespace KitveiHakodesh.Search
         /// <summary>כתיב מלא/חסר.</summary>
         public bool KtivMaleHaser { get; set; }
         /// <summary>Which rules <see cref="KtivMaleHaser"/> uses. Default
-        /// <see cref="KtivRules.Otzaria"/>; the C# demo (FtsLib rules) sets <see cref="KtivRules.FtsLib"/>.</summary>
+        /// <see cref="KtivRules.VavYod"/>; the C# demo (FtsLib rules) sets <see cref="KtivRules.FtsLib"/>.</summary>
         public KtivRules KtivRules { get; set; }
         /// <summary>חלק ממילה.</summary>
         public bool PartOfWord { get; set; }
@@ -483,15 +462,14 @@ namespace KitveiHakodesh.Search
         public bool IgnoreQuotes { get; set; }
         /// <summary>Index terms must match as written (off: also by their quote-free form).</summary>
         public bool ExactQuotes { get; set; }
-        /// <summary>שגיאות כתיב, expanded per <see cref="TypoMode"/>.</summary>
+        /// <summary>שגיאות כתיב: edit distance 1 (the engine's default typo mode).</summary>
         public bool SpellingErrors { get; set; }
         /// <summary>Otzaria's match_nikud: typed nikud required, untyped marks free, only
         /// lines that carry a mark (needs a KeepMarks index).</summary>
         public bool MatchNikud { get; set; }
         /// <summary>Otzaria's match_taamim: the same for te'amim.</summary>
         public bool MatchTeamim { get; set; }
-        public TypoMode TypoMode { get; set; }
-        /// <summary>Limits (Otzaria). Null = the walk's defaults.</summary>
+        /// <summary>Limits. Null = the walk's defaults.</summary>
         public int? PrefixMaxLetters { get; set; }
         public int? SuffixMaxLetters { get; set; }
         public int? PartOfWordMaxLetters { get; set; }
@@ -539,22 +517,6 @@ namespace KitveiHakodesh.Search
         /// <summary>A plain word that is a divine name in one spelling also searches its other
         /// spellings. Default on; false: the word as typed only.</summary>
         public bool DivineNameSpellings { get; set; } = true;
-        /// <summary>Advanced prefixes / suffixes take Otzaria 7.6.2's windows by the root's length
-        /// (5 / 4 / 3 letters before, 7 / 6 / 5 after a root of 1 / 2 / 3+ chars). Off (default):
-        /// 5 before / 7 after a word of up to 3 letters, else 3 / 5.</summary>
-        public bool OtzariaAffixWindows { get; set; }
-        /// <summary>A word's alternative of several words is searched as a phrase in the word's
-        /// place: its words adjacent and in order where the word stands. Off (default): each of its
-        /// words joins the word's slot on its own. Takes a query of one word or an in-order
-        /// <see cref="Proximity"/> (a quoted phrase too); any order, partial matching, same section
-        /// and FtsLib's distance are refused. Negative words and unmarked alternatives are not
-        /// affected.</summary>
-        public bool AlternativesAsPhrases { get; set; }
-        /// <summary>A relevance order ranks as Otzaria 7.6.2 does: an exact word by its BM25 (its
-        /// spellings as one term, frequency not counted: shorter lines first), no match tiers for it,
-        /// no base-books-first rule; words anywhere in the line score alike (catalog order). Off
-        /// (default): the ranking as before.</summary>
-        public bool OtzariaRelevance { get; set; }
         /// <summary>FtsLib's substring query (<c>FindSubstringCandidates</c>): every word is
         /// cut into the indexer's terms, each matching EVERY term containing it (no affix
         /// budget), all on one line. A superset: the host confirms the substring on the text.
@@ -598,12 +560,6 @@ namespace KitveiHakodesh.Search
         /// slot (fuzzy, forms), in order, at most one word between neighbours. Off: a quoted
         /// phrase is literal and adjacent.</summary>
         public bool LexicalFuzzy { get; set; }
-        /// <summary>Otzaria's plain distance / any order under <see cref="Proximity"/> (which
-        /// carries its customSpacing when set): the negative query's default rule. Null: taken
-        /// from <see cref="Proximity"/>.</summary>
-        public int? ProximityBaseDistance { get; set; }
-        /// <summary>With <see cref="ProximityBaseDistance"/>: Otzaria's any order.</summary>
-        public bool ProximityBaseAnyOrder { get; set; }
 
         internal byte[] ToWire()
         {
@@ -628,12 +584,6 @@ namespace KitveiHakodesh.Search
                 w.Field("max_expanded_terms", MaxExpandedTerms.Value);
             }
             if (LexicalFuzzy) w.Field("lexical_fuzzy", true);
-            if (ProximityBaseDistance.HasValue)
-            {
-                if (ProximityBaseDistance.Value < 0) throw new ArgumentOutOfRangeException(nameof(ProximityBaseDistance));
-                w.Name("proximity_base").BeginObject().Field("distance", ProximityBaseDistance.Value)
-                    .Field("any_order", ProximityBaseAnyOrder).End();
-            }
             if (Sources != SearchSources.All) w.Field("sources", Sources == SearchSources.Own ? "library" : "user");
             if (WithScores) w.Field("with_scores", true);
             if (CrossLine) w.Field("cross_line", true);
@@ -641,7 +591,7 @@ namespace KitveiHakodesh.Search
             if (SameSection) w.Field("same_section", true);
             WordFields(w, GrammarPrefixes, GrammarSuffixes, AramaicPrefixes, AramaicSuffixes, KtivMaleHaser,
                 PartOfWord, AdvancedPrefixes, AdvancedSuffixes, IgnoreQuotes, ExactQuotes, SpellingErrors,
-                MatchNikud, MatchTeamim, TypoMode, PrefixMaxLetters, SuffixMaxLetters, PartOfWordMaxLetters,
+                MatchNikud, MatchTeamim, PrefixMaxLetters, SuffixMaxLetters, PartOfWordMaxLetters,
                 GrammarPrefixMaxLetters, KtivRules);
             if (MaxWordDistance.HasValue) w.Field("max_word_distance", MaxWordDistance.Value);
             if (RequireOrdered) w.Field("require_ordered", true);
@@ -670,9 +620,6 @@ namespace KitveiHakodesh.Search
             if (DeclineOverCap) w.Field("decline_over_cap", true);
             if (CapInScope) w.Field("cap_in_scope", true);
             if (!DivineNameSpellings) w.Field("divine_name_spellings", false);
-            if (AlternativesAsPhrases) w.Field("alternatives_as_phrases", true);
-            if (OtzariaRelevance) w.Field("otzaria_relevance", true);
-            if (OtzariaAffixWindows) w.Field("otzaria_affix_windows", true);
             if (Substring) w.Field("substring", true);
             if (PhraseAlternatives.Count > 0)
             {
@@ -687,7 +634,7 @@ namespace KitveiHakodesh.Search
         internal static void WordFields(WireWriter w, bool? grammarPrefixes, bool? grammarSuffixes,
             bool? aramaicPrefixes, bool? aramaicSuffixes, bool? ktivMaleHaser, bool? partOfWord,
             bool? advancedPrefixes, bool? advancedSuffixes, bool? ignoreQuotes, bool? exactQuotes,
-            bool? spellingErrors, bool? matchNikud, bool? matchTeamim, TypoMode? typoMode,
+            bool? spellingErrors, bool? matchNikud, bool? matchTeamim,
             int? prefixMaxLetters, int? suffixMaxLetters, int? partOfWordMaxLetters, int? grammarPrefixMaxLetters,
             KtivRules? ktivRules = null)
         {
@@ -712,14 +659,12 @@ namespace KitveiHakodesh.Search
             Flag("spelling_errors", spellingErrors);
             Flag("match_nikud", matchNikud);
             Flag("match_teamim", matchTeamim);
-            if (typoMode.HasValue)
-                w.Field("typo_mode", typoMode.Value == TypoMode.FullEdit1 ? "full_edit1" : "otzaria");
             Limit("prefix_max_letters", prefixMaxLetters);
             Limit("suffix_max_letters", suffixMaxLetters);
             Limit("part_of_word_max_letters", partOfWordMaxLetters);
             Limit("grammar_prefix_max_letters", grammarPrefixMaxLetters);
             if (ktivRules.HasValue)
-                w.Field("ktiv_rules", ktivRules.Value == KtivRules.FtsLib ? "ftslib" : "otzaria");
+                w.Field("ktiv_rules", ktivRules.Value == KtivRules.FtsLib ? "ftslib" : "vav_yod");
         }
     }
 
@@ -741,7 +686,6 @@ namespace KitveiHakodesh.Search
         public bool? SpellingErrors { get; set; }
         public bool? MatchNikud { get; set; }
         public bool? MatchTeamim { get; set; }
-        public TypoMode? TypoMode { get; set; }
         public int? PrefixMaxLetters { get; set; }
         public int? SuffixMaxLetters { get; set; }
         public int? PartOfWordMaxLetters { get; set; }
@@ -763,9 +707,10 @@ namespace KitveiHakodesh.Search
         /// <summary>This word's own expansion cap, instead of
         /// <see cref="SearchOptions.MaxExpandedTerms"/> (0 = uncapped). Null: the request's.</summary>
         public int? MaxExpandedTerms { get; set; }
-        /// <summary>This word (and its alternatives) as a fuzzy word at this edit distance, 0 to 2
-        /// (Otzaria's smart fuzzy query; 0 = the word itself, quotes zero-width, or its quote-free
-        /// form). Null: the word as typed.</summary>
+        /// <summary>This word (and its alternatives) as a fuzzy word at this edit distance, 0 or
+        /// more (above 3 it searches at 3; the app's syntax clamps to its own limit, 2) (Otzaria's
+        /// smart fuzzy query; 0 = the word itself, quotes zero-width, or its quote-free form).
+        /// Null: the word as typed.</summary>
         public int? FuzzyDistance { get; set; }
 
         // word kind and role (appendix H; read with SearchOptions.Terms only)
@@ -825,12 +770,12 @@ namespace KitveiHakodesh.Search
             }
             if (FuzzyDistance.HasValue)
             {
-                if (FuzzyDistance.Value < 0 || FuzzyDistance.Value > 2) throw new ArgumentOutOfRangeException(nameof(FuzzyDistance));
+                if (FuzzyDistance.Value < 0) throw new ArgumentOutOfRangeException(nameof(FuzzyDistance));
                 w.Field("fuzzy_distance", FuzzyDistance.Value);
             }
             SearchOptions.WordFields(w, GrammarPrefixes, GrammarSuffixes, AramaicPrefixes, AramaicSuffixes,
                 KtivMaleHaser, PartOfWord, AdvancedPrefixes, AdvancedSuffixes, IgnoreQuotes, ExactQuotes,
-                SpellingErrors, MatchNikud, MatchTeamim, TypoMode, PrefixMaxLetters, SuffixMaxLetters,
+                SpellingErrors, MatchNikud, MatchTeamim, PrefixMaxLetters, SuffixMaxLetters,
                 PartOfWordMaxLetters, GrammarPrefixMaxLetters, KtivRules);
         }
     }
@@ -870,25 +815,18 @@ namespace KitveiHakodesh.Search
         public int? MaxWordDistance { get; set; }
         public bool RequireOrdered { get; set; }
         /// <summary>Per typed negative word. Null (and no MaxWordDistance / RequireOrdered) =
-        /// the positive query's rule, as Otzaria's negativeDistance defaults to its distance:
-        /// an any-order distance as is, an ordered rule with one distance for every pair;
-        /// per-pair custom spacing is not inherited. Without a proximity, the query's
-        /// MaxWordDistance / RequireOrdered.</summary>
+        /// no rule: a line holding every negative word anywhere is dropped. Nothing is taken
+        /// from the positive query (its distance, order or proximity): a host whose negative
+        /// words share the positive distance sets it here.</summary>
         public Proximity? Proximity { get; set; }
         /// <summary>Otzaria's SameSection negative scope: a section holding every negative
         /// word is dropped whole.</summary>
         public bool SameSection { get; set; }
-        /// <summary>With <see cref="SameSection"/>: a quoted phrase among the negative words (words
-        /// sharing a phrase id) and each phrase alternative counts only where its words are adjacent
-        /// and in order, so a section holding them apart is not dropped. Needs an index with
-        /// positions. Off (default): each word anywhere in the section.</summary>
-        public bool SameSectionAdjacent { get; set; }
 
         internal void Write(WireWriter w)
         {
             w.BeginObject();
             if (SameSection) w.Field("same_section", true);
-            if (SameSectionAdjacent) w.Field("same_section_adjacent", true);
             if (PhraseAlternatives.Count > 0)
             {
                 w.Name("phrase_alternatives").BeginArray();

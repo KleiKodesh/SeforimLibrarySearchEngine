@@ -3,9 +3,9 @@
 use seforim_engine::search::options::*;
 use seforim_engine::*;
 
-/// The per-word `fuzzy_distance` is 0..=2 (Otzaria refuses a larger
-/// distance, "fuzzy distance is limited to 2"), on a negative word too;
-/// distance 0 on a word with a quote ORs the quote-free form's walk
+/// The per-word `fuzzy_distance` is any distance (a host clamps to its own
+/// limit, Otzaria's to 2; the fuzzy walk searches at 3 at most), on a
+/// negative word too; distance 0 on a word with a quote ORs the quote-free form's walk
 /// (Otzaria's distance-0 token clause), not with ignored quotes or
 /// without a quote.
 #[test]
@@ -15,13 +15,14 @@ fn word_fuzzy_distance_range_and_quote_free_twin() {
         o.terms[0].options.fuzzy_distance = Some(d);
         o
     };
-    assert!(matches!(fuzzy("abcd", 3, false).to_request(false), Err(Error::Unsupported(_))));
+    let r = fuzzy("abcd", 3, false).to_request(false).unwrap();
+    assert!(matches!(&r.groups[0], GroupSpec::Fuzzy { distance: 3, .. }));
     let r = fuzzy("abcd", 2, false).to_request(false).unwrap();
     assert!(matches!(&r.groups[0], GroupSpec::Fuzzy { distance: 2, .. }));
     let mut negative = ftslib_query_syntax::opts_plain("abcd");
     negative.terms.extend(ftslib_query_syntax::negative("efgh"));
     negative.terms[1].options.fuzzy_distance = Some(3);
-    assert!(matches!(negative.to_request(false), Err(Error::Unsupported(_))));
+    assert!(negative.to_request(false).is_ok());
     // distance 0: no quote, one group; a quote, the twin
     let r = fuzzy("abcd", 0, false).to_request(false).unwrap();
     assert!(matches!(&r.groups[0], GroupSpec::Fuzzy { distance: 0, .. }));
@@ -45,7 +46,7 @@ fn ktiv_rules_ftslib_uses_ftslib_variants() {
         r#"{{"terms":[{{"text":"*{word}*","wildcard":"*{word}*","ktiv_rules":"ftslib"}}],"ktiv_male_haser":true}}"#
     );
     let o: SearchOptions = serde_json::from_str(&json).unwrap();
-    assert_eq!(o.ktiv_rules, KtivRulesSpec::Otzaria);
+    assert_eq!(o.ktiv_rules, KtivRulesSpec::VavYod);
     let want: Vec<String> = seforim_engine::search::term_expansion::spelling_variants::ftslib_ketiv_variants(word, 40)
         .into_iter()
         .map(|v| format!("*{v}*"))
@@ -103,43 +104,35 @@ fn ktiv_varies_wildcard_cores_and_grammar_words() {
     assert!(matches!(&lower(format!("{head}*{tail}"), true)[0], GroupSpec::Wildcard { .. }));
 }
 
-/// Issue #10: a negative query with no rule of its own takes the
-/// positive query's (Otzaria's negativeDistance ?? distance).
+/// The negative query's rule is only its own (ABI 90): with none, its words
+/// count anywhere in the line, whatever the positive query's proximity or
+/// FtsLib distance / order (a host sends its rule, as Otzaria's profile its
+/// `negativeDistance ?? distance`).
 #[test]
-fn exclude_proximity_defaults_to_the_positive_rule() {
+fn exclude_has_only_its_own_rule() {
     let (a, b, c) = ("\u{05D0}\u{05D1}", "\u{05D2}\u{05D3}", "\u{05D4}\u{05D5}");
-    // the negative words: three, as terms; `three()` holds the rest
     let neg3 = || ftslib_query_syntax::negative(&format!("{a} {b} {c}"));
     let three = ExcludeOptions::default;
     let ex = |e: ExcludeOptions, p: Option<ProximitySpec>| {
         let mut o = SearchOptions { proximity: p, exclude: Some(e), ..ftslib_query_syntax::opts_plain(&format!("{a} {b}")) };
         o.terms.extend(neg3());
-        o.to_request(false).unwrap().exclude.unwrap().proximity
+        o.to_request(false).unwrap().exclude.unwrap()
     };
     let ordered = |g: Vec<u32>| Some(ProximitySpec::Ordered { gaps: g });
-    // one distance: every negative pair
-    assert_eq!(ex(three(), ordered(vec![2])), ordered(vec![2, 2]));
-    // any order: its distance, resolved for three words
-    assert_eq!(
-        ex(three(), Some(ProximitySpec::AnyOrder { distance: 3 })),
-        Some(ProximitySpec::AnyOrder { distance: 3 })
-    );
-    // none on the positive query: anywhere in the line
-    assert_eq!(ex(three(), None), None);
-    // its own rule wins, and so do its own distance / order fields
+    // no rule of its own: none, whatever the positive query's
+    for p in [ordered(vec![2]), Some(ProximitySpec::AnyOrder { distance: 3 }), None] {
+        let e = ex(three(), p);
+        assert_eq!((e.proximity, e.max_word_distance, e.require_ordered), (None, None, false));
+    }
+    // its own rule
     let own = ExcludeOptions { proximity: ordered(vec![0, 1]), ..three() };
-    assert_eq!(ex(own, ordered(vec![2])), ordered(vec![0, 1]));
-    let dist = ExcludeOptions { max_word_distance: Some(4), ..three() };
-    assert_eq!(ex(dist, ordered(vec![2])), None);
-    // per-pair custom spacing is not inherited
-    let mut o = SearchOptions {
-        proximity: ordered(vec![0, 3]),
-        exclude: Some(three()),
-        ..ftslib_query_syntax::opts_plain(&format!("{a} {b} {c}"))
-    };
-    o.terms.extend(neg3());
-    assert_eq!(o.to_request(false).unwrap().exclude.unwrap().proximity, None);
-    // FtsLib's distance / order fields are inherited as they are
+    assert_eq!(ex(own, ordered(vec![2])).proximity, ordered(vec![0, 1]));
+    let any = ExcludeOptions { proximity: Some(ProximitySpec::AnyOrder { distance: 3 }), ..three() };
+    assert_eq!(ex(any, None).proximity, Some(ProximitySpec::AnyOrder { distance: 3 }));
+    let dist = ExcludeOptions { max_word_distance: Some(4), require_ordered: true, ..three() };
+    let e = ex(dist, ordered(vec![2]));
+    assert_eq!((e.max_word_distance, e.require_ordered, e.proximity), (Some(4), true, None));
+    // FtsLib's distance / order fields of the positive query are not taken either
     let mut o = SearchOptions {
         max_word_distance: Some(5),
         require_ordered: true,
@@ -148,22 +141,37 @@ fn exclude_proximity_defaults_to_the_positive_rule() {
     };
     o.terms.extend(neg3());
     let e = o.to_request(false).unwrap().exclude.unwrap();
-    assert_eq!((e.max_word_distance, e.require_ordered, e.proximity), (Some(5), true, None));
-    // the base rule under a custom spacing (Otzaria's distance / any
-    // order): the negative default, also for a one-word query
-    let based = |query: String, p: Option<ProximitySpec>, any_order: bool| {
-        let mut o = SearchOptions {
-            proximity: p,
-            proximity_base: Some(ProximityBase { distance: 3, any_order }),
-            exclude: Some(three()),
-            ..ftslib_query_syntax::opts_plain(&query)
-        };
-        o.terms.extend(neg3());
-        o.to_request(false).unwrap().exclude.unwrap().proximity
-    };
-    assert_eq!(based(format!("{a} {b} {c}"), ordered(vec![0, 3]), false), ordered(vec![3, 3]));
-    assert_eq!(based(a.to_string(), None, false), ordered(vec![3, 3]));
-    assert_eq!(based(format!("{a} {b} {c}"), ordered(vec![0, 3]), true), Some(ProximitySpec::AnyOrder { distance: 3 }));
+    assert_eq!((e.max_word_distance, e.require_ordered, e.proximity), (None, false, None));
+    // the removed `proximity_base` is ignored if an old host still sends it
+    let json = format!(
+        r#"{{"terms":[{{"text":"{a}"}},{{"text":"{b}","exclude":true}},{{"text":"{c}","exclude":true}}],"exclude":{{}},"proximity_base":{{"distance":3,"any_order":false}}}}"#
+    );
+    let o: SearchOptions = serde_json::from_str(&json).unwrap();
+    assert_eq!(o.to_request(false).unwrap().exclude.unwrap().proximity, None);
+}
+
+/// The neutral names (ABI 90) read the old wire names too; the new options
+/// reach the walk.
+#[test]
+fn old_wire_names_and_new_values() {
+    let o: SearchOptions = serde_json::from_str(
+        r#"{"terms":[{"text":"x","typo_mode":"otzaria","ktiv_rules":"otzaria","ktiv_max_variants":5}],"typo_mode":"sampled_list","otzaria_relevance":true,"window_per_form":true,"typo_list_max":7,"max_hits":9}"#,
+    )
+    .unwrap();
+    assert!(o.bm25_relevance && o.window_per_form);
+    assert_eq!((o.typo_mode, o.typo_list_max, o.max_hits), (TypoModeSpec::SampledList, Some(7), Some(9)));
+    assert_eq!(o.terms[0].options.typo_mode, Some(TypoModeSpec::SampledList));
+    assert_eq!(o.terms[0].options.ktiv_rules, Some(KtivRulesSpec::VavYod));
+    let r = o.to_request(false).unwrap();
+    assert!(r.bm25_relevance);
+    assert_eq!(r.max_hits, Some(9));
+    let (_, w) = word_of(&r.groups[0]);
+    assert_eq!((w.ktiv_max_variants, w.typo_list_max, w.window_per_form), (Some(5), Some(7), true));
+    assert_eq!(SearchOptions::default().typo_mode, TypoModeSpec::EditRoots);
+    assert_eq!(serde_json::to_value(TypoModeSpec::EditRoots).unwrap(), "edit_roots");
+    assert_eq!(serde_json::to_value(KtivRulesSpec::VavYod).unwrap(), "vav_yod");
+    let r: SearchRequest = serde_json::from_str(r#"{"groups":[],"otzaria_relevance":true}"#).unwrap();
+    assert!(r.bm25_relevance);
 }
 
 fn word_of(g: &GroupSpec) -> (&str, WalkOptionsSpec) {

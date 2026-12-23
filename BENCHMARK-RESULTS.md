@@ -29,7 +29,7 @@ Current index formats: ours `tantivy23`, FtsLib `fts14`.
 | FtsLib query syntax (`* ? % ~N \|`), results identical to FtsLib | done, parity below |
 | Every option one FST walk per word, shortest first, cap per request (default 2000, 0 = none) across all segments, exact word kept, matched terms returned | done |
 | Otzaria word options (grammar/advanced/Aramaic prefixes+suffixes, ktiv, part of word, typo modes, quotes); typo as Otzaria engine 7.0.1 (single-letter edits in phrases and beside other options, exact option forms first when a typo expansion overflows; issue #36) | done; Otzaria 7.0.1 cases |
-| Ketiv rule sets: Otzaria's or FtsLib's KetivExpander (`ktiv_rules`) | done |
+| Ketiv rule sets: the vav / yod rules (Otzaria's) or FtsLib's KetivExpander (`ktiv_rules`) | done |
 | One search options object, per-word options (negative words too), alternatives, acronyms | done |
 | Divine-name placeholder spellings (issue #39): a word in one spelling of the tetragrammaton (full, U+05E7 / U+05D3 placeholders, double yod) or of Elohim (U+05E7 for U+05D4) also finds the other spellings, up to two prefixes, other-word prefix pairs excluded, always on, every literal word and quoted phrase (both engines) | done; unit tests; parity rerun pending |
 | Otzaria proximity (per-pair gaps, any order), word match (all/any/most/at least N) | done |
@@ -56,7 +56,7 @@ Current index formats: ours `tantivy23`, FtsLib `fts14`.
 | Quoted phrases (Otzaria's rule, both engines): a whole-query phrase is literal and may cross a line (ours); a phrase among words is required in the line; in lexical fuzzy mode each quoted word keeps its slot (fuzzy, forms), in order, at most 1 word between | done; unit tests; FtsLib per line only |
 | Snippets from index positions (`locate_lines`, per-batch cost rule) | done |
 | Morphology (Otzaria's MagicDictionary over lexical.db) as host lexicon: Dart `LexicalDb` (`otzaria/lib`, `seforim_db_sqlite.dart`) + expansion step (opt-in per word), dictionary forms as `lexical_forms` (lexical tier in relevance), blacklisted forms searched but not marked (`unmarked_alternatives` / `unmarked_lexical_forms`), per-word cap | done (Dart package host); unit tests + real lexical.db smoke test |
-| Negative query defaults to the positive proximity (Otzaria's negativeDistance; `proximity_base` under a custom spacing) | done |
+| Negative query with its own distance rule only (none = anywhere in the line; the host sends Otzaria's negativeDistance) | done |
 
 ## Index builds (full DB, 7,080,797 lines)
 

@@ -59,7 +59,7 @@ pub use search::snippets::query_groups::{PreparedQueryGroups, PreparedTerm};
 pub use search::_fuzzy::HebrewFuzzyQuery;
 pub use search::_grammar::HebrewGrammarQuery;
 pub use search::options::{
-    ExcludeOptions, ExcludeSpec, FtsLibGrammar, GroupSpec, KtivRulesSpec, PhraseOptions, ProximityBase, ProximitySpec, SearchOptions,
+    ExcludeOptions, ExcludeSpec, FtsLibGrammar, GroupSpec, KtivRulesSpec, PhraseOptions, ProximitySpec, SearchOptions,
     SearchRequest, TypoModeSpec, WalkOptionsSpec, WordForm, WordMatchSpec, WordOptions, WordSpec,
 };
 pub use search::_hybrid::{HybridColumns, HybridHit, HybridOrder, HybridSearchRequest, HybridSearchResult, HybridSession};

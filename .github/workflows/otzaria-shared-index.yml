@@ -1,0 +1,72 @@
+# Kitvei HaKodesh on Otzaria's index (one index folder, two programs): dev/otzaria-shared-index/check.py on
+# Windows. The C# builder of Otzaria's format (kitveihakodesh/lib/SeforimDbReading/OtzariaIndex) against the
+# Dart one (otzaria/lib/index_builder.dart): identical feeds (generated databases full of footnote cases, and
+# with db_tag the first max_books entries of the real seforim.db), a C#-built index accepted by Otzaria as is
+# and searching as Otzaria's own build, and the two programs on one folder at once (each waits for the
+# other's build under the update lock and keeps it).
+name: otzaria-shared-index
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'kitveihakodesh/lib/SeforimDbReading/OtzariaIndex/**'
+      - 'kitveihakodesh/demo/OtzariaIndexCommand.cs'
+      - 'otzaria/lib/index_builder.dart'
+      - 'otzaria/lib/note_layout.dart'
+      - 'otzaria/lib/note_ids.dart'
+      - 'otzaria/lib/seforim_sql_db.dart'
+      - 'otzaria/lib/scope_keys.dart'
+      - 'otzaria/demo/bin/otzaria_feed.dart'
+      - 'otzaria/demo/bin/otzaria_index_check.dart'
+      - 'dev/otzaria-shared-index/**'
+      - '.github/workflows/otzaria-shared-index.yml'
+  workflow_dispatch:
+    inputs:
+      db_tag:
+        description: Otzaria/SeforimLibrary release tag of a real seforim.db for the feed parity (empty = generated databases only)
+        default: v37-20261105163520
+      max_books:
+        description: catalog entries of the real seforim.db fed (0 = all)
+        default: "400"
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/checkout-engine-sources-and-faiss
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - uses: dart-lang/setup-dart@v1
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - run: cargo build --release --locked -p seforim-engine
+      - run: dotnet build kitveihakodesh/demo -c Release -f net10.0 -p:SeforimFetchPrebuiltNative=false -nologo -v q
+      - name: Dart packages
+        run: |
+          (cd otzaria && dart pub get >/dev/null)
+          (cd otzaria/demo && dart pub get >/dev/null)
+      - id: cache
+        if: inputs.db_tag != ''
+        uses: actions/cache@v4
+        with:
+          path: C:/bench/data/seforim-schema7.db.zst
+          key: seforim-db-${{ inputs.db_tag }}
+      - name: seforim.db
+        if: inputs.db_tag != ''
+        run: |
+          python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --tag "${{ inputs.db_tag }}" | tail -n1
+          echo "REAL_DB=$(python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --find-only | tail -n1)" >> "$GITHUB_ENV"
+      - name: check
+        run: |
+          export SEFORIM_SEARCH_NATIVE="$(pwd -W)/target/release/seforim_search_native.dll"
+          args=(--work "$RUNNER_TEMP/otz-shared")
+          if [ -n "${REAL_DB:-}" ]; then args+=(--db "$REAL_DB" --max-books "${{ inputs.max_books }}"); fi
+          python -I dev/otzaria-shared-index/check.py "${args[@]}"

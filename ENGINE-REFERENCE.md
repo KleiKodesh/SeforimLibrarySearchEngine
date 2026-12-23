@@ -2333,6 +2333,18 @@ Otzaria and Kitvei HaKodesh can open the same index folder at the same time
   documents index (`se_docs_changed` / `se_docs_reload_if_changed`). Call it before a
   search, throttled. While this handle's writer shows a refreshed view, it reports
   no change (the view is kept).
+- **Builders wait for each other:** the Dart builder (`buildIndexFromDb`, `SeforimIndexBuilder.ensure` /
+  `SeforimLibrary.buildOrUpdateIndex`) holds the folder's update lock for the whole build or per-book update,
+  waiting while another process holds it (`takeUpdateLockWaiting`: a try every 500 ms, one progress report
+  `waiting: <owner> is updating the index`, cancellable), and only then decides build / update / keep on what
+  that process left (`needsBuild` under the lock): it never builds over the other program's build. It deletes
+  no folder (the engine's create empties it, or replaces the index in place while it is open elsewhere).
+  Kitvei HaKodesh builds the same format with the same rule when it uses Otzaria's seforim.db
+  (`kitveihakodesh/lib/SeforimDbReading/OtzariaIndex`: `OtzariaIndexBuilder.BuildIfNeeded`, the feed of
+  `index_builder.dart` + `note_layout.dart` rule for rule, `OtzariaIndexLocation` = `<db folder>/../index/library`
+  or one level higher). Checked by `dev/otzaria-shared-index/check.py` (workflow `otzaria-shared-index`, Windows:
+  identical feeds, a C#-built index accepted by Otzaria and searching as Otzaria's own, both programs on one
+  folder at once) and Dart `index_build_lock_test.dart`.
 - **Read-only open** (`se_index_open_ex` / `se_shared_index_open_ex` /
   `se_docs_open_ex` with `SE_OPEN_READ_ONLY`; C# / Dart `OpenReadOnly` /
   `openReadOnly`): for a folder that belongs to another program. No writer (it

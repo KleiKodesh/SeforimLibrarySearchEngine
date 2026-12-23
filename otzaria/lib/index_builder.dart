@@ -126,7 +126,10 @@ class IndexBuildCancelled implements Exception {
 /// payload records the DB fingerprint and line count (what
 /// [updateChangedBooks] and [SeforimIndexBuilder.needsBuild] read).
 /// Synchronous: call it on a background isolate (or use [SeforimIndexBuilder]).
-/// A cancelled or failed build deletes the half-built directory.
+/// The whole build holds [dir]'s update lock ([takeUpdateLockWaiting]: it
+/// waits while another program updates the folder). A cancelled or failed
+/// build empties the folder again with the engine's create (left as is while
+/// another program has the index open: it then reads as not built).
 void buildIndexFromDb(SeforimDataSource db, String dir,
     {IndexOptions options = const IndexOptions(),
     void Function(IndexBuildProgress)? onProgress,
@@ -136,16 +139,29 @@ void buildIndexFromDb(SeforimDataSource db, String dir,
   final sw = Stopwatch()..start();
   void report(IndexBuildStage s, int done, int total) =>
       onProgress?.call(IndexBuildProgress(s, done, total, elapsedMs: sw.elapsedMilliseconds));
+  // Another program (Kitvei HaKodesh) may use the same folder: the whole build
+  // holds the folder's update lock, waiting while the other program updates it.
+  final lock = takeUpdateLockWaiting(dir, cancelled: cancelled, onWait: onProgress);
+  try {
+    _buildLocked(db, dir, options, report, onProgress != null, cancelled, maxBooks);
+  } finally {
+    lock.release();
+  }
+}
+
+void _buildLocked(SeforimDataSource db, String dir, IndexOptions options,
+    void Function(IndexBuildStage, int, int) report, bool countTotal, bool Function()? cancelled, int maxBooks) {
   final books = maxBooks > 0 ? db.catalogBookOrder().take(maxBooks).toList() : db.catalogBookOrder();
   var total = 0;
-  if (onProgress != null) {
+  if (countTotal) {
     for (final b in books) {
       if (!feedsBook(b, options.textParts)) continue;
       total += db.bookLineCount(b);
     }
   }
-  final d = Directory(dir);
-  if (d.existsSync()) d.deleteSync(recursive: true);
+  // The engine's create empties the folder (or, while the index is open in
+  // another program, replaces it in place at the first commit): never a
+  // folder delete under a program that has it open.
   final index = SeforimIndex.create(dir, options);
   try {
     // The engine's full-build writer (auto mode): one indexing thread over this
@@ -206,12 +222,48 @@ void buildIndexFromDb(SeforimDataSource db, String dir,
     report(IndexBuildStage.done, position, total);
   } catch (_) {
     index.close();
+    // what was built is dropped (its commits carry no payload, so it reads as
+    // not built either way); left as is while another program has it open
     try {
-      d.deleteSync(recursive: true);
+      SeforimIndex.create(dir, options).close();
     } catch (_) {}
     rethrow;
   }
   index.close();
+}
+
+/// The owner text this package's builder gives an index folder's update lock
+/// ([UpdateLock.take]), shown to another program that finds it held.
+const indexBuilderLockOwner = 'Otzaria';
+
+/// How long [takeUpdateLockWaiting] waits between tries.
+const updateLockRetryDelay = Duration(milliseconds: 500);
+
+/// Takes [dir]'s update lock (the folder is created if missing), waiting
+/// while another process holds it: Otzaria and Kitvei HaKodesh can share one
+/// index folder, and an update by one waits for the other's (never builds
+/// over it). [onWait] gets one progress report when it has to wait (stage
+/// indexing, 0 / 0, its message names the holder). [cancelled] is checked
+/// between tries: true throws [IndexBuildCancelled]. Synchronous (it sleeps):
+/// call it on a background isolate, as the builder does.
+UpdateLock takeUpdateLockWaiting(String dir,
+    {String owner = indexBuilderLockOwner, bool Function()? cancelled, void Function(IndexBuildProgress)? onWait}) {
+  var reported = false;
+  while (true) {
+    try {
+      return UpdateLock.take(dir, owner: owner);
+    } on SeforimEngineException catch (e) {
+      if (!isEngineBusy(e)) rethrow;
+    }
+    if (cancelled?.call() ?? false) throw const IndexBuildCancelled();
+    if (!reported) {
+      reported = true;
+      final holder = UpdateLock.ownerOf(dir);
+      final who = holder == null || holder.host.isEmpty ? 'another program' : holder.host;
+      onWait?.call(IndexBuildProgress(IndexBuildStage.indexing, 0, 0, message: 'waiting: $who is updating the index'));
+    }
+    sleep(updateLockRetryDelay);
+  }
 }
 
 /// Background-isolate index build / update from seforim.db for a host's
@@ -267,30 +319,47 @@ abstract final class SeforimIndexBuilder {
   /// Builds when [needsBuild], otherwise runs the per-book update
   /// ([updateChangedBooks]); an update that cannot serve the change
   /// (replaced DB without content hashes) rebuilds.
+  ///
+  /// The decision and the work hold [dir]'s update lock: while another
+  /// program (Kitvei HaKodesh on the same folder) builds or updates it, this
+  /// waits ([takeUpdateLockWaiting]) and then decides on what that program
+  /// left, so it never rebuilds over that program's build.
   static Stream<IndexBuildProgress> ensure(SeforimDataSourceOpener open, String dir,
-      {IndexOptions options = const IndexOptions(), Future<void>? cancel, String? nativePath}) {
-    if (needsBuild(dir, options: options)) return build(open, dir, options: options, cancel: cancel, nativePath: nativePath);
-    return _run(cancel, nativePath, (send, isCancelled) {
-      final db = open();
-      try {
-        final index = SeforimIndex.open(dir);
-        BookUpdateReport r;
+          {IndexOptions options = const IndexOptions(), Future<void>? cancel, String? nativePath}) =>
+      _run(cancel, nativePath, (send, isCancelled) {
+        final lock = takeUpdateLockWaiting(dir, cancelled: isCancelled, onWait: send);
         try {
-          send(const IndexBuildProgress(IndexBuildStage.updating, 0, 0));
-          r = updateChangedBooks(index, db, cancelled: isCancelled);
-          if (r.applicable && r.mergeStarted) index.waitBackgroundMerge();
+          _ensureLocked(open, dir, options, send, isCancelled);
         } finally {
-          index.close();
+          lock.release();
         }
-        if (!r.applicable) {
-          buildIndexFromDb(db, dir, options: options, onProgress: send, cancelled: isCancelled);
-        } else {
-          send(IndexBuildProgress(IndexBuildStage.done, r.linesWritten, r.linesWritten, message: '$r'));
-        }
-      } finally {
-        db.close();
+      });
+
+  static void _ensureLocked(SeforimDataSourceOpener open, String dir, IndexOptions options,
+      void Function(IndexBuildProgress) send, bool Function() isCancelled) {
+    final db = open();
+    try {
+      if (needsBuild(dir, options: options)) {
+        buildIndexFromDb(db, dir, options: options, onProgress: send, cancelled: isCancelled);
+        return;
       }
-    });
+      final index = SeforimIndex.open(dir);
+      BookUpdateReport r;
+      try {
+        send(const IndexBuildProgress(IndexBuildStage.updating, 0, 0));
+        r = updateChangedBooks(index, db, cancelled: isCancelled);
+        if (r.applicable && r.mergeStarted) index.waitBackgroundMerge();
+      } finally {
+        index.close();
+      }
+      if (!r.applicable) {
+        buildIndexFromDb(db, dir, options: options, onProgress: send, cancelled: isCancelled);
+      } else {
+        send(IndexBuildProgress(IndexBuildStage.done, r.linesWritten, r.linesWritten, message: '$r'));
+      }
+    } finally {
+      db.close();
+    }
   }
 
   static Stream<IndexBuildProgress> _run(

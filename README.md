@@ -34,6 +34,7 @@ Created by pcinfogmach for use with the Otzaria and Kitvei HaKodesh programs.
 - ✅ SeforimSemanticSearch as a submodule, compiled into the engine's native library, with its C ABI and C# / Dart APIs
 - ✅ Combined search: one call that searches full-text and semantic and ranks by both (with votes, grouping, books order, paging)
 - ✅ A lock so Otzaria and Kitvei HaKodesh can use the same data at the same time
+- ✅ Kitvei HaKodesh builds Otzaria's index format (identical documents), and each program's builder waits for the other's on a shared index folder
 - ✅ The old semantic code left this repository
 - ✅ Index lifecycle options Otzaria asked for (issue #50): open without automatic merges, a writer close that waits for its merges, a search thread limit, an exported index format number
 - ⬜ A versioned release with every target (Windows, Linux, macOS, Android, iOS) and the Windows PDBs

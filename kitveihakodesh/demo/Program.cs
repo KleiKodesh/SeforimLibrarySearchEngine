@@ -22,6 +22,8 @@ namespace SeforimSearch.Demo
     ///          [--books 1,2,3] [--opt Name,Name] query...   (first-page time through the simple API; see TypeSpeedCommand)
     ///   resort [--db path] [--index dir] [--simulate-move-tenth]
     ///          (re-sort the index into the DB's current catalog order without re-indexing; see ResortCommand)
+    ///   otzaria-feed | otzaria-build | otzaria-needs-build | otzaria-locate
+    ///          (Kitvei HaKodesh on Otzaria's index, in Otzaria's format; see OtzariaIndexCommand)
     /// The seforim.db path defaults to KitveiHakodesh's resolution order
     /// (registry choice, then Otzaria, then Zayit).
     /// </summary>
@@ -32,7 +34,7 @@ namespace SeforimSearch.Demo
             Console.OutputEncoding = Encoding.UTF8;
             if (args.Length == 0)
             {
-                Console.Error.WriteLine("usage: build|search|count|dump|load|resort|update|substring|selftest|semantic-selftest [--db path] [--index dir] ...");
+                Console.Error.WriteLine("usage: build|search|count|dump|load|resort|update|substring|selftest|semantic-selftest|otzaria-* [--db path] [--index dir] ...");
                 return 2;
             }
             string command = args[0];
@@ -40,6 +42,8 @@ namespace SeforimSearch.Demo
             if (command == "semantic-selftest") return SelfTest.RunSemantic(args.Skip(1).ToArray());
             // the other process of the selftest's two-process case (SelfTest.UpdateLock.cs)
             if (command == "lock-hold") return SelfTest.LockHold(args);
+            // Kitvei HaKodesh on Otzaria's index (OtzariaIndexCommand)
+            if (command.StartsWith("otzaria-", StringComparison.Ordinal)) return OtzariaIndexCommand.Run(command, args);
             string? db = Option(args, "--db") ?? ResolveSeforimDb();
             string index = Option(args, "--index") ?? Path.Combine(AppContext.BaseDirectory, "TantivyIndex");
             if (db == null || !File.Exists(db))

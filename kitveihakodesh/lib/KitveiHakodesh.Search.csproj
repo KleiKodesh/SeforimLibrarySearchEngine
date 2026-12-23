@@ -15,7 +15,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>KitveiHakodesh.Search</RootNamespace>
     <PackageId>KitveiHakodesh.Search</PackageId>
-    <Version>0.3.0</Version>
+    <Version>0.3.1</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <Description>Hebrew full-text search engine (tantivy) with FtsLib-compatible snippets.</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>

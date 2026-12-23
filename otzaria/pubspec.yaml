@@ -1,6 +1,6 @@
 name: otzaria_search
 description: Dart binding (dart:ffi) for the seforim_search_native Hebrew full-text and semantic engine, plus the seforim.db (SQLite) data source Otzaria uses.
-version: 0.3.0
+version: 0.3.1
 publish_to: none
 
 environment:

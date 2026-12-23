@@ -934,3 +934,71 @@ fn group_orders_equal_the_full_sort() {
         }
     }
 }
+
+/// `otzaria_relevance` with an expanded word (issue #52): Otzaria 7.6.2 scores only an exact word
+/// by its BM25 alone; a word its walk options expand (grammar prefixes, ktiv male / haser) takes
+/// the advanced tiers 1000 / 100 / 10 / 1: the typed form first, then the form with a prefix,
+/// then the other spelling. Lines: 1 shlchn (haser), 2 ha-shulchan, 3 shulchan, 4 shulchan gadol.
+#[test]
+fn otzaria_relevance_tiers_an_expanded_word() {
+    const SHULCHAN: &str = "\u{05E9}\u{05D5}\u{05DC}\u{05D7}\u{05DF}";
+    const SHLCHN: &str = "\u{05E9}\u{05DC}\u{05D7}\u{05DF}";
+    const GADOL: &str = "\u{05D2}\u{05D3}\u{05D5}\u{05DC}";
+    let texts = [
+        (1, SHLCHN.to_string()),
+        (1, format!("\u{05D4}{SHULCHAN}")),
+        (1, SHULCHAN.to_string()),
+        (1, format!("{SHULCHAN} {GADOL}")),
+    ];
+    let texts: Vec<(u64, &str)> = texts.iter().map(|(b, t)| (*b, t.as_str())).collect();
+    let (_d, index) = build(IndexOptions::default(), &texts);
+    let expanded = GroupSpec::Word {
+        word: SHULCHAN.into(),
+        options: WalkOptionsSpec { grammar_prefixes: true, ktiv_male_haser: true, ..Default::default() },
+    };
+    let req = |g: GroupSpec| SearchRequest { otzaria_relevance: true, ..relevance(vec![g]) };
+    assert_eq!(ids(&index.search(&req(expanded.clone())).unwrap()), vec![2, 3, 1, 0]);
+    // the same with the flag off (the default tiers, base books first: none here)
+    assert_eq!(
+        ids(&index.search(&SearchRequest { otzaria_relevance: false, ..req(expanded) }).unwrap()),
+        vec![2, 3, 1, 0]
+    );
+    // an alternative expands the slot too: the tiers, as with the flag off
+    let alt = GroupSpec::Any { alternatives: vec![word(SHULCHAN), word(SHLCHN)] };
+    let on = ids(&index.search(&req(alt.clone())).unwrap());
+    assert_eq!(on.len(), 3);
+    assert_eq!(on, ids(&index.search(&SearchRequest { otzaria_relevance: false, ..req(alt) }).unwrap()));
+    // the exact word alone: its BM25 only (shorter line first), as before
+    assert_eq!(ids(&index.search(&req(word(SHULCHAN))).unwrap()), vec![2, 3]);
+}
+
+/// `typed_phrase` in an adjacent phrase (issue #52): with a word expanded (grammar prefixes) not
+/// every hit holds the words as typed, so the bonus applies; with no word expanded every hit
+/// holds them and there is nothing to add. Lines: 1 u-beit ha-mikdash, 2 beit ha-mikdash.
+#[test]
+fn typed_phrase_in_an_adjacent_phrase_with_expanded_words() {
+    let texts = [(1, format!("\u{05D5}{A} {B}")), (1, format!("{A} {B}"))];
+    let texts: Vec<(u64, &str)> = texts.iter().map(|(b, t)| (*b, t.as_str())).collect();
+    let (_d, index) = build(IndexOptions::default(), &texts);
+    let prefixed = |w: &str| GroupSpec::Word {
+        word: w.into(),
+        options: WalkOptionsSpec { grammar_prefixes: true, ..Default::default() },
+    };
+    let req = |groups: Vec<GroupSpec>, typed_phrase: Option<Score>| SearchRequest {
+        gaps: Some(vec![0]),
+        require_ordered: true,
+        relevance_params: RelevanceParams { typed_phrase, ..Default::default() },
+        ..relevance(groups)
+    };
+    let on = index.search(&req(vec![prefixed(A), prefixed(B)], Some(100_000.0))).unwrap();
+    assert_eq!(ids(&on), vec![1, 0]);
+    let off = index.search(&req(vec![prefixed(A), prefixed(B)], None)).unwrap();
+    let (s_on, s_off) = (on.scores().unwrap(), off.scores().unwrap());
+    assert!(s_on[0] >= 100_000.0 && s_on[1] < 100_000.0, "{s_on:?}");
+    assert_eq!(ids(&off).len(), 2);
+    assert!(s_off.iter().all(|s| *s < 100_000.0), "{s_off:?}");
+    // no word expanded: only the line as typed matches, no bonus
+    let exact = index.search(&req(vec![word(A), word(B)], Some(100_000.0))).unwrap();
+    assert_eq!(ids(&exact), vec![1]);
+    assert!(exact.scores().unwrap()[0] < 100_000.0);
+}

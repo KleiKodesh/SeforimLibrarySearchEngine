@@ -14,7 +14,8 @@ namespace KitveiHakodesh.Search
     public enum HybridGrouping { None, SameSection, IdenticalText }
 
     /// <summary>The order of a hybrid list: by the fused score, or by book (<see cref="HybridSearchRequest.BookOrder"/>)
-    /// then line.</summary>
+    /// then line. Books with <see cref="HybridMode"/> lexical and no grouping fuses nothing: every full-text line in
+    /// that order, streamed (no 10,000-line cap; no scores; no texts asked for).</summary>
     public enum HybridOrder { Relevance, Books }
 
     /// <summary>Which side found a line.</summary>

@@ -1413,6 +1413,12 @@ impl LineIndex {
         Ok(out)
     }
 
+    /// Each book's first and last doc in `segment` ([`Self::book_docs`]), for the combined
+    /// search's books order.
+    pub(crate) fn segment_book_docs(&self, segment: &SegmentReader) -> Result<BookDocs> {
+        self.book_docs(segment)
+    }
+
     /// Each book's first and last doc in `segment`. The map of one segment is kept: the
     /// largest read lately. A segment less than half its size (a per-book update's, until the
     /// merge) is read each time and does not replace it, so a search over both does not

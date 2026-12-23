@@ -23,6 +23,10 @@
 //!
 //! The full-text side runs on the calling thread while the semantic side embeds and scans on
 //! another (`seforim_semantic::Engine::hybrid_search_with`). One cancel token stops both sides.
+//!
+//! A full-text-only search (`mode: lexical`) in books order with no grouping has nothing to
+//! fuse: it is the regular search streamed in that order ([`HybridSearchRequest::plain_route`]),
+//! with no candidate pool and no 10,000-line cap.
 
 use std::collections::HashMap;
 
@@ -72,7 +76,9 @@ pub enum HybridOrder {
     /// By book, in the host's `book_order` (its catalogue or generation order), then by line;
     /// books it does not list come after, by book id. The whole candidate list is fused first
     /// (each side's best [`MAX_LEXICAL_POOL`] / `seforim_semantic::MAX_K`), then ordered and
-    /// paged, as Otzaria collects an ordered list before showing its first page.
+    /// paged, as Otzaria collects an ordered list before showing its first page. A
+    /// full-text-only search with no grouping fuses nothing: every line the full-text search
+    /// matches, in this order, streamed as read ([`HybridSearchRequest::plain_route`]).
     Books,
 }
 
@@ -128,6 +134,50 @@ pub struct HybridSearchRequest {
     /// ranked fuzzy query). `semantic.ranking`, when given, still wins.
     #[serde(default)]
     pub otzaria_ranking: bool,
+}
+
+impl HybridSearchRequest {
+    /// The ranking given to the coordinator: `semantic.ranking`, else Otzaria's with
+    /// `otzaria_ranking` (None: the coordinator takes the preset `semantic.profile`).
+    fn ranking(&self) -> Option<RankingProfile> {
+        match &self.semantic.ranking {
+            Some(r) => Some(r.clone()),
+            None => self.otzaria_ranking.then(otzaria_ranking_profile),
+        }
+    }
+
+    /// The ranking the coordinator ranks by: [`Self::ranking`], else the preset (`Balanced`
+    /// when none is named), as the coordinator resolves it with no feature flags.
+    fn resolved_ranking(&self) -> RankingProfile {
+        self.ranking().unwrap_or_else(|| {
+            RankingProfile::from_profile(self.semantic.profile.unwrap_or(SearchProfile::Balanced))
+        })
+    }
+
+    /// Whether ranking a window reads the full-text lines' texts: the resolved ranking has a
+    /// phrase or rare-word bonus, or identical-text grouping keys lines by their text (no vector
+    /// set and no `columns.line_hash`). Otherwise a `host_texts` session asks for none.
+    fn reads_texts(&self, vectors: bool) -> bool {
+        let ranking = self.resolved_ranking();
+        ranking.phrase_match_bonus > 0.0
+            || ranking.rare_term_bonus > 0.0
+            || (self.semantic.grouping == Some(HybridGrouping::IdenticalText)
+                && !vectors
+                && self.columns.line_hash.is_none())
+    }
+
+    /// A full-text-only search (`mode: lexical`) in books order with no grouping: nothing to fuse
+    /// or group, so it runs as the regular search in the books order (the host's `book_order`,
+    /// the books it does not list after, by id; each book's lines in order), streamed as read
+    /// (no candidate pool, no 10,000-line cap: `has_more` and the offsets go past it, `total` and
+    /// `fulltext_total` count the lines read until the list is complete). Its hits carry no score
+    /// (`score` 0, no `lexical_score`); `host_texts` asks for no texts.
+    pub fn plain_route(&self) -> bool {
+        self.semantic.mode == HybridMode::Lexical
+            && self.order == HybridOrder::Books
+            && self.semantic.grouping.is_none()
+            && (self.full_text.is_some() || self.full_text_request.is_some())
+    }
 }
 
 /// The ranking Otzaria 7.6.2 searches with when passed no ranking options
@@ -444,6 +494,12 @@ impl LineIndex {
             ));
         }
         let (offset, k) = (request.semantic.offset, request.semantic.k);
+        if request.plain_route() {
+            let mut session = HybridSession::new(request.clone());
+            let mut result = self.hybrid_page(&mut session, offset, k, vectors, cancel)?;
+            result.latency_ms = started.elapsed().as_millis() as u64;
+            return Ok(result);
+        }
         check_k(k)?;
         check_offset(offset)?;
         let want = offset.saturating_add(k).min(seforim_semantic::MAX_K);
@@ -519,9 +575,7 @@ impl LineIndex {
         let filter = LineFilter::of(full_text.as_ref());
         let ordered = request.order == HybridOrder::Books;
         let mut semantic = request.semantic.clone();
-        if request.otzaria_ranking && semantic.ranking.is_none() {
-            semantic.ranking = Some(otzaria_ranking_profile());
-        }
+        semantic.ranking = request.ranking();
         if semantic.books.is_none() {
             semantic.books = full_text.as_ref().and_then(|r| r.books.clone());
         }
@@ -627,7 +681,7 @@ impl LineIndex {
             let timing = crate::engine_timing();
             let t = std::time::Instant::now();
             if open.is_none() {
-                *open = Some(self.open_full_text(full_text, request.whole_full_text, snapshot_ref, &cancel)?);
+                *open = Some(self.open_full_text(full_text, request.whole_full_text, false, snapshot_ref, &cancel)?);
             }
             let o = open.as_mut().expect("opened above");
             // The pool and one line more (whether the pool cut the list).
@@ -918,18 +972,20 @@ impl LineIndex {
     /// Opens the full-text side's search on `snapshot` (pinned while it runs): the regular search
     /// with BM25 scores, best first, sorted as far as read; or (`whole`, or a relevance order)
     /// the whole list read and its best lines ordered by score here, ties in the search's order.
-    /// Only lines the semantic key can name (book ids within 32 bits) are kept. `call` (the
-    /// opening page's token) cancels the opening; the search runs on its own token after.
+    /// Only lines the semantic key can name (book ids within 32 bits) are kept. `plain`: the
+    /// search in its own order, no scores, streamed, every line ([`HybridSearchRequest::plain_route`]).
+    /// `call` (the opening page's token) cancels the opening; the search runs on its own token after.
     fn open_full_text(
         &self,
         mut full_text: SearchRequest,
         whole: bool,
+        plain: bool,
         snapshot: &crate::search::searcher::SetSnapshot,
         call: &CancelToken,
     ) -> Result<OpenFullText> {
-        full_text.with_scores = full_text.order != ResultsOrder::Relevance;
-        let streamed = full_text.with_scores && !whole;
-        full_text.by_score = streamed.then_some(OPEN_LIMIT);
+        full_text.with_scores = !plain && full_text.order != ResultsOrder::Relevance;
+        let streamed = plain || (full_text.with_scores && !whole);
+        full_text.by_score = (streamed && !plain).then_some(OPEN_LIMIT);
         let own = CancelToken::new();
         let _link = call.link(&own);
         let _pinned = snapshot.pin(self);
@@ -1004,7 +1060,7 @@ impl LineIndex {
         let pool = request.lexical_pool.unwrap_or(asked.saturating_mul(2)).min(MAX_LEXICAL_POOL);
         if open.is_none() {
             let snapshot = self.set_snapshot();
-            *open = Some(self.open_full_text(full_text, request.whole_full_text, &snapshot, &call)?);
+            *open = Some(self.open_full_text(full_text, request.whole_full_text, false, &snapshot, &call)?);
         }
         let o = open.as_mut().expect("opened above");
         o.fill(pool + 1, &call)?;
@@ -1084,6 +1140,8 @@ pub struct HybridSession {
     stamp: Option<(Vec<String>, u64)>,
     /// The last expansion's result, for its counts and state.
     last: Option<HybridSearchResult>,
+    /// [`HybridSearchRequest::plain_route`]: the open search's lines taken into `hits` so far.
+    read: usize,
 }
 
 impl HybridSession {
@@ -1101,6 +1159,7 @@ impl HybridSession {
             truncated: false,
             stamp: None,
             last: None,
+            read: 0,
         }
     }
 
@@ -1108,6 +1167,10 @@ impl HybridSession {
     /// the hits shown stay held.
     pub fn set_votes(&mut self, votes: Vec<Vote>) {
         self.request.semantic.votes = votes;
+        // a full-text-only list ignores votes: nothing to rank again
+        if self.request.plain_route() {
+            return;
+        }
         self.hits.truncate(self.shown);
         let shown = self.shown;
         self.held.retain(|_, &mut at| at < shown);
@@ -1174,6 +1237,9 @@ impl LineIndex {
         vectors: Option<&seforim_semantic::Engine>,
         cancel: Option<CancelToken>,
     ) -> Result<HybridSearchResult> {
+        if session.request.plain_route() {
+            return self.plain_page(session, offset, k, vectors, cancel);
+        }
         check_k(k)?;
         check_offset(offset)?;
         let started = std::time::Instant::now();
@@ -1206,7 +1272,10 @@ impl LineIndex {
                     }
                 }
             }
-            if session.request.host_texts && session.request.columns.text.is_none() {
+            if session.request.host_texts
+                && session.request.columns.text.is_none()
+                && session.request.reads_texts(vectors.is_some())
+            {
                 match self.pool_needing_texts(&session.request, window, &mut session.full_text, &session.texts, cancel.clone()) {
                     Ok(need) if !need.is_empty() => {
                         return Ok(HybridSearchResult { need_texts: need, ..Self::empty_result(vectors) });
@@ -1265,5 +1334,138 @@ impl LineIndex {
         result.truncated = session.truncated;
         result.latency_ms = started.elapsed().as_millis() as u64;
         Ok(result)
+    }
+
+    /// The page `offset .. offset + k` of a [`HybridSearchRequest::plain_route`] session: the
+    /// regular search in the books order, held open, read until the page and one line more are
+    /// in (so `has_more` is exact) or the search ends. No 10,000-line cap; votes and texts are
+    /// not used.
+    fn plain_page(
+        &self,
+        session: &mut HybridSession,
+        offset: usize,
+        k: usize,
+        vectors: Option<&seforim_semantic::Engine>,
+        cancel: Option<CancelToken>,
+    ) -> Result<HybridSearchResult> {
+        check_k(k)?;
+        let started = std::time::Instant::now();
+        let call = cancel.unwrap_or_default();
+        let end = offset.saturating_add(k);
+        let read = (|| -> Result<()> {
+            if session.full_text.is_none() {
+                let mut full_text = self
+                    .full_text_request(&session.request)?
+                    .ok_or_else(|| Error::Unsupported("hybrid search: no full_text search given".into()))?;
+                let snapshot = self.set_snapshot();
+                let (order, generations) = self.books_order_request(&session.request.book_order, &snapshot)?;
+                full_text.order = order;
+                full_text.book_generations = generations;
+                full_text.term_freq_one = false;
+                session.full_text = Some(self.open_full_text(full_text, false, true, &snapshot, &call)?);
+                session.read = 0;
+            }
+            let o = session.full_text.as_mut().expect("opened above");
+            while session.hits.len() <= end {
+                if session.read == o.result.hits.len() {
+                    if o.result.is_complete() {
+                        break;
+                    }
+                    let more = o.result.hits.len() + (end + 1 - session.hits.len()).max(256);
+                    o.fill(more, &call)?;
+                    continue;
+                }
+                let upto = o.result.hits.len();
+                o.line_indexes(self, &session.request.columns, upto)?;
+                for j in session.read..upto {
+                    let h = &o.result.hits[j];
+                    // lines the semantic key cannot name are left out, as in a fused list
+                    let Some(Some(line)) = o.lines[j] else { continue };
+                    if h.book_id > u64::from(u32::MAX) || line > u64::from(u32::MAX) {
+                        continue;
+                    }
+                    session.hits.push(HybridHit {
+                        book_id: h.book_id,
+                        line_index: line,
+                        line_id: Some(h.line_id),
+                        source: HitSource::Lexical,
+                        score: 0.0,
+                        lexical_score: None,
+                        semantic_score: None,
+                        window: None,
+                        merged_count: 1,
+                        merged: Vec::new(),
+                    });
+                }
+                session.read = upto;
+            }
+            Ok(())
+        })();
+        if let Err(e) = read {
+            // a page's own cancel leaves the open search as it was; any other failure opens it
+            // again at the next page
+            let intact = matches!(e, Error::Cancelled)
+                && session.full_text.as_ref().is_some_and(|o| !o.cancel.is_cancelled());
+            if !intact {
+                session.full_text = None;
+                session.hits.clear();
+                session.read = 0;
+            }
+            return Err(e);
+        }
+        let o = session.full_text.as_ref().expect("opened above");
+        let complete = o.result.is_complete() && session.read == o.result.hits.len();
+        session.exhausted = complete;
+        session.shown = session.shown.max(end.min(session.hits.len()));
+        let lines = session.hits.len();
+        Ok(HybridSearchResult {
+            hits: session.hits.iter().skip(offset).take(k).cloned().collect(),
+            total: lines.min(u32::MAX as usize) as u32,
+            group_count: None,
+            mode: HybridMode::Lexical,
+            semantic_available: false,
+            fallback_reason: None,
+            generation: vectors.map_or(0, |v| v.generation()),
+            fulltext_total: o.result.hits.len() as u64,
+            fulltext_total_exact: complete,
+            fulltext_candidates: 0,
+            truncated: false,
+            fulltext: o.result.info(),
+            has_more: lines > end,
+            latency_ms: started.elapsed().as_millis() as u64,
+            need_texts: Vec::new(),
+        })
+    }
+
+    /// The regular search's order for the books order ([`HybridOrder::Books`]): every book of the
+    /// index set, the ones `book_order` lists in its order (a book listed twice takes its last
+    /// place, as the fused list does), then the rest by book id. When that is the catalog order
+    /// (one index, one segment sorted by position, each book's lines after the previous book's)
+    /// the catalog order, which streams; otherwise a generation order of one book per generation.
+    fn books_order_request(
+        &self,
+        book_order: &[u64],
+        snapshot: &crate::search::searcher::SetSnapshot,
+    ) -> Result<(ResultsOrder, Vec<(u64, u32)>)> {
+        let indexes: Vec<&LineIndex> = std::iter::once(self).chain(snapshot.peers.iter().map(|p| p.as_ref())).collect();
+        let mut spans: HashMap<u64, (u32, u32)> = HashMap::new();
+        for (index, searcher) in indexes.iter().zip(&snapshot.searchers) {
+            for segment in searcher.segment_readers() {
+                for (&book, &span) in index.segment_book_docs(segment)?.iter() {
+                    spans.insert(book, span);
+                }
+            }
+        }
+        let rank: HashMap<u64, usize> = book_order.iter().enumerate().map(|(i, &b)| (b, i)).collect();
+        let mut books: Vec<u64> = spans.keys().copied().collect();
+        books.sort_unstable_by_key(|b| (rank.get(b).copied().unwrap_or(usize::MAX), *b));
+        let catalog = indexes.len() == 1
+            && self.catalog_ordered(&snapshot.searchers[0])
+            && books.windows(2).all(|w| spans[&w[0]].1 < spans[&w[1]].0);
+        if catalog {
+            return Ok((ResultsOrder::Catalog, Vec::new()));
+        }
+        let generations = books.iter().enumerate().map(|(i, &b)| (b, i.min(u32::MAX as usize) as u32)).collect();
+        Ok((ResultsOrder::Generation, generations))
     }
 }

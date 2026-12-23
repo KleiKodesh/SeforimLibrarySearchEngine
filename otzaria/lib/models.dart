@@ -1029,7 +1029,8 @@ class SearchOptions {
 
   /// [ResultsOrder.relevance] ranks as Otzaria 7.6.2 does: an exact word by
   /// its BM25 (its spellings as one term, frequency not counted: shorter
-  /// lines first), no match tiers for it, no base-books-first rule
+  /// lines first), no match tiers for it (an expanded word, by prefixes, ktiv,
+  /// alternatives..., keeps the tiers), no base-books-first rule
   /// ([baseBooks] ignored); words anywhere in the line score alike (catalog
   /// order). Off (default): the ranking as before.
   bool otzariaRelevance;
@@ -1148,8 +1149,8 @@ class RelevanceParams {
 
   /// Several plain (not fuzzy) words: a line holding the typed words
   /// adjacent, in order, as typed, gets this bonus (Otzaria's phrase boost
-  /// of fuzzy mode, for any search). Null (default): no bonus. Needs an
-  /// index with positions.
+  /// of fuzzy mode, for any search; an adjacent phrase only when a word is
+  /// expanded). Null (default): no bonus. Needs an index with positions.
   final double? typedPhrase;
 
   /// True when no field is set.

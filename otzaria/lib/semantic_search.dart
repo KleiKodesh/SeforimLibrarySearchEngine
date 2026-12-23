@@ -815,6 +815,8 @@ enum HybridMode { hybrid, lexical, semantic }
 enum HybridGrouping { none, sameSection, identicalText }
 
 /// The order of a hybrid list: by the fused score, or by book ([HybridSearchRequest.bookOrder]) then line.
+/// [books] with [HybridMode.lexical] and no grouping fuses nothing: every full-text line in that
+/// order, streamed (no 10000-line cap; no scores; no texts asked for).
 enum HybridOrder { relevance, books }
 
 /// Which side found a line.

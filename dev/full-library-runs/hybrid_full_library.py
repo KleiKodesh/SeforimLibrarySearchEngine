@@ -34,15 +34,17 @@ QUERIES = ["שבת", "תפילין", "אבן", "מאימתי קורין", "צד�
 
 
 # Fields added to every combined-search request (SEFORIM_HYBRID_EXTRA, a JSON object; its
-# "full_text" object is merged into the request's full_text), e.g. {"otzaria_ranking": true,
-# "full_text": {"max_word_distance": 0, "require_ordered": true}}: the same runs with another option.
+# "full_text" and "semantic" objects are merged into the request's own), e.g. {"otzaria_ranking": true,
+# "full_text": {"max_word_distance": 0, "require_ordered": true}}, or {"order": "books", "semantic":
+# {"mode": "lexical"}}: the same runs with another option.
 HYBRID_EXTRA = json.loads(os.environ.get("SEFORIM_HYBRID_EXTRA") or "{}")
 
 
 def hybrid_request(req):
     extra = dict(HYBRID_EXTRA)
-    if "full_text" in extra and "full_text" in req:
-        req = {**req, "full_text": {**req["full_text"], **extra.pop("full_text")}}
+    for key in ("full_text", "semantic"):
+        if key in extra and key in req:
+            req = {**req, key: {**req[key], **extra.pop(key)}}
     return json.dumps({**req, **extra}).encode()
 
 def check_db(db):

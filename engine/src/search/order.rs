@@ -133,7 +133,9 @@ pub struct RelevanceParams {
     pub fuzzy_phrase: Option<Score>,
     /// Several plain (non-fuzzy) words: a line holding the typed words
     /// adjacent, in the typed order, as typed, gets this bonus (as
-    /// `fuzzy_phrase` does in fuzzy mode; NE-014). Unset (default): no bonus,
+    /// `fuzzy_phrase` does in fuzzy mode; NE-014); in an adjacent phrase only
+    /// when a word is expanded (prefixes, ktiv...: a hit may hold another
+    /// form). Unset (default): no bonus,
     /// the ranking as before. Needs an index with positions (without: no bonus).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub typed_phrase: Option<Score>,
@@ -150,8 +152,8 @@ pub struct Boosts {
     pub fuzzy_phrase: Score,
     pub typed_phrase: Option<Score>,
     /// `SearchRequest::otzaria_relevance`: Otzaria 7.6.2's own ranking
-    /// (an exact word by its BM25, no match tiers; the base-books-first rule
-    /// is the caller's).
+    /// (an unexpanded exact word by its BM25, no match tiers; an expanded one
+    /// in the tiers; the base-books-first rule is the caller's).
     pub otzaria: bool,
 }
 
@@ -627,6 +629,41 @@ fn roots(g: &GroupSpec, out: &mut Vec<String>) {
         GroupSpec::Unmarked { group } | GroupSpec::Capped { group, .. } => roots(group, out),
         // a dictionary form is no typed word
         GroupSpec::Lexical { .. } => {}
+    }
+}
+
+/// True when a slot searches more than its typed word's own spellings: a
+/// walk option that adds forms (prefixes, suffixes, ktiv male / haser, part of
+/// word, typos), an alternative (the host's, a ktiv variant, an unmarked or
+/// dictionary form), or any kind other than a plain word (wildcard, grammar,
+/// fuzzy, regex, substring). Otzaria 7.6.2 scores such a word in its advanced
+/// tiers and only an exact word by BM25 alone. The divine name's other
+/// spellings (`divine_name_spellings`) are the word's own spellings, as
+/// Otzaria's exact word's are, not an alternative.
+fn slot_expands(g: &GroupSpec) -> bool {
+    fn word_expands(o: &crate::search::options::WalkOptionsSpec) -> bool {
+        o.grammar_prefixes
+            || o.grammar_suffixes
+            || o.aramaic_prefixes
+            || o.aramaic_suffixes
+            || o.ktiv_male_haser
+            || o.part_of_word
+            || o.advanced_prefixes
+            || o.advanced_suffixes
+            || o.spelling_errors
+    }
+    match g {
+        GroupSpec::Word { options, .. } => word_expands(options),
+        GroupSpec::Capped { group, .. } => slot_expands(group),
+        GroupSpec::Any { alternatives } => {
+            let Some((GroupSpec::Word { word, options }, rest)) = alternatives.split_first() else {
+                return true;
+            };
+            let names = crate::search::term_expansion::divine_name_placeholders::divine_name_alternatives(word);
+            word_expands(options)
+                || rest.iter().any(|a| !matches!(a, GroupSpec::Word { word: w, options: o } if names.contains(w) && !word_expands(o)))
+        }
+        _ => true,
     }
 }
 
@@ -1572,11 +1609,13 @@ impl MainWeights {
             Shape::Single => {
                 if fuzzy_slot_of(m.slots[0]).is_some() {
                     w.fuzzy[0] = fuzzy_slot(0)?;
-                } else if ranked && plan.boosts.otzaria {
+                } else if ranked && plan.boosts.otzaria && !slot_expands(m.slots[0]) {
                     // Otzaria's exact word (`quote_expansion::term_query`):
                     // BM25 on its spellings as one term (summed document
                     // frequency), frequencies not recorded (a line holds it
-                    // once), no tiers
+                    // once), no tiers. An expanded word (prefixes, ktiv,
+                    // alternatives, ...) takes the tiers below, as Otzaria
+                    // 7.6.2's advanced search (`ranked_term_query`)
                     let s = spellings(searcher, field, &first_root(m.slots[0]), plan.marked_terms)?;
                     let group: Vec<Term> = s.iter().map(|t| Term::from_field_text(field, t)).collect();
                     let stats = SharedStatistics { inner: searcher, group: &group };
@@ -1629,15 +1668,16 @@ impl MainWeights {
             Shape::AnyOrder => {}
         }
         // the plain words' adjacency bonus (opt-in): several words, not fuzzy
-        // mode (it has its own), any shape but an adjacent phrase (every hit
-        // has it), on an index with positions
+        // mode (it has its own), on an index with positions; any shape but an
+        // adjacent phrase of unexpanded words (every hit has it: with an
+        // expanded word, e.g. prefixes, a hit may hold another form)
         let with_positions = searcher
             .schema()
             .get_field_entry(field)
             .field_type()
             .get_index_record_option()
             .is_some_and(|o| o.has_positions());
-        let adjacent_shape = matches!(m.shape, Shape::Phrase { slop: 0 });
+        let adjacent_shape = matches!(m.shape, Shape::Phrase { slop: 0 }) && !m.slots.iter().any(|g| slot_expands(g));
         if plan.boosts.typed_phrase.is_some() && ranked && with_positions && m.slots.len() > 1 && !adjacent_shape && w.fuzzy_phrase.is_none() && w.lexical_phrase.is_none() && !all_fuzzy(&m.slots) {
             let mut words = Vec::with_capacity(m.slots.len());
             for g in &m.slots {

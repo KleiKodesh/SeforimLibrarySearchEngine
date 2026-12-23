@@ -1102,3 +1102,123 @@ fn otzaria_ranking_ranks_by_place_with_each_word_once() {
     ));
     assert_ne!(index.hybrid_search(&r, None, None).unwrap().hits[0].score, got.hits[0].score);
 }
+
+/// `host_texts` asks for texts only when the ranking resolved reads them: the default preset
+/// (Balanced) and Otzaria's ranking have no phrase / rare-word bonus, so a session pages with no
+/// texts; the Best preset, or an explicit `semantic.ranking` with a bonus (it wins over
+/// `otzaria_ranking`), asks for the pool's texts first.
+#[test]
+fn host_texts_only_when_the_ranking_reads_them() {
+    use seforim_engine::search::_hybrid::{otzaria_ranking_profile, RankingProfile, SearchProfile};
+    let dir = tempfile::tempdir().unwrap();
+    let lines: Vec<(u64, u64, String)> = (0..300u64).map(|i| (1 + i, 2 << 32 | i, format!("שמע {i}"))).collect();
+    let index = plain_lines(dir.path(), &lines);
+    let mut r = positions_request();
+    r.host_texts = true;
+    let first = |r: &HybridSearchRequest| {
+        let mut session = seforim_engine::HybridSession::new(r.clone());
+        index.hybrid_page(&mut session, 0, 10, None, None).unwrap()
+    };
+    let page = first(&r);
+    assert!(page.need_texts.is_empty() && page.hits.len() == 10, "{:?}", page.need_texts.len());
+    r.otzaria_ranking = true;
+    assert!(first(&r).need_texts.is_empty());
+    r.semantic.ranking = Some(RankingProfile { phrase_match_bonus: 0.1, ..otzaria_ranking_profile() });
+    assert_eq!(first(&r).need_texts.len(), 200);
+    r.semantic.ranking = None;
+    r.otzaria_ranking = false;
+    r.semantic.profile = Some(SearchProfile::Best);
+    assert_eq!(first(&r).need_texts.len(), 200);
+}
+
+/// A full-text-only search in books order with no grouping is the regular search in that order:
+/// the books `book_order` lists, then the rest by book id, each book's lines in order; no
+/// 10,000-line cap (offsets and `has_more` go past it, `has_more` exact at the end), no scores, no
+/// texts asked for. Both ways: a book order that is the catalog order (streamed in catalog order)
+/// and one that is not (a generation order of one book per generation). A short list gives the
+/// lines (and order) of the fused list without a vector set.
+#[test]
+fn a_lexical_books_order_is_the_plain_search() {
+    let dir = tempfile::tempdir().unwrap();
+    // catalog: book 5 (positions 0..5000), book 3 (5000..10000), book 9 (10000..12500); every
+    // tenth line of book 3 does not match
+    let mut lines: Vec<(u64, u64, String)> = Vec::new();
+    for (book, from, to) in [(5u64, 0u64, 5000u64), (3, 5000, 10_000), (9, 10_000, 12_500)] {
+        for p in from..to {
+            let text = if book == 3 && p % 10 == 0 { format!("אחר {p}") } else { format!("שמע {p}") };
+            lines.push((1 + p, book << 32 | p, text));
+        }
+    }
+    let index = plain_lines(dir.path(), &lines);
+    let start = |book: u64| match book {
+        5 => 0,
+        3 => 5000,
+        _ => 10_000,
+    };
+    let expected = |books: &[u64]| -> Vec<(u64, u64)> {
+        lines
+            .iter()
+            .filter(|(_, _, t)| t.starts_with("שמע"))
+            .map(|(_, bp, _)| (bp >> 32, (bp & 0xffff_ffff) - start(bp >> 32)))
+            .fold(std::collections::BTreeMap::<usize, Vec<(u64, u64)>>::new(), |mut m, key| {
+                m.entry(books.iter().position(|&b| b == key.0).unwrap()).or_default().push(key);
+                m
+            })
+            .into_values()
+            .flatten()
+            .collect()
+    };
+    let keys = |r: &seforim_engine::HybridSearchResult| -> Vec<(u64, u64)> {
+        r.hits.iter().map(|h| (h.book_id, h.line_index)).collect()
+    };
+    // [5, 3, 9]: the catalog order; [9] then 3, 5 by id: not
+    for (book_order, order) in [(vec![5u64, 3, 9], vec![5u64, 3, 9]), (vec![9], vec![9, 3, 5])] {
+        let all = expected(&order);
+        assert_eq!(all.len(), 12_000);
+        let mut r = positions_request();
+        r.semantic.mode = HybridMode::Lexical;
+        r.order = seforim_engine::HybridOrder::Books;
+        r.book_order = book_order.clone();
+        r.host_texts = true;
+        let mut session = seforim_engine::HybridSession::new(r.clone());
+        let first = index.hybrid_page(&mut session, 0, 20, None, None).unwrap();
+        assert!(first.need_texts.is_empty());
+        assert_eq!(keys(&first), all[..20], "{book_order:?}");
+        assert!(first.has_more && !first.truncated && first.mode == HybridMode::Lexical);
+        assert!(first.hits.iter().all(|h| h.score == 0.0 && h.lexical_score.is_none() && h.source == HitSource::Lexical));
+        let past_cap = index.hybrid_page(&mut session, 10_000, 50, None, None).unwrap();
+        assert_eq!(keys(&past_cap), all[10_000..10_050]);
+        assert!(past_cap.has_more);
+        let end = index.hybrid_page(&mut session, 11_980, 20, None, None).unwrap();
+        assert_eq!(keys(&end), all[11_980..]);
+        assert!(!end.has_more && end.fulltext_total_exact && end.total == 12_000 && end.fulltext_total == 12_000);
+        let short = index.hybrid_page(&mut session, 11_990, 20, None, None).unwrap();
+        assert_eq!(short.hits.len(), 10);
+        assert!(!short.has_more);
+        // a one-shot search the same, past the cap too
+        r.host_texts = false;
+        r.semantic.offset = 10_500;
+        r.semantic.k = 30;
+        let one = index.hybrid_search(&r, None, None).unwrap();
+        assert_eq!(keys(&one), all[10_500..10_530]);
+        assert!(one.has_more);
+    }
+    // a short list: the fused list without a vector set (hybrid mode, the lexical fallback) has
+    // the same lines in the same order
+    let dir = tempfile::tempdir().unwrap();
+    let short: Vec<(u64, u64, String)> = lines.iter().filter(|(_, bp, _)| (bp & 0xffff_ffff) % 1000 < 3).cloned().collect();
+    let small = plain_lines(dir.path(), &short);
+    let mut r = positions_request();
+    r.order = seforim_engine::HybridOrder::Books;
+    r.book_order = vec![9];
+    r.semantic.k = 100;
+    let fused = small.hybrid_search(&r, None, None).unwrap();
+    r.semantic.mode = HybridMode::Lexical;
+    let plain = small.hybrid_search(&r, None, None).unwrap();
+    assert!(!fused.hits.is_empty());
+    assert_eq!(keys(&plain), keys(&fused));
+    assert_eq!(
+        plain.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(),
+        fused.hits.iter().map(|h| h.line_id).collect::<Vec<_>>()
+    );
+}

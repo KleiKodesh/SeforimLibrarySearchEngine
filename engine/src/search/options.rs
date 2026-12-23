@@ -1996,7 +1996,9 @@ pub struct SearchRequest {
     pub cap_in_scope: bool,
     /// The relevance order ranks as Otzaria 7.6.2 does: an exact word by its
     /// BM25 (its spellings as one term, frequency not counted: shorter lines
-    /// first), no match tiers for it, no base-books-first rule (`base_books`
+    /// first), no match tiers for it (an expanded word, by a walk option that
+    /// adds forms or an alternative, keeps the tiers, as Otzaria's advanced
+    /// search), no base-books-first rule (`base_books`
     /// ignored); words anywhere in the line (paragraph scope) score alike, so
     /// they keep the catalog order. Off (default): the ranking as before.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

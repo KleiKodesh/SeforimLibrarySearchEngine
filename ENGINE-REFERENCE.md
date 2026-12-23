@@ -1713,11 +1713,14 @@ way: every query, collector and statistic sees one index with more segments.
     (relevance only: `tier_boosts`, `fuzzy_exact`, `fuzzy_exact_bm25`, `fuzzy_lexical`,
     `fuzzy_edit`, `fuzzy_phrase`, each optional, default = Otzaria's values; `typed_phrase`,
     ABI 86, default none: a bonus for a line holding the typed plain words adjacent, in order,
-    as typed, the hits unchanged, needs positions), see the result order item.
+    as typed, the hits unchanged, needs positions; an adjacent phrase gets it only when a word
+    is expanded, e.g. by prefixes or ktiv, since otherwise every hit holds it), see the result order item.
   - Issue #50 options (ABI 86, all off by default: results without them unchanged; Dart / C#
     names in camel / Pascal case): `otzaria_relevance` (the relevance order as Otzaria 7.6.2
     ranks it: an exact word by its BM25 with its spellings as one term and the frequency not
-    counted, so shorter lines first; no tiers for it; `base_books` ignored; words anywhere in the
+    counted, so shorter lines first; no tiers for it; an expanded word (a walk option that adds
+    forms, an alternative, a wildcard...) in the 1000/100/10/1 tiers, as Otzaria's advanced
+    search; `base_books` ignored; words anywhere in the
     line score alike, catalog order), `divine_name_spellings: false` (a divine name's other
     spellings not searched), `alternatives_as_phrases` (a word's alternative of several words is
     an adjacent ordered phrase in the word's place; a one-word query or an in-order proximity,
@@ -3171,7 +3174,10 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
    pool: windowed), the host gives them (`se_hybrid_session_add_texts`; C# a text source on `HybridSession`,
    Dart `HybridSession.page(texts:)`, `AsyncHybridSession`, `SeforimLibrary.hybridSession` reads its data
    source itself) and asks again; the page goes on from the open search (nothing runs twice). Markup tags are
-   read as spaces. The texts feed the phrase / rare-word bonuses. The identical-text key (duplicate penalty,
+   read as spaces. The texts feed the phrase / rare-word bonuses. A session asks for no texts when the
+   ranking it resolves (`semantic.ranking`, else Otzaria's with `otzaria_ranking`, else the preset
+   `semantic.profile`, Balanced by default) has no phrase or rare-word bonus, unless identical-text grouping
+   keys lines by their text (no vector set, no `columns.line_hash`). The identical-text key (duplicate penalty,
    identical-text grouping) of a full-text line is, with a vector set, the semantic side's own key of that line
    (its first window's key in the key file, `Engine::line_hashes`), so a line both sides find groups with the
    same copies; without a set, its text's letters (FNV-1a over letters only, 0 under 12 letters, as Otzaria's
@@ -3199,7 +3205,16 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
 5. `order: books` + `book_order` (the host's catalogue or generation order): the whole fused list (up to 10,000
    lines, `seforim_semantic::MAX_K`) is ordered by book, then line, before the page is cut, as Otzaria orders the
    bounded session before its first page. Any list cut at 10,000 lines says `truncated`, and `has_more` is false
-   at the cap (no page past it).
+   at the cap (no page past it). A full-text-only search (`mode: lexical`) in books order with no grouping fuses
+   nothing (`HybridSearchRequest::plain_route`): it is the regular search with no scores, in the books order
+   (the books `book_order` lists, in its order, then the rest by book id; each book's lines in order), held
+   open and read as far as the page and one line more: no lexical pool, no 10,000-line cap (offsets and
+   `has_more` go past it; `has_more` exact), `total` / `fulltext_total` the lines read until the list is
+   complete (`fulltext_total_exact`), hits with `score` 0 and no `lexical_score`, no texts asked for, votes
+   ignored. When that order is the catalog order (one index, one segment sorted by position, each book's
+   lines after the previous book's) the search streams in catalog order; otherwise it runs as a generation
+   order of one book per generation (the whole list read and sorted before the first page). Lines out of the
+   semantic key are left out as in a fused list.
 6. Filters: the semantic side's lines pass the full-text side's `position_ranges` and `skip_positions` too (a
    semantic line's position = its book's first position in the library index + its line index), grouped lines
    included; a lead out of them gives its place to its first grouped line in them (that line's own line id,

@@ -205,6 +205,10 @@ SearchOptions userRegexOptions(String query, {int contextWords = 8}) {
   return SearchOptions(terms: [for (final p in parts) WordSpec(p, regex: p)], contextWords: contextWords);
 }
 
+/// Whether [o] searches regex words (a host then marks every match:
+/// `SnippetMatchMode.allMatches`).
+bool isRegexSearch(SearchOptions o) => o.terms.any((t) => t.regex != null);
+
 /// Everything an Otzaria search request carries that the engine can use.
 class OtzariaSearch {
   OtzariaSearch({

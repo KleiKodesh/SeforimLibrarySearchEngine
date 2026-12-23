@@ -353,6 +353,8 @@ void main() {
       expect((every.last.hitCount, every.last.truncated), (1010, false));
       // the Otzaria profile's line regex sends its cap
       expect(userRegexOptions(r'/^w1 alpha$/').maxHits, otzariaMaxLineHits);
+      expect(isRegexSearch(userRegexOptions(r'/^w1 alpha$/')), isFalse);
+      expect(isRegexSearch(userRegexOptions(r'/^w1/')), isTrue);
     } finally {
       await lib.close();
     }

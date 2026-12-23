@@ -396,6 +396,11 @@ pub struct LineIndex {
     /// The book map of one segment (its id, doc count and map): the index's largest segment
     /// read lately ([`crate::search::searcher`]'s `book_docs`).
     pub(crate) book_docs: std::sync::Mutex<Option<(tantivy::index::SegmentId, u32, crate::search::searcher::BookDocs)>>,
+    /// Per segment of a line-regex search, its lines flagged as holding a
+    /// word too long to be a term (a few docs each; a segment's flags never
+    /// change): see `_regex::line::library`'s `long_word_lines`. Dropped by
+    /// [`Self::release_memory`].
+    pub(crate) long_word_docs: std::sync::Mutex<crate::search::_regex::line::library::LongWordDocs>,
     /// The reader's page warmer (it holds only a weak reference): see [`page_warmer`].
     _page_warmer: Option<std::sync::Arc<dyn tantivy::Warmer>>,
     /// Opened read-only ([`LineIndex::open_read_only`]): no writer, no
@@ -551,6 +556,7 @@ impl LineIndex {
             peers: Default::default(),
             rules: Default::default(),
             book_docs: Default::default(),
+            long_word_docs: Default::default(),
             _page_warmer: page_warmer,
             read_only,
             no_merge: false,
@@ -1047,21 +1053,20 @@ impl LineIndex {
     }
 
     /// Drops every rebuildable cache without closing the index (issue #40,
-    /// Otzaria's `releaseMemory`): the FM sidecar mapping, the compiled
-    /// user-regex words, every attached extension's caches
+    /// Otzaria's `releaseMemory`): the FM sidecar mapping, the line-regex
+    /// long-word flags read per segment, every attached extension's caches
     /// ([`IndexExtension::release`]), and the reader's segment readers (a fresh snapshot replaces the shared
     /// one). Each is reopened lazily by the next call that needs it. Safe
     /// while searches run: a running search keeps its own `Arc`s (sidecar,
     /// store, searcher), so a mapping is released only when its last holder
-    /// ends. Sessions stay open. The regex cache is
-    /// process-wide: other open indexes rebuild them lazily too.
+    /// ends. Sessions stay open.
     pub fn release_memory(&self) -> Result<()> {
         self.fm.clear();
         let extensions = self.extensions.lock().unwrap_or_else(|e| e.into_inner()).clone();
         for extension in extensions {
             extension.release();
         }
-        crate::search::_regex::clear_cache();
+        *self.long_word_docs.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
         self.reader.reload()
     }
 

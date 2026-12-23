@@ -42,11 +42,18 @@
 //! precedes it, and every other char (a separator) ends a word. Paired
 //! readings `(X) [Y]` give two words one position: when the pattern can match
 //! a bracket, no gap has a lower bound.
+//!
+//! Lines built of parts (`LineFields::text_parts`): the view keeps each part
+//! break (U+001F) as a separator char, and the index moves the next part's
+//! words [`crate::LINE_PART_GAP`] positions on, so a stretch that can match
+//! the break (`.`, `[^ ]`, `\W`) bounds no word count there
+//! ([`Shape::across_parts`]).
 
 use regex_syntax::hir::{Class, Hir, HirKind, Look, Repetition};
 
 use crate::search::_doc_union::DocUnion;
 use crate::tokenizer::character_classifier::{is_quote, is_transparent, is_word_char, is_word_mark};
+use crate::tokenizer::html_tokenizer::LINE_PART_BREAK;
 
 /// The most alternatives one pattern expands into; a part that would pass
 /// it counts only as the text it spans.
@@ -85,6 +92,37 @@ pub struct Shape {
     /// `$`: the last atom's position is at least the line's last content
     /// word's position minus this.
     pub end_slack: Option<u32>,
+    /// `gap_breaks[i]`: the text between `atoms[i]` and `atoms[i + 1]` can
+    /// hold a part break (U+001F); `start_break`: the text before the first
+    /// atom can ([`Shape::across_parts`]).
+    pub gap_breaks: Vec<bool>,
+    pub start_break: bool,
+}
+
+impl Shape {
+    /// The shape on an index of lines built of parts (`LineFields::text_parts`):
+    /// a line regex runs on the joined text, where each part break (U+001F,
+    /// a separator in the line view) moves the next part's words
+    /// [`crate::LINE_PART_GAP`] positions on. A gap (or the text before a
+    /// `^`'s first atom) that can hold a break has no upper bound there;
+    /// lower bounds stay (a break only adds positions). Chains inside one
+    /// part keep their bounds. `$` needs nothing: the line's `line_last` is
+    /// its first part's last content word, so the end check is one-sided
+    /// there: a last atom in a later part (1024 positions on) always passes,
+    /// and one in the first part has every first-part word after it inside
+    /// the matched tail, which `end_slack` counts (a superset either way).
+    pub fn across_parts(&self) -> Shape {
+        let mut out = self.clone();
+        for (gap, crosses) in out.gaps.iter_mut().zip(&self.gap_breaks) {
+            if *crosses {
+                gap.1 = None;
+            }
+        }
+        if self.start_break {
+            out.start_max = None;
+        }
+        out
+    }
 }
 
 /// The pattern's top-level elements (as `LinePlan::new` takes them) into
@@ -119,12 +157,26 @@ pub struct Span {
     /// No match holds a separator or a quote: whatever its length, the
     /// scanner reads it as part of one word (at most one word starts in it).
     joins: bool,
+    /// Some match holds [`LINE_PART_BREAK`] (U+001F, kept as a char in the
+    /// line view): on an index of lines built of parts the positions jump
+    /// [`crate::LINE_PART_GAP`] there, so no word count bounds the stretch.
+    part_break: bool,
 }
 
 impl Span {
     fn empty() -> Span {
-        Span { min_len: 0, max_len: Some(0), word_chars: Some(0), must_sep: false, first_sep: true, last_sep: true, joins: true }
+        Span {
+            min_len: 0,
+            max_len: Some(0),
+            word_chars: Some(0),
+            must_sep: false,
+            first_sep: true,
+            last_sep: true,
+            joins: true,
+            part_break: false,
+        }
     }
+
 
     /// The words that can start inside a match: each needs a char that can
     /// start one, and no two start next to each other.
@@ -172,6 +224,7 @@ impl Span {
                 b.last_sep
             },
             joins: self.joins && b.joins,
+            part_break: self.part_break || b.part_break,
         }
     }
 
@@ -185,6 +238,7 @@ impl Span {
             first_sep: (self.always_empty() || self.first_sep) && (b.always_empty() || b.first_sep),
             last_sep: (self.always_empty() || self.last_sep) && (b.always_empty() || b.last_sep),
             joins: self.joins && b.joins,
+            part_break: self.part_break || b.part_break,
         }
     }
 }
@@ -256,6 +310,7 @@ pub fn span(hir: &Hir) -> Span {
                 first_sep: chars.first().is_none_or(|c| is_sep(*c)),
                 last_sep: chars.last().is_none_or(|c| is_sep(*c)),
                 joins: !chars.iter().any(|c| is_sep(*c) || is_quote(*c)),
+                part_break: chars.contains(&LINE_PART_BREAK),
             }
         }
         HirKind::Class(class) => {
@@ -268,6 +323,7 @@ pub fn span(hir: &Hir) -> Span {
                 first_sep: all_sep,
                 last_sep: all_sep,
                 joins: !breaks,
+                part_break: class_has(class, LINE_PART_BREAK),
             }
         }
         HirKind::Repetition(rep) => {
@@ -285,6 +341,7 @@ pub fn span(hir: &Hir) -> Span {
                 first_sep: sub.first_sep,
                 last_sep: sub.last_sep,
                 joins: sub.joins,
+                part_break: sub.part_break && rep.max != Some(0),
             }
         }
         HirKind::Capture(capture) => span(&capture.sub),
@@ -294,6 +351,14 @@ pub fn span(hir: &Hir) -> Span {
             let first = it.next().unwrap_or_else(Span::empty);
             it.fold(first, Span::or)
         }
+    }
+}
+
+/// True when `class` holds `c`.
+fn class_has(class: &Class, c: char) -> bool {
+    match class {
+        Class::Unicode(u) => u.ranges().iter().any(|r| r.start() <= c && c <= r.end()),
+        Class::Bytes(b) => u8::try_from(c).is_ok_and(|c| b.ranges().iter().any(|r| r.start() <= c && c <= r.end())),
     }
 }
 
@@ -442,7 +507,16 @@ fn literal_elems(text: &str) -> Vec<Elem> {
                 if let Some(p) = last {
                     // the quote run between: no start inside, maybe the same position
                     if position > p {
-                        out.push(Elem::Gap(Span { min_len: 1, max_len: None, word_chars: Some(0), must_sep: false, first_sep: false, last_sep: false, joins: false }));
+                        out.push(Elem::Gap(Span {
+                            min_len: 1,
+                            max_len: None,
+                            word_chars: Some(0),
+                            must_sep: false,
+                            first_sep: false,
+                            last_sep: false,
+                            joins: false,
+                            part_break: false,
+                        }));
                     } else {
                         continue;
                     }
@@ -535,7 +609,14 @@ fn merge_pieces(chain: Vec<Elem>) -> Vec<Item> {
 
 /// A chain's atoms and their bounds.
 fn shape_of(items: Vec<Item>, pairs: bool) -> Shape {
-    let mut shape = Shape { atoms: Vec::new(), gaps: Vec::new(), start_max: None, end_slack: None };
+    let mut shape = Shape {
+        atoms: Vec::new(),
+        gaps: Vec::new(),
+        start_max: None,
+        end_slack: None,
+        gap_breaks: Vec::new(),
+        start_break: false,
+    };
     // the text since the last atom (or the chain's start)
     let mut acc = Span::empty();
     // before the first atom: a `^` with only `acc` since
@@ -589,8 +670,10 @@ fn shape_of(items: Vec<Item>, pairs: bool) -> Shape {
                     prev.end = bounded_after(&acc, false);
                     let lo = u32::from(!pairs && acc.must_sep);
                     shape.gaps.push((lo, acc.max_starts().map(|m| m + 1)));
+                    shape.gap_breaks.push(acc.part_break);
                 } else if anchored {
                     shape.start_max = acc.max_starts().map(|m| m + EDGE_MARKER_WORDS);
+                    shape.start_break = acc.part_break;
                 }
                 shape.atoms.push(Atom { text, pattern, start, end: false });
                 acc = Span::empty();
@@ -613,25 +696,35 @@ fn shape_of(items: Vec<Item>, pairs: bool) -> Shape {
 /// past it. None when no atom is left (the shape bounds nothing).
 pub fn without(shape: &Shape, keep: &[bool]) -> Option<Shape> {
     let add = |a: Gap, b: Gap| -> Gap { (a.0 + b.0, a.1.zip(b.1).map(|(x, y)| x + y)) };
-    let mut out = Shape { atoms: Vec::new(), gaps: Vec::new(), start_max: shape.start_max, end_slack: shape.end_slack };
-    // from the last kept atom (or the line's start) to here
-    let mut pending: Option<Gap> = None;
+    let mut out = Shape {
+        atoms: Vec::new(),
+        gaps: Vec::new(),
+        start_max: shape.start_max,
+        end_slack: shape.end_slack,
+        gap_breaks: Vec::new(),
+        start_break: shape.start_break,
+    };
+    // from the last kept atom (or the line's start) to here, and whether a part break can be in it
+    let mut pending: Option<(Gap, bool)> = None;
     for (i, atom) in shape.atoms.iter().enumerate() {
         if i > 0 {
-            let g = shape.gaps[i - 1];
-            pending = Some(pending.map_or(g, |p| add(p, g)));
+            let g = (shape.gaps[i - 1], shape.gap_breaks.get(i - 1).copied().unwrap_or(false));
+            pending = Some(pending.map_or(g, |p| (add(p.0, g.0), p.1 || g.1)));
         }
         if keep[i] {
             if out.atoms.is_empty() {
                 // dropped atoms before it: the start bound moves by their gaps
-                if let Some(p) = pending {
+                if let Some((p, crosses)) = pending {
                     out.start_max = out.start_max.zip(p.1).map(|(m, h)| m + h);
+                    out.start_break |= crosses;
                 }
             } else {
-                out.gaps.push(pending.expect("a gap after an atom"));
+                let (gap, crosses) = pending.expect("a gap after an atom");
+                out.gaps.push(gap);
+                out.gap_breaks.push(crosses);
             }
             out.atoms.push(atom.clone());
-            pending = Some((0, Some(0)));
+            pending = Some(((0, Some(0)), false));
         }
     }
     if out.atoms.is_empty() {

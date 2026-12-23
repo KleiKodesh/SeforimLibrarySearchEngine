@@ -127,6 +127,10 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         env: { SEFORIM_LINE_FUZZ: "2650,600" }
         run: cargo test --release --locked -p engine-tests --test units -- search::_regex::line_fuzz
+      # one term-regex compile, timed (printed: COMPILE-TIME; a request compiles each word once, no cache)
+      - name: Term regex compile time (dev/engine-tests/units/search/_regex.rs)
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo test --release --locked -p engine-tests --test units -- search::_regex::term_regex_compile_time --nocapture
 
   # the Dart binding (otzaria/lib) analyzed; Otzaria's text / query helpers against the old engine's goldens
   # (dev/otzaria-text), the engine's user-regex plan and matchers through the C ABI,

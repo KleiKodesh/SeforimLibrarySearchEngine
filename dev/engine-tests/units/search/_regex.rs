@@ -77,3 +77,56 @@ fn whole_term_case_folded_quote_transparent() {
     // gershayim in the pattern folds to the index quote
     assert_eq!(fold_pattern("\u{05D0}\u{05F4}\u{05D1}"), "\u{05D0}\"\u{05D1}");
 }
+
+/// A parsed word carries its compiled form: the query takes it as is, and
+/// matches as a query compiled from the pattern.
+#[test]
+fn a_parsed_word_is_compiled_once() {
+    let re = parse("/\u{05D0}\u{05DE}\u{05E8}.?/").unwrap();
+    assert_eq!(re.compiled.len(), 1);
+    assert_eq!(re.compiled[0].pattern(), re.words[0]);
+    let field = tantivy::schema::Field::from_field_id(0);
+    let a = HebrewRegexQuery::compiled(field, &re.compiled[0]).automaton();
+    fn run<A: Automaton>(a: &A, t: &str) -> bool {
+        let mut s = a.start();
+        for &b in t.as_bytes() {
+            s = a.accept(&s, b);
+        }
+        a.is_match(&s)
+    }
+    for term in ["\u{05D0}\u{05DE}\u{05E8}", "\u{05D0}\u{05DE}\u{05E8}\u{05D5}", "\u{05D0}\u{05DE}"] {
+        assert_eq!(run(&a, term), accepts(&re.words[0], term), "{term}");
+    }
+    assert!(RegexWord::compile("(").is_err());
+}
+
+/// One term-regex compile (parse + DFA + verifier), timed: a typical word,
+/// a bounded repeat with a verifier, a run of bounded classes, and a long
+/// alternation near the 300-char limit. Prints `COMPILE-TIME <case> median <ms> max <ms>`
+/// (push-checks runs it in release with --nocapture; no time is asserted).
+#[test]
+fn term_regex_compile_time() {
+    let words = ["\u{05D0}\u{05DE}\u{05E8}", "\u{05E8}\u{05D1}\u{05D9}", "\u{05EA}\u{05D5}\u{05E8}\u{05D4}", "\u{05E9}\u{05DE}\u{05E2}"];
+    let alternation: Vec<String> = (0..60).map(|i| format!("{}{}", words[i % 4], ["", "\u{05D9}\u{05DD}", "\u{05D5}\u{05EA}"][i % 3])).collect();
+    let alternation = format!("({})", alternation.join("|"));
+    let alternation: String = alternation.chars().take(296).collect::<String>().rsplit_once('|').map(|(a, _)| format!("{a})")).unwrap();
+    let cases = [
+        ("typical", "\u{05D0}\u{05DE}\u{05E8}.?".to_string()),
+        ("bounded", "[\u{05D0}-\u{05EA}]{2,20}\u{05D9}\u{05DD}".to_string()),
+        ("repeats", "[\u{05D0}\u{05D1}]{1,7}[\u{05D2}\u{05D3}]{1,7}[\u{05D4}\u{05D5}]{1,7}[\u{05D6}\u{05D7}]{1,7}\\w{0,7}".to_string()),
+        ("alternation", alternation),
+    ];
+    for (name, pattern) in cases {
+        let query = format!("/{pattern}/");
+        let mut times: Vec<f64> = (0..21)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                let re = parse(&query).unwrap_or_else(|e| panic!("{name}: {e}"));
+                assert_eq!(re.compiled.len(), 1, "{name}");
+                t.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        eprintln!("COMPILE-TIME {name} ({} chars) median {:.3} ms max {:.3} ms", pattern.chars().count(), times[10], times[20]);
+    }
+}

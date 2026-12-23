@@ -2617,6 +2617,9 @@ pub(crate) struct LineSearch {
     pub(crate) plan: std::sync::Arc<crate::search::_regex::line::LinePlan>,
     /// The pattern as the host typed it: the one term of the term table.
     pub(crate) term: String,
+    /// The index's lines are built of parts (`LineFields::text_parts`): the
+    /// line view reads them as its scanner does ([`LineView::set_parts`](crate::search::_regex::line::LineView::set_parts)).
+    pub(crate) parts: bool,
 }
 
 thread_local! {
@@ -2626,13 +2629,18 @@ thread_local! {
 impl LineSearch {
     /// The matches of `text` as UTF-16 `(start, end)` ranges; empty: no match.
     fn ranges(&self, text: &str) -> Vec<(u32, u32)> {
-        LINE_VIEW.with(|v| self.plan.match_ranges(text, &mut v.borrow_mut()))
+        LINE_VIEW.with(|v| {
+            let mut v = v.borrow_mut();
+            v.set_parts(self.parts);
+            self.plan.match_ranges(text, &mut v)
+        })
     }
 
     /// Whether `text` matches (no ranges built).
     fn passes(&self, text: &str) -> bool {
         LINE_VIEW.with(|v| {
             let mut v = v.borrow_mut();
+            v.set_parts(self.parts);
             v.fill(text, false);
             self.plan.is_match(&v.text)
         })

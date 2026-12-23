@@ -33,8 +33,7 @@
 //!   is matched on each line's TEXT: `parse` reports it as
 //!   [`UserRegexError::LineKind`] and [`parse_line`] compiles it (`crate::search::_regex::line`).
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use regex::{Regex, RegexBuilder};
 use regex_automata::dfa::{dense, Automaton as _, StartKind};
@@ -157,6 +156,37 @@ pub struct UserRegex {
     /// Each word's exact pattern (printed from the parsed, case-folded HIR);
     /// [`HebrewRegexQuery::new`] takes one.
     pub words: Vec<String>,
+    /// The same words compiled (once, by [`parse`]): [`HebrewRegexQuery::compiled`]
+    /// takes one without compiling it again.
+    pub compiled: Vec<RegexWord>,
+}
+
+/// One word of a term regex, compiled (Otzaria's `prepare_term_part`): its
+/// exact pattern and the walk's automaton. Compiled once per request
+/// ([`parse`]) and handed to the query ([`HebrewRegexQuery::compiled`]);
+/// nothing keeps it after the request (no process-wide cache).
+#[derive(Clone)]
+pub struct RegexWord {
+    pattern: String,
+    part: Arc<TermPart>,
+}
+
+impl RegexWord {
+    /// Compiles one word pattern of [`UserRegex::words`].
+    pub fn compile(pattern: &str) -> Result<RegexWord, UserRegexError> {
+        Ok(RegexWord { pattern: pattern.to_string(), part: build_term_part(pattern)? })
+    }
+
+    /// The word's exact pattern.
+    pub fn pattern(&self) -> &str {
+        &self.pattern
+    }
+}
+
+impl std::fmt::Debug for RegexWord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("RegexWord").field(&self.pattern).finish()
+    }
 }
 
 /// Otzaria's `strip_captures` (its `relax` makes lazy quantifiers greedy
@@ -278,12 +308,13 @@ pub fn parse(query: &str) -> Result<UserRegex, UserRegexError> {
         return Err(UserRegexError::LineKind);
     }
     let mut words = Vec::with_capacity(parts.len());
+    let mut compiled = Vec::with_capacity(parts.len());
     for part in &parts {
-        let pattern = part.to_string();
-        term_part(&pattern)?;
-        words.push(pattern);
+        let word = RegexWord::compile(&part.to_string())?;
+        words.push(word.pattern.clone());
+        compiled.push(word);
     }
-    Ok(UserRegex { words })
+    Ok(UserRegex { words, compiled })
 }
 
 /// Otzaria's `UserRegexKind` (its `parse_user_regex` API).
@@ -332,7 +363,7 @@ pub fn plan(query: &str) -> UserRegexPlan {
     let mut words = Vec::with_capacity(parts.len());
     for part in &parts {
         let word = part.to_string();
-        if let Err(e) = term_part(&word) {
+        if let Err(e) = build_term_part(&word) {
             return invalid(reason(e));
         }
         words.push(word);
@@ -646,55 +677,7 @@ struct TermPart {
     verify: Option<Regex>,
 }
 
-/// Otzaria's term-automaton cache bounds: entries and summed DFA memory.
-const CACHE_ENTRIES: usize = 256;
-const CACHE_BYTES: usize = 96 << 20;
-
 type Compiled = Result<Arc<TermPart>, UserRegexError>;
-
-#[derive(Default)]
-struct PartCache {
-    map: HashMap<String, (Compiled, usize)>,
-    bytes: usize,
-}
-
-static PART_CACHE: OnceLock<Mutex<PartCache>> = OnceLock::new();
-
-/// Drops every compiled regex word (issue #40, the host's release-memory
-/// call): the next search compiles its patterns again. A search running now
-/// keeps the parts it holds (`Arc`).
-pub fn clear_cache() {
-    if let Some(cache) = PART_CACHE.get() {
-        let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
-        c.map = HashMap::new();
-        c.bytes = 0;
-    }
-}
-
-/// Otzaria's `prepare_term_part`, cached by pattern, failures included
-/// (Otzaria caches its DFAs process-wide, bounded by entries and bytes;
-/// here the whole cache is dropped when a bound is passed).
-fn term_part(pattern: &str) -> Compiled {
-    let cache = PART_CACHE.get_or_init(Default::default);
-    if let Some((c, _)) = cache.lock().unwrap_or_else(|e| e.into_inner()).map.get(pattern) {
-        return c.clone();
-    }
-    let compiled = build_term_part(pattern);
-    let size = match &compiled {
-        Ok(p) => p.dfa.dfa.memory_usage() + pattern.len(),
-        Err(_) => pattern.len(),
-    };
-    let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
-    if c.map.len() >= CACHE_ENTRIES || c.bytes + size > CACHE_BYTES {
-        c.map.clear();
-        c.bytes = 0;
-    }
-    if size <= CACHE_BYTES {
-        c.bytes += size;
-        c.map.insert(pattern.to_string(), (compiled.clone(), size));
-    }
-    compiled
-}
 
 /// Otzaria's `term_automaton::check_supported`, after `relax`: a byte class
 /// (`(?-u:...)`) is not a term regex (Otzaria: invalid, searched as text).
@@ -709,6 +692,9 @@ fn check_supported(hir: &Hir) -> Result<(), String> {
     }
 }
 
+/// Otzaria's `prepare_term_part` (Otzaria also keeps its DFAs in a
+/// process-wide cache; here a request compiles each word once and keeps it
+/// only while it runs: [`RegexWord`]).
 fn build_term_part(pattern: &str) -> Compiled {
     let exact = regex_syntax::Parser::new()
         .parse(pattern)
@@ -803,17 +789,31 @@ pub struct HebrewRegexQuery {
 }
 
 impl HebrewRegexQuery {
-    /// `pattern` is one word of [`UserRegex::words`].
+    /// `pattern` is one word of [`UserRegex::words`] (compiled here).
     pub fn new(field: Field, pattern: &str) -> Result<HebrewRegexQuery, UserRegexError> {
-        Ok(HebrewRegexQuery {
+        Ok(HebrewRegexQuery::compiled(field, &RegexWord::compile(pattern)?))
+    }
+
+    /// `word` (compiled already, [`UserRegex::compiled`]) or, when None,
+    /// `pattern` compiled here.
+    pub fn of(field: Field, pattern: &str, word: Option<&RegexWord>) -> Result<HebrewRegexQuery, UserRegexError> {
+        match word {
+            Some(word) => Ok(HebrewRegexQuery::compiled(field, word)),
+            None => HebrewRegexQuery::new(field, pattern),
+        }
+    }
+
+    /// The query of a word compiled already ([`UserRegex::compiled`]).
+    pub fn compiled(field: Field, word: &RegexWord) -> HebrewRegexQuery {
+        HebrewRegexQuery {
             field,
-            automaton: RegexTermAutomaton(term_part(pattern)?),
+            automaton: RegexTermAutomaton(word.part.clone()),
             matched_terms_sink: None,
             max_expansions: DEFAULT_MAX_EXPANDED_TERMS,
             cancel: None,
             term_scope: None,
             marked_terms: false,
-        })
+        }
     }
 
     /// The index keeps marks in its terms (`keep_marks`): the folded pattern
@@ -910,6 +910,7 @@ use regex_syntax::hir::{Class, Hir, HirKind, Look, Repetition};
 use crate::tokenizer::character_classifier::{fold_presentation_form, is_indexable_len, is_invisible, is_quote, is_transparent, is_word_mark};
 use crate::tokenizer::html_tokenizer::tag_breaks_word;
 use crate::tokenizer::html_tokenizer::skip_entity;
+use crate::tokenizer::html_tokenizer::LINE_PART_BREAK;
 use crate::search::_regex::{cost, literal_text};
 
 /// Otzaria's `LINE_REGEX_SIZE_LIMIT`.
@@ -1358,11 +1359,15 @@ pub(crate) fn is_breaking_tag_name(body: &str) -> bool {
 /// whitespace collapsed and trimmed, quotes as ASCII, presentation forms
 /// decomposed, invisible characters dropped, lowercase. With a map, every
 /// byte of `text` knows the UTF-16 range of the source it came from.
+/// A part break (U+001F) stays in the view as a char (a separator); with
+/// [`Self::set_parts`] (a line of an index of lines built of parts) no tag
+/// runs across it, as the index's scanner reads such a line (`scan_parts`).
 #[derive(Default, Debug)]
 pub struct LineView {
     pub text: String,
     starts: Vec<u32>,
     ends: Vec<u32>,
+    parts: bool,
 }
 
 impl LineView {
@@ -1370,6 +1375,12 @@ impl LineView {
         let mut view = LineView::default();
         view.fill(source, map);
         view
+    }
+
+    /// The lines filled next are built of parts (`LineFields::text_parts`):
+    /// a tag ends at its part's end, as in the index's scanner.
+    pub fn set_parts(&mut self, parts: bool) {
+        self.parts = parts;
     }
 
     pub fn fill(&mut self, source: &str, map: bool) {
@@ -1387,7 +1398,9 @@ impl LineView {
             let b = bytes[byte];
             if b == b'<' && has_tag_end {
                 let rest = &source[byte..];
-                if let Some(close) = rest.find('>') {
+                // a text of parts: a tag ends within its part
+                let part = if self.parts { rest.find(LINE_PART_BREAK).map_or(rest, |at| &rest[..at]) } else { rest };
+                if let Some(close) = part.find('>') {
                     let end16 = utf16 + units(&rest[..=close]);
                     if tag_breaks_word(source, byte, byte + close, &mut sup_transparent) {
                         pending = Some(pending.map_or((utf16, end16), |(s, _)| (s, end16)));
@@ -1410,6 +1423,12 @@ impl LineView {
             }
             if b < 0x80 {
                 byte += 1;
+                if self.parts && char::from(b) == LINE_PART_BREAK {
+                    // a part break: the next part's tags are its own (the
+                    // scanner's `scan_parts`); the break stays a char
+                    has_tag_end = true;
+                    sup_transparent = false;
+                }
                 if matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C | b'|') {
                     pending = Some(pending.map_or((utf16, utf16 + 1), |(s, _)| (s, utf16 + 1)));
                 } else {
@@ -1562,7 +1581,7 @@ impl LineIndex {
             after: request.after_position,
         };
         let mut session = SnippetSession::for_line_regex(
-            LineSearch { plan, term: pattern.trim().to_string() },
+            LineSearch { plan, term: pattern.trim().to_string(), parts: self.fields.text_parts },
             request.context_words,
             self.options.keep_marks,
             cancel.clone(),
@@ -1716,7 +1735,7 @@ impl LineIndex {
                 None => q,
             }
         };
-        Ok(match long_word_lines(searcher, self.fields.line_flags)? {
+        Ok(match long_word_lines(searcher, self.fields.line_flags, &self.long_word_docs)? {
             LongWords::Lines(long) => {
                 Some(with_short(Box::new(BooleanQuery::new(vec![(Occur::Should, narrowed), (Occur::Should, Box::new(long))]))))
             }
@@ -1731,9 +1750,10 @@ impl LineIndex {
     /// The pattern's word-position condition ([`LinePlan::shapes`]) as a
     /// query: an OR of [`ShapeQuery`]s, each chain with the atoms that name
     /// few enough terms and postings (the rest dropped, the gaps around them
-    /// widened). None when the index has no positions, reads texts built of
-    /// parts, or some chain keeps no atom (it bounds nothing); an empty query
-    /// when no chain can match.
+    /// widened). None when the index has no positions or some chain keeps
+    /// no atom (it bounds nothing); an empty query when no chain can match.
+    /// On an index of lines built of parts each chain is taken
+    /// [`Shape::across_parts`](crate::search::_line_shape::Shape::across_parts).
     fn shape_query(
         &self,
         plan: &LinePlan,
@@ -1743,14 +1763,7 @@ impl LineIndex {
         walked: &mut Walked,
     ) -> Result<Option<Box<dyn Query>>> {
         use crate::search::_line_shape::{without, ShapeQuery};
-        // a text built of parts: the pattern runs on the joined text, whose
-        // positions jump at each part break and whose `$` is the last part's
-        // end, not the first part's last word: the fixed words alone narrow
-        if !self.options.positions
-            || !self.search_paths().line_regex_positions
-            || plan.shapes.is_empty()
-            || self.fields.text_parts
-        {
+        if !self.options.positions || !self.search_paths().line_regex_positions || plan.shapes.is_empty() {
             return Ok(None);
         }
         let line_last = self.fields.line_last.map(|f| searcher.schema().get_field_name(f).to_string());
@@ -1758,6 +1771,15 @@ impl LineIndex {
         let mut alternatives: Vec<(Occur, Box<dyn Query>)> = Vec::new();
         let mut trivial = 0;
         for shape in &plan.shapes {
+            // a text built of parts: the pattern runs on the joined text,
+            // whose positions jump at each part break
+            let parts_shape;
+            let shape = if self.fields.text_parts {
+                parts_shape = shape.across_parts();
+                &parts_shape
+            } else {
+                shape
+            };
             let mut keep = Vec::with_capacity(shape.atoms.len());
             let mut terms = Vec::new();
             let mut impossible = false;
@@ -1985,14 +2007,19 @@ enum LongWords {
     Unknown,
 }
 
+/// A segment's lines flagged as holding a word too long to be a term, by
+/// segment: kept on the index that searched them (`LineIndex::long_word_docs`).
+pub(crate) type LongWordDocs = std::collections::HashMap<tantivy::index::SegmentId, Arc<Vec<DocId>>>;
+
 /// The lines with a word too long to be a term (`LINE_FLAG_LONG_WORD`),
-/// live, per segment.
-fn long_word_lines(searcher: &Searcher, flags: Option<tantivy::schema::Field>) -> Result<LongWords> {
-    // a segment's flags never change: its flagged docs are read once and
-    // kept (a few docs per segment); deletes are applied per search
-    type Flagged = std::collections::HashMap<tantivy::index::SegmentId, Arc<Vec<DocId>>>;
-    static FLAGGED: std::sync::OnceLock<std::sync::Mutex<Flagged>> = std::sync::OnceLock::new();
-    let cache = FLAGGED.get_or_init(Default::default);
+/// live, per segment. A segment's flags never change: its flagged docs
+/// are read once and kept in `cache` (a few docs per segment; the leading
+/// index's, so they go with it); deletes are applied per search.
+fn long_word_lines(
+    searcher: &Searcher,
+    flags: Option<tantivy::schema::Field>,
+    cache: &std::sync::Mutex<LongWordDocs>,
+) -> Result<LongWords> {
     let mut docs: Vec<Vec<DocId>> = Vec::with_capacity(searcher.segment_readers().len());
     let mut any = false;
     for segment in searcher.segment_readers() {

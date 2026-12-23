@@ -512,7 +512,8 @@ impl SearchOptions {
     /// vocalized when the global flags are on (Otzaria passes the global
     /// flags to both builds).
     pub fn to_request(&self, keep_marks: bool) -> Result<SearchRequest> {
-        let mut request = self.terms_options()?.to_request_inner(keep_marks)?;
+        let (options, regexes) = self.terms_options()?;
+        let mut request = options.to_request_inner(keep_marks, &regexes)?;
         request.sources = self.sources;
         request.with_scores = self.with_scores;
         request.max_hits = self.max_hits;
@@ -530,8 +531,9 @@ impl SearchOptions {
     }
 
     /// `self` (with `terms`) checked, its `gap_to_next` flags as a
-    /// `proximity` and an `exclude` set when a word is negative.
-    fn terms_options(&self) -> Result<SearchOptions> {
+    /// `proximity` and an `exclude` set when a word is negative; with its
+    /// words' regexes, each compiled once (checked here, searched with).
+    fn terms_options(&self) -> Result<(SearchOptions, RegexWords)> {
         let invalid = |m: String| Error::Tantivy(tantivy::TantivyError::InvalidArgument(m));
         fn regexes<'w>(w: &'w WordSpec, out: &mut Vec<&'w str>) {
             out.extend(w.options.regex.as_deref());
@@ -545,8 +547,11 @@ impl SearchOptions {
         for t in &self.terms {
             regexes(t, &mut patterns);
         }
+        let mut regexes = RegexWords::new();
         for p in patterns {
-            word_regex(p)?;
+            if !regexes.contains_key(p) {
+                regexes.insert(p.to_string(), word_regex(p)?);
+            }
         }
         if self.terms.iter().any(|t| t.options.regex.is_some() && t.options.phrase.is_some()) {
             return Err(invalid("a `regex` word cannot be part of a `phrase` (a phrase's words are literal)".into()));
@@ -573,7 +578,7 @@ impl SearchOptions {
         if !negative.is_empty() && out.exclude.is_none() {
             out.exclude = Some(ExcludeOptions::default());
         }
-        Ok(out)
+        Ok((out, regexes))
     }
 
     /// The quoted phrases of `terms`' positive words: by `phrase` id, in the
@@ -595,7 +600,7 @@ impl SearchOptions {
         out
     }
 
-    fn to_request_inner(&self, keep_marks: bool) -> Result<SearchRequest> {
+    fn to_request_inner(&self, keep_marks: bool, regexes: &RegexWords) -> Result<SearchRequest> {
         if let Some(pattern) = &self.line_regex {
             // the whole query is the line pattern: no word options (see `SearchRequest::line_regex`)
             return Ok(SearchRequest {
@@ -664,7 +669,7 @@ impl SearchOptions {
         let fuzzy_phrases = self.lexical_fuzzy;
         let phrase_gap: u32 = if fuzzy_phrases { LEXICAL_FUZZY_PHRASE_SLOP } else { 0 };
         let literal: Vec<usize> = if fuzzy_phrases { Vec::new() } else { quoted.iter().flatten().copied().collect() };
-        let mut words = typed_from_specs(&positive, global, keep_marks);
+        let mut words = typed_from_specs(&positive, global, keep_marks, regexes);
         // NE-019: multi-word alternatives leave their slots and become phrase variants
         let phrase_alts = if self.alternatives_as_phrases { take_phrase_alternatives(&mut words, &literal)? } else { Vec::new() };
         let base_words = if phrase_alts.iter().any(|a| !a.is_empty()) { words.clone() } else { Vec::new() };
@@ -684,7 +689,7 @@ impl SearchOptions {
             let adjacent = ProximitySpec::Ordered { gaps: vec![phrase_gap; typed.saturating_sub(1)] };
             let groups = main.searched_groups();
             let proximity = if groups.len() > 1 { Some(main.lower(&adjacent)?) } else { None };
-            let mut request = self.lower_rest(keep_marks, global, vocalized)?;
+            let mut request = self.lower_rest(keep_marks, global, vocalized, regexes)?;
             request.groups = groups;
             request.proximity = proximity;
             // Otzaria's lexical fuzzy phrase is per line
@@ -745,7 +750,7 @@ impl SearchOptions {
                 .into_iter()
                 .filter(|g| seen.insert(serde_json::to_string(g).unwrap_or_default()))
                 .collect();
-            let mut request = self.lower_rest(keep_marks, global, vocalized)?;
+            let mut request = self.lower_rest(keep_marks, global, vocalized, regexes)?;
             request.min_groups = m.min_groups(groups.len());
             request.groups = groups;
             request.required_phrases = required_phrases;
@@ -756,7 +761,7 @@ impl SearchOptions {
             Some(p) => (main.searched_groups(), Some(main.lower(p)?)),
             None => (main.groups.clone(), None),
         };
-        let mut request = self.lower_rest(keep_marks, global, vocalized)?;
+        let mut request = self.lower_rest(keep_marks, global, vocalized, regexes)?;
         request.groups = groups;
         request.max_word_distance = self.max_word_distance;
         request.require_ordered = self.require_ordered;
@@ -851,14 +856,14 @@ impl SearchOptions {
 
     /// Everything of the request but the main query's slots and their
     /// distance, order and partial-matching rules (left at their defaults).
-    fn lower_rest(&self, keep_marks: bool, global: WalkOptionsSpec, vocalized: bool) -> Result<SearchRequest> {
+    fn lower_rest(&self, keep_marks: bool, global: WalkOptionsSpec, vocalized: bool, regexes: &RegexWords) -> Result<SearchRequest> {
         let global_vocalized = global.match_nikud || global.match_teamim;
         let exclude = match &self.exclude {
             Some(e) => {
                 // per word, exactly as the positive words: the global
                 // options are the default, the word's flags its own
                 let negative = self.negative_terms();
-                let ex = lower_words(typed_from_specs(&negative, global, keep_marks), keep_marks, &[]);
+                let ex = lower_words(typed_from_specs(&negative, global, keep_marks, regexes), keep_marks, &[]);
                 // the negative words' own rule only: none = anywhere in the line
                 let (max_word_distance, require_ordered) = (e.max_word_distance, e.require_ordered);
                 let (groups, proximity) = match e.proximity.as_ref() {
@@ -871,7 +876,7 @@ impl SearchOptions {
                     max_word_distance,
                     require_ordered,
                     gaps: None,
-                    phrase_alternatives: phrases(&e.phrase_alternatives, keep_marks, global.no_divine_names),
+                    phrase_alternatives: phrases(&e.phrase_alternatives, keep_marks, global.no_divine_names, regexes),
                     // Otzaria: `voc.or(options_vocalized_flags(negative_search_options))`
                     vocalized: global_vocalized
                         || negative.iter().any(|t| t.options.match_nikud == Some(true) || t.options.match_teamim == Some(true)),
@@ -886,7 +891,7 @@ impl SearchOptions {
             }
             None => None,
         };
-        let phrase_alternatives = phrases(&self.phrase_alternatives, keep_marks, global.no_divine_names);
+        let phrase_alternatives = phrases(&self.phrase_alternatives, keep_marks, global.no_divine_names, regexes);
         Ok(SearchRequest {
             groups: Vec::new(),
             max_word_distance: None,
@@ -1059,12 +1064,12 @@ fn take_phrase_alternatives(words: &mut [Typed], literal: &[usize]) -> Result<Ve
 
 /// Phrase alternatives as slot lists: each phrase's words matched as
 /// written (plus its quote option).
-fn phrases(list: &[PhraseOptions], keep_marks: bool, no_divine_names: bool) -> Vec<Vec<GroupSpec>> {
+fn phrases(list: &[PhraseOptions], keep_marks: bool, no_divine_names: bool, regexes: &RegexWords) -> Vec<Vec<GroupSpec>> {
     list.iter()
         .map(|p| {
             let o = WalkOptionsSpec { ignore_quotes: p.ignore_quotes, no_divine_names, ..Default::default() };
             let words: Vec<&WordSpec> = p.terms.iter().collect();
-            lower_words(typed_from_specs(&words, o, keep_marks), keep_marks, &[]).groups
+            lower_words(typed_from_specs(&words, o, keep_marks, regexes), keep_marks, &[]).groups
         })
         // A phrase with a word too long to be indexed can never match
         // (Otzaria: its literal matches no term).
@@ -1360,8 +1365,13 @@ impl Slots {
 #[derive(Debug, Clone)]
 enum Term {
     Query(QueryTerm),
-    Regex(String),
+    /// A regex word: its pattern, compiled when it is valid.
+    Regex(String, Option<crate::RegexWord>),
 }
+
+/// A request's word regexes by their typed pattern, each compiled once
+/// (`terms_options`) and handed on to the query ([`GroupSpec::Regex`]).
+type RegexWords = std::collections::HashMap<String, crate::RegexWord>;
 
 /// An alternative of a typed word, resolved: its terms, options and fuzzy
 /// distance (a string alternative takes its word's; a [`WordSpec`] its own).
@@ -1401,11 +1411,13 @@ fn string_terms(text: &str, keep_marks: bool) -> Vec<QueryTerm> {
 }
 
 /// A [`WordSpec`]'s own terms by its kind flags (no syntax read).
-fn spec_terms(spec: &WordSpec, keep_marks: bool) -> Vec<Term> {
+fn spec_terms(spec: &WordSpec, keep_marks: bool, regexes: &RegexWords) -> Vec<Term> {
     let o = &spec.options;
     if let Some(re) = &o.regex {
-        // checked by `terms_options`: one word's pattern
-        return vec![Term::Regex(word_regex(re).unwrap_or_else(|_| re.clone()))];
+        // checked and compiled by `terms_options`: one word's pattern
+        let word = regexes.get(re).cloned().map_or_else(|| word_regex(re).ok(), Some);
+        let pattern = word.as_ref().map_or_else(|| re.clone(), |w| w.pattern().to_string());
+        return vec![Term::Regex(pattern, word)];
     }
     let (text, kind) = match (&o.wildcard, o.ftslib_grammar) {
         (Some(p), _) => (p.as_str(), WordKind::Wildcard),
@@ -1418,11 +1430,11 @@ fn spec_terms(spec: &WordSpec, keep_marks: bool) -> Vec<Term> {
 }
 
 /// One word's regex (no slashes) as the engine's term pattern (Otzaria's
-/// user regex rules: folded, case-insensitive). Errors when it is invalid
-/// or not one word.
-fn word_regex(pattern: &str) -> Result<String> {
+/// user regex rules: folded, case-insensitive), compiled. Errors when it
+/// is invalid or not one word.
+fn word_regex(pattern: &str) -> Result<crate::RegexWord> {
     match crate::search::_regex::parse(&format!("/{pattern}/")) {
-        Ok(re) if re.words.len() == 1 => Ok(re.words.into_iter().next().unwrap_or_default()),
+        Ok(re) if re.compiled.len() == 1 => Ok(re.compiled.into_iter().next().expect("one word")),
         Ok(_) | Err(crate::UserRegexError::LineKind) => Err(Error::Unsupported(format!(
             "a word's regex matches one word (several words: several words; a line pattern: `line_regex`): {pattern:?}"
         ))),
@@ -1432,7 +1444,7 @@ fn word_regex(pattern: &str) -> Result<String> {
 
 /// A word's string or [`WordSpec`] alternatives (and unmarked ones),
 /// resolved against the word's options `o` and fuzzy distance.
-fn alternatives_of(w: &WordOptions, o: WalkOptionsSpec, keep_marks: bool) -> Vec<Alt> {
+fn alternatives_of(w: &WordOptions, o: WalkOptionsSpec, keep_marks: bool, regexes: &RegexWords) -> Vec<Alt> {
     let mut out = Vec::new();
     for (list, unmarked) in [(&w.alternatives, false), (&w.unmarked_alternatives, true)] {
         for form in list {
@@ -1445,7 +1457,7 @@ fn alternatives_of(w: &WordOptions, o: WalkOptionsSpec, keep_marks: bool) -> Vec
                     unmarked,
                 },
                 WordForm::Word(spec) => Alt {
-                    terms: spec_terms(spec, keep_marks),
+                    terms: spec_terms(spec, keep_marks, regexes),
                     options: spec.options.apply(o),
                     fuzzy: if unmarked { None } else { spec.options.fuzzy_distance },
                     unmarked,
@@ -1477,20 +1489,20 @@ fn forms_of(w: &WordOptions, keep_marks: bool) -> Vec<(String, bool)> {
 
 /// The typed words of `terms` (no syntax read), `global` the default
 /// options.
-fn typed_from_specs(specs: &[&WordSpec], global: WalkOptionsSpec, keep_marks: bool) -> Vec<Typed> {
+fn typed_from_specs(specs: &[&WordSpec], global: WalkOptionsSpec, keep_marks: bool, regexes: &RegexWords) -> Vec<Typed> {
     specs
         .iter()
         .map(|spec| {
             let w = &spec.options;
             let o = w.apply(global);
-            let mut terms: Vec<Option<Term>> = spec_terms(spec, keep_marks).into_iter().map(Some).collect();
+            let mut terms: Vec<Option<Term>> = spec_terms(spec, keep_marks, regexes).into_iter().map(Some).collect();
             if terms.is_empty() {
                 terms.push(None);
             }
             Typed {
                 terms,
                 options: o,
-                alternatives: alternatives_of(w, o, keep_marks),
+                alternatives: alternatives_of(w, o, keep_marks, regexes),
                 forms: forms_of(w, keep_marks),
                 cap: w.max_expanded_terms,
                 fuzzy: w.fuzzy_distance,
@@ -1540,7 +1552,7 @@ fn lower_words(words: Vec<Typed>, keep_marks: bool, literal: &[usize]) -> Slots 
         };
         let member = |t: &Term, o: WalkOptionsSpec, fuzzy: Option<u8>| match t {
             Term::Query(q) => group(as_fuzzy(fuzzy, q.clone()), o),
-            Term::Regex(pattern) => GroupSpec::Regex { pattern: pattern.clone() },
+            Term::Regex(pattern, compiled) => GroupSpec::Regex { pattern: pattern.clone(), compiled: compiled.clone() },
         };
         for term in &word.terms {
             let mut members: Vec<GroupSpec> = term
@@ -1652,8 +1664,14 @@ pub enum GroupSpec {
     Unindexed { word: String },
     /// One word of a user regex `/.../` (Otzaria's term kinds): a whole-term
     /// regex walked over the dictionary, quote transparent, capped shortest
-    /// first. `pattern` is a word of [`crate::UserRegex`].
-    Regex { pattern: String },
+    /// first. `pattern` is a word of [`crate::UserRegex`]; `compiled` its
+    /// compiled form when the request was lowered from words (compiled once
+    /// per request; never on the wire: absent, the search compiles `pattern`).
+    Regex {
+        pattern: String,
+        #[serde(skip)]
+        compiled: Option<crate::RegexWord>,
+    },
     /// FtsLib's substring fragment (`FindSubstringCandidates`, issue G-K1):
     /// EVERY dictionary term containing `fragment` at any place, with no
     /// affix budget, read off the FM sidecar (quotes and marks ignored, as

@@ -1,6 +1,8 @@
 //! A line regex's word-position candidates (`seforim_engine::search::_line_shape`)
 //! never miss a match: random patterns over random libraries, each pattern's
-//! candidates compared with a brute-force run of the pattern over every line.
+//! candidates compared with a brute-force run of the pattern over every line,
+//! on plain lines and on lines built of parts (`text_parts`: a line with its
+//! notes joined by U+001F, each part's words 1024 positions on).
 //! `SEFORIM_LINE_FUZZ=<patterns>,<lines>` sets the size (CI runs it large).
 
 use seforim_engine::search::_line_shape::{positions_fit, without};
@@ -9,7 +11,22 @@ use seforim_engine::search::_regex::parse_line;
 use seforim_engine::*;
 
 fn build(dir: &std::path::Path, options: IndexOptions, texts: &[String], segments: usize) -> LineIndex {
-    let index = LineIndex::create_sample(dir, options).unwrap();
+    build_on(LineIndex::create_sample(dir, options).unwrap(), texts, segments)
+}
+
+/// An index on the sample schema whose text field reads lines built of parts.
+fn build_parts(dir: &std::path::Path, keep_marks: bool, texts: &[String], segments: usize) -> LineIndex {
+    use seforim_engine::index::schema::{sample_line_spec, Role};
+    let mut spec = sample_line_spec(true, keep_marks);
+    let text = spec.roles[&Role::Text].clone();
+    let field = spec.fields.iter_mut().find(|f| f.name == text).unwrap();
+    field.tokenizer = Some(if keep_marks { "hebrew_marked_parts" } else { HEBREW_PARTS_TOKENIZER_NAME }.into());
+    let index = LineIndex::create(dir, &spec).unwrap();
+    assert!(index.fields().text_parts);
+    build_on(index, texts, segments)
+}
+
+fn build_on(index: LineIndex, texts: &[String], segments: usize) -> LineIndex {
     let mut w = index.writer(50_000_000, 1).unwrap();
     let per = texts.len().div_ceil(segments.max(1));
     for (i, text) in texts.iter().enumerate() {
@@ -39,6 +56,7 @@ fn regex(q: &str) -> SearchOptions {
 /// None when the pattern is not a line pattern. A search error fails.
 fn check(index: &LineIndex, lines: &[String], pattern: &str, view: &mut LineView) -> Option<(usize, usize)> {
     let plan = parse_line(pattern).ok()?;
+    view.set_parts(index.fields().text_parts);
     let mut result = index
         .search_options_streaming(&regex(pattern), None)
         .unwrap_or_else(|e| panic!("{pattern}: the search failed: {e}"));
@@ -76,6 +94,15 @@ impl Rng {
     }
 }
 
+/// A random line built of parts: a first part (empty at times), then up to
+/// three more (empty at times), each a short random line (so a pattern's
+/// bounded stretch reaches across a break often).
+fn random_parts_line(r: &mut Rng) -> String {
+    let first = if r.chance(12) { String::new() } else { random_line_of(r, 3) };
+    let parts: Vec<String> = (0..r.below(4)).map(|_| if r.chance(15) { String::new() } else { random_line_of(r, 3) }).collect();
+    join_parts(&first, &parts)
+}
+
 const VOCAB: &[&str] = &[
     "אמר", "רבי", "יוחנן", "שמע", "ישראל", "אמרו", "ורבי", "אבא", "בר", "ר'", "ש\"ס", "מר", "רבא", "אמר", "רבי", "12", "Abc",
     "תורה", "ספר", "ץ",
@@ -90,11 +117,16 @@ fn long_word() -> String {
 /// presentation forms, invisible chars, a maqaf, a sof pasuq, `|`, paired
 /// readings, edge enumerators (spaced or glued) and over-long words.
 fn random_line(r: &mut Rng) -> String {
+    random_line_of(r, 10)
+}
+
+/// [`random_line`] of at most `max_words` words.
+fn random_line_of(r: &mut Rng, max_words: usize) -> String {
     let mut out = String::new();
     if r.chance(20) {
         out.push_str(r.pick(&["(א) ", "[ב] ", "(12) ", "{ג} ", "(א'''ב) ", "(*) ", "(א)", "[ב]"]));
     }
-    let n = 1 + r.below(10);
+    let n = 1 + r.below(max_words);
     for i in 0..n {
         if i > 0 {
             out.push_str(r.pick(&[
@@ -173,6 +205,32 @@ fn random_pattern(r: &mut Rng) -> String {
     format!("/{out}/")
 }
 
+/// A pattern around a part break of a random line of `texts`: the words
+/// next to the break (Hebrew letters only) with a stretch between them that
+/// takes the break (`\W`, `.`, `[^ ]`), or `^` with a stretch before a later
+/// part's word. None when the line picked has no such break.
+fn break_pattern(r: &mut Rng, texts: &[String], view: &mut LineView) -> Option<String> {
+    let text = &texts[r.below(texts.len())];
+    view.set_parts(true);
+    view.fill(text, false);
+    let parts: Vec<&str> = view.text.split('\u{1F}').collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    let k = 1 + r.below(parts.len() - 1);
+    let hebrew = |w: &&str| !w.is_empty() && w.chars().all(|c| ('\u{05D0}'..='\u{05EA}').contains(&c));
+    let after = parts[k].split(' ').next().filter(hebrew)?;
+    let before = parts[k - 1].rsplit(' ').next().filter(hebrew);
+    let lead = parts[..k].iter().map(|p| p.chars().count() + 1).sum::<usize>();
+    Some(match (before, r.below(5)) {
+        (Some(b), 0) => format!("/{b}\\W{{1,3}}{after}/"),
+        (Some(b), 1) => format!("/^.*{b}.{{1,2}}{after}/"),
+        (Some(b), 2) => format!("/{b}[^ ,]{{1,3}}{after}$/"),
+        (Some(b), 3) => format!("/{b}\\W+{after}(\\s|$)/"),
+        _ => format!("/^.{{0,{}}}{after}/", lead + r.below(3)),
+    })
+}
+
 fn sizes() -> (usize, usize) {
     std::env::var("SEFORIM_LINE_FUZZ")
         .ok()
@@ -185,17 +243,31 @@ fn sizes() -> (usize, usize) {
 
 /// One flavour: a random library, `patterns` random patterns.
 fn fuzz(seed: u64, options: IndexOptions, segments: usize, fm: bool, patterns: usize, lines: usize) {
+    fuzz_on(seed, options, false, segments, fm, patterns, lines);
+}
+
+/// [`fuzz`] on lines built of parts when `parts` (an index of `text_parts`).
+fn fuzz_on(seed: u64, options: IndexOptions, parts: bool, segments: usize, fm: bool, patterns: usize, lines: usize) {
     let mut r = Rng(seed);
-    let texts: Vec<String> = (0..lines).map(|_| random_line(&mut r)).collect();
+    let texts: Vec<String> =
+        (0..lines).map(|_| if parts { random_parts_line(&mut r) } else { random_line(&mut r) }).collect();
     let dir = tempfile::tempdir().unwrap();
-    let index = build(dir.path(), options, &texts, segments);
+    let index = if parts {
+        assert!(options.positions);
+        build_parts(dir.path(), options.keep_marks, &texts, segments)
+    } else {
+        build(dir.path(), options, &texts, segments)
+    };
     if fm {
         assert!(index.build_fm_sidecar().unwrap());
     }
     let mut view = LineView::default();
     let (mut ran, mut matches, mut candidates) = (0usize, 0usize, 0usize);
     for _ in 0..patterns {
-        let pattern = random_pattern(&mut r);
+        let pattern = match parts && r.chance(50) {
+            true => break_pattern(&mut r, &texts, &mut view).unwrap_or_else(|| random_pattern(&mut r)),
+            false => random_pattern(&mut r),
+        };
         if let Some((m, c)) = check(&index, &texts, &pattern, &mut view) {
             ran += 1;
             matches += m;
@@ -203,7 +275,7 @@ fn fuzz(seed: u64, options: IndexOptions, segments: usize, fm: bool, patterns: u
         }
     }
     assert!(ran * 2 > patterns, "{ran} of {patterns} patterns were line patterns");
-    eprintln!("{options:?} segments {segments} fm {fm}: {ran} patterns, {matches} matches, {candidates} candidates of {} lines", ran * lines);
+    eprintln!("{options:?} parts {parts} segments {segments} fm {fm}: {ran} patterns, {matches} matches, {candidates} candidates of {} lines", ran * lines);
 }
 
 #[test]
@@ -212,6 +284,70 @@ fn line_regex_candidates_hold_every_match() {
     fuzz(0x9E37_79B9_7F4A_7C15, IndexOptions { positions: true, keep_marks: false }, 1, true, patterns, lines);
     fuzz(0x1234_5678_9ABC_DEF1, IndexOptions { positions: true, keep_marks: true }, 3, false, patterns, lines);
     fuzz(0x0F0F_F0F0_1357_9BDF, IndexOptions { positions: true, keep_marks: false }, 2, false, patterns, lines);
+}
+
+/// The same on lines built of parts: `.` / negated classes across a break,
+/// an empty first part, trailing enumerators, matches only in a later part.
+#[test]
+fn line_regex_candidates_hold_every_match_on_lines_of_parts() {
+    let (patterns, lines) = sizes();
+    fuzz_on(0x2468_ACE0_1357_9BDF, IndexOptions { positions: true, keep_marks: false }, true, 1, true, patterns, lines);
+    fuzz_on(0x1357_9BDF_2468_ACE0, IndexOptions { positions: true, keep_marks: true }, true, 2, false, patterns, lines);
+}
+
+/// Lines built of parts, the cases by hand: every case's pattern matches a
+/// line, every matching line is a candidate, and the positions still
+/// narrow inside one part.
+#[test]
+fn line_regex_on_lines_of_parts_cases() {
+    let lines: Vec<String> = [
+        join_parts("אב גד", &["אמר רבי"]),
+        join_parts("", &["אמר רבי"]),
+        join_parts("אמר לו {א}", &["שמע"]),
+        join_parts("אמר", &["לו", ""]),
+        join_parts("אמר", &["", "לו"]),
+        join_parts("x אמר <b", &["c> לו"]),
+        join_parts("שמע אמר", &["לו"]),
+        "אמר אב גד הו זח לו".to_string(),
+        join_parts("אמר לו", &["שמע"]),
+        join_parts("שמע", &["אמר לו"]),
+        join_parts("אמר", &["לו"]),
+        join_parts("אמר רבי", &["שמע"]),
+    ]
+    .to_vec();
+    for keep_marks in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let index = build_parts(dir.path(), keep_marks, &lines, 1);
+        let mut view = LineView::default();
+        for pattern in [
+            // `^` past an empty first part: `.` takes the break
+            "/^.אמר רבי/",
+            "/^.{0,6}אמר/",
+            // across a break: `.`, a negated class, `\W`, a bounded gap
+            "/^אב גד.אמר/",
+            "/אמר[^ ,]לו$/",
+            "/אמר\\W+לו$/",
+            "/אמר.{1,3}לו$/",
+            // `$` in the last part only; a trailing enumerator in the first part
+            "/רבי$/",
+            "/שמע$/",
+            "/אמר לו$/",
+            "/אמר[ ,]לו/",
+            // a tag is judged within its part (the view reads the line as the scanner)
+            "/<b.c> לו$/",
+            "/^אמר רבי/",
+        ] {
+            let (matches, _) = check(&index, &lines, pattern, &mut view).unwrap_or_else(|| panic!("{pattern}: not a line pattern"));
+            assert!(matches > 0, "{pattern}: the case matches a line");
+        }
+        // inside one part the positions still narrow: the words far apart
+        // in one part (line 107) are no candidate of an adjacent pair
+        let mut r = index.search_options_streaming(&regex("/אמר לו$/"), None).unwrap();
+        r.pull(usize::MAX, None).unwrap();
+        let ids: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
+        assert!(!ids.contains(&107), "keep_marks {keep_marks}: {ids:?}");
+        assert!(ids.contains(&109), "keep_marks {keep_marks}: {ids:?}");
+    }
 }
 
 /// The dropped-word paths: with caps this low most words name "too much",
@@ -233,6 +369,7 @@ fn line_regex_candidates_hold_every_match_with_words_dropped() {
     seforim_engine::search::_regex::line::set_clause_caps_for_tests(3, 40);
     fuzz(0x5555_AAAA_3333_CCCC, IndexOptions { positions: true, keep_marks: false }, 1, true, patterns, lines);
     fuzz(0x7777_1111_9999_EEEE, IndexOptions { positions: true, keep_marks: false }, 2, false, patterns, lines);
+    fuzz_on(0x3333_BBBB_7777_DDDD, IndexOptions { positions: true, keep_marks: false }, true, 1, true, patterns, lines);
 }
 
 /// The misses QA found (a letter class that may be absent read as a word

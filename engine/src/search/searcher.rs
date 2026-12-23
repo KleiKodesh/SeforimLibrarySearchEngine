@@ -1790,8 +1790,8 @@ impl LineIndex {
                 Some(q.span_slot(searcher)?)
             }
             GroupSpec::Unindexed { .. } | GroupSpec::Substring { .. } => None,
-            GroupSpec::Regex { pattern } => {
-                let mut q = HebrewRegexQuery::new(field, pattern).map_err(|e| Error::Unsupported(e.to_string()))?;
+            GroupSpec::Regex { pattern, compiled } => {
+                let mut q = HebrewRegexQuery::of(field, pattern, compiled.as_ref()).map_err(|e| Error::Unsupported(e.to_string()))?;
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);
@@ -1959,9 +1959,9 @@ impl LineIndex {
                 Some(Box::new(q))
             }
             GroupSpec::Unindexed { .. } | GroupSpec::Substring { .. } => None,
-            GroupSpec::Regex { pattern } => {
-                let mut q =
-                    HebrewRegexQuery::new(self.fields.text, pattern).map_err(|e| Error::Unsupported(e.to_string()))?;
+            GroupSpec::Regex { pattern, compiled } => {
+                let mut q = HebrewRegexQuery::of(self.fields.text, pattern, compiled.as_ref())
+                    .map_err(|e| Error::Unsupported(e.to_string()))?;
                 q.set_marked_terms(self.options.keep_marks);
                 q.set_matched_terms_sink(sink.clone());
                 q.set_max_expansions(walk.cap);

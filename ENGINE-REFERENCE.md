@@ -128,9 +128,13 @@ from `LineFields::text_parts`), the relevance phrase counts and the cross-line j
 all read it the same way, and the host gives back the same joined text for
 snippets and checks (marks are UTF-16 offsets into it). The cross-line edges
 (`first_word`, `last_word`, the edge-marker flags) are the first part's; the
-long-word flag is any part's. A line regex runs on the joined text, so on such an
-index its candidates come from the pattern's fixed words (no word-position
-shape: positions jump at the breaks and `$` is the last part's end). Nothing
+long-word flag is any part's. A line regex runs on the joined text (the break a
+separator char in its line view, no tag across it): its word-position shape holds
+with the bounds a break can widen dropped (`Shape::across_parts`: a gap, or the text
+before `^`'s first word, that can hold U+001F, such as `.` or `[^ ]`, has no upper
+bound; chains inside one part keep theirs) and a one-sided `$` (`line_last` is the
+first part's last word, so a match ending in a later part always passes: a superset);
+test `search::_regex::line_fuzz` (lines of parts). Nothing
 changes on an index whose schema does not opt in: there U+001F stays a plain
 separator, as before (test `index::lines::text_parts`). Known limit: a line whose
 first part has no word, located together with other lines in one joined text
@@ -1224,8 +1228,9 @@ way: every query, collector and statistic sees one index with more segments.
   Otzaria's `releaseMemory`): `se_index_release_memory` (C# `ReleaseMemory()`,
   Dart `releaseMemory()`, also on `SearchWorker`; `LineIndex::release_memory`)
   drops every rebuildable cache without closing the index: the FM sidecar
-  mapping, the compiled user-regex words, the line-search flag cache and
-  the reader's segment readers (a fresh snapshot).
+  mapping, the line-search long-word flags read per segment and
+  the reader's segment readers (a fresh snapshot). A user regex's words are
+  compiled once per request and kept only while it runs (no process-wide cache).
   Each reopens lazily on the next search. Running searches and open sessions
   keep the `Arc`s they hold, so a mapping is freed only when its last holder
   ends; safe to call mid-search (C ABI 12). Cold start: `LineIndex::open` registers a warmer on its reader: after

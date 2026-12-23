@@ -1106,10 +1106,10 @@ fn otzaria_ranking_ranks_by_place_with_each_word_once() {
 /// `host_texts` asks for texts only when the ranking resolved reads them: the default preset
 /// (Balanced) and Otzaria's ranking have no phrase / rare-word bonus, so a session pages with no
 /// texts; the Best preset, or an explicit `semantic.ranking` with a bonus (it wins over
-/// `otzaria_ranking`), asks for the pool's texts first.
+/// `plain_fusion`), asks for the pool's texts first.
 #[test]
 fn host_texts_only_when_the_ranking_reads_them() {
-    use seforim_engine::search::_hybrid::{otzaria_ranking_profile, RankingProfile, SearchProfile};
+    use seforim_engine::search::_hybrid::{plain_fusion_profile, RankingProfile, SearchProfile};
     let dir = tempfile::tempdir().unwrap();
     let lines: Vec<(u64, u64, String)> = (0..300u64).map(|i| (1 + i, 2 << 32 | i, format!("שמע {i}"))).collect();
     let index = plain_lines(dir.path(), &lines);
@@ -1121,12 +1121,12 @@ fn host_texts_only_when_the_ranking_reads_them() {
     };
     let page = first(&r);
     assert!(page.need_texts.is_empty() && page.hits.len() == 10, "{:?}", page.need_texts.len());
-    r.otzaria_ranking = true;
+    r.plain_fusion = true;
     assert!(first(&r).need_texts.is_empty());
-    r.semantic.ranking = Some(RankingProfile { phrase_match_bonus: 0.1, ..otzaria_ranking_profile() });
+    r.semantic.ranking = Some(RankingProfile { phrase_match_bonus: 0.1, ..plain_fusion_profile() });
     assert_eq!(first(&r).need_texts.len(), 200);
     r.semantic.ranking = None;
-    r.otzaria_ranking = false;
+    r.plain_fusion = false;
     r.semantic.profile = Some(SearchProfile::Best);
     assert_eq!(first(&r).need_texts.len(), 200);
 }

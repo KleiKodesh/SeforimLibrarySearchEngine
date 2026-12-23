@@ -825,7 +825,7 @@ fn typed_phrase_bonus_for_adjacent_typed_words() {
     assert_eq!(flat_off.scores(), flat_on.scores());
 }
 
-/// `otzaria_relevance`: Otzaria 7.6.2's ranking. One plain word: its BM25
+/// `bm25_relevance` (old name `otzaria_relevance`): Otzaria 7.6.2's ranking. One plain word: its BM25
 /// with the frequency not counted (shorter lines first, equal lengths in
 /// catalog order), no tiers, no base-books-first rule; several words
 /// anywhere in the line score alike (catalog order). Off: as before.
@@ -839,9 +839,9 @@ fn otzaria_relevance_ranks_as_otzaria() {
     ];
     let texts: Vec<(u64, &str)> = texts.iter().map(|(b, t)| (*b, t.as_str())).collect();
     let (_d, index) = build(IndexOptions::default(), &texts);
-    let req = |groups: Vec<GroupSpec>, otzaria_relevance: bool| SearchRequest {
+    let req = |groups: Vec<GroupSpec>, bm25: bool| SearchRequest {
         base_books: vec![2],
-        bm25_relevance: otzaria_relevance,
+        bm25_relevance: bm25,
         ..relevance(groups)
     };
     // before: one tier for the typed word, the base book first
@@ -935,7 +935,7 @@ fn group_orders_equal_the_full_sort() {
     }
 }
 
-/// `otzaria_relevance` with an expanded word (issue #52): Otzaria 7.6.2 scores only an exact word
+/// `bm25_relevance` with an expanded word (issue #52): Otzaria 7.6.2 scores only an exact word
 /// by its BM25 alone; a word its walk options expand (grammar prefixes, ktiv male / haser) takes
 /// the advanced tiers 1000 / 100 / 10 / 1: the typed form first, then the form with a prefix,
 /// then the other spelling. Lines: 1 shlchn (haser), 2 ha-shulchan, 3 shulchan, 4 shulchan gadol.
@@ -956,18 +956,18 @@ fn otzaria_relevance_tiers_an_expanded_word() {
         word: SHULCHAN.into(),
         options: WalkOptionsSpec { grammar_prefixes: true, ktiv_male_haser: true, ..Default::default() },
     };
-    let req = |g: GroupSpec| SearchRequest { otzaria_relevance: true, ..relevance(vec![g]) };
+    let req = |g: GroupSpec| SearchRequest { bm25_relevance: true, ..relevance(vec![g]) };
     assert_eq!(ids(&index.search(&req(expanded.clone())).unwrap()), vec![2, 3, 1, 0]);
     // the same with the flag off (the default tiers, base books first: none here)
     assert_eq!(
-        ids(&index.search(&SearchRequest { otzaria_relevance: false, ..req(expanded) }).unwrap()),
+        ids(&index.search(&SearchRequest { bm25_relevance: false, ..req(expanded) }).unwrap()),
         vec![2, 3, 1, 0]
     );
     // an alternative expands the slot too: the tiers, as with the flag off
     let alt = GroupSpec::Any { alternatives: vec![word(SHULCHAN), word(SHLCHN)] };
     let on = ids(&index.search(&req(alt.clone())).unwrap());
     assert_eq!(on.len(), 3);
-    assert_eq!(on, ids(&index.search(&SearchRequest { otzaria_relevance: false, ..req(alt) }).unwrap()));
+    assert_eq!(on, ids(&index.search(&SearchRequest { bm25_relevance: false, ..req(alt) }).unwrap()));
     // the exact word alone: its BM25 only (shorter line first), as before
     assert_eq!(ids(&index.search(&req(word(SHULCHAN))).unwrap()), vec![2, 3]);
 }

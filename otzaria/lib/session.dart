@@ -190,7 +190,8 @@ final class SearchSession implements Finalizable {
 
   /// The word-level descriptors of hits `[offset, offset + count)`, in hit
   /// order ([SearchOptions.wordWindows]): the best window decided from the
-  /// index positions during the search, no text read. Empty when the search
+  /// index positions, no text read (during the search when a rule of it needs
+  /// the positions, else read now for these hits only). Empty when the search
   /// did not keep them.
   List<WordWindow> wordWindows(int offset, int count) {
     if (count <= 0 || offset < 0 || offset >= hitCount) return const [];

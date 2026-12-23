@@ -1311,6 +1311,12 @@ way: every query, collector and statistic sees one index with more segments.
     positions) it counts them as the query yields them, per segment in parallel, the `book_id`
     column read per kept line, no hit list; otherwise the search runs to its end in catalog
     order (`exact` false only where the texts decide: count through a search then).
+    **A poor feature, kept for Otzaria's API only:** counting the lines is the same work as
+    producing them (the same walks, postings and position checks), so a count beside the
+    search runs the search twice. Hosts take the totals from the search they run: its
+    progressive counts (`se_search_counts`, C# `GetCounts`, Dart `counts()`) grow as the hits
+    stream in and are exact once it completes. Use `se_search_count` only where no search
+    runs (a count with no result list).
   - **A column's first value per hit** (ABI 86, NE-027): `LineIndex::first_values`, C ABI
     `se_index_first_values`, C# `SeforimIndex.FirstValues`, Dart `SeforimIndex.firstValues` /
     `SearchWorker.firstValues` (0 for an unknown line or no value; the peers read too).
@@ -2791,10 +2797,31 @@ and order, Otzaria's proximity, partial matching, phrase alternatives,
 text-level negatives and required phrases; a vocalized negative reads the
 `marked` line flag's postings). A hit that fails is dropped before the host
 sees it, so the totals and per-book counts are exact without text and any
-page (hit 100 000) is there at once. When nothing is left to check (one
-word, a plain AND, spans already on positions) no position is read: the
-hits pass as they come. The hits are streamed (see "Cancellation and
-streaming"). Code: `engine/src/search/searcher.rs` (`streamed_hits`).
+page (hit 100 000) is there at once. The hits are streamed (see "Cancellation
+and streaming"). Code: `engine/src/search/searcher.rs` (`streamed_hits`).
+
+**Planning: positions only where needed.** Each request is planned by what
+its parts need to decide a hit (`decides_in_stream` in `searcher.rs`):
+- **Doc-only** (no position read while matching, counting or streaming): one
+  word; plain words anywhere in the line (no distance, no order); alternatives
+  (`any`); partial matching (`min_groups`); same-section scope; a negative
+  with no distance or order (a `MustNot` clause). These walk the dictionary
+  and read postings without positions (`IndexRecordOption::Basic`,
+  `AutomatonWeight`), and the hits pass as the scorer yields them.
+- **Positions for that part only**: Otzaria's proximity, per-pair `gaps`,
+  phrase alternatives and required phrases are span queries: their slots are
+  intersected by doc first, and only the docs holding every slot read their
+  positions (`SpanQuery`). In an OR with doc-only parts (a word plus its
+  phrase alternatives) only the span part reads them.
+- **Every candidate decided from positions**: the FtsLib distance or order
+  (`max_word_distance`, `require_ordered` without gaps), a text-level negative
+  (excluded words within a distance / in order) and cross-line pairs.
+- Snippets, marks (`se_search_hit_positions`, `se_search_locate*`) and word
+  windows read the positions of the hits the host asks for only, windowed.
+The results (hits, order, counts, windows) are the same as deciding every
+hit from its positions; only the reads differ (test
+`positions_read_only_where_a_rule_or_the_host_needs_them`, both index
+flavours; `SearchPaths::windows_on_demand` off is the old path for A/B runs).
 
 **Word-level descriptors** (option `word_windows`, ABI 10; C#
 `SearchOptions.WordWindows`, Dart `wordWindows`): every hit then keeps the
@@ -2811,8 +2838,11 @@ position resolves to the same token), then expands the context, marks the
 occurrences and computes the UTF-16 offsets as a located window does. The
 result equals the located snippet (tests
 `word_windows_finished_equal_located_snippets`, Dart `word_windows_test`).
-With the option on, every hit's positions are read during the search (also
-for queries that otherwise need none: one word, a plain AND). A cross-line
+When a rule of the search needs the positions anyway (a distance, an order,
+a text-level negative) every window is decided during the search; otherwise
+(one word, a plain AND, a span query's own check) the hits stream with no
+position read, and `se_search_copy_windows` reads the positions of the hits
+it is asked for only, in that call (nothing kept; the same windows). A cross-line
 pair has no descriptor (`WordWindow::NONE`, most pairs are decided from the
 per-line bitmaps): finishing locates it from its two lines. A text that
 disagrees with the positions (the line changed since indexing) finishes as

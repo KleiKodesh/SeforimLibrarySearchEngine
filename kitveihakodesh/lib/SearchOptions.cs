@@ -531,9 +531,10 @@ namespace KitveiHakodesh.Search
         /// <see cref="SearchSession.LocatePairs"/>. Off by default (FtsLib).</summary>
         public bool CrossLine { get; set; }
 
-        /// <summary>Word-level descriptors: on an index with positions every hit keeps the best
-        /// window decided from the positions during the search (<see cref="WordWindow"/>,
-        /// <see cref="SearchSession.GetWordWindows"/>), and <see cref="SearchSession.FinishWindows"/>
+        /// <summary>Word-level descriptors: on an index with positions every hit has the best
+        /// window decided from the positions (<see cref="WordWindow"/>,
+        /// <see cref="SearchSession.GetWordWindows"/>: during the search when a rule of it needs the
+        /// positions, else for the hits asked only), and <see cref="SearchSession.FinishWindows"/>
         /// turns it plus the line text into the snippet without searching for the window again.
         /// Off (default): costs nothing.</summary>
         public bool WordWindows { get; set; }

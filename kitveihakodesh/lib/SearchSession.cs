@@ -270,7 +270,8 @@ namespace KitveiHakodesh.Search
         /// <summary>
         /// The word-level descriptors of hits [<paramref name="offset"/>, offset+count), in hit
         /// order (<see cref="SearchOptions.WordWindows"/>): the best window decided from the index
-        /// positions during the search, no text read. Empty when the search did not keep them.
+        /// positions, no text read (during the search when a rule of it needs the positions, else
+        /// read now for these hits only). Empty when the search did not keep them.
         /// </summary>
         public WordWindow[] GetWordWindows(long offset, int count)
         {

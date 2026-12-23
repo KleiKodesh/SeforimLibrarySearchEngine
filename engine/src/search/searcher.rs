@@ -325,8 +325,14 @@ pub struct SearchResult {
     /// `crate::search::searcher::streamed_hits`): `hits` holds the ones decided so far, every one
     /// passing. None: `hits` is complete.
     stream: Option<crate::search::searcher::streamed_hits::HitStream>,
-    /// See `SearchRequest::word_windows`: aligned with `hits`. None: not asked.
+    /// See `SearchRequest::word_windows`: aligned with `hits`, decided during
+    /// the search. None: not asked, or read on demand (`pending_windows`).
     windows: Option<Vec<WordWindow>>,
+    /// `SearchRequest::word_windows` of a search no rule of which needs the
+    /// positions (`SearchPaths::windows_on_demand`): the hits pass as they
+    /// come, and [`word_windows`](Self::word_windows) reads the positions of
+    /// the hits asked only.
+    pending_windows: Option<crate::search::searcher::streamed_hits::HitFilter>,
     /// `SearchRequest::by_score`: the number of lines the search matched before the best
     /// were kept (None: not known until every hit is decided).
     pub(crate) scored_total: Option<usize>,
@@ -415,6 +421,7 @@ impl SearchResult {
             order_stamp: String::new(),
             stream: None,
             windows: None,
+            pending_windows: None,
             scored_total: None,
             out_of_key: 0,
             counted: None,
@@ -459,6 +466,8 @@ impl SearchResult {
         shape: crate::search::searcher::streamed_hits::Shape,
     ) -> Result<SearchResult> {
         let bounded = shape.bounded;
+        // windows decided during the search (else none, or read on demand)
+        let windows = filter.as_ref().is_some_and(|f| f.windows);
         // decided from positions, the hits are exact as they arrive: no text decides
         // them (without a filter the flag already says what the hits need: an index
         // without positions streams candidates the text still decides)
@@ -504,7 +513,6 @@ impl SearchResult {
                 }
             })
             .map_err(Error::Io)?;
-        let windows = session.word_windows;
         let mut r = SearchResult::new(Vec::new(), session);
         r.stream = Some(crate::search::searcher::streamed_hits::HitStream { rx, wake, demand, stop, first_in: Default::default(), idle: Default::default() });
         if windows {
@@ -668,14 +676,26 @@ impl SearchResult {
         &self.notices
     }
 
-    /// The word-level descriptors of hits `[offset, offset + count)`, in
-    /// hit order (see `SearchRequest::word_windows`). Empty when the search
-    /// did not keep them (not asked, or an index without positions).
-    pub fn word_windows(&self, offset: usize, count: usize) -> &[WordWindow] {
-        match &self.windows {
-            Some(w) if offset < w.len() => &w[offset..(offset + count).min(w.len())],
-            _ => &[],
+    /// The word-level descriptors of hits `[offset, offset + count)` (of the
+    /// hits taken in so far), in hit order (see `SearchRequest::word_windows`).
+    /// Empty when the search did not keep them (not asked, or an index
+    /// without positions). When a rule of the search needs the positions to
+    /// decide its hits, every window was decided during the search; else
+    /// (`SearchPaths::windows_on_demand`) only the asked hits' positions are
+    /// read here, each call anew (nothing kept): the same windows.
+    pub fn word_windows(&mut self, offset: usize, count: usize) -> Result<Vec<WordWindow>> {
+        if let Some(w) = &self.windows {
+            return Ok(if offset < w.len() { w[offset..offset.saturating_add(count).min(w.len())].to_vec() } else { Vec::new() });
         }
+        let Some(filter) = self.pending_windows.as_mut() else { return Ok(Vec::new()) };
+        let end = offset.saturating_add(count).min(self.hits.len());
+        let docs = match self.session.positions.as_ref().and_then(|p| p.hit_docs.get(offset..end)) {
+            Some(d) if !d.is_empty() => d,
+            _ => return Ok(Vec::new()),
+        };
+        let crossing: Vec<bool> = self.hits[offset..end].iter().map(|h| h.next_line_id.is_some()).collect();
+        // every hit passed already: the decision only finds its window
+        Ok(filter.passes(docs, &crossing)?.into_iter().map(|w| w.unwrap_or(WordWindow::NONE)).collect())
     }
 
     /// See [`SnippetSession::try_finish_windows`].
@@ -1021,6 +1041,12 @@ pub struct SearchPaths {
     /// only the hits its first places need (the bounded scan, default);
     /// false: every hit is scored (the tests' reference).
     pub bounded_scan: bool,
+    /// Word-level descriptors (`SearchRequest::word_windows`) of a search
+    /// whose hits need no positions to be decided (no distance, order,
+    /// phrase or text-level negative left) are read from the positions only
+    /// for the hits the host asks ([`SearchResult::word_windows`], default);
+    /// false: every hit's positions are read during the search.
+    pub windows_on_demand: bool,
 }
 
 impl Default for SearchPaths {
@@ -1031,6 +1057,7 @@ impl Default for SearchPaths {
             stream: true,
             line_regex_positions: true,
             bounded_scan: true,
+            windows_on_demand: true,
         }
     }
 }
@@ -2282,6 +2309,11 @@ impl LineIndex {
     /// otherwise the search runs in catalog order to its end and its counts
     /// are returned. On an index without positions a rule the texts decide
     /// leaves the count inexact (see [`SearchCount::total`]).
+    ///
+    /// A poor feature, kept for Otzaria's API only: counting is the same work
+    /// as producing the hits, so a count beside a search repeats the search's
+    /// work. A host that runs the search takes the totals from it
+    /// ([`SearchResult::counts`]: progressive, exact once complete).
     pub fn count(&self, request: &SearchRequest, cancel: Option<CancelToken>) -> Result<SearchCount> {
         let mut r = request.clone();
         r.order = ResultsOrder::Catalog;
@@ -3488,7 +3520,7 @@ impl LineIndex {
                 let streamed = stream && self.options.positions;
                 // the positions still decide the hits (a phrase, a distance): the producer
                 // keeps the first `limit` that pass; otherwise only the best `limit` are kept
-                let decided = streamed && session.positions.is_some() && (session.count_needs_text || session.word_windows);
+                let decided = streamed && self.decides_in_stream(&session);
                 // lines the semantic key cannot name sort after every other (then are dropped)
                 let mut out_of_key = 0;
                 for (k, h) in keys.iter_mut().zip(&hits) {
@@ -3932,25 +3964,54 @@ impl LineIndex {
         relevance: bool,
     ) -> Result<SearchResult> {
         let filter = self.stream_filter(&session);
-        SearchResult::streamed(&self.threads, session, source, filter, relevance)
+        let pending = self.pending_windows(&session);
+        let mut r = SearchResult::streamed(&self.threads, session, source, filter, relevance)?;
+        r.pending_windows = pending;
+        Ok(r)
+    }
+
+    /// True when a streamed search reads every hit's positions as it runs:
+    /// a rule of it needs them to decide the hits (distance, order, phrase,
+    /// text-level negative: `count_needs_text`), or word windows are asked
+    /// and not read on demand. Otherwise the hits pass as the query's
+    /// doc-only postings yield them, and positions are read only for the
+    /// hits whose snippets, marks or windows the host asks.
+    fn decides_in_stream(&self, session: &SnippetSession) -> bool {
+        session.positions.is_some()
+            && (session.count_needs_text || (session.word_windows && !self.search_paths().windows_on_demand))
+    }
+
+    /// The decision of each hit from its positions, as a filter.
+    fn positions_filter(&self, session: &SnippetSession) -> Option<crate::search::searcher::streamed_hits::HitFilter> {
+        let positions = session.positions.as_ref()?;
+        let mut locator = SnippetWindowLocator::new(0);
+        locator.set_word_span(true);
+        Some(crate::search::searcher::streamed_hits::HitFilter {
+            matchers: session.matchers.clone(),
+            negative: session.negative.clone(),
+            source: positions.clone(),
+            marked: if session.negative.iter().any(|n| n.vocalized) { self.fields.marked } else { None },
+            locator,
+            windows: session.word_windows,
+        })
     }
 
     /// The positions' decision of a streamed search's hits (None: every hit passes).
     fn stream_filter(&self, session: &SnippetSession) -> Option<crate::search::searcher::streamed_hits::HitFilter> {
-        match (&session.positions, session.count_needs_text || session.word_windows) {
-            (Some(positions), true) => {
-                let mut locator = SnippetWindowLocator::new(0);
-                locator.set_word_span(true);
-                Some(crate::search::searcher::streamed_hits::HitFilter {
-                    matchers: session.matchers.clone(),
-                    negative: session.negative.clone(),
-                    source: positions.clone(),
-                    marked: if session.negative.iter().any(|n| n.vocalized) { self.fields.marked } else { None },
-                    locator,
-                    windows: session.word_windows,
-                })
-            }
-            _ => None,
+        if self.decides_in_stream(session) {
+            self.positions_filter(session)
+        } else {
+            None
+        }
+    }
+
+    /// Word windows read on demand (see [`SearchResult::word_windows`]):
+    /// asked, and not decided during the search.
+    fn pending_windows(&self, session: &SnippetSession) -> Option<crate::search::searcher::streamed_hits::HitFilter> {
+        if session.word_windows && !self.decides_in_stream(session) {
+            self.positions_filter(session)
+        } else {
+            None
         }
     }
 
@@ -3965,7 +4026,10 @@ impl LineIndex {
         limit: usize,
     ) -> Result<SearchResult> {
         let filter = self.stream_filter(&session);
-        SearchResult::streamed_shaped(&self.threads, session, source, filter, true, crate::search::searcher::streamed_hits::Shape { bounded: false, pause: false, limit: Some(limit) })
+        let pending = self.pending_windows(&session);
+        let mut r = SearchResult::streamed_shaped(&self.threads, session, source, filter, true, crate::search::searcher::streamed_hits::Shape { bounded: false, pause: false, limit: Some(limit) })?;
+        r.pending_windows = pending;
+        Ok(r)
     }
 }
 
@@ -4573,7 +4637,7 @@ pub(crate) struct HitFilter {
 impl HitFilter {
     /// Whether each of `docs` passes, from its positions alone, with its
     /// word-level descriptor ([`WordWindow::NONE`] for a cross-line pair).
-    fn passes(&mut self, docs: &[(u64, u32, DocId)], crossing: &[bool]) -> Result<Vec<Option<WordWindow>>> {
+    pub(crate) fn passes(&mut self, docs: &[(u64, u32, DocId)], crossing: &[bool]) -> Result<Vec<Option<WordWindow>>> {
         let keys: Vec<Option<DocKey>> = docs.iter().map(|&(_, s, d)| Some((s, d))).collect();
         let occurrences = self.source.occurrences(&keys)?;
         let marked = match self.marked {

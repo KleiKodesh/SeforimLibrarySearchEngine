@@ -3917,6 +3917,11 @@ pub unsafe extern "C" fn se_search_cancellable(
 /// (count through `se_search_count_batch` then). `token`: null = not
 /// cancellable. Free with `se_string_free`; null on error.
 ///
+/// A poor feature, kept for Otzaria's API only: counting is the same work as
+/// producing the hits, so a count beside a search repeats the search's work.
+/// A host that runs the search takes its totals from it (`se_search_counts`:
+/// progressive as the hits stream in, exact once complete).
+///
 /// # Safety
 /// As `se_search`; `token` null or live.
 #[no_mangle]
@@ -4087,28 +4092,31 @@ pub unsafe extern "C" fn se_search_copy_next_lines(
 
 /// Copies the word-level descriptors of hits `[offset, offset+count)` into
 /// `out`, three u32 per hit: matcher, left, right (the best window decided
-/// from the index positions during the search, as the word positions of its
-/// first and last matched words; `u32::MAX` x3 = none, a cross-line pair).
-/// Kept only when the request asked (`"word_windows": true`) on an index
-/// with positions. Returns how many hits were copied (0: none kept).
+/// from the index positions, as the word positions of its first and last
+/// matched words; `u32::MAX` x3 = none, a cross-line pair). Kept only when
+/// the request asked (`"word_windows": true`) on an index with positions.
+/// When no rule of the search needs the positions to decide its hits (no
+/// distance, order, phrase or text-level negative), only the hits asked here
+/// read their positions, in this call; else they were decided during the
+/// search. Returns how many hits were copied (0: none kept).
 ///
 /// # Safety
-/// `out` must hold `3 * count` u32.
+/// `out` must hold `3 * count` u32; not called at once with another call on `search`.
 #[no_mangle]
 pub unsafe extern "C" fn se_search_copy_windows(
-    search: *const SearchResult,
+    search: *mut SearchResult,
     offset: u64,
     count: u64,
     out: *mut u32,
 ) -> u64 {
     guard(0, || {
-        let search = search.as_ref().ok_or("null search")?;
-        let windows = search.word_windows(offset as usize, count as usize);
+        let search = search.as_mut().ok_or("null search")?;
+        let windows = search.word_windows(offset as usize, count as usize).map_err(err)?;
         if windows.is_empty() || out.is_null() {
             return Ok(0);
         }
         let out = std::slice::from_raw_parts_mut(out, windows.len() * 3);
-        for (o, w) in out.chunks_exact_mut(3).zip(windows) {
+        for (o, w) in out.chunks_exact_mut(3).zip(&windows) {
             o[0] = w.matcher;
             o[1] = w.left;
             o[2] = w.right;

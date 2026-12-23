@@ -499,6 +499,12 @@ final class SeforimIndex implements Finalizable {
   /// scores and word windows asked for are ignored. [SearchCount.exact] false:
   /// the totals are every candidate (count through [search] then). [cancel]
   /// stops it ([SearchCancelledException]).
+  ///
+  /// A poor feature, kept for Otzaria's API only: counting is the same work
+  /// as producing the hits, so a count beside a search runs the search twice.
+  /// A host that runs the search takes its totals from it
+  /// ([SearchSession.counts]: progressive as the hits stream in, exact once
+  /// complete).
   SearchCount count(SearchOptions options, {SearchCancelToken? cancel}) {
     return using((a) {
       final (j, jl) = utf8Native(jsonEncode(options.toJson()), a);

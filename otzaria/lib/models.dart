@@ -939,10 +939,12 @@ class SearchOptions {
   /// a hit has [PlacedHit.nextLineId]. Off by default (FtsLib).
   bool crossLine;
 
-  /// Word-level descriptors: on an index with positions every hit keeps the
-  /// best window decided from the positions during the search ([WordWindow],
-  /// [SearchSession.wordWindows]); [SearchSession.finishWindows] turns it plus
-  /// the line text into the snippet without searching for the window again.
+  /// Word-level descriptors: on an index with positions every hit has the
+  /// best window decided from the positions ([WordWindow],
+  /// [SearchSession.wordWindows]: during the search when a rule of it needs
+  /// the positions, else for the hits asked only); [SearchSession.finishWindows]
+  /// turns it plus the line text into the snippet without searching for the
+  /// window again.
   /// Off (default): costs nothing.
   bool wordWindows;
 

@@ -2039,12 +2039,13 @@ pub struct SearchRequest {
     /// Needs an index with section ids.
     pub same_section: bool,
     /// Word-level descriptors (issue #21 follow-up): on an index with
-    /// positions every hit's best window, decided from the positions during
-    /// the search, is kept as a [`WordWindow`](crate::WordWindow) ([`SearchResult::word_windows`](crate::SearchResult::word_windows)),
+    /// positions every hit's best window, decided from the positions, is a
+    /// [`WordWindow`](crate::WordWindow) ([`SearchResult::word_windows`](crate::SearchResult::word_windows)),
     /// and [`SearchResult::finish_windows`](crate::SearchResult::finish_windows) turns it plus the line text into
-    /// the final snippet without searching for the window again. Every hit
-    /// then reads its positions during the search (the decision does anyway
-    /// whenever a text-level rule applies). Off (default): costs nothing.
+    /// the final snippet without searching for the window again. When a rule
+    /// of the search needs the positions (a distance, an order, a text-level
+    /// negative) the windows are decided during the search; otherwise only
+    /// the hits asked read their positions, when asked. Off (default): costs nothing.
     pub word_windows: bool,
     /// Otzaria's user regex of the `Line` kind (the whole wrapped query,
     /// `/.../`), matched on each line's TEXT over the library

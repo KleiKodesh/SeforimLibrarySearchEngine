@@ -332,13 +332,13 @@ fn word_windows_finished_equal_located_snippets() {
             requests().iter().map(|r| format!("{},\"cross_line\":true}}", &r[..r.len() - 1])).collect();
         for json in requests().into_iter().chain(crossing) {
             let plain: SearchRequest = serde_json::from_str(&json).unwrap();
-            let Ok(r0) = index.search(&plain) else { continue };
-            assert!(r0.word_windows(0, usize::MAX).is_empty(), "kept without being asked");
+            let Ok(mut r0) = index.search(&plain) else { continue };
+            assert!(r0.word_windows(0, usize::MAX).unwrap().is_empty(), "kept without being asked");
             let asked = format!("{},\"word_windows\":true}}", &json[..json.len() - 1]);
             let request: SearchRequest = serde_json::from_str(&asked).unwrap();
             let mut r = index.search(&request).unwrap();
             assert_eq!(r.hits, r0.hits, "{}", json.escape_unicode());
-            let windows = r.word_windows(0, r.hits.len()).to_vec();
+            let windows = r.word_windows(0, r.hits.len()).unwrap();
             assert_eq!(windows.len(), r.hits.len());
             let hits = r.hits.clone();
             let items: Vec<(WordWindow, &str, Option<&str>)> =
@@ -378,7 +378,7 @@ fn hit_positions_span_the_word_window() {
         let asked = format!("{},\"word_windows\":true}}", &json[..json.len() - 1]);
         let request: SearchRequest = serde_json::from_str(&asked).unwrap();
         let Ok(mut r) = index.search(&request) else { continue };
-        let windows = r.word_windows(0, r.hits.len()).to_vec();
+        let windows = r.word_windows(0, r.hits.len()).unwrap();
         let ids: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
         let got = r.session.try_hit_positions(&ids).unwrap();
         for ((id, w), p) in ids.iter().zip(&windows).zip(got) {
@@ -399,6 +399,96 @@ fn hit_positions_span_the_word_window() {
     );
     let mut r = index.search(&serde_json::from_str::<SearchRequest>(&pair).unwrap()).unwrap();
     assert_eq!(r.session.try_hit_positions(&[9000, 123_456_789]).unwrap(), vec![Some(vec![1, 2]), None]);
+}
+
+/// The planner: a search no rule of which needs the positions to decide
+/// its hits (plain words anywhere in the line, one word, alternatives,
+/// partial matching, a span query's own check, a query-level negative)
+/// streams its hits as the doc-only postings yield them, and word windows
+/// read the positions of the asked hits only; a distance, order or
+/// text-level negative decides every candidate from its positions during
+/// the search. Either way the hits, their order, the counts and the windows
+/// equal the path that decides every hit's window during the search
+/// (`SearchPaths::windows_on_demand` off), in catalog and relevance order,
+/// with and without matching across lines; and a doc-only plan's hits and
+/// counts equal the index without positions.
+#[test]
+fn positions_read_only_where_a_rule_or_the_host_needs_them() {
+    let lines = corpus(11, 400);
+    let build = |positions: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        for l in &lines {
+            w.add(l).unwrap();
+        }
+        w.commit(None).unwrap();
+        (dir, index)
+    };
+    let ((_d1, pos), (_d2, flat)) = (build(true), build(false));
+    let with = |json: &str, extra: &str| format!("{},{extra}}}", &json[..json.len() - 1]);
+    let mut shapes: Vec<String> = Vec::new();
+    for r in requests() {
+        shapes.push(with(&r, "\"cross_line\":true"));
+        shapes.push(with(&r, "\"order\":\"relevance\""));
+        shapes.push(r);
+    }
+    let (mut doc_only, mut decided, mut asked) = (0, 0, 0);
+    for json in shapes {
+        let request: SearchRequest = serde_json::from_str(&with(&json, "\"word_windows\":true")).unwrap();
+        pos.set_search_paths(SearchPaths { windows_on_demand: false, ..Default::default() });
+        let Ok(mut eager) = pos.search(&request) else { continue };
+        pos.set_search_paths(SearchPaths::default());
+        let mut lazy = pos.search(&request).unwrap();
+        assert_eq!(lazy.hits, eager.hits, "{}", json.escape_unicode());
+        assert_eq!(lazy.scores(), eager.scores(), "{}", json.escape_unicode());
+        assert_eq!(lazy.counts(), eager.counts(), "{}", json.escape_unicode());
+        let n = lazy.hits.len();
+        // what the search itself read: none, unless a rule needs the positions
+        // (a distance or order the query leaves to them, a bounded negative,
+        // the pairs across a line break)
+        let main_rule = request.groups.len() > 1
+            && request.min_groups.is_none()
+            && request.proximity.is_none()
+            && (request.max_word_distance.is_some() || (request.require_ordered && request.gaps.is_none()));
+        let negative_rule = request.exclude.as_ref().is_some_and(|e| {
+            e.groups.len() > 1 && e.gaps.is_none() && e.proximity.is_none() && (e.max_word_distance.is_some() || e.require_ordered)
+        });
+        let read = lazy.session.positions_read();
+        if request.cross_line {
+            // (decided pairs read their positions in the cross-line pass)
+        } else if main_rule || negative_rule {
+            assert_eq!(read, eager.session.positions_read(), "{}", json.escape_unicode());
+            assert!(read > 0, "{}", json.escape_unicode());
+            decided += 1;
+        } else {
+            assert_eq!(read, 0, "a doc-only plan read positions: {}", json.escape_unicode());
+            assert!(eager.session.positions_read() >= n, "{}", json.escape_unicode());
+            doc_only += 1;
+            // the same hits and counts as the index without positions
+            if !request.cross_line && request.order != seforim_engine::ResultsOrder::Relevance && request.proximity.is_none() && request.gaps.is_none() && request.phrase_alternatives.is_empty() {
+                let f = flat.search(&request).unwrap();
+                assert_eq!(f.hits, lazy.hits, "{}", json.escape_unicode());
+                assert_eq!(f.counts(), lazy.counts(), "{}", json.escape_unicode());
+            }
+            // a page of windows reads that page's positions only
+            let page = n.min(7);
+            let first = lazy.word_windows(0, page).unwrap();
+            assert_eq!(first, eager.word_windows(0, page).unwrap(), "{}", json.escape_unicode());
+            assert_eq!(lazy.session.positions_read(), page, "{}", json.escape_unicode());
+            asked += page;
+        }
+        // every window equals the one decided during the search
+        assert_eq!(lazy.word_windows(0, n).unwrap(), eager.word_windows(0, n).unwrap(), "{}", json.escape_unicode());
+        assert_eq!(lazy.word_windows(n / 2, n).unwrap(), eager.word_windows(n / 2, n).unwrap(), "{}", json.escape_unicode());
+        assert!(lazy.word_windows(n, 5).unwrap().is_empty());
+        // the totals without hits, as the search's
+        let counted = pos.count(&request, None).unwrap();
+        if counted.exact {
+            assert_eq!(counted.total, lazy.counts().total, "{}", json.escape_unicode());
+        }
+    }
+    assert!(doc_only > 30 && decided > 10 && asked > 100, "too few shapes: {doc_only} doc-only, {decided} decided, {asked} asked");
 }
 
 /// Issue #21: a paired reading's two readings share one position, so on

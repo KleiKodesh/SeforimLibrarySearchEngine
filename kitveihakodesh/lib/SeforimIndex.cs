@@ -454,6 +454,10 @@ namespace KitveiHakodesh.Search
         /// are ignored. <see cref="SearchCount.Exact"/> false: the totals are every candidate (count
         /// through a search then). Cancelling <paramref name="ct"/> throws
         /// <see cref="OperationCanceledException"/>.
+        /// A poor feature, kept for Otzaria's API only: counting is the same work as producing the
+        /// hits, so a count beside a search runs the search twice. A host that runs the search takes
+        /// its totals from it (<see cref="SearchSession.GetCounts"/>: progressive as the hits stream
+        /// in, exact once complete).
         /// </summary>
         public SearchCount Count(SearchOptions options, CancellationToken ct = default)
         {

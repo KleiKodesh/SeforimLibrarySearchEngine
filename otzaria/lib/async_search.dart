@@ -227,7 +227,9 @@ final class SearchWorker {
   }
 
   /// [SeforimIndex.count] on the worker: the totals of [options] without
-  /// its hits. [cancel] stops it ([SearchCancelledException]).
+  /// its hits. [cancel] stops it ([SearchCancelledException]). It repeats a
+  /// search's work (see [SeforimIndex.count]): take the totals from the
+  /// search you run instead.
   Future<SearchCount> count(SearchOptions options, {SearchCancelToken? cancel}) async {
     final r = await _call<SearchCount>('count', jsonEncode(options.toJson()), cancel?.address);
     // the token (and its native handle) stays reachable until the worker answered

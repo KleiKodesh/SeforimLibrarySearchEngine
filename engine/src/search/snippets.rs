@@ -2048,6 +2048,9 @@ pub(crate) struct PositionSource {
     /// Hits located from the text because their positions could not be
     /// used (a line not in the index, a text that disagrees with them).
     pub fallbacks: Arc<std::sync::atomic::AtomicUsize>,
+    /// Lines whose positions were read so far, by this source and its clones
+    /// (the search's decision, word windows, snippets): for the tests.
+    pub reads: Arc<std::sync::atomic::AtomicUsize>,
     /// Per segment, each term's info (looked up on first use).
     term_infos: Vec<Option<Arc<[Option<TermInfo>]>>>,
 }
@@ -2092,6 +2095,7 @@ impl PositionSource {
             negative_maps: negative_maps.into(),
             hit_docs: Vec::new(),
             fallbacks: Arc::default(),
+            reads: Arc::default(),
             term_infos: vec![None; segments],
         }
     }
@@ -2188,6 +2192,7 @@ impl PositionSource {
     /// term's postings are walked once over the batch's sorted docs; many
     /// terms are split across threads by term.
     pub(crate) fn occurrences(&mut self, docs: &[Option<DocKey>]) -> Result<Vec<Occurrences>> {
+        self.reads.fetch_add(docs.iter().flatten().count(), std::sync::atomic::Ordering::Relaxed);
         let mut out: Vec<Occurrences> = vec![Vec::new(); docs.len()];
         let segments = self.searcher.segment_readers().len();
         for ord in 0..segments {
@@ -3327,6 +3332,15 @@ impl SnippetSession {
     #[doc(hidden)]
     pub fn positioned_fallbacks(&self) -> usize {
         self.positions.as_ref().map_or(0, |p| p.fallbacks.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Lines whose index positions this search read so far through its
+    /// position source: its hits' decision during the search, word windows,
+    /// snippets located from the positions (not a span query's or the
+    /// relevance score's own reads). 0 on an index without positions.
+    #[doc(hidden)]
+    pub fn positions_read(&self) -> usize {
+        self.positions.as_ref().map_or(0, |p| p.reads.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     /// True when [`try_locate_lines`](Self::try_locate_lines) reads the

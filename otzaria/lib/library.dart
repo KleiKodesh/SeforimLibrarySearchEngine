@@ -345,7 +345,18 @@ final class SeforimLibrary {
     for (final id in ids) {
       (_isUser(id) ? user : lib).add(id);
     }
-    final out = lib.isEmpty ? <int, String>{} : await withNotes(Map<int, String>.of(await source.lineTexts(lib)));
+    final clock = _timing && lib.length >= 100 ? (Stopwatch()..start()) : null;
+    final read = lib.isEmpty ? <int, String>{} : Map<int, String>.of(await source.lineTexts(lib));
+    final sql = clock?.elapsedMicroseconds;
+    final out = lib.isEmpty ? read : await withNotes(read);
+    if (clock != null) {
+      var units = 0;
+      for (final t in out.values) {
+        units += t.length;
+      }
+      stderr.writeln('  [library] texts of ${lib.length} lines ($units UTF-16 units): read ${(sql! / 1000).toStringAsFixed(1)} ms, '
+          'notes ${((clock.elapsedMicroseconds - sql) / 1000).toStringAsFixed(1)} ms');
+    }
     if (user.isNotEmpty) {
       final t = await userLineTexts(user);
       for (var i = 0; i < user.length; i++) {

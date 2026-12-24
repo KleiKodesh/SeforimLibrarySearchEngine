@@ -12,18 +12,31 @@ use tantivy::{DocId, DocSet, InvertedIndexReader, Term};
 
 use crate::Result;
 
-pub(crate) struct DocUnion {
+pub struct DocUnion {
     postings: Vec<SegmentPostings>,
+    /// The postings holding the most docs ([`HEAVY_SHARE`]): asked directly,
+    /// outside the heap. A common word's own spelling holds most of the
+    /// union's docs and moves on nearly every doc; in the heap each move is
+    /// a sift through every level, here it is one compare.
+    heavy: Vec<u32>,
+    /// The other postings, a min-heap by current doc: only those behind the
+    /// asked doc move (rare spellings sit deep in it, untouched).
     heap: std::collections::BinaryHeap<std::cmp::Reverse<(DocId, u32)>>,
+    /// The current doc (the least of every posting's).
+    cur: DocId,
     /// The summed doc counts of the terms (an upper bound of the docs).
     docs: u32,
-    /// The postings on the current doc ([`DocUnion::positions`]'s scratch).
+    /// The heap's postings on the current doc ([`DocUnion::positions`]'s scratch).
     at: Vec<u32>,
 }
 
+/// A posting holding at least this share of the union's summed docs (in
+/// eighths: at most eight such) is asked outside the heap.
+const HEAVY_SHARE: u64 = 8;
+
 impl DocUnion {
     /// The union of `terms` in this segment; None when no term is in it.
-    pub(crate) fn open<S: AsRef<str>>(
+    pub fn open<S: AsRef<str>>(
         inverted: &InvertedIndexReader,
         field: Field,
         terms: &[S],
@@ -39,36 +52,64 @@ impl DocUnion {
     }
 
     /// The union of these postings; None when there are none.
-    pub(crate) fn new(postings: Vec<SegmentPostings>) -> Option<DocUnion> {
+    pub fn new(postings: Vec<SegmentPostings>) -> Option<DocUnion> {
         if postings.is_empty() {
             return None;
         }
         let docs = postings.iter().map(|p| p.size_hint()).fold(0u32, u32::saturating_add);
-        let heap = postings
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.doc() != tantivy::TERMINATED)
-            .map(|(i, p)| std::cmp::Reverse((p.doc(), i as u32)))
-            .collect();
-        Some(DocUnion { postings, heap, docs, at: Vec::new() })
+        let total: u64 = postings.iter().map(|p| u64::from(p.size_hint())).sum();
+        let mut heavy = Vec::new();
+        let mut heap = std::collections::BinaryHeap::with_capacity(postings.len());
+        for (i, p) in postings.iter().enumerate() {
+            if p.doc() == tantivy::TERMINATED {
+                continue;
+            }
+            if u64::from(p.size_hint()) * HEAVY_SHARE >= total {
+                heavy.push(i as u32);
+            } else {
+                heap.push(std::cmp::Reverse((p.doc(), i as u32)));
+            }
+        }
+        let mut union = DocUnion { postings, heavy, heap, cur: 0, docs, at: Vec::new() };
+        union.cur = union.least();
+        Some(union)
+    }
+
+    /// The least current doc of every posting.
+    fn least(&self) -> DocId {
+        let mut d = self.heap.peek().map_or(tantivy::TERMINATED, |r| r.0 .0);
+        for &i in &self.heavy {
+            d = d.min(self.postings[i as usize].doc());
+        }
+        d
     }
 
     /// The summed doc counts of the terms.
-    pub(crate) fn docs(&self) -> u32 {
+    pub fn docs(&self) -> u32 {
         self.docs
     }
 
     /// The current doc (TERMINATED: none left).
-    pub(crate) fn doc(&self) -> DocId {
-        self.heap.peek().map_or(tantivy::TERMINATED, |r| r.0 .0)
+    pub fn doc(&self) -> DocId {
+        self.cur
     }
 
     /// The first doc at or after `target` a term holds: every posting
     /// behind it moved there or past it (the heap's top moved in place).
-    pub(crate) fn seek(&mut self, target: DocId) -> DocId {
+    pub fn seek(&mut self, target: DocId) -> DocId {
+        if self.cur >= target {
+            return self.cur;
+        }
+        let mut least = tantivy::TERMINATED;
+        for &i in &self.heavy {
+            let p = &mut self.postings[i as usize];
+            let d = if p.doc() < target { p.seek(target) } else { p.doc() };
+            least = least.min(d);
+        }
         while let Some(mut top) = self.heap.peek_mut() {
             let std::cmp::Reverse((at, i)) = *top;
             if at >= target {
+                least = least.min(at);
                 break;
             }
             let next = self.postings[i as usize].seek(target);
@@ -78,12 +119,13 @@ impl DocUnion {
                 *top = std::cmp::Reverse((next, i));
             }
         }
-        self.doc()
+        self.cur = least;
+        least
     }
 
     /// The doc after the current one.
-    pub(crate) fn advance(&mut self) -> DocId {
-        let d = self.doc();
+    pub fn advance(&mut self) -> DocId {
+        let d = self.cur;
         if d == tantivy::TERMINATED {
             return d;
         }
@@ -91,32 +133,43 @@ impl DocUnion {
     }
 
     /// True when a term holds `doc` (docs asked in ascending order).
-    pub(crate) fn holds(&mut self, doc: DocId) -> bool {
+    pub fn holds(&mut self, doc: DocId) -> bool {
         self.seek(doc) == doc
     }
 
     /// Appends the positions of every term at the current doc to `out`,
     /// sorted and deduplicated (postings opened with positions).
-    pub(crate) fn positions(&mut self, out: &mut Vec<u32>) {
-        let d = self.doc();
+    pub fn positions(&mut self, out: &mut Vec<u32>) {
+        let d = self.cur;
         if d == tantivy::TERMINATED {
             return;
         }
-        // the postings on `d` are the heap's top ones: taken off and put
-        // back (not a walk over every term's entry)
-        self.at.clear();
-        while let Some(&std::cmp::Reverse((top, i))) = self.heap.peek() {
-            if top != d {
-                break;
+        let mut sources = 0;
+        for &i in &self.heavy {
+            let p = &mut self.postings[i as usize];
+            if p.doc() == d {
+                p.append_positions_with_offset(0, out);
+                sources += 1;
             }
-            self.heap.pop();
-            self.at.push(i);
         }
-        for &i in &self.at {
-            self.postings[i as usize].append_positions_with_offset(0, out);
-            self.heap.push(std::cmp::Reverse((d, i)));
+        // the heap's postings on `d` are its top ones: taken off and put
+        // back (not a walk over every term's entry)
+        if self.heap.peek().is_some_and(|r| r.0 .0 == d) {
+            self.at.clear();
+            while let Some(&std::cmp::Reverse((top, i))) = self.heap.peek() {
+                if top != d {
+                    break;
+                }
+                self.heap.pop();
+                self.at.push(i);
+            }
+            for &i in &self.at {
+                self.postings[i as usize].append_positions_with_offset(0, out);
+                self.heap.push(std::cmp::Reverse((d, i)));
+            }
+            sources += self.at.len();
         }
-        if self.at.len() > 1 {
+        if sources > 1 {
             out.sort_unstable();
             out.dedup();
         }

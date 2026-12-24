@@ -1438,6 +1438,18 @@ impl LineView {
                 utf16 += 1;
                 continue;
             }
+            if !map && b == 0xD7 && bytes.get(byte + 1).is_some_and(|x| (0x90..=0xAA).contains(x)) {
+                // a run of Hebrew letters (the bulk of a line): copied as it
+                // is, as the char-by-char path below would push each
+                self.flush_space(&mut pending, map);
+                let mut end = byte + 2;
+                while end + 1 < bytes.len() && bytes[end] == 0xD7 && (0x90..=0xAA).contains(&bytes[end + 1]) {
+                    end += 2;
+                }
+                self.text.push_str(&source[byte..end]);
+                byte = end;
+                continue;
+            }
             let c = source[byte..].chars().next().expect("not at the end");
             byte += c.len_utf8();
             let next16 = utf16 + c.len_utf16() as u32;
@@ -1667,7 +1679,9 @@ impl LineIndex {
         // once one clause names few lines the costly ones are skipped
         let mut order: Vec<&Vec<Fragment>> = plan.clauses.iter().collect();
         order.sort_by_key(|clause| !clause.iter().all(|f| f.start));
-        let mut clauses: Vec<(u64, Box<dyn Query>)> = Vec::new();
+        // each selective clause: its summed doc counts and its terms (none:
+        // a fixed word no line holds)
+        let mut clauses: Vec<(u64, BTreeSet<Vec<u8>>)> = Vec::new();
         for clause in order {
             let cheap = clause.iter().all(|f| f.start);
             if !cheap && clauses.iter().any(|(postings, _)| *postings <= FEW_POSTINGS) {
@@ -1701,18 +1715,29 @@ impl LineIndex {
                 }
             }
             if selective {
-                if terms.is_empty() {
-                    // a fixed word no line holds: no line matches (save the long words)
-                    clauses.push((0, Box::new(tantivy::query::EmptyQuery)));
-                } else {
-                    clauses.push((postings, Box::new(crate::ExactTermsQuery::new(self.fields.text, terms.into_iter().collect()))));
-                }
+                clauses.push((if terms.is_empty() { 0 } else { postings }, terms));
             }
         }
         clauses.sort_by_key(|(postings, _)| *postings);
-        let mut must: Vec<(Occur, Box<dyn Query>)> = clauses.into_iter().map(|(_, q)| (Occur::Must, q)).collect();
         // the words where the pattern puts them (index with positions)
-        if let Some(shapes) = self.shape_query(plan, searcher, sidecars.as_deref(), cancel, &mut walked)? {
+        let shapes = self.shape_query(plan, searcher, sidecars.as_deref(), cancel, &mut walked)?;
+        let mut must: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+        for (_, terms) in clauses {
+            if terms.is_empty() {
+                // a fixed word no line holds: no line matches (save the long words)
+                must.push((Occur::Must, Box::new(tantivy::query::EmptyQuery)));
+                continue;
+            }
+            // a clause the positions condition implies (every chain has an
+            // atom whose terms are all the clause's: a line the chain names
+            // holds one of them) names no line fewer: left out, its postings
+            // are not read a second time
+            if shapes.as_ref().is_some_and(|(_, chains)| chains.iter().all(|atoms| atoms.iter().any(|a| a.is_subset(&terms)))) {
+                continue;
+            }
+            must.push((Occur::Must, Box::new(crate::ExactTermsQuery::new(self.fields.text, terms.into_iter().collect()))));
+        }
+        if let Some((shapes, _)) = shapes {
             must.push((Occur::Must, shapes));
         }
         // a whole-line pattern of few words: lines of at most that many
@@ -1754,6 +1779,10 @@ impl LineIndex {
     /// no atom (it bounds nothing); an empty query when no chain can match.
     /// On an index of lines built of parts each chain is taken
     /// [`Shape::across_parts`](crate::search::_line_shape::Shape::across_parts).
+    /// With the query, each chain's kept atoms' terms (the chains that can
+    /// match: a line the query names holds, for every chain it meets, one
+    /// term of each of that chain's atoms).
+    #[allow(clippy::type_complexity)]
     fn shape_query(
         &self,
         plan: &LinePlan,
@@ -1761,7 +1790,7 @@ impl LineIndex {
         sidecars: Option<&[Arc<FmIndex>]>,
         cancel: Option<&CancelToken>,
         walked: &mut Walked,
-    ) -> Result<Option<Box<dyn Query>>> {
+    ) -> Result<Option<(Box<dyn Query>, Vec<Vec<BTreeSet<Vec<u8>>>>)>> {
         use crate::search::_line_shape::{without, ShapeQuery};
         if !self.options.positions || plan.shapes.is_empty() {
             return Ok(None);
@@ -1769,6 +1798,7 @@ impl LineIndex {
         let line_last = self.fields.line_last.map(|f| searcher.schema().get_field_name(f).to_string());
         let mut known: std::collections::HashMap<String, Option<BTreeSet<Vec<u8>>>> = std::collections::HashMap::new();
         let mut alternatives: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+        let mut chains: Vec<Vec<BTreeSet<Vec<u8>>>> = Vec::new();
         let mut trivial = 0;
         for shape in &plan.shapes {
             // a text built of parts: the pattern runs on the joined text,
@@ -1782,6 +1812,7 @@ impl LineIndex {
             };
             let mut keep = Vec::with_capacity(shape.atoms.len());
             let mut terms = Vec::new();
+            let mut sets = Vec::new();
             let mut impossible = false;
             for atom in &shape.atoms {
                 let key = format!("{:?}|{}|{}", atom.pattern, atom.start, atom.end);
@@ -1794,6 +1825,7 @@ impl LineIndex {
                     Some(t) => {
                         keep.push(true);
                         terms.push(t.iter().cloned().collect::<Vec<_>>());
+                        sets.push(t.clone());
                     }
                     None => keep.push(false),
                 }
@@ -1809,17 +1841,19 @@ impl LineIndex {
                 trivial += 1;
             }
             alternatives.push((Occur::Should, Box::new(ShapeQuery { field: self.fields.text, line_last: line_last.clone(), shape: kept, terms })));
+            chains.push(sets);
         }
         // positions add nothing to a lone word with no edge bound: the word
         // clauses already ask for it, without reading positions
         if trivial == plan.shapes.len() {
             return Ok(None);
         }
-        Ok(Some(match alternatives.len() {
+        let query: Box<dyn Query> = match alternatives.len() {
             0 => Box::new(tantivy::query::EmptyQuery),
             1 => alternatives.pop().expect("one").1,
             _ => Box::new(BooleanQuery::new(alternatives)),
-        }))
+        };
+        Ok(Some((query, chains)))
     }
 
     /// An atom's index terms ([`Self::fragment_terms`] for a spelled-out

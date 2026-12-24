@@ -17,6 +17,7 @@ mod inline_suggest;
 mod search {
     mod order;
     mod snippets;
+    mod _doc_union;
     mod _cross_line {
         mod edges;
         pub(crate) mod oracle;

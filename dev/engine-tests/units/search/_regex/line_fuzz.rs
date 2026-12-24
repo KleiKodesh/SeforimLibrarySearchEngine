@@ -445,3 +445,21 @@ fn a_chain_without_a_word_and_its_positions() {
     assert_eq!(kept.end_slack, Some(6));
     assert!(without(shape, &[false, false, false]).is_none());
 }
+
+/// The line view without a map (what the search's text check reads, with
+/// its run-of-letters fast path) is the view with one, on random lines and
+/// lines built of parts.
+#[test]
+fn the_line_view_is_the_same_with_and_without_a_map() {
+    let mut r = Rng(0x0DDB_A11C_0FFE_E123);
+    let (mut plain, mut mapped) = (LineView::default(), LineView::default());
+    for i in 0..4000 {
+        let parts = i % 2 == 1;
+        let text = if parts { random_parts_line(&mut r) } else { random_line(&mut r) };
+        plain.set_parts(parts);
+        mapped.set_parts(parts);
+        plain.fill(&text, false);
+        mapped.fill(&text, true);
+        assert_eq!(plain.text, mapped.text, "{text:?}");
+    }
+}

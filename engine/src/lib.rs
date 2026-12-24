@@ -25,7 +25,7 @@ pub mod index {
 pub mod inline_suggest;
 pub mod search {
     pub mod _cross_line;
-    pub(crate) mod _doc_union;
+    pub mod _doc_union;
     pub mod _fuzzy;
     pub mod _grammar;
     pub mod _hybrid;

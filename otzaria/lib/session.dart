@@ -1,11 +1,15 @@
 import 'dart:convert';
 import 'dart:ffi';
+import 'dart:io' show Platform, stderr;
 
 import 'package:ffi/ffi.dart';
 
 import 'index.dart';
 import 'models.dart';
 import 'native.dart';
+
+/// `SEFORIM_LIBRARY_TIMING=1`: the count's stages on stderr.
+final bool _timing = Platform.environment['SEFORIM_LIBRARY_TIMING'] == '1';
 
 /// One search: every matching line (catalog order unless [SearchOptions.order]) and the snippet state
 /// (prepared groups, distance/order filters, term table). Not thread-safe.
@@ -312,7 +316,18 @@ final class SearchSession implements Finalizable {
     final n = texts.length;
     final flags = calloc<Uint8>(n == 0 ? 1 : n);
     try {
-      final passed = _withTexts(texts, (ptrs, lens) => _n.countBatchPassing(_h, ptrs, lens, n, flags));
+      final clock = _timing && n >= 100 ? (Stopwatch()..start()) : null;
+      var native = 0;
+      final passed = _withTexts(texts, (ptrs, lens) {
+        final at = clock?.elapsedMicroseconds ?? 0;
+        final r = _n.countBatchPassing(_h, ptrs, lens, n, flags);
+        native = (clock?.elapsedMicroseconds ?? 0) - at;
+        return r;
+      });
+      if (clock != null) {
+        stderr.writeln('  [session] count of $n texts: ${(clock.elapsedMicroseconds / 1000).toStringAsFixed(1)} ms, '
+            'engine ${(native / 1000).toStringAsFixed(1)} ms');
+      }
       if (passed < 0) throw _n.error();
       _afterCount();
       return (passed, [for (var i = 0; i < n; i++) flags[i] != 0]);

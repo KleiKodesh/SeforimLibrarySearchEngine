@@ -33,6 +33,16 @@ abstract interface class SeforimSqlConnection implements SqlReadConnection {
 /// Opens a [SeforimSqlConnection] to the database at a path.
 typedef SeforimSqlOpener = SeforimSqlConnection Function(String path);
 
+/// Thrown by a read while an index is built or updated from the database
+/// ([SeforimSqlDb.oneDatabase]): its file was replaced by another database.
+class SeforimDbReplacedException implements Exception {
+  const SeforimDbReplacedException(this.path);
+  final String path;
+  @override
+  String toString() => 'the database $path was replaced by another one while an index was built or updated from it: '
+      'build or update again';
+}
+
 /// The dictionary id in a zstd frame header; throws a [FormatException] when
 /// [f] is not a zstd frame with a dictionary id.
 int zstdFrameDictionaryId(Uint8List f) {
@@ -121,13 +131,59 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
   /// Empties [unreadableLineIds] (call before a search to count only its rows).
   void clearUnreadable() => unreadableLineIds.clear();
 
-  /// An index build's reads ([bookLines]): a row that cannot be decoded is
-  /// read as an empty line (its id and position kept) and recorded in
-  /// [unreadableLineIds], instead of failing the whole build. Off (default):
-  /// [bookLines] throws on such a row.
+  /// An index build's reads ([bookLines]): a row that cannot be decoded (its
+  /// text, or a number column holding something else) is read as an empty line
+  /// (its id and position kept) and recorded in [unreadableLineIds], instead of
+  /// failing the whole build. Off (default): [bookLines] throws a
+  /// [FormatException] naming the line on such a row.
   bool lenientBookLines = false;
 
-  String _bookLineText(int id, Object? raw) => lenientBookLines ? _lenientText(id, raw) ?? '' : lineText(id, raw);
+  // A row's columns are read so that no value can fail in the connection's own
+  // decoding, where one bad row fails the whole statement (package:sqlite3
+  // decodes TEXT strictly): a number column is null when it holds anything
+  // else, a text column is its type and its stored bytes, decoded here per row.
+  static String _intCol(String e) => "CASE WHEN typeof($e) = 'integer' THEN $e END";
+  static String _numCol(String e) => "CASE WHEN typeof($e) IN ('integer', 'real') THEN $e END";
+  static String _textCols(String e) => 'typeof($e), CAST($e AS BLOB)';
+
+  /// A title or a reference: its stored bytes for [_textOf], null when it is no text.
+  static String _bytesCol(String e) => "CASE WHEN typeof($e) = 'text' THEN CAST($e AS BLOB) END";
+
+  /// The text [_bytesCol] read; one that cannot be decoded is empty.
+  static String _textOf(Object? bytes) {
+    try {
+      return bytes == null ? '' : utf8.decode(bytes as Uint8List);
+    } on FormatException {
+      return '';
+    }
+  }
+
+  /// The value [_textCols] read ([type], [bytes]) as [lineText] takes it.
+  static Object? _stored(int lineId, Object? type, Object? bytes) {
+    if (type == 'null') return null;
+    final b = bytes as Uint8List? ?? Uint8List(0);
+    if (type == 'blob') return b;
+    try {
+      return utf8.decode(b);
+    } on FormatException catch (e) {
+      throw FormatException('line $lineId: content is not valid UTF-8: ${e.message}');
+    }
+  }
+
+  /// One fed line ([lenientBookLines]); [index] / [section] not an integer: a
+  /// row that cannot be decoded.
+  DbLine _fedLine(int id, int bookId, Object? index, Object? section, Object? type, Object? bytes) {
+    final ok = index is int && section is int;
+    final String text;
+    if (lenientBookLines) {
+      if (!ok) unreadableLineIds.add(id);
+      text = ok ? _lenientText(id, type, bytes) ?? '' : '';
+    } else {
+      if (!ok) throw FormatException('line $id: its ${index is int ? 'section' : 'lineIndex'} is not an integer');
+      text = lineText(id, _stored(id, type, bytes));
+    }
+    return DbLine(id, bookId, index is int ? index : 0, section is int ? section : 0, text);
+  }
 
   static String _fileStamp(String path) {
     final s = File(path).statSync();
@@ -170,6 +226,19 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
     if (_fileStamp(path) == _stamp && _readDataVersion(_db) == _dataVersion) return;
     final o = _open(path, _opener); // throws: the old connection stays open and usable
     final old = _db;
+    if (_oneDatabase) {
+      final bool same;
+      try {
+        same = _sameDatabase(old, o.db);
+      } catch (_) {
+        if (!identical(old, o.db)) o.db.close();
+        rethrow;
+      }
+      if (!same) {
+        if (!identical(old, o.db)) o.db.close();
+        throw SeforimDbReplacedException(path);
+      }
+    }
     _db = o.db;
     if (!identical(old, o.db)) old.close();
     splitContent = o.split;
@@ -179,12 +248,67 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
     hasNotes = o.notes;
   }
 
+  bool _oneDatabase = false;
+
+  /// While an index is built or updated: a read after the file was REPLACED by
+  /// another database throws [SeforimDbReplacedException] instead of reading on
+  /// in the new one, so one index never mixes two databases. A change made in
+  /// the same database (a commit, a checkpoint, a new write time) is read on.
+  /// Not told apart from a commit: a file overwritten in place, through the
+  /// file this connection has open; and, without `book.contentHash`, another
+  /// database of the same schema, size, book ids and last line. That one is
+  /// read on, and the next build or update rebuilds the whole index: without
+  /// the hashes it goes by the file's size and write time ([fingerprint]) as
+  /// they were at the build's start.
+  ///
+  /// [checkCancelled] throws when the build or update was cancelled: called
+  /// before the two connections are compared again.
+  void oneDatabase(bool on, [void Function()? checkCancelled]) {
+    _checkCancelled = null;
+    if (on) _ensureCurrent(); // from the database that is there now
+    _oneDatabase = on;
+    _checkCancelled = checkCancelled;
+  }
+
+  void Function()? _checkCancelled;
+
+  /// Whether [old], opened at [path] before, still reads the database that is
+  /// there now ([now]): the same sizes, ids and book hashes. They differ in one
+  /// database too when a commit falls between the two reads, so a difference
+  /// counts only when nothing was committed to [old]'s file around both
+  /// (`PRAGMA data_version`); otherwise both are read again. An error of a read
+  /// (busy) is no answer: it is passed on.
+  bool _sameDatabase(SqlReadConnection old, SqlReadConnection now) {
+    if (identical(old, now)) return true;
+    while (true) {
+      final version = _readDataVersion(old);
+      if (_identity(old) == _identity(now)) return true;
+      if (_readDataVersion(old) == version) return false;
+      _checkCancelled?.call();
+    }
+  }
+
+  static String _identity(SqlReadConnection db) {
+    db.execute('BEGIN');
+    try {
+      final hash = _hasColumn(db, 'book', 'contentHash') ? _intCol('contentHash') : '0';
+      return [
+        for (final pragma in ['schema_version', 'page_count', 'freelist_count']) db.select('PRAGMA $pragma').first[0],
+        db.select('SELECT max(id) FROM line').first[0],
+        for (final r in db.select('SELECT id, $hash FROM book ORDER BY id')) ...r,
+      ].join(',');
+    } finally {
+      db.execute('COMMIT');
+    }
+  }
+
   /// A full index build's scan ([buildIndexFromDb]) reads every line once,
   /// in order: [on] drops the connection to a 2 MB page cache and no mmap for
   /// its duration (memexp run 46315698852: a lower build peak at no time
   /// cost); off restores the ready-made connection's settings
-  /// ([SqliteSeforimConnection]: 64 MB cache, 256 MB mmap).
-  void leanScan(bool on) => connection.execute(on
+  /// ([SqliteSeforimConnection]: 64 MB cache, 256 MB mmap) on the connection
+  /// as it is, without looking at the file.
+  void leanScan(bool on) => (on ? connection : _db).execute(on
       ? 'PRAGMA cache_size=-2048; PRAGMA mmap_size=0;'
       : 'PRAGMA cache_size=-65536; PRAGMA mmap_size=268435456;');
 
@@ -275,17 +399,13 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
   /// [lineId]) decoded. Throws like [decode], naming the line id.
   String lineText(int lineId, Object? raw) => decode(raw, lineId);
 
-  /// The raw body of virtual line [id]; [missing] when there is no such note.
-  Object? _noteBody(int id, {required void Function() missing}) {
+  /// The body of virtual line [id] ([_textCols]); null when there is no such note.
+  List<Object?>? _noteBody(int id) {
     final src = noteSourceOf(id)!;
     final rs = !hasNotes
         ? null
-        : _select('SELECT n.body FROM line_note n JOIN line l ON l.id = n.lineId WHERE n.lineId = ? AND n.noteIndex = ?', [src.sourceLineId, src.noteIndex]);
-    if (rs == null || rs.isEmpty) {
-      missing();
-      return null;
-    }
-    return rs.first[0];
+        : _select('SELECT ${_textCols('n.body')} FROM line_note n JOIN line l ON l.id = n.lineId WHERE n.lineId = ? AND n.noteIndex = ?', [src.sourceLineId, src.noteIndex]);
+    return rs == null || rs.isEmpty ? null : rs.first;
   }
 
   /// The note text of virtual line ids (search path: unreadable recorded, or
@@ -304,15 +424,15 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
     }
     for (final chunk in _chunks(sourceLines.toList())) {
       final rs = _select(
-          'SELECT n.lineId, n.noteIndex, n.body FROM line_note n JOIN line l ON l.id = n.lineId'
+          'SELECT n.lineId, ${_intCol('n.noteIndex')}, ${_textCols('n.body')} FROM line_note n JOIN line l ON l.id = n.lineId'
           ' WHERE n.lineId IN (${List.filled(chunk.length, '?').join(',')})',
           chunk);
       for (final r in rs) {
-        final lineId = r[0] as int, noteIndex = r[1] as int;
+        final lineId = r[0] as int, noteIndex = r[1] as int? ?? -1;
         if (lineId < 0 || lineId > maxNoteSourceLineId || noteIndex < 0 || noteIndex > maxNoteIndex) continue;
         final id = noteLineId(lineId, noteIndex);
         if (!wanted.contains(id)) continue;
-        final t = strict ? lineText(id, r[2]) : _lenientText(id, r[2]);
+        final t = strict ? lineText(id, _stored(id, r[2], r[3])) : _lenientText(id, r[2], r[3]);
         if (t != null) out[id] = t;
       }
     }
@@ -321,8 +441,9 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
 
   /// The `line_note` rows of real lines (an index of lines of parts):
   /// one statement per chunk of line ids, each line's rows in `noteIndex`
-  /// order. An unreadable body is left out and recorded in
-  /// [unreadableLineIds] (under its virtual line id).
+  /// order. A row that cannot be decoded is left out and recorded in
+  /// [unreadableLineIds] (under its virtual line id; without a readable
+  /// `noteIndex` there is none: under its source line's).
   @override
   Map<int, List<LineNote>> lineNoteRows(Iterable<int> lineIds) {
     final out = <int, List<LineNote>>{};
@@ -330,13 +451,24 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
     final ids = {for (final id in lineIds) if (!isVirtualId(id) && id >= 0 && id <= maxNoteSourceLineId) id}.toList();
     for (final chunk in _chunks(ids)) {
       final rs = _select(
-          'SELECT n.lineId, n.noteIndex, n.charPos, n.hasMarker, n.body FROM line_note n JOIN line l ON l.id = n.lineId'
+          'SELECT n.lineId, ${_intCol('n.noteIndex')}, ${_intCol('n.charPos')}, ${_intCol('n.hasMarker')},'
+          " typeof(n.charPos) IN ('integer', 'null') AND typeof(n.hasMarker) IN ('integer', 'null'),"
+          ' ${_textCols('n.body')} FROM line_note n JOIN line l ON l.id = n.lineId'
           ' WHERE n.lineId IN (${List.filled(chunk.length, '?').join(',')}) ORDER BY n.lineId, n.noteIndex',
           chunk);
       for (final r in rs) {
-        final lineId = r[0] as int, noteIndex = r[1] as int;
+        final lineId = r[0] as int, noteIndex = r[1] as int?;
+        if (noteIndex == null) {
+          unreadableLineIds.add(lineId);
+          continue;
+        }
         if (noteIndex < 0 || noteIndex > maxNoteIndex) continue;
-        final t = _lenientText(noteLineId(lineId, noteIndex), r[4]);
+        final id = noteLineId(lineId, noteIndex);
+        if (r[4] != 1) {
+          unreadableLineIds.add(id);
+          continue;
+        }
+        final t = _lenientText(id, r[5], r[6]);
         if (t != null) (out[lineId] ??= []).add(LineNote((r[2] as int?) ?? -1, ((r[3] as int?) ?? 0) != 0, t));
       }
     }
@@ -369,11 +501,11 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
     return texts;
   }
 
-  /// [lineText] that records an unreadable row in [unreadableLineIds] and
+  /// [lineText] of a value [_textCols] read, that records an unreadable row in [unreadableLineIds] and
   /// returns null instead of throwing (search path).
-  String? _lenientText(int lineId, Object? raw) {
+  String? _lenientText(int lineId, Object? type, Object? bytes) {
     try {
-      return lineText(lineId, raw);
+      return lineText(lineId, _stored(lineId, type, bytes));
     } catch (_) {
       // any decode failure (base64, zstd, UTF-8, missing dictionary) is an unreadable row
       unreadableLineIds.add(lineId);
@@ -384,18 +516,19 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
   /// One line's text (a virtual id: its note body), tri-state: found,
   /// missing (no text row) or unreadable (the error names the line id).
   LineRead readLine(int lineId) {
-    Object? raw;
+    final List<Object?> row;
     if (isVirtualId(lineId)) {
-      var gone = false;
-      raw = _noteBody(lineId, missing: () => gone = true);
-      if (gone) return const LineRead.missing();
+      final body = _noteBody(lineId);
+      if (body == null) return const LineRead.missing();
+      row = body;
     } else {
-      final rs = _select('SELECT content FROM ${splitContent ? 'line_content' : 'line'} WHERE id = ?', [lineId]);
+      final rs = _select(
+          'SELECT ${_textCols('content')} FROM ${splitContent ? 'line_content' : 'line'} WHERE id = ?', [lineId]);
       if (rs.isEmpty) return const LineRead.missing();
-      raw = rs.first[0];
+      row = rs.first;
     }
     try {
-      return LineRead.found(lineText(lineId, raw));
+      return LineRead.found(lineText(lineId, _stored(lineId, row[0], row[1])));
     } on FormatException catch (e) {
       return LineRead.unreadable(e);
     } on StateError catch (e) {
@@ -465,8 +598,8 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
   Set<int> booksWithNotes() => !hasNotes
       ? {}
       : {
-          for (final r in _select('SELECT DISTINCT l.bookId FROM line_note n JOIN line l ON l.id = n.lineId'))
-            r[0] as int
+          for (final r in _select('SELECT DISTINCT ${_intCol('l.bookId')} FROM line_note n JOIN line l ON l.id = n.lineId'))
+            if (r[0] case final int book) book
         };
 
   /// The index build's loud guard (issue #13): throws, naming the id, when a
@@ -476,7 +609,9 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
     if (!hasNotes) return;
     final l = _select('SELECT max(id) FROM line').first[0] as int?;
     final b = _select('SELECT max(id) FROM book').first[0] as int?;
-    final n = _select('SELECT max(lineId), min(noteIndex), max(noteIndex) FROM line_note').first;
+    // a value that is no integer is a row that cannot be decoded, not an id out of range
+    final index = _intCol('noteIndex');
+    final n = _select('SELECT max(${_intCol('lineId')}), min($index), max($index) FROM line_note').first;
     checkNoteIdLimits(
         maxLineId: l,
         maxBookId: b,
@@ -491,7 +626,7 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
     final src = sourceBookOf(bookId);
     if (src == null) return _select('SELECT COUNT(*) FROM line WHERE bookId = ?', [bookId]).first[0] as int;
     if (!hasNotes) return 0;
-    return _select('SELECT COUNT(*) FROM line_note n JOIN line l ON l.id = n.lineId WHERE l.bookId = ?', [src])
+    return _select("SELECT COUNT(*) FROM line_note n JOIN line l ON l.id = n.lineId WHERE l.bookId = ? AND typeof(n.noteIndex) = 'integer'", [src])
         .first
         [0] as int;
   }
@@ -581,7 +716,8 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
         return (rows: rows, notes: notes);
       });
 
-  /// One book's lines in reading order.
+  /// One book's lines in reading order; a line whose `lineIndex` is no number
+  /// (it cannot be decoded, [lenientBookLines]) has no place in it: after them.
   ///
   /// Read in chunks (keyset on `lineIndex, id`), each one fully read before
   /// it is yielded: no statement or cursor stays open between items, so an
@@ -594,64 +730,73 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
       yield* _noteLines(bookId, src);
       return;
     }
-    var lastIndex = -(1 << 62), lastId = -(1 << 62);
-    var limit = bookLinesChunk;
-    while (true) {
+    yield* _chunked((after, limit) {
       // the section: `line_toc` (the authoritative map) when the DB has it
       final hasLineToc =
           _select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='line_toc'").isNotEmpty;
       final toc = hasLineToc ? 'COALESCE(lt.tocEntryId, 0)' : 'COALESCE(l.tocEntryId, 0)';
       final tocJoin = hasLineToc ? ' LEFT JOIN line_toc lt ON lt.lineId = l.id' : '';
-      final rows = _select(
-          'SELECT l.id, l.lineIndex, $toc, $_contentCol FROM line l$_contentJoin$tocJoin'
-          ' WHERE l.bookId = ? AND (l.lineIndex > ? OR (l.lineIndex = ? AND l.id > ?))'
-          ' ORDER BY l.lineIndex, l.id LIMIT $limit',
-          [bookId, lastIndex, lastIndex, lastId]);
-      final chunk = <DbLine>[];
-      var bytes = 0;
-      for (final r in rows) {
-        final line = DbLine(r[0] as int, bookId, r[1] as int, r[2] as int,
-            _bookLineText(r[0] as int, r[3]));
-        chunk.add(line);
-        bytes += 2 * line.text.length + 64;
-        if (bytes >= bookLinesChunkBytes) break; // the rest is read again by the next query
-      }
-      final full = chunk.length < rows.length; // stopped by the byte budget
-      yield* chunk;
-      if (!full && rows.length < limit) return;
-      limit = full ? chunk.length : bookLinesChunk;
-      lastIndex = chunk.last.lineIndex;
-      lastId = chunk.last.id;
+      final index = after.unplaced ? 'NULL' : _numCol('l.lineIndex');
+      return _select(
+          'SELECT $index, l.id, 0, l.id, ${_intCol(toc)}, ${_textCols(_contentCol)} FROM line l$_contentJoin$tocJoin'
+          ' WHERE l.bookId = ? AND ${after.unplaced ? '$_unplaced AND l.id > ? ORDER BY +l.id' : "l.lineIndex < ''"
+              ' AND (l.lineIndex > ? OR (l.lineIndex = ? AND l.id > ?)) ORDER BY l.lineIndex, l.id'} LIMIT $limit',
+          after.unplaced ? [bookId, after.id] : [bookId, after.index, after.index, after.id]);
+    }, (r) => _fedLine(r[3] as int, bookId, r[0], r[4], r[5], r[6]));
+  }
+
+  /// A `lineIndex` that is no number (SQLite orders NULL before every number,
+  /// TEXT and BLOB after them).
+  static const _unplaced = "(l.lineIndex IS NULL OR l.lineIndex >= '')";
+
+  /// A notes book's lines: every note of [src]'s lines in source order
+  /// (lineIndex, line id, noteIndex), as virtual lines (no section). A note
+  /// whose `noteIndex` is no integer has no line id: it is not fed, recorded in
+  /// [unreadableLineIds] under its source line's ([lenientBookLines]; else thrown).
+  Iterable<DbLine> _noteLines(int bookId, int src) sync* {
+    if (!hasNotes) return;
+    const from = "FROM line_note n JOIN line l ON l.id = n.lineId WHERE l.bookId = ? AND typeof(n.noteIndex)";
+    yield* _chunked((after, limit) => _select(
+        'SELECT ${after.unplaced ? 'NULL' : _numCol('l.lineIndex')}, l.id, n.noteIndex, ${_textCols('n.body')}'
+        " $from = 'integer' AND ${after.unplaced ? '$_unplaced AND (l.id, n.noteIndex) > (?, ?) ORDER BY +l.id' : "l.lineIndex < ''"
+            ' AND (l.lineIndex, l.id, n.noteIndex) > (?, ?, ?) ORDER BY l.lineIndex, l.id'}, n.noteIndex LIMIT $limit",
+        [src, if (!after.unplaced) after.index, after.id, after.note]),
+        (r) => _fedLine(noteLineId(r[1] as int, r[2] as int), bookId, r[0], 0, r[3], r[4]));
+    for (final r in _select("SELECT DISTINCT l.id $from <> 'integer'", [src])) {
+      if (!lenientBookLines) throw FormatException('line ${r[0]}: the noteIndex of a note is not an integer');
+      unreadableLineIds.add(r[0] as int);
     }
   }
 
-  /// A notes book's lines: every note of [src]'s lines in source order
-  /// (lineIndex, line id, noteIndex), as virtual lines (no section).
-  Iterable<DbLine> _noteLines(int bookId, int src) sync* {
-    if (!hasNotes) return;
-    var a = -(1 << 62), b = -(1 << 62), c = -(1 << 62);
-    var limit = bookLinesChunk;
-    while (true) {
-      final rows = _select(
-          'SELECT l.lineIndex, l.id, n.noteIndex, n.body FROM line_note n JOIN line l ON l.id = n.lineId'
-          ' WHERE l.bookId = ? AND (l.lineIndex, l.id, n.noteIndex) > (?, ?, ?)'
-          ' ORDER BY l.lineIndex, l.id, n.noteIndex LIMIT $limit',
-          [src, a, b, c]);
-      final chunk = <DbLine>[];
-      var bytes = 0;
-      for (final r in rows) {
-        a = r[0] as int;
-        b = r[1] as int;
-        c = r[2] as int;
-        final id = noteLineId(b, c);
-        chunk.add(DbLine(id, bookId, a, 0, _bookLineText(id, r[3])));
-        bytes += 2 * chunk.last.text.length + 64;
-        if (bytes >= bookLinesChunkBytes) break; // byte budget (issue #20), as bookLines
+  /// The lines of a feed, read in chunks: [read] gives the rows after a place
+  /// (columns 0..2 of a row: its lineIndex, line id and note index), first the
+  /// rows with a place in reading order, then the `unplaced` ones by id. A chunk
+  /// stops at [bookLinesChunkBytes] (issue #20); the rest is read again.
+  Iterable<DbLine> _chunked(
+      List<List<Object?>> Function(({bool unplaced, num index, int id, int note}) after, int limit) read,
+      DbLine Function(List<Object?> row) line) sync* {
+    const none = -(1 << 62);
+    for (final unplaced in const [false, true]) {
+      num index = none;
+      var id = none, note = none;
+      var limit = bookLinesChunk;
+      while (true) {
+        final rows = read((unplaced: unplaced, index: index, id: id, note: note), limit);
+        final chunk = <DbLine>[];
+        var bytes = 0;
+        for (final r in rows) {
+          index = r[0] as num? ?? none;
+          id = r[1] as int;
+          note = r[2] as int;
+          chunk.add(line(r));
+          bytes += 2 * chunk.last.text.length + 64;
+          if (bytes >= bookLinesChunkBytes) break;
+        }
+        final full = chunk.length < rows.length; // stopped by the byte budget
+        yield* chunk;
+        if (!full && rows.length < limit) break;
+        limit = full ? chunk.length : bookLinesChunk;
       }
-      final full = chunk.length < rows.length;
-      yield* chunk;
-      if (!full && rows.length < limit) return;
-      limit = full ? chunk.length : bookLinesChunk;
     }
   }
 
@@ -669,11 +814,11 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
     for (var i = 0; i < list.length; i += 500) {
       final chunk = list.sublist(i, i + 500 > list.length ? list.length : i + 500);
       final rs = _select(
-          'SELECT id, content FROM $table WHERE id IN (${List.filled(chunk.length, '?').join(',')})',
+          'SELECT id, ${_textCols('content')} FROM $table WHERE id IN (${List.filled(chunk.length, '?').join(',')})',
           chunk);
       for (final r in rs) {
         final id = r[0] as int;
-        final text = strict ? lineText(id, r[1]) : _lenientText(id, r[1]);
+        final text = strict ? lineText(id, _stored(id, r[1], r[2])) : _lenientText(id, r[1], r[2]);
         if (text != null) out[id] = text;
       }
     }
@@ -693,14 +838,13 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
     for (var i = 0; i < ids.length; i += 500) {
       final chunk = ids.sublist(i, i + 500 > ids.length ? ids.length : i + 500);
       final rs = _select(
-          'SELECT id, content FROM $table WHERE id IN (${List.filled(chunk.length, '?').join(',')})', chunk);
+          'SELECT id, ${_textCols('content')} FROM $table WHERE id IN (${List.filled(chunk.length, '?').join(',')})', chunk);
       for (final r in rs) {
         final id = r[0] as int;
-        final raw = r[1];
-        if (raw is Uint8List && compressed) {
+        if (r[1] == 'blob' && compressed) {
           final Uint8List bytes;
           try {
-            bytes = _db.decodeFrame(raw);
+            bytes = _db.decodeFrame(r[2] as Uint8List? ?? Uint8List(0));
           } on FormatException {
             unreadableLineIds.add(id);
             continue;
@@ -713,7 +857,7 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
           out[id] = bom ? Uint8List.sublistView(bytes, 3) : bytes;
           continue;
         }
-        final text = _lenientText(id, raw);
+        final text = _lenientText(id, r[1], r[2]);
         if (text != null) out[id] = utf8.encode(text);
       }
     }
@@ -751,16 +895,18 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
       final parts = <String>[];
       final params = <Object?>[];
       if (plainCount > 0) {
-        parts.add('SELECT id, 0, id, content FROM ${splitContent ? 'line_content' : 'line'}'
+        parts.add('SELECT id, 0, id, ${_textCols('content')} FROM ${splitContent ? 'line_content' : 'line'}'
             ' WHERE id IN (${List.filled(plainCount, '?').join(',')})');
         params.addAll(plain.sublist(p, p + plainCount));
       }
       if (shortCount > 0) {
         // the content join must come AFTER this JOIN's own ON clause
-        parts.add('SELECT m.id, n.lineIndex - m.lineIndex, n.id, ${splitContent ? 'lc.content' : 'n.content'}'
+        // (a `lineIndex` that is no integer has no place: no neighbour of it)
+        parts.add('SELECT m.id, CASE WHEN n.id = m.id THEN 0 ELSE n.lineIndex - m.lineIndex END, n.id, ${_textCols(splitContent ? 'lc.content' : 'n.content')}'
             ' FROM line m JOIN line n ON n.bookId = m.bookId'
             ' AND n.lineIndex BETWEEN m.lineIndex - ? AND m.lineIndex + ?'
-            ' AND (n.lineIndex <> m.lineIndex OR n.id = m.id)'
+            ' AND (n.id = m.id OR (n.lineIndex <> m.lineIndex'
+            " AND typeof(n.lineIndex) = 'integer' AND typeof(m.lineIndex) = 'integer'))"
             '${splitContent ? ' LEFT JOIN line_content lc ON lc.id = n.id' : ''}'
             ' WHERE m.id IN (${List.filled(shortCount, '?').join(',')})');
         params
@@ -773,7 +919,7 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
       for (final r in _select(parts.join(' UNION ALL '), params)) {
         final id = r[0] as int;
         final delta = r[1] as int;
-        final text = _lenientText(r[2] as int, r[3]) ?? '';
+        final text = _lenientText(r[2] as int, r[3], r[4]) ?? '';
         if (delta == 0) {
           texts[id] = text;
           continue;
@@ -782,6 +928,9 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
         (delta < 0 ? before : after).putIfAbsent(id, () => {})[delta] = text;
       }
     }
+    // a short line without a number for its `lineIndex` matched no range above
+    final rest = [for (final id in shorts) if (!texts.containsKey(id)) id];
+    if (rest.isNotEmpty) texts.addAll(lineTexts(rest));
     String side(Map<int, String>? m) {
       if (m == null) return '';
       final keys = m.keys.toList()..sort();
@@ -806,11 +955,11 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
           final marks = List.filled(chunk.length, '?').join(',');
           final rs = _select(
               hasLineToc
-                  ? 'SELECT lineId, tocEntryId FROM line_toc WHERE lineId IN ($marks)'
-                  : 'SELECT id, tocEntryId FROM line WHERE tocEntryId IS NOT NULL AND id IN ($marks)',
+                  ? 'SELECT lineId, ${_intCol('tocEntryId')} FROM line_toc WHERE lineId IN ($marks)'
+                  : 'SELECT id, ${_intCol('tocEntryId')} FROM line WHERE tocEntryId IS NOT NULL AND id IN ($marks)',
               chunk);
           for (final r in rs) {
-            out[r[0] as int] = r[1] as int;
+            if (r[1] case final int section) out[r[0] as int] = section;
           }
         }
         return out;
@@ -818,7 +967,8 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
 
   /// Where each line sits: its book and its `lineIndex` (the host opens the
   /// book at that line). A notes line (issue #13) sits in its virtual notes
-  /// book at its note index. Unknown ids are absent.
+  /// book at its note index. Unknown ids are absent, and a line whose book id
+  /// is no integer; a `lineIndex` that is no integer reads as 0, as it is fed.
   @override
   Map<int, LineLocation> lineLocations(Iterable<int> ids) {
     final list = ids.toList();
@@ -827,9 +977,9 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
     final rows = _readSnapshot(() => {
           for (final chunk in _chunks(real))
             for (final r in _select(
-                'SELECT id, bookId, lineIndex FROM line WHERE id IN (${List.filled(chunk.length, '?').join(',')})',
+                'SELECT id, ${_intCol('bookId')}, ${_intCol('lineIndex')} FROM line WHERE id IN (${List.filled(chunk.length, '?').join(',')})',
                 chunk))
-              r[0] as int: (bookId: r[1] as int, lineIndex: r[2] as int),
+              if (r[1] case final int book) r[0] as int: (bookId: book, lineIndex: r[2] as int? ?? 0),
         });
     final out = <int, LineLocation>{};
     for (final id in list) {
@@ -845,7 +995,7 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
   }
 
   /// heRef of line ids, read in chunks of at most 900 ids inside one read
-  /// transaction (one snapshot for every chunk).
+  /// transaction (one snapshot for every chunk). One that cannot be decoded is empty.
   @override
   Map<int, String> heRefs(Iterable<int> ids) {
     final list = ids.toList();
@@ -856,8 +1006,8 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
     final refs = _readSnapshot(() => {
           for (final chunk in _chunks(real))
             for (final r in _select(
-                'SELECT id, heRef FROM line WHERE id IN (${List.filled(chunk.length, '?').join(',')})', chunk))
-              r[0] as int: (r[1] as String?) ?? '',
+                'SELECT id, ${_bytesCol('heRef')} FROM line WHERE id IN (${List.filled(chunk.length, '?').join(',')})', chunk))
+              r[0] as int: _textOf(r[1]),
         });
     return {
       for (final id in list)
@@ -869,7 +1019,8 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
   /// authoritative map, else `line.tocEntryId`) and the entry's parents
   /// (`tocEntry.parentId`), each one's text (`tocText` by `textId`), root
   /// first, joined with ", ". Windowed: the lines asked, in chunks, and their
-  /// entries' parents level by level, inside one read transaction.
+  /// entries' parents level by level, inside one read transaction. An entry's
+  /// text that cannot be decoded is left out of the path, as an empty one is.
   @override
   Map<int, String> tocPaths(Iterable<int> ids) {
     final list = ids.toList();
@@ -877,7 +1028,7 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
     final src = {for (final id in list) if (isVirtualId(id)) id: noteSourceOf(id)!.sourceLineId};
     final real = {for (final id in list) src[id] ?? id}.toList();
     final paths = _readSnapshot(() {
-      final c = connection;
+      final c = _db;
       final hasLineToc = _select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='line_toc'").isNotEmpty;
       if (!_hasColumn(c, 'tocEntry', 'parentId')) return const <int, String>{};
       final textCol = _hasColumn(c, 'tocEntry', 'textId') && _select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tocText'").isNotEmpty
@@ -892,10 +1043,10 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
         final marks = List.filled(chunk.length, '?').join(',');
         for (final r in _select(
             hasLineToc
-                ? 'SELECT lineId, tocEntryId FROM line_toc WHERE tocEntryId IS NOT NULL AND lineId IN ($marks)'
-                : 'SELECT id, tocEntryId FROM line WHERE tocEntryId IS NOT NULL AND id IN ($marks)',
+                ? 'SELECT lineId, ${_intCol('tocEntryId')} FROM line_toc WHERE lineId IN ($marks)'
+                : 'SELECT id, ${_intCol('tocEntryId')} FROM line WHERE tocEntryId IS NOT NULL AND id IN ($marks)',
             chunk)) {
-          entryOf[r[0] as int] = r[1] as int;
+          if (r[1] case final int entry) entryOf[r[0] as int] = entry;
         }
       }
       // the entries and their parents, level by level
@@ -905,10 +1056,10 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
         final next = <int>{};
         for (final chunk in _chunks(want.toList())) {
           for (final r in _select(
-              'SELECT e.id, e.parentId, $textCol FROM tocEntry e$join WHERE e.id IN (${List.filled(chunk.length, '?').join(',')})',
+              'SELECT e.id, ${_intCol('e.parentId')}, ${_bytesCol(textCol)} FROM tocEntry e$join WHERE e.id IN (${List.filled(chunk.length, '?').join(',')})',
               chunk)) {
             final parent = r[1] as int?;
-            entries[r[0] as int] = (parent, ((r[2] as String?) ?? '').trim());
+            entries[r[0] as int] = (parent, _textOf(r[2]).trim());
             if (parent != null && !entries.containsKey(parent)) next.add(parent);
           }
         }
@@ -939,10 +1090,10 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
   }
 
   /// Book titles; a notes book is titled with the Hebrew word for notes + its
-  /// book's title (issue #13).
+  /// book's title (issue #13). A title that cannot be decoded is empty.
   @override
   Map<int, String> bookTitles() {
-    final out = {for (final r in _select('SELECT id, title FROM book')) r[0] as int: r[1] as String};
+    final out = {for (final r in _select('SELECT id, ${_bytesCol('title')} FROM book')) r[0] as int: _textOf(r[1])};
     for (final b in booksWithNotes()) {
       out[notesBookId(b)] = '$notesTitlePrefix ${out[b] ?? b}';
     }
@@ -962,12 +1113,13 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
     return {for (final r in rs) r[0] as int};
   }
 
+  /// Each book's `contentHash`; one that is no integer reads as 0, like none.
   @override
   Map<int, int>? bookContentHashes() => _readSnapshot(() {
         final has = _hasColumn(_db, 'book', 'contentHash');
         if (!has) return null;
         return {
-          for (final r in _select('SELECT id, contentHash FROM book')) r[0] as int: (r[1] as int?) ?? 0
+          for (final r in _select('SELECT id, ${_intCol('contentHash')} FROM book')) r[0] as int: (r[1] as int?) ?? 0
         };
       });
 
@@ -979,7 +1131,7 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource 
         };
         if (hasNotes) {
           for (final r in _select(
-              'SELECT l.bookId AS b, COUNT(*) AS n FROM line_note n JOIN line l ON l.id = n.lineId GROUP BY l.bookId')) {
+              "SELECT l.bookId AS b, COUNT(*) AS n FROM line_note n JOIN line l ON l.id = n.lineId WHERE typeof(n.noteIndex) = 'integer' GROUP BY l.bookId")) {
             counts[notesBookId(r[0] as int)] = r[1] as int;
           }
         }

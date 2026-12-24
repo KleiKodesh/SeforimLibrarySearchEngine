@@ -5,7 +5,7 @@ import 'otzaria_search.dart';
 
 import 'note_ids.dart';
 import 'data_source.dart';
-import 'index_builder.dart' show SkippedLine, bookLineDocuments, feedsBook, indexBookOrder, lenientBookReads, reportUnreadable;
+import 'index_builder.dart' show SkippedLine, bookLineDocuments, feedsBook, indexBookOrder, lenientBookReads, oneDatabaseReads, reportUnreadable;
 
 /// [updateChangedBooks] stopped by its `cancelled` callback (the books not
 /// committed yet are redone by the next call).
@@ -29,8 +29,7 @@ class BookUpdateReport {
   bool repack = false;
   bool mergeStarted = false;
 
-  /// Lines that could not be read or laid out: written empty (or, for a
-  /// reader that failed mid-book, the rest of that book left out).
+  /// Lines that could not be decoded or laid out: written empty.
   final skipped = <SkippedLine>[];
 
   @override
@@ -141,8 +140,12 @@ String _orderStamp(List<int> order) {
 /// books' positions and a repack follow it, so the host needs no re-sort
 /// after an update. Null: seforim.db's catalog order. [threads] /
 /// [lowPriority]: the update writer's resources (2 threads, normal priority
-/// by default; an app's economy mode: 1, true). A line that cannot be read
-/// or laid out is written empty and listed in [BookUpdateReport.skipped].
+/// by default; an app's economy mode: 1, true). A line that cannot be
+/// decoded or laid out is written empty and listed in
+/// [BookUpdateReport.skipped]. An error of [db] itself (its reads throw: the
+/// file is gone, or was replaced by another database, [oneDatabaseReads]) is
+/// passed on: the books not committed yet, the failed one included, stay
+/// pending and the next call redoes them.
 BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
     {void Function(String)? log,
     int linesPerCommit = 20000,
@@ -150,6 +153,18 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
     List<int>? bookOrder,
     int threads = 2,
     bool lowPriority = false}) {
+  try {
+    oneDatabaseReads(db, true, () {
+      if (cancelled?.call() ?? false) throw const BookUpdateCancelled();
+    });
+    return _updateBooks(index, db, log, linesPerCommit, cancelled, bookOrder, threads, lowPriority);
+  } finally {
+    oneDatabaseReads(db, false);
+  }
+}
+
+BookUpdateReport _updateBooks(SeforimIndex index, SeforimDataSource db, void Function(String)? log, int linesPerCommit,
+    bool Function()? cancelled, List<int>? bookOrder, int threads, bool lowPriority) {
   final report = BookUpdateReport();
   BookUpdateReport notApplicable(String why) => report
     ..applicable = false

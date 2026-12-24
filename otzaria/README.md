@@ -169,8 +169,18 @@ await lib.close();
   resources (economy mode). The build is stamped with the database as of its
   start (fingerprint, per-book hashes, order), commits whole books and
   resumes after the last committed one when cancelled or killed (a failed
-  build removes what it built); a row it cannot read is indexed empty and
-  reported (`SkippedLine`, `onSkip:`, `BookUpdateReport.skipped`).
+  build removes what it built); a row it cannot decode is indexed empty and
+  reported (`SkippedLine`, `onSkip:`, `BookUpdateReport.skipped`). An error
+  of the source itself (its reads throw: seforim.db is gone, or was replaced
+  by another database, `SeforimDbReplacedException`) ends the build or update
+  with that error (this type reaches the stream's listener as itself, any
+  other error as its text): no book it could not finish is recorded as done, and no
+  index holds lines of two databases. The host runs it again. A commit in the
+  same seforim.db meanwhile is read on; the next update redoes the changed
+  books. (A file overwritten in place, not replaced, looks like a commit; so
+  does a replacement of the same schema, size and ids when `book` has no
+  `contentHash`: it is read on, and the next update rebuilds the index, the
+  file's size and write time being others than at the build's start.)
   `needsBuild` says true for a damaged index (the engine's rebuild error,
   e.g. a segment without its positions file) but false for a passing open
   error (busy, locked, not accessible now), decided by the error's kind

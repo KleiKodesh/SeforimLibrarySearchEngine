@@ -50,7 +50,15 @@ class SqliteReadConnection implements SqlReadConnection {
       _statements.clear();
     }
     final stmt = _statements[sql] ??= db.prepare(sql);
-    return stmt.select(params).rows;
+    try {
+      return stmt.select(params).rows;
+    } catch (_) {
+      // a value package:sqlite3 cannot decode leaves the statement in the middle
+      // of its rows, holding the file's read lock: closed, it lets go
+      _statements.remove(sql);
+      stmt.close();
+      rethrow;
+    }
   }
 
   @override

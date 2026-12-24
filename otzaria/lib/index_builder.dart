@@ -15,7 +15,7 @@ import 'note_ids.dart';
 import 'note_layout.dart';
 import 'data_source.dart';
 import 'composite_source.dart' show CompositeSeforimDataSource;
-import 'seforim_sql_db.dart' show SeforimSqlDb;
+import 'seforim_sql_db.dart' show SeforimDbReplacedException, SeforimSqlDb;
 
 /// Lines per commit of [buildIndexFromDb]: the disjoint full build merges 4
 /// adjacent segments as it goes after each commit (buildexp run 46266702608).
@@ -37,19 +37,17 @@ final class IndexBuildProgress {
   String toString() => '${stage.name} $done/$total ${elapsedMs}ms${message == null ? '' : ' $message'}';
 }
 
-/// One line an index build or per-book update could not read or lay out:
-/// the build goes on without it. [lineId] null: the source's reader failed
-/// at this point of book [bookId] and the rest of the book is left out
-/// (its positions stay reserved).
+/// One line an index build or per-book update could not decode or lay out:
+/// it is indexed empty (its id and position kept) and the build goes on. A
+/// source that fails (its reads throw) is never one of these: the error ends
+/// the build or update.
 final class SkippedLine {
   const SkippedLine(this.bookId, this.lineId, this.error);
   final int bookId;
-  final int? lineId;
+  final int lineId;
   final String error;
   @override
-  String toString() => lineId == null
-      ? 'book $bookId: the rest of the book could not be read ($error)'
-      : 'book $bookId line $lineId: $error';
+  String toString() => 'book $bookId line $lineId: $error';
 }
 
 /// [db]'s books in the order an index build feeds them (and a per-book
@@ -109,9 +107,9 @@ int lineDocumentBytes(LineDocument d) {
 /// build isolate); the notes are not fed as notes-book lines ([feedsBook]).
 ///
 /// [onSkip] (a build or update passes it): a line whose layout fails is fed
-/// as an empty line (its id and position kept, no words) and reported; a
-/// source whose reader fails mid-book reports it once and the rest of the
-/// book is left out. Null: the error is thrown.
+/// as an empty line (its id and position kept, no words) and reported. Null:
+/// that error is thrown. An error of the source itself is always thrown: a
+/// book it could not finish is never taken as fed.
 Iterable<LineDocument> bookLineDocuments(SeforimDataSource db, int bookId, int position,
     {bool textParts = false, void Function(SkippedLine)? onSkip}) sync* {
   if (!feedsBook(bookId, textParts)) return;
@@ -151,14 +149,14 @@ Iterable<LineDocument> bookLineDocuments(SeforimDataSource db, int bookId, int p
       chunk.clear();
     }
 
-    for (final line in _bookLines(db, bookId, onSkip)) {
+    for (final line in db.bookLines(bookId)) {
       chunk.add(line);
       if (chunk.length == 1000) yield* flush();
     }
     yield* flush();
     return;
   }
-  for (final line in _bookLines(db, bookId, onSkip)) {
+  for (final line in db.bookLines(bookId)) {
     yield LineDocument(
         lineId: line.id,
         position: position++,
@@ -169,38 +167,19 @@ Iterable<LineDocument> bookLineDocuments(SeforimDataSource db, int bookId, int p
   }
 }
 
-/// [db]'s lines of [bookId]; with [onSkip], a reader that fails mid-book is
-/// reported once and ends the book there.
-Iterable<DbLine> _bookLines(SeforimDataSource db, int bookId, void Function(SkippedLine)? onSkip) sync* {
-  if (onSkip == null) {
-    yield* db.bookLines(bookId);
-    return;
-  }
-  final Iterator<DbLine> it;
-  try {
-    it = db.bookLines(bookId).iterator;
-  } catch (e) {
-    onSkip(SkippedLine(bookId, null, '$e'));
-    return;
-  }
-  while (true) {
-    final bool more;
-    try {
-      more = it.moveNext();
-    } catch (e) {
-      onSkip(SkippedLine(bookId, null, '$e'));
-      return;
-    }
-    if (!more) return;
-    yield it.current;
-  }
-}
-
 /// An index build's reads of [db] ([SeforimSqlDb.lenientBookLines], each
 /// part of a composite source): an unreadable row reads as an empty line.
 void lenientBookReads(SeforimDataSource db, bool on) {
   if (db is SeforimSqlDb) db.lenientBookLines = on;
   if (db is CompositeSeforimDataSource) db.lenientBookLines = on;
+}
+
+/// While an index is built or updated from [db]: a read after its file was
+/// replaced by another database throws ([SeforimSqlDb.oneDatabase], each part of
+/// a composite source). [checkCancelled] throws when it was cancelled.
+void oneDatabaseReads(SeforimDataSource db, bool on, [void Function()? checkCancelled]) {
+  if (db is SeforimSqlDb) db.oneDatabase(on, checkCancelled);
+  if (db is CompositeSeforimDataSource) db.oneDatabase(on, checkCancelled);
 }
 
 /// The rows [db] read as empty since the last call ([lenientBookReads]),
@@ -215,7 +194,7 @@ void reportUnreadable(SeforimDataSource db, int bookId, void Function(SkippedLin
     db.clearUnreadable();
   }
   for (final id in ids) {
-    onSkip(SkippedLine(bookId, id, 'row could not be decoded, indexed as an empty line'));
+    onSkip(SkippedLine(bookId, id, 'row could not be decoded, its text is left out'));
   }
 }
 
@@ -244,14 +223,16 @@ class IndexBuildCancelled implements Exception {
 /// got (no `lines` yet: the index still reads as not built). A cancelled build
 /// keeps those commits, and so does a killed one; the next build of the same
 /// database, options and book order goes on after the last committed book. A
-/// build that failed otherwise empties the folder again with the engine's create
+/// build that failed otherwise (also when the source's reads threw: seforim.db
+/// is gone, or was replaced by another database, [oneDatabaseReads]) throws the
+/// error and empties the folder again with the engine's create
 /// (left as is while another program has the index open: it then reads as
 /// not built).
 ///
 /// [threads] / [lowPriority]: the writer's resources ([SeforimIndex.openWriter];
 /// an app's economy mode: 1 thread, low priority). Default: the engine's full
 /// build writer (one thread, normal priority, merging as it goes).
-/// [onSkip]: each line that could not be read or laid out ([SkippedLine]);
+/// [onSkip]: each line that could not be decoded or laid out ([SkippedLine]);
 /// such a line is indexed empty and the build goes on (also reported as a
 /// progress message when [onProgress] is set). [linesPerCommit]: the lines
 /// between the build's resumable commits (whole books).
@@ -284,9 +265,13 @@ void buildIndexFromDb(SeforimDataSource db, String dir,
   // holds the folder's update lock, waiting while the other program updates it.
   final lock = takeUpdateLockWaiting(dir, cancelled: cancelled, onWait: onProgress);
   try {
+    oneDatabaseReads(db, true, () {
+      if (cancelled?.call() ?? false) throw const IndexBuildCancelled();
+    });
     _buildLocked(db, dir, options, report, onProgress != null, cancelled, maxBooks, bookOrder, threads, lowPriority,
         skip, () => skipped, linesPerCommit);
   } finally {
+    oneDatabaseReads(db, false);
     lock.release();
   }
 }
@@ -347,6 +332,8 @@ void _buildLocked(
   // not stamped as built (the next update sees it)
   final fingerprint = db.fingerprint();
   final hashes = maxBooks > 0 ? null : db.bookContentHashes();
+  // each book's lines: as fed, once it is (the numbering the index has)
+  final counts = hashes == null ? null : Map.of(db.bookLineCounts());
   final ordered = indexBookOrder(db, bookOrder);
   final books = maxBooks > 0 ? ordered.take(maxBooks).toList() : ordered;
   final stamp = bookOrderStamp([for (final b in ordered) if (feedsBook(b, options.textParts)) b]);
@@ -379,10 +366,6 @@ void _buildLocked(
     var sinceCommit = 0;
     final batch = <LineDocument>[];
     var batchBytes = 0;
-    // The scan reads every line once: no big SQLite page cache or mmap for it
-    // (memexp run 46315698852: lower build peak, same time).
-    _leanScan(db, true);
-    lenientBookReads(db, true);
     void flush() {
       if (batch.isEmpty) return;
       w.addAll(batch);
@@ -391,16 +374,16 @@ void _buildLocked(
     }
 
     try {
+      // The scan reads every line once: no big SQLite page cache or mmap for it
+      // (memexp run 46315698852: lower build peak, same time).
+      _leanScan(db, true);
+      lenientBookReads(db, true);
       report(IndexBuildStage.indexing, position, total);
       for (var k = firstBook; k < books.length; k++) {
         final bookId = books[k];
         if (cancelled?.call() ?? false) throw const IndexBuildCancelled();
         final start = position;
-        var cut = false;
-        for (final doc in bookLineDocuments(db, bookId, position, textParts: options.textParts, onSkip: (l) {
-          if (l.lineId == null) cut = true;
-          skip(l);
-        })) {
+        for (final doc in bookLineDocuments(db, bookId, position, textParts: options.textParts, onSkip: skip)) {
           batch.add(doc);
           position++;
           sinceCommit++;
@@ -410,9 +393,7 @@ void _buildLocked(
             report(IndexBuildStage.indexing, position, total);
           }
         }
-        // a book its reader could not finish keeps its positions (the
-        // catalog numbering of the books after it)
-        if (cut) position = start + db.bookLineCount(bookId);
+        counts?[bookId] = position - start;
         reportUnreadable(db, bookId, skip);
         // whole books per commit, each recording how far the build got (no
         // `lines` yet: a build killed here still reads as not built, and resumes)
@@ -431,8 +412,8 @@ void _buildLocked(
         'notes': db.hasNotes ? 1 : 0,
         if (options.textParts) 'note_layout': 'otzaria',
         // the per-book record (issue #29) as of the build's start
-        if (hashes != null) ...{
-          'books': bookRecord(hashes, db.bookLineCounts(), options.textParts),
+        if (hashes != null && counts != null) ...{
+          'books': bookRecord(hashes, counts, options.textParts),
           'order': stamp,
         },
       };
@@ -443,7 +424,12 @@ void _buildLocked(
       rethrow;
     } finally {
       lenientBookReads(db, false);
-      _leanScan(db, false);
+      try {
+        _leanScan(db, false);
+      } catch (_) {
+        // only the page cache settings of a connection that no longer works:
+        // how the build ended (its error, a cancel) is what counts
+      }
     }
     report(IndexBuildStage.indexing, position, total);
     if (cancelled?.call() ?? false) {
@@ -742,7 +728,12 @@ abstract final class SeforimIndexBuilder {
         free();
         if (!ctl.isClosed) {
           if (m is List && m.length == 2) {
-            ctl.addError(m[0] == 'cancelled' ? const IndexBuildCancelled() : Exception(m[0]), m[1] as StackTrace?);
+            final Object error = switch (m[0]) {
+              'cancelled' => const IndexBuildCancelled(),
+              final SeforimDbReplacedException e => e,
+              final e => Exception(e),
+            };
+            ctl.addError(error, m[1] as StackTrace?);
           }
           ctl.close();
         }
@@ -773,6 +764,8 @@ abstract final class SeforimIndexBuilder {
           send.send(['cancelled', null]);
         } on BookUpdateCancelled {
           send.send(['cancelled', null]);
+        } on SeforimDbReplacedException catch (e, st) {
+          send.send([e, st]); // the host tells it apart: the build is to run again
         } catch (e, st) {
           send.send(['$e', st]);
         }

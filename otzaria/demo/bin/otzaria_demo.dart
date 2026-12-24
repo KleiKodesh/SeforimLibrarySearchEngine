@@ -172,6 +172,7 @@ void _build(SeforimDb db, String dir, Map<String, String?> o) {
   // the final merge and the FM sidecar leave it by themselves
   runInBackgroundPriority(() {
     try {
+      oneDatabaseReads(db, true);
       outer:
       for (final bookId in maxBooks > 0 ? db.catalogBookOrder().take(maxBooks) : db.catalogBookOrder()) {
         // the package's feed (bookLineDocuments): sections by Otzaria's rule (a new
@@ -202,6 +203,7 @@ void _build(SeforimDb db, String dir, Map<String, String?> o) {
       w.rollback();
       rethrow;
     } finally {
+      oneDatabaseReads(db, false);
       w.close();
     }
   });

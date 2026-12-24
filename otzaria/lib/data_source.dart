@@ -74,7 +74,11 @@ abstract class SeforimDataSource {
   /// (one read for every book; the per-book update's position plan).
   Map<int, int> bookLineCounts();
 
-  /// The lines of [bookId] in lineIndex order (a notes book: its notes).
+  /// The lines of [bookId] in lineIndex order (a notes book: its notes). An
+  /// error thrown here ends the index build or per-book update with it: a row
+  /// that cannot be decoded must be given as an empty line, not thrown, and a
+  /// database replaced by another one while it is read must be thrown, not read
+  /// on (`SeforimSqlDb` does both during a build or update, and reports the row).
   Iterable<DbLine> bookLines(int bookId);
 
   /// The DB holds footnotes (indexed as virtual notes books).

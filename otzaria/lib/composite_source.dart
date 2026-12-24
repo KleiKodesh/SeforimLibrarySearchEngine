@@ -295,6 +295,14 @@ class CompositeSeforimDataSource implements SeforimDataSource, LineNotesSource, 
     }
   }
 
+  /// [SeforimSqlDb.oneDatabase] on each part that is one.
+  void oneDatabase(bool on, [void Function()? checkCancelled]) {
+    for (final p in parts) {
+      final s = p.source;
+      if (s is SeforimSqlDb) s.oneDatabase(on, checkCancelled);
+    }
+  }
+
   /// [SeforimSqlDb.clearUnreadable] on each part that is one.
   void clearUnreadable() {
     for (final p in parts) {

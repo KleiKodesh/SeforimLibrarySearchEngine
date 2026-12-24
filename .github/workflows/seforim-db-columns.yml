@@ -1,0 +1,25 @@
+# Manual: reads every published seforim.db (Otzaria/SeforimLibrary library releases) and prints its
+# db_schema_version and book columns, e.g. whether any lacks book.contentHash
+# (dev/release/seforim_db_columns.py). Printed into the log.
+name: seforim-db-columns
+
+on:
+  workflow_dispatch:
+    inputs:
+      min_tag_version:
+        description: only library releases v<N>-... with N at least this
+        default: "0"
+
+jobs:
+  columns:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - name: read every published seforim.db
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIN_V: ${{ inputs.min_tag_version }}
+        run: python -I -X utf8 dev/release/seforim_db_columns.py "$RUNNER_TEMP/dbs" --min-tag-version "$MIN_V"

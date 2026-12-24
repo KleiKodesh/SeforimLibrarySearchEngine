@@ -1103,6 +1103,38 @@ fn otzaria_ranking_ranks_by_place_with_each_word_once() {
     assert_ne!(index.hybrid_search(&r, None, None).unwrap().hits[0].score, got.hits[0].score);
 }
 
+/// `foundational_books`: a full-text line of a foundational book gets the ranking's foundational
+/// bonus (Otzaria 7.6.2's 0.002 under `plain_fusion`), once; other lines none.
+#[test]
+fn foundational_books_get_the_foundational_bonus() {
+    let dir = tempfile::tempdir().unwrap();
+    let lines: Vec<(u64, u64, String)> = vec![
+        (1, 1 << 32, "שמע שמע שמע אבן בית".to_string()),
+        (2, 2 << 32, "שמע אבן".to_string()),
+        (3, 3 << 32, "גן שמע בית שדה".to_string()),
+    ];
+    let index = plain_lines(dir.path(), &lines);
+    let mut r = positions_request();
+    r.plain_fusion = true;
+    let plain = index.hybrid_search(&r, None, None).unwrap();
+    assert_eq!(plain.hits.iter().map(|h| h.book_id).collect::<Vec<_>>(), [2, 3, 1]);
+    // book 1's line, last by rank, is a foundational book's: 1 / 63 + 0.002 ranks it first
+    r.foundational_books = vec![1];
+    let got = index.hybrid_search(&r, None, None).unwrap();
+    assert_eq!(got.hits.iter().map(|h| h.book_id).collect::<Vec<_>>(), [1, 2, 3]);
+    let first = &got.hits[0];
+    assert!((first.score - (1.0 / 63.0 + 0.002)).abs() < 1e-6, "{first:?}");
+    assert_eq!(got.hits[1].score, plain.hits[0].score);
+    assert_eq!(got.hits[2].score, plain.hits[1].score);
+    // the wire name
+    let wire: HybridSearchRequest = serde_json::from_value(json!({
+        "semantic": {"query": "x"},
+        "foundational_books": [4, 5],
+    }))
+    .unwrap();
+    assert_eq!(wire.foundational_books, [4, 5]);
+}
+
 /// `host_texts` asks for texts only when the ranking resolved reads them: the default preset
 /// (Balanced) and Otzaria's ranking have no phrase / rare-word bonus, so a session pages with no
 /// texts; the Best preset, or an explicit `semantic.ranking` with a bonus (it wins over

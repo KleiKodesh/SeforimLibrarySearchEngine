@@ -28,7 +28,7 @@
 //! fuse: it is the regular search streamed in that order ([`HybridSearchRequest::plain_route`]),
 //! with no candidate pool and no 10,000-line cap.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +37,7 @@ use crate::search::options::{SearchOptions, SearchRequest};
 use crate::search::order::ResultsOrder;
 use crate::search::searcher::{CancelToken, SearchInfo};
 use crate::{Error, Result};
+use otzaria_semantic_search::semantic::types::FOUNDATIONAL_FACET;
 
 pub use seforim_semantic::{
     HitSource, HybridGrouping, HybridMode, HybridRequest as SemanticOptions, LexicalHit,
@@ -135,6 +136,13 @@ pub struct HybridSearchRequest {
     /// ranked fuzzy query). `semantic.ranking`, when given, still wins.
     #[serde(default, alias = "otzaria_ranking")]
     pub plain_fusion: bool,
+    /// The host's foundational books (`book.id`s; Otzaria's `/base` facet): each full-text line
+    /// of one of them carries the facet, so the ranking's `foundational_bonus` (Otzaria 7.6.2's
+    /// 0.002 in [`plain_fusion_profile`]) is added to it, as the coordinator adds it to a line
+    /// whose book's facets hold `/base`. Empty: no line gets the bonus. The semantic side's
+    /// lines take their facets from the vector set's resolver (SeforimSemanticSearch).
+    #[serde(default)]
+    pub foundational_books: Vec<u64>,
 }
 
 impl HybridSearchRequest {
@@ -671,6 +679,7 @@ impl LineIndex {
         let mut lexical_cut = false;
         let mut pool_cut = false;
         let snapshot_ref = &snapshot;
+        let foundational: HashSet<u64> = request.foundational_books.iter().copied().collect();
         let full_text_side = || -> Result<Vec<LexicalHit>> {
             let full_text = match full_text {
                 Some(f) if semantic.mode != HybridMode::Semantic => f,
@@ -738,7 +747,11 @@ impl LineIndex {
                     text: text.as_ref().and_then(|t| t[j].clone()).unwrap_or_default(),
                     section: section.as_ref().and_then(|s| s[j]).unwrap_or(0),
                     line_hash: line_hash.as_ref().and_then(|h| h[j]).unwrap_or(0),
-                    facets: Vec::new(),
+                    facets: if foundational.contains(&h.book_id) {
+                        vec![FOUNDATIONAL_FACET.to_string()]
+                    } else {
+                        Vec::new()
+                    },
                 });
             }
             if timing {

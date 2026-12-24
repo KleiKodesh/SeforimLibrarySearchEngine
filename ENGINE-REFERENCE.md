@@ -3312,8 +3312,12 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
    context is not its letters (Otzaria gives lines under 12 letters no key; whether every short line here is
    under 12 letters is not checked). Sections are
    0 for the semantic side's lines (the key file holds none) unless the host names `columns.section` (then
-   the full-text lines' only), and book facets are none (the foundational-books bonus needs the host's
-   `metadata_bonus`).
+   the full-text lines' only). A full-text line of a book in `foundational_books` (ABI 92; the host's
+   foundational books, Otzaria's `/base` facet) carries `/base`, so the ranking's foundational bonus (0.002 in
+   `plain_fusion`) is added to it, as Otzaria 7.6.2 adds it to a line of a `/base` book; other lines carry no
+   facet. The semantic side's lines carry the facets the vector set's resolver gives them (SeforimSemanticSearch's
+   line-keys resolver gives none, so a line only the semantic side finds gets no bonus, and its
+   foundational-books query, which filters by the facet, is refused there: not fixed here, SeforimSemanticSearch's).
 3. Semantic side, fusion, ranking, grouping, page: SeforimSemanticSearch's own `HybridCoordinator` through
    `seforim_semantic::Engine::hybrid_search` (not re-implemented here). Without a vector set the same
    coordinator ranks the lexical lines alone, with `fallback_reason`.
@@ -3900,6 +3904,7 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
 `SE_ABI_VERSION` (`engine/src/ffi.rs`): what each version changed, newest first (moved here from the
 constant's comment). Add the new version's line here with every bump.
 
+- 92: combined search `foundational_books` (the host's foundational books: their full-text lines get the ranking's foundational bonus; C# `HybridSearchRequest.FoundationalBooks`, Dart `HybridSearchRequest.foundationalBooks`)
 - 91: se_search_window_terms (per chosen hit, the term ids of its snippet marks in document order, from the index positions with no text: a host's relevance key from which words matched and their order; C# `SearchSession.WindowTerms`, Dart `SearchSession.windowTerms`)
 - 90: search options: the negative words no longer take the positive query's distance / order (no rule of their own = anywhere in the line; `proximity_base` removed); `otzaria_affix_windows` removed; `window_per_form` (the part-of-word window per core form, default off), `ktiv_max_variants` (default 32, no halving under grammatical options), `typo_list_max` (the sampled typo list's length, default 128, no halving in a phrase) and `max_hits` (the most hits kept in delivery order, then `truncated`; default none) added, per word for the first two limits; a line regex no longer stops at 100,000 matching lines by itself (a host sends `max_hits`); `typo_mode` default `edit_roots` (the single edits as core forms, no sampled list), `sampled_list` (old name `otzaria`) keeps Otzaria 7.0.1's; `ktiv_rules` `vav_yod` (old name `otzaria`); `otzaria_relevance` -> `bm25_relevance`, combined search `otzaria_ranking` -> `plain_fusion` (the old names still read); a word's `fuzzy_distance` above 2 accepted (searched at 3 at most); a user regex's pattern limit 10,000 chars instead of 300 (se_regex_plan too: a host's own limit is its check)
 - 89: se_index_close_wait / se_shared_index_close_wait (close and join the index's FM sidecar repair, background merge, page warmer and search stream producers; the shared one waits only as the last holder)

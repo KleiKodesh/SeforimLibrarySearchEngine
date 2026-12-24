@@ -855,6 +855,7 @@ class HybridSearchRequest {
     this.bookOrder,
     this.hostTexts = false,
     this.plainFusion = false,
+    this.foundationalBooks = const [],
   });
 
   /// The full-text side, as for [SeforimIndex.search] (exact or fuzzy words, books). Null:
@@ -912,6 +913,10 @@ class HybridSearchRequest {
   /// order (each word counted once per line). An explicit [ranking] still wins.
   final bool plainFusion;
 
+  /// The host's foundational books (Otzaria's `/base` facet): their full-text lines get the
+  /// ranking's foundational bonus (0.002 with [plainFusion]).
+  final List<int> foundationalBooks;
+
   /// This request with [hostTexts] on.
   HybridSearchRequest withHostTexts() => HybridSearchRequest(
         fullText: fullText,
@@ -933,6 +938,7 @@ class HybridSearchRequest {
         bookOrder: bookOrder,
         hostTexts: true,
         plainFusion: plainFusion,
+        foundationalBooks: foundationalBooks,
       );
 
   Map<String, Object?> toJson() => {
@@ -960,6 +966,7 @@ class HybridSearchRequest {
         if (bookOrder != null) 'book_order': bookOrder,
         if (hostTexts) 'host_texts': true,
         if (plainFusion) 'plain_fusion': true,
+        if (foundationalBooks.isNotEmpty) 'foundational_books': foundationalBooks,
       };
 }
 

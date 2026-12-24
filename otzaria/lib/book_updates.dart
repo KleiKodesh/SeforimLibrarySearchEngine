@@ -81,11 +81,14 @@ String bookOrderStamp(List<int> order) => _orderStamp(order);
 
 /// Whether [updateChangedBooks] would have anything to do on [index]: a book
 /// whose content hash changed, was added or removed, an unfinished update or
-/// background merge, or no per-book record yet. False also when the database
-/// has no content hashes and is the one the index was built from. Reads only
-/// the payload and `book.contentHash`: no writer, no update lock (so a
-/// current index is never held up by another program's lock).
-bool bookUpdateNeeded(SeforimIndex index, SeforimDataSource db) {
+/// background merge, no per-book record yet, or positions in another book
+/// order than the host's ([bookOrder], [indexBookOrder]: an index built
+/// before it was given, or a catalog order changed with no content change).
+/// False also when the database has no content hashes and is the one the
+/// index was built from. Reads only the payload, `book.contentHash` and the
+/// catalog order: no writer, no update lock (so a current index is never
+/// held up by another program's lock).
+bool bookUpdateNeeded(SeforimIndex index, SeforimDataSource db, {List<int>? bookOrder}) {
   final payload = _Payload.parse(index.info().payload);
   if (payload == null) return true;
   if (index.backgroundMergePending) return true;
@@ -96,8 +99,13 @@ bool bookUpdateNeeded(SeforimIndex index, SeforimDataSource db) {
   for (final e in hashes.entries) {
     if (recorded[e.key]?[0] != e.value) return true;
   }
-  return false;
+  return payload.json['order'] != _orderStamp(_fedOrder(db, bookOrder, index.info().textParts));
 }
+
+/// The books that feed lines, in the host's order ([indexBookOrder]): the
+/// order the positions follow and the payload's `"order"` stamps.
+List<int> _fedOrder(SeforimDataSource db, List<int>? bookOrder, bool textParts) =>
+    [for (final b in indexBookOrder(db, bookOrder)) if (feedsBook(b, textParts)) b];
 
 /// A stamp of the catalog book order the positions follow (FNV-1a, 32 bit).
 String _orderStamp(List<int> order) {
@@ -158,7 +166,7 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
   final textParts = info.textParts;
   // built with the removed appended footnote layout: only a rebuild fits it
   if (info.oldNoteLayout) return notApplicable('index built with the old appended footnote layout: rebuild it');
-  final order = [for (final b in indexBookOrder(db, bookOrder)) if (feedsBook(b, textParts)) b];
+  final order = _fedOrder(db, bookOrder, textParts);
   final counts = db.bookLineCounts();
   final first = <int, int>{}; // engine positions, from 0
   var next = 0;
@@ -177,7 +185,9 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
     // the database the index was built from
     if (dbChanged) return notApplicable('index has no per-book record and the DB changed');
     payload.books = current;
-    payload.json['order'] = _orderStamp(order);
+    // such an index was built in seforim.db's catalog order: stamped so, the
+    // next call repacks it into the host's order when that differs
+    payload.json['order'] ??= _orderStamp(_fedOrder(db, null, textParts));
     final w = index.openWriter(heapBytes: 30000000, threads: 1);
     try {
       w.commit('$payload');
@@ -196,8 +206,20 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
   for (final b in recorded.keys) {
     if (!current.containsKey(b)) todo.add(b);
   }
+  final orderStamp = _orderStamp(order);
   if (todo.isEmpty) {
-    if (dbChanged) {
+    // the positions follow another book order (built before the host gave
+    // one, or the catalog order changed with no content change): a repack
+    // into the host's order, recorded with the engine first (a crash resumes
+    // it), the payload stamped with the order it brings
+    final reorder = payload.json['order'] != orderStamp;
+    if (reorder) {
+      report.repack = true;
+      index.recordBackgroundMerge(order);
+      payload.json['order'] = orderStamp;
+      log?.call('per-book update: the book order changed: repack');
+    }
+    if (dbChanged || reorder) {
       payload.json['db'] = fingerprint;
       final w = index.openWriter(heapBytes: 30000000, threads: 1);
       try {
@@ -206,8 +228,8 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
         w.close();
       }
     }
-    // a recorded repack the engine has not finished resumes
-    report.mergeStarted = index.startBackgroundMerge();
+    // the repack, or a recorded one the engine has not finished, resumes
+    report.mergeStarted = index.startBackgroundMerge(reorder ? order : null);
     return report;
   }
   for (final b in todo) {
@@ -221,10 +243,8 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
     }
     if (now == null || was == null || now[1] != was[1] || now[2] != was[2]) report.repack = true;
   }
-  // the books' tree order changed since the index's numbering: the written
-  // books' new positions would overlap the others' old ones, so repack (an
-  // order change alone is not acted on: re-sorting is the host's choice)
-  final orderStamp = _orderStamp(order);
+  // the books' order changed since the index's numbering: the written
+  // books' new positions would overlap the others' old ones, so repack
   if (payload.json['order'] != orderStamp) report.repack = true;
   final rank = {for (var i = 0; i < order.length; i++) order[i]: i};
   final books = todo.toList()..sort((a, b) => (rank[a] ?? -1).compareTo(rank[b] ?? -1));

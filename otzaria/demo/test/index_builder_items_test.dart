@@ -94,8 +94,10 @@ void main() {
     expect([for (final (_, id) in positions(index, 'alpha')) id], [9, 10, 11, 12, 1, 2, 3, 4, 5, 6, 7, 8]);
     final payload = jsonDecode(index.info().payload!) as Map;
     expect(payload['books'], isNotNull, reason: 'the build records each book');
-    // nothing changed: no update to do
-    expect(bookUpdateNeeded(index, db), isFalse);
+    // nothing changed: no update to do (in the host's order); seforim.db's
+    // catalog order is another order: work
+    expect(bookUpdateNeeded(index, db, bookOrder: [3, 1]), isFalse);
+    expect(bookUpdateNeeded(index, db), isTrue);
     // book 1 grows: the repack keeps the host order
     sql("INSERT INTO line VALUES (20, 1, 4, 'alpha b1 k4', NULL, NULL); UPDATE book SET contentHash = 101 WHERE id = 1");
     expect(bookUpdateNeeded(index, db), isTrue);
@@ -104,6 +106,15 @@ void main() {
     index.waitBackgroundMerge();
     expect(positions(index, 'alpha'),
         [(0, 9), (1, 10), (2, 11), (3, 12), (4, 1), (5, 2), (6, 3), (7, 4), (8, 20), (9, 5), (10, 6), (11, 7), (12, 8)]);
+    // the host's order changes with no content change: work, a repack into it
+    expect(bookUpdateNeeded(index, db, bookOrder: [3, 1]), isFalse);
+    expect(bookUpdateNeeded(index, db, bookOrder: [1, 3]), isTrue);
+    final again = updateChangedBooks(index, db, bookOrder: [1, 3]);
+    expect((again.changed, again.linesWritten, again.repack, again.mergeStarted), (0, 0, true, true));
+    index.waitBackgroundMerge();
+    expect(positions(index, 'alpha'),
+        [(0, 1), (1, 2), (2, 3), (3, 4), (4, 20), (5, 9), (6, 10), (7, 11), (8, 12), (9, 5), (10, 6), (11, 7), (12, 8)]);
+    expect(bookUpdateNeeded(index, db, bookOrder: [1, 3]), isFalse);
     index.close();
     db.close();
     index = SeforimIndex.open(dir);

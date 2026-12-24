@@ -623,7 +623,7 @@ abstract final class SeforimIndexBuilder {
         SeforimIndex? merging;
         final db = open();
         try {
-          if (_current(db, dir, options)) {
+          if (_current(db, dir, options, bookOrder)) {
             send(const IndexBuildProgress(IndexBuildStage.done, 0, 0, message: 'index is current'));
             return;
           }
@@ -651,14 +651,15 @@ abstract final class SeforimIndexBuilder {
       });
 
   /// No build and no update to do: a usable index ([needsBuild] false)
-  /// whose per-book record matches [db] ([bookUpdateNeeded] false). Any
-  /// error: false (the locked path decides and reports).
-  static bool _current(SeforimDataSource db, String dir, IndexOptions options) {
+  /// whose per-book record and book order match [db] and [bookOrder]
+  /// ([bookUpdateNeeded] false). Any error: false (the locked path decides
+  /// and reports).
+  static bool _current(SeforimDataSource db, String dir, IndexOptions options, List<int>? bookOrder) {
     try {
       if (needsBuild(dir, options: options)) return false;
       final index = SeforimIndex.open(dir, noMerge: true);
       try {
-        return !bookUpdateNeeded(index, db);
+        return !bookUpdateNeeded(index, db, bookOrder: bookOrder);
       } finally {
         index.close();
       }

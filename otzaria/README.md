@@ -150,7 +150,6 @@ lib.search(SearchOptions(query), offset: 50, limit: 50, withCounts: true);
 // every occurrence marked (user regex), Otzaria's grouping on the host,
 // the matched index terms per page (highlight an opened book with findInText)
 lib.search(options, matchMode: SnippetMatchMode.allMatches, grouping: Grouping.sameSection);
-await lib.resort(appBookOrder); // the host's own catalog order (one merge)
 final counts = await lib.counts(SearchOptions(query)); // exact total + per book
 final inBook = await lib.findInBook(bookId, words);     // every occurrence, by line
 await lib.close();
@@ -163,8 +162,10 @@ await lib.close();
   (`bookUpdateNeeded`): done at once, without the update lock. The stream
   ends when the update is committed; its background merge runs on behind it
   (searches switch to the merged segment). `bookOrder:` the host's book
-  order for the build, the update and its repack (`indexBookOrder`; no
-  `resort` after an update); `threads:` / `lowPriority:` the writers'
+  order for the build, the update and its repack (`indexBookOrder`): an
+  index in another order (built before it was given, or the catalog order
+  changed with no content change) counts as work and is repacked into it, so
+  the host never re-sorts (`SeforimLibrary.resort` is gone); `threads:` / `lowPriority:` the writers'
   resources (economy mode). The build is stamped with the database as of its
   start (fingerprint, per-book hashes, order), commits whole books and
   resumes after the last committed one when cancelled or killed (a failed

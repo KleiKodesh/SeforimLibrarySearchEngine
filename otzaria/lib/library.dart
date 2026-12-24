@@ -216,8 +216,9 @@ final class SeforimLibrary {
   /// library first: a rebuild replaces the directory; then open again).
   ///
   /// [bookOrder]: the host's own book order (book ids, first first): the build,
-  /// the per-book update and its repack follow it, so no [resort] is needed
-  /// after an update. [threads] / [lowPriority]: the writers' resources (an
+  /// the per-book update and its repack follow it; an index in another order
+  /// (built before it was given, or the catalog order changed) is repacked
+  /// into it, so the host never re-sorts. [threads] / [lowPriority]: the writers' resources (an
   /// economy mode: 1 thread, low priority). The stream ends when the index is
   /// searchable: an update's background merge goes on behind it.
   static Stream<IndexBuildProgress> buildOrUpdateIndex(SeforimDataSourceOpener open, String indexDir,
@@ -293,7 +294,7 @@ final class SeforimLibrary {
   }
 
   /// Book titles by id (virtual notes books included), cached until the index
-  /// changes ([reload], [resort]).
+  /// changes ([reload]).
   Future<Map<int, String>> bookTitles() async => _titles ??= await source.bookTitles();
 
   // -- user documents (issue #44) --
@@ -1247,18 +1248,6 @@ final class SeforimLibrary {
   static List<TextMatch> findInText(String text, List<String> words,
           {bool phrase = false, bool ignoreQuotes = false, bool matchMarks = false}) =>
       findAllMatches(text, words, phrase: phrase, ignoreQuotes: ignoreQuotes, matchMarks: matchMarks);
-
-  /// Re-sorts the index into the host's own catalog order (book ids, first
-  /// first; a book left out goes after the listed ones): one merge on the
-  /// worker, then searches come back in that order. A later per-book update
-  /// repacks in seforim.db's catalog order again, unless [buildOrUpdateIndex]
-  /// gets the same `bookOrder`.
-  Future<void> resort(List<int> bookOrder, {SearchCancelToken? cancel}) async {
-    final w = await worker.openWriter();
-    await w.resortAndClose(bookOrder, cancel: cancel);
-    await worker.reload();
-    _titles = null;
-  }
 
   /// Picks up an index changed by [buildOrUpdateIndex] (the book titles are
   /// read again: a per-book update may add, drop or rename books).

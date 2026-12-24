@@ -3718,6 +3718,20 @@ User regex = a flag on the word (`regex`, the pattern) or the search's `line_reg
 - **On the line** (crosses spaces, `^` / `$`, `\b`): the index finds likely lines from the
   pattern's fixed words, the regex checks each line's text (the host feeds the texts). In
   the book view and, since ABI 71, over the library (appendix D).
+- **Known deficiency (kept by choice): no lookup of words by length.** The term dictionary is
+  sorted by text, so a pattern that only asks for a length (`/[א-ת]{15,}/`: every Hebrew word of 15
+  letters or more) keeps every shorter prefix alive and walks the whole dictionary once (issue #55
+  item 6; ~2.5 s on the full library before the change below). A capped walk whose matches stay
+  under the cap now reads them in one depth-first pass (tantivy `AutomatonWeight::all_under_cap`)
+  instead of the shortest-first walk, which held every level's frontier. Nothing more was built
+  (no in-memory length list, no index change) because we know of no real-life use for searching by
+  word length. If it is ever needed it must be fixed with a by-length term list, which is an index
+  format change.
+- **The clause caps never leave every line a candidate.** On the line, a fixed word or position
+  atom naming more than 50,000 terms / 3,000,000 postings is skipped only while another condition
+  narrows; when none is left, the dropped condition with the fewest postings (else one atom per
+  chain) is read after all, walked up to the library's line count in postings (issue #55 item 6,
+  `LineIndex::capped_fallback`).
 
 #### Wildcard limits (FtsLib)
 

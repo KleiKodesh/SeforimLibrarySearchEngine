@@ -3238,7 +3238,23 @@ impl LineIndex {
             eprintln!("  [timing] collect {} hits: {:.1} ms", hits.len(), t.elapsed().as_secs_f64() * 1000.0);
         }
         let t_terms = std::time::Instant::now();
-        // The walks ran inside scorer creation: their caps are known now.
+        // Cross-line over several segments: a slot reports a term only from
+        // the segments where its scorer walked it, and an AND or a span skips
+        // the later slots in a segment where an earlier one has no term. A
+        // pair whose lines sit in different segments (a per-book update, or a
+        // build's writer threads) then lost the slot's terms of the other
+        // segment. Every slot of the searched weight reports its terms in
+        // every segment first: the same weight, so its walks do not run again,
+        // and no scorer or postings are built (issue #55 item 48, issue #53).
+        // Before the caps are read: a slot may be walked here for the first time.
+        if cross && searcher.segment_readers().len() > 1 {
+            for segment in searcher.segment_readers() {
+                weight.collect_matched_terms(segment)?;
+            }
+        }
+        // The walks of the searched weight ran (inside scorer creation, or
+        // just above): their caps are known now. Not covered: a negative word
+        // first walked by the cross-line pass below.
         let truncated = watched.iter().any(|s| s.is_truncated());
         if request.decline_over_cap && truncated {
             return Ok(SearchResult::declined_with(session, with_fm_notice(notices)));
@@ -3278,19 +3294,6 @@ impl LineIndex {
             session.unmarked = self.unmarked_terms(request, &searcher, walk)?;
         }
 
-        // Cross-line over several segments: a slot reports a term only from
-        // the segments where its scorer was built, and an AND skips the
-        // later clauses' scorers in a segment where an earlier one has no
-        // term. A pair whose lines sit in different segments (a per-book
-        // update, or a build's writer threads) then lost the slot's terms of
-        // the other segment. Every clause of the searched weight reports its
-        // terms in every segment first: the same weight, so its walks do not
-        // run again, and no scorer or postings are built (issue #55 item 48).
-        if cross && searcher.segment_readers().len() > 1 {
-            for segment in searcher.segment_readers() {
-                weight.collect_matched_terms(segment)?;
-            }
-        }
         // The main query's matcher, if it can match at all.
         let mut group_terms: Vec<Vec<String>> = sinks.iter().map(|s| s.take_strings()).collect();
         // every slot's terms, empty ones included (aligned with `main_slots`)

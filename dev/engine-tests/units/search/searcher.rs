@@ -2185,6 +2185,81 @@ fn cross_line_deleted_next_line_and_in_line_wins() {
     assert_eq!(passing(&index, &o, &texts), vec![(2, false)]);
 }
 
+/// A phrase continuing to the next line is found when the two lines sit in
+/// different segments: even lines in one segment, odd lines in another,
+/// every word on one line only. A span weight reports each slot's terms in
+/// every segment, also after a slot with none there (issue #53).
+#[test]
+fn cross_line_phrase_across_segments_finds_every_pair() {
+    // three-letter words of letters that never spell a Divine Name
+    const LETTERS: [char; 18] = [
+        '\u{05d1}', '\u{05d2}', '\u{05d3}', '\u{05d6}', '\u{05d7}', '\u{05d8}', '\u{05db}', '\u{05dc}', '\u{05de}',
+        '\u{05e0}', '\u{05e1}', '\u{05e2}', '\u{05e4}', '\u{05e6}', '\u{05e7}', '\u{05e8}', '\u{05e9}', '\u{05ea}',
+    ];
+    let word = |n: usize| -> String { [n / 324 % 18, n / 18 % 18, n % 18].iter().map(|&i| LETTERS[i]).collect() };
+    let texts: Vec<String> = (0..40).map(|i| format!("{} {}", word(2 * i + 400), word(2 * i + 401))).collect();
+    let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, false)).collect();
+    for positions in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        for parity in [0, 1] {
+            for d in docs.iter().filter(|d| d.line_id % 2 == parity) {
+                w.add(d).unwrap();
+            }
+            w.commit(None).unwrap();
+        }
+        assert_eq!(index.reader().unwrap().searcher().segment_readers().len(), 2, "one segment per parity");
+        for i in 0..39usize {
+            // line i's last word, then line i + 1's first
+            let o = SearchOptions {
+                proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
+                cross_line: true,
+                ..ftslib_query_syntax::opts_plain(&format!("{} {}", word(2 * i + 401), word(2 * i + 402)))
+            };
+            assert_eq!(passing(&index, &o, &texts), vec![(i as u64, true)], "positions={positions} pair {i}");
+        }
+    }
+}
+
+/// A cap first reached while the terms of every segment are collected (no
+/// scorer walked the word: each segment lacks an earlier one) is reported,
+/// and `decline_over_cap` declines on it (issue #53).
+#[test]
+fn cross_line_cap_reached_only_across_segments_is_reported() {
+    let p = "\u{05d8}\u{05db}\u{05dc}";
+    // line 0 (first segment) ends with A; line 1 (second one) is B + the
+    // first form of p* (kept by the cap: equal lengths, then term order);
+    // the other forms are on lines of their own
+    let forms = ['\u{05d1}', '\u{05d2}', '\u{05d3}', '\u{05d6}', '\u{05d7}'].map(|c| format!("{p}{c}"));
+    for positions in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        w.add(&xline(0, 1, XA, false)).unwrap();
+        w.commit(None).unwrap();
+        w.add(&xline(1, 1, &format!("{XB} {}", forms[0]), false)).unwrap();
+        for (i, form) in forms.iter().enumerate().skip(1) {
+            w.add(&xline(i as u64 + 1, 1, form, false)).unwrap();
+        }
+        w.commit(None).unwrap();
+        assert_eq!(index.reader().unwrap().searcher().segment_readers().len(), 2);
+        let o = |cap: usize, decline_over_cap: bool| SearchOptions {
+            proximity: Some(ProximitySpec::Ordered { gaps: vec![0, 0] }),
+            cross_line: true,
+            max_expanded_terms: cap,
+            decline_over_cap,
+            ..ftslib_query_syntax::opts_plain(&format!("{XA} {XB} {p}*"))
+        };
+        for (cap, truncated) in [(0, false), (3, true)] {
+            let r = index.search_options(&o(cap, false)).unwrap();
+            assert_eq!(r.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), vec![0], "positions={positions} cap={cap}");
+            assert_eq!(r.truncated(), truncated, "positions={positions} cap={cap}");
+            assert_eq!(index.search_options(&o(cap, true)).unwrap().info().declined, truncated, "positions={positions} cap={cap}");
+        }
+    }
+}
+
 /// The cross-line pass equals a brute-force text reference
 /// (`_cross_line::oracle`: every line located alone, else joined with the
 /// next one, on the texts): the passing hits, crossed or not, and the

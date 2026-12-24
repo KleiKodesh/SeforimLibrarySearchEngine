@@ -258,7 +258,7 @@ fn merge_all_purges_the_deletes_of_one_segment() {
         false,
         &[line(1, "שורה"), line(2, "שורה"), line(3, "שורה")],
     );
-    let mut w = index.writer(50_000_000, 1).unwrap();
+    let w = index.writer(50_000_000, 1).unwrap();
     w.merge_all().unwrap();
     let mut w = index.writer(50_000_000, 1).unwrap();
     w.delete(2);
@@ -289,4 +289,68 @@ fn a_resort_clears_an_earlier_repack_record() {
     let w = index.writer(50_000_000, 1).unwrap();
     w.resort_and_close(&[1, 2], None, None).unwrap();
     assert!(!index.background_merge_pending());
+}
+
+/// Item 69: find in an open text takes a paired reading typed among the
+/// words as the text holds it, one position (both readings marked).
+#[test]
+fn find_in_text_takes_a_typed_paired_reading_as_one_position() {
+    let text = "\u{05D0}\u{05D1} (\u{05D2}\u{05D3}) [\u{05D4}\u{05D5}] \u{05D6}\u{05D7}";
+    let typed: [&[&str]; 2] = [
+        &["\u{05D0}\u{05D1}", "(\u{05D2}\u{05D3})", "[\u{05D4}\u{05D5}]", "\u{05D6}\u{05D7}"],
+        &["\u{05D0}\u{05D1} (\u{05D2}\u{05D3}) [\u{05D4}\u{05D5}] \u{05D6}\u{05D7}"],
+    ];
+    for words in typed {
+        let p = PreparedQueryGroups::from_text_words(words, false, false);
+        assert_eq!(p.group_count(), 3, "{words:?}");
+        let marks = SnippetWindowLocator::new(8).find_all_matches(text, &p, true, false).to_vec();
+        assert_eq!(marks.len() / 3, 4, "{words:?}: {marks:?}");
+    }
+    // without a paired reading every word is still its own group
+    let p = PreparedQueryGroups::from_text_words(&["\u{05D0}\u{05D1}", "\u{05D6}\u{05D7}"], false, false);
+    assert_eq!(p.group_count(), 2);
+}
+
+/// Item 75: autocomplete reads a line of parts as the index does: a phrase
+/// and its continuation never span two parts.
+#[test]
+fn autocomplete_continues_no_phrase_into_the_next_part() {
+    use seforim_engine::index::schema::{sample_line_spec, Role};
+    use seforim_engine::inline_suggest::{CompletionOptions, CompletionStep};
+    let texts = [
+        join_parts("\u{05D0}\u{05D1} \u{05D2}\u{05D3}", &["\u{05D4}\u{05D5} \u{05D6}\u{05D7}"]),
+        "\u{05D8}\u{05D9} \u{05DB}\u{05DC} \u{05DE}\u{05E0} \u{05E1}\u{05E2}".to_string(),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let mut spec = sample_line_spec(true, false);
+    let text = spec.roles[&Role::Text].clone();
+    let field = spec.fields.iter_mut().find(|f| f.name == text).unwrap();
+    field.tokenizer = Some(HEBREW_PARTS_TOKENIZER_NAME.into());
+    let index = LineIndex::create(dir.path(), &spec).unwrap();
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    for (i, t) in texts.iter().enumerate() {
+        w.add(&LineDoc { line_id: 1 + i as u64, position: i as u64, book_id: 1, text: t.clone(), scope_key: None, no_cross: false, extra: Vec::new() })
+            .unwrap();
+    }
+    w.commit(None).unwrap();
+    drop(w);
+    index.reload().unwrap();
+    let complete = |typed: &str| {
+        let mut s = index.completion(CompletionOptions::default());
+        s.set_text(typed);
+        loop {
+            match s.next(&index, None).unwrap() {
+                CompletionStep::NeedTexts { line_ids } => {
+                    s.add_texts(line_ids.iter().map(|id| (*id, texts.get(*id as usize - 1).cloned())).collect::<Vec<_>>());
+                }
+                CompletionStep::Paused => {}
+                done => return done,
+            }
+        }
+    };
+    // inside one line of one part: offered
+    let CompletionStep::Found { completion } = complete("\u{05D8}\u{05D9} \u{05DB}\u{05DC} ") else { panic!("a one-part line completes") };
+    assert_eq!(completion.words.join(" "), "\u{05DE}\u{05E0} \u{05E1}\u{05E2}");
+    // the first part ends after the phrase: nothing from the note
+    assert!(!matches!(complete("\u{05D0}\u{05D1} \u{05D2}\u{05D3} "), CompletionStep::Found { .. }));
 }

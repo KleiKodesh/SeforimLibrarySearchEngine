@@ -517,7 +517,17 @@ impl SnippetWindowLocator {
                 }
             }
             if run.len() == k {
-                run.iter().for_each(|&v| mask[v] = true);
+                for (g, &v) in run.iter().enumerate() {
+                    mask[v] = true;
+                    // both readings of a paired reading that fill the group
+                    let mut w = v + 1;
+                    while w < n && tokens[w].position == tokens[v].position {
+                        if in_group(ordinals, prepared, w, g) {
+                            mask[w] = true;
+                        }
+                        w += 1;
+                    }
+                }
             }
         }
         collect_mark_ranges(tokens, ordinals, 0, usize::MAX, mark_ranges, Some((&mask[..], 0)));
@@ -739,6 +749,35 @@ impl SnippetWindowLocator {
         original_group_count: usize,
         max_word_distance: usize,
     ) -> SnippetDescriptor<'_> {
+        self.locate_within(prepared, term_map, require_ordered, original_group_count, max_word_distance, false)
+    }
+
+    /// [`locate_tokenized_within`](Self::locate_tokenized_within) for a
+    /// caller that drops a text with no window within the distance (or no
+    /// ordered one): such a text is [`SnippetDescriptor::NO_MATCH`] after its
+    /// first failed scan, with no second scan for the tightest window
+    /// overall and no window or marks built (issue #55 item 67). A passing
+    /// text gets the same descriptor.
+    pub(crate) fn locate_tokenized_passing(
+        &mut self,
+        prepared: &PreparedQueryGroups,
+        term_map: &[u32],
+        require_ordered: bool,
+        original_group_count: usize,
+        max_word_distance: usize,
+    ) -> SnippetDescriptor<'_> {
+        self.locate_within(prepared, term_map, require_ordered, original_group_count, max_word_distance, true)
+    }
+
+    fn locate_within(
+        &mut self,
+        prepared: &PreparedQueryGroups,
+        term_map: &[u32],
+        require_ordered: bool,
+        original_group_count: usize,
+        max_word_distance: usize,
+        drop_failing: bool,
+    ) -> SnippetDescriptor<'_> {
         if prepared.is_empty() {
             return SnippetDescriptor::NO_MATCH;
         }
@@ -809,7 +848,7 @@ impl SnippetWindowLocator {
         let ordered_best = if ordered {
             ordered_cover_window(sub.0, sub.1, prepared, brk_s, marks, *word_span, pos_limit)
                 .or_else(|| {
-                    if pos_limit == usize::MAX {
+                    if pos_limit == usize::MAX || drop_failing {
                         None
                     } else {
                         ordered_cover_window(sub.0, sub.1, prepared, brk_s, marks, *word_span, usize::MAX)
@@ -819,11 +858,15 @@ impl SnippetWindowLocator {
         } else {
             None
         };
+        // no ordered window: not a match (the caller drops it)
+        if drop_failing && ordered && ordered_best.is_none() {
+            return SnippetDescriptor::NO_MATCH;
+        }
         let (i_left, i_right, score) = match ordered_best {
             Some(w) => w,
             None => {
                 let mut w = find_window(sub.0, sub.1, prepared, group_count, required, brk_s, *word_span, pos_limit);
-                if w.2 == usize::MAX && pos_limit != usize::MAX {
+                if w.2 == usize::MAX && pos_limit != usize::MAX && !drop_failing {
                     w = find_window(sub.0, sub.1, prepared, group_count, required, brk_s, *word_span, usize::MAX);
                 }
                 shift(w)
@@ -2367,23 +2410,39 @@ impl PreparedQueryGroups {
     /// Literal terms for find in an open text
     /// ([`SnippetWindowLocator::find_all_matches`](crate::SnippetWindowLocator::find_all_matches)):
     /// every word of `words` as the line scanner normalizes it (`keep_marks`:
-    /// as a marks-keeping locator does), in order, each its own group; with
-    /// `ignore_quotes` its quotes removed (a word left with none is dropped).
+    /// as a marks-keeping locator does), in order, each word position its
+    /// own group; with `ignore_quotes` its quotes removed (a word left with
+    /// none is dropped). The words are scanned as one text, so a paired
+    /// reading `(X) [Y]` typed among them is one position, as in the text:
+    /// X and Y are one group, either one fills it (issue #55 item 69).
     pub fn from_text_words<T: AsRef<str>>(words: &[T], keep_marks: bool, ignore_quotes: bool) -> PreparedQueryGroups {
-        let mut terms: Vec<String> = Vec::new();
-        for w in words {
-            crate::tokenizer::html_tokenizer::scan_with(w.as_ref(), keep_marks, |term, _| {
-                let term: String = if ignore_quotes {
-                    term.chars().filter(|&c| !crate::tokenizer::character_classifier::is_term_quote(c)).collect()
-                } else {
-                    term.to_string()
-                };
-                if !term.is_empty() {
-                    terms.push(term);
+        let joined = words.iter().map(|w| w.as_ref()).collect::<Vec<_>>().join(" ");
+        let mut groups: Vec<Vec<String>> = Vec::new();
+        let mut last: Option<usize> = None;
+        crate::tokenizer::html_tokenizer::scan_with(&joined, keep_marks, |term, span| {
+            let term: String = if ignore_quotes {
+                term.chars().filter(|&c| !crate::tokenizer::character_classifier::is_term_quote(c)).collect()
+            } else {
+                term.to_string()
+            };
+            if term.is_empty() {
+                return;
+            }
+            match groups.last_mut() {
+                Some(group) if last == Some(span.position) => {
+                    if !group.contains(&term) {
+                        group.push(term);
+                    }
                 }
-            });
+                _ => groups.push(vec![term]),
+            }
+            last = Some(span.position);
+        });
+        if groups.iter().all(|g| g.len() == 1) {
+            let terms: Vec<&str> = groups.iter().map(|g| g[0].as_str()).collect();
+            return Self::from_literal_terms(&terms);
         }
-        Self::from_literal_terms(&terms)
+        Self::from_groups(&groups)
     }
 
     /// The term's place in `building` (added when new). `index` borrows the
@@ -2547,7 +2606,17 @@ pub(crate) struct TermTable {
     pub(crate) ids: std::collections::HashMap<String, u32>,
     pub(crate) terms: Vec<String>,
     pub(crate) sent: usize,
+    /// Per matcher, each prepared term ordinal's search-wide id
+    /// ([`MARK_UNSET`] until first seen, [`MARK_DROPPED`] for an
+    /// unmarked-only term): a mark looks its term up once per search, not
+    /// once per mark (issue #55 item 73).
+    pub(crate) mark_ids: Vec<Vec<u32>>,
 }
+
+/// A [`TermTable::mark_ids`] slot not numbered yet.
+const MARK_UNSET: u32 = u32::MAX;
+/// A [`TermTable::mark_ids`] slot of a term whose marks are dropped.
+const MARK_DROPPED: u32 = u32::MAX - 1;
 
 impl TermTable {
     fn id_of(&mut self, term: &str) -> u32 {
@@ -2729,7 +2798,7 @@ impl Matcher {
             return SnippetSession::raw(d, usize::MAX);
         }
         locator.set_min_groups(self.min_groups);
-        let d = locator.locate_tokenized_within(
+        let d = locator.locate_tokenized_passing(
             &self.prepared,
             map,
             self.require_ordered,
@@ -2924,7 +2993,7 @@ impl NegativeFilter {
         // the negative always needs ALL its words, whatever the positive's mode
         locator.set_min_groups(0);
         // any occurrence set within the distance excludes (the locator's rule)
-        let d = locator.locate_tokenized_within(&self.prepared, map, self.require_ordered, 0, self.max_word_distance);
+        let d = locator.locate_tokenized_passing(&self.prepared, map, self.require_ordered, 0, self.max_word_distance);
         let hit = d.is_match && d.word_distance <= self.max_word_distance;
         locator.set_min_groups(min_groups);
         hit
@@ -3453,18 +3522,33 @@ impl SnippetSession {
     /// search-wide term ids, the marks of unmarked-only terms dropped.
     fn number_marks(&mut self, i: usize, mut s: Snippet) -> Snippet {
         let prepared = &self.matchers[i].prepared;
-        if !self.unmarked.is_empty() {
-            let unmarked = &self.unmarked;
+        let table = &mut self.terms;
+        if table.mark_ids.len() <= i {
+            table.mark_ids.resize_with(i + 1, Vec::new);
+        }
+        let mut ids = std::mem::take(&mut table.mark_ids[i]);
+        if ids.len() < prepared.term_count() {
+            ids.resize(prepared.term_count(), MARK_UNSET);
+        }
+        let mut dropped = false;
+        for m in s.marks.chunks_exact_mut(3) {
+            let ordinal = m[2] as usize;
+            if ids[ordinal] == MARK_UNSET {
+                let term = prepared.term_at(ordinal);
+                ids[ordinal] = if self.unmarked.contains(term) { MARK_DROPPED } else { table.id_of(term) };
+            }
+            m[2] = ids[ordinal];
+            dropped |= m[2] == MARK_DROPPED;
+        }
+        table.mark_ids[i] = ids;
+        if dropped {
             let mut kept = Vec::with_capacity(s.marks.len());
             for m in s.marks.chunks_exact(3) {
-                if !unmarked.contains(prepared.term_at(m[2] as usize)) {
+                if m[2] != MARK_DROPPED {
                     kept.extend_from_slice(m);
                 }
             }
             s.marks = kept;
-        }
-        for m in s.marks.chunks_exact_mut(3) {
-            m[2] = self.terms.id_of(prepared.term_at(m[2] as usize));
         }
         s
     }

@@ -1664,8 +1664,19 @@ impl MainWeights {
                 }
                 if ranked && !partial && m.slots.len() > 1 && all_fuzzy(&m.slots) {
                     let mut words = Vec::with_capacity(m.slots.len());
-                    for g in &m.slots {
-                        words.push(spellings(searcher, field, &first_root(g), plan.marked_terms)?);
+                    for (i, g) in m.slots.iter().enumerate() {
+                        let root = first_root(g);
+                        // the fuzzy slot read its typed word's spellings already
+                        // (one dictionary walk per word, issue #55 item 57)
+                        let known = w.fuzzy[i]
+                            .as_ref()
+                            .and_then(|f| f.exact.first())
+                            .filter(|_| fuzzy_slot_of(g).is_some_and(|f| f.word == root))
+                            .map(|(s, _)| s.clone());
+                        words.push(match known {
+                            Some(s) => s,
+                            None => spellings(searcher, field, &root, plan.marked_terms)?,
+                        });
                     }
                     w.fuzzy_phrase = Some(words);
                 }

@@ -1296,6 +1296,13 @@ impl SpanTermSource for AnySource {
         for source in &self.0 {
             all.extend(source.match_term_infos(reader)?);
         }
+        // two sources matching the same index term: its postings opened once
+        // (issue #55 item 32: a term is known by its postings' place in the segment)
+        if self.0.len() > 1 {
+            let key = |i: &tantivy::postings::TermInfo| (i.postings_range.start, i.postings_range.end, i.positions_range.start, i.doc_freq);
+            all.sort_unstable_by_key(key);
+            all.dedup_by_key(|i| key(i));
+        }
         Ok(all)
     }
 }
@@ -2086,8 +2093,9 @@ impl LineIndex {
             for g in members {
                 if let Some(q) = self.group_query(g, &sink, searcher, walk)? {
                     let w = q.weight(tantivy::query::EnableScoring::disabled_from_searcher(searcher))?;
+                    // the terms only: no scorer, no postings opened
                     for segment in searcher.segment_readers() {
-                        let _ = w.scorer(segment, 1.0)?;
+                        w.collect_matched_terms(segment)?;
                     }
                 }
             }
@@ -2900,12 +2908,13 @@ impl LineIndex {
         // A vocalized negative (and its phrases) sees only lines that carry a mark.
         let negative_vocalized = request.exclude.as_ref().is_some_and(|e| e.vocalized);
         let mut query_negatives: Vec<Box<dyn Query>> = Vec::new();
-        // Builds the scorers once so the walks report the excluded forms of
-        // a text-level part; the docs themselves are not needed.
+        // Fills the sinks so the walks report the excluded forms of a
+        // text-level part: the terms only, no scorer and no postings opened
+        // (the docs are not needed; issue #55 item 50).
         let fill_sinks = |q: &dyn Query| -> Result<()> {
             let w = q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?;
             for segment in searcher.segment_readers() {
-                let _ = w.scorer(segment, 1.0)?;
+                w.collect_matched_terms(segment)?;
             }
             Ok(())
         };
@@ -3358,25 +3367,12 @@ impl LineIndex {
         // later clauses' scorers in a segment where an earlier one has no
         // term. A pair whose lines sit in different segments (a per-book
         // update, or a build's writer threads) then lost the slot's terms of
-        // the other segment. Walk every slot in every segment into its own
-        // sink first (the same walk: the same terms; only when it matters).
+        // the other segment. Every clause of the searched weight reports its
+        // terms in every segment first: the same weight, so its walks do not
+        // run again, and no scorer or postings are built (issue #55 item 48).
         if cross && searcher.segment_readers().len() > 1 {
-            let walk_all = |group: &GroupSpec, sink: &MatchedTermsSink| -> Result<()> {
-                if let Some(q) = self.group_query(group, sink, &searcher, walk)? {
-                    let w = q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?;
-                    for segment in searcher.segment_readers() {
-                        let _ = w.scorer(segment, 1.0)?;
-                    }
-                }
-                Ok(())
-            };
-            for (group, sink) in main_slots.iter().zip(&sinks) {
-                walk_all(group, sink)?;
-            }
-            for ((alt_sinks, _), groups) in alternatives.iter().zip(&alternative_groups) {
-                for (group, sink) in groups.iter().zip(alt_sinks) {
-                    walk_all(group, sink)?;
-                }
+            for segment in searcher.segment_readers() {
+                weight.collect_matched_terms(segment)?;
             }
         }
         // The main query's matcher, if it can match at all.

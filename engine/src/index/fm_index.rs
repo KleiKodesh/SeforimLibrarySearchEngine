@@ -1702,17 +1702,47 @@ fn terms_of<T: Send>(
 /// it are dropped before the cap.
 pub type InScope<'a> = &'a (dyn Fn(usize, &[u8]) -> Result<bool> + Sync);
 
-/// `got` (part `part`'s verified candidates) without the terms outside the scope.
-fn scoped<T>(part: usize, got: Vec<(T, Vec<u8>)>, in_scope: Option<InScope<'_>>) -> Result<Vec<(T, Vec<u8>)>> {
+/// `got` (part `part`'s verified candidates) without the terms outside the
+/// scope. Each check reads the term's postings to the scope's ranges: many
+/// candidates are checked on the search pool, and a cancelled search stops
+/// within 1024 candidates (issue #55 item 35).
+fn scoped<T: Send>(part: usize, got: Ranked<T>, in_scope: Option<InScope<'_>>, cancel: Option<&CancelToken>) -> Result<Ranked<T>> {
     let Some(f) = in_scope else { return Ok(got) };
-    let mut out = Vec::with_capacity(got.len());
-    for x in got {
-        if f(part, &x.1)? {
-            out.push(x);
+    let keep = |got: Ranked<T>| -> Result<Ranked<T>> {
+        let mut out = Vec::with_capacity(got.len());
+        for (i, x) in got.into_iter().enumerate() {
+            check_cancel(i, cancel)?;
+            if f(part, &x.1)? {
+                out.push(x);
+            }
         }
+        Ok(out)
+    };
+    let pool = crate::search::searcher::pool::search_pool();
+    if got.len() < PARALLEL_SCOPE_MIN || pool.current_num_threads() < 2 {
+        return keep(got);
+    }
+    use rayon::prelude::*;
+    let size = got.len().div_ceil(pool.current_num_threads() * 2);
+    let mut chunks: Vec<Ranked<T>> = Vec::new();
+    let mut rest = got.into_iter().peekable();
+    while rest.peek().is_some() {
+        chunks.push(rest.by_ref().take(size).collect());
+    }
+    let parts: Vec<Result<Ranked<T>>> = pool.install(|| chunks.into_par_iter().map(keep).collect());
+    let mut out = Vec::new();
+    for part in parts {
+        out.extend(part?);
     }
     Ok(out)
 }
+
+/// Verified candidates: (rank or another key, term bytes).
+type Ranked<T> = Vec<(T, Vec<u8>)>;
+
+/// Candidates at or above this count are checked against a scope on the
+/// search pool ([`scoped`]).
+const PARALLEL_SCOPE_MIN: usize = 1024;
 
 /// Rows at or above this count are read on the search pool ([`terms_of`]).
 const PARALLEL_ROWS_MIN: usize = 4096;
@@ -1866,7 +1896,7 @@ pub fn expand_wildcard(
             };
             ok.then(|| (0u32, term.to_vec()))
         })?;
-        kept.extend(scoped(part, got, in_scope)?);
+        kept.extend(scoped(part, got, in_scope, cancel)?);
     }
     cap_like_the_walk(parts, kept, cap, marked_terms, &[])
 }
@@ -1903,7 +1933,7 @@ pub fn expand_cores(
         rows.sort_unstable();
         rows.dedup();
         let got = terms_of(inverted.terms(), &rows, cancel, |term| accepts(term).then(|| (0u32, term.to_vec())))?;
-        kept.extend(scoped(part, got, in_scope)?);
+        kept.extend(scoped(part, got, in_scope, cancel)?);
     }
     // the rank only orders a cut: read it only when the candidates overflow the cap
     // (more terms than the cap; the cut itself counts forms, as the walk)

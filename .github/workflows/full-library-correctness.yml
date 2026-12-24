@@ -65,6 +65,8 @@ jobs:
       - name: run (db, tools, indexes pos/nopos/ftslib/otzaria, parity, speed of all four engines on this one machine)
         shell: bash
         run: |
+          # the KitveiHakodesh checkout is read by git from run-all.sh (its FtsLib baseline commit)
+          git config --global --add safe.directory '*'
           cat >> dev/full-library-runs/full-library.local.env <<EOF
           KITVEI_DIR=$(cygpath -u "$GITHUB_WORKSPACE")/kkp/KitveiHakodesh
           TOOLS="engine demo ftslibdump otzaria"

@@ -517,25 +517,7 @@ pub fn pattern_automaton(pattern: &Hir, start: bool, end: bool) -> Result<QuoteF
 /// `fragment`, with any text before it unless `start` and after it unless
 /// `end` (`.*fragment.*` when neither).
 pub fn fragment_automaton(fragment: &str, start: bool, end: bool) -> Result<QuoteFree<RegexTermAutomaton>, String> {
-    let any = || {
-        Hir::repetition(Repetition {
-            min: 0,
-            max: None,
-            greedy: true,
-            sub: Box::new(Hir::class(Class::Unicode(ClassUnicode::new([ClassUnicodeRange::new('\0', char::MAX)])))),
-        })
-    };
-    let mut parts = Vec::with_capacity(3);
-    if !start {
-        parts.push(any());
-    }
-    parts.push(Hir::literal(fragment.as_bytes().to_vec()));
-    if !end {
-        parts.push(any());
-    }
-    let hir = Hir::concat(parts);
-    let dfa = build_dfa(&hir)?;
-    Ok(QuoteFree::new(RegexTermAutomaton(Arc::new(TermPart { dfa, verify: None })), true))
+    pattern_automaton(&Hir::literal(fragment.as_bytes().to_vec()), start, end)
 }
 
 /// Otzaria's `TERM_ALPHABET`: letters, digits and quotes that index terms
@@ -741,17 +723,17 @@ fn build_term_part(pattern: &str) -> Compiled {
 pub struct RegexTermAutomaton(Arc<TermPart>);
 
 impl Automaton for RegexTermAutomaton {
-    type State = (StateID, Option<Vec<u8>>);
+    type State = (StateID, Option<ReadBytes>);
 
     fn start(&self) -> Self::State {
-        (self.0.dfa.start, self.0.verify.as_ref().map(|_| Vec::new()))
+        (self.0.dfa.start, self.0.verify.as_ref().map(|_| ReadBytes::default()))
     }
 
     fn is_match(&self, state: &Self::State) -> bool {
         let dfa = &self.0.dfa.dfa;
         dfa.is_match_state(dfa.next_eoi_state(state.0))
             && match (&self.0.verify, &state.1) {
-                (Some(v), Some(bytes)) => std::str::from_utf8(bytes).is_ok_and(|t| v.is_match(t)),
+                (Some(v), Some(bytes)) => std::str::from_utf8(&bytes.to_vec()).is_ok_and(|t| v.is_match(t)),
                 _ => true,
             }
     }
@@ -762,12 +744,40 @@ impl Automaton for RegexTermAutomaton {
 
     fn accept(&self, state: &Self::State, byte: u8) -> Self::State {
         let next = self.0.dfa.dfa.next_state(state.0, byte);
-        let bytes = state.1.as_ref().map(|b| {
-            let mut b = b.clone();
-            b.push(byte);
-            b
-        });
-        (next, bytes)
+        (next, state.1.as_ref().map(|b| b.push(byte)))
+    }
+}
+
+/// The term bytes a verifier reads, kept while the walk steps: a shared
+/// list, newest byte first, so a step adds one link and copies nothing
+/// (a copied buffer made a term's walk quadratic in its length, issue #55
+/// item 65); the bytes are put in order only when a state is tested.
+#[derive(Debug, Clone, Default)]
+pub struct ReadBytes(Option<Arc<ReadLink>>);
+
+#[derive(Debug)]
+struct ReadLink {
+    byte: u8,
+    len: usize,
+    prev: Option<Arc<ReadLink>>,
+}
+
+impl ReadBytes {
+    fn push(&self, byte: u8) -> ReadBytes {
+        let len = self.0.as_ref().map_or(0, |l| l.len) + 1;
+        ReadBytes(Some(Arc::new(ReadLink { byte, len, prev: self.0.clone() })))
+    }
+
+    fn to_vec(&self) -> Vec<u8> {
+        let mut out = vec![0u8; self.0.as_ref().map_or(0, |l| l.len)];
+        let mut at = self.0.as_deref();
+        let mut i = out.len();
+        while let Some(link) = at {
+            i -= 1;
+            out[i] = link.byte;
+            at = link.prev.as_deref();
+        }
+        out
     }
 }
 
@@ -1599,7 +1609,7 @@ impl LineIndex {
             cancel.clone(),
         );
         session.count_needs_text = true;
-        let weight = query.weight(EnableScoring::disabled_from_searcher(&searcher))?;
+        let weight: Arc<dyn tantivy::query::Weight> = Arc::from(query.weight(EnableScoring::disabled_from_searcher(&searcher))?);
         // catalog order (Otzaria sorts its line hits by catalogue): on an
         // index sorted by position each segment's scorer streams in catalog
         // order and several are merged by position, nothing collected ahead;
@@ -1619,7 +1629,24 @@ impl LineIndex {
         };
         let sorted = self.position_sorted();
         let segments = searcher.segment_readers();
-        let source = if request.order != ResultsOrder::Generation && sorted && peers.iter().all(|p| p.position_sorted()) {
+        // generation order on the one catalog-ordered segment: streamed, one
+        // scan per generation (its books' doc ranges), as a word search in
+        // that order (issue #55 item 61)
+        let groups = match segments {
+            [one] if request.order == ResultsOrder::Generation && sorted && peers.is_empty() => {
+                self.generation_groups(one, books.as_ref(), &request.book_generations)?
+            }
+            _ => None,
+        };
+        let source = if let Some(groups) = groups {
+            let segment = &segments[0];
+            let start = match request.after_position {
+                Some(after) => self.first_doc_after(segment, after)?,
+                None => 0,
+            };
+            let first = crate::search::searcher::pool::search_pool().install(|| weight.scorer(segment, 1.0))?;
+            Source::groups(weight.clone(), segment, &collector, groups, first, start, None)
+        } else if request.order != ResultsOrder::Generation && sorted && peers.iter().all(|p| p.position_sorted()) {
             if let [one] = segments {
                 scan(0, one)?
             } else {
@@ -1681,13 +1708,13 @@ impl LineIndex {
         order.sort_by_key(|clause| !clause.iter().all(|f| f.start));
         // each selective clause: its summed doc counts and its terms (none:
         // a fixed word no line holds)
-        let mut clauses: Vec<(u64, BTreeSet<Vec<u8>>)> = Vec::new();
+        let mut clauses: Vec<(u64, TermSet)> = Vec::new();
         for clause in order {
             let cheap = clause.iter().all(|f| f.start);
             if !cheap && clauses.iter().any(|(postings, _)| *postings <= FEW_POSTINGS) {
                 break;
             }
-            let mut terms: BTreeSet<Vec<u8>> = BTreeSet::new();
+            let mut terms: TermSet = TermSet::default();
             let mut postings = 0u64;
             let mut selective = true;
             for fragment in clause {
@@ -1695,7 +1722,7 @@ impl LineIndex {
                 let found = match walked.get(&key) {
                     Some(found) => found.clone(),
                     None => {
-                        let found = self.fragment_terms(fragment, searcher, sidecars.as_deref(), cancel)?;
+                        let found = self.fragment_terms(fragment, searcher, sidecars.as_deref(), cancel)?.map(|(t, n)| (Arc::new(t), n));
                         walked.insert(key, found.clone());
                         found
                     }
@@ -1703,7 +1730,11 @@ impl LineIndex {
                 match found {
                     Some((found, n)) => {
                         postings += n;
-                        terms.extend(found);
+                        if terms.is_empty() {
+                            terms = found;
+                        } else {
+                            Arc::make_mut(&mut terms).extend(found.iter().cloned());
+                        }
                         if terms.len() >= clause_caps().0 || postings > clause_caps().1 {
                             selective = false;
                         }
@@ -1719,7 +1750,11 @@ impl LineIndex {
             }
         }
         clauses.sort_by_key(|(postings, _)| *postings);
-        // the words where the pattern puts them (index with positions)
+        // the words where the pattern puts them (index with positions): an
+        // atom open at its start is walked here even when a clause above
+        // named few lines and skipped its clause, since the positions need
+        // its terms to narrow (`/אמר לו$/`: the words far apart in a line are
+        // no candidate); the walk is shared through `walked` (issue #55 item 63)
         let shapes = self.shape_query(plan, searcher, sidecars.as_deref(), cancel, &mut walked)?;
         let mut must: Vec<(Occur, Box<dyn Query>)> = Vec::new();
         for (_, terms) in clauses {
@@ -1735,7 +1770,7 @@ impl LineIndex {
             if shapes.as_ref().is_some_and(|(_, chains)| chains.iter().all(|atoms| atoms.iter().any(|a| a.is_subset(&terms)))) {
                 continue;
             }
-            must.push((Occur::Must, Box::new(crate::ExactTermsQuery::new(self.fields.text, terms.into_iter().collect()))));
+            must.push((Occur::Must, Box::new(crate::ExactTermsQuery::new(self.fields.text, terms.iter().cloned().collect()))));
         }
         if let Some((shapes, _)) = shapes {
             must.push((Occur::Must, shapes));
@@ -1790,15 +1825,15 @@ impl LineIndex {
         sidecars: Option<&[Arc<FmIndex>]>,
         cancel: Option<&CancelToken>,
         walked: &mut Walked,
-    ) -> Result<Option<(Box<dyn Query>, Vec<Vec<BTreeSet<Vec<u8>>>>)>> {
+    ) -> Result<Option<(Box<dyn Query>, Vec<Vec<TermSet>>)>> {
         use crate::search::_line_shape::{without, ShapeQuery};
         if !self.options.positions || plan.shapes.is_empty() {
             return Ok(None);
         }
         let line_last = self.fields.line_last.map(|f| searcher.schema().get_field_name(f).to_string());
-        let mut known: std::collections::HashMap<String, Option<BTreeSet<Vec<u8>>>> = std::collections::HashMap::new();
+        let mut known: std::collections::HashMap<String, Option<TermSet>> = std::collections::HashMap::new();
         let mut alternatives: Vec<(Occur, Box<dyn Query>)> = Vec::new();
-        let mut chains: Vec<Vec<BTreeSet<Vec<u8>>>> = Vec::new();
+        let mut chains: Vec<Vec<TermSet>> = Vec::new();
         let mut trivial = 0;
         for shape in &plan.shapes {
             // a text built of parts: the pattern runs on the joined text,
@@ -1866,7 +1901,7 @@ impl LineIndex {
         sidecars: Option<&[Arc<FmIndex>]>,
         cancel: Option<&CancelToken>,
         walked: &mut Walked,
-    ) -> Result<Option<(BTreeSet<Vec<u8>>, u64)>> {
+    ) -> Result<Option<(TermSet, u64)>> {
         match &atom.text {
             // the word clauses may have walked the same fragment
             Some(text) => {
@@ -1874,13 +1909,15 @@ impl LineIndex {
                 if let Some(found) = walked.get(&key) {
                     return Ok(found.clone());
                 }
-                let found = self.fragment_terms(&Fragment { text: text.clone(), start: atom.start, end: atom.end }, searcher, sidecars, cancel)?;
+                let found = self
+                    .fragment_terms(&Fragment { text: text.clone(), start: atom.start, end: atom.end }, searcher, sidecars, cancel)?
+                    .map(|(t, n)| (Arc::new(t), n));
                 walked.insert(key, found.clone());
                 Ok(found)
             }
             None => {
                 let automaton = super::super::pattern_automaton(&atom.pattern, atom.start, atom.end).map_err(Error::Unsupported)?;
-                self.walk_terms(&automaton, searcher, cancel)
+                Ok(self.walk_terms(&automaton, searcher, cancel)?.map(|(t, n)| (Arc::new(t), n)))
             }
         }
     }
@@ -2033,7 +2070,10 @@ pub const NOTICE_LINE_REGEX_CATALOG: &str = "line_regex_catalog_order";
 
 /// The terms (and summed doc counts) of the fragments walked in one
 /// `line_candidates` call, by (text, start, end); None: too many.
-type Walked = std::collections::HashMap<(String, bool, bool), Option<(BTreeSet<Vec<u8>>, u64)>>;
+/// A fragment's terms (shared: a clause, an atom and a chain read one set,
+/// never a copy of it, issue #55 item 64) and their summed doc counts.
+type TermSet = Arc<BTreeSet<Vec<u8>>>;
+type Walked = std::collections::HashMap<(String, bool, bool), Option<(TermSet, u64)>>;
 
 /// The lines with a word too long to be a term ([`long_word_lines`]).
 enum LongWords {

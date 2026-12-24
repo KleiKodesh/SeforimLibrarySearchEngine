@@ -1894,57 +1894,85 @@ pub const TEXT_TOKENIZERS: [(&str, bool, bool); 4] = [
 pub struct HebrewTokenizer {
     keep_marks: bool,
     parts: bool,
+    /// The current text's words, reused from text to text: indexing a line
+    /// allocates nothing once the buffers have grown (issue #55 item 74).
+    words: String,
+    spans: Vec<WordAt>,
+}
+
+/// One word of [`HebrewTokenizer::words`]: its bytes there and its token
+/// fields.
+#[derive(Clone, Copy)]
+struct WordAt {
+    start: usize,
+    end: usize,
+    offset_from: usize,
+    offset_to: usize,
+    position: usize,
 }
 
 impl HebrewTokenizer {
     /// Variant that keeps nikud/te'amim in the indexed terms.
     pub fn keeping_marks() -> HebrewTokenizer {
-        HebrewTokenizer { keep_marks: true, parts: false }
+        HebrewTokenizer { keep_marks: true, ..HebrewTokenizer::default() }
     }
 
     /// The variant for texts built of parts (see [`HEBREW_PARTS_TOKENIZER_NAME`]).
     pub fn reading_parts(keep_marks: bool) -> HebrewTokenizer {
-        HebrewTokenizer { keep_marks, parts: true }
+        HebrewTokenizer { keep_marks, parts: true, ..HebrewTokenizer::default() }
     }
 }
 
-/// Token stream over pre-scanned tokens.
-pub struct HebrewTokenStream {
-    tokens: std::vec::IntoIter<Token>,
+/// Token stream over the pre-scanned words of [`HebrewTokenizer`]: one
+/// token, its text buffer reused for each word.
+pub struct HebrewTokenStream<'a> {
+    words: &'a str,
+    spans: std::slice::Iter<'a, WordAt>,
     current: Token,
 }
 
 impl Tokenizer for HebrewTokenizer {
-    type TokenStream<'a> = HebrewTokenStream;
+    type TokenStream<'a> = HebrewTokenStream<'a>;
 
-    fn token_stream<'a>(&'a mut self, text: &'a str) -> HebrewTokenStream {
-        let mut tokens = Vec::new();
-        html_tokenizer::scan_parts(text, self.keep_marks, self.parts, |word, span| {
+    fn token_stream<'a>(&'a mut self, text: &'a str) -> HebrewTokenStream<'a> {
+        let HebrewTokenizer { keep_marks, parts, words, spans } = self;
+        words.clear();
+        spans.clear();
+        html_tokenizer::scan_parts(text, *keep_marks, *parts, |word, span| {
             // A word whose term is too long is not a term but keeps its
             // position (Otzaria's RemoveLongFilter after its tokenizer).
             if !is_indexable_len(span.term_bytes) {
                 return;
             }
-            tokens.push(Token {
+            let start = words.len();
+            words.push_str(word);
+            spans.push(WordAt {
+                start,
+                end: words.len(),
                 offset_from: span.byte_start,
                 offset_to: span.byte_end,
                 position: span.position,
-                text: word.to_string(),
-                position_length: 1,
             });
         });
         HebrewTokenStream {
-            tokens: tokens.into_iter(),
+            words: &**words,
+            spans: spans.iter(),
             current: Token::default(),
         }
     }
 }
 
-impl TokenStream for HebrewTokenStream {
+impl TokenStream for HebrewTokenStream<'_> {
     fn advance(&mut self) -> bool {
-        match self.tokens.next() {
-            Some(token) => {
-                self.current = token;
+        match self.spans.next() {
+            Some(w) => {
+                let t = &mut self.current;
+                t.offset_from = w.offset_from;
+                t.offset_to = w.offset_to;
+                t.position = w.position;
+                t.position_length = 1;
+                t.text.clear();
+                t.text.push_str(&self.words[w.start..w.end]);
                 true
             }
             None => false,

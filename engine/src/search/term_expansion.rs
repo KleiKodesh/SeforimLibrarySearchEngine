@@ -2735,9 +2735,16 @@ impl HebrewWalkQuery {
     fn automaton(&self) -> (QuoteFree<HebrewWalkAutomaton>, bool) {
         let o = &self.options;
         let typed = required_marks_form(&self.word, o.match_nikud, o.match_teamim);
-        let required = typed.chars().any(crate::tokenizer::character_classifier::is_term_mark);
         let automaton = QuoteFree::new(HebrewWalkAutomaton::new(&typed, o), !o.exact_quotes);
-        (automaton, o.marked_terms && !required)
+        (automaton, self.mark_free())
+    }
+
+    /// Whether the word's automaton reads marks as zero width (see
+    /// [`Self::automaton`]), without building it.
+    fn mark_free(&self) -> bool {
+        let o = &self.options;
+        let typed = required_marks_form(&self.word, o.match_nikud, o.match_teamim);
+        o.marked_terms && !typed.chars().any(crate::tokenizer::character_classifier::is_term_mark)
     }
 
     fn plan<'s>(&'s self, mark_free: bool, segments: Option<&'s [tantivy::SegmentReader]>) -> crate::search::term_expansion::ignore_nikud::WeightPlan<'s> {
@@ -2778,43 +2785,28 @@ impl HebrewWalkQuery {
             _ => return self.ktiv_rank(mark_free),
         };
         let quote_free = !o.exact_quotes;
-        let exact = QuoteFree::new(
-            HebrewWalkAutomaton::new(
-                &typed,
-                &WalkOptions {
-                    spelling_errors: false,
-                    ..*o
-                },
-            ),
-            quote_free,
-        );
+        // The tiers' automata are built on the first ranked term only: the
+        // rank runs only when the cap overflows (issue #55 item 29).
         type Accepts = Box<dyn Fn(&[u8]) -> bool + Send + Sync>;
-        if tiers == 2 {
-            let exact: Accepts = if mark_free {
-                let e = crate::search::term_expansion::ignore_nikud::MarkFree::new(exact);
-                Box::new(move |t| run(&e, t))
+        let accepts = move |a: QuoteFree<HebrewWalkAutomaton>| -> Accepts {
+            if mark_free {
+                let a = crate::search::term_expansion::ignore_nikud::MarkFree::new(a);
+                Box::new(move |t| run(&a, t))
             } else {
-                Box::new(move |t| run(&exact, t))
-            };
-            return Some(Arc::new(move |key: &[u8]| if exact(key) { 0 } else { 1 }));
-        }
-        let list = QuoteFree::new(HebrewWalkAutomaton::build(&typed, o, false), quote_free);
-        let (exact, list): (Accepts, Accepts) = if mark_free {
-            let (e, l) = (
-                crate::search::term_expansion::ignore_nikud::MarkFree::new(exact),
-                crate::search::term_expansion::ignore_nikud::MarkFree::new(list),
-            );
-            (Box::new(move |t| run(&e, t)), Box::new(move |t| run(&l, t)))
-        } else {
-            (
-                Box::new(move |t| run(&exact, t)),
-                Box::new(move |t| run(&list, t)),
-            )
+                Box::new(move |t| run(&a, t))
+            }
         };
+        let o = *o;
+        let built: std::sync::OnceLock<(Accepts, Option<Accepts>)> = std::sync::OnceLock::new();
         Some(Arc::new(move |key: &[u8]| {
+            let (exact, list) = built.get_or_init(|| {
+                let exact = QuoteFree::new(HebrewWalkAutomaton::new(&typed, &WalkOptions { spelling_errors: false, ..o }), quote_free);
+                let list = (tiers == 3).then(|| accepts(QuoteFree::new(HebrewWalkAutomaton::build(&typed, &o, false), quote_free)));
+                (accepts(exact), list)
+            });
             if exact(key) {
                 0
-            } else if list(key) {
+            } else if list.as_ref().map_or(true, |list| list(key)) {
                 1
             } else {
                 2
@@ -2858,7 +2850,7 @@ impl HebrewWalkQuery {
     /// first), for the FM sidecar's expansion, which must cut in the walk's
     /// order.
     pub fn expansion_rank(&self) -> Option<tantivy::query::ExpansionRank> {
-        self.overflow_rank(self.automaton().1)
+        self.overflow_rank(self.mark_free())
     }
 
     /// The core forms every term this walk matches is built around, for an

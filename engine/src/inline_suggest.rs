@@ -249,11 +249,6 @@ fn join_name_hyphens(text: &str) -> String {
 }
 
 impl Phrase {
-    fn new(words: Vec<String>, prefix: String) -> Phrase {
-        let forms = words.iter().map(|w| name_forms(w)).collect();
-        Phrase { words, forms, prefix }
-    }
-
     /// The phrase's word `i` against a word of a text, its other spellings too.
     fn holds(&self, i: usize, found: &str) -> bool {
         is_word(&self.words[i], found) || self.forms[i].iter().any(|f| is_word(f, found))
@@ -413,8 +408,11 @@ struct LineWords {
 }
 
 impl LineWords {
-    fn of(text: &str) -> LineWords {
-        let mut tokens = TextTokens::default();
+    /// `parts`: the index's lines are built of parts; they are read as the
+    /// index reads them (a part break leaves a gap of positions), so no
+    /// phrase or continuation spans two parts (issue #55 item 75).
+    fn of(text: &str, parts: bool) -> LineWords {
+        let mut tokens = TextTokens::default().with_parts(parts);
         let mut at: Vec<Vec<usize>> = Vec::new();
         for (i, t) in tokens.tokenize(text).iter().enumerate() {
             if at.len() <= t.position {
@@ -488,8 +486,14 @@ pub struct CompletionSession {
     /// By the anchor's word index in the typed text.
     anchors: std::collections::BTreeMap<usize, VecDeque<Step>>,
     texts: HashMap<u64, String>,
+    /// The words of the texts above, read once per line on first use (not
+    /// again for each phrase start, rank and typed letter, issue #55 item
+    /// 76); dropped with their texts.
+    words: HashMap<u64, Arc<LineWords>>,
     /// Lines the host said have no text (deleted since): skipped.
     absent: HashSet<u64>,
+    /// The index's lines are built of parts (see [`LineWords::of`]).
+    parts: bool,
 }
 
 impl CompletionSession {
@@ -517,8 +521,21 @@ impl CompletionSession {
         let newest = anchor_end.saturating_sub(MAX_ANCHORS);
         let ranks = self.options.ranks.len();
         self.anchors.retain(|&at, _| at >= newest && at < anchor_end);
+        // each word's other spellings once per text (and kept from the steps
+        // of the letters before), not once per phrase start (issue #55 item 77)
+        let mut known: HashMap<&str, &Vec<String>> = HashMap::new();
+        for step in self.anchors.values().filter_map(|s| s.back()) {
+            for (w, f) in step.phrase.words.iter().zip(&step.phrase.forms) {
+                known.insert(w.as_str(), f);
+            }
+        }
+        let forms: Vec<Vec<String>> = words
+            .iter()
+            .skip(newest)
+            .map(|w| known.get(w.as_str()).map_or_else(|| name_forms(w), |f| (*f).clone()))
+            .collect();
         for at in newest..anchor_end {
-            let phrase = Phrase::new(words[at..].to_vec(), prefix.clone());
+            let phrase = Phrase { words: words[at..].to_vec(), forms: forms[at - newest..].to_vec(), prefix: prefix.clone() };
             let steps = self.anchors.entry(at).or_default();
             while steps.back().is_some_and(|s| !s.phrase.narrows_to(&phrase)) {
                 steps.pop_back();
@@ -553,6 +570,7 @@ impl CompletionSession {
         for (id, text) in texts {
             match text {
                 Some(text) => {
+                    self.words.remove(&id);
                     self.texts.insert(id, text);
                 }
                 None => {
@@ -570,8 +588,17 @@ impl CompletionSession {
         // before it ("כתב רש"י אמר רבי יצחק...": the whole text is too common in the
         // library, its quote alone is in the first rank)
         let mut too_many = false;
+        // A phrase too common in a rank (over the line limit) leaves every
+        // shorter phrase (its later anchors: their lines hold its lines) too
+        // common there too: those ranks are not matched again (issue #55
+        // item 77)
+        let mut common_from = self.scopes.len();
         'anchors: for at in anchors {
             for rank in 0..self.scopes.len() {
+                if rank >= common_from {
+                    too_many = true;
+                    continue 'anchors;
+                }
                 CancelToken::check(cancel)?;
                 let step = self.anchors[&at].back().expect("an anchor has a step");
                 let phrase = step.phrase.clone();
@@ -589,6 +616,7 @@ impl CompletionSession {
                 let lines = match &state {
                     RankState::Killed { .. } => {
                         too_many = true;
+                        common_from = common_from.min(rank);
                         continue 'anchors;
                     }
                     RankState::Lines(lines) | RankState::Holding(lines) => lines,
@@ -598,14 +626,22 @@ impl CompletionSession {
                 if !missing.is_empty() {
                     return Ok(CompletionStep::NeedTexts { line_ids: missing });
                 }
-                let held: Vec<(u64, LineWords, Vec<usize>)> = lines
-                    .iter()
-                    .filter_map(|id| {
-                        let words = LineWords::of(self.texts.get(id)?);
-                        let places = words.places(&phrase);
-                        (!places.is_empty()).then_some((*id, words, places))
-                    })
-                    .collect();
+                let mut held: Vec<(u64, Arc<LineWords>, Vec<usize>)> = Vec::new();
+                for id in lines {
+                    let words = match self.words.get(id) {
+                        Some(words) => words.clone(),
+                        None => {
+                            let Some(text) = self.texts.get(id) else { continue };
+                            let words = Arc::new(LineWords::of(text, self.parts));
+                            self.words.insert(*id, words.clone());
+                            words
+                        }
+                    };
+                    let places = words.places(&phrase);
+                    if !places.is_empty() {
+                        held.push((*id, words, places));
+                    }
+                }
                 self.store(at, rank, RankState::Holding(held.iter().map(|(id, _, _)| *id).collect()), true);
                 if !held.is_empty() {
                     return Ok(match agreed(&held, &phrase, rank, self.options.max_words) {
@@ -819,6 +855,7 @@ impl CompletionSession {
             .copied()
             .collect();
         self.texts.retain(|id, _| used.contains(id));
+        self.words.retain(|id, _| used.contains(id));
         self.absent.retain(|id| used.contains(id));
     }
 }
@@ -868,10 +905,13 @@ where
 
 /// The words every place goes on with. A place whose line ends says nothing
 /// about what follows; the longest one is offered as far as none differs.
-fn agreed(held: &[(u64, LineWords, Vec<usize>)], phrase: &Phrase, rank: usize, max_words: usize) -> Option<Completion> {
+fn agreed(held: &[(u64, Arc<LineWords>, Vec<usize>)], phrase: &Phrase, rank: usize, max_words: usize) -> Option<Completion> {
     let all: Vec<(u64, &LineWords, Vec<usize>, usize)> = held
         .iter()
-        .flat_map(|(id, words, places)| places.iter().map(move |&p| (*id, words, words.following(p, &phrase.prefix, max_words), p)))
+        .flat_map(|(id, words, places)| {
+            let words: &LineWords = words;
+            places.iter().map(move |&p| (*id, words, words.following(p, &phrase.prefix, max_words), p))
+        })
         .collect();
     let mut longest = &all[0];
     for place in &all[1..] {
@@ -916,8 +956,10 @@ impl LineIndex {
             columns: HashMap::new(),
             anchors: Default::default(),
             texts: HashMap::new(),
+            words: HashMap::new(),
             terms: HashMap::new(),
             absent: HashSet::new(),
+            parts: self.fields.text_parts,
         }
     }
 }

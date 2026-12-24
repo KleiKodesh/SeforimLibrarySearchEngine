@@ -117,12 +117,20 @@ fn wants_marks(request: &SearchRequest) -> bool {
 /// `texts` as an index in memory: line `i` = text `i`, position `i`, book `i`.
 fn memory_index(texts: &[&str], keep_marks: bool, cancel: Option<&CancelToken>) -> Result<LineIndex> {
     let spec = crate::index::schema::sample_line_spec(true, keep_marks);
-    let (schema, settings) = spec.build()?;
-    let index = tantivy::Index::builder().schema(schema.clone()).settings(settings).create_in_ram()?;
-    crate::register_hebrew_tokenizer(index.tokenizers());
+    let (schema, mut settings) = spec.build()?;
+    // one segment written on this thread: no indexing, segment-updater or
+    // merge threads, no docstore compression thread for one in-memory commit
+    // (issue #55 item 78)
+    settings.docstore_compress_dedicated_thread = false;
+    let tokenizers = tantivy::tokenizer::TokenizerManager::default();
+    crate::register_hebrew_tokenizer(&tokenizers);
     let fields: LineFields = crate::index::lines::line_fields(&spec, &schema)?;
-    {
-        let mut writer: tantivy::IndexWriter = index.writer_with_num_threads(1, WRITER_HEAP)?;
+    let index = {
+        let mut writer = tantivy::Index::builder()
+            .schema(schema.clone())
+            .settings(settings)
+            .tokenizers(tokenizers)
+            .single_segment_index_writer::<tantivy::TantivyDocument>(tantivy::directory::RamDirectory::create(), WRITER_HEAP)?;
         for (i, text) in texts.iter().enumerate() {
             if i % 4096 == 0 {
                 CancelToken::check(cancel)?;
@@ -139,8 +147,8 @@ fn memory_index(texts: &[&str], keep_marks: bool, cancel: Option<&CancelToken>) 
             };
             writer.add_document(LineWriter::build_document(fields, &line, i as u64))?;
         }
-        writer.commit()?;
-    }
+        writer.finalize()?
+    };
     let index = LineIndex::in_memory(index, fields, crate::index::lines::options_of(&spec)?)?;
     index.set_search_paths(crate::SearchPaths { fm_sidecar: false, ..index.search_paths() });
     Ok(index)

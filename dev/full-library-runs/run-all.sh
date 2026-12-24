@@ -72,7 +72,7 @@ KITVEI_DIR="${KITVEI_DIR:-$ROOT/../KleiKodeshProject/KitveiHakodesh}"
 # FtsLib baseline = KITVEI_REF (full-library.env: the last KitveiHakodesh commit on SQLite FTS5).
 if [ -n "${KITVEI_REF:-}" ] && [ -d "$KITVEI_DIR" ]; then
   kfail() { echo "KITVEI_REF: $1 failed (KitveiHakodesh at $KITVEI_REF)" >&2; exit 1; }
-  KHS_REPO="$(git -C "$KITVEI_DIR" rev-parse --show-toplevel 2>/dev/null)" || kfail "finding the KitveiHakodesh git repo"
+  KHS_REPO="$(git -C "$KITVEI_DIR" rev-parse --show-toplevel 2>&1)" || kfail "finding the KitveiHakodesh git repo ($KITVEI_DIR: $KHS_REPO)"
   git -C "$KHS_REPO" cat-file -e "$KITVEI_REF^{commit}" 2>/dev/null || git -C "$KHS_REPO" fetch -q origin "$KITVEI_REF" || kfail "fetch"
   KITVEI_REF="$(git -C "$KHS_REPO" rev-parse "$KITVEI_REF^{commit}")" || kfail "resolving the commit"
   if [ "$(git -C "$KHS_REPO" rev-parse HEAD)" != "$KITVEI_REF" ]; then

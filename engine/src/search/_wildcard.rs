@@ -153,10 +153,9 @@ impl WildcardPattern {
 
 // ── The automaton ───────────────────────────────────────────────────────
 //
-// NFA config packed in a u64: held lead byte(8) | variant(8) | token(16) |
-// literal offset(16) | star chars used(8) | pending continuation bytes(8).
-// `variant` and `used` are always 0 since the `?` variants and the `*`
-// budget are gone (appendix F); the layout is kept.
+// NFA config packed in a u64: held lead byte(8) | token(16) | literal
+// offset(16) | pending continuation bytes(8) (the `?` variants and the `*`
+// budget are gone, appendix F: no field for them).
 // The held byte (vocalized patterns only) is the lead byte of a two-byte
 // char read but not resolved yet: with `pending` = [`HOLD_MARK`] a possible
 // free mark, otherwise the char a star is consuming (a mark is not one).
@@ -166,22 +165,12 @@ const HOLD_MARK: u32 = 0xFE;
 const HELD_SHIFT: u32 = 56;
 
 #[inline]
-fn pack(variant: usize, token: usize, offset: usize, used: u32, pending: u32) -> u64 {
-    ((variant as u64) << 48)
-        | ((token as u64) << 32)
-        | ((offset as u64) << 16)
-        | ((used as u64) << 8)
-        | pending as u64
+fn pack(token: usize, offset: usize, pending: u32) -> u64 {
+    ((token as u64) << 32) | ((offset as u64) << 16) | pending as u64
 }
 #[inline]
-fn unpack(c: u64) -> (usize, usize, usize, u32, u32) {
-    (
-        ((c >> 48) & 0xFF) as usize,
-        ((c >> 32) & 0xFFFF) as usize,
-        ((c >> 16) & 0xFFFF) as usize,
-        ((c >> 8) & 0xFF) as u32,
-        (c & 0xFF) as u32,
-    )
+fn unpack(c: u64) -> (usize, usize, u32) {
+    (((c >> 32) & 0xFFFF) as usize, ((c >> 16) & 0xFFFF) as usize, (c & 0xFF) as u32)
 }
 #[inline]
 fn held(c: u64) -> u8 {
@@ -238,26 +227,26 @@ impl WildcardAutomaton {
             return;
         }
         set.push(config);
-        let (v, t, off, used, pending) = unpack(config);
+        let (t, off, pending) = unpack(config);
         let tokens = &self.pattern.tokens;
         // A star with no char in progress may also match nothing more, and
         // an optional letter not begun may be skipped.
         if pending == 0 && t < tokens.len() {
             match tokens[t] {
-                Token::Star => self.close_into(pack(v, t + 1, 0, used, 0), set),
-                Token::Optional(_) if off == 0 => self.close_into(pack(v, t + 1, 0, used, 0), set),
+                Token::Star => self.close_into(pack(t + 1, 0, 0), set),
+                Token::Optional(_) if off == 0 => self.close_into(pack(t + 1, 0, 0), set),
                 _ => {}
             }
         }
     }
 
     fn step(&self, config: u64, byte: u8, out: &mut Vec<u64>) {
-        let (v, t, off, used, pending) = unpack(config);
+        let (t, off, pending) = unpack(config);
         let tokens = &self.pattern.tokens;
         if pending == HOLD_MARK {
             // a free mark: skipped, back where it began
             if crate::search::term_expansion::ignore_nikud::is_mark_char(held(config), byte) {
-                self.close_into(pack(v, t, off, used, 0), out);
+                self.close_into(pack(t, off, 0), out);
             }
             return;
         }
@@ -265,14 +254,14 @@ impl WildcardAutomaton {
             // continuation byte of a char a star is consuming (a mark is
             // zero width, never a star's char: the free-mark path reads it)
             if byte & 0xC0 == 0x80 && !crate::search::term_expansion::ignore_nikud::is_mark_char(held(config), byte) {
-                self.close_into(pack(v, t, 0, used, pending - 1), out);
+                self.close_into(pack(t, 0, pending - 1), out);
             }
             return;
         }
         // Vocalized: any mark of the term may be free (a typed one is also
         // read by its literal below, as required).
         if self.pattern.free_marks && crate::search::term_expansion::ignore_nikud::is_mark_lead(byte) {
-            let hold = with_held(pack(v, t, off, used, HOLD_MARK), byte);
+            let hold = with_held(pack(t, off, HOLD_MARK), byte);
             if !out.contains(&hold) {
                 out.push(hold);
             }
@@ -289,9 +278,9 @@ impl WildcardAutomaton {
             Token::Literal(lit) | Token::Optional(lit) => {
                 if lit[off] == byte {
                     if off + 1 == lit.len() {
-                        self.close_into(pack(v, t + 1, 0, used, 0), out);
+                        self.close_into(pack(t + 1, 0, 0), out);
                     } else {
-                        self.close_into(pack(v, t, off + 1, used, 0), out);
+                        self.close_into(pack(t, off + 1, 0), out);
                     }
                 } else if crate::tokenizer::character_classifier::is_term_quote_byte(byte) && self.pattern.ignore_quotes {
                     self.close_into(config, out); // zero-width quote inside the literal
@@ -308,7 +297,7 @@ impl WildcardAutomaton {
                 }
                 // no budget: a star matches any number of chars
                 let len = utf8_len(byte);
-                let next = pack(v, t, 0, used, len - 1);
+                let next = pack(t, 0, len - 1);
                 let next = if self.pattern.free_marks && len == 2 {
                     with_held(next, byte)
                 } else {
@@ -325,14 +314,14 @@ impl Automaton for WildcardAutomaton {
 
     fn start(&self) -> Vec<u64> {
         let mut set = Vec::new();
-        self.close_into(pack(0, 0, 0, 0, 0), &mut set);
+        self.close_into(pack(0, 0, 0), &mut set);
         set.sort_unstable();
         set
     }
 
     fn is_match(&self, state: &Vec<u64>) -> bool {
         state.iter().any(|&c| {
-            let (_, t, _, _, pending) = unpack(c);
+            let (t, _, pending) = unpack(c);
             pending == 0 && t == self.pattern.tokens.len()
         })
     }

@@ -16,7 +16,7 @@ namespace KitveiHakodesh.Search
     public static class NativeAbi
     {
         /// <summary>The C ABI version this package was built for.</summary>
-        public const int Expected = 93;
+        public const int Expected = 94;
 
         private static readonly object Gate = new object();
         private static volatile bool _checked;
@@ -415,6 +415,9 @@ namespace KitveiHakodesh.Search.Native
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern int se_last_error_cancelled();
 
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint se_last_error_kind();
+
         /// <summary>Hybrid search (<c>se_hybrid_search</c>): <paramref name="vectors"/> an se_sss engine or zero.</summary>
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern IntPtr se_hybrid_search(IndexHandle index, IntPtr vectors, byte* request, UIntPtr requestLen, CancelTokenHandle token);
@@ -748,10 +751,12 @@ namespace KitveiHakodesh.Search.Native
 
         /// <summary>The exception for the last native error: an
         /// <see cref="OperationCanceledException"/> when the search was cancelled.</summary>
-        public static Exception Fail(string message) =>
-            NativeMethods.se_last_error_cancelled() != 0
-                ? new OperationCanceledException(message)
-                : new SeforimEngineException(message);
+        public static Exception Fail(string message)
+        {
+            if (NativeMethods.se_last_error_cancelled() != 0) return new OperationCanceledException(message);
+            uint kind = NativeMethods.se_last_error_kind();
+            return new SeforimEngineException(message, kind >= 1 && kind <= 7 ? (EngineErrorKind)kind : EngineErrorKind.Other);
+        }
 
         /// <summary>Throws when a status call failed.</summary>
         public static void Check(int status)

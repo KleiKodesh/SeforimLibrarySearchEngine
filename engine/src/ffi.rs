@@ -2440,11 +2440,17 @@ thread_local! {
     /// call: the error that call records is a cancellation (by its type, not
     /// its text).
     static PENDING_CANCELLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The calling thread's last error's [`seforim_engine::ErrorKind`] (0 = none).
+    static LAST_KIND: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// [`err`] saw an engine error in the running call: its kind (0 = none seen).
+    static PENDING_KIND: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 fn set_error(message: impl std::fmt::Display) {
     let cancelled = PENDING_CANCELLED.with(|c| c.replace(false));
     LAST_CANCELLED.with(|c| c.set(cancelled));
+    let kind = PENDING_KIND.with(|k| k.replace(0));
+    LAST_KIND.with(|k| k.set(if kind == 0 { seforim_engine::ErrorKind::Other as u32 } else { kind }));
     let text = message.to_string().replace('\0', " ");
     LAST_ERROR.with(|e| *e.borrow_mut() = CString::new(text).unwrap_or_default());
 }
@@ -2503,7 +2509,7 @@ pub extern "C" fn se_build_info() -> *const c_char {
 /// value they were built for (`NativeAbi.Expected` / `seforimAbiVersion`) and
 /// refuse to load a library with another value. `dev/release/check_sync.py`
 /// fails CI when the three disagree.
-pub const SE_ABI_VERSION: u32 = 93; // what each version changed: ENGINE-REFERENCE.md, "C ABI version history"
+pub const SE_ABI_VERSION: u32 = 94; // what each version changed: ENGINE-REFERENCE.md, "C ABI version history"
 
 /// The C ABI version of this library (see [`SE_ABI_VERSION`]).
 #[no_mangle]
@@ -2785,6 +2791,8 @@ pub fn guard<T>(fallback: T, f: impl FnOnce() -> Result<T, String>) -> T {
     LAST_ERROR.with(|e| *e.borrow_mut() = CString::default());
     LAST_CANCELLED.with(|c| c.set(false));
     PENDING_CANCELLED.with(|c| c.set(false));
+    LAST_KIND.with(|k| k.set(0));
+    PENDING_KIND.with(|k| k.set(0));
     record_panics();
     LAST_PANIC.with(|p| *p.borrow_mut() = None);
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
@@ -2848,9 +2856,18 @@ pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     format!("internal panic in seforim engine: {detail}")
 }
 
+/// [`err`] for the tests: records `e`'s kind the way an FFI call does.
+#[doc(hidden)]
+pub fn err_for_tests(e: seforim_engine::Error) -> String {
+    err(e)
+}
+
 fn err<E: std::fmt::Display + 'static>(e: E) -> String {
-    if let Some(seforim_engine::Error::Cancelled) = (&e as &dyn std::any::Any).downcast_ref::<seforim_engine::Error>() {
-        PENDING_CANCELLED.with(|c| c.set(true));
+    if let Some(engine) = (&e as &dyn std::any::Any).downcast_ref::<seforim_engine::Error>() {
+        if matches!(engine, seforim_engine::Error::Cancelled) {
+            PENDING_CANCELLED.with(|c| c.set(true));
+        }
+        PENDING_KIND.with(|k| k.set(engine.kind() as u32));
     }
     e.to_string()
 }
@@ -3857,6 +3874,18 @@ pub unsafe extern "C" fn se_search(
         };
         Ok(Box::into_raw(Box::new(result)))
     })
+}
+
+/// The kind of the calling thread's last error (`seforim_engine::ErrorKind`,
+/// read from the error itself, never its text): 0 none, 1 other, 2 cancelled,
+/// 3 busy (held elsewhere: retry later), 4 needs rebuild (the message starts
+/// with `index needs rebuild: `), 5 stale resume, 6 passing (an I/O failure
+/// that may pass: access, a file in use, out of memory...), 7 damaged (files
+/// missing or corrupted: build the index again). A host decides on the kind,
+/// e.g. whether an index that failed to open needs a build.
+#[no_mangle]
+pub extern "C" fn se_last_error_kind() -> u32 {
+    LAST_KIND.with(|k| k.get())
 }
 
 /// 1 when the calling thread's last error was a cancellation (the search's
@@ -5325,14 +5354,25 @@ pub const SE_OPEN_READ_ONLY: u32 = 1;
 /// restarts at the open (its record stays for `se_index_start_background_merge`),
 /// the writers of this handle never merge segments on their own (only
 /// `se_writer_merge_all`, the background merge the host starts and a full
-/// build's own merges do), and no page warmer runs after opens and reloads.
+/// build's own merges do), and no page warmer runs after opens and reloads
+/// (unless `SE_OPEN_WARM`).
 pub const SE_OPEN_NO_MERGE: u32 = 2;
 
+/// Flag of `se_index_open_ex` / `se_shared_index_open_ex` (C ABI 94), with
+/// `SE_OPEN_NO_MERGE`: the reader still runs its page warmer after opens and
+/// reloads (an open without `SE_OPEN_NO_MERGE` always does): a search handle
+/// that leaves every merge to the host and keeps its first searches warm.
+pub const SE_OPEN_WARM: u32 = 4;
+
 fn open_flags(flags: u32) -> Result<seforim_engine::OpenFlags, String> {
-    if flags & !(SE_OPEN_READ_ONLY | SE_OPEN_NO_MERGE) != 0 {
+    if flags & !(SE_OPEN_READ_ONLY | SE_OPEN_NO_MERGE | SE_OPEN_WARM) != 0 {
         return Err(format!("unknown open flags {flags:#x}"));
     }
-    Ok(seforim_engine::OpenFlags { read_only: flags & SE_OPEN_READ_ONLY != 0, no_merge: flags & SE_OPEN_NO_MERGE != 0 })
+    Ok(seforim_engine::OpenFlags {
+        read_only: flags & SE_OPEN_READ_ONLY != 0,
+        no_merge: flags & SE_OPEN_NO_MERGE != 0,
+        warm: flags & SE_OPEN_WARM != 0,
+    })
 }
 
 /// `se_index_open` with `flags` (`SE_OPEN_READ_ONLY`, `SE_OPEN_NO_MERGE`;
@@ -5374,8 +5414,8 @@ pub unsafe extern "C" fn se_shared_index_open_ex(dir: *const u8, dir_len: usize,
 pub unsafe extern "C" fn se_docs_open_ex(dir: *const u8, dir_len: usize, flags: u32) -> *mut seforim_engine::index::documents::DocIndex {
     guard(ptr::null_mut(), || {
         let flags = open_flags(flags)?;
-        if flags.no_merge {
-            return Err("SE_OPEN_NO_MERGE is for line indexes (se_index_open_ex / se_shared_index_open_ex)".into());
+        if flags.no_merge || flags.warm {
+            return Err("SE_OPEN_NO_MERGE / SE_OPEN_WARM are for line indexes (se_index_open_ex / se_shared_index_open_ex)".into());
         }
         let read_only = flags.read_only;
         let dir = PathBuf::from(str_arg(dir, dir_len)?);

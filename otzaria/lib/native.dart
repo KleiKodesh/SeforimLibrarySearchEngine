@@ -5,10 +5,44 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+/// What kind of failure a [SeforimEngineException] is (C ABI 94,
+/// `se_last_error_kind`: read from the engine's error itself, never its text).
+enum EngineErrorKind {
+  /// None of the kinds below (a request the index cannot serve, a bug...).
+  other,
+
+  /// The search's cancel token was cancelled.
+  cancelled,
+
+  /// Held elsewhere for now (another process updates the index, a lock file
+  /// is taken): keep the current snapshot and retry later.
+  busy,
+
+  /// The index must be built again (an older or another layout, or damage
+  /// the engine detects, e.g. a segment without its positions file).
+  needsRebuild,
+
+  /// A resume found the index changed since the first page.
+  staleResume,
+
+  /// An I/O failure that may pass (access denied, a file in use, out of
+  /// memory or handles, interrupted): the index is not known to be bad.
+  passing,
+
+  /// The index's files are missing or corrupted: build it again.
+  damaged;
+
+  /// The kind of the C ABI's value (1..7; anything else: [other]).
+  static EngineErrorKind ofWire(int v) => v >= 1 && v <= values.length ? values[v - 1] : other;
+}
+
 /// Thrown when the native engine reports an error.
 class SeforimEngineException implements Exception {
-  SeforimEngineException(this.message);
+  SeforimEngineException(this.message, {this.errorKind = EngineErrorKind.other});
   final String message;
+
+  /// The failure's kind (the engine's, for errors it reports).
+  final EngineErrorKind errorKind;
   @override
   String toString() => 'SeforimEngineException: $message';
 }
@@ -18,9 +52,9 @@ class SeforimEngineException implements Exception {
 /// the index fresh and feed its documents again.
 const String indexNeedsRebuildPrefix = 'index needs rebuild: ';
 
-/// True when [error] is the engine's "index needs rebuild" error.
-bool isIndexNeedsRebuild(Object error) =>
-    error is SeforimEngineException && error.message.startsWith(indexNeedsRebuildPrefix);
+/// True when [error] is the engine's "index needs rebuild" error
+/// ([EngineErrorKind.needsRebuild]).
+bool isIndexNeedsRebuild(Object error) => error is SeforimEngineException && error.errorKind == EngineErrorKind.needsRebuild;
 
 /// The fixed start of the engine's busy error (C ABI 70): another process
 /// holds the index's update lock (the message names the owner), or the index
@@ -28,12 +62,12 @@ bool isIndexNeedsRebuild(Object error) =>
 /// later (`UpdateLock.ownerOf` says who).
 const String engineBusyPrefix = 'busy: ';
 
-/// True when [error] is the engine's busy error ([engineBusyPrefix]).
-bool isEngineBusy(Object error) => error is SeforimEngineException && error.message.startsWith(engineBusyPrefix);
+/// True when [error] is the engine's busy error ([EngineErrorKind.busy]).
+bool isEngineBusy(Object error) => error is SeforimEngineException && error.errorKind == EngineErrorKind.busy;
 
 /// Thrown when a search's [SearchCancelToken] was cancelled.
 class SearchCancelledException extends SeforimEngineException {
-  SearchCancelledException(super.message);
+  SearchCancelledException(super.message) : super(errorKind: EngineErrorKind.cancelled);
   @override
   String toString() => 'SearchCancelledException: $message';
 }
@@ -42,7 +76,7 @@ class SearchCancelledException extends SeforimEngineException {
 /// [SearchOptions.resumeStamp]) found the index changed since the first
 /// page: restart the search from the start (issue #12).
 class StaleResumeException extends SeforimEngineException {
-  StaleResumeException(super.message);
+  StaleResumeException(super.message) : super(errorKind: EngineErrorKind.staleResume);
   @override
   String toString() => 'StaleResumeException: $message';
 }
@@ -50,7 +84,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (`SE_ABI_VERSION` (engine/src/ffi.rs);
 /// `dev/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 93;
+const int seforimAbiVersion = 94;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -239,6 +273,7 @@ final class SeforimNative {
         searchStreamPull = lib.lookupFunction<Int32 Function(Pointer<Void>, Uint64, Int64),
             int Function(Pointer<Void>, int, int)>('se_search_stream_pull'),
         lastErrorCancelled = lib.lookupFunction<Int32 Function(), int Function()>('se_last_error_cancelled'),
+        lastErrorKind = lib.lookupFunction<Uint32 Function(), int Function()>('se_last_error_kind'),
         cancelTokenNew = lib.lookupFunction<Pointer<Void> Function(), Pointer<Void> Function()>('se_cancel_token_new'),
         cancelTokenCancel = lib.lookupFunction<_CloseC, _CloseD>('se_cancel_token_cancel'),
         cancelTokenFinalizer =
@@ -346,6 +381,7 @@ final class SeforimNative {
   final Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, Pointer<Void>) searchStream;
   final int Function(Pointer<Void>, int, int) searchStreamPull;
   final int Function() lastErrorCancelled;
+  final int Function() lastErrorKind;
   final Pointer<Void> Function() cancelTokenNew;
   final void Function(Pointer<Void>) cancelTokenCancel;
   final NativeFinalizer cancelTokenFinalizer;
@@ -627,8 +663,10 @@ final class SeforimNative {
   SeforimEngineException error([String fallback = 'native call failed']) {
     final msg = lastError().toDartString();
     final text = msg.isEmpty ? fallback : msg;
-    if (lastErrorCancelled() != 0) return SearchCancelledException(text);
-    return text.startsWith('stale resume:') ? StaleResumeException(text) : SeforimEngineException(text);
+    final kind = EngineErrorKind.ofWire(lastErrorKind());
+    if (kind == EngineErrorKind.cancelled || lastErrorCancelled() != 0) return SearchCancelledException(text);
+    if (kind == EngineErrorKind.staleResume) return StaleResumeException(text);
+    return SeforimEngineException(text, errorKind: kind);
   }
 
   Pointer<Void> checkPtr(Pointer<Void> p) {

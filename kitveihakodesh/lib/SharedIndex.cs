@@ -82,14 +82,15 @@ namespace KitveiHakodesh.Search
         }
 
         /// <summary>Opens an existing index with the host deciding every merge (as
-        /// <see cref="SeforimIndex.OpenNoMerge"/>).</summary>
-        public static SharedSeforimIndex OpenNoMerge(string directory)
+        /// <see cref="SeforimIndex.OpenNoMerge"/>, <paramref name="warm"/> included).</summary>
+        public static SharedSeforimIndex OpenNoMerge(string directory, bool warm = false)
         {
             NativeAbi.EnsureLoaded();
             byte[] dir = Interop.ToUtf8(directory);
             fixed (byte* d = dir)
                 return new SharedSeforimIndex(Interop.Check(
-                    NativeMethods.se_shared_index_open_ex(d, (UIntPtr)dir.Length, SeforimIndex.OpenNoMergeFlag)));
+                    NativeMethods.se_shared_index_open_ex(d, (UIntPtr)dir.Length,
+                        SeforimIndex.OpenNoMergeFlag | (warm ? SeforimIndex.OpenWarmFlag : 0))));
         }
 
         internal IntPtr RawHandle => _handle.DangerousGetHandle();

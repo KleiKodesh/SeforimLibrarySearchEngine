@@ -12,7 +12,9 @@
 # `base64 -d | tar xz`); publish it as dev/full-library-runs/results/typespeed/.
 # Input `baseline` (a commit of this repo): the same rows also on the engine built at that commit (Dart
 # and engine only, the same index, runner and Dart demo; its C ABI must be the demo's), then a before /
-# after table (`search_speed_by_type.py compare`): a speed change measured in one run.
+# after table (`search_speed_by_type.py compare`): a speed change measured in one run. `baseline: head` =
+# the same engine (no second build); with `baseline_dart_args` (e.g. `--no-warm`) the before rows run the Dart
+# demo with those args: a host option's effect measured in one run.
 # Input `perf` (query or type ids) runs the job `perf` instead: Linux, the same index, each query's first
 # page through the C ABI under `perf record -g` (symbols and frame pointers kept); the heaviest functions
 # are printed into the log (where the time goes, file:function, for the 100 ms rule).
@@ -34,7 +36,10 @@ on:
         description: only these query or type ids (comma separated; empty = all)
         default: ""
       baseline:
-        description: "also run the rows on the engine built at this commit (before / after in one run); empty = none"
+        description: "also run the rows on the engine built at this commit (before / after in one run); head = this run's engine; empty = none"
+        default: ""
+      baseline_dart_args:
+        description: "extra Dart demo typespeed args for the baseline rows (e.g. --no-warm); empty = none"
         default: ""
       perf:
         description: "profile these query or type ids on Linux under perf (first page, C ABI) instead of the speed table; empty = the speed table"
@@ -128,19 +133,23 @@ jobs:
         env: { SEFORIM_LIBRARY_TIMING: "1" }
         run: |
           set -o pipefail
-          git fetch -q --depth 1 origin "${{ inputs.baseline }}"
-          git worktree add -q C:/bench/base FETCH_HEAD
-          (cd C:/bench/base && git submodule update --init -q engine/tantivy engine/SeforimSemanticSearch)
-          (cd C:/bench/base && CARGO_TARGET_DIR=C:/bench/base-target cargo build -q --release -p seforim-engine)
+          base_lib="$PWD/target/release/seforim_search_native.dll"
+          if [ "${{ inputs.baseline }}" != head ]; then
+            git fetch -q --depth 1 origin "${{ inputs.baseline }}"
+            git worktree add -q C:/bench/base FETCH_HEAD
+            (cd C:/bench/base && git submodule update --init -q engine/tantivy engine/SeforimSemanticSearch)
+            (cd C:/bench/base && CARGO_TARGET_DIR=C:/bench/base-target cargo build -q --release -p seforim-engine)
+            base_lib=C:/bench/base-target/release/seforim_search_native.dll
+          fi
           only=()
           [ -n "${{ inputs.only }}" ] && only=(--only "${{ inputs.only }}")
-          python -I -X utf8 dev/full-library-runs/search_speed_by_type.py --lib C:/bench/base-target/release/seforim_search_native.dll \
+          python -I -X utf8 dev/full-library-runs/search_speed_by_type.py --lib "$base_lib" --dart-args="${{ inputs.baseline_dart_args }}" \
             --index C:/bench/indexes/ours-marks \
             --db "$(python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --find-only | tail -n1)" \
             --queries dev/full-library-runs/search-speed-by-type-queries.json --out C:/bench/typespeed/baseline \
             --runs "${{ inputs.warm_runs }}" --page "${{ inputs.page }}" \
             --dart C:/bench/dartcli/bundle/bin/otzaria_demo.exe "${only[@]}" 2>&1 | tee /c/bench/typespeed/baseline.log
-          echo "## before (${{ inputs.baseline }}) / after ($GITHUB_SHA)"
+          echo "## before (${{ inputs.baseline }} ${{ inputs.baseline_dart_args }}) / after ($GITHUB_SHA)"
           python -I -X utf8 dev/full-library-runs/search_speed_by_type.py compare C:/bench/typespeed/baseline/typespeed.json \
             C:/bench/typespeed/typespeed.json | tee C:/bench/typespeed/before-after.md
       - name: print results into the log

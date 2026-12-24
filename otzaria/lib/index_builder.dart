@@ -552,26 +552,13 @@ abstract final class SeforimIndexBuilder {
     }
   }
 
-  /// An open error that passes: the index is busy elsewhere, a file is
-  /// locked or not accessible now, or the process ran short of a resource.
-  /// Any other error (the engine's rebuild error, a damaged or missing
-  /// file, an unreadable layout) means the folder needs a build.
-  static bool _passing(Object e) {
-    if (isIndexNeedsRebuild(e)) return false;
-    if (isEngineBusy(e)) return true;
-    final m = '$e'.toLowerCase();
-    return const [
-      'permission denied',
-      'access is denied',
-      'being used by another process',
-      'resource temporarily unavailable',
-      'lock',
-      'too many open files',
-      'out of memory',
-      'interrupted',
-      'timed out',
-    ].any(m.contains);
-  }
+  /// An open error that passes, by the engine's error kind
+  /// ([EngineErrorKind.busy]: the index is held elsewhere;
+  /// [EngineErrorKind.passing]: a file locked or not accessible now, out of
+  /// memory...). Any other error (the engine's rebuild error, damaged or
+  /// missing files, an unreadable layout) means the folder needs a build.
+  static bool _passing(Object e) =>
+      e is SeforimEngineException && (e.errorKind == EngineErrorKind.busy || e.errorKind == EngineErrorKind.passing);
 
   /// Builds [dir] on a new isolate from the database [open] opens there
   /// (the host's own [SeforimDataSource]; closed after the build); the

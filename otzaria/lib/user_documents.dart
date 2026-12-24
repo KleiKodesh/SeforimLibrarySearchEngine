@@ -218,6 +218,50 @@ abstract final class UserDocuments {
   }
 }
 
+/// The reference Otzaria 7.6.2 gives a text book's line (otzaria_search_engine
+/// e5b040a `add_text_book`, `update_reference_trail`): [headings] are the
+/// heading lines (text starting with `<h`) from the book's start up to the
+/// line, in order. Each heading of 4 characters or more first drops the
+/// earliest trail entry of 4 characters or more that starts with the same 4
+/// characters (the same heading level) and everything after it; then it is
+/// added. The entries, HTML stripped and whitespace collapsed, joined with
+/// ", "; "" with no heading.
+String headingTrailReference(Iterable<String> headings) {
+  final trail = <List<int>>[];
+  bool samePrefix(List<int> a, List<int> b) {
+    for (var k = 0; k < 4; k++) {
+      if (a[k] != b[k]) return false;
+    }
+    return true;
+  }
+
+  for (final h in headings) {
+    final r = h.runes.toList();
+    if (r.length >= 4 && trail.isNotEmpty) {
+      final at = trail.indexWhere((e) => e.length >= 4 && samePrefix(e, r));
+      if (at >= 0) trail.length = at;
+    }
+    trail.add(r);
+  }
+  return [for (final e in trail) _collapsed(_stripHtml(e))].join(', ');
+}
+
+/// Otzaria `collapse_whitespace`: each run of whitespace one space, trimmed.
+String _collapsed(List<int> r) {
+  final out = StringBuffer();
+  var pending = false;
+  for (final c in r) {
+    if (_isWhitespace(c)) {
+      pending = out.isNotEmpty;
+    } else {
+      if (pending) out.writeCharCode(0x20);
+      pending = false;
+      out.writeCharCode(c);
+    }
+  }
+  return out.toString();
+}
+
 // -- Otzaria hebrew_query.rs ports --
 
 /// Otzaria `normalize_pdf_text_for_indexing`: HTML stripped (block tags and

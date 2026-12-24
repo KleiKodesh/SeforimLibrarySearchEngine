@@ -13,8 +13,9 @@ otzaria_demo build  [--db path] [--index dir] [--max-lines N] [--max-books N] [-
                     [--text-parts]  (each line with its footnotes as its parts, IndexOptions.textParts:
                                      laid out as Otzaria 7.6.2 indexes them)
 otzaria_demo search [--db path] [--index dir] [options] <query>
-otzaria_demo typespeed [--db path] [--index dir] [search options] [--runs N] [--page N] [--dump-request file] <query>
+otzaria_demo typespeed [--db path] [--index dir] [search options] [--runs N] [--page N] [--dump-request file] [--no-warm] <query>
                     first-page time through the simple API (SeforimLibrary.search): 1 cold + N warm runs, JSON lines
+                    (--no-warm: the worker's index runs no page warmer, SeforimLibrary.open warm: false)
 otzaria_demo parity [--db path] [--index dir] [search options] [--page N] [--dump-request file] <query>
                     one JSON line for the Otzaria comparison (dev/full-library-runs/otzaria_parity.py): the exact
                     total and per-book counts, and the first page (--page rows, default 50) through the simple API
@@ -445,7 +446,7 @@ Future<void> _search(SeforimDb db, String dir, Map<String, String?> o, String qu
 /// `--runs` warm runs (default 5). One JSON line per run on stdout.
 Future<void> _typespeed(SeforimDb db, String dir, Map<String, String?> o, String query) async {
   final openWatch = Stopwatch()..start();
-  final lib = await SeforimLibrary.open(dir, source: db, nativePath: o['native']);
+  final lib = await SeforimLibrary.open(dir, source: db, nativePath: o['native'], warm: !o.containsKey('no-warm'));
   final info = await lib.worker.info();
   stdout.writeln(jsonEncode({'open_ms': openWatch.elapsedMicroseconds / 1000}));
   try {

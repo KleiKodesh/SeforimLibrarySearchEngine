@@ -134,11 +134,13 @@ final class SeforimIndex implements Finalizable {
   }
 
   /// Opens an existing index as a SHAREABLE one ([createShared]).
-  /// [noMerge] as in [open].
-  static SeforimIndex openShared(String directory, {bool noMerge = false}) {
+  /// [noMerge] and [warm] as in [open].
+  static SeforimIndex openShared(String directory, {bool noMerge = false, bool warm = false}) {
     return using((a) {
       final (d, dl) = utf8Native(directory, a);
-      if (noMerge) return SeforimIndex._ofShared(_n.checkPtr(_n.sharedIndexOpenEx(d, dl, _openNoMerge)));
+      if (noMerge) {
+        return SeforimIndex._ofShared(_n.checkPtr(_n.sharedIndexOpenEx(d, dl, _openNoMerge | (warm ? _openWarm : 0))));
+      }
       return SeforimIndex._ofShared(_n.checkPtr(_n.sharedIndexOpen(d, dl)));
     });
   }
@@ -242,17 +244,22 @@ final class SeforimIndex implements Finalizable {
   /// for [startBackgroundMerge]), this handle's writers never merge segments
   /// on their own (only [IndexWriter.mergeAndClose], [startBackgroundMerge]
   /// and a full build's own merges do), and no page warmer runs after opens
-  /// and reloads. Default off (the engine merges and warms as before).
-  static SeforimIndex open(String directory, {bool noMerge = false}) {
+  /// and reloads unless [warm] (C ABI 94, `SE_OPEN_WARM`: a search handle
+  /// that leaves merges to the host yet keeps its first searches warm).
+  /// Default off (the engine merges and warms as before).
+  static SeforimIndex open(String directory, {bool noMerge = false, bool warm = false}) {
     return using((a) {
       final (d, dl) = utf8Native(directory, a);
-      if (noMerge) return SeforimIndex._(_n.checkPtr(_n.indexOpenEx(d, dl, _openNoMerge)));
+      if (noMerge) return SeforimIndex._(_n.checkPtr(_n.indexOpenEx(d, dl, _openNoMerge | (warm ? _openWarm : 0))));
       return SeforimIndex._(_n.checkPtr(_n.indexOpen(d, dl)));
     });
   }
 
   /// `SE_OPEN_NO_MERGE` (engine/src/ffi.rs).
   static const int _openNoMerge = 2;
+
+  /// `SE_OPEN_WARM` (engine/src/ffi.rs).
+  static const int _openWarm = 4;
 
   /// The engine's index format number (C ABI 83, `se_index_format`): the
   /// version of what it writes into an index (the tokenizer's terms, the

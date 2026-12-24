@@ -172,16 +172,20 @@ await lib.close();
   reported (`SkippedLine`, `onSkip:`, `BookUpdateReport.skipped`).
   `needsBuild` says true for a damaged index (the engine's rebuild error,
   e.g. a segment without its positions file) but false for a passing open
-  error (busy, locked, not accessible now). The search worker opens the index
-  with `noMerge` (`SearchWorker.spawn(noMerge: true)`).
+  error (busy, locked, not accessible now), decided by the error's kind
+  (`SeforimEngineException.errorKind`, `EngineErrorKind`, C ABI 94
+  `se_last_error_kind`), never its text. The search worker opens the index
+  with `noMerge` (`SearchWorker.spawn(noMerge: true)`), still warming the pages a first
+  search reads (`warm`, `SE_OPEN_WARM`).
 - `OtzariaSearch` (otzaria_query.dart) carries everything a search needs, the
   host sets nothing after `toOptions`: `scope:` (`ProximityScope.wordDistance` /
   `sameParagraph` / `sameSection`), `crossLine:` (on; off for fuzzy, any order,
   vocalized and paragraph / section scope), `negativeCustomSpacing:`,
   `lineRanges:` (an in-book search: `(bookId, firstLineIndex, lastLineIndex)`,
   `SearchOptions.lineRanges`), `hitReference:` (`HitReference.tocPath`, the
-  TOC path as Otzaria 7.6.2's result title; `SearchOptions.hitReference`,
-  default `heRef`); a user regex of words takes the distance / order; a
+  TOC path as Otzaria 7.6.2's result title; a user text document's line: its
+  heading trail, `headingTrailReference`; a PDF page's reference is the
+  host's, as in 7.6.2; `SearchOptions.hitReference`, default `heRef`); a user regex of words takes the distance / order; a
   several-word alternative goes as a phrase (`alternativesAsPhrases`) where
   the engine takes it.
 - User documents: `normalizeUserPath` keeps a POSIX path's root; keys stored

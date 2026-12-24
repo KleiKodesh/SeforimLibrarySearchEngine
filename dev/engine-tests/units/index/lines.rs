@@ -755,7 +755,7 @@ fn close_wait_and_the_no_merge_open() {
     assert!(segments(&index) < 10, "the automatic merges ran and close_wait waited for them");
     drop(index);
 
-    let flags = OpenFlags { read_only: false, no_merge: true };
+    let flags = OpenFlags { read_only: false, no_merge: true, warm: false };
     let index = LineIndex::open_ex(dir.path(), flags).unwrap();
     assert!(index.is_no_merge() && !index.is_read_only());
     let before = segments(&index);
@@ -779,9 +779,9 @@ fn close_wait_and_the_no_merge_open() {
     drop(index);
 
     // read-only + no-merge opens; the flags' defaults are the plain open
-    let ro = LineIndex::open_ex(dir.path(), OpenFlags { read_only: true, no_merge: true }).unwrap();
+    let ro = LineIndex::open_ex(dir.path(), OpenFlags { read_only: true, no_merge: true, warm: false }).unwrap();
     assert!(ro.is_read_only() && ro.writer(30_000_000, 1).is_err());
-    assert_eq!(OpenFlags::default(), OpenFlags { read_only: false, no_merge: false });
+    assert_eq!(OpenFlags::default(), OpenFlags { read_only: false, no_merge: false, warm: false });
 }
 
 /// The format number hosts compare is the one the hosts' format names carry.

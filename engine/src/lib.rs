@@ -113,6 +113,81 @@ pub enum Error {
     /// replace while it is open); the message starts with
     /// [`crate::index::locks::BUSY_PREFIX`] and names the owner when known.
     Busy(String),
+    /// The index must be built again (an older or another layout, or a
+    /// damaged one the engine detects, e.g. a segment without its positions
+    /// file): delete the directory, create it fresh and feed it. The message
+    /// starts with [`NEEDS_REBUILD_PREFIX`].
+    NeedsRebuild(String),
+}
+
+/// What kind of failure an [`Error`] is, for a host to decide on without
+/// reading the message (C ABI `se_last_error_kind`: the value, 0 = no error).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum ErrorKind {
+    /// None of the kinds below (a request the index cannot serve, a bug...).
+    Other = 1,
+    /// [`Error::Cancelled`].
+    Cancelled = 2,
+    /// Held elsewhere for now ([`Error::Busy`], a lock file taken): retry later.
+    Busy = 3,
+    /// [`Error::NeedsRebuild`].
+    NeedsRebuild = 4,
+    /// [`Error::StaleResume`].
+    StaleResume = 5,
+    /// An I/O failure that may pass (access denied, a file in use, out of
+    /// memory or of handles, interrupted, timed out): the index is not known
+    /// to be bad; retry later.
+    Passing = 6,
+    /// The index's files are damaged or missing (a file not found, data
+    /// corrupted, an unreadable layout): it needs a build.
+    Damaged = 7,
+}
+
+impl Error {
+    /// This error's [`ErrorKind`].
+    pub fn kind(&self) -> ErrorKind {
+        match self {
+            Error::Cancelled => ErrorKind::Cancelled,
+            Error::Busy(_) => ErrorKind::Busy,
+            Error::NeedsRebuild(_) => ErrorKind::NeedsRebuild,
+            Error::StaleResume => ErrorKind::StaleResume,
+            Error::Unsupported(_) => ErrorKind::Other,
+            Error::Io(e) => io_kind(e),
+            Error::Tantivy(e) => tantivy_kind(e),
+        }
+    }
+}
+
+/// An I/O error's kind: a missing file or bad data is damage, the rest may pass.
+fn io_kind(e: &std::io::Error) -> ErrorKind {
+    use std::io::ErrorKind as K;
+    match e.kind() {
+        K::NotFound | K::InvalidData | K::UnexpectedEof | K::NotADirectory | K::IsADirectory => ErrorKind::Damaged,
+        K::WouldBlock => ErrorKind::Busy,
+        _ => ErrorKind::Passing,
+    }
+}
+
+fn tantivy_kind(e: &tantivy::TantivyError) -> ErrorKind {
+    use tantivy::directory::error::{OpenDirectoryError, OpenReadError, OpenWriteError};
+    use tantivy::TantivyError as T;
+    match e {
+        T::IoError(io) => io_kind(io),
+        T::OpenReadError(OpenReadError::IoError { io_error, .. })
+        | T::OpenWriteError(OpenWriteError::IoError { io_error, .. })
+        | T::OpenDirectoryError(OpenDirectoryError::IoError { io_error, .. }) => io_kind(io_error),
+        T::OpenReadError(OpenReadError::FileDoesNotExist(_))
+        | T::OpenReadError(OpenReadError::IncompatibleIndex(_))
+        | T::OpenDirectoryError(OpenDirectoryError::DoesNotExist(_))
+        | T::OpenDirectoryError(OpenDirectoryError::NotADirectory(_))
+        | T::DataCorruption(_)
+        | T::IncompatibleIndex(_)
+        | T::SchemaError(_) => ErrorKind::Damaged,
+        T::LockFailure(..) => ErrorKind::Busy,
+        T::SystemError(_) => ErrorKind::Passing,
+        _ => ErrorKind::Other,
+    }
 }
 
 impl std::fmt::Display for Error {
@@ -124,6 +199,7 @@ impl std::fmt::Display for Error {
             Error::Cancelled => write!(f, "search cancelled"),
             Error::StaleResume => write!(f, "{STALE_RESUME_MESSAGE}"),
             Error::Busy(m) => write!(f, "{m}"),
+            Error::NeedsRebuild(m) => write!(f, "{NEEDS_REBUILD_PREFIX}{m}"),
         }
     }
 }

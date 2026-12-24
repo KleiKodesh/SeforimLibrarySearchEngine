@@ -86,18 +86,22 @@ namespace KitveiHakodesh.Search
         /// <c>SE_OPEN_NO_MERGE</c>): no unfinished background merge restarts at the open (its record
         /// stays for <see cref="StartBackgroundMerge"/>), this handle's writers never merge segments on
         /// their own (only an explicit merge, <see cref="StartBackgroundMerge"/> and a full build's own
-        /// merges do), and no page warmer runs after opens and reloads. <see cref="Open(string)"/>
-        /// stays the default.</summary>
-        public static SeforimIndex OpenNoMerge(string directory)
+        /// merges do), and no page warmer runs after opens and reloads unless <paramref name="warm"/>
+        /// (ABI 94, <c>SE_OPEN_WARM</c>: a search handle that leaves merges to the host yet keeps its
+        /// first searches warm). <see cref="Open(string)"/> stays the default.</summary>
+        public static SeforimIndex OpenNoMerge(string directory, bool warm = false)
         {
             NativeAbi.EnsureLoaded();
             byte[] dir = Interop.ToUtf8(directory);
             fixed (byte* d = dir)
-                return new SeforimIndex(Interop.Check(NativeMethods.se_index_open_ex(d, (UIntPtr)dir.Length, OpenNoMergeFlag)));
+                return new SeforimIndex(Interop.Check(NativeMethods.se_index_open_ex(d, (UIntPtr)dir.Length, OpenNoMergeFlag | (warm ? OpenWarmFlag : 0))));
         }
 
         /// <summary><c>SE_OPEN_NO_MERGE</c> (engine/src/ffi.rs).</summary>
         internal const uint OpenNoMergeFlag = 2;
+
+        /// <summary><c>SE_OPEN_WARM</c> (engine/src/ffi.rs).</summary>
+        internal const uint OpenWarmFlag = 4;
 
         /// <summary>The engine's index format number (ABI 83, <c>se_index_format</c>): the version of
         /// what it writes into an index (the tokenizer's terms, the columns). A host that keeps a built

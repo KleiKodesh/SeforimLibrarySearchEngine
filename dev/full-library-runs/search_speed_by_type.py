@@ -342,6 +342,7 @@ def main():
     ap.add_argument("--page", type=int, default=50)
     ap.add_argument("--dart"); ap.add_argument("--cs"); ap.add_argument("--otz"); ap.add_argument("--otz-index")
     ap.add_argument("--only")
+    ap.add_argument("--dart-args", default="", help="extra Dart demo typespeed args (space separated), e.g. --no-warm")
     ap.add_argument("--perf", help="perf executable (Linux): also profile each query's first page through the C ABI")
     ap.add_argument("--perf-runs", type=int, default=30)
     o = ap.parse_args()
@@ -363,7 +364,8 @@ def main():
             req = out / f"q-{q['id']}-request.json"
             if o.dart and q.get("dart") is not None:
                 r["dart"] = run_json_lines(host_cmd(o.dart) + ["typespeed", "--native", o.lib, "--dump-request", str(req)]
-                                           + common + resolve(q["dart"], o.db, out), out / f"q-{q['id']}-dart.log")
+                                           + o.dart_args.split() + common + resolve(q["dart"], o.db, out),
+                                           out / f"q-{q['id']}-dart.log")
             if o.cs and q.get("cs") is not None:
                 r["cs"] = run_json_lines(host_cmd(o.cs) + ["typespeed"] + common + resolve(q["cs"], o.db, out),
                                          out / f"q-{q['id']}-cs.log")

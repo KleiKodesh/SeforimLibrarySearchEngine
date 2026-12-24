@@ -565,7 +565,11 @@ pub fn lifecycle_round_trip(msgpack: bool) {
         let sh = se_shared_index_open_ex(l.as_ptr(), l.len(), SE_OPEN_NO_MERGE);
         assert!(!sh.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
         se_shared_index_close(sh);
-        assert!(se_index_open_ex(l.as_ptr(), l.len(), 4).is_null(), "unknown flag");
+        let warm = se_index_open_ex(l.as_ptr(), l.len(), SE_OPEN_NO_MERGE | SE_OPEN_WARM);
+        assert!(!warm.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
+        assert_eq!(se_index_background_merge_state(warm), 0);
+        se_index_close(warm);
+        assert!(se_index_open_ex(l.as_ptr(), l.len(), 8).is_null(), "unknown flag");
         assert!(se_docs_open_ex(l.as_ptr(), l.len(), SE_OPEN_NO_MERGE).is_null(), "line indexes only");
 
         assert_eq!(se_index_format(), seforim_engine::INDEX_FORMAT);

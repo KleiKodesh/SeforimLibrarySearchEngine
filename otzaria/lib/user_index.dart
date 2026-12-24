@@ -184,7 +184,8 @@ class _Registry {
         r.byNo[e.no] = key;
       }
     } catch (_) {
-      throw SeforimEngineException('${indexNeedsRebuildPrefix}the user index\'s documents registry is of an older layout');
+      throw SeforimEngineException('${indexNeedsRebuildPrefix}the user index\'s documents registry is of an older layout',
+          errorKind: EngineErrorKind.needsRebuild);
     }
     return r;
   }
@@ -304,7 +305,8 @@ final class UserIndex {
           // engine's own user documents, before 3ff5dd2, kept it in a payload section this code cannot
           // read); re-putting into it would leave every old line in place
           if (reg.docs.isEmpty && info.numLines > 0) {
-            throw SeforimEngineException('${indexNeedsRebuildPrefix}$directory holds lines but no documents registry (an older layout)');
+            throw SeforimEngineException('${indexNeedsRebuildPrefix}$directory holds lines but no documents registry (an older layout)',
+                errorKind: EngineErrorKind.needsRebuild);
           }
         } catch (_) {
           await worker.closeShared(id);

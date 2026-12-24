@@ -3014,7 +3014,9 @@ fn missing_positions_file_needs_rebuild() {
     assert_eq!(pos.len(), 1);
     assert!(LineIndex::open(dir.path()).is_ok());
     std::fs::remove_file(&pos[0]).unwrap();
-    let err = LineIndex::open(dir.path()).err().expect("refused").to_string();
+    let refused = LineIndex::open(dir.path()).err().expect("refused");
+    assert_eq!(refused.kind(), seforim_engine::ErrorKind::NeedsRebuild);
+    let err = refused.to_string();
     assert!(err.starts_with(NEEDS_REBUILD_PREFIX), "{err}");
     // an index without positions has none to lose
     let dir = tempfile::tempdir().unwrap();

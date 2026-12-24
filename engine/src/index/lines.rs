@@ -313,8 +313,13 @@ pub struct OpenFlags {
     /// never merge segments on their own (tantivy's merge policy off, as
     /// [`LineWriter::no_merges`]; a full build's own merges and the explicit
     /// [`LineWriter::merge_all`] / background merge still run), and the
-    /// reader runs no page warmer after opens and reloads.
+    /// reader runs no page warmer after opens and reloads (unless `warm`).
     pub no_merge: bool,
+    /// With `no_merge`: the reader still runs its page warmer after opens
+    /// and reloads, as an open without `no_merge` always does (a search
+    /// handle that leaves merges to another one, yet wants its first searches
+    /// warm).
+    pub warm: bool,
 }
 
 /// An open line index.
@@ -413,15 +418,14 @@ impl Threads {
 /// An index with positions: every segment has its positions file. tantivy
 /// reads a missing one as empty, so the index would open and every phrase,
 /// distance or window search fail on it; the open fails instead, with the
-/// engine's rebuild error ([`crate::NEEDS_REBUILD_PREFIX`]).
+/// engine's rebuild error ([`crate::Error::NeedsRebuild`]).
 fn check_positions_files(index: &Index) -> Result<()> {
     for meta in index.searchable_segment_metas()? {
         let path = meta.relative_path(tantivy::index::SegmentComponent::Positions);
         // an error asking is not a missing file: the open goes on (a search reports it)
         if matches!(tantivy::Directory::exists(index.directory(), &path), Ok(false)) {
-            return Err(crate::Error::Unsupported(format!(
-                "{}segment {} has no positions file ({})",
-                crate::NEEDS_REBUILD_PREFIX,
+            return Err(crate::Error::NeedsRebuild(format!(
+                "segment {} has no positions file ({})",
                 meta.id().uuid_string(),
                 path.display()
             )));
@@ -596,12 +600,12 @@ impl LineIndex {
     }
 
     fn open_with(dir: &Path, warm: bool, read_only: bool) -> Result<LineIndex> {
-        Self::open_flags(dir, warm, OpenFlags { read_only, no_merge: false })
+        Self::open_flags(dir, warm, OpenFlags { read_only, ..Default::default() })
     }
 
     /// Opens an existing index with `flags` (see [`OpenFlags`]).
     pub fn open_ex(dir: &Path, flags: OpenFlags) -> Result<LineIndex> {
-        Self::open_flags(dir, !flags.no_merge, flags)
+        Self::open_flags(dir, !flags.no_merge || flags.warm, flags)
     }
 
     fn open_flags(dir: &Path, warm: bool, flags: OpenFlags) -> Result<LineIndex> {
@@ -609,7 +613,7 @@ impl LineIndex {
         // first: a handle never opens an index that is being replaced
         let open_lock = crate::index::locks::open::shared(dir, !read_only)?;
         let spec = SchemaSpec::load(dir)?.ok_or_else(|| {
-            crate::Error::Unsupported("the index has no schema spec (built by an older engine): rebuild it".into())
+            crate::Error::NeedsRebuild("the index has no schema spec (built by an older engine)".into())
         })?;
         let options = options_of(&spec)?;
         let index = Index::open(crate::throttle::ram_cleanup::open(dir)?)?;
@@ -630,8 +634,8 @@ impl LineIndex {
         for (_, entry) in expected.fields() {
             let actual = schema.get_field(entry.name()).map(|f| schema.get_field_entry(f));
             if !same_sort || actual.ok() != Some(entry) {
-                return Err(crate::Error::Unsupported(format!(
-                    "the index does not match its schema spec (field '{}' or the sort key): rebuild it",
+                return Err(crate::Error::NeedsRebuild(format!(
+                    "the index does not match its schema spec (field '{}' or the sort key)",
                     entry.name()
                 )));
             }

@@ -2399,8 +2399,11 @@ Otzaria and Kitvei HaKodesh can open the same index folder at the same time
   No unfinished background merge restarts at the open (`background_merge.json` stays
   for `se_index_start_background_merge`), the handle's writers run no merge policy (each
   commit keeps its segment; `se_writer_merge_all`, the host's background merge and a full
-  build's own merges still run), no page warmer after opens and reloads. Off by default.
-  A documents index refuses the flag (it has no background merge or warmer).
+  build's own merges still run), no page warmer after opens and reloads unless
+  `SE_OPEN_WARM` = 4 (ABI 94; Rust `OpenFlags::warm`, C# `OpenNoMerge(dir, warm: true)`, Dart
+  `open(dir, noMerge: true, warm: true)`): the reader still warms the pages a first search reads
+  (the Dart `SearchWorker.spawn` opens with both). Off by default.
+  A documents index refuses both flags (it has no background merge or warmer).
 - **Close and wait** (ABI 83, `se_writer_close_wait`; Rust `LineWriter::close_wait`, C#
   `SeforimIndexWriter.CloseAndWait`, Dart `IndexWriter.closeAndWait`): closes the writer
   (uncommitted work discarded, as `se_writer_close`) and waits for its merges still
@@ -3923,6 +3926,7 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
 `SE_ABI_VERSION` (`engine/src/ffi.rs`): what each version changed, newest first (moved here from the
 constant's comment). Add the new version's line here with every bump.
 
+- 94: open flag SE_OPEN_WARM (with SE_OPEN_NO_MERGE the reader still runs its page warmer); se_last_error_kind (the kind of the thread's last error, read from the engine's error itself: 0 none, 1 other, 2 cancelled, 3 busy, 4 needs rebuild, 5 stale resume, 6 passing I/O failure, 7 damaged files; C# `SeforimEngineException.Kind` / `EngineErrorKind`, Dart `SeforimEngineException.errorKind` / `EngineErrorKind`; the hosts' `isEngineBusy`, `isIndexNeedsRebuild`, `NeedsRebuild`, `IsBusy`, `IsStaleResume` read it instead of the message's prefix, which stays)
 - 93: search option `line_ranges` (`[[book_id, first_line, last_line], ...]`: an in-book search, resolved by the index and its peers into position ranges before the search, so `max_hits` and paging count only lines in range; C# `LineRanges`, Dart `lineRanges`); an index with positions whose segment lacks its positions file fails to open with `index needs rebuild: ` (`NEEDS_REBUILD_PREFIX`); a word a breaking tag ends (`</h1>`, `<br>`, `<sup>`...) ends at the tag's `<`, not its `>` (highlights take no part of the tag; terms and positions unchanged)
 - 92: combined search `foundational_books` (the host's foundational books: their full-text lines get the ranking's foundational bonus; C# `HybridSearchRequest.FoundationalBooks`, Dart `HybridSearchRequest.foundationalBooks`)
 - 91: se_search_window_terms (per chosen hit, the term ids of its snippet marks in document order, from the index positions with no text: a host's relevance key from which words matched and their order; C# `SearchSession.WindowTerms`, Dart `SearchSession.windowTerms`)

@@ -311,8 +311,10 @@ enum HitReference {
 
   /// The line's table-of-contents path, as Otzaria 7.6.2's result title: its
   /// TOC entry (`line_toc`) and each parent's text, root first, joined with
-  /// ", ". A user document line: its heading (or its page). Read only for
-  /// the results returned.
+  /// ", ". A user text document's line: the trail of the headings before it,
+  /// as 7.6.2 for a text book ([headingTrailReference]); none for a PDF page
+  /// (7.6.2's app built it: title, outline bookmark, `עמוד` page + 1). Read
+  /// only for the results returned.
   tocPath,
 }
 

@@ -101,7 +101,7 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
                 // read); re-putting into it would leave every old line in place
                 if (Committed.Docs.Count == 0 && info.NumLines > 0)
                     throw new SeforimEngineException(SeforimEngineException.NeedsRebuildPrefix + directory
-                        + " holds lines but no documents registry (an older layout)");
+                        + " holds lines but no documents registry (an older layout)", EngineErrorKind.NeedsRebuild);
             }
             catch
             {
@@ -144,7 +144,7 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             if (!HasUserFields(directory))
             {
                 shared.Dispose();
-                throw new SeforimEngineException(SeforimEngineException.NeedsRebuildPrefix + directory + " is not a user index");
+                throw new SeforimEngineException(SeforimEngineException.NeedsRebuildPrefix + directory + " is not a user index", EngineErrorKind.NeedsRebuild);
             }
             return new UserSpaceIndex(shared, directory);
         }
@@ -610,7 +610,7 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             }
             catch (Exception ex) when (ex is JsonException || ex is KeyNotFoundException || ex is InvalidOperationException || ex is FormatException)
             {
-                throw new SeforimEngineException(SeforimEngineException.NeedsRebuildPrefix + "the user index's documents registry is of an older layout");
+                throw new SeforimEngineException(SeforimEngineException.NeedsRebuildPrefix + "the user index's documents registry is of an older layout", EngineErrorKind.NeedsRebuild);
             }
             return r;
         }

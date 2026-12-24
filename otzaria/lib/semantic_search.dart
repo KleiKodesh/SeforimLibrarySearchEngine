@@ -20,7 +20,13 @@ import 'native.dart';
 
 /// An error of a se_sss_* call, with the API's error kind.
 class SemanticSearchException extends SeforimEngineException {
-  SemanticSearchException(super.message, this.kind, this.detail);
+  SemanticSearchException(super.message, this.kind, this.detail)
+      : super(
+            errorKind: switch (kind) {
+              'busy' => EngineErrorKind.busy,
+              'cancelled' => EngineErrorKind.cancelled,
+              _ => EngineErrorKind.other,
+            });
 
   /// invalid, not_found, engine, update, io, network, rate_limited, insufficient_space,
   /// busy, onnx_runtime_unavailable, model_missing or cancelled.

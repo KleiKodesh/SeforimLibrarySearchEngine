@@ -201,6 +201,28 @@ void main() {
       final onTxt = u.firstWhere((h) => h.userSource!.key == 'c:/notes.txt');
       expect(onTxt.lineIndex, 1);
       expect(onTxt.before, 'first line'); // short row: same-document context
+      // 7.6.2's reference of a text book's line: the heading trail; none for a
+      // PDF page (the host's) or a text line before any heading
+      final trail = UserDocuments.fromText('c:/trail.txt',
+          '<h1>Book</h1>\nintro\n<h2>Chapter A</h2>\nkappa one\n<h2>Chapter  B</h2>\nkappa two\n<h3>Sub</h3>\nkappa three');
+      final early = UserDocuments.fromText('c:/early.txt', 'kappa first\n<h1>Later</h1>');
+      await lib.updateUserDocuments(put: [trail, early]);
+      final kappa = [
+        for (final p in await lib.search(SearchOptions(terms: ftsTerms('kappa'))..hitReference = HitReference.tocPath).toList())
+          ...p.results
+      ];
+      expect({for (final h in kappa) h.text: h.reference}, {
+        'kappa one': 'Book, Chapter A',
+        'kappa two': 'Book, Chapter B',
+        'kappa three': 'Book, Chapter B, Sub',
+        'kappa first': '',
+      });
+      final pdfRef = [
+        for (final p in await lib.search(SearchOptions(terms: ftsTerms('omega'))..hitReference = HitReference.tocPath).toList())
+          ...p.results
+      ].firstWhere((h) => h.userSource!.key == 'c:/a.pdf');
+      expect(pdfRef.reference, '');
+      expect(headingTrailReference(['<h2>a</h2>', '<h3>b</h3>', '<h2>c</h2>', 'x', '<h3> d </h3>']), 'c, x, d');
       final libOnly = [for (final p in await lib.search(SearchOptions(terms: ftsTerms('omega'), sources: SearchSources.own)).toList()) ...p.results];
       expect(libOnly, isEmpty);
       await lib.updateUserDocuments(delete: ['c:/notes.txt'], threads: 1, lowPriority: true); // economy mode

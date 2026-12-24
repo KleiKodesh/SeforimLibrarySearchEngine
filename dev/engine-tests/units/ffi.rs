@@ -42,6 +42,33 @@ fn a_caught_panic_names_its_reason_and_location() {
     assert!(unsafe { CStr::from_ptr(seforim_engine::ffi::se_last_error()) }.is_empty());
 }
 
+/// `se_last_error_kind`: read from the engine error's type, not its text; 0
+/// after a call that succeeded; 1 (other) for an error that is not the
+/// engine's (a panic, a bad argument).
+#[test]
+fn last_error_kind_comes_from_the_error() {
+    use seforim_engine::ffi::*;
+    use seforim_engine::{Error, ErrorKind};
+    let kind = |e: Error| {
+        assert_eq!(guard(-1, || -> Result<i32, String> { Err(err_for_tests(e)) }), -1);
+        se_last_error_kind()
+    };
+    assert_eq!(kind(Error::Busy("busy: held".into())), ErrorKind::Busy as u32);
+    assert_eq!(kind(Error::NeedsRebuild("old layout".into())), ErrorKind::NeedsRebuild as u32);
+    assert_eq!(kind(Error::StaleResume), ErrorKind::StaleResume as u32);
+    assert_eq!(kind(Error::Cancelled), ErrorKind::Cancelled as u32);
+    assert_eq!(se_last_error_cancelled(), 1);
+    let io = |k: std::io::ErrorKind| kind(Error::Io(std::io::Error::from(k)));
+    assert_eq!(io(std::io::ErrorKind::PermissionDenied), ErrorKind::Passing as u32);
+    assert_eq!(io(std::io::ErrorKind::NotFound), ErrorKind::Damaged as u32);
+    assert_eq!(kind(Error::Unsupported("no".into())), ErrorKind::Other as u32);
+    // text that only looks like a rebuild error is not one
+    assert_eq!(guard(-1, || -> Result<i32, String> { Err("index needs rebuild: no".into()) }), -1);
+    assert_eq!(se_last_error_kind(), ErrorKind::Other as u32);
+    assert_eq!(guard(0, || Ok(1)), 1);
+    assert_eq!(se_last_error_kind(), 0);
+}
+
 /// The search thread limit: unset (0) always holds; once the pool runs,
 /// only its own count does.
 #[test]

@@ -244,14 +244,16 @@ final class SeforimLibrary {
   /// once (the result pages need them). [closeSource]: [close]
   /// also closes [source]. [userIndexDir]: also opens (with
   /// [createUserIndex], creates) that user index and attaches it
-  /// ([openUserIndex]).
+  /// ([openUserIndex]). [warm]: the worker's index warms the pages a first
+  /// search reads ([SearchWorker.spawn] `warm`).
   static Future<SeforimLibrary> open(String indexDir,
       {required SeforimDataSource source,
       bool closeSource = false,
       String? userIndexDir,
       bool createUserIndex = false,
-      String? nativePath}) async {
-    final worker = await SearchWorker.spawn(indexDir, nativePath: nativePath);
+      String? nativePath,
+      bool warm = true}) async {
+    final worker = await SearchWorker.spawn(indexDir, nativePath: nativePath, warm: warm);
     final lib = SeforimLibrary._(source, worker, indexDir, closeSource);
     try {
       // lines of parts: every text given back is the line joined with its notes
@@ -1050,7 +1052,7 @@ final class SeforimLibrary {
 
   /// The references of [ids] (results of session [s]) in its style: the
   /// library lines' `heRef`, or ([HitReference.tocPath]) their TOC path (a line
-  /// without one keeps its `heRef`) and a user line's heading or page. Read
+  /// without one keeps its `heRef`) and a user line's heading trail ([_userReferences]). Read
   /// only for these ids.
   Future<Map<int, String>> _references(AsyncSearchSession s, List<int> ids) async {
     final style = _referenceStyle[s] ?? HitReference.heRef;
@@ -1072,33 +1074,55 @@ final class SeforimLibrary {
     return out;
   }
 
-  /// A user line's reference: the heading that opens its section (the line
-  /// its same-section scope starts at, when that line is a stored heading),
-  /// else its page ([UserLineSource.locator], e.g. a PDF page); absent when
-  /// neither is known.
+  /// The references of user lines as Otzaria 7.6.2 gives them for a text
+  /// book ([headingTrailReference]: the trail of the headings before the line).
+  /// The headings are found through the same-section scopes (every heading
+  /// opens one): the line's scope opener, then the opener of the line before
+  /// it, and so on, all hits' walks batched per step and only these lines
+  /// read; a walk ends at the document's first line, or at a scope a section
+  /// change opened (a PDF page: [UserDocumentLine.sectionId]), whose text is
+  /// not a heading. A line with no heading before it, a PDF page, and a
+  /// document put without its text get none: 7.6.2's app built a PDF page's
+  /// reference itself (its title, the PDF outline's bookmark, `עמוד` and the
+  /// page number, from [UserLineSource.locator] + 1), which the host does.
   Future<Map<int, String>> _userReferences(List<int> ids) async {
     final user = _user;
     if (user == null) return const {};
-    final openers = await worker.firstValues('section_id', ids);
-    final heads = [for (final o in openers.toSet()) if (o != 0) o];
-    final texts = heads.isEmpty ? const <String?>[] : await user.lineTexts(heads);
-    final heading = <int, String>{};
-    for (var i = 0; i < heads.length; i++) {
-      final t = texts[i];
-      if (t == null || !t.trimLeft().startsWith(RegExp('<h[1-6]', caseSensitive: false))) continue;
-      final plain = t.replaceAll(RegExp(r'<[^>]*>'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
-      if (plain.isNotEmpty) heading[heads[i]] = plain;
-    }
-    final sources = user.lineSources(ids);
-    final out = <int, String>{};
-    for (var i = 0; i < ids.length; i++) {
-      final h = heading[openers[i]];
-      final page = sources[i]?.locator ?? 0;
-      if (h != null) {
-        out[ids[i]] = h;
-      } else if (page > 0) {
-        out[ids[i]] = 'עמוד $page';
+    const lineMask = (1 << userLineBits) - 1;
+    final opener = <int, int>{}; // line -> its scope's opener (0: none)
+    final heading = <int, String?>{}; // opener -> its text when a heading, else null
+    var step = {for (final id in ids) id};
+    while (step.isNotEmpty) {
+      final lines = step.toList();
+      final firsts = await worker.firstValues('section_id', lines);
+      final fresh = <int>{};
+      for (var i = 0; i < lines.length; i++) {
+        opener[lines[i]] = firsts[i];
+        if (firsts[i] != 0 && !heading.containsKey(firsts[i])) fresh.add(firsts[i]);
       }
+      final heads = fresh.toList();
+      final texts = await user.lineTexts(heads);
+      step = {};
+      for (var i = 0; i < heads.length; i++) {
+        final t = texts[i];
+        final isHeading = t != null && t.startsWith('<h');
+        heading[heads[i]] = isHeading ? t : null;
+        final before = heads[i] - 1;
+        if (isHeading && (heads[i] - userIdBase) & lineMask != 0 && !opener.containsKey(before)) step.add(before);
+      }
+    }
+    final out = <int, String>{};
+    for (final id in ids) {
+      final trail = <String>[];
+      for (var line = id;;) {
+        final o = opener[line] ?? 0;
+        final t = o == 0 ? null : heading[o];
+        if (t == null) break;
+        trail.add(t);
+        if ((o - userIdBase) & lineMask == 0) break;
+        line = o - 1;
+      }
+      if (trail.isNotEmpty) out[id] = headingTrailReference(trail.reversed);
     }
     return out;
   }

@@ -56,8 +56,16 @@ String userKeyView(String stored, {bool? posix}) =>
 
 /// One line of a user document.
 class UserDocumentLine {
-  const UserDocumentLine(this.text, {this.locator = 0, this.sectionId, this.noCross = false});
+  const UserDocumentLine(this.text, {this.locator = 0, this.sectionId, this.noCross = false, this.reference});
   final String text;
+
+  /// The host's reference of the line, e.g. a PDF page's as Otzaria 7.6.2
+  /// built it (`title, bookmark, עמוד N`): kept in the documents registry
+  /// (one entry per run of lines with the same locator and reference), given
+  /// back as [UserLineSource.reference] and, under [HitReference.tocPath], as
+  /// the hit's reference. Null: none (a text document's line then gets its
+  /// heading trail).
+  final String? reference;
 
   /// The host's locator of the line, e.g. a PDF page.
   final int locator;
@@ -84,7 +92,11 @@ class UserDocumentInfo {
 
 /// Where a user line comes from.
 class UserLineSource {
-  const UserLineSource({required this.key, required this.locator, required this.line, this.stored = true});
+  const UserLineSource({required this.key, required this.locator, required this.line, this.stored = true, this.reference});
+
+  /// The reference the host gave the line ([UserDocumentLine.reference]);
+  /// null when none (or the document was put before references were kept).
+  final String? reference;
 
   /// The document's (normalized) path.
   final String key;
@@ -139,13 +151,18 @@ class _Entry {
   final bool stored;
   int lines = 0;
 
-  /// Locator runs (first line, locator), ascending.
-  final loc = <(int, int)>[];
+  /// Locator runs (first line, locator, the host's reference or null), ascending.
+  final loc = <(int, int, String?)>[];
 
   /// The locator of the run holding [line] (0 before the first run): a
   /// binary search, since a document can have a run per paragraph and every
   /// hit asks.
-  int locatorOf(int line) {
+  int locatorOf(int line) => _runOf(line)?.$2 ?? 0;
+
+  /// The reference of the run holding [line] (null before the first run).
+  String? referenceOf(int line) => _runOf(line)?.$3;
+
+  (int, int, String?)? _runOf(int line) {
     var lo = 0, hi = loc.length;
     while (lo < hi) {
       final mid = lo + ((hi - lo) >> 1);
@@ -155,7 +172,7 @@ class _Entry {
         hi = mid;
       }
     }
-    return lo == 0 ? 0 : loc[lo - 1].$2;
+    return lo == 0 ? null : loc[lo - 1];
   }
 
   _Entry copy() => _Entry(no, stamp, stored)
@@ -178,7 +195,9 @@ class _Registry {
         final e = _Entry((v['no'] as num).toInt(), v['stamp'] as String, (v['stored'] as bool?) ?? true)
           ..lines = (v['lines'] as num).toInt();
         for (final run in v['loc'] as List) {
-          e.loc.add(((run[0] as num).toInt(), (run[1] as num).toInt()));
+          // a run's reference is its optional third entry (registries before it have two)
+          final r = run as List;
+          e.loc.add(((r[0] as num).toInt(), (r[1] as num).toInt(), r.length > 2 ? r[2] as String? : null));
         }
         r.docs[key as String] = e;
         r.byNo[e.no] = key;
@@ -200,7 +219,9 @@ class _Registry {
             'no': docs[k]!.no,
             'stamp': docs[k]!.stamp,
             'lines': docs[k]!.lines,
-            'loc': [for (final (a, b) in docs[k]!.loc) [a, b]],
+            'loc': [
+              for (final (a, b, ref) in docs[k]!.loc) [a, b, if (ref != null) ref]
+            ],
           }
       }
     });
@@ -254,7 +275,8 @@ class _Registry {
     final e = docs[key]!;
     final line = rel & ((1 << userLineBits) - 1);
     if (line >= e.lines) return null;
-    return UserLineSource(key: userKeyView(key), locator: e.locatorOf(line), line: line, stored: e.stored);
+    return UserLineSource(
+        key: userKeyView(key), locator: e.locatorOf(line), line: line, stored: e.stored, reference: e.referenceOf(line));
   }
 }
 
@@ -437,7 +459,10 @@ final class UserIndex {
         ];
         if (docs.isNotEmpty) await w.addLinesWithValues(docs);
         for (var i = 0; i < lines.length; i++) {
-          if (e.loc.isEmpty || e.loc.last.$2 != lines[i].locator) e.loc.add((i, lines[i].locator));
+          final l = lines[i];
+          if (e.loc.isEmpty || e.loc.last.$2 != l.locator || e.loc.last.$3 != l.reference) {
+            e.loc.add((i, l.locator, l.reference));
+          }
         }
         e.lines = lines.length;
       }

@@ -222,6 +222,19 @@ void main() {
           ...p.results
       ].firstWhere((h) => h.userSource!.key == 'c:/a.pdf');
       expect(pdfRef.reference, '');
+      // the host's reference of a PDF page (7.6.2's app built it), kept for its lines
+      await lib.updateUserDocuments(put: [
+        UserDocuments.fromPdfPages('c:/r.pdf', 's1', const [
+          PdfPageText(0, 'sigma cover', reference: 'Doc, עמוד 1'),
+          PdfPageText(1, 'x\nsigma here', reference: 'Doc, Part, עמוד 2'),
+        ])
+      ]);
+      final sigma = [
+        for (final p in await lib.search(SearchOptions(terms: ftsTerms('sigma'))..hitReference = HitReference.tocPath).toList())
+          ...p.results
+      ];
+      expect({for (final h in sigma) h.text: h.reference}, {'sigma cover': 'Doc, עמוד 1', 'sigma here': 'Doc, Part, עמוד 2'});
+      expect(sigma.firstWhere((h) => h.text == 'sigma here').userSource!.reference, 'Doc, Part, עמוד 2');
       expect(headingTrailReference(['<h2>a</h2>', '<h3>b</h3>', '<h2>c</h2>', 'x', '<h3> d </h3>']), 'c, x, d');
       final libOnly = [for (final p in await lib.search(SearchOptions(terms: ftsTerms('omega'), sources: SearchSources.own)).toList()) ...p.results];
       expect(libOnly, isEmpty);

@@ -184,8 +184,9 @@ await lib.close();
   `lineRanges:` (an in-book search: `(bookId, firstLineIndex, lastLineIndex)`,
   `SearchOptions.lineRanges`), `hitReference:` (`HitReference.tocPath`, the
   TOC path as Otzaria 7.6.2's result title; a user text document's line: its
-  heading trail, `headingTrailReference`; a PDF page's reference is the
-  host's, as in 7.6.2; `SearchOptions.hitReference`, default `heRef`); a user regex of words takes the distance / order; a
+  heading trail, `headingTrailReference`; a PDF page: the reference the host
+  puts with it, `PdfPageText(reference:)` / `UserDocumentLine.reference`, kept in
+  the documents registry, as 7.6.2's `title, bookmark, עמוד N`; `SearchOptions.hitReference`, default `heRef`); a user regex of words takes the distance / order; a
   several-word alternative goes as a phrase (`alternativesAsPhrases`) where
   the engine takes it.
 - User documents: `normalizeUserPath` keeps a POSIX path's root; keys stored

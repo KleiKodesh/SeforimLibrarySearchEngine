@@ -26,11 +26,14 @@ class UserDocument {
 }
 
 /// One page of extracted PDF text; [pageIndex] as the app numbers pages
-/// (Otzaria: 0-based).
+/// (Otzaria: 0-based). [reference]: the page's reference as the host shows
+/// it (Otzaria 7.6.2: `title, bookmark, עמוד N`, or `title, עמוד N` without
+/// a bookmark), kept for its lines ([UserDocumentLine.reference]).
 class PdfPageText {
-  const PdfPageText(this.pageIndex, this.text);
+  const PdfPageText(this.pageIndex, this.text, {this.reference});
   final int pageIndex;
   final String text;
+  final String? reference;
 }
 
 /// Otzaria's FNV-1a 64 content fingerprint (`compute_content_fingerprint`,
@@ -182,8 +185,9 @@ abstract final class UserDocuments {
   /// sections start at 1). A dropped line keeps its slot as an empty line (no
   /// words, never a hit): no phrase continues across it, while each neighbour
   /// still joins its other side (Otzaria blocks only the side facing a dropped
-  /// line). No kept line at all: the PDF has no usable text (scanned): try
-  /// [pdfSidecarPages], else the host records the empty book.
+  /// line). Each line keeps its page's [PdfPageText.reference]. No kept line
+  /// at all: the PDF has no usable text (scanned): try [pdfSidecarPages], else
+  /// the host records the empty book.
   static UserDocument fromPdfPages(String key, String stamp, List<PdfPageText> pages) {
     final out = <UserDocumentLine>[];
     var kept = false;
@@ -192,7 +196,8 @@ abstract final class UserDocuments {
         final t = normalizePdfTextForIndexing(raw);
         final garbage = isProbablyGarbagePdfText(t);
         kept |= !garbage;
-        out.add(UserDocumentLine(garbage ? '' : t, locator: p.pageIndex, sectionId: p.pageIndex + 1));
+        out.add(UserDocumentLine(garbage ? '' : t,
+            locator: p.pageIndex, sectionId: p.pageIndex + 1, reference: p.reference));
       }
     }
     return UserDocument(key, stamp, kept ? out : const []);

@@ -195,12 +195,20 @@ namespace SeforimSearch.Demo
                     wl.PutDocument("c:/low.txt", "s1", new[] { new UserDocumentLine("alpha") });
                     // locator runs (a run per paragraph, some shared): each line resolves to its own
                     var locators = new long[] { 10, 10, 20, 30, 30, 40, 50 };
-                    wl.PutDocument("c:/runs.txt", "s1", locators.Select(l => new UserDocumentLine("alpha", l)).ToArray());
+                    // the host's references split runs too and are kept per run
+                    var refs = new string?[] { null, "p10", null, "p30", "p30", null, null };
+                    wl.PutDocument("c:/runs.txt", "s1", locators.Select((l, i) => new UserDocumentLine("alpha", l, reference: refs[i])).ToArray());
                     wl.Commit();
                 }
                 Check(low.Documents().Count == 2 && Hits(low.Index, new SearchOptions(FtsQuerySyntax.Terms("alpha"))).Count == 8, "low-priority writer");
                 var runs = low.LineSources(Hits(low.Index, new SearchOptions(FtsQuerySyntax.Terms("alpha")))).Where(r => r!.Path == "c:/runs.txt").ToList();
                 Check(runs.Count == 7 && runs.All(r => r!.Locator == new long[] { 10, 10, 20, 30, 30, 40, 50 }[r.Line]), "each line's locator from its run");
+                Check(runs.All(r => r!.Reference == new string?[] { null, "p10", null, "p30", "p30", null, null }[r.Line]), "each line's reference from its run");
+            }
+            using (var reopened = UserSpaceIndex.Open(lowDir))
+            {
+                var runs = reopened.LineSources(Hits(reopened.Index, new SearchOptions(FtsQuerySyntax.Terms("alpha")))).Where(r => r!.Path == "c:/runs.txt").ToList();
+                Check(runs.Count == 7 && runs.All(r => r!.Reference == new string?[] { null, "p10", null, "p30", "p30", null, null }[r.Line]), "references kept in the registry");
             }
 
             // same-section scopes come from the host rule: a new scope at each heading line

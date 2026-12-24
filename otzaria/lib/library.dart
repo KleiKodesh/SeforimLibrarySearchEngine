@@ -1074,20 +1074,32 @@ final class SeforimLibrary {
     return out;
   }
 
-  /// The references of user lines as Otzaria 7.6.2 gives them for a text
-  /// book ([headingTrailReference]: the trail of the headings before the line).
+  /// The references of user lines as Otzaria 7.6.2 gives them: the host's own
+  /// ([UserDocumentLine.reference], e.g. a PDF page's `title, bookmark, עמוד
+  /// N`), else, as for a text book, [headingTrailReference] (the trail of the
+  /// headings before the line).
   /// The headings are found through the same-section scopes (every heading
   /// opens one): the line's scope opener, then the opener of the line before
   /// it, and so on, all hits' walks batched per step and only these lines
   /// read; a walk ends at the document's first line, or at a scope a section
   /// change opened (a PDF page: [UserDocumentLine.sectionId]), whose text is
-  /// not a heading. A line with no heading before it, a PDF page, and a
-  /// document put without its text get none: 7.6.2's app built a PDF page's
-  /// reference itself (its title, the PDF outline's bookmark, `עמוד` and the
-  /// page number, from [UserLineSource.locator] + 1), which the host does.
-  Future<Map<int, String>> _userReferences(List<int> ids) async {
+  /// not a heading. A line with neither (no heading before it, a PDF page put
+  /// without its reference, a document put without its text) gets none: the
+  /// host shows its own (7.6.2: the title and `עמוד` [UserLineSource.locator] + 1).
+  Future<Map<int, String>> _userReferences(List<int> all) async {
     final user = _user;
     if (user == null) return const {};
+    final out = <int, String>{};
+    final sources = user.lineSources(all);
+    final ids = <int>[];
+    for (var i = 0; i < all.length; i++) {
+      final given = sources[i]?.reference;
+      if (given != null) {
+        out[all[i]] = given;
+      } else {
+        ids.add(all[i]);
+      }
+    }
     const lineMask = (1 << userLineBits) - 1;
     final opener = <int, int>{}; // line -> its scope's opener (0: none)
     final heading = <int, String?>{}; // opener -> its text when a heading, else null
@@ -1111,7 +1123,6 @@ final class SeforimLibrary {
         if (isHeading && (heads[i] - userIdBase) & lineMask != 0 && !opener.containsKey(before)) step.add(before);
       }
     }
-    final out = <int, String>{};
     for (final id in ids) {
       final trail = <String>[];
       for (var line = id;;) {

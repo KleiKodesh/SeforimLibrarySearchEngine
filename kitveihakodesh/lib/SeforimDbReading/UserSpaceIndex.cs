@@ -22,10 +22,14 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
     /// <summary>One line of a user document.</summary>
     public readonly struct UserDocumentLine
     {
-        public UserDocumentLine(string text, long locator = 0, long? scopeKey = null, bool noCross = false)
+        public UserDocumentLine(string text, long locator = 0, long? scopeKey = null, bool noCross = false, string? reference = null)
         {
-            Text = text; Locator = locator; ScopeKey = scopeKey; NoCross = noCross;
+            Text = text; Locator = locator; ScopeKey = scopeKey; NoCross = noCross; Reference = reference;
         }
+        /// <summary>The host's reference of the line (e.g. a PDF page's "title, bookmark, page N"), kept in the
+        /// documents registry (one entry per run of lines with the same locator and reference) and given back as
+        /// <see cref="UserLineSource.Reference"/>. Null: none.</summary>
+        public string? Reference { get; }
         /// <summary>The line's text (indexed; kept only when the document is put with <c>storeText</c>).</summary>
         public string Text { get; }
         /// <summary>The host's locator of the line: a PDF page number, a FastDocView paragraph number.</summary>
@@ -62,6 +66,8 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
         public long Line { get; internal set; }
         /// <summary>False: ask the host's file reader for the text, not <see cref="UserSpaceIndex.LineTexts"/>.</summary>
         public bool Stored { get; internal set; }
+        /// <summary>The reference the host put with the line (<see cref="UserDocumentLine.Reference"/>); null when none.</summary>
+        public string? Reference { get; internal set; }
     }
 
     /// <summary>
@@ -466,8 +472,9 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             if (docs.Count > 0) Writer.AddLines(docs);
             // the registry counts the batch once every line is queued
             for (int i = 0; i < batch.Count; i++)
-                if (e.Loc.Count == 0 || e.Loc[e.Loc.Count - 1].Locator != batch[i].Locator)
-                    e.Loc.Add((first + i, batch[i].Locator));
+                if (e.Loc.Count == 0 || e.Loc[e.Loc.Count - 1].Locator != batch[i].Locator
+                    || e.Loc[e.Loc.Count - 1].Reference != batch[i].Reference)
+                    e.Loc.Add((first + i, batch[i].Locator, batch[i].Reference));
             e.Lines = first + batch.Count;
             return e.Lines;
         }
@@ -560,12 +567,17 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             public long No;
             public string Stamp = "";
             public long Lines;
-            /// <summary>Locator runs (first line, locator), ascending.</summary>
-            public List<(long First, long Locator)> Loc = new List<(long, long)>();
+            /// <summary>Locator runs (first line, locator, the host's reference or null), ascending.</summary>
+            public List<(long First, long Locator, string? Reference)> Loc = new List<(long, long, string?)>();
 
             /// <summary>The locator of the run holding <paramref name="line"/> (0 before the first run): a binary
             /// search, since a FastDocView document has a run per paragraph and every hit asks.</summary>
-            public long LocatorOf(long line)
+            public long LocatorOf(long line) => RunOf(line)?.Locator ?? 0;
+
+            /// <summary>The reference of the run holding <paramref name="line"/> (null before the first run).</summary>
+            public string? ReferenceOf(long line) => RunOf(line)?.Reference;
+
+            private (long First, long Locator, string? Reference)? RunOf(long line)
             {
                 // the first run starting after the line; the one before it holds the line
                 int lo = 0, hi = Loc.Count;
@@ -574,10 +586,10 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
                     int mid = lo + (hi - lo) / 2;
                     if (Loc[mid].First <= line) lo = mid + 1; else hi = mid;
                 }
-                return lo == 0 ? 0 : Loc[lo - 1].Locator;
+                return lo == 0 ? null : Loc[lo - 1];
             }
 
-            public Entry Copy() => new Entry { Stored = Stored, No = No, Stamp = Stamp, Lines = Lines, Loc = new List<(long, long)>(Loc) };
+            public Entry Copy() => new Entry { Stored = Stored, No = No, Stamp = Stamp, Lines = Lines, Loc = new List<(long, long, string?)>(Loc) };
         }
 
         public readonly SortedDictionary<string, Entry> Docs = new SortedDictionary<string, Entry>(StringComparer.Ordinal);
@@ -602,8 +614,9 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
                         Stamp = v.GetProperty("stamp").GetString() ?? "",
                         Lines = v.GetProperty("lines").GetInt64(),
                     };
+                    // a run's reference is its optional third entry (registries before it have two)
                     foreach (var run in v.GetProperty("loc").EnumerateArray())
-                        e.Loc.Add((run[0].GetInt64(), run[1].GetInt64()));
+                        e.Loc.Add((run[0].GetInt64(), run[1].GetInt64(), run.GetArrayLength() > 2 ? run[2].GetString() : null));
                     r.Docs[d.Name] = e;
                     r._byNo[e.No] = d.Name;
                 }
@@ -635,6 +648,7 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
                         w.WriteStartArray();
                         w.WriteNumberValue(r.First);
                         w.WriteNumberValue(r.Locator);
+                        if (r.Reference != null) w.WriteStringValue(r.Reference);
                         w.WriteEndArray();
                     }
                     w.WriteEndArray();
@@ -672,7 +686,7 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             if (!_byNo.TryGetValue(no, out var key)) return null;
             var e = Docs[key];
             if (line >= e.Lines) return null;
-            return new UserLineSource { Path = key, Locator = e.LocatorOf(line), Line = line, Stored = e.Stored };
+            return new UserLineSource { Path = key, Locator = e.LocatorOf(line), Line = line, Stored = e.Stored, Reference = e.ReferenceOf(line) };
         }
 
         /// <summary>Records the document at <paramref name="path"/> (normalized) with no lines yet; returns its

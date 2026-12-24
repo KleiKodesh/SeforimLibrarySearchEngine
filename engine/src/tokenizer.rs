@@ -1147,6 +1147,36 @@ impl TextTokens {
         &self.tokens
     }
 
+    /// [`tokenize`](Self::tokenize) that stops once `after` tokens past word
+    /// position `last` are stored: every token at positions `..=last` and the
+    /// next `after`. The UTF-16 length is still the whole text's; the visible
+    /// length counts only up to the stop.
+    pub fn tokenize_through(&mut self, text: &str, last: usize, after: usize) -> &[TextToken] {
+        let mut past = 0usize;
+        self.norm.clear();
+        self.tokens.clear();
+        let norm = &mut self.norm;
+        let tokens = &mut self.tokens;
+        (self.raw_utf16_len, self.visible_len) = scan_until(text, self.keep_marks, self.parts, false, |word, span| {
+            let norm_start = norm.len();
+            norm.push_str(word);
+            tokens.push(TextToken {
+                raw_start: span.byte_start,
+                raw_end: span.byte_end,
+                utf16_start: span.utf16_start,
+                utf16_end: span.utf16_end,
+                visible_start: span.visible_start,
+                letters: span.letters,
+                position: span.position,
+                norm_start,
+                norm_len: word.len(),
+            });
+            past += usize::from(span.position > last);
+            past < after
+        });
+        &self.tokens
+    }
+
     /// [`tokenize`](Self::tokenize) without normalized text (every token's
     /// [`norm_of`](Self::norm_of) is empty; the scan builds none for plain
     /// letters): `on_token` sees each token right after it is stored, and
@@ -1206,12 +1236,25 @@ impl TextTokens {
     /// `left`'s last content word directly. When either line has no content
     /// word, every word is kept.
     pub fn tokenize_pair(&mut self, left: &str, right: &str) -> usize {
+        self.tokenize(left);
+        self.join_right(left, right)
+    }
+
+    /// [`tokenize_pair`](Self::tokenize_pair) when the tokens held are
+    /// already `tokenize(left)`'s: `left` is not scanned again (issue #55
+    /// item 68).
+    pub(crate) fn tokenize_pair_after_left(&mut self, left: &str, right: &str) -> usize {
+        self.join_right(left, right)
+    }
+
+    /// Appends `right`'s tokens to `left`'s (held, from `tokenize(left)`) as
+    /// [`tokenize_pair`](Self::tokenize_pair) describes.
+    fn join_right(&mut self, left: &str, right: &str) -> usize {
         // a text of parts takes its edges from its first part
         let (edge_left, edge_right) = if self.parts { (first_part(left), first_part(right)) } else { (left, right) };
         let edges = crate::search::_cross_line::edges::line_edges(edge_left)
             .last
             .zip(crate::search::_cross_line::edges::line_edges(edge_right).first);
-        self.tokenize(left);
         if let Some((last, _)) = edges {
             // the trailing enumerator's words are the line's last tokens
             while self.tokens.last().is_some_and(|t| t.position > last) {

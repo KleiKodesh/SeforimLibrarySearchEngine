@@ -115,14 +115,7 @@ pub(crate) fn collect_segment(
 ) -> Result<(Vec<PlacedHit>, Vec<DocId>)> {
     use rayon::prelude::*;
     let pool = crate::search::searcher::pool::search_pool();
-    let threads = pool.current_num_threads() as u32;
-    let max_doc = segment.max_doc();
-    let ranges: Vec<(DocId, DocId)> = if threads > 1 && max_doc.saturating_sub(start) as usize >= PARALLEL_COLLECT_MIN_DOCS {
-        let span = (max_doc - start).div_ceil(threads * 2);
-        (0..threads * 2).map(|i| (start + i * span, (start + (i + 1) * span).min(max_doc))).filter(|(lo, hi)| lo < hi).collect()
-    } else {
-        vec![(start, max_doc)]
-    };
+    let ranges = parallel_ranges(start, segment.max_doc());
     let first = match first {
         Some(scorer) => scorer,
         None => pool.install(|| weight.scorer(segment, 1.0))?,
@@ -161,6 +154,19 @@ pub(crate) fn collect_segment(
         docs.extend(d);
     }
     Ok((hits, docs))
+}
+
+/// The doc ranges `[start, max_doc)` is collected or counted in: 2 per
+/// search-pool thread when the segment is large and there are several
+/// threads, else one.
+fn parallel_ranges(start: DocId, max_doc: DocId) -> Vec<(DocId, DocId)> {
+    let threads = crate::search::searcher::pool::search_pool().current_num_threads() as u32;
+    if threads > 1 && max_doc.saturating_sub(start) as usize >= PARALLEL_COLLECT_MIN_DOCS {
+        let span = (max_doc - start).div_ceil(threads * 2);
+        (0..threads * 2).map(|i| (start + i * span, (start + (i + 1) * span).min(max_doc))).filter(|(lo, hi)| lo < hi).collect()
+    } else {
+        vec![(start, max_doc)]
+    }
 }
 
 pub(crate) fn drain_alive(
@@ -1287,6 +1293,41 @@ impl PlacedSegmentCollector {
     }
 }
 
+/// One word group's configured query ([`LineIndex::leaf`]), as a query or
+/// as a span slot.
+enum Leaf {
+    Exact(ExactTermsQuery),
+    Word(HebrewWalkQuery),
+    Wildcard(HebrewWildcardQuery),
+    Grammar(crate::HebrewGrammarQuery),
+    Fuzzy(HebrewFuzzyQuery),
+    Regex(HebrewRegexQuery),
+}
+
+impl Leaf {
+    fn query(self) -> Box<dyn Query> {
+        match self {
+            Leaf::Exact(q) => Box::new(q),
+            Leaf::Word(q) => Box::new(q),
+            Leaf::Wildcard(q) => Box::new(q),
+            Leaf::Grammar(q) => Box::new(q),
+            Leaf::Fuzzy(q) => Box::new(q),
+            Leaf::Regex(q) => Box::new(q),
+        }
+    }
+
+    fn span_slot(&self, searcher: &tantivy::Searcher) -> Result<Arc<dyn SpanTermSource>> {
+        Ok(match self {
+            Leaf::Exact(q) => q.span_slot(),
+            Leaf::Word(q) => q.span_slot(searcher)?,
+            Leaf::Wildcard(q) => q.span_slot(searcher)?,
+            Leaf::Grammar(q) => q.span_slot(searcher)?,
+            Leaf::Fuzzy(q) => q.span_slot(searcher)?,
+            Leaf::Regex(q) => q.span_slot(searcher)?,
+        })
+    }
+}
+
 /// A span slot satisfied by any of several sources (FtsLib `a | b`).
 struct AnySource(Vec<Arc<dyn SpanTermSource>>);
 
@@ -1796,88 +1837,7 @@ impl LineIndex {
         searcher: &tantivy::Searcher,
         walk: Walk<'_>,
     ) -> Result<Option<Arc<dyn SpanTermSource>>> {
-        let field = self.fields.text;
-        if let Some((terms, truncated)) = self.fm_terms(walk, searcher, group)? {
-            if truncated {
-                sink.mark_truncated();
-            }
-            let mut q = ExactTermsQuery::new(field, terms);
-            q.set_matched_terms_sink(sink.clone());
-            return Ok(Some(q.span_slot()));
-        }
         Ok(match group {
-            GroupSpec::Word { word, options } => {
-                if word.is_empty() {
-                    return Ok(None);
-                }
-                let mut q = HebrewWalkQuery::new(field, word.clone(), self.walk_options(options));
-                q.set_matched_terms_sink(sink.clone());
-                q.set_max_expansions(walk.cap);
-                q.set_cancel(walk.cancel);
-                if let Some((scope, _)) = walk.scope {
-                    q.set_term_scope(scope.clone());
-                }
-                Some(q.span_slot(searcher)?)
-            }
-            GroupSpec::Wildcard { pattern, ignore_quotes } => {
-                let q = if *ignore_quotes {
-                    HebrewWildcardQuery::new_ignoring_quotes(field, pattern)
-                } else {
-                    HebrewWildcardQuery::new(field, pattern)
-                };
-                let Ok(mut q) = q else { return Ok(None) };
-                q.set_marked_terms(self.options.keep_marks);
-                q.set_matched_terms_sink(sink.clone());
-                q.set_max_expansions(walk.cap);
-                q.set_cancel(walk.cancel);
-                if let Some((scope, _)) = walk.scope {
-                    q.set_term_scope(scope.clone());
-                }
-                Some(q.span_slot(searcher)?)
-            }
-            GroupSpec::Grammar { word, prefixes, suffixes, ignore_quotes } => {
-                if word.is_empty() {
-                    return Ok(None);
-                }
-                let mut q = crate::HebrewGrammarQuery::new(field, word.clone(), *prefixes, *suffixes);
-                q.set_ignore_quotes(*ignore_quotes);
-                q.set_marked_terms(self.options.keep_marks);
-                q.set_matched_terms_sink(sink.clone());
-                q.set_max_expansions(walk.cap);
-                q.set_cancel(walk.cancel);
-                if let Some((scope, _)) = walk.scope {
-                    q.set_term_scope(scope.clone());
-                }
-                Some(q.span_slot(searcher)?)
-            }
-            GroupSpec::Fuzzy { word, distance, ignore_quotes, exact_quotes } => {
-                if word.is_empty() {
-                    return Ok(None);
-                }
-                let mut q = HebrewFuzzyQuery::new(field, word.clone(), *distance);
-                q.set_ignore_quotes(*ignore_quotes);
-                q.set_quote_free_terms(!*exact_quotes);
-                q.set_marked_terms(self.options.keep_marks);
-                q.set_matched_terms_sink(sink.clone());
-                q.set_max_expansions(walk.cap);
-                q.set_cancel(walk.cancel);
-                if let Some((scope, _)) = walk.scope {
-                    q.set_term_scope(scope.clone());
-                }
-                Some(q.span_slot(searcher)?)
-            }
-            GroupSpec::Unindexed { .. } | GroupSpec::Substring { .. } => None,
-            GroupSpec::Regex { pattern, compiled } => {
-                let mut q = HebrewRegexQuery::of(field, pattern, compiled.as_ref()).map_err(|e| Error::Unsupported(e.to_string()))?;
-                q.set_marked_terms(self.options.keep_marks);
-                q.set_matched_terms_sink(sink.clone());
-                q.set_max_expansions(walk.cap);
-                q.set_cancel(walk.cancel);
-                if let Some((scope, _)) = walk.scope {
-                    q.set_term_scope(scope.clone());
-                }
-                Some(q.span_slot(searcher)?)
-            }
             GroupSpec::Unmarked { group } | GroupSpec::Lexical { group } => {
                 self.group_slot(group, sink, searcher, walk)?
             }
@@ -1895,6 +1855,76 @@ impl LineIndex {
                     _ => Some(Arc::new(AnySource(sources))),
                 }
             }
+            _ => match self.leaf(group, sink, searcher, walk)? {
+                Some(leaf) => Some(leaf.span_slot(searcher)?),
+                None => None,
+            },
+        })
+    }
+
+    /// One word group's query (FM sidecar terms, or its walk / wildcard /
+    /// grammar / fuzzy / regex query) with the search's sink, cap, cancel
+    /// and term scope: the one place [`group_query`](Self::group_query) and
+    /// [`group_slot`](Self::group_slot) build it (issue #55 item 55). None
+    /// when the group cannot search; a combining group (`Any`, `Capped`,
+    /// `Unmarked`, `Lexical`) is the caller's.
+    fn leaf(&self, group: &GroupSpec, sink: &MatchedTermsSink, searcher: &tantivy::Searcher, walk: Walk<'_>) -> Result<Option<Leaf>> {
+        let field = self.fields.text;
+        if let Some((terms, truncated)) = self.fm_terms(walk, searcher, group)? {
+            if truncated {
+                sink.mark_truncated();
+            }
+            let mut q = ExactTermsQuery::new(field, terms);
+            q.set_matched_terms_sink(sink.clone());
+            return Ok(Some(Leaf::Exact(q)));
+        }
+        macro_rules! walked {
+            ($q:expr) => {{
+                let mut q = $q;
+                q.set_matched_terms_sink(sink.clone());
+                q.set_max_expansions(walk.cap);
+                q.set_cancel(walk.cancel);
+                if let Some((scope, _)) = walk.scope {
+                    q.set_term_scope(scope.clone());
+                }
+                q
+            }};
+        }
+        Ok(match group {
+            GroupSpec::Word { word, .. } | GroupSpec::Grammar { word, .. } | GroupSpec::Fuzzy { word, .. } if word.is_empty() => None,
+            GroupSpec::Word { word, options } => {
+                Some(Leaf::Word(walked!(HebrewWalkQuery::new(field, word.clone(), self.walk_options(options)))))
+            }
+            GroupSpec::Wildcard { pattern, ignore_quotes } => {
+                let q = if *ignore_quotes {
+                    HebrewWildcardQuery::new_ignoring_quotes(field, pattern)
+                } else {
+                    HebrewWildcardQuery::new(field, pattern)
+                };
+                let Ok(mut q) = q else { return Ok(None) };
+                q.set_marked_terms(self.options.keep_marks);
+                Some(Leaf::Wildcard(walked!(q)))
+            }
+            GroupSpec::Grammar { word, prefixes, suffixes, ignore_quotes } => {
+                let mut q = crate::HebrewGrammarQuery::new(field, word.clone(), *prefixes, *suffixes);
+                q.set_ignore_quotes(*ignore_quotes);
+                q.set_marked_terms(self.options.keep_marks);
+                Some(Leaf::Grammar(walked!(q)))
+            }
+            GroupSpec::Fuzzy { word, distance, ignore_quotes, exact_quotes } => {
+                let mut q = HebrewFuzzyQuery::new(field, word.clone(), *distance);
+                q.set_ignore_quotes(*ignore_quotes);
+                q.set_quote_free_terms(!*exact_quotes);
+                q.set_marked_terms(self.options.keep_marks);
+                Some(Leaf::Fuzzy(walked!(q)))
+            }
+            GroupSpec::Regex { pattern, compiled } => {
+                let mut q = HebrewRegexQuery::of(field, pattern, compiled.as_ref()).map_err(|e| Error::Unsupported(e.to_string()))?;
+                q.set_marked_terms(self.options.keep_marks);
+                Some(Leaf::Regex(walked!(q)))
+            }
+            GroupSpec::Unindexed { .. } | GroupSpec::Substring { .. } => None,
+            GroupSpec::Unmarked { .. } | GroupSpec::Lexical { .. } | GroupSpec::Capped { .. } | GroupSpec::Any { .. } => None,
         })
     }
 
@@ -1955,96 +1985,7 @@ impl LineIndex {
         searcher: &tantivy::Searcher,
         walk: Walk<'_>,
     ) -> Result<Option<Box<dyn Query>>> {
-        if let Some((terms, truncated)) = self.fm_terms(walk, searcher, group)? {
-            if truncated {
-                sink.mark_truncated();
-            }
-            let mut q = ExactTermsQuery::new(self.fields.text, terms);
-            q.set_matched_terms_sink(sink.clone());
-            return Ok(Some(Box::new(q)));
-        }
         Ok(match group {
-            GroupSpec::Word { word, options } => {
-                if word.is_empty() {
-                    return Ok(None);
-                }
-                let mut q = HebrewWalkQuery::new(self.fields.text, word.clone(), self.walk_options(options));
-                q.set_matched_terms_sink(sink.clone());
-                q.set_max_expansions(walk.cap);
-                q.set_cancel(walk.cancel);
-                if let Some((scope, _)) = walk.scope {
-                    q.set_term_scope(scope.clone());
-                }
-                Some(Box::new(q))
-            }
-            GroupSpec::Wildcard {
-                pattern,
-                ignore_quotes,
-            } => {
-                let parsed = if *ignore_quotes {
-                    HebrewWildcardQuery::new_ignoring_quotes(self.fields.text, pattern)
-                } else {
-                    HebrewWildcardQuery::new(self.fields.text, pattern)
-                };
-                let Ok(mut q) = parsed else { return Ok(None) };
-                q.set_marked_terms(self.options.keep_marks);
-                q.set_matched_terms_sink(sink.clone());
-                q.set_max_expansions(walk.cap);
-                q.set_cancel(walk.cancel);
-                if let Some((scope, _)) = walk.scope {
-                    q.set_term_scope(scope.clone());
-                }
-                Some(Box::new(q))
-            }
-            GroupSpec::Grammar {
-                word,
-                prefixes,
-                suffixes,
-                ignore_quotes,
-            } => {
-                if word.is_empty() {
-                    return Ok(None);
-                }
-                let mut q = crate::HebrewGrammarQuery::new(self.fields.text, word.clone(), *prefixes, *suffixes);
-                q.set_ignore_quotes(*ignore_quotes);
-                q.set_marked_terms(self.options.keep_marks);
-                q.set_matched_terms_sink(sink.clone());
-                q.set_max_expansions(walk.cap);
-                q.set_cancel(walk.cancel);
-                if let Some((scope, _)) = walk.scope {
-                    q.set_term_scope(scope.clone());
-                }
-                Some(Box::new(q))
-            }
-            GroupSpec::Fuzzy { word, distance, ignore_quotes, exact_quotes } => {
-                if word.is_empty() {
-                    return Ok(None);
-                }
-                let mut q = HebrewFuzzyQuery::new(self.fields.text, word.clone(), *distance);
-                q.set_ignore_quotes(*ignore_quotes);
-                q.set_quote_free_terms(!*exact_quotes);
-                q.set_marked_terms(self.options.keep_marks);
-                q.set_matched_terms_sink(sink.clone());
-                q.set_max_expansions(walk.cap);
-                q.set_cancel(walk.cancel);
-                if let Some((scope, _)) = walk.scope {
-                    q.set_term_scope(scope.clone());
-                }
-                Some(Box::new(q))
-            }
-            GroupSpec::Unindexed { .. } | GroupSpec::Substring { .. } => None,
-            GroupSpec::Regex { pattern, compiled } => {
-                let mut q = HebrewRegexQuery::of(self.fields.text, pattern, compiled.as_ref())
-                    .map_err(|e| Error::Unsupported(e.to_string()))?;
-                q.set_marked_terms(self.options.keep_marks);
-                q.set_matched_terms_sink(sink.clone());
-                q.set_max_expansions(walk.cap);
-                q.set_cancel(walk.cancel);
-                if let Some((scope, _)) = walk.scope {
-                    q.set_term_scope(scope.clone());
-                }
-                Some(Box::new(q))
-            }
             GroupSpec::Unmarked { group } | GroupSpec::Lexical { group } => {
                 self.group_query(group, sink, searcher, walk)?
             }
@@ -2062,6 +2003,7 @@ impl LineIndex {
                     _ => Some(Box::new(BooleanQuery::new(parts))),
                 }
             }
+            _ => self.leaf(group, sink, searcher, walk)?.map(Leaf::query),
         })
     }
 
@@ -3479,20 +3421,21 @@ impl LineIndex {
 
         // Cross-line matching (see `cross_line`): after the in-line hits.
         let mut cross_keys: Vec<(u32, DocId)> = Vec::new();
+        // the main way's rule across a line break, streamed or not
+        let main_rule = if let Some(p) = &proximity {
+            CrossRule::Proximity(p.clone())
+        } else if let Some(min) = partial_min {
+            CrossRule::Cover { min }
+        } else if let Some(gaps) = &request.gaps {
+            CrossRule::Proximity(Proximity::Ordered { gaps: gaps.clone() })
+        } else if request.max_word_distance.is_none() && !request.require_ordered {
+            CrossRule::Cover { min: usize::MAX }
+        } else {
+            CrossRule::Text { ordered: request.require_ordered }
+        };
         if let (true, Some(crate::search::searcher::streamed_hits::Source::Scorer { cross: slot, .. })) = (cross, scan.as_mut()) {
             // streamed: the cross-line pass runs per chunk of the scan, on
             // the chunk's lines (issue #21)
-            let main_rule = if let Some(p) = &proximity {
-                CrossRule::Proximity(p.clone())
-            } else if let Some(min) = partial_min {
-                CrossRule::Cover { min }
-            } else if let Some(gaps) = &request.gaps {
-                CrossRule::Proximity(Proximity::Ordered { gaps: gaps.clone() })
-            } else if request.max_word_distance.is_none() && !request.require_ordered {
-                CrossRule::Cover { min: usize::MAX }
-            } else {
-                CrossRule::Text { ordered: request.require_ordered }
-            };
             let mut ways = Vec::new();
             let mut m_index = 0;
             if main_ok {
@@ -3524,17 +3467,6 @@ impl LineIndex {
             });
         } else if cross {
             let t = std::time::Instant::now();
-            let main_rule = if let Some(p) = &proximity {
-                CrossRule::Proximity(p.clone())
-            } else if let Some(min) = partial_min {
-                CrossRule::Cover { min }
-            } else if let Some(gaps) = &request.gaps {
-                CrossRule::Proximity(Proximity::Ordered { gaps: gaps.clone() })
-            } else if request.max_word_distance.is_none() && !request.require_ordered {
-                CrossRule::Cover { min: usize::MAX }
-            } else {
-                CrossRule::Text { ordered: request.require_ordered }
-            };
             let mut matchers = Vec::new();
             let mut m_index = 0;
             if main_ok {
@@ -4008,16 +3940,7 @@ impl LineIndex {
             if start >= segment.max_doc() {
                 continue;
             }
-            let threads = pool.current_num_threads();
-            let ranges: Vec<(DocId, DocId)> = if threads > 1 && (segment.max_doc() - start) as usize >= PARALLEL_COLLECT_MIN_DOCS {
-                let span = (segment.max_doc() - start).div_ceil(threads as u32 * 2);
-                (0..threads as u32 * 2)
-                    .map(|i| (start + i * span, (start + (i + 1) * span).min(segment.max_doc())))
-                    .filter(|(lo, hi)| lo < hi)
-                    .collect()
-            } else {
-                vec![(start, segment.max_doc())]
-            };
+            let ranges = parallel_ranges(start, segment.max_doc());
             // the first scorer built before the fan-out: a capped walk's term set is computed once
             let first = std::sync::Mutex::new(Some(pool.install(|| weight.scorer(segment, 1.0))?));
             let count_range = |i: usize, lo: DocId, hi: DocId| -> Result<std::collections::HashMap<u64, u64>> {
@@ -4654,11 +4577,28 @@ impl Source {
                     }
                 };
                 *at = end;
-                Ok((batch, end == hits.len()))
+                let spent = end == hits.len();
+                // in the order collected: the half handed over is let go, so a
+                // result read whole is not held twice (here and in the
+                // receiving result; issue #55 item 54); a moved half costs its
+                // copy once, n / 2 + n / 4 + ... in all
+                if order.is_none() && !spent && *at >= RELEASE_MIN_HITS && *at * 2 >= hits.len() {
+                    *hits = hits.split_off(*at);
+                    *docs = docs.split_off(*at);
+                    if let Some(s) = scores.as_mut() {
+                        *s = s.split_off(*at);
+                    }
+                    *at = 0;
+                }
+                Ok((batch, spent))
             }
         }
     }
 }
+
+/// A collected list lets its handed-over half go once that half holds at
+/// least this many hits (see `Source::Hits`).
+const RELEASE_MIN_HITS: usize = 64 * 1024;
 
 /// A streamed cross-line search's pass (see `crate::search::_cross_line`): the
 /// lines `L` of each chunk, from the one before (`lo`) to the chunk's last

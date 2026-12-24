@@ -573,6 +573,20 @@ impl SnippetWindowLocator {
         self.positioned = false;
     }
 
+    /// [`tokenize`](Self::tokenize) for a locate call with a forced window
+    /// ending at word position `right`
+    /// ([`force_window_positions`](Self::force_window_positions)): the scan
+    /// stops `context + 2` tokens past that position, as only those tokens
+    /// decide the snippet (the window's last token is at most the last one at
+    /// `right`; its context, and one more token that tells the window is not
+    /// at the text's end, follow it; issue #55 item 71). Not for
+    /// [`MatchMode::AllMatches`], whose window is the whole text.
+    pub fn tokenize_through_window(&mut self, raw_html: &str, right: usize) {
+        self.text_tokens.tokenize_through(raw_html, right, self.context_words.saturating_add(2));
+        self.break_token = None;
+        self.positioned = false;
+    }
+
     /// Tokenizes `text` for the `*_mapped` locate calls, taking each token's
     /// term from the index positions instead of hashing it: one scan that
     /// keeps no normalized text and stops once the words after the last
@@ -701,6 +715,18 @@ impl SnippetWindowLocator {
         let split = self.text_tokens.tokenize_pair(left, right);
         self.break_token = Some(split);
         self.break_utf16 = left.encode_utf16().count();
+        self.break_utf16
+    }
+
+    /// [`tokenize_pair`](Self::tokenize_pair) right after
+    /// [`tokenize`](Self::tokenize)`(left)`: `left`'s tokens are kept and only
+    /// `right` is scanned (issue #55 item 68).
+    pub(crate) fn tokenize_pair_after_left(&mut self, left: &str, right: &str) -> usize {
+        debug_assert!(!self.positioned && self.break_token.is_none());
+        // the whole of `left`'s UTF-16 length, before `right` is joined
+        self.break_utf16 = self.text_tokens.raw_utf16_len();
+        let split = self.text_tokens.tokenize_pair_after_left(left, right);
+        self.break_token = Some(split);
         self.break_utf16
     }
 
@@ -2851,7 +2877,8 @@ fn locate_tokenized_with(
         return Some(found);
     }
     let next = next.filter(|n| !n.is_empty())?;
-    let at = locator.tokenize_pair(text, next);
+    // only `locate_with` gives a next line, after `tokenize(text)`
+    let at = locator.tokenize_pair_after_left(text, next);
     matchers.iter().enumerate().find_map(|(i, m)| {
         m.locate(locator, true, &[]).map(|mut s| {
             s.break_at = Some(at);
@@ -3309,7 +3336,11 @@ impl SnippetSession {
                 continue;
             }
             let i = w.matcher as usize;
-            self.locator.tokenize(text);
+            if self.locator.match_mode() == super::MatchMode::AllMatches {
+                self.locator.tokenize(text);
+            } else {
+                self.locator.tokenize_through_window(text, w.right as usize);
+            }
             self.locator.force_window_positions(Some((w.left as usize, w.right as usize)));
             let located = self.matchers[i].locate(&mut self.locator, false, &[]);
             self.locator.force_window_positions(None);

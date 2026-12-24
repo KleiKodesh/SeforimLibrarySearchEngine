@@ -1043,6 +1043,11 @@ pub struct SearchPaths {
     /// for the hits the host asks ([`SearchResult::word_windows`], default);
     /// false: every hit's positions are read during the search.
     pub windows_on_demand: bool,
+    /// A cross-line pass on an index sorted by position asks the slots
+    /// other than the rarest only at the lines next to the rarest's, by
+    /// seeks (default); false: those slots' docs are walked and kept at
+    /// those lines, as on an older index (not sorted by position).
+    pub cross_line_seek: bool,
 }
 
 impl Default for SearchPaths {
@@ -1053,6 +1058,7 @@ impl Default for SearchPaths {
             stream: true,
             bounded_scan: true,
             windows_on_demand: true,
+            cross_line_seek: true,
         }
     }
 }

@@ -1369,29 +1369,40 @@ way: every query, collector and statistic sees one index with more segments.
     builds set it for a line starting with `<h`, Otzaria's rule) takes part
     in no cross-line match, into or out of it; a line with no content word
     (empty, or only an enumerator) neither.
-  - Candidates by shift-and-AND over per-slot line bitmaps (catalog
-    positions), built from the terms the walks already matched (the
-    sinks: postings only, no second walk): in order, for each split s the
-    lines holding slots 0..s AND the lines holding slots s.. shifted down
-    one; in any order, each slot on L or L+1 with a slot on each line (a
-    per-line count for partial matching). Then L+1 alive in the same book,
-    neither line flagged, the book filter, the negative query and the
-    negative section scope on L (Otzaria applies its filters to the
-    attributed line).
-  - The pass that finds them: the bitmap pass (each slot's lines as
-    bitmaps, candidates by shift-and-AND, the pairs' positions read again).
-    A chained pass (each way of matching's postings read once in doc order,
-    a pair decided when L+1 is read) measured slower (typespeed run
-    46339044079: common phrase / distance totals 281-330 ms vs 200-242 ms)
-    and was removed. A test checks the pass against a brute-force text
-    reference (`cross_line_pass_equals_text_reference`: every line located
-    alone, else joined with the next one, on its text; hits, crossed or
-    not, and counts, on one to five segments and both flavours).
+  - Candidates from each slot's lines, built from the terms the walks
+    already matched (the sinks: postings only, no second walk): in order, a
+    split s with slots 0..s on L and slots s.. on L+1; in any order, each
+    slot on L or L+1 with a slot on each line (a per-line count for partial
+    matching). Then L+1 alive in the same book, neither line flagged, the
+    book filter, the negative query and the negative section scope on L
+    (Otzaria applies its filters to the attributed line).
+  - The pass that finds them: the rarest-slot pass. A pair holds one of the
+    rarest slots on L or L+1 (in order: the rarest; for partial matching of
+    `min` of k slots: one of the k - min + 1 rarest), by the summed doc
+    counts of each slot's terms. Those slots are walked on their terms'
+    union (`DocUnion`: a line costs the terms that hold it); every other
+    slot is only asked, by a seek, at the lines next to theirs (on an index
+    sorted by position a line's docs are found by a galloping search; an
+    older, unsorted index walks those slots' docs, as does
+    `SearchPaths::cross_line_seek` off). So a common word beside a rare one
+    (`או שהושיבה` with part-of-word: thousands of terms for `או`) costs the
+    rare word's lines, not a walk of every line with every term (the bitmap
+    pass before it: each slot's lines as bitmaps over every position, read
+    through a `SimpleUnion` that visited every term per line, 22-62 s for
+    such queries in issue #55). The pairs' positions are then read
+    again. A chained pass (each way of matching's postings read once in doc
+    order, a pair decided when L+1 is read) measured slower than the bitmap
+    pass (typespeed run 46339044079) and was removed earlier. A test checks
+    the pass against a brute-force text reference
+    (`cross_line_pass_equals_text_reference`: every line located alone, else
+    joined with the next one, on its text; hits, crossed or not, and counts,
+    on one to five segments and both flavours, with seeks and with walks, a
+    rare word and wildcards beside common words).
   - In-line wins: a line found in-line is not a cross-line hit (removed
     from the candidates when the in-line hits are exact; otherwise the
     text check tries the line alone first).
   - Exact check: words anywhere and partial matching are exact from the
-    bitmaps (unless an enumerator sits at the break: then the text check
+    slots' lines (unless an enumerator sits at the break: then the text check
     decides, its word may be the slot's only occurrence there); proximity, gaps and phrases are checked on the postings'
     positions of both lines on an index with positions (the locator's own
     window rules over synthetic tokens, `proximity_across_positions`);
@@ -2873,8 +2884,8 @@ a text-level negative) every window is decided during the search; otherwise
 (one word, a plain AND, a span query's own check) the hits stream with no
 position read, and `se_search_copy_windows` reads the positions of the hits
 it is asked for only, in that call (nothing kept; the same windows). A cross-line
-pair has no descriptor (`WordWindow::NONE`, most pairs are decided from the
-per-line bitmaps): finishing locates it from its two lines. A text that
+pair has no descriptor (`WordWindow::NONE`, most pairs are decided from the slots'
+lines): finishing locates it from its two lines. A text that
 disagrees with the positions (the line changed since indexing) finishes as
 no snippet. Off (default): nothing kept, nothing costs.
 

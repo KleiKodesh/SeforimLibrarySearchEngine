@@ -2193,10 +2193,15 @@ fn cross_line_deleted_next_line_and_in_line_wins() {
 /// book filter, resume, no-cross lines, edge enumerators, a deleted line) on
 /// both flavours and on layouts of one to five segments built
 /// deterministically (one indexing thread, a commit per segment: pairs
-/// across a segment boundary).
+/// across a segment boundary). A rare word (and a wildcard over its two
+/// forms, and over a common word's) beside common ones: the pass reads the
+/// rarest slot and seeks the others at its lines, or walks them
+/// (`SearchPaths::cross_line_seek` off, an index not sorted by position);
+/// both give the reference's lines.
 #[test]
 fn cross_line_pass_equals_text_reference() {
     const Q: &str = "\u{05e7}";
+    const XR: &str = "\u{05e1}\u{05e2}\u{05e4}";
     let words = [XA, XB, XC, XF];
     // an enumerated corpus: every line 1-3 words, some edge enumerators
     let mut texts: Vec<String> = Vec::new();
@@ -2208,6 +2213,18 @@ fn cross_line_pass_equals_text_reference() {
         }
         if i % 11 == 6 {
             line.push(format!("{{{Q}}}"));
+        }
+        // the rare word, at a line's start or end (two forms: `XR*`)
+        if i % 7 == 2 {
+            if i % 2 == 0 {
+                line.insert(0, XR.to_string());
+            } else {
+                line.push(format!("{XR}\u{05e6}"));
+            }
+        }
+        // a second form of a common word (`XA*`)
+        if i % 4 == 3 {
+            line.push(format!("{XA}\u{05e9}"));
         }
         texts.push(line.join(" "));
     }
@@ -2242,6 +2259,15 @@ fn cross_line_pass_equals_text_reference() {
                 proximity: Some(ProximitySpec::Ordered { gaps: vec![1] }),
                 ..base(format!("{XC} {XB}"))
             },
+            SearchOptions { proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }), ..base(format!("{XR}* {XB}")) },
+            SearchOptions { proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }), ..base(format!("{XA}* {XR}*")) },
+            SearchOptions {
+                proximity: Some(ProximitySpec::Ordered { gaps: vec![0, 1] }),
+                ..base(format!("{XB} {XR}* {XC}"))
+            },
+            SearchOptions { proximity: Some(ProximitySpec::AnyOrder { distance: 2 }), ..base(format!("{XR} {XF}")) },
+            base(format!("{XA}* {XR}*")),
+            SearchOptions { word_match: Some(seforim_engine::search::options::WordMatchSpec::AtLeast { count: 2 }), ..base(format!("{XR}* {XA} {XB}")) },
         ]
     };
     let mut crossed = 0;
@@ -2260,7 +2286,8 @@ fn cross_line_pass_equals_text_reference() {
             w.delete(21);
             w.commit(None).unwrap();
             let live: Vec<&LineDoc> = docs.iter().filter(|d| d.line_id != 21).collect();
-            for (n, o) in requests.iter().enumerate() {
+            for (n, seek, o) in requests.iter().enumerate().flat_map(|(n, o)| [(n, true, o), (n, false, o)]) {
+                index.set_search_paths(seforim_engine::SearchPaths { cross_line_seek: seek, ..Default::default() });
                 let mut r = index.search_options(o).unwrap();
                 // the negative word, located on the line's text by a search of its own
                 let mut negative = o.terms.iter().any(|t| t.options.exclude == Some(true)).then(|| {
@@ -2280,7 +2307,7 @@ fn cross_line_pass_equals_text_reference() {
                         r.session.locate_pair(&texts[h.line_id as usize], next).map(|s| (h.line_id, s.break_at.is_some()))
                     })
                     .collect();
-                let what = format!("positions={positions} segments={parts} request {n}");
+                let what = format!("positions={positions} segments={parts} request {n} seek={seek}");
                 assert_eq!(got, want, "{what}");
                 crossed += want.iter().filter(|&&(_, c)| c).count();
                 if positions {

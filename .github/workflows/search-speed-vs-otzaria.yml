@@ -10,6 +10,9 @@
 # Results are printed into the log (artifact downloads may be blocked): the report, and the result
 # folder as base64 tar.gz between TYPESPEED-B64-BEGIN / -END (strip the timestamps,
 # `base64 -d | tar xz`); publish it as dev/full-library-runs/results/typespeed/.
+# Input `baseline` (a commit of this repo): the same rows also on the engine built at that commit (Dart
+# and engine only, the same index, runner and Dart demo; its C ABI must be the demo's), then a before /
+# after table (`search_speed_by_type.py compare`): a speed change measured in one run.
 # Input `perf` (query or type ids) runs the job `perf` instead: Linux, the same index, each query's first
 # page through the C ABI under `perf record -g` (symbols and frame pointers kept); the heaviest functions
 # are printed into the log (where the time goes, file:function, for the 100 ms rule).
@@ -29,6 +32,9 @@ on:
         default: "50"
       only:
         description: only these query or type ids (comma separated; empty = all)
+        default: ""
+      baseline:
+        description: "also run the rows on the engine built at this commit (before / after in one run); empty = none"
         default: ""
       perf:
         description: "profile these query or type ids on Linux under perf (first page, C ABI) instead of the speed table; empty = the speed table"
@@ -116,6 +122,27 @@ jobs:
             --cs "$PWD/kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo.exe" \
             --otz dev/otzaria-reference-engine/target/release/otzaria-reference-engine.exe --otz-index C:/bench/indexes/otzaria \
             "${only[@]}" 2>&1 | tee /c/bench/typespeed/typespeed.log
+      - name: the same rows on the baseline engine, then before / after
+        if: ${{ !cancelled() && inputs.baseline != '' }}
+        shell: bash
+        env: { SEFORIM_LIBRARY_TIMING: "1" }
+        run: |
+          set -o pipefail
+          git fetch -q --depth 1 origin "${{ inputs.baseline }}"
+          git worktree add -q C:/bench/base FETCH_HEAD
+          (cd C:/bench/base && git submodule update --init -q engine/tantivy engine/SeforimSemanticSearch)
+          (cd C:/bench/base && CARGO_TARGET_DIR=C:/bench/base-target cargo build -q --release -p seforim-engine)
+          only=()
+          [ -n "${{ inputs.only }}" ] && only=(--only "${{ inputs.only }}")
+          python -I -X utf8 dev/full-library-runs/search_speed_by_type.py --lib C:/bench/base-target/release/seforim_search_native.dll \
+            --index C:/bench/indexes/ours-marks \
+            --db "$(python -I dev/full-library-runs/find_or_download_seforim_db.py C:/bench/data --find-only | tail -n1)" \
+            --queries dev/full-library-runs/search-speed-by-type-queries.json --out C:/bench/typespeed/baseline \
+            --runs "${{ inputs.warm_runs }}" --page "${{ inputs.page }}" \
+            --dart C:/bench/dartcli/bundle/bin/otzaria_demo.exe "${only[@]}" 2>&1 | tee /c/bench/typespeed/baseline.log
+          echo "## before (${{ inputs.baseline }}) / after ($GITHUB_SHA)"
+          python -I -X utf8 dev/full-library-runs/search_speed_by_type.py compare C:/bench/typespeed/baseline/typespeed.json \
+            C:/bench/typespeed/typespeed.json | tee C:/bench/typespeed/before-after.md
       - name: print results into the log
         if: always()
         shell: bash
@@ -131,7 +158,7 @@ jobs:
             grep -E '\[timing\]|^\{' "$f" | sed 's/[^ -~]/?/g' > "/c/bench/typespeed/logs/$(basename "$f")" || true
           done
           echo "TYPESPEED-B64-BEGIN"
-          tar czf - -C /c/bench typespeed/typespeed.json typespeed/typespeed-report.md typespeed/machine.txt typespeed/logs typespeed/generations.json 2>/dev/null | base64 -w 0 | fold -w 4000 || true
+          tar czf - -C /c/bench typespeed/typespeed.json typespeed/typespeed-report.md typespeed/before-after.md typespeed/baseline/typespeed.json typespeed/machine.txt typespeed/logs typespeed/generations.json 2>/dev/null | base64 -w 0 | fold -w 4000 || true
           echo; echo "TYPESPEED-B64-END"
       - if: always()
         uses: actions/upload-artifact@v4

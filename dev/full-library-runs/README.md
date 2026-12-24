@@ -65,7 +65,9 @@ section, book filters, relevance and generation order), common / medium / rare q
 (positions + keep marks). Per query: the first page (page 50, rows with snippets) warm (median of 5) and cold
 through the Dart simple API (`SeforimLibrary.search(...).first`, demo `typespeed`), the C# simple API
 (`SeforimIndex.SearchStreaming` + page texts + locate, demo `typespeed`), the C ABI (stages engine-first / text /
-locate / rest, and one run with the engine's `[timing]` lines) and Otzaria's engine. Input `perf` profiles the
+locate / rest, and one run with the engine's `[timing]` lines) and Otzaria's engine. Input `baseline` (a commit)
+runs the same rows on the engine built at that commit too and prints a before / after table (one runner, one
+run). Input `perf` profiles the
 given queries' first page on Linux under `perf` instead. Results: `dev/full-library-runs/results/typespeed/`
 (`typespeed-before/`: the first run, before the speed work, for the before / after table).
 

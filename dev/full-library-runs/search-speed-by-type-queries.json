@@ -1990,6 +1990,639 @@
     }
    ],
    "note": "Dart only. Generations: the harness gives each book its catalog-order block of 1,000 books (speed depends on the sort, not on the values)."
+  },
+  {
+   "id": "cross-line-forms",
+   "name": "Cross-line with word forms and long phrases (issue #55 section 1, items 1-5)",
+   "note": "A common word beside a rare one with part-of-word / affix forms, grammatical forms, exact phrases and pasted sentences, typos, relevance and generation order, all across lines (the rows of issue #55's measurement, ids `x...` there). The engine's `total` is the whole hit list, `count` the count alone (item 2).",
+   "queries": [
+    {
+     "id": "clx-part2-4",
+     "tier": "x",
+     "dart": [
+      "--partial",
+      "--cross-line",
+      "או",
+      "שהושיבה"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "חלק ממילה",
+      "או",
+      "שהושיבה"
+     ]
+    },
+    {
+     "id": "clx-part2-5",
+     "tier": "x",
+     "dart": [
+      "--partial",
+      "--cross-line",
+      "כל",
+      "שהושיבה"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "חלק ממילה",
+      "כל",
+      "שהושיבה"
+     ]
+    },
+    {
+     "id": "clx-part2-6",
+     "tier": "x",
+     "dart": [
+      "--partial",
+      "--cross-line",
+      "אמר",
+      "טוטפת"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "חלק ממילה",
+      "אמר",
+      "טוטפת"
+     ]
+    },
+    {
+     "id": "clx-part2-3",
+     "tier": "x",
+     "dart": [
+      "--partial",
+      "--cross-line",
+      "כל",
+      "מקום",
+      "אשר"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "חלק ממילה",
+      "כל",
+      "מקום",
+      "אשר"
+     ]
+    },
+    {
+     "id": "clx-presuf2-2",
+     "tier": "x",
+     "dart": [
+      "--prefixes",
+      "--suffixes",
+      "--cross-line",
+      "אמר",
+      "רבי",
+      "יוחנן"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "קידומות,סיומות",
+      "אמר",
+      "רבי",
+      "יוחנן"
+     ]
+    },
+    {
+     "id": "clx-part2-1",
+     "tier": "x",
+     "dart": [
+      "--partial",
+      "--cross-line",
+      "אמר",
+      "רבי"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "חלק ממילה",
+      "אמר",
+      "רבי"
+     ]
+    },
+    {
+     "id": "clx-gram2-4",
+     "tier": "x",
+     "dart": [
+      "--grammar-prefixes",
+      "--grammar-suffixes",
+      "--cross-line",
+      "דבר",
+      "תורה",
+      "בבית",
+      "הכנסת"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "קידומות דקדוקיות,סיומות דקדוקיות",
+      "דבר",
+      "תורה",
+      "בבית",
+      "הכנסת"
+     ]
+    },
+    {
+     "id": "clx-gram2-1",
+     "tier": "x",
+     "dart": [
+      "--grammar-prefixes",
+      "--grammar-suffixes",
+      "--cross-line",
+      "בית",
+      "מדרש"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "קידומות דקדוקיות,סיומות דקדוקיות",
+      "בית",
+      "מדרש"
+     ]
+    },
+    {
+     "id": "clx-gram2-3",
+     "tier": "x",
+     "dart": [
+      "--grammar-prefixes",
+      "--grammar-suffixes",
+      "--cross-line",
+      "שלחן",
+      "ערוך",
+      "אורח"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "קידומות דקדוקיות,סיומות דקדוקיות",
+      "שלחן",
+      "ערוך",
+      "אורח"
+     ]
+    },
+    {
+     "id": "clx-gram2-2",
+     "tier": "x",
+     "dart": [
+      "--grammar-prefixes",
+      "--grammar-suffixes",
+      "--cross-line",
+      "תלמיד",
+      "חכם"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "קידומות דקדוקיות,סיומות דקדוקיות",
+      "תלמיד",
+      "חכם"
+     ]
+    },
+    {
+     "id": "clx-common-5",
+     "tier": "x",
+     "dart": [
+      "--mode",
+      "exact",
+      "--cross-line",
+      "אמר",
+      "לו",
+      "לא"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "exact",
+      "אמר",
+      "לו",
+      "לא"
+     ]
+    },
+    {
+     "id": "clx-common-4",
+     "tier": "x",
+     "dart": [
+      "--mode",
+      "exact",
+      "--cross-line",
+      "כל",
+      "מי",
+      "שלא"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "exact",
+      "כל",
+      "מי",
+      "שלא"
+     ]
+    },
+    {
+     "id": "clx-common-1",
+     "tier": "x",
+     "dart": [
+      "--mode",
+      "exact",
+      "--cross-line",
+      "לא",
+      "כל"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "exact",
+      "לא",
+      "כל"
+     ]
+    },
+    {
+     "id": "clx-neg-2",
+     "tier": "x",
+     "dart": [
+      "--exclude",
+      "רבי",
+      "--cross-line",
+      "אמר",
+      "יהודה"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--exclude",
+      "רבי",
+      "אמר",
+      "יהודה"
+     ]
+    },
+    {
+     "id": "clx-long-1",
+     "tier": "x",
+     "dart": [
+      "--mode",
+      "exact",
+      "--cross-line",
+      "מאימתי",
+      "קורין",
+      "את",
+      "שמע",
+      "בערבית"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "exact",
+      "מאימתי",
+      "קורין",
+      "את",
+      "שמע",
+      "בערבית"
+     ]
+    },
+    {
+     "id": "clx-long-2",
+     "tier": "x",
+     "dart": [
+      "--mode",
+      "exact",
+      "--cross-line",
+      "מאימתי",
+      "קורין",
+      "את",
+      "שמע",
+      "בערבית",
+      "משעה",
+      "שהכהנים",
+      "נכנסים",
+      "לאכול",
+      "בתרומתן"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "exact",
+      "מאימתי",
+      "קורין",
+      "את",
+      "שמע",
+      "בערבית",
+      "משעה",
+      "שהכהנים",
+      "נכנסים",
+      "לאכול",
+      "בתרומתן"
+     ]
+    },
+    {
+     "id": "clx-long-3",
+     "tier": "x",
+     "dart": [
+      "--mode",
+      "exact",
+      "--cross-line",
+      "מאימתי",
+      "קורין",
+      "את",
+      "שמע",
+      "בערבית",
+      "משעה",
+      "שהכהנים",
+      "נכנסים",
+      "לאכול",
+      "בתרומתן",
+      "עד",
+      "סוף",
+      "האשמורה",
+      "הראשונה",
+      "דברי",
+      "רבי",
+      "אליעזר",
+      "וחכמים",
+      "אומרים",
+      "עד"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "exact",
+      "מאימתי",
+      "קורין",
+      "את",
+      "שמע",
+      "בערבית",
+      "משעה",
+      "שהכהנים",
+      "נכנסים",
+      "לאכול",
+      "בתרומתן",
+      "עד",
+      "סוף",
+      "האשמורה",
+      "הראשונה",
+      "דברי",
+      "רבי",
+      "אליעזר",
+      "וחכמים",
+      "אומרים",
+      "עד"
+     ]
+    },
+    {
+     "id": "clx-long-4",
+     "tier": "x",
+     "dart": [
+      "--mode",
+      "exact",
+      "--cross-line",
+      "מאימתי",
+      "קורין",
+      "את",
+      "שמע",
+      "בערבית",
+      "משעה",
+      "שהכהנים",
+      "נכנסים",
+      "לאכול",
+      "בתרומתן",
+      "עד",
+      "סוף",
+      "האשמורה",
+      "הראשונה",
+      "דברי",
+      "רבי",
+      "אליעזר",
+      "וחכמים",
+      "אומרים",
+      "עד",
+      "חצות",
+      "רבן",
+      "גמליאל",
+      "אומר",
+      "עד",
+      "שיעלה",
+      "עמוד",
+      "השחר",
+      "מעשה",
+      "ובאו",
+      "בניו",
+      "מבית",
+      "המשתה",
+      "אמרו",
+      "לו",
+      "לא",
+      "קרינו",
+      "את",
+      "שמע"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "exact",
+      "מאימתי",
+      "קורין",
+      "את",
+      "שמע",
+      "בערבית",
+      "משעה",
+      "שהכהנים",
+      "נכנסים",
+      "לאכול",
+      "בתרומתן",
+      "עד",
+      "סוף",
+      "האשמורה",
+      "הראשונה",
+      "דברי",
+      "רבי",
+      "אליעזר",
+      "וחכמים",
+      "אומרים",
+      "עד",
+      "חצות",
+      "רבן",
+      "גמליאל",
+      "אומר",
+      "עד",
+      "שיעלה",
+      "עמוד",
+      "השחר",
+      "מעשה",
+      "ובאו",
+      "בניו",
+      "מבית",
+      "המשתה",
+      "אמרו",
+      "לו",
+      "לא",
+      "קרינו",
+      "את",
+      "שמע"
+     ]
+    },
+    {
+     "id": "clx-typo2-2",
+     "tier": "x",
+     "dart": [
+      "--typos",
+      "--cross-line",
+      "בית",
+      "המדרש",
+      "הגדול"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--options",
+      "שגיאות כתיב",
+      "בית",
+      "המדרש",
+      "הגדול"
+     ]
+    },
+    {
+     "id": "clx-rel-1",
+     "tier": "x",
+     "dart": [
+      "--order",
+      "relevance",
+      "--otzaria-relevance",
+      "--cross-line",
+      "אמר",
+      "רבי"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--order",
+      "relevance",
+      "אמר",
+      "רבי"
+     ]
+    },
+    {
+     "id": "clx-rel-2",
+     "tier": "x",
+     "dart": [
+      "--order",
+      "relevance",
+      "--otzaria-relevance",
+      "--cross-line",
+      "--grammar-prefixes",
+      "--grammar-suffixes",
+      "תורה"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--order",
+      "relevance",
+      "--options",
+      "קידומות דקדוקיות,סיומות דקדוקיות",
+      "תורה"
+     ]
+    },
+    {
+     "id": "clx-rel-6",
+     "tier": "x",
+     "dart": [
+      "--order",
+      "relevance",
+      "--otzaria-relevance",
+      "--cross-line",
+      "--prefixes",
+      "בית",
+      "המדרש"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--order",
+      "relevance",
+      "--options",
+      "קידומות",
+      "בית",
+      "המדרש"
+     ]
+    },
+    {
+     "id": "clx-gen-1",
+     "tier": "x",
+     "dart": [
+      "--order",
+      "generation",
+      "--generations",
+      "@generations",
+      "--cross-line",
+      "אמר",
+      "רבי"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--order",
+      "generation",
+      "--generations",
+      "@generations",
+      "אמר",
+      "רבי"
+     ]
+    },
+    {
+     "id": "clx-gen-2",
+     "tier": "x",
+     "dart": [
+      "--order",
+      "generation",
+      "--generations",
+      "@generations",
+      "--cross-line",
+      "--grammar-prefixes",
+      "--grammar-suffixes",
+      "תורה"
+     ],
+     "cs": null,
+     "otz": [
+      "--mode",
+      "advanced",
+      "--order",
+      "generation",
+      "--generations",
+      "@generations",
+      "--options",
+      "קידומות דקדוקיות,סיומות דקדוקיות",
+      "תורה"
+     ]
+    }
+   ]
   }
  ]
 }

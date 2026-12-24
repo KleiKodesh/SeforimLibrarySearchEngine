@@ -8,6 +8,8 @@ usage:
          [--dart <otzaria_demo exe>] [--cs <SeforimSearch.Demo exe or .dll>]
          [--otz <otzaria-reference-engine exe> --otz-index <dir>] [--only id,id]
   (internal) search_speed_by_type.py engine-one <native lib> <index> <seforim.db> <request.json> <runs> <page>
+  search_speed_by_type.py compare <before typespeed.json> <after typespeed.json>
+         (the same rows on two engines in one run: a before / after table, markdown on stdout)
 
 Queries: dev/full-library-runs/search-speed-by-type-queries.json, per search type common / medium /
 rare queries; each query has the Dart demo's `typespeed` args (Otzaria's query model), the C# demo's
@@ -400,7 +402,36 @@ def main():
     return 1 if bad else 0
 
 
+def compare(before_json, after_json):
+    """A before / after table of the rows both runs measured (warm medians)."""
+    before = json.loads(Path(before_json).read_text(encoding="utf-8"))
+    after = json.loads(Path(after_json).read_text(encoding="utf-8"))
+
+    def warm(row, host, key="first_ms"):
+        x = (row or {}).get(host)
+        return None if not x or x.get("exit") else x["warm"].get(key)
+
+    def hits(row):
+        e = (row or {}).get("engine")
+        return f"{e['hits']:,}" if e and not e.get("exit") else "-"
+
+    md = ["| query | hits before / after | Dart warm before / after | engine first before / after | "
+          "all hits before / after | count before / after | Otzaria warm |", "|---|---|---|---|---|---|---|"]
+    for ty in after["types"]:
+        for qid in ty["queries"]:
+            b, a = before["rows"].get(qid), after["rows"].get(qid)
+            pair = lambda host, key="first_ms": f"{t(warm(b, host, key))} / {t(warm(a, host, key))}"
+            otz = warm(a, "otz") if warm(a, "otz") is not None else warm(b, "otz")
+            md.append(f"| {qid} | {hits(b)} / {hits(a)} | {pair('dart')} | {pair('engine', 'engine_first_ms')} | "
+                      f"{pair('engine', 'total_ms')} | {pair('engine', 'count_ms')} | {t(otz)} |")
+    print(f"before: {before['meta']}\nafter: {after['meta']}\n")
+    print("\n".join(md))
+    return 0
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "compare":
+        sys.exit(compare(sys.argv[2], sys.argv[3]))
     if len(sys.argv) > 1 and sys.argv[1] == "engine-one":
         a = sys.argv
         sys.exit(engine_one(a[2], a[3], a[4], a[5], int(a[6]), int(a[7])))

@@ -17,12 +17,17 @@
 //!
 //! How (per way of matching: the main query, each phrase alternative):
 //!
-//! 1. Each slot's lines as a bitmap over catalog positions, from the terms
-//!    its walk already matched (the sinks): postings only, no second walk.
-//! 2. Candidates by shift-and-AND: in order, for each split `s` the lines
-//!    holding slots `0..s` AND (the lines holding slots `s..` shifted down
-//!    one); in any order, each slot on `L` or `L + 1` with a slot on each
-//!    line (a count per line for partial matching).
+//! 1. Each slot's lines, from the terms its walk already matched (the
+//!    sinks): postings only, no second walk. A pair holds one of the rarest
+//!    slots (the rarest in order; one of the `k - min + 1` rarest for
+//!    partial matching) on `L` or `L + 1`: those slots are walked on their
+//!    terms' union ([`DocUnion`]), every other slot only asked, by a seek,
+//!    at the lines next to theirs. The work follows the rare slots' lines,
+//!    not the library's (a common word beside a rare one, with its
+//!    thousands of part-of-word terms, is never walked line by line).
+//! 2. Candidates: in order, a split `s` with slots `0..s` on `L` and slots
+//!    `s..` on `L + 1`; in any order, each slot on `L` or `L + 1` with a
+//!    slot on each line (a count per line for partial matching).
 //! 3. Line checks: `L + 1` alive in the same book, no flag on either line,
 //!    the book filter and the negative query on `L` (Otzaria applies its
 //!    filters to the attributed line).
@@ -30,7 +35,7 @@
 //!    cross-line hit (when the in-line hits are exact; otherwise the host's
 //!    text check tries the line alone first).
 //! 5. Exact check: words anywhere (and partial matching) are exact from the
-//!    bitmaps when no edge enumerator sits at the break. On an index with
+//!    slots' lines when no edge enumerator sits at the break. On an index with
 //!    positions every other pair (Otzaria's proximity, per-pair gaps,
 //!    phrases, FtsLib's distance / order, a cover across an enumerator) is
 //!    decided on the postings' positions of both lines by the way of
@@ -38,22 +43,21 @@
 //!    texts are checked by the locator over the joined text (like the
 //!    in-line rule).
 //!
-//! One pass, the bitmap pass: steps 1-5 above. A test checks its pairs
-//! against a brute-force text reference (every line pair located on its
-//! texts).
+//! One pass: steps 1-5 above. A test checks its pairs against a
+//! brute-force text reference (every line pair located on its texts).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use crate::{PreparedQueryGroups, Proximity, SnippetWindowLocator};
 use tantivy::columnar::Column;
-use std::ops::ControlFlow;
-use tantivy::query::{SimpleUnion, Weight};
+use tantivy::query::Weight;
 use tantivy::schema::IndexRecordOption;
-use tantivy::{DocId, DocSet, Searcher, Term, TERMINATED};
+use tantivy::{DocId, DocSet, Searcher, TERMINATED};
 
 use crate::index::lines::{LineIndex, LINE_FLAG_LEADING_MARKER, LINE_FLAG_NO_CROSS, LINE_FLAG_TRAILING_MARKER};
 use crate::search::snippets::from_positions::{marked_postings, DocKey, PositionSource, NONE};
 use crate::search::searcher::{CancelToken, PlacedHit};
+use crate::search::_doc_union::DocUnion;
 use crate::search::_same_section::SectionColumns;
 use crate::{Error, Result};
 
@@ -64,7 +68,7 @@ pub(crate) enum CrossRule {
     /// positions, checked on the texts without them.
     Proximity(Proximity),
     /// Words anywhere in the two lines, `min` of the slots (all of them, or
-    /// partial matching): exact from the bitmaps.
+    /// partial matching): exact from the slots' lines.
     Cover { min: usize },
     /// FtsLib's word distance / order: checked on the texts.
     Text { ordered: bool },
@@ -117,6 +121,10 @@ pub(crate) struct CrossIndex {
     pub positions: bool,
     /// Every pair decided on the positions (see `find`).
     pub decide: bool,
+    /// Slots other than the rarest are asked by seeks at the lines next to
+    /// the rarest's: every segment's docs are in position order (the
+    /// index's sort key) and `SearchPaths::cross_line_seek` is on.
+    pub seek: bool,
 }
 
 impl CrossIndex {
@@ -143,6 +151,7 @@ impl CrossIndex {
             flags,
             positions: index.options.positions,
             decide,
+            seek: index.position_sorted() && paths.cross_line_seek,
         })
     }
 }
@@ -160,109 +169,6 @@ pub(crate) struct CrossOutput {
     pub needs_text: bool,
 }
 
-/// Bits over catalog positions (relative to the range's base).
-///
-/// Dense words for a range of at most [`Bits::DENSE_MAX`] positions (the
-/// library: positions are dense); sparse words (only the non-zero ones, in
-/// order) above it: an attached peer may put its sort values far above the
-/// library's (e.g. 2^62 + (document << 22) + line), so a range reaching it
-/// spans ~2^62 positions of which only a few are lines.
-#[derive(Clone)]
-enum Bits {
-    Dense(Vec<u64>),
-    Sparse(BTreeMap<u64, u64>),
-}
-
-impl Bits {
-    /// Ranges up to this many positions keep dense words (8 MB).
-    const DENSE_MAX: usize = 1 << 26;
-
-    fn new(n: usize) -> Bits {
-        if n <= Self::DENSE_MAX {
-            Bits::Dense(vec![0; n.div_ceil(64)])
-        } else {
-            Bits::Sparse(BTreeMap::new())
-        }
-    }
-    fn set(&mut self, i: u64) {
-        match self {
-            Bits::Dense(w) => w[(i / 64) as usize] |= 1 << (i % 64),
-            Bits::Sparse(m) => *m.entry(i / 64).or_insert(0) |= 1 << (i % 64),
-        }
-    }
-    fn word(&self, k: u64) -> u64 {
-        match self {
-            Bits::Dense(w) => w.get(k as usize).copied().unwrap_or(0),
-            Bits::Sparse(m) => m.get(&k).copied().unwrap_or(0),
-        }
-    }
-    fn get(&self, i: u64) -> bool {
-        self.word(i / 64) & (1 << (i % 64)) != 0
-    }
-    fn and(&mut self, o: &Bits) {
-        match self {
-            Bits::Dense(w) => w.iter_mut().enumerate().for_each(|(k, a)| *a &= o.word(k as u64)),
-            Bits::Sparse(m) => m.retain(|&k, a| {
-                *a &= o.word(k);
-                *a != 0
-            }),
-        }
-    }
-    fn or(&mut self, o: &Bits) {
-        match (self, o) {
-            (Bits::Dense(w), Bits::Dense(v)) => w.iter_mut().zip(v).for_each(|(a, b)| *a |= b),
-            (this, o) => {
-                for (k, b) in o.words() {
-                    match this {
-                        Bits::Dense(w) => w[k as usize] |= b,
-                        Bits::Sparse(m) => *m.entry(k).or_insert(0) |= b,
-                    }
-                }
-            }
-        }
-    }
-    /// Bit `i` of the result = bit `i + 1` of self (the next line's bit on `L`).
-    fn shifted_down(&self) -> Bits {
-        match self {
-            Bits::Dense(w) => {
-                Bits::Dense((0..w.len()).map(|i| (w[i] >> 1) | w.get(i + 1).map_or(0, |n| n << 63)).collect())
-            }
-            Bits::Sparse(m) => {
-                let mut out = BTreeMap::new();
-                for (&k, &w) in m {
-                    if w >> 1 != 0 {
-                        *out.entry(k).or_insert(0) |= w >> 1;
-                    }
-                    if k > 0 && w & 1 != 0 {
-                        *out.entry(k - 1).or_insert(0) |= 1 << 63;
-                    }
-                }
-                Bits::Sparse(out)
-            }
-        }
-    }
-    /// The non-zero words in order: (word index, word).
-    fn words(&self) -> Box<dyn Iterator<Item = (u64, u64)> + '_> {
-        match self {
-            Bits::Dense(w) => Box::new(w.iter().enumerate().filter(|(_, &w)| w != 0).map(|(k, &w)| (k as u64, w))),
-            Bits::Sparse(m) => Box::new(m.iter().map(|(&k, &w)| (k, w))),
-        }
-    }
-    fn ones(&self) -> impl Iterator<Item = u64> + '_ {
-        self.words().flat_map(|(i, w)| {
-            let mut w = w;
-            std::iter::from_fn(move || {
-                if w == 0 {
-                    return None;
-                }
-                let b = w.trailing_zeros() as u64;
-                w &= w - 1;
-                Some(i * 64 + b)
-            })
-        })
-    }
-}
-
 /// One segment's per-line columns.
 struct LineColumns {
     position: Column<u64>,
@@ -273,12 +179,6 @@ struct LineColumns {
     last: Column<u64>,
     flags: Column<u64>,
     sections: Option<SectionColumns>,
-}
-
-/// One slot's lines: the bitmap and each line's (position, segment, doc).
-struct SlotLines {
-    bits: Bits,
-    docs: Vec<(u64, u32, DocId)>,
 }
 
 /// A candidate pair: `L` and `L + 1` as (position, segment, doc).
@@ -352,7 +252,7 @@ pub(crate) fn find(
     };
     let inline: HashSet<u64> = input.inline.iter().map(|h| h.position).collect();
     let pass = Pass { ix, searcher, columns, base, end, inline: &inline, input };
-    let found = bitmap_found(&pass)?;
+    let found = slots_found(&pass)?;
 
     let mut out = CrossOutput::default();
     for (position, (exact, pair)) in found {
@@ -425,26 +325,29 @@ fn apply_rule(
     Ok(())
 }
 
-/// The bitmap pass: each slot's lines as bitmaps, candidates by
-/// shift-and-AND, then the pairs' positions read again.
-fn bitmap_found(pass: &Pass<'_, '_>) -> Result<Found> {
+/// The rarest-slot pass: the driving slots' lines read in full, every other
+/// slot asked only at the lines next to them, then the pairs' positions
+/// read again.
+fn slots_found(pass: &Pass<'_, '_>) -> Result<Found> {
     let (ix, searcher, columns, input) = (pass.ix, pass.searcher, pass.columns, pass.input);
-    let (base, end) = (pass.base, pass.end);
-    let nbits = (end - base) as usize + 2;
     let mut locator = SnippetWindowLocator::new(0);
     locator.set_word_span(true);
     let mut found = Found::new();
     for m in input.matchers.iter() {
-        if m.terms.len() < 2 {
+        let k = m.terms.len();
+        if k < 2 {
             continue; // one slot never crosses a line
         }
-        check(input.cancel)?;
-        let slots: Vec<SlotLines> =
-            m.terms.iter().map(|t| slot_lines(ix, searcher, columns, t, (base, end), input)).collect::<Result<_>>()?;
-        let Some(candidates) = candidates(&slots, &m.rule, nbits) else {
-            continue;
+        let ordered = matches!(m.rule, CrossRule::Proximity(Proximity::Ordered { .. }) | CrossRule::Text { ordered: true });
+        let min = match &m.rule {
+            CrossRule::Cover { min } => (*min).min(k),
+            _ => k,
         };
-        let pairs = pairs(&slots, &candidates, base, columns, pass.inline, input)?;
+        if min < 2 {
+            continue; // one word is always on one line: in-line or nothing
+        }
+        check(input.cancel)?;
+        let pairs = slot_pairs(pass, m.terms, ordered, min)?;
         let pairs = drop_negative(pairs, searcher, input)?;
         check(input.cancel)?;
         apply_rule(&mut found, m, pairs, ix, columns, |p| {
@@ -468,6 +371,38 @@ fn partition(n: DocId, pred: impl Fn(DocId) -> bool) -> DocId {
     lo
 }
 
+/// The first doc at or after `from` whose position is at least `target`,
+/// on a segment sorted by position: a galloping search from `from` (the
+/// targets come in ascending order, most often a few docs apart).
+fn first_at_or_after(position: &Column<u64>, from: DocId, max_doc: DocId, target: u64) -> DocId {
+    let pos = |d: DocId| position.first(d).unwrap_or(0);
+    if from >= max_doc || pos(from) >= target {
+        return from;
+    }
+    // pos(lo) < target <= pos(hi) (hi = max_doc: past the end)
+    let (mut lo, mut step) = (from, 1u32);
+    let mut hi = loop {
+        let probe = lo.saturating_add(step);
+        if probe >= max_doc {
+            break max_doc;
+        }
+        if pos(probe) >= target {
+            break probe;
+        }
+        lo = probe;
+        step = step.saturating_mul(2);
+    };
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if pos(mid) < target {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    hi
+}
+
 fn check(cancel: Option<&CancelToken>) -> Result<()> {
     if cancel.is_some_and(|t| t.is_cancelled()) {
         return Err(Error::Cancelled);
@@ -483,162 +418,246 @@ fn mark(found: &mut HashMap<u64, (bool, Pair)>, pairs: impl Iterator<Item = (Pai
     }
 }
 
-/// The alive lines holding any of `terms`, from their postings.
-/// `(base, end)`: only the lines at positions `base..=end` (bit `i` is
-/// position `base + i`).
-fn slot_lines(
-    ix: &CrossIndex,
-    searcher: &Searcher,
-    columns: &[LineColumns],
-    terms: &[String],
-    (base, end): (u64, u64),
-    input: &CrossInput<'_>,
-) -> Result<SlotLines> {
-    let field = ix.text;
-    let mut bits = Bits::new((end - base) as usize + 2);
-    let mut docs = Vec::new();
-    for (ord, segment) in searcher.segment_readers().iter().enumerate() {
-        let inverted = segment.inverted_index(field)?;
-        let max_doc = segment.max_doc();
-        // a range: the docs of its positions (doc order = position order
-        // on the one sorted segment)
-        let (doc_lo, doc_hi) = match input.range {
-            Some(_) => {
-                let pos = |d: DocId| columns[ord].position.first(d).unwrap_or(0);
-                let lo = partition(max_doc, |d| pos(d) < base);
-                let hi = partition(max_doc, |d| pos(d) <= end);
-                (lo, hi)
+/// One slot's lines: (position, segment, doc) of each line holding one of
+/// its terms that takes part (alive, marked for a vocalized search, in the
+/// pass's positions), ascending by position, one per position. A driving
+/// slot holds every such line; any other slot only those it was asked at.
+type Held = Vec<(u64, u32, DocId)>;
+
+/// The lines `L` and `L + 1` of the candidate pairs of one way of matching
+/// that pass the line checks ([`line_checks`]), ascending.
+///
+/// A pair holds at least `min` of the `k` slots (all of them in order,
+/// split at the break), so it holds one of the `k - min + 1` rarest slots
+/// (the rarest one in order) on `L` or `L + 1`: those slots are read in
+/// full (their postings, rare words: few lines), every other slot only
+/// asked ([`DocUnion::holds`], a seek) at the lines next to theirs. The
+/// work follows the rare slots' lines, never the library's.
+fn slot_pairs(pass: &Pass<'_, '_>, terms: &[Vec<String>], ordered: bool, min: usize) -> Result<Vec<Pair>> {
+    let (searcher, columns, input) = (pass.searcher, pass.columns, pass.input);
+    let k = terms.len();
+    // every slot's union in each segment, opened once: the summed doc
+    // counts of their terms choose the driving slots
+    let mut unions: Vec<Vec<Option<DocUnion>>> = Vec::with_capacity(searcher.segment_readers().len());
+    let mut size = vec![0u64; k];
+    for segment in searcher.segment_readers() {
+        let inverted = segment.inverted_index(pass.ix.text)?;
+        let row = terms
+            .iter()
+            .map(|t| DocUnion::open(&inverted, pass.ix.text, t, IndexRecordOption::Basic))
+            .collect::<Result<Vec<_>>>()?;
+        for (s, u) in row.iter().enumerate() {
+            size[s] += u.as_ref().map_or(0, |u| u64::from(u.docs()));
+        }
+        unions.push(row);
+    }
+    let mut by_size: Vec<usize> = (0..k).collect();
+    by_size.sort_by_key(|&s| (size[s], s));
+    let drivers = if ordered { 1 } else { k - min + 1 };
+    let mut held: Vec<Held> = vec![Vec::new(); k];
+    for &s in &by_size[..drivers] {
+        held[s] = read_all(pass, &mut unions, s)?;
+    }
+    // the candidates L: a driving slot on L or L + 1, L in base..end
+    let mut lefts: Vec<u64> = by_size[..drivers]
+        .iter()
+        .flat_map(|&s| held[s].iter().flat_map(|&(p, _, _)| [p.checked_sub(1), Some(p)]))
+        .flatten()
+        .filter(|&l| l >= pass.base && l < pass.end)
+        .collect();
+    lefts.sort_unstable();
+    lefts.dedup();
+    if lefts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut targets: Vec<u64> = lefts.iter().flat_map(|&l| [l, l + 1]).collect();
+    targets.sort_unstable();
+    targets.dedup();
+    for &s in &by_size[drivers..] {
+        check(input.cancel)?;
+        held[s] = read_at(pass, &mut unions, s, &targets)?;
+    }
+    // each candidate's slots on L and on L + 1 (a cursor per slot: the
+    // candidates and every slot's lines ascend)
+    let mut cursor = vec![0usize; k];
+    let mut on_left: Vec<Option<(u32, DocId)>> = vec![None; k];
+    let mut on_right: Vec<Option<(u32, DocId)>> = vec![None; k];
+    let mut out = Vec::new();
+    for &l in &lefts {
+        for s in 0..k {
+            let h = &held[s];
+            let c = &mut cursor[s];
+            while *c < h.len() && h[*c].0 < l {
+                *c += 1;
             }
-            None => (0, max_doc),
+            on_left[s] = h.get(*c).filter(|x| x.0 == l).map(|x| (x.1, x.2));
+            let next = if on_left[s].is_some() { *c + 1 } else { *c };
+            on_right[s] = h.get(next).filter(|x| x.0 == l + 1).map(|x| (x.1, x.2));
+        }
+        let passes = if ordered {
+            // a split s (slots 0..s on L, s.. on L + 1): s within both the
+            // leading run on L and the trailing run on L + 1
+            let lead = on_left.iter().take_while(|x| x.is_some()).count();
+            let trail_from = k - on_right.iter().rev().take_while(|x| x.is_some()).count();
+            trail_from.max(1) <= lead.min(k - 1)
+        } else {
+            let either = (0..k).filter(|&s| on_left[s].is_some() || on_right[s].is_some()).count();
+            either >= min && on_left.iter().any(Option::is_some) && on_right.iter().any(Option::is_some)
         };
-        if doc_lo >= doc_hi {
+        if !passes {
             continue;
         }
-        // the union of the slot's terms (tantivy's own), from `doc_lo`
-        let mut postings = Vec::new();
-        for t in terms {
-            if let Some(p) = inverted.read_postings(&Term::from_field_text(field, t), IndexRecordOption::Basic)? {
-                postings.push(p);
-            }
-        }
-        let mut union = SimpleUnion::build(postings);
-        if union.doc() < doc_lo {
-            union.seek(doc_lo);
-        }
-        // a vocalized search: unmarked lines take no part
-        let mut marked = match input.marked {
-            Some(field) => match marked_postings(segment, field)? {
-                Some(p) => Some(p),
-                None => continue,
-            },
-            None => None,
+        let (Some(left), Some(right)) = (on_left.iter().flatten().next(), on_right.iter().flatten().next()) else {
+            continue;
         };
-        crate::search::searcher::drain_alive(&mut union, segment.alive_bitset(), input.cancel, |doc, alive| {
-            if doc >= doc_hi {
-                return ControlFlow::Break(());
-            }
-            if !alive || marked.as_mut().is_some_and(|m| (if m.doc() < doc { m.seek(doc) } else { m.doc() }) != doc) {
-                return ControlFlow::Continue(());
-            }
-            if let Some(position) = columns[ord].position.first(doc).filter(|p| (base..=end).contains(p)) {
-                bits.set(position - base);
-                docs.push((position, ord as u32, doc));
-            }
-            ControlFlow::Continue(())
-        })?;
-    }
-    Ok(SlotLines { bits, docs })
-}
-
-/// The candidate lines `L` of one way of matching (bitmaps only; None when
-/// it can never cross: fewer than two slots required).
-fn candidates(slots: &[SlotLines], rule: &CrossRule, nbits: usize) -> Option<Bits> {
-    let k = slots.len();
-    let ordered = matches!(rule, CrossRule::Proximity(Proximity::Ordered { .. }) | CrossRule::Text { ordered: true });
-    if ordered {
-        // split s: slots 0..s end L, slots s.. start L + 1
-        let mut out = Bits::new(nbits);
-        for s in 1..k {
-            let mut left = slots[0].bits.clone();
-            slots[1..s].iter().for_each(|x| left.and(&x.bits));
-            let mut right = slots[s].bits.clone();
-            slots[s + 1..].iter().for_each(|x| right.and(&x.bits));
-            left.and(&right.shifted_down());
-            out.or(&left);
-        }
-        return Some(out);
-    }
-    let min = match rule {
-        CrossRule::Cover { min } => (*min).min(k),
-        _ => k,
-    };
-    if min < 2 {
-        return None; // one word is always on one line: in-line or nothing
-    }
-    let either: Vec<Bits> = slots
-        .iter()
-        .map(|s| {
-            let mut b = s.bits.clone();
-            b.or(&s.bits.shifted_down());
-            b
-        })
-        .collect();
-    let mut any_left = Bits::new(nbits);
-    slots.iter().for_each(|s| any_left.or(&s.bits));
-    let any_right = any_left.shifted_down();
-    let mut out = if min >= k {
-        let mut all = either[0].clone();
-        either[1..].iter().for_each(|b| all.and(b));
-        all
-    } else {
-        let mut union = Bits::new(nbits);
-        either.iter().for_each(|b| union.or(b));
-        let mut counted = Bits::new(nbits);
-        for line in union.ones() {
-            if either.iter().filter(|b| b.get(line)).count() >= min {
-                counted.set(line);
-            }
-        }
-        counted
-    };
-    out.and(&any_left);
-    out.and(&any_right);
-    Some(out)
-}
-
-/// The candidates as pairs passing the line checks: `L + 1` exists in the
-/// same book, neither line flagged, `L` not an exact in-line hit, `L`'s book
-/// in the filter and its section not dropped.
-fn pairs(
-    slots: &[SlotLines],
-    candidates: &Bits,
-    base: u64,
-    columns: &[LineColumns],
-    inline: &HashSet<u64>,
-    input: &CrossInput<'_>,
-) -> Result<Vec<Pair>> {
-    let mut docs: HashMap<u64, (u32, DocId)> = HashMap::new();
-    for slot in slots {
-        for &(position, seg, doc) in &slot.docs {
-            let rel = position - base;
-            if candidates.get(rel) || (rel > 0 && candidates.get(rel - 1)) {
-                docs.insert(position, (seg, doc));
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for rel in candidates.ones() {
-        let position = base + rel;
-        if input.range.is_some_and(|r| position >= r.1) {
-            continue; // L + 1 only: the next chunk's line
-        }
-        let (Some(&left), Some(&right)) = (docs.get(&position), docs.get(&(position + 1))) else { continue };
-        let pair = Pair { position, left, right };
-        if line_checks(&pair, columns, inline, input) {
+        let pair = Pair { position: l, left: *left, right: *right };
+        if line_checks(&pair, columns, pass.inline, input) {
             out.push(pair);
         }
     }
     Ok(out)
+}
+
+/// One segment's line filter: alive, marked (a vocalized search), in the
+/// pass's positions.
+struct SegmentLines<'a> {
+    ord: u32,
+    position: &'a Column<u64>,
+    alive: Option<&'a tantivy::fastfield::AliveBitSet>,
+    marked: Option<tantivy::postings::SegmentPostings>,
+    base: u64,
+    end: u64,
+}
+
+impl<'a> SegmentLines<'a> {
+    /// None: no line of the segment takes part (a vocalized search on a
+    /// segment with no marked line).
+    fn new(pass: &'a Pass<'_, '_>, ord: usize, segment: &'a tantivy::SegmentReader) -> Result<Option<SegmentLines<'a>>> {
+        let marked = match pass.input.marked {
+            Some(field) => match marked_postings(segment, field)? {
+                Some(p) => Some(p),
+                None => return Ok(None),
+            },
+            None => None,
+        };
+        Ok(Some(SegmentLines {
+            ord: ord as u32,
+            position: &pass.columns[ord].position,
+            alive: segment.alive_bitset(),
+            marked,
+            base: pass.base,
+            end: pass.end,
+        }))
+    }
+
+    /// Appends `doc` to `held` when its line takes part (docs asked in
+    /// ascending order).
+    fn keep(&mut self, doc: DocId, held: &mut Held) {
+        if self.alive.is_some_and(|a| !a.is_alive(doc)) {
+            return;
+        }
+        if let Some(m) = self.marked.as_mut() {
+            if (if m.doc() < doc { m.seek(doc) } else { m.doc() }) != doc {
+                return;
+            }
+        }
+        if let Some(position) = self.position.first(doc).filter(|p| (self.base..=self.end).contains(p)) {
+            held.push((position, self.ord, doc));
+        }
+    }
+}
+
+/// Each segment's docs of the pass: a range's docs (doc order = position
+/// order on the one sorted segment), else all.
+fn doc_range(pass: &Pass<'_, '_>, ord: usize, max_doc: DocId) -> (DocId, DocId) {
+    match pass.input.range {
+        Some(_) => {
+            let pos = |d: DocId| pass.columns[ord].position.first(d).unwrap_or(0);
+            (partition(max_doc, |d| pos(d) < pass.base), partition(max_doc, |d| pos(d) <= pass.end))
+        }
+        None => (0, max_doc),
+    }
+}
+
+/// Sorts a slot's lines by position, one per position.
+fn by_position(mut held: Held) -> Held {
+    held.sort_unstable();
+    held.dedup_by_key(|x| x.0);
+    held
+}
+
+/// A driving slot: every line of the pass holding one of its terms, walked
+/// on its union (each line costs the terms holding it).
+fn read_all(pass: &Pass<'_, '_>, unions: &mut [Vec<Option<DocUnion>>], slot: usize) -> Result<Held> {
+    let mut held = Vec::new();
+    for (ord, segment) in pass.searcher.segment_readers().iter().enumerate() {
+        let Some(union) = unions[ord][slot].as_mut() else { continue };
+        let (doc_lo, doc_hi) = doc_range(pass, ord, segment.max_doc());
+        if doc_lo >= doc_hi {
+            continue;
+        }
+        let Some(mut lines) = SegmentLines::new(pass, ord, segment)? else { continue };
+        let mut doc = union.seek(doc_lo);
+        let mut seen = 0u32;
+        while doc < doc_hi {
+            lines.keep(doc, &mut held);
+            seen = seen.wrapping_add(1);
+            if seen.is_multiple_of(4096) {
+                check(pass.input.cancel)?;
+            }
+            doc = union.advance();
+        }
+    }
+    Ok(by_position(held))
+}
+
+/// Any other slot: only the lines at `targets` (positions, ascending), each
+/// asked of its union by a seek. On an index sorted by position a target's
+/// docs are found by a galloping search; an older index (not sorted, or
+/// `SearchPaths::cross_line_seek` off) walks the slot's docs and keeps
+/// those at a target.
+fn read_at(pass: &Pass<'_, '_>, unions: &mut [Vec<Option<DocUnion>>], slot: usize, targets: &[u64]) -> Result<Held> {
+    let mut held = Vec::new();
+    for (ord, segment) in pass.searcher.segment_readers().iter().enumerate() {
+        let Some(union) = unions[ord][slot].as_mut() else { continue };
+        let Some(mut lines) = SegmentLines::new(pass, ord, segment)? else { continue };
+        let max_doc = segment.max_doc();
+        let mut seen = 0u32;
+        if pass.ix.seek {
+            let position = &pass.columns[ord].position;
+            let mut doc = doc_range(pass, ord, max_doc).0;
+            for &t in targets {
+                doc = first_at_or_after(position, doc, max_doc, t);
+                // every doc at this position (a deleted one beside its update)
+                while doc < max_doc && position.first(doc) == Some(t) {
+                    if union.holds(doc) {
+                        lines.keep(doc, &mut held);
+                    }
+                    doc += 1;
+                }
+                if union.doc() == TERMINATED {
+                    break;
+                }
+                seen = seen.wrapping_add(1);
+                if seen.is_multiple_of(4096) {
+                    check(pass.input.cancel)?;
+                }
+            }
+        } else {
+            let mut doc = union.doc();
+            while doc != TERMINATED {
+                if lines.position.first(doc).is_some_and(|p| targets.binary_search(&p).is_ok()) {
+                    lines.keep(doc, &mut held);
+                }
+                seen = seen.wrapping_add(1);
+                if seen.is_multiple_of(4096) {
+                    check(pass.input.cancel)?;
+                }
+                doc = union.advance();
+            }
+        }
+    }
+    Ok(by_position(held))
 }
 
 /// The line checks of a candidate pair: `L` not an exact in-line hit,

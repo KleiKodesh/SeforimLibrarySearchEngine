@@ -1537,9 +1537,20 @@
      ],
      "cs": null,
      "otz": null
+    },
+    {
+     "id": "regex-line-long",
+     "tier": "rare",
+     "dart": [
+      "--mode",
+      "exact",
+      "/[א-ת]{15,}/"
+     ],
+     "cs": null,
+     "otz": null
     }
    ],
-   "note": "Dart only: the C# API carries line_regex but Kitvei HaKodesh does not use it; Otzaria: not run. The hits are candidates the texts decide (the Dart Library pulls until the page is filled); the engine timing log's `candidates` / `matches` give how many lines the index named beside how many match. regex-line-scan has no selective fixed word: every line is a candidate (the worst case); the others: alternation, a bounded gap, one word between, a partial word, `$`, a letter class."
+   "note": "Dart only: the C# API carries line_regex but Kitvei HaKodesh does not use it; Otzaria: not run. The hits are candidates the texts decide (the Dart Library pulls until the page is filled); the engine timing log's `candidates` / `matches` give how many lines the index named beside how many match. regex-line-scan has no selective fixed word: every line is a candidate (the worst case); the others: alternation, a bounded gap, one word between, a partial word, `$`, a letter class, a long-word class with no fixed letter (issue #55 item 6)."
   },
   {
    "id": "cross-line",

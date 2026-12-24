@@ -297,17 +297,28 @@ fn a_resort_clears_an_earlier_repack_record() {
 fn find_in_text_takes_a_typed_paired_reading_as_one_position() {
     let text = "\u{05D0}\u{05D1} (\u{05D2}\u{05D3}) [\u{05D4}\u{05D5}] \u{05D6}\u{05D7}";
     let typed: [&[&str]; 2] = [
-        &["\u{05D0}\u{05D1}", "(\u{05D2}\u{05D3})", "[\u{05D4}\u{05D5}]", "\u{05D6}\u{05D7}"],
+        &[
+            "\u{05D0}\u{05D1}",
+            "(\u{05D2}\u{05D3})",
+            "[\u{05D4}\u{05D5}]",
+            "\u{05D6}\u{05D7}",
+        ],
         &["\u{05D0}\u{05D1} (\u{05D2}\u{05D3}) [\u{05D4}\u{05D5}] \u{05D6}\u{05D7}"],
     ];
     for words in typed {
         let p = PreparedQueryGroups::from_text_words(words, false, false);
         assert_eq!(p.group_count(), 3, "{words:?}");
-        let marks = SnippetWindowLocator::new(8).find_all_matches(text, &p, true, false).to_vec();
+        let marks = SnippetWindowLocator::new(8)
+            .find_all_matches(text, &p, true, false)
+            .to_vec();
         assert_eq!(marks.len() / 3, 4, "{words:?}: {marks:?}");
     }
     // without a paired reading every word is still its own group
-    let p = PreparedQueryGroups::from_text_words(&["\u{05D0}\u{05D1}", "\u{05D6}\u{05D7}"], false, false);
+    let p = PreparedQueryGroups::from_text_words(
+        &["\u{05D0}\u{05D1}", "\u{05D6}\u{05D7}"],
+        false,
+        false,
+    );
     assert_eq!(p.group_count(), 2);
 }
 
@@ -318,7 +329,10 @@ fn autocomplete_continues_no_phrase_into_the_next_part() {
     use seforim_engine::index::schema::{sample_line_spec, Role};
     use seforim_engine::inline_suggest::{CompletionOptions, CompletionStep};
     let texts = [
-        join_parts("\u{05D0}\u{05D1} \u{05D2}\u{05D3}", &["\u{05D4}\u{05D5} \u{05D6}\u{05D7}"]),
+        join_parts(
+            "\u{05D0}\u{05D1} \u{05D2}\u{05D3}",
+            &["\u{05D4}\u{05D5} \u{05D6}\u{05D7}"],
+        ),
         "\u{05D8}\u{05D9} \u{05DB}\u{05DC} \u{05DE}\u{05E0} \u{05E1}\u{05E2}".to_string(),
     ];
     let dir = tempfile::tempdir().unwrap();
@@ -329,8 +343,16 @@ fn autocomplete_continues_no_phrase_into_the_next_part() {
     let index = LineIndex::create(dir.path(), &spec).unwrap();
     let mut w = index.writer(50_000_000, 1).unwrap();
     for (i, t) in texts.iter().enumerate() {
-        w.add(&LineDoc { line_id: 1 + i as u64, position: i as u64, book_id: 1, text: t.clone(), scope_key: None, no_cross: false, extra: Vec::new() })
-            .unwrap();
+        w.add(&LineDoc {
+            line_id: 1 + i as u64,
+            position: i as u64,
+            book_id: 1,
+            text: t.clone(),
+            scope_key: None,
+            no_cross: false,
+            extra: Vec::new(),
+        })
+        .unwrap();
     }
     w.commit(None).unwrap();
     drop(w);
@@ -341,7 +363,12 @@ fn autocomplete_continues_no_phrase_into_the_next_part() {
         loop {
             match s.next(&index, None).unwrap() {
                 CompletionStep::NeedTexts { line_ids } => {
-                    s.add_texts(line_ids.iter().map(|id| (*id, texts.get(*id as usize - 1).cloned())).collect::<Vec<_>>());
+                    s.add_texts(
+                        line_ids
+                            .iter()
+                            .map(|id| (*id, texts.get(*id as usize - 1).cloned()))
+                            .collect::<Vec<_>>(),
+                    );
                 }
                 CompletionStep::Paused => {}
                 done => return done,
@@ -349,10 +376,19 @@ fn autocomplete_continues_no_phrase_into_the_next_part() {
         }
     };
     // inside one line of one part: offered
-    let CompletionStep::Found { completion } = complete("\u{05D8}\u{05D9} \u{05DB}\u{05DC} ") else { panic!("a one-part line completes") };
-    assert_eq!(completion.words.join(" "), "\u{05DE}\u{05E0} \u{05E1}\u{05E2}");
+    let CompletionStep::Found { completion } = complete("\u{05D8}\u{05D9} \u{05DB}\u{05DC} ")
+    else {
+        panic!("a one-part line completes")
+    };
+    assert_eq!(
+        completion.words.join(" "),
+        "\u{05DE}\u{05E0} \u{05E1}\u{05E2}"
+    );
     // the first part ends after the phrase: nothing from the note
-    assert!(!matches!(complete("\u{05D0}\u{05D1} \u{05D2}\u{05D3} "), CompletionStep::Found { .. }));
+    assert!(!matches!(
+        complete("\u{05D0}\u{05D1} \u{05D2}\u{05D3} "),
+        CompletionStep::Found { .. }
+    ));
 }
 
 /// Items 101, 105: a sidecar with a cycle in its wavelet tree, a broken C
@@ -361,7 +397,9 @@ fn autocomplete_continues_no_phrase_into_the_next_part() {
 /// open but fails `verify`, so a build replaces it.
 #[test]
 fn a_corrupt_fm_sidecar_is_an_error_never_a_panic() {
-    let good = seforim_engine::index::fm_index::build(["אב", "בג", "גד", "דה", "אגד"].iter().copied()).unwrap();
+    let good =
+        seforim_engine::index::fm_index::build(["אב", "בג", "גד", "דה", "אגד"].iter().copied())
+            .unwrap();
     let fm = FmIndex::open(Box::new(good.clone())).unwrap();
     fm.verify().unwrap();
     let u32_at = |b: &[u8], o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
@@ -429,15 +467,22 @@ fn doc_terms_with_a_limit_over_segments() {
     let index = DocIndex::create(dir.path(), SchemaSpec::from_json(spec).unwrap()).unwrap();
     {
         let mut w = index.writer(20_000_000, 1).unwrap();
-        for (i, tags) in ["aa ab ac", "ab ad", "aa ae af", "ag ab"].iter().enumerate() {
-            w.add(&serde_json::json!({"id": i as u64 + 1, "tags": tags})).unwrap();
+        for (i, tags) in ["aa ab ac", "ab ad", "aa ae af", "ag ab"]
+            .iter()
+            .enumerate()
+        {
+            w.add(&serde_json::json!({"id": i as u64 + 1, "tags": tags}))
+                .unwrap();
             w.commit(None).unwrap(); // one segment each
         }
     }
     index.reload().unwrap();
     let all = index.terms("tags", "a", 0).unwrap();
     for limit in 1..=all.len() + 1 {
-        assert_eq!(index.terms("tags", "a", limit).unwrap(), all[..limit.min(all.len())]);
+        assert_eq!(
+            index.terms("tags", "a", limit).unwrap(),
+            all[..limit.min(all.len())]
+        );
     }
 }
 

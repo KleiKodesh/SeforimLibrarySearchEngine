@@ -2,7 +2,7 @@
 name = "seforim-engine"
 version = "0.3.1"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.92"
 description = "The search engine (with its Hebrew text layer, module `hebrew`): a tantivy line index fed by the host, catalog-order search with per-group matched words, and FtsLib snippet location over host-supplied texts. No database code: the host owns the corpus."
 license = "MIT"
 
@@ -30,7 +30,6 @@ memmap2 = "0.9"
 serde_json = "1"
 rayon = "1.12"
 fs4 = "0.13.1"
-unicode-general-category = "1.0"
 # The C ABI's MessagePack wire format.
 rmp-serde = "1"
 # se_zstd_* (seforim.db line content: zstd frames over the database's dictionaries); in the

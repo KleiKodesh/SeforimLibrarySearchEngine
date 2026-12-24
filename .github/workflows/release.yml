@@ -33,6 +33,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  actions: read
 
 env:
   # se_build_info's git_sha (engine/src/build.rs)
@@ -168,7 +169,7 @@ jobs:
           # the NDK the prebuilt FAISS was built with (faiss-prebuilt.yml): the default NDK's C++
           # runtime lacks symbols it calls, and the .so then fails to load on a device
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          cargo install cargo-ndk --locked
+          cargo install cargo-ndk --version 4.1.2 --locked
           cargo ndk -t ${{ matrix.abi }} --platform 24 build --release --locked -p seforim-engine $FEATURES
       - name: build (ios)
         if: startsWith(matrix.name, 'ios')
@@ -201,6 +202,24 @@ jobs:
       MISSING_MOBILE: ${{ needs.check.outputs.allow_mobile_failure == 'true' && '--allow-missing-mobile' || '' }}
     steps:
       - uses: actions/checkout@v4
+      # a release only for a commit whose tests passed (issue #55 item 176): push-checks of this
+      # commit must have succeeded (waited for while it runs, up to 75 min)
+      - name: push-checks passed on this commit
+        if: env.PUBLISH == 'true'
+        env: { GH_TOKEN: '${{ github.token }}', SHA: '${{ github.sha }}' }
+        run: |
+          for i in $(seq 1 90); do
+            run=$(gh api "repos/${{ github.repository }}/actions/workflows/push-checks.yml/runs?head_sha=$SHA&per_page=20" \
+              --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | sort_by(.created_at) | last | "\(.status) \(.conclusion) \(.id)"')
+            echo "push-checks: $run"
+            case "$run" in
+              "completed success "*) exit 0 ;;
+              completed*) echo "::error::push-checks did not pass on $SHA ($run)"; exit 1 ;;
+              ""|"null null null") echo "::error::no push-checks run for $SHA"; [ "$i" -ge 6 ] && exit 1 ;;
+            esac
+            sleep 50
+          done
+          echo "::error::push-checks still running on $SHA"; exit 1
       - uses: actions/download-artifact@v4
         with: { pattern: native-*, path: dist, merge-multiple: true }
       - name: hashes

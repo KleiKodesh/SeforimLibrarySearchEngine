@@ -65,7 +65,7 @@ jobs:
         run: |
           set -o pipefail
           echo "NDK: $ANDROID_NDK_HOME"
-          cargo install cargo-ndk --locked
+          cargo install cargo-ndk --version 4.1.2 --locked
           cargo ndk -t ${{ matrix.abi }} --platform 24 build --release --locked -p seforim-engine 2>&1 | tee build.log
       - name: smoke binary and size
         run: |

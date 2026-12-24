@@ -2,7 +2,7 @@
 name = "micro-benchmarks"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.92"
 description = "Development only: the engine's benchmark and statistics programs (cargo run --release -p micro-benchmarks --example <name>)."
 license = "MIT"
 publish = false

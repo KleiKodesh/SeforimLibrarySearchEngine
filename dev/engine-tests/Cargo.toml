@@ -2,7 +2,7 @@
 name = "engine-tests"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.92"
 description = "Development only: the engine's tests over its public API (cargo test -p engine-tests)."
 license = "MIT"
 publish = false

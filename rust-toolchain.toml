@@ -1,0 +1,6 @@
+# The Rust toolchain every build of this repository uses (local, CI, releases): pinned so a
+# release is built by a known compiler (issue #55 item 188). Bump it on purpose, in its own commit.
+[toolchain]
+channel = "1.97.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

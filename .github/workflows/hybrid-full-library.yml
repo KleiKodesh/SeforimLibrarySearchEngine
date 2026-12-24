@@ -86,7 +86,7 @@ jobs:
           OTZARIA_REV: "${{ inputs.otzaria_rev }}"
         run: |
           # ONNX Runtime's DLL from its PyPI wheel (any Python version's wheel holds the same DLL)
-          python -m pip download --quiet onnxruntime --only-binary=:all: --python-version 3.12 --platform win_amd64 --no-deps -d "$RUNNER_TEMP/ort"
+          python -m pip download --quiet onnxruntime==1.28.0 --only-binary=:all: --python-version 3.12 --platform win_amd64 --no-deps -d "$RUNNER_TEMP/ort"
           python -c "import zipfile, glob, sys; zipfile.ZipFile(glob.glob(sys.argv[1] + '/onnxruntime-*.whl')[0]).extractall(sys.argv[1] + '/x')" "$RUNNER_TEMP/ort"
           ort="$(ls "$RUNNER_TEMP"/ort/x/onnxruntime/capi/onnxruntime.dll)"
           tag="$DB_TAG"; version="${tag%%-*}"; version="${version#v}"

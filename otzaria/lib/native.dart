@@ -84,7 +84,7 @@ class StaleResumeException extends SeforimEngineException {
 /// The C ABI version this package was built for: the native library's
 /// `se_abi_version()` must return exactly this (`SE_ABI_VERSION` (engine/src/ffi.rs);
 /// `dev/release/check_sync.py` keeps the two in sync).
-const int seforimAbiVersion = 95;
+const int seforimAbiVersion = 96;
 
 /// Thrown at load when the native library's C ABI version is not the one
 /// this package was built for.
@@ -218,8 +218,6 @@ final class SeforimNative {
             'se_index_stop_background_merge'),
         writerCommit = lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Uint8>, Size),
             int Function(Pointer<Void>, Pointer<Uint8>, int)>('se_writer_commit'),
-        writerRefresh = lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>(
-            'se_writer_refresh'),
         writerRollback = lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>(
             'se_writer_rollback'),
         writerMergeAndClose = lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>(
@@ -359,7 +357,6 @@ final class SeforimNative {
   final int Function(
       Pointer<Void>, Pointer<Pointer<Uint8>>, Pointer<Size>, Pointer<Pointer<Uint8>>, Pointer<Size>, int) countBatchPairs;
   final int Function(Pointer<Void>, Pointer<Uint8>, int) writerCommit;
-  final int Function(Pointer<Void>) writerRefresh;
   final int Function(Pointer<Void>) writerRollback;
   final int Function(Pointer<Void>) writerMergeAndClose;
   final int Function(Pointer<Void>, Pointer<Uint64>, int, Pointer<Void>, Pointer<Void>) writerResortAndClose;

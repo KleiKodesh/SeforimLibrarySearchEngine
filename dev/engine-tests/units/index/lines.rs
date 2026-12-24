@@ -68,8 +68,7 @@ fn scope_of_and_scope_before_read_the_stored_values() {
     assert_eq!(index.scope_before(1, 11).unwrap(), Some(5));
 }
 
-/// The writer's lookups read the last commit only; the index's read what
-/// searches see (a refreshed view included).
+/// The writer's lookups and the index's read the last commit only.
 #[test]
 fn writer_scope_lookups_read_the_last_commit() {
     let dir = tempfile::tempdir().unwrap();
@@ -80,21 +79,11 @@ fn writer_scope_lookups_read_the_last_commit() {
     w.delete_book(1).unwrap();
     w.add(&scoped(1, 1, 0, Some(8))).unwrap();
     w.add(&scoped(2, 1, 1, Some(9))).unwrap();
-    for refreshed in [false, true] {
-        if refreshed {
-            w.refresh().unwrap();
-            // searches see the queued documents
-            assert_eq!(index.scope_of(1).unwrap(), Some(8));
-            assert_eq!(index.scope_of(2).unwrap(), Some(9));
-            assert_eq!(index.scope_before(1, 5).unwrap(), Some(9));
-        } else {
-            assert_eq!(index.scope_of(1).unwrap(), Some(7));
-            assert_eq!(index.scope_of(2).unwrap(), None);
-        }
-        assert_eq!(w.scope_of(1).unwrap(), Some(7), "refreshed={refreshed}");
-        assert_eq!(w.scope_of(2).unwrap(), None, "refreshed={refreshed}");
-        assert_eq!(w.scope_before(1, 5).unwrap(), Some(7), "refreshed={refreshed}");
-    }
+    assert_eq!(index.scope_of(1).unwrap(), Some(7));
+    assert_eq!(index.scope_of(2).unwrap(), None);
+    assert_eq!(w.scope_of(1).unwrap(), Some(7));
+    assert_eq!(w.scope_of(2).unwrap(), None);
+    assert_eq!(w.scope_before(1, 5).unwrap(), Some(7));
     w.commit(None).unwrap();
     assert_eq!(w.scope_of(1).unwrap(), Some(8));
     assert_eq!(w.scope_before(1, 5).unwrap(), Some(9));
@@ -373,153 +362,11 @@ fn full_build_merges_disjoint_segments_as_it_goes() {
     assert_eq!(index.committed_payload().unwrap().as_deref(), Some("p"));
 }
 
-/// Refresh: lines are searchable before the first commit, on this handle
-/// only, and nothing is committed by it.
+/// Commits under load: searches on other threads while lines are fed and
+/// committed never fail and never see fewer lines than a search before them
+/// (no deletes); each commit is seen by the next search on this handle.
 #[test]
-fn refresh_makes_lines_searchable_before_the_first_commit() {
-    let dir = tempfile::tempdir().unwrap();
-    let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
-    let other = LineIndex::open(dir.path()).unwrap();
-    let mut w = index.writer(50_000_000, 1).unwrap();
-    // nothing queued: a refresh is a no-op view of the (empty) commit
-    w.refresh().unwrap();
-    assert_eq!(index.num_lines().unwrap(), 0);
-    w.add(&doc(1, "alpha beta")).unwrap();
-    w.add(&doc(2, "gamma")).unwrap();
-    assert_eq!(hits(&index, "alpha"), 0);
-    w.refresh().unwrap();
-    assert_eq!(index.num_lines().unwrap(), 2);
-    assert_eq!(hits(&index, "alpha"), 1);
-    assert_eq!(hits(&index, "alpha beta"), 1);
-    assert_eq!(hits(&index, "gam*"), 1);
-    // not committed: no payload, and another handle sees nothing
-    assert_eq!(index.committed_payload().unwrap(), None);
-    other.reload().unwrap();
-    assert_eq!(other.num_lines().unwrap(), 0);
-    // reloads of this handle keep the refreshed view
-    index.reload().unwrap();
-    index.release_memory().unwrap();
-    assert_eq!(hits(&index, "alpha"), 1);
-    // a second refresh adds to it
-    w.add(&doc(3, "alpha")).unwrap();
-    w.refresh().unwrap();
-    assert_eq!(hits(&index, "alpha"), 2);
-    // the commit publishes exactly that
-    w.commit(Some("p")).unwrap();
-    assert_eq!(hits(&index, "alpha"), 2);
-    assert_eq!(index.num_lines().unwrap(), 3);
-    other.reload().unwrap();
-    assert_eq!(other.num_lines().unwrap(), 3);
-    assert_eq!(index.committed_payload().unwrap().as_deref(), Some("p"));
-}
-
-/// Refresh: a writer dropped without a commit (a cancelled build, or the
-/// state a crash leaves) takes its uncommitted lines with it.
-#[test]
-fn refresh_ends_when_the_writer_is_dropped_or_rolled_back() {
-    let dir = tempfile::tempdir().unwrap();
-    let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
-    let mut w = index.writer(50_000_000, 1).unwrap();
-    w.add(&doc(1, "alpha")).unwrap();
-    w.commit(Some("p1")).unwrap();
-    w.add(&doc(2, "alpha")).unwrap();
-    w.refresh().unwrap();
-    assert_eq!(hits(&index, "alpha"), 2);
-    w.rollback().unwrap();
-    assert_eq!(hits(&index, "alpha"), 1);
-    // the writer goes on after the rollback
-    w.add(&doc(3, "alpha")).unwrap();
-    w.add(&doc(4, "alpha")).unwrap();
-    w.refresh().unwrap();
-    assert_eq!(hits(&index, "alpha"), 3);
-    drop(w);
-    assert_eq!(hits(&index, "alpha"), 1);
-    assert_eq!(index.num_lines().unwrap(), 1);
-    // on disk there is only the commit, and a new writer builds on it
-    drop(index);
-    let index = LineIndex::open(dir.path()).unwrap();
-    assert_eq!(index.num_lines().unwrap(), 1);
-    assert_eq!(index.committed_payload().unwrap().as_deref(), Some("p1"));
-    let mut w = index.writer(50_000_000, 1).unwrap();
-    w.add(&doc(5, "alpha")).unwrap();
-    w.refresh().unwrap();
-    assert_eq!(hits(&index, "alpha"), 2);
-    w.commit(Some("p2")).unwrap();
-    assert_eq!(hits(&index, "alpha"), 2);
-}
-
-/// Refresh during a per-book update: the deleted book's old lines are
-/// gone from the view and its new lines are there, as after the commit;
-/// a rollback brings the old lines back.
-#[test]
-fn refresh_shows_a_book_update_as_the_commit_will() {
-    let dir = tempfile::tempdir().unwrap();
-    let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
-    let mut w = index.writer(50_000_000, 1).unwrap();
-    w.add(&doc(1, "alpha old")).unwrap();
-    w.add(&doc(2, "beta old")).unwrap();
-    w.commit(None).unwrap();
-    w.delete_book(1).unwrap();
-    // the delete alone, nothing flushed after it
-    w.refresh().unwrap();
-    assert_eq!(index.num_lines().unwrap(), 0);
-    assert_eq!(hits(&index, "old"), 0);
-    w.add(&doc(1, "alpha new")).unwrap();
-    w.refresh().unwrap();
-    assert_eq!(hits(&index, "old"), 0);
-    assert_eq!(hits(&index, "new"), 1);
-    assert_eq!(index.num_lines().unwrap(), 1);
-    w.rollback().unwrap();
-    assert_eq!(hits(&index, "old"), 2);
-    assert_eq!(hits(&index, "new"), 0);
-    // the same update, committed
-    w.delete_book(1).unwrap();
-    w.add(&doc(1, "alpha new")).unwrap();
-    w.refresh().unwrap();
-    w.commit(None).unwrap();
-    assert_eq!(hits(&index, "old"), 0);
-    assert_eq!(hits(&index, "new"), 1);
-    assert_eq!(index.num_lines().unwrap(), 1);
-}
-
-/// Refresh inside the disjoint full build: every refresh shows all the
-/// lines fed so far while commits and the merges they start go on, and
-/// the finished index is the same one segment with every line.
-#[test]
-fn refresh_during_a_full_build_shows_every_line_fed() {
-    let dir = tempfile::tempdir().unwrap();
-    let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
-    let mut w = index.writer_auto().unwrap();
-    for batch in 0..12u64 {
-        for i in 0..3u64 {
-            let id = batch * 3 + i + 1;
-            w.add(&doc(id, "alpha beta")).unwrap();
-        }
-        w.refresh().unwrap();
-        let fed = ((batch + 1) * 3) as usize;
-        assert_eq!(index.num_lines().unwrap() as usize, fed);
-        assert_eq!(hits(&index, "alpha"), fed);
-        if batch % 3 == 2 {
-            w.commit(Some("p")).unwrap();
-            assert_eq!(hits(&index, "alpha"), fed);
-        }
-    }
-    // lines fed after the last commit, refreshed, then the final merge
-    w.add(&doc(37, "alpha beta")).unwrap();
-    w.refresh().unwrap();
-    assert_eq!(hits(&index, "alpha"), 37);
-    w.merge_all().unwrap();
-    assert_eq!(index.num_lines().unwrap(), 37);
-    assert_eq!(hits(&index, "alpha"), 37);
-    assert_eq!(index.reader().unwrap().searcher().segment_readers().len(), 1);
-    assert_eq!(index.committed_payload().unwrap().as_deref(), Some("p"));
-}
-
-/// Refresh under load: searches on other threads while lines are fed,
-/// refreshed and committed never fail and never see fewer lines than a
-/// search before them (no deletes); the end state is the last commit.
-#[test]
-fn refresh_while_other_threads_search() {
+fn commit_while_other_threads_search() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     let dir = tempfile::tempdir().unwrap();
@@ -552,11 +399,8 @@ fn refresh_while_other_threads_search() {
     for id in 1..=2000u64 {
         w.add(&doc(id, "alpha beta")).unwrap();
         if id % 100 == 0 {
-            w.refresh().unwrap();
-            assert_eq!(hits(&index, "alpha"), id as usize);
-        }
-        if id % 500 == 0 {
             w.commit(Some("p")).unwrap();
+            assert_eq!(hits(&index, "alpha"), id as usize);
         }
     }
     stop.store(true, Ordering::Release);
@@ -566,45 +410,6 @@ fn refresh_while_other_threads_search() {
     drop(w);
     assert_eq!(hits(&index, "alpha"), 2000);
     assert_eq!(index.num_lines().unwrap(), 2000);
-}
-
-/// A refreshed view has its own order stamp, new at every refresh, so a
-/// resume across a refresh fails as stale; a commit gives the committed
-/// stamp again.
-#[test]
-fn refresh_gives_a_new_order_stamp() {
-    let dir = tempfile::tempdir().unwrap();
-    let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
-    let mut w = index.writer(50_000_000, 1).unwrap();
-    w.add(&doc(1, "alpha")).unwrap();
-    w.commit(None).unwrap();
-    let committed = index.order_stamp().unwrap();
-    w.add(&doc(2, "alpha")).unwrap();
-    w.refresh().unwrap();
-    let first = index.order_stamp().unwrap();
-    assert_ne!(first, committed);
-    assert_eq!(index.order_stamp().unwrap(), first, "stable while the view stays");
-    w.add(&doc(3, "alpha")).unwrap();
-    w.refresh().unwrap();
-    let second = index.order_stamp().unwrap();
-    assert_ne!(second, first);
-    w.commit(None).unwrap();
-    let after = index.order_stamp().unwrap();
-    assert_ne!(after, second);
-    drop(w);
-    assert_eq!(index.order_stamp().unwrap(), after);
-}
-
-/// Refresh is refused when the index's rules say so, and the writer
-/// stays usable.
-#[test]
-fn refresh_is_refused_by_the_rules() {
-    let dir = tempfile::tempdir().unwrap();
-    let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
-    index.set_rules(IndexRules { refresh: false, ..Default::default() });
-    let mut w = index.writer(50_000_000, 1).unwrap();
-    assert!(matches!(w.refresh(), Err(seforim_engine::Error::Unsupported(_))));
-    w.commit(None).unwrap();
 }
 
 #[test]

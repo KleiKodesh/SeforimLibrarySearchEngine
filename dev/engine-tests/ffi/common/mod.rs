@@ -51,12 +51,8 @@ pub fn round_trip(msgpack: bool) {
         let w = se_writer_open(lib, 30_000_000, 1);
         let text = "alpha beta";
         assert_eq!(se_writer_add(w, 1, 0, 1, text.as_ptr(), text.len()), 0);
-        // ABI 41: searchable before the commit, and nothing committed by it
+        // searches see commits only
         assert_eq!(se_index_num_lines(lib), 0);
-        assert_eq!(se_writer_refresh(w), 0, "{:?}", CStr::from_ptr(se_last_error()));
-        assert_eq!(se_index_num_lines(lib), 1);
-        assert_eq!(take(msgpack, se_index_info(lib))["payload"], Value::Null);
-        assert_eq!(se_writer_refresh(ptr::null_mut()), -1);
         let payload = "done=1";
         assert_eq!(se_writer_commit(w, payload.as_ptr(), payload.len()), 0);
         se_writer_close(w);
@@ -74,8 +70,11 @@ pub fn round_trip(msgpack: bool) {
         let user = se_shared_index_create(u.as_ptr(), u.len(), popts.as_ptr(), popts.len());
         assert!(!user.is_null(), "{:?}", CStr::from_ptr(se_last_error()));
         let uh = se_shared_index_handle(user);
-        let rules = enc(msgpack, &json!({"peer": true, "refresh": false}));
+        let rules = enc(msgpack, &json!({"peer": true}));
         assert_eq!(se_index_set_rules(uh, rules.as_ptr(), rules.len()), 0);
+        // ABI 96: no `refresh` rule any more (refresh is gone)
+        let old = enc(msgpack, &json!({"refresh": false}));
+        assert_eq!(se_index_set_rules(uh, old.as_ptr(), old.len()), -1);
         let w = se_writer_open(uh, 30_000_000, 1);
         let big = 1u64 << 62;
         let book = big;
@@ -306,11 +305,11 @@ unsafe fn scope_keys(msgpack: bool, dir: &str) {
     assert_eq!(hits.chunks(3).map(|c| c[1]).collect::<Vec<_>>(), vec![1, 2]);
     se_search_close(r);
 
-    // queued lines: the writer's lookups read the last commit, the index's what searches see
+    // queued lines: the writer's lookups and the index's read the last commit
     assert_eq!(se_writer_add_line(w, 5, 50, 1, 60, SE_LINE_HAS_SCOPE_KEY, alpha.as_ptr(), alpha.len()), 0);
-    assert_eq!(se_writer_refresh(w), 0, "{:?}", CStr::from_ptr(se_last_error()));
-    assert_eq!((se_index_scope_of(index, 5, &mut out), out), (1, 60));
-    assert_eq!((se_index_scope_before(index, 1, 1000, &mut out), out), (1, 60));
+    out = u64::MAX;
+    assert_eq!((se_index_scope_of(index, 5, &mut out), out), (0, u64::MAX));
+    assert_eq!((se_index_scope_before(index, 1, 1000, &mut out), out), (1, 4));
     out = u64::MAX;
     assert_eq!((se_writer_scope_of(w, 5, &mut out), out), (0, u64::MAX));
     assert_eq!((se_writer_scope_of(w, 2, &mut out), out), (1, 50));

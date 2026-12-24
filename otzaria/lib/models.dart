@@ -130,13 +130,10 @@ class IndexField {
 
 /// An index's write rules ([SeforimIndex.setRules]); null keeps the current value.
 class IndexRules {
-  const IndexRules({this.fullBuild, this.refresh, this.resort, this.peer});
+  const IndexRules({this.fullBuild, this.resort, this.peer});
 
   /// May a writer run a full (resumable) build.
   final bool? fullBuild;
-
-  /// May a writer refresh (search uncommitted lines).
-  final bool? refresh;
 
   /// May a writer re-sort the index.
   final bool? resort;
@@ -146,7 +143,6 @@ class IndexRules {
 
   Map<String, Object?> toJson() => {
         if (fullBuild != null) 'full_build': fullBuild,
-        if (refresh != null) 'refresh': refresh,
         if (resort != null) 'resort': resort,
         if (peer != null) 'peer': peer,
       };

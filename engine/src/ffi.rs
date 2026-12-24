@@ -2577,7 +2577,7 @@ pub extern "C" fn se_build_info() -> *const c_char {
 /// value they were built for (`NativeAbi.Expected` / `seforimAbiVersion`) and
 /// refuse to load a library with another value. `dev/release/check_sync.py`
 /// fails CI when the three disagree.
-pub const SE_ABI_VERSION: u32 = 95; // what each version changed: ENGINE-REFERENCE.md, "C ABI version history"
+pub const SE_ABI_VERSION: u32 = 96; // what each version changed: ENGINE-REFERENCE.md, "C ABI version history"
 
 /// The C ABI version of this library (see [`SE_ABI_VERSION`]).
 #[no_mangle]
@@ -3213,9 +3213,7 @@ pub unsafe extern "C" fn se_index_scope_before(index: *const LineIndex, group: u
 }
 
 /// `se_index_scope_of` as of the LAST COMMIT: documents this writer queued
-/// or deleted since are not seen, also while a refreshed view
-/// (`se_writer_refresh`) shows them to searches. What a host derives from it
-/// while feeding (its scope rule) so does not depend on refreshes.
+/// or deleted since are not seen.
 ///
 /// # Safety
 /// `writer` must be live; `out` valid for one u64.
@@ -3692,23 +3690,6 @@ pub unsafe extern "C" fn se_writer_commit(
             Some(str_arg(payload, payload_len)?)
         };
         writer.commit(payload).map_err(err)?;
-        Ok(0)
-    })
-}
-
-/// Makes the lines added so far searchable on this index handle WITHOUT
-/// committing them (near-real-time search during a build): they are written
-/// to segments and the handle's reader shows the last commit plus them.
-/// Nothing becomes durable; the payload and the resume point stay those of
-/// the last commit, and a rollback, a crash or closing the writer without a
-/// commit leaves exactly that commit. Not for a user index (-1).
-///
-/// # Safety
-/// `writer` must be live.
-#[no_mangle]
-pub unsafe extern "C" fn se_writer_refresh(writer: *mut LineWriter) -> i32 {
-    guard(-1, || {
-        writer.as_mut().ok_or("null writer")?.refresh().map_err(err)?;
         Ok(0)
     })
 }
@@ -5233,11 +5214,11 @@ pub unsafe extern "C" fn se_index_attach_peers(index: *const LineIndex, peers: *
 }
 
 /// Sets the index's rules (kept while the handle is open; set them again
-/// after every open), JSON `{"full_build":bool,"refresh":bool,"resort":bool,
-/// "peer":bool}`, each optional (absent = unchanged; the defaults allow the
-/// full build, refresh and re-sort, and the index is not a peer).
+/// after every open), JSON `{"full_build":bool,"resort":bool,"peer":bool}`,
+/// each optional (absent = unchanged; the defaults allow the full build and
+/// re-sort, and the index is not a peer).
 /// `full_build` false: the auto writer never runs the one-feed full build;
-/// `refresh` / `resort` false: those calls are refused; `peer` true: a
+/// `resort` false: that call is refused; `peer` true: a
 /// search with sources `user` reads this index too.
 ///
 /// # Safety
@@ -5249,7 +5230,6 @@ pub unsafe extern "C" fn se_index_set_rules(index: *const LineIndex, json: *cons
         #[serde(deny_unknown_fields)]
         struct Rules {
             full_build: Option<bool>,
-            refresh: Option<bool>,
             resort: Option<bool>,
             peer: Option<bool>,
         }
@@ -5257,7 +5237,6 @@ pub unsafe extern "C" fn se_index_set_rules(index: *const LineIndex, json: *cons
         let r: Rules = in_value(json, json_len).map_err(|e| format!("invalid rules: {e}"))?;
         let mut rules = index.rules();
         rules.full_build = r.full_build.unwrap_or(rules.full_build);
-        rules.refresh = r.refresh.unwrap_or(rules.refresh);
         rules.resort = r.resort.unwrap_or(rules.resort);
         rules.peer = r.peer.unwrap_or(rules.peer);
         index.set_rules(rules);

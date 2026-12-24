@@ -19,7 +19,6 @@ Design and details: [ENGINE-REFERENCE.md](ENGINE-REFERENCE.md).
 - Optional word positions and a keep-marks (nikud / te'amim) flavour, fixed at creation (`lines.rs`).
 - Lines built of parts, opt-in per schema (text tokenizer `hebrew_parts` / `hebrew_marked_parts`): a line and its further parts (joined by U+001F) are one document, so all / any / most words, the negative query and counts take them together; each part's words start 1024 positions after the previous part's (no phrase or distance spans two parts); cross-line edges from the first part (`lines.rs`, `tokenizer.rs` `scan_parts`, index info `text_parts`, C# `IndexOptions.TextParts` / `LineDocument.Parts`, Dart `textParts` / `parts`).
 - Add / delete lines, delete a whole book, commit with a host payload stored atomically (`lines.rs`).
-- Search before the commit: queued lines visible on the handle (`se_writer_refresh`).
 - Per-book update + background full merge or repack at low priority, restarted on open (`merge_updates.rs`).
 - Re-sort the index into a new book order without re-indexing (`sort.rs`).
 - FM-index sidecar for suffix / infix / fuzzy term lookups, auto-repaired (`fm_index.rs`).

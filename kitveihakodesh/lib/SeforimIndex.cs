@@ -648,14 +648,6 @@ namespace KitveiHakodesh.Search
                 Interop.Check(NativeMethods.se_writer_commit(_handle, pp, (UIntPtr)p.Length));
         }
 
-        /// <summary>Makes the lines added so far searchable on this index handle without
-        /// committing them (search during a build). Nothing becomes durable: the payload and
-        /// the resume point stay those of the last <see cref="Commit"/>, and a rollback, a crash
-        /// or disposing the writer without a commit leaves exactly that commit. Each call cuts
-        /// a segment, so call it at a pace, not per line. Refused on an index whose rules forbid it
-        /// (<see cref="SeforimIndex.SetRules"/>).</summary>
-        public void Refresh() => Interop.Check(NativeMethods.se_writer_refresh(_handle));
-
         /// <summary>Drops everything queued since the last commit.</summary>
         public void Rollback() => Interop.Check(NativeMethods.se_writer_rollback(_handle));
 

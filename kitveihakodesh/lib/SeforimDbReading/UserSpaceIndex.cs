@@ -99,7 +99,7 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             Directory = directory;
             try
             {
-                Index.SetRules(new IndexRules { FullBuild = false, Refresh = false, Resort = false, Peer = true });
+                Index.SetRules(new IndexRules { FullBuild = false, Resort = false, Peer = true });
                 var info = Index.GetInfo();
                 Committed = Registry.Parse(info.Payload);
                 // lines but no documents: the registry is not in the host payload (an index written by the

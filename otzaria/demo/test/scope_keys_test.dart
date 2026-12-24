@@ -145,7 +145,7 @@ void main() {
   });
 }
 
-// The temp index: files of segments cut by `refresh` and never committed may
+// The temp index: files of segments the writer wrote and never committed may
 // still be going away when the writer has just closed, so one retry and no
 // failure over a leftover temp folder.
 void _remove(Directory dir) {

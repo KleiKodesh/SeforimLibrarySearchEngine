@@ -548,8 +548,6 @@ impl LineIndex {
         let reader = SharedReader {
             reader: index.reader_builder().reload_policy(ReloadPolicy::Manual).warmers(warmers).try_into()?,
             pending: Default::default(),
-            live: Default::default(),
-            switch: Default::default(),
         };
         Ok(LineIndex {
             index,
@@ -1015,10 +1013,9 @@ impl LineIndex {
     /// True when the last commit on disk is not this handle's snapshot (or
     /// an attached peer's): another process or handle committed, merged or
     /// deleted since. Cheap: reads meta.json and compares its segments and
-    /// their delete stamps with the snapshot's; nothing is reloaded. False
-    /// while a writer's refreshed view is on ([`LineWriter::refresh`]).
+    /// their delete stamps with the snapshot's; nothing is reloaded.
     pub fn changed(&self) -> Result<bool> {
-        if !self.reader.is_live() && snapshot_differs(&self.index, &self.reader.reader.searcher())? {
+        if snapshot_differs(&self.index, &self.reader.reader.searcher())? {
             return Ok(true);
         }
         for peer in self.peers() {
@@ -1035,7 +1032,7 @@ impl LineIndex {
     /// (throttled) instead of a blind [`Self::reload`], which re-warms.
     pub fn reload_if_changed(&self) -> Result<bool> {
         let mut reloaded = false;
-        if !self.reader.is_live() && snapshot_differs(&self.index, &self.reader.reader.searcher())? {
+        if snapshot_differs(&self.index, &self.reader.reader.searcher())? {
             self.reader.reload()?;
             reloaded = true;
         }
@@ -1217,7 +1214,6 @@ impl WriterParts {
             full_build: None,
             pending_books: Vec::new(),
             _update: update,
-            _live: LiveView(self.reader.clone()),
         };
         // files a previous merge could not delete (still mapped then)
         writer.collect_garbage();
@@ -1287,7 +1283,6 @@ impl WriterParts {
             full_build: None,
             pending_books: Vec::new(),
             _update: update,
-            _live: LiveView(self.reader.clone()),
         };
         writer.collect_garbage();
         if legacy && self.no_merge {
@@ -1340,16 +1335,13 @@ pub struct LineWriter {
     /// you go, trimmed mappings, heap release); `None` for every other writer.
     full_build: Option<FullBuild>,
     /// Books whose delete is asked ([`Self::delete_book`]) and not queued
-    /// yet: queued as ONE delete before the next add, refresh or commit
+    /// yet: queued as ONE delete before the next add or commit
     /// (issue #55 item 92: the commit reads the book column once, not once
     /// per book).
     pending_books: Vec<u64>,
     /// The directory's update lock, held while the writer lives (after the
     /// tantivy writer is dropped: see [`crate::index::locks::update`]).
     _update: crate::index::locks::update::UpdateLock,
-    /// Ends this writer's refreshed view when the writer goes away without a
-    /// commit (declared last: the tantivy writer is dropped before it).
-    _live: LiveView,
 }
 
 /// A writer's hold on the index's replace-in-place flag (see
@@ -1397,21 +1389,6 @@ pub(crate) fn snapshot_differs(index: &Index, searcher: &Searcher) -> Result<boo
     disk.sort_unstable();
     seen.sort_unstable();
     Ok(disk != seen)
-}
-
-/// A writer's hold on the shared reader's refreshed view
-/// ([`LineWriter::refresh`]): when the writer is dropped while the view is
-/// still on (no commit or rollback after the last refresh), the reader goes
-/// back to the last commit, since the uncommitted segments are gone with the
-/// writer.
-struct LiveView(SharedReader);
-
-impl Drop for LiveView {
-    fn drop(&mut self) {
-        if self.0.is_live() {
-            self.0.after_write();
-        }
-    }
 }
 
 /// The scope value of the document with this key in `searcher` (deleted
@@ -1564,16 +1541,6 @@ pub(crate) struct SharedReader {
     /// Set when a write committed but the reload after it failed; the next
     /// `searcher()` retries the reload.
     pending: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// The snapshot is a writer's refreshed view ([`LineWriter::refresh`]):
-    /// the last commit plus that writer's uncommitted segments. While it is
-    /// on, a reload to the last commit is skipped (it would hide the
-    /// uncommitted lines again); the writer's commit, rollback, merge or
-    /// drop turns it off.
-    live: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// Serializes reloads, refreshes and the end of a refreshed view, so a
-    /// search thread's reload to the last commit can't land on top of a
-    /// refresh that started after its `live` check.
-    switch: std::sync::Arc<std::sync::Mutex<()>>,
 }
 
 thread_local! {
@@ -1605,7 +1572,7 @@ impl SharedReader {
 
     /// Until the returned guard drops, [`Self::searcher`] on this thread returns `searcher`
     /// (a snapshot this reader gave): every read of one search sees one view of the index
-    /// although a reload lands meanwhile (a near-real-time build refreshes often).
+    /// although a reload lands meanwhile (a build commits while searches run).
     pub(crate) fn pin(&self, searcher: Searcher) -> Pin {
         let id = self.id();
         PINNED.with(|p| p.borrow_mut().push((id, searcher)));
@@ -1623,7 +1590,7 @@ impl SharedReader {
         }
         // clear BEFORE reloading: a write that fails its reload meanwhile
         // sets the flag again and is not lost
-        if self.pending.swap(false, Ordering::AcqRel) && self.try_reload().is_err() {
+        if self.pending.swap(false, Ordering::AcqRel) && self.reader.reload().is_err() {
             self.pending.store(true, Ordering::Release);
         }
         self.reader.searcher()
@@ -1633,67 +1600,19 @@ impl SharedReader {
     pub(crate) fn reload(&self) -> Result<()> {
         use std::sync::atomic::Ordering;
         let was = self.pending.swap(false, Ordering::AcqRel);
-        let result = self.try_reload();
+        let result = self.reader.reload();
         if result.is_err() && was {
             self.pending.store(true, Ordering::Release);
         }
-        result
+        Ok(result?)
     }
 
     /// After a write that is already durable: reload, and on failure mark it
     /// pending instead of failing the write.
     fn after_write(&self) {
-        // the writer's state is the committed one again: a refreshed view ends
-        let _switch = self.switch.lock().unwrap_or_else(|e| e.into_inner());
-        self.live.store(false, std::sync::atomic::Ordering::Release);
-        let ok = self.reload_unlocked().is_ok();
+        let ok = self.reader.reload().is_ok();
         self.pending.store(!ok, std::sync::atomic::Ordering::Release);
     }
-
-    fn try_reload(&self) -> Result<()> {
-        let _switch = self.switch.lock().unwrap_or_else(|e| e.into_inner());
-        self.reload_unlocked()
-    }
-
-    /// [`Self::try_reload`] with `switch` already held.
-    fn reload_unlocked(&self) -> Result<()> {
-        // a writer's refreshed view holds more than the last commit: keep it
-        if self.is_live() {
-            return Ok(());
-        }
-        Ok(self.reader.reload()?)
-    }
-
-    /// True while the snapshot is a writer's refreshed view.
-    pub(crate) fn is_live(&self) -> bool {
-        self.live.load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    /// Reloads to every segment `writer` tracks, committed or not.
-    fn refresh_from(&self, writer: &IndexWriter) -> Result<()> {
-        use std::sync::atomic::Ordering;
-        let _switch = self.switch.lock().unwrap_or_else(|e| e.into_inner());
-        // on BEFORE the reload: a search thread's reload in between is then
-        // skipped instead of putting the committed snapshot over this view
-        let was = self.live.swap(true, Ordering::AcqRel);
-        if let Err(e) = self.reader.reload_from_writer(writer) {
-            self.live.store(was, Ordering::Release);
-            return Err(e.into());
-        }
-        Ok(())
-    }
-}
-
-/// A searcher on the last commit only, for what a writer's host decides from
-/// the committed documents (scope keys): the shared snapshot, or a reader of its
-/// own while that snapshot is a refreshed view, so the index a build writes
-/// does not depend on whether it was refreshed.
-fn committed_searcher(reader: &SharedReader, writer: &IndexWriter) -> Result<Searcher> {
-    if !reader.is_live() {
-        return Ok(reader.searcher());
-    }
-    let committed: IndexReader = writer.index().reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
-    Ok(committed.searcher())
 }
 
 impl LineWriter {
@@ -1718,13 +1637,11 @@ impl LineWriter {
     }
 
     /// The scope value of the document with this key, as of the LAST COMMIT
-    /// (documents this writer queued or deleted since are not seen, also
-    /// while a refreshed view shows them to searches: what a host derives
-    /// from it does not depend on whether the writer was refreshed). Deleted
+    /// (documents this writer queued or deleted since are not seen). Deleted
     /// documents are skipped. None when the index has no scope role or the
     /// commit holds no such document.
     pub fn scope_of(&self, key: u64) -> Result<Option<u64>> {
-        scope_of_in(&committed_searcher(&self.reader, &self.writer)?, self.fields, key)
+        scope_of_in(&self.reader.searcher(), self.fields, key)
     }
 
     /// The scope value of the document of `group` with the greatest sort
@@ -1733,7 +1650,7 @@ impl LineWriter {
     /// document below `sort`. Reads the group's and sort's columns of every
     /// document: meant for a few calls per writer, not one per document.
     pub fn scope_before(&self, group: u64, sort: u64) -> Result<Option<u64>> {
-        scope_before_in(&committed_searcher(&self.reader, &self.writer)?, self.fields, group, sort)
+        scope_before_in(&self.reader.searcher(), self.fields, group, sort)
     }
 
     /// The tantivy document of a line (pure; its extras checked by the caller).
@@ -1924,37 +1841,6 @@ impl LineWriter {
         Ok(())
     }
 
-    /// Makes the lines added so far searchable WITHOUT committing them
-    /// (near-real-time search, Lucene's `IndexWriter.getReader`): the queued
-    /// lines are written to segments (tantivy `IndexWriter::flush`, the first
-    /// half of a commit) and the index's shared reader is reloaded on the last
-    /// commit plus this writer's uncommitted segments. Queued deletes apply
-    /// to the view as the commit will apply them.
-    ///
-    /// Nothing becomes durable: the payload, `meta.json` and the resume point
-    /// are those of the last [`Self::commit`], and a crash, a
-    /// [`Self::rollback`] or dropping the writer leaves exactly that commit
-    /// (searches then see it again). The view is this handle's only: another
-    /// `LineIndex` over the directory, or another process, sees commits.
-    ///
-    /// The view stays until this writer commits, rolls back, merges or is
-    /// dropped; [`LineIndex::reload`] and [`LineIndex::release_memory`] keep
-    /// it. Each call with queued lines cuts a segment per indexing thread, so
-    /// call it at a pace, not per line. Refused when the index's rules say
-    /// so ([`IndexRules::refresh`]: e.g. state published only by the commit).
-    pub fn refresh(&mut self) -> Result<()> {
-        if !self.rules.refresh {
-            return Err(crate::Error::Unsupported(
-                "refresh is refused on this index (its rules: it publishes its state at the commit)".into(),
-            ));
-        }
-        // a caller waits for it, as for a commit: normal priority
-        let _normal = tantivy::indexer::NormalPrioritySection::enter();
-        self.flush_book_deletes()?;
-        self.writer.flush()?;
-        self.reader.refresh_from(&self.writer)
-    }
-
     /// Commits everything queued, with an optional host payload stored
     /// atomically with it (see [`LineIndex::committed_payload`]).
     ///
@@ -2097,8 +1983,7 @@ impl LineWriter {
         }
     }
 
-    /// Drops everything queued since the last commit (the shared reader is
-    /// reloaded as after [`Self::commit`], same failure rule).
+    /// Drops everything queued since the last commit.
     pub fn rollback(&mut self) -> Result<()> {
         self.pending_books.clear();
         for mut state in std::mem::take(&mut self.states) {
@@ -2108,11 +1993,7 @@ impl LineWriter {
         // policy: this writer's policy (none on a no-merge handle, a full
         // build's) is set again
         let policy = self.writer.get_merge_policy();
-        let rolled_back = self.writer.rollback();
-        // also when it failed: the uncommitted segments are gone either way,
-        // so a refreshed view must not go on showing them
-        self.reader.after_write();
-        rolled_back?;
+        self.writer.rollback()?;
         self.writer.set_merge_policy(Box::new(SharedPolicy(policy)));
         // a replace in place stays this writer's: its deletes are queued again
         if self.replacing.0.is_some() {
@@ -2476,8 +2357,6 @@ pub enum Sources {
 pub struct IndexRules {
     /// The auto writer may run the full (one catalog-ordered feed) build.
     pub full_build: bool,
-    /// [`LineWriter::refresh`] is allowed.
-    pub refresh: bool,
     /// [`LineWriter::resort_and_close`] is allowed.
     pub resort: bool,
     /// This index reads as one of the peers ([`Sources::Peers`]).
@@ -2486,7 +2365,7 @@ pub struct IndexRules {
 
 impl Default for IndexRules {
     fn default() -> Self {
-        IndexRules { full_build: true, refresh: true, resort: true, peer: false }
+        IndexRules { full_build: true, resort: true, peer: false }
     }
 }
 

@@ -290,7 +290,7 @@ final class UserIndex {
   _Registry _reg;
   var _closed = false;
 
-  static const _rules = IndexRules(fullBuild: false, refresh: false, resort: false, peer: true);
+  static const _rules = IndexRules(fullBuild: false, resort: false, peer: true);
 
   /// A user index's options: the library's plus the stored text and the path facet.
   static IndexOptions optionsOver(IndexOptions library) => library.withExtraFields(const [

@@ -18,13 +18,11 @@ namespace KitveiHakodesh.Search
     }
 
     /// <summary>An index's rules (<see cref="SeforimIndex.SetRules"/>); null = unchanged. The defaults allow
-    /// the full build, refresh and re-sort, and the index is not a peer.</summary>
+    /// the full build and re-sort, and the index is not a peer.</summary>
     public sealed class IndexRules
     {
         /// <summary>The auto writer may run the one-feed full build.</summary>
         public bool? FullBuild { get; set; }
-        /// <summary><see cref="SeforimIndexWriter.Refresh"/> is allowed.</summary>
-        public bool? Refresh { get; set; }
         /// <summary><see cref="SeforimIndexWriter.ResortAndClose"/> is allowed.</summary>
         public bool? Resort { get; set; }
         /// <summary>A search with <see cref="SearchSources.Peers"/> reads this index too.</summary>
@@ -129,7 +127,6 @@ namespace KitveiHakodesh.Search
             if (rules == null) throw new ArgumentNullException(nameof(rules));
             var w = new WireWriter().BeginObject();
             if (rules.FullBuild.HasValue) w.Field("full_build", rules.FullBuild.Value);
-            if (rules.Refresh.HasValue) w.Field("refresh", rules.Refresh.Value);
             if (rules.Resort.HasValue) w.Field("resort", rules.Resort.Value);
             if (rules.Peer.HasValue) w.Field("peer", rules.Peer.Value);
             byte[] json = w.End().ToBytes();

@@ -39,7 +39,6 @@ Current index formats: ours `tantivy23`, FtsLib `fts14`.
 | Exact totals + per-book counts, cancellation, pull streaming | done |
 | Substring find (FtsLib `FindSubstringCandidates`, issue G-K1): `substring` query (every term containing each fragment, FM sidecar, no budget), `position_ranges` filter, `decline_over_cap`; C# Core-shaped coordinator (build, progress, reset, DB change, one-shot / streamed / lines search, related forms) | done; unit tests + selftest; parity on fixtures only |
 | Per-book updates by seforim.db `contentHash` (delete by book, crash-safe pending record) + background full merge / repack at low priority, restarted on open (issue #29) | built; unit tests; full-DB not measured |
-| Search before the commit (C ABI 41): `se_writer_refresh` writes the queued lines to segments without committing (tantivy `IndexWriter::flush`) and shows them on the handle (`IndexReader::reload_from_writer`); queued deletes apply to the view; rollback, crash or close leave the last commit | built; unit tests (tantivy, engine, C ABI, C# selftest); full-DB not measured |
 | Hits decided from positions during the search, streamed in batches (issue #21): exact totals with no text, word-tightest window | done |
 | Non-blocking search in the packages (Dart worker isolate `SearchWorker`, also serving the index writer (#38), C# `SearchAsync` / `IAsyncEnumerable` batches) | done |
 | Release rebuildable caches without closing the index (`releaseMemory`, #40) | done |

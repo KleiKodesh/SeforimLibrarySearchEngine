@@ -16,7 +16,7 @@ namespace KitveiHakodesh.Search
     public static class NativeAbi
     {
         /// <summary>The C ABI version this package was built for.</summary>
-        public const int Expected = 95;
+        public const int Expected = 96;
 
         private static readonly object Gate = new object();
         private static volatile bool _checked;
@@ -317,9 +317,6 @@ namespace KitveiHakodesh.Search.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern int se_writer_commit(WriterHandle writer, byte* payload, UIntPtr payloadLen);
-
-        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int se_writer_refresh(WriterHandle writer);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern int se_writer_rollback(WriterHandle writer);

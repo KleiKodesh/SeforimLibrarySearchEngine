@@ -35,9 +35,8 @@ void main() {
     ]);
     final peer = SeforimIndex.createShared('${tmp.path}/peer', opts);
     expect(peer.isShared, isTrue);
-    peer.setRules(const IndexRules(refresh: false, peer: true));
+    peer.setRules(const IndexRules(peer: true));
     w = peer.openWriter(heapBytes: 30000000, threads: 1);
-    expect(() => w.refresh(), throwsA(isA<SeforimEngineException>()));
     const big = 1 << 62;
     expect(
         w.addLinesWithValues(const [

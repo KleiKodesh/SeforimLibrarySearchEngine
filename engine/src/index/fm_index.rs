@@ -932,7 +932,7 @@ const LEFTOVER_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(10)
 
 /// True for the name of a sidecar build's temp file.
 fn is_temp_name(name: &str) -> bool {
-    name.contains(".fmi.") && name.ends_with(".tmp")
+    (name.contains(".fmi.") || name.contains(".atomic.")) && name.ends_with(".tmp")
 }
 
 /// A temp name no other build uses: the process id and a per-process counter.
@@ -1044,12 +1044,25 @@ pub(crate) fn remove_file(path: &Path) -> std::io::Result<()> {
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // `.atomic.`: a temp a killed process left is removed at the next open
+    // (remove_leftover_temps; held under an OS lock while written)
     let tmp = path.with_file_name(format!(
-        "{}.{}-{n}.tmp",
+        "{}.atomic.{}-{n}.tmp",
         path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         std::process::id()
     ));
-    let result = std::fs::write(&tmp, bytes).and_then(|()| replace_file(&tmp, path));
+    let write = || -> std::io::Result<()> {
+        use fs4::fs_std::FileExt;
+        use std::io::Write;
+        let mut file = std::fs::File::create(&tmp)?;
+        let _ = FileExt::try_lock_exclusive(&file);
+        file.write_all(bytes)?;
+        // on disk before the rename names it: a readable file after a power loss
+        file.sync_data()?;
+        let _ = FileExt::unlock(&file);
+        Ok(())
+    };
+    let result = write().and_then(|()| replace_file(&tmp, path));
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -1094,9 +1107,10 @@ fn retry_held(mut op: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()
 ///   `build_fm_sidecar` clears the record. The reason shows in
 ///   `fm_sidecar_problem`.
 /// - Never while a `LineWriter` of this index is open (after a merge to one
-///   segment the writer is gone and the next search starts it). Writers in
-///   another process are not seen; the build is still safe (it publishes by
-///   rename and touches only `.fmi` files).
+///   segment the writer is gone and the next search starts it), nor while
+///   another process updates the index: the build takes the directory's
+///   cross-process update lock (phase `sidecar`) and yields it to a taker
+///   that asks (it publishes by rename and touches only `.fmi` files).
 /// - Read-only index directories: the build fails, the reason is recorded,
 ///   searches stay on the walk.
 pub(crate) struct Repair {

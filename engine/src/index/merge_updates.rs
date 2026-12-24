@@ -76,7 +76,7 @@ fn write_pending(dir: &Path, pending: &Pending) -> Result<()> {
     Ok(())
 }
 
-fn remove_pending(dir: &Path) {
+pub(crate) fn remove_pending(dir: &Path) {
     let _ = crate::index::fm_index::file::remove_file(&dir.join(PENDING_FILE));
 }
 

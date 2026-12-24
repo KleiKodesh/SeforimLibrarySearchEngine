@@ -594,8 +594,13 @@ and keeps the libraries as workflow artifacts only (no release, no pin).
 ### tantivy: the changes made to tantivy itself, and why
 
 Our tantivy copy is upstream 0.27.0 (commit `67889269`) plus the changes below,
-all in `src/query/` and `src/termdict/`. Every change is opt-in: a query that
-doesn't use it runs upstream's exact code path, at no cost.
+most in `src/query/` and `src/termdict/`; the indexer (re-ordered merges
+`merge_reordered`, low-priority worker and merge threads, `skip_identity_remap`),
+the reader (page warmers) and the directory are changed too (`engine/tantivy/CHANGELOG.md`
+lists every change). Opt-in, except two that are on by default: every
+`AutomatonWeight` scorer reads its terms' postings as a windowed union (`WindowedTermUnion`,
+the same docs, less work), and an index writer skips the doc id remap of a segment whose
+documents arrived in sort order (`skip_identity_remap`, default true; same segment).
 
 The changes are kept **ready for an upstream pull request**, and what we run
 is that same code: nothing Hebrew or FtsLib-specific lives in tantivy (the

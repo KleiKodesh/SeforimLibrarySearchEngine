@@ -248,3 +248,45 @@ fn a_rollback_keeps_the_writers_merge_policy() {
     // the first commit + 17 more, each its own segment: none merged away
     assert_eq!(index.searcher().segment_readers().len(), 18);
 }
+
+/// Item 89: merge_all rewrites one segment that holds deleted lines.
+#[test]
+fn merge_all_purges_the_deletes_of_one_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = build(
+        dir.path(),
+        false,
+        &[line(1, "שורה"), line(2, "שורה"), line(3, "שורה")],
+    );
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    w.merge_all().unwrap();
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    w.delete(2);
+    w.commit(None).unwrap();
+    index.reload().unwrap();
+    assert_eq!(index.searcher().segment_readers().len(), 1);
+    assert_eq!(index.searcher().segment_readers()[0].num_deleted_docs(), 1);
+    w.merge_all().unwrap();
+    index.reload().unwrap();
+    let segments = index.searcher().segment_readers().to_vec();
+    assert_eq!(segments.len(), 1);
+    assert_eq!(segments[0].num_deleted_docs(), 0);
+    assert_eq!(all_ids(&index), vec![1, 3]);
+}
+
+/// Items 85 / 86: a finished re-sort clears an earlier recorded repack, so
+/// the next open does not rewrite the index back to the recorded order.
+#[test]
+fn a_resort_clears_an_earlier_repack_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = build(
+        dir.path(),
+        false,
+        &[line(1, "שורה"), line(2, "שורה"), line(3, "שורה")],
+    );
+    index.record_background_merge(Some(vec![2, 1])).unwrap();
+    assert!(index.background_merge_pending());
+    let w = index.writer(50_000_000, 1).unwrap();
+    w.resort_and_close(&[1, 2], None, None).unwrap();
+    assert!(!index.background_merge_pending());
+}

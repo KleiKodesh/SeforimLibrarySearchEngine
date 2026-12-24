@@ -2167,6 +2167,10 @@ impl LineWriter {
         reader.after_write();
         waited?;
         report(ResortStage::Publish, 1, 1);
+        // the order asked last is published: a repack recorded earlier must
+        // not rewrite it back at the next open, and a sidecar step that fails
+        // or is cut off below repeats alone (the sidecar repair), never the repack
+        crate::index::merge_updates::remove_pending(&dir);
         report(ResortStage::FmSidecar, 0, 1);
         {
             // the single-threaded tail: normal priority (as build_fm_sidecar)
@@ -2275,7 +2279,10 @@ impl LineWriter {
         let mut attempt = 0;
         loop {
             let ids = self.writer.index().searchable_segment_ids()?;
-            if ids.len() <= 1 {
+            // one segment holding deleted lines is rewritten too (the deletes
+            // purged), as DocWriter::merge_all
+            let deletes = || self.writer.index().searchable_segment_metas().is_ok_and(|m| m.iter().any(|m| m.has_deletes()));
+            if ids.is_empty() || (ids.len() == 1 && !deletes()) {
                 break;
             }
             match self.writer.merge(&ids).wait() {

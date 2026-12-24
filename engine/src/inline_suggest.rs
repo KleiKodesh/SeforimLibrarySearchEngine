@@ -825,11 +825,10 @@ impl CompletionSession {
         let whole = || vec![(0, segment.max_doc().saturating_sub(1))];
         let sorted = index.index.settings().sort_by_field.is_some();
         let mut ranges = Vec::with_capacity(self.scopes.len());
-        // all ranks at once: the index keeps one segment's book column map
         for (scope, rank) in self.scopes.iter().zip(&self.options.ranks) {
             ranges.push(match scope {
                 // positions are found by bisection: only where the docs are in their order
-                Some(scope) if sorted || rank.position_ranges.is_none() => index.scope_doc_ranges(segment, scope)?,
+                Some(scope) if sorted || rank.position_ranges.is_none() => index.scope_doc_ranges(&self.searcher, segment, scope)?,
                 _ => whole(),
             });
         }

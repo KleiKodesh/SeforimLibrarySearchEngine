@@ -995,7 +995,7 @@ impl<'de> Deserialize<'de> for PositionSet {
 }
 
 /// Each book's (first, last) doc in one segment.
-pub(crate) type BookDocs = Arc<std::collections::HashMap<u64, (DocId, DocId)>>;
+pub(crate) type BookDocs = std::collections::HashMap<u64, (DocId, DocId)>;
 
 /// An index and its attached peers, each with the searcher a search read
 /// ([`LineIndex::set_snapshot`]).
@@ -1480,11 +1480,11 @@ impl LineIndex {
     /// The doc ranges (inclusive, sorted, merged) that can hold a hit of
     /// `scope` in the catalog-ordered `segment`. Every in-scope doc is
     /// inside them; the collector still checks each hit.
-    pub(crate) fn scope_doc_ranges(&self, segment: &SegmentReader, scope: &HitScope) -> Result<Vec<(DocId, DocId)>> {
+    pub(crate) fn scope_doc_ranges(&self, searcher: &tantivy::Searcher, segment: &SegmentReader, scope: &HitScope) -> Result<Vec<(DocId, DocId)>> {
         let max_doc = segment.max_doc();
         let mut out: Vec<(DocId, DocId)> = Vec::new();
         if let Some(books) = &scope.books {
-            let map = self.book_docs(segment)?;
+            let map = self.book_docs(searcher, segment)?;
             out.extend(books.iter().filter_map(|b| map.get(b).copied()));
         } else {
             out.push((0, max_doc.saturating_sub(1)));
@@ -1518,34 +1518,35 @@ impl LineIndex {
     /// than [`ORDER_GROUPS_MAX`] groups.
     pub(crate) fn generation_groups(
         &self,
+        searcher: &tantivy::Searcher,
         segment: &SegmentReader,
         scope: Option<&Arc<HitScope>>,
         generations: &[(u64, u32)],
     ) -> Result<Option<OrderGroups>> {
         let rank: std::collections::HashMap<u64, u32> = generations.iter().copied().collect();
         let mut by: std::collections::BTreeMap<u64, std::collections::HashSet<u64>> = Default::default();
-        for &book in self.book_docs(segment)?.keys() {
+        for &book in self.book_docs(searcher, segment)?.keys() {
             by.entry(rank.get(&book).map_or(u64::MAX, |&g| u64::from(g))).or_default().insert(book);
         }
         if by.len() > ORDER_GROUPS_MAX {
             return Ok(None);
         }
-        Ok(Some(self.book_groups(segment, scope, by.into_values().collect())?))
+        Ok(Some(self.book_groups(searcher, segment, scope, by.into_values().collect())?))
     }
 
     /// The base books, then every other book, as [`OrderGroups`] of the catalog-ordered
     /// `segment` (no base book: one group, the request's scope).
-    pub(crate) fn base_groups(&self, segment: &SegmentReader, scope: Option<&Arc<HitScope>>, base: &[u64]) -> Result<OrderGroups> {
+    pub(crate) fn base_groups(&self, searcher: &tantivy::Searcher, segment: &SegmentReader, scope: Option<&Arc<HitScope>>, base: &[u64]) -> Result<OrderGroups> {
         if base.is_empty() {
             let ranges = match scope {
-                Some(s) => self.scope_doc_ranges(segment, s)?,
+                Some(s) => self.scope_doc_ranges(searcher, segment, s)?,
                 None => vec![(0, segment.max_doc().saturating_sub(1))],
             };
             return Ok(std::collections::VecDeque::from([(scope.cloned(), ranges)]));
         }
         let base: std::collections::HashSet<u64> = base.iter().copied().collect();
-        let (based, others) = self.book_docs(segment)?.keys().partition(|b| base.contains(b));
-        self.book_groups(segment, scope, vec![based, others])
+        let (based, others) = self.book_docs(searcher, segment)?.keys().partition(|b| base.contains(b));
+        self.book_groups(searcher, segment, scope, vec![based, others])
     }
 
     /// `groups` of books (in order; together every book of `segment`) as [`OrderGroups`]
@@ -1554,6 +1555,7 @@ impl LineIndex {
     /// are inside its own range, so ranges that never overlap hold no other group's line.
     fn book_groups(
         &self,
+        searcher: &tantivy::Searcher,
         segment: &SegmentReader,
         scope: Option<&Arc<HitScope>>,
         groups: Vec<std::collections::HashSet<u64>>,
@@ -1569,7 +1571,7 @@ impl LineIndex {
                 skip: scope.and_then(|s| s.skip.clone()),
                 ranges: scope.and_then(|s| s.ranges.clone()),
             };
-            let ranges = self.scope_doc_ranges(segment, &own)?;
+            let ranges = self.scope_doc_ranges(searcher, segment, &own)?;
             if !ranges.is_empty() {
                 out.push_back((Some(Arc::new(own)), ranges));
             }
@@ -1587,70 +1589,54 @@ impl LineIndex {
 
     /// Each book's first and last doc in `segment` ([`Self::book_docs`]), for the combined
     /// search's books order.
-    pub(crate) fn segment_book_docs(&self, segment: &SegmentReader) -> Result<BookDocs> {
-        self.book_docs(segment)
+    pub(crate) fn segment_book_docs(&self, searcher: &tantivy::Searcher, segment: &SegmentReader) -> Result<Arc<BookDocs>> {
+        self.book_docs(searcher, segment)
     }
 
-    /// Each book's first and last doc in `segment`. The map of one segment is kept: the
-    /// largest read lately. A segment less than half its size (a per-book update's, until the
-    /// merge) is read each time and does not replace it, so a search over both does not
-    /// read the large one's whole column again on every call; a merged segment (about as large
-    /// or larger) replaces it, and so does any segment once the kept one left the index.
-    fn book_docs(&self, segment: &SegmentReader) -> Result<BookDocs> {
-        let id = segment.segment_id();
-        let max_doc = segment.max_doc();
-        let mut cache = self.book_docs.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((cached, _, map)) = cache.as_ref() {
-            if *cached == id {
-                return Ok(map.clone());
-            }
-        }
-        // (a kept segment no longer in the index's view, after a merge, is replaced at once)
-        let keep = cache.as_ref().is_none_or(|(kept_id, kept, _)| {
-            max_doc >= kept / 2 || !self.reader.searcher().segment_readers().iter().any(|s| s.segment_id() == *kept_id)
-        });
-        let column = crate::index::lines::fast_u64(segment, self.fields.book_id)?;
-        let mut map: std::collections::HashMap<u64, (DocId, DocId)> = std::collections::HashMap::new();
-        // a book's docs are one run in catalog order: the map is touched
-        // once per run, and a full column is read in blocks (one doc = one row)
-        let mut run: Option<(u64, DocId)> = None;
-        let close = |map: &mut std::collections::HashMap<u64, (DocId, DocId)>, book: u64, first: DocId, last: DocId| {
-            map.entry(book).and_modify(|r| { r.0 = r.0.min(first); r.1 = r.1.max(last) }).or_insert((first, last));
-        };
-        let max_doc = segment.max_doc();
-        let full = matches!(column.index, tantivy::columnar::ColumnIndex::Full);
-        let mut block = vec![0u64; (max_doc as usize).min(65_536)];
-        let mut doc: DocId = 0;
-        while doc < max_doc {
-            let n = (max_doc - doc).min(block.len() as u32) as usize;
-            if full {
-                column.values.get_range(doc as u64, &mut block[..n]);
-            } else {
-                for (i, v) in block[..n].iter_mut().enumerate() {
-                    *v = column.first(doc + i as u32).unwrap_or(0);
-                }
-            }
-            for (i, &book) in block[..n].iter().enumerate() {
-                let d = doc + i as u32;
-                match run {
-                    Some((b, _)) if b == book => {}
-                    Some((b, first)) => {
-                        close(&mut map, b, first, d - 1);
-                        run = Some((book, d));
+    /// Each book's first and last doc in `searcher`'s `segment`, deleted docs included: read once
+    /// per segment and kept ([`crate::index::lines::PerSegment`]). Memory: per book of the segment
+    /// 16 bytes, 20 to 40 with the table's free room.
+    fn book_docs(&self, searcher: &tantivy::Searcher, segment: &SegmentReader) -> Result<Arc<BookDocs>> {
+        self.book_docs.get_or_read(searcher, segment, None, || {
+            let column = crate::index::lines::fast_u64(segment, self.fields.book_id)?;
+            let mut map: std::collections::HashMap<u64, (DocId, DocId)> = std::collections::HashMap::new();
+            // a book's docs are one run in catalog order: the map is touched
+            // once per run, and a full column is read in blocks (one doc = one row)
+            let mut run: Option<(u64, DocId)> = None;
+            let close = |map: &mut std::collections::HashMap<u64, (DocId, DocId)>, book: u64, first: DocId, last: DocId| {
+                map.entry(book).and_modify(|r| { r.0 = r.0.min(first); r.1 = r.1.max(last) }).or_insert((first, last));
+            };
+            let max_doc = segment.max_doc();
+            let full = matches!(column.index, tantivy::columnar::ColumnIndex::Full);
+            let mut block = vec![0u64; (max_doc as usize).min(65_536)];
+            let mut doc: DocId = 0;
+            while doc < max_doc {
+                let n = (max_doc - doc).min(block.len() as u32) as usize;
+                if full {
+                    column.values.get_range(doc as u64, &mut block[..n]);
+                } else {
+                    for (i, v) in block[..n].iter_mut().enumerate() {
+                        *v = column.first(doc + i as u32).unwrap_or(0);
                     }
-                    None => run = Some((book, d)),
                 }
+                for (i, &book) in block[..n].iter().enumerate() {
+                    let d = doc + i as u32;
+                    match run {
+                        Some((b, _)) if b == book => {}
+                        Some((b, first)) => {
+                            close(&mut map, b, first, d - 1);
+                            run = Some((book, d));
+                        }
+                        None => run = Some((book, d)),
+                    }
+                }
+                doc += n as u32;
             }
-            doc += n as u32;
-        }
-        if let Some((b, first)) = run {
-            close(&mut map, b, first, max_doc - 1);
-        }
-        let map = Arc::new(map);
-        if keep {
-            *cache = Some((id, max_doc, map.clone()));
-        }
-        Ok(map)
+            if let Some((b, first)) = run {
+                close(&mut map, b, first, max_doc - 1);
+            }
+            Ok(map)
+        })
     }
 
     /// `options` as this index's request: [`SearchOptions::to_request`] with
@@ -1719,7 +1705,7 @@ impl LineIndex {
         let sorted = self.position_sorted();
         let mut out: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
         for segment in searcher.segment_readers() {
-            let map = self.book_docs(segment)?;
+            let map = self.book_docs(searcher, segment)?;
             let book_col = crate::index::lines::fast_u64(segment, self.fields.book_id)?;
             let position_col = crate::index::lines::fast_u64(segment, self.fields.position)?;
             let alive = segment.alive_bitset();
@@ -1745,20 +1731,6 @@ impl LineIndex {
     #[doc(hidden)]
     pub fn books_in_ranges_now(&self, ranges: &[(u64, u64)]) -> Result<std::collections::HashSet<u64>> {
         self.books_in_ranges(ranges, &self.reader.searcher())
-    }
-
-    /// Tests only: reads the book map of the current view's segment `ord` (as a search does).
-    #[doc(hidden)]
-    pub fn read_book_map(&self, ord: usize) -> Result<usize> {
-        let searcher = self.reader.searcher();
-        Ok(self.book_docs(searcher.segment_reader(ord as u32))?.len())
-    }
-
-    /// Tests only: the segment whose book map is kept (its id and doc count).
-    #[doc(hidden)]
-    pub fn kept_book_map(&self) -> Option<(String, u32)> {
-        let kept = self.book_docs.lock().unwrap_or_else(|e| e.into_inner());
-        kept.as_ref().map(|(id, n, _)| (id.uuid_string(), *n))
     }
 
     /// The books of THIS index (in `searcher`) with a live line whose position falls in one of
@@ -2611,7 +2583,7 @@ impl LineIndex {
             Some(scope) if request.cap_in_scope => {
                 let mut ranges = std::collections::HashMap::new();
                 for segment in searcher.segment_readers() {
-                    ranges.insert(segment.segment_id(), self.scope_doc_ranges(segment, &scope)?);
+                    ranges.insert(segment.segment_id(), self.scope_doc_ranges(&searcher, segment, &scope)?);
                 }
                 let ranges = Arc::new(ranges);
                 let of = ranges.clone();
@@ -3211,12 +3183,12 @@ impl LineIndex {
             // a scoped scan jumps between the scope's doc ranges instead of
             // checking every candidate of the whole library
             let ranges = match books.as_deref() {
-                Some(scope) => Some(self.scope_doc_ranges(segment, scope)?),
+                Some(scope) => Some(self.scope_doc_ranges(&searcher, segment, scope)?),
                 None => None,
             };
             if !by_generation {
                 scan = Some(crate::search::searcher::streamed_hits::Source::scan(child, scorer, segment, start, ranges));
-            } else if let Some(groups) = self.generation_groups(segment, books.as_ref(), &request.book_generations)? {
+            } else if let Some(groups) = self.generation_groups(&searcher, segment, books.as_ref(), &request.book_generations)? {
                 scan = Some(crate::search::searcher::streamed_hits::Source::groups(weight.clone(), segment, &collector, groups, scorer, start, None));
             }
         }
@@ -3776,7 +3748,7 @@ impl LineIndex {
                     Some(after) => self.first_doc_after(&segment, after)?,
                     None => 0,
                 };
-                let groups = self.base_groups(&segment, books.as_ref(), base_books)?;
+                let groups = self.base_groups(&searcher, &segment, books.as_ref(), base_books)?;
                 if let Some(score) = order::uniform_score(&plan) {
                     // the base books' hits, then the others', each group in catalog order,
                     // streamed as the scan reads them: no collect, no sort

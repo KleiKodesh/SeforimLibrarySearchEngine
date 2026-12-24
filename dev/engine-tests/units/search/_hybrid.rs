@@ -761,58 +761,6 @@ fn books_in_ranges_reads_the_ranges_lines() {
     assert_eq!(index.books_in_ranges_now(&[(41_001, 41_002)]).unwrap(), set(&[41]));
 }
 
-/// The book map kept is the large segment's: a per-book update's small segment does not replace
-/// it; the merged segment does.
-#[test]
-fn the_kept_book_map_is_the_large_segments() {
-    let dir = tempfile::tempdir().unwrap();
-    let lines: Vec<(u64, u64, String)> =
-        (0..5_000u64).map(|p| (1 + p, (p / 100) << 32 | p, "שמע".into())).collect();
-    let index = plain_lines(dir.path(), &lines);
-    let mut books = word_request("שמע");
-    books.with_scores = false;
-    books.books = Some(vec![3]);
-    let large = |index: &LineIndex| index.searcher().segment_readers().iter().map(|s| s.max_doc()).max().unwrap();
-    assert_eq!(index.search(&books).unwrap().hits.len(), 100);
-    assert_eq!(index.kept_book_map().unwrap().1, large(&index));
-    let first = index.kept_book_map().unwrap();
-    let mut w = index.writer(50_000_000, 1).unwrap();
-    w.delete_book(3).unwrap();
-    for i in 0..100u64 {
-        w.add(&LineDoc {
-            line_id: 10_000 + i,
-            position: 300 + i,
-            book_id: 3,
-            text: "שמע".into(),
-            scope_key: None,
-            no_cross: false,
-            extra: Vec::new(),
-        })
-        .unwrap();
-    }
-    w.commit(None).unwrap();
-    drop(w);
-    index.reload().unwrap();
-    assert!(index.searcher().segment_readers().len() >= 2);
-    assert_eq!(index.search(&books).unwrap().hits.len(), 100);
-    // each segment read, the small one last
-    let segments = index.searcher().segment_readers().len();
-    let mut by_size: Vec<usize> = (0..segments).collect();
-    by_size.sort_by_key(|&i| std::cmp::Reverse(index.searcher().segment_reader(i as u32).max_doc()));
-    for &i in &by_size {
-        index.read_book_map(i).unwrap();
-    }
-    assert_eq!(index.kept_book_map().unwrap(), first, "the small segment did not replace it");
-    let w = index.writer(50_000_000, 1).unwrap();
-    w.merge_all().unwrap();
-    index.reload().unwrap();
-    assert_eq!(index.searcher().segment_readers().len(), 1);
-    assert_eq!(index.search(&books).unwrap().hits.len(), 100);
-    let merged = index.kept_book_map().unwrap();
-    assert_ne!(merged.0, first.0);
-    assert_eq!(merged.1, large(&index));
-}
-
 /// The combined search reading on in its open full-text search gives the same pages as one that
 /// reads the whole full-text list first (the reference), page by page to the cap: plain, with a
 /// position filter, and on two segments.

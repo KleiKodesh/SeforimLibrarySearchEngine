@@ -1559,7 +1559,7 @@ impl LineIndex {
         let mut spans: HashMap<u64, (u32, u32)> = HashMap::new();
         for (index, searcher) in indexes.iter().zip(&snapshot.searchers) {
             for segment in searcher.segment_readers() {
-                for (&book, &span) in index.segment_book_docs(segment)?.iter() {
+                for (&book, &span) in index.segment_book_docs(searcher, segment)?.iter() {
                     spans.insert(book, span);
                 }
             }

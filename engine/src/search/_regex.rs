@@ -1622,7 +1622,7 @@ impl LineIndex {
             };
             let child = tantivy::collector::Collector::for_segment(&collector, ord as u32, segment)?;
             let ranges = match books.as_deref() {
-                Some(scope) => Some(self.scope_doc_ranges(segment, scope)?),
+                Some(scope) => Some(self.scope_doc_ranges(&searcher, segment, scope)?),
                 None => None,
             };
             Ok(Source::scan(child, weight.scorer(segment, 1.0)?, segment, start, ranges))
@@ -1634,7 +1634,7 @@ impl LineIndex {
         // that order (issue #55 item 61)
         let groups = match segments {
             [one] if request.order == ResultsOrder::Generation && sorted && peers.is_empty() => {
-                self.generation_groups(one, books.as_ref(), &request.book_generations)?
+                self.generation_groups(&searcher, one, books.as_ref(), &request.book_generations)?
             }
             _ => None,
         };

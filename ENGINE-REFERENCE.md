@@ -1267,8 +1267,8 @@ way: every query, collector and statistic sees one index with more segments.
   Otzaria's `releaseMemory`): `se_index_release_memory` (C# `ReleaseMemory()`,
   Dart `releaseMemory()`, also on `SearchWorker`; `LineIndex::release_memory`)
   drops every rebuildable cache without closing the index: the FM sidecar
-  mapping, the line-search long-word flags and the cross-line boundary lines kept per segment and
-  the reader's segment readers (a fresh snapshot). A user regex's words are
+  mapping, the line-search long-word flags, the cross-line boundary lines and the
+  book maps kept per segment and the reader's segment readers (a fresh snapshot). A user regex's words are
   compiled once per request and kept only while it runs (no process-wide cache).
   Each reopens lazily on the next search. Running searches and open sessions
   keep the `Arc`s they hold, so a mapping is freed only when its last holder
@@ -1298,6 +1298,10 @@ way: every query, collector and statistic sees one index with more segments.
   admit the line), so it covers every way of matching, cross-line pairs (by
   their first line) and the counts. A catalog-ordered scan
   jumps between the scope's doc ranges instead of checking every candidate.
+  Each book's first and last doc is read from a segment's book column once
+  and kept by segment id (`LineIndex::book_docs`, a `PerSegment` as the
+  cross-line boundary docs: at 64 segments those outside the search go; 20
+  to 40 bytes per book of the segment), deletes and attached peers included.
 - **Filtered search by lines of a book** (an in-book search, C ABI 93):
   `line_ranges` (`[[book_id, first_line, last_line], ...]`, inclusive; C#
   `LineRanges`, Dart `lineRanges`): a line counted from 0 in its book's

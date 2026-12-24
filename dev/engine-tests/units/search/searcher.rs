@@ -2730,6 +2730,55 @@ fn cross_line_boundary_reads_do_not_grow_with_the_index() {
     assert_eq!(per_search[0], per_search[1]);
 }
 
+/// Searches scoped to books read each segment's book column once, with a
+/// large and a small peer attached, whatever the segments' sizes: again
+/// neither by the same search nor by a line regex nor after a delete, only
+/// for a new segment (an update, a merge) or after `release_memory`.
+#[test]
+fn scoped_searches_read_each_segments_books_once() {
+    let text = format!("{XB} {XF} {XA}");
+    let books = Some(vec![2, 90, 91]);
+    let word = SearchOptions { books: books.clone(), cap_in_scope: true, ..ftslib_query_syntax::opts_plain(XA) };
+    let line = SearchOptions { books, line_regex: Some(format!("/{XB} {XF}/")), ..Default::default() };
+    let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+    let open = |i: usize| LineIndex::create_sample(dirs[i].path(), IndexOptions::default()).unwrap();
+    let run = |from: u64, n: u64, book: u64| (from..from + n).map(|i| xline(i, book, &text, false)).collect::<Vec<_>>();
+    let library = open(0);
+    // books 1..=3, 40 lines each; a peer over half that size and a small one
+    cross_edit(&library, &[], &(0..3u64).flat_map(|b| run(b * 40, 40, b + 1)).collect::<Vec<_>>());
+    let (large, small) = (std::sync::Arc::new(open(1)), std::sync::Arc::new(open(2)));
+    cross_edit(&large, &[], &run(10_000, 80, 90));
+    cross_edit(&small, &[], &run(20_000, 10, 91));
+    library.attach_peers(vec![large.clone(), small]).unwrap();
+    // each search twice: the live lines of the three books, `reads` segments read in all
+    let mut live: std::collections::BTreeSet<u64> = (40..80).chain(10_000..10_080).chain(20_000..20_010).collect();
+    let check = |live: &std::collections::BTreeSet<u64>, reads: u64, step: &str| {
+        let before = library.book_map_reads();
+        for o in [&word, &line, &word, &line] {
+            let hits: std::collections::BTreeSet<u64> =
+                library.search_options(o).unwrap().hits.iter().map(|h| h.line_id).collect();
+            assert_eq!(&hits, live, "{step}");
+        }
+        assert_eq!(library.book_map_reads() - before, reads, "{step}");
+    };
+    check(&live, 3, "first searches");
+    check(&live, 0, "again");
+    cross_edit(&large, &[10_005], &[]);
+    live.remove(&10_005);
+    check(&live, 0, "a peer's line deleted");
+    cross_edit(&large, &[], &run(10_080, 5, 90));
+    live.extend(10_080..10_085);
+    check(&live, 1, "lines added to the peer");
+    cross_edit(&library, &(40..80).collect::<Vec<_>>(), &run(500, 41, 2));
+    live.retain(|&id| !(40..80).contains(&id));
+    live.extend(500..541);
+    check(&live, 1, "a library book updated");
+    library.writer(50_000_000, 1).unwrap().merge_all().unwrap();
+    check(&live, 1, "the library merged");
+    library.release_memory().unwrap();
+    check(&live, 4, "memory released");
+}
+
 /// A streamed cross-line search decides each chunk of in-line hits with its
 /// own lines, the slots' docsets going on from chunk to chunk: its hits
 /// equal one pass over every line (`SearchPaths::stream` off).

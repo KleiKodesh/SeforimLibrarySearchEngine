@@ -61,16 +61,15 @@
 //! one to five segments, an updated line and a build on three threads.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{atomic::AtomicU64, Arc, Mutex};
+use std::sync::{atomic::AtomicU64, Arc};
 
 use crate::{PreparedQueryGroups, Proximity, SnippetWindowLocator};
 use tantivy::columnar::Column;
-use tantivy::index::SegmentId;
 use tantivy::query::Weight;
 use tantivy::schema::IndexRecordOption;
-use tantivy::{DocId, DocSet, Searcher, TERMINATED};
+use tantivy::{DocId, DocSet, Searcher, SegmentReader, TERMINATED};
 
-use crate::index::lines::{LineIndex, LINE_FLAG_LEADING_MARKER, LINE_FLAG_NO_CROSS, LINE_FLAG_TRAILING_MARKER};
+use crate::index::lines::{LineIndex, PerSegment, LINE_FLAG_LEADING_MARKER, LINE_FLAG_NO_CROSS, LINE_FLAG_TRAILING_MARKER};
 use crate::search::snippets::from_positions::{marked_postings, DocKey, PositionSource, NONE};
 use crate::search::searcher::{CancelToken, PlacedHit};
 use crate::search::_doc_union::DocUnion;
@@ -875,65 +874,45 @@ fn slots_on(
 /// Memory: 4 bytes per boundary doc.
 #[derive(Default)]
 pub(crate) struct BoundaryDocs {
-    kept: Mutex<HashMap<SegmentId, KeptDocs>>,
+    kept: PerSegment<Vec<DocId>>,
     /// Positions read to find and place boundary lines (for the tests).
     pub(crate) reads: AtomicU64,
 }
 
-/// A segment's delete stamp and its boundary docs under it.
-type KeptDocs = (Option<u64>, Arc<Vec<DocId>>);
-
 impl BoundaryDocs {
-    /// With this many segments kept, those outside the current search go.
-    const MAX_SEGMENTS: usize = 64;
-
     pub(crate) fn clear(&self) {
-        self.kept().clear();
-    }
-
-    fn kept(&self) -> std::sync::MutexGuard<'_, HashMap<SegmentId, KeptDocs>> {
-        self.kept.lock().unwrap_or_else(|e| e.into_inner())
+        self.kept.clear();
     }
 
     fn count(&self, reads: u64) {
         self.reads.fetch_add(reads, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// The boundary docs of `searcher`'s segment `ord`, ascending.
-    fn of(&self, searcher: &Searcher, ord: usize, position: &Column<u64>, cancel: Option<&CancelToken>) -> Result<Arc<Vec<DocId>>> {
-        let segment = &searcher.segment_readers()[ord];
-        let (id, deletes) = (segment.segment_id(), segment.delete_opstamp());
-        if let Some((_, docs)) = self.kept().get(&id).filter(|k| k.0 == deletes) {
-            return Ok(docs.clone());
-        }
-        let max_doc = segment.max_doc();
-        let alive = segment.alive_bitset();
-        let mut docs = Vec::new();
-        // the position of the doc before, when alive
-        let mut before: Option<u64> = None;
-        for d in 0..max_doc {
-            if d % 65_536 == 0 {
-                check(cancel)?;
+    /// The boundary docs of `searcher`'s `segment`, ascending.
+    fn of(&self, searcher: &Searcher, segment: &SegmentReader, position: &Column<u64>, cancel: Option<&CancelToken>) -> Result<Arc<Vec<DocId>>> {
+        self.kept.get_or_read(searcher, segment, segment.delete_opstamp(), || {
+            let max_doc = segment.max_doc();
+            let alive = segment.alive_bitset();
+            let mut docs = Vec::new();
+            // the position of the doc before, when alive
+            let mut before: Option<u64> = None;
+            for d in 0..max_doc {
+                if d % 65_536 == 0 {
+                    check(cancel)?;
+                }
+                let p = alive.is_none_or(|a| a.is_alive(d)).then(|| position.first(d).unwrap_or(0));
+                if before.is_some_and(|b| p != Some(b + 1)) {
+                    docs.push(d - 1);
+                }
+                before = p;
             }
-            let p = alive.is_none_or(|a| a.is_alive(d)).then(|| position.first(d).unwrap_or(0));
-            if before.is_some_and(|b| p != Some(b + 1)) {
-                docs.push(d - 1);
+            if before.is_some() {
+                docs.push(max_doc - 1);
             }
-            before = p;
-        }
-        if before.is_some() {
-            docs.push(max_doc - 1);
-        }
-        self.count(u64::from(max_doc));
-        docs.shrink_to_fit();
-        let docs = Arc::new(docs);
-        let mut kept = self.kept();
-        if kept.len() >= Self::MAX_SEGMENTS {
-            let now: HashSet<SegmentId> = searcher.segment_readers().iter().map(|s| s.segment_id()).collect();
-            kept.retain(|id, _| now.contains(id));
-        }
-        kept.insert(id, (deletes, docs.clone()));
-        Ok(docs)
+            self.count(u64::from(max_doc));
+            docs.shrink_to_fit();
+            Ok(docs)
+        })
     }
 }
 
@@ -954,7 +933,7 @@ fn boundary_lines(pass: &Pass<'_, '_>) -> Result<Boundary> {
             continue;
         }
         let position = &pass.columns[ord].position;
-        let docs = pass.ix.boundary.of(pass.searcher, ord, position, pass.input.cancel)?;
+        let docs = pass.ix.boundary.of(pass.searcher, segment, position, pass.input.cancel)?;
         let before_deleted = |d: DocId| d + 1 < segment.max_doc() && segment.is_deleted(d + 1);
         lines.extend(
             docs.iter().filter(|&&d| !one || before_deleted(d)).map(|&d| (position.first(d).unwrap_or(0), ord as u32, d)),

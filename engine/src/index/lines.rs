@@ -21,10 +21,13 @@
 //! host supplies with the line, [`LineDoc::scope_key`]: the lines sharing a
 //! key form one scope; see `section_scope`).
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use tantivy::index::SegmentId;
 use tantivy::indexer::IndexWriterOptions;
 use tantivy::schema::{
     Field, IndexRecordOption, Schema,
@@ -379,12 +382,10 @@ pub struct LineIndex {
     /// The rules code built on the engine set for this index
     /// ([`LineIndex::set_rules`]).
     pub(crate) rules: std::sync::RwLock<IndexRules>,
-    /// Each book's first and last doc in the catalog-ordered segment, built
-    /// on the first book-filtered scan and kept for that segment (see
-    /// `LineIndex::scope_doc_ranges`).
-    /// The book map of one segment (its id, doc count and map): the index's largest segment
-    /// read lately ([`crate::search::searcher`]'s `book_docs`).
-    pub(crate) book_docs: std::sync::Mutex<Option<(tantivy::index::SegmentId, u32, crate::search::searcher::BookDocs)>>,
+    /// Per segment of a book-filtered or book-ordered search, each book's
+    /// first and last doc ([`crate::search::searcher`]'s `book_docs`).
+    /// Dropped by [`Self::release_memory`].
+    pub(crate) book_docs: PerSegment<crate::search::searcher::BookDocs>,
     /// Per segment of a line-regex search, its lines flagged as holding a
     /// word too long to be a term (a few docs each; a segment's flags never
     /// change): see `_regex::line::library`'s `long_word_lines`. Dropped by
@@ -410,6 +411,56 @@ pub struct LineIndex {
     _open_lock: Option<crate::index::locks::open::OpenLock>,
     /// The threads this index leaves running on their own (see [`Threads`]).
     pub(crate) threads: std::sync::Arc<Threads>,
+}
+
+/// What searches read from a whole segment, kept so that each segment is
+/// read once: by segment id (a segment's files never change), with the
+/// delete stamp it depends on (None: it does not depend on the deletes).
+#[derive(Default)]
+pub(crate) struct PerSegment<T> {
+    kept: std::sync::Mutex<HashMap<SegmentId, (Option<u64>, Arc<T>)>>,
+    /// Segments read (for the tests).
+    pub(crate) reads: std::sync::atomic::AtomicU64,
+}
+
+impl<T> PerSegment<T> {
+    /// With this many segments kept, those outside the current search go.
+    const MAX_SEGMENTS: usize = 64;
+
+    pub(crate) fn clear(&self) {
+        self.kept().clear();
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, HashMap<SegmentId, (Option<u64>, Arc<T>)>> {
+        self.kept.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The kept value of `segment` (one of `searcher`'s) under `deletes`,
+    /// else `read`. No lock is held while it reads: two searches may read one
+    /// segment at once, the first kept wins.
+    pub(crate) fn get_or_read(
+        &self,
+        searcher: &Searcher,
+        segment: &tantivy::SegmentReader,
+        deletes: Option<u64>,
+        read: impl FnOnce() -> Result<T>,
+    ) -> Result<Arc<T>> {
+        let id = segment.segment_id();
+        if let Some((_, value)) = self.kept().get(&id).filter(|k| k.0 == deletes) {
+            return Ok(value.clone());
+        }
+        let value = Arc::new(read()?);
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut kept = self.kept();
+        if let Some((_, first)) = kept.get(&id).filter(|k| k.0 == deletes) {
+            return Ok(first.clone());
+        }
+        if kept.len() >= Self::MAX_SEGMENTS {
+            kept.retain(|id, _| searcher.segment_readers().iter().any(|s| s.segment_id() == *id));
+        }
+        kept.insert(id, (deletes, value.clone()));
+        Ok(value)
+    }
 }
 
 /// The threads an index starts and leaves running on their own: the FM
@@ -1049,8 +1100,8 @@ impl LineIndex {
 
     /// Drops every rebuildable cache without closing the index (issue #40,
     /// Otzaria's `releaseMemory`): the FM sidecar mapping, the line-regex
-    /// long-word flags and the cross-line boundary lines kept per segment,
-    /// and the reader's segment readers (a fresh snapshot replaces the shared
+    /// long-word flags, the cross-line boundary lines and the book maps kept
+    /// per segment, and the reader's segment readers (a fresh snapshot replaces the shared
     /// one). Each is reopened lazily by the next call that needs it. Safe
     /// while searches run: a running search keeps its own `Arc`s (sidecar,
     /// store, searcher), so a mapping is released only when its last holder
@@ -1059,6 +1110,7 @@ impl LineIndex {
         self.fm.clear();
         *self.long_word_docs.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
         self.boundary_docs.clear();
+        self.book_docs.clear();
         self.reader.reload()
     }
 
@@ -1067,6 +1119,12 @@ impl LineIndex {
     #[doc(hidden)]
     pub fn boundary_position_reads(&self) -> u64 {
         self.boundary_docs.reads.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Tests only: segments whose book column was read so far for a book map.
+    #[doc(hidden)]
+    pub fn book_map_reads(&self) -> u64 {
+        self.book_docs.reads.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The text field.

@@ -20,8 +20,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use seforim_semantic::resolver::{
-    book_id_of, BookSet, CandidateResolver, ResolveError, ResolvedLine, SearchFilters, SelectedSlot, SlotRef,
-    VectorHit,
+    book_id_of, BookSet, CandidateResolver, ResolveError, ResolvedLine, SearchFilters,
+    SelectedSlot, SlotRef, VectorHit,
 };
 use seforim_semantic::CancellationToken;
 
@@ -71,7 +71,11 @@ pub fn first_window_keys(rows: &[String], notes: &[BookNote]) -> Result<Vec<Opti
 /// set is `set_keys[i]` lands on the current line with that first-window key, its own index
 /// first, else the nearest one holding it (a book may repeat a line's text); `None` when no
 /// current line has the key or the set holds none for the line.
-pub fn relocate(lines: &[u64], set_keys: &[Option<u64>], current: &[Option<u64>]) -> Vec<Option<u64>> {
+pub fn relocate(
+    lines: &[u64],
+    set_keys: &[Option<u64>],
+    current: &[Option<u64>],
+) -> Vec<Option<u64>> {
     let mut at: HashMap<u64, Vec<u64>> = HashMap::new();
     for (i, k) in current.iter().enumerate() {
         if let Some(k) = k {
@@ -129,7 +133,12 @@ impl Relocating {
         ids.sort_unstable();
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         ("relocated", ids).hash(&mut hasher);
-        Self { generation: (inner.generation() ^ hasher.finish()) & !(1 << 63), inner, books, missing }
+        Self {
+            generation: (inner.generation() ^ hasher.finish()) & !(1 << 63),
+            inner,
+            books,
+            missing,
+        }
     }
 }
 
@@ -147,7 +156,10 @@ impl CandidateResolver for Relocating {
         self.inner.selected_slots(filters, set_generation, cancel)
     }
 
-    fn admissible_books(&self, filters: Option<&SearchFilters>) -> Result<Option<BookSet>, ResolveError> {
+    fn admissible_books(
+        &self,
+        filters: Option<&SearchFilters>,
+    ) -> Result<Option<BookSet>, ResolveError> {
         self.inner.admissible_books(filters)
     }
 
@@ -160,16 +172,19 @@ impl CandidateResolver for Relocating {
         let mut lines = self.inner.resolve(hits, filters, cancel)?;
         let mut missing = self.missing.lock().unwrap_or_else(|e| e.into_inner());
         lines.retain_mut(|line| {
-            let Some(book) = book_id_of(&line.file_path) else { return false };
+            let Some(book) = book_id_of(&line.file_path) else {
+                return false;
+            };
             let Some(places) = self.books.get(&book) else {
                 missing.insert(book);
                 return false;
             };
             let set_line = line.segment;
-            let Some(at) = places
-                .get(&line.line_hash)
-                .and_then(|p| p.iter().copied().min_by_key(|&p| u64::from(p).abs_diff(set_line)))
-            else {
+            let Some(at) = places.get(&line.line_hash).and_then(|p| {
+                p.iter()
+                    .copied()
+                    .min_by_key(|&p| u64::from(p).abs_diff(set_line))
+            }) else {
                 return false;
             };
             line.segment = u64::from(at);

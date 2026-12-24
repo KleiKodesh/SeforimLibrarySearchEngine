@@ -17,7 +17,7 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
     //
     // Ids (unique across every index of a set: the union's order, cross-line position + 1, per-book
     // counts): book id IdBase + n, line id = position = IdBase + (n << LineBits) + line, n = 40 bits of a
-    // hash of the document's path (DocNumber). The library's ids stay below IdBase.
+    // hash of the document's path and stamp (DocNumber). The library's ids stay below IdBase.
 
     /// <summary>One line of a user document.</summary>
     public readonly struct UserDocumentLine
@@ -49,7 +49,7 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
         public string Path { get; internal set; } = "";
         /// <summary>The host's stamp of the file when it was put (size + mtime, a USN...).</summary>
         public string Stamp { get; internal set; } = "";
-        /// <summary>Internal book id (from the path, never chosen by the host).</summary>
+        /// <summary>Internal book id (from the path and stamp, never chosen by the host).</summary>
         public long BookId { get; internal set; }
         public long Lines { get; internal set; }
         /// <summary>False: the index holds no line text; the host reads it from the file by locator.</summary>
@@ -223,14 +223,15 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
         /// <summary>The line id of line <paramref name="line"/> of document number <paramref name="no"/>.</summary>
         internal static long LineId(long no, long line) => IdBase + (no << LineBits) + line;
 
-        /// <summary>The document number of a (normalized) path: 40 bits of a fixed 64-bit hash (FNV-1a + a
-        /// finalizer), the same in every index; <paramref name="salt"/> re-hashes when it is taken.</summary>
-        internal static long DocNumber(string path, ulong salt)
+        /// <summary>The document number of a (normalized) path in the version its host's stamp names: 40 bits of a
+        /// fixed 64-bit hash (FNV-1a over the path, a zero byte and the stamp, + a finalizer), the same in every index
+        /// and in Dart's <c>userDocNumber</c>; <paramref name="salt"/> re-hashes when it is taken.</summary>
+        internal static long DocNumber(string path, string stamp, ulong salt)
         {
             unchecked
             {
                 ulong h = 0xcbf29ce484222325UL ^ (salt * 0x9e3779b97f4a7c15UL);
-                foreach (byte b in Encoding.UTF8.GetBytes(path))
+                foreach (byte b in Encoding.UTF8.GetBytes(path + "\0" + stamp))
                     h = (h ^ b) * 0x100000001b3UL;
                 h ^= h >> 33;
                 h *= 0xff51afd7ed558ccdUL;
@@ -255,8 +256,15 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
         /// <summary>The documents of this index, by internal book id.</summary>
         public IReadOnlyList<UserDocumentInfo> Documents() => Committed.Infos();
 
-        /// <summary>Where each line comes from (path, locator, line number); null for a library line or an unknown id.</summary>
+        /// <summary>Where each line comes from (path, locator, line number); null for a library line, an unknown id,
+        /// or a STALE hit: a line of a document replaced or deleted since the search ran (a replaced document gets a
+        /// new number, so its old line ids never resolve to the new version; see <see cref="IsStale"/>: the file
+        /// changed, search again).</summary>
         public IReadOnlyList<UserLineSource?> LineSources(IReadOnlyList<long> lineIds) => UserSpaceIndexSet.Sources(new[] { this }, lineIds);
+
+        /// <summary>True for a hit of the user range whose <see cref="LineSources"/> entry is null: its document was
+        /// replaced or deleted after the search ran (the app shows "the file changed, search again"), not an error.</summary>
+        public static bool IsStale(long lineId, UserLineSource? source) => source == null && IsUserId(lineId);
 
         /// <summary>The stored text of each line; null for a line without one (a library line, an unknown id, or a
         /// document put with <c>storeText: false</c>: the host reads that text by locator).</summary>
@@ -305,7 +313,8 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
         public IReadOnlyList<UserDocumentInfo> Documents() =>
             Indexes.SelectMany(i => i.Committed.Infos()).OrderBy(d => d.BookId).ToList();
 
-        /// <summary>Path, locator and line number of each line (null for an unknown id).</summary>
+        /// <summary>Path, locator and line number of each line (null for an unknown id or a stale hit, see
+        /// <see cref="UserSpaceIndex.IsStale"/>).</summary>
         public IReadOnlyList<UserLineSource?> LineSources(IReadOnlyList<long> lineIds) => Sources(Indexes, lineIds);
 
         /// <summary>The stored text of each line (null where <see cref="UserLineSource.Stored"/> is false).</summary>
@@ -409,7 +418,7 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
         /// <summary>Adds or replaces the document at <paramref name="path"/> (visible after <see cref="Commit"/>).
         /// <paramref name="stamp"/> is the host's change stamp (<see cref="UserDocumentInfo.Stamp"/>);
         /// <paramref name="storeText"/> false indexes the text without keeping it (the host reads it from the file
-        /// by locator). Returns the internal book id (kept when it replaces). A refused put leaves the writer
+        /// by locator). Returns the internal book id (a new one when it replaces). A refused put leaves the writer
         /// with no open document (<see cref="Rollback"/> drops what was queued).</summary>
         public long PutDocument(string path, string stamp, IReadOnlyList<UserDocumentLine> lines, bool storeText = true)
         {
@@ -690,25 +699,23 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
         }
 
         /// <summary>Records the document at <paramref name="path"/> (normalized) with no lines yet; returns its
-        /// number and the number it had when it replaces one. A new number is salted until it is free here and,
-        /// through <paramref name="taken"/>, in every other open user index; a replaced document whose number
-        /// is now taken by another path gets a fresh one (its old lines go with the old number).</summary>
+        /// number and the number it had when it replaces one. The number comes from the path AND the stamp (issue
+        /// #55 item 208), so a new version of a file has another number than the old one, also when the old one was
+        /// deleted and committed first: a hit of a search opened before resolves to nothing (a stale hit, never the
+        /// new version's line). A replaced document never keeps its number, whatever the stamp. The number is salted
+        /// until it is free here and, through <paramref name="taken"/>, in every other open user index.</summary>
         public (long No, long? Old) Put(string path, string stamp, bool stored, Func<long, string, bool> taken)
         {
             long? old = Docs.TryGetValue(path, out var was) ? was.No : (long?)null;
             long no;
-            if (old.HasValue && !taken(old.Value, path)) no = old.Value;
-            else
+            ulong salt = 0;
+            while (true)
             {
-                ulong salt = 0;
-                while (true)
-                {
-                    no = UserSpaceIndex.DocNumber(path, salt);
-                    if ((!_byNo.TryGetValue(no, out var k) || k == path) && !taken(no, path)) break;
-                    if (++salt > 100_000) throw new SeforimEngineException("no free document number for this path");
-                }
+                no = UserSpaceIndex.DocNumber(path, stamp, salt);
+                if (no != old && !_byNo.ContainsKey(no) && !taken(no, path)) break;
+                if (++salt > 100_000) throw new SeforimEngineException("no free document number for this path");
             }
-            if (old.HasValue && old.Value != no) _byNo.Remove(old.Value);
+            if (old.HasValue) _byNo.Remove(old.Value);
             Docs[path] = new Entry { Stored = stored, No = no, Stamp = stamp, Lines = 0 };
             _byNo[no] = path;
             return (no, old);

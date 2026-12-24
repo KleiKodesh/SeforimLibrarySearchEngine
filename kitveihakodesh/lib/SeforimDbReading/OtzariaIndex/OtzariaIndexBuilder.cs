@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 using KitveiHakodesh.Search;
 
@@ -76,7 +77,8 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
         public string Stage { get; }
         public long Done { get; }
         public long Total { get; }
-        /// <summary>For <c>waiting</c>: who holds the folder.</summary>
+        /// <summary>For <c>waiting</c>: who holds the folder; for <c>indexing</c>: a line skipped; for <c>done</c>: what
+        /// was updated or how many lines were skipped.</summary>
         public string? Message { get; }
         public override string ToString() => Stage + " " + Done + "/" + Total + (Message == null ? "" : " " + Message);
     }
@@ -96,14 +98,18 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
     /// one ran.</summary>
     public sealed class OtzariaEnsureResult
     {
-        public OtzariaEnsureResult(OtzariaEnsureOutcome outcome, OtzariaBookUpdateReport? update)
+        public OtzariaEnsureResult(OtzariaEnsureOutcome outcome, OtzariaBookUpdateReport? update,
+            IReadOnlyList<OtzariaSkippedLine> skipped)
         {
-            Outcome = outcome; Update = update;
+            Outcome = outcome; Update = update; Skipped = skipped;
         }
 
         public OtzariaEnsureOutcome Outcome { get; }
         public OtzariaBookUpdateReport? Update { get; }
-        public override string ToString() => Outcome.ToString().ToLowerInvariant() + (Update == null ? "" : " (" + Update + ")");
+        /// <summary>The lines the build or update could not read or lay out (indexed empty, or a note left out).</summary>
+        public IReadOnlyList<OtzariaSkippedLine> Skipped { get; }
+        public override string ToString() => Outcome.ToString().ToLowerInvariant() + (Update == null ? "" : " (" + Update + ")")
+            + (Outcome == OtzariaEnsureOutcome.Built && Skipped.Count > 0 ? "; " + Skipped.Count + " lines skipped (indexed empty)" : "");
     }
 
     /// <summary>
@@ -156,25 +162,31 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
         /// with positions from <paramref name="position"/>, each laid out with its footnotes
         /// (<see cref="OtzariaNoteLayout.NoteParts"/>; the <c>line_note</c> rows read per 1000 lines), a heading
         /// line (<c>&lt;h</c>) never crossed. Scope keys are left unset (<see cref="ScopeKeys"/>). A notes book
-        /// feeds nothing.</summary>
-        public static IEnumerable<LineDocument> BookLineDocuments(OtzariaSeforimSource db, long bookId, long position)
+        /// feeds nothing. <paramref name="skipped"/> (a build or update passes it): a line that cannot be read or laid
+        /// out is fed empty, a note that cannot be read is left out, and each is added to it. Null: such a line throws,
+        /// naming it.</summary>
+        public static IEnumerable<LineDocument> BookLineDocuments(OtzariaSeforimSource db, long bookId, long position,
+            ICollection<OtzariaSkippedLine>? skipped = null)
         {
             if (SeforimDbNoteIds.IsVirtual(bookId)) yield break;
+            var unreadable = skipped == null ? null : new Dictionary<long, string>();
             var chunk = new List<OtzariaDbLine>(1000);
-            foreach (var line in db.BookLines(bookId))
+            foreach (var line in db.BookLines(bookId, unreadable))
             {
                 chunk.Add(line);
                 if (chunk.Count == 1000)
                 {
-                    foreach (var d in Flush(db, chunk, position)) yield return d;
+                    foreach (var d in Flush(db, chunk, position, unreadable, skipped)) yield return d;
                     position += chunk.Count;
                     chunk.Clear();
                 }
             }
-            foreach (var d in Flush(db, chunk, position)) yield return d;
+            foreach (var d in Flush(db, chunk, position, unreadable, skipped)) yield return d;
+            if (skipped != null) foreach (var e in unreadable!) skipped.Add(new OtzariaSkippedLine(bookId, e.Key, e.Value));
         }
 
-        private static List<LineDocument> Flush(OtzariaSeforimSource db, List<OtzariaDbLine> chunk, long position)
+        private static List<LineDocument> Flush(OtzariaSeforimSource db, List<OtzariaDbLine> chunk, long position,
+            Dictionary<long, string>? unreadable, ICollection<OtzariaSkippedLine>? skipped)
         {
             var docs = new List<LineDocument>(chunk.Count);
             if (chunk.Count == 0) return docs;
@@ -183,13 +195,23 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
             {
                 var ids = new List<long>(chunk.Count);
                 foreach (var l in chunk) ids.Add(l.Id);
-                rows = db.LineNoteRows(ids);
+                rows = db.LineNoteRows(ids, unreadable);
             }
             foreach (var line in chunk)
             {
                 List<OtzariaLineNote>? notes = null;
                 rows?.TryGetValue(line.Id, out notes);
-                var (text, parts) = OtzariaNoteLayout.NoteParts(line.Text, notes);
+                string text;
+                List<string>? parts;
+                try
+                {
+                    (text, parts) = OtzariaNoteLayout.NoteParts(line.Text, notes);
+                }
+                catch (Exception e) when (skipped != null)
+                {
+                    skipped.Add(new OtzariaSkippedLine(line.BookId, line.Id, "line could not be laid out, indexed empty: " + e.Message));
+                    (text, parts) = ("", null);
+                }
                 docs.Add(new LineDocument
                 {
                     LineId = line.Id,
@@ -223,8 +245,10 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
         }
 
         /// <summary>The documents of a full build in feed order, scope keys set (what <see cref="Build"/>
-        /// writes; also the parity dump's source). <paramref name="maxBooks"/> &gt; 0: the first books only.</summary>
-        public static IEnumerable<LineDocument> BuildFeed(OtzariaSeforimSource db, int maxBooks = 0)
+        /// writes; also the parity dump's source). <paramref name="maxBooks"/> &gt; 0: the first books only.
+        /// <paramref name="skipped"/>: as <see cref="BookLineDocuments"/>.</summary>
+        public static IEnumerable<LineDocument> BuildFeed(OtzariaSeforimSource db, int maxBooks = 0,
+            ICollection<OtzariaSkippedLine>? skipped = null)
         {
             var order = db.CatalogBookOrder();
             int books = 0;
@@ -233,7 +257,7 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
             foreach (long book in order)
             {
                 if (maxBooks > 0 && books++ >= maxBooks) yield break;
-                foreach (var doc in BookLineDocuments(db, book, position))
+                foreach (var doc in BookLineDocuments(db, book, position, skipped))
                 {
                     var d = doc;
                     d.ScopeKey = keys.Next(d);
@@ -284,8 +308,9 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
         {
             if (OtzariaIndexFormat.NeedsBuild(directory))
             {
-                BuildLocked(databasePath, directory, progress, ct, 0);
-                return new OtzariaEnsureResult(OtzariaEnsureOutcome.Built, null);
+                var skipped = BuildLocked(databasePath, directory, progress, ct, 0);
+                LogSkipped(log, skipped);
+                return new OtzariaEnsureResult(OtzariaEnsureOutcome.Built, null, skipped);
             }
             OtzariaBookUpdateReport report;
             using (var db = new OtzariaSeforimSource(databasePath))
@@ -298,25 +323,37 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
             if (!report.Applicable)
             {
                 log?.Invoke(report.ToString());
-                BuildLocked(databasePath, directory, progress, ct, 0);
-                return new OtzariaEnsureResult(OtzariaEnsureOutcome.Built, report);
+                var skipped = BuildLocked(databasePath, directory, progress, ct, 0);
+                LogSkipped(log, skipped);
+                return new OtzariaEnsureResult(OtzariaEnsureOutcome.Built, report, skipped);
             }
+            LogSkipped(log, report.Skipped);
             progress?.Report(new OtzariaBuildProgress("done", report.LinesWritten, report.LinesWritten, report.ToString()));
-            return new OtzariaEnsureResult(report.NothingChanged ? OtzariaEnsureOutcome.Kept : OtzariaEnsureOutcome.Updated, report);
+            return new OtzariaEnsureResult(report.NothingChanged ? OtzariaEnsureOutcome.Kept : OtzariaEnsureOutcome.Updated, report, report.Skipped);
+        }
+
+        /// <summary>The most skipped lines reported one by one (their count is always reported).</summary>
+        private const int SkippedReports = 100;
+
+        private static void LogSkipped(Action<string>? log, IReadOnlyList<OtzariaSkippedLine> skipped)
+        {
+            if (log == null) return;
+            foreach (var s in skipped.Take(SkippedReports)) log("skipped: " + s);
         }
 
         /// <summary>Builds a fresh index (Dart <c>buildIndexFromDb</c>) whatever the folder holds, under its
-        /// update lock (waiting for another program's update).</summary>
-        public static void Build(string databasePath, string directory, IProgress<OtzariaBuildProgress>? progress = null,
+        /// update lock (waiting for another program's update). Returns the lines it could not read or lay out
+        /// (indexed empty; the first ones also reported as progress messages).</summary>
+        public static IReadOnlyList<OtzariaSkippedLine> Build(string databasePath, string directory, IProgress<OtzariaBuildProgress>? progress = null,
             CancellationToken ct = default, string owner = DefaultLockOwner, int maxBooks = 0)
         {
             using var hold = TakeUpdateLockWaiting(directory, owner, ct,
                 o => progress?.Report(new OtzariaBuildProgress("waiting", 0, 0,
                     o == null || string.IsNullOrEmpty(o.Host) ? "another program" : o.Host)));
-            BuildLocked(databasePath, directory, progress, ct, maxBooks);
+            return BuildLocked(databasePath, directory, progress, ct, maxBooks);
         }
 
-        private static void BuildLocked(string databasePath, string directory, IProgress<OtzariaBuildProgress>? progress,
+        private static List<OtzariaSkippedLine> BuildLocked(string databasePath, string directory, IProgress<OtzariaBuildProgress>? progress,
             CancellationToken ct, int maxBooks)
         {
             using var db = new OtzariaSeforimSource(databasePath);
@@ -331,6 +368,19 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
                     if (!SeforimDbNoteIds.IsVirtual(b)) total += db.BookLineCount(b);
                 }
             }
+            var skipped = new List<OtzariaSkippedLine>();
+            // the database and the per-book record as of the build's start (Dart index_builder), stored with the last
+            // commit: a change made while it runs is not stamped as built (the next update sees it)
+            string fingerprint = db.Fingerprint();
+            var hashes = db.BookContentHashes();
+            if (hashes != null && maxBooks > 0)
+            {
+                // a partial build records only the books it fed (the next update adds the rest)
+                var fed = new HashSet<long>(db.CatalogBookOrder().Take(maxBooks));
+                hashes = hashes.Where(e => fed.Contains(e.Key)).ToDictionary(e => e.Key, e => e.Value);
+            }
+            var counts = db.BookLineCounts();
+            var order = OtzariaBookUpdates.BookOrder(db);
             // The engine's create empties the folder, or replaces the index in place at the first commit while
             // another program has it open: never a folder delete.
             var index = SeforimIndex.Create(directory, OtzariaIndexFormat.Options());
@@ -342,11 +392,12 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
                 {
                     progress?.Report(new OtzariaBuildProgress("indexing", 0, total));
                     long sinceCommit = 0;
-                    int inBatch = 0;
-                    foreach (var doc in BuildFeed(db, maxBooks))
+                    int inBatch = 0, reported = 0;
+                    foreach (var doc in BuildFeed(db, maxBooks, skipped))
                     {
                         w.Add(doc);
                         position++;
+                        ReportSkipped();
                         // Dart commits at its 1000-line batch boundaries once 1,000,000 lines are in
                         if (++inBatch == 1000)
                         {
@@ -358,7 +409,14 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
                             if (sinceCommit >= LinesPerCommit) { w.Commit(); sinceCommit = 0; }
                         }
                     }
-                    w.Commit(OtzariaIndexFormat.BuildPayload(position, db.Fingerprint(), db.HasNotes));
+                    ReportSkipped();
+                    void ReportSkipped()
+                    {
+                        for (; reported < skipped.Count && reported < SkippedReports; reported++)
+                            progress?.Report(new OtzariaBuildProgress("indexing", position, total, "skipped: " + skipped[reported]));
+                    }
+                    string payload = OtzariaIndexFormat.BuildPayload(position, fingerprint, db.HasNotes);
+                    w.Commit(hashes == null ? payload : OtzariaBookUpdates.WithBookRecord(payload, hashes, counts, order));
                 }
                 catch
                 {
@@ -376,7 +434,8 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
                 w.MergeAndClose();
                 progress?.Report(new OtzariaBuildProgress("sidecar", 0, 0));
                 index.BuildFmSidecar();
-                progress?.Report(new OtzariaBuildProgress("done", position, total));
+                progress?.Report(new OtzariaBuildProgress("done", position, total,
+                    skipped.Count > 0 ? skipped.Count + " lines skipped (indexed empty)" : null));
             }
             catch
             {
@@ -387,6 +446,7 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
                 throw;
             }
             index.Dispose();
+            return skipped;
         }
     }
 }

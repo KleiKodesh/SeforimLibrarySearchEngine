@@ -1159,8 +1159,8 @@ way: every query, collector and statistic sees one index with more segments.
   lowerCamelCase. Hosts (C# `LineIndexAdapter.UpdateChangedBooks`, demo `update [--wait]
   [--watch]`; Dart `updateChangedBooks` in `otzaria/demo/lib/update_command.dart`, demo
   `update [--wait] [--watch]`): the payload records each book's seforim.db
-  `book.contentHash` and line counts (an index built before records them at its first update
-  while its DB is unchanged); on app start and on a DB change (`--watch`: the DB file stamp,
+  `book.contentHash` and line counts (a complete build of a DB with that column stores them with its last commit:
+  C# `LineIndexAdapter.BuildLines`, `OtzariaIndexBuilder`, Dart `index_builder`); on app start and on a DB change (`--watch`: the DB file stamp,
   file + WAL) every changed, new or removed book is deleted and its current lines added,
   with its virtual notes book (issue #13); the books to write are recorded in the payload
   first (`Pending`), each commit holds whole books only (issue #32) with their new hashes,
@@ -1176,8 +1176,10 @@ way: every query, collector and statistic sees one index with more segments.
   change alone is not acted on (re-sorting stays the host's choice). Until the merge publishes, the index has several segments and hits are sorted
   by position; a grown book's lines may interleave with the next book's for that while.
   Counts stay exact while books are pending (Otzaria's behaviour, no stale flag). A DB
-  without `book.contentHash`, an index format change or an index without the record whose
-  DB already changed falls back to the full rebuild. Tests: `dev/engine-tests/units/index/merge_updates.rs`
+  without `book.contentHash`, an index format change or an index without the record
+  is refused (`Applicable` / `applicable` false) and the host rebuilds in full (`BuildLines` builds a complete
+  index without the record again when the DB has the hashes); an Otzaria-format index of a DB without the
+  column stays while the DB is the one it was built from. Tests: `dev/engine-tests/units/index/merge_updates.rs`
   (same-count update keeps every other line, grown and new books repacked, removed book,
   restart on open after a crash, writer stops the merge), C# selftest "per-book update",
   Dart `otzaria_demo/test/book_updates_test.dart` (both: changed / grown / removed books,
@@ -2408,7 +2410,10 @@ Otzaria and Kitvei HaKodesh can open the same index folder at the same time
   or one level higher), and runs Otzaria's start-up step the same way (`OtzariaIndexBuilder.Ensure`: under the
   lock, a build when needed, else `OtzariaBookUpdates.UpdateChangedBooks`, the C# port of `book_updates.dart`
   rule for rule: the same payload record, positions, scope keys and repack decision; whichever program takes the
-  lock first writes, the other finds every hash as recorded). Checked by `dev/otzaria-shared-index/check.py`
+  lock first writes, the other finds every hash as recorded). A row that cannot be read or laid out never stops
+  the C# build or update: the line is indexed empty in its place (after the others when its `lineIndex` is no
+  number), a bad footnote is left out, and each is reported (`OtzariaEnsureResult.Skipped`, the build's progress
+  messages). Checked by `dev/otzaria-shared-index/check.py`
   (workflow `otzaria-shared-index`, Windows: identical feeds, a C#-built index accepted by Otzaria and searching
   as Otzaria's own, both programs on one folder at once, a C# per-book update searching as a fresh Otzaria build
   of the changed database, and both programs updating one folder at once) and Dart `index_build_lock_test.dart`.
@@ -3177,14 +3182,19 @@ or file formats is in the engine: the host extracts the text and feeds lines.
 - **Internal ids (automatic, not in the API).** The engine still needs one
   unique `u64` per line across every user index (the `position` order of the
   union, cross-line `position + 1`, per-line bitmaps, per-book counts, dedup
-  of a hit). It is derived from the path, so no host or central authority
+  of a hit). It is derived from the path and stamp, so no host or central authority
   chooses it: book `2^62 + n`, line id and position
   `2^62 + (n << 22) + line` (4M lines per document), `n` = 40 bits of a fixed
-  hash of the normalized path. A put picks a number free in its own index AND
+  hash of the normalized path and the host's stamp of the file. A put picks a number free in its own index AND
   in every user index open in the process (a process-wide pool of document
-  numbers; it re-hashes with a salt until free), and a re-put of a replaced
-  document whose number another path has taken since gets a fresh one, so
-  indexes searched together never collide as long as they are open when
+  numbers; it re-hashes with a salt until free). A document put again with a
+  new stamp gets a NEW number (issue #55 item 208), also when it was deleted
+  and committed in between, and a replaced one never keeps its number, so a hit of a search opened before the replace
+  resolves to nothing: `LineSources` / `lineSources` give null and
+  `UserSpaceIndex.IsStale` / `UserIndex.isStale` say it is stale (the file
+  changed: search again), never the new version's line. The stamp must
+  change with the content. The registry stores each document's number, so documents
+  put before keep theirs. Indexes searched together never collide as long as they are open when
   written (the host opens its set before writing). The same path in two
   attached indexes (overlapping folders) is refused at attach. The one
   remaining case, two indexes written while the other was closed, is found at

@@ -14,8 +14,8 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
     public sealed class BookUpdateReport
     {
         /// <summary>False: a per-book update cannot serve this change (no complete index, the
-        /// index format or DB path changed, the DB has no <c>book.contentHash</c>, or an index
-        /// built before issue #29 whose DB already changed): rebuild with <c>BuildLines</c>.</summary>
+        /// index format or DB path changed, the DB has no <c>book.contentHash</c>, or the index
+        /// has no per-book record): rebuild with <c>BuildLines</c>.</summary>
         public bool Applicable;
         public string Reason = "";
         public int Changed, Added, Removed;
@@ -79,20 +79,11 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
 
             var order = corpus.CatalogBookOrder();
             string orderStamp = OrderStamp(order);
-            report.Applicable = true;
-            if (state.Books == null)
-            {
-                // An index built before the per-book record: adopt the DB's hashes when it still
-                // is the database the index was built from; otherwise nothing tells which books changed.
-                if (change != null) return NotApplicable("index has no per-book record and the DB changed: " + change);
-                state.Books = FormatBooks(current, orderStamp);
-                using (var w = Engine().OpenWriter(30_000_000, 1)) w.Commit(state.Serialize());
-                log?.Invoke($"recorded {current.Count:N0} book hashes");
-                report.Elapsed = sw.Elapsed;
-                return report;
-            }
-
+            // a build records its books when the database has book.contentHash (BuildLinesCore);
+            // without the record nothing tells which books changed
+            if (state.Books == null) return NotApplicable("the index has no per-book record");
             var recorded = ParseBooks(state.Books, out string? recordedOrder);
+            report.Applicable = true;
             var todo = new HashSet<long>(ParsePending(state.Pending));
             foreach (var kv in current)
                 if (!recorded.TryGetValue(kv.Key, out var was) || was.Hash != kv.Value.Hash) todo.Add(kv.Key);

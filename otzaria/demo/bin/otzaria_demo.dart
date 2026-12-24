@@ -142,6 +142,9 @@ void _build(SeforimDb db, String dir, Map<String, String?> o) {
   final sw = Stopwatch()..start();
   stdout.writeln('DB: ${db.path} (split=${db.splitContent}, zstd=${db.compressed})');
   final textParts = o.containsKey('text-parts');
+  // the database and the per-book record as of the build's start (index_builder's payload)
+  final fingerprint = db.fingerprint();
+  final hashes = maxBooks > 0 || maxLines > 0 ? null : db.bookContentHashes();
   final index = SeforimIndex.create(
       dir,
       IndexOptions(positions: !o.containsKey('no-positions'), keepMarks: o.containsKey('keep-marks'), textParts: textParts));
@@ -185,8 +188,16 @@ void _build(SeforimDb db, String dir, Map<String, String?> o) {
         }
       }
       flush();
-      w.commit('{"lines":$position,"db":"${db.fingerprint()}","notes":${db.hasNotes ? 1 : 0}'
-          '${textParts ? ',$noteLayoutPayload' : ''}}');
+      w.commit(jsonEncode({
+        'lines': position,
+        'db': fingerprint,
+        'notes': db.hasNotes ? 1 : 0,
+        if (textParts) 'note_layout': 'otzaria',
+        if (hashes != null) ...{
+          'books': bookRecord(hashes, db.bookLineCounts(), textParts),
+          'order': bookOrderStamp([for (final b in indexBookOrder(db, null)) if (feedsBook(b, textParts)) b]),
+        },
+      }));
     } catch (_) {
       w.rollback();
       rethrow;

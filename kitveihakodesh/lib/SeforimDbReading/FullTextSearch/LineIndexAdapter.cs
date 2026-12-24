@@ -400,8 +400,8 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
             public long TotalLines;
             public bool Complete;
             public string Fingerprint = "";
-            /// <summary>"bookId:contentHash:lines:notes;..." (null = not recorded: an index built
-            /// before issue #29, adopted at the next update when its fingerprint still matches).</summary>
+            /// <summary>"bookId:contentHash:lines:notes;..." (null while a build is not complete,
+            /// or when the database it was built from has no <c>book.contentHash</c>).</summary>
             public string? Books;
             /// <summary>"bookId,bookId,..." of a per-book update in progress (null or "" = none).</summary>
             public string? Pending;
@@ -463,7 +463,8 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
 
         /// <summary>
         /// Builds the index, or resumes an interrupted build of the SAME database, or
-        /// returns at once when a complete index of this database exists. Lines go in
+        /// returns at once when a complete index of this database exists (with its per-book
+        /// record, when the database has <c>book.contentHash</c>). Lines go in
         /// catalog order; every <paramref name="linesPerCommit"/> lines are committed
         /// together with the watermark, so a kill loses at most one batch and never
         /// corrupts. A resume whose corpus no longer matches rebuilds from scratch.
@@ -493,13 +494,15 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
             // the per-book record the last commit stores (issue #55 item 192)
             _buildBooks = CurrentBooksRecord();
             var state = ReadBuildState();
-            if (state != null && state.Fingerprint == fingerprint && state.Complete)
+            // a complete index without its books' record, of a database that has the hashes, is built again: its
+            // per-book update refuses it (UpdateChangedBooks)
+            if (state != null && state.Fingerprint == fingerprint && state.Complete && (state.Books != null || _buildBooks == null))
             {
                 MergeSegments(heapBytes); // indexes built before merging existed
                 return;
             }
 
-            bool resume = state != null && state.Fingerprint == fingerprint && state.LinesDone > 0;
+            bool resume = state != null && !state.Complete && state.Fingerprint == fingerprint && state.LinesDone > 0;
             if (!resume)
             {
                 lock (_openLock) { _index?.Dispose(); _index = null; }

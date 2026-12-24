@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
 using KitveiHakodesh.SeforimDbReading;
+using KitveiHakodesh.SeforimDbReading.OtzariaIndex;
 using KitveiHakodesh.SeforimDbReading.FullTextSearch;
 using KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch;
 using KitveiHakodesh.Search;
@@ -51,6 +52,8 @@ namespace SeforimSearch.Demo
                 ("native ABI check (issue #17): loaded = expected, mismatch names both and the path", AbiCheck),
                 ("notes books (issue #13): ids, order, search, snippet, hit -> source, unreadable, BOM, guard", NotesBooks),
                 ("per-book update (issue #29): changed / grown / removed books, crash mid-update, background merge", BookUpdates),
+                ("Otzaria-format index: the build records its books, only changed books are updated, no record = rebuild", OtzariaBookRecord),
+                ("Otzaria-format index: a row that cannot be read is indexed empty and reported, the build goes on", OtzariaUnreadableRows),
                 ("substring find (issue G-K1): FtsLib FindSubstringCandidates order, ranges, decline", SubstringFind),
                 ("coordinator (Core drop-in): build, progress, status, search, lines, reset, DB change", CoordinatorLifecycle),
                 ("related forms (Core's '+' / '=' rewrite): artifact lookup, markers", RelatedForms),
@@ -101,7 +104,30 @@ namespace SeforimSearch.Demo
                 cmd.CommandText = sql;
                 cmd.ExecuteNonQuery();
             }
-            Sql("ALTER TABLE book ADD COLUMN contentHash INTEGER; UPDATE book SET contentHash = id * 1000;");
+            // built from a database without book.contentHash: no per-book record, so once the column is there the
+            // update refuses and the host rebuilds
+            using (var engine = new SeforimDbFtsEngine(Path.Combine(dir, "no-record-index"), new SeforimDbSqliteDataSource(db)))
+            {
+                engine.Index.BuildLines(linesPerCommit: 500, heapBytes: 60_000_000);
+                Check(engine.Index.ReadBuildState()!.Books == null, "no contentHash: nothing to record");
+                Sql("ALTER TABLE book ADD COLUMN contentHash INTEGER; UPDATE book SET contentHash = id * 1000;");
+                var r = engine.Index.UpdateChangedBooks();
+                Check(!r.Applicable && r.Reason.Contains("no per-book record"), "no record: refused, " + r);
+
+                // a complete index of the database as it is now, without the record: BuildLines builds it again
+                engine.Index.BuildLines(linesPerCommit: 500, heapBytes: 60_000_000);
+                var state = engine.Index.ReadBuildState()!;
+                string? books = state.Books;
+                Check(books != null, "the rebuild records the book hashes");
+                state.Books = null;
+                using (var w = engine.Index.OpenWriter(60_000_000, 1)) w.Commit(state.Serialize());
+                Check(engine.Index.ReadBuildState() is { Complete: true, Books: null }, "the record is gone");
+                Check(!engine.Index.UpdateChangedBooks().Applicable, "a complete index without the record: refused");
+                engine.Index.BuildLines(linesPerCommit: 500, heapBytes: 60_000_000);
+                state = engine.Index.ReadBuildState()!;
+                Check(state.Complete && state.Books == books && state.LinesDone == 2 * LinesPerBook, "built again, with the record");
+                Check(engine.Index.UpdateChangedBooks().Applicable, "then updated per book");
+            }
             string index = Path.Combine(dir, "update-index");
             List<long> Hits(SeforimDbFtsEngine e, string q, long after = 0)
             {
@@ -132,11 +158,9 @@ namespace SeforimSearch.Demo
             using (var engine = new SeforimDbFtsEngine(index, new SeforimDbSqliteDataSource(db)))
             {
                 engine.Index.BuildLines(linesPerCommit: 500, heapBytes: 60_000_000);
+                Check(engine.Index.ReadBuildState()!.Books != null, "the build records the book hashes");
                 var r = engine.Index.UpdateChangedBooks();
-                Check(r.Applicable && r.Changed + r.Added + r.Removed == 0, "adopt: " + r);
-                Check(engine.Index.ReadBuildState()!.Books != null, "book hashes recorded");
-                r = engine.Index.UpdateChangedBooks();
-                Check(r.Applicable && r.Changed == 0 && !r.MergeStarted, "nothing changed: " + r);
+                Check(r.Applicable && r.Changed + r.Added + r.Removed == 0 && !r.MergeStarted, "nothing changed: " + r);
 
                 // book 1 changed, same line count: plain merge, positions kept, book 2 untouched
                 Sql("UPDATE line SET content = 'omega beta' WHERE id = 2; UPDATE book SET contentHash = 1001 WHERE id = 1;");
@@ -192,6 +216,99 @@ namespace SeforimSearch.Demo
                 Check(Hits(engine, "beta").SequenceEqual(Book1()), "book 1 alone");
                 Resumes(engine, Book1());
             }
+        }
+
+        private static void OtzariaBookRecord(string fixtureDb, string dir)
+        {
+            string db = Path.Combine(dir, "otzaria-updates.db"), index = Path.Combine(dir, "otzaria-index");
+            File.Copy(fixtureDb, db, true);
+            void Sql(string sql)
+            {
+                using var c = new SqliteConnection($"Data Source={db};Pooling=False");
+                c.Open();
+                using var cmd = c.CreateCommand();
+                cmd.CommandText = sql;
+                cmd.ExecuteNonQuery();
+            }
+            string Payload() { using var i = SeforimIndex.OpenReadOnly(index); return i.GetInfo().Payload ?? ""; }
+
+            // built without book.contentHash: no record; with the column there the update refuses, Ensure rebuilds
+            OtzariaIndexBuilder.Build(db, index);
+            Check(!Payload().Contains("\"books\""), "no contentHash: nothing to record");
+            var e = OtzariaIndexBuilder.Ensure(db, index);
+            Check(e.Outcome == OtzariaEnsureOutcome.Kept, "no contentHash, the database unchanged: kept, " + e);
+            Sql("UPDATE line SET content = 'gamma gamma' WHERE id = 3;");
+            File.SetLastWriteTimeUtc(db, DateTime.UtcNow.AddSeconds(5));
+            e = OtzariaIndexBuilder.Ensure(db, index);
+            Check(e.Outcome == OtzariaEnsureOutcome.Built, "no contentHash, the database changed: built, " + e);
+            Sql("ALTER TABLE book ADD COLUMN contentHash INTEGER; UPDATE book SET contentHash = id * 1000;");
+            e = OtzariaIndexBuilder.Ensure(db, index);
+            Check(e.Outcome == OtzariaEnsureOutcome.Built && e.Update is { Applicable: false } u && u.Reason.Contains("no per-book record"),
+                "no record: " + e);
+
+            // the build recorded every book, so the next start keeps the index and a changed book alone is written
+            Check(Payload().Contains("\"books\"") && Payload().Contains("\"order\""), "the build records the books and their order");
+            e = OtzariaIndexBuilder.Ensure(db, index);
+            Check(e.Outcome == OtzariaEnsureOutcome.Kept, "nothing changed: " + e);
+            Sql("UPDATE line SET content = 'omega beta' WHERE id = 2; UPDATE book SET contentHash = 1001 WHERE id = 1;");
+            e = OtzariaIndexBuilder.Ensure(db, index);
+            Check(e.Outcome == OtzariaEnsureOutcome.Updated && e.Update!.Changed == 1 && e.Update.Added + e.Update.Removed == 0
+                && !e.Update.Repack && e.Update.LinesWritten == LinesPerBook, "one changed book: " + e);
+
+            // a partial build records only the books it fed: the next update adds the rest
+            OtzariaIndexBuilder.Build(db, index, maxBooks: 1);
+            e = OtzariaIndexBuilder.Ensure(db, index);
+            Check(e.Outcome == OtzariaEnsureOutcome.Updated && e.Update!.Added >= 1 && e.Update.Changed == 0, "the rest is added: " + e);
+            e = OtzariaIndexBuilder.Ensure(db, index);
+            Check(e.Outcome == OtzariaEnsureOutcome.Kept, "then nothing changes: " + e);
+        }
+
+        private static void OtzariaUnreadableRows(string fixtureDb, string dir)
+        {
+            string db = Path.Combine(dir, "otzaria-bad-rows.db"), index = Path.Combine(dir, "otzaria-bad-rows-index");
+            File.Copy(fixtureDb, db, true);
+            void Sql(string sql)
+            {
+                using var c = new SqliteConnection($"Data Source={db};Pooling=False");
+                c.Open();
+                using var cmd = c.CreateCommand();
+                cmd.CommandText = sql;
+                cmd.ExecuteNonQuery();
+            }
+            Sql("ALTER TABLE book ADD COLUMN contentHash INTEGER; UPDATE book SET contentHash = id * 1000;"
+                // a blob that is no text, bytes that are no UTF-8, a lineIndex that is text, and one between two lines
+                + "UPDATE line SET content = X'FF0102' WHERE id = 2; UPDATE line SET content = CAST(X'FF41' AS TEXT) WHERE id = 3;"
+                + "UPDATE line SET lineIndex = 'x' WHERE id = 4; UPDATE line SET lineIndex = 4.5 WHERE id = 5;"
+                + "CREATE TABLE line_note (lineId INTEGER, noteIndex INTEGER, charPos INTEGER, hasMarker INTEGER, body TEXT);"
+                + "INSERT INTO line_note VALUES (10, 'x', 0, 1, 'one'), (11, 0, 'y', 1, 'two'), (12, 0, 0, 'z', 'three'),"
+                + " (13, 0, 0, 1, CAST(X'FF42' AS TEXT)), (14, 0, NULL, NULL, 'zeta');");
+            var bad = new HashSet<long> { 2, 3, 4, 5, 10, SeforimDbNoteIds.EncodeLine(11, 0), SeforimDbNoteIds.EncodeLine(12, 0),
+                SeforimDbNoteIds.EncodeLine(13, 0) };
+            bool Named(IEnumerable<OtzariaSkippedLine> s) =>
+                s.All(x => x.BookId == 1) && s.Count() == bad.Count && bad.SetEquals(s.Select(x => x.LineId));
+
+            using (var source = new OtzariaSeforimSource(db))
+            {
+                var skipped = new List<OtzariaSkippedLine>();
+                var feed = OtzariaIndexBuilder.BuildFeed(source, 0, skipped).ToList();
+                Check(Named(skipped), "every bad row is named once: " + string.Join("; ", skipped));
+                Check(feed.Count == 2 * LinesPerBook && feed.Select((d, i) => d.Position == i).All(x => x), "every line fed, dense positions");
+                var one = feed.Where(d => d.BookId == 1).ToList();
+                Check(one.Take(5).Select(d => d.LineId).SequenceEqual(new long[] { 1, 2, 3, 5, 6 }) && one[one.Count - 1].LineId == 4,
+                    "reading order: a real lineIndex keeps its place, a text one goes last");
+                Check(one.Where(d => d.LineId >= 2 && d.LineId <= 5).All(d => d.IndexedText.Trim().Length == 0), "bad lines are fed empty");
+                Check(one.Single(d => d.LineId == 14).IndexedText.Contains("zeta"), "a good note is fed");
+                Check(!one.Single(d => d.LineId == 11).IndexedText.Contains("two"), "a bad note is left out");
+                bool threw = false;
+                try { source.BookLines(1).Count(); } catch (SeforimDbContentCodecException) { threw = true; }
+                Check(threw, "a read that takes no errors throws");
+            }
+            Check(Named(OtzariaIndexBuilder.Build(db, index)), "the build goes on and returns the bad rows");
+            Sql("UPDATE line SET content = 'omega beta' WHERE id = 20; UPDATE book SET contentHash = 1001 WHERE id = 1;");
+            var log = new List<string>();
+            var e = OtzariaIndexBuilder.Ensure(db, index, log: log.Add);
+            Check(e.Outcome == OtzariaEnsureOutcome.Updated && Named(e.Skipped), "the per-book update goes on too: " + e);
+            Check(log.Count(l => l.StartsWith("skipped: ", StringComparison.Ordinal)) == bad.Count, "and logs them");
         }
 
         private static void AsyncOpen(string db, string dir)

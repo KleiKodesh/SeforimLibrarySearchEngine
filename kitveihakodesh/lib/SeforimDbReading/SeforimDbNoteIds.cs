@@ -103,8 +103,11 @@ namespace KitveiHakodesh.SeforimDbReading
         {
             using var command = connection.CreateCommand();
             command.CommandText =
+                // a value that is no integer is a row that cannot be decoded, not an id out of range
                 "SELECT (SELECT max(id) FROM line), (SELECT max(id) FROM book)," +
-                " (SELECT max(lineId) FROM line_note), (SELECT min(noteIndex) FROM line_note), (SELECT max(noteIndex) FROM line_note)";
+                " (SELECT max(lineId) FROM line_note WHERE typeof(lineId) = 'integer')," +
+                " (SELECT min(noteIndex) FROM line_note WHERE typeof(noteIndex) = 'integer')," +
+                " (SELECT max(noteIndex) FROM line_note WHERE typeof(noteIndex) = 'integer')";
             using var r = command.ExecuteReader();
             r.Read();
             long? At(int i) => r.IsDBNull(i) ? null : r.GetInt64(i);

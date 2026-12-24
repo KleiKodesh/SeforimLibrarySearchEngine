@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using KitveiHakodesh.SeforimDbReading.Common;
 using Microsoft.Data.Sqlite;
 
@@ -19,6 +20,21 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
         public long BookId { get; }
         public long LineIndex { get; }
         public string Text { get; }
+    }
+
+    /// <summary>One row an index build or per-book update could not read or lay out: a line is indexed empty (its id
+    /// and position kept), a footnote is left out, and the build goes on (Dart <c>SkippedLine</c>).</summary>
+    public readonly struct OtzariaSkippedLine
+    {
+        public OtzariaSkippedLine(long bookId, long lineId, string error)
+        {
+            BookId = bookId; LineId = lineId; Error = error;
+        }
+        public long BookId { get; }
+        /// <summary>The line; a footnote's virtual line id (its source line's when it has no readable <c>noteIndex</c>).</summary>
+        public long LineId { get; }
+        public string Error { get; }
+        public override string ToString() => "book " + BookId + " line " + LineId + ": " + Error;
     }
 
     /// <summary>
@@ -104,6 +120,25 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
         /// (Dart <c>decode</c>). Throws naming the line when it cannot be decoded.</summary>
         private string Text(long lineId, object? raw) => _codec.Decode(raw, lineId) ?? "";
 
+        // A row's columns are read so that no value fails the whole statement (Dart SeforimSqlDb): a number column is
+        // null when it holds anything else, a text column is its type and its stored bytes, decoded per row.
+        private static string IntCol(string e) => "CASE WHEN typeof(" + e + ") = 'integer' THEN " + e + " END";
+        private static string NumCol(string e) => "CASE WHEN typeof(" + e + ") IN ('integer', 'real') THEN " + e + " END";
+        private static string TextCols(string e) => "typeof(" + e + "), CAST(" + e + " AS BLOB)";
+        private static readonly Encoding StrictUtf8 = new UTF8Encoding(false, true);
+
+        /// <summary><see cref="Text(long, object)"/> of a value <see cref="TextCols"/> read.</summary>
+        private string Text(long lineId, object? type, object? bytes)
+        {
+            if (bytes == null) return "";
+            var b = (byte[])bytes;
+            if ((string)type! == "blob") return Text(lineId, b);
+            string s;
+            try { s = StrictUtf8.GetString(b); }
+            catch (DecoderFallbackException) { throw new SeforimDbContentCodecException("Line " + lineId + ": its text is not valid UTF-8."); }
+            return Text(lineId, s);
+        }
+
         /// <summary>Book ids in catalog order (Dart <c>catalogBookOrder</c>): categories by
         /// (level, orderIndex&lt;0, orderIndex), in each folder its base books first, then subfolders, then
         /// the rest; books outside the tree last; each book's notes book right after it when it has notes.</summary>
@@ -152,7 +187,7 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
             foreach (long r in roots) Walk(r);
             order.AddRange(orphans);
             if (!HasNotes) return order;
-            var withNotes = new HashSet<long>(Select("SELECT DISTINCT l.bookId FROM line_note n JOIN line l ON l.id = n.lineId")
+            var withNotes = new HashSet<long>(Select("SELECT DISTINCT l.bookId FROM line_note n JOIN line l ON l.id = n.lineId WHERE typeof(l.bookId) = 'integer'")
                 .Select(r => Long(r[0])!.Value));
             var result = new List<long>(order.Count * 2);
             foreach (long b in order)
@@ -177,7 +212,7 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
             if (!SeforimDbNoteIds.TryDecodeBook(bookId, out long src))
                 return Long(Select("SELECT COUNT(*) FROM line WHERE bookId = $1", bookId)[0][0]) ?? 0;
             if (!HasNotes) return 0;
-            return Long(Select("SELECT COUNT(*) FROM line_note n JOIN line l ON l.id = n.lineId WHERE l.bookId = $1", src)[0][0]) ?? 0;
+            return Long(Select("SELECT COUNT(*) FROM line_note n JOIN line l ON l.id = n.lineId WHERE l.bookId = $1 AND typeof(n.noteIndex) = 'integer'", src)[0][0]) ?? 0;
         }
 
         /// <summary>Line counts per book id as the build feeds them, notes books included.</summary>
@@ -187,7 +222,7 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
             foreach (var r in Select("SELECT bookId, COUNT(*) AS n FROM line GROUP BY bookId"))
                 if (r[0] != null) counts[Long(r[0])!.Value] = Long(r[1])!.Value;
             if (HasNotes)
-                foreach (var r in Select("SELECT l.bookId AS b, COUNT(*) AS n FROM line_note n JOIN line l ON l.id = n.lineId GROUP BY l.bookId"))
+                foreach (var r in Select("SELECT l.bookId AS b, COUNT(*) AS n FROM line_note n JOIN line l ON l.id = n.lineId WHERE typeof(n.noteIndex) = 'integer' GROUP BY l.bookId"))
                     if (r[0] != null) counts[SeforimDbNoteIds.EncodeBook(Long(r[0])!.Value)] = Long(r[1])!.Value;
             return counts;
         }
@@ -226,43 +261,73 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
 
         /// <summary>One book's lines in reading order (<c>lineIndex, id</c>), read in chunks (Dart
         /// <c>bookLines</c>; a notes book is never fed by an index of lines of parts, so it is not read
-        /// here).</summary>
-        public IEnumerable<OtzariaDbLine> BookLines(long bookId)
+        /// here). A line whose <c>lineIndex</c> is no number has no place in that order: it comes after them, by id.
+        /// With <paramref name="unreadable"/> (an index build): a row that cannot be decoded (its text, or a
+        /// <c>lineIndex</c> that is no integer) is an empty line and its error is added there by line id; else it
+        /// throws, naming the line.</summary>
+        public IEnumerable<OtzariaDbLine> BookLines(long bookId, IDictionary<long, string>? unreadable = null)
         {
             if (SeforimDbNoteIds.IsVirtual(bookId))
                 throw new ArgumentException("a notes book feeds no lines in an index of lines of parts", nameof(bookId));
-            long lastIndex = -(1L << 62), lastId = -(1L << 62);
-            int limit = BookLinesChunk;
-            while (true)
+            string from = ", l.id, " + TextCols(ContentCol) + " FROM line l" + ContentJoin + " WHERE l.bookId = $1 AND ";
+            // SQLite orders NULL before every number, TEXT and BLOB after them
+            string placed = "SELECT " + NumCol("l.lineIndex") + from
+                + "l.lineIndex < '' AND (l.lineIndex > $2 OR (l.lineIndex = $2 AND l.id > $3)) ORDER BY l.lineIndex, l.id LIMIT ";
+            string unplaced = "SELECT NULL" + from
+                + "(l.lineIndex IS NULL OR l.lineIndex >= '') AND l.id > $2 ORDER BY +l.id LIMIT ";
+            foreach (bool hasPlace in new[] { true, false })
             {
-                var rows = Select("SELECT l.id, l.lineIndex, " + ContentCol + " FROM line l" + ContentJoin
-                    + " WHERE l.bookId = $1 AND (l.lineIndex > $2 OR (l.lineIndex = $3 AND l.id > $4))"
-                    + " ORDER BY l.lineIndex, l.id LIMIT " + limit.ToString(CultureInfo.InvariantCulture),
-                    bookId, lastIndex, lastIndex, lastId);
-                var chunk = new List<OtzariaDbLine>();
-                long bytes = 0;
-                foreach (var r in rows)
+                object lastIndex = -(1L << 62);
+                long lastId = -(1L << 62);
+                int limit = BookLinesChunk;
+                while (true)
                 {
-                    long id = Long(r[0])!.Value;
-                    var line = new OtzariaDbLine(id, bookId, Long(r[1]) ?? 0, Text(id, r[2]));
-                    chunk.Add(line);
-                    bytes += 2L * line.Text.Length + 64;
-                    if (bytes >= BookLinesChunkBytes) break;
+                    string count = limit.ToString(CultureInfo.InvariantCulture);
+                    var rows = hasPlace ? Select(placed + count, bookId, lastIndex, lastId) : Select(unplaced + count, bookId, lastId);
+                    var chunk = new List<OtzariaDbLine>();
+                    long bytes = 0;
+                    foreach (var r in rows)
+                    {
+                        lastIndex = r[0] ?? lastIndex;
+                        lastId = Long(r[1])!.Value;
+                        var line = FedLine(lastId, bookId, r[0], r[2], r[3], unreadable);
+                        chunk.Add(line);
+                        bytes += 2L * line.Text.Length + 64;
+                        if (bytes >= BookLinesChunkBytes) break;
+                    }
+                    bool full = chunk.Count < rows.Count;
+                    foreach (var l in chunk) yield return l;
+                    if (!full && rows.Count < limit) break;
+                    limit = full ? chunk.Count : BookLinesChunk;
                 }
-                bool full = chunk.Count < rows.Count;
-                foreach (var l in chunk) yield return l;
-                if (!full && rows.Count < limit) yield break;
-                limit = full ? chunk.Count : BookLinesChunk;
-                lastIndex = chunk[chunk.Count - 1].LineIndex;
-                lastId = chunk[chunk.Count - 1].Id;
+            }
+        }
+
+        private OtzariaDbLine FedLine(long id, long bookId, object? index, object? type, object? bytes,
+            IDictionary<long, string>? unreadable)
+        {
+            long lineIndex = index is long i ? i : 0;
+            try
+            {
+                if (!(index is long)) throw new SeforimDbContentCodecException("Line " + id + ": its lineIndex is not an integer.");
+                return new OtzariaDbLine(id, bookId, lineIndex, Text(id, type, bytes));
+            }
+            catch (SeforimDbContentCodecException e) when (unreadable != null)
+            {
+                unreadable[id] = "indexed as an empty line: " + e.Message;
+                return new OtzariaDbLine(id, bookId, lineIndex, "");
             }
         }
 
         /// <summary>The <c>line_note</c> rows of real lines (Dart <c>lineNoteRows</c>): each line's rows in
-        /// <c>noteIndex</c> order; a line without notes is absent; an unreadable body is left out.</summary>
-        public Dictionary<long, List<OtzariaLineNote>> LineNoteRows(IReadOnlyList<long> lineIds)
+        /// <c>noteIndex</c> order; a line without notes is absent; a row that cannot be
+        /// decoded is left out, its error added to <paramref name="unreadable"/> under its virtual line id (its source
+        /// line's when the <c>noteIndex</c> is no integer).</summary>
+        public Dictionary<long, List<OtzariaLineNote>> LineNoteRows(IReadOnlyList<long> lineIds,
+            IDictionary<long, string>? unreadable = null)
         {
             var result = new Dictionary<long, List<OtzariaLineNote>>();
+            void LeftOut(long id, string why) { if (unreadable != null) unreadable[id] = "a note is left out: " + why; }
             if (!HasNotes) return result;
             var ids = new List<long>();
             var seen = new HashSet<long>();
@@ -271,17 +336,23 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
             for (int i = 0; i < ids.Count; i += 900)
             {
                 var chunk = ids.GetRange(i, Math.Min(900, ids.Count - i));
-                var sql = "SELECT n.lineId, n.noteIndex, n.charPos, n.hasMarker, n.body FROM line_note n JOIN line l ON l.id = n.lineId"
+                var sql = "SELECT n.lineId, " + IntCol("n.noteIndex") + ", " + IntCol("n.charPos") + ", " + IntCol("n.hasMarker") + ","
+                    + " typeof(n.charPos) IN ('integer', 'null') AND typeof(n.hasMarker) IN ('integer', 'null'), "
+                    + TextCols("n.body") + " FROM line_note n JOIN line l ON l.id = n.lineId"
                     + " WHERE n.lineId IN (" + string.Join(",", chunk.Select((_, k) => "$" + (k + 1))) + ") ORDER BY n.lineId, n.noteIndex";
                 foreach (var r in Select(sql, chunk.Cast<object>().ToArray()))
                 {
-                    long lineId = Long(r[0])!.Value, noteIndex = Long(r[1]) ?? -1;
+                    long lineId = Long(r[0])!.Value;
+                    if (r[1] == null) { LeftOut(lineId, "its noteIndex is not an integer."); continue; }
+                    long noteIndex = Long(r[1])!.Value;
                     if (noteIndex < 0 || noteIndex > SeforimDbNoteIds.MaxNoteIndex) continue;
+                    long id = SeforimDbNoteIds.EncodeLine(lineId, noteIndex);
+                    if (Long(r[4]) != 1) { LeftOut(id, "its charPos or hasMarker is not an integer."); continue; }
                     string body;
-                    try { body = Text(SeforimDbNoteIds.EncodeLine(lineId, noteIndex), r[4]); }
-                    catch (SeforimDbContentCodecException) { continue; }
+                    try { body = Text(id, r[5], r[6]); }
+                    catch (SeforimDbContentCodecException e) { LeftOut(id, e.Message); continue; }
                     if (!result.TryGetValue(lineId, out var list)) result[lineId] = list = new List<OtzariaLineNote>();
-                    list.Add(new OtzariaLineNote((int)(Long(r[2]) ?? -1), (Long(r[3]) ?? 0) != 0, body));
+                    list.Add(new OtzariaLineNote((int)Math.Max(int.MinValue, Math.Min(int.MaxValue, Long(r[2]) ?? -1)), (Long(r[3]) ?? 0) != 0, body));
                 }
             }
             return result;
@@ -304,12 +375,12 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
             for (int i = 0; i < ids.Count; i += 900)
             {
                 var chunk = ids.GetRange(i, Math.Min(900, ids.Count - i));
-                var sql = "SELECT l.id, " + ContentCol + " FROM line l" + ContentJoin
+                var sql = "SELECT l.id, " + TextCols(ContentCol) + " FROM line l" + ContentJoin
                     + " WHERE l.id IN (" + string.Join(",", chunk.Select((_, k) => "$" + (k + 1))) + ")";
                 foreach (var r in Select(sql, chunk.Cast<object>().ToArray()))
                 {
                     long id = Long(r[0])!.Value;
-                    try { lines[id] = Text(id, r[1]); }
+                    try { lines[id] = Text(id, r[1], r[2]); }
                     catch (SeforimDbContentCodecException) { }
                 }
             }

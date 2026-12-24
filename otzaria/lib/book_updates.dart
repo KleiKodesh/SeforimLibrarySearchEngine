@@ -18,8 +18,8 @@ class BookUpdateCancelled implements Exception {
 /// What [updateChangedBooks] did.
 class BookUpdateReport {
   /// False: a per-book update cannot serve this change (no built index, the
-  /// DB has no `book.contentHash`, or an index without the per-book record
-  /// whose DB already changed): rebuild.
+  /// DB has no `book.contentHash`, or an index without the per-book record):
+  /// rebuild.
   bool applicable = true;
   String reason = '';
   int changed = 0, added = 0, removed = 0, linesWritten = 0;
@@ -42,8 +42,9 @@ class BookUpdateReport {
 }
 
 /// The index payload of the demo: `{"lines":N,"db":fingerprint,"notes":0|1}`
-/// from the build, plus (issue #29) `"books":{"id":[hash,lines,notes]}` and
-/// `"pending":[ids]` once per-book updates run.
+/// and, when the DB has content hashes, `"books":{"id":[hash,lines,notes]}` and
+/// `"order"` from the build, plus `"pending":[ids]` while a per-book update runs
+/// (issue #29).
 class _Payload {
   _Payload(this.json);
   final Map<String, dynamic> json;
@@ -181,21 +182,9 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
 
   final recorded = payload.books;
   if (recorded == null) {
-    // built before the per-book record: adopt the DB's hashes when it still is
-    // the database the index was built from
-    if (dbChanged) return notApplicable('index has no per-book record and the DB changed');
-    payload.books = current;
-    // such an index was built in seforim.db's catalog order: stamped so, the
-    // next call repacks it into the host's order when that differs
-    payload.json['order'] ??= _orderStamp(_fedOrder(db, null, textParts));
-    final w = index.openWriter(heapBytes: 30000000, threads: 1);
-    try {
-      w.commit('$payload');
-    } finally {
-      w.close();
-    }
-    log?.call('recorded ${current.length} book hashes');
-    return report;
+    // a full build records its books when the DB has book.contentHash
+    // (index_builder); without the record nothing tells which books changed
+    return notApplicable('the index has no per-book record: rebuild it');
   }
 
   final todo = {...payload.pending};

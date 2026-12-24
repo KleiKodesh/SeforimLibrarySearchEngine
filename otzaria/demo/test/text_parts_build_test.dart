@@ -183,8 +183,6 @@ void main() {
     final idx = '${tmp.path}/update';
     const options = IndexOptions(textParts: true);
     await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(path), idx, options: options, nativePath: native).toList();
-    // record the per-book hashes (the first update after a build adopts them)
-    await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(path), idx, options: options, nativePath: native).toList();
     final w = sqlite3.open(path);
     w.execute("UPDATE line_note SET body = 'lambda' WHERE lineId = 5");
     w.execute("INSERT INTO line_note VALUES (2, 0, 0, 1, 'mu')");

@@ -11,9 +11,8 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
     /// <summary>What <see cref="OtzariaBookUpdates.UpdateChangedBooks"/> did (Dart <c>BookUpdateReport</c>).</summary>
     public sealed class OtzariaBookUpdateReport
     {
-        /// <summary>False: a per-book update cannot serve this change (no built index, the database has no
-        /// <c>book.contentHash</c>, an index of another layout, or an index without the per-book record whose
-        /// database already changed): rebuild.</summary>
+        /// <summary>False: a per-book update cannot serve this change (no built index, the database changed and
+        /// has no <c>book.contentHash</c>, an index of another layout, or one without the per-book record): rebuild.</summary>
         public bool Applicable { get; internal set; } = true;
         public string Reason { get; internal set; } = "";
         public int Changed { get; internal set; }
@@ -24,6 +23,8 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
         /// the catalog order (positions renumbered).</summary>
         public bool Repack { get; internal set; }
         public bool MergeStarted { get; internal set; }
+        /// <summary>Lines that could not be read or laid out (written empty) and notes left out.</summary>
+        public List<OtzariaSkippedLine> Skipped { get; } = new List<OtzariaSkippedLine>();
 
         /// <summary>True when the update wrote nothing (every book's hash as recorded).</summary>
         public bool NothingChanged => Applicable && Changed == 0 && Added == 0 && Removed == 0;
@@ -31,7 +32,8 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
         public override string ToString() => !Applicable
             ? "per-book update not applicable: " + Reason
             : Changed + " changed, " + Added + " added, " + Removed + " removed books; " + LinesWritten + " lines written; "
-              + "background " + (Repack ? "repack" : "merge") + " " + (MergeStarted ? "started" : "not needed");
+              + "background " + (Repack ? "repack" : "merge") + " " + (MergeStarted ? "started" : "not needed")
+              + (Skipped.Count == 0 ? "" : "; " + Skipped.Count + " lines skipped");
     }
 
     /// <summary>
@@ -45,6 +47,35 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
     /// </summary>
     public static class OtzariaBookUpdates
     {
+        /// <summary>The library books in catalog order (no virtual notes books): the order positions follow.</summary>
+        internal static List<long> BookOrder(OtzariaSeforimSource db)
+        {
+            var order = new List<long>();
+            foreach (long b in db.CatalogBookOrder()) if (!SeforimDbNoteIds.IsVirtual(b)) order.Add(b);
+            return order;
+        }
+
+        /// <summary>The per-book record: id -&gt; [hash, lines, notes] (notes 0: a line's notes are its parts),
+        /// Dart <c>bookRecord</c>.</summary>
+        private static Dictionary<long, long[]> Record(Dictionary<long, long> hashes, Dictionary<long, long> counts)
+        {
+            var current = new Dictionary<long, long[]>();
+            foreach (var e in hashes)
+                current[e.Key] = new[] { e.Value, counts.TryGetValue(e.Key, out long n) ? n : 0, 0 };
+            return current;
+        }
+
+        /// <summary>A build's final payload with its per-book record (<c>books</c>, <c>order</c>) as of the
+        /// build's start, as Dart's index_builder writes it, so the next update finds what changed.</summary>
+        internal static string WithBookRecord(string payload, Dictionary<long, long> hashes,
+            Dictionary<long, long> counts, IReadOnlyList<long> order)
+        {
+            var p = Payload.Parse(payload)!;
+            p.SetBooks(Record(hashes, counts));
+            p.Set("order", Json(OrderStamp(order)));
+            return p.ToString();
+        }
+
         /// <summary>A stamp of the catalog book order the positions follow (Dart <c>_orderStamp</c>: FNV-1a over
         /// the ids, 32 bit, lower-case hex without leading zeros).</summary>
         public static string OrderStamp(IReadOnlyList<long> order)
@@ -83,15 +114,21 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
             var payload = Payload.Parse(info.Payload);
             if (payload == null) return NotApplicable("no built index");
             var hashes = db.BookContentHashes();
-            if (hashes == null) return NotApplicable("the database has no book.contentHash");
             string fingerprint = db.Fingerprint();
             bool dbChanged = payload.GetString("db") != fingerprint;
             // only lines of parts (Otzaria's format): a line's notes are its parts, notes books feed nothing
             if (!info.TextParts) return NotApplicable("not an index of lines of parts: rebuild it");
             if (info.Payload != null && !OtzariaIndexFormat.HasOtzariaNoteLayout(info))
                 return NotApplicable("index built with the old appended footnote layout: rebuild it");
-            var order = new List<long>();
-            foreach (long b in db.CatalogBookOrder()) if (!SeforimDbNoteIds.IsVirtual(b)) order.Add(b);
+            if (hashes == null)
+            {
+                // nothing tells which books changed: the index stays while the database is the one it was built from
+                // (Dart bookUpdateNeeded), else a rebuild
+                if (dbChanged) return NotApplicable("the database has no book.contentHash");
+                report.MergeStarted = index.StartBackgroundMerge();
+                return report;
+            }
+            var order = BookOrder(db);
             var counts = db.BookLineCounts();
             var first = new Dictionary<long, long>();   // engine positions, from 0
             long next = 0;
@@ -100,21 +137,12 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
                 first[b] = next;
                 next += counts.TryGetValue(b, out long n) ? n : 0;
             }
-            var current = new Dictionary<long, long[]>();
-            foreach (var e in hashes)
-                current[e.Key] = new[] { e.Value, counts.TryGetValue(e.Key, out long n) ? n : 0, 0 };
+            var current = Record(hashes, counts);
 
+            // a full build records its books when the database has book.contentHash (OtzariaIndexBuilder, Dart
+            // index_builder); without the record nothing tells which books changed
             var recorded = payload.Books();
-            if (recorded == null)
-            {
-                // built before the per-book record: adopt the database's hashes when it still is the one built from
-                if (dbChanged) return NotApplicable("index has no per-book record and the DB changed");
-                payload.SetBooks(current);
-                payload.Set("order", Json(OrderStamp(order)));
-                using (var w = index.OpenWriter(30000000, 1)) w.Commit(payload.ToString());
-                log?.Invoke("recorded " + current.Count + " book hashes");
-                return report;
-            }
+            if (recorded == null) return NotApplicable("the index has no per-book record: rebuild it");
 
             var todo = new List<long>();
             var inTodo = new HashSet<long>();
@@ -180,7 +208,7 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
                     {
                         if (first.TryGetValue(book, out long start))
                         {
-                            foreach (var doc in OtzariaIndexBuilder.BookLineDocuments(db, book, start))
+                            foreach (var doc in OtzariaIndexBuilder.BookLineDocuments(db, book, start, report.Skipped))
                             {
                                 var d = doc;
                                 // the book was deleted first: its first line opens a scope (Dart ScopeKeyRule)

@@ -173,6 +173,66 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
+  test('a replaced document gets a new number: earlier hits are stale (issue #55 item 208)', () async {
+    SeforimNative.load(_nativePath());
+    final tmp = Directory.systemTemp.createTempSync('se_user_replace_');
+    final lib = SeforimIndex.create('${tmp.path}/lib');
+    final w = lib.openWriter(heapBytes: 30000000, threads: 1);
+    w.add(const LineDocument(lineId: 5, position: 0, bookId: 1, text: 'alpha'));
+    w.commit();
+    w.close();
+    lib.close();
+    final worker = await SearchWorker.spawn('${tmp.path}/lib', nativePath: _nativePath());
+    final (user, _) = await UserIndex.open(worker, '${tmp.path}/user', create: true, library: const IndexOptions());
+    Future<List<int>> omega() async {
+      final r = await worker.search(SearchOptions(terms: ftsTerms('omega'), sources: SearchSources.peers));
+      final hits = [for (final h in await r.hits(0, 100)) h.lineId];
+      await r.close();
+      return hits;
+    }
+
+    await user.update(put: [
+      ('c:/changing.txt', 's1', const [UserDocumentLine('omega one'), UserDocumentLine('omega two')], true),
+    ]);
+    var before = await omega();
+    expect(before, hasLength(2));
+    expect(user.lineSources(before).every((s) => s != null), isTrue);
+    final seen = {user.documents().single.bookId};
+    // the number of this path and stamp, the same in C# (SelfTest.UserIndexes.cs)
+    expect(seen.single, userIdBase + 572756305057);
+    for (var round = 2; round <= 4; round++) {
+      await user.update(put: [
+        ('c:/changing.txt', 's$round',
+            const [UserDocumentLine('psi one'), UserDocumentLine('omega new'), UserDocumentLine('omega newer')], true),
+      ]);
+      final stale = user.lineSources(before);
+      expect(stale.every((s) => s == null), isTrue, reason: 'round $round: earlier hits are stale');
+      expect([for (var i = 0; i < before.length; i++) UserIndex.isStale(before[i], stale[i])].every((x) => x), isTrue);
+      expect(await user.lineTexts(before), [null, null]);
+      expect(seen.add(user.documents().single.bookId), isTrue, reason: 'round $round: a number never used before');
+      final fresh = await omega();
+      expect(await user.lineTexts(fresh), ['omega new', 'omega newer']);
+      before = fresh;
+    }
+    // deleted and committed first, put again later: no less stale
+    for (var round = 5; round <= 6; round++) {
+      await user.update(delete: ['c:/changing.txt']);
+      expect(user.documents(), isEmpty);
+      await user.update(put: [
+        ('c:/changing.txt', 's$round',
+            const [UserDocumentLine('psi one'), UserDocumentLine('omega new'), UserDocumentLine('omega newer')], true),
+      ]);
+      expect(user.lineSources(before), [null, null], reason: 'round $round: hits from before the delete are stale');
+      expect(await user.lineTexts(before), [null, null]);
+      expect(seen.add(user.documents().single.bookId), isTrue, reason: 'round $round: a number never used before');
+      before = await omega();
+      expect(before, hasLength(2));
+    }
+    await user.close();
+    await worker.close();
+    tmp.deleteSync(recursive: true);
+  });
+
   test('user documents: same-section scopes by the host rule (headings, page changes)', () async {
     SeforimNative.load(_nativePath());
     final tmp = Directory.systemTemp.createTempSync('se_user_scope_');

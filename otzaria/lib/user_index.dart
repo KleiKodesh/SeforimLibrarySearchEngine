@@ -7,7 +7,7 @@
 // and path rules. It moves with the rest of `db/` to Otzaria's own code.
 //
 // Ids: book 2^62 + n, line id = position = 2^62 + (n << 22) + line, n = 40
-// bits of a hash of the document's path. The library's ids stay below 2^62.
+// bits of a hash of the document's path and stamp. The library's ids stay below 2^62.
 import 'dart:convert';
 import 'dart:io';
 
@@ -130,12 +130,13 @@ class DocumentScopeKeys {
   }
 }
 
-/// The document number of a (normalized) path: 40 bits of a fixed 64-bit
-/// hash (FNV-1a + a finalizer); [salt] re-hashes when it is taken. The same
-/// as Kitvei HaKodesh's C# user index.
-int userDocNumber(String path, int salt) {
+/// The document number of a (normalized) path in the version the host's [stamp]
+/// names: 40 bits of a fixed 64-bit hash (FNV-1a over the path, a zero byte and
+/// the stamp, + a finalizer); [salt] re-hashes when it is taken. The same as
+/// Kitvei HaKodesh's C# user index.
+int userDocNumber(String path, String stamp, int salt) {
   var h = 0xcbf29ce484222325 ^ (salt * 0x9e3779b97f4a7c15);
-  for (final b in utf8.encode(path)) {
+  for (final b in utf8.encode('$path\u0000$stamp')) {
     h = (h ^ b) * 0x100000001b3; // wraps mod 2^64 on the VM
   }
   h ^= h >>> 33;
@@ -236,17 +237,21 @@ class _Registry {
     return r;
   }
 
-  /// Records [path] with no lines; returns its number and the one it had.
+  /// Records [path] with no lines; returns its number and the one it had. The
+  /// number comes from the path AND the stamp (issue #55 item 208), so a new
+  /// version of a file has another number than the old one, also when the old
+  /// one was deleted and committed first: a hit of a search opened before
+  /// resolves to nothing (stale), never to the new version's line. A replaced
+  /// document never keeps its number, whatever the stamp.
   (int, int?) put(String path, String stamp, bool stored) {
     final old = docs[path]?.no;
-    var no = old;
-    if (no == null) {
-      for (var salt = 0;; salt++) {
-        no = userDocNumber(path, salt);
-        if (!byNo.containsKey(no)) break;
-        if (salt > 100000) throw SeforimEngineException('no free document number for this path');
-      }
+    late int no;
+    for (var salt = 0;; salt++) {
+      no = userDocNumber(path, stamp, salt);
+      if (no != old && !byNo.containsKey(no)) break;
+      if (salt > 100000) throw SeforimEngineException('no free document number for this path');
     }
+    if (old != null) byNo.remove(old);
     docs[path] = _Entry(no, stamp, stored);
     byNo[no] = path;
     return (no, old);
@@ -375,8 +380,16 @@ final class UserIndex {
     return out;
   }
 
-  /// Where each line comes from (null for a library line or an unknown id).
+  /// Where each line comes from: null for a library line, an unknown id, or a
+  /// STALE hit, a line of a document replaced or deleted since the search ran
+  /// (a replaced document gets a new number; see [isStale]: the file changed,
+  /// search again).
   List<UserLineSource?> lineSources(List<int> lineIds) => [for (final id in lineIds) _reg.resolve(id)];
+
+  /// True for a hit of the user range whose [lineSources] entry is null: its
+  /// document was replaced or deleted after the search ran (the app shows "the
+  /// file changed, search again"), not an error.
+  static bool isStale(int lineId, UserLineSource? source) => source == null && lineId >= userIdBase;
 
   /// The stored text of each line (null for a library line, an unknown id, or
   /// a document put with `storeText: false`).

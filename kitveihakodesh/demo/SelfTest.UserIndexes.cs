@@ -249,6 +249,49 @@ namespace SeforimSearch.Demo
             int R(string q) => Hits(raw.Index, new SearchOptions(FtsQuerySyntax.Terms(q)) { SameSection = true }).Count;
             Check(R("alpha beta") == 0, "no scope key: each line is a scope of its own");
             Check(R("beta delta") > 0, "the caller's scope keys are stored as given");
+
+            // issue #55 item 208: a replaced document gets a new number, so the hits of a search opened before the
+            // replace come back stale (no source, no text), never as the new version's lines; a fresh search finds it
+            using var rp = UserSpaceIndex.Create(Path.Combine(root, "replace"));
+            void PutOne(string stamp, params string[] texts)
+            {
+                var w = rp.OpenWriter(50_000_000, 1);
+                w.PutDocument("c:/changing.txt", stamp, texts.Select(t => new UserDocumentLine(t)).ToArray());
+                w.Commit();
+                w.Dispose();
+            }
+            PutOne("s1", "omega one", "omega two");
+            var before = Hits(rp.Index, new SearchOptions(FtsQuerySyntax.Terms("omega")));
+            Check(before.Count == 2 && rp.LineSources(before).All(x => x != null), "before the replace: two current hits");
+            var seen = new HashSet<long> { rp.Documents()[0].BookId };
+            Check(seen.Contains(UserSpaceIndex.IdBase + 572756305057L), "the number of this path and stamp, the same in Dart (user_index_test.dart)");
+            for (int round = 2; round <= 4; round++)
+            {
+                PutOne("s" + round, "psi one", "omega new", "omega newer");
+                var stale = rp.LineSources(before);
+                Check(stale.All(x => x == null) && before.All(id => UserSpaceIndex.IsStale(id, null)),
+                    "round " + round + ": hits of the earlier search are stale");
+                Check(rp.LineTexts(before).All(t => t == null), "round " + round + ": no text for a stale hit");
+                Check(seen.Add(rp.Documents()[0].BookId), "round " + round + ": a new document number, never one used before");
+                var fresh = Hits(rp.Index, new SearchOptions(FtsQuerySyntax.Terms("omega")));
+                Check(fresh.Count == 2 && rp.LineTexts(fresh).SequenceEqual(new[] { "omega new", "omega newer" }),
+                    "round " + round + ": a fresh search finds the new version");
+                before = fresh;
+            }
+            // deleted and committed first, put again later (what a host does whose new text comes after): no less stale
+            for (int round = 5; round <= 6; round++)
+            {
+                var w = rp.OpenWriter(50_000_000, 1);
+                Check(w.DeleteDocuments(new[] { "c:/changing.txt" }) == 1, "round " + round + ": deleted");
+                w.Commit();
+                w.Dispose();
+                PutOne("s" + round, "psi one", "omega new", "omega newer");
+                Check(rp.LineSources(before).All(x => x == null) && rp.LineTexts(before).All(t => t == null),
+                    "round " + round + ": hits from before the delete are stale");
+                Check(seen.Add(rp.Documents()[0].BookId), "round " + round + ": a number not used before");
+                before = Hits(rp.Index, new SearchOptions(FtsQuerySyntax.Terms("omega")));
+                Check(before.Count == 2, "round " + round + ": a fresh search finds the new version");
+            }
         }
     }
 }

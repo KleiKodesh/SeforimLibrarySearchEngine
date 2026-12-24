@@ -32,7 +32,7 @@ void main() {
   }
 
   // the demo's build: catalog order, positions from 0, payload as bin/otzaria_demo.dart
-  void build(SeforimDb db, String idx) {
+  void build(SeforimDb db, String idx, {bool record = true}) {
     final index = SeforimIndex.create(idx);
     final w = index.openWriter(heapBytes: 30000000, threads: 1);
     var position = 0;
@@ -41,7 +41,15 @@ void main() {
         w.add(LineDocument(lineId: l.id, position: position++, bookId: l.bookId, text: l.text));
       }
     }
-    w.commit('{"lines":$position,"db":"${db.fingerprint()}","notes":0}');
+    w.commit(jsonEncode({
+      'lines': position,
+      'db': db.fingerprint(),
+      'notes': 0,
+      if (record) ...{
+        'books': bookRecord(db.bookContentHashes()!, db.bookLineCounts(), false),
+        'order': bookOrderStamp(db.catalogBookOrder()),
+      },
+    }));
     w.mergeAndClose();
     index.close();
   }
@@ -90,11 +98,8 @@ void main() {
     var db = SeforimDb.open(dbPath);
     build(db, idx);
     var index = SeforimIndex.open(idx);
-    // adoption: the build's payload gets the per-book record
     var r = updateChangedBooks(index, db);
     expect(r.applicable, isTrue);
-    expect(jsonDecode(index.info().payload!)['books'], isNotNull);
-    r = updateChangedBooks(index, db);
     expect(r.changed + r.added + r.removed, 0);
 
     // book 1 changed, same count: only it is rewritten, positions kept
@@ -150,7 +155,6 @@ void main() {
     final db = SeforimDb.open(dbPath);
     build(db, idx);
     final index = SeforimIndex.open(idx);
-    updateChangedBooks(index, db); // adopt
     // book 3 moves first; book 1 changes with the same line count
     sql("UPDATE book SET orderIndex = 0 WHERE id = 3; UPDATE line SET content = 'alpha z' WHERE id = 1; "
         'UPDATE book SET contentHash = 101 WHERE id = 1');
@@ -163,15 +167,17 @@ void main() {
     db.close();
   });
 
-  test('a DB without contentHash or an index without the record and a changed DB: not applicable', () {
+  test('an index without the per-book record: not applicable, nothing written', () {
     final idx = '${dir.path}/idx';
     final db = SeforimDb.open(dbPath);
-    build(db, idx);
+    build(db, idx, record: false);
     final index = SeforimIndex.open(idx);
-    // the file stamp moves: the build payload cannot tell which books changed
-    sql("UPDATE line SET content = 'x' WHERE id = 1");
-    File(dbPath).setLastModifiedSync(DateTime.now().add(const Duration(seconds: 5)));
-    expect(updateChangedBooks(index, db).applicable, isFalse);
+    final payload = index.info().payload;
+    expect(bookUpdateNeeded(index, db), isTrue);
+    final r = updateChangedBooks(index, db);
+    expect(r.applicable, isFalse);
+    expect(r.reason, contains('no per-book record'));
+    expect(index.info().payload, payload);
     index.close();
     db.close();
   });

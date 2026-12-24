@@ -2810,6 +2810,37 @@ pub(crate) struct Matcher {
 }
 
 impl Matcher {
+    /// The most positions a crossing match spans on the two lines joined
+    /// (its last matched word's position minus its first), as [`locate`]
+    /// (`crossing`) decides it on positions: an ordered proximity's gaps
+    /// plus one each, an any-order window's span, FtsLib's distance plus
+    /// one per slot but the first (`locate_tokenized_within`'s `max_span`).
+    /// None: no limit (a gap or the distance unbounded, words anywhere).
+    ///
+    /// [`locate`]: Matcher::locate
+    pub(crate) fn cross_span(&self) -> Option<usize> {
+        if let Some(p) = self.cross_proximity.as_ref().or(self.proximity.as_ref()) {
+            return match p {
+                Proximity::Ordered { gaps } => gaps.iter().try_fold(0usize, |span, &g| {
+                    (g != crate::search::options::ProximitySpec::NO_LIMIT).then(|| span.saturating_add(g as usize + 1))
+                }),
+                Proximity::AnyOrder { max_span } => Some(*max_span as usize),
+            };
+        }
+        if self.max_word_distance == usize::MAX {
+            return None;
+        }
+        let all = self.prepared.group_count();
+        let denominator = if self.min_groups > 0 && self.min_groups < all {
+            self.min_groups
+        } else if self.original_group_count > 0 {
+            self.original_group_count
+        } else {
+            all
+        };
+        Some(self.max_word_distance.saturating_add(denominator.saturating_sub(1)))
+    }
+
     /// A passing snippet with marks holding THIS matcher's term ordinals,
     /// over the text the locator last tokenized (`crossing`: two lines
     /// joined by `tokenize_pair`; the window must cross the break).

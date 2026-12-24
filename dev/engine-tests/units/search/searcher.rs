@@ -2193,8 +2193,10 @@ fn cross_line_deleted_next_line_and_in_line_wins() {
 /// book filter, resume, no-cross lines, edge enumerators, a deleted line) on
 /// both flavours and on layouts of one to five segments built
 /// deterministically (one indexing thread, a commit per segment: pairs
-/// across a segment boundary). A rare word (and a wildcard over its two
-/// forms, and over a common word's) beside common ones: the pass reads the
+/// across a segment boundary). Filler words keep some query words away from
+/// the line edges (a slot counts on a side only near that edge). A rare
+/// word (and a wildcard over its two forms, and over a common word's)
+/// beside common ones: the pass reads the
 /// rarest slot and seeks the others at its lines, or walks them
 /// (`SearchPaths::cross_line_seek` off, an index not sorted by position);
 /// both give the reference's lines.
@@ -2202,6 +2204,7 @@ fn cross_line_deleted_next_line_and_in_line_wins() {
 fn cross_line_pass_equals_text_reference() {
     const Q: &str = "\u{05e7}";
     const XR: &str = "\u{05e1}\u{05e2}\u{05e4}";
+    const FILL: &str = "\u{05e8}\u{05e9}\u{05ea}";
     let words = [XA, XB, XC, XF];
     // an enumerated corpus: every line 1-3 words, some edge enumerators
     let mut texts: Vec<String> = Vec::new();
@@ -2225,6 +2228,13 @@ fn cross_line_pass_equals_text_reference() {
         // a second form of a common word (`XA*`)
         if i % 4 == 3 {
             line.push(format!("{XA}\u{05e9}"));
+        }
+        // filler words: the query words further from the line's edges
+        if i % 5 == 0 {
+            (0..1 + i % 3).for_each(|_| line.insert(0, FILL.to_string()));
+        }
+        if i % 5 == 3 {
+            (0..1 + i % 4).for_each(|_| line.push(FILL.to_string()));
         }
         texts.push(line.join(" "));
     }
@@ -2268,6 +2278,10 @@ fn cross_line_pass_equals_text_reference() {
             SearchOptions { proximity: Some(ProximitySpec::AnyOrder { distance: 2 }), ..base(format!("{XR} {XF}")) },
             base(format!("{XA}* {XR}*")),
             SearchOptions { word_match: Some(seforim_engine::search::options::WordMatchSpec::AtLeast { count: 2 }), ..base(format!("{XR}* {XA} {XB}")) },
+            SearchOptions { proximity: Some(ProximitySpec::Ordered { gaps: vec![3] }), ..base(format!("{XA} {XC}")) },
+            SearchOptions { proximity: Some(ProximitySpec::AnyOrder { distance: 3 }), ..base(format!("{XR}* {XB}")) },
+            SearchOptions { max_word_distance: Some(4), require_ordered: true, ..base(format!("{XB} {XA}*")) },
+            SearchOptions { max_word_distance: Some(3), ..base(format!("{XC} {XR}*")) },
         ]
     };
     let mut crossed = 0;
@@ -2324,6 +2338,55 @@ fn cross_line_pass_equals_text_reference() {
         }
     }
     assert!(crossed > 50, "too few crossed pairs to compare: {crossed}");
+}
+
+/// A streamed cross-line search decides each chunk of in-line hits with its
+/// own lines, the slots' unions going on from chunk to chunk (the lines at
+/// a chunk's last position carried to the next): its hits equal one pass
+/// over every line (`SearchPaths::stream` off), with seeks and with walks.
+/// Period 3 (an in-line hit, then a pair across the break) and over 1,024
+/// in-line hits: several chunks, each ending right before a pair's first
+/// line.
+#[test]
+fn cross_line_streamed_chunks_equal_one_pass() {
+    let texts: Vec<String> = (0..4200usize)
+        .map(|i| match i % 3 {
+            0 => format!("{XA} {XB}"),
+            1 => format!("{XF} {XA}"),
+            _ => format!("{XB} {XF}"),
+        })
+        .collect();
+    let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1 + (i / 700) as u64, t, false)).collect();
+    let dir = tempfile::tempdir().unwrap();
+    let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    for d in &docs {
+        w.add(d).unwrap();
+    }
+    w.commit(None).unwrap();
+    let base = |q: String| SearchOptions { cross_line: true, ..ftslib_query_syntax::opts_plain(&q) };
+    let requests = [
+        SearchOptions { proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }), ..base(format!("{XA} {XB}")) },
+        SearchOptions { proximity: Some(ProximitySpec::AnyOrder { distance: 1 }), ..base(format!("{XB} {XA}")) },
+        base(format!("{XA} {XB}")),
+    ];
+    for (n, o) in requests.iter().enumerate() {
+        let request = o.to_request(false).unwrap();
+        for seek in [true, false] {
+            index.set_search_paths(seforim_engine::SearchPaths { cross_line_seek: seek, ..Default::default() });
+            let mut s = index.search_streaming(&request, None).unwrap();
+            while !s.pull(s.hits.len() + 1, Some(std::time::Duration::from_secs(10))).unwrap() {}
+            index.set_search_paths(seforim_engine::SearchPaths { cross_line_seek: seek, stream: false, ..Default::default() });
+            let one = index.search(&request).unwrap();
+            let got: Vec<(u64, Option<u64>)> = s.hits.iter().map(|h| (h.line_id, h.next_line_id)).collect();
+            let want: Vec<(u64, Option<u64>)> = one.hits.iter().map(|h| (h.line_id, h.next_line_id)).collect();
+            assert_eq!(got, want, "request {n} seek={seek}");
+            // every pair line (1 mod 3) crosses, but a book's last line (1399, 3499)
+            let crossed = got.iter().filter(|h| h.0 % 3 == 1 && h.1.is_some()).count();
+            assert_eq!(crossed, 1398, "request {n} seek={seek}");
+        }
+    }
+    index.set_search_paths(seforim_engine::SearchPaths::default());
 }
 
 /// Resume after a position (FtsLib's `afterPosition`): cross-line hits

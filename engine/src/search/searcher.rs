@@ -4651,7 +4651,7 @@ impl CrossRun {
                 cancel,
                 range: Some((self.lo, hi)),
             },
-            Some(&self.columns),
+            Some(&mut self.columns),
         )?;
         if crate::engine_timing() {
             eprintln!(

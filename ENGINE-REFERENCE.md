@@ -1416,7 +1416,17 @@ way: every query, collector and statistic sees one index with more segments.
     rare word's lines, not a walk of every line with every term (the bitmap
     pass before it: each slot's lines as bitmaps over every position, read
     through a `SimpleUnion` that visited every term per line, 22-62 s for
-    such queries in issue #55). The pairs' positions are then read
+    such queries in issue #55). When the pairs are decided on positions
+    and the rule bounds a crossing match's span (an ordered proximity's gaps
+    plus one each, an any-order window, FtsLib's distance plus one per slot
+    but the first: `Matcher::cross_span`), a slot counts on L only with a
+    word within that span of L's last content word, and on L+1 only within
+    it of L+1's first (the postings' positions; a crossing match holds a
+    word on each line): a common driving word (`אמר` of `אמר לו לא`) yields
+    only the lines it ends or starts, as 7.6.2's edge terms do (its
+    `lineEdge` field; no index field here). A streamed search opens each
+    slot's union once and keeps it from chunk to chunk (the lines at a
+    chunk's last position carried over; a walk reopens). The pairs' positions are then read
     again. A chained pass (each way of matching's postings read once in doc
     order, a pair decided when L+1 is read) measured slower than the bitmap
     pass (typespeed run 46339044079) and was removed earlier. A test checks
@@ -1424,7 +1434,9 @@ way: every query, collector and statistic sees one index with more segments.
     (`cross_line_pass_equals_text_reference`: every line located alone, else
     joined with the next one, on its text; hits, crossed or not, and counts,
     on one to five segments and both flavours, with seeks and with walks, a
-    rare word and wildcards beside common words).
+    rare word and wildcards beside common words, filler words away from the
+    edges; `cross_line_streamed_chunks_equal_one_pass`: a streamed search's
+    chunks equal one pass).
   - In-line wins: a line found in-line is not a cross-line hit (removed
     from the candidates when the in-line hits are exact; otherwise the
     text check tries the line alone first).

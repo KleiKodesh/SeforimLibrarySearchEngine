@@ -2561,6 +2561,175 @@ fn cross_line_pass_equals_text_reference() {
     assert!(crossed > 50, "too few crossed pairs to compare: {crossed}");
 }
 
+/// Adds `lines` to `index` in one commit, after deleting `gone`.
+fn cross_edit(index: &LineIndex, gone: &[u64], lines: &[LineDoc]) {
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    w.no_merges();
+    gone.iter().for_each(|&id| w.delete(id));
+    for l in lines {
+        w.add(l).unwrap();
+    }
+    w.commit(None).unwrap();
+}
+
+/// The kept boundary lines follow every change, on one open index searched
+/// after each: the hits equal the text reference with a deleted line, gaps
+/// between books, a peer attached (a book going on into it), a line updated
+/// in the library and in the peer, a line deleted from a segment read
+/// before, a gap filled from another segment, a deleted and a live copy of
+/// one position in one segment, two books' lines on the same positions in
+/// one segment, the peer detached, one merged segment. Every line ends with
+/// A and starts with B, so every pair of neighbours crosses.
+#[test]
+fn cross_line_boundary_lines_follow_every_change() {
+    const SHORT: &str = "\u{05e8}\u{05e9}\u{05ea}";
+    let full = format!("{XB} {XF} {XA}");
+    let at = |id: u64, book: u64| xline(id, book, &full, false);
+    let base = |q: String| SearchOptions { cross_line: true, ..ftslib_query_syntax::opts_plain(&q) };
+    let requests = [
+        SearchOptions { proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }), ..base(format!("{XA} {XB}")) },
+        SearchOptions { proximity: Some(ProximitySpec::AnyOrder { distance: 0 }), ..base(format!("{XB} {XA}")) },
+        SearchOptions { max_word_distance: Some(0), require_ordered: true, ..base(format!("{XA} {XB}")) },
+        SearchOptions {
+            books: Some(vec![5, 7]),
+            proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
+            ..base(format!("{XA} {XB}"))
+        },
+    ];
+    for positions in [true, false] {
+        let options = IndexOptions { positions, keep_marks: false };
+        let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+        let reference = build(dirs[0].path(), options, &[xline(0, 1, &format!("{full} {SHORT}"), false)]);
+        let library = LineIndex::create_sample(dirs[1].path(), options).unwrap();
+        let peer = std::sync::Arc::new(LineIndex::create_sample(dirs[2].path(), options).unwrap());
+        let mut live = std::collections::BTreeMap::<u64, LineDoc>::new();
+        let check = |live: &std::collections::BTreeMap<u64, LineDoc>, pairs: usize, step: &str| {
+            let lines: Vec<&LineDoc> = live.values().collect();
+            for (n, o) in requests.iter().enumerate() {
+                let what = format!("positions={positions} {step} request {n}");
+                let mut by_text = reference.search_options(&SearchOptions { books: None, ..o.clone() }).unwrap().session;
+                let in_scope = |l: &LineDoc| o.books.as_ref().is_none_or(|b| b.contains(&l.book_id));
+                let want = super::_cross_line::oracle::text_hits(&mut by_text, &lines, in_scope);
+                let mut r = library.search_options(o).unwrap();
+                let hits = r.hits.clone();
+                let got: Vec<(u64, bool)> = hits
+                    .iter()
+                    .filter_map(|h| {
+                        let next = h.next_line_id.map(|x| live[&x].text.as_str());
+                        r.session.locate_pair(&live[&h.line_id].text, next).map(|s| (h.line_id, s.break_at.is_some()))
+                    })
+                    .collect();
+                assert_eq!(got, want, "{what}");
+                if n == 0 {
+                    assert_eq!(want.len(), pairs, "{what}");
+                }
+            }
+        };
+        // six books of 10 lines, 15 positions apart: 9 pairs each
+        let docs: Vec<LineDoc> = (0..60).map(|i| at(i / 10 * 15 + i % 10, i / 10)).collect();
+        cross_edit(&library, &[], &docs);
+        live.extend(docs.into_iter().map(|d| (d.line_id, d)));
+        check(&live, 54, "one segment");
+        cross_edit(&library, &[20], &[]);
+        live.remove(&20);
+        check(&live, 52, "a line deleted");
+        // book 5 (75..=84) goes on in the peer, then a book of its own
+        let mine: Vec<LineDoc> = (85..90).map(|i| at(i, 5)).chain((200..206).map(|i| at(i, 7))).collect();
+        cross_edit(&peer, &[], &mine);
+        live.extend(mine.into_iter().map(|d| (d.line_id, d)));
+        library.attach_peers(vec![peer.clone()]).unwrap();
+        check(&live, 62, "a peer attached");
+        // the new text ends without A: its pair with the next line goes
+        let short = |id: u64, book: u64| xline(id, book, &format!("{XB} {SHORT}"), false);
+        cross_edit(&library, &[5], &[short(5, 0)]);
+        live.insert(5, short(5, 0));
+        check(&live, 61, "a library line updated");
+        cross_edit(&peer, &[202], &[at(202, 7)]);
+        check(&live, 61, "a peer line updated");
+        cross_edit(&library, &[33], &[]);
+        live.remove(&33);
+        check(&live, 59, "a line deleted from a segment already read");
+        cross_edit(&library, &[], &[at(10, 0), at(11, 0)]);
+        live.extend([10, 11].map(|i| (i, at(i, 0))));
+        check(&live, 61, "a gap filled from another segment");
+        // 47 written, deleted and written again in one commit
+        {
+            let mut w = library.writer(50_000_000, 1).unwrap();
+            w.no_merges();
+            for _ in 0..2 {
+                w.delete(47);
+                w.add(&at(47, 3)).unwrap();
+            }
+            w.commit(None).unwrap();
+        }
+        check(&live, 61, "a line written twice in one commit");
+        library.attach_peers(Vec::new()).unwrap();
+        let own: std::collections::BTreeMap<u64, LineDoc> =
+            live.iter().filter(|(&id, _)| id < 85).map(|(&id, d)| (id, d.clone())).collect();
+        check(&own, 51, "the peer detached");
+        library.writer(50_000_000, 1).unwrap().merge_all().unwrap();
+        check(&own, 51, "one merged segment");
+
+        if !positions {
+            continue; // the next line is only a candidate there
+        }
+        // two books' live lines on the same positions in one segment (an
+        // update before its repack): 300, 300, 302 hide a gap from a
+        // difference of ends; 301 is in another segment
+        let twin = |id: u64, position: u64, book: u64| LineDoc { position, ..at(id, book) };
+        cross_edit(&library, &[], &[twin(300, 300, 8), twin(400, 300, 9), twin(302, 302, 8)]);
+        cross_edit(&library, &[], &[twin(301, 301, 9)]);
+        let r = library.search_options(&requests[0]).unwrap();
+        let got: Vec<(u64, Option<u64>)> =
+            r.hits.iter().filter(|h| h.line_id >= 300).map(|h| (h.line_id, h.next_line_id)).collect();
+        assert_eq!(got, vec![(400, Some(301))]);
+    }
+}
+
+/// A search with a peer attached reads a position per boundary line, the
+/// same number whatever the size of the library: each segment's positions
+/// are read once, and again only when its deletes change.
+#[test]
+fn cross_line_boundary_reads_do_not_grow_with_the_index() {
+    let text = format!("{XB} {XF} {XA}");
+    let options = SearchOptions {
+        proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
+        cross_line: true,
+        ..ftslib_query_syntax::opts_plain(&format!("{XA} {XB}"))
+    };
+    let scoped = SearchOptions { books: Some(vec![90]), ..options.clone() };
+    let mut per_search = Vec::new();
+    for lines in [500u64, 5000] {
+        let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let library = LineIndex::create_sample(dirs[0].path(), IndexOptions::default()).unwrap();
+        let docs: Vec<LineDoc> = (0..lines).map(|i| xline(i, i / 100, &text, false)).collect();
+        cross_edit(&library, &[], &docs);
+        // the positions the boundary lines of `o`'s search cost
+        let reads = |o: &SearchOptions, hits: u64| {
+            let before = library.boundary_position_reads();
+            assert_eq!(library.search_options(o).unwrap().hits.len() as u64, hits);
+            library.boundary_position_reads() - before
+        };
+        let pairs = lines - lines / 100;
+        assert_eq!(reads(&options, pairs), 0, "one segment without deletes");
+        // two personal books of 3 lines, far apart
+        let peer = std::sync::Arc::new(LineIndex::create_sample(dirs[1].path(), IndexOptions::default()).unwrap());
+        let mine: Vec<LineDoc> = (0..6u64).map(|i| xline((1 << 40) + (i / 3 << 22) + i % 3, 90 + i / 3, &text, false)).collect();
+        cross_edit(&peer, &[], &mine);
+        library.attach_peers(vec![peer.clone()]).unwrap();
+        // every line once, then a read per boundary line: each segment's last, the first book's last
+        assert_eq!(reads(&options, pairs + 4), lines + 6 + 3);
+        let next = [reads(&options, pairs + 4), reads(&scoped, 2)];
+        assert_eq!(next, [3, 3]);
+        // the peer changes: its own lines are read again, never the library's
+        cross_edit(&peer, &[mine[5].line_id], &[]);
+        let changed = reads(&options, pairs + 3);
+        assert_eq!(changed, 6 + 3);
+        per_search.push((next, changed));
+    }
+    assert_eq!(per_search[0], per_search[1]);
+}
+
 /// A streamed cross-line search decides each chunk of in-line hits with its
 /// own lines, the slots' docsets going on from chunk to chunk: its hits
 /// equal one pass over every line (`SearchPaths::stream` off).

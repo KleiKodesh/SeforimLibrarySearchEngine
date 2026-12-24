@@ -1267,7 +1267,7 @@ way: every query, collector and statistic sees one index with more segments.
   Otzaria's `releaseMemory`): `se_index_release_memory` (C# `ReleaseMemory()`,
   Dart `releaseMemory()`, also on `SearchWorker`; `LineIndex::release_memory`)
   drops every rebuildable cache without closing the index: the FM sidecar
-  mapping, the line-search long-word flags read per segment and
+  mapping, the line-search long-word flags and the cross-line boundary lines kept per segment and
   the reader's segment readers (a fresh snapshot). A user regex's words are
   compiled once per request and kept only while it runs (no process-wide cache).
   Each reopens lazily on the next search. Running searches and open sessions
@@ -1443,13 +1443,22 @@ way: every query, collector and statistic sees one index with more segments.
     L+1's first (a crossing match holds a word on each line; 7.6.2 reads
     this from its `lineEdge` field, here from the positions). A boundary
     line, whose next line is not its next doc (before a deleted doc; on
-    several segments or a segment not sorted by position: every line whose
-    next doc is not alive at the next position, found by one pass over the
-    position column per search), has its next line found by position (a
-    galloping search; a sorted table on an unsorted segment) and its pair
-    decided on the same slots, rule and line checks: on one sorted segment
-    with no deletes there are none; on an older unsorted index nearly every
-    line is one. A streamed search keeps the docsets from chunk to chunk.
+    several segments also a segment's last doc, a gap in the positions or a
+    position two lines share), has its next line found by position (a
+    galloping search in each segment) and its pair decided on the same
+    slots, rule and line checks; one outside the search's books or
+    positions is not looked up. On one segment with no deletes there are
+    none. Which docs are boundary docs depends on no query: a segment's
+    position column is read for them once, at the first cross-line search
+    over it, and the docs are kept on the index that leads the search
+    (`BoundaryDocs`; 4 bytes each: a few per segment in catalog order, at
+    worst every line of segments whose lines interleave) until the
+    segment's deletes change; `release_memory` drops them. So a search costs by the
+    number of boundary lines, not of lines. They are not found by bisection
+    (p(b) - p(a) = b - a): live lines of two books may share a position
+    until a per-book update's repack, which can hide a gap. Every line index
+    is sorted by position (the sort role is required), so no lookup table
+    is needed. A streamed search keeps the docsets from chunk to chunk.
     The pairs' positions are then read again. A test checks the pass
     against a brute-force text reference
     (`cross_line_pass_equals_text_reference`: every line located alone, else
@@ -1459,7 +1468,9 @@ way: every query, collector and statistic sees one index with more segments.
     wildcards beside common words, at least 2 of 3 slots, filler words away
     from the edges; `cross_line_streamed_chunks_equal_one_pass`: a streamed
     search's chunks equal one pass; `cross_line_common_slots_streamed_equal_one_pass`
-    on 102,000 lines).
+    on 102,000 lines; `cross_line_boundary_lines_follow_every_change`: one
+    open index through deletes, updates, peers and a merge;
+    `cross_line_boundary_reads_do_not_grow_with_the_index`).
   - In-line wins: a line found in-line is not a cross-line hit (removed
     from the candidates when the in-line hits are exact; otherwise the
     text check tries the line alone first).

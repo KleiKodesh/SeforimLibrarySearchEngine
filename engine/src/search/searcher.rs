@@ -3506,8 +3506,8 @@ impl LineIndex {
             }
             let ix = cross_line::CrossIndex::of(self)?;
             *slot = Some(crate::search::searcher::streamed_hits::CrossRun {
-                ix,
                 columns: cross_line::CrossColumns::open(&ix, &searcher, drop_sections.is_some())?,
+                ix,
                 searcher: searcher.clone(),
                 ways,
                 books: books.clone(),

@@ -390,6 +390,10 @@ pub struct LineIndex {
     /// change): see `_regex::line::library`'s `long_word_lines`. Dropped by
     /// [`Self::release_memory`].
     pub(crate) long_word_docs: std::sync::Mutex<crate::search::_regex::line::library::LongWordDocs>,
+    /// Per segment of a cross-line search, its lines whose next line is not
+    /// the next doc: kept until its deletes change, dropped by
+    /// [`Self::release_memory`].
+    pub(crate) boundary_docs: std::sync::Arc<crate::search::_cross_line::BoundaryDocs>,
     /// The reader's page warmer (it holds only a weak reference): see [`page_warmer`].
     _page_warmer: Option<std::sync::Arc<dyn tantivy::Warmer>>,
     /// Opened read-only ([`LineIndex::open_read_only`]): no writer, no
@@ -563,6 +567,7 @@ impl LineIndex {
             rules: Default::default(),
             book_docs: Default::default(),
             long_word_docs: Default::default(),
+            boundary_docs: Default::default(),
             _page_warmer: page_warmer,
             read_only,
             no_merge: false,
@@ -1044,7 +1049,8 @@ impl LineIndex {
 
     /// Drops every rebuildable cache without closing the index (issue #40,
     /// Otzaria's `releaseMemory`): the FM sidecar mapping, the line-regex
-    /// long-word flags read per segment, and the reader's segment readers (a fresh snapshot replaces the shared
+    /// long-word flags and the cross-line boundary lines kept per segment,
+    /// and the reader's segment readers (a fresh snapshot replaces the shared
     /// one). Each is reopened lazily by the next call that needs it. Safe
     /// while searches run: a running search keeps its own `Arc`s (sidecar,
     /// store, searcher), so a mapping is released only when its last holder
@@ -1052,7 +1058,15 @@ impl LineIndex {
     pub fn release_memory(&self) -> Result<()> {
         self.fm.clear();
         *self.long_word_docs.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
+        self.boundary_docs.clear();
         self.reader.reload()
+    }
+
+    /// Tests only: positions read so far to find and place the cross-line
+    /// boundary lines (each one's own lookups by binary search not counted).
+    #[doc(hidden)]
+    pub fn boundary_position_reads(&self) -> u64 {
+        self.boundary_docs.reads.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The text field.

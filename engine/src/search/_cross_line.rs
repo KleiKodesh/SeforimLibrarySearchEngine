@@ -38,10 +38,9 @@
 //!    `0..s` on `L` and `s..` on `L + 1`; in any order every slot (or
 //!    `min`) on either line with a slot on each. A line whose next line is
 //!    not its next doc (a deleted next doc, a segment's last doc, lines of
-//!    one book in several segments, an index not sorted by position) is a
-//!    boundary line: its next line is found by position and its pair
-//!    decided the same way. A streamed search keeps the docsets from chunk
-//!    to chunk.
+//!    one book in several segments) is a boundary line: its next line is
+//!    found by position and its pair decided the same way. A streamed
+//!    search keeps the docsets from chunk to chunk.
 //! 3. Line checks: `L + 1` alive in the same book, no flag on either line,
 //!    the book filter and the negative query on `L` (Otzaria applies its
 //!    filters to the attributed line).
@@ -62,9 +61,11 @@
 //! one to five segments, an updated line and a build on three threads.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::{atomic::AtomicU64, Arc, Mutex};
 
 use crate::{PreparedQueryGroups, Proximity, SnippetWindowLocator};
 use tantivy::columnar::Column;
+use tantivy::index::SegmentId;
 use tantivy::query::Weight;
 use tantivy::schema::IndexRecordOption;
 use tantivy::{DocId, DocSet, Searcher, TERMINATED};
@@ -124,7 +125,6 @@ pub(crate) struct CrossInput<'a> {
 
 /// What the cross-line pass needs from the index (owned, so a streaming
 /// producer can carry it).
-#[derive(Clone, Copy)]
 pub(crate) struct CrossIndex {
     pub text: tantivy::schema::Field,
     pub line_id: tantivy::schema::Field,
@@ -136,8 +136,8 @@ pub(crate) struct CrossIndex {
     pub positions: bool,
     /// Every pair decided on the positions (see `find`).
     pub decide: bool,
-    /// Every segment's docs are in position order (the index's sort key).
-    pub sorted: bool,
+    /// The index's kept boundary docs.
+    pub boundary: Arc<BoundaryDocs>,
 }
 
 impl CrossIndex {
@@ -164,7 +164,7 @@ impl CrossIndex {
             flags,
             positions: index.options.positions,
             decide,
-            sorted: index.position_sorted(),
+            boundary: index.boundary_docs.clone(),
         })
     }
 }
@@ -865,113 +865,144 @@ fn slots_on(
     }
 }
 
-/// The lines whose next line is not their segment's next doc, ascending by
-/// position, and a position lookup for segments not sorted by position.
-/// On one segment sorted by position a line's next line can only be its
-/// next doc, unless that doc is deleted (an update's deleted copy: the next
-/// line then sits further on, at the same position): only lines before a
-/// deleted doc. On several segments, or a segment not sorted by position
-/// (an older index), every line whose next doc is not alive at the next
-/// position: one pass over each segment's position column per search (on an
-/// unsorted segment nearly every line; its pairs are then all checked here).
-struct Boundary {
-    /// (position, segment, doc) of each such line, ascending by position.
-    lines: Vec<(u64, u32, DocId)>,
-    /// Per segment not sorted by position: its alive lines' (position,
-    /// doc), sorted.
-    lookup: Vec<Option<Vec<(u64, DocId)>>>,
+/// Per segment, its boundary docs: the alive docs whose next doc is not alive
+/// at the next position (a deleted next doc, a gap, a position shared with
+/// another line, the segment's last doc). They depend on no query, only on
+/// the segment and its deletes, so each segment is read once and kept until
+/// its deletes change ([`LineIndex::release_memory`] drops all). Not found by
+/// bisection: live lines of two books may share a position until a per-book
+/// update's repack (`crate::index::merge_updates`), which would hide a gap.
+/// Memory: 4 bytes per boundary doc.
+#[derive(Default)]
+pub(crate) struct BoundaryDocs {
+    kept: Mutex<HashMap<SegmentId, KeptDocs>>,
+    /// Positions read to find and place boundary lines (for the tests).
+    pub(crate) reads: AtomicU64,
 }
 
-fn boundary_lines(pass: &Pass<'_, '_>) -> Result<Boundary> {
-    let segments = pass.searcher.segment_readers();
-    let one_sorted = segments.len() == 1 && pass.ix.sorted;
-    let mut lines = Vec::new();
-    let mut lookup = Vec::with_capacity(segments.len());
-    for (ord, segment) in segments.iter().enumerate() {
+/// A segment's delete stamp and its boundary docs under it.
+type KeptDocs = (Option<u64>, Arc<Vec<DocId>>);
+
+impl BoundaryDocs {
+    /// With this many segments kept, those outside the current search go.
+    const MAX_SEGMENTS: usize = 64;
+
+    pub(crate) fn clear(&self) {
+        self.kept().clear();
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, HashMap<SegmentId, KeptDocs>> {
+        self.kept.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn count(&self, reads: u64) {
+        self.reads.fetch_add(reads, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The boundary docs of `searcher`'s segment `ord`, ascending.
+    fn of(&self, searcher: &Searcher, ord: usize, position: &Column<u64>, cancel: Option<&CancelToken>) -> Result<Arc<Vec<DocId>>> {
+        let segment = &searcher.segment_readers()[ord];
+        let (id, deletes) = (segment.segment_id(), segment.delete_opstamp());
+        if let Some((_, docs)) = self.kept().get(&id).filter(|k| k.0 == deletes) {
+            return Ok(docs.clone());
+        }
         let max_doc = segment.max_doc();
         let alive = segment.alive_bitset();
-        let is_alive = |d: DocId| alive.is_none_or(|a| a.is_alive(d));
-        let position = &pass.columns[ord].position;
-        check(pass.input.cancel)?;
-        if one_sorted {
-            if segment.num_deleted_docs() > 0 {
-                for d in 0..max_doc.saturating_sub(1) {
-                    if is_alive(d) && !is_alive(d + 1) {
-                        lines.push((position.first(d).unwrap_or(0), ord as u32, d));
-                    }
-                }
+        let mut docs = Vec::new();
+        // the position of the doc before, when alive
+        let mut before: Option<u64> = None;
+        for d in 0..max_doc {
+            if d % 65_536 == 0 {
+                check(cancel)?;
             }
-            lookup.push(None);
+            let p = alive.is_none_or(|a| a.is_alive(d)).then(|| position.first(d).unwrap_or(0));
+            if before.is_some_and(|b| p != Some(b + 1)) {
+                docs.push(d - 1);
+            }
+            before = p;
+        }
+        if before.is_some() {
+            docs.push(max_doc - 1);
+        }
+        self.count(u64::from(max_doc));
+        docs.shrink_to_fit();
+        let docs = Arc::new(docs);
+        let mut kept = self.kept();
+        if kept.len() >= Self::MAX_SEGMENTS {
+            let now: HashSet<SegmentId> = searcher.segment_readers().iter().map(|s| s.segment_id()).collect();
+            kept.retain(|id, _| now.contains(id));
+        }
+        kept.insert(id, (deletes, docs.clone()));
+        Ok(docs)
+    }
+}
+
+/// The lines whose next line is not their segment's next doc, ascending:
+/// (position, segment, doc).
+type Boundary = Vec<(u64, u32, DocId)>;
+
+/// This search's boundary lines ([`BoundaryDocs`]). Every segment is sorted
+/// by position (the sort role is required: `crate::index::lines::line_fields`),
+/// so on one segment a line's next line can only be its next doc, unless that
+/// doc is deleted (an update's old copy): only lines before a deleted doc.
+fn boundary_lines(pass: &Pass<'_, '_>) -> Result<Boundary> {
+    let segments = pass.searcher.segment_readers();
+    let one = segments.len() == 1;
+    let mut lines = Vec::new();
+    for (ord, segment) in segments.iter().enumerate() {
+        if one && segment.num_deleted_docs() == 0 {
             continue;
         }
-        let mut table = (!pass.ix.sorted).then(Vec::new);
-        for d in 0..max_doc {
-            if !is_alive(d) {
-                continue;
-            }
-            let p = position.first(d).unwrap_or(0);
-            if let Some(t) = table.as_mut() {
-                t.push((p, d));
-            }
-            let next_ok = d + 1 < max_doc && is_alive(d + 1) && position.first(d + 1) == Some(p + 1);
-            if !next_ok {
-                lines.push((p, ord as u32, d));
-            }
-        }
-        if let Some(t) = table.as_mut() {
-            t.sort_unstable();
-        }
-        lookup.push(table);
+        let position = &pass.columns[ord].position;
+        let docs = pass.ix.boundary.of(pass.searcher, ord, position, pass.input.cancel)?;
+        let before_deleted = |d: DocId| d + 1 < segment.max_doc() && segment.is_deleted(d + 1);
+        lines.extend(
+            docs.iter().filter(|&&d| !one || before_deleted(d)).map(|&d| (position.first(d).unwrap_or(0), ord as u32, d)),
+        );
     }
+    pass.ix.boundary.count(lines.len() as u64);
     lines.sort_unstable();
-    Ok(Boundary { lines, lookup })
+    Ok(lines)
 }
 
 /// The alive line at `position` (segment, doc), other than `not`.
-fn line_at(pass: &Pass<'_, '_>, boundary: &Boundary, position: u64, not: (u32, DocId)) -> Option<(u32, DocId)> {
+fn line_at(pass: &Pass<'_, '_>, position: u64, not: (u32, DocId)) -> Option<(u32, DocId)> {
     for (ord, segment) in pass.searcher.segment_readers().iter().enumerate() {
-        let alive = segment.alive_bitset();
-        let ok = |d: DocId| alive.is_none_or(|a| a.is_alive(d)) && (ord as u32, d) != not;
-        match &boundary.lookup[ord] {
-            Some(table) => {
-                let mut i = table.partition_point(|x| x.0 < position);
-                while let Some(&(_, d)) = table.get(i).filter(|x| x.0 == position) {
-                    if ok(d) {
-                        return Some((ord as u32, d));
-                    }
-                    i += 1;
-                }
+        let column = &pass.columns[ord].position;
+        let max_doc = segment.max_doc();
+        let mut d = first_at_or_after(column, 0, max_doc, position);
+        while d < max_doc && column.first(d) == Some(position) {
+            if !segment.is_deleted(d) && (ord as u32, d) != not {
+                return Some((ord as u32, d));
             }
-            None => {
-                let column = &pass.columns[ord].position;
-                let max_doc = segment.max_doc();
-                let mut d = first_at_or_after(column, 0, max_doc, position);
-                while d < max_doc && column.first(d) == Some(position) {
-                    if ok(d) {
-                        return Some((ord as u32, d));
-                    }
-                    d += 1;
-                }
-            }
+            d += 1;
         }
     }
     None
 }
 
 /// The pairs of this pass whose `L` is a boundary line ([`Boundary`]): its
-/// next line found by position in any segment, every slot read at the two
-/// lines from fresh unions (docs asked in ascending order per segment),
-/// then the way's rule and the line checks.
+/// next line found by position in any segment, the line checks, every slot
+/// read at the two lines from fresh unions (docs asked in ascending order
+/// per segment), then the way's rule.
 fn boundary_pairs(pass: &Pass<'_, '_>, boundary: &Boundary, terms: &[Vec<String>], shape: Shape) -> Result<Vec<Pair>> {
-    let lo = boundary.lines.partition_point(|x| x.0 < pass.base);
-    let hi = boundary.lines.partition_point(|x| x.0 < pass.end);
+    let lo = boundary.partition_point(|x| x.0 < pass.base);
+    let hi = boundary.partition_point(|x| x.0 < pass.end);
     if lo >= hi {
         return Ok(Vec::new());
     }
     let mut pairs = Vec::new();
-    for &(p, ord, doc) in &boundary.lines[lo..hi] {
-        if let Some(next) = line_at(pass, boundary, p + 1, (ord, doc)) {
-            pairs.push(Pair { position: p, left: (ord, doc), right: next });
+    for &(p, ord, doc) in &boundary[lo..hi] {
+        // a line outside the search's books or positions is not looked up
+        let book = pass.columns[ord as usize].book_id.first(doc).unwrap_or(0);
+        if pass.input.books.is_some_and(|b| !b.admits(book, p)) {
+            continue;
+        }
+        let Some(right) = line_at(pass, p + 1, (ord, doc)) else { continue };
+        let pair = Pair { position: p, left: (ord, doc), right };
+        // before any postings are read for it
+        if line_checks(&pair, pass.columns, pass.inline, pass.input) {
+            pairs.push(pair);
         }
     }
     if pairs.is_empty() {
@@ -1040,7 +1071,7 @@ fn boundary_pairs(pass: &Pass<'_, '_>, boundary: &Boundary, terms: &[Vec<String>
             on_left[s] = l[s] & 1 != 0 && !(shape.ordered && s == k - 1);
             on_right[s] = r[s] & 2 != 0 && !(shape.ordered && s == 0);
         }
-        if shape.passes(&on_left, &on_right) && line_checks(&pair, pass.columns, pass.inline, pass.input) {
+        if shape.passes(&on_left, &on_right) {
             out.push(pair);
         }
     }

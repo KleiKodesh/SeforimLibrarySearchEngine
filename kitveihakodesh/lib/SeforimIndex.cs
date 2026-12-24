@@ -717,7 +717,8 @@ namespace KitveiHakodesh.Search
         /// <summary><see cref="Dispose"/> that WAITS for the writer's merges still running (ABI 83,
         /// <c>se_writer_close_wait</c>), so their files are released when it returns (on Windows a file a
         /// merge holds cannot be deleted or replaced). Anything uncommitted is discarded. Blocking.
-        /// Throws when a merge failed (the writer is closed either way); closed already: a no-op.</summary>
+        /// Throws when a merge failed, e.g. disk full (every commit is kept, its segments stay unmerged; the
+        /// writer is closed either way); closed already: a no-op.</summary>
         public void CloseAndWait()
         {
             if (_handle.IsClosed || _handle.IsInvalid) return;

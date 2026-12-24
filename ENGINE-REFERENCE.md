@@ -600,10 +600,11 @@ Our tantivy copy is upstream 0.27.0 (commit `67889269`) plus the changes below,
 most in `src/query/` and `src/termdict/`; the indexer (re-ordered merges
 `merge_reordered`, low-priority worker and merge threads, `skip_identity_remap`),
 the reader (page warmers) and the directory are changed too (`engine/tantivy/CHANGELOG.md`
-lists every change). Opt-in, except two that are on by default: every
+lists every change). Opt-in, except three that are on by default: every
 `AutomatonWeight` scorer reads its terms' postings as a windowed union (`WindowedTermUnion`,
-the same docs, less work), and an index writer skips the doc id remap of a segment whose
-documents arrived in sort order (`skip_identity_remap`, default true; same segment).
+the same docs, less work), an index writer skips the doc id remap of a segment whose
+documents arrived in sort order (`skip_identity_remap`, default true; same segment), and
+`wait_merging_threads` returns the error of a merge the merge policy started that failed.
 
 The changes are kept **ready for an upstream pull request**, and what we run
 is that same code: nothing Hebrew or FtsLib-specific lives in tantivy (the
@@ -2440,7 +2441,9 @@ Otzaria and Kitvei HaKodesh can open the same index folder at the same time
   `SeforimIndexWriter.CloseAndWait`, Dart `IndexWriter.closeAndWait`): closes the writer
   (uncommitted work discarded, as `se_writer_close`) and waits for its merges still
   running, so their files are released on return (Windows cannot delete or replace a
-  file a merge holds). `se_writer_close` keeps returning at once.
+  file a merge holds). A merge the writer's policy started that failed (e.g. disk full)
+  is its error, unless a later merge took the segments; every commit is kept either way
+  (tantivy's `wait_merging_threads` reports it). `se_writer_close` keeps returning at once.
 - **Close an index and wait** (ABI 89, `se_index_close_wait` / `se_shared_index_close_wait`;
   Rust `LineIndex::close_wait`, C# `SeforimIndex.Dispose` / `SharedSeforimIndex.Dispose`,
   Dart `SeforimIndex.closeAndWait`, used by `SearchWorker.close` / `closeShared`): closes

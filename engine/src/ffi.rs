@@ -3853,10 +3853,10 @@ pub unsafe extern "C" fn se_writer_close(writer: *mut LineWriter) {
 /// discarded) and WAITS for its merges still running, so their files are
 /// released when it returns (on Windows a file a merge holds cannot be
 /// deleted or replaced). Blocking: call it off the UI thread. 0 = closed,
-/// -1 = an indexing thread failed (`se_last_error`; the writer is closed
-/// either way). A merge tantivy's policy started that failed is not seen
-/// here (tantivy only logs it; its segments stay apart and are merged
-/// again later); the background merge reports its own failure
+/// -1 = an indexing thread or a merge the writer started on its own failed
+/// (`se_last_error`; the writer is closed either way). After a failed merge
+/// (e.g. disk full) every commit is kept: its segments stay apart and are
+/// merged again later. The background merge reports its own failure
 /// (`se_index_background_merge_state`). Null is a no-op (0).
 ///
 /// # Safety

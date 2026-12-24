@@ -1400,29 +1400,14 @@ impl DocWriter {
         // the merge; the writer's own policy is set back after it
         let policy = self.writer.get_merge_policy();
         self.writer.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
-        let merged = self.merge_now();
+        let merged = crate::index::lines::merge_to_one(&mut self.writer);
         self.writer.set_merge_policy(Box::new(crate::index::lines::SharedPolicy(policy)));
-        merged?;
-        self.index.reload()?;
-        // the merged-away files (about the index size) go now, as LineWriter's
+        let reloaded = self.index.reload();
+        // the merged-away files (about the index size), or a failed merge's
+        // partial ones, go now, as LineWriter's
         let _ = self.writer.garbage_collect_files().wait();
-        Ok(())
-    }
-
-    fn merge_now(&mut self) -> Result<()> {
-        for attempt in 0.. {
-            let ids = self.index.index.searchable_segment_ids()?;
-            let deletes = self.index.index.searchable_segment_metas()?.iter().any(|m| m.has_deletes());
-            if ids.len() <= 1 && !deletes {
-                break;
-            }
-            match self.writer.merge(&ids).wait() {
-                Ok(_) => break,
-                // a merge already running won the segments: list again
-                Err(_) if attempt < 5 => std::thread::sleep(std::time::Duration::from_millis(50)),
-                Err(e) => return Err(e.into()),
-            }
-        }
+        merged?;
+        reloaded?;
         Ok(())
     }
 }

@@ -158,6 +158,39 @@ impl Error {
             Error::Tantivy(e) => tantivy_kind(e),
         }
     }
+
+    /// True for an I/O error that a short retry may get past, e.g. a file a
+    /// virus scan or a reader holds on Windows. A full or read-only disk, a
+    /// quota, damaged files and every error that is not I/O are not.
+    pub fn may_pass_soon(&self) -> bool {
+        use std::io::ErrorKind as K;
+        let io = match self {
+            Error::Io(e) => e,
+            Error::Tantivy(e) => match tantivy_io(e) {
+                Some(e) => e,
+                None => return false,
+            },
+            _ => return false,
+        };
+        let full = matches!(
+            io.kind(),
+            K::StorageFull | K::QuotaExceeded | K::FileTooLarge | K::ReadOnlyFilesystem | K::WriteZero
+        );
+        !full && matches!(io_kind(io), ErrorKind::Passing | ErrorKind::Busy)
+    }
+}
+
+/// The I/O error a tantivy error carries.
+fn tantivy_io(e: &tantivy::TantivyError) -> Option<&std::io::Error> {
+    use tantivy::directory::error::{OpenDirectoryError, OpenReadError, OpenWriteError};
+    use tantivy::TantivyError as T;
+    match e {
+        T::IoError(io) => Some(io),
+        T::OpenReadError(OpenReadError::IoError { io_error, .. })
+        | T::OpenWriteError(OpenWriteError::IoError { io_error, .. })
+        | T::OpenDirectoryError(OpenDirectoryError::IoError { io_error, .. }) => Some(io_error),
+        _ => None,
+    }
 }
 
 /// An I/O error's kind: a missing file or bad data is damage, the rest may pass.
@@ -171,13 +204,12 @@ fn io_kind(e: &std::io::Error) -> ErrorKind {
 }
 
 fn tantivy_kind(e: &tantivy::TantivyError) -> ErrorKind {
-    use tantivy::directory::error::{OpenDirectoryError, OpenReadError, OpenWriteError};
+    use tantivy::directory::error::{OpenDirectoryError, OpenReadError};
     use tantivy::TantivyError as T;
+    if let Some(io) = tantivy_io(e) {
+        return io_kind(io);
+    }
     match e {
-        T::IoError(io) => io_kind(io),
-        T::OpenReadError(OpenReadError::IoError { io_error, .. })
-        | T::OpenWriteError(OpenWriteError::IoError { io_error, .. })
-        | T::OpenDirectoryError(OpenDirectoryError::IoError { io_error, .. }) => io_kind(io_error),
         T::OpenReadError(OpenReadError::FileDoesNotExist(_))
         | T::OpenReadError(OpenReadError::IncompatibleIndex(_))
         | T::OpenDirectoryError(OpenDirectoryError::DoesNotExist(_))

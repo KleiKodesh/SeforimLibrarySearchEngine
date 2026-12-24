@@ -91,7 +91,7 @@ namespace KitveiHakodesh.Search
                         SeforimIndex.OpenNoMergeFlag | (warm ? SeforimIndex.OpenWarmFlag : 0))));
         }
 
-        internal IntPtr RawHandle => _handle.DangerousGetHandle();
+        internal SharedIndexHandle Handle => _handle;
 
         /// <summary>Frees the handle. As the index's last holder (no index it is attached to keeps it) it
         /// WAITS as <see cref="SeforimIndex.Dispose"/> (ABI 89, <c>se_shared_index_close_wait</c>): use it
@@ -111,14 +111,33 @@ namespace KitveiHakodesh.Search
     {
         /// <summary>Attaches a SET of peers, replacing the earlier set (empty detaches): a search then reads this
         /// index and every peer as ONE index (<see cref="SearchSources"/>). Every peer must have this index's
-        /// options and extend its fields; ids must be unique across the set (the caller's).</summary>
+        /// options and extend its fields; ids must be unique across the set (the caller's). A peer already
+        /// disposed throws <see cref="ObjectDisposedException"/> and the earlier set stays; one disposed later
+        /// stays open here while attached.</summary>
         public void AttachPeers(IReadOnlyList<SharedSeforimIndex> peers)
         {
             if (peers == null) throw new ArgumentNullException(nameof(peers));
             var raw = new IntPtr[Math.Max(1, peers.Count)];
-            for (int i = 0; i < peers.Count; i++) raw[i] = peers[i].RawHandle;
-            fixed (IntPtr* p = raw)
-                Interop.Check(NativeMethods.se_index_attach_peers(_handle, p, (UIntPtr)peers.Count));
+            // the array hides the handles from P/Invoke: a reference on each keeps a peer another thread
+            // disposes alive until the call has taken its own (a closed one throws here)
+            var held = new List<SharedIndexHandle>(peers.Count);
+            try
+            {
+                for (int i = 0; i < peers.Count; i++)
+                {
+                    var peer = peers[i].Handle;
+                    bool added = false;
+                    peer.DangerousAddRef(ref added);
+                    held.Add(peer);
+                    raw[i] = peer.DangerousGetHandle();
+                }
+                fixed (IntPtr* p = raw)
+                    Interop.Check(NativeMethods.se_index_attach_peers(_handle, p, (UIntPtr)held.Count));
+            }
+            finally
+            {
+                foreach (var peer in held) peer.DangerousRelease();
+            }
         }
 
         /// <summary>Sets this index's rules (kept while it is open; set them again after every open).</summary>

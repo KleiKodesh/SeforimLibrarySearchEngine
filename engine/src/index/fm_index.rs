@@ -1825,20 +1825,18 @@ fn terms_of<T: Send>(
 
 /// A filtered search's term check (NE-013): `(part, term)` true when the term
 /// has a line in the search's scope in that part's index; candidates outside
-/// it are dropped before the cap.
+/// it do not count for the cap ([`scoped_to_cap`]).
 pub type InScope<'a> = &'a (dyn Fn(usize, &[u8]) -> Result<bool> + Sync);
 
-/// `got` (part `part`'s verified candidates) without the terms outside the
-/// scope. Each check reads the term's postings to the scope's ranges: many
-/// candidates are checked on the search pool, and a cancelled search stops
-/// within 1024 candidates (issue #55 item 35).
-fn scoped<T: Send>(part: usize, got: Ranked<T>, in_scope: Option<InScope<'_>>, cancel: Option<&CancelToken>) -> Result<Ranked<T>> {
-    let Some(f) = in_scope else { return Ok(got) };
-    let keep = |got: Ranked<T>| -> Result<Ranked<T>> {
+/// The candidates of `got` in the scope. Each check reads the term's postings
+/// to the scope's ranges: many candidates are checked on the search pool, and
+/// a cancelled search stops within 1024 candidates (issue #55 item 35).
+fn scoped(got: Vec<Candidate>, in_scope: InScope<'_>, cancel: Option<&CancelToken>) -> Result<Vec<Candidate>> {
+    let keep = |got: Vec<Candidate>| -> Result<Vec<Candidate>> {
         let mut out = Vec::with_capacity(got.len());
         for (i, x) in got.into_iter().enumerate() {
             check_cancel(i, cancel)?;
-            if f(part, &x.1)? {
+            if x.in_scope || in_scope(x.part, &x.term)? {
                 out.push(x);
             }
         }
@@ -1850,12 +1848,12 @@ fn scoped<T: Send>(part: usize, got: Ranked<T>, in_scope: Option<InScope<'_>>, c
     }
     use rayon::prelude::*;
     let size = got.len().div_ceil(pool.current_num_threads() * 2);
-    let mut chunks: Vec<Ranked<T>> = Vec::new();
+    let mut chunks: Vec<Vec<Candidate>> = Vec::new();
     let mut rest = got.into_iter().peekable();
     while rest.peek().is_some() {
         chunks.push(rest.by_ref().take(size).collect());
     }
-    let parts: Vec<Result<Ranked<T>>> = pool.install(|| chunks.into_par_iter().map(keep).collect());
+    let parts: Vec<Result<Vec<Candidate>>> = pool.install(|| chunks.into_par_iter().map(keep).collect());
     let mut out = Vec::new();
     for part in parts {
         out.extend(part?);
@@ -1863,8 +1861,131 @@ fn scoped<T: Send>(part: usize, got: Ranked<T>, in_scope: Option<InScope<'_>>, c
     Ok(out)
 }
 
-/// Verified candidates: (rank or another key, term bytes).
-type Ranked<T> = Vec<(T, Vec<u8>)>;
+/// A verified candidate: a dictionary term of the search's `part`-th index.
+struct Candidate {
+    /// The walk's cap rank; None: not read, or the walk has none.
+    rank: Option<u32>,
+    part: usize,
+    term: Vec<u8>,
+    /// Already found in the search's scope.
+    in_scope: bool,
+}
+
+impl Candidate {
+    fn new(part: usize, term: &[u8]) -> Self {
+        Candidate { rank: None, part, term: term.to_vec(), in_scope: false }
+    }
+}
+
+/// The walk's cap rank, see [`expand_cores`].
+type Rank<'a> = &'a dyn Fn(&[u8]) -> u32;
+
+/// Reads the ranks of `got` not read yet; a cancelled search stops within
+/// 1024 candidates.
+fn read_ranks(got: &mut [Candidate], rank: Option<Rank<'_>>, cancel: Option<&CancelToken>) -> Result<()> {
+    let Some(rank) = rank else { return Ok(()) };
+    for (i, c) in got.iter_mut().enumerate() {
+        check_cancel(i, cancel)?;
+        if c.rank.is_none() {
+            c.rank = Some(rank(&c.term));
+        }
+    }
+    Ok(())
+}
+
+/// The candidates of `got` in the scope that a cap of `cap` forms
+/// depends on, so [`cap_like_the_walk`] answers as over every one in it.
+/// The cut keeps the lowest (rank, length) first: the candidates are checked
+/// level by level in that order, and once the levels read whole hold more
+/// than `cap` forms no later one can enter it (issue #55 item 35). Of the
+/// later ones only these still count: the variants (quoted, vocalized) of a
+/// form already found, which share its slot, and the pinned terms.
+///
+/// A rank runs one or more automata over the term, one thread, for every
+/// candidate: worth it only when the cap overflows in the scope. So a sample
+/// is checked first; when it says that the terms in the scope fit the cap
+/// (e.g. a one-book filter), every candidate must be checked anyway and none
+/// is ranked here. A wrong guess costs time only, never a term.
+fn scoped_to_cap(
+    mut got: Vec<Candidate>,
+    cap: usize,
+    marked_terms: bool,
+    pinned: &[Vec<u8>],
+    rank: Option<Rank<'_>>,
+    in_scope: InScope<'_>,
+    cancel: Option<&CancelToken>,
+) -> Result<Vec<Candidate>> {
+    if got.len() <= cap {
+        return scoped(got, in_scope, cancel);
+    }
+    if rank.is_some() {
+        let all = got.len();
+        let step = all.div_ceil(PARALLEL_SCOPE_MIN);
+        let (mut sample, mut rest) = (Vec::new(), Vec::new());
+        for (i, c) in got.into_iter().enumerate() {
+            let side = if i % step == 0 { &mut sample } else { &mut rest };
+            side.push(c);
+        }
+        let sampled = sample.len();
+        let mut found = scoped(sample, in_scope, cancel)?;
+        if (found.len() as u128) * (all as u128) <= (cap as u128) * (sampled as u128) {
+            found.extend(scoped(rest, in_scope, cancel)?);
+            return Ok(found);
+        }
+        for c in &mut found {
+            c.in_scope = true;
+        }
+        rest.append(&mut found);
+        got = rest;
+        read_ranks(&mut got, rank, cancel)?;
+    }
+    let zero_width = zero_width_chars(marked_terms);
+    got.sort_by_cached_key(|c| (c.rank, zero_width.term_len(&c.term)));
+    let level = |c: &Candidate| (c.rank, zero_width.term_len(&c.term));
+    let mut forms: std::collections::HashSet<Vec<u8>> = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    let mut got = got.into_iter();
+    while !got.as_slice().is_empty() && forms.len() <= cap {
+        let left = got.as_slice();
+        // at least the terms still missing to overflow the cap, and enough for
+        // the search pool, to the end of their level
+        let mut end = (cap - forms.len()).saturating_add(1).max(PARALLEL_SCOPE_MIN).min(left.len());
+        let last = level(&left[end - 1]);
+        end += left[end..].partition_point(|c| level(c) == last);
+        let kept = scoped(got.by_ref().take(end).collect(), in_scope, cancel)?;
+        forms.extend(kept.iter().map(|c| zero_width.strip(&c.term).into_owned()));
+        out.extend(kept);
+    }
+    let later = got.filter(|c| pinned.contains(&c.term) || forms.contains(&*zero_width.strip(&c.term))).collect();
+    out.extend(scoped(later, in_scope, cancel)?);
+    Ok(out)
+}
+
+/// The kept terms of the verified candidates `got` and whether the cap left
+/// any out: ranked, limited to the scope and cut as the walk does.
+/// The rank only orders a cut: it is read only when the candidates overflow
+/// the cap (more terms than the cap; the cut itself counts forms, as the
+/// walk).
+#[allow(clippy::too_many_arguments)]
+fn capped(
+    parts: &[(&FmIndex, &InvertedIndexReader)],
+    mut got: Vec<Candidate>,
+    cap: usize,
+    marked_terms: bool,
+    pinned: &[Vec<u8>],
+    rank: Option<Rank<'_>>,
+    cancel: Option<&CancelToken>,
+    in_scope: Option<InScope<'_>>,
+) -> Result<(Vec<Vec<u8>>, bool)> {
+    if let Some(in_scope) = in_scope {
+        got = scoped_to_cap(got, cap, marked_terms, pinned, rank, in_scope, cancel)?;
+    }
+    if got.len() > cap {
+        read_ranks(&mut got, rank, cancel)?;
+    }
+    let ranked = got.into_iter().map(|c| (c.rank.unwrap_or(0), c.term)).collect();
+    cap_like_the_walk(parts, ranked, cap, marked_terms, pinned)
+}
 
 /// Candidates at or above this count are checked against a scope on the
 /// search pool ([`scoped`]).
@@ -2020,11 +2141,11 @@ pub fn expand_wildcard(
             } else {
                 automaton.accepts(term)
             };
-            ok.then(|| (0u32, term.to_vec()))
+            ok.then(|| Candidate::new(part, term))
         })?;
-        kept.extend(scoped(part, got, in_scope, cancel)?);
+        kept.extend(got);
     }
-    cap_like_the_walk(parts, kept, cap, marked_terms, &[])
+    capped(parts, kept, cap, marked_terms, &[], None, cancel, in_scope)
 }
 
 /// An Otzaria open-letter word walk (advanced prefixes / suffixes, part of
@@ -2058,17 +2179,11 @@ pub fn expand_cores(
         let mut rows: Vec<u32> = anchors.iter().flat_map(|a| fm.find_row_ids(a, false)).collect();
         rows.sort_unstable();
         rows.dedup();
-        let got = terms_of(inverted.terms(), &rows, cancel, |term| accepts(term).then(|| (0u32, term.to_vec())))?;
-        kept.extend(scoped(part, got, in_scope, cancel)?);
+        kept.extend(terms_of(inverted.terms(), &rows, cancel, |term| {
+            accepts(term).then(|| Candidate::new(part, term))
+        })?);
     }
-    // the rank only orders a cut: read it only when the candidates overflow the cap
-    // (more terms than the cap; the cut itself counts forms, as the walk)
-    if let Some(rank) = rank.filter(|_| kept.len() > cap) {
-        for (r, term) in &mut kept {
-            *r = rank(term);
-        }
-    }
-    Ok(Some(cap_like_the_walk(parts, kept, cap, marked_terms, pinned)?))
+    Ok(Some(capped(parts, kept, cap, marked_terms, pinned, rank, cancel, in_scope)?))
 }
 
 /// FtsLib `FindSubstringCandidates`' fragment group (issue G-K1): EVERY

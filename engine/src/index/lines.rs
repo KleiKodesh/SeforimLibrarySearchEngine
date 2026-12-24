@@ -1369,6 +1369,35 @@ fn segments_moved(index: &Index, ids: &[tantivy::index::SegmentId]) -> bool {
     }
 }
 
+/// Merges every committed segment of `writer`'s index into one, the deletes
+/// purged (one segment holding deleted lines is rewritten too), and waits for
+/// it. The caller has stopped the writer's own merge policy: only a merge that
+/// was already running can still take a segment, then the list is read again.
+/// An I/O error that may pass (a file held for a moment on Windows) is tried
+/// again up to 5 times, any other one (e.g. disk full) is returned at once.
+pub(crate) fn merge_to_one(writer: &mut IndexWriter) -> Result<()> {
+    let (mut moved, mut held) = (0, 0);
+    loop {
+        let metas = writer.index().searchable_segment_metas()?;
+        if metas.len() <= 1 && !metas.iter().any(|m| m.has_deletes()) {
+            return Ok(());
+        }
+        let ids: Vec<_> = metas.iter().map(|m| m.id()).collect();
+        let Err(e) = writer.merge(&ids).wait() else { return Ok(()) };
+        let e = crate::Error::from(e);
+        // `segments_moved` waits 500 ms: the pause before either retry
+        if moved < 20 && segments_moved(writer.index(), &ids) {
+            // a background merge finished first (its segments are gone: told
+            // by the segment list, not the message): it has landed, read again
+            moved += 1;
+        } else if held < 5 && e.may_pass_soon() {
+            held += 1;
+        } else {
+            return Err(e);
+        }
+    }
+}
+
 /// A merge policy shared by `Arc` (tantivy hands its current one out so).
 #[derive(Debug)]
 pub(crate) struct SharedPolicy(pub(crate) std::sync::Arc<dyn tantivy::indexer::MergePolicy>);
@@ -2161,17 +2190,10 @@ impl LineWriter {
         self.writer.set_merge_policy(Box::new(MergeEverything));
         self.commit(payload.as_deref())?;
         let reader = self.reader.clone();
-        let index = self.writer.index().clone();
+        // a merge that failed (e.g. disk full) is the error: the record stays
         let waited = self.writer.wait_merging_threads();
         reader.after_write();
         waited?;
-        // tantivy only logs a failed policy merge (e.g. disk full): the
-        // segments still standing apart are the sign (the update lock keeps
-        // every other writer out meanwhile), so the record stays
-        let left = index.searchable_segment_ids()?.len();
-        if left > 1 {
-            return Err(crate::Error::Unsupported(format!("the background merge did not complete: {left} segments remain")));
-        }
         Ok(())
     }
 
@@ -2179,8 +2201,10 @@ impl LineWriter {
     /// drop leaves them to finish on their own threads, holding their
     /// files; on Windows those files cannot be deleted or replaced until
     /// they end). Anything not committed is discarded, as by a drop (its
-    /// segment files go at the next writer's cleanup). A merge that failed
-    /// is reported as the error; the writer is closed either way.
+    /// segment files go at the next writer's cleanup). A merge the merge
+    /// policy started that failed (e.g. disk full) is the error, unless a
+    /// later merge took its segments: every commit is kept, only those
+    /// segments stay unmerged. The writer is closed either way.
     pub fn close_wait(self) -> Result<()> {
         let reader = self.reader.clone();
         let waited = self.writer.wait_merging_threads();
@@ -2240,35 +2264,13 @@ impl LineWriter {
                 Self::report_segments(self.writer.index(), self.fields.position, &self.dir, "into the final merge");
             }
         }
-        let mut attempt = 0;
-        loop {
-            let ids = self.writer.index().searchable_segment_ids()?;
-            // one segment holding deleted lines is rewritten too (the deletes
-            // purged), as DocWriter::merge_all
-            let deletes = || self.writer.index().searchable_segment_metas().is_ok_and(|m| m.iter().any(|m| m.has_deletes()));
-            if ids.is_empty() || (ids.len() == 1 && !deletes()) {
-                break;
-            }
-            match self.writer.merge(&ids).wait() {
-                Ok(_) => break,
-                // a background merge finished first (its segments are gone:
-                // told by the segment list, not the message): let it land, retry
-                Err(_) if attempt < 20 && segments_moved(self.writer.index(), &ids) => {
-                    attempt += 1;
-                }
-                // a permanent error (e.g. disk full): returned at once, the
-                // failed merge's partial files removed now
-                Err(e) => {
-                    self.reader.after_write();
-                    self.collect_garbage();
-                    return Err(e.into());
-                }
-            }
-        }
+        let merged = merge_to_one(&mut self.writer);
         // our merge has landed (waited above): reload, then delete the
-        // merged-away files (issue #29) while we still hold the writer
+        // merged-away files (issue #29), or a failed merge's partial ones,
+        // while we still hold the writer
         self.reader.after_write();
         self.collect_garbage();
+        merged?;
         let reader = self.reader.clone();
         let index = self.writer.index().clone();
         let waited = self.writer.wait_merging_threads();

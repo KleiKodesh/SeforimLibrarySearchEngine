@@ -508,3 +508,152 @@ fn a_second_handle_leaves_the_merge_alone() {
     assert_eq!(index.searcher().segment_readers().len(), 1);
     assert_eq!(all_ids(&index), [1, 2, 3]);
 }
+
+/// The segment files of an index.
+const SEGMENT_FILES: [&str; 6] = ["term", "idx", "pos", "fast", "fieldnorm", "store"];
+
+/// One committed segment's doc store, overwritten: every merge of the segment
+/// fails after it wrote its other files. Returns the file and its sound bytes.
+/// Written in place, so the open maps see it too.
+fn break_a_store(dir: &std::path::Path) -> (std::path::PathBuf, Vec<u8>) {
+    let file = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|x| x == "store"))
+        .unwrap();
+    let sound = std::fs::read(&file).unwrap();
+    write_in_place(&file, &vec![0xffu8; sound.len()]);
+    (file, sound)
+}
+
+fn write_in_place(file: &std::path::Path, bytes: &[u8]) {
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new().write(true).open(file).unwrap();
+    f.write_all(bytes).unwrap();
+}
+
+/// The segments that have a file in `dir`.
+fn segments_on_disk(dir: &std::path::Path) -> std::collections::BTreeSet<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|x| SEGMENT_FILES.iter().any(|s| x == *s))
+        })
+        .map(|p| p.file_stem().unwrap().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Item 79: a merge the writer started on its own that fails is the error of
+/// `close_wait`; every commit is kept.
+#[test]
+fn close_wait_reports_a_failed_automatic_merge() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = build(dir.path(), false, &[line(1, "שורה")]);
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    let (file, sound) = break_a_store(dir.path());
+    for id in 2..=8 {
+        w.add(&line(id, "שורה")).unwrap();
+        w.commit(None).unwrap();
+    }
+    assert!(w.close_wait().is_err());
+    write_in_place(&file, &sound);
+    index.reload().unwrap();
+    assert_eq!(index.searcher().segment_readers().len(), 8);
+    assert_eq!(all_ids(&index), (1..=8).collect::<Vec<_>>());
+    // the cause gone, the next writer merges them
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    w.add(&line(9, "שורה")).unwrap();
+    w.commit(None).unwrap();
+    w.close_wait().unwrap();
+    index.reload().unwrap();
+    assert!(index.searcher().segment_readers().len() < 8);
+    assert_eq!(all_ids(&index), (1..=9).collect::<Vec<_>>());
+}
+
+/// Item 79: a plain background merge that fails is reported and its record
+/// stays, so the merge runs again once the cause is gone.
+#[test]
+fn a_failed_background_merge_keeps_its_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = build(dir.path(), false, &[line(1, "שורה")]);
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    w.add(&line(2, "שורה")).unwrap();
+    w.commit(None).unwrap();
+    w.close_wait().unwrap();
+    let (file, sound) = break_a_store(dir.path());
+    assert!(index.start_background_merge(None).unwrap());
+    assert!(index.wait_background_merge().is_err());
+    assert!(index.background_merge_pending());
+    write_in_place(&file, &sound);
+    assert!(index.start_background_merge(None).unwrap());
+    index.wait_background_merge().unwrap();
+    assert!(!index.background_merge_pending());
+    index.reload().unwrap();
+    assert_eq!(index.searcher().segment_readers().len(), 1);
+    assert_eq!(all_ids(&index), [1, 2]);
+}
+
+/// Item 87: a merge that fails for good is returned at once by both writers'
+/// `merge_all`, and none of its partial files stays.
+#[test]
+fn a_failed_merge_all_leaves_no_partial_files() {
+    use seforim_engine::index::documents::DocIndex;
+    use seforim_engine::index::schema::SchemaSpec;
+    let dir = tempfile::tempdir().unwrap();
+    let index = build(dir.path(), false, &[line(1, "שורה")]);
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    w.add(&line(2, "שורה")).unwrap();
+    w.commit(None).unwrap();
+    break_a_store(dir.path());
+    let before = segments_on_disk(dir.path());
+    assert!(w.merge_all().is_err());
+    assert_eq!(segments_on_disk(dir.path()), before);
+
+    let dir = tempfile::tempdir().unwrap();
+    let spec =
+        r#"{"fields":[{"name":"id","type":"u64","indexed":true,"fast":true,"stored":true}]}"#;
+    let index = DocIndex::create(dir.path(), SchemaSpec::from_json(spec).unwrap()).unwrap();
+    let mut w = index.writer(20_000_000, 1).unwrap();
+    for id in [1, 2] {
+        w.add(&serde_json::json!({ "id": id })).unwrap();
+        w.commit(None).unwrap();
+    }
+    let (file, sound) = break_a_store(dir.path());
+    let before = segments_on_disk(dir.path());
+    assert!(w.merge_all().is_err());
+    assert_eq!(segments_on_disk(dir.path()), before);
+    // the cause gone, the same writer merges
+    write_in_place(&file, &sound);
+    w.merge_all().unwrap();
+    assert_eq!(segments_on_disk(dir.path()).len(), 1);
+}
+
+/// Item 87: a merge is tried again only after an I/O error that may pass; a
+/// full disk, damage and a failed merge thread are final.
+#[test]
+fn only_a_passing_io_error_is_tried_again() {
+    use std::io::ErrorKind as K;
+    let soon = |kind: K| {
+        let io = Error::Io(kind.into()).may_pass_soon();
+        let merge = Error::Tantivy(std::io::Error::from(kind).into()).may_pass_soon();
+        assert_eq!(io, merge, "{kind:?}");
+        io
+    };
+    for kind in [K::PermissionDenied, K::ResourceBusy, K::Interrupted] {
+        assert!(soon(kind), "{kind:?}");
+    }
+    for kind in [
+        K::StorageFull,
+        K::QuotaExceeded,
+        K::ReadOnlyFilesystem,
+        K::InvalidData,
+        K::NotFound,
+    ] {
+        assert!(!soon(kind), "{kind:?}");
+    }
+    let panicked = tantivy::TantivyError::SystemError("Merge thread panicked".into());
+    assert!(!Error::Tantivy(panicked).may_pass_soon());
+    assert!(!Error::Cancelled.may_pass_soon());
+}

@@ -49,6 +49,7 @@ namespace SeforimSearch.Demo
                 }
             }
             using (var shared = SharedSeforimIndex.OpenNoMerge(lib)) { }
+            AttachPeersTest(lib, Path.Combine(Path.GetDirectoryName(lib)!, "peer"));
             Directory.Delete(Path.GetDirectoryName(lib)!, true);
             Check("tantivy" + SeforimIndex.EngineIndexFormat == LineIndexAdapter.IndexFormatVersion,
                   "the engine's index format is the host's format name");
@@ -59,6 +60,41 @@ namespace SeforimSearch.Demo
                 Check(false, "a negative thread count throws");
             }
             catch (ArgumentOutOfRangeException) { }
+        }
+
+        /// <summary>A disposed peer is refused (issue #55 item 203: its freed pointer went to the engine) and
+        /// the earlier set stays; a peer disposed after the attach is still searched.</summary>
+        private static void AttachPeersTest(string lib, string peerDir)
+        {
+            using var index = SeforimIndex.OpenNoMerge(lib);
+            var peer = SharedSeforimIndex.Create(peerDir);
+            using (var w = peer.Index.OpenWriter(30_000_000, 1))
+            {
+                w.Add(new LineDocument { LineId = 100, Position = 100, BookId = 2, Text = "alpha" });
+                w.Commit();
+            }
+            long Hits()
+            {
+                using var s = index.Search(new SearchOptions(FtsQuerySyntax.Terms("alpha")));
+                return s.HitCount;
+            }
+            Check(Hits() == 10, "the index alone");
+            index.AttachPeers(new[] { peer });
+            Check(Hits() == 11, "the index and its peer");
+            peer.Dispose();
+            Check(Hits() == 11, "a peer disposed after the attach stays open in the index");
+            var closed = SharedSeforimIndex.OpenNoMerge(peerDir);
+            using var open = SharedSeforimIndex.OpenNoMerge(peerDir);
+            closed.Dispose();
+            try
+            {
+                index.AttachPeers(new[] { open, closed });
+                Check(false, "a disposed peer throws");
+            }
+            catch (ObjectDisposedException) { }
+            Check(Hits() == 11, "the earlier set stays after a refused attach");
+            index.AttachPeers(Array.Empty<SharedSeforimIndex>());
+            Check(Hits() == 10, "detached");
         }
     }
 }

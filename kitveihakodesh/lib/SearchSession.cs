@@ -155,6 +155,36 @@ namespace KitveiHakodesh.Search
             return results;
         }
 
+        /// <summary>
+        /// The term ids of each line's snippet marks, in document order, read from the index
+        /// positions with no text (<c>se_search_window_terms</c>; lazy: only the lines asked; an
+        /// index with positions, else throws). The marks <see cref="LocateLines"/> gives the same
+        /// line, numbered in this session's term table (<see cref="TakeNewTerms"/>): what a host
+        /// derives from which words matched and in what order (a relevance key) needs no text.
+        /// Null entry: as <see cref="HitPositions"/>.
+        /// </summary>
+        public int[]?[] WindowTerms(IReadOnlyList<long> lineIds)
+        {
+            int n = lineIds.Count;
+            var results = new int[]?[n];
+            if (n == 0) return results;
+            var ids = new ulong[n];
+            for (int i = 0; i < n; i++) ids[i] = (ulong)lineIds[i];
+            uint[] data;
+            fixed (ulong* ip = ids)
+                data = Interop.TakeBuffer(NativeMethods.se_search_window_terms(_handle, ip, (UIntPtr)n));
+            int at = 0;
+            for (int i = 0; i < n; i++)
+            {
+                uint count = data[at++];
+                if (count == uint.MaxValue) continue;
+                var t = new int[count];
+                for (int k = 0; k < t.Length; k++) t[k] = (int)data[at++];
+                results[i] = t;
+            }
+            return results;
+        }
+
         /// <summary>Every hit, in the search's order (a streamed search's hits as they
         /// arrive, waiting for each page).</summary>
         public IEnumerable<PlacedHit> AllHits(int pageSize = 4096)

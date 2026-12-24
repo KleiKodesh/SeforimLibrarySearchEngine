@@ -16,7 +16,7 @@ namespace KitveiHakodesh.Search
     public static class NativeAbi
     {
         /// <summary>The C ABI version this package was built for.</summary>
-        public const int Expected = 90;
+        public const int Expected = 91;
 
         private static readonly object Gate = new object();
         private static volatile bool _checked;
@@ -372,6 +372,9 @@ namespace KitveiHakodesh.Search.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern SeBuffer se_search_hit_positions(SearchHandle search, ulong* lineIds, UIntPtr count);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern SeBuffer se_search_window_terms(SearchHandle search, ulong* lineIds, UIntPtr count);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern ulong se_search_copy_scores(SearchHandle search, ulong offset, ulong count, float* output);

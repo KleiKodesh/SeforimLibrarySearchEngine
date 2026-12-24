@@ -2499,7 +2499,7 @@ pub extern "C" fn se_build_info() -> *const c_char {
 /// value they were built for (`NativeAbi.Expected` / `seforimAbiVersion`) and
 /// refuse to load a library with another value. `dev/release/check_sync.py`
 /// fails CI when the three disagree.
-pub const SE_ABI_VERSION: u32 = 90; // what each version changed: ENGINE-REFERENCE.md, "C ABI version history"
+pub const SE_ABI_VERSION: u32 = 91; // what each version changed: ENGINE-REFERENCE.md, "C ABI version history"
 
 /// The C ABI version of this library (see [`SE_ABI_VERSION`]).
 #[no_mangle]
@@ -4481,6 +4481,43 @@ pub unsafe extern "C" fn se_search_hit_positions(search: *mut SearchResult, line
                 Some(p) => {
                     out.push(p.len() as u32);
                     out.extend(p);
+                }
+                None => out.push(u32::MAX),
+            }
+        }
+        Ok(SeBuffer::from_vec(out))
+    })
+}
+
+/// The term ids of each listed line's snippet marks, in document order
+/// (`SnippetSession::try_window_terms`), read from the index positions with
+/// no text: the marks the line's text would get, numbered in the search's
+/// term table (`se_search_take_new_terms`). Output, per line in order: a u32
+/// count (`u32::MAX`: none, as `se_search_hit_positions`), then that many term
+/// ids. An index without positions is an error (empty buffer, see `se_last_error`).
+///
+/// # Safety
+/// `line_ids` holds `count` entries.
+#[no_mangle]
+pub unsafe extern "C" fn se_search_window_terms(search: *mut SearchResult, line_ids: *const u64, count: usize) -> SeBuffer {
+    let empty = SeBuffer {
+        data: ptr::null_mut(),
+        len: 0,
+        cap: 0,
+    };
+    guard(empty, || {
+        let search = search.as_mut().ok_or("null search")?;
+        if count > 0 && line_ids.is_null() {
+            return Err("null line_ids".into());
+        }
+        let ids: &[u64] = if count == 0 { &[] } else { std::slice::from_raw_parts(line_ids, count) };
+        let got = search.session.try_window_terms(ids).map_err(err)?;
+        let mut out: Vec<u32> = Vec::with_capacity(count * 4);
+        for t in got {
+            match t {
+                Some(t) => {
+                    out.push(t.len() as u32);
+                    out.extend(t.into_iter().map(|m| m.1));
                 }
                 None => out.push(u32::MAX),
             }

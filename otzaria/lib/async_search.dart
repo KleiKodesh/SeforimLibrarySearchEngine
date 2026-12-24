@@ -407,6 +407,9 @@ final class AsyncSearchSession {
   /// [SearchSession.wordWindows].
   Future<List<WordWindow>> wordWindows(int offset, int count) => _call('wordWindows', offset, count);
 
+  /// [SearchSession.windowTerms].
+  Future<List<List<int>?>> windowTerms(List<int> lineIds) => _call('windowTerms', lineIds, null);
+
   /// [SearchSession.finishWindows].
   Future<List<Snippet?>> finishWindows(List<WordWindow> windows, List<String> texts, [List<String?>? nextTexts]) =>
       _call('finishWindows', windows, (texts, nextTexts));
@@ -637,6 +640,8 @@ void _workerMain((SendPort, String, String?) args) {
           value = s().locatePairs((b as List).cast<String>(), (c as List).cast<String?>());
         case 'wordWindows':
           value = s().wordWindows(b as int, c as int);
+        case 'windowTerms':
+          value = s().windowTerms((b as List).cast<int>());
         case 'finishWindows':
           final (texts, next) = c as (List<String>, List<String?>?);
           value = s().finishWindows((b as List).cast<WordWindow>(), texts, next);

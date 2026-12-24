@@ -3313,6 +3313,75 @@ impl SnippetSession {
         Ok(out)
     }
 
+    /// Each line's snippet marks as (word position, term id), in document order, read from
+    /// the index positions with no text (lazy: only the lines asked): the
+    /// marks [`locate`](Self::locate) gives the same line's text, numbered in
+    /// the session's term table ([`take_new_terms`](Self::take_new_terms)),
+    /// unmarked-only terms dropped. The window is the line's best window
+    /// (tightest in word positions), its context the session's context words
+    /// on each side, counted in word positions. What a host derives from which
+    /// words matched and in what order (a relevance key) needs no line text.
+    ///
+    /// The context is counted in word positions, the text's in tokens: a word
+    /// the tokenizer reads twice at one position (a paired reading: geresh /
+    /// gershayim, maqaf) between the window and a mark makes the text's context
+    /// reach fewer positions, and so does the snippet's character ceiling (a
+    /// window wider than `SAFETY_CEILING` visible characters). The text's marks
+    /// are then a run of these, around the window. None: as
+    /// [`try_hit_positions`](Self::try_hit_positions). Err(Unsupported): the
+    /// index has no positions.
+    pub fn try_window_terms(&mut self, line_ids: &[u64]) -> Result<Vec<Option<Vec<(u32, u32)>>>> {
+        if self.line.is_some() {
+            return Err(Error::Unsupported("a line regex is decided on the line text: no window terms".into()));
+        }
+        if self.matchers.is_empty() || line_ids.is_empty() {
+            return Ok(vec![None; line_ids.len()]);
+        }
+        let Some(source) = self.positions.as_mut() else {
+            return Err(Error::Unsupported("window terms need an index with positions".into()));
+        };
+        let lines: Vec<(u64, Option<usize>)> = line_ids.iter().map(|&id| (id, None)).collect();
+        let docs = source.docs_of(&lines)?;
+        let occurrences = source.occurrences(&docs)?;
+        let maps = source.matcher_maps.clone();
+        let context = self.context_words;
+        let mut out = Vec::with_capacity(line_ids.len());
+        for (doc, o) in docs.iter().zip(&occurrences) {
+            CancelToken::check(self.cancel.as_ref())?;
+            if doc.is_none() || o.is_empty() {
+                out.push(None);
+                continue;
+            }
+            self.locator.tokenize_occurrences(o);
+            let mut found = None;
+            for i in 0..self.matchers.len() {
+                let map = maps.get(i).map_or(&[][..], |m| m.as_slice());
+                let Some(mut s) = self.matchers[i].locate(&mut self.locator, false, map) else { continue };
+                let window = self.locator.last_window_positions();
+                // the text's snippet reaches `context` words past each end of the best window: its
+                // marks (and their occurrence rule) see only the words there. The same words from
+                // the positions, the window kept (after tokenize_occurrences a mark's start IS its
+                // word position)
+                let inside = |pos: usize| window.is_none_or(|(l, r)| pos + context >= l && pos <= r + context);
+                if window.is_some() {
+                    let near: Vec<(u32, u32)> = o.iter().copied().filter(|&(p, _)| inside(p as usize)).collect();
+                    if near.len() < o.len() {
+                        self.locator.tokenize_occurrences(&near);
+                        self.locator.force_window_positions(window);
+                        if let Some(again) = self.matchers[i].locate(&mut self.locator, false, map) {
+                            s = again;
+                        }
+                    }
+                }
+                let s = self.number_marks(i, s);
+                found = Some(s.marks.chunks_exact(3).filter(|m| inside(m[0] as usize)).map(|m| (m[0], m[2])).collect());
+                break;
+            }
+            out.push(found);
+        }
+        Ok(out)
+    }
+
     /// Each hit's (segment, doc), aligned with the hits (positions index).
     pub(crate) fn set_hit_docs(&mut self, hits: &[PlacedHit], docs: Vec<(u32, DocId)>) {
         if let Some(p) = self.positions.as_mut() {

@@ -2889,6 +2889,21 @@ matched; phrase alternatives: the first way of matching that succeeds. Null for 
 line not in the index or a match only across a line break. Throws on an index
 without positions. Test `positioned::tests::hit_positions_span_the_word_window`.
 
+**Marked terms of chosen hits** (ABI 91; C ABI `se_search_window_terms`,
+C# `SearchSession.WindowTerms(lineIds)`, Dart `SearchSession.windowTerms(lineIds)`, Rust
+`SnippetSession::try_window_terms`): lazy, only the lines asked (a host pages them). Per line:
+the term ids (the session's term table, `se_search_take_new_terms`) of the marks the line's
+snippet would get, in document order, read from the postings with no text: the best
+(word-tightest) window, the context words on each side counted in word positions, the
+marks' occurrence rule run on the words there. A host derives from it what depends only on
+which words matched and in what order (Kitvei HaKodesh's relevance key: out-of-order and
+inexact-form penalties) for hits whose text it does not read. Equal to the text's marks
+(repeats in a row aside) except where the text reads a word twice at one position (a paired
+reading: `(w) [w]`, geresh / gershayim, maqaf) near the window: the text's context then
+reaches other positions. Null and errors as `se_search_hit_positions`. Test
+`from_positions::window_terms_equal_located_marks` (every request shape; lines without a
+paired reading equal).
+
 Cross-line matching on an index with positions decides every candidate pair
 on the joined positions (`search/_cross_line.rs`: `L` up to its last content word,
 `L + 1` from its first content word, from the `line_last` / `line_first`
@@ -3664,6 +3679,9 @@ Only in chosen books; word distance; in order; Otzaria proximity; cross-line; sa
 - Hit positions (index with positions, ABI 54, `se_search_hit_positions`, C# `SearchSession.HitPositions`): for chosen
   hits of a session, the 0-based word positions of the matched words in each hit's best window, from the postings, no
   text. The host marks those words in its own copy of the line (e.g. boxes them on a PDF page). Not in Dart yet.
+- Marked terms (index with positions, ABI 91, `se_search_window_terms`, C# `SearchSession.WindowTerms`, Dart
+  `SearchSession.windowTerms`): for chosen hits, the term ids of each hit's snippet marks in document order, from the
+  postings, no text (a relevance key from which words matched and their order).
 
 #### Index
 
@@ -3869,6 +3887,7 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
 `SE_ABI_VERSION` (`engine/src/ffi.rs`): what each version changed, newest first (moved here from the
 constant's comment). Add the new version's line here with every bump.
 
+- 91: se_search_window_terms (per chosen hit, the term ids of its snippet marks in document order, from the index positions with no text: a host's relevance key from which words matched and their order; C# `SearchSession.WindowTerms`, Dart `SearchSession.windowTerms`)
 - 90: search options: the negative words no longer take the positive query's distance / order (no rule of their own = anywhere in the line; `proximity_base` removed); `otzaria_affix_windows` removed; `window_per_form` (the part-of-word window per core form, default off), `ktiv_max_variants` (default 32, no halving under grammatical options), `typo_list_max` (the sampled typo list's length, default 128, no halving in a phrase) and `max_hits` (the most hits kept in delivery order, then `truncated`; default none) added, per word for the first two limits; a line regex no longer stops at 100,000 matching lines by itself (a host sends `max_hits`); `typo_mode` default `edit_roots` (the single edits as core forms, no sampled list), `sampled_list` (old name `otzaria`) keeps Otzaria 7.0.1's; `ktiv_rules` `vav_yod` (old name `otzaria`); `otzaria_relevance` -> `bm25_relevance`, combined search `otzaria_ranking` -> `plain_fusion` (the old names still read); a word's `fuzzy_distance` above 2 accepted (searched at 3 at most); a user regex's pattern limit 10,000 chars instead of 300 (se_regex_plan too: a host's own limit is its check)
 - 89: se_index_close_wait / se_shared_index_close_wait (close and join the index's FM sidecar repair, background merge, page warmer and search stream producers; the shared one waits only as the last holder)
 - 88: combined search: a full-text-only search (`mode: lexical`) in books order with no grouping is the regular search in that order (no fusion, no 10,000-line cap: offsets and `has_more` past it, hits with no scores); a `host_texts` session asks for texts only when the resolved ranking has a phrase / rare-word bonus or identical-text grouping keys by text; `otzaria_relevance` scores only an unexpanded word by BM25 alone (an expanded one in the tiers), `typed_phrase` applies in an adjacent phrase with an expanded word

@@ -638,3 +638,90 @@ fn a_text_that_is_not_the_indexed_one_falls_back() {
     let pass = |v: Vec<Option<seforim_engine::Snippet>>| v.iter().map(|s| s.is_some()).collect::<Vec<_>>();
     assert_eq!(pass(a.session.locate_many(&swapped)), pass(c.session.locate_lines(&items)));
 }
+
+/// `try_window_terms`: per asked line, the term ids of its snippet marks in
+/// document order, read from the positions with no text, equal the term ids
+/// of the marks the session locates on the same line's text (hit given), for
+/// every request shape; words in reverse order and a prefixed form keep
+/// their order and their own term.
+#[test]
+fn window_terms_equal_located_marks() {
+    let lines = corpus(11, 400);
+    let dir = tempfile::tempdir().unwrap();
+    let index = LineIndex::create_sample(dir.path(), IndexOptions { positions: true, keep_marks: false }).unwrap();
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    for l in &lines {
+        w.add(l).unwrap();
+    }
+    // reversed (W1 before W0) and a prefixed form of W0 ("ו" + W0)
+    let extra = [
+        (9000u64, format!("{} {} {} {}", W[2], W[1], W[0], W[3])),
+        (9001, format!("{} \u{05D5}{} {}", W[4], W[0], W[1])),
+    ];
+    for (i, (id, text)) in extra.iter().enumerate() {
+        w.add(&LineDoc { line_id: *id, position: 9000 + i as u64, book_id: 99, text: text.clone(), scope_key: None, no_cross: false, extra: Vec::new() })
+            .unwrap();
+    }
+    w.commit(None).unwrap();
+    let text_of = |id: u64| match id {
+        9000 => extra[0].1.as_str(),
+        9001 => extra[1].1.as_str(),
+        _ => lines[(id - 1000) as usize].text.as_str(),
+    };
+    let (mut checked, mut inexact, mut plain) = (0, 0, 0);
+    for json in requests() {
+        let request: SearchRequest = serde_json::from_str(&json).unwrap();
+        let Ok(mut r) = index.search(&request) else { continue };
+        let ids: Vec<u64> = r.hits.iter().map(|h| h.line_id).collect();
+        let got = r.session.try_window_terms(&ids).unwrap();
+        let one: Vec<[(u64, &str); 1]> = ids.iter().map(|&id| [(id, text_of(id))]).collect();
+        let items: Vec<HitLines<'_>> = one.iter().enumerate().map(|(i, l)| HitLines { hit: Some(i), lines: &l[..] }).collect();
+        let located = r.session.locate_lines(&items);
+        for ((id, g), want) in ids.iter().zip(got).zip(located) {
+            let Some(want) = want else { continue };
+            // one position read twice by the tokenizer (a paired reading) is one occurrence in the
+            // positions and two marks in the text: compared with repeats in a row collapsed
+            let mut want: Vec<(u32, u32)> = want.marks.chunks_exact(3).map(|m| (m[0], m[2])).collect();
+            want.sort_unstable();
+            want.dedup();
+            let mut want: Vec<u32> = want.into_iter().map(|m| m.1).collect();
+            want.dedup();
+            let g = g.unwrap_or_else(|| panic!("{} line {id}: none", json.escape_unicode()));
+            let mut g = g.clone();
+            g.sort_unstable();
+            g.dedup();
+            let mut g: Vec<u32> = g.into_iter().map(|m| m.1).collect();
+            g.dedup();
+            // a paired reading (geresh / gershayim, maqaf) is two text tokens at one position:
+            // the text's context then reaches fewer positions, and its marks are a run of these
+            // equal but where the text reads a word twice at one position (a paired reading: shape
+            // `(w) [w]`, geresh / gershayim, maqaf) near the window: the text's context then reaches
+            // other positions and its readings may carry other terms (counted, printed)
+            if g == want {
+                plain += 1;
+            } else {
+                inexact += 1;
+                let paired = text_of(*id).contains(['"', '\'', '\u{05BE}', '(', '[']);
+                assert!(paired, "line {id} (no paired reading): {g:?} {want:?} {}", text_of(*id));
+            }
+            checked += 1;
+        }
+    }
+    eprintln!("window terms: {checked} lines, {plain} equal, {inexact} a longer run");
+    assert!(checked > 200, "too few hits checked: {checked}");
+    assert!(plain * 10 >= checked * 9, "too few equal: {plain} of {checked}");
+
+    let pair = format!(
+        "{{\"groups\":[{{\"kind\":\"word\",\"word\":\"{}\"}},{{\"kind\":\"word\",\"word\":\"{}\",\"options\":{{\"grammar_prefixes\":true}}}}]}}",
+        W[1], W[0]
+    );
+    let mut r = index.search(&serde_json::from_str::<SearchRequest>(&pair).unwrap()).unwrap();
+    let got = r.session.try_window_terms(&[9000, 9001, 123_456_789]).unwrap();
+    let terms = r.session.all_terms().to_vec();
+    let words = |t: &Option<Vec<(u32, u32)>>| t.as_ref().unwrap().iter().map(|&(_, i)| terms[i as usize].clone()).collect::<Vec<_>>();
+    // reversed: W1 then W0, as they stand
+    assert_eq!(words(&got[0]), vec![W[1].to_string(), W[0].to_string()]);
+    // the prefixed form is its own term, before W1
+    assert_eq!(words(&got[1]), vec![format!("\u{05D5}{}", W[0]), W[1].to_string()]);
+    assert_eq!(got[2], None);
+}

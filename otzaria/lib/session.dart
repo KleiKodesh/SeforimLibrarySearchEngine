@@ -210,6 +210,34 @@ final class SearchSession implements Finalizable {
     }
   }
 
+  /// The term ids of each line's snippet marks, in document order, read from
+  /// the index positions with no text (lazy: only the lines asked; an index
+  /// with positions, else throws): the marks [locateLines] gives the same
+  /// line, numbered in this session's term table ([takeNewTerms]). Null entry:
+  /// the line is not in the index or has no in-line match.
+  List<List<int>?> windowTerms(List<int> lineIds) {
+    final n = lineIds.length;
+    final out = List<List<int>?>.filled(n, null);
+    if (n == 0) return out;
+    final ids = calloc<Uint64>(n);
+    try {
+      for (var i = 0; i < n; i++) {
+        ids[i] = lineIds[i];
+      }
+      final data = _n.takeBuffer(_n.searchWindowTerms(_h, ids, n));
+      var at = 0;
+      for (var i = 0; i < n; i++) {
+        final count = data[at++];
+        if (count == 0xFFFFFFFF) continue;
+        out[i] = data.sublist(at, at + count);
+        at += count;
+      }
+      return out;
+    } finally {
+      calloc.free(ids);
+    }
+  }
+
   /// Turns word-level descriptors plus the hits' texts into final snippets
   /// WITHOUT searching for the window again: only the context, the marks and
   /// the UTF-16 offsets are computed (the snippet [locatePairs] gives). A

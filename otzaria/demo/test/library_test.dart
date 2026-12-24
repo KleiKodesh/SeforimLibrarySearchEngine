@@ -379,7 +379,7 @@ void main() {
         ];
       }
 
-      for (final q in ['/^w1 alpha/', '/w1 alpha/', '/^w1 alpha .*$he/', '/^w9 /']) {
+      for (final q in ['/^w1 alpha/', '/w1 .* $he/', '/^w1 alpha .*$he/', '/^w9 /']) {
         for (final maxHits in [null, 10, 40]) {
           final o = SearchOptions(lineRegex: q, maxHits: maxHits);
           for (final (size, offset, limit) in [(50, 0, 0), (3, 0, 0), (7, 5, 20), (200, 0, 0)]) {

@@ -21,6 +21,10 @@ namespace KitveiHakodesh.Search
 
         internal IndexHandle Handle => _handle;
 
+        /// <summary>Ends this object's handle without the waiting close (a shared index's view:
+        /// its owner closes the index).</summary>
+        internal void DisposeView() => _handle.Dispose();
+
         /// <summary>The native library's version.</summary>
         public static string NativeVersion { get { NativeAbi.EnsureLoaded(); return Interop.FromUtf8Z(NativeMethods.se_version()); } }
 

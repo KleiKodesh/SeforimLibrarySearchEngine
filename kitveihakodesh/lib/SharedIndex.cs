@@ -44,7 +44,7 @@ namespace KitveiHakodesh.Search
         private SharedSeforimIndex(SharedIndexHandle handle)
         {
             _handle = handle;
-            Index = SeforimIndex.Wrap(new IndexHandle(NativeMethods.se_shared_index_handle(handle)));
+            Index = SeforimIndex.Wrap(new IndexHandle(NativeMethods.se_shared_index_handle(handle), handle));
         }
 
         /// <summary>The index (open writers, search it alone). Owned by this object: do not dispose it.</summary>
@@ -101,6 +101,9 @@ namespace KitveiHakodesh.Search
         public void Dispose()
         {
             _handle.WaitOnRelease = true;
+            // the view first: later calls on Index throw ObjectDisposedException, and the shared index
+            // closes when the last call running through the view returns
+            Index.DisposeView();
             _handle.Dispose();
         }
     }

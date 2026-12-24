@@ -580,6 +580,19 @@ namespace KitveiHakodesh.Search.Native
         /// <summary>A view of an index the engine owns elsewhere (a user index's own handle):
         /// never closed from here.</summary>
         internal IndexHandle(IntPtr borrowed) : base(IntPtr.Zero, false) { SetHandle(borrowed); }
+
+        /// <summary>A view of the index a <see cref="SharedIndexHandle"/> owns: it holds a reference
+        /// on <paramref name="owner"/> while it lives, so the shared index is closed only after this
+        /// view is disposed and every native call through it has returned.</summary>
+        internal IndexHandle(IntPtr borrowed, SharedIndexHandle owner) : base(IntPtr.Zero, true)
+        {
+            bool added = false;
+            owner.DangerousAddRef(ref added);
+            _owner = owner;
+            SetHandle(borrowed);
+        }
+
+        private readonly SharedIndexHandle? _owner;
         public override bool IsInvalid => handle == IntPtr.Zero;
 
         /// <summary>Set by an explicit Dispose: the release waits until nothing of the index runs on
@@ -588,6 +601,8 @@ namespace KitveiHakodesh.Search.Native
 
         protected override bool ReleaseHandle()
         {
+            // a shared index's view: the owner closes the index once this reference goes
+            if (_owner != null) { _owner.DangerousRelease(); return true; }
             if (WaitOnRelease) NativeMethods.se_index_close_wait(handle);
             else NativeMethods.se_index_close(handle);
             return true;
@@ -620,11 +635,15 @@ namespace KitveiHakodesh.Search.Native
         public override bool IsInvalid => handle == IntPtr.Zero;
         protected override bool ReleaseHandle() { NativeMethods.se_writer_close(handle); return true; }
 
-        /// <summary>Hands the pointer to a native call that consumes it.</summary>
+        /// <summary>Hands the pointer to a native call that consumes it. Once handed over, closed or
+        /// disposed it throws <see cref="ObjectDisposedException"/> (never passes a freed pointer on).</summary>
         public IntPtr Detach()
         {
+            if (IsClosed || IsInvalid) throw new ObjectDisposedException(nameof(SeforimIndexWriter));
             IntPtr h = handle;
             SetHandleAsInvalid();
+            // SetHandleAsInvalid keeps the field: cleared so a later Detach sees an invalid handle
+            SetHandle(IntPtr.Zero);
             return h;
         }
     }

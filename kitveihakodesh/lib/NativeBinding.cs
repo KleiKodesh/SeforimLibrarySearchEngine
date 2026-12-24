@@ -16,7 +16,7 @@ namespace KitveiHakodesh.Search
     public static class NativeAbi
     {
         /// <summary>The C ABI version this package was built for.</summary>
-        public const int Expected = 94;
+        public const int Expected = 95;
 
         private static readonly object Gate = new object();
         private static volatile bool _checked;
@@ -433,6 +433,9 @@ namespace KitveiHakodesh.Search.Native
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern int se_hybrid_session_add_texts(HybridSessionHandle session, ulong* ids, IntPtr* texts, UIntPtr* lens, UIntPtr count);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int se_hybrid_session_add_book_rows(HybridSessionHandle session, byte* request, UIntPtr requestLen);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern void se_hybrid_session_free(IntPtr session);
@@ -870,6 +873,7 @@ namespace KitveiHakodesh.Search.Semantic
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_nearest(IntPtr engine, byte* request, UIntPtr len, IntPtr cancel);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_embed(IntPtr engine, byte* request, UIntPtr len, IntPtr cancel);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_query_tokens(IntPtr engine, byte* request, UIntPtr len);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_relocate(IntPtr engine, byte* request, UIntPtr len);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_highlights(IntPtr engine, byte* request, UIntPtr len, IntPtr cancel);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_highlights_now(IntPtr engine, byte* request, UIntPtr len);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr se_sss_compact(IntPtr engine, byte* policy, UIntPtr len, IntPtr cancel);

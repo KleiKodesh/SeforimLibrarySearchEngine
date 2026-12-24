@@ -826,6 +826,25 @@ namespace KitveiHakodesh.Search.Semantic
         public Dictionary<string, object?> QueryTokens(IReadOnlyList<string> texts) =>
             Use(_h => Sss.Map(Sss.WithRequest(new Dictionary<string, object?> { ["texts"] = texts }, (p, l) => SssNative.se_sss_query_tokens(_h, p, l))));
 
+        /// <summary>Where the set's <paramref name="lines"/> of book <paramref name="bookId"/> are in the host's
+        /// library as it is now (at another version than the set): one current line index per line, null when its
+        /// text is gone. <paramref name="rows"/>: the book's line.content, decoded, in (lineIndex, id) order;
+        /// <paramref name="notes"/>: its line_note rows as {line_index, char_pos, has_marker, body}. The whole book
+        /// is read: only while the set is behind the library.</summary>
+        public List<long?> Relocate(long bookId, IReadOnlyList<long> lines, IReadOnlyList<string> rows,
+            IReadOnlyList<Dictionary<string, object?>>? notes = null) =>
+            Use(_h =>
+            {
+                var result = new List<long?>();
+                foreach (var v in Sss.List(Sss.WithRequest(new Dictionary<string, object?>
+                {
+                    ["book_id"] = bookId, ["lines"] = lines, ["rows"] = rows,
+                    ["notes"] = notes ?? (IReadOnlyList<Dictionary<string, object?>>)Array.Empty<Dictionary<string, object?>>(),
+                }, (p, l) => SssNative.se_sss_relocate(_h, p, l))))
+                    result.Add(v == null ? null : Sss.L(v));
+                return result;
+            });
+
         public List<SemanticHighlight?> Highlights(string query, IReadOnlyList<string> texts, SemanticCancelToken? cancel = null) =>
             Use(_h => SemanticHighlight.List(Sss.WithRequest(new Dictionary<string, object?> { ["query"] = query, ["texts"] = texts },
                 (p, l) => SssNative.se_sss_highlights(_h, p, l, Tok(cancel)))));

@@ -75,6 +75,8 @@ final class _Sss {
             'se_sss_query_tokens'),
         highlightsNow = n.lib.lookupFunction<_S Function(_P, Pointer<Uint8>, Size),
             _S Function(_P, Pointer<Uint8>, int)>('se_sss_highlights_now'),
+        relocate = n.lib.lookupFunction<_S Function(_P, Pointer<Uint8>, Size),
+            _S Function(_P, Pointer<Uint8>, int)>('se_sss_relocate'),
         verify = n.lib.lookupFunction<_S Function(_P, _P), _S Function(_P, _P)>('se_sss_verify'),
         retirePrevious = n.lib.lookupFunction<_S Function(_P, _P), _S Function(_P, _P)>('se_sss_retire_previous'),
         updateStart = n.lib.lookupFunction<_P Function(Pointer<Uint8>, Size), _P Function(Pointer<Uint8>, int)>(
@@ -113,7 +115,7 @@ final class _Sss {
   final int Function(_P) libraryVersion;
   final _S Function(_P) info, modelInfo, reload, updateProgress, updateWait;
   final _S Function(_P, Pointer<Uint8>, int, _P) search, similar, nearest, embed, highlights, compact;
-  final _S Function(_P, Pointer<Uint8>, int) queryTokens, highlightsNow;
+  final _S Function(_P, Pointer<Uint8>, int) queryTokens, highlightsNow, relocate;
   final _S Function(_P, _P) verify, retirePrevious;
 
   static _Sss? _instance;
@@ -452,6 +454,22 @@ class SemanticModelCheck {
   final double norm;
 }
 
+/// One `line_note` row of a book, for [SemanticEngine.relocate].
+class SemanticBookNote {
+  const SemanticBookNote(this.lineIndex, this.charPos, this.hasMarker, this.body);
+  final int lineIndex;
+
+  /// `line_note.charPos`; null when NULL.
+  final int? charPos;
+  final bool hasMarker;
+
+  /// The body, decoded.
+  final String body;
+
+  Map<String, Object?> toJson() =>
+      {'line_index': lineIndex, 'char_pos': charPos, 'has_marker': hasMarker, 'body': body};
+}
+
 /// A request an update asks the host to send (`hostHttp`).
 class SemanticHttpRequest {
   SemanticHttpRequest.fromJson(Map<String, Object?> j)
@@ -784,6 +802,21 @@ final class SemanticEngine {
   Map<String, Object?> queryTokens(List<String> texts) =>
       _map(_s.take(_s.withJson({'texts': texts}, (p, l) => _s.queryTokens(_p, p, l))));
 
+  /// Where the set's [lines] of book [bookId] are in the host's library as it is now (at another
+  /// version than the set): one current line index per line, null when its text is gone. [rows]
+  /// is the book's `line.content` (decoded, `(lineIndex, id)` order, NULL as empty), [notes] its
+  /// `line_note` rows (`(lineIndex, noteIndex)` order). The whole book is read: only while the set
+  /// is behind the library.
+  List<int?> relocate(int bookId, List<int> lines, List<String> rows, {List<SemanticBookNote> notes = const []}) => [
+        for (final v in _s.take(_s.withJson({
+          'book_id': bookId,
+          'lines': lines,
+          'rows': rows,
+          'notes': [for (final n in notes) n.toJson()],
+        }, (p, l) => _s.relocate(_p, p, l))) as List)
+          (v as num?)?.toInt(),
+      ];
+
   List<SemanticHighlight?> highlights(String query, List<String> texts, {SemanticCancelToken? cancel}) => [
         for (final h in _s.take(_s.withJson({'query': query, 'texts': texts},
             (p, l) => _s.highlights(_p, p, l, _tok(cancel)))) as List)
@@ -862,6 +895,7 @@ class HybridSearchRequest {
     this.hostTexts = false,
     this.plainFusion = false,
     this.foundationalBooks = const [],
+    this.relocateLines = false,
   });
 
   /// The full-text side, as for [SeforimIndex.search] (exact or fuzzy words, books). Null:
@@ -919,9 +953,19 @@ class HybridSearchRequest {
   /// order (each word counted once per line). An explicit [ranking] still wins.
   final bool plainFusion;
 
-  /// The host's foundational books (Otzaria's `/base` facet): their full-text lines get the
-  /// ranking's foundational bonus (0.002 with [plainFusion]).
+  /// The host's foundational books (Otzaria's `/base` facet): their lines (both sides) get the
+  /// ranking's foundational bonus (0.002 with [plainFusion]), and the foundational-books query
+  /// searches them. Empty: no bonus, and that query does not run.
   final List<int> foundationalBooks;
+
+  /// An option (off by default; Otzaria asked for it): the vector set's lines are moved to where
+  /// they are in the host's library now, before fusion, for a library at another version than its
+  /// set. Rarely needed: a library update always comes together with its set's update (one atomic
+  /// update), and a library updated without its set is a wrong update. The engine never turns
+  /// semantic search off when the versions differ; the host decides and sets this while they
+  /// differ. Sessions only: the session's book rows source ([HybridBookRowsSource]) gives each
+  /// book's rows a page asks for ([HybridSearchResult.needBooks]).
+  final bool relocateLines;
 
   /// This request with [hostTexts] on.
   HybridSearchRequest withHostTexts() => HybridSearchRequest(
@@ -945,6 +989,32 @@ class HybridSearchRequest {
         hostTexts: true,
         plainFusion: plainFusion,
         foundationalBooks: foundationalBooks,
+        relocateLines: relocateLines,
+      );
+
+  /// This request with [relocateLines] set to [on].
+  HybridSearchRequest withRelocateLines(bool on) => HybridSearchRequest(
+        fullText: fullText,
+        query: query,
+        k: k,
+        offset: offset,
+        books: books,
+        mode: mode,
+        grouping: grouping,
+        profile: profile,
+        ranking: ranking,
+        votes: votes,
+        lineIndexColumn: lineIndexColumn,
+        sectionColumn: sectionColumn,
+        lineHashColumn: lineHashColumn,
+        textColumn: textColumn,
+        lexicalPool: lexicalPool,
+        order: order,
+        bookOrder: bookOrder,
+        hostTexts: hostTexts,
+        plainFusion: plainFusion,
+        foundationalBooks: foundationalBooks,
+        relocateLines: on,
       );
 
   Map<String, Object?> toJson() => {
@@ -973,6 +1043,7 @@ class HybridSearchRequest {
         if (hostTexts) 'host_texts': true,
         if (plainFusion) 'plain_fusion': true,
         if (foundationalBooks.isNotEmpty) 'foundational_books': foundationalBooks,
+        if (relocateLines) 'relocate_lines': true,
       };
 }
 
@@ -1034,7 +1105,8 @@ class HybridSearchResult {
         truncated = j['truncated'] as bool,
         hasMore = j['has_more'] as bool,
         latencyMs = (j['latency_ms'] as num).toInt(),
-        needTexts = [for (final id in (j['need_texts'] as List?) ?? const []) (id as num).toInt()];
+        needTexts = [for (final id in (j['need_texts'] as List?) ?? const []) (id as num).toInt()],
+        needBooks = [for (final id in (j['need_books'] as List?) ?? const []) (id as num).toInt()];
   final List<HybridHit> hits;
 
   /// Lines in the whole ranked list (under grouping, the grouped lines).
@@ -1071,7 +1143,21 @@ class HybridSearchResult {
   /// [HybridSession.addTexts] and ask for the page again. [HybridSession.page] with a text
   /// source does it itself.
   final List<int> needTexts;
+
+  /// [HybridSearchRequest.relocateLines]: the books whose rows the session needs before this page
+  /// (nothing else in the result counts while it is not empty): give them with
+  /// [HybridSession.addBookRows] and ask for the page again. [HybridSession.page] with a book rows
+  /// source does it itself.
+  final List<int> needBooks;
 }
+
+/// One book as the host's library holds it now ([HybridSearchRequest.relocateLines]): its rows
+/// (`line.content`, decoded, `(lineIndex, id)` order, NULL as empty) and its `line_note` rows
+/// (`(lineIndex, noteIndex)` order).
+typedef HybridBookRows = ({List<String> rows, List<SemanticBookNote> notes});
+
+/// The rows of book [bookId] ([HybridSearchRequest.relocateLines]).
+typedef HybridBookRowsSource = HybridBookRows Function(int bookId);
 
 /// The texts of [lineIds], aligned (null for a line the host has none of).
 typedef HybridTextSource = List<String?> Function(List<int> lineIds);
@@ -1083,6 +1169,10 @@ typedef _SessionPageC = Pointer<Utf8> Function(_P, _P, _P, Size, Size, _P);
 typedef _SessionPageDart = Pointer<Utf8> Function(_P, _P, _P, int, int, _P);
 typedef _SessionVotesC = Int32 Function(_P, Pointer<Uint8>, Size);
 typedef _SessionVotesDart = int Function(_P, Pointer<Uint8>, int);
+typedef _SessionBookRowsC = Int32 Function(_P, Pointer<Uint8>, Size);
+typedef _SessionBookRowsDart = int Function(_P, Pointer<Uint8>, int);
+final _SessionBookRowsDart _sessionBookRows = SeforimNative.instance.lib
+    .lookupFunction<_SessionBookRowsC, _SessionBookRowsDart>('se_hybrid_session_add_book_rows');
 typedef _SessionTextsC = Int32 Function(_P, Pointer<Uint64>, Pointer<Pointer<Uint8>>, Pointer<Size>, Size);
 typedef _SessionTextsDart = int Function(_P, Pointer<Uint64>, Pointer<Pointer<Uint8>>, Pointer<Size>, int);
 final _SessionTextsDart _sessionTexts =
@@ -1108,12 +1198,17 @@ extension SeforimIndexHybrid on SeforimIndex {
   /// (`SearchWorker.hybridSearch`, `SeforimLibrary.hybridSearch`). [texts]: the text source of
   /// [HybridSearchRequest.hostTexts] (required then).
   HybridSearchResult hybridSearch(HybridSearchRequest request,
-      {SemanticEngine? vectors, SearchCancelToken? cancel, HybridTextSource? texts}) {
-    if (request.hostTexts && request.textColumn == null) {
-      if (texts == null) throw ArgumentError('hostTexts needs a text source', 'texts');
+      {SemanticEngine? vectors, SearchCancelToken? cancel, HybridTextSource? texts, HybridBookRowsSource? bookRows}) {
+    final hostTexts = request.hostTexts && request.textColumn == null;
+    if (hostTexts || request.relocateLines) {
+      if (hostTexts && texts == null) throw ArgumentError('hostTexts needs a text source', 'texts');
+      if (request.relocateLines && bookRows == null) {
+        throw ArgumentError('relocateLines needs a book rows source', 'bookRows');
+      }
       final session = HybridSession(request);
       try {
-        return session.page(this, request.offset, request.k, vectors: vectors, cancel: cancel, texts: texts);
+        return session.page(this, request.offset, request.k,
+            vectors: vectors, cancel: cancel, texts: texts, bookRows: bookRows);
       } finally {
         session.close();
       }
@@ -1159,13 +1254,14 @@ final class HybridSession implements Finalizable {
   /// [HybridSearchRequest.hostTexts], called with only the lines a window ranks; without one a
   /// page that needs texts comes back with [HybridSearchResult.needTexts].
   HybridSearchResult page(SeforimIndex index, int offset, int k,
-          {SemanticEngine? vectors, SearchCancelToken? cancel, HybridTextSource? texts}) =>
-      pageWithToken(index, offset, k, vectors: vectors, cancelAddress: cancel?.address ?? 0, texts: texts);
+          {SemanticEngine? vectors, SearchCancelToken? cancel, HybridTextSource? texts, HybridBookRowsSource? bookRows}) =>
+      pageWithToken(index, offset, k,
+          vectors: vectors, cancelAddress: cancel?.address ?? 0, texts: texts, bookRows: bookRows);
 
   /// [page] with the cancel token given by its native address ([SearchCancelToken.address]; 0 =
   /// none): a worker isolate's call, the caller keeping the token alive.
   HybridSearchResult pageWithToken(SeforimIndex index, int offset, int k,
-      {SemanticEngine? vectors, int cancelAddress = 0, HybridTextSource? texts}) {
+      {SemanticEngine? vectors, int cancelAddress = 0, HybridTextSource? texts, HybridBookRowsSource? bookRows}) {
     if (offset < 0) throw RangeError.value(offset, 'offset');
     if (k <= 0) throw RangeError.value(k, 'k');
     while (true) {
@@ -1173,6 +1269,14 @@ final class HybridSession implements Finalizable {
       final json = SeforimNative.instance
           .takeString(_sessionPage(index.handle, engine, _handle, offset, k, Pointer.fromAddress(cancelAddress)));
       final result = HybridSearchResult.fromJson(_map(jsonDecode(json)));
+      if (result.needBooks.isNotEmpty && bookRows != null) {
+        // the set's lines are moved by the books' rows: given, the page runs again
+        for (final b in result.needBooks) {
+          final book = bookRows(b);
+          addBookRows(b, book.rows, notes: book.notes);
+        }
+        continue;
+      }
       if (result.needTexts.isEmpty || texts == null) return result;
       // the window's full-text lines first need their texts: given, the page goes on from the
       // open search (nothing runs again)
@@ -1203,6 +1307,19 @@ final class HybridSession implements Finalizable {
       if (_sessionTexts(_handle, ids, ptrs, lens, n) != 0) throw SeforimNative.instance.error();
     });
   }
+
+  /// [HybridSearchRequest.relocateLines]: book [bookId] as the host's library holds it now
+  /// ([HybridSearchResult.needBooks]).
+  void addBookRows(int bookId, List<String> rows, {List<SemanticBookNote> notes = const []}) => using((a) {
+        final (p, len) = utf8Native(
+            jsonEncode({
+              'book_id': bookId,
+              'rows': rows,
+              'notes': [for (final n in notes) n.toJson()],
+            }),
+            a);
+        if (_sessionBookRows(_handle, p, len) != 0) throw SeforimNative.instance.error();
+      });
 
   /// Replaces the votes: the lines not yet shown are ranked again at the next page.
   void setVotes(List<HybridVote> votes) => using((a) {

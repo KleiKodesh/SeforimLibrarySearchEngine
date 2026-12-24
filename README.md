@@ -33,6 +33,7 @@ Created by pcinfogmach for use with the Otzaria and Kitvei HaKodesh programs.
 - ✅ Folder layout: `engine/`, `otzaria/`, `kitveihakodesh/`
 - ✅ SeforimSemanticSearch as a submodule, compiled into the engine's native library, with its C ABI and C# / Dart APIs
 - ✅ Combined search: one call that searches full-text and semantic and ranks by both (with votes, grouping, books order, paging)
+- ✅ Combined search options Otzaria asked for, off by default: foundational books (the `/base` bonus on both sides), and moving the vector set's lines to the library's current lines for a library updated without its set (a wrong update: the two are one atomic update; the engine never turns semantic search off on a version mismatch, the host decides)
 - ✅ A lock so Otzaria and Kitvei HaKodesh can use the same data at the same time
 - ✅ Kitvei HaKodesh builds Otzaria's index format (identical documents), and each program's builder waits for the other's on a shared index folder; it updates changed books as Otzaria does (per-book update)
 - ✅ The old semantic code left this repository

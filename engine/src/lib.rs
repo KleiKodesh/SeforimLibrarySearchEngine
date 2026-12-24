@@ -40,6 +40,7 @@ pub mod search {
     pub mod snippets;
     pub mod term_expansion;
 }
+pub mod semantic_lines;
 pub mod tokenizer;
 pub mod unindexed_search;
 pub mod throttle;

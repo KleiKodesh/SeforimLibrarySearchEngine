@@ -3368,9 +3368,24 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
    the full-text lines' only). A full-text line of a book in `foundational_books` (ABI 92; the host's
    foundational books, Otzaria's `/base` facet) carries `/base`, so the ranking's foundational bonus (0.002 in
    `plain_fusion`) is added to it, as Otzaria 7.6.2 adds it to a line of a `/base` book; other lines carry no
-   facet. The semantic side's lines carry the facets the vector set's resolver gives them (SeforimSemanticSearch's
-   line-keys resolver gives none, so a line only the semantic side finds gets no bonus, and its
-   foundational-books query, which filters by the facet, is refused there: not fixed here, SeforimSemanticSearch's).
+   facet. The semantic side's lines of those books carry `/base` too (ABI 95: the books go to
+   SeforimSemanticSearch's optional `HybridRequest.foundational_books`), and its foundational-books query (the
+   ranking's `foundational_candidate_share`) searches those books; with no `foundational_books` that query does
+   not run and no line carries the facet (an Otzaria feature, off unless the host names the books).
+   `relocate_lines` (ABI 95, an option, off by default; sessions only): the vector set's lines are moved to where
+   they are in the host's library now, before fusion, for a library at another version than its set, through
+   SeforimSemanticSearch's resolver hook (`hybrid_search_with_resolver`). Rarely needed: a library update always
+   comes together with its set's update (one atomic update), and a library updated without its set is a wrong
+   update; it exists because Otzaria asked for it. The engine never turns semantic search off when the versions
+   differ (`se_sss_library_version` reports the set's); the host decides, and sets the option while they differ.
+   A page then returns only `need_books` (books its hits name whose rows the session does not hold); the host
+   gives each book's rows and notes (`se_hybrid_session_add_book_rows`; C# `HybridSession` /
+   Dart `HybridSession` take a `bookRows` callback and answer it themselves) and asks again; the semantic side runs
+   again, the full-text search stays open. A set line lands on the line whose first window has its key
+   (`semantic_lines`: the published sets' recipe, `seforim_text::book_windows`, over the rows), its own index
+   first, else the nearest; a line whose text changed is left out (never shown at a wrong line). With the option
+   on, a full-text line's identical-text key is its text's letters (the set's keys name the set's lines). Outside
+   fusion (`se_sss_search`, nearest) the host maps a page's lines itself with `se_sss_relocate`.
 3. Semantic side, fusion, ranking, grouping, page: SeforimSemanticSearch's own `HybridCoordinator` through
    `seforim_semantic::Engine::hybrid_search` (not re-implemented here). Without a vector set the same
    coordinator ranks the lexical lines alone, with `fallback_reason`.
@@ -3381,9 +3396,9 @@ C# `SeforimIndex.HybridSearch(HybridSearchRequest, SemanticEngine?, Cancellation
    exact phrase query (the phrase's occurrences in the line, the words' IDFs summed; scored in ranges on the
    search pool like the default scores; a whole-query quoted phrase, or `proximity` ordered with every gap 0,
    scores as that phrase too, issue #55 item 117); fuzzy words in the relevance order (its ranked fuzzy
-   query; an excluded fuzzy word does not switch to it, item 118). Its candidate pool holds no reserved
-   share for foundational books (`foundational_candidate_share` 0: Otzaria 7.6.2's defaults reserve none,
-   item 121). A line regex (`line_regex`) cannot be the full-text side of a combined search: it is refused
+   query; an excluded fuzzy word does not switch to it, item 118). Its foundational-books query takes 7.6.2's
+   half share (`foundational_candidate_share` 0.5, `SemanticRankingOptions::defaults()`), and runs only when
+   the request names `foundational_books` (until ABI 95 it was 0: the set's resolver refused the facet, item 121). A line regex (`line_regex`) cannot be the full-text side of a combined search: it is refused
    (item 116). An explicit `semantic.ranking` still wins. Checked against Otzaria 7.6.2 itself on a fixture, exact and fuzzy,
    ungrouped and identical-text grouped (every place the same line, group and score):
    `otzaria-hybrid-reference.yml`.
@@ -3964,6 +3979,7 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
 `SE_ABI_VERSION` (`engine/src/ffi.rs`): what each version changed, newest first (moved here from the
 constant's comment). Add the new version's line here with every bump.
 
+- 95: combined search `relocate_lines` + `need_books` + se_hybrid_session_add_book_rows (an option, off by default: the set's lines moved to the host library's current lines before fusion, for a library at another version than its set; C# `HybridSearchRequest.RelocateLines` + `HybridSession` `bookRows`, Dart `relocateLines` + `bookRows`); se_sss_relocate (a set's lines of one book in the current library, for results outside fusion; C# `SemanticEngine.Relocate`, Dart `SemanticEngine.relocate`); `foundational_books` also reach the semantic side (its lines of those books get the bonus) and `plain_fusion`'s foundational-books query takes 7.6.2's share 0.5 (runs only with `foundational_books`); SeforimSemanticSearch nprobe 256
 - 94: open flag SE_OPEN_WARM (with SE_OPEN_NO_MERGE the reader still runs its page warmer); se_last_error_kind (the kind of the thread's last error, read from the engine's error itself: 0 none, 1 other, 2 cancelled, 3 busy, 4 needs rebuild, 5 stale resume, 6 passing I/O failure, 7 damaged files; C# `SeforimEngineException.Kind` / `EngineErrorKind`, Dart `SeforimEngineException.errorKind` / `EngineErrorKind`; the hosts' `isEngineBusy`, `isIndexNeedsRebuild`, `NeedsRebuild`, `IsBusy`, `IsStaleResume` read it instead of the message's prefix, which stays)
 - 93: search option `line_ranges` (`[[book_id, first_line, last_line], ...]`: an in-book search, resolved by the index and its peers into position ranges before the search, so `max_hits` and paging count only lines in range; C# `LineRanges`, Dart `lineRanges`); an index with positions whose segment lacks its positions file fails to open with `index needs rebuild: ` (`NEEDS_REBUILD_PREFIX`); a word a breaking tag ends (`</h1>`, `<br>`, `<sup>`...) ends at the tag's `<`, not its `>` (highlights take no part of the tag; terms and positions unchanged)
 - 92: combined search `foundational_books` (the host's foundational books: their full-text lines get the ranking's foundational bonus; C# `HybridSearchRequest.FoundationalBooks`, Dart `HybridSearchRequest.foundationalBooks`)

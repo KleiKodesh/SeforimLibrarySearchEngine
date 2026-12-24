@@ -1446,6 +1446,7 @@ dependencies = [
  "rmp-serde",
  "rustc-hash",
  "seforim-semantic",
+ "seforim-text",
  "serde",
  "serde_json",
  "tantivy",

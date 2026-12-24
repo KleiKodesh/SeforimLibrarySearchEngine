@@ -17,6 +17,9 @@ import 'semantic_search.dart';
 /// line the host has none of); it runs on the calling isolate (the host's database).
 typedef AsyncHybridTextSource = FutureOr<List<String?>> Function(List<int> lineIds);
 
+/// The rows of book [bookId] for [HybridSearchRequest.relocateLines], on the calling isolate.
+typedef AsyncHybridBookRowsSource = FutureOr<HybridBookRows> Function(int bookId);
+
 SemanticCancelToken? _borrowed(int? address) => address == null ? null : SemanticCancelToken.borrowed(address);
 
 /// [SemanticEngine] opened on a worker isolate: the same calls, each a Future. [close] when
@@ -112,6 +115,15 @@ final class AsyncSemanticEngine {
 
   static Object? Function(WorkerObjects) _tokens(int id, List<String> t) => _on(id, (e) => e.queryTokens(t));
 
+  /// [SemanticEngine.relocate] on the worker.
+  Future<List<int?>> relocate(int bookId, List<int> lines, List<String> rows,
+          {List<SemanticBookNote> notes = const []}) =>
+      worker.run(_relocate(id, bookId, lines, rows, notes));
+
+  static Object? Function(WorkerObjects) _relocate(
+          int id, int b, List<int> lines, List<String> rows, List<SemanticBookNote> notes) =>
+      _on(id, (e) => e.relocate(b, lines, rows, notes: notes));
+
   Future<List<SemanticHighlight?>> highlights(String query, List<String> texts, {SemanticCancelToken? cancel}) =>
       worker.run(_highlights(id, query, texts, cancel?.address));
 
@@ -152,7 +164,7 @@ final class AsyncSemanticEngine {
 /// for the texts of only the lines its window ranks. [close] when the list closes (closing the
 /// worker closes it too).
 final class AsyncHybridSession {
-  AsyncHybridSession._(this.worker, this.id, this.vectors, this.texts);
+  AsyncHybridSession._(this.worker, this.id, this.vectors, this.texts, this.bookRows);
 
   final SearchWorker worker;
   final int id;
@@ -163,18 +175,25 @@ final class AsyncHybridSession {
   /// The text source of [HybridSearchRequest.hostTexts].
   final AsyncHybridTextSource? texts;
 
+  /// The book rows source of [HybridSearchRequest.relocateLines] (called on the calling isolate,
+  /// once per book the session's hits name).
+  final AsyncHybridBookRowsSource? bookRows;
+
   /// A session of [request] on [worker] (whose index the pages search), ranked with [vectors]
   /// (open on the same worker).
   static Future<AsyncHybridSession> open(SearchWorker worker, HybridSearchRequest request,
-      {AsyncSemanticEngine? vectors, AsyncHybridTextSource? texts}) async {
+      {AsyncSemanticEngine? vectors, AsyncHybridTextSource? texts, AsyncHybridBookRowsSource? bookRows}) async {
     if (vectors != null && !identical(vectors.worker, worker)) {
       throw ArgumentError('the semantic engine must be open on the same worker', 'vectors');
     }
     if (request.hostTexts && request.textColumn == null && texts == null) {
       throw ArgumentError('hostTexts needs a text source', 'texts');
     }
+    if (request.relocateLines && bookRows == null) {
+      throw ArgumentError('relocateLines needs a book rows source', 'bookRows');
+    }
     final id = await worker.run<int>(_open(request));
-    return AsyncHybridSession._(worker, id, vectors, texts);
+    return AsyncHybridSession._(worker, id, vectors, texts, bookRows);
   }
 
   static Object? Function(WorkerObjects) _open(HybridSearchRequest r) => (o) => o.put(HybridSession(r));
@@ -185,6 +204,16 @@ final class AsyncHybridSession {
     final SearchCancelToken? token = cancel;
     while (true) {
       final result = await worker.run<HybridSearchResult>(_page(id, vectors?.id, offset, k, token?.address ?? 0));
+      final rows = bookRows;
+      if (result.needBooks.isNotEmpty && rows != null) {
+        // the set's lines are moved by the books' rows: given, the page runs again
+        for (final b in result.needBooks) {
+          if (token?.isCancelled ?? false) throw SearchCancelledException('cancelled');
+          final book = await rows(b);
+          await worker.run<void>(_addBook(id, b, book.rows, book.notes));
+        }
+        continue;
+      }
       final source = texts;
       if (result.needTexts.isEmpty || source == null) return result;
       if (token?.isCancelled ?? false) throw SearchCancelledException('cancelled');
@@ -199,6 +228,13 @@ final class AsyncHybridSession {
   static Object? Function(WorkerObjects) _page(int id, int? engine, int offset, int k, int cancel) =>
       (o) => o.get<HybridSession>(id).pageWithToken(o.index, offset, k,
           vectors: engine == null ? null : o.get<SemanticEngine>(engine), cancelAddress: cancel);
+
+  static Object? Function(WorkerObjects) _addBook(
+          int id, int book, List<String> rows, List<SemanticBookNote> notes) =>
+      (o) {
+        o.get<HybridSession>(id).addBookRows(book, rows, notes: notes);
+        return null;
+      };
 
   static Object? Function(WorkerObjects) _add(int id, List<int> ids, List<String?> texts) => (o) {
         o.get<HybridSession>(id).addTexts(ids, texts);
@@ -227,8 +263,12 @@ extension SearchWorkerHybrid on SearchWorker {
   /// [SeforimIndexHybrid.hybridSearch] on the worker's index, with [vectors] open on this
   /// worker; [texts] for [HybridSearchRequest.hostTexts].
   Future<HybridSearchResult> hybridSearch(HybridSearchRequest request,
-      {AsyncSemanticEngine? vectors, SearchCancelToken? cancel, AsyncHybridTextSource? texts}) async {
-    final session = await AsyncHybridSession.open(this, request, vectors: vectors, texts: texts);
+      {AsyncSemanticEngine? vectors,
+      SearchCancelToken? cancel,
+      AsyncHybridTextSource? texts,
+      AsyncHybridBookRowsSource? bookRows}) async {
+    final session =
+        await AsyncHybridSession.open(this, request, vectors: vectors, texts: texts, bookRows: bookRows);
     try {
       return await session.page(request.offset, request.k, cancel: cancel);
     } finally {

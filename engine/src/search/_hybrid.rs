@@ -143,6 +143,21 @@ pub struct HybridSearchRequest {
     /// lines take their facets from the vector set's resolver (SeforimSemanticSearch).
     #[serde(default)]
     pub foundational_books: Vec<u64>,
+    /// An option (off by default; Otzaria asked for it): the vector set's lines are moved to
+    /// where they are in the host's library now, before fusion, for a library at another version
+    /// than its set. Rarely needed: a library update always comes together with its set's update
+    /// (one atomic update), and a library updated without its set is a wrong update. The engine
+    /// never turns semantic search off when the versions differ (each set reports its library
+    /// version); the host decides, and sets this while they differ. A page then returns only
+    /// `need_books` for books whose rows the session does not hold yet; the host gives each
+    /// book's rows ([`HybridSession::add_book_rows`], `se_hybrid_session_add_book_rows`) and asks
+    /// for the page again (its semantic side runs again; the full-text search stays open). A set
+    /// line lands on the line whose first window has its key (`semantic_lines`), its own index
+    /// first, else the nearest; a line whose text changed is left out, never shown at a wrong
+    /// line. Sessions only (a one-shot search with it is refused). Each book's whole rows are read
+    /// by the host, once a session.
+    #[serde(default)]
+    pub relocate_lines: bool,
 }
 
 impl HybridSearchRequest {
@@ -194,9 +209,10 @@ impl HybridSearchRequest {
 /// labels and caches with rank fusion (`k` 60), semantic threshold 0.55, agreement bonus 0.1,
 /// no phrase / rare-word / section bonus or duplicate penalty, no metadata ranking, candidate
 /// window x2, foundational bonus 0.002, window and alias penalties 0.04, BM25 saturation 10,
-/// the query-type alphas 1 / 0.85 / 0.7 / 0.5 / 0.3 / 0.5. 7.6.2's half-share foundational
-/// query is not sent (share 0): the library's line-key resolver admits no facet filter, so
-/// it was refused on every search (one warning each, no candidates; issue #55 item 121).
+/// the query-type alphas 1 / 0.85 / 0.7 / 0.5 / 0.3 / 0.5, and 7.6.2's half-share
+/// foundational-books query (share 0.5), which runs only when the request names
+/// `foundational_books` (SeforimSemanticSearch turns them into the books the query searches;
+/// without them it does not run).
 pub fn plain_fusion_profile() -> RankingProfile {
     use seforim_semantic::FusionStrategy;
     let preset = RankingProfile::from_profile(SearchProfile::Balanced);
@@ -214,7 +230,7 @@ pub fn plain_fusion_profile() -> RankingProfile {
         metadata_ranking_enabled: false,
         candidate_window_multiplier: 2.0,
         foundational_bonus: 0.002,
-        foundational_candidate_share: 0.0,
+        foundational_candidate_share: 0.5,
         window_penalty: 0.04,
         alias_penalty: 0.04,
         ..preset
@@ -286,6 +302,11 @@ pub struct HybridSearchResult {
     /// for the page again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub need_texts: Vec<u64>,
+    /// `relocate_lines`: the books (`book.id`s) whose rows the session needs before it can rank
+    /// this page; when not empty nothing else in the result counts: give their rows and ask for
+    /// the page again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub need_books: Vec<u64>,
 }
 
 /// The lexical candidates: the best `pool` hits by score, best first (stable: ties keep the
@@ -504,6 +525,11 @@ impl LineIndex {
                 "hybrid search: host_texts needs a session (the texts are given between its calls)".into(),
             ));
         }
+        if request.relocate_lines {
+            return Err(Error::Unsupported(
+                "hybrid search: relocate_lines needs a session (the books' rows are given between its calls)".into(),
+            ));
+        }
         let (offset, k) = (request.semantic.offset, request.semantic.k);
         if request.plain_route() {
             let mut session = HybridSession::new(request.clone());
@@ -519,7 +545,7 @@ impl LineIndex {
         let mut w = want.max(1);
         let mut open = None;
         let window = loop {
-            let win = self.fused_window(request, w, vectors, cancel.clone(), &mut open, None)?;
+            let win = self.fused_window(request, w, vectors, cancel.clone(), &mut open, None, None)?;
             if win.hits.len() >= want || win.complete() {
                 break win;
             }
@@ -586,6 +612,7 @@ impl LineIndex {
         cancel: Option<CancelToken>,
         open: &mut Option<OpenFullText>,
         texts: Option<&HashMap<u64, String>>,
+        relocation: Option<&crate::semantic_lines::Relocation>,
     ) -> Result<Window> {
         let cancel = cancel.unwrap_or_default();
         let semantic_error = |e: seforim_semantic::Error| match e {
@@ -604,6 +631,10 @@ impl LineIndex {
         semantic.ranking = request.ranking();
         if semantic.books.is_none() {
             semantic.books = full_text.as_ref().and_then(|r| r.books.clone());
+        }
+        // the semantic side's lines of these books carry the foundational facet too
+        if semantic.foundational_books.is_empty() {
+            semantic.foundational_books = request.foundational_books.clone();
         }
         // The view the search, the filters and the line indexes read (pinned for the search).
         let started = std::time::Instant::now();
@@ -675,6 +706,7 @@ impl LineIndex {
                         has_more: false,
                         latency_ms: 0,
                         need_texts: Vec::new(),
+                need_books: Vec::new(),
                     },
                 });
             }
@@ -738,7 +770,8 @@ impl LineIndex {
             // with its copies either way; without one, the host text's letters.
             let line_hash = match (line_hash, vectors) {
                 (Some(h), _) => Some(h),
-                (None, Some(engine)) => {
+                // the set's keys name the set's lines, not the library's while they differ
+                (None, Some(engine)) if !request.relocate_lines => {
                     let places: Vec<(u64, u64)> = best
                         .iter()
                         .zip(&o.lines)
@@ -746,7 +779,7 @@ impl LineIndex {
                         .collect();
                     Some(engine.line_hashes(&places))
                 }
-                (None, None) => text.as_ref().map(|t| t.iter().map(|x| x.as_deref().map(letters_hash)).collect()),
+                (None, _) => text.as_ref().map(|t| t.iter().map(|x| x.as_deref().map(letters_hash)).collect()),
             };
             let mut lexical = Vec::with_capacity(best.len());
             let mut lines = HashMap::with_capacity(best.len());
@@ -788,16 +821,28 @@ impl LineIndex {
 
         // 2. The semantic side and the fusion: SeforimSemanticSearch's coordinator.
         let token = seforim_semantic::CancellationToken::from_flag(cancel.flag());
+        // relocate_lines: the set's resolver wrapped to move its lines (books without rows recorded)
+        let missing: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<u64>>> = Default::default();
+        let relocating = request.relocate_lines.then(|| {
+            let books = relocation.cloned().unwrap_or_default();
+            let missing = missing.clone();
+            move |inner| {
+                std::sync::Arc::new(crate::semantic_lines::Relocating::new(inner, books.clone(), missing.clone()))
+                    as std::sync::Arc<dyn seforim_semantic::resolver::CandidateResolver>
+            }
+        });
+        let hook = relocating.as_ref().map(|h| h as &seforim_semantic::ResolverHook);
         let (result, lexical_count) = match vectors {
             Some(engine) => {
                 let mut count = 0;
-                let result = engine.hybrid_search_with(
+                let result = engine.hybrid_search_with_resolver(
                     &semantic,
                     || {
                         let lexical = full_text_side()?;
                         count = lexical.len();
                         Ok::<_, Error>(lexical)
                     },
+                    hook,
                     &token,
                 )?;
                 (result, count)
@@ -811,6 +856,7 @@ impl LineIndex {
             }
         };
         let result = result.map_err(semantic_error)?;
+        let need_books: Vec<u64> = std::mem::take(&mut *missing.lock().unwrap_or_else(|e| e.into_inner())).into_iter().collect();
         if crate::engine_timing() {
             eprintln!(
                 "  [timing] hybrid window {window}: both sides and the fusion {:.1} ms",
@@ -908,6 +954,7 @@ impl LineIndex {
                 has_more: false,
                 latency_ms: 0,
                 need_texts: Vec::new(),
+                need_books,
             },
         })
     }
@@ -1128,6 +1175,7 @@ impl LineIndex {
             has_more: true,
             latency_ms: 0,
             need_texts: Vec::new(),
+                need_books: Vec::new(),
         }
     }
 }
@@ -1167,6 +1215,8 @@ pub struct HybridSession {
     full_text: Option<OpenFullText>,
     /// `host_texts`: the texts the host gave, by line id (the windows' full-text pools only).
     texts: HashMap<u64, String>,
+    /// `relocate_lines`: the books the host gave the rows of (the books the pages' hits named).
+    relocation: crate::semantic_lines::Relocation,
     /// The list so far, in order; `shown` of them were on a page.
     hits: Vec<HybridHit>,
     shown: usize,
@@ -1193,6 +1243,7 @@ impl HybridSession {
             request,
             full_text: None,
             texts: HashMap::new(),
+            relocation: Default::default(),
             hits: Vec::new(),
             shown: 0,
             held: HashMap::new(),
@@ -1263,6 +1314,17 @@ impl HybridSession {
     pub fn add_texts(&mut self, texts: impl IntoIterator<Item = (u64, String)>) {
         self.texts.extend(texts.into_iter().map(|(id, t)| (id, without_tags(t))));
     }
+
+    /// `relocate_lines`: a book a page asked for (`need_books`), as the host's library holds it
+    /// now: its rows (`line.content`, decoded, in `(lineIndex, id)` order, NULL as empty) and its
+    /// `line_note` rows (`(lineIndex, noteIndex)` order). Refused when the rows cannot be read by
+    /// the recipe.
+    pub fn add_book_rows(&mut self, book_id: u64, rows: &[String], notes: &[crate::semantic_lines::BookNote]) -> Result<()> {
+        let places = crate::semantic_lines::book_places(rows, notes)
+            .map_err(|e| Error::Unsupported(format!("hybrid search: book {book_id}: {e}")))?;
+        std::sync::Arc::make_mut(&mut self.relocation).insert(book_id, std::sync::Arc::new(places));
+        Ok(())
+    }
 }
 
 impl LineIndex {
@@ -1331,7 +1393,7 @@ impl LineIndex {
                     }
                 }
             }
-            let win = match self.fused_window(&session.request, window, vectors, cancel.clone(), &mut session.full_text, Some(&session.texts)) {
+            let win = match self.fused_window(&session.request, window, vectors, cancel.clone(), &mut session.full_text, Some(&session.texts), Some(&session.relocation)) {
                 Ok(win) => win,
                 Err(e) => {
                     // A page's own cancel leaves the open search as it was (its stream runs on
@@ -1345,6 +1407,9 @@ impl LineIndex {
                     return Err(e);
                 }
             };
+            if !win.meta.need_books.is_empty() {
+                return Ok(HybridSearchResult { need_books: win.meta.need_books, ..Self::empty_result(vectors) });
+            }
             // The view this window read must be the one the session's lines came from (set by
             // the first window that succeeded).
             match &session.stamp {
@@ -1476,6 +1541,7 @@ impl LineIndex {
             has_more: lines > end,
             latency_ms: started.elapsed().as_millis() as u64,
             need_texts: Vec::new(),
+                need_books: Vec::new(),
         })
     }
 

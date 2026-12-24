@@ -981,6 +981,34 @@ pub unsafe extern "C" fn se_sss_query_tokens(engine_: *const Engine, request: *c
     })
 }
 
+#[derive(serde::Deserialize)]
+struct RelocateIn {
+    book_id: u64,
+    lines: Vec<u64>,
+    rows: Vec<String>,
+    #[serde(default)]
+    notes: Vec<crate::semantic_lines::BookNote>,
+}
+
+/// A set's lines of one book in the host's library as it is now (the library at another version
+/// than the set): `{"book_id", "lines": [set line index...], "rows": [the book's line.content,
+/// decoded, in (lineIndex, id) order], "notes": [{"line_index", "char_pos", "has_marker",
+/// "body"}...]}` → `[current line index | null, ...]`, one per line: the line whose first window
+/// has the set line's key (`semantic_lines`), null when none has.
+///
+/// # Safety
+/// `engine` live, `request` valid for `request_len`.
+#[no_mangle]
+pub unsafe extern "C" fn se_sss_relocate(engine_: *const Engine, request: *const u8, request_len: usize) -> *mut c_char {
+    sss_guard(ptr::null_mut(), || {
+        let r: RelocateIn = in_value(request, request_len)?;
+        let places: Vec<(u64, u64)> = r.lines.iter().map(|&l| (r.book_id, l)).collect();
+        let set_keys = engine(engine_)?.line_hashes(&places);
+        let current = crate::semantic_lines::first_window_keys(&r.rows, &r.notes).map_err(Failure::Arg)?;
+        out(&crate::semantic_lines::relocate(&r.lines, &set_keys, &current))
+    })
+}
+
 /// Highlights: `{"query", "texts": [...]}` → `[{"start", "end", "score"} | null, ...]`.
 ///
 /// # Safety
@@ -2180,6 +2208,35 @@ pub unsafe extern "C" fn se_hybrid_session_add_texts(
     })
 }
 
+#[derive(serde::Deserialize)]
+struct BookRowsIn {
+    book_id: u64,
+    rows: Vec<String>,
+    #[serde(default)]
+    notes: Vec<seforim_engine::semantic_lines::BookNote>,
+}
+
+/// `relocate_lines`: one book a page asked for (`need_books`), as the host's library holds it now:
+/// `{"book_id", "rows": [the book's line.content, decoded, in (lineIndex, id) order, NULL as ""],
+/// "notes": [{"line_index", "char_pos", "has_marker", "body"}...] ((lineIndex, noteIndex) order)}`.
+/// Then ask for the page again. Returns 0, -1 on error.
+///
+/// # Safety
+/// `session` live and used by one thread at a time; `request` valid for `request_len`.
+#[no_mangle]
+pub unsafe extern "C" fn se_hybrid_session_add_book_rows(
+    session: *mut seforim_engine::HybridSession,
+    request: *const u8,
+    request_len: usize,
+) -> i32 {
+    super::guard(-1, || {
+        let session = session.as_mut().ok_or("null session")?;
+        let r: BookRowsIn = super::in_value(request, request_len)?;
+        session.add_book_rows(r.book_id, &r.rows, &r.notes).map_err(|e| e.to_string())?;
+        Ok(0)
+    })
+}
+
 /// Frees a session (null is ignored).
 ///
 /// # Safety
@@ -2520,7 +2577,7 @@ pub extern "C" fn se_build_info() -> *const c_char {
 /// value they were built for (`NativeAbi.Expected` / `seforimAbiVersion`) and
 /// refuse to load a library with another value. `dev/release/check_sync.py`
 /// fails CI when the three disagree.
-pub const SE_ABI_VERSION: u32 = 94; // what each version changed: ENGINE-REFERENCE.md, "C ABI version history"
+pub const SE_ABI_VERSION: u32 = 95; // what each version changed: ENGINE-REFERENCE.md, "C ABI version history"
 
 /// The C ABI version of this library (see [`SE_ABI_VERSION`]).
 #[no_mangle]

@@ -42,6 +42,9 @@ seforim-semantic = { path = "../SeforimSemanticSearch/crates/api" }
 # Its engine crate, for what the host API does not cover yet: a set's format (keyed_set::is_keyed,
 # segment_set::info) and a query model run with no set (se_sss_model_check).
 otzaria-semantic-search = { path = "../SeforimSemanticSearch/crates/engine" }
+# The recipe of the published sets' line keys (the text every window was embedded from), for
+# relocating a set's lines in a newer library (semantic_lines.rs).
+seforim-text = { path = "../SeforimSemanticSearch/crates/seforim-text" }
 # Update mirror folders (se_sss_update_start `mirror_dir`): its URLs read as Otzaria reads them.
 url = "2"
 percent-encoding = "2"

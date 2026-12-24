@@ -414,3 +414,160 @@ fn a_full_text_line_is_keyed_as_the_semantic_side_keys_it() {
     assert!(got.iter().any(Option::is_some));
     assert_eq!(engine.line_hashes(&[(2, 1_000_000), (999_999, 0)]), [None, None]);
 }
+
+/// `se_sss_relocate`'s capability (`semantic_lines`): a set line lands on the current library's
+/// line with its first window's key, at its own index when unchanged, at its new index after
+/// lines were inserted before it, nowhere when its text changed.
+#[test]
+fn set_lines_relocate_into_a_moved_library() {
+    use seforim_engine::semantic_lines::{first_window_keys, relocate};
+    let lib = library();
+    let engine = seforim_semantic::Engine::open(seforim_semantic::OpenRequest::new(&lib.vectors)).unwrap();
+    // the book with the most lines
+    let mut sizes = std::collections::HashMap::<u64, usize>::new();
+    for (b, _, _) in &lib.lines {
+        *sizes.entry(*b).or_default() += 1;
+    }
+    let id = *sizes.iter().max_by_key(|(b, n)| (**n, **b)).unwrap().0;
+    let book: Vec<(u64, String)> = lib
+        .lines
+        .iter()
+        .filter(|(b, _, _)| *b == id)
+        .map(|(_, l, t)| (*l, t.clone()))
+        .collect();
+    let lines: Vec<u64> = book.iter().map(|(l, _)| *l).collect();
+    let places: Vec<(u64, u64)> = lines.iter().map(|&l| (id, l)).collect();
+    let set_keys = engine.line_hashes(&places);
+    assert!(rows_ok(&lines), "book {id} has {} lines", lines.len());
+    assert!(set_keys.iter().all(Option::is_some), "the set keys every line of book {id}: {set_keys:?}");
+    let rows: Vec<String> = book.iter().map(|(_, t)| t.clone()).collect();
+    fn rows_ok(lines: &[u64]) -> bool {
+        lines.len() >= 6
+    }
+
+    // the library the set was built for: every keyed line stays where it is
+    let same = relocate(&lines, &set_keys, &first_window_keys(&rows, &[]).unwrap());
+    for ((&line, key), at) in lines.iter().zip(&set_keys).zip(&same) {
+        assert_eq!(*at, key.map(|_| line), "line {line}");
+    }
+
+    // two lines inserted at the start and the third line rewritten: every other keyed line
+    // moves by two, the rewritten one is found nowhere
+    let mut moved = vec!["שורה חדשה בראש הספר ובה מילים רבות".to_string(), "ועוד שורה חדשה אחריה ובה מילים".to_string()];
+    moved.extend(rows.iter().cloned());
+    moved[2 + 2] = "שורה שנכתבה מחדש ואין בה דבר מן הישנה".to_string();
+    let got = relocate(&lines, &set_keys, &first_window_keys(&moved, &[]).unwrap());
+    for ((&line, key), at) in lines.iter().zip(&set_keys).zip(&got) {
+        let want = match key {
+            None => None,
+            Some(_) if line == 2 => None,
+            Some(_) => Some(line + 2),
+        };
+        assert_eq!(*at, want, "line {line}");
+    }
+}
+
+/// `relocate_lines` (an option, off by default): book 3 of the library has two lines inserted at
+/// its start and its tenth line rewritten since the set was built. Off, the semantic lines keep
+/// the set's numbering (unchanged behaviour); on, a page first asks for the rows of the books its
+/// hits name, then every set line of book 3 is at its new place (two on), the rewritten one is in
+/// no hit, book 2's lines are where they were, and no line is anywhere else.
+#[test]
+fn relocated_lines_land_at_their_new_place() {
+    let lib = library();
+    let engine = seforim_semantic::Engine::open(seforim_semantic::OpenRequest::new(&lib.vectors)).unwrap();
+    let rewritten = 10u64;
+    let mut moved: Vec<(u64, u64, String)> = Vec::new();
+    for (b, l, t) in &lib.lines {
+        if *b == 3 && *l == 0 {
+            moved.push((3, 0, "שורה חדשה בראש הספר ובה מילים רבות".into()));
+            moved.push((3, 0, "ועוד שורה חדשה אחריה ובה מילים".into()));
+        }
+        let text = if (*b, *l) == (3, rewritten) { "שורה שנכתבה מחדש ואין בה דבר מן הישנה".into() } else { t.clone() };
+        moved.push((*b, *l, text));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let moved_index = index(dir.path(), &moved);
+    let rows_of = |book: u64| -> Vec<String> { moved.iter().filter(|(b, _, _)| *b == book).map(|(_, _, t)| t.clone()).collect() };
+    let text_of = |book: u64, line: u64| lib.lines.iter().find(|(b, l, _)| (*b, *l) == (book, line)).unwrap().2.clone();
+    let request = |query: &str, relocate: bool| -> HybridSearchRequest {
+        serde_json::from_value(json!({
+            "semantic": {"query": query, "mode": "semantic", "books": [2, 3]},
+            "relocate_lines": relocate,
+        }))
+        .unwrap()
+    };
+    let page = |query: &str, relocate: bool| {
+        let mut session = seforim_engine::HybridSession::new(request(query, relocate));
+        let mut asked = Vec::new();
+        loop {
+            let page = moved_index.hybrid_page(&mut session, 0, 20, Some(&engine), None).unwrap();
+            if page.need_books.is_empty() {
+                return (page, asked);
+            }
+            assert!(relocate, "off asks for no rows");
+            for &b in &page.need_books {
+                assert!(!asked.contains(&b), "book {b} asked for twice");
+                asked.push(b);
+                session.add_book_rows(b, &rows_of(b), &[]).unwrap();
+            }
+        }
+    };
+    let places = |r: &seforim_engine::HybridSearchResult| -> Vec<(u64, u64)> { r.hits.iter().map(|h| (h.book_id, h.line_index)).collect() };
+
+    for (query_book, query_line) in [(3u64, 150u64), (3, rewritten), (2, 0)] {
+        let query = text_of(query_book, query_line);
+        let (off, asked_off) = page(&query, false);
+        assert!(asked_off.is_empty());
+        let (on, asked) = page(&query, true);
+        assert!(!asked.is_empty(), "the hits' books' rows are asked for");
+        // off: the set's numbering, as before the option
+        if query_line != rewritten {
+            assert_eq!(places(&off)[0], (query_book, query_line));
+        }
+        // on: each set line at its new place, the rewritten line nowhere, the rest in order
+        let want: Vec<(u64, u64)> = places(&off)
+            .into_iter()
+            .filter(|&(b, l)| (b, l) != (3, rewritten))
+            .map(|(b, l)| (b, if b == 3 { l + 2 } else { l }))
+            .collect();
+        let got = places(&on);
+        // (a line dropped lets the next one into the page)
+        let n = got.len().min(want.len());
+        assert!(n >= 10, "{got:?}");
+        assert_eq!(got[..n], want[..n], "query ({query_book}, {query_line})");
+        // and every line shown holds the set line's text (0 wrong)
+        for (b, l) in &got {
+            let set_line = if *b == 3 { l - 2 } else { *l };
+            let now = &moved.iter().filter(|(mb, _, _)| mb == b).nth(*l as usize).unwrap().2;
+            assert_eq!(now, &text_of(*b, set_line), "({b}, {l})");
+        }
+    }
+    // a one-shot search with the option is refused (the rows come between a session's calls)
+    assert!(moved_index.hybrid_search(&request("x", true), Some(&engine), None).is_err());
+}
+
+/// Foundational books (optional): with none, the foundational-books query of `plain_fusion`
+/// (share 0.5) does not run; with some, it runs and appends their lines.
+#[test]
+fn foundational_books_are_optional_on_the_semantic_side() {
+    let lib = library();
+    let dir = tempfile::tempdir().unwrap();
+    let index = index(dir.path(), &lib.lines);
+    let engine = seforim_semantic::Engine::open(seforim_semantic::OpenRequest::new(&lib.vectors)).unwrap();
+    let query = &lib.lines.iter().find(|(b, l, _)| (*b, *l) == (3, 150)).unwrap().2;
+    let run = |foundational: Vec<u64>| {
+        let request: HybridSearchRequest = serde_json::from_value(json!({
+            "semantic": {"query": query, "mode": "semantic", "k": 5, "books": [2, 3]},
+            "plain_fusion": true,
+            "foundational_books": foundational,
+        }))
+        .unwrap();
+        index.hybrid_search(&request, Some(&engine), None).unwrap()
+    };
+    let off = run(Vec::new());
+    assert!(off.semantic_available, "{:?}", off.fallback_reason);
+    let on = run(vec![2]);
+    assert!(on.total > off.total, "the foundational query appends book 2's lines: {} vs {}", on.total, off.total);
+    assert_eq!(on.hits[0].book_id, off.hits[0].book_id);
+}

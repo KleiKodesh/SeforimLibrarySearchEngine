@@ -79,6 +79,13 @@ namespace KitveiHakodesh.Search
         /// <summary>The host's foundational books (Otzaria's <c>/base</c> facet): their full-text lines get
         /// the ranking's foundational bonus.</summary>
         public IReadOnlyList<long>? FoundationalBooks { get; set; }
+        /// <summary>An option (off by default; Otzaria asked for it): the vector set's lines are moved to where they
+        /// are in the host's library now, before fusion, for a library at another version than its set. Rarely
+        /// needed: a library update always comes together with its set's update (one atomic update), and a library
+        /// updated without its set is a wrong update. The engine never turns semantic search off when the versions
+        /// differ; the host decides and sets this while they differ. Sessions only: the session's book rows source
+        /// gives each book's rows a page asks for.</summary>
+        public bool RelocateLines { get; set; }
 
         internal byte[] ToWire()
         {
@@ -104,6 +111,7 @@ namespace KitveiHakodesh.Search
             if (BookOrder != null) { w.Name("book_order").BeginArray(); foreach (long b in BookOrder) w.Long(b); w.End(); }
             if (HostTexts) w.Field("host_texts", true);
             if (FoundationalBooks is { Count: > 0 }) { w.Name("foundational_books").BeginArray(); foreach (long b in FoundationalBooks) w.Long(b); w.End(); }
+            if (RelocateLines) w.Field("relocate_lines", true);
             return w.End().ToBytes();
         }
     }
@@ -182,7 +190,14 @@ namespace KitveiHakodesh.Search
             if (j.TryGetValue("need_texts", out var n) && n is List<object?> ids)
                 foreach (var id in ids) need.Add(Sss.L(id));
             NeedTexts = need;
+            var books = new List<long>();
+            if (j.TryGetValue("need_books", out var nb) && nb is List<object?> bids)
+                foreach (var id in bids) books.Add(Sss.L(id));
+            NeedBooks = books;
         }
+        /// <summary>Books whose rows the session needs first (<see cref="HybridSearchRequest.RelocateLines"/>);
+        /// <see cref="HybridSession.Page"/> answers it itself through its book rows source.</summary>
+        internal IReadOnlyList<long> NeedBooks { get; }
         /// <summary>Line ids whose texts the session needs first (<see cref="HybridSearchRequest.HostTexts"/>);
         /// <see cref="HybridSession.Page"/> answers it itself through its text source.</summary>
         internal IReadOnlyList<long> NeedTexts { get; }
@@ -273,18 +288,25 @@ namespace KitveiHakodesh.Search
     {
         private readonly HybridSessionHandle _h;
         private readonly Func<IReadOnlyList<long>, IReadOnlyList<string?>>? _texts;
+        private readonly Func<long, HybridBookRows>? _bookRows;
 
         /// <summary>A session of <paramref name="request"/> (its <see cref="HybridSearchRequest.K"/> and
         /// <see cref="HybridSearchRequest.Offset"/> are not used: each page names its own).
         /// <paramref name="texts"/>: with <see cref="HybridSearchRequest.HostTexts"/>, the texts of the given
         /// line ids, aligned (null for a line it has none of); called from <see cref="Page"/> on its thread,
-        /// with only the lines a window ranks.</summary>
-        public HybridSession(HybridSearchRequest request, Func<IReadOnlyList<long>, IReadOnlyList<string?>>? texts = null)
+        /// with only the lines a window ranks. <paramref name="bookRows"/>: with
+        /// <see cref="HybridSearchRequest.RelocateLines"/>, a book's rows as the host's library holds it now; called
+        /// from <see cref="Page"/> on its thread, once per book a session's hits name.</summary>
+        public HybridSession(HybridSearchRequest request, Func<IReadOnlyList<long>, IReadOnlyList<string?>>? texts = null,
+            Func<long, HybridBookRows>? bookRows = null)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             if (request.HostTexts && request.TextColumn == null && texts == null)
                 throw new ArgumentException("HostTexts needs a text source", nameof(texts));
+            if (request.RelocateLines && bookRows == null)
+                throw new ArgumentException("RelocateLines needs a book rows source", nameof(bookRows));
             _texts = texts;
+            _bookRows = bookRows;
             NativeAbi.EnsureLoaded();
             byte[] wire = request.ToWire();
             fixed (byte* p = wire) _h = NativeMethods.se_hybrid_session_new(p, (UIntPtr)wire.Length);
@@ -312,6 +334,16 @@ namespace KitveiHakodesh.Search
                 IntPtr raw = vectors == null ? Call(IntPtr.Zero) : vectors.Use(Call);
                 if (raw == IntPtr.Zero) throw Interop.Fail(Interop.LastError());
                 var result = new HybridSearchResult(Sss.Map(Wire.Take(raw, exactIntegers: true)));
+                if (result.NeedBooks.Count > 0)
+                {
+                    // the set's lines are moved by the books' rows: given, the page runs again
+                    foreach (long book in result.NeedBooks)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        AddBookRows(book, _bookRows!(book) ?? throw new InvalidOperationException("the book rows source gave none"));
+                    }
+                    continue;
+                }
                 if (result.NeedTexts.Count == 0) return result;
                 // the window's full-text lines first need their texts: given, the page goes on from the
                 // open search (nothing runs again)
@@ -341,6 +373,24 @@ namespace KitveiHakodesh.Search
             if (r != 0) throw Interop.Fail(Interop.LastError());
         }
 
+        private void AddBookRows(long bookId, HybridBookRows book)
+        {
+            var w = new WireWriter().BeginObject().Field("book_id", bookId);
+            w.Name("rows").BeginArray();
+            foreach (var row in book.Rows) w.String(row ?? "");
+            w.End().Name("notes").BeginArray();
+            foreach (var n in book.Notes)
+            {
+                w.BeginObject().Field("line_index", n.LineIndex);
+                if (n.CharPos.HasValue) w.Field("char_pos", n.CharPos.Value);
+                w.Field("has_marker", n.HasMarker).Field("body", n.Body ?? "").End();
+            }
+            byte[] wire = w.End().End().ToBytes();
+            int r;
+            fixed (byte* p = wire) r = NativeMethods.se_hybrid_session_add_book_rows(_h, p, (UIntPtr)wire.Length);
+            if (r != 0) throw Interop.Fail(Interop.LastError());
+        }
+
         /// <summary>Replaces the votes: the lines not yet shown are ranked again at the next page.</summary>
         public void SetVotes(IEnumerable<HybridVote> votes)
         {
@@ -355,5 +405,32 @@ namespace KitveiHakodesh.Search
         }
 
         public void Dispose() => _h.Dispose();
+    }
+
+    /// <summary>One book as the host's library holds it now, for <see cref="HybridSearchRequest.RelocateLines"/>:
+    /// its rows (line.content, decoded, in (lineIndex, id) order, NULL as empty) and its line_note rows
+    /// ((lineIndex, noteIndex) order).</summary>
+    public sealed class HybridBookRows
+    {
+        public HybridBookRows(IReadOnlyList<string> rows, IReadOnlyList<HybridBookNote>? notes = null)
+        {
+            Rows = rows ?? throw new ArgumentNullException(nameof(rows));
+            Notes = notes ?? Array.Empty<HybridBookNote>();
+        }
+        public IReadOnlyList<string> Rows { get; }
+        public IReadOnlyList<HybridBookNote> Notes { get; }
+    }
+
+    /// <summary>One line_note row: its line's lineIndex, charPos (null when NULL), hasMarker and decoded body.</summary>
+    public sealed class HybridBookNote
+    {
+        public HybridBookNote(long lineIndex, long? charPos, bool hasMarker, string body)
+        {
+            LineIndex = lineIndex; CharPos = charPos; HasMarker = hasMarker; Body = body ?? "";
+        }
+        public long LineIndex { get; }
+        public long? CharPos { get; }
+        public bool HasMarker { get; }
+        public string Body { get; }
     }
 }

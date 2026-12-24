@@ -2193,13 +2193,13 @@ fn cross_line_deleted_next_line_and_in_line_wins() {
 /// book filter, resume, no-cross lines, edge enumerators, a deleted line) on
 /// both flavours and on layouts of one to five segments built
 /// deterministically (one indexing thread, a commit per segment: pairs
-/// across a segment boundary). Filler words keep some query words away from
-/// the line edges (a slot counts on a side only near that edge). A rare
-/// word (and a wildcard over its two forms, and over a common word's)
-/// beside common ones: the pass reads the
-/// rarest slot and seeks the others at its lines, or walks them
-/// (`SearchPaths::cross_line_seek` off, an index not sorted by position);
-/// both give the reference's lines.
+/// across a segment boundary), one updated line in a segment of its own
+/// (its neighbours' pairs cross segments both ways) and one build on three
+/// indexing threads (consecutive lines in different segments: boundary
+/// lines everywhere). Filler words keep some query words away from the line
+/// edges (a slot counts on a side only near that edge). A rare word (and a
+/// wildcard over its two forms, and over a common word's) beside common
+/// ones, and at least 2 of 3 slots (the driving slots' union).
 #[test]
 fn cross_line_pass_equals_text_reference() {
     const Q: &str = "\u{05e7}";
@@ -2286,11 +2286,12 @@ fn cross_line_pass_equals_text_reference() {
     };
     let mut crossed = 0;
     for positions in [true, false] {
-        // 1..=5 segments: the docs split in order into `parts` commits
-        for parts in 1..=5usize {
+        // 1..=5 segments: the docs split in order into `parts` commits (one
+        // indexing thread); then 3 indexing threads, one commit
+        for (parts, threads) in [(1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (1, 3)] {
             let dir = tempfile::tempdir().unwrap();
             let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
-            let mut w = index.writer(50_000_000, 1).unwrap();
+            let mut w = index.writer(50_000_000, threads).unwrap();
             for chunk in docs.chunks(docs.len().div_ceil(parts)) {
                 for d in chunk {
                     w.add(d).unwrap();
@@ -2299,9 +2300,13 @@ fn cross_line_pass_equals_text_reference() {
             }
             w.delete(21);
             w.commit(None).unwrap();
+            // line 9 updated: its new copy in a segment of its own
+            w.delete(9);
+            w.commit(None).unwrap();
+            w.add(&docs[9]).unwrap();
+            w.commit(None).unwrap();
             let live: Vec<&LineDoc> = docs.iter().filter(|d| d.line_id != 21).collect();
-            for (n, seek, o) in requests.iter().enumerate().flat_map(|(n, o)| [(n, true, o), (n, false, o)]) {
-                index.set_search_paths(seforim_engine::SearchPaths { cross_line_seek: seek, ..Default::default() });
+            for (n, o) in requests.iter().enumerate() {
                 let mut r = index.search_options(o).unwrap();
                 // the negative word, located on the line's text by a search of its own
                 let mut negative = o.terms.iter().any(|t| t.options.exclude == Some(true)).then(|| {
@@ -2321,7 +2326,7 @@ fn cross_line_pass_equals_text_reference() {
                         r.session.locate_pair(&texts[h.line_id as usize], next).map(|s| (h.line_id, s.break_at.is_some()))
                     })
                     .collect();
-                let what = format!("positions={positions} segments={parts} request {n} seek={seek}");
+                let what = format!("positions={positions} segments={parts} threads={threads} request {n}");
                 assert_eq!(got, want, "{what}");
                 crossed += want.iter().filter(|&&(_, c)| c).count();
                 if positions {
@@ -2341,9 +2346,8 @@ fn cross_line_pass_equals_text_reference() {
 }
 
 /// A streamed cross-line search decides each chunk of in-line hits with its
-/// own lines, the slots' unions going on from chunk to chunk (the lines at
-/// a chunk's last position carried to the next): its hits equal one pass
-/// over every line (`SearchPaths::stream` off), with seeks and with walks.
+/// own lines, the slots' docsets going on from chunk to chunk: its hits
+/// equal one pass over every line (`SearchPaths::stream` off).
 /// Period 3 (an in-line hit, then a pair across the break) and over 1,024
 /// in-line hits: several chunks, each ending right before a pair's first
 /// line.
@@ -2372,28 +2376,26 @@ fn cross_line_streamed_chunks_equal_one_pass() {
     ];
     for (n, o) in requests.iter().enumerate() {
         let request = o.to_request(false).unwrap();
-        for seek in [true, false] {
-            index.set_search_paths(seforim_engine::SearchPaths { cross_line_seek: seek, ..Default::default() });
-            let mut s = index.search_streaming(&request, None).unwrap();
-            while !s.pull(s.hits.len() + 1, Some(std::time::Duration::from_secs(10))).unwrap() {}
-            index.set_search_paths(seforim_engine::SearchPaths { cross_line_seek: seek, stream: false, ..Default::default() });
-            let one = index.search(&request).unwrap();
-            let got: Vec<(u64, Option<u64>)> = s.hits.iter().map(|h| (h.line_id, h.next_line_id)).collect();
-            let want: Vec<(u64, Option<u64>)> = one.hits.iter().map(|h| (h.line_id, h.next_line_id)).collect();
-            assert_eq!(got, want, "request {n} seek={seek}");
-            // every pair line (1 mod 3) crosses, but a book's last line (1399, 3499)
-            let crossed = got.iter().filter(|h| h.0 % 3 == 1 && h.1.is_some()).count();
-            assert_eq!(crossed, 1398, "request {n} seek={seek}");
-        }
+        index.set_search_paths(seforim_engine::SearchPaths::default());
+        let mut s = index.search_streaming(&request, None).unwrap();
+        while !s.pull(s.hits.len() + 1, Some(std::time::Duration::from_secs(10))).unwrap() {}
+        index.set_search_paths(seforim_engine::SearchPaths { stream: false, ..Default::default() });
+        let one = index.search(&request).unwrap();
+        let got: Vec<(u64, Option<u64>)> = s.hits.iter().map(|h| (h.line_id, h.next_line_id)).collect();
+        let want: Vec<(u64, Option<u64>)> = one.hits.iter().map(|h| (h.line_id, h.next_line_id)).collect();
+        assert_eq!(got, want, "request {n}");
+        // every pair line (1 mod 3) crosses, but a book's last line (1399, 3499)
+        let crossed = got.iter().filter(|h| h.0 % 3 == 1 && h.1.is_some()).count();
+        assert_eq!(crossed, 1398, "request {n}");
     }
     index.set_search_paths(seforim_engine::SearchPaths::default());
 }
 
-/// A common slot (over 2^16 lines) is read in parts on the search pool:
-/// the driving walk and the seeks at its many candidate lines; the hits
-/// equal the walk on one thread (`cross_line_seek` off) and one pass.
+/// Two common slots over a large index (102,000 lines, a no-cross line
+/// every 997): the streamed search equals one pass, and every pair line
+/// but the no-cross ones and a book's last line crosses.
 #[test]
-fn cross_line_common_slots_read_in_parts() {
+fn cross_line_common_slots_streamed_equal_one_pass() {
     let texts: Vec<String> = (0..102_000usize)
         .map(|i| match i % 3 {
             0 => format!("{XA} {XF} {XB}"),
@@ -2420,8 +2422,8 @@ fn cross_line_common_slots_read_in_parts() {
     {
         let request = o.to_request(false).unwrap();
         let mut got = Vec::new();
-        for (seek, stream) in [(true, true), (true, false), (false, true), (false, false)] {
-            index.set_search_paths(seforim_engine::SearchPaths { cross_line_seek: seek, stream, ..Default::default() });
+        for stream in [true, false] {
+            index.set_search_paths(seforim_engine::SearchPaths { stream, ..Default::default() });
             let mut s = index.search_streaming(&request, None).unwrap();
             while !s.pull(s.hits.len() + 1, Some(std::time::Duration::from_secs(60))).unwrap() {}
             got.push(s.hits.iter().map(|h| (h.line_id, h.next_line_id)).collect::<Vec<_>>());

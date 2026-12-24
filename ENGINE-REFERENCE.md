@@ -1403,44 +1403,48 @@ way: every query, collector and statistic sees one index with more segments.
     matching). Then L+1 alive in the same book, neither line flagged, the
     book filter, the negative query and the negative section scope on L
     (Otzaria applies its filters to the attributed line).
-  - The pass that finds them: the rarest-slot pass. A pair holds one of the
-    rarest slots on L or L+1 (in order: the rarest; for partial matching of
-    `min` of k slots: one of the k - min + 1 rarest), by the summed doc
-    counts of each slot's terms. Those slots are walked on their terms'
-    union (`DocUnion`: a line costs the terms that hold it); every other
-    slot is only asked, by a seek, at the lines next to theirs (on an index
-    sorted by position a line's docs are found by a galloping search; an
-    older, unsorted index walks those slots' docs, as does
-    `SearchPaths::cross_line_seek` off). So a common word beside a rare one
-    (`או שהושיבה` with part-of-word: thousands of terms for `או`) costs the
-    rare word's lines, not a walk of every line with every term (the bitmap
-    pass before it: each slot's lines as bitmaps over every position, read
-    through a `SimpleUnion` that visited every term per line, 22-62 s for
-    such queries in issue #55). When the pairs are decided on positions
-    and the rule bounds a crossing match's span (an ordered proximity's gaps
-    plus one each, an any-order window, FtsLib's distance plus one per slot
-    but the first: `Matcher::cross_span`), a slot counts on L only with a
-    word within that span of L's last content word, and on L+1 only within
-    it of L+1's first (the postings' positions; a crossing match holds a
-    word on each line): a common driving word (`אמר` of `אמר לו לא`) yields
-    only the lines it ends or starts, as 7.6.2's edge terms do (its
-    `lineEdge` field; no index field here). A streamed search opens each
-    slot's union once and keeps it from chunk to chunk (the lines at a
-    chunk's last position carried over; a walk reopens). A slot whose
-    postings hold 2^16 docs or more in the range is read in parts on the
-    search pool (a common driving word's walk; the seeks at 2^16 candidate
-    lines or more), each part with its own union. The pairs' positions are then read
-    again. A chained pass (each way of matching's postings read once in doc
-    order, a pair decided when L+1 is read) measured slower than the bitmap
-    pass (typespeed run 46339044079) and was removed earlier. A test checks
-    the pass against a brute-force text reference
+  - The pass that finds them: a shifted intersection, per segment. Docs
+    are written in line order, so line L+1 is doc d+1 of L's segment: a
+    pair is a doc d holding the L side's slots while doc d+1 holds the L+1
+    side's. Each slot's postings (a `DocUnion` of its matched terms) are a
+    tantivy docset on L and, shifted one doc down, on L+1, and tantivy's
+    intersection (`intersect_scorers`, leapfrog driven by the rarest list)
+    runs over them: in order slot 0 on L, the last slot on L+1, the others
+    on either; in any order every slot on either. At least `min` of k
+    slots: the union of the k - min + 1 rarest slots (one is in every
+    pair; tantivy's min-should-match `Disjunction` walks every doc of every
+    clause, `query/disjunction.rs` `advance`), the other slots asked at each
+    candidate. So a common word beside a rare one (`או שהושיבה` with
+    part-of-word: thousands of terms for `או`) is only sought where the
+    rare one is, as in an in-line phrase (the bitmap pass before it read
+    every slot over every line through a `SimpleUnion` that visited every
+    term per line: 22-62 s for such queries in issue #55). At a candidate
+    the slots' postings already sit on d and d+1: d+1 must be alive at the
+    next position; when the pairs are decided on positions and the rule
+    bounds a crossing match's span (an ordered proximity's gaps plus one
+    each, an any-order window, FtsLib's distance plus one per slot but the
+    first: `Matcher::cross_span`), a slot counts on L only with a word
+    within that span of L's last content word and on L+1 only within it of
+    L+1's first (a crossing match holds a word on each line; 7.6.2 reads
+    this from its `lineEdge` field, here from the positions). A boundary
+    line, whose next line is not its next doc (before a deleted doc; on
+    several segments or a segment not sorted by position: every line whose
+    next doc is not alive at the next position, found by one pass over the
+    position column per search), has its next line found by position (a
+    galloping search; a sorted table on an unsorted segment) and its pair
+    decided on the same slots, rule and line checks: on one sorted segment
+    with no deletes there are none; on an older unsorted index nearly every
+    line is one. A streamed search keeps the docsets from chunk to chunk.
+    The pairs' positions are then read again. A test checks the pass
+    against a brute-force text reference
     (`cross_line_pass_equals_text_reference`: every line located alone, else
     joined with the next one, on its text; hits, crossed or not, and counts,
-    on one to five segments and both flavours, with seeks and with walks, a
-    rare word and wildcards beside common words, filler words away from the
-    edges; `cross_line_streamed_chunks_equal_one_pass`: a streamed search's
-    chunks equal one pass; `cross_line_common_slots_read_in_parts`: the
-    parallel reads equal the walk on one thread).
+    on one to five segments, one updated line in a segment of its own and a
+    build on three indexing threads, both flavours, a rare word and
+    wildcards beside common words, at least 2 of 3 slots, filler words away
+    from the edges; `cross_line_streamed_chunks_equal_one_pass`: a streamed
+    search's chunks equal one pass; `cross_line_common_slots_streamed_equal_one_pass`
+    on 102,000 lines).
   - In-line wins: a line found in-line is not a cross-line hit (removed
     from the candidates when the in-line hits are exact; otherwise the
     text check tries the line alone first).

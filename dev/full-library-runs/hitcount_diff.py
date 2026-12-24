@@ -21,6 +21,8 @@ import hitcount as H  # noqa: E402
 import otzaria_search_timing as O  # noqa: E402
 
 R = 1 << 52
+# rows per Otzaria call: otzaria_search_engine 7.6.2 refuses more ("at most 100000 is allowed")
+OTZ_PAGE = 100_000
 
 
 def ours_hits(d, ix, req):
@@ -105,20 +107,34 @@ def main(lib, index, drv, otzix, db, hc, outp, per="8", only=""):
             req = H.translate(H.reduce_paired(d, q), dist.strip())
             if args is None or req is None:
                 continue
-            p = subprocess.run([drv, "search", db, otzix, "--limit", "10000000"] + args, capture_output=True)
-            if p.returncode:
-                print(f"== {key}: Otzaria driver exit {p.returncode}: "
-                      + p.stderr.decode("utf-8", "replace")[-300:].encode("ascii", "replace").decode(), flush=True)
-                continue
+            # every hit, in pages of the most otzaria_search_engine 7.6.2 accepts per call
             segs = []
             snip = {}
-            for ln in p.stdout.decode("utf-8", "replace").splitlines():
-                try:
-                    j = json.loads(ln)
-                except ValueError:
-                    continue
-                segs.append((j.get("book"), j.get("segment")))
-                snip[(j.get("book"), j.get("segment"))] = j.get("text") or ""
+            failed = False
+            off = 0
+            while True:
+                p = subprocess.run([drv, "search", db, otzix, "--limit", str(OTZ_PAGE), "--offset", str(off)] + args,
+                                   capture_output=True)
+                if p.returncode:
+                    print(f"== {key}: Otzaria driver exit {p.returncode}: "
+                          + p.stderr.decode("utf-8", "replace")[-300:].encode("ascii", "replace").decode(), flush=True)
+                    failed = True
+                    break
+                rows = 0
+                for ln in p.stdout.decode("utf-8", "replace").splitlines():
+                    try:
+                        j = json.loads(ln)
+                    except ValueError:
+                        continue
+                    rows += 1
+                    segs.append((j.get("book"), j.get("segment")))
+                    snip[(j.get("book"), j.get("segment"))] = j.get("text") or ""
+                m = re.search(r"search: (\d+) hits", p.stderr.decode("utf-8", "replace"))
+                off += OTZ_PAGE
+                if rows < OTZ_PAGE or (m and off >= int(m.group(1))):
+                    break
+            if failed:
+                continue
             ours_raw = ours_hits(d, ix, req)
             parent = lambda x: ((x - R) >> 16) if x >= R else x
             ours = set(parent(x) for x in ours_raw)

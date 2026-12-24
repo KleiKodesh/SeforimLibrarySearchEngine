@@ -72,15 +72,16 @@ KITVEI_DIR="${KITVEI_DIR:-$ROOT/../KleiKodeshProject/KitveiHakodesh}"
 # FtsLib baseline = KITVEI_REF (full-library.env: the last KitveiHakodesh commit on SQLite FTS5).
 if [ -n "${KITVEI_REF:-}" ] && [ -d "$KITVEI_DIR" ]; then
   kfail() { echo "KITVEI_REF: $1 failed (KitveiHakodesh at $KITVEI_REF)" >&2; exit 1; }
-  KHS_REPO="$(git -C "$KITVEI_DIR" rev-parse --show-toplevel 2>&1)" || kfail "finding the KitveiHakodesh git repo ($KITVEI_DIR: $KHS_REPO)"
+  # git gets native paths: MSYS path conversion is off on Windows (above)
+  KHS_REPO="$(git -C "$(wp "$KITVEI_DIR")" rev-parse --show-toplevel 2>&1)" || kfail "finding the KitveiHakodesh git repo ($KITVEI_DIR: $KHS_REPO)"
   git -C "$KHS_REPO" cat-file -e "$KITVEI_REF^{commit}" 2>/dev/null || git -C "$KHS_REPO" fetch -q origin "$KITVEI_REF" || kfail "fetch"
   KITVEI_REF="$(git -C "$KHS_REPO" rev-parse "$KITVEI_REF^{commit}")" || kfail "resolving the commit"
   if [ "$(git -C "$KHS_REPO" rev-parse HEAD)" != "$KITVEI_REF" ]; then
     KHS_WT="$OUT_DIR/kitvei-fts5"
-    if [ "$(git -C "$KHS_WT" rev-parse HEAD 2>/dev/null)" != "$KITVEI_REF" ]; then
+    if [ "$(git -C "$(wp "$KHS_WT")" rev-parse HEAD 2>/dev/null)" != "$KITVEI_REF" ]; then
       rm -rf "$KHS_WT" || kfail "removing the old worktree"; git -C "$KHS_REPO" worktree prune
-      git -C "$KHS_REPO" worktree add -q --detach "$KHS_WT" "$KITVEI_REF" || kfail "worktree add"
-      git -C "$KHS_WT" submodule update -q --init --recursive KitveiHakodesh/FastDocView || kfail "submodule update"
+      git -C "$KHS_REPO" worktree add -q --detach "$(wp "$KHS_WT")" "$KITVEI_REF" || kfail "worktree add"
+      git -C "$(wp "$KHS_WT")" submodule update -q --init --recursive KitveiHakodesh/FastDocView || kfail "submodule update"
     fi
     KITVEI_DIR="$KHS_WT/KitveiHakodesh"
   fi

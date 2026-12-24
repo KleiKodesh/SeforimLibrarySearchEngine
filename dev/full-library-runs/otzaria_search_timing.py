@@ -7,7 +7,9 @@ Translation (FtsLib syntax -> Otzaria):
   N words, TAB distance d         -> advanced, distance d
   word~k                          -> fuzzy, distance k
   * ? % | and quoted phrases      -> n/a (no equivalent)
-first batch = a run with --limit 256 (FtsLib's first batch); total = --limit 10000000 (every hit).
+first batch = a run with --limit 256 (FtsLib's first batch); total = --limit 100000 (the most
+otzaria_search_engine 7.6.2 accepts: "limit is N, at most 100000 is allowed"; every hit when there are
+fewer; the hit count it prints is always the whole count).
 Prints ASCII only."""
 import json, re, subprocess, sys, time
 from pathlib import Path
@@ -54,7 +56,7 @@ def main(exe, db, index, queries, out, runs="3"):
         log.write_text("", encoding="utf-8")
         tot, fst, wall, hits, code = [], [], [], None, 0
         single = False
-        for lim, sink in (("10000000", tot), ("256", fst)):
+        for lim, sink in (("100000", tot), ("256", fst)):
             r = 0
             while r <= runs:
                 a = [exe, "search", db, index, "--limit", lim] + args

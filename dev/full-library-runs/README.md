@@ -22,7 +22,7 @@ An AI agent follows section 5 (agent runbook).
 | ours, positions | this repo: modified tantivy (`engine/tantivy/` submodule) + the engine's Hebrew text layer walks; index with positions (span queries for distance) | `LineIndexAdapter.IndexFormatVersion` (tantivy12 at the time of writing) |
 | ours, no positions | same engine; distance/order checked on the line text by the locator | same |
 | ours, keep marks | positions index that keeps nikud/te'amim (vocalized walks); build only | same |
-| FtsLib | KitveiHakodesh's FtsLib (SQLite FTS5, `detail=none`) through Core's own searcher (`dev/ftslib-parity/FtsLibDump`) | sibling checkout `../KleiKodeshProject` at `KITVEI_REF` (the last commit on FTS5; run-all makes a worktree of it), `SeforimDbFtsIndexer.IndexFormatVersion` |
+| FtsLib | KitveiHakodesh's FtsLib (SQLite FTS5, `detail=none`) through Core's own searcher (`dev/ftslib-parity/FtsLibDump`) | sibling checkout `../KleiKodeshProject` at `KITVEI_REF` (a commit that still holds the FTS5 index; run-all makes a worktree of it), `SeforimDbFtsIndexer.IndexFormatVersion` |
 | Otzaria | `otzaria_search_engine` commit e5b040a (7.6.2), unmodified, through `dev/otzaria-reference-engine` (cargo git dependency, `rev`) | Otzaria's own tantivy index |
 
 Feature specs and the latest numbers: [BENCHMARK-RESULTS.md](../../BENCHMARK-RESULTS.md).
@@ -34,7 +34,7 @@ Feature specs and the latest numbers: [BENCHMARK-RESULTS.md](../../BENCHMARK-RES
 | `detect` | OS/arch, CPU/RAM/disk, tools, submodules, seforim.db, built binaries, indexes (with their format), finished results; then the plan | never redo work; reuse what exists |
 | `bootstrap` | installs git, Rust (rustup), .NET 10 SDK, Python 3, zstd (brew / apt / dnf / winget); `git submodule update --init --recursive` | clean machine |
 | `db` | finds seforim.db or downloads it (below) | the corpus |
-| `build-tools` | `cargo build --release -p seforim-engine`, C# demo, FtsLibDump, Otzaria driver | |
+| `build-tools` | FtsLibDump, `cargo build --release -p seforim-engine`, C# demo, Otzaria driver; the first that does not build ends the run | the later steps need them all |
 | `build-indexes` | ours pos, nopos, keep_marks; FtsLib; Otzaria, one at a time; each log has total time, stage times (indexing, merge, FM sidecar) and size per file type | build cost and index size |
 | `parity` | for every set: FtsLibDump dumps FtsLib's hits (first 20,000), the demo dumps ours (pos and nopos), `dev/ftslib-parity/compare.py` diffs lines, snippets and marks | the engine must return exactly what FtsLib returns |
 | `speed` | every query of every speed set through each engine as a separate process: one warm-up, then RUNS (3) timed runs, median; every hit is read; strictly sequential | speed |
@@ -132,7 +132,7 @@ zip `OUT_DIR` without `indexes/` and `data/`.
 
 - `418 I'm a Teapot` / blocked downloads: the NetFree filter. Keep Hebrew out of agent output; download the DB in a browser and pass `--db`.
 - .NET Framework 4.8 is Windows-only; on macOS/Linux only net10.0 is built.
-- macOS / Linux: FtsLibDump references `KitveiHakodesh.Core.Portable` (net10.0); on Windows it references Core itself (`-p:FtsLibDumpPortable=true` forces the portable build there too; both give identical dumps).
+- FtsLibDump references `KitveiHakodesh.Core.Portable` (net10.0, over FtsLib on SQLite FTS5) on every OS, never Core itself: at `KITVEI_REF` Core runs on this engine (FtsLib.Tantivy).
 - macOS: `cargo` fails in `zstd-sys` without the Xcode command line tools (`xcode-select --install`).
 - Windows long paths: `git config --system core.longpaths true`.
 - Hebrew in consoles: scripts print ASCII; use `python -X utf8` for anything that prints Hebrew.
@@ -180,7 +180,7 @@ Recovery: rerun the same command; finished units are skipped (`OUT_DIR/.done/`).
 
 ### TODO for the next agent (not finished in the first version)
 
-- Not yet run on a real Mac/Linux (cross-checked from Windows only: `dotnet build -r osx-arm64 / osx-x64 / linux-x64` of the demo and the portable FtsLibDump compile; the portable FtsLibDump gives the same dump as the Windows one; `cargo check --target aarch64-apple-darwin` needs Apple's clang for `zstd-sys`, so the Rust side was not compiled for macOS; no `cfg(windows)` code exists in our crates or the driver, and the rust-lld setting is scoped to the Windows target): bootstrap (brew/apt), cargo builds, `.dylib/.so` loading by the demo, Otzaria driver build, DB download + zstd unpack (tested only the find path). First Mac run: report anything that breaks here.
+- Not yet run on a real Mac/Linux (cross-checked from Windows only: `dotnet build -r osx-arm64 / osx-x64 / linux-x64` of the demo and the portable FtsLibDump compile; `cargo check --target aarch64-apple-darwin` needs Apple's clang for `zstd-sys`, so the Rust side was not compiled for macOS; no `cfg(windows)` code exists in our crates or the driver, and the rust-lld setting is scoped to the Windows target): bootstrap (brew/apt), cargo builds, `.dylib/.so` loading by the demo, Otzaria driver build, DB download + zstd unpack (tested only the find path). First Mac run: report anything that breaks here.
 - `find_or_download_seforim_db.py` download path not run end to end (needs 1.9 GB); the split-manifest branch untested.
 - hitcount: the old classification was made on tantivy9/fts8; rows may change.
 - Not yet verified: a full run through run-all (only `detect`, `build-tools` and `--dry-run` were run).

@@ -9,7 +9,8 @@
 #   detect         inventory: OS/arch, tools, submodules, DB, binaries, indexes, results; prints the plan
 #   bootstrap      install missing prerequisites (brew on macOS, apt/dnf on Linux, winget on Windows)
 #   db             find seforim.db or download it (find_or_download_seforim_db.py)
-#   build-tools    native engine (cargo), C# demo, FtsLibDump, Otzaria driver
+#   build-tools    FtsLibDump, native engine (cargo), C# demo, Otzaria driver; the first that does
+#                  not build ends the run (the later steps all need them)
 #   build-indexes  ours pos, nopos, keep_marks; FtsLib; Otzaria (sequential; INDEXES picks)
 #   parity         FtsLib parity sets (FtsLibDump dump vs demo dump, compare.py)
 #   speed          every engine on every speed set, median of RUNS after a warm-up, sequential
@@ -81,7 +82,6 @@ if [ -n "${KITVEI_REF:-}" ] && [ -d "$KITVEI_DIR" ]; then
     if [ "$(git -C "$(wp "$KHS_WT")" rev-parse HEAD 2>/dev/null)" != "$KITVEI_REF" ]; then
       rm -rf "$KHS_WT" || kfail "removing the old worktree"; git -C "$KHS_REPO" worktree prune
       git -C "$KHS_REPO" worktree add -q --detach "$(wp "$KHS_WT")" "$KITVEI_REF" || kfail "worktree add"
-      git -C "$(wp "$KHS_WT")" submodule update -q --init --recursive KitveiHakodesh/FastDocView || kfail "submodule update"
     fi
     KITVEI_DIR="$KHS_WT/KitveiHakodesh"
   fi
@@ -89,8 +89,7 @@ fi
 
 NATIVE="$ROOT/target/release/$LIB"
 DEMO="$ROOT/kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo$EXE_SUF"
-if [ "$PLAT" = windows ]; then FTS_TFM=net10.0-windows10.0.19041; else FTS_TFM=net10.0; fi
-FTS="$ROOT/dev/ftslib-parity/FtsLibDump/bin/Release/$FTS_TFM/FtsLibDump$EXE_SUF"
+FTS="$ROOT/dev/ftslib-parity/FtsLibDump/bin/Release/net10.0/FtsLibDump$EXE_SUF"
 OTZ="$HERE/../otzaria-reference-engine/target/release/otzaria-reference-engine$EXE_SUF"
 
 FMT_OURS="$(grep -o 'IndexFormatVersion = "[a-z0-9]*"' kitveihakodesh/lib/SeforimDbReading/FullTextSearch/LineIndexAdapter.cs | cut -d'"' -f2)"
@@ -186,14 +185,20 @@ step_db() {
 }
 
 inlist() { case " $2 " in *" $1 "*) return 0;; esac; return 1; }
-step_build_tools() {
-  inlist engine "$TOOLS" && run cargo-engine build-cargo-engine cargo build --release -p seforim-engine
-  if inlist demo "$TOOLS"; then
-    if [ $PLAT = windows ]; then run dotnet-demo build-dotnet-demo dotnet build kitveihakodesh/demo -c Release
-    else run dotnet-demo build-dotnet-demo dotnet build kitveihakodesh/demo -c Release -f net10.0 -p:PlatformTarget=AnyCPU; fi
+step_build_tools() { # fails at the first tool that does not build; quickest first
+  if inlist ftslibdump "$TOOLS"; then
+    run dotnet-ftslibdump build-dotnet-ftslibdump dotnet build dev/ftslib-parity/FtsLibDump -c Release "-p:KitveiHakodeshDir=$(wp "$KITVEI_DIR")" || return 1
   fi
-  inlist ftslibdump "$TOOLS" && run dotnet-ftslibdump build-dotnet-ftslibdump dotnet build dev/ftslib-parity/FtsLibDump -c Release "-p:KitveiHakodeshDir=$(wp "$KITVEI_DIR")"
-  inlist otzaria "$TOOLS" && run cargo-otzaria build-cargo-otzaria cargo build --release --manifest-path "$(wp "$HERE/../otzaria-reference-engine/Cargo.toml")"
+  if inlist engine "$TOOLS"; then
+    run cargo-engine build-cargo-engine cargo build --release -p seforim-engine || return 1
+  fi
+  if inlist demo "$TOOLS"; then
+    if [ $PLAT = windows ]; then run dotnet-demo build-dotnet-demo dotnet build kitveihakodesh/demo -c Release || return 1
+    else run dotnet-demo build-dotnet-demo dotnet build kitveihakodesh/demo -c Release -f net10.0 -p:PlatformTarget=AnyCPU || return 1; fi
+  fi
+  if inlist otzaria "$TOOLS"; then
+    run cargo-otzaria build-cargo-otzaria cargo build --release --manifest-path "$(wp "$HERE/../otzaria-reference-engine/Cargo.toml")" || return 1
+  fi
   return 0
 }
 
@@ -304,11 +309,15 @@ step_report() {
 }
 
 # ---------------- main ----------------
+stop_if_failed() {
+  [ ${#FAILED[@]} -gt 0 ] || return 0
+  echo "== FAILED:"; printf '  %s\n' "${FAILED[@]}"; exit 1
+}
 [ $DRY = 1 ] && echo "DRY RUN: nothing is executed"
 { has detect || has check; } && detect
 has bootstrap && { [ $DRY = 1 ] && echo "  [plan] bootstrap: install prerequisites ($PLAT)" || bootstrap; }
 has db && step_db
-has build-tools && step_build_tools
+has build-tools && { step_build_tools || stop_if_failed; }
 has build-indexes && step_build_indexes
 has parity && step_parity
 has speed && step_speed
@@ -316,7 +325,5 @@ has load && step_load
 has hitcount && step_hitcount
 has verify-xl && step_verify_xl
 has report && step_report
-if [ ${#FAILED[@]} -gt 0 ]; then
-  echo "== FAILED:"; printf '  %s\n' "${FAILED[@]}"; exit 1
-fi
+stop_if_failed
 echo "== all requested steps done ($STEPS)"

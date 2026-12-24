@@ -359,7 +359,7 @@ report); config `dev/full-library-runs/full-library.env`. A request like "run th
 `dev/full-library-runs/README.md` section 5 (agent runbook) end to end. The inventory step (`--steps detect`) comes first:
 reuse the existing environment, DB, binaries, indexes of the current format and finished
 results; never redo work. KitveiHakodesh is the sibling checkout `../KleiKodeshProject`
-pinned to `KITVEI_REF` (full-library.env: KHS 952146d, the last FtsLib on SQLite FTS5; run-all makes a
+pinned to `KITVEI_REF` (full-library.env: KHS 952146d, which still holds FtsLib on SQLite FTS5; run-all makes a
 worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12-02: parity is with FTS5). Open items: the runbook's TODO list.
 
 ## Lessons learned (traps already hit)
@@ -465,7 +465,7 @@ worktree of it), because KHS's current FtsLib runs on this engine (user, 2026-12
 - Cross-line joins CONTENT words (Otzaria `content_range`): line-edge enumerators are
   skipped via the `line_first` / `line_last` fields (`engine/src/search/_cross_line.rs`).
 - `%` is FtsLib's GrammarExpander (its own 34/32 tables), NOT the Otzaria walk options.
-- FtsLibDump off Windows uses `KitveiHakodesh.Core.Portable` (KitveiHakodesh repo: plain
+- FtsLibDump uses `KitveiHakodesh.Core.Portable` on every OS, never Core, which runs on this engine at `KITVEI_REF` (KitveiHakodesh repo: plain
   net10.0 project linking Core's own FTS / seforim.db / catalog sources; registry and kernel32
   calls behind `OperatingSystem.IsWindows()`). New Core code reached from the FTS path must keep
   that guard, or the Mac benchmark breaks. The demo's `PlatformTarget` is x64 on Windows only.

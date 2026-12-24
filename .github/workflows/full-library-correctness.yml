@@ -63,17 +63,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: KleiKodesh/KleiKodeshProject
-          # FtsLib baseline: the last commit on SQLite FTS5 (= dev/full-library-runs/full-library.env KITVEI_REF)
+          # FtsLib baseline (= dev/full-library-runs/full-library.env KITVEI_REF). No submodules: FtsLibDump
+          # builds Core.Portable + FtsLib (SQLite FTS5), which use none
           ref: 952146ddc143c0f949eb192e40eae7ba53985e98
           path: kkp
           sparse-checkout: KitveiHakodesh
-      - name: KitveiHakodesh submodules Core needs (FastDocView + its SeekableDeflate, TextEncodingDetection; the engine's C# API)
-        shell: bash
-        run: |
-          git -C kkp submodule update --init --recursive KitveiHakodesh/FastDocView
-          # Core and FtsLib.Tantivy at the FtsLib baseline reference this engine's C# API from its
-          # submodule then (SeforimSearch.Engine): FtsLibDump does not build without it
-          git -C kkp submodule update --init KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
       - uses: ./.github/actions/full-library-setup
         with: { db_tag: "${{ inputs.db_tag }}" }
       - name: run (db, tools, indexes pos/nopos/ftslib/otzaria, parity, speed of all four engines on this one machine)

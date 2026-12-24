@@ -1,39 +1,26 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Parity reference: runs KitveiHakodesh Core's OWN searcher (FtsLib engine) on an
-    existing FtsLib index and dumps every hit as one JSON line, in the same format
-    as SeforimSearch.Demo's `dump` command, for a side-by-side diff.
+    Parity reference: runs KitveiHakodesh Core's OWN searcher on FtsLib's SQLite FTS5 index
+    and dumps every hit as one JSON line, in the same format as SeforimSearch.Demo's `dump`
+    command, for a side-by-side diff.
 
-    KitveiHakodesh comes from the sibling checkout ..\KleiKodeshProject (current code);
-    override with -p:KitveiHakodeshDir=<...\KitveiHakodesh>.
-    Windows: references KitveiHakodesh.Core (net10.0-windows10.0.19041) as is.
-    Other OSes (or -p:FtsLibDumpPortable=true): KitveiHakodesh.Core.Portable, the plain
-    net10.0 build of Core's own FTS / seforim.db / catalog sources (registry calls
-    guarded), so the same code runs on macOS and Linux.
+    KitveiHakodesh comes from the sibling checkout ..\KleiKodeshProject; override with
+    -p:KitveiHakodeshDir=<...\KitveiHakodesh>. run-all.sh passes the KITVEI_REF baseline.
+    On every OS: KitveiHakodesh.Core.Portable, the plain net10.0 build of Core's own FTS /
+    seforim.db / catalog sources over FtsLib.csproj (FTS5). It needs no submodule. Never
+    KitveiHakodesh.Core itself: at KITVEI_REF it references FtsLib.Tantivy (this engine), so
+    the engine would be compared with itself.
   -->
   <PropertyGroup>
     <KitveiHakodeshDir Condition="'$(KitveiHakodeshDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\..\KleiKodeshProject\KitveiHakodesh</KitveiHakodeshDir>
-    <CoreDir>$(KitveiHakodeshDir)\CSharpBackend\KitveiHakodesh.Core</CoreDir>
-    <FtsLibDumpPortable Condition="'$(FtsLibDumpPortable)' == '' And '$(OS)' != 'Windows_NT'">true</FtsLibDumpPortable>
+    <TargetFramework>net10.0</TargetFramework>
     <OutputType>Exe</OutputType>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
 
-  <PropertyGroup Condition="'$(FtsLibDumpPortable)' != 'true'">
-    <!-- KitveiHakodesh.Core targets net10.0-windows10.0.19041 (Windows SDK 10.0.19041) -->
-    <TargetFramework>net10.0-windows10.0.19041</TargetFramework>
-    <PlatformTarget>x64</PlatformTarget>
-  </PropertyGroup>
-  <ItemGroup Condition="'$(FtsLibDumpPortable)' != 'true'">
-    <ProjectReference Include="$(CoreDir)\KitveiHakodesh.Core.csproj" />
-  </ItemGroup>
-
-  <PropertyGroup Condition="'$(FtsLibDumpPortable)' == 'true'">
-    <TargetFramework>net10.0</TargetFramework>
-  </PropertyGroup>
-  <ItemGroup Condition="'$(FtsLibDumpPortable)' == 'true'">
+  <ItemGroup>
     <ProjectReference Include="$(KitveiHakodeshDir)\CSharpBackend\KitveiHakodesh.Core.Portable\KitveiHakodesh.Core.Portable.csproj" />
   </ItemGroup>
 

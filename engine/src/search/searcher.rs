@@ -279,6 +279,47 @@ fn has_unmarked(group: &GroupSpec) -> bool {
     }
 }
 
+/// True when a word of `group` expands under a cap (`cap`: the request's, 0 = none).
+fn is_capped(group: &GroupSpec, cap: usize) -> bool {
+    match group {
+        GroupSpec::Any { alternatives } => alternatives.iter().any(|g| is_capped(g, cap)),
+        GroupSpec::Capped { group, cap } => is_capped(group, *cap),
+        GroupSpec::Unmarked { group } | GroupSpec::Lexical { group } => is_capped(group, cap),
+        _ => cap != 0,
+    }
+}
+
+/// A weight as a query and as its weight: the queries that hold it share its
+/// dictionary walks (each runs once).
+#[derive(Clone)]
+struct SharedWeight(Arc<dyn tantivy::query::Weight>);
+
+impl std::fmt::Debug for SharedWeight {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SharedWeight")
+    }
+}
+
+impl Query for SharedWeight {
+    fn weight(&self, _: tantivy::query::EnableScoring<'_>) -> tantivy::Result<Box<dyn tantivy::query::Weight>> {
+        Ok(Box::new(self.clone()))
+    }
+}
+
+impl tantivy::query::Weight for SharedWeight {
+    fn scorer(&self, reader: &SegmentReader, boost: Score) -> tantivy::Result<Box<dyn tantivy::query::Scorer>> {
+        self.0.scorer(reader, boost)
+    }
+
+    fn collect_matched_terms(&self, reader: &SegmentReader) -> tantivy::Result<()> {
+        self.0.collect_matched_terms(reader)
+    }
+
+    fn explain(&self, reader: &SegmentReader, doc: DocId) -> tantivy::Result<tantivy::query::Explanation> {
+        self.0.explain(reader, doc)
+    }
+}
+
 /// Sets `phrase_word` on every word of `group`.
 fn mark_phrase_word(group: &mut GroupSpec) {
     match group {
@@ -2866,7 +2907,14 @@ impl LineIndex {
                     section_sinks.borrow_mut().extend(sinks);
                     let q: Box<dyn Query> = Box::new(q);
                     let q = if ex.vocalized { self.marked_lines_only(q)? } else { q };
-                    weights.push(q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?);
+                    let weight = q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?;
+                    // the span stops at a word with no term: the caps of the words after it
+                    if phrase.iter().any(|g| is_capped(g, request.max_expanded_terms)) {
+                        let segments = searcher.segment_readers();
+                        crate::search::searcher::pool::search_pool()
+                            .install(|| segments.iter().try_for_each(|segment| weight.collect_matched_terms(segment)))?;
+                    }
+                    weights.push(weight);
                 }
                 // Otzaria's SectionIdsCollector per word, (word, segment) in parallel
                 let per_word = same_section::collect(&weights, &searcher, self.fields.section_id, false, cancel.as_ref())?;
@@ -2981,19 +3029,23 @@ impl LineIndex {
                 }
             }
         }
-        // The query-level negatives, for the cross-line pass (applied to its line L).
-        let negative_union: Option<Box<dyn Query>> = match query_negatives.len() {
-            0 => None,
-            _ if cross => {
-                let mut should: Vec<(Occur, Box<dyn Query>)> = Vec::new();
-                for q in &query_negatives {
-                    let q = if negative_vocalized { self.marked_lines_only(q.box_clone())? } else { q.box_clone() };
-                    should.push((Occur::Should, q));
-                }
-                Some(Box::new(BooleanQuery::new(should)))
+        if negative_vocalized {
+            query_negatives = query_negatives.into_iter().map(|q| self.marked_lines_only(q)).collect::<Result<_>>()?;
+        }
+        // The query-level negatives, for the cross-line pass (applied to its
+        // line L): the weights the searched query holds, so a word it walked is
+        // not walked again.
+        let mut cross_negative: Option<Box<dyn tantivy::query::Weight>> = None;
+        if cross && !query_negatives.is_empty() {
+            let scoring = tantivy::query::EnableScoring::disabled_from_searcher(&searcher);
+            let mut should: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+            for q in &mut query_negatives {
+                let shared = SharedWeight(Arc::from(q.weight(scoring)?));
+                should.push((Occur::Should, Box::new(shared.clone())));
+                *q = Box::new(shared);
             }
-            _ => None,
-        };
+            cross_negative = Some(BooleanQuery::new(should).weight(scoring)?);
+        }
         // Required quoted phrases: a Must clause each; without positions
         // their adjacency is checked on the text.
         let mut required_text: Vec<(Vec<MatchedTermsSink>, Vec<u32>)> = Vec::new();
@@ -3064,10 +3116,7 @@ impl LineIndex {
             query
         } else {
             let mut clauses = vec![(Occur::Must, query)];
-            for q in query_negatives {
-                let q = if negative_vocalized { self.marked_lines_only(q)? } else { q };
-                clauses.push((Occur::MustNot, q));
-            }
+            clauses.extend(query_negatives.into_iter().map(|q| (Occur::MustNot, q)));
             Box::new(BooleanQuery::new(clauses))
         };
 
@@ -3238,24 +3287,40 @@ impl LineIndex {
             eprintln!("  [timing] collect {} hits: {:.1} ms", hits.len(), t.elapsed().as_secs_f64() * 1000.0);
         }
         let t_terms = std::time::Instant::now();
-        // Cross-line over several segments: a slot reports a term only from
-        // the segments where its scorer walked it, and an AND or a span skips
-        // the later slots in a segment where an earlier one has no term. A
-        // pair whose lines sit in different segments (a per-book update, or a
-        // build's writer threads) then lost the slot's terms of the other
-        // segment. Every slot of the searched weight reports its terms in
-        // every segment first: the same weight, so its walks do not run again,
-        // and no scorer or postings are built (issue #55 item 48, issue #53).
-        // Before the caps are read: a slot may be walked here for the first time.
-        if cross && searcher.segment_readers().len() > 1 {
-            for segment in searcher.segment_readers() {
-                weight.collect_matched_terms(segment)?;
+        // A slot reports a term only where its scorer walked it, and a scorer
+        // skips slots: an AND and a span stop at an earlier slot with no term in
+        // the segment, and an AND also when its first words share no line from
+        // some line on. Two uses need each slot's terms from every segment:
+        // - Cross-line: a pair's lines may sit in different segments (a per-book
+        //   update, or a build's writer threads) or share no slot with one
+        //   another (issue #55 item 48, issue #53).
+        // - Scores: a word counts in the lines a phrase alternative found, and
+        //   its document frequency is the whole index's. Relevance scores a word
+        //   only in lines the main query matched, so on one segment, where such
+        //   a line had every slot walked, it needs nothing more.
+        // The same weight, so its walks do not run again: a word reads the
+        // dictionary at most, no postings (the vocalized flag opens its own).
+        // Before the caps are read: a word may be walked here for the first time.
+        // On the search pool: a broad walk splits its dictionary walk there.
+        let pool = crate::search::searcher::pool::search_pool();
+        let segments = searcher.segment_readers();
+        if cross || (!hits.is_empty() && (bm25_scoring || (relevance && segments.len() > 1))) {
+            pool.install(|| segments.iter().try_for_each(|segment| weight.collect_matched_terms(segment)))?;
+        }
+        let mut truncated = watched.iter().any(|s| s.is_truncated());
+        // The searched weight skips its excluded words in a segment with no
+        // in-line match: walked here only when their caps can still change what
+        // is reported, else when the cross-line pass first has pairs to check.
+        if let Some(negative) = cross_negative.as_ref().filter(|_| !truncated) {
+            let capped = request.exclude.as_ref().is_some_and(|e| {
+                let mut words = e.groups.iter().chain(e.phrase_alternatives.iter().flatten());
+                words.any(|g| is_capped(g, request.max_expanded_terms))
+            });
+            if capped {
+                pool.install(|| segments.iter().try_for_each(|segment| negative.collect_matched_terms(segment)))?;
+                truncated = watched.iter().any(|s| s.is_truncated());
             }
         }
-        // The walks of the searched weight ran (inside scorer creation, or
-        // just above): their caps are known now. Not covered: a negative word
-        // first walked by the cross-line pass below.
-        let truncated = watched.iter().any(|s| s.is_truncated());
         if request.decline_over_cap && truncated {
             return Ok(SearchResult::declined_with(session, with_fm_notice(notices)));
         }
@@ -3433,10 +3498,7 @@ impl LineIndex {
                 searcher: searcher.clone(),
                 ways,
                 books: books.clone(),
-                negative: match &negative_union {
-                    Some(q) => Some(q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?),
-                    None => None,
-                },
+                negative: cross_negative.take(),
                 drop_sections: drop_sections.clone(),
                 marked: if request.vocalized { Some(self.marked_field()?) } else { None },
                 inline_exact: !session.count_needs_text,
@@ -3463,10 +3525,6 @@ impl LineIndex {
                     rule: CrossRule::Proximity(Proximity::Ordered { gaps: phrase_gaps[i].clone() }),
                 });
             }
-            let negative_weight = match &negative_union {
-                Some(q) => Some(q.weight(tantivy::query::EnableScoring::disabled_from_searcher(&searcher))?),
-                None => None,
-            };
             let out = cross_line::find(
                 &cross_line::CrossIndex::of(self)?,
                 &searcher,
@@ -3475,7 +3533,7 @@ impl LineIndex {
                     inline: &hits,
                     inline_exact: !session.count_needs_text,
                     books: books.as_deref(),
-                    negative: negative_weight.as_deref(),
+                    negative: cross_negative.as_deref(),
                     drop_sections: drop_sections.as_deref(),
                     marked: if request.vocalized {
                         Some(self.marked_field()?)

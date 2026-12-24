@@ -188,6 +188,21 @@ fn hits_decided_from_positions_equal_the_text_decision() {
             (dir, index)
         };
         let (_d1, index) = build(true);
+        // The text reference's words come from searches of their own, over the
+        // lines and one more holding every word: each slot is walked there,
+        // whatever the search under test skipped.
+        let (_d2, reference) = {
+            let dir = tempfile::tempdir().unwrap();
+            let reference = LineIndex::create_sample(dir.path(), IndexOptions { positions: true, keep_marks }).unwrap();
+            let mut w = reference.writer(50_000_000, 1).unwrap();
+            for l in &lines {
+                w.add(l).unwrap();
+            }
+            let every: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+            w.add(&LineDoc { line_id: 9000, position: 9000, book_id: 9000, text: every.join(" "), ..lines[0].clone() }).unwrap();
+            w.commit(None).unwrap();
+            (dir, reference)
+        };
         let mut decided = 0;
         let mut crossed = 0;
         // every request, and each also matching across lines
@@ -208,6 +223,7 @@ fn hits_decided_from_positions_equal_the_text_decision() {
                 // the pairs a brute-force text reference finds (every line
                 // located alone, else joined with the next one)
                 let live: Vec<&LineDoc> = lines.iter().collect();
+                let mut by_text = reference.search(&request).unwrap().session;
                 // the negative query, located on the line's text by a search of its own
                 let mut negative = request.exclude.as_ref().map(|x| {
                     let neg = SearchRequest {
@@ -218,9 +234,9 @@ fn hits_decided_from_positions_equal_the_text_decision() {
                         proximity: x.proximity.clone(),
                         ..Default::default()
                     };
-                    index.search(&neg).unwrap().session
+                    reference.search(&neg).unwrap().session
                 });
-                let want = crate::search::_cross_line::oracle::text_hits(&mut r.session, &live, |l| {
+                let want = crate::search::_cross_line::oracle::text_hits(&mut by_text, &live, |l| {
                     negative.as_mut().is_none_or(|s| s.locate(&l.text).is_none())
                 });
                 let hits = r.hits.clone();

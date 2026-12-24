@@ -2291,6 +2291,19 @@
      ]
     },
     {
+     "id": "clx-neg-prefix-2",
+     "tier": "x",
+     "dart": [
+      "--exclude",
+      "רבי*",
+      "--cross-line",
+      "אמר",
+      "יהודה"
+     ],
+     "cs": null,
+     "otz": null
+    },
+    {
      "id": "clx-long-1",
      "tier": "x",
      "dart": [

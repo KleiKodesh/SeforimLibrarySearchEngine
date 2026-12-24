@@ -1329,7 +1329,9 @@ way: every query, collector and statistic sees one index with more segments.
   `SearchInfo.declined`, Rust `SearchResult::declined`) instead of the capped
   hits, so the host answers by reading the lines itself. An FM-sidecar
   expansion declines before any doc is read; a walk's cap is known after its
-  scorer is built. Off: capped hits + the truncation flag (unchanged).
+  scorer is built. Walks a scorer skipped run before the caps are read: cross-line, every word's
+  and (under a cap) every excluded word's, on every segment; a same-section excluded phrase
+  (`same_section_adjacent`), every word's under a cap. Off: capped hits + the truncation flag (unchanged).
 - **Exact totals and per-book counts** (Otzaria's `count` /
   `count_by_book`): the number of lines that pass EVERY filter (distance,
   order, proximity, phrase alternatives, negative query), in all and per
@@ -1438,7 +1440,7 @@ way: every query, collector and statistic sees one index with more segments.
     against a brute-force text reference
     (`cross_line_pass_equals_text_reference`: every line located alone, else
     joined with the next one, on its text; hits, crossed or not, and counts,
-    on one to five segments, one updated line in a segment of its own and a
+    on one segment, on two to six (one updated line in a segment of its own) and a
     build on three indexing threads, both flavours, a rare word and
     wildcards beside common words, at least 2 of 3 slots, filler words away
     from the edges; `cross_line_streamed_chunks_equal_one_pass`: a streamed
@@ -1479,9 +1481,9 @@ way: every query, collector and statistic sees one index with more segments.
     positions, which only the engine's scanner numbers). Relevance order: cross-line hits score 0
     (after every in-line hit; Otzaria scores them below typical in-line
     hits). Per-pair `gaps` in either order (low-level request only) are
-    refused with cross-line. On an index with several segments the
-    candidates come from the union of the segments' matched terms (merged
-    indexes have one segment).
+    refused with cross-line. The candidates come from the union of the
+    segments' matched terms; every word is walked in every segment for them,
+    also where an AND stops before it (its first words share no line).
   - Needs an index with the per-line fields (`se_index_info` `line_data`);
     an older index returns a clear error.
 - **Same-section scope** (Otzaria's `SearchScope::SameSection`, ported from

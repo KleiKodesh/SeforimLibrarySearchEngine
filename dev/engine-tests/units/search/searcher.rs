@@ -2260,21 +2260,137 @@ fn cross_line_cap_reached_only_across_segments_is_reported() {
     }
 }
 
+/// A negative word over its cap is reported, and `decline_over_cap` declines
+/// on it, also when no line matches in-line and only the cross-line pass asks
+/// the negative query; on one segment and on two.
+#[test]
+fn cross_line_negative_over_its_cap_is_reported() {
+    let p = "\u{05d8}\u{05db}\u{05dc}";
+    let mut texts = vec![XA.to_string(), XB.to_string()];
+    texts.extend(['\u{05d1}', '\u{05d2}', '\u{05d3}', '\u{05d6}', '\u{05d7}'].map(|c| format!("{p}{c}")));
+    for (positions, segments) in [(true, 1), (true, 2), (false, 1), (false, 2)] {
+        let label = format!("positions={positions} segments={segments}");
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        for (i, text) in texts.iter().enumerate() {
+            w.add(&xline(i as u64, 1, text, false)).unwrap();
+            if i == 0 && segments == 2 {
+                w.commit(None).unwrap();
+            }
+        }
+        w.commit(None).unwrap();
+        assert_eq!(index.reader().unwrap().searcher().segment_readers().len(), segments);
+        let o = |cap: usize, decline_over_cap: bool| {
+            let mut o = SearchOptions {
+                proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }),
+                cross_line: true,
+                max_expanded_terms: cap,
+                decline_over_cap,
+                exclude: Some(ExcludeOptions::default()),
+                ..ftslib_query_syntax::opts_plain(&format!("{XA} {XB}"))
+            };
+            o.terms.extend(ftslib_query_syntax::negative(&format!("{p}*")));
+            o
+        };
+        for (cap, truncated) in [(0, false), (3, true)] {
+            assert_eq!(passing(&index, &o(cap, false), &texts), vec![(0, true)], "{label} cap={cap}");
+            assert_eq!(index.search_options(&o(cap, false)).unwrap().truncated(), truncated, "{label} cap={cap}");
+            assert_eq!(index.search_options(&o(cap, true)).unwrap().info().declined, truncated, "{label} cap={cap}");
+        }
+    }
+}
+
+/// A same-section excluded phrase whose first word is on no line: its later
+/// word's cap is still reported, and `decline_over_cap` declines on it.
+#[test]
+fn same_section_adjacent_negative_over_its_cap_is_reported() {
+    let p = "\u{05d8}\u{05db}\u{05dc}";
+    let mut texts = vec![XA.to_string()];
+    texts.extend(['\u{05d1}', '\u{05d2}', '\u{05d3}', '\u{05d6}', '\u{05d7}'].map(|c| format!("{p}{c}")));
+    let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1, t, false)).collect();
+    let dir = tempfile::tempdir().unwrap();
+    let index = build(dir.path(), IndexOptions { positions: true, keep_marks: false }, &docs);
+    let phrase = PhraseOptions { terms: ftslib_query_syntax::opts_plain(&format!("{XB} {p}*")).terms, ..Default::default() };
+    for (cap, truncated) in [(0, false), (3, true)] {
+        let o = |decline_over_cap: bool| {
+            let mut o = SearchOptions {
+                max_expanded_terms: cap,
+                decline_over_cap,
+                exclude: Some(ExcludeOptions {
+                    phrase_alternatives: vec![phrase.clone()],
+                    same_section: true,
+                    same_section_adjacent: true,
+                    ..Default::default()
+                }),
+                ..ftslib_query_syntax::opts_plain(XA)
+            };
+            o.terms.extend(ftslib_query_syntax::negative(XF));
+            o
+        };
+        assert_eq!(passing(&index, &o(false), &texts), vec![(0, false)], "cap={cap}");
+        assert_eq!(index.search_options(&o(false)).unwrap().truncated(), truncated, "cap={cap}");
+        assert_eq!(index.search_options(&o(true)).unwrap().info().declined, truncated, "cap={cap}");
+    }
+}
+
+/// Words anywhere on a pair, no two of the first ones on one line: an AND
+/// stops before it walks the later words, on one segment too. The pair is
+/// found, and the cap reported, whatever the words' order.
+#[test]
+fn cross_line_words_sharing_no_line_are_found_in_any_order() {
+    let p = "\u{05d8}\u{05db}\u{05dc}";
+    let mut texts = vec![format!("{XB} {p}\u{05d1}"), XA.to_string()];
+    texts.extend(['\u{05d2}', '\u{05d3}', '\u{05d6}', '\u{05d7}'].map(|c| format!("{p}{c}")));
+    let (a, b, c) = (XA.to_string(), XB.to_string(), format!("{p}*"));
+    let orders = [[&a, &b, &c], [&a, &c, &b], [&b, &a, &c], [&b, &c, &a], [&c, &a, &b], [&c, &b, &a]];
+    for (positions, segments) in [(true, 1), (true, 2), (false, 1), (false, 2)] {
+        let dir = tempfile::tempdir().unwrap();
+        let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+        let mut w = index.writer(50_000_000, 1).unwrap();
+        for (i, text) in texts.iter().enumerate() {
+            w.add(&xline(i as u64, 1, text, false)).unwrap();
+            if i == 0 && segments == 2 {
+                w.commit(None).unwrap();
+            }
+        }
+        w.commit(None).unwrap();
+        assert_eq!(index.reader().unwrap().searcher().segment_readers().len(), segments);
+        for (n, order) in orders.iter().enumerate() {
+            for (cap, truncated) in [(0, false), (3, true)] {
+                let o = |decline_over_cap: bool| SearchOptions {
+                    cross_line: true,
+                    max_expanded_terms: cap,
+                    decline_over_cap,
+                    ..ftslib_query_syntax::opts_plain(&order.map(String::as_str).join(" "))
+                };
+                let label = format!("positions={positions} segments={segments} order={n} cap={cap}");
+                assert_eq!(passing(&index, &o(false), &texts), vec![(0, true)], "{label}");
+                assert_eq!(index.search_options(&o(false)).unwrap().truncated(), truncated, "{label}");
+                assert_eq!(index.search_options(&o(true)).unwrap().info().declined, truncated, "{label}");
+            }
+        }
+    }
+}
+
 /// The cross-line pass equals a brute-force text reference
 /// (`_cross_line::oracle`: every line located alone, else joined with the
 /// next one, on the texts): the passing hits, crossed or not, and the
 /// counts, over an enumerated fixture (phrases, ordered / any-order
 /// distances, proximity, words anywhere, partial matching, a negative, a
 /// book filter, resume, no-cross lines, edge enumerators, a deleted line) on
-/// both flavours and on layouts of one to five segments built
-/// deterministically (one indexing thread, a commit per segment: pairs
-/// across a segment boundary), one updated line in a segment of its own
+/// both flavours and on one segment as built, then on layouts of one to five
+/// segments built deterministically (one indexing thread, a commit per
+/// segment: pairs across a segment boundary), one updated line in a segment of its own
 /// (its neighbours' pairs cross segments both ways) and one build on three
 /// indexing threads (consecutive lines in different segments: boundary
 /// lines everywhere). Filler words keep some query words away from the line
 /// edges (a slot counts on a side only near that edge). A rare word (and a
 /// wildcard over its two forms, and over a common word's) beside common
-/// ones, and at least 2 of 3 slots (the driving slots' union).
+/// ones, and at least 2 of 3 slots (the driving slots' union). Three words
+/// that are found on two lines only, the first two sharing none. The
+/// reference's words come from a search of its own (an index with one more
+/// line, holding every word), never from the search it checks.
 #[test]
 fn cross_line_pass_equals_text_reference() {
     const Q: &str = "\u{05e7}";
@@ -2313,6 +2429,12 @@ fn cross_line_pass_equals_text_reference() {
         }
         texts.push(line.join(" "));
     }
+    // words on these two lines only: `XT` and `XU` before `XS`
+    const XS: &str = "\u{05d2}\u{05de}\u{05e8}";
+    const XT: &str = "\u{05d3}\u{05e4}\u{05e1}";
+    const XU: &str = "\u{05d6}\u{05e7}\u{05e0}";
+    texts.push(format!("{XT} {XU}"));
+    texts.push(XS.to_string());
     let docs: Vec<LineDoc> = texts
         .iter()
         .enumerate()
@@ -2357,13 +2479,27 @@ fn cross_line_pass_equals_text_reference() {
             SearchOptions { proximity: Some(ProximitySpec::AnyOrder { distance: 3 }), ..base(format!("{XR}* {XB}")) },
             SearchOptions { max_word_distance: Some(4), require_ordered: true, ..base(format!("{XB} {XA}*")) },
             SearchOptions { max_word_distance: Some(3), ..base(format!("{XC} {XR}*")) },
+            base(format!("{XS} {XT} {XU}")),
+            SearchOptions {
+                phrase_alternatives: vec![PhraseOptions { terms: vec![WordSpec::new(XA), WordSpec::new(XB)], ..Default::default() }],
+                ..base(format!("{XS} {XT} {XU}"))
+            },
         ]
     };
     let mut crossed = 0;
+    // one more line, with every word: a search over it walks every slot, so
+    // its session holds each slot's terms whatever the tested search skipped
+    let all_words = xline(1000, 1000, &texts.join(" "), false);
     for positions in [true, false] {
+        let reference_dir = tempfile::tempdir().unwrap();
+        let every: Vec<LineDoc> = docs.iter().chain([&all_words]).cloned().collect();
+        let reference = build(reference_dir.path(), IndexOptions { positions, keep_marks: false }, &every);
         // 1..=5 segments: the docs split in order into `parts` commits (one
-        // indexing thread); then 3 indexing threads, one commit
-        for (parts, threads) in [(1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (1, 3)] {
+        // indexing thread); then 3 indexing threads, one commit. `edited`:
+        // line 21 deleted, line 9 updated (one segment more)
+        for (parts, threads, edited) in
+            [(1, 1, false), (1, 1, true), (2, 1, true), (3, 1, true), (4, 1, true), (5, 1, true), (1, 3, true)]
+        {
             let dir = tempfile::tempdir().unwrap();
             let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
             let mut w = index.writer(50_000_000, threads).unwrap();
@@ -2373,14 +2509,18 @@ fn cross_line_pass_equals_text_reference() {
                 }
                 w.commit(None).unwrap();
             }
-            w.delete(21);
-            w.commit(None).unwrap();
-            // line 9 updated: its new copy in a segment of its own
-            w.delete(9);
-            w.commit(None).unwrap();
-            w.add(&docs[9]).unwrap();
-            w.commit(None).unwrap();
-            let live: Vec<&LineDoc> = docs.iter().filter(|d| d.line_id != 21).collect();
+            if edited {
+                w.delete(21);
+                w.commit(None).unwrap();
+                // line 9 updated: its new copy in a segment of its own
+                w.delete(9);
+                w.commit(None).unwrap();
+                w.add(&docs[9]).unwrap();
+                w.commit(None).unwrap();
+            } else {
+                assert_eq!(index.reader().unwrap().searcher().segment_readers().len(), 1);
+            }
+            let live: Vec<&LineDoc> = docs.iter().filter(|d| !edited || d.line_id != 21).collect();
             for (n, o) in requests.iter().enumerate() {
                 let mut r = index.search_options(o).unwrap();
                 // the negative word, located on the line's text by a search of its own
@@ -2392,7 +2532,8 @@ fn cross_line_pass_equals_text_reference() {
                         && o.after_position.is_none_or(|a| l.position > a)
                         && negative.as_mut().is_none_or(|s| s.locate(&l.text).is_none())
                 };
-                let want = super::_cross_line::oracle::text_hits(&mut r.session, &live, in_scope);
+                let mut by_text = reference.search_options(o).unwrap().session;
+                let want = super::_cross_line::oracle::text_hits(&mut by_text, &live, in_scope);
                 let hits = r.hits.clone();
                 let got: Vec<(u64, bool)> = hits
                     .iter()
@@ -2401,7 +2542,7 @@ fn cross_line_pass_equals_text_reference() {
                         r.session.locate_pair(&texts[h.line_id as usize], next).map(|s| (h.line_id, s.break_at.is_some()))
                     })
                     .collect();
-                let what = format!("positions={positions} segments={parts} threads={threads} request {n}");
+                let what = format!("positions={positions} segments={parts} threads={threads} edited={edited} request {n}");
                 assert_eq!(got, want, "{what}");
                 crossed += want.iter().filter(|&&(_, c)| c).count();
                 if positions {

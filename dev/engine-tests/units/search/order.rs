@@ -794,6 +794,71 @@ fn many_bm25_scores_equal_narrow_ones() {
     }
 }
 
+/// `with_scores`: a line only a phrase alternative finds scores the main
+/// query's words it holds, also when the main words share no line (their AND
+/// stops before it walks the later ones), whatever their order.
+#[test]
+fn with_scores_counts_the_main_words_in_a_phrase_hit() {
+    let texts = [(1, format!("{B} {D}")), (1, format!("{A} {X}"))];
+    let texts: Vec<(u64, &str)> = texts.iter().map(|(b, t)| (*b, t.as_str())).collect();
+    for positions in [true, false] {
+        let (_d, index) = build(IndexOptions { positions, keep_marks: false }, &texts);
+        let alone = index.search(&SearchRequest { groups: vec![word(A)], with_scores: true, ..Default::default() }).unwrap();
+        let want = alone.scores().unwrap()[0];
+        assert!(want > 0.0);
+        for order in [[A, B, D], [A, D, B], [B, A, D], [B, D, A], [D, A, B], [D, B, A]] {
+            let r = index
+                .search(&SearchRequest {
+                    groups: order.map(word).to_vec(),
+                    phrase_alternatives: vec![vec![word(A), word(X)]],
+                    with_scores: true,
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(ids(&r), vec![1], "positions={positions}");
+            assert_eq!(r.scores().unwrap(), &[want][..], "positions={positions}");
+        }
+    }
+}
+
+/// A word's document frequency counts the whole index: the scores of two
+/// segments equal one segment's, also when the second one's lines stop the
+/// AND before it walks the last word (a form only that segment holds).
+#[test]
+fn scores_do_not_depend_on_the_segments() {
+    let texts = [format!("{A} {B} {D}\u{05D1}"), format!("{B} {D}\u{05D2}"), A.to_string()];
+    for positions in [true, false] {
+        for order in [ResultsOrder::Relevance, ResultsOrder::Catalog] {
+            let scores = |segments: usize| {
+                let dir = tempfile::tempdir().unwrap();
+                let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+                let mut w = index.writer(50_000_000, 1).unwrap();
+                for (i, text) in texts.iter().enumerate() {
+                    let i = i as u64;
+                    w.add(&LineDoc { line_id: 100 + i, position: i, book_id: 1, text: text.clone(), scope_key: None, no_cross: false, extra: Vec::new() })
+                        .unwrap();
+                    if i == 0 && segments == 2 {
+                        w.commit(None).unwrap();
+                    }
+                }
+                w.commit(None).unwrap();
+                assert_eq!(index.searcher().segment_readers().len(), segments);
+                let r = index
+                    .search(&SearchRequest {
+                        groups: vec![word(A), word(B), GroupSpec::Wildcard { pattern: format!("{D}*"), ignore_quotes: false }],
+                        order,
+                        with_scores: order == ResultsOrder::Catalog,
+                        ..Default::default()
+                    })
+                    .unwrap();
+                assert_eq!(ids(&r), vec![0]);
+                r.scores().unwrap().to_vec()
+            };
+            assert_eq!(scores(2), scores(1), "positions={positions} {order:?}");
+        }
+    }
+}
+
 /// NE-014: `typed_phrase` adds its bonus to a line holding the typed words
 /// adjacent, in order, as typed; the hits stay the same and other lines keep
 /// their scores. Off (default): no bonus.

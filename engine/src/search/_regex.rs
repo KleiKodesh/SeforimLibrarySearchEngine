@@ -1709,6 +1709,9 @@ impl LineIndex {
         // each selective clause: its summed doc counts and its terms (none:
         // a fixed word no line holds)
         let mut clauses: Vec<(u64, TermSet)> = Vec::new();
+        // clauses the caps dropped (too many terms or postings to be worth
+        // reading while another condition may narrow; see below)
+        let mut dropped: Vec<&Vec<Fragment>> = Vec::new();
         for clause in order {
             let cheap = clause.iter().all(|f| f.start);
             if !cheap && clauses.iter().any(|(postings, _)| *postings <= FEW_POSTINGS) {
@@ -1722,7 +1725,7 @@ impl LineIndex {
                 let found = match walked.get(&key) {
                     Some(found) => found.clone(),
                     None => {
-                        let found = self.fragment_terms(fragment, searcher, sidecars.as_deref(), cancel)?.map(|(t, n)| (Arc::new(t), n));
+                        let found = self.fragment_terms(fragment, searcher, sidecars.as_deref(), cancel, clause_caps())?.map(|(t, n)| (Arc::new(t), n));
                         walked.insert(key, found.clone());
                         found
                     }
@@ -1747,6 +1750,8 @@ impl LineIndex {
             }
             if selective {
                 clauses.push((if terms.is_empty() { 0 } else { postings }, terms));
+            } else {
+                dropped.push(clause);
             }
         }
         clauses.sort_by_key(|(postings, _)| *postings);
@@ -1774,6 +1779,16 @@ impl LineIndex {
         }
         if let Some((shapes, _)) = shapes {
             must.push((Occur::Must, shapes));
+        }
+        // The caps only skip a costly condition while another one narrows:
+        // when nothing is left, every line would be a candidate whose text
+        // the host reads, so a dropped condition is read after all, walked up
+        // to the library's line count in postings (past it, it cannot name
+        // fewer lines than every line; issue #55 item 6)
+        if must.is_empty() {
+            if let Some(q) = self.capped_fallback(plan, &dropped, searcher, sidecars.as_deref(), cancel)? {
+                must.push((Occur::Must, q));
+            }
         }
         // a whole-line pattern of few words: lines of at most that many
         // (a fast-field range; long words take a position too)
@@ -1806,6 +1821,97 @@ impl LineIndex {
         })
     }
 
+
+    /// The narrowing [`line_candidates`](Self::line_candidates) falls back
+    /// to when the caps dropped every condition: the dropped clause naming
+    /// the fewest postings, else (an index with positions) the union over the
+    /// pattern's chains of one atom's terms each (a matching line meets a
+    /// chain, and holds a term of every atom of it). Each walk stops past the
+    /// library's line count in postings (None then: it narrows nothing).
+    fn capped_fallback(
+        &self,
+        plan: &LinePlan,
+        dropped: &[&Vec<Fragment>],
+        searcher: &Searcher,
+        sidecars: Option<&[Arc<FmIndex>]>,
+        cancel: Option<&CancelToken>,
+    ) -> Result<Option<Box<dyn Query>>> {
+        let lines = searcher.num_docs();
+        let caps = (usize::MAX, lines);
+        let mut best: Option<(u64, BTreeSet<Vec<u8>>)> = None;
+        'clauses: for clause in dropped {
+            let mut terms = BTreeSet::new();
+            let mut postings = 0u64;
+            for fragment in clause.iter() {
+                match self.fragment_terms(fragment, searcher, sidecars, cancel, caps)? {
+                    Some((t, n)) => {
+                        postings += n;
+                        terms.extend(t);
+                    }
+                    None => continue 'clauses,
+                }
+                if postings > lines {
+                    continue 'clauses;
+                }
+            }
+            if best.as_ref().is_none_or(|(p, _)| postings < *p) {
+                best = Some((postings, terms));
+            }
+        }
+        if best.is_none() && self.options.positions && !plan.shapes.is_empty() {
+            let mut terms = BTreeSet::new();
+            let mut postings = 0u64;
+            let mut all = true;
+            for shape in &plan.shapes {
+                // the chain's cheapest atom that stays under the bound
+                let mut pick: Option<(u64, BTreeSet<Vec<u8>>)> = None;
+                for atom in &shape.atoms {
+                    let found = match &atom.text {
+                        Some(text) => self.fragment_terms(
+                            &Fragment { text: text.clone(), start: atom.start, end: atom.end },
+                            searcher,
+                            sidecars,
+                            cancel,
+                            caps,
+                        )?,
+                        None => {
+                            let automaton = super::super::pattern_automaton(&atom.pattern, atom.start, atom.end).map_err(Error::Unsupported)?;
+                            self.walk_terms(&automaton, searcher, cancel, caps)?
+                        }
+                    };
+                    if let Some((t, n)) = found {
+                        if pick.as_ref().is_none_or(|(p, _)| n < *p) {
+                            pick = Some((n, t));
+                        }
+                    }
+                }
+                match pick {
+                    Some((n, t)) => {
+                        postings += n;
+                        terms.extend(t);
+                    }
+                    None => {
+                        all = false;
+                        break;
+                    }
+                }
+                if postings > lines {
+                    all = false;
+                    break;
+                }
+            }
+            if all {
+                best = Some((postings, terms));
+            }
+        }
+        Ok(best.map(|(_, terms)| -> Box<dyn Query> {
+            if terms.is_empty() {
+                Box::new(tantivy::query::EmptyQuery)
+            } else {
+                Box::new(crate::ExactTermsQuery::new(self.fields.text, terms.into_iter().collect()))
+            }
+        }))
+    }
 
     /// The pattern's word-position condition ([`LinePlan::shapes`]) as a
     /// query: an OR of [`ShapeQuery`]s, each chain with the atoms that name
@@ -1910,14 +2016,14 @@ impl LineIndex {
                     return Ok(found.clone());
                 }
                 let found = self
-                    .fragment_terms(&Fragment { text: text.clone(), start: atom.start, end: atom.end }, searcher, sidecars, cancel)?
+                    .fragment_terms(&Fragment { text: text.clone(), start: atom.start, end: atom.end }, searcher, sidecars, cancel, clause_caps())?
                     .map(|(t, n)| (Arc::new(t), n));
                 walked.insert(key, found.clone());
                 Ok(found)
             }
             None => {
                 let automaton = super::super::pattern_automaton(&atom.pattern, atom.start, atom.end).map_err(Error::Unsupported)?;
-                Ok(self.walk_terms(&automaton, searcher, cancel)?.map(|(t, n)| (Arc::new(t), n)))
+                Ok(self.walk_terms(&automaton, searcher, cancel, clause_caps())?.map(|(t, n)| (Arc::new(t), n)))
             }
         }
     }
@@ -1930,6 +2036,7 @@ impl LineIndex {
         automaton: &crate::search::term_expansion::ignore_quotes::QuoteFree<super::super::RegexTermAutomaton>,
         searcher: &Searcher,
         cancel: Option<&CancelToken>,
+        caps: (usize, u64),
     ) -> Result<Option<(BTreeSet<Vec<u8>>, u64)>> {
         let mut found = BTreeSet::new();
         let mut postings = 0u64;
@@ -1950,7 +2057,7 @@ impl LineIndex {
                         if !found.contains(stream.key()) {
                             found.insert(stream.key().to_vec());
                         }
-                        if found.len() >= clause_caps().0 || postings > clause_caps().1 {
+                        if found.len() >= caps.0 || postings > caps.1 {
                             return Ok(None);
                         }
                     }
@@ -1974,6 +2081,7 @@ impl LineIndex {
         searcher: &Searcher,
         sidecars: Option<&[Arc<FmIndex>]>,
         cancel: Option<&CancelToken>,
+        caps: (usize, u64),
     ) -> Result<Option<(BTreeSet<Vec<u8>>, u64)>> {
         let automaton = super::super::fragment_automaton(&fragment.text, fragment.start, fragment.end).map_err(Error::Unsupported)?;
         let accepts = |term: &[u8]| {
@@ -2000,7 +2108,7 @@ impl LineIndex {
             if !found.contains(term) {
                 found.insert(term.to_vec());
             }
-            Ok(found.len() < clause_caps().0 && postings <= clause_caps().1)
+            Ok(found.len() < caps.0 && postings <= caps.1)
         };
         for (i, segment) in searcher.segment_readers().iter().enumerate() {
             let inverted = segment.inverted_index(field)?;

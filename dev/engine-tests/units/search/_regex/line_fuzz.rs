@@ -463,3 +463,41 @@ fn the_line_view_is_the_same_with_and_without_a_map() {
         assert_eq!(plain.text, mapped.text, "{text:?}");
     }
 }
+
+/// Issue #55 item 6: when the caps drop every condition of a line pattern
+/// (here both atoms name more terms than the cap), the candidates are still
+/// narrowed by a dropped atom read after all (its postings are fewer than the
+/// lines), never every line; the matches are the same as with the default
+/// caps. Process-wide caps: alone in a process of its own.
+#[test]
+fn line_regex_caps_never_leave_every_line_when_an_atom_narrows() {
+    const CHILD: &str = "SEFORIM_TEST_ALONE";
+    let letters: Vec<char> = "אבגדהוזחטיכלמנסעפצקרשת".chars().collect();
+    // 100 lines of two 3-letter words; 10 lines of a distinct 8-letter word and a 3-letter one
+    let mut lines: Vec<String> = (0..100).map(|i| format!("{}{}{} {}{}{}", letters[i % 22], letters[(i / 3) % 22], letters[(i / 7) % 22], letters[(i + 5) % 22], letters[(i / 2) % 22], letters[(i / 5) % 22])).collect();
+    for i in 0..10 {
+        let long: String = (0..8).map(|k| letters[(i * 3 + k) % 22]).collect();
+        lines.push(format!("{long} {}{}{}", letters[i], letters[i + 1], letters[i + 2]));
+    }
+    let pattern = "/[א-ת]{8} [א-ת]{3}/";
+    let dir = tempfile::tempdir().unwrap();
+    let index = build(dir.path(), IndexOptions { positions: true, keep_marks: false }, &lines, 1);
+    let mut view = LineView::default();
+    if std::env::var_os(CHILD).is_none() {
+        // default caps: the atoms narrow
+        let (matches, candidates) = check(&index, &lines, pattern, &mut view).expect("a line pattern");
+        assert_eq!((matches, candidates), (10, 10));
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["search::_regex::line_fuzz::line_regex_caps_never_leave_every_line_when_an_atom_narrows", "--exact", "--test-threads=1"])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "the check in its own process failed");
+        return;
+    }
+    seforim_engine::search::_regex::line::set_clause_caps_for_tests(3, 40);
+    let (matches, candidates) = check(&index, &lines, pattern, &mut view).expect("a line pattern");
+    assert_eq!(matches, 10);
+    assert!(candidates < lines.len(), "every line a candidate: {candidates}");
+    assert_eq!(candidates, 10);
+}

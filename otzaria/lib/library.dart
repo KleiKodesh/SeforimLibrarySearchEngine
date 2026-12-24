@@ -5,6 +5,8 @@
 // SeforimDataSource. Everything below it stays public for hosts that need the
 // low-level calls.
 import 'dart:async';
+import 'dart:convert' show utf8;
+import 'dart:typed_data' show Uint8List;
 import 'dart:io' show Platform, stderr;
 
 import 'otzaria_search.dart';
@@ -15,6 +17,7 @@ import 'grouping.dart';
 import 'index_builder.dart';
 import 'note_ids.dart' show isVirtualId;
 import 'note_layout.dart' show LineNote, otzariaNoteLayout;
+import 'seforim_sql_db.dart' show SeforimSqlDb;
 import 'user_documents.dart';
 import 'user_index.dart';
 
@@ -917,13 +920,51 @@ final class SeforimLibrary {
     }
 
     final ids = <int>{for (final h in placed) h.lineId, for (final h in placed) ?h.nextLineId};
-    final texts = await _texts(ids);
-    stage('texts');
     final pairs = placed.any((h) => h.nextLineId != null);
-    var lineTexts = [for (final h in placed) texts[h.lineId] ?? ''];
+    // counted from bytes: library lines of one line each from seforim.db on an
+    // index without text parts (a line of parts is laid out with its notes as a
+    // Dart string first): the engine reads each line's UTF-8 as the database
+    // holds it, and only the lines that pass become Dart strings
+    final db = source is SeforimSqlDb ? source as SeforimSqlDb : null;
+    final viaBytes = countFrom != null &&
+        db != null &&
+        !_textParts &&
+        placed.every((h) => h.nextLineId == null && !_isUser(h.lineId) && !isVirtualId(h.lineId));
+    var texts = const <int, String>{};
+    var lineTexts = const <String>[];
     // counted here: which lines passed (only those are located)
     List<bool>? passing;
-    if (countFrom != null) {
+    if (viaBytes) {
+      final fallback = <int>{};
+      final bytes = db.lineBytes(ids.toList(), fallback);
+      final strings = fallback.isEmpty ? const <int, String>{} : db.lineTexts(fallback);
+      final batch = [
+        for (final h in placed)
+          bytes[h.lineId] ?? (strings[h.lineId] != null ? utf8.encode(strings[h.lineId]!) : Uint8List(0))
+      ];
+      stage('texts');
+      final (_, flags) = await s.countBatchPassingBytes(batch);
+      passing = flags;
+      lineTexts = [
+        for (var i = 0; i < placed.length; i++)
+          if (i < flags.length && flags[i])
+            strings[placed[i].lineId] ?? utf8.decode(batch[i])
+          else
+            ''
+      ];
+      final kept = s.hitCount - countFrom;
+      if (kept < placed.length) {
+        placed = placed.sublist(0, kept < 0 ? 0 : kept);
+        lineTexts = lineTexts.sublist(0, placed.length);
+        if (placed.isEmpty) return const [];
+      }
+      stage('count');
+    } else {
+      texts = await _texts(ids);
+      stage('texts');
+      lineTexts = [for (final h in placed) texts[h.lineId] ?? ''];
+    }
+    if (countFrom != null && !viaBytes) {
       if (pairs) {
         await s.countBatchPairs(lineTexts, [for (final h in placed) h.nextLineId == null ? null : texts[h.nextLineId]]);
       } else {

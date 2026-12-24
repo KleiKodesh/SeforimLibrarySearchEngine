@@ -229,6 +229,57 @@ void main() {
     db.close();
   });
 
+  test('db: lineBytes is lineTexts as UTF-8 (frames as decoded, a BOM dropped, ill-formed ones to the text read)', () {
+    final path = '${dir.path}/bytes.db';
+    final w = create(path, dicts: [d1]);
+    final rows = <int, Object>{
+      1: 'KLUv is how it starts',
+      2: '\uFEFFplain with a BOM',
+      3: base64.encode(zw.compress(d1, utf8.encode('gamma'))),
+      4: zw.compress(d3, utf8.encode('x')), // dictionary not in the DB: unreadable
+      5: zw.compress(d1, [0x61, 0xff, 0xfe]), // malformed UTF-8: to the text read
+      6: zw.compress(d1, [0xEF, 0xBB, 0xBF, ...utf8.encode('\u05D0\u05DE\u05E8 \u05DC\u05D5')]),
+      7: zw.compress(d1, [0x61, 0xED, 0xA0, 0x80]), // an encoded surrogate: to the text read
+      8: zw.compress(d1, utf8.encode('\u{1F600} four bytes')),
+      9: zw.compress(d1, <int>[]),
+    };
+    rows.forEach((id, v) => w.execute("INSERT INTO line VALUES (?, 1, ?, ?, '', 0)", [id, id, v]));
+    w.close();
+    final db = SeforimDb.open(path);
+    final ids = [...rows.keys, 99];
+    final fallback = <int>{};
+    final bytes = db.lineBytes(ids, fallback);
+    expect(fallback, {5, 7});
+    db.clearUnreadable();
+    final texts = db.lineTexts(ids.where((id) => !fallback.contains(id)));
+    expect(bytes.keys.toSet(), texts.keys.toSet());
+    for (final id in texts.keys) {
+      expect(bytes[id], utf8.encode(texts[id]!), reason: 'line $id');
+    }
+    expect(bytes.containsKey(4), isFalse);
+    db.close();
+  });
+
+  test('isWellFormedUtf8: exactly the bytes that decode and encode back the same', () {
+    var seed = 12345;
+    int next() => seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    const pieces = [
+      [0x61], [0xD7, 0x90], [0xE2, 0x80, 0x8F], [0xF0, 0x9F, 0x98, 0x80], [0xC0, 0x80], [0xE0, 0x80, 0x80],
+      [0xED, 0xA0, 0x80], [0xF4, 0x90, 0x80, 0x80], [0x80], [0xFF], [0xD7], [0xEF, 0xBF, 0xBF], [0xF4, 0x8F, 0xBF, 0xBF],
+    ];
+    for (var i = 0; i < 5000; i++) {
+      final b = Uint8List.fromList([for (var k = next() % 6; k > 0; k--) ...pieces[next() % pieces.length]]);
+      bool roundTrips;
+      try {
+        final back = utf8.encode(utf8.decode(b));
+        roundTrips = back.length == b.length && [for (var k = 0; k < b.length; k++) back[k] == b[k]].every((x) => x);
+      } on FormatException {
+        roundTrips = false;
+      }
+      expect(isWellFormedUtf8(b), roundTrips, reason: '$b');
+    }
+  });
+
   test('db: heRefs and sectionsOf over 33000+ ids read in chunks (issue #9 CB08)', () {
     final path = '${dir.path}/big.db';
     final w = create(path);

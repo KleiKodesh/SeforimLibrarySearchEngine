@@ -244,6 +244,31 @@ void main() {
     }
   });
 
+  // Straight from seforim.db (no wrapping source) a line regex is counted
+  // from each line's bytes: the same hits, texts and counts as through a
+  // source that hands texts.
+  test('line regex: counted from bytes, the same pages as from texts', () async {
+    Future<List<(int, String, int)>> run(SeforimLibrary lib, String q, {int offset = 0, int limit = 0}) async {
+      final pages = await lib.search(SearchOptions(lineRegex: q), pageSize: 3, offset: offset, limit: limit).toList();
+      return [
+        for (final p in pages)
+          for (final h in p.results) (h.lineId, h.text, p.hitCount)
+      ];
+    }
+
+    final bytes = await openSeforimLibrary(idx, dbPath: dbPath, nativePath: native);
+    final texts = await SeforimLibrary.open(idx, source: _Recording(SeforimDb.open(dbPath)), closeSource: true, nativePath: native);
+    try {
+      for (final q in [r'/^w[12] /', r'/alpha$/', r'/w\d alpha\s+\S+\s+gamma/', r'/^w9 /']) {
+        expect(await run(bytes, q), await run(texts, q), reason: q);
+        expect(await run(bytes, q, offset: 1, limit: 2), await run(texts, q, offset: 1, limit: 2), reason: q);
+      }
+    } finally {
+      await bytes.close();
+      await texts.close();
+    }
+  });
+
   // A line regex's reads follow the pass rate: 45 of the first 50
   // candidates pass, so the page's last 5 need a few more candidates, not
   // the next doubled chunk of 100 (each text read past the page is wasted).

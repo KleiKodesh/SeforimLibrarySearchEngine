@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io' show Platform, stderr;
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
@@ -362,6 +363,35 @@ final class SearchSession implements Finalizable {
     } finally {
       calloc.free(flags);
     }
+  }
+
+  /// [countBatchPassing] for texts given as well-formed UTF-8 bytes (no
+  /// Dart string made of a line that does not pass): one native buffer.
+  (int, List<bool>) countBatchPassingBytes(List<Uint8List> texts) {
+    final n = texts.length;
+    var total = 0;
+    for (final t in texts) {
+      total += t.length;
+    }
+    return using((a) {
+      final flags = a<Uint8>(n == 0 ? 1 : n);
+      final ptrs = a<Pointer<Uint8>>(n == 0 ? 1 : n);
+      final lens = a<Size>(n == 0 ? 1 : n);
+      final buf = a<Uint8>(total == 0 ? 1 : total);
+      final view = buf.asTypedList(total == 0 ? 1 : total);
+      var at = 0;
+      for (var i = 0; i < n; i++) {
+        final t = texts[i];
+        view.setRange(at, at + t.length, t);
+        ptrs[i] = buf + at;
+        lens[i] = t.length;
+        at += t.length;
+      }
+      final passed = _n.countBatchPassing(_h, ptrs, lens, n, flags);
+      if (passed < 0) throw _n.error();
+      _afterCount();
+      return (passed, [for (var i = 0; i < n; i++) flags[i] != 0]);
+    });
   }
 
   /// A count can end the search: a line regex keeps at most 100,000

@@ -672,6 +672,46 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource {
     return out;
   }
 
+  /// [lineTexts] of real (not virtual) line ids as UTF-8 bytes, for a check
+  /// that reads bytes (a line regex's count): a compressed row is its
+  /// decoded frame as it is (no Dart string made), one leading BOM dropped;
+  /// a text row is its [lineText] encoded. A frame whose bytes are not
+  /// well-formed UTF-8 is left out of the map and its id put in [fallback]
+  /// (read it with [lineTexts], which decides it as before). A line with no
+  /// text row, or an unreadable one, is absent (recorded as by [lineTexts]).
+  Map<int, Uint8List> lineBytes(List<int> ids, Set<int> fallback) {
+    final out = <int, Uint8List>{};
+    final table = splitContent ? 'line_content' : 'line';
+    for (var i = 0; i < ids.length; i += 500) {
+      final chunk = ids.sublist(i, i + 500 > ids.length ? ids.length : i + 500);
+      final rs = _select(
+          'SELECT id, content FROM $table WHERE id IN (${List.filled(chunk.length, '?').join(',')})', chunk);
+      for (final r in rs) {
+        final id = r[0] as int;
+        final raw = r[1];
+        if (raw is Uint8List && compressed) {
+          final Uint8List bytes;
+          try {
+            bytes = _db.decodeFrame(raw);
+          } on FormatException {
+            unreadableLineIds.add(id);
+            continue;
+          }
+          if (!isWellFormedUtf8(bytes)) {
+            fallback.add(id);
+            continue;
+          }
+          final bom = bytes.length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+          out[id] = bom ? Uint8List.sublistView(bytes, 3) : bytes;
+          continue;
+        }
+        final text = _lenientText(id, raw);
+        if (text != null) out[id] = utf8.encode(text);
+      }
+    }
+    return out;
+  }
+
   /// How many lines per side a SHORT snippet's context reaches (same book
   /// only); KitveiHakodesh Core's `SnippetNeighbourLineRadius`.
   static const snippetNeighbourLineRadius = 2;
@@ -893,4 +933,37 @@ class _Open {
   final String stamp;
   final int dataVersion;
   final bool notes;
+}
+
+/// True when [b] is well-formed UTF-8 (no overlong forms, surrogates or
+/// code points past U+10FFFF): decoding it and encoding the text again
+/// gives the same bytes.
+bool isWellFormedUtf8(Uint8List b) {
+  final n = b.length;
+  var i = 0;
+  while (i < n) {
+    final c = b[i];
+    if (c < 0x80) {
+      i++;
+      continue;
+    }
+    bool cont(int j) => j < n && (b[j] & 0xC0) == 0x80;
+    if (c >= 0xC2 && c <= 0xDF) {
+      if (!cont(i + 1)) return false;
+      i += 2;
+    } else if (c >= 0xE0 && c <= 0xEF) {
+      if (!cont(i + 1) || !cont(i + 2)) return false;
+      final d = b[i + 1];
+      if ((c == 0xE0 && d < 0xA0) || (c == 0xED && d > 0x9F)) return false;
+      i += 3;
+    } else if (c >= 0xF0 && c <= 0xF4) {
+      if (!cont(i + 1) || !cont(i + 2) || !cont(i + 3)) return false;
+      final d = b[i + 1];
+      if ((c == 0xF0 && d < 0x90) || (c == 0xF4 && d > 0x8F)) return false;
+      i += 4;
+    } else {
+      return false;
+    }
+  }
+  return true;
 }

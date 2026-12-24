@@ -30,6 +30,18 @@ pub struct DocUnion {
     at: Vec<u32>,
 }
 
+/// Moves `p` (behind `target`) to its first doc at or after `target`: one
+/// step first (a common spelling's next doc is most often the one asked:
+/// the next doc of the block, no skip-list walk), a seek only past it.
+fn step(p: &mut SegmentPostings, target: DocId) -> DocId {
+    let d = p.advance();
+    if d < target {
+        p.seek(target)
+    } else {
+        d
+    }
+}
+
 /// A posting holding at least this share of the union's summed docs (in
 /// eighths: at most eight such) is asked outside the heap.
 const HEAVY_SHARE: u64 = 8;
@@ -103,7 +115,7 @@ impl DocUnion {
         let mut least = tantivy::TERMINATED;
         for &i in &self.heavy {
             let p = &mut self.postings[i as usize];
-            let d = if p.doc() < target { p.seek(target) } else { p.doc() };
+            let d = if p.doc() < target { step(p, target) } else { p.doc() };
             least = least.min(d);
         }
         while let Some(mut top) = self.heap.peek_mut() {
@@ -112,7 +124,7 @@ impl DocUnion {
                 least = least.min(at);
                 break;
             }
-            let next = self.postings[i as usize].seek(target);
+            let next = step(&mut self.postings[i as usize], target);
             if next == tantivy::TERMINATED {
                 std::collections::binary_heap::PeekMut::pop(top);
             } else {

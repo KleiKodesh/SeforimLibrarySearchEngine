@@ -892,7 +892,11 @@ impl ShapeScorer {
                 }
                 if i == n - 1 && self.checking {
                     if let (Some(slack), Some(column)) = (self.shape.end_slack, self.line_last.as_ref()) {
-                        last = column.first(target).unwrap_or(0);
+                        // a column every line holds: its value by doc, no row lookup
+                        last = match column.index {
+                            tantivy::columnar::ColumnIndex::Full => column.values.get_val(target),
+                            _ => column.first(target).unwrap_or(0),
+                        };
                         if last > 0 {
                             end_read = true;
                             self.positions[i].clear();

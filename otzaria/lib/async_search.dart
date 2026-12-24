@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
@@ -429,6 +430,14 @@ final class AsyncSearchSession {
     return (passed, flags);
   }
 
+  /// [SearchSession.countBatchPassingBytes]; updates [hitCount] and [isComplete].
+  Future<(int, List<bool>)> countBatchPassingBytes(List<Uint8List> texts) async {
+    final (passed, flags, count, complete) =
+        await _call<(int, List<bool>, int, bool)>('countBatchPassingBytes', texts);
+    _counted((passed, count, complete));
+    return (passed, flags);
+  }
+
   /// [SearchSession.countBatchPairs]; updates [hitCount] and [isComplete].
   Future<int> countBatchPairs(List<String> texts, List<String?> nextTexts) async =>
       _counted(await _call('countBatchPairs', texts, nextTexts));
@@ -653,6 +662,10 @@ void _workerMain((SendPort, String, String?) args) {
         case 'countBatchPassing':
           final session = s();
           final (passed, flags) = session.countBatchPassing((b as List).cast<String>());
+          value = (passed, flags, session.hitCount, session.isComplete);
+        case 'countBatchPassingBytes':
+          final session = s();
+          final (passed, flags) = session.countBatchPassingBytes((b as List).cast<Uint8List>());
           value = (passed, flags, session.hitCount, session.isComplete);
         case 'countBatchPairs':
           final session = s();

@@ -2389,6 +2389,50 @@ fn cross_line_streamed_chunks_equal_one_pass() {
     index.set_search_paths(seforim_engine::SearchPaths::default());
 }
 
+/// A common slot (over 2^16 lines) is read in parts on the search pool:
+/// the driving walk and the seeks at its many candidate lines; the hits
+/// equal the walk on one thread (`cross_line_seek` off) and one pass.
+#[test]
+fn cross_line_common_slots_read_in_parts() {
+    let texts: Vec<String> = (0..102_000usize)
+        .map(|i| match i % 3 {
+            0 => format!("{XA} {XF} {XB}"),
+            1 => format!("{XF} {XA}"),
+            _ => format!("{XB} {XF}"),
+        })
+        .collect();
+    let docs: Vec<LineDoc> =
+        texts.iter().enumerate().map(|(i, t)| xline(i as u64, 1 + (i / 5000) as u64, t, i % 997 == 5)).collect();
+    let dir = tempfile::tempdir().unwrap();
+    let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
+    let mut w = index.writer(200_000_000, 1).unwrap();
+    for d in &docs {
+        w.add(d).unwrap();
+    }
+    w.commit(None).unwrap();
+    let base = |q: String| SearchOptions { cross_line: true, ..ftslib_query_syntax::opts_plain(&q) };
+    for (n, o) in [
+        SearchOptions { proximity: Some(ProximitySpec::Ordered { gaps: vec![0] }), ..base(format!("{XA} {XB}")) },
+        SearchOptions { proximity: Some(ProximitySpec::AnyOrder { distance: 1 }), ..base(format!("{XB} {XA}")) },
+    ]
+    .iter()
+    .enumerate()
+    {
+        let request = o.to_request(false).unwrap();
+        let mut got = Vec::new();
+        for (seek, stream) in [(true, true), (true, false), (false, true), (false, false)] {
+            index.set_search_paths(seforim_engine::SearchPaths { cross_line_seek: seek, stream, ..Default::default() });
+            let mut s = index.search_streaming(&request, None).unwrap();
+            while !s.pull(s.hits.len() + 1, Some(std::time::Duration::from_secs(60))).unwrap() {}
+            got.push(s.hits.iter().map(|h| (h.line_id, h.next_line_id)).collect::<Vec<_>>());
+        }
+        assert!(got.iter().all(|g| *g == got[0]), "request {n}");
+        let crossed = got[0].iter().filter(|h| h.1.is_some()).count();
+        assert!(crossed > 30_000, "request {n}: {crossed}");
+    }
+    index.set_search_paths(seforim_engine::SearchPaths::default());
+}
+
 /// Resume after a position (FtsLib's `afterPosition`): cross-line hits
 /// are bounded by their first line, like the in-line ones.
 #[test]

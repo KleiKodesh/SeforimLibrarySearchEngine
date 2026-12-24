@@ -213,6 +213,10 @@ pub(crate) struct CrossColumns {
 /// forward; the lines at a chunk's last position (`L + 1` of its last
 /// pair, `L` of the next chunk's first) are carried over.
 struct WayUnions {
+    /// Each slot's terms and how their postings are read (a part of a
+    /// parallel read opens its own union).
+    terms: Vec<Vec<String>>,
+    option: IndexRecordOption,
     /// [segment][slot]: None when no term of the slot is in the segment.
     unions: Vec<Vec<Option<DocUnion>>>,
     /// Each slot's summed doc counts (chooses the driving slots).
@@ -240,7 +244,7 @@ impl WayUnions {
             }
             unions.push(row);
         }
-        Ok(WayUnions { unions, size, carry: vec![Vec::new(); terms.len()], end: 0, source: None })
+        Ok(WayUnions { terms: terms.to_vec(), option, unions, size, carry: vec![Vec::new(); terms.len()], end: 0, source: None })
     }
 
     /// `held` (slot `s`'s lines of this chunk) with the lines carried from
@@ -549,7 +553,7 @@ fn slot_pairs(pass: &Pass<'_, '_>, way: &mut WayUnions, ordered: bool, min: usiz
     let drivers = if ordered { 1 } else { k - min + 1 };
     let mut held: Vec<Held> = vec![Vec::new(); k];
     for &s in &by_size[..drivers] {
-        let read = read_all(pass, &mut way.unions, s, span)?;
+        let read = read_all(pass, way, s, span)?;
         held[s] = way.carried(s, read, pass);
     }
     // the candidates L: a driving slot on L or L + 1, L in base..end
@@ -573,7 +577,7 @@ fn slot_pairs(pass: &Pass<'_, '_>, way: &mut WayUnions, ordered: bool, min: usiz
     targets.dedup();
     for &s in &by_size[drivers..] {
         check(input.cancel)?;
-        let read = read_at(pass, &mut way.unions, s, &targets, span)?;
+        let read = read_at(pass, way, s, &targets, span)?;
         held[s] = way.carried(s, read, pass);
     }
     // each candidate's slots on L and on L + 1 (a cursor per slot: the
@@ -725,71 +729,176 @@ fn by_position(mut held: Held) -> Held {
     held
 }
 
+/// A slot's lines read in this many parts on the search pool when its
+/// postings hold at least this many docs in the range (each part opens its
+/// own union): a common driving word's walk, or the seeks at a common
+/// word's many candidate lines, run on every core.
+const PARALLEL_DOCS: u64 = 1 << 16;
+
+/// The parts a read of about `docs` docs runs in (1: on the caller's thread).
+fn parts_for(docs: u64) -> usize {
+    if docs < PARALLEL_DOCS {
+        return 1;
+    }
+    let threads = crate::search::searcher::pool::search_pool().current_num_threads();
+    threads.min((docs / (PARALLEL_DOCS / 2)) as usize).max(1)
+}
+
+/// Walks `union` over the docs `lo..hi`, keeping the lines that take part.
+fn walk_docs(
+    pass: &Pass<'_, '_>,
+    lines: &mut SegmentLines<'_>,
+    union: &mut DocUnion,
+    (lo, hi): (DocId, DocId),
+    held: &mut Held,
+) -> Result<()> {
+    let mut doc = union.seek(lo);
+    let mut seen = 0u32;
+    while doc < hi {
+        lines.keep(doc, union, held);
+        seen = seen.wrapping_add(1);
+        if seen.is_multiple_of(4096) {
+            check(pass.input.cancel)?;
+        }
+        doc = union.advance();
+    }
+    Ok(())
+}
+
+/// Asks `union` at the docs of `targets` (positions, ascending) on a
+/// segment sorted by position, from doc `from`: a galloping search finds a
+/// target's docs. Returns the doc of the last target reached.
+fn seek_targets(
+    pass: &Pass<'_, '_>,
+    lines: &mut SegmentLines<'_>,
+    union: &mut DocUnion,
+    targets: &[u64],
+    from: DocId,
+    max_doc: DocId,
+    held: &mut Held,
+) -> Result<DocId> {
+    let position = lines.position;
+    let mut doc = from;
+    for (seen, &t) in targets.iter().enumerate() {
+        doc = first_at_or_after(position, doc, max_doc, t);
+        // every doc at this position (a deleted one beside its update)
+        while doc < max_doc && position.first(doc) == Some(t) {
+            if union.holds(doc) {
+                lines.keep(doc, union, held);
+            }
+            doc += 1;
+        }
+        if union.doc() == TERMINATED {
+            break;
+        }
+        if (seen + 1).is_multiple_of(4096) {
+            check(pass.input.cancel)?;
+        }
+    }
+    Ok(doc)
+}
+
+/// Runs `read` on `parts` parts of the search pool, each with its own union
+/// of slot `slot`'s terms in segment `ord`; their lines, concatenated.
+fn in_parts(
+    pass: &Pass<'_, '_>,
+    way: &WayUnions,
+    ord: usize,
+    slot: usize,
+    span: Option<usize>,
+    parts: usize,
+    read: impl Fn(usize, &mut SegmentLines<'_>, &mut DocUnion, &mut Held) -> Result<()> + Sync,
+) -> Result<Held> {
+    use rayon::prelude::*;
+    let segment = &pass.searcher.segment_readers()[ord];
+    let inverted = segment.inverted_index(pass.ix.text)?;
+    let held: Vec<Held> = crate::search::searcher::pool::search_pool().install(|| {
+        (0..parts)
+            .into_par_iter()
+            .map(|part| -> Result<Held> {
+                let mut held = Vec::new();
+                let Some(mut union) = DocUnion::open(&inverted, pass.ix.text, &way.terms[slot], way.option)? else {
+                    return Ok(held);
+                };
+                let Some(mut lines) = SegmentLines::new(pass, ord, segment, span)? else { return Ok(held) };
+                read(part, &mut lines, &mut union, &mut held)?;
+                Ok(held)
+            })
+            .collect::<Result<_>>()
+    })?;
+    Ok(held.into_iter().flatten().collect())
+}
+
 /// A driving slot: every line of the pass holding one of its terms, walked
-/// on its union (each line costs the terms holding it).
-fn read_all(pass: &Pass<'_, '_>, unions: &mut [Vec<Option<DocUnion>>], slot: usize, span: Option<usize>) -> Result<Held> {
+/// on its union (each line costs the terms holding it); a common one in
+/// parts on the search pool (the kept union then moved past the range, as
+/// the walk leaves it).
+fn read_all(pass: &Pass<'_, '_>, way: &mut WayUnions, slot: usize, span: Option<usize>) -> Result<Held> {
     let mut held = Vec::new();
     for (ord, segment) in pass.searcher.segment_readers().iter().enumerate() {
-        let Some(union) = unions[ord][slot].as_mut() else { continue };
-        let (doc_lo, doc_hi) = doc_range(pass, ord, segment.max_doc());
+        let max_doc = segment.max_doc();
+        let (doc_lo, doc_hi) = doc_range(pass, ord, max_doc);
         if doc_lo >= doc_hi {
             continue;
         }
-        let Some(mut lines) = SegmentLines::new(pass, ord, segment, span)? else { continue };
-        let mut doc = union.seek(doc_lo);
-        let mut seen = 0u32;
-        while doc < doc_hi {
-            lines.keep(doc, union, &mut held);
-            seen = seen.wrapping_add(1);
-            if seen.is_multiple_of(4096) {
-                check(pass.input.cancel)?;
+        let Some(docs) = way.unions[ord][slot].as_ref().map(|u| u64::from(u.docs())) else { continue };
+        let parts = parts_for(docs * u64::from(doc_hi - doc_lo) / u64::from(max_doc.max(1)));
+        if parts > 1 {
+            let step = (doc_hi - doc_lo).div_ceil(parts as u32);
+            held.extend(in_parts(pass, way, ord, slot, span, parts, |part, lines, union, held| {
+                let lo = doc_lo.saturating_add(step.saturating_mul(part as u32));
+                walk_docs(pass, lines, union, (lo, lo.saturating_add(step).min(doc_hi)), held)
+            })?);
+            if let Some(union) = way.unions[ord][slot].as_mut() {
+                union.seek(doc_hi);
             }
-            doc = union.advance();
+            continue;
         }
+        let Some(mut lines) = SegmentLines::new(pass, ord, segment, span)? else { continue };
+        let Some(union) = way.unions[ord][slot].as_mut() else { continue };
+        walk_docs(pass, &mut lines, union, (doc_lo, doc_hi), &mut held)?;
     }
     Ok(by_position(held))
 }
 
 /// Any other slot: only the lines at `targets` (positions, ascending), each
-/// asked of its union by a seek. On an index sorted by position a target's
-/// docs are found by a galloping search; an older index (not sorted, or
-/// `SearchPaths::cross_line_seek` off) walks the slot's docs and keeps
-/// those at a target.
-fn read_at(
-    pass: &Pass<'_, '_>,
-    unions: &mut [Vec<Option<DocUnion>>],
-    slot: usize,
-    targets: &[u64],
-    span: Option<usize>,
-) -> Result<Held> {
+/// asked of its union by a seek (many targets: in parts on the search pool,
+/// the kept union then moved to the last one). On an index sorted by
+/// position a target's docs are found by a galloping search; an older index
+/// (not sorted, or `SearchPaths::cross_line_seek` off) walks the slot's
+/// docs and keeps those at a target.
+fn read_at(pass: &Pass<'_, '_>, way: &mut WayUnions, slot: usize, targets: &[u64], span: Option<usize>) -> Result<Held> {
     let mut held = Vec::new();
     for (ord, segment) in pass.searcher.segment_readers().iter().enumerate() {
-        let Some(union) = unions[ord][slot].as_mut() else { continue };
-        let Some(mut lines) = SegmentLines::new(pass, ord, segment, span)? else { continue };
+        if way.unions[ord][slot].is_none() {
+            continue;
+        }
         let max_doc = segment.max_doc();
-        let mut seen = 0u32;
+        let from = doc_range(pass, ord, max_doc).0;
         if pass.ix.seek {
-            let position = &pass.columns[ord].position;
-            let mut doc = doc_range(pass, ord, max_doc).0;
-            for &t in targets {
-                doc = first_at_or_after(position, doc, max_doc, t);
-                // every doc at this position (a deleted one beside its update)
-                while doc < max_doc && position.first(doc) == Some(t) {
-                    if union.holds(doc) {
-                        lines.keep(doc, union, &mut held);
-                    }
-                    doc += 1;
+            let parts = parts_for(targets.len() as u64);
+            if parts > 1 {
+                let step = targets.len().div_ceil(parts);
+                let position = &pass.columns[ord].position;
+                held.extend(in_parts(pass, way, ord, slot, span, parts, |part, lines, union, held| {
+                    let part = &targets[(part * step).min(targets.len())..((part + 1) * step).min(targets.len())];
+                    let Some(&first) = part.first() else { return Ok(()) };
+                    let start = first_at_or_after(position, from, max_doc, first);
+                    seek_targets(pass, lines, union, part, start, max_doc, held).map(|_| ())
+                })?);
+                if let (Some(union), Some(&last)) = (way.unions[ord][slot].as_mut(), targets.last()) {
+                    union.seek(first_at_or_after(position, from, max_doc, last));
                 }
-                if union.doc() == TERMINATED {
-                    break;
-                }
-                seen = seen.wrapping_add(1);
-                if seen.is_multiple_of(4096) {
-                    check(pass.input.cancel)?;
-                }
+                continue;
             }
+            let Some(mut lines) = SegmentLines::new(pass, ord, segment, span)? else { continue };
+            let Some(union) = way.unions[ord][slot].as_mut() else { continue };
+            seek_targets(pass, &mut lines, union, targets, from, max_doc, &mut held)?;
         } else {
+            let Some(mut lines) = SegmentLines::new(pass, ord, segment, span)? else { continue };
+            let Some(union) = way.unions[ord][slot].as_mut() else { continue };
             let mut doc = union.doc();
+            let mut seen = 0u32;
             while doc != TERMINATED {
                 if lines.position.first(doc).is_some_and(|p| targets.binary_search(&p).is_ok()) {
                     lines.keep(doc, union, &mut held);

@@ -697,6 +697,15 @@ is clean, and CHANGELOG.md has the entry.
      position can fill several slots (a repeated word, overlapping walks).
    - The ordered check is a linear forward sweep per slot (every position
      where a valid chain can end), no backtracking.
+   - *Reads as far as asked* (`query/union/positioned_union.rs`,
+     `PositionedTermUnion`, also behind `RegexPhraseQuery`): a slot's docs
+     come from the walks' `WindowedTermUnion`, with a window that holds about
+     one 128-doc block of each longer posting list (2^10 to 2^20 docs), so a
+     seek past the window reads about one block per list and nothing in
+     between, and a full pass reads each list once. Terms in fewer than 128
+     docs are one block, read when the scorer is built. Which terms hold a doc, and
+     their positions, is asked only for docs that hold every slot, through a
+     `DocUnion` (min-heap: only the terms behind the doc move).
 
 6. **Indexing in the OS background mode, live memory budget** (issue #19;
    `indexer/thread_priority.rs`, `indexer/index_writer.rs`,
@@ -743,9 +752,8 @@ is clean, and CHANGELOG.md has the entry.
      `merge_columnar_replacing`), never held at once. So a reordering merge needs no more
      memory than a plain merge. Other merges are unchanged.
 
-Also small: `get_match_term_infos` honours the cap and the sink, and
-`RegexPhraseWeight` is reachable crate-internally so SpanQuery can reuse its
-positioned union. `PhraseScorer` is public (its constructor already was), so
+Also small: `get_match_term_infos` honours the cap and the sink. `DocUnion` is public (the engine's
+`search/_doc_union.rs` re-exports it). `PhraseScorer` is public (its constructor already was), so
 the relevance order scores a phrase with tantivy's own BM25 over a union of
 the matched terms per position. `FuzzyTermQuery`'s Debug text is unchanged (the new fields
 are not printed), so upstream's query-parser tests stay as they are.

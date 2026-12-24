@@ -15,7 +15,7 @@ compiled in; its own crates are not listed, the crates it uses are. It links a p
 | License | Crates |
 | --- | ---: |
 | (MIT OR Apache-2.0) AND Unicode-3.0 | 2 |
-| Apache-2.0 | 6 |
+| Apache-2.0 | 5 |
 | Apache-2.0 / MIT | 1 |
 | Apache-2.0 / MIT / MPL-2.0 | 1 |
 | Apache-2.0 AND ISC | 1 |
@@ -267,7 +267,6 @@ of the first five rows.
 | typenum | 1.20.1 | MIT OR Apache-2.0 | https://github.com/paholg/typenum |
 | typetag | 0.2.23 | MIT OR Apache-2.0 | https://github.com/dtolnay/typetag |
 | typetag-impl | 0.2.23 | MIT OR Apache-2.0 | https://github.com/dtolnay/typetag |
-| unicode-general-category | 1.1.0 | Apache-2.0 | https://github.com/yeslogic/unicode-general-category |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | https://github.com/dtolnay/unicode-ident |
 | unicode-normalization | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | https://github.com/unicode-rs/unicode-normalization |
 | unicode-normalization-alignments | 0.1.12 | MIT/Apache-2.0 | https://github.com/n1t0/unicode-normalization |

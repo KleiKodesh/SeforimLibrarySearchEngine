@@ -141,7 +141,9 @@ jobs:
   # Each published desktop library is loaded once before a release, on a GitHub-hosted runner
   # of its own OS and CPU, and answers one search through its C ABI (issue #55 item 177, the
   # maintainer's decision: windows-11-arm, ubuntu-24.04-arm and macos-13 for the three that no
-  # other job loads; the others on their usual runners).
+  # other job loads; the others on their usual runners). macos-13 got no runner (its job stayed
+  # queued for over 50 minutes in run 51638423580: GitHub retired that image), so macOS x64
+  # loads on macos-15-intel, GitHub's x64 macOS image.
   load-check:
     needs: [check, desktop]
     strategy:
@@ -152,7 +154,7 @@ jobs:
           - { name: windows-arm64, os: windows-11-arm }
           - { name: linux-x64,     os: ubuntu-22.04 }
           - { name: linux-arm64,   os: ubuntu-24.04-arm }
-          - { name: macos-x64,     os: macos-13 }
+          - { name: macos-x64,     os: macos-15-intel }
           - { name: macos-arm64,   os: macos-latest }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20

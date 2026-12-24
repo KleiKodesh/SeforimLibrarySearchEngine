@@ -62,11 +62,17 @@ OTZ_OVERRIDE = {
 def parity_dart(ty, dart, otz):
     """The speed file's Dart args, made equivalent to its Otzaria args where they were only close:
     SameParagraph = `--scope paragraph`; nikud = the advanced word option; any order stays in one
-    line (Otzaria 7.6.2 cross_line_tests.rs any_order_stays_within_one_line: no `--cross-line`)."""
+    line (Otzaria 7.6.2 cross_line_tests.rs any_order_stays_within_one_line: no `--cross-line`); a phrase
+    with typos may cross a line break (`--cross-line`), as Otzaria's does."""
     if ty == "nikud-req":
         return ["--nikud"] + dart[-1:]
     if "--any-order" in dart:
         dart = [a for a in dart if a != "--cross-line"]
+    if ty in ("typo-phrase", "typo-phrase-default") and "--cross-line" not in dart:
+        # a phrase with typos crosses one line break in Otzaria as a plain phrase does (its lines
+        # missing on our side were all a phrase across a break; issue #55 item 19): the speed rows
+        # time it in-line, the parity compares it as Otzaria searches
+        dart = ["--cross-line"] + list(dart)
     if ty in ("and", "relevance-words"):
         # Otzaria SameParagraph: every word in the line, any order and distance
         words = [a for a in dart if not a.startswith("--") and not a.isdigit() and a not in ("relevance",)]

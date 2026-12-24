@@ -400,7 +400,16 @@ def main():
     md, over = report(spec, rows, meta, o.page)
     (out / "typespeed-report.md").write_text(md, encoding="utf-8")
     print(md)
-    print(f"done; failed: {bad}; over budget: {[f'{q}/{h}' for q, h, x in over if not x.get('exit')]}", flush=True)
+    over_budget = [f'{q}/{h}' for q, h, x in over if not x.get('exit')]
+    print(f"done; failed: {bad}; over budget: {over_budget}", flush=True)
+    # a query over the budget shows in the run's result (issue #55 item 184): an annotation per
+    # query and a line in the job summary (CONTRIBUTING.md: fixed, or reported with its floor)
+    for q in over_budget:
+        print(f"::warning::over the {BUDGET_MS:.0f} ms first-page budget: {q}", flush=True)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary and over_budget:
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write(f"**Over the {BUDGET_MS:.0f} ms budget ({len(over_budget)}):** {', '.join(over_budget)}\n")
     return 1 if bad else 0
 
 

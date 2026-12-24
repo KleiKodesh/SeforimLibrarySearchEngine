@@ -7,6 +7,8 @@
 # build reports, regenerated specs, summary.json). Fetch: gh run download <run id> -n fullrun-report
 name: full-library-correctness
 
+# Runs on manual dispatch and inside release.yml before a publish (issue #55 item 185, the
+# maintainer's decision: never per push).
 on:
   workflow_dispatch:
     inputs:
@@ -15,6 +17,14 @@ on:
         default: v37-20261105163520
       parity_sets:
         description: FtsLib parity sets
+        default: diff10 large words rules ketiv
+  workflow_call:
+    inputs:
+      db_tag:
+        type: string
+        default: v37-20261105163520
+      parity_sets:
+        type: string
         default: diff10 large words rules ketiv
 
 env:

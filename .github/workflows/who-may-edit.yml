@@ -27,7 +27,13 @@ jobs:
             pcinfogmach|KleiKodesh|dependabot\[bot\]|github-actions\[bot\]) echo "$AUTHOR may edit every folder."; exit 0 ;;
           esac
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then BASE="$HEAD~1"; fi
-          changed=$(git diff --name-only "$BASE" "$HEAD" -- engine kitveihakodesh || true)
+          # only this change's own files: since the merge base (a PR behind master is not blamed for
+          # master's commits); a git error fails the check, never reads as "nothing changed"
+          # (issue #55 item 187)
+          if ! changed=$(git diff --name-only "$BASE...$HEAD" -- engine kitveihakodesh); then
+            echo "::error::git diff $BASE...$HEAD failed: the check cannot tell what changed"
+            exit 1
+          fi
           if [ -n "$changed" ]; then
             echo "::error::$AUTHOR changed restricted folders (engine/, kitveihakodesh/). Only pcinfogmach and KleiKodesh may change them. Open a GitHub issue assigned to KleiKodesh instead (CONTRIBUTING.md, 'Who may edit what')."
             echo "$changed"

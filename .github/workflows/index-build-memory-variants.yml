@@ -87,8 +87,10 @@ jobs:
           mkdir -p C:/bench/logs
           export BUILD_WRAP="python -I -u dev/full-library-runs/memory_sampler.py --"
           for v in "${{ inputs.base }}" "${{ inputs.base }}+${{ matrix.variant }}"; do
-            bash dev/full-library-runs/index_build_variant.sh "$v" "$DEMO" C:/bench/data/seforim.db C:/bench/indexes/x C:/bench/logs
+            bash dev/full-library-runs/index_build_variant.sh "$v" "$DEMO" C:/bench/data/seforim.db C:/bench/indexes/x C:/bench/logs || fail=1
           done
+          # a crashed build fails the job (issue #55 item 183)
+          [ "${fail:-0}" = 0 ] || { echo "::error::a build variant failed: see EXIT in its log"; exit 1; }
       - name: summary
         if: always()
         shell: bash
@@ -107,6 +109,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
+      # the engine links FAISS (semantic search, default feature): its prebuilt and OTZARIA_FAISS_DIR
+      - uses: ./.github/actions/checkout-engine-sources-and-faiss
       - uses: actions/setup-python@v5
         with: { python-version: "3.14" }
       - uses: actions/setup-dotnet@v4
@@ -130,8 +134,10 @@ jobs:
           mkdir -p /mnt/bench/logs
           export BUILD_WRAP="python -I -u dev/full-library-runs/memory_sampler.py --"
           for v in "${{ inputs.base }}" "${{ inputs.base }}+${{ matrix.variant }}"; do
-            bash dev/full-library-runs/index_build_variant.sh "$v" "$DEMO" /mnt/bench/data/seforim.db /mnt/bench/indexes/x /mnt/bench/logs
+            bash dev/full-library-runs/index_build_variant.sh "$v" "$DEMO" /mnt/bench/data/seforim.db /mnt/bench/indexes/x /mnt/bench/logs || fail=1
           done
+          # a crashed build fails the job (issue #55 item 183)
+          [ "${fail:-0}" = 0 ] || { echo "::error::a build variant failed: see EXIT in its log"; exit 1; }
       - name: summary
         if: always()
         run: python -I dev/full-library-runs/index_build_variant_summary.py /mnt/bench/logs --base "${{ inputs.base }}"

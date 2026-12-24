@@ -83,9 +83,12 @@ jobs:
             esac
             "${cmd[@]}" 2>&1 | tee C:/bench/logs/build-$b.log
             rc=${PIPESTATUS[0]}
+            [ "$rc" = 0 ] || fail=1
             echo "EXIT $rc wall $(( (SECONDS - t0) / 60 )) min" | tee -a C:/bench/logs/build-$b.log
             touch C:/bench/sampler.stop; wait $sp || true
           done
+          # a crashed build fails the job (issue #55 item 183)
+          [ "${fail:-0}" = 0 ] || { echo "::error::a build failed: see EXIT in its log"; exit 1; }
       - name: print key results into the log
         if: always()
         shell: bash
@@ -151,8 +154,11 @@ jobs:
             echo "== build $b $(date +%T)"; t0=$SECONDS
             "$PERF" record -F 99 -o /mnt/bench/perf/$b.data -- /usr/bin/time -v "${cmd[@]}" 2>&1 | tee /mnt/bench/logs/build-$b.log
             rc=${PIPESTATUS[0]}
+            [ "$rc" = 0 ] || fail=1
             echo "EXIT $rc wall $(( (SECONDS - t0) / 60 )) min" | tee -a /mnt/bench/logs/build-$b.log
           done
+          # a crashed build fails the job (issue #55 item 183)
+          [ "${fail:-0}" = 0 ] || { echo "::error::a build failed: see EXIT in its log"; exit 1; }
       - name: print key results into the log
         if: always()
         run: |

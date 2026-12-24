@@ -331,7 +331,11 @@ def main():
     md = report(meta, res)
     (out / "parity-report.md").write_text(md, encoding="utf-8")
     print(md)
-    return 1 if any(c["class"] == "error" for c in res) else 0
+    # an unexplained difference shows in the run's result (issue #55 item 184)
+    unclassified = [c["id"] for c in res if c["class"] == "unclassified"]
+    for cid in unclassified:
+        print(f"::error::parity: case {cid} differs from Otzaria and is not classified", flush=True)
+    return 1 if unclassified or any(c["class"] == "error" for c in res) else 0
 
 
 def report(meta, res):

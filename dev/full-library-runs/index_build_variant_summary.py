@@ -83,6 +83,7 @@ def main(d, base_name="base"):
     base_mem = next((r["mem"] for r in rows if r["v"] == base_name), None)
     print("BUILDEXP SUMMARY (q0 common word, q1 leading-* FM, q2 fuzzy FM: median of 3: total, first batch, walks+collect, hits, exit)")
     print("variant | exit | total | vs base | indexing | merge | FM sidecar | segs into merge | overlapping ranges | early merges | segs after | commits | feed prep | peak MB | peak private MB | index MB | FM built | parity vs base | q0 | q1 | q2 | peak anon/priv MB | peak file/shared MB | peak total MB | total peak in | vs base anon/priv | vs base file/shared | vs base total")
+    failed = []
     for r in sorted(rows, key=lambda r: r["wall"] or 1e18):
         delta = (("-" if base >= r["wall"] else "+") + t(abs(base - r["wall"])) + f" ({(r['wall'] - base) / base * 100:+.1f}%)") if base and r["wall"] else "-"
         q = []
@@ -103,12 +104,19 @@ def main(d, base_name="base"):
             memc += [f"{mem[i] - base_mem[i]:+d}" for i in range(3)] if base_mem else ["-"] * 3
         else:
             memc = ["-"] * 7
+        if r["rc"] not in (None, "0", 0) or par.startswith("DIFFERS"):
+            failed.append(f'{r["v"]}: ' + (f'exit {r["rc"]}' if r["rc"] not in (None, "0", 0) else par))
         print(" | ".join(str(c) for c in [r["v"], r["rc"], t(r["wall"]), delta, t(r["idx"]), t(r["merge"]), t(r["fm"]),
                                           r["segs"] or "-", r["overlaps"] or "-", r["early"], r["after"] or "-",
                                           r["commits"] or "-", t(r["prep"]), r["peak"] or "-", r["private"] or "-",
                                           r["size"] or "-", r["fmbuilt"], par, *q, *memc]))
+    # a crashed build or changed hits fail the job (issue #55 item 183)
+    if failed:
+        print("FAILED: " + "; ".join(failed))
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
     a = sys.argv[1:]
-    main(a[0], a[a.index("--base") + 1] if "--base" in a else "base")
+    sys.exit(main(a[0], a[a.index("--base") + 1] if "--base" in a else "base"))

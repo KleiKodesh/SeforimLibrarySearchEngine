@@ -138,6 +138,47 @@ jobs:
           name: native-${{ matrix.name }}
           path: out/*
 
+  # Each published desktop library is loaded once before a release, on a GitHub-hosted runner
+  # of its own OS and CPU, and answers one search through its C ABI (issue #55 item 177, the
+  # maintainer's decision: windows-11-arm, ubuntu-24.04-arm and macos-13 for the three that no
+  # other job loads; the others on their usual runners).
+  load-check:
+    needs: [check, desktop]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64,   os: windows-latest }
+          - { name: windows-arm64, os: windows-11-arm }
+          - { name: linux-x64,     os: ubuntu-22.04 }
+          - { name: linux-arm64,   os: ubuntu-24.04-arm }
+          - { name: macos-x64,     os: macos-13 }
+          - { name: macos-arm64,   os: macos-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/download-artifact@v4
+        with: { name: "native-${{ matrix.name }}", path: dist }
+      - name: load the library and search
+        shell: bash
+        run: |
+          rel=$(python -I -c "import sys; sys.path.insert(0,'dev/release'); from targets import *; print(release_file('${{ matrix.name }}'))" | tr -d '\r')
+          python -I -X utf8 dev/release/load_check.py "dist/$rel"
+
+  # The full-library workflows run before a publish (issue #55 item 185, the maintainer's
+  # decision: before publish and on manual dispatch, never per push); a dry run skips them.
+  full-library:
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    uses: ./.github/workflows/full-library-correctness.yml
+  cold-start:
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    uses: ./.github/workflows/search-cold-start.yml
+
   # Every mobile build is required (issue #50): a failure fails the release. A dry run with
   # allow_mobile_failure only reports it.
   mobile:
@@ -192,9 +233,10 @@ jobs:
           path: out/*
 
   release:
-    needs: [check, desktop, mobile]
-    # mobile's result is success when every build passed, or in a dry run with allow_mobile_failure
-    if: ${{ always() && needs.check.result == 'success' && needs.desktop.result == 'success' && needs.mobile.result == 'success' }}
+    needs: [check, desktop, load-check, mobile, full-library, cold-start]
+    # mobile's result is success when every build passed, or in a dry run with allow_mobile_failure;
+    # the full-library runs must pass before a publish (skipped in a dry run)
+    if: ${{ always() && needs.check.result == 'success' && needs.desktop.result == 'success' && needs.load-check.result == 'success' && needs.mobile.result == 'success' && (needs.check.outputs.publish != 'true' || (needs.full-library.result == 'success' && needs.cold-start.result == 'success')) }}
     runs-on: ubuntu-latest
     env:
       TAG: ${{ needs.check.outputs.tag }}

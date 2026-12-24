@@ -50,3 +50,5 @@ if [ "$rc" = 0 ] && [ "${BUILD_ONLY:-0}" != 1 ]; then
   rm -rf "$pd/out"
 fi
 rm -rf "$ix"
+# the build's own exit code: a crashed build fails the caller (issue #55 item 183)
+exit "$rc"

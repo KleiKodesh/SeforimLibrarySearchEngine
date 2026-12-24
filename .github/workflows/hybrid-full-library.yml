@@ -36,6 +36,14 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # which library versions have a vector set the engine can read (keys.olk): the inputs'
+      # defaults must name one (issue #55 item 178)
+      - name: Otzaria's library and vectors releases
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh api --paginate "repos/Otzaria/SeforimLibrary/releases?per_page=100" \
+            --jq '.[] | select(.tag_name | test("^(v[0-9]|vectors-)")) | "RELEASE \(.tag_name) \(if .prerelease then "prerelease " else "" end)keys.olk=\([.assets[].name] | index("keys.olk") != null)"'
       - uses: actions/setup-python@v5
         with: { python-version: "3.14" }
       - id: cache

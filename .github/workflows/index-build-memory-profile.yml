@@ -75,8 +75,10 @@ jobs:
           mkdir -p C:/bench/logs
           export BUILD_ONLY=1 BUILD_WRAP="python -I -u dev/full-library-runs/memory_sampler.py --"
           for v in ${{ inputs.windows_variants }}; do
-            bash dev/full-library-runs/index_build_variant.sh "$v" "$DEMO" C:/bench/data/seforim.db C:/bench/indexes/x C:/bench/logs
+            bash dev/full-library-runs/index_build_variant.sh "$v" "$DEMO" C:/bench/data/seforim.db C:/bench/indexes/x C:/bench/logs || fail=1
           done
+          # a crashed build fails the job (issue #55 item 183)
+          [ "${fail:-0}" = 0 ] || { echo "::error::a build variant failed: see EXIT in its log"; exit 1; }
 
   linux:
     if: inputs.linux_variants != '' || inputs.otzaria || inputs.heaptrack_variant != ''
@@ -89,6 +91,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
+      # the engine links FAISS (semantic search, default feature): its prebuilt and OTZARIA_FAISS_DIR
+      - uses: ./.github/actions/checkout-engine-sources-and-faiss
       - uses: actions/setup-python@v5
         with: { python-version: "3.14" }
       - uses: actions/setup-dotnet@v4
@@ -115,8 +119,10 @@ jobs:
           mkdir -p /mnt/bench/logs
           export BUILD_ONLY=1 BUILD_WRAP="python -I -u dev/full-library-runs/memory_sampler.py --"
           for v in ${{ inputs.linux_variants }}; do
-            bash dev/full-library-runs/index_build_variant.sh "$v" "$DEMO" /mnt/bench/data/seforim.db /mnt/bench/indexes/x /mnt/bench/logs
+            bash dev/full-library-runs/index_build_variant.sh "$v" "$DEMO" /mnt/bench/data/seforim.db /mnt/bench/indexes/x /mnt/bench/logs || fail=1
           done
+          # a crashed build fails the job (issue #55 item 183)
+          [ "${fail:-0}" = 0 ] || { echo "::error::a build variant failed: see EXIT in its log"; exit 1; }
       - name: otzaria under the sampler
         if: inputs.otzaria
         run: |
@@ -132,10 +138,11 @@ jobs:
           DEMO=kitveihakodesh/demo/bin/Release/net10.0/SeforimSearch.Demo
           mkdir -p /mnt/bench/logs /mnt/bench/ht
           export BUILD_ONLY=1 BUILD_WRAP="heaptrack -o /mnt/bench/ht/ours"
-          bash dev/full-library-runs/index_build_variant.sh "${{ inputs.heaptrack_variant }}" "$DEMO" /mnt/bench/data/seforim.db /mnt/bench/indexes/x /mnt/bench/logs
+          bash dev/full-library-runs/index_build_variant.sh "${{ inputs.heaptrack_variant }}" "$DEMO" /mnt/bench/data/seforim.db /mnt/bench/indexes/x /mnt/bench/logs || fail=1
           f=$(ls /mnt/bench/ht/ours*.zst /mnt/bench/ht/ours*.gz 2>/dev/null | head -1)
           echo "heaptrack file: $f"
           heaptrack_print -f "$f" --print-peaks 1 --peak-limit 25 --print-allocators 0 --print-temporary 0 --print-leaks 0 > /mnt/bench/ht/peaks.txt 2>&1
           echo "EXIT heaptrack_print $?"
           sed 's/[^ -~]/?/g' /mnt/bench/ht/peaks.txt | head -c 400000
           echo "== heaptrack totals"; sed 's/[^ -~]/?/g' /mnt/bench/ht/peaks.txt | tail -n 30
+          [ "${fail:-0}" = 0 ] || { echo "::error::the heaptrack build failed: see EXIT in its log"; exit 1; }

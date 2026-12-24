@@ -5,17 +5,19 @@
 # Results are printed into the job log and the job summary.
 name: search-cold-start
 
+# Runs on manual dispatch and inside release.yml before a publish (issue #55 item 185, the
+# maintainer's decision: never per push).
 on:
   workflow_dispatch:
     inputs:
       lines:
         description: lines in the synthetic index
         default: "4000000"
-  push:
-    branches: ["claude/**"]
-    paths:
-      - .github/workflows/search-cold-start.yml
-      - dev/micro-benchmarks/search_cold_start.rs
+  workflow_call:
+    inputs:
+      lines:
+        type: string
+        default: "4000000"
 
 jobs:
   bench:

@@ -326,6 +326,80 @@ void main() {
     }
   });
 
+  // One batch of library lines, footnotes, an unreadable row, an empty line and
+  // user documents: each line is read on its own path, the pages and totals are
+  // the ones read from texts.
+  test('line regex: library, footnote and user lines in one batch, the same as from texts', () async {
+    final db = '${tmp.path}/mixed.db', dir = '${tmp.path}/mixed-idx';
+    final w = sqlite3.open(db);
+    w.execute('CREATE TABLE category (id INTEGER PRIMARY KEY, parentId INTEGER, title TEXT, level INTEGER, '
+        'orderIndex INTEGER)');
+    w.execute('CREATE TABLE book (id INTEGER PRIMARY KEY, categoryId INTEGER, title TEXT, orderIndex INTEGER, '
+        'contentHash INTEGER)');
+    w.execute('CREATE TABLE line (id INTEGER PRIMARY KEY, bookId INTEGER, lineIndex INTEGER, content, '
+        'heRef TEXT, tocEntryId INTEGER)');
+    w.execute('CREATE TABLE line_note (lineId INTEGER NOT NULL, noteIndex INTEGER NOT NULL, charPos INTEGER, '
+        'hasMarker INTEGER, body, PRIMARY KEY (lineId, noteIndex)) WITHOUT ROWID');
+    w.execute("INSERT INTO category VALUES (1, NULL, 'c', 0, 1)");
+    w.execute("INSERT INTO book VALUES (1, 1, 'one', 1, 1), (2, 1, 'two', 2, 2)");
+    // Hebrew words (the offsets are not the bytes') beside the plain ones
+    const he = '\u05E9\u05DE\u05E2';
+    for (var k = 0; k < 60; k++) {
+      final text = k == 7 ? '' : (k % 3 == 0 ? 'x w1 alpha $he' : 'w1 alpha $he $k');
+      w.execute('INSERT INTO line VALUES (?, ?, ?, ?, ?, NULL)', [k + 1, k < 40 ? 1 : 2, k < 40 ? k : k - 40, text, 'ref $k']);
+      if (k % 4 == 0) {
+        w.execute('INSERT INTO line_note VALUES (?, 0, 1, 1, ?)', [k + 1, k % 8 == 0 ? 'w1 alpha note $he $k' : 'x w1 alpha note']);
+      }
+    }
+    w.close();
+    await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(db), dir, nativePath: native).toList();
+    // a row changed under the index: still a candidate, its text unreadable
+    final bad = sqlite3.open(db);
+    bad.execute("UPDATE line SET content = x'7731' WHERE id = 5");
+    bad.close();
+
+    final bytes = await openSeforimLibrary(dir, dbPath: db, nativePath: native);
+    final texts = await SeforimLibrary.open(dir, source: _Recording(SeforimDb.open(db)), closeSource: true, nativePath: native);
+    try {
+      for (final (lib, name) in [(bytes, 'a'), (texts, 'b')]) {
+        await lib.openUserIndex('${tmp.path}/mixed-user-$name', create: true);
+        await lib.updateUserDocuments(put: [
+          UserDocuments.fromText('c:/u.txt', 'w1 alpha user $he\nx w1 alpha\nw1 alpha last'),
+        ]);
+      }
+      Future<List<Object?>> run(SeforimLibrary lib, SearchOptions o, int pageSize, int offset, int limit) async {
+        final pages =
+            await lib.search(o, pageSize: pageSize, offset: offset, limit: limit, withCounts: true).toList();
+        return [
+          for (final p in pages)
+            for (final h in p.results)
+              (h.lineId, h.bookId, h.text, h.reference, h.before, h.after, h.userSource?.key, '${h.highlights}', p.hitCount),
+          pages.last.counts?.total,
+          pages.last.truncated,
+        ];
+      }
+
+      for (final q in ['/^w1 alpha/', '/w1 alpha/', '/^w1 alpha .*$he/', '/^w9 /']) {
+        for (final maxHits in [null, 10, 40]) {
+          final o = SearchOptions(lineRegex: q, maxHits: maxHits);
+          for (final (size, offset, limit) in [(50, 0, 0), (3, 0, 0), (7, 5, 20), (200, 0, 0)]) {
+            expect(await run(bytes, o, size, offset, limit), await run(texts, o, size, offset, limit),
+                reason: '$q, page $size, offset $offset, limit $limit, max $maxHits');
+          }
+        }
+      }
+      final all = [
+        for (final p in await bytes.search(SearchOptions(lineRegex: '/^w1 alpha/'), pageSize: 200).toList()) ...p.results
+      ];
+      expect(all.where((h) => isVirtualId(h.lineId)), isNotEmpty);
+      expect(all.where((h) => h.userSource != null).length, 2);
+      expect(all.where((h) => h.userSource == null && !isVirtualId(h.lineId)), isNotEmpty);
+    } finally {
+      await bytes.close();
+      await texts.close();
+    }
+  });
+
   // A line regex's reads follow the pass rate: 45 of the first 50
   // candidates pass, so the page's last 5 need a few more candidates, not
   // the next doubled chunk of 100 (each text read past the page is wasted).

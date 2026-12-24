@@ -971,26 +971,26 @@ final class SeforimLibrary {
 
     final ids = <int>{for (final h in placed) h.lineId, for (final h in placed) ?h.nextLineId};
     final pairs = placed.any((h) => h.nextLineId != null);
-    // counted from bytes: library lines of one line each from seforim.db on an
-    // index without text parts (a line of parts is laid out with its notes as a
-    // Dart string first): the engine reads each line's UTF-8 as the database
-    // holds it, and only the lines that pass become Dart strings
+    // counted from bytes: hits of one line each from seforim.db on an index
+    // without text parts (a line of parts is laid out with its notes as a Dart
+    // string first): the engine reads each library line's UTF-8 as the database
+    // holds it, and only the lines that pass become Dart strings (a footnote's
+    // or a user document's line is read as a string, then encoded)
     final db = source is SeforimSqlDb ? source as SeforimSqlDb : null;
-    final viaBytes = countFrom != null &&
-        db != null &&
-        !_textParts &&
-        placed.every((h) => h.nextLineId == null && !_isUser(h.lineId) && !isVirtualId(h.lineId));
+    final viaBytes = countFrom != null && db != null && !_textParts && !pairs;
     var texts = const <int, String>{};
     var lineTexts = const <String>[];
     // counted here: which lines passed (only those are located)
     List<bool>? passing;
     if (viaBytes) {
-      final fallback = <int>{};
-      final bytes = db.lineBytes(ids.toList(), fallback);
-      final strings = fallback.isEmpty ? const <int, String>{} : db.lineTexts(fallback);
+      // the lines read as strings: not a library line's own row, or a row
+      // whose bytes are not well-formed
+      final asText = {for (final id in ids) if (_isUser(id) || isVirtualId(id)) id};
+      final bytes = db.lineBytes([for (final id in ids) if (!asText.contains(id)) id], asText);
+      if (asText.isNotEmpty) texts = await _texts(asText);
       final batch = [
         for (final h in placed)
-          bytes[h.lineId] ?? (strings[h.lineId] != null ? utf8.encode(strings[h.lineId]!) : Uint8List(0))
+          bytes[h.lineId] ?? (texts[h.lineId] != null ? utf8.encode(texts[h.lineId]!) : Uint8List(0))
       ];
       stage('texts');
       final (_, flags) = await s.countBatchPassingBytes(batch);
@@ -998,7 +998,7 @@ final class SeforimLibrary {
       lineTexts = [
         for (var i = 0; i < placed.length; i++)
           if (i < flags.length && flags[i])
-            strings[placed[i].lineId] ?? utf8.decode(batch[i])
+            texts[placed[i].lineId] ?? utf8.decode(batch[i])
           else
             ''
       ];

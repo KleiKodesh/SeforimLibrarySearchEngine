@@ -588,7 +588,7 @@ impl SearchResult {
             })
             .map_err(Error::Io)?;
         let mut r = SearchResult::new(Vec::new(), session);
-        r.stream = Some(crate::search::searcher::streamed_hits::HitStream { rx, wake, demand, stop, first_in: Default::default(), idle: Default::default() });
+        r.stream = Some(crate::search::searcher::streamed_hits::HitStream { rx, wake, demand, stop, idle: 0 });
         if windows {
             r.windows = Some(Vec::new());
         }
@@ -613,20 +613,27 @@ impl SearchResult {
             return Err(f.error());
         }
         let deadline = timeout.map(|t| std::time::Instant::now() + t);
-        while let Some(stream) = &self.stream {
+        let mut took = false;
+        while let Some(stream) = &mut self.stream {
             let got = if self.hits.len() >= min_hits {
                 // enough: take only what has already arrived
                 match stream.try_recv() {
                     Ok(Ok(batch)) => Ok(Some(batch)),
                     Ok(Err(e)) => Err(Some(e)),
-                    Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(false),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        if !took && min_hits == 0 {
+                            stream.found_nothing();
+                        }
+                        return Ok(false);
+                    }
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => Ok(None),
                 }
             } else {
-                stream.recv(deadline)
+                stream.recv(min_hits, deadline)
             };
             match got {
                 Ok(Some(batch)) => {
+                    took = true;
                     self.append(batch);
                     self.cut_to_max_hits();
                 }
@@ -2798,6 +2805,12 @@ impl LineIndex {
                 alternative_gaps.push(own_gaps);
             }
         }
+        // Only a way of two slots or more can cross a line, a word on each side (`_cross_line`
+        // skips the others): with none the search is the in-line one, streamed and counted as
+        // such. An index without the per-line data keeps the pass, which reports it.
+        let crosses = (sinks.len() > 1 && partial_min != Some(1)) || alternative_groups.iter().any(|p| p.len() > 1);
+        let cross = cross && (crosses || cross_line::CrossIndex::of(self).is_err());
+        session.cross_line = cross;
         // Relevance order: the main query's slots, the shape of its score,
         // and a copy of it to tell its hits from the phrases' (the score adds
         // the main query's part only to its own hits).
@@ -3177,7 +3190,7 @@ impl LineIndex {
         // scan hands out the candidates in catalog order as they are read, with no
         // decision step (the host checks each fetched line's text). Cross-line pairs
         // without positions keep the collected path.
-        let may_scan = (stream || !request.cross_line) && paths.stream;
+        let may_scan = (stream || !cross) && paths.stream;
         // A generation order streams the same way, one scan per generation (its books' doc ranges).
         let by_generation = request.order == ResultsOrder::Generation;
         if may_scan && !relevance && !bm25_scoring && !(by_generation && cross) && self.catalog_ordered(&searcher) {
@@ -4147,9 +4160,9 @@ pub(crate) enum Tx {
 }
 
 /// The host's signal to its waiting producer (a bounded stream's take, a
-/// paused producer's demand): the host took a batch in or asked for more
-/// (`taken` counts them), dropped the search (`closed`), or the search was
-/// cancelled (a poke, [`CancelToken::wake_on_cancel`]). Each bumps `events`;
+/// paused producer's demand): the host took a batch in (a poke), asked for
+/// hits (`wanted`, the most asked for so far), dropped the search (`closed`),
+/// or the search was cancelled (a poke, [`CancelToken::wake_on_cancel`]). Each bumps `events`;
 /// the producer sleeps on the condvar until it changes: no polling.
 #[derive(Default)]
 pub(crate) struct Wake {
@@ -4159,7 +4172,7 @@ pub(crate) struct Wake {
 
 #[derive(Default, Clone, Copy)]
 struct WakeState {
-    taken: u64,
+    wanted: usize,
     events: u64,
     closed: bool,
 }
@@ -4177,12 +4190,13 @@ impl Wake {
         self.cv.notify_all();
     }
 
-    /// The host took a batch in, or asks for more.
-    fn notify(&self) {
-        self.change(|s| s.taken += 1);
+    /// The host asks for `hits` hits in all.
+    fn ask(&self, hits: usize) {
+        self.change(|s| s.wanted = s.wanted.max(hits));
     }
 
-    /// Wakes the producer to look at its cancel token.
+    /// Wakes the producer to look again: the host took a batch in, or the
+    /// search was cancelled.
     pub(crate) fn poke(&self) {
         self.change(|_| {});
     }
@@ -4246,14 +4260,25 @@ use crate::search::searcher::{CancelToken, PlacedHit, PlacedSegmentCollector};
 use crate::search::snippets::session::{decide_tokenized, Matcher, NegativeFilter, TermMaps, WordWindow};
 use crate::{Error, Result};
 
-/// Candidate hits in the first chunk (a first page arrives fast), doubling
-/// per chunk up to [`LAST_CHUNK`].
+/// Hits in the first chunk of a list already collected (its first places are
+/// found together, `crate::search::order::LazyOrder`), doubling per chunk up to
+/// [`LAST_CHUNK`].
 pub(crate) const FIRST_CHUNK: usize = 1024;
+/// A scan whose chunks cost nothing beside their candidates ([`Source::reads_in_parts`])
+/// reads its first [`FIRST_CHUNK`] candidates in parts, this many first, then
+/// doubling: a rare result reads most of the library for a thousand of them,
+/// and the first page needs a few dozen.
+const FIRST_PART: usize = 64;
+/// A cross-line pass opens the postings of its ways' terms again in every
+/// chunk: up to this many terms it still reads in parts (the terms one thread
+/// takes, `PositionSource::occurrences`).
+const PARTS_MAX_TERMS: usize = 64;
 const LAST_CHUNK: usize = 65_536;
 
 /// How a stream runs: `bounded` (the producer at most one batch ahead of the
-/// host's takes: a source that may hold every line), `pause` (after its first
-/// batch, nothing more until the host asks for more than it holds), `limit`
+/// host's takes: a source that may hold every line), `pause` (nothing more
+/// while the host holds the hits it asked for, until it asks again past a met
+/// request and the first [`FIRST_CHUNK`] candidates), `limit`
 /// (it ends after this many hits: the host reads no more).
 #[derive(Clone, Copy)]
 pub(crate) struct Shape {
@@ -4478,6 +4503,16 @@ impl Source {
         }
     }
 
+    /// Whether the first chunk is worth reading in parts ([`FIRST_PART`]): a scan (a list
+    /// already collected has nothing left to read) with no costly pass over each chunk.
+    fn reads_in_parts(&self) -> bool {
+        match self {
+            Source::Scorer { cross, .. } => cross.as_ref().is_none_or(CrossRun::reads_in_parts),
+            Source::Merge { .. } | Source::Groups { .. } => true,
+            Source::Hits { .. } | Source::Deferred { .. } => false,
+        }
+    }
+
     /// Up to `chunk` candidates (whole), and whether the source is spent.
     pub(crate) fn next(&mut self, chunk: usize, cancel: Option<&CancelToken>) -> Result<(Batch, bool)> {
         match self {
@@ -4655,6 +4690,13 @@ pub(crate) struct CrossRun {
 }
 
 impl CrossRun {
+    /// Whether the pass opens few postings per chunk ([`PARTS_MAX_TERMS`]; a negative
+    /// query's scorer, built again for every chunk, may open any number).
+    fn reads_in_parts(&self) -> bool {
+        let terms: usize = self.ways.iter().flat_map(|(slots, _, _)| slots).map(Vec::len).sum();
+        self.negative.is_none() && terms <= PARTS_MAX_TERMS
+    }
+
     /// The chunk's in-line hits with its cross-line hits merged in, in
     /// catalog order (in-line hits that continue get `next_line_id`).
     fn chunk(&mut self, mut batch: Batch, done: bool, cancel: Option<&CancelToken>) -> Result<Batch> {
@@ -4785,9 +4827,12 @@ pub(crate) fn produce(
 ) {
     let timing = crate::engine_timing();
     let t = Instant::now();
-    let mut chunk = FIRST_CHUNK;
+    // a filter opens every matched term's postings for each chunk: one first chunk then
+    let mut chunk = if filter.is_none() && source.reads_in_parts() { FIRST_PART } else { FIRST_CHUNK };
+    // the candidates asked of the source so far
+    let mut asked = 0usize;
     let (mut candidates, mut kept) = (0usize, 0usize);
-    let mut first_sent = false;
+    let mut pausing = shape.pause;
     loop {
         let step = (|| -> Result<(Batch, bool)> {
             CancelToken::check(cancel.as_ref())?;
@@ -4826,15 +4871,20 @@ pub(crate) fn produce(
                 if !tx.send(Ok(batch), cancel.as_ref()) || done {
                     break;
                 }
-                // the first batch out: nothing more until the host asks for
-                // more than it holds, so the host's first page (texts,
-                // snippets, locate on the search pool) does not share the
-                // cores with the next chunks (a relevance order's full sort)
-                if shape.pause && !first_sent {
-                    first_sent = true;
-                    if !wait_for_demand(demand, cancel.as_ref()) {
+                // the host holds the hits it asked for: nothing more until it
+                // asks for more, so its page (texts, snippets, locate on the
+                // search pool) does not share the cores with the next chunks
+                // (a relevance order's full sort). Past the first chunk's
+                // candidates, an ask after one that was met reads the rest
+                // without a pause (the ask for one hit is the search's own,
+                // `LineIndex::search_streaming`, not the host's page)
+                asked += chunk;
+                let wanted = demand.state().wanted;
+                if pausing && kept >= wanted {
+                    if !wait_for_demand(demand, kept, cancel.as_ref()) {
                         break;
                     }
+                    pausing = asked < FIRST_CHUNK || wanted <= 1;
                 }
             }
             Err(e) => {
@@ -4844,7 +4894,13 @@ pub(crate) fn produce(
                 break;
             }
         }
-        chunk = (chunk * 2).min(LAST_CHUNK);
+        chunk = if asked >= FIRST_CHUNK {
+            (chunk.max(FIRST_CHUNK) * 2).min(LAST_CHUNK)
+        } else if asked + chunk * 4 > FIRST_CHUNK {
+            FIRST_CHUNK - asked // the last part takes the rest
+        } else {
+            chunk * 2
+        };
     }
     if timing {
         eprintln!(
@@ -4854,15 +4910,15 @@ pub(crate) fn produce(
     }
 }
 
-/// Waits until the host asks for more hits than it holds (`demand`): false
+/// Waits until the host asks for more than the `kept` hits it was sent: false
 /// when the search is cancelled or dropped meanwhile (the producer ends).
-fn wait_for_demand(demand: &Wake, cancel: Option<&CancelToken>) -> bool {
+fn wait_for_demand(demand: &Wake, kept: usize, cancel: Option<&CancelToken>) -> bool {
     loop {
         let st = demand.state();
         if st.closed || cancel.is_some_and(|c| c.is_cancelled()) {
             return false;
         }
-        if st.taken > 0 {
+        if st.wanted > kept {
             return true;
         }
         demand.wait(st.events);
@@ -4874,19 +4930,15 @@ pub(crate) struct HitStream {
     pub rx: Receiver<Result<Batch>>,
     /// bounded: tells the producer a batch was taken
     pub wake: Option<Arc<Wake>>,
-    /// tells the producer, paused after its first batch, that the host asks
-    /// for more than it holds (a blocking receive after the first batch)
+    /// tells the producer how many hits the host asked for (a blocking receive):
+    /// it pauses while the host holds them ([`Shape`])
     pub demand: Arc<Wake>,
     /// the producer's token (cancelled by the search's token or the index's
     /// `close_wait`): a stream that ends without its error reads as cancelled
     pub stop: crate::search::searcher::CancelToken,
-    /// the first batch arrived
-    pub first_in: std::sync::atomic::AtomicBool,
-    /// Takes that found nothing new since the first batch arrived: the second
-    /// is the host asking for more (a host polling `pull(0, 0)` until the
-    /// search completes; the first is the host's own call right after the
-    /// first batch, as both bindings make).
-    pub idle: std::sync::atomic::AtomicU32,
+    /// Pulls for no hits that found nothing new since the last batch was taken
+    /// ([`HitStream::found_nothing`]).
+    pub idle: u32,
 }
 
 impl Drop for HitStream {
@@ -4900,39 +4952,43 @@ impl Drop for HitStream {
 }
 
 impl HitStream {
-    fn took(&self) {
+    fn took(&mut self) {
+        self.idle = 0;
         if let Some(w) = &self.wake {
-            w.notify();
+            w.poke();
         }
     }
 
     /// A batch already arrived, if any (the producer is told it was taken).
-    pub(crate) fn try_recv(&self) -> std::result::Result<Result<Batch>, std::sync::mpsc::TryRecvError> {
+    pub(crate) fn try_recv(&mut self) -> std::result::Result<Result<Batch>, std::sync::mpsc::TryRecvError> {
         let got = self.rx.try_recv();
         if got.is_ok() {
             self.took();
-            self.first_in.store(true, std::sync::atomic::Ordering::Relaxed);
-        } else if self.first_in.load(std::sync::atomic::Ordering::Relaxed)
-            && self.idle.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 1
-        {
-            self.demand.notify();
         }
         got
     }
 
-    /// The next batch: Ok(Some) a batch, Ok(None) the stream is complete,
-    /// Err(None) the wait timed out.
-    pub(crate) fn recv(&self, deadline: Option<Instant>) -> std::result::Result<Option<Batch>, Option<Error>> {
-        if self.first_in.load(std::sync::atomic::Ordering::Relaxed) {
-            self.demand.notify();
+    /// A pull that asked for no hits (`pull(0, 0)`) found nothing new. The second
+    /// in a row is a host polling until the search completes: it asks for every
+    /// hit (one is a binding's own call, right after the search or after a
+    /// count). A pull for hits already in is a page being read: not counted.
+    pub(crate) fn found_nothing(&mut self) {
+        self.idle += 1;
+        if self.idle == 2 {
+            self.demand.ask(usize::MAX);
         }
+    }
+
+    /// The next batch, the host asking for `min_hits` in all: Ok(Some) a batch,
+    /// Ok(None) the stream is complete, Err(None) the wait timed out.
+    pub(crate) fn recv(&mut self, min_hits: usize, deadline: Option<Instant>) -> std::result::Result<Option<Batch>, Option<Error>> {
+        self.demand.ask(min_hits);
         let got = match deadline {
             None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             Some(d) => self.rx.recv_timeout(d.saturating_duration_since(Instant::now()).max(Duration::ZERO)),
         };
         if got.is_ok() {
             self.took();
-            self.first_in.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         match got {
             Ok(Ok(batch)) => Ok(Some(batch)),

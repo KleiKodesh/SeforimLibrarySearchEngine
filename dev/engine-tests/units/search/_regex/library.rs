@@ -148,6 +148,48 @@ fn a_word_too_long_to_be_a_term_is_still_a_candidate() {
     assert!(r.session.locate("שמע ישראל").is_none());
 }
 
+/// The flagged docs read in blocks are the ones the per-line rule names: over several blocks, at
+/// their edges, with lower and higher bits set beside the flag or without it, with lines that hold
+/// no value, and with every line the same.
+#[test]
+fn docs_with_flag_equals_the_per_line_rule() {
+    use seforim_engine::search::_regex::line::library::docs_with_flag;
+    const N: u64 = 50_000;
+    let edges = [0, 16_383, 16_384, 32_767, 32_768, N - 1];
+    type Value = Box<dyn Fn(u64) -> Option<u64>>;
+    let columns: Vec<(&str, Value)> = vec![
+        ("few flagged", Box::new(move |i| Some(if edges.contains(&i) || i % 7_919 == 5 { 8 | (i % 8) } else { i % 8 }))),
+        ("a later bit", Box::new(move |i| Some((i % 5) | if i % 3 == 0 { 16 } else { 0 } | if i % 1_009 == 0 { 8 } else { 0 }))),
+        ("a high bit", Box::new(|i| Some(if i % 11 == 0 { 1 << 40 } else { 0 } | if i % 13 == 0 { 8 } else { 1 }))),
+        ("lines without a value", Box::new(|i| (i % 3 != 1).then_some(if i % 100 == 0 { 9 } else { 2 }))),
+        ("none flagged", Box::new(|i| Some(i % 8))),
+        ("only a later bit", Box::new(|_| Some(16))),
+        ("every line", Box::new(|_| Some(8))),
+        ("no value at all", Box::new(|_| None)),
+    ];
+    for (name, value) in columns {
+        let mut schema = tantivy::schema::Schema::builder();
+        let field = schema.add_u64_field("flags", tantivy::schema::FAST);
+        let index = tantivy::Index::create_in_ram(schema.build());
+        let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 50_000_000).unwrap();
+        for i in 0..N {
+            let mut d = tantivy::TantivyDocument::default();
+            if let Some(v) = value(i) {
+                d.add_u64(field, v);
+            }
+            w.add_document(d).unwrap();
+        }
+        w.commit().unwrap();
+        for segment in index.reader().unwrap().searcher().segment_readers() {
+            let column = segment.fast_fields().u64("flags").unwrap();
+            for flag in [1u64, 8] {
+                let want: Vec<u32> = (0..segment.max_doc()).filter(|&d| column.first(d).is_some_and(|f| f & flag != 0)).collect();
+                assert_eq!(docs_with_flag(&column, segment.max_doc(), flag), want, "{name}, flag {flag}");
+            }
+        }
+    }
+}
+
 #[test]
 fn cancel_stops_the_search() {
     let dir = tempfile::tempdir().unwrap();

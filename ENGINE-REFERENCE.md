@@ -1351,7 +1351,8 @@ way: every query, collector and statistic sees one index with more segments.
   `se_search_count_batch_passing` (ABI 80: also which texts passed and were counted, so the
   host locates only those; Dart `countBatchPassing`, used by the library's line regex pages, and
   `countBatchPassingBytes`: the same over UTF-8 bytes, which the library uses straight from seforim.db
-  on an index without text parts, so only the lines that pass become Dart strings) /
+  on an index without text parts, so only the lines that pass become Dart strings; a footnote's or a
+  user document's line in the batch is read as a string, alone) /
   `se_search_counts` (JSON `{total, books:[[book_id,lines]], validated,
   exact}`), C# `SearchSession.CountNeedsText` / `CountBatch` / `GetCounts`
   (demo: `LineIndexAdapter.CountByBook`, command `count`), Dart
@@ -1397,6 +1398,8 @@ way: every query, collector and statistic sees one index with more segments.
   main query's rule (Otzaria's ordered or any-order proximity, per-pair
   gaps in order, FtsLib's distance / order, words anywhere, partial
   matching) and each phrase alternative (so several user-regex words under a distance rule too).
+  A search with no way of two words or more (one word, or any one of the words) cannot cross a
+  line: it runs as the in-line search (streamed in generation order too, no cross-line pass).
   `engine/src/search/_cross_line.rs`:
   - The two lines are one virtual line of their content words (Otzaria's
     `content_range`, `engine/src/search/_cross_line.rs`): L's positions up to
@@ -1666,7 +1669,10 @@ way: every query, collector and statistic sees one index with more segments.
     interrupted (they are capped).
   - On an index with positions the search itself streams (issue #21): the
     hits are decided on a producer thread in chunks (1024 candidates first,
-    doubling to 65536) and sent in the search's order as each chunk is done;
+    doubling to 65536) and sent in the search's order as each chunk is done; a scan with no
+    decision per chunk (and, cross-line, at most 64 matched terms and no negative query) reads
+    those first 1024 in parts, 64, 128, 256 and the rest, so a rare result's first page does not
+    wait for a thousand of them;
     a catalog-order search of the position-sorted index reads them straight
     from the query's scorer, any other order collects and sorts first, then
     streams the decision. Rust `LineIndex::search_streaming` /
@@ -1681,10 +1687,13 @@ way: every query, collector and statistic sees one index with more segments.
     they arrive (`HitBatch.complete`). Every session call (copies, locates,
     counts) works on the hits taken in so far; the counts are exact once
     complete; the cancel token stops the producer at its next chunk (the
-    next pull fails as cancelled). After its first batch the producer
-    decides nothing more until the host asks for more than it holds (a pull
-    waiting for more hits than are in, or the second pull that finds nothing
-    new; a host polling `pull(0, 0)` until complete gets every hit); it sleeps
+    next pull fails as cancelled). The producer decides nothing more while
+    the host holds the hits it asked for (its `min_hits`; one from the search
+    call), so a page being shown has the cores. It goes on when the host asks
+    for more than it holds (a pull waiting for more hits than are in, or the
+    second `pull(0, 0)` in a row that finds nothing new; a host polling `pull(0, 0)` until
+    complete gets every hit), and, past the first 1024 candidates and a met
+    request of the host's, that ask lets it run to its end; it sleeps
     on a condition variable that the host's ask, a cancel or dropping the
     search wakes (no polling). The blocking `search` drains the stream,
     so its results are complete as before. A cross-line search streams too:

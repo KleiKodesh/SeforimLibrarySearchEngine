@@ -683,6 +683,45 @@ fn stream_waits_after_its_first_batch() {
     }
 }
 
+/// The producer pauses once the host holds the hits it asked for, not after the first batch that
+/// falls short of them: a page's first request stops it at the chunk that fills it, with or without
+/// a decision per chunk (1 line in 8 passes the distance), and the next request goes on.
+#[test]
+fn stream_pauses_when_the_asked_hits_are_in() {
+    let texts: Vec<(u64, String)> = (0..20_000u64)
+        .map(|i| (i % 7, if i % 8 == 0 { format!("{A} {B}") } else { format!("{A} {C} {D} {B}") }))
+        .collect();
+    let refs: Vec<(u64, &str)> = texts.iter().map(|(b, t)| (*b, t.as_str())).collect();
+    let (_d, index) = build(IndexOptions { positions: true, keep_marks: false }, &refs);
+    let plain = SearchRequest { groups: vec![word(A)], ..Default::default() };
+    let near = SearchRequest { groups: vec![word(A), word(B)], max_word_distance: Some(0), ..Default::default() };
+    // the hits held after each request: parts of 64, 128, 256 and the rest of 1024; or chunks of
+    // 1024 and 2048 candidates, an eighth of them hits
+    for (request, first, held, all) in [(plain, 64, [448, 1024], 20_000), (near, 128, [384, 2_500], 2_500)] {
+        let mut s = index.search_streaming(&request, None).unwrap();
+        assert_eq!(s.hits.len(), first);
+        s.pull(256, None).unwrap();
+        assert_eq!(s.hits.len(), held[0]);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        // nothing arrived since: the producer waits, however often the host reads the page it holds
+        for _ in 0..3 {
+            assert!(!s.pull(1, None).unwrap());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!s.pull(1, None).unwrap());
+        assert_eq!(s.hits.len(), held[0]);
+        if held[1] < all {
+            s.pull(1000, None).unwrap();
+            assert_eq!(s.hits.len(), held[1]);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert!(!s.pull(1, None).unwrap());
+            assert_eq!(s.hits.len(), held[1]);
+        }
+        assert!(s.pull(usize::MAX, None).unwrap());
+        assert_eq!(s.hits.len(), all);
+    }
+}
+
 /// Any-order words and words anywhere in relevance order, streamed: the
 /// first places come from a bounded scan of the first hits (the best score
 /// is adjacency, or every word), the rest are scored when read. The same

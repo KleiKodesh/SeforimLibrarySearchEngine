@@ -4085,10 +4085,12 @@ pub unsafe extern "C" fn se_search_stream(
 /// error (`se_last_error`; a cancelled search: `se_last_error_cancelled`).
 /// A search that does not stream returns 1 at once.
 ///
-/// After its first batch the search decides nothing more until the host asks
-/// for more than it holds (the host's first page has the cores): a pull
-/// waiting for more hits than are in, or the second pull that finds nothing
-/// new (the first is the host's own call right after `se_search_stream`). A
+/// While the host holds the hits it asked for (`min_hits`; one from
+/// `se_search_stream`) the search decides nothing more, so the host's first
+/// page has the cores: it goes on at a pull waiting for more hits than are in,
+/// or at the second `pull(0, 0)` in a row that finds nothing new (one is a binding's
+/// own call, right after `se_search_stream` or a count). Past its first 1024 candidates and a
+/// met request of the host's, the next such pull lets it run to its end. A
 /// host polling `pull(0, 0)` until it returns 1 so gets every hit.
 ///
 /// # Safety

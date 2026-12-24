@@ -2651,6 +2651,159 @@ fn cross_line_common_slots_streamed_equal_one_pass() {
     index.set_search_paths(seforim_engine::SearchPaths::default());
 }
 
+/// A scan's first 1024 candidates are read in parts (64, doubling), or at once when each chunk is
+/// decided on its positions: whatever the number of candidates (at a
+/// chunk's end, one before, one after) and however many hits the host asks at once, the streamed
+/// list is the list collected whole, with and without a decision per chunk, cross-line pairs, and
+/// in catalog and generation order.
+#[test]
+fn streamed_scan_equals_the_whole_list_at_every_chunk_edge() {
+    let sizes = [1usize, 63, 64, 65, 191, 192, 193, 448, 449, 1024, 1500];
+    // book k: sizes[k] lines with both words side by side, each before a line that ends with A
+    // and one that starts with B (a pair across the break)
+    let mut docs = Vec::new();
+    for (k, &n) in sizes.iter().enumerate() {
+        for _ in 0..n {
+            for text in [format!("{XA} {XB}"), format!("{XF} {XA}"), format!("{XB} {XF} {XA}")] {
+                docs.push(xline(docs.len() as u64, k as u64, &text, false));
+            }
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let index = LineIndex::create_sample(dir.path(), IndexOptions::default()).unwrap();
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    for d in &docs {
+        w.add(d).unwrap();
+    }
+    w.commit(None).unwrap();
+    let base = |q: String| ftslib_query_syntax::opts_plain(&q);
+    let near = Some(ProximitySpec::Ordered { gaps: vec![0] });
+    let searches = [
+        base(format!("{XA} {XB}")),
+        // the third line of each three is a candidate its positions reject
+        SearchOptions { max_word_distance: Some(0), require_ordered: true, ..base(format!("{XA} {XB}")) },
+        SearchOptions { proximity: near, cross_line: true, ..base(format!("{XA} {XB}")) },
+        SearchOptions { order: ResultsOrder::Generation, book_generations: vec![(3, 1), (9, 1), (6, 0)], ..base(XB.to_string()) },
+    ];
+    for (n, o) in searches.iter().enumerate() {
+        let scopes = (0..sizes.len() as u64).map(|b| Some(vec![b])).chain([None]);
+        for books in scopes {
+            let request = SearchOptions { books: books.clone(), ..o.clone() }.to_request(false).unwrap();
+            index.set_search_paths(SearchPaths { stream: false, ..Default::default() });
+            let whole = index.search(&request).unwrap();
+            index.set_search_paths(SearchPaths::default());
+            let want: Vec<(u64, Option<u64>)> = whole.hits.iter().map(|h| (h.line_id, h.next_line_id)).collect();
+            assert!(!want.is_empty());
+            for step in [1usize, 50, 64, 65, 700, usize::MAX] {
+                let mut s = index.search_streaming(&request, None).unwrap();
+                // (a cross-line chunk holds its pairs beside its 64 candidates; search 1 is decided)
+                let most = if n == 1 { 1024 } else if o.cross_line { 129 } else { 64 };
+                assert!(s.hits.len() <= most, "search {n}: first chunk {}", s.hits.len());
+                while !s.pull(s.hits.len().saturating_add(step), None).unwrap() {}
+                let got: Vec<(u64, Option<u64>)> = s.hits.iter().map(|h| (h.line_id, h.next_line_id)).collect();
+                assert_eq!(got, want, "search {n}, books {books:?}, step {step}");
+            }
+        }
+    }
+}
+
+/// A search with no way of two words or more cannot cross a line: cross-line on is cross-line off,
+/// hits, scores, counts, truncation and declines, in every order, on one segment and on two, with
+/// and without positions.
+#[test]
+fn cross_line_with_one_word_equals_the_in_line_search() {
+    let texts: Vec<String> = (0..900usize)
+        .map(|i| match i % 4 {
+            0 => format!("{XA} {XB}"),
+            1 => format!("{XF} {XA}"),
+            2 => format!("{XB} {XF}"),
+            _ => format!("{XC} {XA}{XF}"),
+        })
+        .collect();
+    let docs: Vec<LineDoc> = texts.iter().enumerate().map(|(i, t)| xline(i as u64, (i / 30) as u64, t, false)).collect();
+    let generations: Vec<(u64, u32)> = (0..30u64).filter(|b| b % 4 != 0).map(|b| (b, ((b * 7) % 5) as u32)).collect();
+    let one = || SearchRequest { groups: vec![word(XA, false)], ..Default::default() };
+    let wild = || GroupSpec::Wildcard { pattern: format!("{XA}*"), ignore_quotes: false };
+    let requests = [
+        one(),
+        SearchRequest { groups: vec![wild()], ..Default::default() },
+        // the cap reached: truncated, or declined
+        SearchRequest { groups: vec![wild()], max_expanded_terms: 1, ..Default::default() },
+        SearchRequest { groups: vec![wild()], max_expanded_terms: 1, decline_over_cap: true, ..Default::default() },
+        // any one of the words
+        SearchRequest { groups: vec![word(XA, false), word(XB, false)], min_groups: Some(1), ..Default::default() },
+        // a phrase alternative of one word; a negative word
+        SearchRequest { phrase_alternatives: vec![vec![word(XB, false)]], ..one() },
+        SearchRequest { exclude: Some(ExcludeSpec { groups: vec![word(XF, false)], ..Default::default() }), ..one() },
+        SearchRequest { books: Some(vec![3, 4, 20]), after_position: Some(100), ..one() },
+        // a word no line has
+        SearchRequest { groups: vec![word(XC, false), word(&format!("{XC}{XC}"), false)], min_groups: Some(1), ..Default::default() },
+        SearchRequest { groups: vec![word(&format!("{XC}{XC}"), false)], ..Default::default() },
+    ];
+    for positions in [true, false] {
+        for segments in [1usize, 2] {
+            let dir = tempfile::tempdir().unwrap();
+            let index = LineIndex::create_sample(dir.path(), IndexOptions { positions, keep_marks: false }).unwrap();
+            let mut w = index.writer(50_000_000, 1).unwrap();
+            for part in 0..segments {
+                for d in docs.iter().filter(|d| d.line_id as usize % segments == part) {
+                    w.add(d).unwrap();
+                }
+                w.commit(None).unwrap();
+            }
+            assert_eq!(index.reader().unwrap().searcher().segment_readers().len(), segments);
+            for (n, r) in requests.iter().enumerate() {
+                for order in [ResultsOrder::Catalog, ResultsOrder::Generation, ResultsOrder::Relevance] {
+                    let at = format!("positions={positions} segments={segments} request {n} {order:?}");
+                    let off = SearchRequest { order, book_generations: generations.clone(), base_books: vec![2, 9], ..r.clone() };
+                    let on = SearchRequest { cross_line: true, ..off.clone() };
+                    let (a, b) = (index.search(&off).unwrap(), index.search(&on).unwrap());
+                    let hits = |r: &SearchResult| r.hits.iter().map(|h| (h.line_id, h.position, h.book_id, h.next_line_id)).collect::<Vec<_>>();
+                    assert_eq!(hits(&a), hits(&b), "{at}");
+                    assert_eq!(a.scores(), b.scores(), "{at}");
+                    assert_eq!((a.truncated(), a.info().declined, a.info().notices), (b.truncated(), b.info().declined, b.info().notices), "{at}");
+                    assert_eq!(a.count_needs_text(), b.count_needs_text(), "{at}");
+                    assert_eq!(index.count(&off, None).unwrap(), index.count(&on, None).unwrap(), "{at}");
+                }
+            }
+            // generation order streams: the first page before the last hit
+            if segments == 1 {
+                let on = SearchRequest { cross_line: true, order: ResultsOrder::Generation, book_generations: generations.clone(), ..one() };
+                let s = index.search_streaming(&on, None).unwrap();
+                assert!(!s.hits.is_empty() && s.hits.len() <= 64, "positions={positions}: {}", s.hits.len());
+            }
+            // a phrase alternative of two words still crosses
+            let phrase = SearchRequest { cross_line: true, phrase_alternatives: vec![vec![word(XF, false), word(XC, false)]], ..one() };
+            assert!(index.search(&phrase).unwrap().hits.iter().any(|h| h.next_line_id.is_some()));
+        }
+    }
+}
+
+/// An index without the per-line data refuses cross-line matching, one word or several, a search
+/// or a count; a word it does not hold finds nothing, no error.
+#[test]
+fn cross_line_with_one_word_still_needs_the_line_data() {
+    let mut spec = seforim_engine::index::schema::sample_line_spec(true, false);
+    spec.fields.retain(|f| !["line_first", "line_last", "line_flags"].contains(&f.name.as_str()));
+    spec.roles.retain(|r, _| {
+        !matches!(r, seforim_engine::index::schema::Role::FirstWord | seforim_engine::index::schema::Role::LastWord | seforim_engine::index::schema::Role::Flags)
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let index = LineIndex::create(dir.path(), &spec).unwrap();
+    let mut w = index.writer(50_000_000, 1).unwrap();
+    w.add(&xline(0, 1, &format!("{XA} {XB}"), false)).unwrap();
+    w.commit(None).unwrap();
+    for words in [vec![XA], vec![XA, XB]] {
+        let r = SearchRequest { groups: words.iter().map(|w| word(w, false)).collect(), cross_line: true, ..Default::default() };
+        assert!(matches!(index.search(&r), Err(Error::Unsupported(_))), "{words:?}");
+        assert!(matches!(index.count(&r, None), Err(Error::Unsupported(_))), "{words:?}");
+        assert_eq!(index.search(&SearchRequest { cross_line: false, ..r }).unwrap().hits.len(), 1);
+    }
+    let none = SearchRequest { groups: vec![word(XC, false)], cross_line: true, ..Default::default() };
+    assert_eq!(index.search(&none).unwrap().hits.len(), 0);
+    assert_eq!(index.count(&none, None).unwrap().total, 0);
+}
+
 /// Resume after a position (FtsLib's `afterPosition`): cross-line hits
 /// are bounded by their first line, like the in-line ones.
 #[test]

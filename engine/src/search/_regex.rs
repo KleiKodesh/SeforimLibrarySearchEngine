@@ -2197,6 +2197,25 @@ enum LongWords {
 /// segment: kept on the index that searched them (`LineIndex::long_word_docs`).
 pub(crate) type LongWordDocs = std::collections::HashMap<tantivy::index::SegmentId, Arc<Vec<DocId>>>;
 
+/// The docs below `max_doc` whose flags hold the bit `flag`, ascending. Read in blocks: a
+/// value with the bit is at least `flag`, so the column names the few docs from there up,
+/// whatever higher bits exist, and only their bit is checked one by one. (Public for the tests.)
+#[doc(hidden)]
+pub fn docs_with_flag(column: &tantivy::columnar::Column<u64>, max_doc: DocId, flag: u64) -> Vec<DocId> {
+    const BLOCK: DocId = 16 * 1024;
+    let mut found = Vec::new();
+    if column.max_value() < flag {
+        return found;
+    }
+    let mut block = Vec::new();
+    for start in (0..max_doc).step_by(BLOCK as usize) {
+        block.clear();
+        column.get_docids_for_value_range(flag..=u64::MAX, start..max_doc.min(start + BLOCK), &mut block);
+        found.extend(block.iter().copied().filter(|&doc| column.first(doc).is_some_and(|f| f & flag != 0)));
+    }
+    found
+}
+
 /// The lines with a word too long to be a term (`LINE_FLAG_LONG_WORD`),
 /// live, per segment. A segment's flags never change: its flagged docs
 /// are read once and kept in `cache` (a few docs per segment; the leading
@@ -2216,9 +2235,7 @@ fn long_word_lines(
                 let Ok(column) = crate::index::lines::fast_u64_opt(segment, flags) else {
                     return Ok(LongWords::Unknown);
                 };
-                let flagged: Arc<Vec<DocId>> = Arc::new(
-                    (0..segment.max_doc()).filter(|&doc| column.first(doc).is_some_and(|f| f & LINE_FLAG_LONG_WORD != 0)).collect(),
-                );
+                let flagged = Arc::new(docs_with_flag(&column, segment.max_doc(), LINE_FLAG_LONG_WORD));
                 let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
                 if map.len() >= 64 {
                     map.clear(); // segments come and go: keep the map small

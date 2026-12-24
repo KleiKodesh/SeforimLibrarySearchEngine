@@ -1908,8 +1908,10 @@ impl LineIndex {
                         if seen % 4096 == 0 {
                             CancelToken::check(cancel)?;
                         }
-                        if found.insert(stream.key().to_vec()) {
-                            postings += u64::from(stream.value().doc_freq);
+                        // summed over the segments (a term in several counts in each)
+                        postings += u64::from(stream.value().doc_freq);
+                        if !found.contains(stream.key()) {
+                            found.insert(stream.key().to_vec());
                         }
                         if found.len() >= clause_caps().0 || postings > clause_caps().1 {
                             return Ok(None);
@@ -1956,8 +1958,10 @@ impl LineIndex {
             if seen % 4096 == 0 {
                 CancelToken::check(cancel)?;
             }
-            if found.insert(term.to_vec()) {
-                postings += u64::from(doc_freq);
+            // summed over the segments (a term in several counts in each)
+            postings += u64::from(doc_freq);
+            if !found.contains(term) {
+                found.insert(term.to_vec());
             }
             Ok(found.len() < clause_caps().0 && postings <= clause_caps().1)
         };

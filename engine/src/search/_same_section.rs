@@ -86,7 +86,8 @@ pub(crate) struct WordSections {
 /// Pass 1 (Otzaria's `SectionIdsCollector`) for each of `weights`: every
 /// (word, segment) pair drained on its own task of the engine's search pool. Building a scorer
 /// runs the word's walk (and fills its sink). `keep_docs`: also keep the
-/// docs (the positive scope serves them in pass 2).
+/// docs (the positive scope serves them in pass 2). `scope` None: no
+/// section is read (every word's set is one placeholder key).
 pub(crate) fn collect(
     weights: &[Box<dyn Weight>],
     searcher: &Searcher,
@@ -129,7 +130,11 @@ pub(crate) fn collect(
                 let segment = &segments[s];
                 let max_doc = segment.max_doc() as u64;
                 let (lo, hi) = ((max_doc * r as u64 / n as u64) as DocId, (max_doc * (r as u64 + 1) / n as u64) as DocId);
-                let columns = SectionColumns::open(segment, scope)?;
+                // no scope field asked for: the sections decide nothing (none read)
+                let columns = match scope {
+                    Some(_) => Some(SectionColumns::open(segment, scope)?),
+                    None => None,
+                };
                 let built = if s == 0 && r == 0 { first[w].lock().unwrap_or_else(|e| e.into_inner()).take() } else { None };
                 let mut scorer = match built {
                     Some(scorer) => scorer,
@@ -147,7 +152,7 @@ pub(crate) fn collect(
                         return std::ops::ControlFlow::Break(());
                     }
                     if alive {
-                        let key = columns.key(doc);
+                        let key = columns.as_ref().map_or(SectionKey::MAX, |c| c.key(doc));
                         if last != Some(key) {
                             sections.insert(key);
                             last = Some(key);
@@ -386,12 +391,12 @@ impl Scorer for SectionFilteredScorer {
 /// composes with it as with any query.
 #[derive(Clone)]
 pub(crate) struct DocSetQuery {
-    docs: std::sync::Arc<HashMap<tantivy::index::SegmentId, Vec<DocId>>>,
+    docs: std::sync::Arc<HashMap<tantivy::index::SegmentId, std::sync::Arc<[DocId]>>>,
 }
 
 impl std::fmt::Debug for DocSetQuery {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let n: usize = self.docs.values().map(Vec::len).sum();
+        let n: usize = self.docs.values().map(|d| d.len()).sum();
         write!(f, "DocSetQuery({n} docs)")
     }
 }
@@ -399,7 +404,7 @@ impl std::fmt::Debug for DocSetQuery {
 impl DocSetQuery {
     /// `docs` per segment ordinal of `searcher`, ascending and distinct.
     pub(crate) fn new(searcher: &Searcher, docs: Vec<Vec<DocId>>) -> DocSetQuery {
-        let map = searcher.segment_readers().iter().map(|r| r.segment_id()).zip(docs).collect();
+        let map = searcher.segment_readers().iter().map(|r| r.segment_id()).zip(docs.into_iter().map(std::sync::Arc::<[DocId]>::from)).collect();
         DocSetQuery { docs: std::sync::Arc::new(map) }
     }
 }
@@ -411,12 +416,13 @@ impl Query for DocSetQuery {
 }
 
 struct DocSetWeight {
-    docs: std::sync::Arc<HashMap<tantivy::index::SegmentId, Vec<DocId>>>,
+    docs: std::sync::Arc<HashMap<tantivy::index::SegmentId, std::sync::Arc<[DocId]>>>,
 }
 
 impl Weight for DocSetWeight {
     fn scorer(&self, reader: &SegmentReader, boost: Score) -> tantivy::Result<Box<dyn Scorer>> {
-        let docs = self.docs.get(&reader.segment_id()).cloned().unwrap_or_default();
+        // one shared list per segment: every scorer (one per doc range) reads it, none copies it
+        let docs = self.docs.get(&reader.segment_id()).cloned().unwrap_or_else(|| std::sync::Arc::from(Vec::new()));
         Ok(Box::new(ConstScorer::new(SortedDocs { docs, cursor: 0 }, boost)))
     }
 
@@ -431,7 +437,7 @@ impl Weight for DocSetWeight {
 
 /// A sorted, distinct doc list as a doc set.
 struct SortedDocs {
-    docs: Vec<DocId>,
+    docs: std::sync::Arc<[DocId]>,
     cursor: usize,
 }
 

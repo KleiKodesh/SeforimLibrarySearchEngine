@@ -52,13 +52,22 @@ const PENDING_FILE: &str = "background_merge.json";
 struct Pending {
     /// The repack's book order; None = a plain merge.
     book_order: Option<Vec<u64>>,
+    /// The record existed but could not be read (not written to the file):
+    /// a merge was pending, its book order (if any) is lost.
+    #[serde(skip)]
+    unreadable: bool,
 }
 
 fn read_pending(dir: &Path) -> Option<Pending> {
     let text = std::fs::read_to_string(dir.join(PENDING_FILE)).ok()?;
-    // an unreadable record still means "a merge was pending": plain merge
-    Some(serde_json::from_str(&text).unwrap_or_default())
+    // an unreadable record still means "a merge was pending": a plain
+    // merge, and the lost order is reported (the merge's error) once it ends
+    Some(serde_json::from_str(&text).unwrap_or(Pending { book_order: None, unreadable: true }))
 }
+
+/// The message a merge reports when its record could not be read.
+const UNREADABLE_RECORD: &str =
+    "the background merge record (background_merge.json) could not be read: merged without a book order; a repack that was recorded must be requested again";
 
 fn write_pending(dir: &Path, pending: &Pending) -> Result<()> {
     let text = serde_json::to_string(pending).map_err(|e| Error::Unsupported(e.to_string()))?;
@@ -140,7 +149,8 @@ impl Scheduler {
 
     /// `lock`: the update lock the merge holds until it ends (its sidecar
     /// build included).
-    fn spawn(self: &Arc<Self>, parts: WriterParts, order: Option<Vec<u64>>, lock: UpdateLock) -> Result<()> {
+    /// `warning`: reported as the run's error when the merge itself succeeds.
+    fn spawn(self: &Arc<Self>, parts: WriterParts, order: Option<Vec<u64>>, lock: UpdateLock, warning: Option<String>) -> Result<()> {
         let keep = self.clone();
         let cancel = CancelToken::new();
         let done = Arc::new(AtomicBool::new(false));
@@ -152,7 +162,10 @@ impl Scheduler {
             .spawn(move || {
                 let result = run(&parts, order.as_deref(), &c);
                 match result {
-                    Ok(()) => remove_pending(parts.dir()),
+                    Ok(()) => {
+                        remove_pending(parts.dir());
+                        *last_error.lock().unwrap_or_else(|p| p.into_inner()) = warning;
+                    }
                     // cancelled: the record stays, the next open or request restarts it
                     Err(Error::Cancelled) => {}
                     Err(e) => *last_error.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.to_string()),
@@ -221,14 +234,19 @@ impl LineIndex {
 
     /// [`Self::start_background_merge`] with the update lock taken.
     fn start_locked(&self, book_order: Option<Vec<u64>>, lock: UpdateLock) -> Result<bool> {
-        let order = book_order.or_else(|| read_pending(&self.dir).and_then(|p| p.book_order));
+        let recorded = read_pending(&self.dir);
+        let lost = book_order.is_none() && recorded.as_ref().is_some_and(|p| p.unreadable);
+        let order = book_order.or_else(|| recorded.and_then(|p| p.book_order));
         if order.is_none() && self.index.searchable_segment_ids()?.len() <= 1 {
+            if lost {
+                *self.bg.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(UNREADABLE_RECORD.into());
+            }
             // nothing to merge; the sidecar repair covers a missing sidecar
             remove_pending(&self.dir);
             return Ok(false);
         }
-        write_pending(&self.dir, &Pending { book_order: order.clone() })?;
-        self.bg.spawn(self.parts(), order, lock)?;
+        write_pending(&self.dir, &Pending { book_order: order.clone(), unreadable: false })?;
+        self.bg.spawn(self.parts(), order, lock, lost.then(|| UNREADABLE_RECORD.to_string()))?;
         Ok(true)
     }
 
@@ -244,7 +262,7 @@ impl LineIndex {
         // the record is the update lock holder's
         let _lock = update::take(&self.dir, Phase::Writing, None)?;
         let order = book_order.or_else(|| read_pending(&self.dir).and_then(|p| p.book_order));
-        write_pending(&self.dir, &Pending { book_order: order })
+        write_pending(&self.dir, &Pending { book_order: order, unreadable: false })
     }
 
     /// Restarts a background merge that did not finish (its record exists)

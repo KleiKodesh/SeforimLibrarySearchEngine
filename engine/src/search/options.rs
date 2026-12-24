@@ -65,7 +65,8 @@ pub struct SearchOptions {
     pub advanced_suffixes: bool,
     /// התעלם מגרשיים (also applies to wildcard / fuzzy / `%` words).
     pub ignore_quotes: bool,
-    /// Index terms must match as written (off: also by their quote-free form).
+    /// Index terms must match as written (off: also by their quote-free
+    /// form; for a wildcard or `%` word quotes are then zero width).
     pub exact_quotes: bool,
     /// שגיאות כתיב, expanded per `typo_mode`.
     pub spelling_errors: bool,
@@ -333,7 +334,8 @@ pub struct WordOptions {
     /// marked (see `unmarked_alternatives`).
     pub unmarked_lexical_forms: Vec<WordForm>,
     /// This word's own expansion cap (its walk / wildcard / fuzzy terms),
-    /// instead of the request's `max_expanded_terms` (0 = uncapped).
+    /// instead of the request's `max_expanded_terms` (0 = uncapped). Its
+    /// alternatives take it too, unless a word alternative sets its own.
     pub max_expanded_terms: Option<usize>,
     /// This word (and its alternatives) as a fuzzy word at this edit
     /// distance (Otzaria's smart fuzzy query, `build_smart_fuzzy_query`);
@@ -360,6 +362,10 @@ pub struct WordOptions {
     pub exclude: Option<bool>,
     /// Phrase group id: the words with the same id are one quoted phrase
     /// (Otzaria's quoted phrase: searched as written, adjacent, in order).
+    /// On negative words: outside the same-section scope, all the negative
+    /// words must form that one phrase, and only the lines holding it as
+    /// typed are dropped (any other mix is refused); with the same-section
+    /// scope see `ExcludeOptions::same_section_adjacent`.
     pub phrase: Option<u32>,
     /// Up to N words between this word and the next one, in typed order (0 =
     /// adjacent). When any word sets it the words keep their typed order and
@@ -865,18 +871,39 @@ impl SearchOptions {
                 let negative = self.negative_terms();
                 let ex = lower_words(typed_from_specs(&negative, global, keep_marks, regexes), keep_marks, &[]);
                 // the negative words' own rule only: none = anywhere in the line
-                let (max_word_distance, require_ordered) = (e.max_word_distance, e.require_ordered);
-                let (groups, proximity) = match e.proximity.as_ref() {
+                let (mut max_word_distance, mut require_ordered) = (e.max_word_distance, e.require_ordered);
+                let (mut groups, mut proximity) = match e.proximity.as_ref() {
                     Some(p) => (ex.searched_groups(), Some(ex.lower(p)?)),
                     None => (ex.groups.clone(), None),
                 };
+                let mut phrase_alternatives = phrases(&e.phrase_alternatives, keep_marks, global.no_divine_names, regexes);
+                // A quoted phrase among the negative words (their `phrase`
+                // ids) outside the same-section scope: the negative words as
+                // one phrase drop only the lines holding it as typed
+                // (adjacent, in order); any other mix is refused, never
+                // searched as words anywhere in the line.
+                if !e.same_section {
+                    let quoted = quoted_slot_lists(&negative, &ex);
+                    if !quoted.is_empty() {
+                        if quoted.len() > 1 || quoted[0].len() != ex.groups.len() {
+                            return Err(Error::Unsupported(
+                                "a negative quoted phrase must hold every negative word (one phrase, no other negative word)".into(),
+                            ));
+                        }
+                        phrase_alternatives.extend(quoted);
+                        groups = Vec::new();
+                        proximity = None;
+                        max_word_distance = None;
+                        require_ordered = false;
+                    }
+                }
                 Some(ExcludeSpec {
                     proximity,
                     groups,
                     max_word_distance,
                     require_ordered,
                     gaps: None,
-                    phrase_alternatives: phrases(&e.phrase_alternatives, keep_marks, global.no_divine_names, regexes),
+                    phrase_alternatives,
                     // Otzaria: `voc.or(options_vocalized_flags(negative_search_options))`
                     vocalized: global_vocalized
                         || negative.iter().any(|t| t.options.match_nikud == Some(true) || t.options.match_teamim == Some(true)),
@@ -1111,6 +1138,10 @@ fn group(term: QueryTerm, o: WalkOptionsSpec) -> GroupSpec {
         }
         QueryTerm::Unindexed(word) => GroupSpec::Unindexed { word },
         QueryTerm::Wildcard(pattern) => {
+            // without `exact_quotes` a term also matches by its quote-free
+            // form, as a plain word does (`רמבם*` finds `רמב"ם`): a
+            // wildcard never finds fewer lines than the word alone
+            let ignore_quotes = quote_transparent(o);
             let pattern = required_marks_form(&pattern, o.match_nikud, o.match_teamim);
             // spelling variants are other letters: the typed marks have no
             // place on them (Otzaria), so they match mark-free
@@ -1145,6 +1176,8 @@ fn group(term: QueryTerm, o: WalkOptionsSpec) -> GroupSpec {
             }
         }
         QueryTerm::Grammar { word, prefixes, suffixes } => {
+            // as a wildcard: quote-free unless `exact_quotes`
+            let ignore_quotes = quote_transparent(o);
             let variants: Vec<GroupSpec> = if o.ktiv_male_haser {
                 ktiv_variants(&word, o.ktiv_rules, o.ktiv_max_variants)
                     .into_iter()
@@ -1156,6 +1189,13 @@ fn group(term: QueryTerm, o: WalkOptionsSpec) -> GroupSpec {
             with_variants(GroupSpec::Grammar { word, prefixes, suffixes, ignore_quotes }, variants)
         }
     }
+}
+
+/// Whether a wildcard or `%` word reads quotes as zero width: with
+/// `ignore_quotes`, or without `exact_quotes` (a term also matches by its
+/// quote-free form, the plain word's rule).
+fn quote_transparent(o: WalkOptionsSpec) -> bool {
+    o.ignore_quotes || !o.exact_quotes
 }
 
 /// A quoted phrase's word options: none of the expansions, only the base
@@ -1381,6 +1421,9 @@ struct Alt {
     options: WalkOptionsSpec,
     fuzzy: Option<u8>,
     unmarked: bool,
+    /// Its expansion cap: a word alternative's own `max_expanded_terms`,
+    /// else the word's (None: the request's).
+    cap: Option<usize>,
 }
 
 /// One typed word, resolved for [`lower_words`], the ONE lowering both the
@@ -1455,12 +1498,14 @@ fn alternatives_of(w: &WordOptions, o: WalkOptionsSpec, keep_marks: bool, regexe
                     // (as before: the word's fuzzy distance reaches its marked alternatives only)
                     fuzzy: if unmarked { None } else { w.fuzzy_distance },
                     unmarked,
+                    cap: w.max_expanded_terms,
                 },
                 WordForm::Word(spec) => Alt {
                     terms: spec_terms(spec, keep_marks, regexes),
                     options: spec.options.apply(o),
                     fuzzy: if unmarked { None } else { spec.options.fuzzy_distance },
                     unmarked,
+                    cap: spec.options.max_expanded_terms.or(w.max_expanded_terms),
                 },
             });
         }
@@ -1578,6 +1623,10 @@ fn add_alternatives(members: &mut Vec<GroupSpec>, word: &Typed, member: &dyn Fn(
     for alt in &word.alternatives {
         for t in &alt.terms {
             let g = member(t, alt.options, alt.fuzzy);
+            let g = match alt.cap {
+                Some(cap) => GroupSpec::Capped { group: Box::new(g), cap },
+                None => g,
+            };
             members.push(if alt.unmarked { GroupSpec::Unmarked { group: Box::new(g) } } else { g });
         }
     }
@@ -1638,8 +1687,8 @@ pub enum GroupSpec {
         ignore_quotes: bool,
     },
     /// Levenshtein neighbours of a word (FtsLib `word~N`), closest first,
-    /// capped at 2000 terms. Distance is clamped to 2 (tantivy's DFA limit;
-    /// FtsLib allowed 3). A word with marks left (vocalized matching, needs
+    /// capped at 2000 terms. Distance is clamped to 3
+    /// ([`crate::search::_fuzzy::MAX_FUZZY_DISTANCE`], FtsLib's limit). A word with marks left (vocalized matching, needs
     /// `keep_marks`) matches its typo variants only, mark-free (Otzaria):
     /// [`SearchOptions`] ORs it with the exact form's
     /// word walk, typed marks required.
@@ -1750,7 +1799,8 @@ pub struct WalkOptionsSpec {
     pub advanced_prefixes: bool,
     pub advanced_suffixes: bool,
     pub ignore_quotes: bool,
-    /// Index terms must match as written (off: also by their quote-free form).
+    /// Index terms must match as written (off: also by their quote-free
+    /// form; for a wildcard or `%` word quotes are then zero width).
     pub exact_quotes: bool,
     pub spelling_errors: bool,
     /// Which typo behaviour `spelling_errors` uses.

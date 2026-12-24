@@ -8,7 +8,8 @@
 //! - [`LineIndex::search_options`]: THE search API, one [`SearchOptions`]
 //!   (query string + word options, per-word overrides). [`LineIndex::search`]
 //!   takes the low-level [`SearchRequest`] it lowers to. Either returns
-//!   every matching line in catalog order, plus a [`SnippetSession`] that locates FtsLib snippets in the texts the host
+//!   every matching line in the request's `order` (catalog order by default,
+//!   or relevance / generation), plus a [`SnippetSession`] that locates FtsLib snippets in the texts the host
 //!   fetches, applying the word-distance / order filters.
 
 pub mod base64;
@@ -48,7 +49,7 @@ extern crate self as seforim_engine;
 pub use index::fm_index::FmIndex;
 pub use index::fm_index::file::{FmSidecarStats, NOTICE_FM_SIDECAR_UNUSABLE};
 pub use index::lines::{
-    ExtraKind, ExtraSink, ExtraValue, IndexExtension, IndexOptions, IndexRules, LineDoc, LineHook, LineIndex, LineWriter,
+    ExtraKind, ExtraValue, IndexOptions, IndexRules, LineDoc, LineIndex, LineWriter,
     OpenFlags, Sources, WriterState, INDEX_FORMAT, LINE_FLAG_NO_CROSS,
 };
 pub use index::sort::{ResortProgressFn, ResortStage};

@@ -1216,7 +1216,7 @@ pub unsafe extern "C" fn se_hybrid_search(
     super::guard(ptr::null_mut(), || {
         let index = index.as_ref().ok_or("null index")?;
         let r: seforim_engine::HybridSearchRequest = in_value(request, request_len)?;
-        let result = index.hybrid_search(&r, engine.as_ref(), token.as_ref().cloned()).map_err(|e| e.to_string())?;
+        let result = index.hybrid_search(&r, engine.as_ref(), token.as_ref().cloned()).map_err(super::err)?;
         out_value(&result)
     })
 }
@@ -2102,7 +2102,7 @@ pub unsafe extern "C" fn se_hybrid_session_page(
         let session = session.as_mut().ok_or("null session")?;
         let result = index
             .hybrid_page(session, offset, k, engine.as_ref(), token.as_ref().cloned())
-            .map_err(|e| e.to_string())?;
+            .map_err(super::err)?;
         out_value(&result)
     })
 }
@@ -2436,10 +2436,14 @@ use seforim_engine::{
 thread_local! {
     static LAST_ERROR: RefCell<CString> = RefCell::new(CString::default());
     static LAST_CANCELLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// [`err`] saw an [`seforim_engine::Error::Cancelled`] in the running
+    /// call: the error that call records is a cancellation (by its type, not
+    /// its text).
+    static PENDING_CANCELLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn set_error(message: impl std::fmt::Display) {
-    let cancelled = message.to_string() == seforim_engine::Error::Cancelled.to_string();
+    let cancelled = PENDING_CANCELLED.with(|c| c.replace(false));
     LAST_CANCELLED.with(|c| c.set(cancelled));
     let text = message.to_string().replace('\0', " ");
     LAST_ERROR.with(|e| *e.borrow_mut() = CString::new(text).unwrap_or_default());
@@ -2780,6 +2784,7 @@ unsafe fn search_input(ptr: *const u8, len: usize) -> Result<SearchInput, String
 pub fn guard<T>(fallback: T, f: impl FnOnce() -> Result<T, String>) -> T {
     LAST_ERROR.with(|e| *e.borrow_mut() = CString::default());
     LAST_CANCELLED.with(|c| c.set(false));
+    PENDING_CANCELLED.with(|c| c.set(false));
     record_panics();
     LAST_PANIC.with(|p| *p.borrow_mut() = None);
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
@@ -2843,7 +2848,10 @@ pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     format!("internal panic in seforim engine: {detail}")
 }
 
-fn err<E: std::fmt::Display>(e: E) -> String {
+fn err<E: std::fmt::Display + 'static>(e: E) -> String {
+    if let Some(seforim_engine::Error::Cancelled) = (&e as &dyn std::any::Any).downcast_ref::<seforim_engine::Error>() {
+        PENDING_CANCELLED.with(|c| c.set(true));
+    }
     e.to_string()
 }
 
@@ -3285,10 +3293,14 @@ pub unsafe extern "C" fn se_writer_open(
 /// merges run in the OS background mode (best effort per OS).
 pub const SE_WRITER_LOW_PRIORITY: u32 = 1;
 
-/// Flag of [`se_writer_open_ex`]: the auto mode (issue #19). One thread per
-/// core in the OS background mode, and a memory budget that follows the
-/// machine: large while idle, the minimum under memory pressure or while the
-/// user is active (the workers flush their segments to free the buffer).
+/// Flag of [`se_writer_open_ex`]: the auto mode (issue #19), a memory
+/// budget that follows the machine: large while idle, the minimum under
+/// memory pressure or while the user is active (the workers flush their
+/// segments to free the buffer). On an index whose rules allow the full
+/// build (the library index): ONE indexing thread at normal priority (the
+/// host feeds lines in catalog order, so segments stay disjoint) and the
+/// engine's own merges as it goes. On an index whose rules refuse it: one
+/// thread per core in the OS background mode, tantivy's merge policy.
 /// `heap_bytes` and `num_threads` must be 0.
 pub const SE_WRITER_AUTO: u32 = 2;
 
@@ -3761,8 +3773,11 @@ pub unsafe extern "C" fn se_writer_close(writer: *mut LineWriter) {
 /// discarded) and WAITS for its merges still running, so their files are
 /// released when it returns (on Windows a file a merge holds cannot be
 /// deleted or replaced). Blocking: call it off the UI thread. 0 = closed,
-/// -1 = a merge failed (`se_last_error`; the writer is closed either way).
-/// Null is a no-op (0).
+/// -1 = an indexing thread failed (`se_last_error`; the writer is closed
+/// either way). A merge tantivy's policy started that failed is not seen
+/// here (tantivy only logs it; its segments stay apart and are merged
+/// again later); the background merge reports its own failure
+/// (`se_index_background_merge_state`). Null is a no-op (0).
 ///
 /// # Safety
 /// `writer` must come from `se_writer_open` and not be closed twice.
@@ -4836,9 +4851,11 @@ type Item = Box<dyn Send>;
 struct Queue {
     /// None when the thread could not start: freed on the caller's thread.
     tx: Option<Mutex<Sender<Item>>>,
-    /// Searches handed over and not freed yet.
-    pending: Mutex<usize>,
-    idle: Condvar,
+    /// (searches handed over, searches freed) since the process started: one
+    /// thread frees them in turn, so a wait for the count handed over so far
+    /// waits for exactly those, not for searches closed after it began.
+    counts: Mutex<(u64, u64)>,
+    freed: Condvar,
 }
 
 fn queue() -> &'static Queue {
@@ -4849,21 +4866,23 @@ fn queue() -> &'static Queue {
             let timing = crate::engine_timing();
             for item in rx {
                 let t = std::time::Instant::now();
-                // a panicking drop must not stop the thread (the count below still drops)
+                // a panicking drop must not stop the thread (the count below still moves)
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(item)));
                 if timing {
                     eprintln!("  [timing] search freed: {:.1} ms (off the caller's thread)", t.elapsed().as_secs_f64() * 1000.0);
                 }
-                let q = queue();
-                let mut n = q.pending.lock().unwrap_or_else(|e| e.into_inner());
-                *n -= 1;
-                if *n == 0 {
-                    q.idle.notify_all();
-                }
+                queue().done();
             }
         });
-        Queue { tx: started.ok().map(|_| Mutex::new(tx)), pending: Mutex::new(0), idle: Condvar::new() }
+        Queue { tx: started.ok().map(|_| Mutex::new(tx)), counts: Mutex::new((0, 0)), freed: Condvar::new() }
     })
+}
+
+impl Queue {
+    fn done(&self) {
+        self.counts.lock().unwrap_or_else(|e| e.into_inner()).1 += 1;
+        self.freed.notify_all();
+    }
 }
 
 /// Frees `item` on the freeing thread (on the caller's when it cannot start).
@@ -4873,24 +4892,24 @@ pub(super) fn free<T: Send + 'static>(item: Box<T>) {
         drop(item);
         return;
     };
-    *q.pending.lock().unwrap_or_else(|e| e.into_inner()) += 1;
-    let sent = tx.lock().unwrap_or_else(|e| e.into_inner()).send(item as Item);
-    if let Err(back) = sent {
+    // counted and sent under one lock: the queue order is the count order
+    let tx = tx.lock().unwrap_or_else(|e| e.into_inner());
+    q.counts.lock().unwrap_or_else(|e| e.into_inner()).0 += 1;
+    if let Err(back) = tx.send(item as Item) {
+        drop(tx);
         drop(back.0);
-        let mut n = q.pending.lock().unwrap_or_else(|e| e.into_inner());
-        *n -= 1;
-        if *n == 0 {
-            q.idle.notify_all();
-        }
+        q.done();
     }
 }
 
-/// Waits until every search handed to [`free`] so far is freed.
+/// Waits until every search handed to [`free`] so far is freed (searches
+/// closed after the wait began are not waited for).
 pub(super) fn wait() {
     let q = queue();
-    let mut n = q.pending.lock().unwrap_or_else(|e| e.into_inner());
-    while *n > 0 {
-        n = q.idle.wait(n).unwrap_or_else(|e| e.into_inner());
+    let mut counts = q.counts.lock().unwrap_or_else(|e| e.into_inner());
+    let target = counts.0;
+    while counts.1 < target {
+        counts = q.freed.wait(counts).unwrap_or_else(|e| e.into_inner());
     }
 }
 }

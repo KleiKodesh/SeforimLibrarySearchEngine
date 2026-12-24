@@ -168,14 +168,6 @@ pub(crate) fn options_of(spec: &SchemaSpec) -> Result<IndexOptions> {
     Ok(IndexOptions { positions: text.positions, keep_marks })
 }
 
-/// State attached to a [`LineIndex`] by code built on the engine
-/// ([`LineIndex::extension`]).
-pub trait IndexExtension: std::any::Any + Send + Sync {
-    /// Drops what can be rebuilt (called by `release_memory`); the next use
-    /// reopens it.
-    fn release(&self) {}
-}
-
 /// A fast u64 column of `segment`, by field handle (the engine holds no
 /// field names: the host's schema names them).
 pub fn fast_u64(segment: &tantivy::SegmentReader, field: Field) -> tantivy::Result<tantivy::columnar::Column<u64>> {
@@ -302,40 +294,6 @@ pub enum ExtraKind {
     Facet,
 }
 
-/// Column values a [`LineHook`] adds to a document being written. The
-/// fields come from [`LineWriter::extra_field`] (checked there, once).
-pub struct ExtraSink<'a>(&'a mut tantivy::TantivyDocument);
-
-impl ExtraSink<'_> {
-    pub fn add_u64(&mut self, field: Field, value: u64) {
-        self.0.add_u64(field, value);
-    }
-    pub fn add_text(&mut self, field: Field, value: &str) {
-        self.0.add_text(field, value);
-    }
-    pub fn add_facet(&mut self, field: Field, path: &str) {
-        self.0.add_facet(field, tantivy::schema::Facet::from(path));
-    }
-}
-
-/// A host's per-writer rule that derives column values from each document as
-/// it is written (every add, `put_document` included) and takes part in the
-/// commit: what a host computes from data the engine sees only at write time
-/// (e.g. per-book values set before the book's lines). Installed with
-/// [`LineWriter::set_hook`]; reached again with [`LineWriter::hook_mut`].
-pub trait LineHook: Send + 'static {
-    /// Adds this document's derived values (beside its own [`LineDoc::extra`]).
-    fn extra(&mut self, line: &LineDoc, out: &mut ExtraSink<'_>);
-    /// After a commit is durable (`dir` = the index directory).
-    fn after_commit(&mut self, _dir: &Path) -> Result<()> {
-        Ok(())
-    }
-    /// After a rollback (everything queued since the last commit dropped).
-    fn after_rollback(&mut self) {}
-    /// For [`LineWriter::hook_mut`].
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
-}
-
 /// The version of what the engine writes into a line index (the tokenizer's
 /// terms, the columns and their meaning). It changes whenever an index
 /// built by an older engine would search differently: a host that keeps or
@@ -381,9 +339,6 @@ pub struct LineIndex {
     /// The background full merge after an update (issue #29, see
     /// [`crate::index::merge_updates`]).
     pub(crate) bg: std::sync::Arc<crate::index::merge_updates::Scheduler>,
-    /// Host-side state attached to this index ([`LineIndex::extension`]),
-    /// one per type, released by `release_memory`.
-    pub(crate) extensions: std::sync::Mutex<Vec<std::sync::Arc<dyn IndexExtension>>>,
     /// The attached peer indexes (issue #44), searched with this one
     /// ([`LineIndex::attach_peers`]).
     pub(crate) peers: std::sync::RwLock<Vec<std::sync::Arc<LineIndex>>>,
@@ -552,7 +507,6 @@ impl LineIndex {
             fm_repair: std::sync::Arc::new(crate::index::fm_index::file::Repair::new(!read_only)),
             paths: Default::default(),
             bg: crate::index::merge_updates::scheduler_for(dir),
-            extensions: Default::default(),
             peers: Default::default(),
             rules: Default::default(),
             book_docs: Default::default(),
@@ -929,24 +883,6 @@ impl LineIndex {
         Ok(self.index.load_metas()?.payload)
     }
 
-    /// The state of type `T` attached to this index, created (`T::default()`)
-    /// on first use: a capability for code built on the engine to keep its own
-    /// caches with the index (same lifetime, one per type) and have
-    /// [`release_memory`](Self::release_memory) free them
-    /// ([`IndexExtension::release`]).
-    pub fn extension<T: IndexExtension + Default>(&self) -> std::sync::Arc<T> {
-        let mut list = self.extensions.lock().unwrap_or_else(|e| e.into_inner());
-        for e in list.iter() {
-            let any: std::sync::Arc<dyn std::any::Any + Send + Sync> = e.clone();
-            if let Ok(t) = any.downcast::<T>() {
-                return t;
-            }
-        }
-        let t = std::sync::Arc::new(T::default());
-        list.push(t.clone());
-        t
-    }
-
     /// Which of the engine's equivalent internal paths this index's searches
     /// take (see [`SearchPaths`](crate::SearchPaths)): the production choice
     /// unless [`Self::set_search_paths`] changed it.
@@ -1054,18 +990,13 @@ impl LineIndex {
 
     /// Drops every rebuildable cache without closing the index (issue #40,
     /// Otzaria's `releaseMemory`): the FM sidecar mapping, the line-regex
-    /// long-word flags read per segment, every attached extension's caches
-    /// ([`IndexExtension::release`]), and the reader's segment readers (a fresh snapshot replaces the shared
+    /// long-word flags read per segment, and the reader's segment readers (a fresh snapshot replaces the shared
     /// one). Each is reopened lazily by the next call that needs it. Safe
     /// while searches run: a running search keeps its own `Arc`s (sidecar,
     /// store, searcher), so a mapping is released only when its last holder
     /// ends. Sessions stay open.
     pub fn release_memory(&self) -> Result<()> {
         self.fm.clear();
-        let extensions = self.extensions.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        for extension in extensions {
-            extension.release();
-        }
         *self.long_word_docs.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
         self.reader.reload()
     }
@@ -1202,12 +1133,14 @@ impl WriterParts {
             .memory_budget_per_thread(heap / threads)
             .low_priority_threads(low_priority)
             .build();
+        // the background merge never takes over a replace in place
+        let (tantivy_writer, replacing) = match phase {
+            crate::index::locks::update::Phase::Merging => (self.index.writer_with_options(options)?, None),
+            _ => self.replaced(self.index.writer_with_options(options)?)?,
+        };
         let mut writer = LineWriter {
-            // the background merge never takes over a replace in place
-            writer: match phase {
-                crate::index::locks::update::Phase::Merging => self.index.writer_with_options(options)?,
-                _ => self.replaced(self.index.writer_with_options(options)?)?,
-            },
+            writer: tantivy_writer,
+            replacing: ReplaceHold(replacing),
             fields: self.fields,
             threads,
             watcher: None,
@@ -1217,7 +1150,6 @@ impl WriterParts {
             dir: self.dir.clone(),
             states: Vec::new(),
             rules: self.rules,
-            hook: None,
             extra_kinds: extra_kinds(&self.index.schema(), self.fields),
             timing: BuildTiming::from_env(threads, heap / threads, low_priority),
             full_build: None,
@@ -1234,14 +1166,17 @@ impl WriterParts {
 
     /// A new tantivy writer of an index [`LineIndex::create`] kept to
     /// replace in place: every line deleted (uncommitted), once.
-    fn replaced(&self, writer: IndexWriter) -> Result<IndexWriter> {
+    /// The flag comes back with the writer when this writer took the
+    /// replace: it is handed back (set again) unless the writer commits.
+    fn replaced(&self, writer: IndexWriter) -> Result<(IndexWriter, Option<std::sync::Arc<std::sync::atomic::AtomicBool>>)> {
         if self.replace.swap(false, std::sync::atomic::Ordering::AcqRel) {
             if let Err(e) = writer.delete_all_documents() {
                 self.replace.store(true, std::sync::atomic::Ordering::Release);
                 return Err(e.into());
             }
+            return Ok((writer, Some(self.replace.clone())));
         }
-        Ok(writer)
+        Ok((writer, None))
     }
 
     /// The full-build writer (see [`LineIndex::writer_auto`]).
@@ -1269,11 +1204,12 @@ impl WriterParts {
             .memory_budget_per_thread(throttle::idle_budget_per_thread(threads))
             .low_priority_threads(low_priority)
             .build();
-        let writer = self.replaced(self.index.writer_with_options(options)?)?;
+        let (writer, replacing) = self.replaced(self.index.writer_with_options(options)?)?;
         let watcher = throttle::Watcher::start(writer.memory_budget(), threads);
         let timing = BuildTiming::from_env(threads, writer.memory_budget().per_thread(), low_priority);
         let mut writer = LineWriter {
             writer,
+            replacing: ReplaceHold(replacing),
             fields: self.fields,
             threads,
             watcher: Some(watcher),
@@ -1283,7 +1219,6 @@ impl WriterParts {
             dir: self.dir.clone(),
             states: Vec::new(),
             rules: self.rules,
-            hook: None,
             extra_kinds: extra_kinds(&self.index.schema(), self.fields),
             timing,
             full_build: None,
@@ -1309,6 +1244,11 @@ impl WriterParts {
 /// Adds, deletes and commits lines.
 pub struct LineWriter {
     writer: IndexWriter,
+    /// The index's replace-in-place flag when this writer took it
+    /// ([`LineIndex::create`] over an open index): every old line's delete
+    /// is queued and not committed yet. A rollback queues it again; a close
+    /// without a commit hands the flag back, so the next writer replaces.
+    replacing: ReplaceHold,
     fields: LineFields,
     threads: usize,
     /// The auto mode's resource watcher (stops when the writer drops).
@@ -1326,8 +1266,6 @@ pub struct LineWriter {
     states: Vec<Box<dyn WriterState>>,
     /// The index's rules when the writer was opened.
     rules: IndexRules,
-    /// The host's rule for derived columns ([`Self::set_hook`]).
-    hook: Option<Box<dyn LineHook>>,
     /// Each schema field's type as a host-valued column (None: a role's
     /// field or a type extras do not take), by field id.
     extra_kinds: std::sync::Arc<[Option<ExtraKind>]>,
@@ -1343,6 +1281,41 @@ pub struct LineWriter {
     /// Ends this writer's refreshed view when the writer goes away without a
     /// commit (declared last: the tantivy writer is dropped before it).
     _live: LiveView,
+}
+
+/// A writer's hold on the index's replace-in-place flag (see
+/// `LineWriter::replacing`).
+pub(crate) struct ReplaceHold(pub(crate) Option<std::sync::Arc<std::sync::atomic::AtomicBool>>);
+
+impl Drop for ReplaceHold {
+    /// A replace in place the writer took and never committed goes back to
+    /// the index: the next writer replaces (the old lines stay deleted then).
+    fn drop(&mut self) {
+        if let Some(flag) = self.0.take() {
+            flag.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
+/// True when some of `ids` are no longer searchable segments of `index`: a
+/// merge that was already running took them (or the list cannot be read).
+/// Waits 500 ms first: the merge that won lands (its meta written) meanwhile.
+fn segments_moved(index: &Index, ids: &[tantivy::index::SegmentId]) -> bool {
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    match index.searchable_segment_ids() {
+        Ok(now) => ids.iter().any(|id| !now.contains(id)),
+        Err(_) => true,
+    }
+}
+
+/// A merge policy shared by `Arc` (tantivy hands its current one out so).
+#[derive(Debug)]
+pub(crate) struct SharedPolicy(pub(crate) std::sync::Arc<dyn tantivy::indexer::MergePolicy>);
+
+impl tantivy::indexer::MergePolicy for SharedPolicy {
+    fn compute_merge_candidates(&self, segments: &[tantivy::index::SegmentMeta]) -> Vec<tantivy::indexer::MergeCandidate> {
+        self.0.compute_merge_candidates(segments)
+    }
 }
 
 /// True when the last commit on disk (meta.json) is not `searcher`'s
@@ -1751,10 +1724,7 @@ impl LineWriter {
             self.check_extra(line)?;
         }
         let started = self.timing.as_ref().map(|_| std::time::Instant::now());
-        let mut document = Self::build_document(self.fields, line, section);
-        if let Some(hook) = self.hook.as_mut() {
-            hook.extra(line, &mut ExtraSink(&mut document));
-        }
+        let document = Self::build_document(self.fields, line, section);
         let Some(started) = started else {
             self.writer.add_document(document)?;
             return Ok(());
@@ -1821,7 +1791,7 @@ impl LineWriter {
 
     /// The handle of a host-valued column by name, checked once: it must be
     /// a field of the host's schema, no role's, of type `kind`. For
-    /// [`LineDoc::extra`] and a [`LineHook`]'s [`ExtraSink`]. None: the schema
+    /// [`LineDoc::extra`]. None: the schema
     /// has no field of that name.
     pub fn extra_field(&self, name: &str, kind: ExtraKind) -> Result<Option<Field>> {
         let Ok(field) = self.writer.index().schema().get_field(name) else { return Ok(None) };
@@ -1831,17 +1801,7 @@ impl LineWriter {
         }
     }
 
-    /// Installs the host's rule for derived columns (replaces an earlier one).
-    pub fn set_hook(&mut self, hook: Box<dyn LineHook>) {
-        self.hook = Some(hook);
-    }
-
-    /// The installed hook, when it is a `T`.
-    pub fn hook_mut<T: LineHook>(&mut self) -> Option<&mut T> {
-        self.hook.as_mut()?.as_any_mut().downcast_mut::<T>()
-    }
-
-    /// The index directory (a hook's side files).
+    /// The index directory.
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -1924,11 +1884,10 @@ impl LineWriter {
             prepared.set_payload(p);
         }
         prepared.commit()?;
+        // the replace is in this commit
+        self.replacing.0 = None;
         for mut state in std::mem::take(&mut self.states) {
             state.after_commit();
-        }
-        if let Some(hook) = self.hook.as_mut() {
-            hook.after_commit(&self.dir)?;
         }
         self.reader.after_write();
         self.collect_garbage();
@@ -2041,14 +2000,20 @@ impl LineWriter {
         for mut state in std::mem::take(&mut self.states) {
             state.after_rollback();
         }
+        // tantivy's rollback builds a new writer with the default merge
+        // policy: this writer's policy (none on a no-merge handle, a full
+        // build's) is set again
+        let policy = self.writer.get_merge_policy();
         let rolled_back = self.writer.rollback();
         // also when it failed: the uncommitted segments are gone either way,
         // so a refreshed view must not go on showing them
         self.reader.after_write();
-        if let Some(hook) = self.hook.as_mut() {
-            hook.after_rollback();
-        }
         rolled_back?;
+        self.writer.set_merge_policy(Box::new(SharedPolicy(policy)));
+        // a replace in place stays this writer's: its deletes are queued again
+        if self.replacing.0.is_some() {
+            self.writer.delete_all_documents()?;
+        }
         self.collect_garbage();
         Ok(())
     }
@@ -2151,19 +2116,16 @@ impl LineWriter {
                     self.collect_garbage();
                     return Err(crate::Error::Cancelled);
                 }
-                // the host's order is not usable (the plan said why), or the
-                // plan broke tantivy's checks: no retry
-                Err(e) if plan_error.lock().unwrap_or_else(|p| p.into_inner()).is_some()
-                    || e.to_string().contains("reorder plan") =>
-                {
+                // the host's order is not usable (the plan said why): no retry
+                Err(_) if plan_error.lock().unwrap_or_else(|p| p.into_inner()).is_some() => {
                     let m = plan_error.lock().unwrap_or_else(|p| p.into_inner()).take();
-                    return Err(crate::Error::Unsupported(m.unwrap_or_else(|| e.to_string())));
+                    return Err(crate::Error::Unsupported(m.unwrap_or_default()));
                 }
                 // a background merge that was already running finished first
-                // (its segments are gone): let it land, retry on the new list
-                Err(e) if attempt < 20 && e.to_string().contains("not all uncommitted or committed") => {
+                // (its segments are gone; told by the segment list, not the
+                // message): let it land, retry on the new list
+                Err(_) if attempt < 20 && segments_moved(self.writer.index(), &ids) => {
                     attempt += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(500));
                 }
                 Err(e) => {
                     // the failed merge's partial files go now, not at the next writer open
@@ -2208,9 +2170,17 @@ impl LineWriter {
         self.writer.set_merge_policy(Box::new(MergeEverything));
         self.commit(payload.as_deref())?;
         let reader = self.reader.clone();
+        let index = self.writer.index().clone();
         let waited = self.writer.wait_merging_threads();
         reader.after_write();
         waited?;
+        // tantivy only logs a failed policy merge (e.g. disk full): the
+        // segments still standing apart are the sign (the update lock keeps
+        // every other writer out meanwhile), so the record stays
+        let left = index.searchable_segment_ids()?.len();
+        if left > 1 {
+            return Err(crate::Error::Unsupported(format!("the background merge did not complete: {left} segments remain")));
+        }
         Ok(())
     }
 
@@ -2287,13 +2257,18 @@ impl LineWriter {
             }
             match self.writer.merge(&ids).wait() {
                 Ok(_) => break,
-                Err(e) if attempt < 20 => {
-                    // a background merge finished first: let it land, retry
+                // a background merge finished first (its segments are gone:
+                // told by the segment list, not the message): let it land, retry
+                Err(_) if attempt < 20 && segments_moved(self.writer.index(), &ids) => {
                     attempt += 1;
-                    let _ = e;
-                    std::thread::sleep(std::time::Duration::from_millis(500));
                 }
-                Err(e) => return Err(e.into()),
+                // a permanent error (e.g. disk full): returned at once, the
+                // failed merge's partial files removed now
+                Err(e) => {
+                    self.reader.after_write();
+                    self.collect_garbage();
+                    return Err(e.into());
+                }
             }
         }
         // our merge has landed (waited above): reload, then delete the

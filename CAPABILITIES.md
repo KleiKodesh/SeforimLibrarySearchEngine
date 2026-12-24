@@ -6,8 +6,9 @@ Design and details: [ENGINE-REFERENCE.md](ENGINE-REFERENCE.md).
 ## Rules (governing design)
 
 - Rust holds capabilities only: no app names, schema, syntax, display rules or defaults.
-- The C ABI and the C# / Dart bindings are API only: thin, no search logic. Dart binds all of the C ABI;
-  C# binds what Kitvei HaKodesh uses.
+- The C ABI and the C# / Dart bindings are API only: thin, no search logic. Dart binds the C ABI
+  Otzaria needs (not bound today: `se_completion_*`, `se_docs_writer_add_batch`, `se_search_hit_positions`,
+  `se_search_copy_scores`); C# binds what Kitvei HaKodesh uses.
 - Apps hold usage: their query syntax, seforim.db reads, dictionaries, grouping, display.
 - The engine takes words + flags, never a syntax string; each app parses its own syntax into flags.
 - A search capability is built in Rust; a host never fakes one with several calls.
@@ -29,7 +30,7 @@ Design and details: [ENGINE-REFERENCE.md](ENGINE-REFERENCE.md).
 
 ## Search types (`search/_*`)
 
-- Fuzzy words: Levenshtein 0..2, a swap of two adjacent letters = one edit (`_fuzzy.rs`).
+- Fuzzy words: Levenshtein 0..3 (a larger distance searches at 3), a swap of two adjacent letters = one edit (`_fuzzy.rs`).
 - Grammatical prefixes / suffixes (Hebrew and Aramaic), FtsLib's `%` forms (`_grammar.rs`).
 - Wildcards `*` / `?` with no letter-count limit (`_wildcard.rs`).
 - User regex per word as dictionary walks; the line kind (across spaces, `^` / `$`) in one text and over the whole library: candidates from the pattern's fixed words (FM sidecar or dictionary walk), the host's texts decide them, streamed and cancellable (`_regex.rs`, search option `line_regex`, `se_line_regex_*`, `se_term_regex_*`).
@@ -82,4 +83,4 @@ Design and details: [ENGINE-REFERENCE.md](ENGINE-REFERENCE.md).
 - One native library `seforim_search_native` with a C ABI (`ffi.rs`), JSON or MessagePack, ABI version check.
 - Dart package `otzaria_search` (`otzaria/lib`): the whole C ABI, a worker isolate, and Otzaria's usage (seforim.db source, facets, grouping, lexicons, text helpers, user documents).
 - C# package `KitveiHakodesh.Search` (`kitveihakodesh/lib`): what Kitvei HaKodesh uses, async search, seforim.db reading.
-- Prebuilt libraries per commit (Windows, Linux, macOS); Windows ships its Visual C++ runtime DLLs beside the library.
+- Prebuilt libraries: Windows x64 per commit (`native-<sha>`), every platform in each versioned release; Windows ships its Visual C++ runtime DLLs beside the library.

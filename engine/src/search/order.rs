@@ -692,47 +692,68 @@ fn base_form_of_final(c: char) -> Option<char> {
 /// suffixes, a final letter in its base form, final he to tav / vav-tav),
 /// 2 a ktiv male/haser variant (vav / yod and quotes aside), 3 the rest.
 pub fn match_tier(term: &str, roots: &[String]) -> u8 {
-    // quotes and marks dropped: on an index that keeps marks a vocalized
-    // term tiers as its letters (the mark-stripped index's term)
-    fn unquoted(s: &str) -> String {
-        s.chars()
-            .filter(|&c| !matches!(c, '\'' | '"') && !crate::tokenizer::character_classifier::is_term_mark(c))
-            .collect()
+    TierRoots::new(roots).tier(term)
+}
+
+/// A query's roots prepared once for [`match_tier`] (unquoted, their
+/// in-word stems and ktiv skeletons), so each matched term costs only its
+/// own normalization.
+pub struct TierRoots {
+    /// (unquoted root, its stems for "inside a longer word", its skeleton)
+    roots: Vec<(String, Vec<String>, String)>,
+}
+
+// quotes and marks dropped: on an index that keeps marks a vocalized
+// term tiers as its letters (the mark-stripped index's term)
+fn tier_unquoted(s: &str) -> String {
+    s.chars()
+        .filter(|&c| !matches!(c, '\'' | '"') && !crate::tokenizer::character_classifier::is_term_mark(c))
+        .collect()
+}
+
+fn tier_skeleton(s: &str) -> String {
+    s.chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '\u{05D5}' | '\u{05D9}'))
+        .map(|c| base_form_of_final(c).unwrap_or(c))
+        .collect()
+}
+
+impl TierRoots {
+    pub fn new(roots: &[String]) -> TierRoots {
+        let roots = roots
+            .iter()
+            .map(|r| tier_unquoted(r))
+            .filter(|r| !r.is_empty())
+            .map(|root| {
+                let last = root.chars().last().expect("not empty");
+                let head = &root[..root.len() - last.len_utf8()];
+                let stems: Vec<String> = match (base_form_of_final(last), last) {
+                    (Some(base), _) => vec![format!("{head}{base}")],
+                    (None, '\u{05D4}') => vec![format!("{head}\u{05EA}"), format!("{head}\u{05D5}\u{05EA}")],
+                    _ => Vec::new(),
+                };
+                let skeleton = tier_skeleton(&root);
+                (root, stems, skeleton)
+            })
+            .collect();
+        TierRoots { roots }
     }
-    fn skeleton(s: &str) -> String {
-        s.chars()
-            .filter(|c| !matches!(c, '\'' | '"' | '\u{05D5}' | '\u{05D9}'))
-            .map(|c| base_form_of_final(c).unwrap_or(c))
-            .collect()
+
+    /// [`match_tier`] of `term`.
+    pub fn tier(&self, term: &str) -> u8 {
+        let term = tier_unquoted(term);
+        if self.roots.iter().any(|(root, _, _)| *root == term) {
+            return 0;
+        }
+        if self.roots.iter().any(|(root, stems, _)| term.contains(root.as_str()) || stems.iter().any(|stem| term.contains(stem.as_str()))) {
+            return 1;
+        }
+        let term_skeleton = tier_skeleton(&term);
+        if self.roots.iter().any(|(_, _, root)| !root.is_empty() && term_skeleton.contains(root.as_str())) {
+            return 2;
+        }
+        3
     }
-    let roots: Vec<String> = roots.iter().map(|r| unquoted(r)).filter(|r| !r.is_empty()).collect();
-    let term = unquoted(term);
-    if roots.contains(&term) {
-        return 0;
-    }
-    let inside = |root: &str| {
-        let Some(last) = root.chars().last() else {
-            return false;
-        };
-        let head = &root[..root.len() - last.len_utf8()];
-        let stems: Vec<String> = match (base_form_of_final(last), last) {
-            (Some(base), _) => vec![format!("{head}{base}")],
-            (None, '\u{05D4}') => vec![format!("{head}\u{05EA}"), format!("{head}\u{05D5}\u{05EA}")],
-            _ => Vec::new(),
-        };
-        term.contains(root) || stems.iter().any(|stem| term.contains(stem.as_str()))
-    };
-    if roots.iter().any(|r| inside(r)) {
-        return 1;
-    }
-    let term_skeleton = skeleton(&term);
-    if roots.iter().any(|r| {
-        let root = skeleton(r);
-        !root.is_empty() && term_skeleton.contains(&root)
-    }) {
-        return 2;
-    }
-    3
 }
 
 /// Otzaria's `quoteless_variant`: the word without its quotes, when it has some.
@@ -1184,8 +1205,9 @@ pub(crate) fn uniform_score(plan: &ScorePlan<'_>) -> Option<Score> {
     }
     let mut r = Vec::new();
     roots(slot, &mut r);
-    let tier = match_tier(&terms[0], &r);
-    terms.iter().all(|t| match_tier(t, &r) == tier).then(|| plan.boosts.tiers[usize::from(tier)])
+    let r = TierRoots::new(&r);
+    let tier = r.tier(&terms[0]);
+    terms.iter().all(|t| r.tier(t) == tier).then(|| plan.boosts.tiers[usize::from(tier)])
 }
 
 /// The first `first` places of a relevance order without scoring every
@@ -1624,9 +1646,10 @@ impl MainWeights {
                 } else if ranked {
                     let mut r = Vec::new();
                     roots(m.slots[0], &mut r);
+                    let r = TierRoots::new(&r);
                     let mut tiers: [Vec<String>; 4] = Default::default();
                     for t in &m.terms[0] {
-                        tiers[usize::from(match_tier(t, &r))].push(t.clone());
+                        tiers[usize::from(r.tier(t))].push(t.clone());
                     }
                     w.tiers = Some(tiers);
                 }
@@ -2477,9 +2500,18 @@ fn bm25_window(
         return Ok(Err(NeedTexts(missing)));
     }
     let total = all.len() as u64;
-    // TopDocs order_by_score: the higher score first, ties in doc order
-    all.sort_by(|a, b| b.0.total_cmp(&a.0).then((a.1, a.2).cmp(&(b.1, b.2))));
-    all.truncate(window);
+    // TopDocs order_by_score: the higher score first, ties in doc order (a
+    // total order); only the window is sorted, the rest is cut unsorted
+    let by_score = |a: &(Score, usize, DocId, u64, u64, u64, u64), b: &(Score, usize, DocId, u64, u64, u64, u64)| {
+        b.0.total_cmp(&a.0).then((a.1, a.2).cmp(&(b.1, b.2)))
+    };
+    if window < all.len() {
+        if window > 0 {
+            all.select_nth_unstable_by(window - 1, by_score);
+        }
+        all.truncate(window);
+    }
+    all.sort_unstable_by(by_score);
     Ok(Ok((
         all.into_iter()
             .map(|(bm25, _, _, line_id, book_id, position, section_id)| Candidate { line_id, book_id, position, section_id, bm25 })

@@ -102,16 +102,18 @@ fn piece_terms(
     while let Some((s, e)) = next_token_boundaries(text, pos, wildcards) {
         pos = e;
         let word = &text[s..e];
-        let normalised = plain.normalize(word).text;
-        if wildcards && normalised.contains(['*', '?']) {
+        // one normalization per word: the marked one on an index that keeps
+        // marks (a `%` word then takes the plain one)
+        let searched = if keep_marks { marked.normalize(word) } else { plain.normalize(word) };
+        if wildcards && searched.text.contains(['*', '?']) {
             // A wildcard keeps its typed marks on an index that keeps them
             // (the engine keeps the required ones, or drops them all when
             // nikud / te'amim matching is off).
-            out.push(QueryTerm::Wildcard(if keep_marks { marked.normalize(word).text } else { normalised }));
+            out.push(QueryTerm::Wildcard(searched.text));
         } else if grammar {
-            out.push(QueryTerm::Grammar { word: normalised, prefixes, suffixes });
+            let word = if keep_marks { plain.normalize(word).text } else { searched.text };
+            out.push(QueryTerm::Grammar { word, prefixes, suffixes });
         } else {
-            let searched = if keep_marks { marked.normalize(word) } else { plain.normalize(word) };
             out.push(if is_indexable_len(searched.term_bytes) {
                 QueryTerm::Word(searched.text)
             } else {

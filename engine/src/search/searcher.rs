@@ -343,6 +343,32 @@ pub struct SearchResult {
     counted: Option<HitCounts>,
     /// `SearchRequest::max_hits`: the most hits kept (None = every hit).
     max_hits: Option<u64>,
+    /// The stream ended with this error (None: it did not fail): every
+    /// later pull returns it again and the result never reads as complete.
+    failed: Option<Failure>,
+}
+
+/// How a streamed search failed (see `SearchResult::failed`).
+#[derive(Debug, Clone)]
+enum Failure {
+    Cancelled,
+    Error(String),
+}
+
+impl Failure {
+    fn of(e: &Error) -> Failure {
+        match e {
+            Error::Cancelled => Failure::Cancelled,
+            e => Failure::Error(e.to_string()),
+        }
+    }
+
+    fn error(&self) -> Error {
+        match self {
+            Failure::Cancelled => Error::Cancelled,
+            Failure::Error(m) => Error::Unsupported(format!("the search failed: {m}")),
+        }
+    }
 }
 
 /// How a search was served (see [`SearchResult::info`]).
@@ -426,6 +452,7 @@ impl SearchResult {
             out_of_key: 0,
             counted: None,
             max_hits: None,
+            failed: None,
         }
     }
 
@@ -535,6 +562,9 @@ impl SearchResult {
     /// [`LineIndex::search`] drains it before returning;
     /// [`LineIndex::search_streaming`] returns after the first batch.
     pub fn pull(&mut self, min_hits: usize, timeout: Option<std::time::Duration>) -> Result<bool> {
+        if let Some(f) = &self.failed {
+            return Err(f.error());
+        }
         let deadline = timeout.map(|t| std::time::Instant::now() + t);
         while let Some(stream) = &self.stream {
             let got = if self.hits.len() >= min_hits {
@@ -558,13 +588,14 @@ impl SearchResult {
                     self.stream = None;
                     // a cancelled producer may end without sending its error
                     // (cancelled by the search's token or the index's close_wait)
-                    CancelToken::check(self.session.cancel.as_ref())?;
-                    if stopped {
+                    if stopped || CancelToken::check(self.session.cancel.as_ref()).is_err() {
+                        self.failed = Some(Failure::Cancelled);
                         return Err(Error::Cancelled);
                     }
                 }
                 Err(Some(e)) => {
                     self.stream = None;
+                    self.failed = Some(Failure::of(&e));
                     return Err(e);
                 }
                 Err(None) => return Ok(false),
@@ -575,7 +606,7 @@ impl SearchResult {
 
     /// True once every hit is in (see [`pull`](Self::pull)).
     pub fn is_complete(&self) -> bool {
-        self.stream.is_none()
+        self.stream.is_none() && self.failed.is_none()
     }
 
     fn append(&mut self, batch: crate::search::searcher::streamed_hits::Batch) {
@@ -843,14 +874,14 @@ impl SearchResult {
                 total: self.hits.len() as u64,
                 books: books.into_iter().collect(),
                 validated: self.hits.len() as u64,
-                exact: self.stream.is_none(),
+                exact: self.is_complete(),
             };
         }
         HitCounts {
             total: self.tally.total,
             books: self.tally.books.iter().map(|(&b, &n)| (b, n)).collect(),
             validated: self.tally.validated as u64,
-            exact: self.stream.is_none() && self.tally.validated == self.hits.len(),
+            exact: self.is_complete() && self.tally.validated == self.hits.len(),
         }
     }
 }
@@ -2242,7 +2273,7 @@ impl LineIndex {
         // Resume guard (issue #12): positions are only comparable within
         // one order identity. (A commit landing between this stamp and the
         // search's own snapshot is caught by the next page's check.)
-        let stamp = self.order_stamp_for(peers)?;
+        let (stamp, _pins) = self.order_stamp_for(peers)?;
         if request.after_position.is_some() && request.resume_stamp.as_ref().is_some_and(|s| *s != stamp) {
             return Err(Error::StaleResume);
         }
@@ -2278,7 +2309,7 @@ impl LineIndex {
     }
 
     fn stream_in(&self, request: &SearchRequest, peers: &[Arc<LineIndex>], cancel: Option<CancelToken>) -> Result<SearchResult> {
-        let stamp = self.order_stamp_for(peers)?;
+        let (stamp, _pins) = self.order_stamp_for(peers)?;
         if request.after_position.is_some() && request.resume_stamp.as_ref().is_some_and(|s| *s != stamp) {
             return Err(Error::StaleResume);
         }
@@ -2417,12 +2448,45 @@ impl LineIndex {
     }
 
     /// [`Self::order_stamp`] of this index and `peers`.
-    fn order_stamp_for(&self, peers: &[Arc<LineIndex>]) -> Result<String> {
-        let mut stamp = self.order_stamp()?;
-        for p in peers {
-            stamp = format!("{stamp}+{}", p.order_stamp()?);
+    /// The order identity of the snapshots a search reads (this index's,
+    /// then each peer's), pinned on the calling thread until the returned
+    /// pins drop, so the search reads exactly the snapshots the stamp names
+    /// (not the last commit on disk, which another handle may have moved).
+    fn order_stamp_for(&self, peers: &[Arc<LineIndex>]) -> Result<(String, Vec<crate::index::lines::Pin>)> {
+        let mut pins = Vec::with_capacity(peers.len() + 1);
+        let mut stamp = String::new();
+        for (k, ix) in std::iter::once(self).chain(peers.iter().map(|p| p.as_ref())).enumerate() {
+            let searcher = ix.reader.searcher();
+            let own = ix.snapshot_stamp(&searcher);
+            stamp = if k == 0 { own } else { format!("{stamp}+{own}") };
+            pins.push(ix.reader.pin(searcher));
         }
-        Ok(stamp)
+        Ok((stamp, pins))
+    }
+
+    /// [`Self::order_stamp`] of `searcher`, a snapshot of this index: the
+    /// same hash of the same commit.
+    fn snapshot_stamp(&self, searcher: &tantivy::Searcher) -> String {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut eat = |bytes: &[u8]| {
+            for &b in bytes {
+                h ^= b as u64;
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        };
+        if self.reader.is_live() {
+            eat(b"live");
+            for segment in searcher.segment_readers() {
+                eat(segment.segment_id().uuid_string().as_bytes());
+            }
+            eat(&searcher.generation().generation_id().to_le_bytes());
+            return format!("{h:016x}");
+        }
+        for segment in searcher.segment_readers() {
+            eat(segment.segment_id().uuid_string().as_bytes());
+            eat(&segment.delete_opstamp().map_or(u64::MAX, |o| o).to_le_bytes());
+        }
+        format!("{h:016x}")
     }
 
     fn search_unstamped(&self, request: &SearchRequest, peers: &[Arc<LineIndex>], cancel: Option<CancelToken>) -> Result<SearchResult> {
@@ -2575,10 +2639,13 @@ impl LineIndex {
             if weights.is_empty() {
                 None
             } else {
-                // pass 1: each word's lines and sections, (word, segment) in parallel
-                let per_word = same_section::collect(&weights, &searcher, self.fields.section_id, true, cancel.as_ref())?;
-                let n = per_word.len();
+                let n = weights.len();
                 let min = partial_min.map_or(n, |m| m.min(n));
+                // pass 1: each word's lines and sections, (word, segment) in
+                // parallel; with one word or "at least 1" the sections decide
+                // nothing (the union is the answer): not read then
+                let scope = if min > 1 { self.fields.section_id } else { None };
+                let per_word = same_section::collect(&weights, &searcher, scope, true, cancel.as_ref())?;
                 let union = same_section::union_docs(&per_word, searcher.segment_readers().len());
                 let union: Box<dyn Query> = Box::new(DocSetQuery::new(&searcher, union));
                 if min > 1 {
@@ -4639,7 +4706,11 @@ impl HitFilter {
     /// Whether each of `docs` passes, from its positions alone, with its
     /// word-level descriptor ([`WordWindow::NONE`] for a cross-line pair).
     pub(crate) fn passes(&mut self, docs: &[(u64, u32, DocId)], crossing: &[bool]) -> Result<Vec<Option<WordWindow>>> {
-        let keys: Vec<Option<DocKey>> = docs.iter().map(|&(_, s, d)| Some((s, d))).collect();
+        // a cross-line pair's positions are read only for a text-level
+        // negative (the cross-line pass applied the query-level ones)
+        let cross_negatives = self.negative.iter().any(|n| !n.required);
+        let keys: Vec<Option<DocKey>> =
+            docs.iter().zip(crossing).map(|(&(_, s, d), &c)| (!c || cross_negatives).then_some((s, d))).collect();
         let occurrences = self.source.occurrences(&keys)?;
         let marked = match self.marked {
             Some(field) => Some(self.source.marked_docs(field, &keys)?),
@@ -4650,7 +4721,17 @@ impl HitFilter {
         for (i, o) in occurrences.iter().enumerate() {
             if crossing[i] {
                 // a cross-line pair the cross-line pass already decided on
-                // the joined positions (`next_line_id`): it passes across
+                // the joined positions (`next_line_id`): it passes across,
+                // unless a text-level negative (a distance / order rule
+                // checked on the words) drops its line
+                if cross_negatives {
+                    self.locator.tokenize_occurrences(o);
+                    let line_marked = marked.as_ref().is_none_or(|m| m[i]);
+                    if crate::search::snippets::session::excluded_tokenized(&self.negative, &mut self.locator, line_marked, maps) {
+                        out.push(None);
+                        continue;
+                    }
+                }
                 out.push(Some(WordWindow::NONE));
                 continue;
             }

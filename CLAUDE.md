@@ -83,7 +83,7 @@ in one or two lines. Remove entries that turn out to be wrong.
   lookups `scope_of` / `scope_before`). Stages 2-5 of decision 2 (2026-12-07, no ABI change):
   Otzaria's text / query helpers moved `engine/src/otzaria/` ->
   `otzaria/lib/otzaria-compat/src/text/` (FFI glue `otzaria_text.rs`, `cfg(feature = "otzaria")`);
-  the core gained `LineDoc.extra` / `LineHook`, `LineIndex::extension::<T: IndexExtension>()`
+  the core gained `LineDoc.extra` (`LineHook` and `IndexExtension` removed later: issue #55, no user)
   and the generic BM25 window `LineIndex::bm25_window` / `Bm25Source` over per-word spelling sets.
   Stage 6 (ABI 49): user-docs `put_document` lines carry `scope_key` (index of
   the opening line in the document, None = itself); the apps apply their section rule per document (+ a

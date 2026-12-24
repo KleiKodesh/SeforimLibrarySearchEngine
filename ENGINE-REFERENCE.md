@@ -160,9 +160,7 @@ default, one native library). Stage 2 (no ABI change): the core gives two generi
 capabilities: **host-valued columns** (`LineDoc.extra`: `(Field,
 ExtraValue::{U64s, Text, Facet})` pairs, checked against the host's schema: a field outside
 the roles, of the value's type; handles resolved once with `LineWriter::extra_field`) and a
-**writer hook** (`LineHook`, `LineWriter::set_hook` / `hook_mut`: derives column values
-from each document as it is written, `put_document` included, and runs after each durable
-commit). Stage 3 (no ABI change): Otzaria's text and query helpers
+writer hook (`LineHook`; removed with issue #55 item 210: no host used it). Stage 3 (no ABI change): Otzaria's text and query helpers
 (`otzaria_compat::text`, formerly `seforim_engine::otzaria`) and their C ABI glue (`se_text_helper`,
 `se_matcher_*`, `se_book_content_fingerprint`): built with the `otzaria` feature only, so a
 `--no-default-features` library exports none of them. Stage 10 (ABI 68): the text and query
@@ -176,9 +174,8 @@ ABI 81: zstd frames decoded with a database's dictionaries (`se_zstd_decoder_ope
 `se_zstd_decoder_add_dict`, `se_zstd_decode`, `se_zstd_decoder_free`; seforim.db `zstd_dict`,
 16 MiB content cap): the engine links zstd already (static), so a host reading seforim.db needs
 no system libzstd (Dart `EngineZstdDecoder`, the ready-made sqlite side's default).
-Stage 4 (no ABI change): **index extensions** (`LineIndex::extension::<T: IndexExtension>()`:
-state of any type kept with the index, one per type, freed by `release_memory` through
-`IndexExtension::release`). `index::fast_u64` is public.
+Stage 4 (no ABI change): index extensions (`IndexExtension`; removed with issue #55 item 210:
+no host used them). `index::fast_u64` is public.
 Stage 5 (no ABI change): the **BM25 top window over per-word spelling sets**
 (`LineIndex::bm25_window(&SpellingPhrase { words, match_nikud, match_teamim }, groups, window,
 texts)` -> `(Vec<Candidate>, total)` or `NeedTexts`; the reusable handle
@@ -827,7 +824,9 @@ way: every query, collector and statistic sees one index with more segments.
     - **Quote-free terms** (always, unless `exact_quotes`): an index term also
       matches by its quote-free form, so `רמבם` finds `רמב"ם` (Otzaria's
       quote-free twin token, done at query time; the index keeps no twin).
-      `רמב"ם` typed still needs the quote unless `ignore_quotes`.
+      `רמב"ם` typed still needs the quote unless `ignore_quotes`. A wildcard
+      or `%` word reads quotes as zero width then (issue #55: `רמבם*` finds
+      `רמב"ם` too; a wildcard never finds fewer lines than the word alone).
     - **כתיב מלא/חסר**: Otzaria's י/ו rules: internal letters only, one
       deletion per run, no adjacent insertions, 3-letter words only take ו
       after the first letter, no י/ו dropped before a final ה (מצות ↔ מצוות,
@@ -1746,7 +1745,12 @@ way: every query, collector and statistic sees one index with more segments.
     quote-inserted spellings, Otzaria's spelling terms), the second list not
     marked; under relevance order they score Otzaria's lexical tier (30).
     `max_expanded_terms` on a word (low level `GroupSpec::Capped`) is that
-    word's own expansion cap instead of the request's.
+    word's own expansion cap instead of the request's; its alternatives take it
+    too, unless a word alternative sets its own (issue #55).
+    `phrase` on negative words (issue #55): outside the same-section scope all
+    the negative words must form that one quoted phrase, and only lines
+    holding it as typed are dropped (an excluded phrase alternative); any
+    other mix of a negative phrase with negative words is refused.
     `fuzzy_distance` on a word (C# `FuzzyDistance`, Dart `fuzzyDistance`; 0 to
     2) makes the word and its alternatives fuzzy words at that distance
     (`GroupSpec::Fuzzy`); 0 means no fuzzy expansion and is

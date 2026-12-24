@@ -2810,6 +2810,16 @@ fn negated(
     })
 }
 
+/// Whether a negative (not a required phrase) drops the line the locator
+/// holds: a cross-line pair's own line, whose positive words the cross-line
+/// pass already decided across the break.
+pub(crate) fn excluded_tokenized(negative: &[NegativeFilter], locator: &mut SnippetWindowLocator, marked: bool, maps: TermMaps<'_>) -> bool {
+    negative
+        .iter()
+        .enumerate()
+        .any(|(i, n)| !n.required && (!n.vocalized || marked) && n.excludes(locator, 0, maps.negative(i)))
+}
+
 /// [`locate_tokenized_with`]'s decision for a line loaded from its index
 /// positions ([`SnippetWindowLocator::tokenize_occurrences`]): the same
 /// negatives and matchers, in-line only (issue #21, `crate::search::searcher::streamed_hits`).
@@ -3037,9 +3047,9 @@ impl SnippetSession {
     /// Locates a batch of matched lines across all cores (one locator per
     /// thread; the prepared map is shared read-only), then numbers the marks'
     /// terms in document order. Same results as calling [`locate`](Self::locate)
-    /// on each text in turn, term ids included. Once the search's cancel
-    /// token is cancelled every entry is None; use
-    /// [`try_locate_many`](Self::try_locate_many) to see the cancellation.
+    /// on each text in turn, term ids included. On any error (the search's
+    /// cancellation, an index read error) every entry is None; use
+    /// [`try_locate_many`](Self::try_locate_many) to see the error.
     pub fn locate_many(&mut self, texts: &[&str]) -> Vec<Option<Snippet>> {
         let n = texts.len();
         self.try_locate_many(texts).unwrap_or_else(|_| vec![None; n])
@@ -3239,8 +3249,9 @@ impl SnippetSession {
         Ok(out)
     }
 
-    /// [`try_locate_lines`](Self::try_locate_lines), every entry None once
-    /// the search is cancelled.
+    /// [`try_locate_lines`](Self::try_locate_lines), every entry None on any
+    /// error (the search's cancellation, an index read error); use
+    /// `try_locate_lines` to see the error.
     pub fn locate_lines(&mut self, hits: &[HitLines<'_>]) -> Vec<Option<Snippet>> {
         let n = hits.len();
         self.try_locate_lines(hits).unwrap_or_else(|_| vec![None; n])

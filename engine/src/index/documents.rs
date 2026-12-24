@@ -660,13 +660,15 @@ impl DocIndex {
         } else {
             self.index.writer_with_num_threads(num_threads, heap_bytes)?
         };
+        let mut replacing = None;
         if self.replace.swap(false, std::sync::atomic::Ordering::AcqRel) {
             if let Err(e) = writer.delete_all_documents() {
                 self.replace.store(true, std::sync::atomic::Ordering::Release);
                 return Err(e.into());
             }
+            replacing = Some(self.replace.clone());
         }
-        Ok(DocWriter { index: self.clone(), writer, _update: update })
+        Ok(DocWriter { index: self.clone(), writer, replacing: crate::index::lines::ReplaceHold(replacing), _update: update })
     }
 
     fn term(&self, field: Field, spec: &FieldSpec, value: &Value) -> Result<Term> {
@@ -1113,6 +1115,10 @@ fn wildcard_regex(pattern: &str) -> String {
 pub struct DocWriter {
     index: DocIndex,
     writer: IndexWriter,
+    /// The index's replace-in-place flag when this writer took it: its
+    /// delete of every old document is queued again by a rollback and handed
+    /// back to the index by a close without a commit.
+    replacing: crate::index::lines::ReplaceHold,
     /// The directory's update lock (dropped after the tantivy writer).
     _update: crate::index::locks::update::UpdateLock,
 }
@@ -1360,18 +1366,40 @@ impl DocWriter {
             prepared.set_payload(p);
         }
         prepared.commit()?;
+        // the replace is in this commit
+        self.replacing.0 = None;
         self.index.reload()
     }
 
+    /// Drops everything queued since the last commit. The writer keeps its
+    /// merge policy, and a replace in place it took stays queued.
     pub fn rollback(&mut self) -> Result<()> {
+        // tantivy's rollback builds a new writer with the default merge policy
+        let policy = self.writer.get_merge_policy();
         self.writer.rollback()?;
+        self.writer.set_merge_policy(Box::new(crate::index::lines::SharedPolicy(policy)));
+        if self.replacing.0.is_some() {
+            self.writer.delete_all_documents()?;
+        }
         Ok(())
     }
 
     /// Merges every segment into one (purging deleted documents).
     pub fn merge_all(&mut self) -> Result<()> {
-        // no background merge may take a segment away between the listing and the merge
+        // no background merge may take a segment away between the listing and
+        // the merge; the writer's own policy is set back after it
+        let policy = self.writer.get_merge_policy();
         self.writer.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
+        let merged = self.merge_now();
+        self.writer.set_merge_policy(Box::new(crate::index::lines::SharedPolicy(policy)));
+        merged?;
+        self.index.reload()?;
+        // the merged-away files (about the index size) go now, as LineWriter's
+        let _ = self.writer.garbage_collect_files().wait();
+        Ok(())
+    }
+
+    fn merge_now(&mut self) -> Result<()> {
         for attempt in 0.. {
             let ids = self.index.index.searchable_segment_ids()?;
             let deletes = self.index.index.searchable_segment_metas()?.iter().any(|m| m.has_deletes());
@@ -1385,6 +1413,6 @@ impl DocWriter {
                 Err(e) => return Err(e.into()),
             }
         }
-        self.index.reload()
+        Ok(())
     }
 }

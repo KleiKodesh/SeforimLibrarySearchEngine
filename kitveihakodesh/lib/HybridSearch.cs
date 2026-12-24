@@ -167,6 +167,15 @@ namespace KitveiHakodesh.Search
             FullTextTotalExact = j.TryGetValue("fulltext_total_exact", out var exact) && exact is bool e && e;
             FullTextCandidates = Sss.L(j["fulltext_candidates"]);
             Truncated = (bool)j["truncated"]!;
+            // how the full-text side was served, as a plain search's GetInfo
+            var fullText = j.TryGetValue("fulltext", out var ft) ? ft as Dictionary<string, object?> : null;
+            var notices = new List<string>();
+            if (fullText != null && fullText.TryGetValue("notices", out var ns) && ns is List<object?> nl)
+                foreach (var x in nl) notices.Add((string)x!);
+            FullTextInfo = new SearchInfo(notices,
+                fullText != null && fullText.TryGetValue("truncated", out var t) && t is bool tb && tb,
+                fullText != null && fullText.TryGetValue("order_stamp", out var st) ? (st as string) ?? "" : "",
+                fullText != null && fullText.TryGetValue("declined", out var d) && d is bool db && db);
             HasMore = (bool)j["has_more"]!;
             LatencyMs = Sss.L(j["latency_ms"]);
             var need = new List<long>();
@@ -199,6 +208,9 @@ namespace KitveiHakodesh.Search
         /// (<see cref="HasMore"/> is false at the cap). With <see cref="HybridOrder.Books"/> and a vector set it is
         /// almost always true (the semantic side fills its window); it says nothing is wrong with the page.</summary>
         public bool Truncated { get; }
+        /// <summary>How the full-text side was served (its notices, a walk cut at its cap, a declined
+        /// search), as <see cref="SearchSession.GetInfo"/> says for a plain search.</summary>
+        public SearchInfo FullTextInfo { get; }
         public long LatencyMs { get; }
         /// <summary>More hits after this page (in a <see cref="HybridSession"/>: held, or a wider window may add some).</summary>
         public bool HasMore { get; }

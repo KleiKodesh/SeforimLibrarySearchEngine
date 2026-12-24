@@ -219,6 +219,8 @@ namespace SeforimSearch.Demo
                    && r.Hits[0].Source == KitveiHakodesh.Search.HybridSource.Both && r.Hits[0].LineId.HasValue,
                    "hybrid: the line both sides found comes first");
                 ok(r.FullTextTotal >= 1 && r.Total >= r.Hits.Count, "hybrid: counts");
+                // issue #55 item 205: how the full-text side was served reaches the host
+                ok(r.FullTextInfo != null && !r.FullTextInfo.Declined && r.FullTextInfo.Notices != null, "hybrid: the full-text side's info");
                 ok(System.Linq.Enumerable.All(r.Hits, h => h.BookId == 2 || h.BookId == 3), "hybrid: books");
                 var page = Request(); page.K = 1; page.Offset = 1;
                 var second = index.HybridSearch(page, engine);

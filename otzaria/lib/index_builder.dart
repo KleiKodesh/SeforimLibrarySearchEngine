@@ -2,6 +2,7 @@
 // (Otzaria, demos): the same steps as the demo's `build` command, with a
 // progress stream and cancellation, run on a background isolate.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
@@ -36,6 +37,50 @@ final class IndexBuildProgress {
   String toString() => '${stage.name} $done/$total ${elapsedMs}ms${message == null ? '' : ' $message'}';
 }
 
+/// One line an index build or per-book update could not read or lay out:
+/// the build goes on without it. [lineId] null: the source's reader failed
+/// at this point of book [bookId] and the rest of the book is left out
+/// (its positions stay reserved).
+final class SkippedLine {
+  const SkippedLine(this.bookId, this.lineId, this.error);
+  final int bookId;
+  final int? lineId;
+  final String error;
+  @override
+  String toString() => lineId == null
+      ? 'book $bookId: the rest of the book could not be read ($error)'
+      : 'book $bookId line $lineId: $error';
+}
+
+/// [db]'s books in the order an index build feeds them (and a per-book
+/// update numbers and repacks them): [bookOrder], the host's own order (book
+/// ids, first first), when given - each notes book right after its book,
+/// books it leaves out after the listed ones in catalog order, ids not in
+/// the database ignored - else the catalog order.
+List<int> indexBookOrder(SeforimDataSource db, List<int>? bookOrder) {
+  final catalog = db.catalogBookOrder();
+  if (bookOrder == null) return catalog;
+  final rank = <int, int>{};
+  for (var i = 0; i < bookOrder.length; i++) {
+    rank.putIfAbsent(bookOrder[i], () => i);
+  }
+  final at = <int, int>{};
+  for (var i = 0; i < catalog.length; i++) {
+    at.putIfAbsent(catalog[i], () => i);
+  }
+  int key(int b) {
+    final src = sourceBookOf(b) ?? b;
+    return rank[b] ?? rank[src] ?? bookOrder.length + (at[src] ?? at[b]!);
+  }
+
+  final keys = {for (final b in catalog) b: key(b)};
+  return [...catalog]
+    ..sort((a, b) {
+      final c = keys[a]!.compareTo(keys[b]!);
+      return c != 0 ? c : (isVirtualId(a) ? 1 : 0).compareTo(isVirtualId(b) ? 1 : 0);
+    });
+}
+
 /// Whether an index build feeds book [bookId]'s own lines: with [textParts]
 /// a virtual notes book feeds none (its notes are its source lines' parts).
 bool feedsBook(int bookId, bool textParts) => !(textParts && isVirtualId(bookId));
@@ -62,8 +107,13 @@ int lineDocumentBytes(LineDocument d) {
 /// line, one part per run of adjacent ones), its notes' `line_note` rows read
 /// per chunk of 1000 lines ([LineNotesSource.lineNoteRows], synchronous on the
 /// build isolate); the notes are not fed as notes-book lines ([feedsBook]).
+///
+/// [onSkip] (a build or update passes it): a line whose layout fails is fed
+/// as an empty line (its id and position kept, no words) and reported; a
+/// source whose reader fails mid-book reports it once and the rest of the
+/// book is left out. Null: the error is thrown.
 Iterable<LineDocument> bookLineDocuments(SeforimDataSource db, int bookId, int position,
-    {bool textParts = false}) sync* {
+    {bool textParts = false, void Function(SkippedLine)? onSkip}) sync* {
   if (!feedsBook(bookId, textParts)) return;
   if (textParts && !isVirtualId(bookId)) {
     LineNotesSource? notes;
@@ -81,7 +131,15 @@ Iterable<LineDocument> bookLineDocuments(SeforimDataSource db, int bookId, int p
       if (read is Future) throw StateError('lines of parts: the build needs a synchronous lineNoteRows');
       final rows = read;
       for (final line in chunk) {
-        final (text, parts) = otzariaNoteParts(line.text, rows?[line.id]);
+        String text;
+        List<String>? parts;
+        try {
+          (text, parts) = otzariaNoteParts(line.text, rows?[line.id]);
+        } catch (e) {
+          if (onSkip == null) rethrow;
+          onSkip(SkippedLine(bookId, line.id, 'line could not be laid out, indexed empty: $e'));
+          (text, parts) = ('', null);
+        }
         yield LineDocument(
             lineId: line.id,
             position: position++,
@@ -93,14 +151,14 @@ Iterable<LineDocument> bookLineDocuments(SeforimDataSource db, int bookId, int p
       chunk.clear();
     }
 
-    for (final line in db.bookLines(bookId)) {
+    for (final line in _bookLines(db, bookId, onSkip)) {
       chunk.add(line);
       if (chunk.length == 1000) yield* flush();
     }
     yield* flush();
     return;
   }
-  for (final line in db.bookLines(bookId)) {
+  for (final line in _bookLines(db, bookId, onSkip)) {
     yield LineDocument(
         lineId: line.id,
         position: position++,
@@ -111,6 +169,56 @@ Iterable<LineDocument> bookLineDocuments(SeforimDataSource db, int bookId, int p
   }
 }
 
+/// [db]'s lines of [bookId]; with [onSkip], a reader that fails mid-book is
+/// reported once and ends the book there.
+Iterable<DbLine> _bookLines(SeforimDataSource db, int bookId, void Function(SkippedLine)? onSkip) sync* {
+  if (onSkip == null) {
+    yield* db.bookLines(bookId);
+    return;
+  }
+  final Iterator<DbLine> it;
+  try {
+    it = db.bookLines(bookId).iterator;
+  } catch (e) {
+    onSkip(SkippedLine(bookId, null, '$e'));
+    return;
+  }
+  while (true) {
+    final bool more;
+    try {
+      more = it.moveNext();
+    } catch (e) {
+      onSkip(SkippedLine(bookId, null, '$e'));
+      return;
+    }
+    if (!more) return;
+    yield it.current;
+  }
+}
+
+/// An index build's reads of [db] ([SeforimSqlDb.lenientBookLines], each
+/// part of a composite source): an unreadable row reads as an empty line.
+void lenientBookReads(SeforimDataSource db, bool on) {
+  if (db is SeforimSqlDb) db.lenientBookLines = on;
+  if (db is CompositeSeforimDataSource) db.lenientBookLines = on;
+}
+
+/// The rows [db] read as empty since the last call ([lenientBookReads]),
+/// each reported to [onSkip] under [bookId].
+void reportUnreadable(SeforimDataSource db, int bookId, void Function(SkippedLine) onSkip) {
+  Set<int> ids = const {};
+  if (db is SeforimSqlDb) {
+    ids = {...db.unreadableLineIds};
+    db.clearUnreadable();
+  } else if (db is CompositeSeforimDataSource) {
+    ids = db.unreadableLineIds;
+    db.clearUnreadable();
+  }
+  for (final id in ids) {
+    onSkip(SkippedLine(bookId, id, 'row could not be decoded, indexed as an empty line'));
+  }
+}
+
 /// Thrown by [buildIndexFromDb] when its `cancelled` callback returns true.
 class IndexBuildCancelled implements Exception {
   const IndexBuildCancelled();
@@ -118,40 +226,131 @@ class IndexBuildCancelled implements Exception {
   String toString() => 'index build cancelled';
 }
 
-/// Builds a fresh index at [dir] from [db] in catalog order: every line (and
+/// Builds a fresh index at [dir] from [db] in catalog order (or the host's
+/// [bookOrder], [indexBookOrder]): every line (and
 /// every footnote as its virtual notes book, issue #13; with
 /// [IndexOptions.textParts], each line with its footnotes as its parts
 /// instead, [bookLineDocuments]) with its section and no-cross flag, then
 /// one merged segment and the FM-index sidecar. The
-/// payload records the DB fingerprint and line count (what
-/// [updateChangedBooks] and [SeforimIndexBuilder.needsBuild] read).
+/// payload records the DB fingerprint, line count, each book's content hash
+/// and the book order (what [updateChangedBooks] and
+/// [SeforimIndexBuilder.needsBuild] read), all as of the build's START: a
+/// database changed while it ran is seen by the next update.
 /// Synchronous: call it on a background isolate (or use [SeforimIndexBuilder]).
 /// The whole build holds [dir]'s update lock ([takeUpdateLockWaiting]: it
-/// waits while another program updates the folder). A cancelled or failed
-/// build empties the folder again with the engine's create (left as is while
-/// another program has the index open: it then reads as not built).
+/// waits while another program updates the folder).
+///
+/// Resume: the build commits whole books, each commit recording how far it
+/// got (no `lines` yet: the index still reads as not built). A cancelled build
+/// keeps those commits, and so does a killed one; the next build of the same
+/// database, options and book order goes on after the last committed book. A
+/// build that failed otherwise empties the folder again with the engine's create
+/// (left as is while another program has the index open: it then reads as
+/// not built).
+///
+/// [threads] / [lowPriority]: the writer's resources ([SeforimIndex.openWriter];
+/// an app's economy mode: 1 thread, low priority). Default: the engine's full
+/// build writer (one thread, normal priority, merging as it goes).
+/// [onSkip]: each line that could not be read or laid out ([SkippedLine]);
+/// such a line is indexed empty and the build goes on (also reported as a
+/// progress message when [onProgress] is set). [linesPerCommit]: the lines
+/// between the build's resumable commits (whole books).
 void buildIndexFromDb(SeforimDataSource db, String dir,
     {IndexOptions options = const IndexOptions(),
     void Function(IndexBuildProgress)? onProgress,
     bool Function()? cancelled,
-    int maxBooks = 0}) {
+    int maxBooks = 0,
+    List<int>? bookOrder,
+    int threads = 0,
+    bool lowPriority = false,
+    void Function(SkippedLine)? onSkip,
+    int linesPerCommit = fullBuildLinesPerCommit}) {
   db.checkNoteIds();
   final sw = Stopwatch()..start();
-  void report(IndexBuildStage s, int done, int total) =>
-      onProgress?.call(IndexBuildProgress(s, done, total, elapsedMs: sw.elapsedMilliseconds));
+  void report(IndexBuildStage s, int done, int total, [String? message]) =>
+      onProgress?.call(IndexBuildProgress(s, done, total, elapsedMs: sw.elapsedMilliseconds, message: message));
+  var skipped = 0;
+  void skip(SkippedLine l) {
+    skipped++;
+    onSkip?.call(l);
+    // the first ones as progress messages; the count in the last report
+    if (skipped <= 100) {
+      onProgress?.call(IndexBuildProgress(IndexBuildStage.indexing, 0, 0,
+          elapsedMs: sw.elapsedMilliseconds, message: 'skipped: $l'));
+    }
+  }
+
   // Another program (Kitvei HaKodesh) may use the same folder: the whole build
   // holds the folder's update lock, waiting while the other program updates it.
   final lock = takeUpdateLockWaiting(dir, cancelled: cancelled, onWait: onProgress);
   try {
-    _buildLocked(db, dir, options, report, onProgress != null, cancelled, maxBooks);
+    _buildLocked(db, dir, options, report, onProgress != null, cancelled, maxBooks, bookOrder, threads, lowPriority,
+        skip, () => skipped, linesPerCommit);
   } finally {
     lock.release();
   }
 }
 
-void _buildLocked(SeforimDataSource db, String dir, IndexOptions options,
-    void Function(IndexBuildStage, int, int) report, bool countTotal, bool Function()? cancelled, int maxBooks) {
-  final books = maxBooks > 0 ? db.catalogBookOrder().take(maxBooks).toList() : db.catalogBookOrder();
+/// The resume record of an unfinished build: what it was built from and
+/// how far it got (books fed, next position). Keys never hold `lines`.
+Map<String, Object?> _resumeKey(String fingerprint, String orderStamp, bool notes, IndexOptions options, int books) => {
+      'db': fingerprint,
+      'order': orderStamp,
+      'notes': notes ? 1 : 0,
+      'parts': options.textParts,
+      'books_total': books,
+    };
+
+/// The index an unfinished build of the same [key] left in [dir], opened
+/// (no merges of its own), with the books it fed and its next position; null
+/// when there is none to resume.
+(SeforimIndex, int, int)? _resumePoint(String dir, IndexOptions options, Map<String, Object?> key) {
+  try {
+    if (!SeforimIndex.exists(dir)) return null;
+  } catch (_) {
+    return null;
+  }
+  SeforimIndex? index;
+  try {
+    index = SeforimIndex.open(dir, noMerge: true);
+    final info = index.info();
+    final p = info.payload;
+    if (p != null && info.positions == options.positions && info.keepMarks == options.keepMarks &&
+        info.textParts == options.textParts) {
+      final j = jsonDecode(p);
+      final r = j is Map ? j['resume'] : null;
+      if (r is Map && key.entries.every((e) => r[e.key] == e.value)) {
+        final books = (r['books'] as num).toInt(), position = (r['position'] as num).toInt();
+        if (books > 0 && books <= (key['books_total'] as int)) return (index, books, position);
+      }
+    }
+  } catch (_) {}
+  index?.close();
+  return null;
+}
+
+void _buildLocked(
+    SeforimDataSource db,
+    String dir,
+    IndexOptions options,
+    void Function(IndexBuildStage, int, int, [String?]) report,
+    bool countTotal,
+    bool Function()? cancelled,
+    int maxBooks,
+    List<int>? bookOrder,
+    int threads,
+    bool lowPriority,
+    void Function(SkippedLine) skip,
+    int Function() skippedCount,
+    int linesPerCommit) {
+  // the database as of the build's start: a change made while it runs is
+  // not stamped as built (the next update sees it)
+  final fingerprint = db.fingerprint();
+  final hashes = maxBooks > 0 ? null : db.bookContentHashes();
+  final ordered = indexBookOrder(db, bookOrder);
+  final books = maxBooks > 0 ? ordered.take(maxBooks).toList() : ordered;
+  final stamp = bookOrderStamp([for (final b in ordered) if (feedsBook(b, options.textParts)) b]);
+  final key = _resumeKey(fingerprint, stamp, db.hasNotes, options, books.length);
   var total = 0;
   if (countTotal) {
     for (final b in books) {
@@ -159,54 +358,91 @@ void _buildLocked(SeforimDataSource db, String dir, IndexOptions options,
       total += db.bookLineCount(b);
     }
   }
-  // The engine's create empties the folder (or, while the index is open in
-  // another program, replaces it in place at the first commit): never a
-  // folder delete under a program that has it open.
-  final index = SeforimIndex.create(dir, options);
+  var firstBook = 0, position = 0;
+  final SeforimIndex index;
+  final resume = _resumePoint(dir, options, key);
+  if (resume != null) {
+    (index, firstBook, position) = resume;
+  } else {
+    // The engine's create empties the folder (or, while the index is open in
+    // another program, replaces it in place at the first commit): never a
+    // folder delete under a program that has it open.
+    index = SeforimIndex.create(dir, options);
+  }
   try {
     // The engine's full-build writer (auto mode): one indexing thread over this
     // catalog-ordered feed, so its segments are disjoint and merged as it goes
     // after each commit (4 adjacent at a time). Normal priority: the OS
     // background mode starved the build on Windows (buildprof run 46244427221).
-    final w = index.openWriter();
-    var position = 0;
+    // A host's own resources (economy mode) take the fixed writer instead.
+    final w = threads > 0 || lowPriority ? index.openWriter(threads: threads, lowPriority: lowPriority) : index.openWriter();
     var sinceCommit = 0;
     final batch = <LineDocument>[];
     var batchBytes = 0;
     // The scan reads every line once: no big SQLite page cache or mmap for it
     // (memexp run 46315698852: lower build peak, same time).
     _leanScan(db, true);
+    lenientBookReads(db, true);
+    void flush() {
+      if (batch.isEmpty) return;
+      w.addAll(batch);
+      batch.clear();
+      batchBytes = 0;
+    }
+
     try {
-      report(IndexBuildStage.indexing, 0, total);
-      for (final bookId in books) {
+      report(IndexBuildStage.indexing, position, total);
+      for (var k = firstBook; k < books.length; k++) {
+        final bookId = books[k];
         if (cancelled?.call() ?? false) throw const IndexBuildCancelled();
-        for (final doc in bookLineDocuments(db, bookId, position,
-            textParts: options.textParts)) {
+        final start = position;
+        var cut = false;
+        for (final doc in bookLineDocuments(db, bookId, position, textParts: options.textParts, onSkip: (l) {
+          if (l.lineId == null) cut = true;
+          skip(l);
+        })) {
           batch.add(doc);
           position++;
+          sinceCommit++;
           batchBytes += lineDocumentBytes(doc);
           if (batch.length == 1000 || batchBytes >= 16000000) {
-            w.addAll(batch);
-            sinceCommit += batch.length;
-            batch.clear();
-            batchBytes = 0;
+            flush();
             report(IndexBuildStage.indexing, position, total);
-            // no payload yet: a build killed here still reads as not built
-            if (sinceCommit >= fullBuildLinesPerCommit) {
-              w.commit();
-              sinceCommit = 0;
-            }
           }
         }
+        // a book its reader could not finish keeps its positions (the
+        // catalog numbering of the books after it)
+        if (cut) position = start + db.bookLineCount(bookId);
+        reportUnreadable(db, bookId, skip);
+        // whole books per commit, each recording how far the build got (no
+        // `lines` yet: a build killed here still reads as not built, and resumes)
+        if (sinceCommit >= linesPerCommit && k + 1 < books.length) {
+          flush();
+          w.commit(jsonEncode({
+            'resume': {...key, 'books': k + 1, 'position': position}
+          }));
+          sinceCommit = 0;
+        }
       }
-      w.addAll(batch);
-      w.commit('{"lines":$position,"db":"${db.fingerprint()}","notes":${db.hasNotes ? 1 : 0}'
-          '${options.textParts ? ',$noteLayoutPayload' : ''}}');
+      flush();
+      final payload = <String, Object?>{
+        'lines': position,
+        'db': fingerprint,
+        'notes': db.hasNotes ? 1 : 0,
+        if (options.textParts) 'note_layout': 'otzaria',
+        // the per-book record (issue #29) as of the build's start
+        if (hashes != null) ...{
+          'books': bookRecord(hashes, db.bookLineCounts(), options.textParts),
+          'order': stamp,
+        },
+      };
+      w.commit(jsonEncode(payload));
     } catch (_) {
       w.rollback();
       w.close();
       rethrow;
     } finally {
+      lenientBookReads(db, false);
       _leanScan(db, false);
     }
     report(IndexBuildStage.indexing, position, total);
@@ -219,10 +455,15 @@ void _buildLocked(SeforimDataSource db, String dir, IndexOptions options,
     w.mergeAndClose();
     report(IndexBuildStage.fmSidecar, 0, 0);
     index.buildFmSidecar();
-    report(IndexBuildStage.done, position, total);
+    final n = skippedCount();
+    report(IndexBuildStage.done, position, total, n > 0 ? '$n lines skipped (indexed empty)' : null);
+  } on IndexBuildCancelled {
+    // the committed books stay: the next build of the same database resumes
+    index.close();
+    rethrow;
   } catch (_) {
     index.close();
-    // what was built is dropped (its commits carry no payload, so it reads as
+    // what was built is dropped (its commits carry no `lines`, so it reads as
     // not built either way); left as is while another program has it open
     try {
       SeforimIndex.create(dir, options).close();
@@ -270,32 +511,66 @@ UpdateLock takeUpdateLockWaiting(String dir,
 /// first run and later DB changes.
 abstract final class SeforimIndexBuilder {
   /// True when [dir] holds no usable index: missing, not
-  /// openable (an older index format), built without a payload, or (with
-  /// [options]) built with other index options.
+  /// openable (an older index format, a damaged index: the engine's rebuild
+  /// error, e.g. a segment without its positions file), built without a
+  /// payload (an unfinished build: [ensure] resumes it), or (with [options])
+  /// built with other index options. Never true for an open that failed for
+  /// a passing reason (another program holds the index, a file is locked or
+  /// not accessible now, out of memory): false then, and the update that
+  /// follows reports the error instead of a rebuild throwing away a valid index.
+  /// Opens with no merges of its own ([SeforimIndex.open] `noMerge`).
   static bool needsBuild(String dir, {IndexOptions? options}) {
-    if (!SeforimIndex.exists(dir)) return true;
     try {
-      final i = SeforimIndex.open(dir);
-      try {
-        final info = i.info();
-        final p = info.payload;
-        // built with other options (positions / keep marks / lines of parts): rebuild
-        if (options != null &&
-            (info.positions != options.positions ||
-                info.keepMarks != options.keepMarks ||
-                info.textParts != options.textParts)) {
-          return true;
-        }
-        // lines of parts with the removed appended footnote layout: rebuild
-        if (info.oldNoteLayout) return true;
-        // built with the old semantic columns (payload `chunk_keys`, format tantivy22): rebuild
-        return p == null || !p.contains('"lines"') || p.contains('"chunk_keys"');
-      } finally {
-        i.close();
-      }
-    } catch (_) {
-      return true;
+      if (!SeforimIndex.exists(dir)) return true;
+    } catch (e) {
+      return !_passing(e);
     }
+    final SeforimIndex i;
+    try {
+      i = SeforimIndex.open(dir, noMerge: true);
+    } catch (e) {
+      return !_passing(e);
+    }
+    try {
+      final info = i.info();
+      final p = info.payload;
+      // built with other options (positions / keep marks / lines of parts): rebuild
+      if (options != null &&
+          (info.positions != options.positions ||
+              info.keepMarks != options.keepMarks ||
+              info.textParts != options.textParts)) {
+        return true;
+      }
+      // lines of parts with the removed appended footnote layout: rebuild
+      if (info.oldNoteLayout) return true;
+      // built with the old semantic columns (payload `chunk_keys`, format tantivy22): rebuild
+      return p == null || !p.contains('"lines"') || p.contains('"chunk_keys"');
+    } catch (e) {
+      return !_passing(e);
+    } finally {
+      i.close();
+    }
+  }
+
+  /// An open error that passes: the index is busy elsewhere, a file is
+  /// locked or not accessible now, or the process ran short of a resource.
+  /// Any other error (the engine's rebuild error, a damaged or missing
+  /// file, an unreadable layout) means the folder needs a build.
+  static bool _passing(Object e) {
+    if (isIndexNeedsRebuild(e)) return false;
+    if (isEngineBusy(e)) return true;
+    final m = '$e'.toLowerCase();
+    return const [
+      'permission denied',
+      'access is denied',
+      'being used by another process',
+      'resource temporarily unavailable',
+      'lock',
+      'too many open files',
+      'out of memory',
+      'interrupted',
+      'timed out',
+    ].any(m.contains);
   }
 
   /// Builds [dir] on a new isolate from the database [open] opens there
@@ -303,86 +578,186 @@ abstract final class SeforimIndexBuilder {
   /// stream reports progress and closes after [IndexBuildStage.done] (or with
   /// the error, [IndexBuildCancelled] after [cancel] completes).
   /// [nativePath]: the native library for the isolate (default: the
-  /// package's own).
+  /// package's own). [bookOrder], [threads], [lowPriority] as in
+  /// [buildIndexFromDb].
   static Stream<IndexBuildProgress> build(SeforimDataSourceOpener open, String dir,
-          {IndexOptions options = const IndexOptions(), Future<void>? cancel, int maxBooks = 0, String? nativePath}) =>
-      _run(cancel, nativePath, (send, isCancelled) {
+          {IndexOptions options = const IndexOptions(),
+          Future<void>? cancel,
+          int maxBooks = 0,
+          String? nativePath,
+          List<int>? bookOrder,
+          int threads = 0,
+          bool lowPriority = false}) =>
+      _run(cancel, nativePath, (send, isCancelled, _) {
         final db = open();
         try {
           buildIndexFromDb(db, dir,
-              options: options, onProgress: send, cancelled: isCancelled, maxBooks: maxBooks);
+              options: options,
+              onProgress: send,
+              cancelled: isCancelled,
+              maxBooks: maxBooks,
+              bookOrder: bookOrder,
+              threads: threads,
+              lowPriority: lowPriority);
         } finally {
           db.close();
         }
       });
 
-  /// Builds when [needsBuild], otherwise runs the per-book update
-  /// ([updateChangedBooks]); an update that cannot serve the change
-  /// (replaced DB without content hashes) rebuilds.
+  /// Builds when [needsBuild] (an unfinished build resumes), otherwise runs
+  /// the per-book update ([updateChangedBooks]); an update that cannot serve
+  /// the change (replaced DB without content hashes) rebuilds.
   ///
-  /// The decision and the work hold [dir]'s update lock: while another
-  /// program (Kitvei HaKodesh on the same folder) builds or updates it, this
-  /// waits ([takeUpdateLockWaiting]) and then decides on what that program
-  /// left, so it never rebuilds over that program's build.
+  /// Nothing changed ([bookUpdateNeeded] false): done at once, without the
+  /// update lock, so a current index is never held up by another program
+  /// holding it. Otherwise the decision and the work hold [dir]'s update
+  /// lock: while another program (Kitvei HaKodesh on the same folder) builds
+  /// or updates it, this waits ([takeUpdateLockWaiting]) and then decides on
+  /// what that program left, so it never rebuilds over that program's build.
+  ///
+  /// After an update the background merge runs on (on its own thread, at
+  /// background priority): the stream reports [IndexBuildStage.done] and
+  /// closes when the update is committed, without waiting for the merge, so
+  /// the host opens and searches at once (searches switch to the merged
+  /// segment when it lands). A host writer stops the merge; the next
+  /// [ensure] resumes it.
+  ///
+  /// [bookOrder]: the host's book order for the build, the written books and
+  /// a repack ([indexBookOrder]). [threads] / [lowPriority]: the writers'
+  /// resources (an app's economy mode).
   static Stream<IndexBuildProgress> ensure(SeforimDataSourceOpener open, String dir,
-          {IndexOptions options = const IndexOptions(), Future<void>? cancel, String? nativePath}) =>
-      _run(cancel, nativePath, (send, isCancelled) {
-        final lock = takeUpdateLockWaiting(dir, cancelled: isCancelled, onWait: send);
+          {IndexOptions options = const IndexOptions(),
+          Future<void>? cancel,
+          String? nativePath,
+          List<int>? bookOrder,
+          int threads = 0,
+          bool lowPriority = false}) =>
+      _run(cancel, nativePath, (send, isCancelled, detach) {
+        SeforimIndex? merging;
+        final db = open();
         try {
-          _ensureLocked(open, dir, options, send, isCancelled);
+          if (_current(db, dir, options)) {
+            send(const IndexBuildProgress(IndexBuildStage.done, 0, 0, message: 'index is current'));
+            return;
+          }
+          final lock = takeUpdateLockWaiting(dir, cancelled: isCancelled, onWait: send);
+          try {
+            merging = _ensureLocked(db, dir, options, send, isCancelled, bookOrder, threads, lowPriority);
+          } finally {
+            // the background merge holds the lock itself until it ends
+            lock.release();
+          }
         } finally {
-          lock.release();
+          db.close();
+        }
+        if (merging != null) {
+          // the host goes on now; this isolate keeps the index open until
+          // the merge ends (closing it would stop a repack)
+          detach();
+          try {
+            merging.waitBackgroundMerge();
+          } catch (_) {
+            // its record stays: the next ensure resumes it
+          }
+          merging.close();
         }
       });
 
-  static void _ensureLocked(SeforimDataSourceOpener open, String dir, IndexOptions options,
-      void Function(IndexBuildProgress) send, bool Function() isCancelled) {
-    final db = open();
+  /// No build and no update to do: a usable index ([needsBuild] false)
+  /// whose per-book record matches [db] ([bookUpdateNeeded] false). Any
+  /// error: false (the locked path decides and reports).
+  static bool _current(SeforimDataSource db, String dir, IndexOptions options) {
     try {
-      if (needsBuild(dir, options: options)) {
-        buildIndexFromDb(db, dir, options: options, onProgress: send, cancelled: isCancelled);
-        return;
-      }
-      final index = SeforimIndex.open(dir);
-      BookUpdateReport r;
+      if (needsBuild(dir, options: options)) return false;
+      final index = SeforimIndex.open(dir, noMerge: true);
       try {
-        send(const IndexBuildProgress(IndexBuildStage.updating, 0, 0));
-        r = updateChangedBooks(index, db, cancelled: isCancelled);
-        if (r.applicable && r.mergeStarted) index.waitBackgroundMerge();
+        return !bookUpdateNeeded(index, db);
       } finally {
         index.close();
       }
-      if (!r.applicable) {
-        buildIndexFromDb(db, dir, options: options, onProgress: send, cancelled: isCancelled);
-      } else {
-        send(IndexBuildProgress(IndexBuildStage.done, r.linesWritten, r.linesWritten, message: '$r'));
-      }
-    } finally {
-      db.close();
+    } catch (_) {
+      return false;
     }
   }
 
-  static Stream<IndexBuildProgress> _run(
-      Future<void>? cancel, String? nativePath, void Function(void Function(IndexBuildProgress), bool Function()) body) {
+  /// The build or update under the lock. Returns the index, still open,
+  /// when an update started its background merge (the caller waits for it
+  /// after reporting done); null otherwise.
+  static SeforimIndex? _ensureLocked(SeforimDataSource db, String dir, IndexOptions options,
+      void Function(IndexBuildProgress) send, bool Function() isCancelled, List<int>? bookOrder, int threads,
+      bool lowPriority) {
+    void build() => buildIndexFromDb(db, dir,
+        options: options,
+        onProgress: send,
+        cancelled: isCancelled,
+        bookOrder: bookOrder,
+        threads: threads,
+        lowPriority: lowPriority);
+    if (needsBuild(dir, options: options)) {
+      build();
+      return null;
+    }
+    // no merges of its own at the open: the update starts the one it needs
+    final index = SeforimIndex.open(dir, noMerge: true);
+    BookUpdateReport r;
+    try {
+      send(const IndexBuildProgress(IndexBuildStage.updating, 0, 0));
+      r = updateChangedBooks(index, db,
+          cancelled: isCancelled,
+          bookOrder: bookOrder,
+          threads: threads > 0 ? threads : 2,
+          lowPriority: lowPriority);
+    } catch (_) {
+      index.close();
+      rethrow;
+    }
+    if (!r.applicable) {
+      index.close();
+      build();
+      return null;
+    }
+    for (final l in r.skipped.take(100)) {
+      send(IndexBuildProgress(IndexBuildStage.updating, 0, 0, message: 'skipped: $l'));
+    }
+    send(IndexBuildProgress(IndexBuildStage.done, r.linesWritten, r.linesWritten, message: '$r'));
+    if (r.mergeStarted) return index;
+    index.close();
+    return null;
+  }
+
+  static Stream<IndexBuildProgress> _run(Future<void>? cancel, String? nativePath,
+      void Function(void Function(IndexBuildProgress), bool Function(), void Function()) body) {
     final flag = calloc<Uint8>();
     final address = flag.address;
     final ctl = StreamController<IndexBuildProgress>();
     final port = ReceivePort();
     var freed = false;
+    void free() {
+      if (freed) return;
+      freed = true;
+      calloc.free(flag);
+    }
+
     cancel?.then((_) {
       if (!freed) flag.value = 1;
     });
     port.listen((m) {
       if (m is IndexBuildProgress) {
-        ctl.add(m);
+        if (!ctl.isClosed) ctl.add(m);
+      } else if (m == _detached) {
+        // the work the host waits for is done; the isolate goes on (a
+        // background merge) and no longer reads the cancel flag
+        free();
+        ctl.close();
       } else {
         port.close();
-        freed = true;
-        calloc.free(flag);
-        if (m is List && m.length == 2) {
-          ctl.addError(m[0] == 'cancelled' ? const IndexBuildCancelled() : Exception(m[0]), m[1] as StackTrace?);
+        free();
+        if (!ctl.isClosed) {
+          if (m is List && m.length == 2) {
+            ctl.addError(m[0] == 'cancelled' ? const IndexBuildCancelled() : Exception(m[0]), m[1] as StackTrace?);
+          }
+          ctl.close();
         }
-        ctl.close();
       }
     });
     _launch(port.sendPort, address, nativePath, body).catchError((Object e) {
@@ -391,14 +766,20 @@ abstract final class SeforimIndexBuilder {
     return ctl.stream;
   }
 
+  static const _detached = 'detached';
+
   // separate so the isolate's closure captures only sendable values
   static Future<void> _launch(SendPort send, int address, String? nativePath,
-          void Function(void Function(IndexBuildProgress), bool Function()) body) =>
+          void Function(void Function(IndexBuildProgress), bool Function(), void Function()) body) =>
       Isolate.run(() {
         final f = Pointer<Uint8>.fromAddress(address);
+        var detached = false;
         try {
           SeforimNative.load(nativePath);
-          body(send.send, () => f.value != 0);
+          body(send.send, () => !detached && f.value != 0, () {
+            detached = true;
+            send.send(_detached);
+          });
           send.send(null);
         } on IndexBuildCancelled {
           send.send(['cancelled', null]);

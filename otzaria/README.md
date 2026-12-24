@@ -159,8 +159,33 @@ await lib.close();
 - `buildOrUpdateIndex`: a fresh build (catalog order, notes books, sections,
   no-cross flags, one merged segment, FM sidecar) when the index is missing
   or unreadable, else the per-book update (`book.contentHash`, issue #29);
-  runs on its own isolate, cancellable (`cancel:` future). A cancelled or
-  failed build removes the half-built directory.
+  runs on its own isolate, cancellable (`cancel:` future). Nothing changed
+  (`bookUpdateNeeded`): done at once, without the update lock. The stream
+  ends when the update is committed; its background merge runs on behind it
+  (searches switch to the merged segment). `bookOrder:` the host's book
+  order for the build, the update and its repack (`indexBookOrder`; no
+  `resort` after an update); `threads:` / `lowPriority:` the writers'
+  resources (economy mode). The build is stamped with the database as of its
+  start (fingerprint, per-book hashes, order), commits whole books and
+  resumes after the last committed one when cancelled or killed (a failed
+  build removes what it built); a row it cannot read is indexed empty and
+  reported (`SkippedLine`, `onSkip:`, `BookUpdateReport.skipped`).
+  `needsBuild` says true for a damaged index (the engine's rebuild error,
+  e.g. a segment without its positions file) but false for a passing open
+  error (busy, locked, not accessible now). The search worker opens the index
+  with `noMerge` (`SearchWorker.spawn(noMerge: true)`).
+- `OtzariaSearch` (otzaria_query.dart) carries everything a search needs, the
+  host sets nothing after `toOptions`: `scope:` (`ProximityScope.wordDistance` /
+  `sameParagraph` / `sameSection`), `crossLine:` (on; off for fuzzy, any order,
+  vocalized and paragraph / section scope), `negativeCustomSpacing:`,
+  `lineRanges:` (an in-book search: `(bookId, firstLineIndex, lastLineIndex)`,
+  `SearchOptions.lineRanges`), `hitReference:` (`HitReference.tocPath`, the
+  TOC path as Otzaria 7.6.2's result title; `SearchOptions.hitReference`,
+  default `heRef`); a user regex of words takes the distance / order; a
+  several-word alternative goes as a phrase (`alternativesAsPhrases`) where
+  the engine takes it.
+- User documents: `normalizeUserPath` keeps a POSIX path's root; keys stored
+  without it are found under both forms (`userKeyView`), no rebuild.
 - Footnotes as parts of their line (roadmap G13, opt-in): `buildOrUpdateIndex(...,
   options: IndexOptions(textParts: true))` lays each line out as Otzaria 7.6.2
   indexes it (`note_layout.dart`, read in its source:

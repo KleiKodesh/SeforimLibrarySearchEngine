@@ -23,6 +23,11 @@ bool isUserRegex(String query) {
 /// whole line (paragraph), or the whole section.
 enum NegativeScope { wordDistance, sameParagraph, sameSection }
 
+/// Otzaria's `SearchScope` for the positive query: the words within the
+/// distance (the default), anywhere in one line (paragraph), or anywhere in
+/// one section.
+enum ProximityScope { wordDistance, sameParagraph, sameSection }
+
 /// Otzaria's per-word option keys (literal Hebrew strings in Otzaria).
 abstract final class OtzariaOption {
   static const grammaticalPrefixes = 'קידומות דקדוקיות';
@@ -195,14 +200,25 @@ int _rootLength(String w) =>
 
 /// A user regex query (`/.../`, valid) as the engine's words: one regex word
 /// per space-separated part, or (Otzaria's line kind) a line regex, which
-/// keeps at most [otzariaMaxLineHits] matching lines.
-SearchOptions userRegexOptions(String query, {int contextWords = 8}) {
+/// keeps at most [otzariaMaxLineHits] matching lines. [proximity]: the
+/// words kind's distance / order over its parts (none for one part or the
+/// line kind).
+SearchOptions userRegexOptions(String query, {int contextWords = 8, Proximity? proximity}) {
   final q = query.trim();
   if (parseUserRegex(q).kind == UserRegexKind.crossSpace) {
     return SearchOptions(lineRegex: q, contextWords: contextWords, maxHits: otzariaMaxLineHits);
   }
-  final parts = q.substring(1, q.length - 1).split(RegExp(r'\s+')).where((p) => p.isNotEmpty);
-  return SearchOptions(terms: [for (final p in parts) WordSpec(p, regex: p)], contextWords: contextWords);
+  final parts = q.substring(1, q.length - 1).split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+  return SearchOptions(
+      terms: [for (final p in parts) WordSpec(p, regex: p)],
+      contextWords: contextWords,
+      proximity: parts.length > 1 ? proximity : null);
+}
+
+/// The number of regex words of a user regex query of the words kind.
+int _userRegexWordCount(String query) {
+  final q = query.trim();
+  return q.substring(1, q.length - 1).split(RegExp(r'\s+')).where((p) => p.isNotEmpty).length;
 }
 
 /// Whether [o] searches regex words (a host then marks every match:
@@ -231,6 +247,11 @@ class OtzariaSearch {
     this.customSpacing,
     this.negativeQuery = '',
     this.negativeDistance,
+    this.negativeCustomSpacing,
+    this.scope = ProximityScope.wordDistance,
+    this.crossLine = true,
+    this.lineRanges,
+    this.hitReference = HitReference.tocPath,
     this.negativeScope = NegativeScope.wordDistance,
     this.negativeWordOptions,
     Map<int, List<String>>? negativeAlternativeWords,
@@ -302,6 +323,35 @@ class OtzariaSearch {
   /// Otzaria's negativeDistance: the negative words' distance under
   /// [NegativeScope.wordDistance]. Null = [distance], as Otzaria.
   final int? negativeDistance;
+
+  /// Otzaria's negativeCustomSpacing: the negative words' gap per consecutive
+  /// pair (index i = between negative word i and i+1), as [customSpacing] for
+  /// the positive words: a missing pair takes [negativeDistance] (else
+  /// [distance]), and the pairs are in order. Null or empty = that distance
+  /// for every pair, in the positive query's order.
+  final Map<int, int>? negativeCustomSpacing;
+
+  /// Otzaria's positive SearchScope: the words within the distance (default),
+  /// anywhere in one line ([ProximityScope.sameParagraph]: no distance, any
+  /// order), or anywhere in one section ([ProximityScope.sameSection]).
+  final ProximityScope scope;
+
+  /// Cross-line matching as Otzaria runs it: a phrase may continue onto the
+  /// next line. On by default; the profile turns it off where Otzaria does
+  /// not cross lines: the fuzzy mode, any order (without custom spacing),
+  /// a vocalized search (nikud / te'amim, global or on a word), a paragraph
+  /// or section scope, and a user regex. False: never. The host sets nothing
+  /// after [toOptions].
+  final bool crossLine;
+
+  /// An in-book search: `(bookId, firstLineIndex, lastLineIndex)` ranges
+  /// ([SearchOptions.lineRanges]; the engine resolves them, so the limit
+  /// counts only lines in range). Null = the whole library.
+  final List<(int, int, int)>? lineRanges;
+
+  /// How the results' references are written ([SearchOptions.hitReference]):
+  /// Otzaria's TOC path by default.
+  final HitReference hitReference;
 
   /// Otzaria's negativeSearchOptions as the app sends them
   /// (`effectiveNegativeSearchOptions`: its negative global set expanded onto
@@ -525,14 +575,13 @@ class OtzariaSearch {
     // whole line, no limits.
     // The engine takes no rule from the positive query: the rule is sent here.
     final limits = negativeScope == NegativeScope.wordDistance && words.length > 1;
-    // the demo has no separate negative spacing (Otzaria's
-    // negativeCustomSpacing, which defaults to none): negativeDistance ??
-    // distance for every pair, with the positive order
+    // Otzaria's negativeCustomSpacing per pair (a missing pair: negativeDistance ??
+    // distance); without it that distance for every pair, with the positive order
     // sameSection: the engine drops every line of a section holding every
     // negative word (the index keeps each line's section id)
     return ExcludeOptions(
         phraseAlternatives: _phraseAlternatives(words, (i) => options[i]),
-        proximity: limits ? _proximity(words.length, null, distance: negativeDistance ?? distance) : null,
+        proximity: limits ? _proximity(words.length, negativeCustomSpacing, distance: negativeDistance ?? distance) : null,
         sameSection: negativeScope == NegativeScope.sameSection,
         sameSectionAdjacent: negativeScope == NegativeScope.sameSection && positionsIndex);
   }
@@ -570,7 +619,15 @@ class OtzariaSearch {
     // query or grouping); an invalid one is searched as words with every
     // option, as Otzaria's app does.
     if (isUserRegex(query) && parseUserRegex(query).kind != UserRegexKind.invalid) {
-      return userRegexOptions(query, contextWords: contextWords);
+      // the words kind takes the distance / order as any search (Otzaria
+      // 7.6.2's regex words query); a paragraph scope or a partial mode has none
+      final n = parseUserRegex(query).kind == UserRegexKind.crossSpace ? 0 : _userRegexWordCount(query);
+      final partial = mode == SearchMode.advanced && wordMatchMode != WordMatchMode.all;
+      final s = userRegexOptions(query,
+          contextWords: contextWords,
+          proximity: n > 1 && scope == ProximityScope.wordDistance && !partial ? _proximity(n, customSpacing) : null);
+      if (scope == ProximityScope.sameSection && n > 1) s.sameSection = true;
+      return _hostFields(s);
     }
     // `|` and `%` are FtsLib syntax in the engine's query string: an Otzaria
     // word is literal, so they are dropped from it.
@@ -669,6 +726,30 @@ class OtzariaSearch {
     } else if (words.length > 1 && !partial && mode != SearchMode.fuzzy) {
       s.proximity = _proximity(words.length, customSpacing);
     }
+    // Otzaria's positive scope: a line holds every word anywhere (no distance,
+    // any order), or a section does (the engine's same-section rule)
+    if (scope == ProximityScope.sameParagraph && !lexicalPhrase) s.proximity = null;
+    if (scope == ProximityScope.sameSection) s.sameSection = true;
+    s.crossLine = crossLine &&
+        mode != SearchMode.fuzzy &&
+        !(anyOrder && (customSpacing == null || customSpacing!.isEmpty)) &&
+        !_vocalized() &&
+        scope == ProximityScope.wordDistance;
+    // a several-word alternative (Otzaria's alternativeWords, e.g. a name of
+    // two words) as a phrase in its word's place, where the engine takes it:
+    // one word, or the words in order within a distance
+    final multiWord = terms.any((t) => t.alternatives.any((a) => a is WordSpec && a.text.trim().contains(RegExp(r'\s'))));
+    if (multiWord) {
+      final takes = !partial &&
+          scope != ProximityScope.sameSection &&
+          (words.length == 1 || (s.proximity != null && s.proximity!.gaps != null));
+      if (takes) {
+        s.alternativesAsPhrases = true;
+      } else {
+        warnings.add('an alternative of several words is searched word by word here '
+            '(any order, partial matching or a paragraph / section scope)');
+      }
+    }
     // Otzaria's lexical expansion (the package's step): in fuzzy mode every
     // word takes its dictionary forms, the fuzzy words ranked as Otzaria's
     // lexical fuzzy query; a lexical fuzzy phrase word (the whole query, or
@@ -679,6 +760,21 @@ class OtzariaSearch {
           phraseWords: {for (var k = 0; k < words.length; k++) if (lexicalPhrase || sentPhrases[k] != null) k});
     }
     _otzariaLimits(s);
-    return s;
+    return _hostFields(s);
   }
+
+  /// A vocalized search: Otzaria's nikud / te'amim, global or on a word
+  /// (advanced mode only: exact and fuzzy drop those options).
+  bool _vocalized() {
+    if (mode != SearchMode.advanced) return false;
+    bool voc(Iterable<String> o) => o.contains(OtzariaOption.nikud) || o.contains(OtzariaOption.teamim);
+    if (voc([for (final e in globalOptions.entries) if (e.value) e.key])) return true;
+    return wordOptions.values.any(voc);
+  }
+
+  /// The profile's fields every search carries: the in-book line ranges and
+  /// the reference style.
+  SearchOptions _hostFields(SearchOptions s) => s
+    ..lineRanges = lineRanges
+    ..hitReference = hitReference;
 }

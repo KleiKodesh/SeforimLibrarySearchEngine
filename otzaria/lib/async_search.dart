@@ -57,7 +57,14 @@ final class SearchWorker {
   /// Starts a worker isolate that opens the index at [directory].
   /// [nativePath] is the native library to load there (the
   /// `SEFORIM_SEARCH_NATIVE` / default resolution when null).
-  static Future<SearchWorker> spawn(String directory, {String? nativePath}) async {
+  ///
+  /// [noMerge] (default on): the index opens with no merges of its own
+  /// ([SeforimIndex.open] `noMerge`), so an interrupted background merge
+  /// does not restart (and hold the update lock) on every open; the index
+  /// builder's [SeforimIndexBuilder.ensure] resumes it, or the host calls
+  /// [startBackgroundMerge]. False: the engine's own behaviour (the open
+  /// restarts it and warms the pages).
+  static Future<SearchWorker> spawn(String directory, {String? nativePath, bool noMerge = true}) async {
     final receive = ReceivePort();
     final ready = Completer<SendPort>();
     SearchWorker? worker;
@@ -77,7 +84,7 @@ final class SearchWorker {
       }
     });
     try {
-      final isolate = await Isolate.spawn(_workerMain, (receive.sendPort, directory, nativePath),
+      final isolate = await Isolate.spawn(_workerMain, (receive.sendPort, directory, nativePath, noMerge),
           debugName: 'otzaria_search worker', onExit: receive.sendPort);
       final send = await ready.future;
       return worker = SearchWorker._(isolate, send, receive);
@@ -580,12 +587,12 @@ void _closeObject(Object o) {
 
 // -- worker isolate --
 
-void _workerMain((SendPort, String, String?) args) {
-  final (reply, directory, nativePath) = args;
+void _workerMain((SendPort, String, String?, bool) args) {
+  final (reply, directory, nativePath, noMerge) = args;
   final SeforimIndex index;
   try {
     SeforimNative.load(nativePath);
-    index = SeforimIndex.open(directory);
+    index = SeforimIndex.open(directory, noMerge: noMerge);
   } catch (e, st) {
     reply.send((e, st.toString()));
     return;

@@ -128,6 +128,11 @@ impl std::fmt::Display for Error {
     }
 }
 
+/// The start of the error of an index that must be built again (a contract
+/// of the C ABI, `indexNeedsRebuildPrefix` / `EngineErrors.NeedsRebuildPrefix`
+/// in the hosts): delete the directory, create the index fresh and feed it.
+pub const NEEDS_REBUILD_PREFIX: &str = "index needs rebuild: ";
+
 /// [`Error::StaleResume`]'s message; hosts recognize it by this prefix
 /// (`stale resume:`).
 pub const STALE_RESUME_MESSAGE: &str =

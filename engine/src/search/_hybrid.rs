@@ -543,7 +543,7 @@ impl LineIndex {
                     "hybrid search: give full_text or full_text_request, not both".into(),
                 ))
             }
-            (Some(options), None) => Some(options.to_request(self.options.keep_marks)?),
+            (Some(options), None) => Some(self.request_of(options)?),
             (None, Some(low)) => Some(low.clone()),
             (None, None) if request.semantic.mode == HybridMode::Semantic => None,
             (None, None) => {

@@ -502,6 +502,13 @@ namespace KitveiHakodesh.Search
         /// overlaps allowed; an empty list = no hits. Null = every position. Combined with
         /// <see cref="Books"/>.</summary>
         public List<(long First, long Last)>? PositionRanges { get; set; }
+        /// <summary>Filtered search by lines of a book (an in-book search): inclusive
+        /// (BookId, FirstLine, LastLine) ranges, a line counted from 0 in its book (seforim.db's
+        /// <c>lineIndex</c>; a user document's line). The engine resolves them into positions over
+        /// the index and its peers before the search, so the hit limit counts only lines in range.
+        /// Combined with <see cref="Books"/> and <see cref="PositionRanges"/>; an empty list = no
+        /// hits. Null = no line filter.</summary>
+        public List<(long BookId, long FirstLine, long LastLine)>? LineRanges { get; set; }
         /// <summary>Catalog positions the caller already holds (FtsLib's <c>skipPositions</c>):
         /// a bitmap, bit <c>p &amp; 7</c> of byte <c>p &gt;&gt; 3</c> = engine position <c>p</c>
         /// (0-based). A line at a set position is no hit. Null = none.</summary>
@@ -614,6 +621,16 @@ namespace KitveiHakodesh.Search
                 {
                     if (r.First < 0 || r.Last < 0) throw new ArgumentOutOfRangeException(nameof(PositionRanges));
                     w.BeginArray().Long(r.First).Long(r.Last).End();
+                }
+                w.End();
+            }
+            if (LineRanges != null)
+            {
+                w.Name("line_ranges").BeginArray();
+                foreach (var r in LineRanges)
+                {
+                    if (r.BookId < 0 || r.FirstLine < 0 || r.LastLine < 0) throw new ArgumentOutOfRangeException(nameof(LineRanges));
+                    w.BeginArray().Long(r.BookId).Long(r.FirstLine).Long(r.LastLine).End();
                 }
                 w.End();
             }

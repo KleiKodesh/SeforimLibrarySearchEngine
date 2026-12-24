@@ -2950,3 +2950,74 @@ fn first_values_per_hit() {
     assert_eq!(index.first_values("book_id", &ids).unwrap(), vec![7, 8]);
     assert_eq!(index.first_values("book_id", &[42]).unwrap(), vec![0]);
 }
+
+/// `line_ranges` (an in-book search): the lines of a book's range, the same
+/// as the whole search filtered to them; `max_hits` counts only them; a
+/// second segment (a per-book update's copy) and other books are left out.
+#[test]
+fn line_ranges_are_the_full_search_filtered() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = "\u{05EA}\u{05D5}\u{05E8}\u{05D4}";
+    // books 1, 2, 3 of 10 lines each at positions 0..30; every line holds the word
+    let lines: Vec<LineDoc> = (0..30u64).map(|i| line(1000 + i, i, 1 + i / 10, &format!("{w} {i}"))).collect();
+    let index = build(dir.path(), IndexOptions::default(), &lines);
+    let opts = |ranges: Option<Vec<(u64, u64, u64)>>| SearchOptions {
+        line_ranges: ranges,
+        ..ftslib_query_syntax::opts_plain(w)
+    };
+    let found = |o: SearchOptions| -> Vec<u64> { index.search_options(&o).unwrap().hits.iter().map(|h| h.line_id).collect() };
+    let all = found(opts(None));
+    assert_eq!(all.len(), 30);
+    // book 2's lines 3..=6: positions 13..=16
+    let want: Vec<u64> = all.iter().copied().filter(|id| (1013..=1016).contains(id)).collect();
+    assert_eq!(found(opts(Some(vec![(2, 3, 6)]))), want);
+    // two books, a range past the book's end, an empty range, an unknown book
+    assert_eq!(
+        found(opts(Some(vec![(3, 8, 50), (1, 0, 0), (2, 5, 4), (99, 0, 9)]))),
+        vec![1000, 1028, 1029]
+    );
+    assert!(found(opts(Some(vec![]))).is_empty());
+    // max_hits counts after the filter
+    let capped = index
+        .search_options(&SearchOptions { max_hits: Some(2), ..opts(Some(vec![(3, 0, 9)])) })
+        .unwrap();
+    assert_eq!(capped.hits.iter().map(|h| h.line_id).collect::<Vec<_>>(), vec![1020, 1021]);
+    // ANDed with position_ranges and books
+    assert_eq!(found(SearchOptions { position_ranges: Some(vec![(14, 100)]), ..opts(Some(vec![(2, 3, 6)])) }), vec![1014, 1015, 1016]);
+    assert!(found(SearchOptions { books: Some(vec![1]), ..opts(Some(vec![(2, 3, 6)])) }).is_empty());
+    // book 2 written again in a new segment (its old copy deleted): its lines counted from its new first position
+    let mut wr = index.writer(50_000_000, 1).unwrap();
+    wr.delete_book(2).unwrap();
+    for i in 0..10u64 {
+        wr.add(&line(2000 + i, 100 + i, 2, &format!("{w} {i}"))).unwrap();
+    }
+    wr.commit(None).unwrap();
+    index.reload().unwrap();
+    assert_eq!(found(opts(Some(vec![(2, 3, 6)]))), vec![2003, 2004, 2005, 2006]);
+    // the count takes the ranges too
+    assert_eq!(index.count_options(&opts(Some(vec![(2, 3, 6)])), None).unwrap().total, 4);
+}
+
+/// An index with positions whose segment lost its positions file is refused
+/// at the open with the rebuild error (tantivy would read it as empty and
+/// every phrase search fail).
+#[test]
+fn missing_positions_file_needs_rebuild() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = build(dir.path(), IndexOptions { positions: true, keep_marks: false }, &[line(1, 0, 1, "\u{05D0}\u{05D1}")]);
+    drop(index);
+    let pos: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "pos"))
+        .collect();
+    assert_eq!(pos.len(), 1);
+    assert!(LineIndex::open(dir.path()).is_ok());
+    std::fs::remove_file(&pos[0]).unwrap();
+    let err = LineIndex::open(dir.path()).err().expect("refused").to_string();
+    assert!(err.starts_with(NEEDS_REBUILD_PREFIX), "{err}");
+    // an index without positions has none to lose
+    let dir = tempfile::tempdir().unwrap();
+    drop(build(dir.path(), IndexOptions { positions: false, keep_marks: false }, &[line(1, 0, 1, "\u{05D0}\u{05D1}")]));
+    assert!(LineIndex::open(dir.path()).is_ok());
+}

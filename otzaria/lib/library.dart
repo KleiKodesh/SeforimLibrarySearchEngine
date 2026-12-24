@@ -214,9 +214,26 @@ final class SeforimLibrary {
   /// [SeforimDataSource] on the build isolate. Call before
   /// [SeforimLibrary.open] on a first run, and on a DB change (close the
   /// library first: a rebuild replaces the directory; then open again).
+  ///
+  /// [bookOrder]: the host's own book order (book ids, first first): the build,
+  /// the per-book update and its repack follow it, so no [resort] is needed
+  /// after an update. [threads] / [lowPriority]: the writers' resources (an
+  /// economy mode: 1 thread, low priority). The stream ends when the index is
+  /// searchable: an update's background merge goes on behind it.
   static Stream<IndexBuildProgress> buildOrUpdateIndex(SeforimDataSourceOpener open, String indexDir,
-          {IndexOptions options = const IndexOptions(), Future<void>? cancel, String? nativePath}) =>
-      SeforimIndexBuilder.ensure(open, indexDir, options: options, cancel: cancel, nativePath: nativePath);
+          {IndexOptions options = const IndexOptions(),
+          Future<void>? cancel,
+          String? nativePath,
+          List<int>? bookOrder,
+          int threads = 0,
+          bool lowPriority = false}) =>
+      SeforimIndexBuilder.ensure(open, indexDir,
+          options: options,
+          cancel: cancel,
+          nativePath: nativePath,
+          bookOrder: bookOrder,
+          threads: threads,
+          lowPriority: lowPriority);
 
   /// True when [indexDir] needs [buildOrUpdateIndex] before [open].
   static bool needsBuild(String indexDir, {IndexOptions? options}) =>
@@ -481,6 +498,7 @@ final class SeforimLibrary {
     Future<void> run() async {
       try {
         final s = session = await worker.searchStreaming(options, cancel: token);
+        _referenceStyle[s] = options.hitReference;
         if (matchMode != SnippetMatchMode.bestWindow) await s.setMatchMode(matchMode);
         if (grouping != null) {
           if (options.lineRegex != null) {
@@ -744,7 +762,7 @@ final class SeforimLibrary {
       final sib = [for (final g in page) g.members.skip(1).toList()];
       final sibIds = [for (final l in sib) for (final h in l) h.lineId];
       final (where, sources) = await _locations(sibIds);
-      final refs = await source.heRefs([for (final id in sibIds) if (!_isUser(id)) id]);
+      final refs = await _references(s, sibIds);
       final counts = done && withCounts ? await _exactCounts(s) : null;
       if (stopped()) break;
       checkCancel();
@@ -873,7 +891,7 @@ final class SeforimLibrary {
       final sib = [for (final g in page) g.members.skip(1).take(mergedSiblingsCap).toList()];
       final sibIds = [for (final l in sib) for (final h in l) h.lineId];
       final (where, sources) = await _locations(sibIds);
-      final refs = await source.heRefs([for (final id in sibIds) if (!_isUser(id)) id]);
+      final refs = await _references(s, sibIds);
       final done = at >= end;
       out.add(ResultPage([
         for (var i = 0; i < reps.length; i++)
@@ -1002,8 +1020,7 @@ final class SeforimLibrary {
       if (shortUser.isNotEmpty) ...await _userContext(shortUser, texts),
     };
     final (where, userSources) = await _locations(placed.map((h) => h.lineId));
-    final libIds = [for (final h in placed) if (!_isUser(h.lineId)) h.lineId];
-    final refs = libIds.isEmpty ? const <int, String>{} : await source.heRefs(libIds);
+    final refs = await _references(s, [for (final h in placed) h.lineId]);
     final titles = await bookTitles();
     final userTitles = userSources.isEmpty ? const <int, String>{} : await _userBookTitles();
     stage('rows');
@@ -1026,6 +1043,64 @@ final class SeforimLibrary {
           userSource: userSources[placed[i].lineId],
         ),
     ];
+  }
+
+  /// Each search session's [SearchOptions.hitReference].
+  final _referenceStyle = Expando<HitReference>();
+
+  /// The references of [ids] (results of session [s]) in its style: the
+  /// library lines' `heRef`, or ([HitReference.tocPath]) their TOC path (a line
+  /// without one keeps its `heRef`) and a user line's heading or page. Read
+  /// only for these ids.
+  Future<Map<int, String>> _references(AsyncSearchSession s, List<int> ids) async {
+    final style = _referenceStyle[s] ?? HitReference.heRef;
+    final lib = [for (final id in ids) if (!_isUser(id)) id];
+    final user = [for (final id in ids) if (_isUser(id)) id];
+    final out = <int, String>{};
+    if (lib.isNotEmpty) {
+      final src = source;
+      if (style == HitReference.tocPath && src is TocPathSource) {
+        final paths = await (src as TocPathSource).tocPaths(lib);
+        out.addAll(paths);
+        final rest = [for (final id in lib) if (!paths.containsKey(id)) id];
+        if (rest.isNotEmpty) out.addAll(await src.heRefs(rest));
+      } else {
+        out.addAll(await src.heRefs(lib));
+      }
+    }
+    if (user.isNotEmpty && style == HitReference.tocPath) out.addAll(await _userReferences(user));
+    return out;
+  }
+
+  /// A user line's reference: the heading that opens its section (the line
+  /// its same-section scope starts at, when that line is a stored heading),
+  /// else its page ([UserLineSource.locator], e.g. a PDF page); absent when
+  /// neither is known.
+  Future<Map<int, String>> _userReferences(List<int> ids) async {
+    final user = _user;
+    if (user == null) return const {};
+    final openers = await worker.firstValues('section_id', ids);
+    final heads = [for (final o in openers.toSet()) if (o != 0) o];
+    final texts = heads.isEmpty ? const <String?>[] : await user.lineTexts(heads);
+    final heading = <int, String>{};
+    for (var i = 0; i < heads.length; i++) {
+      final t = texts[i];
+      if (t == null || !t.trimLeft().startsWith(RegExp('<h[1-6]', caseSensitive: false))) continue;
+      final plain = t.replaceAll(RegExp(r'<[^>]*>'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (plain.isNotEmpty) heading[heads[i]] = plain;
+    }
+    final sources = user.lineSources(ids);
+    final out = <int, String>{};
+    for (var i = 0; i < ids.length; i++) {
+      final h = heading[openers[i]];
+      final page = sources[i]?.locator ?? 0;
+      if (h != null) {
+        out[ids[i]] = h;
+      } else if (page > 0) {
+        out[ids[i]] = 'עמוד $page';
+      }
+    }
+    return out;
   }
 
   /// Exact totals of [options]: all lines and per book id. Counted without
@@ -1112,7 +1187,8 @@ final class SeforimLibrary {
   /// Re-sorts the index into the host's own catalog order (book ids, first
   /// first; a book left out goes after the listed ones): one merge on the
   /// worker, then searches come back in that order. A later per-book update
-  /// repacks in seforim.db's catalog order again.
+  /// repacks in seforim.db's catalog order again, unless [buildOrUpdateIndex]
+  /// gets the same `bookOrder`.
   Future<void> resort(List<int> bookOrder, {SearchCancelToken? cancel}) async {
     final w = await worker.openWriter();
     await w.resortAndClose(bookOrder, cancel: cancel);

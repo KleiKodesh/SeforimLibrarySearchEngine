@@ -888,6 +888,20 @@ impl SearchResult {
 
 // ── Hit scope: the book filter and the position ranges ───────────────
 
+/// The positions inside one range of `a` and one of `b` (inclusive ranges, any order).
+fn intersect_position_ranges(a: &[(u64, u64)], b: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut out = Vec::new();
+    for &(a0, a1) in a {
+        for &(b0, b1) in b {
+            let (lo, hi) = (a0.max(b0), a1.min(b1));
+            if lo <= hi {
+                out.push((lo, hi));
+            }
+        }
+    }
+    out
+}
+
 /// Which lines a search may return: the book filter (`books`) and the
 /// catalog-position ranges (`position_ranges`) together. One check per
 /// doc, shared by the collector, the cross-line pass and the line regex.
@@ -1547,6 +1561,49 @@ impl LineIndex {
             *cache = Some((id, max_doc, map.clone()));
         }
         Ok(map)
+    }
+
+    /// `options` as this index's request: [`SearchOptions::to_request`] with
+    /// its `line_ranges` resolved into position ranges (and books) over this
+    /// index and its attached peers, as they are now.
+    pub(crate) fn request_of(&self, options: &SearchOptions) -> Result<SearchRequest> {
+        let mut request = options.to_request(self.options.keep_marks)?;
+        if let Some(lines) = &options.line_ranges {
+            self.resolve_line_ranges(lines, &mut request)?;
+        }
+        Ok(request)
+    }
+
+    /// `(book, first_line, last_line)` ranges as positions: each book's least live position
+    /// (this index first, then each peer: the index that holds it) plus the line numbers. The
+    /// result is ANDed with the request's `position_ranges` and its `books`, so the filter is
+    /// exact even where two books' positions overlap (until a per-book update's repack).
+    fn resolve_line_ranges(&self, lines: &[(u64, u64, u64)], request: &mut SearchRequest) -> Result<()> {
+        let snapshot = self.set_snapshot();
+        let books: std::collections::HashSet<u64> = lines.iter().map(|l| l.0).collect();
+        let all = std::iter::once(self).chain(snapshot.peers.iter().map(|p| p.as_ref()));
+        let mut first: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
+        for (index, searcher) in all.zip(&snapshot.searchers) {
+            for (book, position) in index.own_book_first_positions(&books, searcher)? {
+                first.entry(book).or_insert(position);
+            }
+        }
+        let ranges: Vec<(u64, u64)> = lines
+            .iter()
+            .filter(|&&(_, a, b)| a <= b)
+            .filter_map(|&(book, a, b)| first.get(&book).map(|&f| (f.saturating_add(a), f.saturating_add(b))))
+            .collect();
+        request.position_ranges = Some(match request.position_ranges.take() {
+            None => ranges,
+            Some(old) => intersect_position_ranges(&old, &ranges),
+        });
+        let mut wanted: Vec<u64> = match request.books.take() {
+            None => books.into_iter().collect(),
+            Some(old) => old.into_iter().filter(|b| books.contains(b)).collect(),
+        };
+        wanted.sort_unstable();
+        request.books = Some(wanted);
+        Ok(())
     }
 
     /// This index and its attached peers with one searcher each, taken now: the view a search
@@ -2236,7 +2293,7 @@ impl LineIndex {
     /// string is parsed by FtsLib's rules and each word becomes one walk with
     /// its options (global, overridden per word).
     pub fn search_options(&self, options: &SearchOptions) -> Result<SearchResult> {
-        self.search(&options.to_request(self.options.keep_marks)?)
+        self.search(&self.request_of(options)?)
     }
 
     /// Runs `request`. Every matching line comes back in `request.order`
@@ -2256,7 +2313,7 @@ impl LineIndex {
         options: &SearchOptions,
         cancel: Option<CancelToken>,
     ) -> Result<SearchResult> {
-        self.search_cancellable(&options.to_request(self.options.keep_marks)?, cancel)
+        self.search_cancellable(&self.request_of(options)?, cancel)
     }
 
     /// [`search`](Self::search) with a cancel token (see
@@ -2329,7 +2386,7 @@ impl LineIndex {
         options: &SearchOptions,
         cancel: Option<CancelToken>,
     ) -> Result<SearchResult> {
-        self.search_streaming(&options.to_request(self.options.keep_marks)?, cancel)
+        self.search_streaming(&self.request_of(options)?, cancel)
     }
 
     /// The totals of `request` (every line passing every filter, in all and
@@ -2380,7 +2437,7 @@ impl LineIndex {
 
     /// [`count`](Self::count) for [`SearchOptions`].
     pub fn count_options(&self, options: &SearchOptions, cancel: Option<CancelToken>) -> Result<SearchCount> {
-        self.count(&options.to_request(self.options.keep_marks)?, cancel)
+        self.count(&self.request_of(options)?, cancel)
     }
 
     /// The index's current order identity (see [`SearchInfo::order_stamp`]):

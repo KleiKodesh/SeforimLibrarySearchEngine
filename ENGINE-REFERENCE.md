@@ -1270,6 +1270,16 @@ way: every query, collector and statistic sees one index with more segments.
   admit the line), so it covers every way of matching, cross-line pairs (by
   their first line) and the counts. A catalog-ordered scan
   jumps between the scope's doc ranges instead of checking every candidate.
+- **Filtered search by lines of a book** (an in-book search, C ABI 93):
+  `line_ranges` (`[[book_id, first_line, last_line], ...]`, inclusive; C#
+  `LineRanges`, Dart `lineRanges`): a line counted from 0 in its book's
+  position order (seforim.db's `lineIndex`; a user document's line). The
+  index resolves each book's least live position (this index, then its
+  attached peers) and adds the line numbers, before the search
+  (`LineIndex::request_of`), so the ranges become `position_ranges` (ANDed
+  with any given) and `books` (ANDed too): `max_hits`, paging and the counts
+  hold only lines in range. A book with no live line, or an empty list, gives
+  no hits.
 - **Skip held positions** (FtsLib's `skipPositions`, C ABI 40):
   `skip_positions` (base64 bitmap, bit `p & 7` of byte `p >> 3` = position
   `p`, 0-based; C# `SkipPositions` byte[], Dart `skipPositions` Uint8List): a
@@ -3908,6 +3918,7 @@ covers one-letter cores at the cap's cut); README "Differences from FtsLib" name
 `SE_ABI_VERSION` (`engine/src/ffi.rs`): what each version changed, newest first (moved here from the
 constant's comment). Add the new version's line here with every bump.
 
+- 93: search option `line_ranges` (`[[book_id, first_line, last_line], ...]`: an in-book search, resolved by the index and its peers into position ranges before the search, so `max_hits` and paging count only lines in range; C# `LineRanges`, Dart `lineRanges`); an index with positions whose segment lacks its positions file fails to open with `index needs rebuild: ` (`NEEDS_REBUILD_PREFIX`); a word a breaking tag ends (`</h1>`, `<br>`, `<sup>`...) ends at the tag's `<`, not its `>` (highlights take no part of the tag; terms and positions unchanged)
 - 92: combined search `foundational_books` (the host's foundational books: their full-text lines get the ranking's foundational bonus; C# `HybridSearchRequest.FoundationalBooks`, Dart `HybridSearchRequest.foundationalBooks`)
 - 91: se_search_window_terms (per chosen hit, the term ids of its snippet marks in document order, from the index positions with no text: a host's relevance key from which words matched and their order; C# `SearchSession.WindowTerms`, Dart `SearchSession.windowTerms`)
 - 90: search options: the negative words no longer take the positive query's distance / order (no rule of their own = anywhere in the line; `proximity_base` removed); `otzaria_affix_windows` removed; `window_per_form` (the part-of-word window per core form, default off), `ktiv_max_variants` (default 32, no halving under grammatical options), `typo_list_max` (the sampled typo list's length, default 128, no halving in a phrase) and `max_hits` (the most hits kept in delivery order, then `truncated`; default none) added, per word for the first two limits; a line regex no longer stops at 100,000 matching lines by itself (a host sends `max_hits`); `typo_mode` default `edit_roots` (the single edits as core forms, no sampled list), `sampled_list` (old name `otzaria`) keeps Otzaria 7.0.1's; `ktiv_rules` `vav_yod` (old name `otzaria`); `otzaria_relevance` -> `bm25_relevance`, combined search `otzaria_ranking` -> `plain_fusion` (the old names still read); a word's `fuzzy_distance` above 2 accepted (searched at 3 at most); a user regex's pattern limit 10,000 chars instead of 300 (se_regex_plan too: a host's own limit is its check)

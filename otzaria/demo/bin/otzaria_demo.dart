@@ -600,6 +600,15 @@ SearchOptions _buildRequest(SeforimDb db, IndexInfo info, Map<String, String?> o
     positionsIndex: info.positions,
     customSpacing:
         o['spacing'] == null ? null : {for (final (i, g) in o['spacing']!.split(',').indexed) i: int.parse(g.trim())},
+    // Otzaria's positive scope and cross-line rule: the profile decides both
+    scope: switch (o['scope']) {
+      'paragraph' => ProximityScope.sameParagraph,
+      'section' => ProximityScope.sameSection,
+      _ => ProximityScope.wordDistance,
+    },
+    crossLine: o.containsKey('cross-line'),
+    // the demo prints seforim.db's heRef
+    hitReference: HitReference.heRef,
   );
   final request = req.toOptions(contextWords: contextWords);
   final bookFilter = o['book'] == null ? null : db.booksMatching(o['book']!);
@@ -630,13 +639,6 @@ SearchOptions _buildRequest(SeforimDb db, IndexInfo info, Map<String, String?> o
         orElse: () => throw ArgumentError('--typo-mode: edit_roots, sampled_list or full_edit1, not "$m"'));
   }
   req.warnings.toSet().forEach((w) => stderr.writeln('warning: $w'));
-  request.crossLine = o.containsKey('cross-line');
-  request.sameSection = o['scope'] == 'section';
-  // Otzaria's SameParagraph scope: every word in the line, in any order, at any distance
-  if (o['scope'] == 'paragraph') {
-    request.proximity = null;
-    request.crossLine = false;
-  }
   // positions index: each hit keeps the window decided during the search
   // (word-level descriptor); display only finishes it with the text
   request.wordWindows = info.positions;

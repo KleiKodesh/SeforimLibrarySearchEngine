@@ -5,7 +5,7 @@ import 'otzaria_search.dart';
 
 import 'note_ids.dart';
 import 'data_source.dart';
-import 'index_builder.dart' show bookLineDocuments, feedsBook;
+import 'index_builder.dart' show SkippedLine, bookLineDocuments, feedsBook, indexBookOrder, lenientBookReads, reportUnreadable;
 
 /// [updateChangedBooks] stopped by its `cancelled` callback (the books not
 /// committed yet are redone by the next call).
@@ -29,11 +29,16 @@ class BookUpdateReport {
   bool repack = false;
   bool mergeStarted = false;
 
+  /// Lines that could not be read or laid out: written empty (or, for a
+  /// reader that failed mid-book, the rest of that book left out).
+  final skipped = <SkippedLine>[];
+
   @override
   String toString() => !applicable
       ? 'per-book update not applicable: $reason'
       : '$changed changed, $added added, $removed removed books; $linesWritten lines written; '
-          'background ${repack ? 'repack' : 'merge'} ${mergeStarted ? 'started' : 'not needed'}';
+          'background ${repack ? 'repack' : 'merge'} ${mergeStarted ? 'started' : 'not needed'}'
+          '${skipped.isEmpty ? '' : '; ${skipped.length} lines skipped'}';
 }
 
 /// The index payload of the demo: `{"lines":N,"db":fingerprint,"notes":0|1}`
@@ -61,6 +66,37 @@ class _Payload {
 
   @override
   String toString() => jsonEncode(json);
+}
+
+/// The per-book record of an index payload (`"books"`): each book's content
+/// hash, line count and notes-book line count (0 with lines of parts).
+Map<String, List<int>> bookRecord(Map<int, int> hashes, Map<int, int> counts, bool textParts) => {
+      for (final e in hashes.entries)
+        '${e.key}': [e.value, counts[e.key] ?? 0, textParts ? 0 : counts[notesBookId(e.key)] ?? 0]
+    };
+
+/// A stamp of the book order the positions follow (FNV-1a, 32 bit), as the
+/// payload's `"order"` records it.
+String bookOrderStamp(List<int> order) => _orderStamp(order);
+
+/// Whether [updateChangedBooks] would have anything to do on [index]: a book
+/// whose content hash changed, was added or removed, an unfinished update or
+/// background merge, or no per-book record yet. False also when the database
+/// has no content hashes and is the one the index was built from. Reads only
+/// the payload and `book.contentHash`: no writer, no update lock (so a
+/// current index is never held up by another program's lock).
+bool bookUpdateNeeded(SeforimIndex index, SeforimDataSource db) {
+  final payload = _Payload.parse(index.info().payload);
+  if (payload == null) return true;
+  if (index.backgroundMergePending) return true;
+  final hashes = db.bookContentHashes();
+  if (hashes == null) return payload.json['db'] != db.fingerprint();
+  final recorded = payload.books;
+  if (recorded == null || payload.pending.isNotEmpty || recorded.length != hashes.length) return true;
+  for (final e in hashes.entries) {
+    if (recorded[e.key]?[0] != e.value) return true;
+  }
+  return false;
 }
 
 /// A stamp of the catalog book order the positions follow (FNV-1a, 32 bit).
@@ -91,8 +127,20 @@ String _orderStamp(List<int> order) {
 /// first; each commit holds whole books only, with their new hashes; the
 /// next call redoes what is left. Counts stay "exact" meanwhile (Otzaria's
 /// behaviour, no stale flag).
+///
+/// [bookOrder]: the host's own book order ([indexBookOrder]): the written
+/// books' positions and a repack follow it, so the host needs no re-sort
+/// after an update. Null: seforim.db's catalog order. [threads] /
+/// [lowPriority]: the update writer's resources (2 threads, normal priority
+/// by default; an app's economy mode: 1, true). A line that cannot be read
+/// or laid out is written empty and listed in [BookUpdateReport.skipped].
 BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
-    {void Function(String)? log, int linesPerCommit = 20000, bool Function()? cancelled}) {
+    {void Function(String)? log,
+    int linesPerCommit = 20000,
+    bool Function()? cancelled,
+    List<int>? bookOrder,
+    int threads = 2,
+    bool lowPriority = false}) {
   final report = BookUpdateReport();
   BookUpdateReport notApplicable(String why) => report
     ..applicable = false
@@ -110,7 +158,7 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
   final textParts = info.textParts;
   // built with the removed appended footnote layout: only a rebuild fits it
   if (info.oldNoteLayout) return notApplicable('index built with the old appended footnote layout: rebuild it');
-  final order = [for (final b in db.catalogBookOrder()) if (feedsBook(b, textParts)) b];
+  final order = [for (final b in indexBookOrder(db, bookOrder)) if (feedsBook(b, textParts)) b];
   final counts = db.bookLineCounts();
   final first = <int, int>{}; // engine positions, from 0
   var next = 0;
@@ -184,7 +232,8 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
       '${report.repack ? ' (line counts changed: repack after)' : ''}');
 
   final repackOrder = report.repack ? order : null;
-  final w = index.openWriter(heapBytes: 64000000, threads: 2);
+  final w = index.openWriter(heapBytes: 32000000 * (threads < 1 ? 1 : threads), threads: threads < 1 ? 1 : threads, lowPriority: lowPriority);
+  lenientBookReads(db, true);
   try {
     if (repackOrder != null) index.recordBackgroundMerge(repackOrder);
     payload.pending = books;
@@ -201,7 +250,7 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
           final start = first[id];
           if (start == null) continue;
           final batch = <LineDocument>[];
-          for (final doc in bookLineDocuments(db, id, start, textParts: textParts)) {
+          for (final doc in bookLineDocuments(db, id, start, textParts: textParts, onSkip: report.skipped.add)) {
             batch.add(doc);
             if (batch.length == 1000) {
               w.addAll(batch);
@@ -211,6 +260,7 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
             report.linesWritten++;
           }
           if (batch.isNotEmpty) w.addAll(batch);
+          reportUnreadable(db, id, report.skipped.add);
         }
         recorded[book] = stamp;
       } else {
@@ -233,6 +283,7 @@ BookUpdateReport updateChangedBooks(SeforimIndex index, SeforimDataSource db,
       }
     }
   } finally {
+    lenientBookReads(db, false);
     w.close(); // discards an uncommitted book (the next call redoes it)
   }
   // the engine picks up a recorded repack's order

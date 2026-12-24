@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:otzaria_search/otzaria_query.dart';
-import 'package:otzaria_search/otzaria_search.dart' show SeforimIndex, LineDocument;
+import 'package:otzaria_search/otzaria_search.dart' show SeforimIndex, LineDocument, HitReference, SearchOptions;
 import 'package:test/test.dart';
 
 import 'terms_view.dart';
@@ -236,6 +236,80 @@ void main() {
     } finally {
       dir.deleteSync(recursive: true);
     }
+  });
+
+  test('the profile decides: regex proximity, negative spacing, scope, cross-line, several-word alternatives', () {
+    const a = 'אב', b = 'גד', c = 'הו', d = 'זח';
+    // a user regex of the words kind takes the distance / order as any search
+    final re = OtzariaSearch(query: '/$a $b./', distance: 3).toOptions().toJson();
+    expect(re['proximity'], {'mode': 'ordered', 'gaps': [3]});
+    expect(re.containsKey('cross_line'), isFalse);
+    expect(OtzariaSearch(query: '/$a $b./', distance: 2, anyOrder: true).toOptions().toJson()['proximity'],
+        {'mode': 'any_order', 'distance': 2});
+    expect(OtzariaSearch(query: '/$a./', distance: 2).toOptions().toJson().containsKey('proximity'), isFalse);
+    expect(
+        OtzariaSearch(query: '/$a $b/', distance: 2, scope: ProximityScope.sameParagraph)
+            .toOptions()
+            .toJson()
+            .containsKey('proximity'),
+        isFalse);
+    // negativeCustomSpacing: per pair, a missing pair the negative distance
+    final neg = OtzariaSearch(
+            query: a, negativeQuery: '$b $c $d', distance: 1, negativeDistance: 4, negativeCustomSpacing: {1: 0})
+        .toOptions()
+        .toJson();
+    expect((neg['exclude'] as Map)['proximity'], {'mode': 'ordered', 'gaps': [4, 0]});
+    final negPlain = OtzariaSearch(query: a, negativeQuery: '$b $c', distance: 1, negativeDistance: 4).toOptions().toJson();
+    expect((negPlain['exclude'] as Map)['proximity'], {'mode': 'ordered', 'gaps': [4]});
+    // cross-line: on, off for fuzzy, any order, vocalized, paragraph / section scope
+    bool cross(OtzariaSearch s) => s.toOptions().toJson()['cross_line'] == true;
+    expect(cross(OtzariaSearch(query: '$a $b', distance: 2)), isTrue);
+    expect(cross(OtzariaSearch(query: '$a $b', crossLine: false)), isFalse);
+    expect(cross(OtzariaSearch(query: '$a $b', mode: SearchMode.fuzzy)), isFalse);
+    expect(cross(OtzariaSearch(query: '$a $b', anyOrder: true)), isFalse);
+    expect(cross(OtzariaSearch(query: '$a $b', anyOrder: true, customSpacing: {0: 1})), isTrue);
+    expect(cross(OtzariaSearch(query: '$a $b', globalOptions: {OtzariaOption.nikud: true})), isFalse);
+    expect(
+        cross(OtzariaSearch(query: '$a $b', wordOptions: {
+          1: {OtzariaOption.teamim}
+        })),
+        isFalse);
+    expect(cross(OtzariaSearch(query: '$a $b', scope: ProximityScope.sameParagraph)), isFalse);
+    expect(cross(OtzariaSearch(query: '$a $b', scope: ProximityScope.sameSection)), isFalse);
+    // scope: a paragraph has no distance, a section is the engine's rule
+    final para = OtzariaSearch(query: '$a $b', distance: 2, scope: ProximityScope.sameParagraph).toOptions().toJson();
+    expect(para.containsKey('proximity'), isFalse);
+    final sect = OtzariaSearch(query: '$a $b', distance: 2, scope: ProximityScope.sameSection).toOptions().toJson();
+    expect(sect['same_section'], isTrue);
+    // a several-word alternative: a phrase in its word's place where the engine takes it
+    final alt = OtzariaSearch(query: '$a $b', distance: 1, alternativeWords: {
+      0: ['$c $d']
+    });
+    expect(alt.toOptions().toJson()['alternatives_as_phrases'], isTrue);
+    final one = OtzariaSearch(query: a, alternativeWords: {
+      0: ['$c $d']
+    });
+    expect(one.toOptions().toJson()['alternatives_as_phrases'], isTrue);
+    final anyOrder = OtzariaSearch(query: '$a $b', anyOrder: true, alternativeWords: {
+      0: ['$c $d']
+    });
+    expect(anyOrder.toOptions().toJson().containsKey('alternatives_as_phrases'), isFalse);
+    expect(anyOrder.warnings, isNotEmpty);
+    expect(
+        OtzariaSearch(query: '$a $b', alternativeWords: {
+          0: [c]
+        }).toOptions().toJson().containsKey('alternatives_as_phrases'),
+        isFalse);
+    // in-book line ranges and the reference style ride on the options
+    final book = OtzariaSearch(query: a, lineRanges: [(7, 10, 20)]).toOptions();
+    expect(book.toJson()['line_ranges'], [
+      [7, 10, 20]
+    ]);
+    expect(book.hitReference, HitReference.tocPath);
+    expect(OtzariaSearch(query: '/$a $b/', lineRanges: [(7, 0, 1)]).toOptions().toJson()['line_ranges'], [
+      [7, 0, 1]
+    ]);
+    expect(SearchOptions().hitReference, HitReference.heRef);
   });
 
   test('otzariaWord: fuzzy is set on the word itself (a word-object alternative inherits no kind flag)', () {

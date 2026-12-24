@@ -760,6 +760,8 @@ pub(crate) fn scan_until(
     let mut tag_name_done = false;
     // Byte of the current tag's '<', and whether the open `<sup>` was transparent.
     let mut tag_lt = 0usize;
+    // the tag's '<' in UTF-16 units: a word a breaking tag ends ends there
+    let mut tag_lt_u = 0usize;
     let mut sup_transparent = false;
     // Byte of the text's last '>' (None: none), read at the first '<': a
     // '<' after it is unterminated (see below).
@@ -881,7 +883,10 @@ pub(crate) fn scan_until(
                     is_word_break_tag(name)
                 };
                 if breaks {
-                    s.element(' ', b, u, visible);
+                    // the word ends where the tag starts (its '<'), so a
+                    // highlight never takes part of the tag (`תשובה</h1`);
+                    // the terms and positions are the same either way
+                    s.element(' ', tag_lt, tag_lt_u, visible);
                 }
                 in_tag = false;
                 tag_len = 0;
@@ -928,6 +933,7 @@ pub(crate) fn scan_until(
             tag_len = 0;
             tag_name_done = false;
             tag_lt = b;
+            tag_lt_u = u;
             b += 1;
             u += 1;
             continue;

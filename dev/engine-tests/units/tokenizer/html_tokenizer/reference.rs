@@ -4,7 +4,7 @@
 //!
 //! 1. FtsLib's HTML layer turns the raw text into visible elements: every
 //!    char outside a tag, a break for each entity (at its `&`) and for each
-//!    word-breaking tag (at its `>`). Inline tags vanish, and so does a
+//!    word-breaking tag (at its `<`, so a word it ends never takes part of the tag). Inline tags vanish, and so does a
 //!    `<sup>` that `html_tokenizer::is_transparent_sup` accepts.
 //! 2. The elements become a plain string (a break is a space) and Otzaria's
 //!    own functions, verbatim ([`seforim_engine::tokenizer::plain_text_tokenizer`]), cut it into words,
@@ -42,6 +42,7 @@ fn elements(text: &str) -> (Vec<Elem>, usize) {
     let mut in_tag = false;
     let mut tag_name_done = false;
     let mut tag_lt = 0usize;
+    let mut tag_lt_u = 0usize;
     let mut sup_transparent = false;
     let mut i = 0usize;
     while i < len {
@@ -59,7 +60,7 @@ fn elements(text: &str) -> (Vec<Elem>, usize) {
                     html_tokenizer::is_word_break_tag(&tag_name)
                 };
                 if breaks {
-                    out.push(Elem { c: ' ', byte: b, utf16: u, width: 0 });
+                    out.push(Elem { c: ' ', byte: tag_lt, utf16: tag_lt_u, width: 0 });
                 }
                 in_tag = false;
                 tag_name.clear();
@@ -79,6 +80,7 @@ fn elements(text: &str) -> (Vec<Elem>, usize) {
             tag_name.clear();
             tag_name_done = false;
             tag_lt = b;
+            tag_lt_u = u;
             i += 1;
             continue;
         }

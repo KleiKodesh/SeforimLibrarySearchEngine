@@ -235,6 +235,25 @@ fn maqaf_and_html() {
 }
 
 #[test]
+fn breaking_tag_ends_the_word_at_its_lt() {
+    // the last word of a heading ends where `</h1>` starts: its span (the
+    // highlight) takes none of the tag; terms and positions are unchanged
+    let text = heb(&["<h1>", ALEF, BET, " ", GIMEL, DALET, "</h1>", HE]);
+    let s = spans(&text);
+    assert_eq!(&text[s[1].1.byte_start..s[1].1.byte_end], heb(&[GIMEL, DALET]));
+    assert_eq!(s[1].1.utf16_end, 4 + 5);
+    assert_eq!(positions(&text), [(heb(&[ALEF, BET]), 0), (heb(&[GIMEL, DALET]), 1), (HE.to_string(), 2)]);
+    // an inline tag inside the word stays in it; the breaking tag after it does not
+    let text = heb(&[ALEF, "<b>", BET, "</b></p>", GIMEL]);
+    let s = spans(&text);
+    assert_eq!(&text[s[0].1.byte_start..s[0].1.byte_end], heb(&[ALEF, "<b>", BET, "</b>"]));
+    let text = heb(&[ALEF, BET, "<sup>1</sup>"]);
+    let s = spans(&text);
+    assert_eq!(&text[s[0].1.byte_start..s[0].1.byte_end], heb(&[ALEF, BET]));
+    assert_same(&heb(&["<h1>", ALEF, BET, "</h1>"]));
+}
+
+#[test]
 fn raw_spans_and_visible_counts() {
     let text = "\u{05E9}\u{05B8}\u{05C1}\u{05DC}\u{05D5}\u{05B9}\u{05DD} \u{05E2}\u{05D5}\u{05DC}\u{05DD}";
     let s = spans(text);

@@ -92,7 +92,7 @@ typedef CompositePartOpener = ({int slot, SeforimDataSourceOpener open});
 /// A part's id that does not fit its slot's range (2^30 and over) throws a
 /// [StateError] naming the slot and id when it is read (an index build reads every
 /// one). Single-isolate use, as its parts.
-class CompositeSeforimDataSource implements SeforimDataSource, LineNotesSource {
+class CompositeSeforimDataSource implements SeforimDataSource, LineNotesSource, TocPathSource {
   /// [parts]: at least one, slots distinct. [closeParts]: [close] closes them.
   CompositeSeforimDataSource(List<CompositePart> parts, {this.closeParts = true}) : parts = List.unmodifiable(parts) {
     if (parts.isEmpty) throw ArgumentError.value(parts, 'parts', 'at least one part');
@@ -197,6 +197,11 @@ class CompositeSeforimDataSource implements SeforimDataSource, LineNotesSource {
   @override
   FutureOr<Map<int, String>> heRefs(Iterable<int> ids) => _lineMap(ids, (s, local) => s.heRefs(local));
 
+  /// Each part's [TocPathSource.tocPaths] (a part that reads none: none).
+  @override
+  FutureOr<Map<int, String>> tocPaths(Iterable<int> ids) =>
+      _lineMap(ids, (s, local) => s is TocPathSource ? (s as TocPathSource).tocPaths(local) : const <int, String>{});
+
   @override
   FutureOr<Map<int, int>> sectionsOf(Iterable<int> ids) =>
       _lineMap(ids, (s, local) => s.sectionsOf(local), (slot, section) => compositeSectionId(slot, section));
@@ -281,6 +286,14 @@ class CompositeSeforimDataSource implements SeforimDataSource, LineNotesSource {
           if (p.source case final SeforimSqlDb db)
             for (final id in db.unreadableLineIds) compositeLineId(p.slot, id),
       };
+
+  /// [SeforimSqlDb.lenientBookLines] on each part that is one.
+  set lenientBookLines(bool on) {
+    for (final p in parts) {
+      final s = p.source;
+      if (s is SeforimSqlDb) s.lenientBookLines = on;
+    }
+  }
 
   /// [SeforimSqlDb.clearUnreadable] on each part that is one.
   void clearUnreadable() {

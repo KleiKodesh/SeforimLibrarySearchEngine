@@ -84,7 +84,7 @@ class LineRead {
 /// leaves the old one working). No cursor stays open between calls
 /// ([bookLines] reads in chunks), so a reopen never closes the DB under a
 /// live cursor. [close] is idempotent. Single-isolate use.
-class SeforimSqlDb implements SeforimDataSource, LineNotesSource {
+class SeforimSqlDb implements SeforimDataSource, LineNotesSource, TocPathSource {
   SeforimSqlDb(String path, SeforimSqlOpener opener) : this._(path, opener, _open(path, opener));
 
   SeforimSqlDb._(this.path, this._opener, _Open o)
@@ -120,6 +120,14 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource {
 
   /// Empties [unreadableLineIds] (call before a search to count only its rows).
   void clearUnreadable() => unreadableLineIds.clear();
+
+  /// An index build's reads ([bookLines]): a row that cannot be decoded is
+  /// read as an empty line (its id and position kept) and recorded in
+  /// [unreadableLineIds], instead of failing the whole build. Off (default):
+  /// [bookLines] throws on such a row.
+  bool lenientBookLines = false;
+
+  String _bookLineText(int id, Object? raw) => lenientBookLines ? _lenientText(id, raw) ?? '' : lineText(id, raw);
 
   static String _fileStamp(String path) {
     final s = File(path).statSync();
@@ -603,7 +611,7 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource {
       var bytes = 0;
       for (final r in rows) {
         final line = DbLine(r[0] as int, bookId, r[1] as int, r[2] as int,
-            lineText(r[0] as int, r[3]));
+            _bookLineText(r[0] as int, r[3]));
         chunk.add(line);
         bytes += 2 * line.text.length + 64;
         if (bytes >= bookLinesChunkBytes) break; // the rest is read again by the next query
@@ -636,7 +644,7 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource {
         b = r[1] as int;
         c = r[2] as int;
         final id = noteLineId(b, c);
-        chunk.add(DbLine(id, bookId, a, 0, lineText(id, r[3])));
+        chunk.add(DbLine(id, bookId, a, 0, _bookLineText(id, r[3])));
         bytes += 2 * chunk.last.text.length + 64;
         if (bytes >= bookLinesChunkBytes) break; // byte budget (issue #20), as bookLines
       }
@@ -854,6 +862,79 @@ class SeforimSqlDb implements SeforimDataSource, LineNotesSource {
     return {
       for (final id in list)
         if (refs[src[id] ?? id] case final r?) id: r,
+    };
+  }
+
+  /// Each line's TOC path ([TocPathSource]): its entry (`line_toc`, the
+  /// authoritative map, else `line.tocEntryId`) and the entry's parents
+  /// (`tocEntry.parentId`), each one's text (`tocText` by `textId`), root
+  /// first, joined with ", ". Windowed: the lines asked, in chunks, and their
+  /// entries' parents level by level, inside one read transaction.
+  @override
+  Map<int, String> tocPaths(Iterable<int> ids) {
+    final list = ids.toList();
+    if (list.isEmpty) return {};
+    final src = {for (final id in list) if (isVirtualId(id)) id: noteSourceOf(id)!.sourceLineId};
+    final real = {for (final id in list) src[id] ?? id}.toList();
+    final paths = _readSnapshot(() {
+      final c = connection;
+      final hasLineToc = _select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='line_toc'").isNotEmpty;
+      if (!_hasColumn(c, 'tocEntry', 'parentId')) return const <int, String>{};
+      final textCol = _hasColumn(c, 'tocEntry', 'textId') && _select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tocText'").isNotEmpty
+          ? 't.text'
+          : _hasColumn(c, 'tocEntry', 'text')
+              ? 'e.text'
+              : null;
+      if (textCol == null) return const <int, String>{};
+      final join = textCol == 't.text' ? ' LEFT JOIN tocText t ON t.id = e.textId' : '';
+      final entryOf = <int, int>{};
+      for (final chunk in _chunks(real)) {
+        final marks = List.filled(chunk.length, '?').join(',');
+        for (final r in _select(
+            hasLineToc
+                ? 'SELECT lineId, tocEntryId FROM line_toc WHERE tocEntryId IS NOT NULL AND lineId IN ($marks)'
+                : 'SELECT id, tocEntryId FROM line WHERE tocEntryId IS NOT NULL AND id IN ($marks)',
+            chunk)) {
+          entryOf[r[0] as int] = r[1] as int;
+        }
+      }
+      // the entries and their parents, level by level
+      final entries = <int, (int?, String)>{};
+      var want = entryOf.values.toSet();
+      while (want.isNotEmpty) {
+        final next = <int>{};
+        for (final chunk in _chunks(want.toList())) {
+          for (final r in _select(
+              'SELECT e.id, e.parentId, $textCol FROM tocEntry e$join WHERE e.id IN (${List.filled(chunk.length, '?').join(',')})',
+              chunk)) {
+            final parent = r[1] as int?;
+            entries[r[0] as int] = (parent, ((r[2] as String?) ?? '').trim());
+            if (parent != null && !entries.containsKey(parent)) next.add(parent);
+          }
+        }
+        want = next.difference(entries.keys.toSet());
+      }
+      final memo = <int, String>{};
+      String path(int entry) => memo[entry] ??= () {
+            final parts = <String>[];
+            final seen = <int>{};
+            int? at = entry;
+            while (at != null && seen.add(at)) {
+              final e = entries[at];
+              if (e == null) break;
+              if (e.$2.isNotEmpty) parts.add(e.$2);
+              at = e.$1;
+            }
+            return parts.reversed.join(', ');
+          }();
+      return {
+        for (final e in entryOf.entries)
+          if (path(e.value) case final p when p.isNotEmpty) e.key: p
+      };
+    });
+    return {
+      for (final id in list)
+        if (paths[src[id] ?? id] case final p?) id: p,
     };
   }
 

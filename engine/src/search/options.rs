@@ -174,6 +174,17 @@ pub struct SearchOptions {
     /// Filtered search by catalog position: inclusive `[first, last]`
     /// ranges (see `SearchRequest::position_ranges`). None = every position.
     pub position_ranges: Option<Vec<(u64, u64)>>,
+    /// Filtered search by lines of a book (an in-book search): inclusive
+    /// `(book_id, first_line, last_line)` ranges, a line counted from 0 in
+    /// its book's position order (a library book: seforim.db's `lineIndex`;
+    /// a user document: its line). The index resolves them into position
+    /// ranges over itself and its attached peers before the search
+    /// ([`crate::LineIndex::search_options`] and the other `*_options`
+    /// calls), so `max_hits` and paging count only lines in range. ANDed
+    /// with `books` and `position_ranges`; a book with no live line, or an
+    /// empty list, gives no hits. None = no line filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_ranges: Option<Vec<(u64, u64, u64)>>,
     /// Catalog positions the caller already holds (see
     /// `SearchRequest::skip_positions`). None = none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -274,6 +285,7 @@ impl Default for SearchOptions {
             max_expanded_terms: crate::DEFAULT_MAX_EXPANDED_TERMS,
             lexical_fuzzy: false,
             position_ranges: None,
+            line_ranges: None,
             skip_positions: None,
             decline_over_cap: false,
             cap_in_scope: false,

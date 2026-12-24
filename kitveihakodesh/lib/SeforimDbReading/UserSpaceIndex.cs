@@ -203,9 +203,13 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             return stored == null || (stored.Contains(TextField) && stored.Contains(PathField));
         }
 
-        /// <summary>The path in its stored form: <c>\</c> becomes <c>/</c>, empty segments are dropped, case is kept.</summary>
-        public static string NormalizePath(string path) =>
-            string.Join("/", path.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries));
+        /// <summary>The path in its stored form: <c>\</c> becomes <c>/</c>, empty segments are dropped, case is kept,
+        /// and a POSIX absolute path keeps its root (<c>/home/a.pdf</c>), as Dart's <c>normalizeUserPath</c>.</summary>
+        public static string NormalizePath(string path)
+        {
+            string joined = string.Join("/", path.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries));
+            return path.StartsWith("/", StringComparison.Ordinal) && joined.Length > 0 ? "/" + joined : joined;
+        }
 
         /// <summary>True for an id of the user range.</summary>
         public static bool IsUserId(long id) => id >= IdBase;
@@ -444,7 +448,7 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
             var e = _reg.Docs[key];
             long first = e.Lines;
             CheckLines(first, batch);
-            string facet = "/" + key;
+            string facet = key.StartsWith("/", StringComparison.Ordinal) ? key : "/" + key;
             var docs = new List<LineDocument>(batch.Count);
             for (int i = 0; i < batch.Count; i++)
             {

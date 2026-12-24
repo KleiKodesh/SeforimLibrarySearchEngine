@@ -303,6 +303,19 @@ enum KtivRules {
   final String wire;
 }
 
+/// How [SeforimLibrary.search] writes a result's reference
+/// ([SearchHit.reference], [GroupSibling]'s).
+enum HitReference {
+  /// The line's `heRef` from seforim.db (e.g. a verse reference). Default.
+  heRef,
+
+  /// The line's table-of-contents path, as Otzaria 7.6.2's result title: its
+  /// TOC entry (`line_toc`) and each parent's text, root first, joined with
+  /// ", ". A user document line: its heading (or its page). Read only for
+  /// the results returned.
+  tocPath,
+}
+
 /// The order of the hits (Otzaria's ResultsOrder).
 enum ResultsOrder {
   /// Catalog order, as FtsLib (the default; costs nothing).
@@ -890,6 +903,7 @@ class SearchOptions {
     this.maxExpandedTerms,
     this.lexicalFuzzy = false,
     this.positionRanges,
+    this.lineRanges,
     this.skipPositions,
     this.declineOverCap = false,
     this.capInScope = false,
@@ -1023,6 +1037,20 @@ class SearchOptions {
   /// hits. Null = every position. Combined with [books].
   List<(int, int)>? positionRanges;
 
+  /// Filtered search by lines of a book (an in-book search): inclusive
+  /// `(bookId, firstLineIndex, lastLineIndex)` ranges, a line counted from 0
+  /// in its book (a library book: seforim.db's `lineIndex`; a user document:
+  /// its line). The engine turns them into catalog positions over the
+  /// library and the attached user index before the search, so [maxHits]
+  /// and the pages count only lines in range. Combined with [books] and
+  /// [positionRanges]; an empty list = no hits. Null = no line filter.
+  List<(int, int, int)>? lineRanges;
+
+  /// How a result's reference text is made ([HitReference]); host-side only
+  /// (not sent to the engine). [SeforimLibrary.search] reads it. Default:
+  /// the line's own `heRef`.
+  HitReference hitReference = HitReference.heRef;
+
   /// Catalog positions the caller already holds (FtsLib's skipPositions): a
   /// bitmap, bit `p & 7` of byte `p >> 3` = engine position `p` (0-based). A
   /// line at a set position is no hit. Null = none.
@@ -1115,6 +1143,7 @@ class SearchOptions {
         if (books != null) 'books': books,
         if (sources != SearchSources.all) 'sources': sources.wire,
         if (positionRanges != null) 'position_ranges': [for (final r in positionRanges!) [r.$1, r.$2]],
+        if (lineRanges != null) 'line_ranges': [for (final r in lineRanges!) [r.$1, r.$2, r.$3]],
         if (skipPositions != null) 'skip_positions': base64Encode(skipPositions!),
         if (declineOverCap) 'decline_over_cap': true,
         if (capInScope) 'cap_in_scope': true,

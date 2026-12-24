@@ -96,6 +96,15 @@ abstract class SeforimDataSource {
   void close();
 }
 
+/// A source that reads each line's table-of-contents path: the line's TOC
+/// entry and each parent's text, root first, joined with ", " (Otzaria
+/// 7.6.2's result title; [HitReference.tocPath]). A notes line takes its
+/// source line's. Lines without an entry are absent. Read only for the ids
+/// asked (the results shown).
+abstract interface class TocPathSource {
+  FutureOr<Map<int, String>> tocPaths(Iterable<int> ids);
+}
+
 /// Opens a [SeforimDataSource] on the isolate that calls it (an index build
 /// runs on its own isolate). Must be sendable to that isolate: a top-level
 /// or static function, or a closure over plain values such as a path.

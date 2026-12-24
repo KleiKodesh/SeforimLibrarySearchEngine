@@ -121,10 +121,10 @@ void main() {
     expect(progress.any((p) => p.stage == IndexBuildStage.indexing && p.total == 10), isTrue);
     expect(SeforimLibrary.needsBuild(idx), isFalse);
 
-    // nothing changed: the update path, no rebuild
+    // nothing changed: done at once (no update lock, no writer), no rebuild
     final again = await SeforimLibrary.buildOrUpdateIndex(SeforimDb.opener(dbPath), idx, nativePath: native).toList();
-    expect(again.first.stage, IndexBuildStage.updating);
-    expect(again.last.stage, IndexBuildStage.done);
+    expect(again.single.stage, IndexBuildStage.done);
+    expect(again.single.message, 'index is current');
 
     final lib = await openSeforimLibrary(idx, dbPath: dbPath, nativePath: native);
     try {

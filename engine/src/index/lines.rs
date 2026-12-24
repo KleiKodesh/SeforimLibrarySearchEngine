@@ -410,6 +410,26 @@ impl Threads {
     }
 }
 
+/// An index with positions: every segment has its positions file. tantivy
+/// reads a missing one as empty, so the index would open and every phrase,
+/// distance or window search fail on it; the open fails instead, with the
+/// engine's rebuild error ([`crate::NEEDS_REBUILD_PREFIX`]).
+fn check_positions_files(index: &Index) -> Result<()> {
+    for meta in index.searchable_segment_metas()? {
+        let path = meta.relative_path(tantivy::index::SegmentComponent::Positions);
+        // an error asking is not a missing file: the open goes on (a search reports it)
+        if matches!(tantivy::Directory::exists(index.directory(), &path), Ok(false)) {
+            return Err(crate::Error::Unsupported(format!(
+                "{}segment {} has no positions file ({})",
+                crate::NEEDS_REBUILD_PREFIX,
+                meta.id().uuid_string(),
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 impl Drop for LineIndex {
     /// Stops a running background sidecar build at its next check (never
     /// waits for it; [`LineIndex::close_wait`] stops and joins every thread).
@@ -615,6 +635,9 @@ impl LineIndex {
                     entry.name()
                 )));
             }
+        }
+        if options.positions {
+            check_positions_files(&index)?;
         }
         let mut index = Self::wrap(index, fields, options, dir, warm, read_only, open_lock)?;
         index.no_merge = flags.no_merge;

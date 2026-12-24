@@ -36,8 +36,23 @@ bool isUserId(int id) => id >= userIdBase;
 int userBookOf(int lineId) => userIdBase + ((lineId - userIdBase) >> userLineBits);
 
 /// The path in its stored form: `\` becomes `/`, empty segments are dropped,
-/// case is kept.
-String normalizeUserPath(String path) => path.split(RegExp(r'[/\\]')).where((s) => s.isNotEmpty).join('/');
+/// case is kept, and a POSIX absolute path keeps its root (`/home/a.pdf`).
+/// Keys stored before the root was kept (`home/a.pdf`) are still found under
+/// either form ([UserIndex.documents] and [UserLineSource.key] give them
+/// with their root on a POSIX system), with no rebuild.
+String normalizeUserPath(String path) {
+  final joined = path.split(RegExp(r'[/\\]')).where((s) => s.isNotEmpty).join('/');
+  return path.startsWith('/') && joined.isNotEmpty ? '/$joined' : joined;
+}
+
+/// A Windows drive path (`C:/...`) as stored.
+final _drivePath = RegExp(r'^[A-Za-z]:(/|$)');
+
+/// A key as the host sees it: a key stored without its POSIX root (before
+/// [normalizeUserPath] kept it) gets it back when [posix] (not Windows, where
+/// every stored path starts with its drive or a UNC host).
+String userKeyView(String stored, {bool? posix}) =>
+    (posix ?? !Platform.isWindows) && !stored.startsWith('/') && !_drivePath.hasMatch(stored) ? '/$stored' : stored;
 
 /// One line of a user document.
 class UserDocumentLine {
@@ -215,8 +230,16 @@ class _Registry {
     return (no, old);
   }
 
+  /// The stored key of [path] (normalized): itself, or the same path stored
+  /// without its POSIX root (an older key).
+  String? find(String path) {
+    if (docs.containsKey(path)) return path;
+    if (path.startsWith('/') && docs.containsKey(path.substring(1))) return path.substring(1);
+    return null;
+  }
+
   int? remove(String path) {
-    final e = docs.remove(path);
+    final e = docs.remove(find(path) ?? path);
     if (e == null) return null;
     byNo.remove(e.no);
     return e.no;
@@ -230,7 +253,7 @@ class _Registry {
     final e = docs[key]!;
     final line = rel & ((1 << userLineBits) - 1);
     if (line >= e.lines) return null;
-    return UserLineSource(key: key, locator: e.locatorOf(line), line: line, stored: e.stored);
+    return UserLineSource(key: userKeyView(key), locator: e.locatorOf(line), line: line, stored: e.stored);
   }
 }
 
@@ -323,7 +346,7 @@ final class UserIndex {
   List<UserDocumentInfo> documents() {
     final out = [
       for (final MapEntry(:key, :value) in _reg.docs.entries)
-        UserDocumentInfo(key: key, stamp: value.stamp, bookId: userIdBase + value.no, lines: value.lines, stored: value.stored)
+        UserDocumentInfo(key: userKeyView(key), stamp: value.stamp, bookId: userIdBase + value.no, lines: value.lines, stored: value.stored)
     ]..sort((a, b) => a.bookId.compareTo(b.bookId));
     return out;
   }
@@ -348,7 +371,9 @@ final class UserIndex {
     for (final raw in prefixes) {
       final p = normalizeUserPath(raw);
       for (final MapEntry(:key, :value) in _reg.docs.entries) {
-        if (p.isEmpty || key == p || (key.startsWith(p) && key.length > p.length && key[p.length] == '/')) {
+        // an older key without its root matches the path with it, and the path as typed
+        bool under(String k) => p.isEmpty || k == p || (k.startsWith(p) && k.length > p.length && k[p.length] == '/');
+        if (under(key) || under(userKeyView(key, posix: true))) {
           out.add(userIdBase + value.no);
         }
       }
@@ -380,6 +405,12 @@ final class UserIndex {
       for (final (path, stamp, lines, store) in put) {
         final key = normalizeUserPath(path);
         if (key.isEmpty) throw SeforimEngineException('a document needs a path');
+        // the same document under its older key (no POSIX root): replaced by this key
+        final older = reg.find(key);
+        if (older != null && older != key) {
+          final no = reg.remove(older);
+          if (no != null) await w.deleteBook(userIdBase + no);
+        }
         if (lines.length >= 1 << userLineBits) {
           throw SeforimEngineException('a document has at most ${(1 << userLineBits) - 1} lines');
         }
@@ -387,7 +418,8 @@ final class UserIndex {
         if (old != null) await w.deleteBook(userIdBase + old);
         final e = reg.docs[key]!;
         final keys = DocumentScopeKeys().add(lines);
-        final facet = '/$key';
+        // one root in the facet path, with or without the POSIX root in the key
+        final facet = key.startsWith('/') ? key : '/$key';
         int lineId(int line) => userIdBase + (no << userLineBits) + line;
         final docs = [
           for (var i = 0; i < lines.length; i++)
